@@ -2,6 +2,8 @@ import { activeCodeExecOfTurnItem } from "@onicode/shared/orchestrationV2Pending
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
 import { CodeExecStopButton } from "./CodeExecStopButton";
+import { MemorySavedUndo } from "./MemorySavedUndo";
+import { memorySavedOfToolOutput } from "@onicode/shared/toolOutput";
 import { ThreadSubagentGroup } from "./thread-subagent-group";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import {
@@ -1112,6 +1114,10 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       : undefined;
   const notice = row.projectedItem.item;
   const activeExec = activeCodeExecOfTurnItem(row.projectedItem.item);
+  const memorySaved =
+    row.projectedItem.item.type === "dynamic_tool"
+      ? memorySavedOfToolOutput(row.projectedItem.item.output)
+      : [];
   const mcpSignInTarget: McpSignInTarget | null =
     canSignInToMcp &&
     notice.type === "system_notice" &&
@@ -1240,6 +1246,12 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               environmentId={props.environmentId}
               threadId={notice.threadId}
               runId={notice.runId}
+            />
+          ) : memorySaved.length > 0 ? (
+            <MemorySavedUndo
+              environmentId={props.environmentId}
+              itemId={row.projectedItem.item.id}
+              saved={memorySaved}
             />
           ) : null
         }

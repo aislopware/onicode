@@ -1447,6 +1447,106 @@
       }
     ]
   ],
+  "d22b0b6e4321403e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sparade ", ["count"], " minnesanteckning"],
+        "other": ["Sparade ", ["count"], " minnesanteckningar"]
+      }
+    ]
+  ],
+  "92ed46172789cd9b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte spara ", ["count"], " minnesanteckning"],
+        "other": ["Försökte spara ", ["count"], " minnesanteckningar"]
+      }
+    ]
+  ],
+  "6ccac1fcd0ed7cf5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Uppdaterade ", ["count"], " minnesanteckning"],
+        "other": ["Uppdaterade ", ["count"], " minnesanteckningar"]
+      }
+    ]
+  ],
+  "1ae8a09efe5f820e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte uppdatera ", ["count"], " minnesanteckning"],
+        "other": ["Försökte uppdatera ", ["count"], " minnesanteckningar"]
+      }
+    ]
+  ],
+  "eace6d35ef8335c8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tog bort ", ["count"], " minnesanteckning"],
+        "other": ["Tog bort ", ["count"], " minnesanteckningar"]
+      }
+    ]
+  ],
+  "0be3c7e7f5f63f9a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte ta bort ", ["count"], " minnesanteckning"],
+        "other": ["Försökte ta bort ", ["count"], " minnesanteckningar"]
+      }
+    ]
+  ],
+  "d3d5a3c04886d0ca": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Läste minnet ", ["count"], " gång"],
+        "other": ["Läste minnet ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "43236f227a736cd3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte läsa minnet ", ["count"], " gång"],
+        "other": ["Försökte läsa minnet ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "876cdcc98df3370a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sökte i minnet ", ["count"], " gång"],
+        "other": ["Sökte i minnet ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "580b4ed8d486fd77": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte söka i minnet ", ["count"], " gång"],
+        "other": ["Försökte söka i minnet ", ["count"], " gånger"]
+      }
+    ]
+  ],
   "dabd13e188044e64": [
     [
       "count",
@@ -3362,6 +3462,25 @@
       {
         "one": ["Ansluten som ", ["account"], " · ", ["count"], " projekt länkat"],
         "other": ["Ansluten som ", ["account"], " · ", ["count"], " projekt länkade"]
+      }
+    ]
+  ],
+  "3fb44b05d60c58b0": "Om dig",
+  "29150f26a842d812": "Feedback",
+  "ade9e61c4ba82bd0": "Projekt",
+  "6e35f9ef9bf19209": "Referens",
+  "48ef7e3e2ce338d9": "Sparad av en agent",
+  "0d948f5e30d3ee93": "Skriven av dig",
+  "c999fb26bb4191ae": "Importerad från Claude Code",
+  "c293190e82375800": "Importerad från Codex",
+  "b80b9f86f2172c46": "Alla projekt",
+  "bcc95f937afe5ba0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Sparat i minnet",
+        "other": [["count"], " minnesanteckningar sparade"]
       }
     ]
   ],
@@ -5319,6 +5438,76 @@
       }
     ]
   ],
+  "5774c91e6599ae56": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Sparade en minnesanteckning",
+        "declined": "Avböjde att spara en minnesanteckning",
+        "failed": "Kunde inte spara en minnesanteckning",
+        "inProgress": "Sparar en minnesanteckning",
+        "other": "Sparar en minnesanteckning",
+        "stopped": "Slutade spara en minnesanteckning"
+      }
+    ]
+  ],
+  "f8be3385dde20e77": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Uppdaterade en minnesanteckning",
+        "declined": "Avböjde att uppdatera en minnesanteckning",
+        "failed": "Kunde inte uppdatera en minnesanteckning",
+        "inProgress": "Uppdaterar en minnesanteckning",
+        "other": "Uppdaterar en minnesanteckning",
+        "stopped": "Slutade uppdatera en minnesanteckning"
+      }
+    ]
+  ],
+  "fa822477cb6fbd65": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Tog bort en minnesanteckning",
+        "declined": "Avböjde att ta bort en minnesanteckning",
+        "failed": "Kunde inte ta bort en minnesanteckning",
+        "inProgress": "Tar bort en minnesanteckning",
+        "other": "Tar bort en minnesanteckning",
+        "stopped": "Slutade ta bort en minnesanteckning"
+      }
+    ]
+  ],
+  "15727613ea53c912": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Läste minnesanteckningar",
+        "declined": "Avböjde att läsa minnesanteckningar",
+        "failed": "Kunde inte läsa minnesanteckningar",
+        "inProgress": "Läser minnesanteckningar",
+        "other": "Läser minnesanteckningar",
+        "stopped": "Slutade läsa minnesanteckningar"
+      }
+    ]
+  ],
+  "8835ae588ec49ff0": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Sökte i minnet",
+        "declined": "Avböjde att söka i minnet",
+        "failed": "Kunde inte söka i minnet",
+        "inProgress": "Söker i minnet",
+        "other": "Söker i minnet",
+        "stopped": "Slutade söka i minnet"
+      }
+    ]
+  ],
   "35b40dd99a4a2512": [
     [
       "status",
@@ -5887,6 +6076,11 @@
   "7f749da297b2a09d": "Forka den här tråden",
   "f1e708f4bc1674c2": "Slå ihop trådkontext",
   "b8f026420851a65e": "Sök i trådinnehåll",
+  "a69f80f44f598ba5": "Spara en minnesanteckning",
+  "cc6a7e99a6d47faa": "Uppdatera en minnesanteckning",
+  "e16de98947e66a35": "Ta bort en minnesanteckning",
+  "68901b749b37e906": "Läs minnesanteckningar",
+  "926cd2a9f18c0e54": "Sök i minnet",
   "5f92fd5ae0997594": "Läs trådöverföringar",
   "51dba0dc3fafe4af": "Organisera en tråd",
   "f2ba3dc4ffb13c1b": "Uppdatera Onicode-trådens metadata",
@@ -5922,7 +6116,6 @@
   "49be54dbb30869ff": [["hours"], " h ", ["seconds"], " s"],
   "a0617ef433010e57": "PR",
   "419f0d628cf40808": "Gren",
-  "ade9e61c4ba82bd0": "Projekt",
   "bbb46141e6b2842e": "ID eller länk",
   "b6696b946a92478c": [["name"], " (installation, när klar)"],
   "28876a1af0f91aaf": [["name"], " (installation)"],
@@ -6078,6 +6271,8 @@
   "c9fdb65e43b1029c": "Röst",
   "16da8b4d8924a6a2": "Chatt",
   "c1d65ff684515b18": "Schemalagda uppgifter",
+  "9a7160012020a576": "Minne",
+  "7993f585e987a780": "Minnesanteckning",
   "323911d52a848a99": "Ny schemalagd uppgift",
   "e16a5f04ad34bea6": "Redigera schemalagd uppgift",
   "53bd5713144c647c": "Basgren",
@@ -7754,7 +7949,6 @@
     ]
   ],
   "c4664e872a13bbbb": "Filtrera trådar efter miljö",
-  "b80b9f86f2172c46": "Alla projekt",
   "52df2c66071357de": "Filtrera trådar efter projekt",
   "e0b74d6b4e32d3af": "Återställ trådfilter",
   "b4ccae094c938f64": "Klar tråd",
@@ -8011,6 +8205,7 @@
   "c0a2d58ea50122a3": "Ärendehanteraren nekade.",
   "255cee0e782b345c": "Ny tråd i…",
   "03bc8a7318d5c286": "Hantera miljöer",
+  "7ea34b669956ae45": "Minne",
   "6c6f3fe0e66aed59": "Användning",
   "9a9813c9ac981d18": "Triagera ett ärende",
   "6c4164f24180e0ec": ["På ", ["environment"]],
@@ -10041,6 +10236,54 @@
   "10de548c96c85de5": "Returtangent",
   "06cd6b2977eca575": "Gäller inmatningsfältet när ett fysiskt tangentbord är anslutet.",
   "2d305326dda2e5da": "Systemstandard",
+  "4a2528bddfc4b083": "Begäran misslyckades.",
+  "0487a7e8af9d650d": "Anslut en miljö för att se dess minne.",
+  "88811154ed734369": "Inga miljöer matchar de här filtren. Ändra filtret ovan.",
+  "378c4dc256e5e46a": [["environment"], ": ", ["directory"]],
+  "5d7f88cff012483f": "Inget minne än",
+  "7af52b7d61296d03": "Agenter sparar anteckningar när de lär sig dina preferenser och den här koden. Du kan också skriva en själv.",
+  "8aee23987f89a680": "Ny anteckning",
+  "62f2db47f10293ca": "Städa minnet varje natt",
+  "733dc90a22ce8d01": "Varje natt slår en agent ihop dubbla anteckningar och rättar eller tar bort sådana som inte längre stämmer.",
+  "a223179a7330b897": "Kunde inte ändra den nattliga städningen",
+  "5d235619409bedd6": ["Borttagna · ", ["scope"]],
+  "15164e861c8feaa6": "Öppna en borttagen anteckning för att återställa den eller ta bort den för alltid.",
+  "a204db1afdee729c": "Bekräftad",
+  "836ea91e7a814dae": "Kunde inte spara anteckningen",
+  "2502094cd1639ed2": "Kunde inte återställa anteckningen",
+  "24a80b5b89852823": "Borttagen",
+  "bfc2ae6dff306097": "Anteckning",
+  "b8280dcc9dac7ca8": "Titel",
+  "d6a09e7ed0fbbb2d": "En rad som talar om för en agent när anteckningen är relevant",
+  "e73eb069acce4b24": "Brödtext",
+  "6345fa1e1439b60a": "Typ",
+  "8de89493e87a4ccf": "Spara",
+  "c2d37b90e23fefb5": "Ta bort bekräftelse",
+  "423bf0fb5c489b8d": "Bekräfta",
+  "6cafcd9986235640": "Markera att du har kontrollerat anteckningen.",
+  "e49303776b6dd93a": "Kunde inte ändra anteckningen",
+  "aefa7d0bde5653ce": "Flytta till instruktioner",
+  "7005fbeac81412bf": "Alla trådar i den här miljön följer den, och anteckningen lämnar minnet.",
+  "7ae360fdb8f890d2": "Alla trådar i det här projektet följer den, och anteckningen lämnar minnet.",
+  "775c5b060cbd7631": "Flytta till instruktioner?",
+  "3351e445fcd08158": "Anteckningen blir en instruktion och lämnar minnet. Du kan återställa den från Borttagna.",
+  "c9403ff5411abf38": "Kunde inte flytta anteckningen",
+  "bc4488f7d4ceab77": "Du kan återställa den senare.",
+  "f5f5efe1b07459b8": "Kunde inte ta bort anteckningen",
+  "38cff4f1fa314e4a": "Återställ",
+  "1d9d3be050cc4702": "Ta bort för alltid",
+  "65ee336724282cd6": "Ta bort anteckningen för alltid?",
+  "b08be70619de48a5": "Anteckningen och hela dess historik tas bort. Det går inte att ångra.",
+  "297f415036fbc412": "Historik",
+  "e9b744743c641bd0": "När du återställer en version sparas den nuvarande i historiken.",
+  "01924a7ad03745c7": "Återställa den här versionen?",
+  "9885179d7635238b": "Före en sparning",
+  "8acac05ee01f8915": "Före en ändring",
+  "08785b4c59814337": "Innan den togs bort",
+  "8c58981aef178b97": "Före en återställning",
+  "935d7f5eefbe0952": "Före en import",
+  "33c571062ac792b6": "Före bekräftelse",
+  "bc522c452692b25b": "Agenter sparar anteckningar här som senare trådar läser, hos alla leverantörer. Minnen från Claude Code och Codex importeras.",
   "594e7e2af13a8e52": "Telefoner visar de fyra första aktiverade avsnitten; Android-surfplattors sidolist visar alla aktiverade avsnitt. Återstående avsnitt visas överst i Inställningar. Dolda avsnitt visas bara här. Inställningar ligger alltid sist. Sparas på den här enheten.",
   "e4ae57e5f7524e2b": "Välj länkarna i navigeringen. Inställningar visas alltid. Sparas på den här enheten.",
   "55e1dbf06069a49a": "Flikordning",
@@ -10234,7 +10477,6 @@
   "0b1a5063ffd91314": "Värden, kommaseparerade",
   "3bcdb4aa83c99ebf": "Värde",
   "ef53234e7822c472": "Anslut en miljö för att visa och skapa schemalagda uppgifter.",
-  "88811154ed734369": "Inga miljöer matchar de här filtren. Ändra filtret ovan.",
   "a4a6198c6841fb28": "Sparar uppgiften",
   "2b79cc41a1d0bc6a": "Vänta tills uppgiften har sparats innan du lämnar.",
   "ca125bcb6f054c11": "Anslut en miljö för att skapa en schemalagd uppgift.",
@@ -10821,6 +11063,12 @@
   "d1b6ae22b856c2b1": "schema",
   "2a2660f4ff5ab85f": "återkommande",
   "ce60d0ef054940d7": "webhook",
+  "9e09d40ef2078af9": "minne",
+  "e2c5367975b6d66a": "anteckningar",
+  "6ab640953ec841de": "kom ihåg",
+  "b578fd49a3473c8f": "Claude-minne",
+  "625d0c64fab3ba4e": "Codex-minne",
+  "848bb77045c67e7a": "städa minnet",
   "820956969bef9b61": "projekt",
   "e893a8622cbc024f": "översikt",
   "92163b55f329fb76": "utcheckningar",
@@ -10968,7 +11216,6 @@
   "06f2a471c549be90": "Den här terminalvägen kräver en aktiv tråd och arbetsyta.",
   "1a7617a039b685ae": ["Stäng terminalen ”", ["label"], "”?"],
   "6d38a02add68cecc": "Det här stoppar den körande processen och rensar dess historik.",
-  "423bf0fb5c489b8d": "Bekräfta",
   "52b7ac343f4aa5c7": "Det gick inte att stänga terminalen",
   "69b4919df47f81df": "Kontrollera anslutningen och försök igen.",
   "b3fa1369256921f6": "Terminalen är inte tillgänglig",
@@ -11275,6 +11522,9 @@
   "22061afc7cad5f74": "Adressen till sidan som webbläsaren öppnade",
   "08ace06c89b1257e": "Slutför inloggningen",
   "8aecbd38f1facf71": "Godkänn åtkomsten i webbläsaren. Den öppnar sedan en sida som kanske inte laddas: kopiera sidans adress och klistra in den här.",
+  "92f054f38fa2f11d": "Ångra sparning i minnet",
+  "eb2762ced90b31fa": "Ångrat",
+  "f510356291976f4f": "Ångra",
   "84b2622c626d0b01": "Subagentarbete",
   "91d4bb5c268624f3": "Uppdatera",
   "4740c38b2edd194d": "Endast läsning. De här subagenterna kan inte ta emot meddelanden.",
@@ -13127,7 +13377,6 @@
   "4bc26e3e2f357d11": [["size"], " GiB"],
   "288deff2475e5b17": ["Ärendehanterare · ", ["environment"]],
   "a7c420e54506ca34": "Ärendehanterare",
-  "4a2528bddfc4b083": "Begäran misslyckades.",
   "0fa47bab705b125d": "Sparad. Ange ett nytt värde för att ersätta det",
   "dfee3fb99d0ae924": "Skapa en",
   "c692c133fd042255": "Koppla från",

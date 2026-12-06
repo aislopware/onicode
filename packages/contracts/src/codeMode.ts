@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { NonNegativeInt, PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { MemorySavedRef } from "./memory.ts";
 
 export const ExecId = TrimmedNonEmptyString.pipe(Schema.brand("ExecId"));
 export type ExecId = typeof ExecId.Type;
@@ -340,6 +341,8 @@ export const RunCodeEnvelope = Schema.Struct({
   packages: Schema.optional(
     Schema.Array(Schema.Struct({ name: Schema.String, version: Schema.String })),
   ),
+  /** Memory notes the script saved or changed, for the transcript's Undo. */
+  memory: Schema.optional(Schema.Array(MemorySavedRef)),
 });
 export type RunCodeEnvelope = typeof RunCodeEnvelope.Type;
 

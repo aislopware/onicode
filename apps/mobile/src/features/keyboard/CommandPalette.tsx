@@ -393,6 +393,13 @@ export function CommandPalette(props: {
         run: () => openSettings(navigation, "SettingsInstructions"),
       },
       {
+        key: "memory",
+        kind: "action",
+        title: gt({ context: "command, opens memory settings" })`Memory`,
+        searchTerms: ["notes", "remember", "claude memory", "codex memory"],
+        run: () => openSettings(navigation, "SettingsMemory"),
+      },
+      {
         key: "usage",
         kind: "action",
         title: gt({ context: "command, opens usage settings" })`Usage`,

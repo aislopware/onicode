@@ -4,6 +4,7 @@ import {
   compactDynamicToolOutput,
   compactOniMcpToolOutput,
   MAX_TOOL_OUTPUT_IMAGES,
+  memorySavedOfToolOutput,
   mcpToolResultOutput,
   omitToolOutputImageData,
   previewRecordingIdFromToolItem,
@@ -78,6 +79,52 @@ describe("compactDynamicToolOutput", () => {
     expect(
       compactDynamicToolOutput(envelope({ ok: true, text: '"x"\n\nConsole:\nlog' }), "run_code"),
     ).toBeUndefined();
+  });
+
+  it("keeps the memory notes a save, an update or a script wrote, and nothing else's", () => {
+    const result = (structuredContent: Record<string, unknown>, isError = false) => ({
+      structuredContent,
+      isError,
+    });
+    const created = { scope: "repo:github.com/acme/app", name: "terse", created: true };
+    const save = compactDynamicToolOutput(result(created), "mcp__onicode__oni_memory_save");
+    expect(save).toEqual({ created: true, memory: [{ scope: created.scope, name: "terse" }] });
+    expect(
+      compactDynamicToolOutput(
+        result({ ...created, created: false, revisionId: "r-1" }),
+        "onicode.oni_memory_update",
+      )?.memory,
+    ).toEqual([{ scope: created.scope, name: "terse", revisionId: "r-1" }]);
+    expect(compactDynamicToolOutput(result(created, true), "oni_memory_save")?.memory).toBe(
+      undefined,
+    );
+    // A delete and any other tool's scope and name are no save.
+    expect(compactDynamicToolOutput(result(created), "oni_memory_delete")?.memory).toBe(undefined);
+    expect(compactDynamicToolOutput(result(created), "oni_thread_read")?.memory).toBe(undefined);
+
+    // A script that saved and then failed still lists what it saved.
+    const script = compactDynamicToolOutput(
+      [
+        {
+          type: "text",
+          text: JSON.stringify({
+            ok: false,
+            execId: "exec-1",
+            error: { code: "internal", message: "Boom." },
+            memory: [{ scope: "global", name: "ci", revisionId: "r-2" }],
+          }),
+        },
+      ],
+      "mcp__onicode__run_code",
+    );
+    expect(script).toEqual({
+      isError: true,
+      memory: [{ scope: "global", name: "ci", revisionId: "r-2" }],
+    });
+    // Clients get the compacted output and read it again.
+    expect(compactDynamicToolOutput(save)).toEqual(save);
+    expect(memorySavedOfToolOutput(script)).toEqual(script?.memory);
+    expect(memorySavedOfToolOutput({ memory: [{ scope: "global" }] })).toEqual([]);
   });
 
   it("keeps nested thread identity and scalar task IDs without result bodies", () => {

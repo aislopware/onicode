@@ -413,6 +413,59 @@ it.layer(layerTest)("ThreadSearch", (it) => {
     }),
   );
 
+  it.effect("recalls archived and subagent threads beside indexed ones, never deleted ones", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const project = ProjectId.make("project:recall");
+      const other = ProjectId.make("project:recall-other");
+      yield* createProject(project);
+      yield* createProject(other);
+      const live = ThreadId.make("thread:recall-live");
+      const archived = ThreadId.make("thread:recall-archived");
+      const subagent = ThreadId.make("thread:recall-subagent");
+      const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
+        thread(live, project, { title: "Live" }),
+        message(live, "recall-live", "user", "Release cadence is weekly"),
+        thread(archived, project, { title: "Archived", archivedAt: at(5) }),
+        message(archived, "recall-archived-old", "user", "release notes", { minute: 1 }),
+        message(archived, "recall-archived", "assistant", "The release cadence moved to Tuesday", {
+          minute: 2,
+        }),
+        message(archived, "recall-archived-system", "system", "release cadence system"),
+        thread(subagent, project, { title: "Child", subagentOf: live }),
+        message(subagent, "recall-subagent", "assistant", "Checked the RELEASE cadence doc"),
+        thread(ThreadId.make("thread:recall-deleted"), project, { deletedAt: at(5) }),
+        message(
+          ThreadId.make("thread:recall-deleted"),
+          "recall-deleted",
+          "user",
+          "release cadence",
+        ),
+        thread(ThreadId.make("thread:recall-other"), other, { archivedAt: at(5) }),
+        message(ThreadId.make("thread:recall-other"), "recall-other", "user", "release cadence"),
+      ];
+      yield* Effect.forEach(events, projections.apply, { discard: true });
+
+      const hits = yield* search.recall({
+        query: "release cadence",
+        projectIds: [project],
+        limit: 10,
+      });
+      assert.deepEqual(
+        hits
+          .map((hit) => [hit.threadId, hit.title, hit.hidden, hit.snippet])
+          .toSorted(([left], [right]) => String(left).localeCompare(String(right))),
+        [
+          [archived, "Archived", true, "The release cadence moved to Tuesday"],
+          [live, "Live", false, "Release cadence is weekly"],
+          [subagent, "Child", true, "Checked the RELEASE cadence doc"],
+        ],
+      );
+      assert.deepEqual(yield* search.recall({ query: "x", projectIds: [project], limit: 10 }), []);
+    }),
+  );
+
   it.effect("matches the readable text of quotes and their comments", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;

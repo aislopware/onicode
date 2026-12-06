@@ -8,6 +8,7 @@ import { DeviceToolkit } from "../mcp/toolkits/device/tools.ts";
 import { EnvironmentToolkit } from "../mcp/toolkits/environment/tools.ts";
 import { HtmlToolkit } from "../mcp/toolkits/html/tools.ts";
 import { IssuesToolkit } from "../mcp/toolkits/issues/tools.ts";
+import { MemoryToolkit } from "../mcp/toolkits/memory/tools.ts";
 import { MessageToolkit } from "../mcp/toolkits/message/tools.ts";
 import { OrchestratorToolkit } from "../mcp/toolkits/orchestrator/tools.ts";
 import { PreviewToolkit } from "../mcp/toolkits/preview/tools.ts";
@@ -28,6 +29,7 @@ export const CODE_MODE_BUILT_IN_TOOLS: Readonly<Record<string, Tool.Any>> = {
   ...EnvironmentToolkit.tools,
   ...HtmlToolkit.tools,
   ...IssuesToolkit.tools,
+  ...MemoryToolkit.tools,
   ...MessageToolkit.tools,
   ...OrchestratorToolkit.tools,
   ...PreviewToolkit.tools,
@@ -305,6 +307,12 @@ const ROW_INPUTS: ReadonlyArray<CodeModeOpRowInput> = [
   write("oni.skills.setEnabled", "oni_skill_set_enabled", "none"),
   read("oni.theme.read", "oni_theme_read", "none", { omitResult: ["guide"] }),
   write("oni.theme.set", "oni_theme_set", "none"),
+  // Memory
+  read("oni.memory.read", "oni_memory_read", "source"),
+  read("oni.memory.search", "oni_memory_search", "source"),
+  write("oni.memory.save", "oni_memory_save", "none"),
+  write("oni.memory.update", "oni_memory_update", "none"),
+  write("oni.memory.delete", "oni_memory_delete", "none"),
   // Worktrees
   read("oni.worktrees.list", "oni_worktree_list", "none"),
   read("oni.worktrees.status", "oni_worktree_status", "none"),

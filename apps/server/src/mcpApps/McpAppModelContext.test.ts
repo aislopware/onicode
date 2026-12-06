@@ -1,6 +1,7 @@
 import {
   type AgentBrowserUseTarget,
   ExecId,
+  ProjectId,
   RunId,
   ThreadId,
   TurnItemId,
@@ -17,6 +18,7 @@ import { ISOLATED_NOTE, PANEL_NOTE } from "../browserUse/BrowserUseService.ts";
 import { makeCells } from "../codeMode/CodeModeContext.ts";
 import * as HubExecControl from "../codeMode/HubExecControl.ts";
 import * as UpstreamMcpTypings from "../codeMode/upstream/UpstreamMcpTypings.ts";
+import * as MemoryService from "../memory/MemoryService.ts";
 import { runMigrations } from "../persistence/Migrations.ts";
 import * as McpAppModelContext from "./McpAppModelContext.ts";
 
@@ -205,7 +207,7 @@ layer("McpAppModelContext", (it) => {
       const runId = RunId.make("run-journal");
       const execId = ExecId.make("exec-journal");
       const changes: Array<string> = [];
-      const forProvider = McpAppModelContext.forProvider(store, threadId, runId).pipe(
+      const forProvider = McpAppModelContext.forProvider(store, threadId, runId, undefined).pipe(
         Effect.provide(
           Layer.mock(UpstreamMcpTypings.UpstreamMcpTypings)({
             dir: () => "/state/code-mode-mcp-docs/thread-context",
@@ -252,7 +254,7 @@ it.effect("tells a code-mode thread with browser use which browser browser.* dri
       forThread: () => Effect.succeed([]),
     });
     const entriesFor = (session: Partial<McpProviderSessionConfig> | undefined) =>
-      McpAppModelContext.forProvider(store, threadId, RunId.make("run-a")).pipe(
+      McpAppModelContext.forProvider(store, threadId, RunId.make("run-a"), undefined).pipe(
         Effect.provide(
           Layer.mock(McpProviderSessions.McpProviderSessions)({
             read: () => Effect.succeed(session as McpProviderSessionConfig | undefined),
@@ -285,5 +287,33 @@ it.effect("tells a code-mode thread with browser use which browser browser.* dri
     ]) {
       assert.deepStrictEqual(yield* entriesFor(session), []);
     }
+  }),
+);
+
+it.effect("sends the project's memory index under one key before the other notes", () =>
+  Effect.gen(function* () {
+    const store = McpAppModelContext.McpAppModelContext.of({
+      set: () => Effect.void,
+      forThread: () => Effect.succeed([]),
+    });
+    const indexed: Array<ProjectId> = [];
+    const entries = yield* McpAppModelContext.forProvider(
+      store,
+      threadId,
+      RunId.make("run-a"),
+      ProjectId.make("project-a"),
+    ).pipe(
+      Effect.provide(
+        Layer.mock(MemoryService.MemoryService)({
+          indexFor: (projectId) =>
+            Effect.sync(() => {
+              indexed.push(projectId);
+              return "the index";
+            }),
+        }),
+      ),
+    );
+    assert.deepStrictEqual(entries, [{ key: "onicode_memory", text: "the index" }]);
+    assert.deepStrictEqual(indexed, [ProjectId.make("project-a")]);
   }),
 );

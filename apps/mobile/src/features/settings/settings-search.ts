@@ -103,6 +103,14 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`recurring`,
     msg({ context: "settings search keyword" })`webhook`,
   ],
+  SettingsMemory: [
+    msg({ context: "settings search keyword" })`memory`,
+    msg({ context: "settings search keyword" })`notes`,
+    msg({ context: "settings search keyword" })`remember`,
+    msg({ context: "settings search keyword" })`Claude memory`,
+    msg({ context: "settings search keyword" })`Codex memory`,
+    msg({ context: "settings search keyword" })`tidy memory`,
+  ],
   SettingsProjectOverview: [
     msg({ context: "settings search keyword" })`project`,
     msg({ context: "settings search keyword" })`overview`,

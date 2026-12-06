@@ -1457,6 +1457,106 @@
       }
     ]
   ],
+  "d22b0b6e4321403e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["", ["count"], " note de mémoire enregistrée"],
+        "other": ["", ["count"], " notes de mémoire enregistrées"]
+      }
+    ]
+  ],
+  "92ed46172789cd9b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative d’enregistrer ", ["count"], " note de mémoire"],
+        "other": ["Tentative d’enregistrer ", ["count"], " notes de mémoire"]
+      }
+    ]
+  ],
+  "6ccac1fcd0ed7cf5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["", ["count"], " note de mémoire mise à jour"],
+        "other": ["", ["count"], " notes de mémoire mises à jour"]
+      }
+    ]
+  ],
+  "1ae8a09efe5f820e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de mettre à jour ", ["count"], " note de mémoire"],
+        "other": ["Tentative de mettre à jour ", ["count"], " notes de mémoire"]
+      }
+    ]
+  ],
+  "eace6d35ef8335c8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["", ["count"], " note de mémoire supprimée"],
+        "other": ["", ["count"], " notes de mémoire supprimées"]
+      }
+    ]
+  ],
+  "0be3c7e7f5f63f9a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de supprimer ", ["count"], " note de mémoire"],
+        "other": ["Tentative de supprimer ", ["count"], " notes de mémoire"]
+      }
+    ]
+  ],
+  "d3d5a3c04886d0ca": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Mémoire lue ", ["count"], " fois"],
+        "other": ["Mémoire lue ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "43236f227a736cd3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de lecture de la mémoire ", ["count"], " fois"],
+        "other": ["Tentative de lecture de la mémoire ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "876cdcc98df3370a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Recherche dans la mémoire ", ["count"], " fois"],
+        "other": ["Recherche dans la mémoire ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "580b4ed8d486fd77": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de recherche dans la mémoire ", ["count"], " fois"],
+        "other": ["Tentative de recherche dans la mémoire ", ["count"], " fois"]
+      }
+    ]
+  ],
   "dabd13e188044e64": [
     [
       "count",
@@ -3400,6 +3500,25 @@
       {
         "one": ["Connecté en tant que ", ["account"], " · ", ["count"], " projet associé"],
         "other": ["Connecté en tant que ", ["account"], " · ", ["count"], " projets associés"]
+      }
+    ]
+  ],
+  "3fb44b05d60c58b0": "À propos de vous",
+  "29150f26a842d812": "Retours",
+  "ade9e61c4ba82bd0": "Projet",
+  "6e35f9ef9bf19209": "Référence",
+  "48ef7e3e2ce338d9": "Enregistrée par un agent",
+  "0d948f5e30d3ee93": "Rédigée par vous",
+  "c999fb26bb4191ae": "Importée depuis Claude Code",
+  "c293190e82375800": "Importée depuis Codex",
+  "b80b9f86f2172c46": "Tous les projets",
+  "bcc95f937afe5ba0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Note de mémoire enregistrée",
+        "other": ["", ["count"], " notes de mémoire enregistrées"]
       }
     ]
   ],
@@ -5361,6 +5480,76 @@
       }
     ]
   ],
+  "5774c91e6599ae56": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Note de mémoire enregistrée",
+        "declined": "Refus d’enregistrer une note de mémoire",
+        "failed": "Impossible d’enregistrer une note de mémoire",
+        "inProgress": "Enregistrement d’une note de mémoire",
+        "other": "Enregistrement d’une note de mémoire",
+        "stopped": "Arrêt de l’enregistrement d’une note de mémoire"
+      }
+    ]
+  ],
+  "f8be3385dde20e77": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Note de mémoire mise à jour",
+        "declined": "Refus de mettre à jour une note de mémoire",
+        "failed": "Impossible de mettre à jour une note de mémoire",
+        "inProgress": "Mise à jour d’une note de mémoire",
+        "other": "Mise à jour d’une note de mémoire",
+        "stopped": "Arrêt de la mise à jour d’une note de mémoire"
+      }
+    ]
+  ],
+  "fa822477cb6fbd65": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Note de mémoire supprimée",
+        "declined": "Refus de supprimer une note de mémoire",
+        "failed": "Impossible de supprimer une note de mémoire",
+        "inProgress": "Suppression d’une note de mémoire",
+        "other": "Suppression d’une note de mémoire",
+        "stopped": "Arrêt de la suppression d’une note de mémoire"
+      }
+    ]
+  ],
+  "15727613ea53c912": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Notes de mémoire lues",
+        "declined": "Refus de lire les notes de mémoire",
+        "failed": "Impossible de lire les notes de mémoire",
+        "inProgress": "Lecture des notes de mémoire",
+        "other": "Lecture des notes de mémoire",
+        "stopped": "Arrêt de la lecture des notes de mémoire"
+      }
+    ]
+  ],
+  "8835ae588ec49ff0": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Recherche dans la mémoire effectuée",
+        "declined": "Refus de rechercher dans la mémoire",
+        "failed": "Impossible de rechercher dans la mémoire",
+        "inProgress": "Recherche dans la mémoire",
+        "other": "Recherche dans la mémoire",
+        "stopped": "Arrêt de la recherche dans la mémoire"
+      }
+    ]
+  ],
   "35b40dd99a4a2512": [
     [
       "status",
@@ -5929,6 +6118,11 @@
   "7f749da297b2a09d": "Forker ce fil",
   "f1e708f4bc1674c2": "Fusionner le contexte du fil",
   "b8f026420851a65e": "Rechercher dans le contenu des fils",
+  "a69f80f44f598ba5": "Enregistrer une note de mémoire",
+  "cc6a7e99a6d47faa": "Mettre à jour une note de mémoire",
+  "e16de98947e66a35": "Supprimer une note de mémoire",
+  "68901b749b37e906": "Lire les notes de mémoire",
+  "926cd2a9f18c0e54": "Rechercher dans la mémoire",
   "5f92fd5ae0997594": "Lire les transferts de fil",
   "51dba0dc3fafe4af": "Organiser un fil",
   "f2ba3dc4ffb13c1b": "Mettre à jour les métadonnées d’un fil Onicode",
@@ -5964,7 +6158,6 @@
   "49be54dbb30869ff": [["hours"], " h ", ["seconds"], " s"],
   "a0617ef433010e57": "PR",
   "419f0d628cf40808": "Branche",
-  "ade9e61c4ba82bd0": "Projet",
   "bbb46141e6b2842e": "ID ou lien",
   "b6696b946a92478c": [["name"], " (configuration, à la clôture)"],
   "28876a1af0f91aaf": [["name"], " (configuration)"],
@@ -6128,6 +6321,8 @@
   "c9fdb65e43b1029c": "Voix",
   "16da8b4d8924a6a2": "Discussion",
   "c1d65ff684515b18": "Tâches planifiées",
+  "9a7160012020a576": "Mémoire",
+  "7993f585e987a780": "Note de mémoire",
   "323911d52a848a99": "Nouvelle tâche planifiée",
   "e16a5f04ad34bea6": "Modifier la tâche planifiée",
   "53bd5713144c647c": "Branche de base",
@@ -7820,7 +8015,6 @@
     ]
   ],
   "c4664e872a13bbbb": "Filtrer les fils par environnement",
-  "b80b9f86f2172c46": "Tous les projets",
   "52df2c66071357de": "Filtrer les fils par projet",
   "e0b74d6b4e32d3af": "Réinitialiser les filtres de fils",
   "b4ccae094c938f64": "Fil clos",
@@ -8081,6 +8275,7 @@
   "c0a2d58ea50122a3": "Le gestionnaire de tickets l’a refusé.",
   "255cee0e782b345c": "Nouveau fil dans…",
   "03bc8a7318d5c286": "Gérer les environnements",
+  "7ea34b669956ae45": "Mémoire",
   "6c6f3fe0e66aed59": "Utilisation",
   "9a9813c9ac981d18": "Trier un ticket",
   "6c4164f24180e0ec": ["Sur ", ["environment"]],
@@ -10135,6 +10330,54 @@
   "10de548c96c85de5": "Touche Retour",
   "06cd6b2977eca575": "S’applique à la zone de saisie quand un clavier physique est connecté.",
   "2d305326dda2e5da": "Par défaut du système",
+  "4a2528bddfc4b083": "La requête a échoué.",
+  "0487a7e8af9d650d": "Connectez un environnement pour voir sa mémoire.",
+  "88811154ed734369": "Aucun environnement ne correspond à ces filtres. Modifiez le filtre ci-dessus.",
+  "378c4dc256e5e46a": [["environment"], ": ", ["directory"]],
+  "5d7f88cff012483f": "Aucune note de mémoire pour l’instant",
+  "7af52b7d61296d03": "Les agents enregistrent des notes à mesure qu’ils découvrent vos préférences et ce code. Vous pouvez aussi en rédiger une.",
+  "8aee23987f89a680": "Nouvelle note",
+  "62f2db47f10293ca": "Ranger la mémoire chaque nuit",
+  "733dc90a22ce8d01": "Chaque nuit, un agent fusionne les notes en double et corrige ou supprime celles qui ne sont plus valables.",
+  "a223179a7330b897": "Impossible de modifier le rangement nocturne",
+  "5d235619409bedd6": ["Supprimées · ", ["scope"]],
+  "15164e861c8feaa6": "Ouvrez une note supprimée pour la restaurer ou la supprimer définitivement.",
+  "a204db1afdee729c": "Confirmée",
+  "836ea91e7a814dae": "Impossible d’enregistrer la note",
+  "2502094cd1639ed2": "Impossible de restaurer la note",
+  "24a80b5b89852823": "Supprimées",
+  "bfc2ae6dff306097": "Note",
+  "b8280dcc9dac7ca8": "Titre",
+  "d6a09e7ed0fbbb2d": "Une ligne qui indique à un agent quand cette note compte",
+  "e73eb069acce4b24": "Contenu",
+  "6345fa1e1439b60a": "Type",
+  "8de89493e87a4ccf": "Enregistrer",
+  "c2d37b90e23fefb5": "Annuler la confirmation",
+  "423bf0fb5c489b8d": "Confirmer",
+  "6cafcd9986235640": "Indiquez que vous avez vérifié cette note.",
+  "e49303776b6dd93a": "Impossible de modifier la note",
+  "aefa7d0bde5653ce": "Déplacer vers les instructions",
+  "7005fbeac81412bf": "Tous les fils de cet environnement la suivront, et la note quittera la mémoire.",
+  "7ae360fdb8f890d2": "Tous les fils de ce projet la suivront, et la note quittera la mémoire.",
+  "775c5b060cbd7631": "Déplacer vers les instructions ?",
+  "3351e445fcd08158": "La note devient une instruction et quitte la mémoire. Vous pouvez la restaurer depuis « Supprimées ».",
+  "c9403ff5411abf38": "Impossible de déplacer la note",
+  "bc4488f7d4ceab77": "Vous pourrez la restaurer plus tard.",
+  "f5f5efe1b07459b8": "Impossible de supprimer la note",
+  "38cff4f1fa314e4a": "Restaurer",
+  "1d9d3be050cc4702": "Supprimer définitivement",
+  "65ee336724282cd6": "Supprimer définitivement cette note ?",
+  "b08be70619de48a5": "La note et tout son historique seront supprimés. Cette action est irréversible.",
+  "297f415036fbc412": "Historique",
+  "e9b744743c641bd0": "Restaurer une version conserve la version actuelle dans l’historique.",
+  "01924a7ad03745c7": "Restaurer cette version ?",
+  "9885179d7635238b": "Avant un enregistrement",
+  "8acac05ee01f8915": "Avant une modification",
+  "08785b4c59814337": "Avant sa suppression",
+  "8c58981aef178b97": "Avant une restauration",
+  "935d7f5eefbe0952": "Avant une importation",
+  "33c571062ac792b6": "Avant la confirmation",
+  "bc522c452692b25b": "Les agents enregistrent ici des notes que lisent les fils suivants, quel que soit le fournisseur. Les mémoires de Claude Code et Codex sont importées.",
   "594e7e2af13a8e52": "Les téléphones affichent les quatre premières sections activées ; les barres latérales des tablettes Android affichent toutes les sections activées. Les sections restantes apparaissent en haut des Paramètres. Les sections masquées n’apparaissent qu’ici. Paramètres reste toujours en dernier. Enregistré sur cet appareil.",
   "e4ae57e5f7524e2b": "Choisissez les liens de navigation. Les paramètres restent toujours visibles. Enregistré sur cet appareil.",
   "55e1dbf06069a49a": "Ordre des onglets",
@@ -10332,7 +10575,6 @@
   "0b1a5063ffd91314": "Valeurs, séparées par des virgules",
   "3bcdb4aa83c99ebf": "Valeur",
   "ef53234e7822c472": "Connectez un environnement pour voir et créer des tâches planifiées.",
-  "88811154ed734369": "Aucun environnement ne correspond à ces filtres. Modifiez le filtre ci-dessus.",
   "a4a6198c6841fb28": "Enregistrement de la tâche",
   "2b79cc41a1d0bc6a": "Attendez la fin de l’enregistrement de la tâche avant de quitter.",
   "ca125bcb6f054c11": "Connectez un environnement pour créer une tâche planifiée.",
@@ -10923,6 +11165,12 @@
   "d1b6ae22b856c2b1": "planification",
   "2a2660f4ff5ab85f": "récurrent",
   "ce60d0ef054940d7": "webhook",
+  "9e09d40ef2078af9": "mémoire",
+  "e2c5367975b6d66a": "notes",
+  "6ab640953ec841de": "mémoriser",
+  "b578fd49a3473c8f": "mémoire Claude",
+  "625d0c64fab3ba4e": "mémoire Codex",
+  "848bb77045c67e7a": "ranger mémoire",
   "820956969bef9b61": "projet",
   "e893a8622cbc024f": "vue d’ensemble",
   "92163b55f329fb76": "checkouts",
@@ -11074,7 +11322,6 @@
   "06f2a471c549be90": "Cette route de terminal nécessite un fil et un espace de travail actifs.",
   "1a7617a039b685ae": ["Fermer le terminal « ", ["label"], " » ?"],
   "6d38a02add68cecc": "Cela arrête le processus en cours et efface son historique.",
-  "423bf0fb5c489b8d": "Confirmer",
   "52b7ac343f4aa5c7": "Impossible de fermer le terminal",
   "69b4919df47f81df": "Vérifiez la connexion et réessayez.",
   "b3fa1369256921f6": "Terminal indisponible",
@@ -11381,6 +11628,9 @@
   "22061afc7cad5f74": "Adresse de la page ouverte par votre navigateur",
   "08ace06c89b1257e": "Terminer la connexion",
   "8aecbd38f1facf71": "Autorisez l’accès dans votre navigateur. Il ouvre ensuite une page qui peut ne pas se charger : copiez l’adresse de cette page et collez-la ici.",
+  "92f054f38fa2f11d": "Annuler l’enregistrement en mémoire",
+  "eb2762ced90b31fa": "Annulé",
+  "f510356291976f4f": "Annuler",
   "84b2622c626d0b01": "Travail des sous-agents",
   "91d4bb5c268624f3": "Actualiser",
   "4740c38b2edd194d": "Lecture seule. Ces sous-agents ne peuvent pas recevoir de messages.",
@@ -13279,7 +13529,6 @@
   "4bc26e3e2f357d11": [["size"], " Gio"],
   "288deff2475e5b17": ["Gestionnaires de tickets · ", ["environment"]],
   "a7c420e54506ca34": "Gestionnaires de tickets",
-  "4a2528bddfc4b083": "La requête a échoué.",
   "0fa47bab705b125d": "Enregistré. Saisissez une nouvelle valeur pour la remplacer",
   "dfee3fb99d0ae924": "En créer un",
   "c692c133fd042255": "Déconnecter",

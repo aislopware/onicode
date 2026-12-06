@@ -37,6 +37,7 @@ import {
 import { graphemeCeil, graphemeFloor } from "@onicode/shared/String";
 import { threadSearchPullRequests } from "@onicode/shared/threadPullRequests";
 import {
+  hiddenThreadCondition,
   unaccentedMessageSearchText,
   indexedMessageCondition,
   MARKDOWN_LINK,
@@ -392,6 +393,31 @@ export interface ThreadSearchHit {
   readonly messageCreatedAt?: string | null;
 }
 
+/** A past thread that mentions what memory recall was asked for. */
+export interface ThreadRecallHit {
+  readonly threadId: ThreadId;
+  readonly projectId: ProjectId;
+  readonly title: string;
+  readonly source: OrchestrationThreadSearchSource;
+  readonly snippet: string;
+  readonly messageCreatedAt: string | null;
+  /** Archived, or a subagent, delegated, side-chat or workflow-step thread. */
+  readonly hidden: boolean;
+}
+
+// Recall reads every message of the newest hidden threads, so it stops at these many threads.
+const RECALL_HIDDEN_THREAD_LIMIT = 300;
+const RECALL_MAX_WORDS = 8;
+
+const RecallRow = Schema.Struct({
+  threadId: ThreadId,
+  projectId: ProjectId,
+  title: Schema.String,
+  source: OrchestrationThreadSearchSource,
+  text: Schema.String,
+  messageCreatedAt: Schema.NullOr(Schema.String),
+});
+
 export class ThreadSearch extends Context.Service<
   ThreadSearch,
   {
@@ -420,6 +446,15 @@ export class ThreadSearch extends Context.Service<
       readonly environmentLabel?: string | undefined;
       readonly messageThreadIds: ReadonlyArray<ThreadId>;
     }) => Effect.Effect<ReadonlyArray<ThreadId>, ThreadSearchError>;
+    /**
+     * Memory recall: message matches in `projectIds`, including the archived, subagent and
+     * delegated threads thread search leaves out, which the message index never holds.
+     */
+    readonly recall: (input: {
+      readonly query: string;
+      readonly projectIds: ReadonlyArray<ProjectId>;
+      readonly limit: number;
+    }) => Effect.Effect<ReadonlyArray<ThreadRecallHit>, ThreadSearchError>;
   }
 >()("onicode/orchestration-v2/ThreadSearch") {}
 
@@ -557,6 +592,57 @@ export const make = Effect.gen(function* () {
         AND json_extract(threads.payload_json, '$.settledAt') < ${before}
         AND (${projectIds} IS NULL
           OR threads.project_id IN (SELECT value FROM json_each(${projectIds})))
+    `,
+  });
+
+  const threadTitles = SqlSchema.findAll({
+    Request: Schema.Struct({ threadIds: TokenList }),
+    Result: Schema.Struct({ threadId: ThreadId, title: Schema.String }),
+    execute: ({ threadIds }) => sql`
+      SELECT threads.thread_id AS "threadId", threads.title AS title
+      FROM orchestration_v2_projection_threads AS threads
+      WHERE threads.thread_id IN (SELECT value FROM json_each(${threadIds}))
+    `,
+  });
+
+  const hiddenMessageHits = SqlSchema.findAll({
+    Request: Schema.Struct({ projectIds: TokenList, words: TokenList, hitLimit: Schema.Number }),
+    Result: RecallRow,
+    execute: ({ projectIds, words, hitLimit }) => sql`
+      WITH hidden AS MATERIALIZED (
+        SELECT threads.thread_id, threads.project_id, threads.title
+        FROM orchestration_v2_projection_threads AS threads
+        WHERE threads.project_id IN (SELECT value FROM json_each(${projectIds}))
+          AND ${hiddenThreadCondition(sql, "threads")}
+        ORDER BY threads.updated_at DESC
+        LIMIT ${RECALL_HIDDEN_THREAD_LIMIT}
+      )
+      SELECT
+        messages.thread_id AS "threadId",
+        hidden.project_id AS "projectId",
+        hidden.title AS title,
+        messages.role AS source,
+        json_extract(messages.payload_json, '$.text') AS text,
+        messages.created_at AS "messageCreatedAt"
+      FROM hidden
+      INNER JOIN orchestration_v2_projection_messages AS messages
+        ON messages.thread_id = hidden.thread_id
+      WHERE messages.streaming = 0
+        AND json_valid(messages.payload_json)
+        AND json_type(messages.payload_json, '$.text') = 'text'
+        AND (
+          messages.role = 'assistant'
+          OR (
+            messages.role = 'user'
+            AND COALESCE(json_extract(messages.payload_json, '$.createdBy'), 'user') = 'user'
+          )
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM json_each(${words}) AS word
+          WHERE instr(lower(json_extract(messages.payload_json, '$.text')), word.value) = 0
+        )
+      ORDER BY messages.created_at DESC
+      LIMIT ${hitLimit}
     `,
   });
 
@@ -859,7 +945,66 @@ export const make = Effect.gen(function* () {
     return [...titleIds, ...messageCandidates.filter((id) => older.has(id))];
   });
 
-  return ThreadSearch.of({ search, searchThreads, searchOlderSettled });
+  const recall: ThreadSearch["Service"]["recall"] = Effect.fn("ThreadSearch.recall")(function* ({
+    query,
+    projectIds,
+    limit,
+  }) {
+    if (projectIds.length === 0) return [];
+    const { matches } = yield* searchMessages({ query, limit, projectIds, picks: false });
+    const titles =
+      matches.length === 0
+        ? new Map<ThreadId, string>()
+        : new Map(
+            (yield* read(threadTitles({ threadIds: matches.map((match) => match.threadId) }))).map(
+              (row) => [row.threadId, row.title] as const,
+            ),
+          );
+    const indexed: ThreadRecallHit[] = matches.map((match) => ({
+      threadId: match.threadId,
+      projectId: match.projectId,
+      title: titles.get(match.threadId) ?? "",
+      source: match.source,
+      snippet: match.snippet,
+      messageCreatedAt: match.messageCreatedAt ?? null,
+      hidden: false,
+    }));
+    const words = [
+      ...new Set(
+        query
+          .toLowerCase()
+          .split(/\s+/)
+          .filter((word) => word.length >= 2),
+      ),
+    ].slice(0, RECALL_MAX_WORDS);
+    const rows =
+      words.length === 0
+        ? []
+        : yield* read(
+            hiddenMessageHits({ projectIds: [...projectIds], words, hitLimit: limit * 4 }),
+          );
+    // The newest matching message of each hidden thread.
+    const hidden = new Map<ThreadId, ThreadRecallHit>();
+    for (const row of rows) {
+      if (hidden.has(row.threadId)) continue;
+      const lower = row.text.toLowerCase();
+      const offset = Math.max(0, Math.min(...words.map((word) => lower.indexOf(word))));
+      hidden.set(row.threadId, {
+        threadId: row.threadId,
+        projectId: row.projectId,
+        title: row.title,
+        source: row.source,
+        snippet: buildSearchSnippet(row.text, offset),
+        messageCreatedAt: row.messageCreatedAt,
+        hidden: true,
+      });
+    }
+    // Hidden threads keep up to half the slots, so a busy project's live threads cannot hide them.
+    const hiddenHits = [...hidden.values()].slice(0, Math.ceil(limit / 2));
+    return [...indexed.slice(0, limit - hiddenHits.length), ...hiddenHits];
+  });
+
+  return ThreadSearch.of({ search, searchThreads, searchOlderSettled, recall });
 });
 
 export const layer = Layer.effect(ThreadSearch, make);

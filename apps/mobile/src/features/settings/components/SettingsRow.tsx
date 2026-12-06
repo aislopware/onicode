@@ -1,4 +1,4 @@
-import { useNavigation, useRoute } from "@react-navigation/native";
+import { CommonActions, useNavigation, useRoute } from "@react-navigation/native";
 import { use, type ComponentProps } from "react";
 import { Platform } from "react-native";
 
@@ -36,9 +36,8 @@ export function SettingsRow(props: {
   const onPress = () => {
     if (props.target) {
       if (inList) openSettings(navigation, props.target);
-      // The only target that takes params; the rest navigate as one union.
-      else if (props.target === "SettingsInstructions") navigation.navigate(props.target);
-      else navigation.navigate(props.target);
+      // Every target takes no params; a typed navigate stops relating unions past 25 routes.
+      else navigation.dispatch(CommonActions.navigate(props.target));
     } else {
       props.onPress?.();
     }

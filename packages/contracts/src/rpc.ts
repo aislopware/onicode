@@ -532,6 +532,22 @@ import {
   ScheduledTaskUpsertInput,
   ScheduledTaskMutationResult,
 } from "./scheduledTask.ts";
+import {
+  MemoryConfirmInput,
+  MemoryError,
+  MemoryListInput,
+  MemoryListResult,
+  MemoryMutationResult,
+  MemoryNoteRef,
+  MemoryPromoteInput,
+  MemoryReadInput,
+  MemoryReadResult,
+  MemoryRestoreInput,
+  MemorySetConsolidationInput,
+  MemorySetConsolidationResult,
+  MemoryUndoInput,
+  MemoryWriteInput,
+} from "./memory.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import {
   AgentSignInAnswerInput,
@@ -786,6 +802,17 @@ export const WS_METHODS = {
   agentTokensIssue: "agentTokens.issue",
   scheduledTasksListWebhookDeliveries: "scheduledTasks.listWebhookDeliveries",
   scheduledTasksGetWebhookDelivery: "scheduledTasks.getWebhookDelivery",
+
+  memoryList: "memory.list",
+  memoryRead: "memory.read",
+  memoryWrite: "memory.write",
+  memoryDelete: "memory.delete",
+  memoryRestore: "memory.restore",
+  memoryUndo: "memory.undo",
+  memoryPurge: "memory.purge",
+  memoryConfirm: "memory.confirm",
+  memoryPromote: "memory.promote",
+  memorySetConsolidation: "memory.setConsolidation",
 
   pullRequestsList: "pullRequests.list",
   pullRequestsListStats: "pullRequests.listStats",
@@ -2883,6 +2910,44 @@ const WsScheduledTasksRotateWebhookTokenRpc = Rpc.make(
   },
 );
 
+const memoryRpc = <const Tag extends string, P extends Schema.Top, S extends Schema.Top>(
+  tag: Tag,
+  payload: P,
+  success: S,
+) =>
+  Rpc.make(tag, {
+    payload,
+    success,
+    error: Schema.Union([MemoryError, EnvironmentAuthorizationError]),
+  });
+
+const WsMemoryListRpc = memoryRpc(WS_METHODS.memoryList, MemoryListInput, MemoryListResult);
+const WsMemoryReadRpc = memoryRpc(WS_METHODS.memoryRead, MemoryReadInput, MemoryReadResult);
+const WsMemoryWriteRpc = memoryRpc(WS_METHODS.memoryWrite, MemoryWriteInput, MemoryMutationResult);
+const WsMemoryDeleteRpc = memoryRpc(WS_METHODS.memoryDelete, MemoryNoteRef, MemoryMutationResult);
+const WsMemoryRestoreRpc = memoryRpc(
+  WS_METHODS.memoryRestore,
+  MemoryRestoreInput,
+  MemoryMutationResult,
+);
+const WsMemoryUndoRpc = memoryRpc(WS_METHODS.memoryUndo, MemoryUndoInput, MemoryMutationResult);
+const WsMemoryPurgeRpc = memoryRpc(WS_METHODS.memoryPurge, MemoryNoteRef, MemoryMutationResult);
+const WsMemoryConfirmRpc = memoryRpc(
+  WS_METHODS.memoryConfirm,
+  MemoryConfirmInput,
+  MemoryMutationResult,
+);
+const WsMemoryPromoteRpc = memoryRpc(
+  WS_METHODS.memoryPromote,
+  MemoryPromoteInput,
+  MemoryMutationResult,
+);
+const WsMemorySetConsolidationRpc = memoryRpc(
+  WS_METHODS.memorySetConsolidation,
+  MemorySetConsolidationInput,
+  MemorySetConsolidationResult,
+);
+
 const WsPublicAccessSubscribeStatusRpc = Rpc.make(WS_METHODS.publicAccessSubscribeStatus, {
   payload: Schema.Struct({}),
   success: PublicAccessStatus,
@@ -3081,6 +3146,16 @@ export const WsRpcGroup = RpcGroup.make(
   WsSecretsAnswerRequestRpc,
   WsScheduledTasksListWebhookDeliveriesRpc,
   WsScheduledTasksGetWebhookDeliveryRpc,
+  WsMemoryListRpc,
+  WsMemoryReadRpc,
+  WsMemoryWriteRpc,
+  WsMemoryDeleteRpc,
+  WsMemoryRestoreRpc,
+  WsMemoryUndoRpc,
+  WsMemoryPurgeRpc,
+  WsMemoryConfirmRpc,
+  WsMemoryPromoteRpc,
+  WsMemorySetConsolidationRpc,
   WsServerReportClientActivityRpc,
   WsPullRequestsListRpc,
   WsPullRequestsListStatsRpc,

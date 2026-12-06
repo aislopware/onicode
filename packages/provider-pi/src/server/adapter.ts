@@ -54,6 +54,7 @@ import { parsePiCompactCommand, type PiCompactCommand } from "./commands.ts";
 import { mergeProviderInstanceEnvironment } from "@onicode/provider-core/server/instanceEnvironment";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
+import { makeAppContextPrefix } from "@onicode/provider-core/server/appContextPrefix";
 import * as ProviderContinuationRequests from "@onicode/provider-core/server/ProviderContinuationRequests";
 import {
   ProviderAdapterDriverCreateError,
@@ -3416,6 +3417,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         }
       });
 
+      const appNotes = makeAppContextPrefix();
       const resolvePromptPayload = Effect.fnUntraced(function* (
         text: string,
         attachments: ReadonlyArray<ChatAttachment>,
@@ -3659,16 +3661,21 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                     kind: "turn_start",
                   });
                 } else if (payload !== null) {
+                  // Notes ahead of a leading slash command would stop Pi expanding it.
+                  const notes = activeTurn.promptMayBeCommandOnly
+                    ? undefined
+                    : appNotes.take(state.providerThread.id, turnInput.appContext);
                   yield* sendPrompt({
                     providerTurnId: providerTurn.id,
                     kind: "turn_start",
                     record: {
                       type: "prompt",
-                      message: payload.message,
+                      message: `${notes?.prefix ?? ""}${payload.message}`,
                       streamingBehavior: "steer",
                       ...(payload.images.length === 0 ? {} : { images: payload.images }),
                     },
                   });
+                  notes?.commit();
                 }
                 yield* emit({
                   type: "provider_turn.updated",

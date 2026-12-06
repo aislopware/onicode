@@ -1,4 +1,4 @@
-import type { RunId, ThreadId, TurnItemId } from "@onicode/contracts";
+import type { ProjectId, RunId, ThreadId, TurnItemId } from "@onicode/contracts";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import * as Context from "effect/Context";
 import * as NodeSqliteClient from "@onicode/shared/nodeSqliteClient";
@@ -12,6 +12,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { ISOLATED_NOTE, PANEL_NOTE } from "../browserUse/BrowserUseService.ts";
 import * as HubExecControl from "../codeMode/HubExecControl.ts";
 import * as UpstreamMcpTypings from "../codeMode/upstream/UpstreamMcpTypings.ts";
+import * as MemoryService from "../memory/MemoryService.ts";
 
 export const MCP_APP_MODEL_CONTEXT_MAX_BYTES = 16 * 1024;
 
@@ -80,11 +81,24 @@ const codeModeBrowserEntry = Effect.fn("McpAppModelContext.codeModeBrowser")(fun
   ];
 });
 
+/**
+ * The project's memory index under one fixed key. Adapters send a key's text again only when it
+ * changes, so the index goes out once and again whenever a note in its scopes changes.
+ */
+const memoryEntry = Effect.fn("McpAppModelContext.memory")(function* (projectId: ProjectId) {
+  const memory = yield* Effect.serviceOption(MemoryService.MemoryService);
+  if (Option.isNone(memory)) return [];
+  return [{ key: MEMORY_APP_CONTEXT_KEY, text: yield* memory.value.indexFor(projectId) }];
+});
+
+const MEMORY_APP_CONTEXT_KEY = "onicode_memory";
+
 /** The run's notes as a provider turn or steer sends them; a failed read sends none. */
 export const forProvider = Effect.fn("McpAppModelContext.forProvider")(function* (
   modelContext: McpAppModelContext["Service"],
   threadId: ThreadId,
   runId: RunId,
+  projectId: ProjectId | undefined,
 ) {
   const entries = yield* modelContext
     .forThread(threadId, runId)
@@ -105,7 +119,10 @@ export const forProvider = Effect.fn("McpAppModelContext.forProvider")(function*
       updatedAt: entry.updatedAt,
     }),
   );
-  const browser = yield* codeModeBrowserEntry(threadId);
+  const browser = [
+    ...(projectId === undefined ? [] : yield* memoryEntry(projectId)),
+    ...(yield* codeModeBrowserEntry(threadId)),
+  ];
   const execs = yield* Effect.serviceOption(HubExecControl.HubExecControl);
   const journal = Option.isSome(execs) ? yield* execs.value.journal(threadId) : undefined;
   const typings = yield* Effect.serviceOption(UpstreamMcpTypings.UpstreamMcpTypings);

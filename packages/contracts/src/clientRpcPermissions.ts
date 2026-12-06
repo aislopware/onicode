@@ -106,6 +106,15 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.scheduledTasksDelete]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksRunNow]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksRotateWebhookToken]: AuthOrchestrationOperateScope,
+  // Notes steer every later agent, as provider settings do; and consolidation schedules a run.
+  [WS_METHODS.memoryWrite]: AuthProvidersManageScope,
+  [WS_METHODS.memoryDelete]: AuthProvidersManageScope,
+  [WS_METHODS.memoryRestore]: AuthProvidersManageScope,
+  [WS_METHODS.memoryUndo]: AuthProvidersManageScope,
+  [WS_METHODS.memoryPurge]: AuthProvidersManageScope,
+  [WS_METHODS.memoryConfirm]: AuthProvidersManageScope,
+  [WS_METHODS.memoryPromote]: AuthProvidersManageScope,
+  [WS_METHODS.memorySetConsolidation]: AuthProvidersManageScope,
   [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: AuthOrchestrationOperateScope,
   // An answer, a resume and a cancel each decide what a run's agents do next.
   [WS_METHODS.workflowsAnswer]: AuthOrchestrationOperateScope,

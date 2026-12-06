@@ -493,10 +493,14 @@ export const layer: Layer.Layer<
               cause: "The persisted steering message or target run is missing.",
             });
           }
+          const shell = yield* projections
+            .getThreadShell(input.threadId)
+            .pipe(Effect.orElseSucceed(() => null));
           const appContext = yield* McpAppModelContext.forProvider(
             mcpAppModelContext,
             input.threadId,
             run.id,
+            shell?.projectId,
           );
           // The reactor cancels only a queued wake; one steered here can be answered first.
           // Read last: an answer that commits while the offer is prepared still stops it.

@@ -35,10 +35,13 @@ describe("CodeModeMedia", () => {
         (ref) => media.attach(ctx, ref).pipe(Effect.result),
         { concurrency: "unbounded" },
       );
+      // Reads finish in any order, so which attaches win varies; how many may not.
       assert.deepEqual(
-        attached.map((result) => result._tag === "Success" || result.failure.code),
+        attached
+          .map((result) => (result._tag === "Success" ? "attached" : result.failure.code))
+          .toSorted(),
         [
-          ...Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }, () => true),
+          ...Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }, () => "attached"),
           "result_too_large",
           "result_too_large",
         ],

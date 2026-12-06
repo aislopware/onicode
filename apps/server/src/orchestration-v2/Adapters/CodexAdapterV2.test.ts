@@ -3726,6 +3726,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               "tools.update_plan.enabled": true,
               mcp_optional_startup_grace_ms: 10_000,
               "features.concurrent_reasoning_summaries": true,
+              "features.memories": false,
               "shell_environment_policy.set.ONICODE_THREAD_ID": `thread-${scenario}`,
               // Onicode is the only MCP path: config.toml's servers are off in its sessions.
               "mcp_servers.envprobe.enabled": false,

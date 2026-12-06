@@ -1449,6 +1449,106 @@
       }
     ]
   ],
+  "d22b0b6e4321403e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Guardó ", ["count"], " nota de memoria"],
+        "other": ["Guardó ", ["count"], " notas de memoria"]
+      }
+    ]
+  ],
+  "92ed46172789cd9b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó guardar ", ["count"], " nota de memoria"],
+        "other": ["Intentó guardar ", ["count"], " notas de memoria"]
+      }
+    ]
+  ],
+  "6ccac1fcd0ed7cf5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Actualizó ", ["count"], " nota de memoria"],
+        "other": ["Actualizó ", ["count"], " notas de memoria"]
+      }
+    ]
+  ],
+  "1ae8a09efe5f820e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó actualizar ", ["count"], " nota de memoria"],
+        "other": ["Intentó actualizar ", ["count"], " notas de memoria"]
+      }
+    ]
+  ],
+  "eace6d35ef8335c8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Eliminó ", ["count"], " nota de memoria"],
+        "other": ["Eliminó ", ["count"], " notas de memoria"]
+      }
+    ]
+  ],
+  "0be3c7e7f5f63f9a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó eliminar ", ["count"], " nota de memoria"],
+        "other": ["Intentó eliminar ", ["count"], " notas de memoria"]
+      }
+    ]
+  ],
+  "d3d5a3c04886d0ca": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Leyó la memoria ", ["count"], " vez"],
+        "other": ["Leyó la memoria ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "43236f227a736cd3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó leer la memoria ", ["count"], " vez"],
+        "other": ["Intentó leer la memoria ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "876cdcc98df3370a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Buscó en la memoria ", ["count"], " vez"],
+        "other": ["Buscó en la memoria ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "580b4ed8d486fd77": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó buscar en la memoria ", ["count"], " vez"],
+        "other": ["Intentó buscar en la memoria ", ["count"], " veces"]
+      }
+    ]
+  ],
   "dabd13e188044e64": [
     [
       "count",
@@ -3387,6 +3487,25 @@
       {
         "one": ["Conectado como ", ["account"], " · ", ["count"], " proyecto vinculado"],
         "other": ["Conectado como ", ["account"], " · ", ["count"], " proyectos vinculados"]
+      }
+    ]
+  ],
+  "3fb44b05d60c58b0": "Sobre ti",
+  "29150f26a842d812": "Comentarios",
+  "ade9e61c4ba82bd0": "Proyecto",
+  "6e35f9ef9bf19209": "Referencia",
+  "48ef7e3e2ce338d9": "Guardada por un agente",
+  "0d948f5e30d3ee93": "Escrita por ti",
+  "c999fb26bb4191ae": "Importada de Claude Code",
+  "c293190e82375800": "Importada de Codex",
+  "b80b9f86f2172c46": "Todos los proyectos",
+  "bcc95f937afe5ba0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Nota de memoria guardada",
+        "other": ["", ["count"], " notas de memoria guardadas"]
       }
     ]
   ],
@@ -5348,6 +5467,76 @@
       }
     ]
   ],
+  "5774c91e6599ae56": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Guardó una nota de memoria",
+        "declined": "Se rechazó guardar una nota de memoria",
+        "failed": "No se pudo guardar una nota de memoria",
+        "inProgress": "Guardando una nota de memoria",
+        "other": "Guardando una nota de memoria",
+        "stopped": "Se dejó de guardar una nota de memoria"
+      }
+    ]
+  ],
+  "f8be3385dde20e77": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Actualizó una nota de memoria",
+        "declined": "Se rechazó actualizar una nota de memoria",
+        "failed": "No se pudo actualizar una nota de memoria",
+        "inProgress": "Actualizando una nota de memoria",
+        "other": "Actualizando una nota de memoria",
+        "stopped": "Se dejó de actualizar una nota de memoria"
+      }
+    ]
+  ],
+  "fa822477cb6fbd65": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Eliminó una nota de memoria",
+        "declined": "Se rechazó eliminar una nota de memoria",
+        "failed": "No se pudo eliminar una nota de memoria",
+        "inProgress": "Eliminando una nota de memoria",
+        "other": "Eliminando una nota de memoria",
+        "stopped": "Se dejó de eliminar una nota de memoria"
+      }
+    ]
+  ],
+  "15727613ea53c912": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Leyó notas de memoria",
+        "declined": "Se rechazó leer notas de memoria",
+        "failed": "No se pudieron leer las notas de memoria",
+        "inProgress": "Leyendo notas de memoria",
+        "other": "Leyendo notas de memoria",
+        "stopped": "Se dejó de leer notas de memoria"
+      }
+    ]
+  ],
+  "8835ae588ec49ff0": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Buscó en la memoria",
+        "declined": "Se rechazó buscar en la memoria",
+        "failed": "No se pudo buscar en la memoria",
+        "inProgress": "Buscando en la memoria",
+        "other": "Buscando en la memoria",
+        "stopped": "Se dejó de buscar en la memoria"
+      }
+    ]
+  ],
   "35b40dd99a4a2512": [
     [
       "status",
@@ -5916,6 +6105,11 @@
   "7f749da297b2a09d": "Bifurcar este hilo",
   "f1e708f4bc1674c2": "Fusionar el contexto del hilo",
   "b8f026420851a65e": "Buscar en el contenido de los hilos",
+  "a69f80f44f598ba5": "Guardar una nota de memoria",
+  "cc6a7e99a6d47faa": "Actualizar una nota de memoria",
+  "e16de98947e66a35": "Eliminar una nota de memoria",
+  "68901b749b37e906": "Leer notas de memoria",
+  "926cd2a9f18c0e54": "Buscar en la memoria",
   "5f92fd5ae0997594": "Leer las transferencias de hilos",
   "51dba0dc3fafe4af": "Organizar un hilo",
   "f2ba3dc4ffb13c1b": "Actualizar los metadatos del hilo de Onicode",
@@ -5951,7 +6145,6 @@
   "49be54dbb30869ff": [["hours"], " h ", ["seconds"], " s"],
   "a0617ef433010e57": "PR",
   "419f0d628cf40808": "Rama",
-  "ade9e61c4ba82bd0": "Proyecto",
   "bbb46141e6b2842e": "ID o enlace",
   "b6696b946a92478c": [["name"], " (configuración, al resolver)"],
   "28876a1af0f91aaf": [["name"], " (configuración)"],
@@ -9917,6 +10110,9 @@
   "2d951e0612bc14d6": "Copiar enlace",
   "880d3e6e7ff86899": "Dirección de la página que abrió tu navegador",
   "e52585cdfcf317cf": "Terminar de iniciar sesión",
+  "92f054f38fa2f11d": "Deshacer el guardado en memoria",
+  "eb2762ced90b31fa": "Deshecho",
+  "f510356291976f4f": "Deshacer",
   "64e950d19d0040cd": "No se pudo renderizar el diagrama.",
   "d10c9348f818220f": "No se pudo cargar el renderizador de diagramas.",
   "a257fdaf5b8d5def": "Expandir diagrama",
@@ -17304,6 +17500,42 @@
   "25a4a012dd886310": "Este nombre ya se usa arriba.",
   "00d8e3b4b0df9b81": "Escribe un valor o quítalo.",
   "5528dc2da8d80128": "Secreto",
+  "d9c879efbd5f1fa0": "Antes de que un agente la sobrescribiera",
+  "8acac05ee01f8915": "Antes de una edición",
+  "08785b4c59814337": "Antes de eliminarse",
+  "8c58981aef178b97": "Antes de una restauración",
+  "935d7f5eefbe0952": "Antes de una importación",
+  "4d833dde8892fc5e": "Antes de confirmarse",
+  "3a3ae2f4f40d974f": "No se pudo cargar la memoria",
+  "d3b85641a996d7ab": ["Abrir la nota eliminada ", ["title"]],
+  "02af1840fb9dcf29": ["Abrir la nota ", ["title"]],
+  "62f2db47f10293ca": "Ordenar la memoria cada noche",
+  "8aee23987f89a680": "Nueva nota",
+  "75de69a1c43caf92": ["¿Eliminar ", ["title"], " para siempre?"],
+  "a9a2220a7676e90e": "Ningún entorno conectado",
+  "2e22fea5e4c74f16": "Conecta un entorno para ver las notas que guardaron sus agentes.",
+  "a363437c94a97dae": "Los agentes guardan aquí notas que ven los hilos posteriores, con cualquier proveedor. Las notas de la memoria de Claude Code y Codex se copian aquí, y su propia memoria queda desactivada en los hilos de Onicode.",
+  "90567527ce7fbc9e": "Guardado en",
+  "e807fee27e5cd426": "Nueva nota",
+  "9c8054771608b879": "Aún no hay notas",
+  "efa663ebbd38bdfd": "Los agentes añaden notas a medida que aprenden tus preferencias y este código.",
+  "d6c8fad26b565faa": "Eliminadas",
+  "115c69de3202f664": "Abrir",
+  "9b0060a7582bddfe": "Confirmada",
+  "15b1f19d9811729d": "Ordenar la memoria cada noche",
+  "f5a8f0b8f2297b72": "Una tarea programada a las 4:00 combina las notas duplicadas y corrige o descarta las obsoletas, con el modelo predeterminado del proyecto.",
+  "3ac8ed47fe50bd34": "Título",
+  "35dfd187a3f73c68": "Tipo",
+  "6c95f544aeab1b7c": "La línea que cada hilo ve en su índice de memoria.",
+  "16062ac4bcd9ab9e": "Nota",
+  "1634284963571239": "Historial",
+  "4fc630d6b2bf647f": "Restaurar",
+  "aba29e77e52bca46": "Eliminar",
+  "9f339ffdddca80ac": "Quitar confirmación",
+  "672e5e7b00d63e8d": "Mover a instrucciones",
+  "4e3fc0fd5484575f": "Añadir nota",
+  "e6c1109fa39e2f8d": "Eliminar para siempre",
+  "1914cc84f43d91eb": "Se eliminarán la nota y todas sus versiones anteriores. Esta acción no se puede deshacer.",
   "cf6dd5eb5d624b4b": "Micrófonos, el preferido primero",
   "77ed3a8ee4c895f3": ["Subir ", ["name"]],
   "efea9381e4240de0": ["Bajar ", ["name"]],
@@ -20843,6 +21075,10 @@
   "59dec694d3e79544": "1password bóveda credenciales clave de api",
   "1530004d22f67c92": "Añadir proveedor de secretos",
   "f1d6eafab620f7a8": "nueva bóveda de 1password op cli cuenta",
+  "32649709cb8bbe90": "notas recordar agentes guardadas preferencias comentarios claude code codex memoria importar",
+  "5a17fb9548c7e5bf": "Notas de memoria eliminadas",
+  "915fb035d2bbc10b": "restaurar revisión historial deshacer eliminar para siempre purgar",
+  "9a4d81660c8f61be": "consolidar combinar duplicadas obsoletas notas tarea programada",
   "3ef2f40a87c9dfca": "Hilos archivados",
   "bdf0ae3b21ae39bf": "restaurar reabrir historial eliminado proyectos",
   "848e3a957d60d93d": "Ponle una etiqueta al host.",
@@ -22005,7 +22241,6 @@
   "e5f0a740f34abf81": "abrir ejecución",
   "b64bad46b0393fcc": "leer la ejecución",
   "8779da9f65deb1b4": "filtrar",
-  "115c69de3202f664": "Abrir",
   "a7cada74ffde72c4": [
     [
       "count",

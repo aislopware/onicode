@@ -757,6 +757,8 @@ export const ClaudeProviderCapabilitiesV2 = {
   },
 } satisfies OrchestrationV2ProviderCapabilities;
 
+const CLAUDE_NATIVE_MEMORY_OFF_ENV = { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } as const;
+
 const CLAUDE_CODE_PRESET_TOOLS = {
   type: "preset",
   preset: "claude_code",
@@ -3056,6 +3058,17 @@ export function makeClaudeQueryOptions(input: {
               : { ENABLE_TOOL_SEARCH: input.toolSearchOverride }),
           },
         } as ClaudeSdkSettings);
+  // Onicode's memory is the one memory in its threads; Claude's notes are imported into it. A
+  // settings file path takes no extra keys, so the env var alone turns it off there.
+  const memoryOffSettings: ClaudeSdkSettings | string =
+    typeof effectiveQuerySettings === "string"
+      ? effectiveQuerySettings
+      : ({
+          ...effectiveQuerySettings,
+          autoMemoryEnabled: false,
+          autoDreamEnabled: false,
+          env: { ...effectiveQuerySettings?.env, ...CLAUDE_NATIVE_MEMORY_OFF_ENV },
+        } as ClaudeSdkSettings);
   const deviceInstructions = input.mcpServers !== undefined && input.deviceToolsAvailable === true;
   const disallowedTools = [
     ...new Set([
@@ -3092,16 +3105,14 @@ export function makeClaudeQueryOptions(input: {
       ? {
           thinking: { type: "adaptive" as const, display: "summarized" as const },
           settings:
-            typeof effectiveQuerySettings === "string"
-              ? effectiveQuerySettings
+            typeof memoryOffSettings === "string"
+              ? memoryOffSettings
               : {
-                  ...effectiveQuerySettings,
+                  ...memoryOffSettings,
                   showThinkingSummaries: true,
                 },
         }
-      : effectiveQuerySettings === undefined
-        ? {}
-        : { settings: effectiveQuerySettings }),
+      : { settings: memoryOffSettings }),
     ...(input.onUserDialog === undefined ? {} : { onUserDialog: input.onUserDialog }),
     ...(input.onElicitation === undefined ? {} : { onElicitation: input.onElicitation }),
     ...(input.supportedDialogKinds === undefined
@@ -3115,6 +3126,7 @@ export function makeClaudeQueryOptions(input: {
       : {
           env: {
             ...input.environment,
+            ...CLAUDE_NATIVE_MEMORY_OFF_ENV,
             // Drops the /loop skill, which drives the scheduling tools disallowed above.
             ...(input.mcpServers === undefined ? {} : { CLAUDE_CODE_DISABLE_CRON: "1" }),
             ...(input.claudeAiMcpServers === false ? { ENABLE_CLAUDEAI_MCP_SERVERS: "false" } : {}),

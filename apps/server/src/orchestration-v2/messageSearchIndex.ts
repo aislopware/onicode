@@ -37,6 +37,10 @@ const excludedThreadSql = (alias: string) => `
 export const searchableThreadCondition = (sql: SqlClient.SqlClient, alias = "threads") =>
   sql.literal(`NOT (${excludedThreadSql(alias)})`);
 
+/** Threads thread search leaves out that still exist: archived, subagent, delegated and the rest. */
+export const hiddenThreadCondition = (sql: SqlClient.SqlClient, alias = "threads") =>
+  sql.literal(`${alias}.deleted_at IS NULL AND (${excludedThreadSql(alias)})`);
+
 /**
  * Exclude attachment placeholders, generated notices, and non-searchable threads
  * (subagents, remote delegates, side chats, workflow steps, departed moves, archived, deleted).

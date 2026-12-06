@@ -1,0 +1,483 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, describe, it } from "@effect/vitest";
+import {
+  type AgentInstructionsScope,
+  DEFAULT_SERVER_SETTINGS,
+  ExecId,
+  type MemoryError,
+  ProviderInstanceId,
+  type ScheduledTaskUpsertInput,
+  MemoryScopeId,
+  ProjectId,
+  ScheduledTaskId,
+  ThreadId,
+  type MemoryNoteType,
+} from "@onicode/contracts";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+
+import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
+import * as InstructionsService from "../instructions/InstructionsService.ts";
+import { MemoryProjects } from "./MemoryProjects.ts";
+import { type MemoryAgent, MemoryService } from "./MemoryService.ts";
+import {
+  make as makeMemoryService,
+  memoryWriteRefusal,
+  scoreNote,
+  screenNoteText,
+  WRITES_PER_TURN,
+} from "./MemoryServiceLive.ts";
+import { GLOBAL_SCOPE, MemoryStore, make as makeStore, repoScope } from "./MemoryStore.ts";
+
+const projectId = ProjectId.make("project-1");
+const threadId = ThreadId.make("thread-1");
+const repo = repoScope("github.com/acme/app");
+const localRepo = repoScope("local:/work/app");
+
+interface Fixture {
+  readonly root: string;
+  readonly claudeDir: string;
+  readonly codexDir: string;
+  /** What the project's repository key is now; a test flips it to simulate a new remote. */
+  scope: MemoryScopeId;
+  readonly promoted: Array<{ readonly scope: AgentInstructionsScope; readonly text: string }>;
+}
+
+const agent = (overrides: Partial<MemoryAgent> = {}): MemoryAgent => ({
+  threadId,
+  projectId,
+  providerInstanceId: "codex",
+  interactionMode: "default",
+  linked: false,
+  workflowRun: false,
+  turnKey: "thread-1:run-1",
+  ...overrides,
+});
+
+const note = (overrides: { name?: string; type?: MemoryNoteType; body?: string } = {}) => ({
+  ...(overrides.name === undefined ? {} : { name: overrides.name }),
+  type: overrides.type ?? ("feedback" as const),
+  title: "Run focused checks",
+  description: "Run vp run check:changed, never repo-wide checks",
+  body: overrides.body ?? "The maintainers asked for focused checks only.",
+});
+
+const withMemory = <A, E>(
+  body: (
+    fixture: Fixture,
+  ) => Effect.Effect<A, E, MemoryService | MemoryStore | FileSystem.FileSystem | Path.Path>,
+) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "memory-test-" });
+    const fixture: Fixture = {
+      root,
+      claudeDir: path.join(root, "claude", "memory"),
+      codexDir: path.join(root, "codex", "memories"),
+      scope: repo,
+      promoted: [],
+    };
+    const store = yield* makeStore(path.join(root, "memory"));
+    const projects = MemoryProjects.of({
+      scopeOf: (id) =>
+        Effect.succeed(
+          id === projectId
+            ? {
+                projectId,
+                scope: fixture.scope,
+                label: "acme/app",
+                workspaceRoot: "/work/app",
+                localScope: localRepo,
+              }
+            : undefined,
+        ),
+      all: Effect.sync(() => [
+        {
+          projectId,
+          scope: fixture.scope,
+          label: "acme/app",
+          workspaceRoot: "/work/app",
+          localScope: localRepo,
+        },
+      ]),
+      claudeMemoryDirectory: () => Effect.succeed(fixture.claudeDir),
+      codexMemoryDirectory: Effect.succeed(fixture.codexDir),
+    });
+    const instructions = Layer.mock(InstructionsService.InstructionsService)({
+      append: (input) =>
+        Effect.sync(() => {
+          fixture.promoted.push(input);
+          return {
+            entry: {
+              scope: input.scope,
+              text: input.text,
+              updatedAt: null,
+              bytes: input.text.length,
+            },
+            oversized: false,
+          };
+        }),
+    });
+    const services = Layer.mergeAll(
+      Layer.succeed(MemoryStore, store),
+      Layer.succeed(MemoryProjects, projects),
+      instructions,
+    );
+    const service = yield* makeMemoryService.pipe(Effect.provide(services));
+    const run = body(fixture).pipe(
+      Effect.provideService(MemoryService, service),
+      Effect.provideService(MemoryStore, store),
+    );
+    return yield* run;
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
+
+const writeFile = (file: string, contents: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+    yield* fs.writeFileString(file, contents);
+  });
+
+describe("memoryWriteRefusal", () => {
+  const consolidation = ScheduledTaskId.make("task-consolidate");
+  it.each([
+    ["an outside client", { threadId: undefined }, true],
+    ["a linked thread", { linked: true }, true],
+    ["plan mode", { interactionMode: "plan" as const }, true],
+    ["a workflow run", { workflowRun: true }, true],
+    ["a scheduled run", { scheduledTaskId: ScheduledTaskId.make("other") }, true],
+    ["the scope's consolidation run", { scheduledTaskId: consolidation }, false],
+    ["a subagent's default thread", {}, false],
+  ])("%s", (_name, overrides, refusedExpected) => {
+    const refusal = memoryWriteRefusal(agent(overrides), consolidation);
+    assert.strictEqual(refusal !== undefined, refusedExpected);
+  });
+});
+
+describe("screenNoteText", () => {
+  it("strips invisible characters and refuses secrets and oversize text", () => {
+    const screened = screenNoteText({
+      title: "Use​ pnpm‮",
+      description: "line one\nline two",
+      body: "ok\u{E0041}",
+    });
+    assert.deepStrictEqual(screened, {
+      title: "Use pnpm",
+      description: "line one line two",
+      body: "ok",
+    });
+    assert.match(
+      String(screenNoteText({ title: "t", description: "d", body: "AKIAIOSFODNN7EXAMPLE" })),
+      /AWS access key/,
+    );
+    assert.match(
+      String(screenNoteText({ title: "t", description: "d", body: "x".repeat(17 * 1024) })),
+      /larger than 16 KB/,
+    );
+  });
+});
+
+describe("scoreNote", () => {
+  it("ranks title over body and needs half the words", () => {
+    const base = { name: "n", title: "Release cadence", description: "", body: "" };
+    assert.isAbove(
+      scoreNote(base, ["release"]),
+      scoreNote({ ...base, title: "x", body: "release" }, ["release"]),
+    );
+    assert.strictEqual(scoreNote(base, ["deploy", "canary", "release"]), 0);
+  });
+});
+
+describe("MemoryService", () => {
+  it.effect("saves in Claude's format, indexes it, and undoes the save", () =>
+    withMemory((fixture) =>
+      Effect.gen(function* () {
+        const memory = yield* MemoryService;
+        const fs = yield* FileSystem.FileSystem;
+        const saved = yield* memory.agentSave(agent({ execId: ExecId.make("exec-1") }), note());
+        assert.deepStrictEqual(saved, { scope: repo, name: "run-focused-checks", created: true });
+        const files = yield* fs.readDirectory(`${fixture.root}/memory/repos`);
+        const file = yield* fs.readFileString(
+          `${fixture.root}/memory/repos/${files[0]}/run-focused-checks.md`,
+        );
+        assert.match(file, /^---\nname: run-focused-checks\ndescription: Run vp run/);
+        assert.match(
+          file,
+          /metadata:\n {2}type: feedback\n {2}title: Run focused checks\n {2}writer: agent/,
+        );
+        assert.match(file, /origin_thread: thread-1/);
+        // A delete is no save: the script's row offers no Undo for it.
+        const exec = agent({ execId: ExecId.make("exec-1") });
+        yield* memory.agentSave(exec, { ...note({ name: "scratch" }), scope: "global" });
+        yield* memory.agentDelete(exec, { name: "scratch", scope: "global" });
+        assert.deepStrictEqual(
+          (yield* memory.takeExecWrites(ExecId.make("exec-1"))).map((write) => write.name),
+          ["run-focused-checks", "scratch"],
+        );
+        assert.deepStrictEqual(yield* memory.takeExecWrites(ExecId.make("exec-1")), []);
+
+        const index = yield* memory.indexFor(projectId);
+        assert.include(index, "[Run focused checks](run-focused-checks.md) (feedback)");
+        assert.include(index, "`user` and `feedback` notes record the user's preferences");
+
+        yield* memory.undo({ scope: repo, name: "run-focused-checks" });
+        const list = yield* memory.list;
+        const scope = list.scopes.find((entry) => entry.scope === repo);
+        assert.deepStrictEqual(scope?.notes, []);
+        assert.deepStrictEqual(
+          scope?.deleted.map((entry) => entry.name),
+          ["run-focused-checks"],
+        );
+      }),
+    ),
+  );
+
+  it.effect("keeps revisions, restores one, and purges every trace", () =>
+    withMemory(() =>
+      Effect.gen(function* () {
+        const memory = yield* MemoryService;
+        yield* memory.agentSave(agent(), note({ name: "checks" }));
+        const updated = yield* memory.agentUpdate(agent(), {
+          name: "checks",
+          body: "Run only the tests beside the change.",
+        });
+        assert.isString(updated.revisionId);
+        const read = yield* memory.read({ scope: repo, name: "checks" });
+        assert.strictEqual(read.note.body, "Run only the tests beside the change.");
+        assert.deepStrictEqual(
+          read.revisions.map((revision) => revision.op),
+          ["update"],
+        );
+        yield* memory.undo({ scope: repo, name: "checks", revisionId: updated.revisionId });
+        assert.strictEqual(
+          (yield* memory.read({ scope: repo, name: "checks" })).note.body,
+          "The maintainers asked for focused checks only.",
+        );
+        yield* memory.purge({ scope: repo, name: "checks" });
+        const gone = yield* Effect.exit(memory.read({ scope: repo, name: "checks" }));
+        assert.isTrue(Exit.isFailure(gone));
+        const list = yield* memory.list;
+        assert.deepStrictEqual(list.scopes.find((entry) => entry.scope === repo)?.deleted, []);
+      }),
+    ),
+  );
+
+  it.effect("refuses gated writers, secrets, duplicates and the per-turn excess", () =>
+    withMemory(() =>
+      Effect.gen(function* () {
+        const memory = yield* MemoryService;
+        const code = <A>(effect: Effect.Effect<A, MemoryError>) =>
+          effect.pipe(
+            Effect.flip,
+            Effect.map((error) => error.code),
+          );
+        assert.strictEqual(
+          yield* code(memory.agentSave(agent({ interactionMode: "plan" }), note())),
+          "refused",
+        );
+        assert.strictEqual(
+          yield* code(memory.agentSave(agent({ threadId: undefined }), note())),
+          "refused",
+        );
+        assert.strictEqual(
+          yield* code(memory.agentSave(agent(), note({ body: "token ghp_" + "a".repeat(36) }))),
+          "invalid",
+        );
+        yield* memory.agentSave(agent(), note({ name: "first" }));
+        assert.strictEqual(
+          yield* code(memory.agentSave(agent(), note({ name: "first" }))),
+          "conflict",
+        );
+        for (let index = 2; index <= WRITES_PER_TURN; index++) {
+          yield* memory.agentSave(agent(), note({ name: `note-${index}` }));
+        }
+        assert.strictEqual(
+          yield* code(memory.agentSave(agent(), note({ name: "one-more" }))),
+          "limit",
+        );
+        // The next turn starts with a fresh count.
+        yield* memory.agentSave(agent({ turnKey: "thread-1:run-2" }), note({ name: "one-more" }));
+      }),
+    ),
+  );
+
+  it.effect(
+    "imports Claude Code's notes once, keeps the source, and never brings a deleted one back",
+    () =>
+      withMemory((fixture) =>
+        Effect.gen(function* () {
+          const memory = yield* MemoryService;
+          const fs = yield* FileSystem.FileSystem;
+          yield* writeFile(
+            `${fixture.claudeDir}/MEMORY.md`,
+            "# Memory\n- [Review model](review-model.md): one Opus reviewer\n",
+          );
+          yield* writeFile(
+            `${fixture.claudeDir}/review-model.md`,
+            "---\nname: review-model\ndescription: One Opus reviewer\nmetadata:\n  type: feedback\n---\n\nUse one Opus reviewer.\n",
+          );
+          const index = yield* memory.indexFor(projectId);
+          assert.include(index, "[review-model](review-model.md) (feedback): One Opus reviewer");
+          const copy = yield* memory.read({ scope: repo, name: "review-model" });
+          assert.strictEqual(copy.note.writer, "import:claude");
+          assert.strictEqual(copy.note.body, "Use one Opus reviewer.");
+          assert.deepStrictEqual(
+            copy.revisions.map((revision) => revision.op),
+            [],
+          );
+          const found = yield* memory.agentSearch(agent(), { query: "opus reviewer" });
+          assert.deepStrictEqual(
+            found.notes.map((hit) => [hit.scope, hit.name]),
+            [[repo, "review-model"]],
+          );
+
+          yield* memory.remove({ scope: repo, name: "review-model" });
+          yield* writeFile(
+            `${fixture.claudeDir}/release-day.md`,
+            "---\nname: release-day\ndescription: Releases ship on Tuesday\nmetadata:\n  type: project\n---\n\nTuesday.\n",
+          );
+          const after = yield* memory.list;
+          assert.deepStrictEqual(
+            after.scopes.find((entry) => entry.scope === repo)?.notes.map((note) => note.name),
+            ["release-day"],
+          );
+          assert.include(
+            yield* fs.readFileString(`${fixture.claudeDir}/review-model.md`),
+            "Use one Opus reviewer.",
+          );
+        }),
+      ),
+  );
+
+  it.effect("imports Codex memories into the global scope, without its raw extractions", () =>
+    withMemory((fixture) =>
+      Effect.gen(function* () {
+        const memory = yield* MemoryService;
+        yield* writeFile(
+          `${fixture.codexDir}/memory_summary.md`,
+          "# Summary\nPrefers small diffs.\n",
+        );
+        yield* writeFile(`${fixture.codexDir}/raw_memories.md`, "raw\n");
+        yield* memory.indexFor(projectId);
+        const global = (yield* memory.list).scopes.find((entry) => entry.scope === GLOBAL_SCOPE);
+        assert.deepStrictEqual(
+          global?.notes.map((note) => [note.name, note.description, note.writer]),
+          [["codex-memory-summary", "Prefers small diffs.", "import:codex"]],
+        );
+      }),
+    ),
+  );
+
+  it.effect("moves a repository's notes when it gains a remote", () =>
+    withMemory((fixture) =>
+      Effect.gen(function* () {
+        const memory = yield* MemoryService;
+        fixture.scope = localRepo;
+        yield* memory.agentSave(agent(), note({ name: "local-note" }));
+        fixture.scope = repo;
+        const read = yield* memory.agentRead(agent(), { names: ["local-note"] });
+        assert.deepStrictEqual(
+          read.notes.map((entry) => [entry.scope, entry.name]),
+          [[repo, "local-note"]],
+        );
+      }),
+    ),
+  );
+
+  it.effect("promotes a confirmed note into instructions and removes the note", () =>
+    withMemory((fixture) =>
+      Effect.gen(function* () {
+        const memory = yield* MemoryService;
+        yield* memory.write({ scope: GLOBAL_SCOPE, ...note(), title: "Terse replies" });
+        const listed = yield* memory.list;
+        assert.isTrue(listed.promoteAvailable);
+        assert.isTrue(
+          listed.scopes.find((entry) => entry.scope === GLOBAL_SCOPE)?.notes[0]?.confirmed,
+        );
+        yield* memory.promote({ scope: GLOBAL_SCOPE, name: "terse-replies" });
+        assert.deepStrictEqual(fixture.promoted, [
+          {
+            scope: { type: "environment" },
+            text: "Run vp run check:changed, never repo-wide checks\nThe maintainers asked for focused checks only.",
+          },
+        ]);
+        const after = yield* memory.read({ scope: GLOBAL_SCOPE, name: "terse-replies" });
+        assert.isFalse(after.live);
+      }),
+    ),
+  );
+
+  it.effect(
+    "schedules one nightly consolidation per repository on the project's default model, and removes it",
+    () =>
+      withMemory(() =>
+        Effect.gen(function* () {
+          const memory = yield* MemoryService;
+          const upserts: Array<ScheduledTaskUpsertInput> = [];
+          const deleted: Array<string> = [];
+          const model = { instanceId: ProviderInstanceId.make("claude"), model: "haiku" };
+          const tasks = Layer.mock(ScheduledTaskService)({
+            upsert: (input) =>
+              Effect.sync(() => {
+                upserts.push(input);
+                return { task: { id: input.id ?? ScheduledTaskId.make("task-1") } } as never;
+              }),
+            delete: (input) =>
+              Effect.sync(() => {
+                deleted.push(input.id);
+                return {} as never;
+              }),
+          });
+          const settings = (defaultModelSelection: typeof model | null) =>
+            Layer.mock(ServerSettingsService)({
+              getSettings: Effect.succeed({ ...DEFAULT_SERVER_SETTINGS, defaultModelSelection }),
+            });
+
+          const refused = yield* memory
+            .setConsolidation({ projectId, enabled: true })
+            .pipe(Effect.provide(Layer.merge(tasks, settings(null))), Effect.flip);
+          assert.strictEqual(refused.code, "invalid");
+
+          const on = yield* memory
+            .setConsolidation({ projectId, enabled: true })
+            .pipe(Effect.provide(Layer.merge(tasks, settings(model))));
+          assert.deepStrictEqual(on, {
+            scope: repo,
+            scheduledTaskId: ScheduledTaskId.make("task-1"),
+          });
+          yield* memory
+            .setConsolidation({ projectId, enabled: true })
+            .pipe(Effect.provide(Layer.merge(tasks, settings(model))));
+          const nightly = { type: "fixed_time", timeOfDay: "04:00" } as const;
+          assert.deepStrictEqual(
+            upserts.map(({ id, modelSelection, schedule }) => ({ id, modelSelection, schedule })),
+            [
+              { id: undefined, modelSelection: model, schedule: nightly },
+              { id: ScheduledTaskId.make("task-1"), modelSelection: model, schedule: nightly },
+            ],
+          );
+          const listed = yield* memory.list;
+          assert.strictEqual(
+            listed.scopes.find((entry) => entry.scope === repo)?.consolidationTaskId,
+            "task-1",
+          );
+
+          const off = yield* memory
+            .setConsolidation({ projectId, enabled: false })
+            .pipe(Effect.provide(Layer.merge(tasks, settings(model))));
+          assert.deepStrictEqual(off, { scope: repo, scheduledTaskId: null });
+          assert.deepStrictEqual(deleted, ["task-1"]);
+          const after = yield* memory.list;
+          assert.isUndefined(
+            after.scopes.find((entry) => entry.scope === repo)?.consolidationTaskId,
+          );
+        }),
+      ),
+  );
+});

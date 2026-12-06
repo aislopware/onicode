@@ -24,6 +24,7 @@ import * as Schema from "effect/Schema";
 import { McpSchema } from "effect/ai";
 
 import * as McpClientInput from "../mcp/McpClientInput.ts";
+import { MemoryService } from "../memory/MemoryService.ts";
 import type { McpThreadInvocationScope } from "../mcp/McpInvocationContext.ts";
 import { pushHooksQuestion } from "../mcp/toolkits/pullRequests/pushTarget.ts";
 import { ClaudeRuleCache } from "../orchestration-v2/Adapters/ClaudeRuleCache.ts";
@@ -191,10 +192,22 @@ const make = Effect.gen(function* () {
     CodeModeMedia.CodeModeMedia | CodeModeSpills.CodeModeSpills
   >();
   const media = yield* CodeModeMedia.CodeModeMedia;
+  const memory = yield* MemoryService;
   const store = yield* CodeModeStateStore;
   const npm = yield* NpmModuleResolver;
   const upstreamTypings = yield* Effect.serviceOption(UpstreamMcpTypings);
   const approvals = yield* Effect.serviceOption(HubApprovalRegistry);
+
+  const memorySaved = (execId: ExecId) =>
+    memory
+      .takeExecWrites(execId)
+      .pipe(
+        Effect.map((writes) =>
+          writes.map(({ scope, name, revisionId }) =>
+            revisionId === undefined ? { scope, name } : { scope, name, revisionId },
+          ),
+        ),
+      );
 
   const off = (message: string) =>
     oniError("unavailable", message, { reason: "code_mode_off", tool: "run_code" });
@@ -537,6 +550,7 @@ const make = Effect.gen(function* () {
       result,
       images,
       journal,
+      memory: yield* memorySaved(ctx.execId),
       ...(state === undefined ? {} : envelopeState(state.prepared, state.committed, result)),
     }).pipe(Effect.provide(resultServices));
   });
@@ -721,6 +735,7 @@ const make = Effect.gen(function* () {
         provider,
         result: { _tag: "Failed", error: executed.failure },
         images: yield* media.finish(execId),
+        memory: yield* memorySaved(execId),
       }).pipe(Effect.provide(resultServices));
     } else if (executed.success.outcome._tag === "Answered") {
       // A background launch or a detach: the result arrives later as the wake.

@@ -103,6 +103,7 @@ import { ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH } from "@onicode
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import { PreviewControlsToolkit } from "../../mcp/toolkits/previewControls/tools.ts";
 import { HtmlToolkit } from "../../mcp/toolkits/html/tools.ts";
+import { MemoryToolkit } from "../../mcp/toolkits/memory/tools.ts";
 import { MessageToolkit } from "../../mcp/toolkits/message/tools.ts";
 import { EnvironmentToolkit } from "../../mcp/toolkits/environment/tools.ts";
 import { ThemeToolkit } from "../../mcp/toolkits/theme/tools.ts";
@@ -538,7 +539,10 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     assert.deepEqual((options.settings as { env?: Record<string, string> }).env, {
       OTHER: "kept",
       ENABLE_TOOL_SEARCH: "true",
+      CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
     });
+    // Onicode's memory replaces Claude's own in its threads.
+    assert.deepInclude(options.settings, { autoMemoryEnabled: false, autoDreamEnabled: false });
   });
 
   it("sends the auto-compact window as the env var Claude Code prefers", () => {
@@ -1015,6 +1019,7 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
       ...Object.values(PreviewControlsToolkit.tools),
       ...Object.values(HtmlToolkit.tools),
       ...Object.values(MessageToolkit.tools),
+      ...Object.values(MemoryToolkit.tools),
     ]
       .filter((tool) => Context.get(tool.annotations, Tool.Readonly))
       .map((tool) => `mcp__onicode__${tool.name}`)
@@ -1144,7 +1149,10 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
       "CronDelete",
       "CronList",
     ]);
-    assert.deepEqual(options.env, { CLAUDE_CODE_DISABLE_CRON: "1" });
+    assert.deepEqual(options.env, {
+      CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+      CLAUDE_CODE_DISABLE_CRON: "1",
+    });
     const withoutOnicodeTools = ClaudeAdapterV2.makeClaudeQueryOptions({
       modelSelection: CLAUDE_TEST_MODEL_SELECTION,
       nativeThreadId: "native-thread-claude-no-mcp",
@@ -1153,7 +1161,7 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
       environment: {},
     });
     assert.isUndefined(withoutOnicodeTools.disallowedTools);
-    assert.deepEqual(withoutOnicodeTools.env, {});
+    assert.deepEqual(withoutOnicodeTools.env, { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" });
     const logged = ClaudeAdapterV2.loggedClaudeQueryOptions(options);
     assert.equal(logged.hasMcpServers, true);
     assert.notInclude(JSON.stringify(logged), "secret-claude-token");
@@ -1168,7 +1176,12 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
       sdkSettings: { env: { ANTHROPIC_API_KEY: "secret-settings-key" } },
     });
     const logged = ClaudeAdapterV2.loggedClaudeQueryOptions(options);
-    assert.deepEqual(logged.settingKeys, ["env", "showThinkingSummaries"]);
+    assert.deepEqual(logged.settingKeys, [
+      "env",
+      "autoMemoryEnabled",
+      "autoDreamEnabled",
+      "showThinkingSummaries",
+    ]);
     assert.notInclude(JSON.stringify(logged), "secret-settings-key");
   });
 });
@@ -17278,7 +17291,12 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                 tools: { type: "preset", preset: "claude_code" },
                 permissionMode: "bypassPermissions",
                 allowDangerouslySkipPermissions: true,
-                settings: { showThinkingSummaries: true },
+                settings: {
+                  autoMemoryEnabled: false,
+                  autoDreamEnabled: false,
+                  env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" },
+                  showThinkingSummaries: true,
+                },
                 sessionId: WAKE_NATIVE_SESSION,
               },
             },

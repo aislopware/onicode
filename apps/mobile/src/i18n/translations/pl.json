@@ -1749,6 +1749,126 @@
       }
     ]
   ],
+  "d22b0b6e4321403e": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Zapisano ", ["count"], " notatki w pamięci"],
+        "many": ["Zapisano ", ["count"], " notatek w pamięci"],
+        "one": ["Zapisano ", ["count"], " notatkę w pamięci"],
+        "other": ["Zapisano ", ["count"], " notatki w pamięci"]
+      }
+    ]
+  ],
+  "92ed46172789cd9b": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano zapisać ", ["count"], " notatki w pamięci"],
+        "many": ["Próbowano zapisać ", ["count"], " notatek w pamięci"],
+        "one": ["Próbowano zapisać ", ["count"], " notatkę w pamięci"],
+        "other": ["Próbowano zapisać ", ["count"], " notatki w pamięci"]
+      }
+    ]
+  ],
+  "6ccac1fcd0ed7cf5": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Zaktualizowano ", ["count"], " notatki w pamięci"],
+        "many": ["Zaktualizowano ", ["count"], " notatek w pamięci"],
+        "one": ["Zaktualizowano ", ["count"], " notatkę w pamięci"],
+        "other": ["Zaktualizowano ", ["count"], " notatki w pamięci"]
+      }
+    ]
+  ],
+  "1ae8a09efe5f820e": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano zaktualizować ", ["count"], " notatki w pamięci"],
+        "many": ["Próbowano zaktualizować ", ["count"], " notatek w pamięci"],
+        "one": ["Próbowano zaktualizować ", ["count"], " notatkę w pamięci"],
+        "other": ["Próbowano zaktualizować ", ["count"], " notatki w pamięci"]
+      }
+    ]
+  ],
+  "eace6d35ef8335c8": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Usunięto ", ["count"], " notatki z pamięci"],
+        "many": ["Usunięto ", ["count"], " notatek z pamięci"],
+        "one": ["Usunięto ", ["count"], " notatkę z pamięci"],
+        "other": ["Usunięto ", ["count"], " notatki z pamięci"]
+      }
+    ]
+  ],
+  "0be3c7e7f5f63f9a": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano usunąć ", ["count"], " notatki z pamięci"],
+        "many": ["Próbowano usunąć ", ["count"], " notatek z pamięci"],
+        "one": ["Próbowano usunąć ", ["count"], " notatkę z pamięci"],
+        "other": ["Próbowano usunąć ", ["count"], " notatki z pamięci"]
+      }
+    ]
+  ],
+  "d3d5a3c04886d0ca": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Odczytano pamięć ", ["count"], " razy"],
+        "many": ["Odczytano pamięć ", ["count"], " razy"],
+        "one": ["Odczytano pamięć ", ["count"], " raz"],
+        "other": ["Odczytano pamięć ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "43236f227a736cd3": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano odczytać pamięć ", ["count"], " razy"],
+        "many": ["Próbowano odczytać pamięć ", ["count"], " razy"],
+        "one": ["Próbowano odczytać pamięć ", ["count"], " raz"],
+        "other": ["Próbowano odczytać pamięć ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "876cdcc98df3370a": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Przeszukano pamięć ", ["count"], " razy"],
+        "many": ["Przeszukano pamięć ", ["count"], " razy"],
+        "one": ["Przeszukano pamięć ", ["count"], " raz"],
+        "other": ["Przeszukano pamięć ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "580b4ed8d486fd77": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano przeszukać pamięć ", ["count"], " razy"],
+        "many": ["Próbowano przeszukać pamięć ", ["count"], " razy"],
+        "one": ["Próbowano przeszukać pamięć ", ["count"], " raz"],
+        "other": ["Próbowano przeszukać pamięć ", ["count"], " razy"]
+      }
+    ]
+  ],
   "dabd13e188044e64": [
     [
       "count",
@@ -4082,6 +4202,27 @@
       }
     ]
   ],
+  "3fb44b05d60c58b0": "O Tobie",
+  "29150f26a842d812": "Uwagi",
+  "ade9e61c4ba82bd0": "Projekt",
+  "6e35f9ef9bf19209": "Odnośnik",
+  "48ef7e3e2ce338d9": "Zapisana przez agenta",
+  "0d948f5e30d3ee93": "Napisana przez Ciebie",
+  "c999fb26bb4191ae": "Zaimportowana z Claude Code",
+  "c293190e82375800": "Zaimportowana z Codex",
+  "b80b9f86f2172c46": "Wszystkie projekty",
+  "bcc95f937afe5ba0": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Zapisano ", ["count"], " notatki w pamięci"],
+        "many": ["Zapisano ", ["count"], " notatek w pamięci"],
+        "one": ["Zapisano ", ["count"], " notatkę w pamięci"],
+        "other": ["Zapisano ", ["count"], " notatki w pamięci"]
+      }
+    ]
+  ],
   "a338ec1b5745c745": [["count"], "s"],
   "416268289fa2ef0f": [["count"], "m"],
   "87bf9917a9349f91": [["hours"], " godz. ", ["minutes"], " min"],
@@ -6074,6 +6215,76 @@
       }
     ]
   ],
+  "5774c91e6599ae56": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Zapisano notatkę w pamięci",
+        "declined": "Odrzucono zapisanie notatki w pamięci",
+        "failed": "Nie udało się zapisać notatki w pamięci",
+        "inProgress": "Zapisywanie notatki w pamięci",
+        "other": "Zapisywanie notatki w pamięci",
+        "stopped": "Zatrzymano zapisywanie notatki w pamięci"
+      }
+    ]
+  ],
+  "f8be3385dde20e77": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Zaktualizowano notatkę w pamięci",
+        "declined": "Odrzucono aktualizację notatki w pamięci",
+        "failed": "Nie udało się zaktualizować notatki w pamięci",
+        "inProgress": "Aktualizowanie notatki w pamięci",
+        "other": "Aktualizowanie notatki w pamięci",
+        "stopped": "Zatrzymano aktualizowanie notatki w pamięci"
+      }
+    ]
+  ],
+  "fa822477cb6fbd65": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Usunięto notatkę z pamięci",
+        "declined": "Odrzucono usunięcie notatki z pamięci",
+        "failed": "Nie udało się usunąć notatki z pamięci",
+        "inProgress": "Usuwanie notatki z pamięci",
+        "other": "Usuwanie notatki z pamięci",
+        "stopped": "Zatrzymano usuwanie notatki z pamięci"
+      }
+    ]
+  ],
+  "15727613ea53c912": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Odczytano notatki z pamięci",
+        "declined": "Odrzucono odczyt notatek z pamięci",
+        "failed": "Nie udało się odczytać notatek z pamięci",
+        "inProgress": "Odczytywanie notatek z pamięci",
+        "other": "Odczytywanie notatek z pamięci",
+        "stopped": "Zatrzymano odczytywanie notatek z pamięci"
+      }
+    ]
+  ],
+  "8835ae588ec49ff0": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Przeszukano pamięć",
+        "declined": "Odrzucono przeszukanie pamięci",
+        "failed": "Nie udało się przeszukać pamięci",
+        "inProgress": "Przeszukiwanie pamięci",
+        "other": "Przeszukiwanie pamięci",
+        "stopped": "Zatrzymano przeszukiwanie pamięci"
+      }
+    ]
+  ],
   "35b40dd99a4a2512": [
     [
       "status",
@@ -6658,6 +6869,11 @@
   "7f749da297b2a09d": "Sforkuj ten wątek",
   "f1e708f4bc1674c2": "Scal kontekst wątku",
   "b8f026420851a65e": "Przeszukaj treść wątku",
+  "a69f80f44f598ba5": "Zapisz notatkę w pamięci",
+  "cc6a7e99a6d47faa": "Zaktualizuj notatkę w pamięci",
+  "e16de98947e66a35": "Usuń notatkę z pamięci",
+  "68901b749b37e906": "Odczytaj notatki z pamięci",
+  "926cd2a9f18c0e54": "Przeszukaj pamięć",
   "5f92fd5ae0997594": "Przeczytaj transfery wątku",
   "51dba0dc3fafe4af": "Zorganizuj wątek",
   "f2ba3dc4ffb13c1b": "Zaktualizuj metadane wątku Onicode",
@@ -6693,7 +6909,6 @@
   "49be54dbb30869ff": [["hours"], " godz. ", ["seconds"], " s"],
   "a0617ef433010e57": "PR",
   "419f0d628cf40808": "Gałąź",
-  "ade9e61c4ba82bd0": "Projekt",
   "bbb46141e6b2842e": "ID lub link",
   "b6696b946a92478c": [["name"], " (konfiguracja, przy dokończeniu)"],
   "28876a1af0f91aaf": [["name"], " (konfiguracja)"],
@@ -6862,6 +7077,8 @@
   "c9fdb65e43b1029c": "Głos",
   "16da8b4d8924a6a2": "Czat",
   "c1d65ff684515b18": "Zaplanowane zadania",
+  "9a7160012020a576": "Pamięć",
+  "7993f585e987a780": "Notatka w pamięci",
   "323911d52a848a99": "Nowe zaplanowane zadanie",
   "e16a5f04ad34bea6": "Edytuj zaplanowane zadanie",
   "53bd5713144c647c": "Gałąź bazowa",
@@ -8810,7 +9027,6 @@
     ]
   ],
   "c4664e872a13bbbb": "Filtruj wątki według środowiska",
-  "b80b9f86f2172c46": "Wszystkie projekty",
   "52df2c66071357de": "Filtruj wątki według projektu",
   "e0b74d6b4e32d3af": "Resetuj filtry wątków",
   "b4ccae094c938f64": "Wątek dokończony",
@@ -9079,6 +9295,7 @@
   "c0a2d58ea50122a3": "Tracker to odrzucił.",
   "255cee0e782b345c": "Nowy wątek w…",
   "03bc8a7318d5c286": "Zarządzaj środowiskami",
+  "7ea34b669956ae45": "Pamięć",
   "6c6f3fe0e66aed59": "Użycie",
   "9a9813c9ac981d18": "Triage zgłoszenia",
   "6c4164f24180e0ec": ["Na ", ["environment"]],
@@ -11192,6 +11409,54 @@
   "10de548c96c85de5": "Klawisz Enter",
   "06cd6b2977eca575": "Dotyczy kompozytora, gdy podłączona jest klawiatura sprzętowa.",
   "2d305326dda2e5da": "Domyślne systemowe",
+  "4a2528bddfc4b083": "Żądanie nie powiodło się.",
+  "0487a7e8af9d650d": "Połącz środowisko, aby zobaczyć jego pamięć.",
+  "88811154ed734369": "Żadne środowiska nie pasują do tych filtrów. Zmień filtr powyżej.",
+  "378c4dc256e5e46a": [["environment"], ": ", ["directory"]],
+  "5d7f88cff012483f": "Pamięć jest jeszcze pusta",
+  "7af52b7d61296d03": "Agenci zapisują notatki, gdy poznają Twoje preferencje i ten kod. Możesz też napisać własną.",
+  "8aee23987f89a680": "Nowa notatka",
+  "62f2db47f10293ca": "Porządkuj pamięć co noc",
+  "733dc90a22ce8d01": "Każdej nocy agent scala zduplikowane notatki oraz poprawia lub usuwa te, które straciły aktualność.",
+  "a223179a7330b897": "Nie udało się zmienić nocnego porządkowania",
+  "5d235619409bedd6": ["Usunięte · ", ["scope"]],
+  "15164e861c8feaa6": "Otwórz usuniętą notatkę, aby ją przywrócić lub usunąć na zawsze.",
+  "a204db1afdee729c": "Potwierdzona",
+  "836ea91e7a814dae": "Nie udało się zapisać notatki",
+  "2502094cd1639ed2": "Nie udało się przywrócić notatki",
+  "24a80b5b89852823": "Usunięte",
+  "bfc2ae6dff306097": "Notatka",
+  "b8280dcc9dac7ca8": "Tytuł",
+  "d6a09e7ed0fbbb2d": "Jedna linia, która mówi agentowi, kiedy ta notatka ma znaczenie",
+  "e73eb069acce4b24": "Treść",
+  "6345fa1e1439b60a": "Typ",
+  "8de89493e87a4ccf": "Zapisz",
+  "c2d37b90e23fefb5": "Cofnij potwierdzenie",
+  "423bf0fb5c489b8d": "Potwierdź",
+  "6cafcd9986235640": "Oznacz tę notatkę jako sprawdzoną przez Ciebie.",
+  "e49303776b6dd93a": "Nie udało się zmienić notatki",
+  "aefa7d0bde5653ce": "Przenieś do instrukcji",
+  "7005fbeac81412bf": "Każdy wątek w tym środowisku będzie jej przestrzegać, a notatka zniknie z pamięci.",
+  "7ae360fdb8f890d2": "Każdy wątek w tym projekcie będzie jej przestrzegać, a notatka zniknie z pamięci.",
+  "775c5b060cbd7631": "Przenieść do instrukcji?",
+  "3351e445fcd08158": "Notatka staje się instrukcją i znika z pamięci. Możesz ją przywrócić z sekcji Usunięte.",
+  "c9403ff5411abf38": "Nie udało się przenieść notatki",
+  "bc4488f7d4ceab77": "Możesz ją później przywrócić.",
+  "f5f5efe1b07459b8": "Nie udało się usunąć notatki",
+  "38cff4f1fa314e4a": "Przywróć",
+  "1d9d3be050cc4702": "Usuń na zawsze",
+  "65ee336724282cd6": "Usunąć tę notatkę na zawsze?",
+  "b08be70619de48a5": "Notatka i cała jej historia zostaną usunięte. Tego nie można cofnąć.",
+  "297f415036fbc412": "Historia",
+  "e9b744743c641bd0": "Przywrócenie wersji zachowuje bieżącą w historii.",
+  "01924a7ad03745c7": "Przywrócić tę wersję?",
+  "9885179d7635238b": "Przed zapisem",
+  "8acac05ee01f8915": "Przed edycją",
+  "08785b4c59814337": "Przed usunięciem",
+  "8c58981aef178b97": "Przed przywróceniem",
+  "935d7f5eefbe0952": "Przed importem",
+  "33c571062ac792b6": "Przed potwierdzeniem",
+  "bc522c452692b25b": "Agenci zapisują tu notatki, które czytają późniejsze wątki, u każdego dostawcy. Pamięć Claude Code i Codex jest importowana.",
   "594e7e2af13a8e52": "Telefony pokazują pierwsze cztery włączone sekcje; paski tabletów Android pokazują wszystkie włączone sekcje. Pozostałe sekcje pojawiają się na górze Ustawień. Ukryte sekcje pojawiają się tylko tutaj. Ustawienia zawsze są na końcu. Zapisane na tym urządzeniu.",
   "e4ae57e5f7524e2b": "Wybierz linki widoczne w nawigacji. Ustawienia są zawsze widoczne. Zapisano na tym urządzeniu.",
   "55e1dbf06069a49a": "Kolejność kart",
@@ -11396,7 +11661,6 @@
   "0b1a5063ffd91314": "Wartości, oddzielone przecinkami",
   "3bcdb4aa83c99ebf": "Wartość",
   "ef53234e7822c472": "Połącz środowisko, aby wyświetlać i tworzyć zaplanowane zadania.",
-  "88811154ed734369": "Żadne środowiska nie pasują do tych filtrów. Zmień filtr powyżej.",
   "a4a6198c6841fb28": "Zapisywanie zadania",
   "2b79cc41a1d0bc6a": "Poczekaj, aż zadanie zakończy zapisywanie, przed wyjściem.",
   "ca125bcb6f054c11": "Połącz środowisko, aby utworzyć zaplanowane zadanie.",
@@ -11998,6 +12262,12 @@
   "d1b6ae22b856c2b1": "harmonogram",
   "2a2660f4ff5ab85f": "cykliczne",
   "ce60d0ef054940d7": "webhook",
+  "9e09d40ef2078af9": "pamięć",
+  "e2c5367975b6d66a": "notatki",
+  "6ab640953ec841de": "zapamiętaj",
+  "b578fd49a3473c8f": "pamięć Claude",
+  "625d0c64fab3ba4e": "pamięć Codex",
+  "848bb77045c67e7a": "porządkuj pamięć",
   "820956969bef9b61": "projekt",
   "e893a8622cbc024f": "przegląd",
   "92163b55f329fb76": "checkouty",
@@ -12147,7 +12417,6 @@
   "06f2a471c549be90": "Ta trasa terminala wymaga aktywnego wątku i obszaru roboczego.",
   "1a7617a039b685ae": ["Zamknąć terminal „", ["label"], "“?"],
   "6d38a02add68cecc": "To zatrzyma działający proces i wyczyści jego historię.",
-  "423bf0fb5c489b8d": "Potwierdź",
   "52b7ac343f4aa5c7": "Nie udało się zamknąć terminala",
   "69b4919df47f81df": "Sprawdź połączenie i spróbuj ponownie.",
   "b3fa1369256921f6": "Terminal niedostępny",
@@ -12457,6 +12726,9 @@
   "22061afc7cad5f74": "Adres strony, którą otworzyła przeglądarka",
   "08ace06c89b1257e": "Dokończ logowanie",
   "8aecbd38f1facf71": "Zatwierdź dostęp w przeglądarce. Następnie otworzy się strona, która może się nie wczytać: skopiuj adres tej strony i wklej go tutaj.",
+  "92f054f38fa2f11d": "Cofnij zapisanie w pamięci",
+  "eb2762ced90b31fa": "Cofnięto",
+  "f510356291976f4f": "Cofnij",
   "84b2622c626d0b01": "Praca subagenta",
   "91d4bb5c268624f3": "Odśwież",
   "4740c38b2edd194d": "Tylko do odczytu. Te subagenty nie mogą odbierać wiadomości.",
@@ -14411,7 +14683,6 @@
   "4bc26e3e2f357d11": [["size"], " GiB"],
   "288deff2475e5b17": ["Trackery zgłoszeń · ", ["environment"]],
   "a7c420e54506ca34": "Trackery zgłoszeń",
-  "4a2528bddfc4b083": "Żądanie nie powiodło się.",
   "0fa47bab705b125d": "Zapisano. Wpisz nową wartość, aby ją zastąpić",
   "dfee3fb99d0ae924": "Utwórz go",
   "c692c133fd042255": "Rozłącz",
