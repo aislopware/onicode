@@ -5,8 +5,17 @@ import { opensWithSlashCommand } from "./ProviderAdapter.ts";
 // Triggers only: each op's contract lives in its tool description, which run_code's typings carry.
 const PRECEDENCE = `The user's current message and project instruction files override these defaults; Onicode's permission checks still apply.`;
 
+const DEVICE_RULE = `- Simulators and emulators: \`device.*\`, which the user watches in the Device panel; \`simctl\`, \`adb\` and ssh for builds, installs, logs and what it lacks.`;
+
+/** Whether the session may drive simulators and emulators (`device.*`). */
+export const hasDeviceAccess = (capabilities: ReadonlySet<string> | undefined) =>
+  capabilities?.has("device") === true;
+
 // Codex truncates entries over 4,000 bytes; keep each section self-contained and below that limit.
-export const onicodeOrchestrationSections = (nativeSubagents = true): ReadonlyArray<string> => [
+export const onicodeOrchestrationSections = (
+  nativeSubagents = true,
+  device = false,
+): ReadonlyArray<string> => [
   `## Onicode
 
 ${PRECEDENCE}
@@ -22,18 +31,16 @@ Ordinary coding needs no Onicode tools. Onicode work calls \`oni.*\` ops in a \`
 - Top-level threads (\`oni.threads.launch\`, \`createMany\`) only when the user asks for one; "subagent", "delegate" and "parallel" mean delegates. Name threads by their \`link\`, verbatim. Read a given thread (\`oni.threads.read\`) before answering about it; settle one with \`oni.threads.organize.settle\`.
 - A login, password, token, PIN, pairing or authorization code, or sudo password only the user can give: \`request_secret\` asks in a private card, so it never passes through chat.
 - Other machines: \`oni.environment.links\`, \`oni_environment_link\`; \`oni_thread_handoff\` moves this thread (off: Settings → Labs → Linked environments).
-- MCP servers for Onicode's agents: \`oni.mcpServers.set\`. Asked only to schedule: \`oni.schedules.create\`, without running the prompt.`,
+- MCP servers for Onicode's agents: \`oni.mcpServers.set\`. Asked only to schedule: \`oni.schedules.create\`, without running the prompt.${device ? `\n${DEVICE_RULE}` : ""}`,
   `### Visuals and browser
 
 - Charts for trend or comparison data, and visuals the user asks for: \`oni.html.preview\`, then \`oni.html.render\`.
 - \`browser.*\` is your own tab, which the user can watch. Use it for browser work asked for, a page or tab the user names, and a cheap look at your own visual change; other pages through web fetch or search unless blocked or empty. A browser or tool the user names wins; start another only for the project's tests or after two failed calls on one step. Close tabs you opened unless in use.`,
 ];
 
-/** Onicode's tools are `oni.*` ops in `run_code`. */
-export const ONICODE_CODE_MODE_ORCHESTRATION_INSTRUCTIONS = `
-
-${onicodeOrchestrationSections().join("\n\n")}
-`;
+/** Onicode's tools are `oni.*` ops in `run_code`; the device line only for sessions with `device`. */
+export const onicodeOrchestrationInstructions = (device: boolean) =>
+  `\n\n${onicodeOrchestrationSections(true, device).join("\n\n")}\n`;
 
 const ONICODE_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS = `## Onicode interaction mode: Default
 
@@ -46,6 +53,7 @@ Investigate with read-only actions and do not edit files or otherwise execute th
 export interface OniAcpInstructionState {
   readonly interactionMode: ProviderInteractionMode;
   readonly hasOniMcp: boolean;
+  readonly hasDeviceTools: boolean;
 }
 
 /** ACP lacks system/developer fields; inject context on first prompt and tool/mode changes. */
@@ -58,7 +66,8 @@ export function oniAcpPromptWithInstructions(input: {
   if (opensWithSlashCommand(input.prompt)) return input.prompt;
   if (
     input.previousState?.interactionMode === input.state.interactionMode &&
-    input.previousState.hasOniMcp === input.state.hasOniMcp
+    input.previousState.hasOniMcp === input.state.hasOniMcp &&
+    input.previousState.hasDeviceTools === input.state.hasDeviceTools
   ) {
     return input.prompt;
   }
@@ -66,7 +75,9 @@ export function oniAcpPromptWithInstructions(input: {
     input.state.interactionMode === "plan"
       ? ONICODE_CODE_ACP_PLAN_MODE_INSTRUCTIONS
       : ONICODE_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,
-    ...(input.state.hasOniMcp ? [ONICODE_CODE_MODE_ORCHESTRATION_INSTRUCTIONS.trim()] : []),
+    ...(input.state.hasOniMcp
+      ? [onicodeOrchestrationInstructions(input.state.hasDeviceTools).trim()]
+      : []),
   ];
   return `<oni_code_instructions>\n${instructions.join("\n\n")}\n</oni_code_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
 }
@@ -79,14 +90,21 @@ function prependOniOrchestrationInstructions(prompt: string, instructions: strin
 export function oniOrchestrationPrompt(input: {
   readonly prompt: string;
   readonly hasOniMcp: boolean;
+  readonly hasDeviceTools: boolean;
   readonly orchestrationDelivered: boolean;
+  /** Whether the device line went out, with the text or after it once `device` was granted. */
+  readonly deviceInstructionsDelivered: boolean;
   /** Guidance for this provider's own tools, sent until `providerInstructionsDelivered`. */
   readonly providerInstructions?: string;
   readonly providerInstructionsDelivered?: boolean;
 }): string {
   if (!input.hasOniMcp) return input.prompt;
   const instructions = [
-    input.orchestrationDelivered ? undefined : ONICODE_CODE_MODE_ORCHESTRATION_INSTRUCTIONS,
+    !input.orchestrationDelivered
+      ? onicodeOrchestrationInstructions(input.hasDeviceTools)
+      : input.hasDeviceTools && !input.deviceInstructionsDelivered
+        ? DEVICE_RULE
+        : undefined,
     input.providerInstructionsDelivered === true ? undefined : input.providerInstructions,
   ].flatMap((part) => (part === undefined ? [] : [part.trim()]));
   return instructions.length === 0
@@ -94,6 +112,9 @@ export function oniOrchestrationPrompt(input: {
     : prependOniOrchestrationInstructions(input.prompt, instructions.join("\n\n"));
 }
 
-export function oniOrchestrationSystemPrompt(hasOniMcp: boolean): string | undefined {
-  return hasOniMcp ? ONICODE_CODE_MODE_ORCHESTRATION_INSTRUCTIONS : undefined;
+export function oniOrchestrationSystemPrompt(
+  hasOniMcp: boolean,
+  hasDeviceTools: boolean,
+): string | undefined {
+  return hasOniMcp ? onicodeOrchestrationInstructions(hasDeviceTools) : undefined;
 }

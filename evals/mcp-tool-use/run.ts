@@ -1019,7 +1019,10 @@ const buildCodexBase = (
         ]
       : [kept];
   });
-  const context = buildCodexAdditionalContext({ model: options.model, reasoningEffort: effort });
+  const context = buildCodexAdditionalContext(
+    { model: options.model, reasoningEffort: effort },
+    { device: options.deviceAccess !== false },
+  );
   input.push(
     ...Object.entries(context).map(([key, entry]) =>
       message(`<${key}>${forArm(entry.value, options.arm)}</${key}>`),

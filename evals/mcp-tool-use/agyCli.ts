@@ -460,7 +460,11 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runAgyInSandbox")(function* (
       .join("\n\n");
     const prompt = oniAcpPromptWithInstructions({
       prompt: toSandbox(text),
-      state: { interactionMode: "default", hasOniMcp: true },
+      state: {
+        interactionMode: "default",
+        hasOniMcp: true,
+        hasDeviceTools: world?.deviceAgentAccess !== false,
+      },
     });
     const result = await peer.request("session/prompt", {
       sessionId,

@@ -153,6 +153,7 @@ import {
 } from "./sessionConfig.ts";
 import * as AcpSessionRuntime from "./AcpSessionRuntime.ts";
 import {
+  hasDeviceAccess,
   oniAcpPromptWithInstructions,
   type OniAcpInstructionState,
 } from "@onicode/provider-core/server/orchestrationInstructions";
@@ -11888,6 +11889,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const instructionState = {
             interactionMode: turnInput.runtimePolicy.interactionMode,
             hasOniMcp: mcpSession !== undefined,
+            hasDeviceTools: hasDeviceAccess(mcpSession?.capabilities),
           } satisfies OniAcpInstructionState;
           const userText =
             flavor.rewriteUserText === undefined

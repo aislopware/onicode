@@ -72,7 +72,10 @@ import * as McpProviderSession from "@onicode/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import { buildRuntimeInstructions } from "@onicode/provider-core/server/runtimeInstructions";
 import { appContextBlock } from "@onicode/provider-core/server/appContextPrefix";
-import { oniOrchestrationSystemPrompt } from "@onicode/provider-core/server/orchestrationInstructions";
+import {
+  hasDeviceAccess,
+  oniOrchestrationSystemPrompt,
+} from "@onicode/provider-core/server/orchestrationInstructions";
 import { splitsSurrogatePair } from "@onicode/shared/assistantCitations";
 import { SKILL_MENTION_PATTERN } from "@onicode/shared/composerInlineTokens";
 import { HTML_RENDER_TOOL_NAME } from "@onicode/shared/htmlRender";
@@ -4774,7 +4777,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           model: turnInput.modelSelection.model,
           runtimePolicy: turnInput.runtimePolicy,
         }),
-        oniOrchestrationSystemPrompt(mcpAvailable),
+        oniOrchestrationSystemPrompt(mcpAvailable, hasDeviceAccess(mcpSession?.capabilities)),
         mcpAvailable
           ? 'To wait for a background shell you started (tests, a build), call `oni_background_wait` with `taskIds: ["<shellId>"]` before you end your turn. Do not mark work you leave running, or PRs.'
           : undefined,

@@ -152,6 +152,7 @@ import * as ProviderEventLoggers from "@onicode/provider-core/server/ProviderEve
 import { resolveCodexLaunchArgs } from "../../provider/codexLaunchArgs.ts";
 import { mergeProviderInstanceEnvironment } from "@onicode/provider-core/server/instanceEnvironment";
 import * as McpProviderSession from "@onicode/provider-core/server/mcpSession";
+import { hasDeviceAccess } from "@onicode/provider-core/server/orchestrationInstructions";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import {
   MCP_APP_EXTENSION_ID,
@@ -996,6 +997,8 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     readonly modelSelection: ModelSelection;
     readonly models?: ReadonlyArray<ServerProviderModel>;
     readonly hasOniMcp?: boolean;
+    /** The session may drive simulators and emulators (`device.*`). */
+    readonly hasDeviceTools?: boolean;
     readonly subscriptionSharing?: boolean;
     readonly appContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
     /** Set only for a model that offers Cyber Access; custom models never do. */
@@ -1054,7 +1057,10 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
       input.hasOniMcp === true
         ? buildCodexAdditionalContext(
             { model: input.modelSelection.model, reasoningEffort: effort ?? undefined },
-            { nativeSubagents: input.subscriptionSharing !== true },
+            {
+              nativeSubagents: input.subscriptionSharing !== true,
+              device: input.hasDeviceTools === true,
+            },
           )
         : undefined;
     // Its own entry, so the folder list reaches the model without Onicode's MCP tools too.
@@ -8998,6 +9004,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               runtimePolicy: turnInput.runtimePolicy,
               modelSelection: turnInput.modelSelection,
               hasOniMcp: mcpSession !== undefined,
+              hasDeviceTools: hasDeviceAccess(mcpSession?.capabilities),
               subscriptionSharing: adapterOptions.resolveRuntime !== undefined,
               ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),
               ...(configuredReasoningSummary === undefined ? {} : { configuredReasoningSummary }),

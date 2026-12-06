@@ -12,7 +12,7 @@ describe("buildCodexAdditionalContext", () => {
   describe.each([
     { model: "custom-model", modelName: "Custom 🦊 Model", reasoningEffort: "xhigh" },
   ])("with runtime $model", (runtime) => {
-    it.each([{}, { nativeSubagents: false }])(
+    it.each([{}, { nativeSubagents: false }, { device: true }])(
       "keeps every entry within Codex's per-entry cap with %j",
       (options) => {
         const context = buildCodexAdditionalContext(runtime, options);

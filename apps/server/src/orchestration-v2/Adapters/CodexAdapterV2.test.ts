@@ -224,6 +224,20 @@ describe("CodexAdapterV2 runtime policy", () => {
         local.additionalContext?.["oni_code_orchestration_01"]?.value,
         "native subagent tool",
       );
+      // The device line goes only to a session that may drive simulators and emulators.
+      assert.notInclude(local.additionalContext?.["oni_code_orchestration_01"]?.value, "device.*");
+      const withDevices = yield* CodexAdapterV2.buildCodexTurnStartParams({
+        nativeThreadId: "native-devices",
+        codexInput: [{ type: "text", text: "Open the app on the simulator." }],
+        runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        hasOniMcp: true,
+        hasDeviceTools: true,
+      });
+      assert.include(
+        withDevices.additionalContext?.["oni_code_orchestration_01"]?.value,
+        "- Simulators and emulators: `device.*`",
+      );
     }),
   );
 

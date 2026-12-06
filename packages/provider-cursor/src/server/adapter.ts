@@ -63,7 +63,10 @@ import {
   rewriteCursorSkillMentions,
 } from "./skills.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
-import { oniOrchestrationPrompt } from "@onicode/provider-core/server/orchestrationInstructions";
+import {
+  hasDeviceAccess,
+  oniOrchestrationPrompt,
+} from "@onicode/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@onicode/provider-core/server/runtimeInstructions";
 import { appContextBlock } from "@onicode/provider-core/server/appContextPrefix";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
@@ -1139,6 +1142,8 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
         const told = yield* Ref.make<{
           readonly agent: string;
           readonly orchestration: boolean;
+          /** The device line, sent with the rest or on its own once `device` was granted. */
+          readonly device: boolean;
           readonly backgroundWait: boolean;
           readonly runtime: string | undefined;
         } | null>(null);
@@ -2571,6 +2576,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 yield* Ref.set(told, {
                   agent: context.run.agentId,
                   orchestration: false,
+                  device: false,
                   backgroundWait: false,
                   runtime: undefined,
                 });
@@ -2971,10 +2977,12 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           mcpServers: Record<string, McpServerConfig> | undefined,
           delivered: {
             readonly orchestration: boolean;
+            readonly device: boolean;
             readonly backgroundWait: boolean;
             readonly runtime: string | undefined;
           },
           interrupted: string | undefined,
+          hasDeviceTools: boolean,
         ) {
           const rawText = turnInput.message.text;
           if (rawText.trim() === "/compress" && turnInput.message.attachments.length === 0) {
@@ -2991,7 +2999,9 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               resolveExtractedTextPath: host.resolveExtractedTextPath,
             }),
             hasOniMcp: mcpServers !== undefined,
+            hasDeviceTools,
             orchestrationDelivered: delivered.orchestration,
+            deviceInstructionsDelivered: delivered.device,
             providerInstructions: CURSOR_BACKGROUND_WAIT_INSTRUCTIONS,
             providerInstructionsDelivered: delivered.backgroundWait,
           });
@@ -3086,9 +3096,12 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 ? known
                 : {
                     orchestration: turnInput.nativeThreadHasTurns ?? turnInput.runOrdinal > 1,
+                    // Unknown here; the line is short enough to send again.
+                    device: false,
                     backgroundWait: false,
                     runtime: undefined,
                   };
+            const hasDeviceTools = hasDeviceAccess(mcpSession?.capabilities);
             const interrupted = yield* Ref.get(interruptedPrompt);
             const runCheckpointed = (runId?: string) =>
               agent.session.runCheckpointed?.(runId) ?? Effect.succeed(false);
@@ -3140,7 +3153,13 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                         prompt: dropped!.text,
                         runtimeInstructions: dropped!.runtimeInstructions,
                       }
-                    : yield* resolveUserMessage(turnInput, mcpServers, delivered, dropped?.text);
+                    : yield* resolveUserMessage(
+                        turnInput,
+                        mcpServers,
+                        delivered,
+                        dropped?.text,
+                        hasDeviceTools,
+                      );
               const compacted = resume === undefined && prompt === undefined;
               // Every inline server goes only here, read again each turn: Cursor checks an agent's own
               // servers against team MCP policy on every run, even when a send replaces them.
@@ -3224,6 +3243,8 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               yield* Ref.set(told, {
                 agent: agent.nativeThreadId,
                 orchestration: !compacted && (delivered.orchestration || mcpServers !== undefined),
+                device:
+                  !compacted && (delivered.device || (mcpServers !== undefined && hasDeviceTools)),
                 backgroundWait:
                   !compacted && (delivered.backgroundWait || mcpServers !== undefined),
                 runtime: compacted ? undefined : delivered.runtime,
@@ -3781,6 +3802,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                   Ref.set(told, {
                     agent,
                     orchestration: false,
+                    device: false,
                     backgroundWait: false,
                     runtime: undefined,
                   }),
