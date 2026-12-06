@@ -475,6 +475,7 @@ const make = Effect.gen(function* () {
               (packed === undefined
                 ? "This thread was moved here with its conversation. Continue where it left off."
                 : DEFAULT_CONTINUATION)) + (yield* scriptStateNote(threadId)),
+          ...(thread.toolOverrides === undefined ? {} : { toolOverrides: thread.toolOverrides }),
           ...(packed === undefined || attachmentId === undefined
             ? {}
             : {
