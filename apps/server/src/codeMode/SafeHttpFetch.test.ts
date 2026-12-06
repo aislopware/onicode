@@ -430,6 +430,30 @@ describe("SafeHttpFetch bodies", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("a compressed body whose connection resets fails instead of hanging", () =>
+    Effect.gen(function* () {
+      const source = new NodeStream.PassThrough();
+      source.write(NodeZlib.gzipSync("x".repeat(100_000)).subarray(0, 64));
+      const safe = make({
+        resolve: async () => ["93.184.216.34"],
+        ownPorts: () => [],
+        transport: async () => {
+          setImmediate(() =>
+            source.destroy(Object.assign(new Error("socket hang up"), { code: "ECONNRESET" })),
+          );
+          return {
+            status: 200,
+            statusText: "",
+            headers: [["content-encoding", "gzip"]],
+            body: source,
+          };
+        },
+      });
+      const exit = yield* Effect.exit(safe.fetch(get("https://a.test/")));
+      assert.isTrue(Exit.isFailure(exit));
+    }),
+  );
+
   it.effect("an interrupted read destroys the source stream", () =>
     Effect.gen(function* () {
       const source = new NodeStream.PassThrough();

@@ -252,19 +252,28 @@ export const makeNodeTransport = (): {
   };
 };
 
-const decoded = (body: NodeStream.Readable, headers: SafeHttpHeaders): NodeStream.Readable => {
-  const encoding = headerValue(headers, "content-encoding")?.trim().toLowerCase();
-  switch (encoding) {
+const decompressor = (headers: SafeHttpHeaders) => {
+  switch (headerValue(headers, "content-encoding")?.trim().toLowerCase()) {
     case "gzip":
     case "x-gzip":
-      return body.pipe(NodeZlib.createGunzip());
+      return NodeZlib.createGunzip();
     case "deflate":
-      return body.pipe(NodeZlib.createInflate());
+      return NodeZlib.createInflate();
     case "br":
-      return body.pipe(NodeZlib.createBrotliDecompress());
+      return NodeZlib.createBrotliDecompress();
     default:
-      return body;
+      return undefined;
   }
+};
+
+/**
+ * The body as its content encoding decodes it. `pipeline`, not `pipe`: a reset or truncated
+ * source fails the decoder instead of leaving it waiting, and destroying either end destroys both.
+ */
+const decoded = (body: NodeStream.Readable, headers: SafeHttpHeaders): NodeStream.Readable => {
+  const decoder = decompressor(headers);
+  if (decoder === undefined) return body;
+  return NodeStream.pipeline(body, decoder, () => {});
 };
 
 const bodyFailed = (cause: unknown) =>
