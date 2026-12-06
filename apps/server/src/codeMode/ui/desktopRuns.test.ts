@@ -206,6 +206,8 @@ describe("desktopRuns", () => {
     ["in a shorthand step", "run_steps", { steps: [{ click: { debug_image_out: "/x" } }] }],
     ["by a hidden step tool", "run_steps", { steps: [{ tool: "run_script", args: {} }] }],
     ["by a screenshot step", "run_steps", { steps: [{ click: {} }, { screenshot: {} }] }],
+    ["by a step's own session", "run_steps", { steps: [{ click: { session: "other" } }] }],
+    ["by a permission prompt", "check_permissions", { prompt: true }],
   ] as const)("refuses a host file or an unoffered step %s before any call", ([, tool, args]) =>
     withRuns(({ runs, harness }) =>
       Effect.gen(function* () {
@@ -216,23 +218,34 @@ describe("desktopRuns", () => {
     ),
   );
 
-  it.effect("a wait-only batch step passes; clipboard files go through HubPolicy", () =>
-    withRuns(({ runs, harness }) =>
-      Effect.gen(function* () {
-        yield* run(runs, "computer.tools.run_steps", { steps: [{ wait_for: { role: "button" } }] });
-        yield* run(runs, "computer.tools.clipboard_write", { file_path: "/workspace/a.txt" });
-        const outside = failure(
-          yield* run(runs, "computer.tools.clipboard_write", { image_path: "/etc/a.png" }).pipe(
-            Effect.exit,
-          ),
-        );
-        expect(outside.code).toBe("permission_denied");
-        expect(writes(harness)).toEqual([
-          ["run_steps", { steps: [{ wait_for: { role: "button" } }] }],
-          ["clipboard_write", { file_path: "/real/workspace/a.txt" }],
-        ]);
-      }),
-    ),
+  it.effect(
+    "a wait-only batch step passes; clipboard files go through HubPolicy; permission checks never prompt",
+    () =>
+      withRuns(({ runs, harness }) =>
+        Effect.gen(function* () {
+          yield* run(runs, "computer.tools.check_permissions", {});
+          yield* run(runs, "computer.tools.check_permissions", { prompt: false });
+          expect(
+            harness.calls
+              .filter((call) => call.tool === "check_permissions")
+              .map((call) => call.args),
+          ).toEqual([{ prompt: false }, { prompt: false }]);
+          yield* run(runs, "computer.tools.run_steps", {
+            steps: [{ wait_for: { role: "button" } }],
+          });
+          yield* run(runs, "computer.tools.clipboard_write", { file_path: "/workspace/a.txt" });
+          const outside = failure(
+            yield* run(runs, "computer.tools.clipboard_write", { image_path: "/etc/a.png" }).pipe(
+              Effect.exit,
+            ),
+          );
+          expect(outside.code).toBe("permission_denied");
+          expect(writes(harness)).toEqual([
+            ["run_steps", { steps: [{ wait_for: { role: "button" } }] }],
+            ["clipboard_write", { file_path: "/real/workspace/a.txt" }],
+          ]);
+        }),
+      ),
   );
 
   it.effect("tool results drop sharing indicators and hints, and images become references", () =>
