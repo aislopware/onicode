@@ -24,7 +24,8 @@ script state and server allows outlive the setting, so their surfaces stay while
 alone, with asks on a `hub-exec` script card (`HubApprovalRegistry.askScript`). An adapter with its
 own boundary must return an explicit boolean, or its sessions get `run_code` judged as generic. The
 generic path decides at entry, so adapters let the provider's own approval of Onicode's `run_code`
-through (ACP permission requests, OpenCode's `onicode_run_code` rule, Pi's `tool_call` hook);
+through (ACP permission requests, OpenCode's `onicode_run_code` rule, Pi's `tool_call` hook, Codex's
+per-tool `approval_mode = "approve"`);
 otherwise the person is asked twice.
 
 A generic exec detaches to the background after 45 s in the foreground: third-party MCP clients

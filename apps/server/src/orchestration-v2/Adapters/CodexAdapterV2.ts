@@ -1912,7 +1912,13 @@ function codexThreadRuntimeParams(input: {
             ...codexUserMcpServers(tools.servers, input.threadId),
             // Onicode's code mode withholds both direct-only tools behind run_code.
             ...(mcpSession?.capabilities?.has("code-mode") === true
-              ? { [`mcp_servers.${CODEX_ONI_MCP_SERVER}`]: oniServer }
+              ? {
+                  // Onicode's own card decides each script; Codex asking first would double it.
+                  [`mcp_servers.${CODEX_ONI_MCP_SERVER}`]: {
+                    ...oniServer,
+                    tools: { run_code: { approval_mode: "approve" } },
+                  },
+                }
               : {
                   [`mcp_servers.${CODEX_ONI_MCP_SERVER}`]: {
                     ...oniServer,

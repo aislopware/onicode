@@ -3692,7 +3692,12 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               "mcp_servers.envprobe.env.ONICODE_THREAD_ID": `thread-${scenario}`,
               // run_code covers both direct-only tools, so code mode needs no second server.
               ...(codeMode
-                ? { "mcp_servers.onicode": oniServer }
+                ? {
+                    "mcp_servers.onicode": {
+                      ...oniServer,
+                      tools: { run_code: { approval_mode: "approve" } },
+                    },
+                  }
                 : {
                     "mcp_servers.onicode": {
                       ...oniServer,
