@@ -18,6 +18,7 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
@@ -46,6 +47,12 @@ interface Fixture {
   /** What the project's repository key is now; a test flips it to simulate a new remote. */
   scope: MemoryScopeId;
   readonly promoted: Array<{ readonly scope: AgentInstructionsScope; readonly text: string }>;
+  /** A new service over the same store, as after a server restart. */
+  readonly restart: Effect.Effect<
+    Effect.Success<typeof makeMemoryService>,
+    never,
+    FileSystem.FileSystem | Path.Path
+  >;
 }
 
 const agent = (overrides: Partial<MemoryAgent> = {}): MemoryAgent => ({
@@ -82,6 +89,7 @@ const withMemory = <A, E>(
       codexDir: path.join(root, "codex", "memories"),
       scope: repo,
       promoted: [],
+      restart: Effect.suspend(() => makeMemoryService.pipe(Effect.provide(services))),
     };
     const store = yield* makeStore(path.join(root, "memory"));
     const projects = MemoryProjects.of({
@@ -214,9 +222,15 @@ describe("MemoryService", () => {
       Effect.gen(function* () {
         const memory = yield* MemoryService;
         const fs = yield* FileSystem.FileSystem;
-        const saved = yield* memory.agentSave(agent({ execId: ExecId.make("exec-1") }), note());
+        const { updatedAt, ...saved } = yield* memory.agentSave(
+          agent({ execId: ExecId.make("exec-1") }),
+          note(),
+        );
         assert.deepStrictEqual(saved, { scope: repo, name: "run-focused-checks", created: true });
+        assert.isString(updatedAt);
         const files = yield* fs.readDirectory(`${fixture.root}/memory/repos`);
+        // Markdown not named like a note is the user's own file, not a note.
+        yield* writeFile(`${fixture.root}/memory/repos/${files[0]}/README.md`, "# For people\n");
         const file = yield* fs.readFileString(
           `${fixture.root}/memory/repos/${files[0]}/run-focused-checks.md`,
         );
@@ -239,8 +253,13 @@ describe("MemoryService", () => {
         const index = yield* memory.indexFor(projectId);
         assert.include(index, "[Run focused checks](run-focused-checks.md) (feedback)");
         assert.include(index, "`user` and `feedback` notes record the user's preferences");
+        assert.notInclude(index, "README");
 
-        yield* memory.undo({ scope: repo, name: "run-focused-checks" });
+        yield* memory.undo({
+          scope: repo,
+          name: "run-focused-checks",
+          ...(updatedAt === undefined ? {} : { updatedAt }),
+        });
         const list = yield* memory.list;
         const scope = list.scopes.find((entry) => entry.scope === repo);
         assert.deepStrictEqual(scope?.notes, []);
@@ -278,6 +297,23 @@ describe("MemoryService", () => {
           read.revisions.map((revision) => revision.op),
           ["update"],
         );
+        // An Undo that comes after a later edit refuses instead of throwing the edit away.
+        yield* TestClock.adjust("1 second");
+        yield* memory.write({ scope: repo, name: "checks", ...note(), body: "Edited by hand." });
+        const stale = yield* memory
+          .undo({
+            scope: repo,
+            name: "checks",
+            revisionId: updated.revisionId,
+            ...(updated.updatedAt === undefined ? {} : { updatedAt: updated.updatedAt }),
+          })
+          .pipe(Effect.flip);
+        assert.strictEqual(stale.code, "conflict");
+        assert.strictEqual(
+          (yield* memory.read({ scope: repo, name: "checks" })).note.body,
+          "Edited by hand.",
+        );
+        // An older client's Undo names no state and still restores the revision.
         yield* memory.undo({ scope: repo, name: "checks", revisionId: updated.revisionId });
         assert.strictEqual(
           (yield* memory.read({ scope: repo, name: "checks" })).note.body,
@@ -392,6 +428,16 @@ describe("MemoryService", () => {
             yield* fs.readFileString(`${fixture.claudeDir}/review-model.md`),
             "Use one Opus reviewer.",
           );
+
+          // Deleted forever stays deleted, after a restart too.
+          yield* memory.purge({ scope: repo, name: "review-model" });
+          const restarted = yield* fixture.restart;
+          assert.deepStrictEqual(
+            (yield* restarted.list).scopes
+              .find((entry) => entry.scope === repo)
+              ?.notes.map((note) => note.name),
+            ["release-day"],
+          );
         }),
       ),
   );
@@ -406,31 +452,51 @@ describe("MemoryService", () => {
           "# Summary\nPrefers small diffs.\n",
         );
         yield* writeFile(`${fixture.codexDir}/raw_memories.md`, "raw\n");
+        // Codex's consolidated memory outgrows a note: it is cut, never dropped.
+        yield* writeFile(
+          `${fixture.codexDir}/MEMORY.md`,
+          `# Memory\n${Array.from({ length: 400 }, (_, index) => `- Fact ${index}: ${"x".repeat(60)}`).join("\n")}\n`,
+        );
         yield* memory.indexFor(projectId);
         const global = (yield* memory.list).scopes.find((entry) => entry.scope === GLOBAL_SCOPE);
         assert.deepStrictEqual(
-          global?.notes.map((note) => [note.name, note.description, note.writer]),
-          [["codex-memory-summary", "Prefers small diffs.", "import:codex"]],
+          global?.notes.map((note) => [note.name, note.writer]),
+          [
+            ["codex-memory", "import:codex"],
+            ["codex-memory-summary", "import:codex"],
+          ],
         );
+        assert.strictEqual(global?.notes[1]?.description, "Prefers small diffs.");
+        const cut = yield* memory.read({ scope: GLOBAL_SCOPE, name: "codex-memory" });
+        assert.match(cut.note.body, /^# Memory\n- Fact 0: /);
+        assert.match(cut.note.body, /\(Cut to fit a note\. The whole file is .*MEMORY\.md\.\)/);
         assert.deepStrictEqual(metrics.counts, [
-          { action: "import", outcome: "ok", source: "codex", value: "1" },
+          { action: "import", outcome: "ok", source: "codex", value: "2" },
         ]);
       }),
     ).pipe(Effect.provideService(FeatureMetrics.FeatureMetricSink, metrics.sink));
   });
 
-  it.effect("moves a repository's notes when it gains a remote", () =>
+  it.effect("moves a repository's notes and its consolidation task when it gains a remote", () =>
     withMemory((fixture) =>
       Effect.gen(function* () {
         const memory = yield* MemoryService;
+        const store = yield* MemoryStore;
+        const task = ScheduledTaskId.make("task-local");
         fixture.scope = localRepo;
         yield* memory.agentSave(agent(), note({ name: "local-note" }));
+        yield* store.updateConfig(() => ({ consolidation: { "local:/work/app": task } }));
         fixture.scope = repo;
         const read = yield* memory.agentRead(agent(), { names: ["local-note"] });
         assert.deepStrictEqual(
           read.notes.map((entry) => [entry.scope, entry.name]),
           [[repo, "local-note"]],
         );
+        assert.deepStrictEqual((yield* store.config).consolidation, {
+          "github.com/acme/app": task,
+        });
+        // The nightly run can still write the moved notes.
+        yield* memory.agentSave(agent({ scheduledTaskId: task }), note({ name: "tidied" }));
       }),
     ),
   );
@@ -454,6 +520,11 @@ describe("MemoryService", () => {
         ]);
         const after = yield* memory.read({ scope: GLOBAL_SCOPE, name: "terse-replies" });
         assert.isFalse(after.live);
+        // A repository's note needs the project whose instructions take it.
+        yield* memory.write({ scope: repo, ...note(), title: "Repo rule" });
+        const unaimed = yield* memory.promote({ scope: repo, name: "repo-rule" }).pipe(Effect.flip);
+        assert.strictEqual(unaimed.code, "invalid");
+        assert.isTrue((yield* memory.read({ scope: repo, name: "repo-rule" })).live);
       }),
     ),
   );
@@ -466,6 +537,7 @@ describe("MemoryService", () => {
           const memory = yield* MemoryService;
           const upserts: Array<ScheduledTaskUpsertInput> = [];
           const deleted: Array<string> = [];
+          const listedTasks: Array<{ id: ScheduledTaskId; enabled: boolean }> = [];
           const model = { instanceId: ProviderInstanceId.make("claude"), model: "haiku" };
           const tasks = Layer.mock(ScheduledTaskService)({
             upsert: (input) =>
@@ -478,6 +550,7 @@ describe("MemoryService", () => {
                 deleted.push(input.id);
                 return {} as never;
               }),
+            list: () => Effect.sync(() => ({ tasks: listedTasks }) as never),
           });
           const settings = (defaultModelSelection: typeof model | null) =>
             Layer.mock(ServerSettingsService)({
@@ -512,6 +585,19 @@ describe("MemoryService", () => {
             listed.scopes.find((entry) => entry.scope === repo)?.consolidationTaskId,
             "task-1",
           );
+          // Turned off or deleted in Scheduled tasks, the switch here reads off too.
+          const consolidationShown = memory.list.pipe(
+            Effect.provide(tasks),
+            Effect.map(
+              (result) =>
+                result.scopes.find((entry) => entry.scope === repo)?.consolidationTaskId,
+            ),
+          );
+          assert.isUndefined(yield* consolidationShown);
+          listedTasks.push({ id: ScheduledTaskId.make("task-1"), enabled: false });
+          assert.isUndefined(yield* consolidationShown);
+          listedTasks[0] = { id: ScheduledTaskId.make("task-1"), enabled: true };
+          assert.strictEqual(yield* consolidationShown, "task-1");
 
           const off = yield* memory
             .setConsolidation({ projectId, enabled: false })

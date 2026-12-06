@@ -4,6 +4,7 @@ import {
   memoryNoteTypeLabel,
   memoryScopeLabel,
   memoryWriterLabel,
+  offersMemory,
 } from "@onicode/client-runtime/state/memory";
 import {
   isAtomCommandInterrupted,
@@ -35,6 +36,7 @@ import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
+import { useProjects } from "../../state/entities";
 import { memoryEnvironment } from "../../state/memory";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -152,7 +154,10 @@ function EnvironmentMemory(props: {
   const gt = useGT();
   const messages = useMessages();
   const { environmentId, label } = props.environment;
-  const query = useEnvironmentQuery(memoryEnvironment.list({ environmentId, input: {} }));
+  const offered = offersMemory(props.environment.serverConfig);
+  const query = useEnvironmentQuery(
+    offered ? memoryEnvironment.list({ environmentId, input: {} }) : null,
+  );
   const projectIds = props.projectIds;
   const scopes = (query.data?.scopes ?? []).filter(
     (scope) =>
@@ -164,6 +169,15 @@ function EnvironmentMemory(props: {
     props.labelled
       ? `${memoryScopeLabel(scope, messages)} · ${label}`
       : memoryScopeLabel(scope, messages);
+  if (!offered) {
+    return (
+      <Text className="px-2 text-sm text-foreground-muted">
+        {props.labelled
+          ? gt`${{ environment: label }}: this server does not keep memory. Update Onicode on it to use it.`
+          : gt`This environment's server does not keep memory. Update Onicode on it to use it.`}
+      </Text>
+    );
+  }
   if (!query.data) {
     return query.error ? (
       <SettingsSection title={props.labelled ? label : undefined} footer={query.error}>
@@ -412,6 +426,7 @@ export function SettingsMemoryNoteRouteScreen({
   const purge = useAtomCommand(memoryEnvironment.purge, { reportFailure: false });
   const confirm = useAtomCommand(memoryEnvironment.confirm, { reportFailure: false });
   const promote = useAtomCommand(memoryEnvironment.promote, { reportFailure: false });
+  const projects = useProjects();
   const action = useMemoryAction();
   const [draft, setDraft] = useState<NoteDraft | null>(null);
   const scopeSummary = list.data?.scopes.find((entry) => entry.scope === scope);
@@ -454,17 +469,25 @@ export function SettingsMemoryNoteRouteScreen({
     setDraft(null);
     if (name === undefined) leave();
   };
-  const restoreRevision = (noteName: string, revisionId: string) =>
-    action.run(gt`Could not restore note`, () =>
+  const restoreRevision = async (noteName: string, revisionId: string) => {
+    const result = await action.run(gt`Could not restore note`, () =>
       restore({ environmentId, input: { scope, name: noteName, revisionId } }),
     );
+    // Unsaved edits were made to the text the restore replaced.
+    if (result !== null) setDraft(null);
+  };
 
   const title =
     name === undefined
       ? gt`New note`
       : note?.title.trim() || name || gt({ context: "settings page title" })`Memory note`;
   const scopeLabel = scopeSummary ? memoryScopeLabel(scopeSummary, messages) : null;
-  const projectId = scopeSummary?.projectIds?.[0];
+  // A global note joins this environment's instructions; a repository's note, one project's.
+  const promoteTargets: ReadonlyArray<ProjectId | undefined> =
+    scope === "global" ? [undefined] : (scopeSummary?.projectIds ?? []);
+  const projectTitle = (id: ProjectId) =>
+    projects.find((project) => project.environmentId === environmentId && project.id === id)
+      ?.title ?? id;
 
   if (name !== undefined && !loaded) {
     return (
@@ -566,20 +589,25 @@ export function SettingsMemoryNoteRouteScreen({
                 )
               }
             />
-            {list.data?.promoteAvailable ? (
+            {list.data?.promoteAvailable
+              ? promoteTargets.map((projectId) => (
               <ListActionRow
+                key={projectId ?? "environment"}
                 icon="text.alignleft"
                 label={gt`Move to instructions`}
                 description={
                   projectId === undefined
                     ? gt`Every thread on this environment follows it, and the note leaves memory.`
-                    : gt`Every thread in this project follows it, and the note leaves memory.`
+                    : gt`Every thread in ${{ project: projectTitle(projectId) }} follows it, and the note leaves memory.`
                 }
                 disabled={!canPromote || action.busy}
                 onPress={() =>
                   Dialog.confirm({
                     title: gt`Move to instructions?`,
-                    message: gt`The note becomes an instruction and leaves memory. You can restore it from Deleted.`,
+                    message:
+                      projectId === undefined
+                        ? gt`The note becomes an instruction and leaves memory. You can restore it from Deleted.`
+                        : gt`The note becomes an instruction of ${{ project: projectTitle(projectId) }} and leaves memory. You can restore it from Deleted.`,
                     confirmText: gt`Move`,
                     onConfirm: () =>
                       void action
@@ -599,7 +627,8 @@ export function SettingsMemoryNoteRouteScreen({
                   })
                 }
               />
-            ) : null}
+              ))
+              : null}
             <ListActionRow
               icon="trash"
               tone="danger"

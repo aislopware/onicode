@@ -124,6 +124,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   codeMode: Schema.optionalKey(Schema.Boolean),
   /** Serves `instructions.read` and `instructions.write`; hide Instructions where it is absent. */
   instructions: Schema.optionalKey(Schema.Boolean),
+  /** Serves the `memory.*` methods; show an update notice in place of Memory where it is absent. */
+  memory: Schema.optionalKey(Schema.Boolean),
   threadAutoSettlementScope: Schema.optionalKey(Schema.Boolean),
   threadRestartContinuation: Schema.optionalKey(Schema.Boolean),
   projectSettingsOverrides: Schema.optionalKey(Schema.Boolean),

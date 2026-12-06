@@ -84,6 +84,7 @@ const writeResult = (ref: MemoryService.MemoryWriteRef) => ({
   name: ref.name,
   created: ref.created,
   ...(ref.revisionId === undefined ? {} : { revisionId: ref.revisionId }),
+  ...(ref.updatedAt === undefined ? {} : { updatedAt: ref.updatedAt }),
 });
 
 const noteFields = (note: MemoryService.AgentNoteHit) => ({

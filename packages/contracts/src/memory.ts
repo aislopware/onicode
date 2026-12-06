@@ -147,6 +147,8 @@ export const MemorySavedRef = Schema.Struct({
   name: MemoryNoteName,
   /** Absent when the save created the note: Undo then deletes it. */
   revisionId: Schema.optional(TrimmedNonEmptyString),
+  /** The note's `updatedAt` after the save; absent from older servers. */
+  updatedAt: Schema.optional(IsoDateTime),
 });
 export type MemorySavedRef = typeof MemorySavedRef.Type;
 
@@ -168,6 +170,8 @@ export const MemoryUndoInput = Schema.Struct({
   scope: MemoryScopeId,
   name: MemoryNoteName,
   revisionId: Schema.optional(TrimmedNonEmptyString),
+  /** What the save left; the undo fails with `conflict` once the note changed since. */
+  updatedAt: Schema.optional(IsoDateTime),
 });
 export type MemoryUndoInput = typeof MemoryUndoInput.Type;
 

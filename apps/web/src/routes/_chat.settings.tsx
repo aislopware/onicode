@@ -171,6 +171,7 @@ function SettingsRouteLayout() {
       singleEnvironment={
         pathname === "/settings/providers" ||
         pathname === "/settings/instructions" ||
+        pathname === "/settings/memory" ||
         pathname === "/settings/secrets" ||
         pathname === "/settings/tools" ||
         pathname === "/settings/skills" ||

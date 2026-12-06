@@ -21,6 +21,14 @@ import {
   createEnvironmentRpcQueryAtomFamily,
 } from "./runtime.ts";
 
+/** Whether an environment keeps Onicode memory; older servers have none. */
+export const offersMemory = (
+  config:
+    | { readonly environment: { readonly capabilities: { readonly memory?: boolean } } }
+    | null
+    | undefined,
+): boolean => config?.environment.capabilities.memory === true;
+
 /**
  * Onicode's memory per environment: one query lists every scope's notes, one reads a note with its
  * revisions, and each change refreshes both, so Settings and the transcript's Undo agree.

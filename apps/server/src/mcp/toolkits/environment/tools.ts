@@ -236,7 +236,7 @@ const PluginsReadTool = Tool.make("oni_plugins_read", {
 const InstructionsProposeTool = Tool.make("oni_instructions_propose", {
   ...instructionsShared,
   description:
-    "Ask the user to replace a scope's saved instructions with `text`, the whole new text (read first; keep what stays). They approve or decline the diff on a card; nothing changes before. Use when the user states a rule for later threads. `project`: yours unless `projectId`. Waits for the answer.",
+    "Ask the user to replace a scope's saved instructions with `text`, the whole new text (read first; keep what stays). They approve or decline the diff on a card; nothing changes before. Use when the user states a rule for later threads; what you infer from their corrections is a memory note instead. `project`: yours unless `projectId`. Waits for the answer.",
   parameters: Schema.Struct({
     scope: Schema.Literals(["environment", "project"]),
     projectId: Schema.optional(ProjectId),
