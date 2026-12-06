@@ -35,6 +35,7 @@ import {
   CODE_MODE_WRITES_ENABLED,
   CodeModeBoundary,
   expansionDigest,
+  manifestReadsUntrusted,
   scriptPushHooks,
   type PreparedRun,
 } from "./CodeModeBoundary.ts";
@@ -148,7 +149,13 @@ interface Entry {
   readonly providerInstanceId: ProviderInstanceId;
   readonly ctx: Omit<
     ExecContext,
-    "manifest" | "admitted" | "grant" | "isBackground" | "capabilities" | "markTainted"
+    | "manifest"
+    | "admitted"
+    | "readsUntrusted"
+    | "grant"
+    | "isBackground"
+    | "capabilities"
+    | "markTainted"
   >;
   /** From the message that started the run: one live background exec per scheduled task. */
   readonly scheduledTaskId: string | undefined;
@@ -483,7 +490,7 @@ const make = Effect.gen(function* () {
                   )
                 : Effect.succeed({
                     manifest: decision.manifest,
-                    ops: decision.entries,
+                    ops: decision.ops ?? [],
                   }),
             ),
           )
@@ -520,6 +527,7 @@ const make = Effect.gen(function* () {
       ...cellReaders(cells),
       manifest: expanded.manifest,
       admitted: new Set(expanded.ops.map((op) => op.op)),
+      readsUntrusted: manifestReadsUntrusted(expanded.manifest, expanded.ops),
       ...(grant === undefined || approvedPushDigests === undefined
         ? {}
         : {

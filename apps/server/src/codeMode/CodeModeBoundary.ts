@@ -47,6 +47,7 @@ import {
   applyTaint,
   FETCH_READ_OP,
   FETCH_WRITE_OP,
+  isTaintSource,
   type TaintSummary,
   taintUnrestricted,
 } from "./taint.ts";
@@ -206,6 +207,12 @@ const manifestRows = (
     if (reachedWild || origins.size === 0) origins.add(undefined);
     return [...origins].map((origin) => (origin === undefined ? { op } : { op, origin }));
   });
+
+/** Whether the script reads untrusted content (§2.5 static sources), whatever the mode. */
+export const manifestReadsUntrusted = (
+  manifest: Pick<Manifest, "wild" | "fetches">,
+  ops: ReadonlyArray<OpMeta>,
+) => manifestRows(manifest, ops).some(isTaintSource);
 
 /** sha256 of the sorted, unique op names of the expansion: a tool that appears later changes it. */
 export const expansionDigest = (ops: ReadonlyArray<Pick<OpMeta, "op">>) =>

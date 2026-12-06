@@ -48,6 +48,8 @@ export interface ExecContext {
   readonly manifest: Manifest;
   /** Every op name the boundary expansion produced; the gate admits only these. */
   readonly admitted: ReadonlySet<string>;
+  /** The manifest has a taint source (§2.5), so the live re-check applies the taint rule. */
+  readonly readsUntrusted: boolean;
   /** Captured at entry; inner calls run under it plus `codeExec`. */
   readonly scope: McpThreadInvocationScope;
   /** The consumed grant; absent on the grant-less path. */

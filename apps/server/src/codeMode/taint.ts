@@ -29,14 +29,19 @@ export interface TaintSummary {
   readonly sinks: ReadonlyArray<string>;
 }
 
-const offLoopback = (entry: TaintEntry) =>
+const offLoopback = (entry: Pick<TaintEntry, "origin">) =>
   entry.origin === undefined || !isLoopbackLiteralUrl(entry.origin);
 
-const isSource = (entry: TaintEntry) =>
+type TaintCall = Pick<TaintEntry, "op" | "origin">;
+
+export const isTaintSource = (entry: TaintCall) =>
   entry.op.taintSource === true || (entry.op.op === FETCH_READ_OP && offLoopback(entry));
 
-const isSink = (entry: TaintEntry) =>
+const isTaintSink = (entry: TaintCall) =>
   entry.op.publishSink === true || (entry.op.op === FETCH_WRITE_OP && offLoopback(entry));
+
+const isSource = isTaintSource;
+const isSink = isTaintSink;
 
 const labels = (entries: ReadonlyArray<TaintEntry>) =>
   [
@@ -70,6 +75,26 @@ export const applyTaint = <E extends TaintEntry>(input: {
     taint: { sources: labels(sources), sinks: labels(sinks) },
   };
 };
+
+/**
+ * The same rule for one call of a background exec judged against the live mode: when its
+ * manifest reads untrusted content, an `allow` for a sink becomes what a fresh boundary gives.
+ */
+export const liveTaint = (input: {
+  readonly disposition: CodeModeDisposition;
+  readonly call: TaintCall;
+  readonly readsUntrusted: boolean;
+  readonly unrestricted: boolean;
+  readonly approvalNever: boolean;
+}): CodeModeDisposition =>
+  input.disposition === "allow" &&
+  input.readsUntrusted &&
+  !input.unrestricted &&
+  isTaintSink(input.call)
+    ? input.approvalNever
+      ? "deny"
+      : "ask"
+    : input.disposition;
 
 /** Full access on agy, bypass on Claude: the modes the taint rule leaves alone. */
 export const taintUnrestricted = (input: {

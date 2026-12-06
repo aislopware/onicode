@@ -377,6 +377,12 @@ const sendOp: OpMeta = {
   directOnly: false,
   inputSchema: Schema.Struct({}),
 };
+const commentOp: OpMeta = {
+  ...sendOp,
+  op: "oni.issues.comment",
+  tool: "comment_on_issue",
+  publishSink: true,
+};
 const planSafeOp: OpMeta = {
   ...sendOp,
   op: "oni.exec.stop",
@@ -567,6 +573,42 @@ describe("HubPolicy live re-check (canon 43)", () => {
       live,
     );
   });
+
+  it.effect.each([
+    ["claude", "approval-required"],
+    ["antigravity", "auto"],
+  ] as const)(
+    "a %s exec that reads untrusted content stops publishing once the mode leaves full access",
+    ([provider, dropped]) => {
+      const live = testLiveThread();
+      const launched: Grant = {
+        source: "parity",
+        approvedPushDigests: {},
+        dispositions: [{ op: commentOp.op, disposition: "allow" }],
+      };
+      return withWorkspace(
+        ({ root, policy, rules }) =>
+          Effect.gen(function* () {
+            yield* rules.refresh(testThreadId, Effect.succeed({ rules: [] }));
+            const tainted = {
+              ...backgroundCtx(root, provider, provider === "claude" ? launched : undefined),
+              readsUntrusted: true,
+            };
+            const clean = backgroundCtx(
+              root,
+              provider,
+              provider === "claude" ? launched : undefined,
+            );
+            assert.strictEqual(yield* checkReason(policy, tainted, commentOp), "allowed");
+            live.runtimeMode = dropped;
+            // A fresh boundary in this mode would ask for the publish, so the launch no longer covers it.
+            assert.strictEqual(yield* checkReason(policy, tainted, commentOp), "mode_changed");
+            assert.strictEqual(yield* checkReason(policy, clean, commentOp), "allowed");
+          }),
+        live,
+      );
+    },
+  );
 
   it.effect("a foreground exec keeps its turn's policy", () => {
     const live = testLiveThread({ interactionMode: "plan", aboveCeiling: true });
