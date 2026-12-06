@@ -162,6 +162,13 @@ export function summarizeOniToolCalls(
       ? undefined
       : `${id(call.input?.environmentId) ?? ""}\n${id(call.input?.projectId) ?? ""}\n${name}`;
   });
+  const applied = done
+    ? selected.filter(
+        (call) => call.output?.status !== "declined" && call.output?.status !== "unchanged",
+      )
+    : [];
+  const pluginIdOf = (call: (typeof selected)[number]) =>
+    id(asRecord(call.output?.plugin)?.id) ?? id(call.input?.id);
   let label: string;
   switch (action) {
     case "delegate": {
@@ -1789,6 +1796,102 @@ export function summarizeOniToolCalls(
               },
             )}`,
           );
+      break;
+    }
+    case "plugin-list": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Checked plugins ${{ count }} time`,
+                other: part`Checked plugins ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to check plugins ${{ count }} time`,
+                other: part`Tried to check plugins ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "plugin-install": {
+      // A declined card completes the call without installing anything.
+      const count = applied.length > 0 ? applied.length : selected.length;
+      label =
+        applied.length > 0
+          ? resolve(
+              msg`${plural(
+                { count },
+                {
+                  one: part`Installed ${{ count }} plugin`,
+                  other: part`Installed ${{ count }} plugins`,
+                },
+              )}`,
+            )
+          : resolve(
+              msg`${plural(
+                { count },
+                {
+                  one: part`Tried to install ${{ count }} plugin`,
+                  other: part`Tried to install ${{ count }} plugins`,
+                },
+              )}`,
+            );
+      break;
+    }
+    case "plugin-update": {
+      const count = countEntities((applied.length > 0 ? applied : selected).map(pluginIdOf));
+      label =
+        applied.length > 0
+          ? resolve(
+              msg`${plural(
+                { count },
+                {
+                  one: part`Updated ${{ count }} plugin`,
+                  other: part`Updated ${{ count }} plugins`,
+                },
+              )}`,
+            )
+          : resolve(
+              msg`${plural(
+                { count },
+                {
+                  one: part`Tried to update ${{ count }} plugin`,
+                  other: part`Tried to update ${{ count }} plugins`,
+                },
+              )}`,
+            );
+      break;
+    }
+    case "plugin-uninstall": {
+      const count = countEntities((applied.length > 0 ? applied : selected).map(pluginIdOf));
+      label =
+        applied.length > 0
+          ? resolve(
+              msg`${plural(
+                { count },
+                {
+                  one: part`Uninstalled ${{ count }} plugin`,
+                  other: part`Uninstalled ${{ count }} plugins`,
+                },
+              )}`,
+            )
+          : resolve(
+              msg`${plural(
+                { count },
+                {
+                  one: part`Tried to uninstall ${{ count }} plugin`,
+                  other: part`Tried to uninstall ${{ count }} plugins`,
+                },
+              )}`,
+            );
       break;
     }
     case "mcp-server-update": {

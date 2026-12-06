@@ -1,0 +1,1161 @@
+import {
+  type McpServerConfig,
+  PluginError,
+  type PluginFile,
+  PluginId,
+  type PluginInspection,
+  type PluginList,
+  type PluginNativeEntry,
+  type PluginSource,
+  PluginStagingId,
+  type PluginSummary,
+  type PluginSurfaceName,
+  type PluginSurfaces,
+  type PluginUpdateChanges,
+  type PluginUserConfigInput,
+  type PluginUserConfigValue,
+  pluginIdFromName,
+} from "@onicode/contracts";
+import type { SessionPlugin } from "@onicode/provider-core/server/mcpSession";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as Plugins from "../persistence/Plugins.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { InstructionRuleSource, PluginSkillTarget } from "./PluginContributions.ts";
+import { discoverNativePlugins, type NativePlugin } from "./NativePlugins.ts";
+import { fetchPluginRepository } from "./PluginFetch.ts";
+import { analyzePlugin, pluginRelativePath, type PluginAnalysis } from "./PluginManifest.ts";
+import {
+  EMPTY_PLUGIN_TOOLS,
+  mapPluginMcpServers,
+  type PluginToolsSnapshot,
+  type PluginVariables,
+} from "./PluginMcpServers.ts";
+import { copyPluginTree, diffPluginTrees, type PluginTreeFile } from "./PluginTree.ts";
+import { ANTIGRAVITY_PLUGIN_MARKER } from "./PluginViews.ts";
+
+/** A fetched copy waits this long for the user's approval. */
+export const PLUGIN_STAGING_TTL_MS = 60 * 60 * 1000;
+/** Files listed in an inspection; the count and size cover them all. */
+const MAX_LISTED_FILES = 500;
+const MAX_RULES_CHARS = 64 * 1024;
+
+interface PluginDirectories {
+  readonly root: string;
+  readonly installed: string;
+  readonly views: string;
+  readonly data: string;
+  readonly staging: string;
+  /** Onicode's Antigravity profiles, which hold copies of plugins. */
+  readonly antigravityProfiles: string;
+}
+
+const pluginDirectories = (stateDir: string, path: Path.Path): PluginDirectories => {
+  const root = path.join(stateDir, "plugins");
+  return {
+    root,
+    installed: path.join(root, "installed"),
+    views: path.join(root, "views"),
+    data: path.join(root, "data"),
+    staging: path.join(root, "staging"),
+    antigravityProfiles: path.join(stateDir, "providers", "antigravity"),
+  };
+};
+
+type ConfigLiteral = string | number | boolean;
+
+interface Staged {
+  readonly stagingId: PluginStagingId;
+  readonly dir: string;
+  readonly tree: string;
+  readonly files: ReadonlyArray<PluginTreeFile>;
+  readonly contentHash: string;
+  readonly totalBytes: number;
+  readonly analysis: PluginAnalysis;
+  readonly id: PluginId;
+  readonly source: PluginSource;
+  readonly commit: string | undefined;
+  readonly createdAt: number;
+}
+
+export class PluginService extends Context.Service<
+  PluginService,
+  {
+    readonly list: Effect.Effect<PluginList>;
+    readonly get: (id: PluginId) => Effect.Effect<PluginSummary, PluginError>;
+    readonly changes: Stream.Stream<PluginList>;
+    /** Fetches a plugin into staging and says what it would install, without installing it. */
+    readonly inspect: (source: PluginSource) => Effect.Effect<PluginInspection, PluginError>;
+    readonly install: (input: {
+      readonly stagingId: PluginStagingId;
+      readonly userConfig: Readonly<Record<string, PluginUserConfigInput>>;
+    }) => Effect.Effect<PluginSummary, PluginError>;
+    /** Fetches the plugin's source again; the inspection's `update` says what would change. */
+    readonly checkUpdate: (id: PluginId) => Effect.Effect<PluginInspection, PluginError>;
+    readonly applyUpdate: (input: {
+      readonly id: PluginId;
+      readonly stagingId: PluginStagingId;
+    }) => Effect.Effect<PluginSummary, PluginError>;
+    readonly setEnabled: (input: {
+      readonly id: PluginId;
+      readonly enabled: boolean;
+    }) => Effect.Effect<PluginSummary, PluginError>;
+    readonly setConfig: (input: {
+      readonly id: PluginId;
+      readonly userConfig: Readonly<Record<string, PluginUserConfigInput>>;
+    }) => Effect.Effect<PluginSummary, PluginError>;
+    /** Removes the plugin, its copies, its data and its stored settings. */
+    readonly uninstall: (id: PluginId) => Effect.Effect<void, PluginError>;
+    readonly discardStaging: (stagingId: PluginStagingId) => Effect.Effect<void>;
+    /** Looks for provider installs again and imports the new ones. */
+    readonly rescanNative: Effect.Effect<PluginList, PluginError>;
+    /** Imports one provider install, including one the user removed here before. */
+    readonly importNative: (nativeId: string) => Effect.Effect<PluginSummary, PluginError>;
+    readonly sessionTools: Effect.Effect<PluginToolsSnapshot>;
+    /** Rule text of enabled plugins, for the instructions block. */
+    readonly rules: Effect.Effect<
+      ReadonlyArray<{ readonly origin: string; readonly text: string }>
+    >;
+  }
+>()("onicode/plugins/PluginService") {}
+
+const storage = (detail: string) => (cause: unknown) =>
+  new PluginError({ reason: "storage", detail: `${detail}: ${String(cause)}`.slice(0, 2_000) });
+
+const secretName = (id: string, key: string) =>
+  `plugin-${id}-config-${Buffer.from(key, "utf8").toString("hex")}`;
+
+const surfaceChanges = (before: PluginSurfaces, after: PluginSurfaces) =>
+  (Object.keys(after) as Array<PluginSurfaceName>).filter(
+    (name) => JSON.stringify(before[name]) !== JSON.stringify(after[name]),
+  );
+
+const providerLabel = (provider: NativePlugin["provider"]) =>
+  ({ claude: "Claude Code", antigravity: "Antigravity", codex: "Codex", cursor: "Cursor" })[
+    provider
+  ];
+
+const toIso = (millis: number) => DateTime.formatIso(DateTime.makeUnsafe(millis));
+
+const FileList = Schema.fromJsonString(
+  Schema.Array(
+    Schema.Struct({
+      path: Schema.String,
+      size: Schema.Number,
+      executable: Schema.Boolean,
+      sha256: Schema.String,
+    }),
+  ),
+);
+const decodeFileList = Schema.decodeEffect(FileList);
+const encodeFileList = Schema.encodeEffect(FileList);
+
+const make = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const config = yield* ServerConfig.ServerConfig;
+  const repository = yield* Plugins.PluginRepository;
+  const secrets = yield* ServerSecretStore.ServerSecretStore;
+  const random = yield* SecureRandom.SecureRandom;
+  const skillTarget = yield* Effect.serviceOption(PluginSkillTarget);
+  const git = yield* Effect.serviceOption(GitVcsDriver.GitVcsDriver);
+  const dirs = pluginDirectories(config.stateDir, path);
+  const writes = yield* Semaphore.make(1);
+  const withPlatform = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>) =>
+    effect.pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+    );
+  const staged = yield* Ref.make(new Map<string, Staged>());
+
+  const installedDir = (record: Pick<Plugins.PluginRecord, "id" | "contentHash">) =>
+    path.join(dirs.installed, record.id, record.contentHash);
+  const fileManifestPath = (record: Pick<Plugins.PluginRecord, "id" | "contentHash">) =>
+    path.join(dirs.installed, record.id, `${record.contentHash}.json`);
+  const dataDir = (id: string) => path.join(dirs.data, id);
+
+  for (const dir of [dirs.installed, dirs.views, dirs.data, dirs.staging]) {
+    yield* fs.makeDirectory(dir, { recursive: true });
+  }
+  // A staging folder never outlives the server that fetched it.
+  for (const name of yield* fs.readDirectory(dirs.staging)) {
+    yield* fs.remove(path.join(dirs.staging, name), { recursive: true, force: true });
+  }
+
+  const loaded = yield* repository.list().pipe(Effect.mapError(storage("read plugins")));
+  const records = yield* SubscriptionRef.make<ReadonlyArray<Plugins.PluginRecord>>(loaded);
+  /** Provider installs from the last scan, and what became of each. */
+  const discovered = yield* Ref.make<ReadonlyArray<NativePlugin>>([]);
+  const nativeEntries = yield* Ref.make<ReadonlyArray<PluginNativeEntry>>([]);
+  /** Bumped on every change clients see. */
+  const revision = yield* SubscriptionRef.make(0);
+  const bump = SubscriptionRef.update(revision, (value) => value + 1);
+  const nativeKey = (plugin: Pick<NativePlugin, "provider" | "nativeId">) =>
+    `${plugin.provider}:${plugin.nativeId}`;
+  const recordOfNative = (
+    all: ReadonlyArray<Plugins.PluginRecord>,
+    plugin: Pick<NativePlugin, "provider" | "nativeId">,
+  ) =>
+    all.find(
+      (record) =>
+        record.source.type === "native" &&
+        record.source.provider === plugin.provider &&
+        record.source.nativeId === plugin.nativeId,
+    );
+
+  // Copies of older versions and of removed plugins, left by an update or a crash.
+  const collectGarbage = Effect.gen(function* () {
+    const current = new Map(loaded.map((record) => [record.id as string, record]));
+    for (const id of yield* fs.readDirectory(dirs.installed)) {
+      const record = current.get(id);
+      if (record === undefined) {
+        yield* fs.remove(path.join(dirs.installed, id), { recursive: true, force: true });
+        continue;
+      }
+      for (const entry of yield* fs.readDirectory(path.join(dirs.installed, id))) {
+        if (entry !== record.contentHash && entry !== `${record.contentHash}.json`) {
+          yield* fs.remove(path.join(dirs.installed, id, entry), { recursive: true, force: true });
+        }
+      }
+    }
+    for (const driver of yield* fs.readDirectory(dirs.views)) {
+      for (const id of yield* fs.readDirectory(path.join(dirs.views, driver))) {
+        const record = current.get(id);
+        const prefix = record?.contentHash.slice(0, 16);
+        if (prefix === undefined) {
+          yield* fs.remove(path.join(dirs.views, driver, id), { recursive: true, force: true });
+          continue;
+        }
+        for (const key of yield* fs.readDirectory(path.join(dirs.views, driver, id))) {
+          if (!key.startsWith(`${prefix}-`)) {
+            yield* fs.remove(path.join(dirs.views, driver, id, key), {
+              recursive: true,
+              force: true,
+            });
+          }
+        }
+      }
+    }
+    for (const id of yield* fs.readDirectory(dirs.data)) {
+      if (!current.has(id)) {
+        yield* fs.remove(path.join(dirs.data, id), { recursive: true, force: true });
+      }
+    }
+  });
+  yield* collectGarbage.pipe(
+    Effect.catch((cause) => Effect.logWarning("Could not clean up old plugin copies.", { cause })),
+  );
+
+  const readSecret = (id: string, key: string) =>
+    secrets.get(secretName(id, key)).pipe(
+      Effect.map(Option.map((bytes) => new TextDecoder().decode(bytes))),
+      Effect.orElseSucceed(() => Option.none<string>()),
+    );
+
+  const materializedConfig = Effect.fnUntraced(function* (record: Plugins.PluginRecord) {
+    const values: Record<string, string> = {};
+    for (const field of record.userConfigFields) {
+      const plain = record.config[field.key];
+      if (plain !== undefined) values[field.key] = String(plain);
+      else if (record.storedSecrets.includes(field.key)) {
+        const secret = yield* readSecret(record.id, field.key);
+        if (Option.isSome(secret)) values[field.key] = secret.value;
+      } else if (field.default !== undefined) values[field.key] = String(field.default);
+    }
+    return values;
+  });
+
+  const variables = (
+    record: Plugins.PluginRecord,
+    values: Readonly<Record<string, string>>,
+  ): PluginVariables => ({
+    root: installedDir(record),
+    data: dataDir(record.id),
+    config: values,
+    sensitiveKeys: new Set(
+      record.userConfigFields.filter((field) => field.sensitive).map((field) => field.key),
+    ),
+  });
+
+  const summarize = (record: Plugins.PluginRecord): PluginSummary => {
+    // Secrets are never read for a summary: a stored one counts as present.
+    const present: Record<string, string> = {};
+    for (const field of record.userConfigFields) {
+      const plain = record.config[field.key];
+      if (plain !== undefined) present[field.key] = String(plain);
+      else if (record.storedSecrets.includes(field.key)) present[field.key] = "stored";
+      else if (field.default !== undefined) present[field.key] = String(field.default);
+    }
+    const mapping = mapPluginMcpServers(
+      record.id,
+      record.session.mcpServers,
+      variables(record, present),
+    );
+    const missing = new Set(mapping.missingConfig);
+    for (const field of record.userConfigFields) {
+      if (field.required && present[field.key] === undefined) missing.add(field.key);
+    }
+    const userConfig: Record<string, PluginUserConfigValue> = {};
+    for (const field of record.userConfigFields) {
+      if (field.sensitive) {
+        userConfig[field.key] = { stored: record.storedSecrets.includes(field.key) };
+      } else if (record.config[field.key] !== undefined) {
+        userConfig[field.key] = record.config[field.key]!;
+      }
+    }
+    return {
+      id: record.id,
+      name: record.name,
+      ...(record.version === undefined ? {} : { version: record.version }),
+      ...(record.description === undefined ? {} : { description: record.description }),
+      format: record.format,
+      source: record.source,
+      ...(record.commit === undefined ? {} : { commit: record.commit }),
+      enabled: record.enabled,
+      surfaces: record.surfaces,
+      mcpServerNames: mapping.servers.map((server) => server.name),
+      executables: record.executables,
+      userConfigFields: record.userConfigFields,
+      userConfig,
+      missingConfig: [...missing].toSorted(),
+      warnings: [
+        ...record.warnings,
+        ...mapping.warnings.filter((w) => !record.warnings.includes(w)),
+      ],
+      installedAt: record.installedAt,
+      updatedAt: record.updatedAt,
+    };
+  };
+
+  const list = Effect.gen(function* () {
+    return {
+      plugins: (yield* SubscriptionRef.get(records)).map(summarize),
+      native: yield* Ref.get(nativeEntries),
+    } satisfies PluginList;
+  });
+
+  const findRecord = Effect.fnUntraced(function* (id: PluginId) {
+    const record = (yield* SubscriptionRef.get(records)).find((entry) => entry.id === id);
+    if (record === undefined) {
+      return yield* new PluginError({
+        reason: "not_found",
+        detail: `No plugin ${id} is installed.`,
+      });
+    }
+    return record;
+  });
+
+  const syncSkills = Effect.fnUntraced(function* (
+    record: Plugins.PluginRecord | undefined,
+    id: string,
+  ) {
+    if (Option.isNone(skillTarget)) return;
+    if (record === undefined || !record.enabled || record.session.skills.length === 0) {
+      yield* skillTarget.value.unregisterPluginSkills(id);
+      return;
+    }
+    yield* skillTarget.value
+      .registerPluginSkills(
+        { id: record.id, name: record.name },
+        record.session.skills.map((skill) => ({
+          name: skill.name,
+          directory: path.join(installedDir(record), ...skill.dir.split("/")),
+        })),
+      )
+      .pipe(
+        // The plugin stays installed; its skills reach providers without native plugins later.
+        Effect.catch((error) =>
+          Effect.logWarning("plugin skills not registered", {
+            plugin: record.id,
+            error: error.message,
+          }),
+        ),
+      );
+  });
+
+  const commit = Effect.fnUntraced(function* (record: Plugins.PluginRecord) {
+    yield* repository.put(record).pipe(Effect.mapError(storage("save plugin")));
+    yield* SubscriptionRef.update(records, (all) =>
+      [...all.filter((entry) => entry.id !== record.id), record].toSorted((left, right) =>
+        left.name.localeCompare(right.name),
+      ),
+    );
+    yield* syncSkills(record, record.id);
+    yield* bump;
+  });
+
+  // ── Staging ───────────────────────────────────────────────────────
+
+  const dropStaging = Effect.fn("PluginService.discardStaging")(function* (stagingId: string) {
+    const entry = (yield* Ref.get(staged)).get(stagingId);
+    yield* Ref.update(staged, (map) => {
+      const next = new Map(map);
+      next.delete(stagingId);
+      return next;
+    });
+    if (entry !== undefined) {
+      yield* fs.remove(entry.dir, { recursive: true, force: true }).pipe(Effect.ignore);
+    }
+  });
+
+  const dropExpired = Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    for (const entry of (yield* Ref.get(staged)).values()) {
+      if (now - entry.createdAt > PLUGIN_STAGING_TTL_MS) yield* dropStaging(entry.stagingId);
+    }
+  });
+
+  const takeStaged = Effect.fnUntraced(function* (stagingId: PluginStagingId) {
+    yield* dropExpired;
+    const entry = (yield* Ref.get(staged)).get(stagingId);
+    if (entry === undefined) {
+      return yield* new PluginError({
+        reason: "staging_expired",
+        detail: "That review expired. Fetch the plugin again.",
+      });
+    }
+    return entry;
+  });
+
+  const readFileManifest = (record: Plugins.PluginRecord) =>
+    fs.readFileString(fileManifestPath(record)).pipe(
+      Effect.flatMap(decodeFileList),
+      Effect.orElseSucceed((): ReadonlyArray<PluginTreeFile> => []),
+    );
+
+  const updateChanges = Effect.fnUntraced(function* (
+    record: Plugins.PluginRecord,
+    entry: Pick<Staged, "files" | "contentHash" | "analysis">,
+  ) {
+    const diff = diffPluginTrees(yield* readFileManifest(record), entry.files);
+    const before = new Set(record.executables);
+    return {
+      ...(record.version === undefined ? {} : { fromVersion: record.version }),
+      ...diff,
+      executablesAdded: entry.analysis.executables.filter((line) => !before.has(line)),
+      surfacesChanged: surfaceChanges(record.surfaces, entry.analysis.surfaces),
+      changed: record.contentHash !== entry.contentHash,
+    } satisfies PluginUpdateChanges;
+  });
+
+  const inspection = Effect.fnUntraced(function* (entry: Staged) {
+    const installed = (yield* SubscriptionRef.get(records)).find(
+      (record) => record.id === entry.id,
+    );
+    const files: Array<PluginFile> = entry.files
+      .slice(0, MAX_LISTED_FILES)
+      .map((file) => ({ path: file.path, size: file.size, executable: file.executable }));
+    return {
+      stagingId: entry.stagingId,
+      id: entry.id,
+      name: entry.analysis.name,
+      ...(entry.analysis.version === undefined ? {} : { version: entry.analysis.version }),
+      ...(entry.analysis.description === undefined
+        ? {}
+        : { description: entry.analysis.description }),
+      format: entry.analysis.format,
+      source: entry.source,
+      ...(entry.commit === undefined ? {} : { commit: entry.commit }),
+      surfaces: entry.analysis.surfaces,
+      executables: entry.analysis.executables,
+      files,
+      fileCount: entry.files.length,
+      totalBytes: entry.totalBytes,
+      warnings: entry.analysis.warnings,
+      userConfigFields: entry.analysis.userConfigFields,
+      ...(installed === undefined ? {} : { update: yield* updateChanges(installed, entry) }),
+    } satisfies PluginInspection;
+  });
+
+  const stage = Effect.fn("PluginService.stage")(function* (source: PluginSource) {
+    yield* dropExpired;
+    const stagingId = PluginStagingId.make(yield* random.uuidV4());
+    const dir = path.join(dirs.staging, stagingId);
+    const tree = path.join(dir, "tree");
+    const fetched = yield* Effect.gen(function* () {
+      yield* fs.makeDirectory(dir, { recursive: true }).pipe(Effect.mapError(storage("staging")));
+      let from: string;
+      let commitSha: string | undefined;
+      if (source.type === "local" || source.type === "native") {
+        if (!path.isAbsolute(source.path)) {
+          return yield* new PluginError({
+            reason: "invalid_source",
+            detail: "Give the plugin folder's full path.",
+          });
+        }
+        from = source.path;
+      } else {
+        if (Option.isNone(git)) {
+          return yield* new PluginError({
+            reason: "fetch_failed",
+            detail: "Git is not available on this server.",
+          });
+        }
+        const repo = path.join(dir, "repo");
+        yield* fs.makeDirectory(repo).pipe(Effect.mapError(storage("staging")));
+        commitSha = yield* fetchPluginRepository({
+          url: source.url,
+          ref: source.ref,
+          destination: repo,
+        }).pipe(Effect.provideService(GitVcsDriver.GitVcsDriver, git.value), withPlatform);
+        if (source.subdir === undefined) from = repo;
+        else {
+          const relative = pluginRelativePath(source.subdir);
+          if (relative === undefined) {
+            return yield* new PluginError({
+              reason: "invalid_source",
+              detail: "The plugin folder must be inside the repository.",
+            });
+          }
+          from = path.join(repo, ...relative.split("/"));
+        }
+      }
+      const copied = yield* copyPluginTree({ source: from, destination: tree }).pipe(withPlatform);
+      if (source.type === "git") {
+        yield* fs
+          .remove(path.join(dir, "repo"), { recursive: true, force: true })
+          .pipe(Effect.ignore);
+      }
+      const fallbackName =
+        source.type === "local"
+          ? path.basename(source.path)
+          : source.type === "native"
+            ? source.nativeId.replace(/@[^@]*$/, "")
+            : path.basename(source.subdir ?? source.url).replace(/\.git$/, "");
+      const analysis = yield* analyzePlugin({
+        root: tree,
+        files: copied.files,
+        fallbackName,
+      }).pipe(withPlatform);
+      const id = pluginIdFromName(analysis.name);
+      if (id === "") {
+        return yield* new PluginError({
+          reason: "invalid_manifest",
+          detail: `The plugin name "${analysis.name}" has no letters or digits.`,
+        });
+      }
+      return {
+        stagingId,
+        dir,
+        tree,
+        files: copied.files,
+        contentHash: copied.contentHash,
+        totalBytes: copied.totalBytes,
+        analysis,
+        id: PluginId.make(id),
+        source,
+        commit: commitSha,
+        createdAt: yield* Clock.currentTimeMillis,
+      } satisfies Staged;
+    }).pipe(
+      Effect.mapError((error) =>
+        error._tag === "PluginError" ? error : storage("staging")(error),
+      ),
+      Effect.tapError(() => fs.remove(dir, { recursive: true, force: true }).pipe(Effect.ignore)),
+    );
+    yield* Ref.update(staged, (map) => new Map(map).set(stagingId, fetched));
+    return fetched;
+  });
+
+  // ── Settings values ───────────────────────────────────────────────
+
+  /** Splits values into plain ones and secrets, checking each against the plugin's fields. */
+  const prepareConfig = Effect.fnUntraced(function* (
+    fields: Plugins.PluginRecord["userConfigFields"],
+    previous: Pick<Plugins.PluginRecord, "config" | "storedSecrets"> | undefined,
+    input: Readonly<Record<string, PluginUserConfigInput>>,
+  ) {
+    const plain: Record<string, ConfigLiteral> = {};
+    const secretsToSet: Record<string, string> = {};
+    const stored = new Set<string>();
+    for (const key of Object.keys(input)) {
+      if (!fields.some((field) => field.key === key)) {
+        return yield* new PluginError({
+          reason: "invalid_config",
+          detail: `The plugin has no setting ${key}.`,
+        });
+      }
+    }
+    for (const field of fields) {
+      const value = Object.hasOwn(input, field.key) ? input[field.key] : { stored: true as const };
+      if (typeof value === "object") {
+        // Keep what is there.
+        if (field.sensitive && previous?.storedSecrets.includes(field.key)) stored.add(field.key);
+        else if (!field.sensitive && previous?.config[field.key] !== undefined) {
+          plain[field.key] = previous.config[field.key]!;
+        }
+        continue;
+      }
+      if (value === "") continue;
+      if (field.type === "number" && typeof value !== "number" && Number.isNaN(Number(value))) {
+        return yield* new PluginError({
+          reason: "invalid_config",
+          detail: `${field.title} must be a number.`,
+        });
+      }
+      const typed: ConfigLiteral =
+        field.type === "number"
+          ? Number(value)
+          : field.type === "boolean"
+            ? value === true || value === "true"
+            : String(value);
+      if (field.sensitive) {
+        secretsToSet[field.key] = String(typed);
+        stored.add(field.key);
+      } else plain[field.key] = typed;
+    }
+    return { plain, secretsToSet, stored: [...stored].toSorted() };
+  });
+
+  const writeSecrets = Effect.fnUntraced(function* (
+    id: string,
+    values: Readonly<Record<string, string>>,
+  ) {
+    for (const [key, value] of Object.entries(values)) {
+      yield* secrets
+        .set(secretName(id, key), new TextEncoder().encode(value))
+        .pipe(Effect.mapError(storage(`store setting ${key}`)));
+    }
+  });
+
+  const removeSecrets = (id: string, keys: Iterable<string>) =>
+    Effect.forEach([...keys], (key) => secrets.remove(secretName(id, key)).pipe(Effect.ignore), {
+      discard: true,
+    });
+
+  // ── Installing ────────────────────────────────────────────────────
+
+  const recordFrom = Effect.fnUntraced(function* (
+    entry: Staged,
+    base:
+      | Pick<Plugins.PluginRecord, "enabled" | "config" | "storedSecrets" | "installedAt">
+      | undefined,
+    configured: {
+      readonly plain: Plugins.PluginRecord["config"];
+      readonly stored: ReadonlyArray<string>;
+    },
+  ) {
+    const now = toIso(yield* Clock.currentTimeMillis);
+    const { analysis } = entry;
+    return {
+      id: entry.id,
+      name: analysis.name,
+      ...(analysis.version === undefined ? {} : { version: analysis.version }),
+      ...(analysis.description === undefined ? {} : { description: analysis.description }),
+      format: analysis.format,
+      source: entry.source,
+      ...(entry.commit === undefined ? {} : { commit: entry.commit }),
+      enabled: base?.enabled ?? true,
+      contentHash: entry.contentHash,
+      surfaces: analysis.surfaces,
+      executables: analysis.executables,
+      warnings: analysis.warnings,
+      userConfigFields: analysis.userConfigFields,
+      config: configured.plain,
+      storedSecrets: configured.stored,
+      session: {
+        ...(analysis.manifestPath === undefined ? {} : { manifestPath: analysis.manifestPath }),
+        manifestHasMcp:
+          typeof analysis.manifest.mcpServers === "object" && analysis.manifest.mcpServers !== null,
+        skills: analysis.skillDirs,
+        commands: analysis.commandFiles,
+        mcpFiles: analysis.mcpFiles,
+        mcpServers: analysis.mcpServers,
+        claudeHooks: analysis.claudeHooks,
+        ruleFiles: analysis.ruleFiles,
+      },
+      installedAt: base?.installedAt ?? now,
+      updatedAt: now,
+    } satisfies Plugins.PluginRecord;
+  });
+
+  /**
+   * Moves a staged copy to `installed/<id>/<hash>` with its file list beside it. On failure
+   * nothing it wrote stays.
+   */
+  const placeCopy = Effect.fnUntraced(function* (entry: Staged) {
+    const target = installedDir({ id: entry.id, contentHash: entry.contentHash });
+    const manifest = fileManifestPath({ id: entry.id, contentHash: entry.contentHash });
+    if (yield* fs.exists(target).pipe(Effect.orElseSucceed(() => false))) {
+      yield* fs.remove(target, { recursive: true, force: true }).pipe(Effect.ignore);
+    }
+    yield* fs
+      .makeDirectory(path.dirname(target), { recursive: true })
+      .pipe(Effect.mapError(storage("install")));
+    yield* fs.rename(entry.tree, target).pipe(Effect.mapError(storage("install")));
+    yield* encodeFileList(entry.files).pipe(
+      Effect.flatMap((json) => fs.writeFileString(manifest, json)),
+      Effect.mapError(storage("install")),
+      Effect.tapError(() =>
+        fs.remove(target, { recursive: true, force: true }).pipe(Effect.ignore),
+      ),
+    );
+    return { target, manifest };
+  });
+
+  const install = Effect.fn("PluginService.install")(function* (input: {
+    readonly stagingId: PluginStagingId;
+    readonly userConfig: Readonly<Record<string, PluginUserConfigInput>>;
+  }) {
+    return yield* installStaged(yield* takeStaged(input.stagingId), input.userConfig, true);
+  });
+
+  const installStaged = Effect.fnUntraced(function* (
+    entry: Staged,
+    userConfig: Readonly<Record<string, PluginUserConfigInput>>,
+    enabled: boolean,
+  ) {
+    if ((yield* SubscriptionRef.get(records)).some((record) => record.id === entry.id)) {
+      return yield* new PluginError({
+        reason: "exists",
+        detail: `${entry.analysis.name} is already installed. Review its update instead.`,
+      });
+    }
+    const configured = yield* prepareConfig(entry.analysis.userConfigFields, undefined, userConfig);
+    const record = { ...(yield* recordFrom(entry, undefined, configured)), enabled };
+    const placed = yield* placeCopy(entry);
+    yield* Effect.gen(function* () {
+      yield* fs
+        .makeDirectory(dataDir(record.id), { recursive: true })
+        .pipe(Effect.mapError(storage("data folder")));
+      yield* writeSecrets(record.id, configured.secretsToSet);
+      if (record.source.type === "native") {
+        // Installing it again is the way back from removing it here.
+        yield* repository
+          .setDismissed(nativeKey(record.source), null)
+          .pipe(Effect.mapError(storage("forget removal")));
+      }
+      yield* commit(record);
+      if (record.source.type === "native") yield* refreshNativeEntries;
+    }).pipe(
+      Effect.tapError(() =>
+        Effect.all([
+          fs.remove(placed.target, { recursive: true, force: true }).pipe(Effect.ignore),
+          fs.remove(placed.manifest, { force: true }).pipe(Effect.ignore),
+          fs.remove(dataDir(record.id), { recursive: true, force: true }).pipe(Effect.ignore),
+          removeSecrets(record.id, Object.keys(configured.secretsToSet)),
+        ]),
+      ),
+    );
+    yield* dropStaging(entry.stagingId);
+    return summarize(record);
+  });
+
+  const checkUpdate = Effect.fn("PluginService.checkUpdate")(function* (id: PluginId) {
+    const record = yield* findRecord(id);
+    let source = record.source;
+    if (source.type === "native") {
+      // The provider may have moved it to a new version's folder.
+      const found = recordSource(yield* discoverNative, source);
+      if (found === undefined) {
+        return yield* new PluginError({
+          reason: "invalid_source",
+          detail: `${record.name} is no longer installed in ${providerLabel(source.provider)}.`,
+        });
+      }
+      source = found;
+    }
+    const entry = yield* stage(source);
+    if (entry.id !== record.id) {
+      yield* dropStaging(entry.stagingId);
+      return yield* new PluginError({
+        reason: "invalid_manifest",
+        detail: `The source now holds ${entry.analysis.name}, not ${record.name}.`,
+      });
+    }
+    return yield* inspection(entry);
+  });
+
+  const applyUpdate = Effect.fn("PluginService.applyUpdate")(function* (input: {
+    readonly id: PluginId;
+    readonly stagingId: PluginStagingId;
+  }) {
+    const record = yield* findRecord(input.id);
+    const entry = yield* takeStaged(input.stagingId);
+    if (entry.id !== record.id) {
+      return yield* new PluginError({
+        reason: "invalid_source",
+        detail: `That review is for ${entry.analysis.name}, not ${record.name}.`,
+      });
+    }
+    const fields = entry.analysis.userConfigFields;
+    const kept = {
+      plain: Object.fromEntries(
+        Object.entries(record.config).filter(([key]) =>
+          fields.some((field) => field.key === key && !field.sensitive),
+        ),
+      ),
+      stored: record.storedSecrets.filter((key) =>
+        fields.some((field) => field.key === key && field.sensitive),
+      ),
+    };
+    const next = yield* recordFrom(entry, record, kept);
+    if (entry.contentHash !== record.contentHash) yield* placeCopy(entry);
+    yield* commit(next);
+    yield* removeSecrets(
+      record.id,
+      record.storedSecrets.filter((key) => !kept.stored.includes(key)),
+    );
+    yield* dropStaging(input.stagingId);
+    return summarize(next);
+  });
+
+  const setEnabled = Effect.fn("PluginService.setEnabled")(function* (input: {
+    readonly id: PluginId;
+    readonly enabled: boolean;
+  }) {
+    const record = yield* findRecord(input.id);
+    if (record.enabled === input.enabled) return summarize(record);
+    const next = {
+      ...record,
+      enabled: input.enabled,
+      updatedAt: toIso(yield* Clock.currentTimeMillis),
+    };
+    yield* commit(next);
+    return summarize(next);
+  });
+
+  const setConfig = Effect.fn("PluginService.setConfig")(function* (input: {
+    readonly id: PluginId;
+    readonly userConfig: Readonly<Record<string, PluginUserConfigInput>>;
+  }) {
+    const record = yield* findRecord(input.id);
+    const configured = yield* prepareConfig(record.userConfigFields, record, input.userConfig);
+    yield* writeSecrets(record.id, configured.secretsToSet);
+    const next = {
+      ...record,
+      config: configured.plain,
+      storedSecrets: configured.stored,
+      updatedAt: toIso(yield* Clock.currentTimeMillis),
+    };
+    yield* commit(next);
+    yield* removeSecrets(
+      record.id,
+      record.storedSecrets.filter((key) => !configured.stored.includes(key)),
+    );
+    return summarize(next);
+  });
+
+  /** Onicode's own copies in its Antigravity profiles, and the data agy keeps for them. */
+  const removeAntigravityCopies = Effect.fnUntraced(function* (id: string) {
+    const profiles = yield* fs
+      .readDirectory(dirs.antigravityProfiles)
+      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+    for (const profile of profiles) {
+      const root = path.join(dirs.antigravityProfiles, profile);
+      const copy = path.join(root, "config", "plugins", id);
+      if (yield* fs.exists(path.join(copy, ANTIGRAVITY_PLUGIN_MARKER))) {
+        yield* fs.remove(copy, { recursive: true, force: true });
+        yield* fs.remove(path.join(root, "antigravity-acp", "plugin_data", id), {
+          recursive: true,
+          force: true,
+        });
+      }
+    }
+  });
+
+  const uninstall = Effect.fn("PluginService.uninstall")(function* (id: PluginId) {
+    const record = yield* findRecord(id);
+    yield* repository.remove(id).pipe(Effect.mapError(storage("remove plugin")));
+    yield* SubscriptionRef.update(records, (all) => all.filter((entry) => entry.id !== id));
+    if (record.source.type === "native") {
+      yield* repository
+        .setDismissed(nativeKey(record.source), toIso(yield* Clock.currentTimeMillis))
+        .pipe(Effect.mapError(storage("remember removal")));
+    }
+    yield* refreshNativeEntries;
+    yield* bump;
+    yield* syncSkills(undefined, id);
+    yield* removeSecrets(id, record.storedSecrets);
+    yield* Effect.all(
+      [
+        fs.remove(path.join(dirs.installed, id), { recursive: true, force: true }),
+        fs.remove(dataDir(id), { recursive: true, force: true }),
+        ...["claude", "antigravity", "codex"].map((driver) =>
+          fs.remove(path.join(dirs.views, driver, id), { recursive: true, force: true }),
+        ),
+        removeAntigravityCopies(id),
+      ],
+      { discard: true },
+    ).pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Removed the plugin, but some of its files remain until restart.", {
+          id,
+          cause,
+        }),
+      ),
+    );
+  });
+
+  // ── Provider installs ─────────────────────────────────────────────
+
+  const discoverNative = discoverNativePlugins().pipe(
+    withPlatform,
+    Effect.mapError(storage("scan provider plugins")),
+  );
+
+  const recordSource = (
+    found: ReadonlyArray<NativePlugin>,
+    source: { readonly provider: NativePlugin["provider"]; readonly nativeId: string },
+  ): PluginSource | undefined => {
+    const plugin = found.find(
+      (entry) => entry.provider === source.provider && entry.nativeId === source.nativeId,
+    );
+    return plugin === undefined
+      ? undefined
+      : { type: "native", provider: plugin.provider, nativeId: plugin.nativeId, path: plugin.path };
+  };
+
+  /** Recomputes each install's state from the last scan without importing anything. */
+  const refreshNativeEntries = Effect.gen(function* () {
+    const all = yield* SubscriptionRef.get(records);
+    const dismissed = new Set(
+      yield* repository.listDismissed().pipe(Effect.orElseSucceed((): ReadonlyArray<string> => [])),
+    );
+    const previous = yield* Ref.get(nativeEntries);
+    const entries = (yield* Ref.get(discovered)).map((plugin): PluginNativeEntry => {
+      const base = {
+        provider: plugin.provider,
+        nativeId: plugin.nativeId,
+        name: plugin.name,
+        path: plugin.path,
+      };
+      const imported = recordOfNative(all, plugin);
+      if (imported !== undefined) return { ...base, state: "imported", pluginId: imported.id };
+      if (dismissed.has(nativeKey(plugin))) return { ...base, state: "dismissed" };
+      const before = previous.find(
+        (entry) => entry.provider === plugin.provider && entry.nativeId === plugin.nativeId,
+      );
+      if (before?.state === "failed") return before;
+      const same = all.find((record) => record.name === plugin.name);
+      return same === undefined
+        ? { ...base, state: "failed", detail: "Not imported yet." }
+        : { ...base, state: "duplicate", pluginId: same.id };
+    });
+    yield* Ref.set(nativeEntries, entries);
+  });
+
+  /** Copies one provider install into the store, switched on only if the provider had it on. */
+  const importOne = Effect.fnUntraced(function* (plugin: NativePlugin) {
+    const entry = yield* stage({
+      type: "native",
+      provider: plugin.provider,
+      nativeId: plugin.nativeId,
+      path: plugin.path,
+    });
+    return yield* installStaged(entry, {}, plugin.enabled).pipe(
+      Effect.tapError(() => dropStaging(entry.stagingId)),
+    );
+  });
+
+  const markFailed = (plugin: NativePlugin, detail: string) =>
+    Ref.update(nativeEntries, (entries) => [
+      ...entries.filter(
+        (entry) => !(entry.provider === plugin.provider && entry.nativeId === plugin.nativeId),
+      ),
+      {
+        provider: plugin.provider,
+        nativeId: plugin.nativeId,
+        name: plugin.name,
+        path: plugin.path,
+        state: "failed" as const,
+        detail,
+      },
+    ]);
+
+  const rescanNative = Effect.fn("PluginService.rescanNative")(function* () {
+    const found = yield* discoverNative;
+    yield* Ref.set(discovered, found);
+    yield* Ref.set(nativeEntries, []);
+    const dismissed = new Set(
+      yield* repository.listDismissed().pipe(Effect.mapError(storage("read removals"))),
+    );
+    const failures: Array<readonly [NativePlugin, string]> = [];
+    for (const plugin of found) {
+      const all = yield* SubscriptionRef.get(records);
+      if (recordOfNative(all, plugin) !== undefined || dismissed.has(nativeKey(plugin))) continue;
+      if (all.some((record) => record.name === plugin.name)) continue;
+      yield* importOne(plugin).pipe(
+        Effect.catch((error) =>
+          error.reason === "exists"
+            ? Effect.void
+            : Effect.sync(() => {
+                failures.push([plugin, error.detail]);
+              }),
+        ),
+      );
+    }
+    yield* refreshNativeEntries;
+    for (const [plugin, detail] of failures) yield* markFailed(plugin, detail);
+    yield* bump;
+    return yield* list;
+  });
+
+  const importNative = Effect.fn("PluginService.importNative")(function* (nativeId: string) {
+    const found = yield* discoverNative;
+    yield* Ref.set(discovered, found);
+    const all = yield* SubscriptionRef.get(records);
+    const plugin = found.find(
+      (entry) => entry.nativeId === nativeId && recordOfNative(all, entry) === undefined,
+    );
+    if (plugin === undefined) {
+      return yield* new PluginError({
+        reason: "not_found",
+        detail: `No provider install ${nativeId} is waiting to be imported.`,
+      });
+    }
+    const summary = yield* importOne(plugin);
+    yield* bump;
+    return summary;
+  });
+
+  // ── Sessions ──────────────────────────────────────────────────────
+
+  const sessionTools = Effect.gen(function* () {
+    const servers: Record<string, McpServerConfig> = {};
+    const plugins: Array<SessionPlugin> = [];
+    for (const record of yield* SubscriptionRef.get(records)) {
+      if (!record.enabled) continue;
+      const values = yield* materializedConfig(record);
+      const mapping = mapPluginMcpServers(
+        record.id,
+        record.session.mcpServers,
+        variables(record, values),
+      );
+      for (const server of mapping.servers) servers[server.name] = server.config;
+      const manifestFiles = yield* readFileManifest(record);
+      plugins.push({
+        id: record.id,
+        name: record.name,
+        ...(record.version === undefined ? {} : { version: record.version }),
+        ...(record.description === undefined ? {} : { description: record.description }),
+        format: record.format,
+        root: installedDir(record),
+        viewsRoot: dirs.views,
+        dataDir: dataDir(record.id),
+        contentHash: record.contentHash,
+        files: manifestFiles.map((file) => file.path),
+        mcpFiles: record.session.mcpFiles,
+        ruleFiles: record.session.ruleFiles,
+        mcpServerNames: mapping.servers.map((server) => server.name),
+        ...(record.session.manifestPath === undefined
+          ? {}
+          : { manifestPath: record.session.manifestPath }),
+        manifestHasMcp: record.session.manifestHasMcp,
+        skills: record.session.skills,
+        commands: record.session.commands,
+        hookFormat: record.surfaces.hooks?.format ?? null,
+        claudeHooks: record.session.claudeHooks,
+      });
+    }
+    // Every install Onicode knows of is off natively: imported, removed here, or a duplicate.
+    const found = yield* Ref.get(discovered);
+    const nativeIds = (provider: NativePlugin["provider"]) =>
+      found.filter((plugin) => plugin.provider === provider).map((plugin) => plugin.nativeId);
+    return {
+      servers,
+      plugins,
+      nativePluginsOff: { claude: nativeIds("claude"), codex: nativeIds("codex") },
+    } satisfies PluginToolsSnapshot;
+  }).pipe(Effect.withSpan("PluginService.sessionTools"));
+
+  const rules = Effect.gen(function* () {
+    const result: Array<{ origin: string; text: string }> = [];
+    for (const record of yield* SubscriptionRef.get(records)) {
+      if (!record.enabled || record.session.ruleFiles.length === 0) continue;
+      const parts: Array<string> = [];
+      for (const file of record.session.ruleFiles) {
+        const text = yield* fs
+          .readFileString(path.join(installedDir(record), ...file.split("/")))
+          .pipe(Effect.orElseSucceed(() => ""));
+        if (text.trim() !== "") parts.push(text.trim());
+      }
+      if (parts.length === 0) continue;
+      result.push({ origin: record.name, text: parts.join("\n\n").slice(0, MAX_RULES_CHARS) });
+    }
+    return result;
+  }).pipe(Effect.withSpan("PluginService.rules"));
+
+  // Skills of plugins installed before this run, for the store.
+  for (const record of loaded) yield* syncSkills(record, record.id);
+  // Provider installs come in on their own; a failed scan leaves the store as it was.
+  yield* writes
+    .withPermits(1)(rescanNative())
+    .pipe(
+      Effect.catch((cause) => Effect.logWarning("Could not import provider plugins.", { cause })),
+      Effect.forkScoped,
+    );
+
+  const serialized = writes.withPermits(1);
+
+  return PluginService.of({
+    list,
+    get: Effect.fn("PluginService.get")(function* (id) {
+      return summarize(yield* findRecord(id));
+    }),
+    changes: SubscriptionRef.changes(revision).pipe(Stream.mapEffect(() => list)),
+    inspect: Effect.fn("PluginService.inspect")(function* (source) {
+      return yield* inspection(yield* stage(source));
+    }),
+    install: Effect.fn("PluginService.install.serialized")(function* (input) {
+      return yield* serialized(install(input));
+    }),
+    checkUpdate,
+    applyUpdate: Effect.fn("PluginService.applyUpdate.serialized")(function* (input) {
+      return yield* serialized(applyUpdate(input));
+    }),
+    setEnabled: Effect.fn("PluginService.setEnabled.serialized")(function* (input) {
+      return yield* serialized(setEnabled(input));
+    }),
+    setConfig: Effect.fn("PluginService.setConfig.serialized")(function* (input) {
+      return yield* serialized(setConfig(input));
+    }),
+    uninstall: Effect.fn("PluginService.uninstall.serialized")(function* (id) {
+      return yield* serialized(uninstall(id));
+    }),
+    discardStaging: dropStaging,
+    rescanNative: serialized(rescanNative()),
+    importNative: Effect.fn("PluginService.importNative.serialized")(function* (nativeId) {
+      return yield* serialized(importNative(nativeId));
+    }),
+    sessionTools,
+    rules,
+  });
+});
+
+export const layer = Layer.effect(PluginService, make);
+
+/** Plugin rules for the instructions block. */
+export const layerInstructionRuleSource = Layer.effect(
+  InstructionRuleSource,
+  Effect.gen(function* () {
+    const plugins = yield* PluginService;
+    return InstructionRuleSource.of({
+      rules: Effect.fn("InstructionRuleSource.rules")(function* () {
+        return yield* plugins.rules;
+      }),
+    });
+  }),
+);
+
+/** What enabled plugins give sessions; empty where plugins are not provided. */
+export const pluginSessionTools = Effect.serviceOption(PluginService).pipe(
+  Effect.flatMap((service) =>
+    Option.isNone(service) ? Effect.succeed(EMPTY_PLUGIN_TOOLS) : service.value.sessionTools,
+  ),
+);

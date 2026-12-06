@@ -1829,6 +1829,86 @@
       }
     ]
   ],
+  "e50d35fb222419a7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Verificou os plugins ", ["count"], " vez"],
+        "other": ["Verificou os plugins ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "ef4654f3897f8faf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou verificar os plugins ", ["count"], " vez"],
+        "other": ["Tentou verificar os plugins ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "7e6e7bb75993ee3c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Instalou ", ["count"], " plugin"],
+        "other": ["Instalou ", ["count"], " plugins"]
+      }
+    ]
+  ],
+  "2d35c40a9867406d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou instalar ", ["count"], " plugin"],
+        "other": ["Tentou instalar ", ["count"], " plugins"]
+      }
+    ]
+  ],
+  "e17660de4bd72da3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Atualizou ", ["count"], " plugin"],
+        "other": ["Atualizou ", ["count"], " plugins"]
+      }
+    ]
+  ],
+  "9106518066644df7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou atualizar ", ["count"], " plugin"],
+        "other": ["Tentou atualizar ", ["count"], " plugins"]
+      }
+    ]
+  ],
+  "20aed6b84cdd2b6e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Desinstalou ", ["count"], " plugin"],
+        "other": ["Desinstalou ", ["count"], " plugins"]
+      }
+    ]
+  ],
+  "5b2b0d57a09ac7e1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou desinstalar ", ["count"], " plugin"],
+        "other": ["Tentou desinstalar ", ["count"], " plugins"]
+      }
+    ]
+  ],
   "e9b9f9db57cc859f": [
     [
       "count",
@@ -5637,6 +5717,90 @@
       }
     ]
   ],
+  "71dc6881d04ee8d7": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Leu suas instruções",
+        "declined": "Recusou ler suas instruções",
+        "failed": "Falha ao ler suas instruções",
+        "inProgress": "Lendo suas instruções",
+        "other": "Lendo suas instruções",
+        "stopped": "Parou de ler suas instruções"
+      }
+    ]
+  ],
+  "3163008110dd9e9d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Propôs uma alteração nas instruções",
+        "declined": "Recusou propor uma alteração nas instruções",
+        "failed": "Falha ao propor uma alteração nas instruções",
+        "inProgress": "Propondo uma alteração nas instruções",
+        "other": "Propondo uma alteração nas instruções",
+        "stopped": "Parou de propor uma alteração nas instruções"
+      }
+    ]
+  ],
+  "e468eb155e7d04c5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listou os plugins",
+        "declined": "Recusou listar os plugins",
+        "failed": "Não foi possível listar os plugins",
+        "inProgress": "Listando os plugins",
+        "other": "Listando os plugins",
+        "stopped": "Parou de listar os plugins"
+      }
+    ]
+  ],
+  "64ce11acbc332e8e": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Instalou um plugin",
+        "declined": "Recusou instalar um plugin",
+        "failed": "Não foi possível instalar um plugin",
+        "inProgress": "Instalando um plugin",
+        "other": "Instalando um plugin",
+        "stopped": "Parou de instalar um plugin"
+      }
+    ]
+  ],
+  "0e19c9060ccfe0d8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Atualizou um plugin",
+        "declined": "Recusou atualizar um plugin",
+        "failed": "Não foi possível atualizar um plugin",
+        "inProgress": "Atualizando um plugin",
+        "other": "Atualizando um plugin",
+        "stopped": "Parou de atualizar um plugin"
+      }
+    ]
+  ],
+  "14603a80aca6f105": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Desinstalou um plugin",
+        "declined": "Recusou desinstalar um plugin",
+        "failed": "Não foi possível desinstalar um plugin",
+        "inProgress": "Desinstalando um plugin",
+        "other": "Desinstalando um plugin",
+        "stopped": "Parou de desinstalar um plugin"
+      }
+    ]
+  ],
   "18b653ce619754d2": [
     [
       "status",
@@ -7603,7 +7767,6 @@
   ],
   "9df697d5f989cd8f": "Este projeto",
   "78500714446f375d": "Só as threads deste projeto as recebem, depois das instruções para todos os projetos.",
-  "b80b9f86f2172c46": "Todos os projetos",
   "207af5d8c4904224": "Todo agente deste ambiente as recebe.",
   "d4b3fe97dd0501a8": "Instruções",
   "39c570115eb5207a": "Todo agente as lê no início de cada conversa. As instruções de um projeto valem só para as threads dele.",
@@ -17623,6 +17786,103 @@
   "dfabc4c20ab78d41": "Nenhuma licença corresponde a essa pesquisa.",
   "a6f0345697704afa": "Carregando avisos de código aberto…",
   "b52370a0dcac31a2": "Repetir a pré-visualização da animação do painel",
+  "dd3b83e636657ab8": ["Atualizar ", ["name"]],
+  "985a1835b6029cd3": [["name"], " já está instalado. Procure uma atualização em vez disso."],
+  "ba0cd9dbaedd403e": "Adicionar um plugin",
+  "35aeafc51ae40ad1": "Branch padrão",
+  "83af7104b683b346": "Raiz do repositório",
+  "558f3f297f08986b": [["name"], " instalado"],
+  "625c0a722530bbc6": [["name"], " atualizado"],
+  "d67979d953e1ea79": ["Instalar ", ["name"], "?"],
+  "c9dc3595f65b60d4": ["Atualizar ", ["name"], "?"],
+  "6bff49ce9750fccb": ["Atualizar ", ["name"], " para ", ["version"], "?"],
+  "7d20e8ee3932825e": ["Adicionado: ", ["file"]],
+  "6f3e004f8c23c1f4": ["Alterado: ", ["file"]],
+  "2372cfe8e71f2a16": ["Removido: ", ["file"]],
+  "87bbc99e21f15e16": [["count"], " arquivos, ", ["size"]],
+  "65374fed05a022ab": "executa",
+  "d9df2280899265d0": "Armazenado. Deixe em branco para mantê-lo.",
+  "773d76bb83e6f84b": ["Configurações de ", ["name"], " salvas"],
+  "eab3518a87ea573f": ["Configurações de ", ["name"]],
+  "a4fd2fac7a2e5f9b": "Buscando a origem…",
+  "a9f65535026fdf9e": "Está atualizado: a origem não tem nada novo.",
+  "b17001f9f6c83e45": "De uma pasta neste ambiente ou de um repositório Git. Nada é executado até você revisar.",
+  "d7273216fe3aae85": "Pasta ou URL do Git",
+  "4f0f7d7e2843c78a": "Branch, tag ou commit",
+  "a3df1e422ca4825c": "Pasta no repositório",
+  "e39a57514be028e9": "Revisar",
+  "8a135e63b19b5636": "Configurações",
+  "b848773fd942cc02": "Instalar",
+  "6b1da89bf7daab6e": "Atualizar",
+  "106cd6d0562cc7d8": "Digite o caminho completo de uma pasta ou uma URL do Git.",
+  "eec79f7b3f3c4819": "Escreva o caminho completo da pasta, sem ~.",
+  "81267fdd2d1724e0": "Digite o caminho completo da pasta, começando com /.",
+  "771bf36f803991f3": "Ele executa isto nesta máquina",
+  "0cc76da7926df01d": "Agora ele também executa isto nesta máquina",
+  "0e69d5f40934023c": "Nada: ele não tem hooks, servidores nem programas.",
+  "e2fb20ffcf133b45": "Arquivos alterados",
+  "40e6525b33e2921d": "O que cada agente recebe",
+  "ccef644892149a28": "Parte",
+  "5a0feb12d263e29c": "Outros agentes",
+  "4ebad3a0708124a9": "Skills",
+  "5a5d9be1bd5e6980": "Comandos",
+  "78fd6b4fbfd33603": "Subagentes",
+  "413838695184a020": "Hooks",
+  "48ac957ea04170bc": "Regras",
+  "b8e612e6835eada0": "Servidores de linguagem",
+  "a6d8d7d3245af6a8": "Estilos de saída",
+  "5d4f39bb5fdbaaa6": "Monitores",
+  "0e32b78a2f946845": "Programas no PATH",
+  "6488a89429ce671f": "Sim",
+  "4139dce88eaa59e1": "Convertido",
+  "6195ba7d8bb5329f": "Pelo Onicode",
+  "3e1c961b12afae84": "Não",
+  "1a9acf7d03fd6cc8": "Digite um valor.",
+  "f1aaf43e68c3cfa5": "Valores sensíveis ficam no cofre de segredos deste ambiente.",
+  "60b330d6c0b5f65c": "Plugins",
+  "e8b93f4734968f39": ["Não foi possível ativar ", ["name"]],
+  "000964e574211d39": ["Não foi possível desativar ", ["name"]],
+  "e0e83db04ff9498c": ["Não foi possível desinstalar ", ["name"]],
+  "44b0816b9914e0a8": [["name"], " desinstalado"],
+  "8a1642d4321c4add": ["Usar ", ["name"]],
+  "fdcf26a33767bef3": ["Mais opções de ", ["name"]],
+  "99857a9215e7e0e7": ["Desinstalar ", ["name"], "?"],
+  "aa07a42dcd6d22f0": ["Importado do ", ["provider"]],
+  "22a9b7a45ec96a17": "Não foi possível procurar os plugins dos seus agentes",
+  "bcd686aaf7e5f5ee": "Instalados pelos seus agentes",
+  "2c4a73ce12d0913c": ["Não foi possível importar ", ["name"]],
+  "d091099a0d9420a1": [["name"], " importado"],
+  "7ff01e4c69ed605d": ["Do ", ["provider"]],
+  "09a8d622e10913e3": "Não foi possível lê-lo.",
+  "4fbefb1c7c9b4642": [["count"], " skills"],
+  "1d990ea9290fef93": [["count"], " comandos"],
+  "762efad2a58134a8": [["count"], " subagentes"],
+  "e84a62361c97bfad": [["count"], " servidores MCP"],
+  "6f8a7ce97b5e910b": [["count"], " regras"],
+  "a495ba95bc2fe017": "hooks",
+  "4d562e8c5d1ace66": "O servidor deste ambiente é anterior aos plugins",
+  "38761e7192893a96": "Atualize-o para instalar plugins aqui.",
+  "13cf707459294230": "Skills, comandos, subagentes, hooks, regras e servidores MCP em um só pacote. Cada agente neste ambiente recebe o que o provedor dele suporta.",
+  "607045576d4a95cb": "Adicionar plugin",
+  "582e155f909e9bc4": "Carregando plugins…",
+  "b5b0aa9b4a174875": "Não foi possível carregar os plugins",
+  "de329c80bb5b1d0d": "Nenhum plugin ainda",
+  "834dca19d70a91ee": "Adicione um de uma pasta ou de um repositório Git. Os plugins que você instalou no Claude Code, Codex, Cursor ou Antigravity aparecem aqui sozinhos.",
+  "6472da9c524f5c07": "Precisa de configurações antes que os servidores dele iniciem.",
+  "ab00765d82e973e8": "Configurações…",
+  "366fa1b1e8edd6cc": "Procurar atualização…",
+  "4b52efd61bcd2303": "Desinstalar…",
+  "d02d3885b7326a98": "Ativado",
+  "8e73b883d41d4102": "Desativado",
+  "93ab97ca7f4e79bc": "Os arquivos, os dados e as configurações armazenadas dele são excluídos aqui. A cópia que o provedor instalou fica desativada até você importá-la de novo.",
+  "923c717fe0fe509b": "Os arquivos, os dados e as configurações armazenadas dele são excluídos.",
+  "cc0e82d6578ff61e": "Desinstalar",
+  "a12a8ecc9a611639": "O Onicode copia os plugins que o Claude Code, Codex, Cursor e Antigravity instalaram e desativa as cópias deles para que cada agente carregue um plugin só uma vez. Os arquivos deles ficam como estão.",
+  "a6f17de142e80da5": "Procurar de novo",
+  "1c09f969044d7fd0": "Todos os plugins que seus agentes instalaram estão no Onicode",
+  "cb58482c3003ec69": "Você o desinstalou aqui, então a cópia dele fica desativada.",
+  "4e5a2b480c553e97": "Outro plugin com este nome está instalado, então a cópia dele fica desativada.",
+  "e30b840393c5dc4c": "Importar",
   "1ecf552066a9867c": ["Enviar ", ["signal"]],
   "7048eb1a797cac72": [
     "Enviar ",
@@ -17812,7 +18072,6 @@
     },
     " deste projeto prepara as threads em worktree com comandos próprios. Eles são executados na máquina deste ambiente com as suas permissões e somente como aprovados aqui: um comando cujo texto muda precisa de aprovação de novo."
   ],
-  "8e73b883d41d4102": "Desativado",
   "f6a91589456cca50": "Aprovado",
   "c92657bb7f2293ff": "Precisa de aprovação",
   "f1e5c1be1ac92361": "Aprovar",
@@ -19334,7 +19593,6 @@
   "16404f8cc944920b": "Ver SKILL.md",
   "101db0f3cd98abd8": "Verificar atualização",
   "59208fb471d35a57": "Copiar para o Onicode",
-  "aba29e77e52bca46": "Excluir",
   "2c0ec330ab40ba9f": "Revise o que muda. Nada muda até você aplicar.",
   "19d4b890532a5103": "Adicionado",
   "234071c48c049844": "Removido",
@@ -20360,7 +20618,6 @@
   "3d5a80b3632103bb": "Um tema de cores da comunidade para o seu editor.",
   "f02a82691ebf5309": ["Ver o código-fonte de ", ["name"]],
   "7db56829d11fb697": ["Atualizando ", ["name"]],
-  "dd3b83e636657ab8": ["Atualizar ", ["name"]],
   "1edeca56924fd717": ["Instalando ", ["name"]],
   "b262e505f1757e67": ["Instalar ", ["name"]],
   "b2fa8f0ed78a0d2f": "Pesquisar temas da comunidade",
@@ -21036,6 +21293,8 @@
   "70dc1305bcaf3244": "importar copiar skills nativas antigravity opencode excluir atualizar diff",
   "d5f8ae0410c40d70": "Adicionar skill",
   "89ba4d5d43964a84": "instalar skill git url registro pasta skills.sh pesquisar",
+  "b2a66cb56f7b7182": "plugins instalar atualizar desinstalar remover desativar ativar revisar git repositório pasta",
+  "7bab5af0ad34610c": "importar plugins claude code codex cursor antigravity marketplace skills hooks comandos",
   "9218dce2812c9f0d": "permitir desativar ativar abrir controlar ferramentas de pré-visualização sessões substituição por projeto",
   "81aca3de1b2118ca": "dispositivo hosts ssh remoto mac mini identidade chave conexão eas expo nuvem simlock pool gateway simuladores locais",
   "13af20be1cca2a7e": "Agentes podem usar dispositivos",

@@ -1845,6 +1845,86 @@
       }
     ]
   ],
+  "e50d35fb222419a7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A consulté les plugins ", ["count"], " fois"],
+        "other": ["A consulté les plugins ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "ef4654f3897f8faf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A tenté de consulter les plugins ", ["count"], " fois"],
+        "other": ["A tenté de consulter les plugins ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "7e6e7bb75993ee3c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A installé ", ["count"], " plugin"],
+        "other": ["A installé ", ["count"], " plugins"]
+      }
+    ]
+  ],
+  "2d35c40a9867406d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A tenté d’installer ", ["count"], " plugin"],
+        "other": ["A tenté d’installer ", ["count"], " plugins"]
+      }
+    ]
+  ],
+  "e17660de4bd72da3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A mis à jour ", ["count"], " plugin"],
+        "other": ["A mis à jour ", ["count"], " plugins"]
+      }
+    ]
+  ],
+  "9106518066644df7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A tenté de mettre à jour ", ["count"], " plugin"],
+        "other": ["A tenté de mettre à jour ", ["count"], " plugins"]
+      }
+    ]
+  ],
+  "20aed6b84cdd2b6e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A désinstallé ", ["count"], " plugin"],
+        "other": ["A désinstallé ", ["count"], " plugins"]
+      }
+    ]
+  ],
+  "5b2b0d57a09ac7e1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A tenté de désinstaller ", ["count"], " plugin"],
+        "other": ["A tenté de désinstaller ", ["count"], " plugins"]
+      }
+    ]
+  ],
   "e9b9f9db57cc859f": [
     [
       "count",
@@ -5648,6 +5728,90 @@
       }
     ]
   ],
+  "71dc6881d04ee8d7": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Instructions lues",
+        "declined": "Lecture de vos instructions refusée",
+        "failed": "Échec de la lecture de vos instructions",
+        "inProgress": "Lecture de vos instructions",
+        "other": "Lecture de vos instructions",
+        "stopped": "Lecture de vos instructions arrêtée"
+      }
+    ]
+  ],
+  "3163008110dd9e9d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Modification des instructions proposée",
+        "declined": "Proposition de modification des instructions refusée",
+        "failed": "Échec de la proposition de modification des instructions",
+        "inProgress": "Proposition d’une modification des instructions",
+        "other": "Proposition d’une modification des instructions",
+        "stopped": "Proposition de modification des instructions arrêtée"
+      }
+    ]
+  ],
+  "e468eb155e7d04c5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Plugins listés",
+        "declined": "Liste des plugins refusée",
+        "failed": "Échec de la liste des plugins",
+        "inProgress": "Liste des plugins en cours",
+        "other": "Liste des plugins en cours",
+        "stopped": "Liste des plugins arrêtée"
+      }
+    ]
+  ],
+  "64ce11acbc332e8e": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Plugin installé",
+        "declined": "Installation d’un plugin refusée",
+        "failed": "Échec de l’installation d’un plugin",
+        "inProgress": "Installation d’un plugin",
+        "other": "Installation d’un plugin",
+        "stopped": "Installation d’un plugin arrêtée"
+      }
+    ]
+  ],
+  "0e19c9060ccfe0d8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Plugin mis à jour",
+        "declined": "Mise à jour d’un plugin refusée",
+        "failed": "Échec de la mise à jour d’un plugin",
+        "inProgress": "Mise à jour d’un plugin",
+        "other": "Mise à jour d’un plugin",
+        "stopped": "Mise à jour d’un plugin arrêtée"
+      }
+    ]
+  ],
+  "14603a80aca6f105": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Plugin désinstallé",
+        "declined": "Désinstallation d’un plugin refusée",
+        "failed": "Échec de la désinstallation d’un plugin",
+        "inProgress": "Désinstallation d’un plugin",
+        "other": "Désinstallation d’un plugin",
+        "stopped": "Désinstallation d’un plugin arrêtée"
+      }
+    ]
+  ],
   "18b653ce619754d2": [
     [
       "status",
@@ -7626,7 +7790,6 @@
   ],
   "9df697d5f989cd8f": "Ce projet",
   "78500714446f375d": "Seules les conversations de ce projet les reçoivent, après les instructions pour tous les projets.",
-  "b80b9f86f2172c46": "Tous les projets",
   "207af5d8c4904224": "Chaque agent de cet environnement les reçoit.",
   "d4b3fe97dd0501a8": "Instructions",
   "39c570115eb5207a": "Chaque agent les lit au début de chaque conversation. Les instructions d’un projet ne s’appliquent qu’à ses conversations.",
@@ -17662,6 +17825,103 @@
   "dfabc4c20ab78d41": "Aucune licence ne correspond à cette recherche.",
   "a6f0345697704afa": "Chargement des mentions open source…",
   "b52370a0dcac31a2": "Rejouer l’aperçu de l’animation du panneau",
+  "dd3b83e636657ab8": ["Mettre à jour ", ["name"]],
+  "985a1835b6029cd3": [["name"], " est déjà installé. Recherchez plutôt une mise à jour."],
+  "ba0cd9dbaedd403e": "Ajouter un plugin",
+  "35aeafc51ae40ad1": "Branche par défaut",
+  "83af7104b683b346": "Racine du dépôt",
+  "558f3f297f08986b": [["name"], " installé"],
+  "625c0a722530bbc6": [["name"], " mis à jour"],
+  "d67979d953e1ea79": ["Installer ", ["name"], " ?"],
+  "c9dc3595f65b60d4": ["Mettre à jour ", ["name"], " ?"],
+  "6bff49ce9750fccb": ["Mettre à jour ", ["name"], " vers ", ["version"], " ?"],
+  "7d20e8ee3932825e": ["Ajouté : ", ["file"]],
+  "6f3e004f8c23c1f4": ["Modifié : ", ["file"]],
+  "2372cfe8e71f2a16": ["Supprimé : ", ["file"]],
+  "87bbc99e21f15e16": [["count"], " fichiers, ", ["size"]],
+  "65374fed05a022ab": "s’exécute",
+  "d9df2280899265d0": "Enregistré. Laissez vide pour le conserver.",
+  "773d76bb83e6f84b": ["Paramètres de ", ["name"], " enregistrés"],
+  "eab3518a87ea573f": ["Paramètres de ", ["name"]],
+  "a4fd2fac7a2e5f9b": "Récupération de sa source…",
+  "a9f65535026fdf9e": "Il est à jour : sa source n’a rien de nouveau.",
+  "b17001f9f6c83e45": "Depuis un dossier de cet environnement ou un dépôt Git. Rien ne s’exécute avant que vous l’ayez vérifié.",
+  "d7273216fe3aae85": "Dossier ou URL Git",
+  "4f0f7d7e2843c78a": "Branche, tag ou commit",
+  "a3df1e422ca4825c": "Dossier dans le dépôt",
+  "e39a57514be028e9": "Vérifier",
+  "8a135e63b19b5636": "Paramètres",
+  "b848773fd942cc02": "Installer",
+  "6b1da89bf7daab6e": "Mettre à jour",
+  "106cd6d0562cc7d8": "Saisissez le chemin complet d’un dossier ou une URL Git.",
+  "eec79f7b3f3c4819": "Écrivez le chemin complet du dossier, sans ~.",
+  "81267fdd2d1724e0": "Saisissez le chemin complet du dossier, en commençant par /.",
+  "771bf36f803991f3": "Il exécute ceci sur cette machine",
+  "0cc76da7926df01d": "Il exécute désormais aussi ceci sur cette machine",
+  "0e69d5f40934023c": "Rien : il n’a ni hooks, ni serveurs, ni programmes.",
+  "e2fb20ffcf133b45": "Fichiers modifiés",
+  "40e6525b33e2921d": "Ce que reçoit chaque agent",
+  "ccef644892149a28": "Élément",
+  "5a0feb12d263e29c": "Autres agents",
+  "4ebad3a0708124a9": "Skills",
+  "5a5d9be1bd5e6980": "Commandes",
+  "78fd6b4fbfd33603": "Sous-agents",
+  "413838695184a020": "Hooks",
+  "48ac957ea04170bc": "Règles",
+  "b8e612e6835eada0": "Serveurs de langage",
+  "a6d8d7d3245af6a8": "Styles de sortie",
+  "5d4f39bb5fdbaaa6": "Moniteurs",
+  "0e32b78a2f946845": "Programmes dans le PATH",
+  "6488a89429ce671f": "Oui",
+  "4139dce88eaa59e1": "Converti",
+  "6195ba7d8bb5329f": "Via Onicode",
+  "3e1c961b12afae84": "Non",
+  "1a9acf7d03fd6cc8": "Saisissez une valeur.",
+  "f1aaf43e68c3cfa5": "Les valeurs sensibles sont conservées dans le coffre de secrets de cet environnement.",
+  "60b330d6c0b5f65c": "Plugins",
+  "e8b93f4734968f39": ["Impossible d’activer ", ["name"]],
+  "000964e574211d39": ["Impossible de désactiver ", ["name"]],
+  "e0e83db04ff9498c": ["Impossible de désinstaller ", ["name"]],
+  "44b0816b9914e0a8": [["name"], " désinstallé"],
+  "8a1642d4321c4add": ["Utiliser ", ["name"]],
+  "fdcf26a33767bef3": ["Plus pour ", ["name"]],
+  "99857a9215e7e0e7": ["Désinstaller ", ["name"], " ?"],
+  "aa07a42dcd6d22f0": ["Importé depuis ", ["provider"]],
+  "22a9b7a45ec96a17": "Impossible de rechercher les plugins de vos agents",
+  "bcd686aaf7e5f5ee": "Installés par vos agents",
+  "2c4a73ce12d0913c": ["Impossible d’importer ", ["name"]],
+  "d091099a0d9420a1": [["name"], " importé"],
+  "7ff01e4c69ed605d": ["Depuis ", ["provider"]],
+  "09a8d622e10913e3": "Impossible de le lire.",
+  "4fbefb1c7c9b4642": [["count"], " skills"],
+  "1d990ea9290fef93": [["count"], " commandes"],
+  "762efad2a58134a8": [["count"], " sous-agents"],
+  "e84a62361c97bfad": [["count"], " serveurs MCP"],
+  "6f8a7ce97b5e910b": [["count"], " règles"],
+  "a495ba95bc2fe017": "hooks",
+  "4d562e8c5d1ace66": "Le serveur de cet environnement est antérieur aux plugins",
+  "38761e7192893a96": "Mettez-le à jour pour installer des plugins ici.",
+  "13cf707459294230": "Skills, commandes, sous-agents, hooks, règles et serveurs MCP réunis dans un paquet. Chaque agent de cet environnement reçoit ce que son fournisseur prend en charge.",
+  "607045576d4a95cb": "Ajouter un plugin",
+  "582e155f909e9bc4": "Chargement des plugins…",
+  "b5b0aa9b4a174875": "Impossible de charger les plugins",
+  "de329c80bb5b1d0d": "Aucun plugin pour l’instant",
+  "834dca19d70a91ee": "Ajoutez-en un depuis un dossier ou un dépôt Git. Les plugins installés dans Claude Code, Codex, Cursor ou Antigravity apparaissent ici d’eux-mêmes.",
+  "6472da9c524f5c07": "Nécessite des paramètres avant le démarrage de ses serveurs.",
+  "ab00765d82e973e8": "Paramètres…",
+  "366fa1b1e8edd6cc": "Rechercher une mise à jour…",
+  "4b52efd61bcd2303": "Désinstaller…",
+  "d02d3885b7326a98": "Activé",
+  "8e73b883d41d4102": "Désactivé",
+  "93ab97ca7f4e79bc": "Ses fichiers, ses données et ses paramètres enregistrés sont supprimés ici. La copie installée par son fournisseur reste désactivée jusqu’à ce que vous l’importiez à nouveau.",
+  "923c717fe0fe509b": "Ses fichiers, ses données et ses paramètres enregistrés sont supprimés.",
+  "cc0e82d6578ff61e": "Désinstaller",
+  "a12a8ecc9a611639": "Onicode copie les plugins installés par Claude Code, Codex, Cursor et Antigravity, et désactive leurs propres copies pour que chaque agent ne charge un plugin qu’une fois. Leurs fichiers restent tels quels.",
+  "a6f17de142e80da5": "Rechercher à nouveau",
+  "1c09f969044d7fd0": "Tous les plugins installés par vos agents sont dans Onicode",
+  "cb58482c3003ec69": "Vous l’avez désinstallé ici, sa propre copie reste donc désactivée.",
+  "4e5a2b480c553e97": "Un autre plugin portant ce nom est installé, sa propre copie reste donc désactivée.",
+  "e30b840393c5dc4c": "Importer",
   "1ecf552066a9867c": ["Envoyer ", ["signal"]],
   "7048eb1a797cac72": [
     "Envoyer ",
@@ -17850,7 +18110,6 @@
     },
     " de ce projet prépare les fils en worktree avec ses propres commandes. Elles s’exécutent sur la machine de cet environnement avec vos autorisations, et uniquement telles qu’approuvées ici : une commande dont le texte change doit être approuvée de nouveau."
   ],
-  "8e73b883d41d4102": "Désactivé",
   "f6a91589456cca50": "Approuvée",
   "c92657bb7f2293ff": "Approbation requise",
   "f1e5c1be1ac92361": "Approuver",
@@ -19391,7 +19650,6 @@
   "16404f8cc944920b": "Voir SKILL.md",
   "101db0f3cd98abd8": "Rechercher une mise à jour",
   "59208fb471d35a57": "Copier dans Onicode",
-  "aba29e77e52bca46": "Supprimer",
   "2c0ec330ab40ba9f": "Vérifiez ce qui change. Rien ne change tant que vous n'appliquez pas.",
   "19d4b890532a5103": "Ajouté",
   "234071c48c049844": "Supprimé",
@@ -20421,7 +20679,6 @@
   "3d5a80b3632103bb": "Un thème de couleurs communautaire pour votre éditeur.",
   "f02a82691ebf5309": ["Voir la source de ", ["name"]],
   "7db56829d11fb697": ["Mise à jour de ", ["name"]],
-  "dd3b83e636657ab8": ["Mettre à jour ", ["name"]],
   "1edeca56924fd717": ["Installation de ", ["name"]],
   "b262e505f1757e67": ["Installer ", ["name"]],
   "b2fa8f0ed78a0d2f": "Rechercher des thèmes communautaires",
@@ -21111,6 +21368,8 @@
   "70dc1305bcaf3244": "importer copier skills natives antigravity opencode supprimer mettre à jour diff",
   "d5f8ae0410c40d70": "Ajouter une skill",
   "89ba4d5d43964a84": "installer skill git url registre dossier skills.sh rechercher",
+  "b2a66cb56f7b7182": "plugins installer mettre à jour désinstaller supprimer désactiver activer vérifier git dépôt dossier",
+  "7bab5af0ad34610c": "importer plugins claude code codex cursor antigravity marketplace skills hooks commandes",
   "9218dce2812c9f0d": "autoriser désactiver activer ouvrir piloter aperçu outils sessions remplacement par projet",
   "81aca3de1b2118ca": "appareil hôtes ssh distant mac mini identité clé connexion eas expo cloud simlock pool passerelle simulateurs locaux",
   "13af20be1cca2a7e": "Les agents peuvent utiliser les appareils",

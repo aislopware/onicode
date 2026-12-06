@@ -305,6 +305,11 @@ const ROW_INPUTS: ReadonlyArray<CodeModeOpRowInput> = [
   write("oni.skills.remove", "oni_skill_delete", "none"),
   write("oni.skills.import", "oni_skill_import", "none"),
   write("oni.skills.setEnabled", "oni_skill_set_enabled", "none"),
+  // Plugin names and descriptions come from their authors.
+  read("oni.plugins.list", "oni_plugins_read", "source"),
+  write("oni.plugins.install", "oni_plugin_install", "none"),
+  write("oni.plugins.update", "oni_plugin_update", "none"),
+  write("oni.plugins.uninstall", "oni_plugin_uninstall", "none"),
   read("oni.theme.read", "oni_theme_read", "none", { omitResult: ["guide"] }),
   write("oni.theme.set", "oni_theme_set", "none"),
   // Memory

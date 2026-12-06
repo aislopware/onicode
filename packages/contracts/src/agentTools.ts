@@ -244,6 +244,8 @@ export const AgentToolsMcpServer = Schema.Struct({
   replacedByOnicode: Schema.optionalKey(Schema.Boolean),
   /** Trusted from the repository; it runs a file in the workspace, so only Full access threads start it. */
   fullAccessOnly: Schema.optionalKey(Schema.Literal(true)),
+  /** The installed plugin that brings it; `definedBy` stays "settings" for older clients. */
+  plugin: Schema.optionalKey(Schema.String),
 });
 export type AgentToolsMcpServer = typeof AgentToolsMcpServer.Type;
 

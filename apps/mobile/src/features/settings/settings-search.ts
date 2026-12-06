@@ -23,6 +23,10 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`outside agents`,
     msg({ context: "settings search keyword" })`agent sign-in`,
     msg({ context: "settings search keyword" })`agent token`,
+    msg({ context: "settings search keyword" })`plugins`,
+    msg({ context: "settings search keyword" })`install plugin`,
+    msg({ context: "settings search keyword" })`skills`,
+    msg({ context: "settings search keyword" })`hooks`,
   ],
   SettingsNotifications: [
     msg({ context: "settings search keyword" })`push`,

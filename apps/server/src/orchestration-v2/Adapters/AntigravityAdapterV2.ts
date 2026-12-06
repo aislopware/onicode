@@ -104,6 +104,7 @@ import {
   type AcpOnicodeDelivery,
   type OnicodePermissionDecision,
 } from "@onicode/provider-acp/server/adapter";
+import { sessionPluginViews, syncAntigravityPlugins } from "../../plugins/PluginViews.ts";
 
 const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 const ANTIGRAVITY_PROVIDER = ProviderDriverKind.make("antigravity");
@@ -452,6 +453,26 @@ export function makeAntigravityAcpAdapterFlavor(
           ? undefined
           : { profileDirectory, generation: yield* randomUuidV4 };
       let pluginListed = pluginRoute === undefined || options.bridgeReadiness === undefined;
+      // agy reads plugins when it starts: put this thread's copies in Onicode's profile first.
+      if (profileDirectory !== undefined && options.mcpSessions !== undefined) {
+        const session = yield* options.mcpSessions.read(input.threadId);
+        yield* sessionPluginViews(session?.tools, "antigravity").pipe(
+          Effect.flatMap((views) =>
+            syncAntigravityPlugins({
+              profileDirectory,
+              views: views.map((view) => ({ id: view.plugin.id, view: view.dir, key: view.key })),
+            }),
+          ),
+          Effect.provideService(FileSystem.FileSystem, options.fileSystem),
+          Effect.provideService(Path.Path, options.path),
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not put plugins in the Antigravity profile.", {
+              threadId: input.threadId,
+              cause,
+            }),
+          ),
+        );
+      }
       if (pluginRoute !== undefined) {
         yield* ensureOnicodePlugin({
           profileDirectory: pluginRoute.profileDirectory,

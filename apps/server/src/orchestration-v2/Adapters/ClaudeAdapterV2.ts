@@ -319,6 +319,7 @@ import {
   makeSubagentConversationArtifacts,
   subagentThreadTitle,
 } from "@onicode/provider-core/server/subagentProjection";
+import { sessionPluginViews } from "../../plugins/PluginViews.ts";
 
 export const CLAUDE_PROVIDER = ProviderDriverKind.make("claudeAgent");
 /** The query exited before the turn attached, so the prompt was never offered. */
@@ -2967,6 +2968,8 @@ export function makeClaudeQueryOptions(input: {
   readonly toolSearchOverride?: "true";
   /** The user's instructions block as of the latest turn, read when a native subagent starts. */
   readonly subagentUserInstructions?: () => string | undefined;
+  /** Copies of installed plugins, without their MCP servers, which Onicode serves. */
+  readonly pluginViews?: ReadonlyArray<string>;
 }): ClaudeAgentSdkQueryOptions {
   const compiledSelection = compileClaudeModelSelection(input.modelSelection, input.modelCatalog);
   const {
@@ -3170,9 +3173,18 @@ export function makeClaudeQueryOptions(input: {
           },
         }
       : {}),
-    ...(pluginDirectories.length === 0
+    ...(pluginDirectories.length === 0 && (input.pluginViews ?? []).length === 0
       ? {}
-      : { plugins: pluginDirectories.map((path) => ({ type: "local" as const, path })) }),
+      : {
+          plugins: [
+            ...pluginDirectories.map((path) => ({ type: "local" as const, path })),
+            ...(input.pluginViews ?? []).map((path) => ({
+              type: "local" as const,
+              path,
+              skipMcpDiscovery: true,
+            })),
+          ],
+        }),
     ...(Object.keys(extraArgs).length === 0 ? {} : { extraArgs }),
   };
   const additionalDirectories = [
@@ -3314,6 +3326,7 @@ export function claudeMcpQueryOverrides(input: {
   const tools = session.tools ?? McpProviderSession.EMPTY_MCP_PROVIDER_SESSION_TOOLS;
   // The user's servers reach Claude only through run_code's hub, never its own config.
   const repositoryServers = tools.repositoryMcpServerNames ?? [];
+  const nativePluginsOff = tools.nativePluginsOff?.claude ?? [];
   const stdioServers = McpProviderSession.stdioMcpServers(session);
   const mcpAllowedTools = input.readOnlySandbox
     ? CLAUDE_READ_ONLY_ONI_MCP_ALLOWED_TOOLS
@@ -3359,6 +3372,12 @@ export function claudeMcpQueryOverrides(input: {
           }),
       // A repository's .mcp.json reaches the agent only once the user trusts it in Onicode.
       ...(repositoryServers.length === 0 ? {} : { disabledMcpjsonServers: [...repositoryServers] }),
+      // Installed plugins Onicode imported reach the session as its own copies instead.
+      ...(nativePluginsOff.length === 0
+        ? {}
+        : {
+            enabledPlugins: Object.fromEntries(nativePluginsOff.map((id) => [id, false] as const)),
+          }),
       // A user's settings.json env outranks the process env, so this rides in both.
       env: { ENABLE_CLAUDEAI_MCP_SERVERS: "false" },
     },
@@ -4382,6 +4401,9 @@ function withThreadSkillSettings(
     ...launch,
     ...thread,
     skillOverrides: { ...launch.skillOverrides, ...thread.skillOverrides },
+    ...(launch.enabledPlugins === undefined || thread.enabledPlugins === undefined
+      ? {}
+      : { enabledPlugins: { ...launch.enabledPlugins, ...thread.enabledPlugins } }),
     ...(permissions === undefined ? {} : { permissions }),
     ...(launch.env === undefined || thread.env === undefined
       ? {}
@@ -4555,9 +4577,12 @@ export function claudeEffectiveQueryPolicyKey(
   },
   // Folders are fixed when a query starts, so a changed list needs a new one.
   workspace?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["workspace"],
+  // Plugins load at process start too.
+  pluginViews: ReadonlyArray<string> = [],
 ): string {
   return JSON.stringify({
     workspace,
+    ...(pluginViews.length === 0 ? {} : { pluginViews }),
     runtimePolicy: claudeRuntimeQueryPolicyKey({
       ...queryPolicy,
       ...(mcpOverrides.allowedTools === undefined
@@ -15749,10 +15774,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     },
                   },
                 };
+          const pluginViews = (yield* sessionPluginViews(mcpSession?.tools, "claude").pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+          )).map((view) => view.dir);
           const queryPolicyKey = claudeEffectiveQueryPolicyKey(
             queryPolicy,
             mcpOverrides,
             turnInput.runtimePolicy.workspace,
+            pluginViews,
           );
           const resumeSessionAt = yield* getNativeConversationHeadId(turnInput.providerThread);
           const existing = yield* Ref.get(queryContext);
@@ -16045,6 +16075,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
             subagentUserInstructions: () => subagentUserInstructions,
+            ...(pluginViews.length === 0 ? {} : { pluginViews }),
           });
           const resolvedTurnCwd = yield* fileSystem
             .realPath(turnInput.runtimePolicy.cwd ?? ".")

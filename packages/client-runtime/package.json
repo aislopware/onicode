@@ -747,6 +747,10 @@
       "types": "./src/issuePresentation.ts",
       "default": "./src/issuePresentation.ts"
     },
+    "./plugins": {
+      "types": "./src/plugins.ts",
+      "default": "./src/plugins.ts"
+    },
     "./issue-list": {
       "types": "./src/issueList.ts",
       "default": "./src/issueList.ts"

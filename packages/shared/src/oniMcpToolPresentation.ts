@@ -68,6 +68,10 @@ export type OniMcpToolSummaryAction =
   | "mcp-server-list"
   | "mcp-server-update"
   | "mcp-server-remove"
+  | "plugin-list"
+  | "plugin-install"
+  | "plugin-update"
+  | "plugin-uninstall"
   | "attachment-prepare"
   | "attachment-discard"
   | "attachment-send"
@@ -474,6 +478,13 @@ const ONICODE_MCP_TOOLS: Readonly<Record<string, OniMcpToolDefinition>> = {
     ["Set up", "Setting up", "Set up", "an MCP server"],
     "mcp-server-update",
   ),
+  oni_plugins_read: tool(["List", "Listing", "Listed", "plugins"], "plugin-list"),
+  oni_plugin_install: tool(["Install", "Installing", "Installed", "a plugin"], "plugin-install"),
+  oni_plugin_update: tool(["Update", "Updating", "Updated", "a plugin"], "plugin-update"),
+  oni_plugin_uninstall: tool(
+    ["Uninstall", "Uninstalling", "Uninstalled", "a plugin"],
+    "plugin-uninstall",
+  ),
   oni_thread_launch: tool(["Launch", "Launching", "Launched", "a project thread"], "thread-create"),
   oni_thread_import: tool(
     ["Import", "Importing", "Imported", "a thread from another environment"],
@@ -524,6 +535,7 @@ export const ONICODE_READ_ONLY_MCP_TOOL_NAMES: ReadonlyArray<string> = [
   "oni_environment_links",
   "oni_mcp_servers_read",
   "oni_instructions_read",
+  "oni_plugins_read",
   "oni_theme_read",
   "html_preview",
   "html_render",

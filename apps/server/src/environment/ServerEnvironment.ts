@@ -287,6 +287,7 @@ export const make = Effect.gen(function* () {
       triage: true,
       oneTimeSchedules: true,
       webhookSchedules: true,
+      plugins: true,
       freshContext: true,
       steersAfterCompaction: true,
       scheduledTaskThreadModes: true,

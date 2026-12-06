@@ -422,7 +422,7 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     assert.isUndefined(options.extraArgs?.["dangerously-skip-permissions"]);
   });
 
-  it("passes the thread's other folders and every --add-dir and --plugin-dir launch directory to Claude", () => {
+  it("passes the thread's other folders, every --add-dir and --plugin-dir launch directory, and installed plugins to Claude", () => {
     const options = ClaudeAdapterV2.makeClaudeQueryOptions({
       modelSelection: CLAUDE_TEST_MODEL_SELECTION,
       nativeThreadId: "native-add-dir",
@@ -438,6 +438,7 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
         launchArgs:
           '--add-dir ../apps ../lib --verbose --add-dir=/shared --plugin-dir ./a --plugin-dir=./b.zip --append-system-prompt "--plugin-dir=./prompt"',
       },
+      pluginViews: ["/plugins/views/claude/kit/abc"],
     });
     assert.deepEqual(options.additionalDirectories, [
       "/workspace",
@@ -459,6 +460,8 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     assert.deepEqual(options.plugins, [
       { type: "local", path: "./a" },
       { type: "local", path: "./b.zip" },
+      // Onicode serves an installed plugin's MCP servers itself.
+      { type: "local", path: "/plugins/views/claude/kit/abc", skipMcpDiscovery: true },
     ]);
     assert.isUndefined(options.extraArgs?.["plugin-dir"]);
     const bare = ClaudeAdapterV2.makeClaudeQueryOptions({
@@ -991,6 +994,27 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
     assert.equal(options.strictMcpConfig, true);
     assert.equal(options.env?.ENABLE_CLAUDEAI_MCP_SERVERS, "false");
     assert.equal(options.env?.PATH, "/bin");
+    // Provider installs Onicode imported are off natively; its copies load at process start.
+    const nativeOff = ClaudeAdapterV2.claudeMcpQueryOverrides({
+      mcpSession: {
+        ...mcpSession,
+        tools: {
+          servers: [],
+          disabledSkills: [],
+          fingerprint: "native-off",
+          nativePluginsOff: { claude: ["kit@market"], codex: ["docs@curated"] },
+        },
+      },
+      readOnlySandbox: false,
+    });
+    assert.deepEqual(nativeOff.sdkSettings, {
+      enabledPlugins: { "kit@market": false },
+      env: { ENABLE_CLAUDEAI_MCP_SERVERS: "false" },
+    });
+    assert.notEqual(
+      ClaudeAdapterV2.claudeEffectiveQueryPolicyKey(queryPolicy, overrides, undefined, ["/v/kit"]),
+      initialKey,
+    );
   });
 
   it("matches the read-only allowlist to the orchestrator toolkit annotations", () => {
@@ -1188,7 +1212,9 @@ describe("ClaudeAdapterV2 subagent instructions", () => {
             resume: false,
             cwd: "/workspace",
             mcpServers: { onicode: { type: "http" as const, url: "http://127.0.0.1/mcp" } },
-            ...(userInstructions === undefined ? {} : { subagentUserInstructions: userInstructions }),
+            ...(userInstructions === undefined
+              ? {}
+              : { subagentUserInstructions: userInstructions }),
             environment: {},
           }).hooks?.SubagentStart ?? []
         ).flatMap((matcher) =>

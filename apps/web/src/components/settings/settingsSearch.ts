@@ -29,6 +29,7 @@ export type SettingsPath =
   | "/settings/instructions"
   | "/settings/tools"
   | "/settings/skills"
+  | "/settings/plugins"
   | "/settings/threads"
   | "/settings/memory"
   | "/settings/browser"
@@ -110,6 +111,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/scheduled-tasks": msg("Scheduled tasks"),
   "/settings/tools": msg("Tools"),
   "/settings/skills": msg("Skills"),
+  "/settings/plugins": msg("Plugins"),
   "/settings/source-control": msg("Source control & issues"),
   "/settings/worktrees": msg("Worktrees"),
   "/settings/connections": msg("Environments"),
@@ -157,6 +159,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/instructions",
       "/settings/tools",
       "/settings/skills",
+      "/settings/plugins",
       "/settings/threads",
       "/settings/memory",
       "/settings/browser",
@@ -1222,6 +1225,16 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("install skill git url registry folder skills.sh search")],
   },
   {
+    id: "plugins",
+    title: msg("Plugins"),
+    to: "/settings/plugins",
+    scope: "environment",
+    searchTerms: [
+      msg("plugins install update uninstall remove disable enable review git repository folder"),
+      msg("import plugins claude code codex cursor antigravity marketplace skills hooks commands"),
+    ],
+  },
+  {
     id: "agent-browser-access",
     title: msg("Agent browser access"),
     to: "/settings/browser",
@@ -1722,6 +1735,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/scheduled-tasks": null,
   "/settings/tools": null,
   "/settings/skills": null,
+  "/settings/plugins": null,
   "/settings/maintenance": null,
   "/settings/labs": null,
   "/settings/about": null,

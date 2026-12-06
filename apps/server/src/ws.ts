@@ -146,6 +146,7 @@ import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as ProviderSessionRequests from "./orchestration-v2/ProviderSessionRequests.ts";
 import * as PushNotifications from "./push/PushNotifications.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
+import * as PluginService from "./plugins/PluginService.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
@@ -1514,6 +1515,7 @@ export const layerWsRpc = (
       const mcpAppRequests = yield* McpAppRequests.McpAppRequests;
       const providerSessionRequests = yield* ProviderSessionRequests.ProviderSessionRequests;
       const mcpSignIn = yield* McpSignIn.McpSignIn;
+      const plugins = yield* PluginService.PluginService;
       const publicAccess = yield* PublicAccess.PublicAccess;
       const mcpOAuth = yield* McpOAuth.McpOAuth;
       const agentMcpServers = yield* AgentMcpServers.AgentMcpServers;
@@ -2835,6 +2837,17 @@ export const layerWsRpc = (
         [WS_METHODS.mcpGatewaySignInStart]: (input) => mcpSignIn.gatewaySignInStart(input),
         [WS_METHODS.mcpGatewaySignInComplete]: (input) => mcpSignIn.gatewaySignInComplete(input),
         [WS_METHODS.mcpGatewaySignOut]: (input) => mcpSignIn.gatewaySignOut(input),
+        [WS_METHODS.pluginsSubscribe]: () => plugins.changes,
+        [WS_METHODS.pluginsInspect]: (input) => plugins.inspect(input.source),
+        [WS_METHODS.pluginsInstall]: (input) => plugins.install(input),
+        [WS_METHODS.pluginsCheckUpdate]: (input) => plugins.checkUpdate(input.id),
+        [WS_METHODS.pluginsApplyUpdate]: (input) => plugins.applyUpdate(input),
+        [WS_METHODS.pluginsSetEnabled]: (input) => plugins.setEnabled(input),
+        [WS_METHODS.pluginsSetConfig]: (input) => plugins.setConfig(input),
+        [WS_METHODS.pluginsUninstall]: (input) => plugins.uninstall(input.id),
+        [WS_METHODS.pluginsDiscardStaging]: (input) => plugins.discardStaging(input.stagingId),
+        [WS_METHODS.pluginsImportNative]: (input) => plugins.importNative(input.nativeId),
+        [WS_METHODS.pluginsRescanNative]: () => plugins.rescanNative,
         [WS_METHODS.providerUploadFeedback]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(

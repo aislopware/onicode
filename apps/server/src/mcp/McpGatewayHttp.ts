@@ -33,6 +33,7 @@ import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import { withLoginShellMemo } from "./mcpEnvironmentReferences.ts";
 import { gatewayStillAllows } from "./mcpGatewayPolicy.ts";
 import * as McpSignInNotices from "./McpSignInNotices.ts";
+import * as PluginService from "../plugins/PluginService.ts";
 
 /** JSON-RPC requests are small; a body past this is not one an MCP client sends. */
 const MAX_REQUEST_BYTES = 8 * 1024 * 1024;
@@ -349,6 +350,15 @@ export const layerPolicyWatch = Layer.effectDiscard(
       ),
       Effect.forkScoped,
     );
+    // An installed, updated, switched or removed plugin changes the servers code mode reaches.
+    const plugins = yield* Effect.serviceOption(PluginService.PluginService);
+    if (Option.isSome(pool) && Option.isSome(plugins)) {
+      yield* plugins.value.changes.pipe(
+        Stream.drop(1),
+        Stream.runForEach(() => withLoginShellMemo(pool.value.policyChanged)),
+        Effect.forkScoped,
+      );
+    }
   }),
 );
 

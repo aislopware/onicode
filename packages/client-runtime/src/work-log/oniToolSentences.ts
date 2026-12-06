@@ -911,6 +911,108 @@ const ONICODE_TOOL_SENTENCES: ReadonlyMap<string, OniToolSentence> = new Map<
     },
   ],
   [
+    "Read\nReading\nRead\nyour instructions",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Reading your instructions",
+            completed: "Read your instructions",
+            failed: "Failed to read your instructions",
+            declined: "Declined to read your instructions",
+            stopped: "Stopped reading your instructions",
+            other: "Reading your instructions",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Propose\nProposing\nProposed\nan instructions change",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Proposing an instructions change",
+            completed: "Proposed an instructions change",
+            failed: "Failed to propose an instructions change",
+            declined: "Declined to propose an instructions change",
+            stopped: "Stopped proposing an instructions change",
+            other: "Proposing an instructions change",
+          },
+        )}`,
+    },
+  ],
+  [
+    "List\nListing\nListed\nplugins",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Listing plugins",
+            completed: "Listed plugins",
+            failed: "Failed to list plugins",
+            declined: "Declined to list plugins",
+            stopped: "Stopped listing plugins",
+            other: "Listing plugins",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Install\nInstalling\nInstalled\na plugin",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Installing a plugin",
+            completed: "Installed a plugin",
+            failed: "Failed to install a plugin",
+            declined: "Declined to install a plugin",
+            stopped: "Stopped installing a plugin",
+            other: "Installing a plugin",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Update\nUpdating\nUpdated\na plugin",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Updating a plugin",
+            completed: "Updated a plugin",
+            failed: "Failed to update a plugin",
+            declined: "Declined to update a plugin",
+            stopped: "Stopped updating a plugin",
+            other: "Updating a plugin",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Uninstall\nUninstalling\nUninstalled\na plugin",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Uninstalling a plugin",
+            completed: "Uninstalled a plugin",
+            failed: "Failed to uninstall a plugin",
+            declined: "Declined to uninstall a plugin",
+            stopped: "Stopped uninstalling a plugin",
+            other: "Uninstalling a plugin",
+          },
+        )}`,
+    },
+  ],
+  [
     "Launch\nLaunching\nLaunched\na project thread",
     {
       detail: ({ status }: { status: string }) =>

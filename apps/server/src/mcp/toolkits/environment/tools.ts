@@ -7,6 +7,9 @@ import {
   McpServerName,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
+  PluginId,
+  PluginNativeEntry,
+  PluginSummary,
   ProjectId,
   RepositoryMcpServer,
   ServerSettings,
@@ -19,7 +22,9 @@ import { McpSchema, Tool, Toolkit } from "effect/ai";
 import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
 import * as InstructionsProposals from "../../../instructions/InstructionsProposals.ts";
 import * as InstructionsService from "../../../instructions/InstructionsService.ts";
+import * as HubApprovalRegistry from "../../../codeMode/HubApprovalRegistry.ts";
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
+import * as PluginService from "../../../plugins/PluginService.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -195,6 +200,39 @@ const InstructionsReadTool = Tool.make("oni_instructions_read", {
 })
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
+const pluginShared = {
+  ...shared,
+  dependencies: [
+    ...shared.dependencies,
+    SecretRequests.SecretRequests,
+    PluginService.PluginService,
+    HubApprovalRegistry.HubApprovalRegistry,
+  ],
+};
+const PluginConfigWrite = Schema.Record(
+  Schema.String,
+  Schema.Union([
+    Schema.String,
+    Schema.Number,
+    Schema.Boolean,
+    Schema.Struct({ secretRef: SecretRef }),
+  ]),
+);
+const PluginsReadTool = Tool.make("oni_plugins_read", {
+  ...pluginShared,
+  description:
+    "List the plugins installed here (skills, commands, agents, hooks, MCP servers and rules Onicode gives every agent), or one by `id`. `native`: plugins Claude Code, Codex, Antigravity or Cursor installed themselves, and whether Onicode imported them.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    id: Schema.optional(PluginId),
+  }),
+  success: Schema.Struct({
+    plugins: Schema.Array(PluginSummary),
+    native: Schema.Array(PluginNativeEntry),
+  }),
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
 const InstructionsProposeTool = Tool.make("oni_instructions_propose", {
   ...instructionsShared,
   description:
@@ -230,6 +268,54 @@ const McpRepositoryServerTrustTool = Tool.make("oni_mcp_repository_server_trust"
   }),
   success: Schema.Struct({ servers: Schema.Record(McpServerName, McpServerRead) }),
 }).annotate(Tool.Destructive, true);
+const PluginInstallTool = Tool.make("oni_plugin_install", {
+  ...pluginShared,
+  description:
+    "Install a plugin from a local folder (`path`), a Git repository (`url`, optional `ref` and `subdir`), or a provider's own install (`nativeId` from `oni_plugins_read`). Live full-access or default caller only. The user approves on a card listing what it runs; `declined` means they refused. `userConfig` fills its settings; a sensitive one takes `{ secretRef }` from `request_secret`.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    source: Schema.Union([
+      Schema.Struct({ path: TrimmedNonEmptyString }),
+      Schema.Struct({
+        url: TrimmedNonEmptyString,
+        ref: Schema.optionalKey(TrimmedNonEmptyString),
+        subdir: Schema.optionalKey(TrimmedNonEmptyString),
+      }),
+      Schema.Struct({ nativeId: TrimmedNonEmptyString }),
+    ]),
+    userConfig: Schema.optional(PluginConfigWrite),
+  }),
+  success: Schema.Struct({
+    status: Schema.Literals(["installed", "declined"]),
+    plugin: Schema.optionalKey(PluginSummary),
+  }),
+}).annotate(Tool.Destructive, true);
+const PluginUpdateTool = Tool.make("oni_plugin_update", {
+  ...pluginShared,
+  description:
+    "Change an installed plugin. Live full-access or default caller only. `enabled` switches it for every agent; `userConfig` sets its settings (`{ secretRef }` for a sensitive one); `update: true` fetches its source again and installs the new version once the user approves the changes on a card.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    id: PluginId,
+    enabled: Schema.optional(Schema.Boolean),
+    userConfig: Schema.optional(PluginConfigWrite),
+    update: Schema.optional(Schema.Boolean),
+  }),
+  success: Schema.Struct({
+    status: Schema.Literals(["updated", "unchanged", "declined"]),
+    plugin: PluginSummary,
+  }),
+}).annotate(Tool.Destructive, true);
+const PluginUninstallTool = Tool.make("oni_plugin_uninstall", {
+  ...pluginShared,
+  description:
+    "Uninstall a plugin with its files, data and stored settings, once the user approves on a card. Live full-access or default caller only. A plugin imported from a provider's own install stays out until imported again. To pause one, use `oni_plugin_update` with `enabled: false`.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    id: PluginId,
+  }),
+  success: Schema.Struct({ status: Schema.Literals(["uninstalled", "declined"]) }),
+}).annotate(Tool.Destructive, true);
 export const EnvironmentToolkit = Toolkit.make(
   EnvironmentReadTool,
   EnvironmentPreferencesTool,
@@ -238,4 +324,8 @@ export const EnvironmentToolkit = Toolkit.make(
   InstructionsReadTool,
   InstructionsProposeTool,
   McpRepositoryServerTrustTool,
+  PluginsReadTool,
+  PluginInstallTool,
+  PluginUpdateTool,
+  PluginUninstallTool,
 );

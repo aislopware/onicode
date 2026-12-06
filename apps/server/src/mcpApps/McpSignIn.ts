@@ -43,7 +43,8 @@ import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { parseCredentialDestination } from "../mcp/mcpUpstreamDestination.ts";
-import { resolveAgentTools } from "../mcp/resolveAgentTools.ts";
+import { resolveAgentTools, withPluginServers } from "../mcp/resolveAgentTools.ts";
+import { pluginSessionTools } from "../plugins/PluginService.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 
@@ -448,7 +449,8 @@ const make = Effect.gen(function* () {
     };
     if (Option.isNone(settings)) return none;
     // A failed read is reported: an empty list would look like no servers at all.
-    const current = yield* settings.value.getSettings;
+    // Plugins' servers sign in like the user's own.
+    const current = withPluginServers(yield* settings.value.getSettings, yield* pluginSessionTools);
     // Every configured server, switched off ones included, so a sign-in they hold can go.
     const switchedOn = new Set(
       resolveAgentTools(current, null).servers.map((server) => server.name),

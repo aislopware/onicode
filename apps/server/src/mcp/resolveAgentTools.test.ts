@@ -7,6 +7,7 @@ import {
 } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { EMPTY_PLUGIN_TOOLS } from "../plugins/PluginMcpServers.ts";
 import { listAgentTools, resolveAgentTools, withThreadToolSwitches } from "./resolveAgentTools.ts";
 
 const projectId = ProjectId.make("project-a");
@@ -148,6 +149,58 @@ describe("listAgentTools", () => {
     expect(computerFor(claude)).toBe(true);
     // Computer use is off for Codex, so its sessions keep the user's server.
     expect(computerFor(codex)).toBeUndefined();
+  });
+
+  it("lists plugins' servers by plugin; the user's server wins a name, and switches apply", () => {
+    const pluginServer = {
+      enabled: true,
+      transport: { type: "stdio" as const, command: "kit-mcp", args: [], env: [] },
+    };
+    const plugins = {
+      ...EMPTY_PLUGIN_TOOLS,
+      servers: { plugin_kit_files: pluginServer, docs: pluginServer },
+      plugins: [
+        {
+          id: "kit",
+          name: "kit",
+          format: "claude" as const,
+          root: "/plugins/kit",
+          viewsRoot: "/plugins/views",
+          dataDir: "/plugins/data/kit",
+          contentHash: "0".repeat(64),
+          files: [],
+          mcpFiles: [],
+          ruleFiles: [],
+          mcpServerNames: ["plugin_kit_files", "docs"],
+          manifestHasMcp: false,
+          skills: [],
+          commands: [],
+          hookFormat: null,
+          claudeHooks: {},
+        },
+      ],
+    };
+    const overrides = { mcpServers: { plugin_kit_files: false } };
+    const listed = listAgentTools({
+      settings,
+      projectId: null,
+      overrides: undefined,
+      providers: [],
+      plugins,
+    });
+    expect(
+      listed.mcpServers.map(({ name, summary, plugin }) => ({ name, summary, plugin })),
+    ).toEqual([
+      { name: "docs", summary: "node docs.mjs", plugin: undefined },
+      { name: "github", summary: "https://api.example.com/mcp", plugin: undefined },
+      { name: "plugin_kit_files", summary: "kit-mcp", plugin: "kit" },
+    ]);
+    const names = (threadOverrides?: typeof overrides) =>
+      resolveAgentTools(settings, null, threadOverrides, plugins).servers.map(
+        (server) => server.name,
+      );
+    expect(names()).toEqual(["docs", "plugin_kit_files"]);
+    expect(names(overrides)).toEqual(["docs"]);
   });
 
   it("sets an agent's switches by name over the thread's own", () => {

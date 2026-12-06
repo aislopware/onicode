@@ -79,6 +79,7 @@ Onicode is an open-source control plane for coding agents. It gives the coding a
 - [Text generation models](./text-generation.md): fast, cheap models for titles, commit messages, and pull request descriptions.
 - [MCP servers and skills](./tools.md): adding MCP servers to agent sessions and hiding skills, in `settings.json`.
 - [Skills](./skills.md): one skill list for every agent: adding, updating, copying and switching skills.
+- [Plugins](./plugins.md): installing skills, commands, hooks, rules and MCP servers for every agent from a folder or Git, reviewing updates, and plugins your agents already installed.
 - [Appearance and themes](./appearance.md): themes, custom CSS, math, and environment themes.
 - [Keybindings](./keybindings.md): shortcuts, `keybindings.json`, `when` conditions, and hardware keyboards.
 - [Keyboard focus](./keyboard-focus.md): moving around the app from the keyboard.

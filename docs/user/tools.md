@@ -34,6 +34,8 @@ the copy.
 A trusted server that runs a file from the repository, such as `node ./scripts/server.js`, starts only
 in threads in [Full access](./permission-modes.md): that file can change without the entry changing.
 
+To install a bundle of skills, commands, hooks, rules and MCP servers at once, see [Plugins](./plugins.md).
+
 If the file isn't valid JSON or holds a value Onicode can't read, Onicode runs on default settings
 until the file is fixed. The server log says what it couldn't read.
 

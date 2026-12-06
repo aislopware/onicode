@@ -114,6 +114,7 @@ import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
 import * as ProviderSessionRequests from "./orchestration-v2/ProviderSessionRequests.ts";
 import * as PushNotifications from "./push/PushNotifications.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
+import * as PluginService from "./plugins/PluginService.ts";
 import * as ModelManifest from "./provider/ModelManifest.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as OtlpEndpointCheck from "./observability/OtlpEndpointCheck.ts";
@@ -1076,6 +1077,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(McpAppRequests.McpAppRequests)({}),
   Layer.mock(ProviderSessionRequests.ProviderSessionRequests)({}),
   Layer.mock(McpSignIn.McpSignIn)({}),
+  Layer.mock(PluginService.PluginService)({}),
   Layer.mock(AgentMcpServers.AgentMcpServers)({}),
   Layer.mock(ModelManifest.ModelManifest)({}),
   Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({}),

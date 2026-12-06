@@ -70,6 +70,24 @@ describe("RPC authorization scopes", () => {
     }
   });
 
+  it("lets thread readers see plugins and takes provider management to change them", () => {
+    expect(requiredScopeForRpcMethod(WS_METHODS.pluginsSubscribe)).toBe(AuthOrchestrationReadScope);
+    for (const method of [
+      WS_METHODS.pluginsInspect,
+      WS_METHODS.pluginsInstall,
+      WS_METHODS.pluginsCheckUpdate,
+      WS_METHODS.pluginsApplyUpdate,
+      WS_METHODS.pluginsSetEnabled,
+      WS_METHODS.pluginsSetConfig,
+      WS_METHODS.pluginsUninstall,
+      WS_METHODS.pluginsDiscardStaging,
+      WS_METHODS.pluginsImportNative,
+      WS_METHODS.pluginsRescanNative,
+    ]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthProvidersManageScope);
+    }
+  });
+
   it("keeps triage, which seeds an agent that reads logs and the database, behind operate scope", () => {
     expect(requiredScopeForRpcMethod(WS_METHODS.serverPrepareTriage)).toBe(
       AuthOrchestrationOperateScope,

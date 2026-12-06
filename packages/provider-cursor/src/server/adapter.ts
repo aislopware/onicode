@@ -342,13 +342,15 @@ function nativeThreadId(providerThread: OrchestrationV2ProviderThread): string {
   return id;
 }
 
-/** The SDK loads no CLI settings unless `settingSources` is supplied. */
+/**
+ * The SDK loads no CLI settings unless `settingSources` is supplied. `plugins` stays out: it loads
+ * Claude Code's installed plugins, which Onicode imports and serves itself.
+ */
 const CURSOR_AGENT_SETTING_SOURCES = [
   "project",
   "user",
   "team",
   "mdm",
-  "plugins",
 ] as const satisfies ReadonlyArray<SettingSource>;
 
 /** Whether the checkout's own Cursor config (settings, hooks, MCP servers) may load: only unrestricted turns. */

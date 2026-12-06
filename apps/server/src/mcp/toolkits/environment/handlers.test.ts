@@ -10,7 +10,14 @@ import {
   SecretRef,
   type ServerSettingsPatch,
   ThreadId,
+  type OrchestrationV2Run,
+  type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
+  PluginId,
+  type PluginInspection,
+  PluginStagingId,
+  type PluginSummary,
+  RunId,
 } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
@@ -20,9 +27,11 @@ import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
+import * as HubApprovalRegistry from "../../../codeMode/HubApprovalRegistry.ts";
 import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as InstructionsProposals from "../../../instructions/InstructionsProposals.ts";
 import * as InstructionsService from "../../../instructions/InstructionsService.ts";
+import * as PluginService from "../../../plugins/PluginService.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -48,6 +57,7 @@ const layerEnvironment = (overrides: {
   readonly consumeSecret?: SecretRequests.SecretRequests["Service"]["consume"];
   readonly settings?: typeof DEFAULT_SERVER_SETTINGS;
   readonly repository?: Partial<RepositoryMcpServers.RepositoryMcpServers["Service"]>;
+  readonly getLiveThreadRecords?: ThreadManagement.ThreadManagementService["Service"]["getLiveThreadRecords"];
 }) =>
   Layer.mergeAll(
     ThreadCommandExecutor.layer,
@@ -72,6 +82,9 @@ const layerEnvironment = (overrides: {
     }),
     Layer.mock(ThreadManagement.ThreadManagementService)({
       getThreadShell: overrides.getThreadShell,
+      ...(overrides.getLiveThreadRecords === undefined
+        ? {}
+        : { getLiveThreadRecords: overrides.getLiveThreadRecords }),
     }),
     Layer.mock(Environment.ServerEnvironment)({
       getDescriptor: Effect.succeed({
@@ -685,4 +698,106 @@ it.effect(
       ),
     );
   },
+);
+
+const surfaces = {
+  skills: [],
+  commands: [],
+  agents: [],
+  hooks: { format: "claude" as const, events: ["Stop"] },
+  mcpServers: [],
+  rules: [],
+  lspServers: [],
+  outputStyles: [],
+  monitors: [],
+  bin: [],
+};
+const kitInspection: PluginInspection = {
+  stagingId: PluginStagingId.make("staging:kit"),
+  id: PluginId.make("kit"),
+  name: "kit",
+  format: "claude",
+  source: { type: "local", path: "/plugins/kit" },
+  surfaces,
+  executables: ["hook Stop: notify.sh"],
+  files: [{ path: "hooks/hooks.json", size: 10, executable: false }],
+  fileCount: 1,
+  totalBytes: 10,
+  warnings: [],
+  userConfigFields: [],
+};
+const kitSummary: PluginSummary = {
+  id: PluginId.make("kit"),
+  name: "kit",
+  format: "claude",
+  source: kitInspection.source,
+  enabled: true,
+  surfaces,
+  mcpServerNames: [],
+  executables: kitInspection.executables,
+  userConfigFields: [],
+  userConfig: {},
+  missingConfig: [],
+  warnings: [],
+  installedAt: "2026-12-06T00:00:00.000Z",
+  updatedAt: "2026-12-06T00:00:00.000Z",
+};
+
+it.effect(
+  "oni_plugin_install shows what the plugin runs on a card and installs only on approval",
+  () =>
+    Effect.gen(function* () {
+      const answers = yield* Ref.make<ReadonlyArray<"decline" | "accept">>(["decline", "accept"]);
+      const prompts = yield* Ref.make<ReadonlyArray<string>>([]);
+      const calls = yield* Ref.make<ReadonlyArray<string>>([]);
+      const log = (entry: string) => Ref.update(calls, (all) => [...all, entry]);
+      const run = {
+        id: RunId.make("run:plugins"),
+        ordinal: 1,
+        status: "running",
+        rootNodeId: "node:1",
+      };
+      const layer = McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            layerEnvironment({
+              getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+              getLiveThreadRecords: () =>
+                Effect.succeed({
+                  runs: [run as unknown as OrchestrationV2Run],
+                } as unknown as OrchestrationV2ThreadProjection),
+            }),
+            Layer.mock(PluginService.PluginService)({
+              list: Effect.succeed({ plugins: [], native: [] }),
+              inspect: () => Effect.succeed(kitInspection),
+              install: ({ stagingId }) => log(`install ${stagingId}`).pipe(Effect.as(kitSummary)),
+              discardStaging: (stagingId) => log(`discard ${stagingId}`),
+            }),
+            Layer.mock(HubApprovalRegistry.HubApprovalRegistry)({
+              confirm: ({ prompt, runId }) =>
+                Effect.gen(function* () {
+                  expect(runId).toBe(run.id);
+                  yield* Ref.update(prompts, (all) => [...all, prompt]);
+                  const [answer, ...rest] = yield* Ref.get(answers);
+                  yield* Ref.set(answers, rest);
+                  return answer!;
+                }),
+            }),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const toolkit = yield* EnvironmentToolkit;
+        const install = toolkit
+          .handle("oni_plugin_install", { source: { path: "/plugins/kit" } })
+          .pipe(Stream.unwrap, Stream.runCollect);
+        expect((yield* install).at(-1)?.result).toEqual({ status: "declined" });
+        expect((yield* install).at(-1)?.result).toEqual({
+          status: "installed",
+          plugin: kitSummary,
+        });
+      }).pipe(Effect.provide(layer));
+      expect(yield* Ref.get(calls)).toEqual(["discard staging:kit", "install staging:kit"]);
+      expect((yield* Ref.get(prompts))[0]).toContain("- hook Stop: notify.sh");
+    }),
 );
