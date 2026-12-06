@@ -187,8 +187,14 @@ const make = Effect.gen(function* () {
           hub.stop(ctx.execId, "interrupted").pipe(Effect.andThen(input.discard ?? Effect.void)),
         ),
       );
-    // An admission between the launch and the item found nothing to update.
-    if (queued && (yield* hub.phase(ctx.execId)) === "running") yield* admittedProgress(ctx);
+    // An admission or a question between the launch and the item found nothing to update.
+    const live = yield* hub.status(ctx.threadId, ctx.execId).pipe(
+      Effect.map((found) => found.status),
+      Effect.orElseSucceed(() => undefined),
+    );
+    if (live === "waiting" || (queued && live === "running")) {
+      yield* recorder.progress(ctx.execId, { status: live, callCount: interpreter.callCount(ctx) });
+    }
     yield* forkWatcher(input, join);
   });
 
