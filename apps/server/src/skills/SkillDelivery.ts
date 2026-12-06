@@ -16,6 +16,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import type { OnicodeSessionSkill } from "@onicode/provider-core/server/mcpSession";
+import { fromLenientJson } from "@onicode/shared/schemaJson";
 import { randomUuidV4 } from "@onicode/provider-core/server/randomUuid";
 
 import * as ServerConfig from "../config.ts";
@@ -36,10 +37,14 @@ export interface ListedSkill {
 
 /**
  * The fraction of the context window Claude needs to list every skill with its description, when
- * that is more than its default; undefined when the default fits. Measured on 2.1.337: past the
- * budget Claude cuts descriptions, plugin and `--add-dir` skills first.
+ * that is more than its default and than `configured`, the user's own setting; undefined when
+ * those fit. Measured on 2.1.337: past the budget Claude cuts descriptions, plugin and `--add-dir`
+ * skills first.
  */
-export function claudeSkillListingFraction(skills: ReadonlyArray<ListedSkill>): number | undefined {
+export function claudeSkillListingFraction(
+  skills: ReadonlyArray<ListedSkill>,
+  configured?: number,
+): number | undefined {
   const chars = skills.reduce(
     (total, skill) =>
       total +
@@ -50,8 +55,39 @@ export function claudeSkillListingFraction(skills: ReadonlyArray<ListedSkill>): 
   );
   const needed = chars / (CLAUDE_LISTING_CONTEXT_TOKENS * 4);
   if (needed <= CLAUDE_DEFAULT_LISTING_FRACTION) return undefined;
-  return Math.min(CLAUDE_MAX_LISTING_FRACTION, Math.ceil(needed * 1.1 * 1000) / 1000);
+  const raised = Math.min(CLAUDE_MAX_LISTING_FRACTION, Math.ceil(needed * 1.1 * 1000) / 1000);
+  // `--settings` outranks the user's files, so passing a lower budget would cut theirs.
+  return configured !== undefined && configured >= raised ? undefined : raised;
 }
+
+const decodeListingSettings = Schema.decodeUnknownEffect(
+  fromLenientJson(
+    Schema.StructWithRest(
+      Schema.Struct({ skillListingBudgetFraction: Schema.optionalKey(Schema.Unknown) }),
+      [Schema.Record(Schema.String, Schema.Unknown)],
+    ),
+  ),
+);
+
+/**
+ * The skill listing budget the user's own Claude settings set: the value in the first of `files`,
+ * highest precedence first, that sets a positive number. Read only; a missing or unreadable file
+ * sets nothing.
+ */
+export const claudeConfiguredListingFraction = Effect.fn(
+  "SkillDelivery.claudeConfiguredListingFraction",
+)(function* (files: ReadonlyArray<string>) {
+  const fs = yield* FileSystem.FileSystem;
+  for (const file of files) {
+    const value = yield* fs.readFileString(file).pipe(
+      Effect.flatMap(decodeListingSettings),
+      Effect.map((settings) => settings.skillListingBudgetFraction),
+      Effect.orElseSucceed(() => undefined),
+    );
+    if (typeof value === "number" && Number.isFinite(value) && value > 0) return value;
+  }
+  return undefined;
+});
 
 export interface ClaudeSkillDelivery {
   /** Passed as an additional directory; holds `.claude/skills/<slug>`. */
