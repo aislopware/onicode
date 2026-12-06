@@ -75,14 +75,14 @@ import { NpmModuleResolver } from "./npm/NpmModuleResolver.ts";
 import { BACKGROUND_WALL_MS, CodeModeWorkers, VM_WALL_MS } from "./CodeModeWorkers.ts";
 import { HubApprovalRegistry } from "./HubApprovalRegistry.ts";
 import { scriptCardAnswered, scriptCardAsked } from "./scriptCardMetrics.ts";
-import { threadClosedFrom } from "./HubExecControl.ts";
+import { HubExecControl, threadClosedFrom } from "./HubExecControl.ts";
 
 /** Design §3: queueing and the pre-VM questions count against this, the VM gets at most 60 min of it. */
 const HARD_END_MS = 64 * 60 * 1000;
 /**
  * Tier 2: MCP clients Onicode does not configure time a call out at about 60 s (the TS MCP SDK's
  * default), so a script still running here, card wait included, moves to the background and wakes
- * the thread with its result.
+ * the thread with its result. The card waits inside the exec so an answer after this still runs it.
  */
 const GENERIC_FOREGROUND_MS = 45 * 1000;
 
@@ -266,6 +266,7 @@ const make = Effect.gen(function* () {
   const npm = yield* NpmModuleResolver;
   const upstreamTypings = yield* Effect.serviceOption(UpstreamMcpTypings);
   const approvals = yield* Effect.serviceOption(HubApprovalRegistry);
+  const hub = yield* Effect.serviceOption(HubExecControl);
 
   const memorySaved = (execId: ExecId) =>
     memory
@@ -430,8 +431,8 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Tier 2 has no boundary of its own: the runtime mode decides at entry, and a script that asks
-   * waits here on Onicode's own card. The grant context it returns is what the card approved.
+   * Tier 2 has no boundary of its own: the runtime mode decides at entry. A script that asks gets
+   * `ask`, Onicode's own card, which the exec runs first; the grant context is what it approves.
    */
   const decideGeneric = Effect.fnUntraced(function* (
     entry: Entry,
@@ -472,6 +473,7 @@ const make = Effect.gen(function* () {
       return {
         ...expanded,
         grant: { source: "parity" as const, approvedPushDigests: {}, dispositions },
+        ask: undefined,
       };
     }
     if (Option.isNone(approvals)) {
@@ -480,34 +482,38 @@ const make = Effect.gen(function* () {
         tool: "run_code",
       });
     }
-    const askedAt = yield* scriptCardAsked(entry.driverKind);
-    const answer = yield* approvals.value
-      .askScript({
-        execId: entry.ctx.execId,
-        threadId,
-        runId: entry.ctx.runId,
-        card: boundary.card(decision),
-      })
-      .pipe(
-        Effect.onExit((exit) => {
-          const outcome =
-            exit._tag === "Success"
-              ? SCRIPT_CARD_OUTCOME[exit.value]
-              : Cause.hasInterruptsOnly(exit.cause)
-                ? "cancelled"
-                : undefined;
-          return outcome === undefined
-            ? Effect.void
-            : scriptCardAnswered(entry.driverKind, askedAt, outcome);
-        }),
-      );
-    if (answer !== "accept" && answer !== "acceptForSession") {
-      return yield* oniError("permission_denied", "The person declined the script. Nothing ran.", {
-        reason: "declined",
-        tool: "run_code",
-      });
-    }
-    if (answer === "acceptForSession") yield* boundary.allowServers(threadId, decision);
+    const registry = approvals.value;
+    const ask = Effect.gen(function* () {
+      const askedAt = yield* scriptCardAsked(entry.driverKind);
+      const answer = yield* registry
+        .askScript({
+          execId: entry.ctx.execId,
+          threadId,
+          runId: entry.ctx.runId,
+          card: boundary.card(decision),
+        })
+        .pipe(
+          Effect.onExit((exit) => {
+            const outcome =
+              exit._tag === "Success"
+                ? SCRIPT_CARD_OUTCOME[exit.value]
+                : Cause.hasInterruptsOnly(exit.cause)
+                  ? "cancelled"
+                  : undefined;
+            return outcome === undefined
+              ? Effect.void
+              : scriptCardAnswered(entry.driverKind, askedAt, outcome);
+          }),
+        );
+      if (answer !== "accept" && answer !== "acceptForSession") {
+        return yield* oniError(
+          "permission_denied",
+          "The person declined the script. Nothing ran.",
+          { reason: "declined", tool: "run_code" },
+        );
+      }
+      if (answer === "acceptForSession") yield* boundary.allowServers(threadId, decision);
+    });
     return {
       ...expanded,
       grant: {
@@ -515,6 +521,7 @@ const make = Effect.gen(function* () {
         approvedPushDigests: { ...decision.pushDigests },
         dispositions,
       },
+      ask: Option.isSome(hub) ? hub.value.waitingOnUser(entry.ctx.execId, ask) : ask,
     };
   });
 
@@ -822,30 +829,37 @@ const make = Effect.gen(function* () {
       code: input.code,
       arrivedAt,
       // The VM's own wall deadline is at least this, so the detach comes first.
-      foregroundDeadline: Math.min(
-        arrivedAt + (entry.provider === "generic" ? GENERIC_FOREGROUND_MS : VM_WALL_MS),
-        hardEndAt,
-      ),
+      foregroundDeadline: Math.min(arrivedAt + VM_WALL_MS, hardEndAt),
+      ...(entry.provider === "generic" ? { detachAt: arrivedAt + GENERIC_FOREGROUND_MS } : {}),
       scheduledTaskId: entry.scheduledTaskId,
       threadClosed: threadClosedFrom(projection, ctx.threadId, ctx.runId),
-      exec: workers.exec({
-        ctx,
-        source: expanded.manifest.source,
-        hardEndAt,
-        state: {
-          modules: [
-            ...Object.entries(loaded?.modules ?? {}).map(([name, source]) => ({ name, source })),
-            ...(built.threadModule === undefined
-              ? []
-              : [{ name: THREAD_MODULE, source: built.threadModule }]),
-          ],
-          hydrated: hydration.values.map((value) => ({
-            name: value.name,
-            text: textDecoder.decode(value.bytes),
-          })),
-          onCapture,
-        },
-      }),
+      exec: Effect.andThen(
+        generic?.ask ?? Effect.void,
+        // Read when the VM starts: a card answered after a detach runs against the background wall.
+        Effect.suspend(() =>
+          workers.exec({
+            ctx,
+            source: expanded.manifest.source,
+            hardEndAt: ctx.isBackground() ? arrivedAt + BACKGROUND_WALL_MS : hardEndAt,
+            state: {
+              modules: [
+                ...Object.entries(loaded?.modules ?? {}).map(([name, source]) => ({
+                  name,
+                  source,
+                })),
+                ...(built.threadModule === undefined
+                  ? []
+                  : [{ name: THREAD_MODULE, source: built.threadModule }]),
+              ],
+              hydrated: hydration.values.map((value) => ({
+                name: value.name,
+                text: textDecoder.decode(value.bytes),
+              })),
+              onCapture,
+            },
+          }),
+        ),
+      ),
       reply: (exit) =>
         replyFor(
           ctx,

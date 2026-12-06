@@ -31,7 +31,8 @@ per-tool `approval_mode = "approve"`);
 otherwise the person is asked twice.
 
 A generic exec detaches to the background after 45 s in the foreground: third-party MCP clients
-drop a tool call at about 60 s, and a detached exec's result wakes the thread instead.
+drop a tool call at about 60 s, and a detached exec's result wakes the thread instead. Its script
+card waits inside the exec, so the 45 s include the wait and an approval after it still runs.
 
 ## `run_code` is never in Claude's allow list
 

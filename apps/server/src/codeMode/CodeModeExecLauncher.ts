@@ -32,6 +32,8 @@ export interface LaunchExecInput<A, R> {
   readonly arrivedAt: number;
   /** A foreground exec's wall deadline: the watchdog detaches it 30 s before. */
   readonly foregroundDeadline: number;
+  /** When the watchdog detaches a foreground exec sooner than its deadline allows. */
+  readonly detachAt?: number | undefined;
   readonly scheduledTaskId?: string | undefined;
   readonly threadClosed: HubExecControl.LaunchInput["threadClosed"];
   /** The VM run, admission included; the worker lives in its scope. */
@@ -218,7 +220,10 @@ const make = Effect.gen(function* () {
     const { ctx } = input;
     const watchdog = Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
-      const at = input.foregroundDeadline - DETACH_BEFORE_DEADLINE_MS;
+      const at = Math.min(
+        input.detachAt ?? Number.POSITIVE_INFINITY,
+        input.foregroundDeadline - DETACH_BEFORE_DEADLINE_MS,
+      );
       if (at > now) yield* Effect.sleep(at - now);
       yield* hub.detach(ctx.execId, "deadline");
       return yield* Effect.never;
