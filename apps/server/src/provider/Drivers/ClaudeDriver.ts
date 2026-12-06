@@ -206,6 +206,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         supportsCodeMode: Effect.suspend(() => readCurrentSnapshot).pipe(
           Effect.map((current) => claudeSupportsRunCode(current?.version)),
         ),
+        usesApiCredentials: Effect.suspend(() => readCurrentSnapshot).pipe(
+          Effect.map((current) => current?.auth.type === "apiKey"),
+        ),
       },
     ).pipe(
       Effect.mapError(

@@ -853,6 +853,55 @@ export const readClaudeSettingsEnv = Effect.fn("readClaudeSettingsEnv")(function
   return settingsEnv;
 });
 
+const decodeProcessSettings = Schema.decodeUnknownEffect(
+  fromLenientJson(
+    Schema.Struct({
+      env: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+      apiKeyHelper: Schema.optional(Schema.Unknown),
+      autoCompactWindow: Schema.optional(Schema.Unknown),
+      enableArtifact: Schema.optional(Schema.Unknown),
+      disableArtifact: Schema.optional(Schema.Unknown),
+    }),
+  ),
+);
+
+/**
+ * The `env` names Claude's user and managed settings set, and which of the top-level keys Onicode
+ * decides a Claude process's defaults by they set. Values are not kept: some are credentials.
+ */
+export const readClaudeProcessSettingKeys = Effect.fn("readClaudeProcessSettingKeys")(function* (
+  config: Pick<ClaudeSettings, "homePath">,
+  environment: NodeJS.ProcessEnv,
+): Effect.fn.Return<ReadonlySet<string>, never, FileSystem.FileSystem | Path.Path> {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const platform = yield* HostProcess.Platform;
+  const configDirPath = yield* resolveClaudeConfigDirPath(config, environment);
+  const set = new Set<string>();
+  const isSet = (value: unknown) => value !== undefined && value !== null && value !== "";
+  for (const settingsPath of claudeSettingsPaths(
+    path,
+    configDirPath,
+    undefined,
+    platform,
+    environment,
+  )) {
+    const contents = yield* fileSystem
+      .readFileString(settingsPath)
+      .pipe(Effect.orElseSucceed(() => undefined));
+    if (contents === undefined) continue;
+    const parsed = yield* decodeProcessSettings(contents).pipe(
+      Effect.orElseSucceed(() => undefined),
+    );
+    if (parsed === undefined) continue;
+    const { env, ...keys } = parsed;
+    for (const [name, value] of [...Object.entries(env ?? {}), ...Object.entries(keys)]) {
+      if (isSet(value)) set.add(name);
+    }
+  }
+  return set;
+});
+
 const decodePermissionSettings = Schema.decodeUnknownEffect(
   fromLenientJson(
     Schema.Struct({
