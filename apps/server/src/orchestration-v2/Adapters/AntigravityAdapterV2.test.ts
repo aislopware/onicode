@@ -48,10 +48,7 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import * as ProviderHost from "@onicode/provider-core/server/ProviderHost";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
-import {
-  CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS,
-  PULL_REQUEST_LINKING_INSTRUCTIONS,
-} from "@onicode/provider-core/server/runtimeInstructions";
+import { CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS } from "@onicode/provider-core/server/runtimeInstructions";
 import * as TestProviderHost from "@onicode/provider-testing/TestProviderHost";
 import type * as AcpSessionRuntime from "@onicode/provider-acp/server/AcpSessionRuntime";
 import { makeAcpAdapterV2 } from "@onicode/provider-acp/server/adapter";
@@ -106,10 +103,9 @@ function permissionRequest(
 }
 
 describe("AntigravityAdapterV2 flavor", () => {
-  it.effect("loads Onicode as a profile plugin and runs every thread in code mode", () =>
+  it.effect("loads Onicode as a profile plugin", () =>
     Effect.gen(function* () {
       assert.strictEqual(yield* flavor.onicodeDelivery!, "plugin");
-      assert.isTrue(yield* flavor.supportsCodeMode!);
     }),
   );
 
@@ -597,7 +593,7 @@ describe("AntigravityAdapterV2 run_code", () => {
     }).pipe(Effect.provide(services)),
   );
 
-  it.effect("appends the docs index only for a credential that carries code mode", () =>
+  it.effect("appends the docs index only for a runtime with a thread credential", () =>
     Effect.gen(function* () {
       const events: Array<string> = [];
       const appended: Array<string | undefined> = [];
@@ -629,16 +625,16 @@ describe("AntigravityAdapterV2 run_code", () => {
             };
           }),
       });
-      const start = (capabilities: ReadonlyArray<string>) =>
+      const start = (capabilities: ReadonlyArray<string> | undefined) =>
         flavor.makeRuntime({
           cwd: "/workspace/repo",
           mcpServers: [],
           threadId,
-          mcpCapabilities: new Set(capabilities),
+          mcpCapabilities: capabilities === undefined ? undefined : new Set(capabilities),
         } as unknown as Parameters<typeof flavor.makeRuntime>[0]);
-      yield* start([]);
+      yield* start(undefined);
       assert.deepEqual(events, ["spawn"]);
-      assert.deepEqual(appended, [PULL_REQUEST_LINKING_INSTRUCTIONS]);
+      assert.deepEqual(appended, [CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS]);
       yield* start(["code-mode"]);
       assert.deepEqual(events, ["spawn", "dirs", "spawn"]);
       assert.strictEqual(
