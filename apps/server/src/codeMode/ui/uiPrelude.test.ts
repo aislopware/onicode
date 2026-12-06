@@ -99,7 +99,7 @@ describe("browser prelude", () => {
     }),
   );
 
-  it.effect("all() returns one nth locator per match", () =>
+  it.effect("all() returns one nth locator per match, through a contentFrame() too", () =>
     Effect.gen(function* () {
       const read: Array<unknown> = [];
       const ops = [
@@ -113,7 +113,7 @@ describe("browser prelude", () => {
       ];
       yield* Effect.gen(function* () {
         const result = yield* runScript(`
-          const rows = await browser.page().locator("tr").all();
+          const rows = await browser.page().locator("iframe").contentFrame().locator("tr").all();
           const texts = [];
           for (const row of rows) texts.push(await row.textContent());
           return texts;
@@ -122,6 +122,8 @@ describe("browser prelude", () => {
         assert.deepEqual(
           read,
           [0, 1, 2].map((n) => [
+            { k: "css", selector: "iframe" },
+            { k: "frame" },
             { k: "css", selector: "tr" },
             { k: "nth", n },
           ]),

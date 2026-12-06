@@ -2,7 +2,7 @@ import { ScriptRootRef } from "@onicode/locator-engine/expression";
 import * as Schema from "effect/Schema";
 
 import type { OpMeta } from "../CodeModeRegistry.ts";
-import type { UiHandleClass, UiSurfaceSpec } from "../UiSurfaceSpec.ts";
+import type { UiHandleClass, UiHandleMethod, UiSurfaceSpec } from "../UiSurfaceSpec.ts";
 import {
   builders,
   EXPECT_INPUTS,
@@ -118,6 +118,12 @@ export const BROWSER_OPS: ReadonlyArray<OpMeta> = [
   row("browser.obu.evaluate", "write", ACT, OBU_INPUTS.evaluate),
 ];
 
+const CONTENT_FRAME: UiHandleMethod = {
+  name: "contentFrame",
+  kind: "builder",
+  returns: "BrowserFrameLocator",
+};
+
 const BROWSER_HANDLES: ReadonlyArray<UiHandleClass> = [
   {
     name: "BrowserRoot",
@@ -157,7 +163,12 @@ const BROWSER_HANDLES: ReadonlyArray<UiHandleClass> = [
     name: "BrowserKeyboard",
     methods: opMethods("action", "browser.page.keyboard", ["press", "type", "down", "up"]),
   },
-  ...locatorHandles("browser", "Browser"),
+  ...locatorHandles("browser", "Browser").map((handle) =>
+    handle.name === "BrowserLocator"
+      ? { ...handle, methods: [...handle.methods, CONTENT_FRAME] }
+      : handle,
+  ),
+  { name: "BrowserFrameLocator", methods: builders(LOCATOR_BUILDERS, "BrowserLocator") },
 ];
 
 /**
@@ -180,6 +191,7 @@ const browser$ = {
     }
     if (key === "BrowserRoot.obu") return {};
     if (key === "BrowserPage.keyboard") return { root: state.root };
+    if (key === "BrowserLocator.contentFrame") return uiLocatorFrom(state.expr, [{ k: "frame" }]);
     if (owner === "BrowserPage") {
       return { expr: { surface: "browser", root: state.root, steps: uiQuery(name, args) } };
     }
@@ -218,7 +230,8 @@ const BROWSER_TYPINGS = `/**
  * assertion is one call. Locators follow Playwright: a string matches case-insensitively as a substring after
  * whitespace is collapsed, \`exact: true\` matches the whole string, a RegExp is tested as is. Text matches hidden
  * elements too; actions wait for one visible, enabled, stable match that receives the click.
- * Cross-origin iframes are not reached; use \`browser.obu.*\` there.
+ * Same-origin iframes are reached through \`locator.contentFrame()\`; cross-origin ones match nothing, so use
+ * \`browser.obu.*\` there.
  */
 declare const browser: {
   /** The active tab when \`tab\` is omitted, bound at the page's first call for the whole script. */
@@ -277,6 +290,26 @@ interface Page {
   getByAltText(text: string | RegExp, options?: { exact?: boolean }): Locator;
   getByTitle(text: string | RegExp, options?: { exact?: boolean }): Locator;
   /** Matches \`data-testid\` exactly. */
+  getByTestId(id: string | RegExp): Locator;
+  locator(css: string, options?: FilterOptions): Locator;
+}
+
+interface Locator {
+  /**
+   * Browser only, as Playwright's: the content document of the matched \`<iframe>\` or \`<frame>\`, which must be
+   * one (add \`.first()\` for several). A cross-origin frame matches nothing. Chain it for nested frames.
+   */
+  contentFrame(): FrameLocator;
+}
+
+/** Locators searched inside a frame's document. */
+interface FrameLocator {
+  getByRole(role: AriaRole, options?: RoleOptions): Locator;
+  getByText(text: string | RegExp, options?: { exact?: boolean }): Locator;
+  getByLabel(text: string | RegExp, options?: { exact?: boolean }): Locator;
+  getByPlaceholder(text: string | RegExp, options?: { exact?: boolean }): Locator;
+  getByAltText(text: string | RegExp, options?: { exact?: boolean }): Locator;
+  getByTitle(text: string | RegExp, options?: { exact?: boolean }): Locator;
   getByTestId(id: string | RegExp): Locator;
   locator(css: string, options?: FilterOptions): Locator;
 }

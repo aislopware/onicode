@@ -78,6 +78,7 @@ describe("CodeModeTypeCheck", () => {
           'await expect(p.getByText("Saved")).toBeVisible();',
           'await expect.poll(() => p.title()).toContain("Saved");',
           'for (const row of await p.locator("tr").all()) console.log(await row.textContent());',
+          'await p.locator("iframe").first().contentFrame().locator("iframe").contentFrame().getByLabel("Card").fill("4242");',
           "p.lastDialog()?.message;",
         ].join("\n"),
         extraDts: [],
