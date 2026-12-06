@@ -201,7 +201,7 @@ export const fitIndex = (
   }
   if (omitted > 0) {
     out.push(
-      `\n(${omitted} more ${omitted === 1 ? "note is" : "notes are"} not listed here; find them with oni_memory_search.)`,
+      `\n(${omitted} more ${omitted === 1 ? "note is" : "notes are"} not listed here; find them with `oni.memory.search`.)`,
     );
   }
   return out.join("\n").trim();

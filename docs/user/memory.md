@@ -18,7 +18,7 @@ Each note has a title, a one-line description, a body, and a kind: **About you**
 At the start of each turn, the agent gets an index of the notes for its project: one line per
 note with its title and description. It reads a full note when the line looks relevant. When a note
 changes, the next turn gets the new index. Agents can also search memory together with your
-earlier threads, including archived threads and subagent threads.
+earlier threads, including the latest messages of archived threads and subagent threads.
 
 ## Your provider's own memory
 
@@ -36,7 +36,8 @@ deleted in Onicode is not copied in again.
 ## Undo a save
 
 When an agent saves or updates a note, its row in the transcript shows **Memory saved** with
-**Undo**. Undo puts the note back the way it was, or removes it if the agent created it.
+**Undo**. Undo puts the note back the way it was, or removes it if the agent created it. If the
+note changed again since that save, Undo leaves it as it is; its **History** keeps every version.
 
 ## Settings → Memory
 
@@ -48,8 +49,9 @@ and on mobile. You can:
 - open **History** to see earlier versions, and **Restore** one (the current version stays in
   history);
 - **Delete** a note; it moves to **Deleted**, where you can restore it or **Delete forever**;
-- **Move to instructions**: the note becomes a standing instruction for every thread in the
-  project, or in the environment for **All projects**, and leaves memory.
+- **Move to instructions**: the note becomes a standing instruction for every thread in a
+  project, or in the environment for **All projects**, and leaves memory. When several projects
+  share the repository, you pick the project.
 
 The page also shows the folder that holds the notes, `userdata/memory` in the Onicode home. Each
 note is a Markdown file.

@@ -125,6 +125,24 @@ describe("compactDynamicToolOutput", () => {
     expect(compactDynamicToolOutput(save)).toEqual(save);
     expect(memorySavedOfToolOutput(script)).toEqual(script?.memory);
     expect(memorySavedOfToolOutput({ memory: [{ scope: "global" }] })).toEqual([]);
+
+    // A script that returns more text than the budget re-parses still lists what it saved.
+    const saved = { scope: "global", name: "ci", updatedAt: "2026-12-06T10:00:00.000Z" };
+    const large = compactDynamicToolOutput(
+      [
+        {
+          type: "text",
+          text: JSON.stringify({
+            ok: true,
+            execId: "exec-2",
+            text: JSON.stringify("a".repeat(40_000)),
+            memory: [saved],
+          }),
+        },
+      ],
+      "run_code",
+    );
+    expect(large?.memory).toEqual([saved]);
   });
 
   it("keeps nested thread identity and scalar task IDs without result bodies", () => {

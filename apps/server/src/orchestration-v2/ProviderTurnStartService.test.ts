@@ -98,7 +98,7 @@ import { InstructionsService } from "../instructions/InstructionsService.ts";
 // The user saved no instructions.
 const noInstructions: Partial<InstructionsService["Service"]> = {
   planDelivery: () => Effect.succeed({ plan: { type: "none" }, standing: "" }),
-  mayDeliver: () => Effect.succeed(false),
+  prepareTurn: () => Effect.succeed({ resolved: null, mayDeliver: false }),
 };
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
@@ -3195,7 +3195,11 @@ effectIt.effect.each([
       const recordDelivery = vi.fn(() => Effect.void);
       const harness = makeLocalCommandHarness({
         text: nativeCommand ? "/review" : "fix the bug",
-        instructions: { planDelivery, recordDelivery, mayDeliver: () => Effect.succeed(true) },
+        instructions: {
+          planDelivery,
+          recordDelivery,
+          prepareTurn: () => Effect.succeed({ resolved: null, mayDeliver: true }),
+        },
         ...(nativeCommand ? { runsAsNativeCommand: () => true } : {}),
       });
 
@@ -3215,6 +3219,48 @@ effectIt.effect.each([
       expect(recordDelivery).toHaveBeenCalledWith(
         expect.objectContaining({ runId: "run-native-account-command", hash: "hash-1" }),
       );
+    }),
+);
+
+effectIt.effect.each([
+  { case: "a native resume", pendingContext: false },
+  { case: "a resume that pending context prompts", pendingContext: true },
+] as const)(
+  "$case hands subagents the user's instructions, and its prompt carries them when it has one",
+  ({ pendingContext }) =>
+    Effect.gen(function* () {
+      const block = '<user_instructions source="onicode">\nUse pnpm.\n</user_instructions>';
+      const planDelivery = vi.fn((input: { readonly prompted?: boolean }) =>
+        Effect.succeed(
+          input.prompted === false
+            ? { plan: { type: "none" as const }, standing: block }
+            : { plan: { type: "send" as const, block, hash: "hash-1" }, standing: block },
+        ),
+      );
+      const recordDelivery = vi.fn(() => Effect.void);
+      const harness = makeLocalCommandHarness({
+        text: "",
+        manualContinuation: true,
+        instructions: {
+          planDelivery,
+          recordDelivery,
+          prepareTurn: () => Effect.succeed({ resolved: null, mayDeliver: true }),
+        },
+        ...(pendingContext ? { sideChat: { contextRun: "current" as const } } : {}),
+      });
+
+      yield* harness.start;
+
+      const [turn] = harness.startTurn.mock.calls.map(([input]) => input);
+      expect(turn?.userInstructions).toBe(block);
+      if (!pendingContext) {
+        expect(turn?.resume).toBe(true);
+        expect(turn?.message.text).toBe("");
+        expect(recordDelivery).not.toHaveBeenCalled();
+        return;
+      }
+      expect(turn?.message.text).toContain(block);
+      expect(recordDelivery).toHaveBeenCalledWith(expect.objectContaining({ hash: "hash-1" }));
     }),
 );
 

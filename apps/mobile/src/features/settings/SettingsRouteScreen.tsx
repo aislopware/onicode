@@ -20,6 +20,7 @@ import { Platform, View } from "react-native";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { deriveProjectGroupLabel } from "@onicode/client-runtime/state/project-grouping";
 import { offersInstructions } from "@onicode/client-runtime/state/instructions";
+import { offersMemory } from "@onicode/client-runtime/state/memory";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
@@ -233,7 +234,9 @@ function useSettingsIndexSections(): SettingsListSection[] {
         }),
         serverPage("SettingsThreads", "text.bubble", gt`Threads`),
         page("SettingsScheduledTasks", "clock", gt`Scheduled tasks`),
-        serverPage("SettingsMemory", "brain", gt`Memory`),
+        page("SettingsMemory", "brain", gt`Memory`, {
+          disabled: !selectedTargets.some((target) => offersMemory(target.serverConfig)),
+        }),
       ],
     },
     {

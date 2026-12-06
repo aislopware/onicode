@@ -2,6 +2,7 @@ import {
   InstructionsService,
   type InstructionsTurnDelivery,
 } from "../instructions/InstructionsService.ts";
+import type { ResolvedInstructions } from "../instructions/instructionsBlock.ts";
 import { WORKSPACE_MISSING_ERROR_CODE, missingWorkspaceMessage } from "@onicode/contracts";
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
@@ -2789,14 +2790,33 @@ export const layer: Layer.Layer<
             ),
             ...(sideChatContext === "" || sideChatHandoff === undefined ? [] : [sideChatHandoff]),
           ];
-          // A native command or a native resume carries no prompt the block could go before.
+          const missedAttachments =
+            compact || notesWait(providerMessage)
+              ? []
+              : retryHandoff.attachments.filter(
+                  (missed) =>
+                    !turnInput.message.attachments.some((current) => current.id === missed.id),
+                );
+          // A resume is prompted when something else must reach the agent; only then can the
+          // block go before it. A native resume still hands its subagents the standing block.
+          const nativeResume =
+            turnInput.resume === true &&
+            delivery.context === "" &&
+            sideChatContext === "" &&
+            restartNote === "" &&
+            missedAttachments.length === 0;
+          // A native command carries no prompt the block could go before.
           const instructionsDelivery: InstructionsTurnDelivery | undefined =
-            compact || slashCommand || turnInput.resume === true
+            compact || slashCommand
               ? undefined
               : yield* instructions
                   .planDelivery({
                     projectId: projection.thread.projectId,
                     providerThread: targetThread,
+                    ...(instructionsTurn.resolved === undefined
+                      ? {}
+                      : { resolved: instructionsTurn.resolved }),
+                    ...(nativeResume ? { prompted: false } : {}),
                   })
                   .pipe(
                     Effect.catchCause((cause) =>
@@ -2818,13 +2838,10 @@ export const layer: Layer.Layer<
           const startInput = noteContinuation ? promptedInput : turnInput;
           const { resume: _resume, ...contextInput } = startInput;
           const { message: resumeMessage, resume: _resumeIntent, ...resumeInput } = startInput;
-          const missedAttachments =
-            compact || notesWait(providerMessage)
-              ? []
-              : retryHandoff.attachments.filter(
-                  (missed) =>
-                    !turnInput.message.attachments.some((current) => current.id === missed.id),
-                );
+          const userInstructions =
+            instructionsDelivery === undefined
+              ? {}
+              : { userInstructions: instructionsDelivery.standing };
           // Like pending history, pending images need a prompt; native resume carries none.
           const prompted = context !== "" || missedAttachments.length > 0;
           // A resume that must be prompted still needs a request, or the agent has nothing to do.
@@ -2835,7 +2852,11 @@ export const layer: Layer.Layer<
           const text = slashCommand ? userText : withInlineContext(context, requestText);
           const operation =
             turnInput.resume && !prompted && session.resumeTurn !== undefined
-              ? session.resumeTurn({ ...resumeInput, messageId: resumeMessage.messageId })
+              ? session.resumeTurn({
+                  ...resumeInput,
+                  ...userInstructions,
+                  messageId: resumeMessage.messageId,
+                })
               : start({
                   ...(prompted ? contextInput : startInput),
                   message: {
@@ -2848,9 +2869,7 @@ export const layer: Layer.Layer<
                   ...(text === userText
                     ? {}
                     : { inlineContextLength: text.length - userText.length }),
-                  ...(instructionsDelivery === undefined
-                    ? {}
-                    : { userInstructions: instructionsDelivery.standing }),
+                  ...userInstructions,
                 });
           yield* operation.pipe(
             // Clear pending handoff markers for refused prompts so the next turn retains the native session.
@@ -3044,18 +3063,20 @@ export const layer: Layer.Layer<
         ),
       );
       // Instructions ride the same prompt-building path as handoffs, so they need its session.
-      const instructionsMayDeliver =
+      // Resolved once here; the turn's delivery plan reuses it.
+      const instructionsTurn: {
+        readonly resolved?: ResolvedInstructions | null;
+        readonly mayDeliver: boolean;
+      } =
         !compaction && !slashCommand
-          ? yield* (
-              instructions
-                .mayDeliver({
-                  threadId: projection.thread.id,
-                  projectId: projection.thread.projectId,
-                })
-                // Unsure, take the path that can deliver; planning logs what failed.
-                .pipe(Effect.orElseSucceed(() => true))
-            )
-          : false;
+          ? yield* instructions
+              .prepareTurn({
+                threadId: projection.thread.id,
+                projectId: projection.thread.projectId,
+              })
+              // Unsure, take the path that can deliver; planning resolves again and logs.
+              .pipe(Effect.orElseSucceed(() => ({ mayDeliver: true })))
+          : { mayDeliver: false };
       const deliverySession =
         effectiveHandoffs.length === 0 &&
         retryHandoff.handoffs.length === 0 &&
@@ -3063,7 +3084,7 @@ export const layer: Layer.Layer<
         sideChatHandoff === undefined &&
         restartNote === "" &&
         !noteContinuation &&
-        !instructionsMayDeliver
+        !instructionsTurn.mayDeliver
           ? session
           : makeDeliverySession(session, startWithHandoffs);
       return runExecution.startRootRun({

@@ -272,9 +272,12 @@ const make = Effect.gen(function* () {
       .takeExecWrites(execId)
       .pipe(
         Effect.map((writes) =>
-          writes.map(({ scope, name, revisionId }) =>
-            revisionId === undefined ? { scope, name } : { scope, name, revisionId },
-          ),
+          writes.map(({ scope, name, revisionId, updatedAt }) => ({
+            scope,
+            name,
+            ...(revisionId === undefined ? {} : { revisionId }),
+            ...(updatedAt === undefined ? {} : { updatedAt }),
+          })),
         ),
       );
 

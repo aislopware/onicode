@@ -20,6 +20,8 @@ export function createInstructionsEnvironmentAtoms<R, E>(
   const read = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:instructions:read",
     tag: WS_METHODS.instructionsRead,
+    // An approved agent proposal changes it with no write from this client: read it on every open.
+    staleTimeMs: 0,
   });
   return {
     read,

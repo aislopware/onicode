@@ -146,6 +146,16 @@ const make = Effect.gen(function* () {
             r.run_id IS NOT NULL
             AND r.status <> 'rolled_back'
             AND json_extract(r.payload_json, '$.startedAt') IS NOT NULL
+            -- The run's last turn in this conversation dropped its prompt: the block never landed.
+            AND COALESCE((
+              SELECT json_extract(pt.payload_json, '$.promptDropped')
+              FROM orchestration_v2_projection_run_attempts AS a
+              JOIN orchestration_v2_projection_provider_turns AS pt
+                ON pt.run_attempt_id = a.attempt_id
+              WHERE a.run_id = d.run_id AND pt.provider_thread_id = d.provider_thread_id
+              ORDER BY pt.ordinal DESC
+              LIMIT 1
+            ), 0) <> 1
           ) AS run_stands,
           EXISTS (
             SELECT 1

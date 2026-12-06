@@ -23,8 +23,9 @@ import { msg, T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
 import { PlusIcon } from "~/icons";
+import { useProjects } from "../../state/entities";
 import type { EnvironmentPresentation } from "../../state/environments";
-import { memoryEnvironment } from "../../state/memory";
+import { memoryEnvironment, memoryOfferedAtom } from "../../state/memory";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
@@ -111,13 +112,27 @@ function EnvironmentMemory({
   const gt = useGT();
   const setting = useSearchableSetting();
   const environmentId = environment.environmentId;
+  const offered = useAtomValue(memoryOfferedAtom(environmentId));
   const query = useEnvironmentQuery(
-    memoryEnvironment.list({ environmentId, input: {} }),
+    offered ? memoryEnvironment.list({ environmentId, input: {} }) : null,
     useMessages(),
   );
   const canEdit = useAtomValue(memoryEnvironment.write.permissionAtom(environmentId));
   const [open, setOpen] = useState<OpenNote | null>(null);
   const intro = setting("memory");
+
+  if (!offered) {
+    return (
+      <SettingsSection {...intro}>
+        <SettingsRow
+          title={<T>Memory needs a newer server</T>}
+          description={
+            <T>This environment's server does not keep memory. Update Onicode on it to use it.</T>
+          }
+        />
+      </SettingsSection>
+    );
+  }
 
   if (query.data === null) {
     return (
@@ -182,6 +197,7 @@ function EnvironmentMemory({
           name={open.name}
           canEdit={canEdit}
           promoteAvailable={list.promoteAvailable}
+          selectedProjectIds={projectIds}
           onOpen={(name) => setOpen({ scope: open.scope, name })}
           onClose={() => setOpen(null)}
         />
@@ -377,6 +393,7 @@ function MemoryNoteDialog({
   name,
   canEdit,
   promoteAvailable,
+  selectedProjectIds,
   onOpen,
   onClose,
 }: {
@@ -385,6 +402,7 @@ function MemoryNoteDialog({
   readonly name: string | null;
   readonly canEdit: boolean;
   readonly promoteAvailable: boolean;
+  readonly selectedProjectIds: ReadonlyArray<ProjectId> | null;
   readonly onOpen: (name: string) => void;
   readonly onClose: () => void;
 }) {
@@ -419,6 +437,7 @@ function MemoryNoteDialog({
             revisions={[]}
             canEdit={canEdit}
             promoteAvailable={promoteAvailable}
+            selectedProjectIds={selectedProjectIds}
             onSaved={onOpen}
             onClose={onClose}
           />
@@ -432,6 +451,7 @@ function MemoryNoteDialog({
             revisions={query.data.revisions}
             canEdit={canEdit}
             promoteAvailable={promoteAvailable}
+            selectedProjectIds={selectedProjectIds}
             onSaved={onOpen}
             onClose={onClose}
           />
@@ -462,6 +482,7 @@ function NoteForm({
   revisions,
   canEdit,
   promoteAvailable,
+  selectedProjectIds,
   onSaved,
   onClose,
 }: {
@@ -472,6 +493,7 @@ function NoteForm({
   readonly revisions: ReadonlyArray<MemoryRevision>;
   readonly canEdit: boolean;
   readonly promoteAvailable: boolean;
+  readonly selectedProjectIds: ReadonlyArray<ProjectId> | null;
   readonly onSaved: (name: string) => void;
   readonly onClose: () => void;
 }) {
@@ -524,7 +546,14 @@ function NoteForm({
       (saved) => onSaved(saved.name),
     );
 
-  const promoteProjectId = scope.scope === "global" ? undefined : scope.projectIds?.[0];
+  // A repository's note moves into one of its projects, the selected ones when Settings has one.
+  const promoteTargets =
+    scope.scope === "global"
+      ? []
+      : (scope.projectIds ?? []).filter(
+          (id) => selectedProjectIds === null || selectedProjectIds.includes(id),
+        );
+  const canPromote = promoteAvailable && (scope.scope === "global" || promoteTargets.length > 0);
   return (
     <>
       <DialogPanel>
@@ -684,28 +713,22 @@ function NoteForm({
                 >
                   {note?.confirmed === true ? <T>Unconfirm</T> : <T>Confirm</T>}
                 </Button>
-                {promoteAvailable ? (
-                  <Button
-                    variant="outline"
+                {canPromote ? (
+                  <PromoteButton
+                    environmentId={environmentId}
+                    targets={promoteTargets}
                     disabled={busy}
-                    onClick={() =>
+                    onConfirm={(projectId) =>
                       void run(
                         () =>
                           promote({
                             environmentId,
-                            input: {
-                              ...ref,
-                              ...(promoteProjectId === undefined
-                                ? {}
-                                : { projectId: promoteProjectId }),
-                            },
+                            input: { ...ref, ...(projectId === undefined ? {} : { projectId }) },
                           }),
                         onClose,
                       )
                     }
-                  >
-                    <T>Move to instructions</T>
-                  </Button>
+                  />
                 ) : null}
               </>
             ) : (
@@ -726,6 +749,92 @@ function NoteForm({
           </Button>
         ) : null}
       </DialogFooter>
+    </>
+  );
+}
+
+/** Names where the note lands before it moves; a repository with several projects picks one. */
+function PromoteButton({
+  environmentId,
+  targets,
+  disabled,
+  onConfirm,
+}: {
+  readonly environmentId: EnvironmentId;
+  /** The projects that can take the note; empty for a global note, which goes to this environment. */
+  readonly targets: ReadonlyArray<ProjectId>;
+  readonly disabled: boolean;
+  readonly onConfirm: (projectId: ProjectId | undefined) => void;
+}) {
+  const gt = useGT();
+  const projects = useProjects();
+  const [open, setOpen] = useState(false);
+  const [picked, setPicked] = useState<ProjectId | null>(null);
+  const target = picked ?? targets[0];
+  const titleOf = (id: ProjectId) =>
+    projects.find((project) => project.environmentId === environmentId && project.id === id)
+      ?.title ?? id;
+  return (
+    <>
+      <Button variant="outline" disabled={disabled} onClick={() => setOpen(true)}>
+        <T>Move to instructions</T>
+      </Button>
+      <AlertDialog open={open} onOpenChange={setOpen}>
+        <AlertDialogPopup>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              <T>Move to instructions?</T>
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {target === undefined ? (
+                <T>
+                  It joins this environment&apos;s instructions, which every thread in every
+                  project follows, and leaves memory.
+                </T>
+              ) : (
+                gt`It joins the instructions of ${{ project: titleOf(target) }}, which every thread there follows, and leaves memory.`
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {targets.length > 1 && target !== undefined ? (
+            <div className="grid gap-1.5 px-5 pb-4">
+              <Label htmlFor="memory-promote-project">
+                <T>Project</T>
+              </Label>
+              <Select
+                value={target}
+                onValueChange={(value) => {
+                  if (value !== null) setPicked(value as ProjectId);
+                }}
+              >
+                <SelectTrigger id="memory-promote-project">
+                  <SelectValue>{titleOf(target)}</SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  {targets.map((id) => (
+                    <SelectItem key={id} value={id}>
+                      {titleOf(id)}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
+          ) : null}
+          <AlertDialogFooter>
+            <AlertDialogClose render={<Button variant="outline" />}>
+              <T>Cancel</T>
+            </AlertDialogClose>
+            <Button
+              onClick={() => {
+                setOpen(false);
+                onConfirm(target);
+              }}
+            >
+              <T>Move to instructions</T>
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
     </>
   );
 }

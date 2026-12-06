@@ -10,6 +10,7 @@ import {
   ScheduledTaskId,
 } from "@onicode/contracts";
 import { writeFileStringAtomically } from "@onicode/shared/atomicWrite";
+import { MEMORY_NAME_PATTERN } from "@onicode/shared/memoryText";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -42,6 +43,8 @@ const REPOS_DIR = "repos";
 const HISTORY_DIR = ".history";
 const INDEX_FILE = "MEMORY.md";
 const SCOPE_FILE = "scope.json";
+/** Left in a purged note's history directory so a native import never brings the note back. */
+const PURGED_MARKER = ".purged";
 const CONFIG_FILE = "config.json";
 
 export const GLOBAL_SCOPE = MemoryScopeId.make("global");
@@ -108,6 +111,8 @@ export class MemoryStore extends Context.Service<
     readonly deleted: (
       scope: MemoryScopeId,
     ) => Effect.Effect<ReadonlyArray<MemoryNoteSummary>, MemoryStoreError>;
+    /** Every name the scope has held: live, deleted, or purged. */
+    readonly knownNames: (scope: MemoryScopeId) => Effect.Effect<ReadonlySet<string>, MemoryStoreError>;
     readonly read: (
       scope: MemoryScopeId,
       name: string,
@@ -132,7 +137,7 @@ export class MemoryStore extends Context.Service<
       scope: MemoryScopeId,
       name: string,
     ) => Effect.Effect<string | undefined, MemoryStoreError>;
-    /** Removes the note and every revision of it. */
+    /** Removes the note and every revision of it, remembering only that the name was purged. */
     readonly purge: (scope: MemoryScopeId, name: string) => Effect.Effect<void, MemoryStoreError>;
     readonly config: Effect.Effect<MemoryConfig, MemoryStoreError>;
     readonly updateConfig: (
@@ -141,14 +146,22 @@ export class MemoryStore extends Context.Service<
   }
 >()("onicode/memory/MemoryStore") {}
 
+/** Only files named like a note are notes; any other Markdown in the folder is left alone. */
 const isNoteFile = (entry: string) =>
-  entry.endsWith(".md") && entry !== INDEX_FILE && !entry.startsWith(".");
+  entry.endsWith(".md") && MEMORY_NAME_PATTERN.test(entry.slice(0, -".md".length));
 
 export const make = Effect.fn("MemoryStore.make")(function* (directory: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const context = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
   const cache = new Map<MemoryScopeId, CachedScope>();
+  const deletedCache = new Map<
+    MemoryScopeId,
+    { readonly key: string; readonly notes: ReadonlyArray<MemoryNoteSummary> }
+  >();
+  const labels = new Map<MemoryScopeId, string>();
+  // `local:` scopes already moved, or with nothing to move; a change there clears the mark.
+  const rekeyed = new Set<MemoryScopeId>();
   const locks = new Map<string, Semaphore.Semaphore>();
   const lockFor = (key: string) => {
     let lock = locks.get(key);
@@ -195,33 +208,58 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
       Effect.orElseSucceed(() => -1),
     );
 
+  const configFile = path.join(directory, CONFIG_FILE);
+  const readConfig = readText(configFile).pipe(
+    Effect.map((contents) =>
+      Option.getOrElse(Option.flatMap(contents, decodeConfig), (): MemoryConfig => ({})),
+    ),
+  );
+  const updateConfig = Effect.fn("MemoryStore.updateConfig")(function* (
+    update: (config: MemoryConfig) => MemoryConfig,
+  ) {
+    return yield* lockFor(CONFIG_FILE).withPermits(1)(
+      Effect.gen(function* () {
+        const next = update(yield* readConfig);
+        yield* writeText(configFile, encodeConfig(next));
+        return next;
+      }),
+    );
+  });
+
+  const parseNamed = (contents: string, name: string) => {
+    const note = parseNote(contents, name, { writer: "user" });
+    // A file's own name wins: renaming a file renames its note.
+    return note.name === name ? note : { ...note, name };
+  };
+
   const loadNotes = Effect.fn("MemoryStore.loadNotes")(function* (scope: MemoryScopeId) {
     const dir = scopeDir(scope);
     const mtime = yield* mtimeOf(dir);
     const cached = cache.get(scope);
-    if (cached !== undefined && cached.mtime === mtime && mtime !== -1) return cached.notes;
+    if (cached !== undefined && cached.mtime === mtime) return cached.notes;
     const notes: Array<MemoryNote> = [];
     for (const entry of yield* listDir(dir)) {
       if (!isNoteFile(entry)) continue;
       const contents = yield* readText(path.join(dir, entry));
       if (Option.isNone(contents)) continue;
-      const name = entry.slice(0, -".md".length);
-      const note = parseNote(contents.value, name, { writer: "user" });
-      // A file's own name wins: renaming a file renames its note.
-      notes.push(note.name === name ? note : { ...note, name });
+      notes.push(parseNamed(contents.value, entry.slice(0, -".md".length)));
     }
     notes.sort(byNewest);
     cache.set(scope, { mtime, notes });
     return notes as ReadonlyArray<MemoryNote>;
   });
 
-  const writeIndex = Effect.fn("MemoryStore.writeIndex")(function* (scope: MemoryScopeId) {
-    cache.delete(scope);
-    const notes = yield* loadNotes(scope);
+  /** Writes the index for `notes`, the scope's notes after a change, and caches them. */
+  const commit = Effect.fn("MemoryStore.commit")(function* (
+    scope: MemoryScopeId,
+    notes: ReadonlyArray<MemoryNote>,
+  ) {
     const body = fitIndex([{ heading: "Notes", lines: notes.map(indexLine) }]);
     yield* writeText(path.join(scopeDir(scope), INDEX_FILE), `# Memory\n\n${body}\n`);
-    // The index write itself moves the directory's mtime; drop the entry so the next read rescans.
-    cache.delete(scope);
+    // The index write moved the directory's mtime: cache the notes under the new one.
+    cache.set(scope, { mtime: yield* mtimeOf(scopeDir(scope)), notes });
+    deletedCache.delete(scope);
+    rekeyed.delete(scope);
   });
 
   const revisionIds = (scope: MemoryScopeId, name: string) =>
@@ -257,8 +295,7 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
   const readNote = Effect.fn("MemoryStore.read")(function* (scope: MemoryScopeId, name: string) {
     const contents = yield* readText(noteFile(scope, name));
     if (Option.isNone(contents)) return undefined;
-    const note = parseNote(contents.value, name, { writer: "user" });
-    return note.name === name ? note : { ...note, name };
+    return parseNamed(contents.value, name);
   });
 
   const readRevision = Effect.fn("MemoryStore.readRevision")(function* (
@@ -291,8 +328,13 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
 
   const deleted = Effect.fn("MemoryStore.deleted")(function* (scope: MemoryScopeId) {
     const live = new Set((yield* loadNotes(scope)).map((note) => note.name));
+    const historyRoot = path.join(scopeDir(scope), HISTORY_DIR);
+    // Revisions land only beside a note write, which moves the scope directory's mtime.
+    const key = `${yield* mtimeOf(scopeDir(scope))}:${yield* mtimeOf(historyRoot)}`;
+    const cached = deletedCache.get(scope);
+    if (cached !== undefined && cached.key === key) return cached.notes;
     const out: Array<MemoryNoteSummary> = [];
-    for (const name of yield* listDir(path.join(scopeDir(scope), HISTORY_DIR))) {
+    for (const name of yield* listDir(historyRoot)) {
       if (live.has(name)) continue;
       const ids = yield* revisionIds(scope, name);
       const last = ids.at(-1);
@@ -302,7 +344,15 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
       const { body: _body, ...summary } = note;
       out.push(summary);
     }
-    return out.sort(byNewest) as ReadonlyArray<MemoryNoteSummary>;
+    const notes = out.sort(byNewest) as ReadonlyArray<MemoryNoteSummary>;
+    deletedCache.set(scope, { key, notes });
+    return notes;
+  });
+
+  const knownNames = Effect.fn("MemoryStore.knownNames")(function* (scope: MemoryScopeId) {
+    const names = new Set((yield* loadNotes(scope)).map((note) => note.name));
+    for (const name of yield* listDir(path.join(scopeDir(scope), HISTORY_DIR))) names.add(name);
+    return names as ReadonlySet<string>;
   });
 
   const write = Effect.fn("MemoryStore.write")(function* (
@@ -312,10 +362,18 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
   ) {
     return yield* lockFor(scope).withPermits(1)(
       Effect.gen(function* () {
+        const before = yield* loadNotes(scope);
         const current = yield* readNote(scope, note.name);
         const revisionId = current === undefined ? undefined : yield* snapshot(scope, current, op);
-        yield* writeText(noteFile(scope, note.name), serializeNote(note));
-        yield* writeIndex(scope);
+        const serialized = serializeNote(note);
+        yield* writeText(noteFile(scope, note.name), serialized);
+        yield* commit(
+          scope,
+          [
+            ...before.filter((entry) => entry.name !== note.name),
+            parseNamed(serialized, note.name),
+          ].sort(byNewest),
+        );
         return {
           ...(revisionId === undefined ? {} : { revisionId }),
           created: current === undefined,
@@ -327,13 +385,17 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
   const remove = Effect.fn("MemoryStore.remove")(function* (scope: MemoryScopeId, name: string) {
     return yield* lockFor(scope).withPermits(1)(
       Effect.gen(function* () {
+        const before = yield* loadNotes(scope);
         const current = yield* readNote(scope, name);
         if (current === undefined) return undefined;
         const revisionId = yield* snapshot(scope, current, "delete");
         yield* fs
           .remove(noteFile(scope, name))
           .pipe(Effect.mapError(fail(`Could not delete the note ${name}.`)));
-        yield* writeIndex(scope);
+        yield* commit(
+          scope,
+          before.filter((entry) => entry.name !== name),
+        );
         return revisionId;
       }),
     );
@@ -342,23 +404,31 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
   const purge = Effect.fn("MemoryStore.purge")(function* (scope: MemoryScopeId, name: string) {
     yield* lockFor(scope).withPermits(1)(
       Effect.gen(function* () {
+        const before = yield* loadNotes(scope);
         for (const target of [noteFile(scope, name), historyDir(scope, name)]) {
           yield* fs
             .remove(target, { recursive: true, force: true })
             .pipe(Effect.mapError(fail(`Could not delete the note ${name}.`)));
         }
-        yield* writeIndex(scope);
+        yield* writeText(path.join(historyDir(scope, name), PURGED_MARKER), "");
+        yield* commit(
+          scope,
+          before.filter((entry) => entry.name !== name),
+        );
       }),
     );
   });
 
   const ensureScope = Effect.fn("MemoryStore.ensureScope")(function* (stored: StoredScope) {
     const key = repoKeyOf(stored.scope);
-    if (key === undefined) return;
+    if (key === undefined || labels.get(stored.scope) === stored.label) return;
     const file = path.join(scopeDir(stored.scope), SCOPE_FILE);
     const current = Option.flatMap(yield* readText(file), decodeScopeFile);
-    if (Option.isSome(current) && current.value.label === stored.label) return;
-    yield* writeText(file, encodeScopeFile({ key, label: stored.label }));
+    if (Option.isNone(current) || current.value.label !== stored.label) {
+      yield* writeText(file, encodeScopeFile({ key, label: stored.label }));
+      rekeyed.delete(stored.scope);
+    }
+    labels.set(stored.scope, stored.label);
   });
 
   const scopes = Effect.gen(function* () {
@@ -376,35 +446,38 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
   }).pipe(Effect.withSpan("MemoryStore.scopes"));
 
   const rekey = Effect.fn("MemoryStore.rekey")(function* (from: MemoryScopeId, to: StoredScope) {
+    if (rekeyed.has(from)) return;
     const source = scopeDir(from);
     const target = scopeDir(to.scope);
     if (source === target) return;
-    if (!(yield* fs.exists(source).pipe(Effect.orElseSucceed(() => false)))) return;
-    if (yield* fs.exists(target).pipe(Effect.orElseSucceed(() => true))) return;
-    yield* fs
-      .makeDirectory(path.dirname(target), { recursive: true })
-      .pipe(Effect.mapError(fail("Could not create the memory directory.")));
-    yield* fs.rename(source, target).pipe(Effect.mapError(fail("Could not move the notes.")));
-    cache.delete(from);
-    yield* ensureScope(to);
-  });
-
-  const configFile = path.join(directory, CONFIG_FILE);
-  const readConfig = readText(configFile).pipe(
-    Effect.map((contents) =>
-      Option.getOrElse(Option.flatMap(contents, decodeConfig), (): MemoryConfig => ({})),
-    ),
-  );
-  const updateConfig = Effect.fn("MemoryStore.updateConfig")(function* (
-    update: (config: MemoryConfig) => MemoryConfig,
-  ) {
-    return yield* lockFor(CONFIG_FILE).withPermits(1)(
-      Effect.gen(function* () {
-        const next = update(yield* readConfig);
-        yield* writeText(configFile, encodeConfig(next));
-        return next;
-      }),
-    );
+    if (
+      (yield* fs.exists(source).pipe(Effect.orElseSucceed(() => false))) &&
+      !(yield* fs.exists(target).pipe(Effect.orElseSucceed(() => true)))
+    ) {
+      yield* fs
+        .makeDirectory(path.dirname(target), { recursive: true })
+        .pipe(Effect.mapError(fail("Could not create the memory directory.")));
+      yield* fs.rename(source, target).pipe(Effect.mapError(fail("Could not move the notes.")));
+      cache.delete(from);
+      deletedCache.delete(from);
+      labels.delete(from);
+      yield* ensureScope(to);
+    }
+    // The repository's consolidation task follows its notes, or it could no longer write them.
+    const fromKey = repoKeyOf(from);
+    const toKey = repoKeyOf(to.scope);
+    if (
+      fromKey !== undefined &&
+      toKey !== undefined &&
+      (yield* readConfig).consolidation?.[fromKey] !== undefined
+    ) {
+      yield* updateConfig((config) => {
+        const { [fromKey]: task, ...rest } = config.consolidation ?? {};
+        if (task === undefined || rest[toKey] !== undefined) return config;
+        return { ...config, consolidation: { ...rest, [toKey]: task } };
+      });
+    }
+    rekeyed.add(from);
   });
 
   return MemoryStore.of({
@@ -414,6 +487,7 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
     rekey,
     notes: loadNotes,
     deleted,
+    knownNames,
     read: readNote,
     revisions,
     readRevision,

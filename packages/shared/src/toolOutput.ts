@@ -74,6 +74,8 @@ export interface MemorySaved {
   readonly scope: string;
   readonly name: string;
   readonly revisionId?: string;
+  /** The note as the save left it; Undo refuses once it changed. */
+  readonly updatedAt?: string;
 }
 
 const MEMORY_SAVE_TOOLS = new Set(["oni_memory_save", "oni_memory_update"]);
@@ -171,7 +173,13 @@ function readMemorySaved(entry: { readonly [key: string]: unknown }): MemorySave
   const name = boundedId(entry.name);
   if (scope === undefined || name === undefined) return undefined;
   const revisionId = boundedId(entry.revisionId);
-  return revisionId === undefined ? { scope, name } : { scope, name, revisionId };
+  const updatedAt = boundedId(entry.updatedAt);
+  return {
+    scope,
+    name,
+    ...(revisionId === undefined ? {} : { revisionId }),
+    ...(updatedAt === undefined ? {} : { updatedAt }),
+  };
 }
 
 /**
@@ -231,9 +239,12 @@ export function compactDynamicToolOutput(
   const { result, budget } = read;
   const output: CompactToolOutput = result.failed ? { isError: true } : {};
   const data = budget.exceeded ? undefined : result.data;
-  const memory = budget.exceeded
-    ? undefined
-    : memorySavedOf(data, "envelope" in read ? read.envelope : undefined, toolName, result.failed);
+  // A script's envelope parsed within budget even when the text it returned did not.
+  const envelope = "envelope" in read ? read.envelope : undefined;
+  const memory =
+    budget.exceeded && envelope === undefined
+      ? undefined
+      : memorySavedOf(data, envelope, toolName, result.failed);
   if (memory !== undefined && memory.length > 0) output.memory = memory;
   if (data !== undefined) {
     for (const key of ["threadId", "messageId", "taskId", "scheduledTaskId"] as const) {

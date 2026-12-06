@@ -405,8 +405,9 @@ export interface ThreadRecallHit {
   readonly hidden: boolean;
 }
 
-// Recall reads every message of the newest hidden threads, so it stops at these many threads.
+// Recall scans hidden threads unindexed, so it reads only the newest messages of the newest ones.
 const RECALL_HIDDEN_THREAD_LIMIT = 300;
+const RECALL_HIDDEN_MESSAGES_PER_THREAD = 50;
 const RECALL_MAX_WORDS = 8;
 
 const RecallRow = Schema.Struct({
@@ -616,6 +617,21 @@ export const make = Effect.gen(function* () {
           AND ${hiddenThreadCondition(sql, "threads")}
         ORDER BY threads.updated_at DESC
         LIMIT ${RECALL_HIDDEN_THREAD_LIMIT}
+      ),
+      recent AS MATERIALIZED (
+        SELECT message_id
+        FROM (
+          SELECT
+            messages.message_id,
+            ROW_NUMBER() OVER (
+              PARTITION BY messages.thread_id
+              ORDER BY messages.created_at DESC, messages.message_id DESC
+            ) AS position
+          FROM hidden
+          INNER JOIN orchestration_v2_projection_messages AS messages
+            ON messages.thread_id = hidden.thread_id
+        )
+        WHERE position <= ${RECALL_HIDDEN_MESSAGES_PER_THREAD}
       )
       SELECT
         messages.thread_id AS "threadId",
@@ -624,9 +640,10 @@ export const make = Effect.gen(function* () {
         messages.role AS source,
         json_extract(messages.payload_json, '$.text') AS text,
         messages.created_at AS "messageCreatedAt"
-      FROM hidden
+      FROM recent
       INNER JOIN orchestration_v2_projection_messages AS messages
-        ON messages.thread_id = hidden.thread_id
+        ON messages.message_id = recent.message_id
+      INNER JOIN hidden ON hidden.thread_id = messages.thread_id
       WHERE messages.streaming = 0
         AND json_valid(messages.payload_json)
         AND json_type(messages.payload_json, '$.text') = 'text'

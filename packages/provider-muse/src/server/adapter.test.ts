@@ -1776,6 +1776,41 @@ describe("MuseAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
+  it.effect("sends memory notes again after a compaction drops them from context", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakeMuse();
+      const harness = yield* makeHarness(fake);
+      const notes = [{ key: "memory:release-day", text: "Releases ship on Tuesdays" }];
+      const turn = Effect.fnUntraced(function* (ordinal: number, compacts = false) {
+        yield* harness.runtime.startTurn({
+          ...(yield* turnInput(harness.providerThread, ordinal)),
+          appContext: notes,
+        });
+        const call = yield* fake.takeCall("turn/start");
+        if (compacts) {
+          yield* fake.emit("item/completed", {
+            item: {
+              itemId: `auto-compact-${ordinal}`,
+              kind: "compaction",
+              revision: 1,
+              status: "completed",
+              turnId: call.commandId,
+              outcome: "compacted",
+            },
+          });
+        }
+        yield* fake.emit("turn/completed", { turnId: call.commandId, terminal: "completed" });
+        yield* harness.takeEvent("turn.terminal");
+        return JSON.stringify(call.params.input).includes("Releases ship on Tuesdays");
+      });
+
+      assert.deepStrictEqual(
+        [yield* turn(1), yield* turn(2, true), yield* turn(3)],
+        [true, false, true],
+      );
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
   it.effect("ends a compaction whose item names the held wake as its run", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakeMuse();

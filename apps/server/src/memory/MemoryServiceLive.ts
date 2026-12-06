@@ -186,6 +186,25 @@ export const scoreNote = (
   return matched * 2 >= tokens.length ? score + matched * 4 : 0;
 };
 
+/**
+ * A Codex memory file whole, or cut at a line to fit one note with a pointer to the file: its
+ * consolidated `MEMORY.md` grows past a note's size, and dropping it would lose Codex's memory.
+ */
+const fitCodexBody = (contents: string, file: string): string => {
+  if (utf8Bytes(contents.trim()) <= MEMORY_BODY_MAX_BYTES) return contents;
+  const pointer = `\n\n(Cut to fit a note. The whole file is ${file}.)`;
+  const budget = MEMORY_BODY_MAX_BYTES - utf8Bytes(pointer);
+  const kept: Array<string> = [];
+  let bytes = 0;
+  for (const line of contents.split("\n")) {
+    const size = utf8Bytes(line) + 1;
+    if (bytes + size > budget) break;
+    kept.push(line);
+    bytes += size;
+  }
+  return `${kept.join("\n").trimEnd()}${pointer}`;
+};
+
 const storeFailure = (cause: { readonly message: string }) =>
   new MemoryError({ code: "unavailable", message: cause.message });
 
@@ -295,8 +314,10 @@ export const make = Effect.gen(function* () {
     if (mtime === undefined || importedAt.get(`${scope}\n${dir}`) === mtime) return;
     const candidates = yield* readNotes();
     const live = yield* store.notes(scope).pipe(Effect.orElseSucceed(() => []));
-    const deleted = yield* store.deleted(scope).pipe(Effect.orElseSucceed(() => []));
-    const known = new Set([...live, ...deleted].map((note) => note.name));
+    // Deleted and purged names too: an import never brings back what the user removed.
+    const known = new Set(
+      yield* store.knownNames(scope).pipe(Effect.orElseSucceed(() => new Set<string>())),
+    );
     let count = live.length;
     let imported = 0;
     let failed = 0;
@@ -308,7 +329,14 @@ export const make = Effect.gen(function* () {
         description: note.description.length > 0 ? note.description : note.title,
         body: note.body,
       });
-      if (typeof screened === "string") continue;
+      if (typeof screened === "string") {
+        yield* Effect.logWarning("memory import skipped a note", {
+          source,
+          name: note.name,
+          reason: screened,
+        });
+        continue;
+      }
       const written = yield* store
         .write(
           scope,
@@ -378,7 +406,7 @@ export const make = Effect.gen(function* () {
           MEMORY_DESCRIPTION_MAX_LENGTH,
         ),
         writer: "import:codex",
-        body: contents,
+        body: fitCodexBody(contents, path.join(dir, entry)),
       });
     }
     return notes;
@@ -395,6 +423,12 @@ export const make = Effect.gen(function* () {
     if (resolved === undefined) {
       return yield* invalid("That project no longer exists.");
     }
+    return yield* prepareScope(resolved);
+  });
+
+  const prepareScope = Effect.fn("MemoryService.prepareScope")(function* (
+    resolved: ProjectMemoryScope,
+  ) {
     if (resolved.localScope !== resolved.scope) {
       yield* store
         .rekey(resolved.localScope, { scope: resolved.scope, label: resolved.label })
@@ -531,7 +565,7 @@ export const make = Effect.gen(function* () {
       if (notes.some((note) => note.name === name)) {
         return yield* new MemoryError({
           code: "conflict",
-          message: `A note named ${name} exists. Read it, then change it with oni_memory_update, or save under another name.`,
+          message: `A note named ${name} exists. Read it, then change it with oni.memory.update, or save under another name.`,
         });
       }
       if (notes.length >= MEMORY_NOTES_PER_SCOPE_MAX) {
@@ -559,7 +593,7 @@ export const make = Effect.gen(function* () {
           "save",
         )
         .pipe(Effect.mapError(storeFailure));
-      const ref = { scope, name, ...result } satisfies MemoryWriteRef;
+      const ref = { scope, name, ...result, updatedAt: at } satisfies MemoryWriteRef;
       recordWrite(agent, ref);
       return ref;
     },
@@ -572,6 +606,7 @@ export const make = Effect.gen(function* () {
       yield* checkWriter(agent, scope);
       const current = yield* store.read(scope, input.name).pipe(Effect.mapError(storeFailure));
       if (current === undefined) return yield* notFound(input.name);
+      const at = yield* now;
       const text = yield* screen({
         title: input.title ?? current.title,
         description: input.description ?? current.description,
@@ -589,12 +624,12 @@ export const make = Effect.gen(function* () {
             ...(agent.providerInstanceId === undefined
               ? {}
               : { provider: agent.providerInstanceId }),
-            updatedAt: yield* now,
+            updatedAt: at,
           },
           "update",
         )
         .pipe(Effect.mapError(storeFailure));
-      const ref = { scope, name: input.name, ...result } satisfies MemoryWriteRef;
+      const ref = { scope, name: input.name, ...result, updatedAt: at } satisfies MemoryWriteRef;
       recordWrite(agent, ref);
       return ref;
     },
@@ -714,11 +749,22 @@ export const make = Effect.gen(function* () {
       return writes as ReadonlyArray<MemoryWriteRef>;
     });
 
+  /** The enabled scheduled tasks' ids; undefined when this server cannot tell. */
+  const enabledTaskIds = Effect.gen(function* () {
+    const tasks = yield* scheduledTaskService;
+    if (Option.isNone(tasks)) return undefined;
+    const listed = yield* tasks.value.list().pipe(Effect.option);
+    if (Option.isNone(listed)) return undefined;
+    return new Set<string>(
+      listed.value.tasks.filter((task) => task.enabled).map((task) => task.id),
+    );
+  });
+
   const list = Effect.gen(function* () {
     yield* importCodex;
     const projectScopes = yield* projects.all;
     for (const project of projectScopes) {
-      yield* projectScope(project.projectId).pipe(Effect.ignore);
+      yield* prepareScope(project).pipe(Effect.ignore);
     }
     const stored = yield* store.scopes.pipe(Effect.mapError(storeFailure));
     const byScope = new Map<
@@ -736,12 +782,18 @@ export const make = Effect.gen(function* () {
       }
     }
     const config = yield* store.config.pipe(Effect.mapError(storeFailure));
+    const runningTasks = yield* enabledTaskIds;
     const scopes: Array<MemoryScopeSummary> = [];
     for (const [scope, entry] of byScope) {
       const notes = yield* store.notes(scope).pipe(Effect.mapError(storeFailure));
       const deleted = yield* store.deleted(scope).pipe(Effect.mapError(storeFailure));
       const key = repoKeyOf(scope);
-      const consolidationTaskId = key === undefined ? undefined : config.consolidation?.[key];
+      const configured = key === undefined ? undefined : config.consolidation?.[key];
+      // Turned off or deleted in Scheduled tasks: the switch here says off too.
+      const consolidationTaskId =
+        configured !== undefined && (runningTasks === undefined || runningTasks.has(configured))
+          ? configured
+          : undefined;
       scopes.push({
         scope,
         label: entry.label,
@@ -854,6 +906,18 @@ export const make = Effect.gen(function* () {
 
   const undo = Effect.fn("MemoryService.undo")(
     function* (input: MemoryUndoInput) {
+      if (input.updatedAt !== undefined) {
+        const live = yield* store
+          .read(input.scope, input.name)
+          .pipe(Effect.mapError(storeFailure));
+        if (live?.updatedAt !== input.updatedAt) {
+          return yield* new MemoryError({
+            code: "conflict",
+            message:
+              "This note changed after the save, or the save was already undone. Its history in Settings → Memory keeps every version.",
+          });
+        }
+      }
       if (input.revisionId !== undefined) {
         return yield* restoreRevision({ ...input, revisionId: input.revisionId });
       }
@@ -898,6 +962,11 @@ export const make = Effect.gen(function* () {
 
   const promote = Effect.fn("MemoryService.promote")(
     function* (input: MemoryPromoteInput) {
+      if (input.projectId === undefined && repoKeyOf(input.scope) !== undefined) {
+        return yield* invalid(
+          "A repository's note moves into one of its projects' instructions: pick the project.",
+        );
+      }
       const note = yield* store.read(input.scope, input.name).pipe(Effect.mapError(storeFailure));
       if (note === undefined) return yield* notFound(input.name);
       // One paragraph, so appending the same note twice adds it once.

@@ -67,6 +67,8 @@ export interface MemoryWriteRef {
   readonly name: string;
   readonly revisionId?: string;
   readonly created: boolean;
+  /** The note's `updatedAt` after a save or update, which Undo checks it still has. */
+  readonly updatedAt?: string;
 }
 
 export interface AgentNote extends MemoryNote {

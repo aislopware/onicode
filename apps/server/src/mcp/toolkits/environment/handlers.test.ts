@@ -623,6 +623,36 @@ it.effect("oni_instructions_propose asks on the calling thread's live run", () =
     ),
   );
 });
+it.effect("oni_instructions_propose refuses a thread a link started below full access", () =>
+  Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const result = yield* toolkit
+      .handle("oni_instructions_propose", { scope: "environment", text: "Use pnpm." })
+      .pipe(Stream.unwrap, Stream.runCollect);
+    expect(result.at(-1)?.result).toMatchObject({ code: "capability_denied" });
+  }).pipe(
+    Effect.provide(
+      McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            layerEnvironment({
+              getThreadShell: () =>
+                Effect.succeed({
+                  ...liveThreadShell(threadId),
+                  linkOrigin: { sessionId: "peer-session", label: "Laptop", access: "auto" },
+                }),
+            }),
+            Layer.mock(InstructionsService.InstructionsService)({}),
+            Layer.mock(InstructionsProposals.InstructionsProposals)({
+              propose: () => Effect.die("a linked thread must not raise a card"),
+            }),
+          ),
+        ),
+      ),
+    ),
+  ),
+);
+
 it.effect(
   "oni_mcp_servers_read lists a project's repository suggestions, which oni_mcp_repository_server_trust trusts",
   () => {

@@ -649,6 +649,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       // Pi can settle immediately after dialog response; serialize so terminal cannot overtake request resolution.
       const sessionEventPermit = yield* Semaphore.make(1);
       let threadState: PiThreadState | null = null;
+      // Keyed by the session file: a switched, forked or compacted session has not seen the notes.
+      const appNotes = makeAppContextPrefix();
+      const appNotesKey = (state: PiThreadState) =>
+        state.providerThread.nativeThreadRef?.nativeId ?? state.providerThread.id;
       let registrationAttempted = initialSessionPath !== undefined;
       let registrationInProgress = false;
       let lastNativeThreadId: string | null = initialSessionPath ?? null;
@@ -2510,6 +2514,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             const summary = recordString(result, "summary");
             const beforeTokenCount = nonNegativeInteger(result, "tokensBefore");
             const afterTokenCount = nonNegativeInteger(result, "estimatedTokensAfter");
+            if (threadState !== null) appNotes.forget(appNotesKey(threadState));
             yield* emitCompaction(turn, compaction, "completed", {
               ...(summary === undefined ? {} : { summary }),
               ...(beforeTokenCount === undefined ? {} : { beforeTokenCount }),
@@ -3417,7 +3422,6 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         }
       });
 
-      const appNotes = makeAppContextPrefix();
       const resolvePromptPayload = Effect.fnUntraced(function* (
         text: string,
         attachments: ReadonlyArray<ChatAttachment>,
@@ -3664,7 +3668,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                   // Notes ahead of a leading slash command would stop Pi expanding it.
                   const notes = activeTurn.promptMayBeCommandOnly
                     ? undefined
-                    : appNotes.take(state.providerThread.id, turnInput.appContext);
+                    : appNotes.take(appNotesKey(state), turnInput.appContext);
                   yield* sendPrompt({
                     providerTurnId: providerTurn.id,
                     kind: "turn_start",

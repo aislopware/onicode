@@ -1,6 +1,7 @@
 import {
   WS_METHODS,
   type EnvironmentId,
+  type InstructionsReadInput,
   type MemoryNoteType,
   type MemoryNoteWriter,
   type MemoryScopeId,
@@ -21,12 +22,25 @@ import {
   createEnvironmentRpcQueryAtomFamily,
 } from "./runtime.ts";
 
+/** Whether an environment keeps Onicode memory; older servers have none. */
+export const offersMemory = (
+  config:
+    | { readonly environment: { readonly capabilities: { readonly memory?: boolean } } }
+    | null
+    | undefined,
+): boolean => config?.environment.capabilities.memory === true;
+
 /**
  * Onicode's memory per environment: one query lists every scope's notes, one reads a note with its
  * revisions, and each change refreshes both, so Settings and the transcript's Undo agree.
  */
 export function createMemoryEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | Persistence.EnvironmentCacheStore | R, E>,
+  /** The instructions query a promote changes, so an open instructions editor shows the note. */
+  instructionsRead?: (target: {
+    readonly environmentId: EnvironmentId;
+    readonly input: InstructionsReadInput;
+  }) => Atom.Atom<unknown>,
 ) {
   const scheduler = createAtomCommandScheduler();
   const list = createEnvironmentRpcQueryAtomFamily(runtime, {
@@ -79,7 +93,26 @@ export function createMemoryEnvironmentAtoms<R, E>(
     undo: command(WS_METHODS.memoryUndo, "undo"),
     purge: command(WS_METHODS.memoryPurge, "purge"),
     confirm: command(WS_METHODS.memoryConfirm, "confirm"),
-    promote: command(WS_METHODS.memoryPromote, "promote"),
+    promote: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:memory:promote",
+      tag: WS_METHODS.memoryPromote,
+      scheduler,
+      concurrency: serialPerNote,
+      onSettled: (target, registry) =>
+        Effect.andThen(
+          refreshed(target, registry),
+          Effect.sync(() => {
+            if (instructionsRead === undefined) return;
+            const { environmentId, input } = target;
+            registry.refresh(instructionsRead({ environmentId, input: {} }));
+            if (input.projectId !== undefined) {
+              registry.refresh(
+                instructionsRead({ environmentId, input: { projectId: input.projectId } }),
+              );
+            }
+          }),
+        ),
+    }),
     setConsolidation: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:memory:set-consolidation",
       tag: WS_METHODS.memorySetConsolidation,
@@ -98,8 +131,7 @@ type MemoryMutationTag =
   | typeof WS_METHODS.memoryRestore
   | typeof WS_METHODS.memoryUndo
   | typeof WS_METHODS.memoryPurge
-  | typeof WS_METHODS.memoryConfirm
-  | typeof WS_METHODS.memoryPromote;
+  | typeof WS_METHODS.memoryConfirm;
 
 export function memoryNoteTypeLabel(type: MemoryNoteType, resolve: M = mFallback): string {
   switch (type) {

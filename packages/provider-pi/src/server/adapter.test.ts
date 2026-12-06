@@ -660,6 +660,7 @@ const startTurn = Effect.fnUntraced(function* (
   threadId = THREAD_ID,
   continuation = false,
   policy = runtimePolicy,
+  appContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"],
 ) {
   const appThread = yield* makeAppThread(model, threadId);
   const runId = RunId.make(`run:${threadId}:${runOrdinal}`);
@@ -681,6 +682,7 @@ const startTurn = Effect.fnUntraced(function* (
     },
     modelSelection: selection ?? modelSelection(model),
     runtimePolicy: policy,
+    ...(appContext === undefined ? {} : { appContext }),
   });
 });
 
@@ -3021,6 +3023,55 @@ describe("PiAdapterV2", () => {
           `/${PI_ONI_SERVICE_TIER_COMMAND} ultrafast`,
           `/${PI_ONI_SERVICE_TIER_COMMAND}`,
         ],
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("sends memory notes again after a compaction drops them from context", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(fake);
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      const notes = [{ key: "memory:release-day", text: "Releases ship on Tuesdays" }];
+      const turn = Effect.fnUntraced(function* (ordinal: number, compacts = false) {
+        yield* startTurn(
+          runtime,
+          providerThread,
+          "default",
+          [],
+          `Prompt ${ordinal}`,
+          undefined,
+          ordinal,
+          THREAD_ID,
+          false,
+          runtimePolicy,
+          notes,
+        );
+        const prompt = yield* fake.takeRequest("prompt");
+        yield* fake.emit({ type: "agent_start" });
+        if (compacts) {
+          yield* fake.emit({ type: "compaction_start", reason: "threshold" });
+          yield* fake.emit({
+            type: "compaction_end",
+            reason: "threshold",
+            result: { summary: "Smaller context", tokensBefore: 1000, estimatedTokensAfter: 100 },
+            aborted: false,
+            willRetry: false,
+          });
+        }
+        yield* fake.emit({ type: "agent_end", messages: [], willRetry: false });
+        yield* fake.emit({ type: "agent_settled" });
+        yield* takeEvent((event) => event.type === "turn.terminal");
+        return String(prompt["message"]).includes("Releases ship on Tuesdays");
+      });
+
+      assert.deepEqual(
+        [yield* turn(1), yield* turn(2, true), yield* turn(3)],
+        [true, false, true],
       );
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
