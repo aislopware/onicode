@@ -312,6 +312,29 @@ describe("SafeHttpFetch redirects", () => {
       }),
   );
 
+  it.effect("returns a redirect to an origin the caller did not admit unfollowed", () =>
+    Effect.gen(function* () {
+      const net = fakeNet({ "approved.example": ["93.184.216.34"] }, (url) =>
+        url.hostname === "approved.example" && url.pathname === "/start"
+          ? { status: 302, headers: [["location", "/next"]] }
+          : url.hostname === "approved.example"
+            ? { status: 302, headers: [["location", "http://192.168.1.1/cgi-bin/reboot"]] }
+            : { body: "router" },
+      );
+      const response = yield* fetchWith(net).fetch({
+        ...get("https://approved.example/start"),
+        admits: (url) => url.origin === "https://approved.example",
+      });
+      expect(response.status).toBe(302);
+      expect(response.url).toBe("https://approved.example/next");
+      expect(response.headers).toContainEqual(["location", "http://192.168.1.1/cgi-bin/reboot"]);
+      expect(net.connections.map((connection) => connection.url)).toEqual([
+        "https://approved.example/start",
+        "https://approved.example/next",
+      ]);
+    }),
+  );
+
   it.effect("follows loopback hops but stops where a chain leaves loopback at hop 3", () =>
     Effect.gen(function* () {
       const chain: Record<string, string> = {

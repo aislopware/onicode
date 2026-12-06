@@ -47,6 +47,8 @@ export interface SafeFetchInput {
   readonly maxBytes: number;
   /** When set, a body over `maxBytes` but within this is still read and returned with `overflow: true`. */
   readonly overflowBytes?: number | undefined;
+  /** Whether a redirect may go to this URL; a hop it refuses returns the 3xx unfollowed. */
+  readonly admits?: ((url: URL) => boolean) | undefined;
 }
 
 export interface SafeFetchResponse {
@@ -455,6 +457,7 @@ export const make = (options: {
       readonly method: string;
       readonly headers: SafeHttpHeaders;
       readonly body?: Uint8Array | undefined;
+      readonly admits?: ((url: URL) => boolean) | undefined;
     },
     profile: SafeFetchProfile,
   ) {
@@ -485,11 +488,13 @@ export const make = (options: {
         (method === "GET" || method === "HEAD" || (profile === "npm" && method === "GET"));
       if (!follows) return { response, url: hop.url, redirected };
       const next = URL.canParse(location, hop.url) ? new URL(location, hop.url) : undefined;
-      // A loopback-literal request never leaves loopback through a redirect (canon 50 R4): that
-      // hop would be egress the loopback disposition never asked for, so the 3xx is returned.
+      // A loopback-literal request never leaves loopback through a redirect (canon 50 R4), and no
+      // hop reaches an origin the caller did not admit: either would be a destination nobody
+      // approved, so the 3xx is returned.
       if (
         next === undefined ||
-        (hop.policy === "loopback" && !isLoopbackLiteralHost(next.hostname))
+        (hop.policy === "loopback" && !isLoopbackLiteralHost(next.hostname)) ||
+        (input.admits !== undefined && !input.admits(next))
       ) {
         return { response, url: hop.url, redirected };
       }

@@ -74,6 +74,8 @@ export const makeRuns = Effect.gen(function* () {
         body,
         maxBytes: CodeModeSpills.SPILL_REPLY_MAX_BYTES,
         overflowBytes: FETCH_SPILL_MAX_BYTES,
+        // Each redirect hop is admitted as the first URL was.
+        admits: (url) => originAdmitted(ctx, op, url.href),
       });
       // Canon 50 R5: a response from anywhere but this machine's loopback taints the exec.
       if (!isLoopbackLiteralUrl(input.url)) ctx.markTainted();
