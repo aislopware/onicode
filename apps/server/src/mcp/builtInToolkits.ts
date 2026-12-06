@@ -24,6 +24,8 @@ import * as HtmlHandlers from "./toolkits/html/handlers.ts";
 import { HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolkits/html/tools.ts";
 import * as IssuesHandlers from "./toolkits/issues/handlers.ts";
 import { IssuesToolkit } from "./toolkits/issues/tools.ts";
+import * as MemoryHandlers from "./toolkits/memory/handlers.ts";
+import { MemoryToolkit } from "./toolkits/memory/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
 import { MessageToolkit } from "./toolkits/message/tools.ts";
 import * as OrchestratorHandlers from "./toolkits/orchestrator/handlers.ts";
@@ -108,6 +110,7 @@ export const BUILT_IN_TOOLKITS = {
   htmlRender: entry(HtmlRenderToolkit, HtmlHandlers.layerRender),
   htmlPreview: entry(HtmlPreviewToolkit, HtmlHandlers.layerPreview),
   issues: entry(IssuesToolkit, IssuesHandlers.layer),
+  memory: entry(MemoryToolkit, MemoryHandlers.layer),
   message: entry(MessageToolkit, MessageHandlers.layer),
   orchestrator: entry(OrchestratorToolkit, OrchestratorHandlers.layer),
   previewStandard: entry(PreviewStandardToolkit, PreviewHandlers.layerStandard),
@@ -132,6 +135,7 @@ export const BUILT_IN_HANDLERS = Layer.mergeAll(
   handlersOf(T.htmlRender.handlers),
   handlersOf(T.htmlPreview.handlers),
   handlersOf(T.issues.handlers),
+  handlersOf(T.memory.handlers),
   handlersOf(T.message.handlers),
   handlersOf(T.orchestrator.handlers),
   handlersOf(T.previewStandard.handlers),

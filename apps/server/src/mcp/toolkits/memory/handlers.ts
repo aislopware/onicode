@@ -1,0 +1,141 @@
+import { type MemoryError, OrchestratorMcpFailure } from "@onicode/contracts";
+import * as Effect from "effect/Effect";
+
+import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
+import * as MemoryService from "../../../memory/MemoryService.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as McpToolAccess from "../../McpToolAccess.ts";
+import { unavailable } from "../../threadAccess.ts";
+import { MemoryToolkit } from "./tools.ts";
+
+const DEFAULT_LIMIT = 10;
+
+const failure = (error: MemoryError) =>
+  new OrchestratorMcpFailure({
+    code:
+      error.code === "not_found"
+        ? "not_found"
+        : error.code === "conflict"
+          ? "conflict"
+          : error.code === "refused"
+            ? "capability_denied"
+            : error.code === "unavailable"
+              ? "orchestration_error"
+              : "invalid_request",
+    message: error.message,
+  });
+
+/** Who is calling, as memory's write gates need it: the thread's modes, origin and running turn. */
+const memoryAgent = Effect.gen(function* () {
+  const scope = yield* McpInvocationContext.McpInvocationContext;
+  const execId = scope.codeExec?.execId;
+  if (scope.thread === undefined) {
+    return {
+      linked: scope.client?.linked === true,
+      workflowRun: false,
+      ...(execId === undefined ? {} : { execId }),
+    } satisfies MemoryService.MemoryAgent;
+  }
+  const threadId = scope.thread.threadId;
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const shell = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(unavailable));
+  if (shell === null || shell.deletedAt !== null) {
+    return yield* new OrchestratorMcpFailure({
+      code: "thread_not_found",
+      message: "The calling thread was not found.",
+    });
+  }
+  const runId = shell.activeRunId ?? shell.latestRunId;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const prompt =
+    runId === null
+      ? undefined
+      : yield* projections.getRunMessage(threadId, runId).pipe(Effect.mapError(unavailable));
+  return {
+    threadId,
+    projectId: shell.projectId,
+    providerInstanceId: scope.thread.providerInstanceId,
+    interactionMode: shell.interactionMode,
+    linked:
+      scope.client?.linked === true ||
+      (shell.linkOrigin !== undefined && shell.linkOrigin.adopted !== true),
+    ...(prompt?.scheduledTaskId === undefined ? {} : { scheduledTaskId: prompt.scheduledTaskId }),
+    workflowRun: shell.workflowRun !== undefined,
+    turnKey: `${threadId}:${runId ?? "idle"}`,
+    ...(execId === undefined ? {} : { execId }),
+  } satisfies MemoryService.MemoryAgent;
+});
+
+const withAgent = Effect.fn("MemoryMcp.withAgent")(function* <A>(
+  use: (
+    memory: MemoryService.MemoryService["Service"],
+    agent: MemoryService.MemoryAgent,
+  ) => Effect.Effect<A, MemoryError>,
+) {
+  const memory = yield* MemoryService.MemoryService;
+  const agent = yield* memoryAgent;
+  return yield* use(memory, agent).pipe(Effect.mapError(failure));
+});
+
+const writeResult = (ref: MemoryService.MemoryWriteRef) => ({
+  scope: ref.scope,
+  name: ref.name,
+  created: ref.created,
+  ...(ref.revisionId === undefined ? {} : { revisionId: ref.revisionId }),
+});
+
+const noteFields = (note: MemoryService.AgentNoteHit) => ({
+  scope: note.scope,
+  name: note.name,
+  type: note.type,
+  title: note.title,
+  description: note.description,
+  writer: note.writer,
+  ...(note.originThreadId === undefined ? {} : { originThreadId: note.originThreadId }),
+  ...(note.updatedAt === undefined ? {} : { updatedAt: note.updatedAt }),
+});
+
+export const layer = McpToolAccess.toLayer(MemoryToolkit, {
+  oni_memory_save: McpToolAccess.actsAsCaller((input) =>
+    withAgent((memory, agent) => memory.agentSave(agent, input)).pipe(Effect.map(writeResult)),
+  ),
+  oni_memory_update: McpToolAccess.actsAsCaller((input) =>
+    withAgent((memory, agent) => memory.agentUpdate(agent, input)).pipe(Effect.map(writeResult)),
+  ),
+  oni_memory_delete: McpToolAccess.actsAsCaller((input) =>
+    withAgent((memory, agent) => memory.agentDelete(agent, input)).pipe(Effect.map(writeResult)),
+  ),
+  oni_memory_read: McpToolAccess.reads((input) =>
+    withAgent((memory, agent) => memory.agentRead(agent, input)).pipe(
+      Effect.map(({ notes, missing }) => ({
+        notes: notes.map((note) => ({ ...noteFields(note), body: note.body })),
+        missing,
+      })),
+    ),
+  ),
+  oni_memory_search: McpToolAccess.readsHistory((input) =>
+    Effect.gen(function* () {
+      const limit = input.limit ?? DEFAULT_LIMIT;
+      const found = yield* withAgent((memory, agent) =>
+        memory.agentSearch(agent, { query: input.query, limit }),
+      );
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const threads =
+        input.threads === false
+          ? []
+          : yield* search
+              .recall({ query: input.query, projectIds: found.projectIds, limit })
+              .pipe(Effect.mapError(unavailable));
+      return {
+        notes: found.notes.map(noteFields),
+        threads: threads.map((hit) => ({
+          ...hit,
+          link: McpInvocationContext.threadLinkFor(scope, hit.threadId, hit.title),
+        })),
+      };
+    }),
+  ),
+});

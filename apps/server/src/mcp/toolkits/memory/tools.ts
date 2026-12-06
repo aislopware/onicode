@@ -1,0 +1,185 @@
+import {
+  MEMORY_DESCRIPTION_MAX_LENGTH,
+  MEMORY_TITLE_MAX_LENGTH,
+  MemoryNoteName,
+  MemoryNoteType,
+  MemoryScopeId,
+  OrchestrationThreadSearchMatch,
+  OrchestratorMcpFailure,
+  ProjectId,
+  ThreadId,
+} from "@onicode/contracts";
+import * as Schema from "effect/Schema";
+import { McpSchema, Tool, Toolkit } from "effect/ai";
+
+import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
+import * as MemoryService from "../../../memory/MemoryService.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+
+const shared = {
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    MemoryService.MemoryService,
+    ThreadManagementService.ThreadManagementService,
+    ProjectionStore.ProjectionStoreV2,
+  ],
+};
+
+const ScopeChoice = Schema.Literals(["project", "global"]).annotate({
+  description:
+    "`project` (default) is this repository and its worktrees; `global` is every project here. Use `global` only for the user's own preferences that hold everywhere.",
+});
+
+const NoteType = MemoryNoteType.annotate({
+  description:
+    "`user`: who the user is and how they like to work. `feedback`: a correction or confirmed approach, with why. `project`: a decision, constraint or state of work the code does not show. `reference`: where something lives outside the repository.",
+});
+
+const Title = Schema.String.check(Schema.isMaxLength(MEMORY_TITLE_MAX_LENGTH));
+const Description = Schema.String.check(Schema.isMaxLength(MEMORY_DESCRIPTION_MAX_LENGTH)).annotate(
+  {
+    description:
+      "One line that tells a later agent whether to read the note; it is all the index shows.",
+  },
+);
+
+const WriteResult = Schema.Struct({
+  scope: MemoryScopeId,
+  name: MemoryNoteName,
+  created: Schema.Boolean,
+  revisionId: Schema.optionalKey(Schema.String),
+});
+
+const NoteFields = {
+  scope: MemoryScopeId,
+  name: MemoryNoteName,
+  type: MemoryNoteType,
+  title: Schema.String,
+  description: Schema.String,
+  writer: Schema.String,
+  originThreadId: Schema.optionalKey(ThreadId),
+  updatedAt: Schema.optionalKey(Schema.String),
+};
+
+const MemorySaveTool = Tool.make("oni_memory_save", {
+  ...shared,
+  description:
+    "Save a note later threads will see in their memory index: a preference or correction the user gave, or a fact about this repository or its tools that the code, git history and instruction files do not record. Check the index first and update an existing note rather than adding a near-duplicate. Never save secrets, credentials or one-off task state.",
+  parameters: Schema.Struct({
+    type: NoteType,
+    title: Title,
+    description: Description,
+    body: Schema.String.annotate({
+      description:
+        "The note. For `feedback` and `project`, add **Why:** and **How to apply:** lines.",
+    }),
+    name: Schema.optionalKey(
+      MemoryNoteName.annotate({
+        description: "kebab-case file name; derived from the title when omitted.",
+      }),
+    ),
+    scope: Schema.optionalKey(ScopeChoice),
+  }),
+  success: WriteResult,
+})
+  .annotate(Tool.Title, "Save to memory")
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+const MemoryUpdateTool = Tool.make("oni_memory_update", {
+  ...shared,
+  description:
+    "Change a memory note that is wrong, stale or incomplete. Give only the fields that change. The old text stays in its history.",
+  parameters: Schema.Struct({
+    name: MemoryNoteName,
+    scope: Schema.optionalKey(ScopeChoice),
+    type: Schema.optionalKey(NoteType),
+    title: Schema.optionalKey(Title),
+    description: Schema.optionalKey(Description),
+    body: Schema.optionalKey(Schema.String),
+  }),
+  success: WriteResult,
+})
+  .annotate(Tool.Title, "Update a memory note")
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+const MemoryDeleteTool = Tool.make("oni_memory_delete", {
+  ...shared,
+  description:
+    "Delete a memory note that is wrong or no longer applies. The user can restore it from Settings.",
+  parameters: Schema.Struct({
+    name: MemoryNoteName,
+    scope: Schema.optionalKey(ScopeChoice),
+  }),
+  success: WriteResult,
+})
+  .annotate(Tool.Title, "Delete a memory note")
+  .annotate(Tool.Destructive, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+const MemoryReadTool = Tool.make("oni_memory_read", {
+  ...shared,
+  description:
+    "Read memory notes in full by the names the index lists (`name.md` without `.md`). Project notes are looked up before global ones unless `scope` says which.",
+  parameters: Schema.Struct({
+    names: Schema.Array(MemoryNoteName).check(Schema.isMinLength(1), Schema.isMaxLength(20)),
+    scope: Schema.optionalKey(ScopeChoice),
+  }),
+  success: Schema.Struct({
+    notes: Schema.Array(Schema.Struct({ ...NoteFields, body: Schema.String })),
+    missing: Schema.Array(Schema.String),
+  }),
+})
+  .annotate(Tool.Title, "Read memory")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+
+const MemorySearchTool = Tool.make("oni_memory_search", {
+  ...shared,
+  dependencies: [...shared.dependencies, ThreadSearch.ThreadSearch],
+  description:
+    "Search memory notes, including ones the index had no room for, and this repository's past threads: archived ones and subagent threads too. Use it before asking the user something an earlier thread may have settled.",
+  parameters: Schema.Struct({
+    query: Schema.String.check(Schema.isMinLength(2), Schema.isMaxLength(200)),
+    limit: Schema.optionalKey(
+      Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 50 })).annotate({
+        description: "Most results of each kind; default 10.",
+      }),
+    ),
+    threads: Schema.optionalKey(
+      Schema.Boolean.annotate({ description: "Also search past threads; default true." }),
+    ),
+  }),
+  success: Schema.Struct({
+    notes: Schema.Array(Schema.Struct(NoteFields)),
+    threads: Schema.Array(
+      Schema.Struct({
+        threadId: ThreadId,
+        projectId: ProjectId,
+        title: Schema.String,
+        link: Schema.String,
+        source: OrchestrationThreadSearchMatch.fields.source,
+        snippet: Schema.String,
+        messageCreatedAt: Schema.NullOr(Schema.String),
+        /** Archived, or a subagent, delegated or workflow-step thread. */
+        hidden: Schema.Boolean,
+      }),
+    ),
+  }),
+})
+  .annotate(Tool.Title, "Search memory")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+
+export const MemoryToolkit = Toolkit.make(
+  MemorySaveTool,
+  MemoryUpdateTool,
+  MemoryDeleteTool,
+  MemoryReadTool,
+  MemorySearchTool,
+);
