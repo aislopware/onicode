@@ -693,7 +693,7 @@ it.effect("denies every device tool with Onicode's own error when agent device a
       );
     }
     // Onicode drops its device text for a thread without the capability, on refs that have it.
-    assert.notInclude(oniSystemAppend(model, false), "## Onicode devices");
+    assert.notInclude(oniSystemAppend(model, false), "Simulators and emulators: `device.*`");
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 

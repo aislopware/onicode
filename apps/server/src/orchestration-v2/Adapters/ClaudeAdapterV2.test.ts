@@ -1130,9 +1130,9 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
     };
     assert.equal(systemPrompt.type, "preset");
     assert.equal(systemPrompt.preset, "claude_code");
-    // Code mode withholds the direct orchestration, PR and device tools, so the text names their
-    // ops, and names them before the run_code launch is known.
-    const codeModeAppend = systemPrompt.append ?? "";
+    // Every session runs code mode, so the text names ops, never the tools code mode withholds,
+    // and names them before the run_code launch is known.
+    const append = systemPrompt.append ?? "";
     assert.equal(
       (
         ClaudeAdapterV2.makeClaudeQueryOptions({
@@ -1140,14 +1140,13 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
           codeMode: { hooks: {}, directories: [] },
         }).systemPrompt as { readonly append?: string }
       ).append,
-      codeModeAppend,
+      append,
     );
-    assert.notInclude(codeModeAppend, "## Onicode devices");
     assert.isUndefined(options.hooks?.SubagentStart);
-    assert.include(codeModeAppend, "Use `oni.tasks.delegate`");
-    assert.include(codeModeAppend, "push to: oni.pullRequests.link");
-    assert.include(codeModeAppend, "call `oni_background_wait`");
-    assert.notMatch(codeModeAppend, /\b(delegate_task|link_pull_request|watch_pull_request)\b/);
+    assert.include(append, "`oni.tasks.delegate`");
+    assert.include(append, "`oni.pullRequests.link`");
+    assert.include(append, "`oni_background_wait`");
+    assert.notMatch(append, /\b(delegate_task|link_pull_request|watch_pull_request)\b/);
     assert.deepEqual(options.disallowedTools, [
       "ListAgents",
       "ReportFindings",
@@ -1240,6 +1239,33 @@ describe("ClaudeAdapterV2 subagent instructions", () => {
     ]);
     standing = undefined;
     assert.deepEqual(await subagentContext(latest), [{}]);
+  });
+});
+
+describe("ClaudeAdapterV2 system append", () => {
+  const append = (mcp: boolean) =>
+    (
+      ClaudeAdapterV2.makeClaudeQueryOptions({
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          model: "claude-opus-5-5",
+        },
+        nativeThreadId: "native-thread-claude-append",
+        resume: false,
+        cwd: "/workspace",
+        ...(mcp
+          ? { mcpServers: { onicode: { type: "http" as const, url: "http://127.0.0.1/mcp" } } }
+          : {}),
+        environment: {},
+      }).systemPrompt as { readonly append?: string }
+    ).append ?? "";
+
+  it("opens with Onicode's harness, then runtime info and Claude Code's own lines", () => {
+    const text = append(true);
+    assert.match(text, /^## Onicode\n\nThe user's current message/);
+    assert.include(text, "<runtime_info>");
+    assert.include(text, "`send_to_user`");
+    assert.notInclude(append(false), "## Onicode");
   });
 });
 

@@ -2899,22 +2899,14 @@ function splitClaudeSleepTimerSteps(tail: string): string[] | undefined {
   return steps;
 }
 
-// Claude Code defers most MCP tools behind ToolSearch, and the system prompt tells it when
-// to reach for oni_background_wait.
-const CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS = `
+// Claude Code's background shells and Monitor end with the turn unless Onicode keeps it working.
+const CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS = `### Claude Code
 
-### Background work you wait on
-
-To wait for a background command or Monitor you started (tests, a build), call \`oni_background_wait\` with \`taskIds: ["<id>"]\` before ending your turn. Do not mark work you leave running, or PRs. Load deferred tools with ToolSearch first.
-`;
+- Before ending your turn on a background command or Monitor whose result you need, pass its id to \`oni_background_wait\` (\`taskIds\`) so the thread stays working.`;
 
 // Claude 5.1+ returns text written before a tool call as a progress update, which the API
 // returns only as a summary.
-const CLAUDE_SEND_TO_USER_INSTRUCTIONS = `
-### Text the user must read mid-turn
-
-Text you write before a tool call may reach the user only as a one-line summary. When the user must read something in full before your turn ends, such as a draft, a code block, or what a question you're about to ask refers to, send it with \`send_to_user\`. Put everything else in your final reply.
-`;
+const CLAUDE_SEND_TO_USER_INSTRUCTIONS = `- Text before a tool call may reach the user only as a one-line summary: send what they must read in full mid-turn (a draft, code, what your question refers to) with \`send_to_user\`.`;
 
 // Native subagents start from their task, not this session's system prompt or its first prompt,
 // so the user's instructions reach them through this hook.
@@ -2934,16 +2926,19 @@ const claudeOnicodeSystemAppend = (input: {
   readonly cwd: string | null;
   readonly workspace?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["workspace"];
   readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
-}): string =>
-  buildRuntimeInstructions({
+}): string => {
+  const runtime = buildRuntimeInstructions({
     harness: "Claude Code",
     runtimePolicy: { cwd: input.cwd, workspace: input.workspace },
-  }) +
-  (input.mcpServers?.[CLAUDE_ONI_MCP_SERVER] === undefined
-    ? ""
-    : ONICODE_CODE_MODE_ORCHESTRATION_INSTRUCTIONS +
-      CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
-      CLAUDE_SEND_TO_USER_INSTRUCTIONS);
+  });
+  return input.mcpServers?.[CLAUDE_ONI_MCP_SERVER] === undefined
+    ? runtime
+    : [
+        ONICODE_CODE_MODE_ORCHESTRATION_INSTRUCTIONS.trim(),
+        runtime,
+        `${CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS}\n${CLAUDE_SEND_TO_USER_INSTRUCTIONS}`,
+      ].join("\n\n");
+};
 
 export function makeClaudeQueryOptions(input: {
   readonly modelSelection: ModelSelection;

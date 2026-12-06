@@ -414,7 +414,7 @@ export const buildIndex = (
   mcpDocsRoot: string,
 ) => {
   const index = [
-    "Run a TypeScript script against Onicode. It is how you reach `oni.*`. Calls are async and return typed data.",
+    "Run a TypeScript script against Onicode. It is how you reach `oni.*`. Calls are async and return typed data. An Onicode tool name in a note or result, such as `task_status`, means its op (`oni.tasks.status`).",
     "",
     "The sandbox has no files, network, shell or `process`. `setTimeout`, `setInterval` and `AbortController` work as on the web.",
     "",
@@ -426,7 +426,7 @@ export const buildIndex = (
     "",
     "A script that may write can need the user's approval before it starts; Onicode asks nothing while it runs.",
     "",
-    `Exact typings: one \`.d.ts\` per namespace in \`${dir}\` (\`core.d.ts\` has OniError, ImageRef, image() and the globals). Read the files you need in one parallel batch before writing the script.`,
+    `Exact typings: one \`<namespace>.d.ts\` per namespace below, such as \`oni.tasks.d.ts\`, in \`${dir}\` (\`core.d.ts\` has OniError, ImageRef, image() and the globals). Read the files you need in one parallel batch before writing the script.`,
     "",
     `\`mcp.<server>.<tool>(args)\` calls the user's own MCP servers; their typings are \`index.d.ts\` in this thread's folder under \`${mcpDocsRoot}\`.`,
     "",

@@ -66,11 +66,10 @@ describe("code mode withholding", () => {
       }),
     };
     for (const [name, text] of Object.entries(texts)) {
-      // Only the rule that maps a direct name met elsewhere to its op names one.
       expect(
         covered.filter((tool) => new RegExp(`\\b${tool}\\b`).test(text)),
         name,
-      ).toEqual(name === "pullRequestLinking" ? [] : ["task_status"]);
+      ).toEqual([]);
       for (const [, prefix] of text.matchAll(/\b([a-z]+_)\*/g)) {
         expect(
           covered.some((tool) => tool.startsWith(prefix!)),

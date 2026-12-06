@@ -50,20 +50,10 @@ describe("Codex orchestration context", () => {
       .map(([, entry]) => entry.value)
       .join("\n");
 
-    NodeAssert.ok(orchestration.includes("use your native tool when the child uses your provider"));
-    NodeAssert.ok(orchestration.includes("`run_in_background:false`"));
-    NodeAssert.ok(orchestration.includes("A native type on another provider's model"));
-    NodeAssert.ok(
-      orchestration.includes("Background agent: `oni.tasks.delegate`, never a background `Agent`."),
-    );
-    NodeAssert.ok(
-      orchestration.includes("Every new delegate review or re-check is a new `oni.tasks.delegate`"),
-    );
-    NodeAssert.ok(orchestration.includes("never a `oni.threads.send`"));
+    NodeAssert.ok(orchestration.includes("your native subagent tool for a child"));
+    NodeAssert.ok(orchestration.includes("otherwise `oni.tasks.delegate`"));
     NodeAssert.ok(orchestration.includes("run_code"));
     NodeAssert.ok(!orchestration.includes("`delegate_task`"));
-    NodeAssert.ok(!orchestration.includes("inheritedOptions"));
-    NodeAssert.ok(!orchestration.includes("Prefer native"));
     // The ACP terminal fallback is ACP-only; Codex agents never need it.
     NodeAssert.ok(!orchestration.includes("acp-mcp-call"));
   });

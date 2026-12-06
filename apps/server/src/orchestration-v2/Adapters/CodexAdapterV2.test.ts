@@ -213,11 +213,17 @@ describe("CodexAdapterV2 runtime policy", () => {
 
       const sharing = yield* build(true);
       const sharingInstructions = sharing.additionalContext?.["oni_code_orchestration_01"]?.value;
-      assert.include(sharingInstructions, "Use `oni.tasks.delegate` for subagents");
-      assert.notInclude(sharingInstructions, "spawn_agent");
+      assert.include(
+        sharingInstructions,
+        "Subagents: `oni.tasks.delegate`, also for your own provider",
+      );
+      assert.notInclude(sharingInstructions, "native subagent tool");
 
       const local = yield* build(false);
-      assert.include(local.additionalContext?.["oni_code_orchestration_01"]?.value, "spawn_agent");
+      assert.include(
+        local.additionalContext?.["oni_code_orchestration_01"]?.value,
+        "native subagent tool",
+      );
     }),
   );
 

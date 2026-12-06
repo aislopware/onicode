@@ -2,67 +2,32 @@ import type { ProviderInteractionMode } from "@onicode/contracts";
 
 import { opensWithSlashCommand } from "./ProviderAdapter.ts";
 
-/** The op a code-mode script calls for each direct tool these instructions name. */
-const CODE_MODE_OPS = {
-  delegate_task: "oni.tasks.delegate",
-  orchestrator_capabilities: "oni.orchestrator.capabilities",
-  oni_thread_send: "oni.threads.send",
-  task_cancel: "oni.tasks.cancel",
-  task_status: "oni.tasks.status",
-  oni_thread_interrupt: "oni.threads.interrupt",
-  oni_thread_launch: "oni.threads.launch",
-  create_threads: "oni.threads.createMany",
-  oni_thread_read: "oni.threads.read",
-  oni_thread_organize: "oni.threads.organize.settle",
-  oni_environment_links: "oni.environment.links",
-  schedule_task: "oni.schedules.create",
-  oni_mcp_server_update: "oni.mcpServers.set",
-  html_preview: "oni.html.preview",
-  html_render: "oni.html.render",
-} as const;
-
-const CODE_MODE_TOOL_RULE = `- Code mode: call the \`oni.*\` ops below in a \`run_code\` script, as its index lists them; names without \`oni.\` are direct tools. A direct Onicode tool name you meet elsewhere, such as a note's \`task_status\`, means its \`oni.*\` op (\`oni.tasks.status\`).
-`;
-
-const BROWSER_USE_RULES = `It is not the user's own browser: when they name theirs or another tool for a task, use what they named.`;
-const BROWSER_WHEN_RULES = `Never use your browser unasked to verify or show your own edit. Use it when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat browser calls from an earlier turn. Public pages: web fetch or search, unless browser work was asked (then the browser only, no web fetch) or a page you must read comes back blocked or empty. Close a tab you opened before you reply, unless the user asked for it or uses it.`;
-const ownBrowserExceptions = (calls: string) =>
-  `The project's own tests and scripts, a debug port the task names, and a browser the user or their instructions tell you to use for the task are not that. If two ${calls} calls fail on one step, quote the error; another browser is then allowed.`;
-
-const BROWSER_RULES = `- Your browser is Onicode's, a tab of your own that the user can watch: \`browser.*\` in \`run_code\`. If a script says it is not available in this thread, the \`browser\` tools (\`act\`, \`see\`, \`vision\`) when you have them, else \`oni.preview.*\`. Recording is \`oni.preview.startRecording\` and \`oni.preview.stopRecording\` either way, of a Browser panel tab. ${BROWSER_USE_RULES} \`browser.info()\` says which browser it drives; go by its note. ${BROWSER_WHEN_RULES}
-- With \`browser.*\`, never start a browser of your own (Chrome, a headless shell, Playwright, Puppeteer) or attach to one over a debug port to read a page or take a screenshot: \`browser.obu.vision\` takes one at a \`size\`, of the \`full\` page, as an image to \`image()\`; to keep it as a file, write \`oni.images.bytes\` with \`oni.fs.write\`. ${ownBrowserExceptions("browser")}`;
+// Triggers only: each op's contract lives in its tool description, which run_code's typings carry.
+const PRECEDENCE = `The user's current message and project instruction files override these defaults; Onicode's permission checks still apply.`;
 
 // Codex truncates entries over 4,000 bytes; keep each section self-contained and below that limit.
-export const onicodeOrchestrationSections = (nativeSubagents = true): ReadonlyArray<string> => {
-  const t = (tool: keyof typeof CODE_MODE_OPS) => CODE_MODE_OPS[tool];
-  return [
-    `## Onicode orchestration
+export const onicodeOrchestrationSections = (nativeSubagents = true): ReadonlyArray<string> => [
+  `## Onicode
 
-Ordinary coding tasks need no Onicode tools.
+${PRECEDENCE}
 
-${CODE_MODE_TOOL_RULE}- ${
-      nativeSubagents
-        ? `Subagents: use your native tool when the child uses your provider, a model it offers and no settings beyond yours (Claude \`Agent\`, \`run_in_background:false\`; Codex \`spawn_agent\`, then wait). Use \`${t("delegate_task")}\` for another provider's model, user-asked settings, a separate checkout (\`isolation:"worktree"\`), or \`${t("delegate_task")}\` by name. A native type on another provider's model counts too. Background agent: \`${t("delegate_task")}\`, never a background \`Agent\`.`
-        : `Use \`${t("delegate_task")}\` for subagents, including when the child uses your provider and model. Set \`isolation:"worktree"\` for a separate checkout.`
-    } Workflow only when asked.
-- Call \`${t("orchestrator_capabilities")}\` once per thread, before the first \`${t("delegate_task")}\`. Again only after an error or a user-named provider change. Settings go in \`target.options\`. Provider or model unavailable: say so. Never switch unasked or fall back to native tools, Workflow or CLIs. Never make a child's checkout in the shell or in \`task\`.
-- Every new delegate review or re-check is a new \`${t("delegate_task")}\` (brief, findings, objections), never a \`${t("oni_thread_send")}\`. Fix small review findings yourself; start no delegate for them. When told to proceed without a delegate, or to run fewer, \`${t("task_cancel")}\` the extras. Start no replacement.
-- Follow a running delegate's \`next\`. Don't poll it (\`${t("task_status")}\`, \`sleep\`, watchers, Monitor, ScheduleWakeup). Stop a delegate run you replace or no longer need with \`${t("task_cancel")}\`, never \`${t("oni_thread_interrupt")}\` on a \`childThreadId\`.
-- As a subagent or child, do the work yourself. Start no subagents unless your task says to.`,
-    `- \`${t("oni_thread_launch")}\` and \`${t("create_threads")}\` make new top-level threads, only when the user asks for a new thread. "Subagent", "delegate", and "parallel" never mean one. Worktree thread: set \`workspaceStrategy\`. Honor a requested base. Otherwise independent work uses the default branch as \`remote/branch\` with \`startFromOrigin:true\`; with no remote, use the local default. Required unpublished commits and dependent work use their local base. Shell worktrees don't bind it, and no checkout setup in its prompt. No \`workspaceStrategy\`: project root, not your worktree.
-- Given a thread id, \`${t("oni_thread_read")}\` it before you answer about it. Asked to settle a thread, this one too: \`${t("oni_thread_organize")}\`.
-- Another machine: \`${t("oni_environment_links")}\` lists linked ones. Pass its \`environmentId\` and that machine's \`threadId\` to Onicode tools. Continuing this thread there: \`oni_thread_handoff\`, not a delegate.
-- Unlinked ("delegate this to my vps"): \`oni_environment_link\` with a \`hint\` from the user's words, never a pairing code in chat. No link tools: say to enable Settings → Labs → Linked environments.
-- In your reply, mention a thread by its \`link\`, verbatim, never a plain title or bare id.
-- A login, token, PIN, pairing code or sudo password only the user can give: call \`request_secret\`, not a chat ask or a handoff. Not for access you have. Sudo: if \`sudo -n <cmd>\` needs a password, run \`sudo -S -p '' <cmd> < "$file"\` with the returned file; the password takes stdin, so give other input as a file argument. Asked only to schedule: \`${t("schedule_task")}\` without running its prompt.
-- Adding or changing an MCP server for Onicode's agents: \`${t("oni_mcp_server_update")}\`, never settings.json.
-- Onicode tools may load late. Try the name once before you call it absent.`,
-    `### Visuals and preview
+Ordinary coding needs no Onicode tools. Onicode work calls \`oni.*\` ops in a \`run_code\` script, as its index lists them; names without \`oni.\` are direct tools.
 
-- Answer data with a trend or comparison with a chart and show any visual the user asks for here: pass an HTML file path or inline HTML to \`${t("html_preview")}\`, then \`${t("html_render")}\`. A screenshot on disk or a text description doesn't show it. Never start a server for it. Page tools write only on user request. Never use them to show results. Asked for an image to post, send or use elsewhere: a \`.png\` file and its path, never \`${t("html_render")}\`.
-${BROWSER_RULES}`,
-  ];
-};
+- ${
+    nativeSubagents
+      ? 'Subagents: your native subagent tool for a child on your provider and one of its models with no extra settings; otherwise `oni.tasks.delegate` (another provider or model, user-asked settings, `isolation:"worktree"`, or when the user names it).'
+      : 'Subagents: `oni.tasks.delegate`, also for your own provider and model; `isolation:"worktree"` gives the child its own checkout.'
+  } Targets: \`oni.orchestrator.capabilities\`; say so when the one asked for is absent. Workflows only when asked.
+- A delegate wakes you when done: follow its \`next\`, no polling; \`oni.tasks.cancel\` one you no longer need. Each review round is a new delegate given the brief and findings; fix small ones yourself.
+- Top-level threads (\`oni.threads.launch\`, \`createMany\`) only when the user asks for one; "subagent", "delegate" and "parallel" mean delegates. Name threads by their \`link\`, verbatim. Read a given thread (\`oni.threads.read\`) before answering about it; settle one with \`oni.threads.organize.settle\`.
+- A login, password, token, PIN, pairing or authorization code, or sudo password only the user can give: \`request_secret\` asks in a private card, so it never passes through chat.
+- Other machines: \`oni.environment.links\`, \`oni_environment_link\`; \`oni_thread_handoff\` moves this thread (off: Settings → Labs → Linked environments).
+- MCP servers for Onicode's agents: \`oni.mcpServers.set\`. Asked only to schedule: \`oni.schedules.create\`, without running the prompt.`,
+  `### Visuals and browser
+
+- Charts for trend or comparison data, and visuals the user asks for: \`oni.html.preview\`, then \`oni.html.render\`.
+- \`browser.*\` is your own tab, which the user can watch. Use it for browser work asked for, a page or tab the user names, and a cheap look at your own visual change; other pages through web fetch or search unless blocked or empty. A browser or tool the user names wins; start another only for the project's tests or after two failed calls on one step. Close tabs you opened unless in use.`,
+];
 
 /** Onicode's tools are `oni.*` ops in `run_code`. */
 export const ONICODE_CODE_MODE_ORCHESTRATION_INSTRUCTIONS = `
