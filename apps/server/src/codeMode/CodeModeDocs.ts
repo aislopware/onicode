@@ -336,7 +336,7 @@ const typingOps = (): ReadonlyMap<string, ReadonlyArray<TypingOp>> => {
       const success = jsonSchemaOf(row.docsResultSchema);
       op = {
         op: meta.op,
-        description: tool.description,
+        description: row.description ?? tool.description,
         input: jsonSchemaOf(row.docsSchema),
         output: isEmptySchema(success)
           ? undefined
@@ -363,9 +363,16 @@ export interface CodeModeDocFiles {
   readonly buildHash: string;
 }
 
+/** A split tool named in another tool's text means the op that does what that text says. */
+const SPLIT_TOOL_PROSE_OPS: Readonly<Record<string, string>> = {
+  schedule_task: "oni.schedules.update",
+  oni_thread_configure: "oni.threads.configure",
+  oni_pending_request: "oni.pendingRequests.respond",
+};
+
 /** The typings, one file per namespace and surface; the hash names their directory. */
 export const buildDocFiles = (): CodeModeDocFiles => {
-  const paths = new Map<string, string>();
+  const paths = new Map<string, string>(Object.entries(SPLIT_TOOL_PROSE_OPS));
   // A direct-only tool keeps its name: a script can't call it, so it has no op to point at.
   for (const row of CODE_MODE_OP_ROWS) {
     if (!row.directOnly && !paths.has(row.tool)) paths.set(row.tool, row.op);

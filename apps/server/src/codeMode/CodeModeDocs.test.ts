@@ -51,6 +51,16 @@ describe("CodeModeDocs", () => {
       }
     }
     assert.include(files["oni.mcpServers.d.ts"]!, "request_secret");
+    // A split says what it does, and a split tool in prose names the op that prose means.
+    const tasks = files["oni.tasks.d.ts"]!;
+    assert.notInclude(tasks, "Reading it marks it delivered");
+    assert.include(tasks, "`oni.tasks.acknowledge` marks it delivered");
+    assert.notInclude(threads, "`action:'rename'`");
+    assert.notInclude(preview, "`save=true`");
+    const schedules = files["oni.schedules.d.ts"]!;
+    assert.notInclude(schedules, "With `scheduledTaskId`, update that task");
+    assert.include(schedules, "Pass a `scheduledTaskId` to `oni.schedules.update`");
+    assert.include(files["oni.skills.d.ts"]!, "A thread: `oni.threads.configure`.");
   });
 
   it("keeps the index within 4,000 characters, with one line per namespace", () => {
