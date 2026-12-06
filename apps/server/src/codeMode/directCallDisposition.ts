@@ -193,12 +193,13 @@ export const directCallDisposition = (input: DirectCallDispositionInput): CodeMo
       return input.liveMode === "dontAsk" || never ? "deny" : "ask";
     }
     if (input.acpBase === "deny") return "deny";
-    if (
-      ["auto-accept-edits", "auto", "full-access"].includes(policy.runtimeMode) &&
-      (policy.approvalPolicy === undefined || never)
-    ) {
-      return "allow";
-    }
+    // An Auto session agy degraded to `default` asks Onicode for its own edits, and Onicode asks.
+    const autoEdits =
+      policy.runtimeMode === "auto"
+        ? input.liveMode === "auto"
+        : ["auto-accept-edits", "full-access"].includes(policy.runtimeMode);
+    if (autoEdits && (policy.approvalPolicy === undefined || never)) return "allow";
+    if (policy.runtimeMode === "auto") return "ask";
     return input.acpBase ?? "ask";
   }
   // Row 7b: oni.fetch stands in for the provider's own curl, so the Onicode pre-allow is not its

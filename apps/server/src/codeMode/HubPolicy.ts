@@ -5,6 +5,7 @@ import * as NodeOS from "node:os";
 import { type CodeModeDisposition, oniError, type OniError } from "@onicode/contracts";
 import { acpClientExecuteDisposition } from "@onicode/provider-acp/server/clientPolicy";
 import type { RunCodeGrant } from "@onicode/provider-core/server/CodeModeGrants";
+import { McpProviderSessions } from "@onicode/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -190,6 +191,7 @@ const make = Effect.gen(function* () {
   const isServerInternalPath = yield* makeIsServerInternalPath;
   const rules = yield* Effect.serviceOption(ClaudeRuleCache.ClaudeRuleCache);
   const serverAllows = yield* Effect.serviceOption(CodeModeServerAllows);
+  const sessions = yield* Effect.serviceOption(McpProviderSessions);
   const git = yield* GitVcsDriver.GitVcsDriver;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
@@ -434,7 +436,11 @@ const make = Effect.gen(function* () {
       .resolve({ thread, modelSelection: thread.modelSelection })
       .pipe(Effect.mapError(() => modeChanged(op.op)));
     const liveMode =
-      ctx.provider === "claude" ? permissionModeForClaudeRuntimePolicy(policy) : policy.runtimeMode;
+      ctx.provider === "claude"
+        ? permissionModeForClaudeRuntimePolicy(policy)
+        : Option.isSome(sessions)
+          ? ((yield* sessions.value.liveSessionMode(ctx.threadId)) ?? "default")
+          : "default";
     const origin = fetchOrigin(op, args);
     // A revoked server allow fails the next call of a script launched under it (canon 45).
     const allowed =

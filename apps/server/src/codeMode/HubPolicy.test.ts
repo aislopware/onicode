@@ -6,6 +6,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { type OniError, ThreadId } from "@onicode/contracts";
+import { McpProviderSessions } from "@onicode/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -76,6 +77,11 @@ const withWorkspace = <
       ),
       Layer.provideMerge(GitVcsDriver.layer),
       Layer.provideMerge(testLiveThreadLayer(live)),
+      Layer.provideMerge(
+        Layer.mock(McpProviderSessions)({
+          liveSessionMode: () => Effect.sync(() => live.sessionMode),
+        }),
+      ),
       Layer.provideMerge(
         ServerConfig.layerTest(root, { prefix: "code-mode-policy-state" }).pipe(
           Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -732,6 +738,21 @@ describe("HubPolicy live re-check (canon 43)", () => {
       );
     },
   );
+
+  it.effect("an agy file write stops once its Auto session falls back to default", () => {
+    const live = testLiveThread({ runtimeMode: "auto", sessionMode: "auto" });
+    return withWorkspace(
+      ({ root, policy }) =>
+        Effect.gen(function* () {
+          const ctx = backgroundCtx(root, "antigravity", undefined);
+          const args = { path: "notes.md" };
+          assert.strictEqual(yield* checkReason(policy, ctx, writeOp, args), "allowed");
+          live.sessionMode = "default";
+          assert.strictEqual(yield* checkReason(policy, ctx, writeOp, args), "mode_changed");
+        }),
+      live,
+    );
+  });
 
   it.effect("a foreground exec keeps its turn's policy", () => {
     const live = testLiveThread({ interactionMode: "plan", aboveCeiling: true });

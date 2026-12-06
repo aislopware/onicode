@@ -254,6 +254,8 @@ interface History {
   readonly serverAllow: boolean;
   /** Claude: only managed rules hold, so the thread's allows do not. */
   readonly managedOnly: boolean;
+  /** agy in Auto, but its session stayed in `default` (no native Auto). */
+  readonly agyDegraded: boolean;
   /** `oni.fetch.*` only: an index into `ORIGINS`. */
   readonly origin: number;
 }
@@ -305,6 +307,7 @@ const historyArb: fc.Arbitrary<History> = fc.record({
   ),
   serverAllow: fc.boolean(),
   managedOnly: fc.boolean(),
+  agyDegraded: fc.boolean(),
 });
 
 const permissionRequest = (tool: string): EffectAcpSchema.RequestPermissionRequest => ({
@@ -351,7 +354,11 @@ const resolve = (drawn: History): Plan => {
         approvalPolicy: history.approvalPolicy,
         sandboxPolicy,
       },
-      liveMode: agy ? history.runtimeMode : history.claudeMode,
+      liveMode: agy
+        ? history.runtimeMode === "auto" && history.agyDegraded
+          ? "default"
+          : history.runtimeMode
+        : history.claudeMode,
       rules,
       serverAllows: history.serverAllow ? ["linear"] : [],
       managedOnly: !agy && history.managedOnly,
@@ -440,9 +447,13 @@ const reference = (plan: Plan): Expected => {
       return at("edit-stand-in", own[history.claudeMode] ?? askOrDeny);
     }
     if (input.acpBase === "deny") return at("edit-stand-in", "deny");
-    const autoEdits = history.runtimeMode !== "approval-required";
+    const autoEdits =
+      history.runtimeMode !== "approval-required" &&
+      !(history.runtimeMode === "auto" && history.agyDegraded);
     const quiet = history.approvalPolicy === undefined || never;
-    return at("edit-stand-in", autoEdits && quiet ? "allow" : (input.acpBase ?? "ask"));
+    if (autoEdits && quiet) return at("edit-stand-in", "allow");
+    if (history.runtimeMode === "auto") return at("edit-stand-in", "ask");
+    return at("edit-stand-in", input.acpBase ?? "ask");
   }
   const origin = ORIGINS[history.origin];
   // A write asks wherever it goes, loopback included, as the provider's own curl would.
@@ -519,6 +530,7 @@ const constructed = (
     unreadable: false,
     serverAllow: false,
     managedOnly: false,
+    agyDegraded: false,
     interactionMode: "default",
     approvalPolicy: undefined,
     sandbox: 0,
@@ -589,6 +601,14 @@ oracleProperty({
         codeOp: "onicodeWrite",
         writesEnabled: true,
         interactionMode: "plan",
+      }),
+      constructed("Edit stand-in on agy whose Auto degraded asks", ["edit-stand-in"], {
+        provider: "antigravity",
+        caller: "code",
+        codeOp: "fsWrite",
+        writesEnabled: true,
+        runtimeMode: "auto",
+        agyDegraded: true,
       }),
       constructed("Edit stand-in on agy", ["edit-stand-in"], {
         provider: "antigravity",
@@ -853,13 +873,17 @@ const claudeEdit = (
     op: OPS.fsWrite,
   });
 
-const agyCode = (runtimeMode: RuntimeMode, op: DispositionOp): CodeModeDisposition => {
+const agyCode = (
+  runtimeMode: RuntimeMode,
+  op: DispositionOp,
+  liveMode: string = runtimeMode,
+): CodeModeDisposition => {
   const policy = { runtimeMode, cwd: "/workspace" };
   return directCallDisposition({
     caller: "code",
     provider: "antigravity",
     policy: { runtimeMode, interactionMode: "default" },
-    liveMode: runtimeMode,
+    liveMode,
     rules: "none",
     writesEnabled: true,
     op,
@@ -1041,6 +1065,21 @@ describe("directCallDisposition canon rows", () => {
     ["full-access", "allow"],
   ] as const)("canon 42: an Edit stand-in under agy %s gives %s", (mode, expected) => {
     expect(agyCode(mode, OPS.fsWrite)).toBe(expected);
+  });
+
+  it("canon 42: agy Auto degraded to default asks for an Edit stand-in, as for its own edit", () => {
+    expect(agyCode("auto", OPS.fsWrite, "default")).toBe("ask");
+    const ownEdit = antigravityPermissionDisposition(
+      { runtimeMode: "auto", cwd: "/workspace" },
+      {
+        sessionId: "session-1",
+        toolCall: { toolCallId: "call-1", title: "Edit a.ts", kind: "edit", rawInput: {} },
+        options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+      },
+    );
+    expect(ownEdit).toBe("ask");
+    // Onicode's own write is the same either way: agy asks, and Onicode allows its own server.
+    expect(agyCode("auto", OPS.onicodeWrite, "default")).toBe("allow");
   });
 
   it("canon 42: agy approval-required gives acpBase for an Edit stand-in", () => {

@@ -181,6 +181,8 @@ export interface TestLiveThread {
   interactionMode: ProviderInteractionMode;
   /** A managed ceiling tightened below the thread's mode. */
   aboveCeiling: boolean;
+  /** agy's live session mode, when it differs from what the runtime mode asks for. */
+  sessionMode?: string;
 }
 
 export const testLiveThread = (overrides: Partial<TestLiveThread> = {}): TestLiveThread => ({
