@@ -422,12 +422,15 @@ const make = Effect.gen(function* () {
   ): PluginSummary["nativeChange"] => {
     const source = record.source;
     if (source.type !== "native" || found === undefined) return undefined;
-    // Claude, Codex and Cursor install each version in its own folder.
+    // Claude, Codex and Cursor install each version in its own folder; Antigravity updates in place.
     const plugin = found.find(
       (entry) => entry.provider === source.provider && entry.nativeId === source.nativeId,
     );
     if (plugin === undefined) return "removed";
-    return plugin.path === source.path ? undefined : "updated";
+    if (plugin.path !== source.path) return "updated";
+    return plugin.version !== undefined && plugin.version !== record.version
+      ? "updated"
+      : undefined;
   };
 
   const summarize = (

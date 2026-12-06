@@ -3032,6 +3032,11 @@
       }
     ]
   ],
+  "854c0437cca7a6c7": [
+    ["provider"],
+    " tiene una versión más reciente. Usa «Buscar actualización» para revisarla."
+  ],
+  "0eb915f494df8a30": [["provider"], " ya no lo tiene instalado. Onicode sigue usando esta copia."],
   "de7f446026fe37da": [
     [
       "count",

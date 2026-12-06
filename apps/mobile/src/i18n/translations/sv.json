@@ -3036,6 +3036,14 @@
       }
     ]
   ],
+  "854c0437cca7a6c7": [
+    ["provider"],
+    " har en nyare version. Använd ”Sök efter uppdatering” för att granska den."
+  ],
+  "0eb915f494df8a30": [
+    ["provider"],
+    " har inte längre det installerat. Onicode använder fortfarande den här kopian."
+  ],
   "de7f446026fe37da": [
     [
       "count",

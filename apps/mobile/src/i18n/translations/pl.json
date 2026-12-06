@@ -3797,6 +3797,14 @@
       }
     ]
   ],
+  "854c0437cca7a6c7": [
+    ["provider"],
+    " ma nowszą wersję. Użyj „Sprawdź aktualizację”, aby ją przejrzeć."
+  ],
+  "0eb915f494df8a30": [
+    ["provider"],
+    " nie ma go już zainstalowanego. Onicode nadal używa tej kopii."
+  ],
   "de7f446026fe37da": [
     [
       "count",

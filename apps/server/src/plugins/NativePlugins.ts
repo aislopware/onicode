@@ -15,9 +15,16 @@ export interface NativePlugin {
   readonly path: string;
   /** Whether the provider loads it today. A switched-off one is imported switched off. */
   readonly enabled: boolean;
+  /** Antigravity updates a plugin in place, so its manifest version is what tells a new one apart. */
+  readonly version?: string;
 }
 
 const CODEX_BUNDLED_MARKETPLACE = "openai-bundled";
+const AGY_MANIFESTS = [
+  "plugin.json",
+  ".antigravity-plugin/plugin.json",
+  ".gemini-plugin/plugin.json",
+];
 
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -183,12 +190,20 @@ export const discoverNativePlugins = Effect.fn("NativePlugins.discover")(functio
     const dir = path.join(geminiConfig, "plugins", name);
     if (!(yield* isDirectory(dir))) continue;
     const setting = agyPlugins[name];
+    let version: string | undefined;
+    for (const manifest of AGY_MANIFESTS) {
+      const parsed = yield* readJson(path.join(dir, manifest));
+      if (!isRecord(parsed)) continue;
+      if (typeof parsed.version === "string") version = parsed.version;
+      break;
+    }
     found.push({
       provider: "antigravity",
       nativeId: name,
       name,
       path: dir,
       enabled: !(isRecord(setting) && setting.enabled === false),
+      ...(version === undefined ? {} : { version }),
     });
   }
 

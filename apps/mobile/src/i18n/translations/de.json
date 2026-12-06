@@ -3050,6 +3050,14 @@
       }
     ]
   ],
+  "854c0437cca7a6c7": [
+    ["provider"],
+    " hat eine neuere Version. Mit „Nach Update suchen“ kannst du sie prüfen."
+  ],
+  "0eb915f494df8a30": [
+    ["provider"],
+    " hat es nicht mehr installiert. Onicode verwendet weiterhin diese Kopie."
+  ],
   "de7f446026fe37da": [
     [
       "count",

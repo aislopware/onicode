@@ -452,19 +452,32 @@ it.layer(NodeServices.layer)("PluginService", (it) => {
           ],
           { "kit@market": true, "quiet@market": true },
         );
+        const agyNotes = (version: string) =>
+          writeTree(path.join(home, ".gemini/config/plugins/notes"), {
+            "plugin.json": JSON.stringify({ name: "notes", version }),
+            "skills/n/SKILL.md": "n",
+          });
+        yield* agyNotes("1.0.0");
         yield* withStore(home, base, ({ plugins }) =>
           Effect.gen(function* () {
             const changes = (list: { readonly plugins: ReadonlyArray<PluginSummary> }) =>
-              list.plugins.map((plugin) => [plugin.id, plugin.nativeChange]);
+              list.plugins.map((plugin): [string, string | undefined] => [
+                plugin.id,
+                plugin.nativeChange,
+              ]);
             assert.deepStrictEqual(changes(yield* plugins.rescanNative), [
               ["kit", undefined],
+              ["notes", undefined],
               ["quiet", undefined],
             ]);
 
-            // The provider moves kit to a new version's folder and uninstalls quiet.
+            // Claude moves kit to a new version's folder and uninstalls quiet; Antigravity
+            // updates notes in place.
             yield* claudeInstall(home, [["kit@market", kitAt("1.1.0")]], { "kit@market": true });
+            yield* agyNotes("1.1.0");
             assert.deepStrictEqual(changes(yield* plugins.rescanNative), [
               ["kit", "updated"],
+              ["notes", "updated"],
               ["quiet", "removed"],
             ]);
             assert.strictEqual((yield* plugins.get(KIT)).nativeChange, "updated");
@@ -475,8 +488,12 @@ it.layer(NodeServices.layer)("PluginService", (it) => {
               updated.source.type === "native" ? updated.source.path : undefined,
               kitAt("1.1.0"),
             );
+            const notes = PluginId.make("notes");
+            const notesReview = yield* plugins.checkUpdate(notes);
+            yield* plugins.applyUpdate({ id: notes, stagingId: notesReview.stagingId });
             assert.deepStrictEqual(changes(yield* plugins.list), [
               ["kit", undefined],
+              ["notes", undefined],
               ["quiet", "removed"],
             ]);
           }),
