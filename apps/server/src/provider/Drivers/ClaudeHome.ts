@@ -12,7 +12,11 @@ import { expandHomePath } from "@onicode/provider-core/server/pathExpansion";
 import * as HostProcess from "@onicode/shared/HostProcess";
 
 import { parseGitfileTarget } from "../../project/worktreeContainer.ts";
-import { readClaudeSettingsEnv } from "./ClaudeSkills.ts";
+import {
+  customClaudeApiEndpointHost,
+  readClaudeProcessSettingKeys,
+  readClaudeSettingsEnv,
+} from "./ClaudeSkills.ts";
 
 const quotePath = Schema.encodeSync(Schema.fromJsonString(Schema.String));
 
@@ -72,6 +76,27 @@ const CLAUDE_HOST_SESSION_VARIABLES = [
   "CLAUDE_AGENT_SDK_VERSION",
 ];
 
+const ONICODE_CLAUDE_ENTRYPOINT = "onicode";
+
+/**
+ * Claude Code grants 1M-context models a 400k auto-compact window only under entrypoints it
+ * knows. It takes `min(model window, this)`, so smaller models are unaffected.
+ */
+const ONICODE_AUTO_COMPACT_WINDOW = "400000";
+
+/**
+ * Claude Code answers API-key, Console and gateway credentials with "Credit balance is too low"
+ * under an entrypoint it does not know (anthropics/claude-code#29393), so those keep the SDK's.
+ * A Console login shows in no env or setting; a turn learns it from the probe and drops Onicode's.
+ */
+export const withoutOnicodeEntrypoint = (environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv => {
+  if (environment.CLAUDE_CODE_ENTRYPOINT !== ONICODE_CLAUDE_ENTRYPOINT) return environment;
+  const { CLAUDE_CODE_ENTRYPOINT: _onicode, ...sdkDefault } = environment;
+  return sdkDefault;
+};
+
+const hasValue = (value: string | undefined) => value !== undefined && value.trim() !== "";
+
 /**
  * Base env for the Claude processes Onicode runs, before `makeClaudeEnvironment`.
  * Claude Code reads its entrypoint from the process env, not its settings `env`, so Onicode applies that override itself.
@@ -82,7 +107,7 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
   hostEnvironment: NodeJS.ProcessEnv,
 ) {
   const baseEnvironment = environmentView(hostEnvironment, yield* HostProcess.Platform);
-  baseEnvironment.CLAUDE_CODE_ENTRYPOINT = "onicode";
+  baseEnvironment.CLAUDE_CODE_ENTRYPOINT = ONICODE_CLAUDE_ENTRYPOINT;
   for (const name of CLAUDE_HOST_SESSION_VARIABLES) delete baseEnvironment[name];
   // The desktop runs the server as Node through Electron. Commands Claude runs inherit its env, so
   // an Electron app they start (Onicode itself, VS Code) would run as Node and exit.
@@ -90,9 +115,40 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
   const environment = yield* mergeProviderInstanceEnvironment(instanceEnvironment, baseEnvironment);
   // A turned-off Claude never runs, so its settings stay unread.
   if (!config.enabled) return environment;
-  const settingsEntrypoint = (yield* readClaudeSettingsEnv(config, undefined, environment))
-    .CLAUDE_CODE_ENTRYPOINT;
-  if (settingsEntrypoint) environment.CLAUDE_CODE_ENTRYPOINT = settingsEntrypoint;
+  const settingsEnv = yield* readClaudeSettingsEnv(config, undefined, environment);
+  if (settingsEnv.CLAUDE_CODE_ENTRYPOINT) {
+    environment.CLAUDE_CODE_ENTRYPOINT = settingsEnv.CLAUDE_CODE_ENTRYPOINT;
+  }
+  if (environment.CLAUDE_CODE_ENTRYPOINT !== ONICODE_CLAUDE_ENTRYPOINT) return environment;
+  const userSets = yield* readClaudeProcessSettingKeys(config, environment);
+  const sets = (...names: ReadonlyArray<string>) =>
+    names.some((name) => hasValue(environment[name]) || userSets.has(name));
+  const apiCredentials =
+    sets("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "apiKeyHelper") ||
+    customClaudeApiEndpointHost(
+      settingsEnv.ANTHROPIC_BASE_URL ?? environment.ANTHROPIC_BASE_URL,
+    ) !== undefined;
+  if (apiCredentials) {
+    // A delete on the view, so host variables set later still show through.
+    delete environment.CLAUDE_CODE_ENTRYPOINT;
+    return environment;
+  }
+  // Claude Code applies settings `env` over the process env, so a user's value there still wins.
+  if (!sets("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "autoCompactWindow")) {
+    environment.CLAUDE_CODE_AUTO_COMPACT_WINDOW = ONICODE_AUTO_COMPACT_WINDOW;
+  }
+  // The SDK's entrypoints keep Artifact off unless asked; `onicode` would turn it on for accounts
+  // that have it, adding its tools to every request.
+  if (
+    !sets(
+      "CLAUDE_CODE_ARTIFACT",
+      "CLAUDE_CODE_DISABLE_ARTIFACT",
+      "enableArtifact",
+      "disableArtifact",
+    )
+  ) {
+    environment.CLAUDE_CODE_DISABLE_ARTIFACT = "1";
+  }
   return environment;
 });
 

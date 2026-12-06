@@ -178,6 +178,7 @@ import {
   subagentThreadTitle,
 } from "@onicode/provider-core/server/subagentProjection";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
+import { escapeExternalContextText } from "@onicode/provider-core/server/externalContext";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import { buildWorkspaceInstructions } from "@onicode/provider-core/server/runtimeInstructions";
 
@@ -933,12 +934,16 @@ function codexCyberAccess(
   return descriptor?.type === "select" ? { defaultProgram: descriptor.currentValue } : undefined;
 }
 
-// MCP-written app context must be quoted user input, not developer instructions.
+// MCP-written app context must be quoted user input, not developer instructions. Codex fences it
+// as `<external_KEY>` without escaping, so the value arrives escaped.
 const codexAppContext = (
   appContext: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"],
 ): NonNullable<CodexTurnStartParams["additionalContext"]> =>
   Object.fromEntries(
-    (appContext ?? []).map((entry) => [entry.key, { kind: "untrusted", value: entry.text }]),
+    (appContext ?? []).map((entry) => [
+      entry.key,
+      { kind: "untrusted", value: escapeExternalContextText(entry.text) },
+    ]),
   );
 
 // Codex merges keyed context only after admitting a request; an undecodable reply was admitted.
@@ -989,6 +994,8 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     readonly cyberAccess?: { readonly defaultProgram: string | undefined } | undefined;
     /** The user's `model_reasoning_summary` from the Codex config, when set. */
     readonly configuredReasoningSummary?: CodexSchema.V2TurnStartParams__ReasoningSummary;
+    /** The user's `sandbox_workspace_write.network_access` from the Codex config, when set. */
+    readonly configuredNetworkAccess?: boolean;
   }) {
     const runtimeModeDefaults = codexRuntimeModeTurnDefaults(input.runtimePolicy.runtimeMode);
     const approvalPolicy =
@@ -1000,13 +1007,22 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
         ? runtimeModeDefaults.sandboxPolicy
         : yield* decodeTurnSandboxPolicy(input.runtimePolicy.sandboxPolicy);
     const extraRoots = input.runtimePolicy.workspace?.extraRoots ?? [];
+    // A turn's policy replaces the thread's, network included, and Codex defaults it to off.
     const sandboxPolicy =
-      baseSandboxPolicy?.type === "workspaceWrite" && extraRoots.length > 0
+      baseSandboxPolicy?.type === "workspaceWrite"
         ? {
             ...baseSandboxPolicy,
-            writableRoots: [
-              ...new Set([...(baseSandboxPolicy.writableRoots ?? []), ...extraRoots]),
-            ],
+            ...(baseSandboxPolicy.networkAccess === undefined &&
+            input.configuredNetworkAccess !== undefined
+              ? { networkAccess: input.configuredNetworkAccess }
+              : {}),
+            ...(extraRoots.length > 0
+              ? {
+                  writableRoots: [
+                    ...new Set([...(baseSandboxPolicy.writableRoots ?? []), ...extraRoots]),
+                  ],
+                }
+              : {}),
           }
         : baseSandboxPolicy;
     const selectedEffort = codexReasoningEffort(input.models ?? [], input.modelSelection);
@@ -1932,11 +1948,6 @@ function codexThreadRuntimeParams(input: {
                     omit_tools_from: ["code_mode", "deferred"],
                   },
                 }),
-            // A delegated child does its own work, so it carries no native subagent tools.
-            // delegate_task covers a brief that asks for more.
-            ...(input.threadId !== null && IdAllocator.isDelegatedTaskThread(input.threadId)
-              ? { "agents.enabled": false }
-              : {}),
           }),
       ...Object.fromEntries(
         McpProviderSession.stdioMcpServers(mcpSession).map(([name, server]) => [
@@ -2487,6 +2498,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                       content: [
                         {
                           type: "input_text",
+                          // Already escaped by codexAppContext; fenced as Codex fences it.
                           text: `<external_${key}>${entry.value}</external_${key}>`,
                         },
                       ],
@@ -8873,6 +8885,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 withAppServerDeadline("config/read"),
               );
             const configuredReasoningSummary = config?.model_reasoning_summary ?? undefined;
+            const configuredNetworkAccess =
+              config?.sandbox_workspace_write?.network_access ?? undefined;
             const stdioMcpServers =
               config === undefined ? undefined : codexStdioMcpServerNames(config.mcp_servers);
             const pinned = pinnedStdioMcpServers.get(threadId);
@@ -8909,6 +8923,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               subscriptionSharing: adapterOptions.resolveRuntime !== undefined,
               ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),
               ...(configuredReasoningSummary === undefined ? {} : { configuredReasoningSummary }),
+              ...(configuredNetworkAccess === undefined ? {} : { configuredNetworkAccess }),
             });
             const pendingTurn = { turnInput, hasPrompt: codexInput.length > 0 };
             yield* Ref.update(pendingRootTurns, (current) => {

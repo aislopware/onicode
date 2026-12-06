@@ -259,6 +259,7 @@ import {
   claudeSignedOutMessage,
   makeClaudeEnvironment,
   mergeClaudeProcessEnvironment,
+  withoutOnicodeEntrypoint,
   resolveClaudeHomePath,
 } from "../../provider/Drivers/ClaudeHome.ts";
 import {
@@ -303,6 +304,7 @@ import {
 } from "@onicode/provider-core/server/failure";
 import { turnScopedSelectionTransition } from "@onicode/provider-core/server/selectionTransition";
 import { providerMessageTextWithAttachmentPaths } from "@onicode/provider-core/server/attachmentPrompt";
+import { renderExternalContextBlocks } from "@onicode/provider-core/server/externalContext";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import {
   ProviderAdapterDriverCreateError,
@@ -4002,13 +4004,10 @@ const withClaudeAppContext = (
   ) {
     return message;
   }
-  const contextBlocks = appContext.map((entry) => {
-    const updatedAt = entry.updatedAt === undefined ? "" : ` updated_at="${entry.updatedAt}"`;
-    return {
-      type: "text" as const,
-      text: `<external_${entry.key}${updatedAt}>${entry.text}</external_${entry.key}>`,
-    };
-  });
+  const contextBlocks = renderExternalContextBlocks(appContext).map((text) => ({
+    type: "text" as const,
+    text,
+  }));
   const bytes = Buffer.byteLength(encodeClaudeJson(contextBlocks));
   reservation.budget.pending.bytes += bytes;
   reservation.bytes += bytes;
@@ -6802,6 +6801,8 @@ export interface ClaudeAdapterV2Options {
     cwd: string | null,
     launchSettings?: ClaudeSdkSettings,
   ) => Effect.Effect<ClaudeModelCatalog>;
+  /** Whether the instance's login bills like an API key, which no env or setting shows. */
+  readonly usesApiCredentials?: Effect.Effect<boolean>;
   readonly continuationRequests?: {
     readonly offer: (
       request: ProviderContinuationRequests.ProviderContinuationRequest,
@@ -15939,6 +15940,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               : claudeSdkLaunchArgSettings(launchArgSettings),
             mcpOverrides.sdkSettings,
           );
+          const queryEnvironment = claudeQueryEnvironment(
+            adapterOptions.environment,
+            turnInput.appThread,
+            turnInput.appThread.lineage.relationshipToParent === "subagent"
+              ? yield* resolveSubagentPromptCacheTtl(turnInput.runtimePolicy.cwd)
+              : undefined,
+            shouldResume,
+          );
           const queryOptions = makeClaudeQueryOptions({
             modelSelection: turnInput.modelSelection,
             modelCatalog: catalog,
@@ -15956,14 +15965,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             promptSuggestions:
               !isDelegatedAppThread(turnInput.appThread) && (yield* promptSuggestionsEnabled),
             ...(sdkSettings === undefined ? {} : { sdkSettings }),
-            environment: claudeQueryEnvironment(
-              adapterOptions.environment,
-              turnInput.appThread,
-              turnInput.appThread.lineage.relationshipToParent === "subagent"
-                ? yield* resolveSubagentPromptCacheTtl(turnInput.runtimePolicy.cwd)
-                : undefined,
-              shouldResume,
-            ),
+            environment: (yield* adapterOptions.usesApiCredentials ?? Effect.succeed(false))
+              ? withoutOnicodeEntrypoint(queryEnvironment)
+              : queryEnvironment,
             tools: queryPolicy.tools ?? CLAUDE_CODE_PRESET_TOOLS,
             ...(mcpOverrides.allowedTools === undefined
               ? {}
@@ -18335,7 +18339,12 @@ export const createClaudeAdapterV2 = Effect.fn("ClaudeAdapterV2Driver.create")(
     input: ProviderAdapterDriverCreateInput<ClaudeSettings>,
     hooks: Pick<
       ClaudeAdapterV2Options,
-      "scopedLimitNames" | "onUsageLimits" | "onSessionInit" | "modelCatalog" | "routeModelCatalog"
+      | "scopedLimitNames"
+      | "onUsageLimits"
+      | "onSessionInit"
+      | "modelCatalog"
+      | "routeModelCatalog"
+      | "usesApiCredentials"
     > & {
       /** Whether the installed CLI can guard `run_code`; unset means it cannot. */
       readonly supportsCodeMode?: Effect.Effect<boolean>;

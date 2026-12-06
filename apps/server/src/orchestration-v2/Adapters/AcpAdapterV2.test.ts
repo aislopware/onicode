@@ -16065,7 +16065,9 @@ describe("AcpAdapterV2", () => {
 
         // Every send, a resend included, says when the app set the note.
         const tag = (note: string) =>
-          `<external_mcp_app_item-1 updated_at="${noteSetAt}">${note}</external_mcp_app_item-1>`;
+          new RegExp(
+            `<external_mcp_app_item-1 nonce="([\\w-]+)" updated_at="${noteSetAt}">${note}</external_mcp_app_item-1 nonce="\\1">`,
+          );
 
         // An unsuccessful stop reason must not mark appContext delivered.
         const refusedTurn = yield* runTurn({
@@ -16073,7 +16075,7 @@ describe("AcpAdapterV2", () => {
           note: "Created Jira issue PROJ-42",
           response: { stopReason: "refusal" },
         });
-        assert.include(refusedTurn.prompt, tag("Created Jira issue PROJ-42"));
+        assert.match(refusedTurn.prompt, tag("Created Jira issue PROJ-42"));
 
         // Interrupted turns must not mark appContext delivered even if the prompt answers end_turn.
         const interruptedStarted = yield* Deferred.make<void>();
@@ -16101,7 +16103,7 @@ describe("AcpAdapterV2", () => {
           ],
         });
         yield* Deferred.await(interruptedStarted);
-        assert.include(prompts.at(-1) ?? "", tag("Created Jira issue PROJ-42"));
+        assert.match(prompts.at(-1) ?? "", tag("Created Jira issue PROJ-42"));
         const interruptFiber = yield* runtime
           .interruptTurn({
             providerThread,
@@ -16136,7 +16138,7 @@ describe("AcpAdapterV2", () => {
           note: "Created Jira issue PROJ-42",
         });
         assert.equal(deliveredTurn.status, "completed");
-        assert.include(deliveredTurn.prompt, tag("Created Jira issue PROJ-42"));
+        assert.match(deliveredTurn.prompt, tag("Created Jira issue PROJ-42"));
 
         // Unchanged note is not resent; changed note is sent once.
         const unchangedTurn = yield* runTurn({
@@ -16149,7 +16151,7 @@ describe("AcpAdapterV2", () => {
           text: "Updated check",
           note: "Updated Jira issue PROJ-43",
         });
-        assert.include(changedTurn.prompt, tag("Updated Jira issue PROJ-43"));
+        assert.match(changedTurn.prompt, tag("Updated Jira issue PROJ-43"));
 
         const afterChangeTurn = yield* runTurn({
           text: "Second follow up",
@@ -16170,7 +16172,7 @@ describe("AcpAdapterV2", () => {
           text: "After compaction",
           note: "Updated Jira issue PROJ-43",
         });
-        assert.include(postCompactTurn.prompt, tag("Updated Jira issue PROJ-43"));
+        assert.match(postCompactTurn.prompt, tag("Updated Jira issue PROJ-43"));
 
         const afterPostCompactTurn = yield* runTurn({
           text: "Already resent after compaction",
@@ -16227,7 +16229,7 @@ describe("AcpAdapterV2", () => {
           note: "Updated Jira issue PROJ-43",
         });
         assert.isAbove(runtimeCount, 1);
-        assert.include(postRestartTurn.prompt, tag("Updated Jira issue PROJ-43"));
+        assert.match(postRestartTurn.prompt, tag("Updated Jira issue PROJ-43"));
       }).pipe(Effect.provide(layerTest)),
   );
 
@@ -16403,7 +16405,10 @@ describe("AcpAdapterV2", () => {
         });
         const sessionId = providerThread.nativeThreadRef?.nativeId;
         if (sessionId == null) return assert.fail("expected native session id");
-        const tag = (note: string) => `<external_mcp_app_item-1>${note}</external_mcp_app_item-1>`;
+        const tag = (note: string) =>
+          new RegExp(
+            `<external_mcp_app_item-1 nonce="([\\w-]+)">${note}</external_mcp_app_item-1 nonce="\\1">`,
+          );
         const providerTurnIdFor = (ordinal: number) =>
           idAllocator.derive.providerTurn({
             driver: ACP_TEST_DRIVER,
@@ -16439,7 +16444,7 @@ describe("AcpAdapterV2", () => {
           appContext: [{ key: "mcp_app_item-1", text: "Note A" }],
         });
         yield* Deferred.await(turn1Initial.started);
-        assert.include(prompts.at(-1) ?? "", tag("Note A"));
+        assert.match(prompts.at(-1) ?? "", tag("Note A"));
 
         // Unchanged note does not repeat on steer.
         const steer1 = yield* queueGate();
@@ -16458,7 +16463,7 @@ describe("AcpAdapterV2", () => {
         const steerChanged = yield* queueGate();
         yield* steer(1, "/Users/me/notes.md has the updated note", "Note B");
         yield* Deferred.await(steerChanged.started);
-        assert.include(prompts.at(-1) ?? "", tag("Note B"));
+        assert.match(prompts.at(-1) ?? "", tag("Note B"));
         yield* Deferred.succeed(steerSlash.gate, { stopReason: "end_turn" });
 
         // Second steer with the same note does not resend it.
@@ -16493,7 +16498,7 @@ describe("AcpAdapterV2", () => {
         const steerFailed = yield* queueGate();
         yield* steer(2, "Try Note C", "Note C");
         yield* Deferred.await(steerFailed.started);
-        assert.include(prompts.at(-1) ?? "", tag("Note C"));
+        assert.match(prompts.at(-1) ?? "", tag("Note C"));
         yield* Deferred.succeed(turn2Initial.gate, { stopReason: "end_turn" });
         yield* Deferred.fail(
           steerFailed.gate,
@@ -16532,7 +16537,7 @@ describe("AcpAdapterV2", () => {
           Stream.takeUntil((event) => event.type === "turn.terminal"),
           Stream.runDrain,
         );
-        assert.include(prompts.at(-1) ?? "", tag("Note C"));
+        assert.match(prompts.at(-1) ?? "", tag("Note C"));
       }).pipe(Effect.provide(layerTest)),
   );
 
@@ -16799,7 +16804,10 @@ describe("AcpAdapterV2", () => {
         });
         const sessionId = providerThread.nativeThreadRef?.nativeId;
         if (sessionId == null) return assert.fail("expected native session id");
-        const tag = (note: string) => `<external_mcp_app_item-1>${note}</external_mcp_app_item-1>`;
+        const tag = (note: string) =>
+          new RegExp(
+            `<external_mcp_app_item-1 nonce="([\\w-]+)">${note}</external_mcp_app_item-1 nonce="\\1">`,
+          );
         const providerTurnIdFor = (ordinal: number) =>
           idAllocator.derive.providerTurn({
             driver: ACP_TEST_DRIVER,
@@ -16835,7 +16843,7 @@ describe("AcpAdapterV2", () => {
           appContext: [{ key: "mcp_app_item-1", text: "Note A" }],
         });
         yield* Deferred.await(turn1.started);
-        assert.include(prompts.at(-1) ?? "", tag("Note A"));
+        assert.match(prompts.at(-1) ?? "", tag("Note A"));
 
         // Unchanged note is omitted on native steer.
         steerOutcomes.push({ _tag: "accept" });
@@ -16851,12 +16859,12 @@ describe("AcpAdapterV2", () => {
         steerOutcomes.push({ _tag: "fail" });
         const failedExit = yield* Effect.exit(steer(1, "Failed steer", "Note B"));
         assert.isTrue(Exit.isFailure(failedExit));
-        assert.include(steeredTexts.at(-1) ?? "", tag("Note B"));
+        assert.match(steeredTexts.at(-1) ?? "", tag("Note B"));
 
         // Next steer with Note B resends it and marks it delivered once accepted.
         steerOutcomes.push({ _tag: "accept" });
         yield* steer(1, "/Users/me/notes.md has Note B", "Note B");
-        assert.include(steeredTexts.at(-1) ?? "", tag("Note B"));
+        assert.match(steeredTexts.at(-1) ?? "", tag("Note B"));
 
         // Repeated steer with Note B omits it.
         steerOutcomes.push({ _tag: "accept" });
@@ -16920,7 +16928,7 @@ describe("AcpAdapterV2", () => {
           appContext: [{ key: "mcp_app_item-1", text: "Note C" }],
         });
         yield* Deferred.await(turn3.started);
-        assert.include(prompts.at(-1) ?? "", tag("Note C"));
+        assert.match(prompts.at(-1) ?? "", tag("Note C"));
 
         const injectedSteerSent = yield* Deferred.make<void>();
         steerOutcomes.push({
@@ -16938,7 +16946,7 @@ describe("AcpAdapterV2", () => {
           },
         });
         yield* Fiber.join(injectedSteerFiber);
-        assert.include(steeredTexts.at(-1) ?? "", tag("Note D"));
+        assert.match(steeredTexts.at(-1) ?? "", tag("Note D"));
         yield* Deferred.succeed(turn3.gate, { stopReason: "end_turn" });
         yield* runtime.events.pipe(
           Stream.takeUntil((event) => event.type === "turn.terminal"),

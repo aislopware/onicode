@@ -220,6 +220,30 @@ it("maps current Codex model capability fields", () => {
   ]);
 });
 
+it.each([
+  ["gpt-6-astra", "medium", "high"],
+  ["gpt-6.2-astra", "low", "high"],
+  ["openai.gpt-6-astra", "medium", "high"],
+  ["gpt-6.1-sol", "medium", "medium"],
+])("starts %s, whose catalog default is %s, at %s effort", (model, catalogDefault, expected) => {
+  const capabilities = mapCodexModelCapabilities({
+    additionalSpeedTiers: [],
+    defaultReasoningEffort: catalogDefault,
+    description: "Test model",
+    displayName: model,
+    hidden: false,
+    id: model,
+    isDefault: false,
+    model,
+    supportedReasoningEfforts: ["low", "medium", "high", "xhigh"].map((reasoningEffort) => ({
+      description: reasoningEffort,
+      reasoningEffort,
+    })),
+  });
+  const effort = capabilities.optionDescriptors?.find(({ id }) => id === "reasoningEffort");
+  assert.strictEqual(effort?.type === "select" ? effort.currentValue : undefined, expected);
+});
+
 it("uses standard routing when the catalog has no default service tier", () => {
   const capabilities = mapCodexModelCapabilities({
     additionalSpeedTiers: ["fast"],

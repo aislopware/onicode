@@ -10341,9 +10341,11 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       yield* finishTurn(4);
       // Compaction summarizes the note away, so the next turn carries it again.
       // The resent note says when it was set, so it does not read as news.
-      assert.include(
+      assert.match(
         yield* runTurn(5, "Created Jira issue PROJ-43"),
-        `<external_mcp_app_item-1 updated_at="${noteSetAt}">Created Jira issue PROJ-43`,
+        new RegExp(
+          `<external_mcp_app_item-1 nonce="[\\w-]+" updated_at="${noteSetAt}">Created Jira issue PROJ-43`,
+        ),
       );
       yield* finishTurn(5);
       // A stopped turn's prompt can stay in Claude's history while its last steer is dropped
@@ -11544,7 +11546,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         { model: "claude-sonnet-4-6" },
         { effortLevel: "high", fastMode: null, ultracode: null },
         { model: "claude-opus-5-5" },
-        { effortLevel: "medium", fastMode: false, ultracode: null },
+        { effortLevel: "high", fastMode: false, ultracode: null },
       ]);
     }).pipe(
       Effect.provide(
@@ -19463,7 +19465,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         { model: "claude-sonnet-4-6" },
         { effortLevel: "high", fastMode: null, ultracode: null },
         { model: "claude-opus-5-5" },
-        { effortLevel: "medium", fastMode: false, ultracode: null },
+        { effortLevel: "high", fastMode: false, ultracode: null },
       ]);
     }).pipe(Effect.provide(wakeModelChangeLayer)),
   );

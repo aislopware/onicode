@@ -43,6 +43,10 @@
       "types": "./src/server/errors.ts",
       "import": "./src/server/errors.ts"
     },
+    "./server/externalContext": {
+      "types": "./src/server/externalContext.ts",
+      "import": "./src/server/externalContext.ts"
+    },
     "./server/failure": {
       "types": "./src/server/failure.ts",
       "import": "./src/server/failure.ts"
