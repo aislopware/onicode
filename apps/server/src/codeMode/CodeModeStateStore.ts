@@ -714,11 +714,18 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
         at = seq;
       }
       const wanted = [...new Set([...input.freeNames, ...input.threadImports])];
-      const values = yield* headValues(input.threadId, wanted, at);
       const decls = yield* headDecls(input.threadId, at);
+      const usesOf = new Map([...decls].map(([name, row]) => [name, decodeUses(row.uses_json)]));
+      // Every name a declaration could reach: a later value or delete may hide any of them.
+      const values = yield* headValues(
+        input.threadId,
+        [...new Set([...wanted, ...decls.keys(), ...[...usesOf.values()].flat()])],
+        at,
+      );
 
       const declarations: Array<HydratedDeclaration> = [];
       const visiting = new Set<string>();
+      const used = new Set<string>();
       const visit = (name: string) => {
         if (visiting.has(name)) return;
         const row = decls.get(name);
@@ -727,7 +734,10 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
         // A later value or delete under the same name hides the declaration.
         if (value !== undefined && value.commit_seq > row.commit_seq) return;
         visiting.add(name);
-        for (const used of decodeUses(row.uses_json)) visit(used);
+        for (const usedName of usesOf.get(name) ?? []) {
+          used.add(usedName);
+          visit(usedName);
+        }
         declarations.push({
           name: row.name,
           execId: row.exec_id,
@@ -747,7 +757,8 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
         );
       }
 
-      const hydratedRows = input.freeNames.flatMap((name) => {
+      // The script's own free names, and the saved values its declarations read.
+      const hydratedRows = [...new Set([...input.freeNames, ...used])].flatMap((name) => {
         const row = values.get(name);
         if (row === undefined || row.kind !== "final" || visiting.has(name)) return [];
         return [row];

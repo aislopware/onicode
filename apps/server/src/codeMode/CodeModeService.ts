@@ -551,7 +551,7 @@ const make = Effect.gen(function* () {
           declarations: prepared.scan.declarations,
           calls: interpreter.calls(ctx),
           packages: prepared.resolution?.packages ?? [],
-          notPersisted: capture.notPersisted,
+          notPersisted: { ...prepared.scan.notPersisted, ...capture.notPersisted },
         })
         .pipe(
           Effect.tap((result) =>

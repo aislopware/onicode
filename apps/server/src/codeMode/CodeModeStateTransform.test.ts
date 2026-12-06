@@ -127,6 +127,30 @@ describe("CodeModeStateTransform.scan", () => {
     assert.include(result.declarations[0]!.source, "xs: number[]");
   });
 
+  it("reports a declaration that reads an import as not saved, with those that call it", () => {
+    const result = scan(
+      [
+        'import { parse } from "yaml";',
+        'import { helper, other as o } from "oni:thread";',
+        "function viaPackage() { return parse('a: 1'); }",
+        "function viaAlias() { return o(); }",
+        "function caller() { return viaPackage(); }",
+        "function saved() { return helper(); }",
+        "saved();",
+      ].join("\n"),
+    );
+    if (isOniError(result)) assert.fail(result.message);
+    assert.deepEqual(
+      result.declarations.map((declaration) => declaration.name),
+      ["saved"],
+    );
+    assert.deepEqual(result.notPersisted, {
+      viaPackage: "uses_import",
+      viaAlias: "uses_import",
+      caller: "uses_import",
+    });
+  });
+
   it("refuses imports the sandbox cannot serve", () => {
     const cases = [
       [`import { bind } from "${CAPTURE_MODULE}";\nbind("x", () => 1);`, "manifest_rejected"],

@@ -191,6 +191,8 @@ export interface StateScan {
   readonly threadImports: ReadonlyArray<ThreadImport>;
   /** The script's own top-level function and class declarations, saved with its values. */
   readonly declarations: ReadonlyArray<ScriptDeclaration>;
+  /** Declarations not saved, with why: one that reads an import would not run in a later exec. */
+  readonly notPersisted: Readonly<Record<string, string>>;
 }
 
 interface ScriptImport {
@@ -405,11 +407,33 @@ export const scan = (code: string): StateScan | OniError => {
       ),
     ]);
   }
+  // A later exec loads a saved declaration on its own: an import it reads is not there, except a
+  // saved declaration imported under its own name.
+  const importBindings = new Set(
+    (scopes.find((scope) => scope.type === "module")?.variables ?? [])
+      .filter((variable) => variable.defs[0]?.type === "ImportBinding")
+      .map((variable) => variable.name)
+      .filter(
+        (name) =>
+          !script.threadImports.some((entry) => entry.local === name && entry.imported === name),
+      ),
+  );
+  const notPersisted: Record<string, string> = {};
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const [name, uses] of usesOf) {
+      if (notPersisted[name] !== undefined) continue;
+      if (uses.some((used) => importBindings.has(used) || notPersisted[used] !== undefined)) {
+        notPersisted[name] = "uses_import";
+        changed = true;
+      }
+    }
+  }
   const declarations: Array<ScriptDeclaration> = [];
   for (const statement of children(script.program, "body")) {
     if (statement.type !== "FunctionDeclaration" && statement.type !== "ClassDeclaration") continue;
     const name = nameOf(child(statement, "id"));
-    if (name === undefined) continue;
+    if (name === undefined || notPersisted[name] !== undefined) continue;
     declarations.push({
       name,
       declKind: statement.type === "ClassDeclaration" ? "class" : "function",
@@ -428,6 +452,7 @@ export const scan = (code: string): StateScan | OniError => {
     freeNames,
     threadImports: script.threadImports,
     declarations,
+    notPersisted,
   };
 };
 

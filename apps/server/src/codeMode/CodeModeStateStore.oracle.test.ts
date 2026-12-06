@@ -13,6 +13,7 @@ import fc from "fast-check";
 
 import {
   archivedThreadsWithState,
+  type CapturedDeclaration,
   type CapturedValue,
   cleanupThreadState,
   type CodeModeStateStore,
@@ -442,6 +443,7 @@ const save = (
   run: number,
   values: ReadonlyArray<CapturedValue>,
   calls: ReadonlyArray<{ readonly seq: number; readonly bytes: Uint8Array }> = [],
+  declarations: ReadonlyArray<CapturedDeclaration> = [],
 ) =>
   Effect.gen(function* () {
     const { base } = yield* store.hydrate({ threadId: thread, freeNames: [], threadImports: [] });
@@ -451,7 +453,7 @@ const save = (
       runId: runOf(run),
       base,
       values,
-      declarations: [],
+      declarations,
       calls: calls.map((call) => ({
         seq: call.seq,
         op: "oni.threads.read",
@@ -520,6 +522,51 @@ it.effect("a run fork copies the source's state up to the fork run, before any r
     assert.lengthOf(yield* store.list(threadId), 3);
     assert.deepEqual(yield* blobCheck, { orphans: 0, missing: 0 });
   }).pipe(Effect.provide(storeLayer)),
+);
+
+const declared = (name: string, uses: ReadonlyArray<string>): CapturedDeclaration => ({
+  name,
+  declKind: "function",
+  source: `function ${name}() { return ${uses.join(" + ") || "0"}; }`,
+  uses,
+});
+
+it.effect(
+  "a saved declaration brings the saved values and declarations it uses, as they stand",
+  () =>
+    Effect.gen(function* () {
+      const { service: store } = yield* make();
+      yield* save(
+        store,
+        threadId,
+        "exec-0",
+        0,
+        [captured("a", 0, "final"), captured("b", 1, "final")],
+        [],
+        [declared("helper", ["b"]), declared("gone", []), declared("top", ["a", "helper", "gone"])],
+      );
+      // A later exec deletes a helper the declaration uses.
+      yield* store.remove({
+        threadId,
+        execId: "exec-1" as ExecId,
+        runId: runOf(1),
+        name: "gone",
+      });
+
+      const hydration = yield* store.hydrate({ threadId, freeNames: ["top"], threadImports: [] });
+      assert.deepEqual(
+        hydration.declarations.map((declaration) => declaration.name),
+        ["helper", "top"],
+      );
+      assert.deepEqual(
+        hydration.values.map((value) => [value.name, decoder.decode(value.bytes)]),
+        [
+          ["a", textOf(0)],
+          ["b", textOf(1)],
+        ],
+      );
+      assert.sameMembers(Object.keys(hydration.base.hydrated), ["a", "b"]);
+    }).pipe(Effect.provide(storeLayer)),
 );
 
 it.effect(
