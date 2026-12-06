@@ -224,7 +224,6 @@ function turnFailure(
       readonly threadDisposition: "reusable" | "broken";
       readonly resumeWith?: string;
       readonly maxResumes?: number;
-      readonly rejectedToolSchemas?: boolean;
     }
   | undefined {
   const errorText =
@@ -273,17 +272,14 @@ function turnFailure(
     );
   }
   if (REJECTED_TOOL_DECLARATION.test(text)) {
-    return {
-      ...reusable(
-        makeProviderFailure({
-          class: "provider_error",
-          message: `Gemini rejected an MCP tool's input schema: ${apiError?.[2]?.trim() ?? REJECTED_TOOL_DECLARATION.exec(text)![0]}`,
-          code: "INVALID_TOOL_SCHEMA",
-          retryable: false,
-        }),
-      ),
-      rejectedToolSchemas: true,
-    };
+    return reusable(
+      makeProviderFailure({
+        class: "provider_error",
+        message: `Gemini rejected an MCP tool's input schema: ${apiError?.[2]?.trim() ?? REJECTED_TOOL_DECLARATION.exec(text)![0]}`,
+        code: "INVALID_TOOL_SCHEMA",
+        retryable: false,
+      }),
+    );
   }
   const capacityReason = CAPACITY_REASON.exec(text)?.[1];
   if (apiError === null) {

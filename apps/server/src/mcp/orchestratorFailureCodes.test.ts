@@ -219,14 +219,6 @@ const SITES: Readonly<Record<string, ReadonlyArray<readonly [string, SiteCode]>>
       "invalid_request",
     ],
   ],
-  "toolkits/memory/handlers.ts": [
-    ['error.code === "not_found" ? "not_found"', "not_found"],
-    ['? "not_found" : error.code === "conflict"', "not_found"],
-    ['error.code === "conflict" ? "conflict"', "conflict"],
-    ['? "conflict" : error.code === "refused"', "conflict"],
-    ['? "orchestration_error" : "invalid_request",', "orchestration_error"],
-    [': "invalid_request", message: error.message,', "invalid_request"],
-  ],
   "toolkits/skills/handlers.ts": [
     ['? "not_found" : error.reason === "slug-taken"', "not_found"],
     ['? "conflict" : error.reason === "io"', "conflict"],
