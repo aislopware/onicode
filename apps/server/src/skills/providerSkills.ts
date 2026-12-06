@@ -161,9 +161,10 @@ export function withStoreSkills(
  * skills of `copiedPluginIds`, the plugins Codex reads from its copies (`undefined`: all of them,
  * sent from the plugins' own folders).
  */
-export function codexDeliveredSkills<
-  S extends Pick<StoredSkill, "nativeTo" | "source">,
->(skills: ReadonlyArray<S>, copiedPluginIds?: ReadonlySet<string>) {
+export function codexDeliveredSkills<S extends Pick<StoredSkill, "nativeTo" | "source">>(
+  skills: ReadonlyArray<S>,
+  copiedPluginIds?: ReadonlySet<string>,
+) {
   return skills.filter((skill) =>
     skill.source._tag === "plugin"
       ? copiedPluginIds === undefined || copiedPluginIds.has(skill.source.pluginId)

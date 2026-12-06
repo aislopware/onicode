@@ -53,8 +53,5 @@ it.effect("shows a server's sign-in notice and counts it once per run", () => {
       "mcp_upstream.sign_in required",
       "mcp_upstream.sign_in required",
     ]);
-  }).pipe(
-    Effect.provide(layer),
-    Effect.provideService(FeatureMetrics.FeatureMetricSink, sink),
-  );
+  }).pipe(Effect.provide(layer), Effect.provideService(FeatureMetrics.FeatureMetricSink, sink));
 });

@@ -190,7 +190,11 @@ describe("codexSkillRoots", () => {
   it("counts the plugin skills Codex lists, from their folders or from its copies", () => {
     const delivered = (ids?: ReadonlySet<string>) =>
       codexDeliveredSkills(skills, ids).map((entry) => entry.directory);
-    const store = ["/state/skills/deploy", "/state/skills/notes", "/home/user/.claude/skills/review"];
+    const store = [
+      "/state/skills/deploy",
+      "/state/skills/notes",
+      "/home/user/.claude/skills/review",
+    ];
     const lint = "/state/plugins/installed/acme/h1/skills/lint";
     expect(delivered()).toEqual([...store, lint]);
     expect(delivered(new Set(["acme"]))).toEqual([...store, lint]);

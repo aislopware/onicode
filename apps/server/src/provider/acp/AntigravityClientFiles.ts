@@ -12,7 +12,13 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 const CLIENT_FILE_MAX_BYTES = 8 * 1024 * 1024;
 
 /** The on-disk spelling, so a differently cased path cannot pass a case-insensitive volume's roots. */
-const canonicalPath = (path: string) => Effect.tryPromise(() => NodeFSP.realpath(path));
+const canonicalPath = (path: string) =>
+  Effect.promise(() =>
+    NodeFSP.realpath(path).then(
+      (real) => Option.some(real),
+      () => Option.none<string>(),
+    ),
+  );
 
 function isInsideRoot(path: Path.Path, root: string, candidate: string): boolean {
   const relative = path.relative(root, candidate);
@@ -52,7 +58,7 @@ const resolveClientFilePath = Effect.fn("AntigravityClientFiles.resolveClientFil
     const missingSuffix: Array<string> = [];
     let real: string;
     while (true) {
-      const canonical = yield* canonicalPath(candidate).pipe(Effect.option);
+      const canonical = yield* canonicalPath(candidate);
       if (Option.isSome(canonical)) {
         real = path.join(canonical.value, ...missingSuffix);
         break;
@@ -72,7 +78,7 @@ const resolveClientFilePath = Effect.fn("AntigravityClientFiles.resolveClientFil
     const canonicalRoots = (roots: ReadonlyArray<string>) =>
       Effect.forEach(
         roots.filter((root) => path.isAbsolute(root)),
-        (root) => canonicalPath(root).pipe(Effect.orElseSucceed(() => root)),
+        (root) => canonicalPath(root).pipe(Effect.map(Option.getOrElse(() => root))),
       );
     const within = (roots: ReadonlyArray<string>) =>
       roots.some((root) => isInsideRoot(path, root, real));
@@ -151,7 +157,7 @@ export const readAntigravityClientTextFile = Effect.fn("AntigravityClientFiles.r
     ) {
       const sliceRoots = yield* Effect.forEach(
         (input.lineSliceRoots ?? []).filter((root) => input.path.isAbsolute(root)),
-        (root) => canonicalPath(root).pipe(Effect.orElseSucceed(() => root)),
+        (root) => canonicalPath(root).pipe(Effect.map(Option.getOrElse(() => root))),
       );
       if (sliceRoots.some((root) => isInsideRoot(input.path, root, filePath))) {
         return yield* readLineSlice({

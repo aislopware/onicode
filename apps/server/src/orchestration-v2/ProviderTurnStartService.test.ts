@@ -3225,7 +3225,9 @@ effectIt.effect.each([
 
 effectIt.effect("a turn with no instructions to deliver still counts its delivery as none", () =>
   Effect.gen(function* () {
-    const planDelivery = vi.fn(() => Effect.succeed({ plan: { type: "none" as const }, standing: "" }));
+    const planDelivery = vi.fn(() =>
+      Effect.succeed({ plan: { type: "none" as const }, standing: "" }),
+    );
     const deliveries: Array<object> = [];
     const harness = makeLocalCommandHarness({
       text: "fix the bug",

@@ -719,10 +719,7 @@ describe("AntigravityAdapterV2 run_code", () => {
       assert.deepEqual(appended, [CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS]);
       yield* start(["code-mode"]);
       assert.deepEqual(events, ["spawn", "dirs", "spawn"]);
-      assert.strictEqual(
-        appended[1],
-        `${CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS}\n\n${index}`,
-      );
+      assert.strictEqual(appended[1], `${CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS}\n\n${index}`);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });

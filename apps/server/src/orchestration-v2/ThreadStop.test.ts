@@ -2075,10 +2075,7 @@ it.effect("an unanswered Stop is flagged until Force stop ends the run with its 
       "Force stopped by user",
     );
     assert.equal(settled.nodes.find((node) => node.id === execNodeId)?.status, "running");
-    assert.equal(
-      settled.nodes.find((node) => node.id === scriptCard.nodeId)?.status,
-      "waiting",
-    );
+    assert.equal(settled.nodes.find((node) => node.id === scriptCard.nodeId)?.status, "waiting");
     assert.equal(
       settled.turnItems.find((item) => item.id === scriptCard.turnItemId)?.status,
       "waiting",
