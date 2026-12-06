@@ -167,84 +167,82 @@ it.effect("counts a run that could not read the settings as failed", () =>
   ),
 );
 
-it.effect(
-  "knows a saved server by its values and keeps Claude's per-project switch-offs",
-  () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "oni-native-mcp-home-" });
-      const repo = path.join(home, "repo");
-      const later = path.join(home, "later");
-      yield* fs.writeFileString(
-        path.join(home, ".claude.json"),
-        JSON.stringify({
-          mcpServers: {
-            linear: {
-              type: "http",
-              url: "https://mcp.linear.app/mcp",
-              headers: { Authorization: "Bearer lin-secret" },
-            },
-            notes: { command: "notes-mcp" },
+it.effect("knows a saved server by its values and keeps Claude's per-project switch-offs", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "oni-native-mcp-home-" });
+    const repo = path.join(home, "repo");
+    const later = path.join(home, "later");
+    yield* fs.writeFileString(
+      path.join(home, ".claude.json"),
+      JSON.stringify({
+        mcpServers: {
+          linear: {
+            type: "http",
+            url: "https://mcp.linear.app/mcp",
+            headers: { Authorization: "Bearer lin-secret" },
           },
-          projects: {
-            [repo]: {
-              disabledMcpServers: ["notes", "db"],
-              mcpServers: { db: { command: "db-mcp" } },
-            },
-            [later]: { disabledMcpServers: ["notes"] },
-          },
-        }),
-      );
-      const settings = yield* ServerSettings.ServerSettingsService;
-
-      const first = yield* importRun(home, new Map([[repo, projectId]]));
-      // Saved settings come back with the stored secret filled in and marked as stored.
-      assert.deepEqual(first.environment, ["notes"]);
-      const saved = yield* settings.getSettings;
-      assert.deepEqual(saved.projectSettingsOverrides[projectId]?.mcpServers, {
-        notes: { enabled: false },
-        db: {
-          enabled: false,
-          transport: { type: "stdio", command: "db-mcp", args: [], env: [] },
+          notes: { command: "notes-mcp" },
         },
-      });
+        projects: {
+          [repo]: {
+            disabledMcpServers: ["notes", "db"],
+            mcpServers: { db: { command: "db-mcp" } },
+          },
+          [later]: { disabledMcpServers: ["notes"] },
+        },
+      }),
+    );
+    const settings = yield* ServerSettings.ServerSettingsService;
 
-      // A project made later gets the switch-off too, once.
-      const laterId = ProjectId.make("project:native-mcp-later");
-      const roots = new Map([
-        [repo, projectId],
-        [later, laterId],
-      ]);
-      const second = yield* importRun(home, roots);
-      assert.deepEqual(second.projects, [{ projectId: laterId, name: "notes" }]);
-      yield* settings.updateProjectMcpServer(laterId, McpServerName.make("notes"), null);
-      assert.deepEqual(yield* importRun(home, roots), { environment: [], projects: [] });
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          ServerSettings.ServerSettingsService.layerTest({
-            mcpServers: {
-              "my-linear": {
-                enabled: true,
-                transport: {
-                  type: "http",
-                  url: "https://mcp.linear.app/mcp",
-                  headers: [
-                    {
-                      name: "Authorization",
-                      value: "Bearer lin-secret",
-                      sensitive: true,
-                      valueRedacted: true,
-                    },
-                  ],
-                },
+    const first = yield* importRun(home, new Map([[repo, projectId]]));
+    // Saved settings come back with the stored secret filled in and marked as stored.
+    assert.deepEqual(first.environment, ["notes"]);
+    const saved = yield* settings.getSettings;
+    assert.deepEqual(saved.projectSettingsOverrides[projectId]?.mcpServers, {
+      notes: { enabled: false },
+      db: {
+        enabled: false,
+        transport: { type: "stdio", command: "db-mcp", args: [], env: [] },
+      },
+    });
+
+    // A project made later gets the switch-off too, once.
+    const laterId = ProjectId.make("project:native-mcp-later");
+    const roots = new Map([
+      [repo, projectId],
+      [later, laterId],
+    ]);
+    const second = yield* importRun(home, roots);
+    assert.deepEqual(second.projects, [{ projectId: laterId, name: "notes" }]);
+    yield* settings.updateProjectMcpServer(laterId, McpServerName.make("notes"), null);
+    assert.deepEqual(yield* importRun(home, roots), { environment: [], projects: [] });
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        ServerSettings.ServerSettingsService.layerTest({
+          mcpServers: {
+            "my-linear": {
+              enabled: true,
+              transport: {
+                type: "http",
+                url: "https://mcp.linear.app/mcp",
+                headers: [
+                  {
+                    name: "Authorization",
+                    value: "Bearer lin-secret",
+                    sensitive: true,
+                    valueRedacted: true,
+                  },
+                ],
               },
             },
-          }),
-          ServerConfig.layerTest(process.cwd(), { prefix: "oni-native-mcp-" }),
-        ).pipe(Layer.provideMerge(NodeServices.layer)),
-      ),
+          },
+        }),
+        ServerConfig.layerTest(process.cwd(), { prefix: "oni-native-mcp-" }),
+      ).pipe(Layer.provideMerge(NodeServices.layer)),
     ),
+  ),
 );

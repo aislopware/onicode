@@ -765,8 +765,8 @@ function McpServerRow(props: {
       {server.fullAccessOnly === true ? (
         <p className="text-xs text-muted-foreground">
           <T>
-            It runs a file in this project, which can change without the entry changing, so
-            only Full access threads start it.
+            It runs a file in this project, which can change without the entry changing, so only
+            Full access threads start it.
           </T>
         </p>
       ) : server.missingVariables !== undefined || server.error ? (

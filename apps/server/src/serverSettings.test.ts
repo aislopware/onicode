@@ -346,22 +346,27 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
-  it.effect("reads the old Labs code-mode and MCP gateway switches as on, saved off or set off", () =>
-    Effect.gen(function* () {
-      const config = yield* ServerConfig.ServerConfig;
-      const fs = yield* FileSystem.FileSystem;
-      const service = yield* ServerSettingsModule.ServerSettingsService;
-      yield* fs.writeFileString(
-        config.settingsPath,
-        `{ "codeMode": false, "mcpGatewayEnabled": false }`,
-      );
-      const saved = yield* service.getSettings;
-      assert.isTrue(saved.codeMode);
-      assert.isTrue(saved.mcpGatewayEnabled);
-      const updated = yield* service.updateSettings({ codeMode: false, mcpGatewayEnabled: false });
-      assert.isTrue(updated.codeMode);
-      assert.isTrue(updated.mcpGatewayEnabled);
-    }).pipe(Effect.provide(layerServerSettings())),
+  it.effect(
+    "reads the old Labs code-mode and MCP gateway switches as on, saved off or set off",
+    () =>
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        yield* fs.writeFileString(
+          config.settingsPath,
+          `{ "codeMode": false, "mcpGatewayEnabled": false }`,
+        );
+        const saved = yield* service.getSettings;
+        assert.isTrue(saved.codeMode);
+        assert.isTrue(saved.mcpGatewayEnabled);
+        const updated = yield* service.updateSettings({
+          codeMode: false,
+          mcpGatewayEnabled: false,
+        });
+        assert.isTrue(updated.codeMode);
+        assert.isTrue(updated.mcpGatewayEnabled);
+      }).pipe(Effect.provide(layerServerSettings())),
   );
 
   it.effect("tells clients it reads idle compaction modes before any settings are saved", () =>

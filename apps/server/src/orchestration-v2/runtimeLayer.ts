@@ -522,9 +522,7 @@ export const layerProduction = Layer.mergeAll(
   layerProviderContinuationWorkerProvided,
   layerAgentSessionScannerProvided,
   layerAgentSessionImporterProvided,
-  NativeMcpImport.layerStartup.pipe(
-    Layer.provide(Layer.merge(NativeMcpImport.layer, layerOrchestratorProvided)),
-  ),
+  NativeMcpImport.layerStartup.pipe(Layer.provide(NativeMcpImport.layer)),
   // Terminal launch restores through it, so turn start still runs setup.
   layerThreadWorktreeRestoreProvided,
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),

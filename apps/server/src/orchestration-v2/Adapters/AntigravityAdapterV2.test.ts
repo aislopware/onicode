@@ -297,7 +297,9 @@ describe("AntigravityAdapterV2 reads outside the thread's folders", () => {
           random: undefined as never,
           fileSystem: undefined as never,
           path: undefined as never,
-          host: { paths: { stateDir, attachmentsDir: path.join(stateDir, "attachments") } } as never,
+          host: {
+            paths: { stateDir, attachmentsDir: path.join(stateDir, "attachments") },
+          } as never,
           selfInvocation: undefined as never,
           makeRuntime: () => Effect.die("not spawned in this test"),
           withProcess: (_stop, task) => task,

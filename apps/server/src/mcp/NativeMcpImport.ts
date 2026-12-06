@@ -22,7 +22,7 @@ import * as Stream from "effect/Stream";
 import { canonicalJson } from "../codeMode/codeModeHash.ts";
 import * as ServerConfig from "../config.ts";
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
-import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
@@ -250,7 +250,7 @@ export const layer = Layer.effect(NativeMcpImport, make);
 export const layerStartup = Layer.effectDiscard(
   Effect.gen(function* () {
     const importer = yield* NativeMcpImport;
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const events = yield* OrchestrationEventStore.OrchestrationEventStore;
     const run = importer.run.pipe(
       Effect.tap(({ environment, projects }) =>
         environment.length + projects.length === 0
@@ -263,8 +263,13 @@ export const layerStartup = Layer.effectDiscard(
     );
     yield* forkParked(run);
     yield* forkParked(
-      Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
-        event.type === "project.created" ? run : Effect.void,
+      Stream.runForEach(
+        Stream.unwrap(
+          Effect.map(events.latestApplicationSequence, (afterSequence) =>
+            events.streamApplicationEvents({ afterSequence }),
+          ),
+        ),
+        (stored) => (!("event" in stored) && stored.type === "project.created" ? run : Effect.void),
       ).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("Stopped copying MCP servers for new projects.", { cause }),

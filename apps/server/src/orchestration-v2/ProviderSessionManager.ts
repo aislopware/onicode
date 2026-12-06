@@ -748,10 +748,13 @@ export const layerWithOptions = (
         (effect, threadId, _providerInstanceId, tools) =>
           effect.pipe(
             Effect.catchCause((cause) =>
-              Effect.logWarning("Left the thread's stdio MCP servers out: its tool policy failed.", {
-                threadId,
-                cause,
-              }).pipe(
+              Effect.logWarning(
+                "Left the thread's stdio MCP servers out: its tool policy failed.",
+                {
+                  threadId,
+                  cause,
+                },
+              ).pipe(
                 Effect.as(
                   agentTools(
                     tools.servers.filter((server) => server.transport.type !== "stdio"),

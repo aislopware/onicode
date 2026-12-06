@@ -422,6 +422,8 @@ it.effect("lists, calls and reads through the newest version a server speaks", (
       "mcp_upstream.connect transport=http outcome=ok",
       "mcp_upstream.call transport=http outcome=ok",
       "mcp_upstream.call.duration transport=http outcome=ok",
+      // The second thread's prime warms its own session.
+      "mcp_upstream.connect transport=http outcome=ok",
       "mcp_upstream.connect transport=http outcome=failed errorTag=HttpError",
     ]);
     yield* pool.forgetThread(other);

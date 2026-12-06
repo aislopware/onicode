@@ -173,16 +173,14 @@ const make = Effect.gen(function* () {
           tools: [],
           missingVariables: left.missingVariables,
         })),
-        ...fullAccessOnly.map(
-          (name): ProviderMcpServer => ({
-            name,
-            status: "disabled",
-            error:
-              "It runs a file in this project, which can change without the entry changing, so only Full access threads start it.",
-            tools: [],
-            fullAccessOnly: true,
-          }),
-        ),
+        ...fullAccessOnly.map((name): ProviderMcpServer => ({
+          name,
+          status: "disabled",
+          error:
+            "It runs a file in this project, which can change without the entry changing, so only Full access threads start it.",
+          tools: [],
+          fullAccessOnly: true,
+        })),
         ...hub,
       ].map((server): ProviderMcpServer =>
         allowed.has(server.name) ? { ...server, allowedInThread: true as const } : server,

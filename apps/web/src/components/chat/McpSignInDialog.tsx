@@ -127,22 +127,22 @@ export function useMcpSignInDialog(options: {
     }
     const current = attempt.current;
     relaying.current = page;
-    try {
-      const callback = await receive(page);
-      if (current !== attempt.current) return;
-      setCallbackUrl(callback);
-      await finish(page, callback);
-    } catch (error) {
-      if (current !== attempt.current) return;
-      // The port may be taken, or the browser is on another device: pasting still works.
-      toastManager.add({
-        type: "warning",
-        title: gt`Paste the address your browser opened to finish`,
-        description: error instanceof Error ? error.message : undefined,
+    await receive(page)
+      .then(async (callback) => {
+        if (current !== attempt.current) return;
+        setCallbackUrl(callback);
+        await finish(page, callback);
+      })
+      .catch((error: unknown) => {
+        if (current !== attempt.current) return;
+        // The port may be taken, or the browser is on another device: pasting still works.
+        toastManager.add({
+          type: "warning",
+          title: gt`Paste the address your browser opened to finish`,
+          description: error instanceof Error ? error.message : undefined,
+        });
       });
-    } finally {
-      if (relaying.current === page) relaying.current = null;
-    }
+    if (relaying.current === page) relaying.current = null;
   };
 
   const dialog = (

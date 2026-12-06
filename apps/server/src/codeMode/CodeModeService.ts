@@ -834,33 +834,31 @@ const make = Effect.gen(function* () {
       ...(entry.provider === "generic" ? { detachAt: arrivedAt + GENERIC_FOREGROUND_MS } : {}),
       scheduledTaskId: entry.scheduledTaskId,
       threadClosed: threadClosedFrom(projection, ctx.threadId, ctx.runId),
-      exec: Effect.andThen(
-        generic?.ask ?? Effect.void,
+      exec: Effect.gen(function* () {
+        if (generic?.ask !== undefined) yield* generic.ask;
         // Read when the VM starts: a card answered after a detach runs against the background wall.
-        Effect.suspend(() =>
-          workers.exec({
-            ctx,
-            source: expanded.manifest.source,
-            hardEndAt: ctx.isBackground() ? arrivedAt + BACKGROUND_WALL_MS : hardEndAt,
-            state: {
-              modules: [
-                ...Object.entries(loaded?.modules ?? {}).map(([name, source]) => ({
-                  name,
-                  source,
-                })),
-                ...(built.threadModule === undefined
-                  ? []
-                  : [{ name: THREAD_MODULE, source: built.threadModule }]),
-              ],
-              hydrated: hydration.values.map((value) => ({
-                name: value.name,
-                text: textDecoder.decode(value.bytes),
+        return yield* workers.exec({
+          ctx,
+          source: expanded.manifest.source,
+          hardEndAt: ctx.isBackground() ? arrivedAt + BACKGROUND_WALL_MS : hardEndAt,
+          state: {
+            modules: [
+              ...Object.entries(loaded?.modules ?? {}).map(([name, source]) => ({
+                name,
+                source,
               })),
-              onCapture,
-            },
-          }),
-        ),
-      ),
+              ...(built.threadModule === undefined
+                ? []
+                : [{ name: THREAD_MODULE, source: built.threadModule }]),
+            ],
+            hydrated: hydration.values.map((value) => ({
+              name: value.name,
+              text: textDecoder.decode(value.bytes),
+            })),
+            onCapture,
+          },
+        });
+      }),
       reply: (exit) =>
         replyFor(
           ctx,
