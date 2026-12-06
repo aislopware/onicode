@@ -188,7 +188,7 @@ const make = Effect.gen(function* () {
           return Effect.fail(failure.error);
         }
         if (Cause.hasInterrupts(cause)) return Effect.failCause(cause);
-        return Effect.logError("code mode op defect", { cause: Cause.pretty(cause) }).pipe(
+        return Effect.logError("code mode op defect", { cause }).pipe(
           Effect.andThen(Effect.fail(oniError("internal", "The call failed unexpectedly."))),
         );
       }),
