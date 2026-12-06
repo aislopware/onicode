@@ -7255,6 +7255,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-claude-cm-" });
         const stops: Array<string> = [];
         const allowed: Array<string> = [];
+        const liveModes: Array<string> = [];
         const hub = yield* HubExecControl.HubExecControl;
         const codeMode: ClaudeCodeMode.ClaudeCodeMode = {
           supported: Effect.succeed(true),
@@ -7264,6 +7265,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               Effect.sync(() => void allowed.push(...(decision.offerServers ?? []))),
             decide: (input) =>
               boundary.decide(input).pipe(
+                Effect.tap(() => Effect.sync(() => void liveModes.push(input.liveMode))),
                 Effect.map((decision): CodeModeBoundary.BoundaryDecision =>
                   forced.ask
                     ? {
@@ -7297,7 +7299,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             cleanupThread: () => Effect.void,
           },
         };
-        return { codeMode, root, stops, allowed };
+        return { codeMode, root, stops, allowed, liveModes };
       });
 
     const openCodeModeTurn = Effect.fn("openCodeModeTurn")(function* (input: {
@@ -7370,7 +7372,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       "launches with the run_code guard, every other Onicode tool named, and read-only dirs",
       () =>
         Effect.gen(function* () {
-          const { codeMode, root } = yield* makeCodeMode({ ask: false });
+          const { codeMode, root, liveModes } = yield* makeCodeMode({ ask: false });
           const rulesRead = { count: 0 };
           const { harness, opened } = yield* openCodeModeTurn({ codeMode, rulesRead });
           const [guard] = opened.hooks?.PreToolUse ?? [];
@@ -7415,6 +7417,34 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           });
           const grant = yield* grantFor(codeMode, harness.threadId, "toolu_guard");
           assert.strictEqual(grant?.source, "parity");
+
+          // A hook input without the mode decides under the session's live one, not the launch's.
+          yield* harness.offerAndWait(
+            claudeSdkFrame({
+              type: "system",
+              subtype: "status",
+              status: null,
+              permissionMode: "acceptEdits",
+              uuid: "code-mode-live-mode",
+              session_id: WAKE_NATIVE_SESSION,
+            }),
+          );
+          yield* Effect.promise(() =>
+            guard!.hooks[0]!(
+              {
+                hook_event_name: "PreToolUse",
+                tool_name: ClaudeCodeMode.CLAUDE_RUN_CODE_TOOL,
+                tool_input: { code: READ },
+                tool_use_id: "toolu_guard_live",
+                session_id: WAKE_NATIVE_SESSION,
+                transcript_path: "/transcript.jsonl",
+                cwd: "/workspace",
+              },
+              "toolu_guard_live",
+              { signal: new AbortController().signal },
+            ),
+          );
+          assert.deepEqual(liveModes, ["default", "acceptEdits"]);
         }).pipe(Effect.scoped, Effect.provide(codeModeLayers)),
     );
 

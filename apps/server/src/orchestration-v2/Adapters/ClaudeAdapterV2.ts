@@ -15607,7 +15607,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   threadId,
                   policy:
                     (yield* Ref.get(activeTurn))?.input.runtimePolicy ?? turnInput.runtimePolicy,
-                  liveMode: hookInput.permission_mode ?? queryPolicy.permissionMode,
+                  liveMode:
+                    hookInput.permission_mode ??
+                    (yield* Ref.get(queryContext))?.permissionMode ??
+                    queryPolicy.permissionMode,
                   toolInput: hookInput.tool_input,
                   toolUseId: hookInput.tool_use_id ?? toolUseID ?? "",
                   agentId: hookInput.agent_id,
