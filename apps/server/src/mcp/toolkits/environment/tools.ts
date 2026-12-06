@@ -7,6 +7,7 @@ import {
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
   ProjectId,
+  RepositoryMcpServer,
   ServerSettings,
   SecretRef,
   ServerSettingsPatch,
@@ -19,6 +20,7 @@ import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as RepositoryMcpServers from "../../RepositoryMcpServers.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
@@ -121,20 +123,29 @@ const mcpServerFields = <Value extends Schema.Top>(value: Value) =>
 const McpServerRead = Schema.Struct({
   ...mcpServerFields(McpValueRead).fields,
   missingVariables: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** The `.mcp.json` name it was trusted from. */
+  repository: Schema.optionalKey(Schema.String),
 });
 const mcpShared = {
   ...shared,
   dependencies: [...shared.dependencies, SecretRequests.SecretRequests, Project.ProjectService],
 };
-const McpServersReadTool = Tool.make("oni_mcp_servers_read", {
+const repositoryShared = {
   ...mcpShared,
+  dependencies: [...mcpShared.dependencies, RepositoryMcpServers.RepositoryMcpServers],
+};
+const McpServersReadTool = Tool.make("oni_mcp_servers_read", {
+  ...repositoryShared,
   description:
-    "List the MCP servers this environment gives agents, or with `projectId` that project's own entries. A secret shows as `{ stored }`. `missingVariables`: unset, so sessions leave the server out.",
+    "List the MCP servers this environment gives agents, or with `projectId` that project's own entries plus `suggested`: the servers its `.mcp.json` names, which never run until trusted. A secret shows as `{ stored }`. `missingVariables`: unset, so sessions leave the server out.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
   }),
-  success: Schema.Struct({ servers: Schema.Record(McpServerName, McpServerRead) }),
+  success: Schema.Struct({
+    servers: Schema.Record(McpServerName, McpServerRead),
+    suggested: Schema.optionalKey(Schema.Array(RepositoryMcpServer)),
+  }),
 })
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
@@ -150,9 +161,22 @@ const McpServerUpdateTool = Tool.make("oni_mcp_server_update", {
   }),
   success: Schema.Struct({ servers: Schema.Record(McpServerName, McpServerRead) }),
 }).annotate(Tool.Destructive, true);
+const McpRepositoryServerTrustTool = Tool.make("oni_mcp_repository_server_trust", {
+  ...repositoryShared,
+  description:
+    "Trust a server the project's `.mcp.json` names (from `suggested`), copying that entry into the project's servers; `sha256: null` removes the copy. Live full-access or default caller only. Send the `sha256` you reviewed: a file edited since is refused. One that `runsWorkspaceFile` starts only in Full access threads.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    projectId: ProjectId,
+    name: TrimmedNonEmptyString,
+    sha256: Schema.NullOr(TrimmedNonEmptyString),
+  }),
+  success: Schema.Struct({ servers: Schema.Record(McpServerName, McpServerRead) }),
+}).annotate(Tool.Destructive, true);
 export const EnvironmentToolkit = Toolkit.make(
   EnvironmentReadTool,
   EnvironmentPreferencesTool,
   McpServersReadTool,
   McpServerUpdateTool,
+  McpRepositoryServerTrustTool,
 );

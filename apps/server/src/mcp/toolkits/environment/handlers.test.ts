@@ -6,6 +6,7 @@ import {
   type Project,
   ProjectId,
   ProviderInstanceId,
+  RepositoryMcpServerError,
   SecretRef,
   type ServerSettingsPatch,
   ThreadId,
@@ -25,6 +26,7 @@ import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandE
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
 import * as Projects from "../../../project/ProjectService.ts";
+import * as RepositoryMcpServers from "../../RepositoryMcpServers.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -43,6 +45,7 @@ const layerEnvironment = (overrides: {
   readonly updateProjectMcpServer?: Settings.ServerSettingsService["Service"]["updateProjectMcpServer"];
   readonly consumeSecret?: SecretRequests.SecretRequests["Service"]["consume"];
   readonly settings?: typeof DEFAULT_SERVER_SETTINGS;
+  readonly repository?: Partial<RepositoryMcpServers.RepositoryMcpServers["Service"]>;
 }) =>
   Layer.mergeAll(
     ThreadCommandExecutor.layer,
@@ -89,9 +92,10 @@ const layerEnvironment = (overrides: {
     Layer.mock(Projects.ProjectService)({
       getById: (id) =>
         id === projectId
-          ? Effect.succeedSome({ id: projectId } as unknown as Project)
+          ? Effect.succeedSome({ id: projectId, workspaceRoot: "/repo" } as unknown as Project)
           : Effect.succeedNone,
     }),
+    Layer.mock(RepositoryMcpServers.RepositoryMcpServers)(overrides.repository ?? {}),
     Layer.mock(SecretRequests.SecretRequests)(
       overrides.consumeSecret === undefined ? {} : { consume: overrides.consumeSecret },
     ),
@@ -405,6 +409,7 @@ it.effect(
         url: "https://mcp.linear.app/mcp",
         headers: [{ name: "Authorization", value: "Bearer lin-secret", sensitive: true }],
       },
+      repository: { name: "linear", sha256: "abc" },
     };
     const docs = {
       enabled: false,
@@ -468,6 +473,7 @@ it.effect(
             enabled: true,
             url: "https://mcp.linear.app/mcp",
             headers: { Authorization: { stored: true } },
+            repository: "linear",
           },
           docs: { enabled: false },
         },
@@ -510,6 +516,83 @@ it.effect(
                   saved.push(patch);
                   return DEFAULT_SERVER_SETTINGS;
                 }),
+            }),
+          ),
+        ),
+      ),
+    );
+  },
+);
+
+it.effect(
+  "oni_mcp_servers_read lists a project's repository suggestions, which oni_mcp_repository_server_trust trusts",
+  () => {
+    const trusted: unknown[] = [];
+    const suggestion = {
+      name: "db",
+      savedAs: "db",
+      summary: "node ./scripts/db.js",
+      variables: [],
+      sha256: "f00",
+      state: "suggested" as const,
+      runsWorkspaceFile: true,
+    };
+    const docs = {
+      enabled: true,
+      transport: { type: "stdio" as const, command: "node", args: ["./scripts/db.js"], env: [] },
+      repository: { name: "db", sha256: "f00" },
+    };
+    return Effect.gen(function* () {
+      const toolkit = yield* EnvironmentToolkit;
+      const read = yield* toolkit
+        .handle("oni_mcp_servers_read", { projectId })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      const trust = yield* toolkit
+        .handle("oni_mcp_repository_server_trust", { projectId, name: "db", sha256: "f00" })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      const stale = yield* toolkit
+        .handle("oni_mcp_repository_server_trust", { projectId, name: "db", sha256: "old" })
+        .pipe(Stream.unwrap, Stream.runCollect);
+
+      expect(read.at(-1)?.result).toEqual({ servers: {}, suggested: [suggestion] });
+      expect(trust.at(-1)?.result).toEqual({
+        servers: {
+          db: {
+            enabled: true,
+            command: "node",
+            args: ["./scripts/db.js"],
+            env: {},
+            repository: "db",
+          },
+        },
+      });
+      expect(stale.at(-1)?.result).toMatchObject({ code: "conflict" });
+      expect(trusted).toEqual([
+        [{ projectId, name: "db", sha256: "f00" }, "/repo"],
+        [{ projectId, name: "db", sha256: "old" }, "/repo"],
+      ]);
+    }).pipe(
+      Effect.provideService(HostProcess.Environment, {}),
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+          Layer.provideMerge(
+            layerEnvironment({
+              getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+              repository: {
+                list: () => Effect.succeed({ found: true, servers: [suggestion] }),
+                trust: (input, root) =>
+                  Effect.suspend(() => {
+                    trusted.push([input, root]);
+                    return input.sha256 === "f00"
+                      ? Effect.succeed({
+                          ...DEFAULT_SERVER_SETTINGS,
+                          projectSettingsOverrides: { [projectId]: { mcpServers: { db: docs } } },
+                        })
+                      : Effect.fail(
+                          new RepositoryMcpServerError({ message: "db changed.", changed: true }),
+                        );
+                  }),
+              },
             }),
           ),
         ),

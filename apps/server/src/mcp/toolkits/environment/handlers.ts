@@ -4,6 +4,7 @@ import {
   type McpServerVariable,
   OrchestratorMcpFailure,
   type ProjectId,
+  type RepositoryMcpServerError,
   type SecretRef,
   type ServerSettings,
 } from "@onicode/contracts";
@@ -16,6 +17,7 @@ import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
 import * as Project from "../../../project/ProjectService.ts";
+import * as RepositoryMcpServers from "../../RepositoryMcpServers.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -70,41 +72,50 @@ const mcpServersView = Effect.fn("EnvironmentToolkit.mcpServersView")(function* 
         variable.sensitive ? { stored: variable.value !== "" } : variable.value,
       ]),
     );
+  const repository = (entry: McpServerEntry) =>
+    "repository" in entry && entry.repository !== undefined
+      ? { repository: entry.repository.name }
+      : {};
   return {
     servers: Object.fromEntries(
-      Object.entries(servers).map(([name, { enabled, transport }]) => [
-        name,
-        transport === undefined
-          ? { enabled }
-          : transport.type === "stdio"
-            ? {
-                enabled,
-                command: transport.command,
-                args: transport.args,
-                env: values(transport.env),
-                ...missing(name),
-              }
-            : {
-                enabled,
-                url: transport.url,
-                headers: values(transport.headers),
-                ...missing(name),
-                ...(transport.oauth === undefined
-                  ? {}
-                  : {
-                      oauth: {
-                        clientId: transport.oauth.clientId,
-                        ...(transport.oauth.clientSecret === undefined
-                          ? {}
-                          : {
-                              clientSecret: transport.oauth.clientSecret.sensitive
-                                ? { stored: transport.oauth.clientSecret.value !== "" }
-                                : transport.oauth.clientSecret.value,
-                            }),
-                      },
-                    }),
-              },
-      ]),
+      Object.entries(servers).map(([name, entry]) => {
+        const { enabled, transport } = entry;
+        return [
+          name,
+          transport === undefined
+            ? { enabled, ...repository(entry) }
+            : transport.type === "stdio"
+              ? {
+                  enabled,
+                  command: transport.command,
+                  args: transport.args,
+                  env: values(transport.env),
+                  ...missing(name),
+                  ...repository(entry),
+                }
+              : {
+                  enabled,
+                  url: transport.url,
+                  headers: values(transport.headers),
+                  ...missing(name),
+                  ...repository(entry),
+                  ...(transport.oauth === undefined
+                    ? {}
+                    : {
+                        oauth: {
+                          clientId: transport.oauth.clientId,
+                          ...(transport.oauth.clientSecret === undefined
+                            ? {}
+                            : {
+                                clientSecret: transport.oauth.clientSecret.sensitive
+                                  ? { stored: transport.oauth.clientSecret.value !== "" }
+                                  : transport.oauth.clientSecret.value,
+                              }),
+                        },
+                      }),
+                },
+        ];
+      }),
     ),
   };
 });
@@ -301,7 +312,11 @@ const projectServerEntry = Effect.fn("EnvironmentToolkit.projectServerEntry")(fu
     server.url !== undefined ||
     existing?.transport !== undefined
   ) {
-    return yield* mcpServerConfig(server, existing, projectId);
+    const config: McpServerProjectOverride = yield* mcpServerConfig(server, existing, projectId);
+    // A switch keeps a trusted repository copy's pin; a new transport makes the entry the caller's.
+    return existing?.repository !== undefined && config.transport === existing.transport
+      ? { ...config, repository: existing.repository }
+      : config;
   }
   if (
     server.args !== undefined ||
@@ -327,7 +342,14 @@ const requireProject = Effect.fn("EnvironmentToolkit.requireProject")(function* 
   const projects = yield* Project.ProjectService;
   const project = yield* projects.getById(projectId).pipe(Effect.mapError(unavailable));
   if (Option.isNone(project)) return yield* missing("The project was not found.");
+  return project.value;
 });
+
+const repositoryFailure = (error: RepositoryMcpServerError) =>
+  new OrchestratorMcpFailure({
+    code: error.changed === true ? "conflict" : "orchestration_error",
+    message: error.message,
+  });
 
 const GB = 1e9;
 const gigabytes = (bytes: number) => Math.round((bytes / GB) * 10) / 10;
@@ -404,8 +426,14 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
       const { settings } = yield* access;
       const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
       if (projectId === undefined) return yield* mcpServersView(current.mcpServers);
-      yield* requireProject(projectId);
-      return yield* mcpServersView(current.projectSettingsOverrides[projectId]?.mcpServers ?? {});
+      const project = yield* requireProject(projectId);
+      const view = yield* mcpServersView(
+        current.projectSettingsOverrides[projectId]?.mcpServers ?? {},
+      );
+      const suggested = yield* (yield* RepositoryMcpServers.RepositoryMcpServers)
+        .list(projectId, project.workspaceRoot)
+        .pipe(Effect.mapError(repositoryFailure));
+      return suggested.servers.length === 0 ? view : { ...view, suggested: suggested.servers };
     }),
   ),
   oni_mcp_server_update: McpToolAccess.writesEnvironment(({ projectId, name, server }, check) =>
@@ -451,5 +479,24 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         ? update
         : executor.withLock(scope.thread.threadId, update);
     }),
+  ),
+  oni_mcp_repository_server_trust: McpToolAccess.writesEnvironment(
+    ({ projectId, name, sha256 }, check) =>
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+        const repository = yield* RepositoryMcpServers.RepositoryMcpServers;
+        const update = Effect.gen(function* () {
+          yield* check;
+          const project = yield* requireProject(projectId);
+          const saved = yield* repository
+            .trust({ projectId, name, sha256 }, project.workspaceRoot)
+            .pipe(Effect.mapError(repositoryFailure));
+          return yield* mcpServersView(saved.projectSettingsOverrides[projectId]?.mcpServers ?? {});
+        });
+        return yield* scope.thread === undefined
+          ? update
+          : executor.withLock(scope.thread.threadId, update);
+      }),
   ),
 });

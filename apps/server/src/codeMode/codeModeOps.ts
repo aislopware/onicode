@@ -288,6 +288,7 @@ const ROW_INPUTS: ReadonlyArray<CodeModeOpRowInput> = [
     docsSchema: withRequiredField("server"),
   }),
   write("oni.mcpServers.remove", "oni_mcp_server_update", "none", { fixed: { server: null } }),
+  write("oni.mcpServers.trustRepository", "oni_mcp_repository_server_trust", "none"),
   read("oni.theme.read", "oni_theme_read", "none", { omitResult: ["guide"] }),
   write("oni.theme.set", "oni_theme_set", "none"),
   // Worktrees
