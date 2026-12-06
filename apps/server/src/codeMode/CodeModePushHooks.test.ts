@@ -105,7 +105,7 @@ const claudeCodeMode = Effect.gen(function* () {
     boundary,
     grants,
     hub: {} as HubExecControl["Service"],
-    rules: { get: () => [] } as unknown as ClaudeRuleCache["Service"],
+    rules: { get: () => [], managedOnly: () => false } as unknown as ClaudeRuleCache["Service"],
     dirs: {} as CodeModeDirs["Service"],
   } satisfies ClaudeCodeMode;
 });
