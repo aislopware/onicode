@@ -351,6 +351,17 @@ const rowsDigest = (sha: string): RunCodeResolved => ({
   hydrated: [{ name: "rows", kind: "value", sha }],
 });
 
+it.each([
+  ["oni.threads.read", "threads"],
+  ["browser.page.click", "browser"],
+  ["device.command.home", "device"],
+  ["computer.tools.screenshot", "computer"],
+  ["mcp.linear.list_issues", "mcp"],
+  ["oni", undefined],
+])("op %s counts under namespace %s", (op, namespace) => {
+  assert.strictEqual(CodeModeService.opNamespace(op), namespace);
+});
+
 describe("CodeModeService.run", () => {
   it.effect(
     "saved values hydrate, the run commits its finals and the envelope reports both",

@@ -75,6 +75,7 @@ import { BACKGROUND_WALL_MS, CodeModeWorkers, VM_WALL_MS } from "./CodeModeWorke
 import { HubApprovalRegistry, type ScriptCardAnswer } from "./HubApprovalRegistry.ts";
 import { scriptCardAnswered, scriptCardAsked } from "./scriptCardMetrics.ts";
 import { HubExecControl, threadClosedFrom } from "./HubExecControl.ts";
+import { UI_SURFACES } from "./UiSurfaceSpec.ts";
 
 /** Design §3: queueing and the pre-VM questions count against this, the VM gets at most 60 min of it. */
 const HARD_END_MS = 64 * 60 * 1000;
@@ -200,9 +201,13 @@ const runCodeOutcome = (
 
 const isOniErrorReason = Schema.is(OniErrorReason);
 
-const opNamespace = (op: string): string | undefined => {
+const UI_ROOTS: ReadonlySet<string> = new Set(UI_SURFACES.map((surface) => surface.root));
+
+/** The `code_mode.op` namespace: `oni.<namespace>`, a UI surface's root, or `mcp`. */
+export const opNamespace = (op: string): string | undefined => {
   if (isUpstreamName(op)) return "mcp";
   const [head, namespace] = op.split(".", 3);
+  if (head !== undefined && UI_ROOTS.has(head)) return head;
   return head === "oni" && namespace !== undefined && namespace !== "" ? namespace : undefined;
 };
 
