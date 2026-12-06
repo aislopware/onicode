@@ -199,6 +199,34 @@ describe("ObuDataSessions", () => {
       ),
   );
 
+  it.effect("a second key or a release while a child starts waits for it, then replaces it", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { sessions, children } = yield* setup(() => Effect.succeed({ result: {} }));
+        const personal: ObuDataSessions.ObuDataKey = {
+          threadId,
+          target: "personal",
+          port: 9222,
+          panelSession: "",
+        };
+        const acquired = (key: ObuDataSessions.ObuDataKey) =>
+          Effect.exit(Effect.scoped(sessions.acquire(key, spec)));
+        const [first, second] = yield* Effect.all([acquired(isolated), acquired(personal)], {
+          concurrency: "unbounded",
+        });
+        const [third] = yield* Effect.all([acquired(isolated), sessions.release(threadId)], {
+          concurrency: "unbounded",
+        });
+        assert.deepStrictEqual(
+          [first, second, third].map((exit) => exit._tag),
+          ["Success", "Success", "Success"],
+        );
+        assert.strictEqual(children.length, 3);
+        for (const child of children) assert.isTrue(yield* Deferred.isDone(child.exited));
+      }),
+    ),
+  );
+
   it.effect("release ends the thread's child", () =>
     Effect.scoped(
       Effect.gen(function* () {
