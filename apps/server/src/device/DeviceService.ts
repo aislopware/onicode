@@ -1207,13 +1207,20 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     "DeviceService.locateSession",
   )(function* (input) {
     const { state } = yield* SynchronizedRef.get(stateRef);
-    return yield* locate(
-      state,
-      input,
-      state.sessions.filter(
-        (session) => session.threadId === input.threadId && session.deviceId === input.deviceId,
+    const sessions = state.sessions.filter((session) => session.threadId === input.threadId);
+    const byId = sessions.filter((session) => session.deviceId === input.deviceId);
+    // An AVD opens by its name and boots under a serial (`emulator-5554`); the name still finds it.
+    const byAvdName = sessions.filter((session) =>
+      state.devices.some(
+        (device) =>
+          device.hostId === session.hostId &&
+          device.id === session.deviceId &&
+          device.platform === "android" &&
+          !device.physical &&
+          device.name === input.deviceId,
       ),
     );
+    return yield* locate(state, input, byId.length > 0 ? byId : byAvdName);
   });
 
   /** The daemon that reaches a device, before any CLI config is written for it. */

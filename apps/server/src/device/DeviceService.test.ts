@@ -2457,14 +2457,16 @@ describe("locating a device id across hosts", () => {
   const threadId = ThreadId.make("thread-locate");
   const thisMachine = { id: LOCAL_DEVICE_HOST_ID, label: "This machine" };
   const macMini = { id: "mac-mini", label: "Mac Mini" };
+  const isAndroid = (id: string) => id.startsWith("Pixel") || id.startsWith("emulator-");
   const listingHost = (
     host: { readonly id: string; readonly label: string },
     ids: ReadonlyArray<string>,
   ): DeviceHost.DeviceHost["Service"] => {
     const devices = ids.map((id) => ({
       id,
-      name: id,
-      platform: id.startsWith("Pixel") ? ("android" as const) : ("ios" as const),
+      // A booted emulator is listed by its serial and named by its AVD.
+      name: id === "emulator-5554" ? "Pixel_11" : id,
+      platform: isAndroid(id) ? ("android" as const) : ("ios" as const),
       version: "test",
       booted: true,
       physical: false,
@@ -2510,7 +2512,7 @@ describe("locating a device id across hosts", () => {
     Effect.gen(function* () {
       const service = yield* DeviceService.makeWithHosts(
         new Map([
-          [thisMachine.id, listingHost(thisMachine, ["Pixel_10"])],
+          [thisMachine.id, listingHost(thisMachine, ["Pixel_10", "emulator-5554"])],
           [macMini.id, listingHost(macMini, ["MAC-UDID", "Pixel_10"])],
         ]),
       ).pipe(Effect.provide(NodeCrypto.layer));
@@ -2527,7 +2529,7 @@ describe("locating a device id across hosts", () => {
       threadId: thread,
       hostId,
       deviceId: DeviceId.make(deviceId),
-      platform: deviceId.startsWith("Pixel") ? "android" : "ios",
+      platform: isAndroid(deviceId) ? "android" : "ios",
     });
 
   it.effect("finds a device id that exists only on another host", () =>
@@ -2607,6 +2609,19 @@ describe("locating a device id across hosts", () => {
           host: thisMachine,
           hosts: [macMini],
         });
+      }),
+    ),
+  );
+
+  it.effect("finds an open emulator by the AVD name it was opened with", () =>
+    withTwoHosts((service) =>
+      Effect.gen(function* () {
+        yield* open(service, LOCAL_DEVICE_HOST_ID, "emulator-5554");
+        const located = yield* service.locateSession({
+          threadId,
+          deviceId: DeviceId.make("Pixel_11"),
+        });
+        expect(Option.getOrUndefined(located)).toMatchObject({ deviceId: "emulator-5554" });
       }),
     ),
   );
