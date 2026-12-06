@@ -27,6 +27,11 @@ export async function receiveLoopbackAuthCallback(
   options: {
     readonly callbackUrl: (value: string) => URL;
     readonly portInUse: string;
+    /**
+     * Opens the page even when the port is taken: the listener there is most likely the agent's
+     * own on this computer, which finishes the sign-in, and pasting the address still works.
+     */
+    readonly openWhenPortInUse?: boolean;
     readonly openBrowser: (url: string) => Promise<boolean>;
     readonly signal?: AbortSignal;
   },
@@ -71,6 +76,11 @@ export async function receiveLoopbackAuthCallback(
     await new Promise<void>((resolve, reject) => {
       server.once("error", () => reject(new Error(options.portInUse)));
       server.listen(Number(new URL(request.redirectUri).port), "127.0.0.1", resolve);
+    }).catch(async (error: unknown) => {
+      if (options.openWhenPortInUse === true && !abort.signal.aborted) {
+        await options.openBrowser(request.authorizationUrl).catch(() => false);
+      }
+      throw error;
     });
     if (abort.signal.aborted) throw new Error("Sign-in cancelled on this computer.");
     const opened = await Promise.race([

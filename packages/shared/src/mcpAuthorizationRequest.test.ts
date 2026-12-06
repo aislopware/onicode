@@ -35,14 +35,17 @@ describe("mcpAuthorizationRequest", () => {
   });
 });
 
+const freePort = () =>
+  new Promise<number>((resolve) => {
+    const probe = NodeNet.createServer().listen(0, "127.0.0.1", () => {
+      const address = probe.address();
+      probe.close(() => resolve(typeof address === "object" && address ? address.port : 0));
+    });
+  });
+
 describe("receiveLoopbackAuthCallback", () => {
   it("answers only the redirect for this sign-in and returns it whole, iss included", async () => {
-    const port = await new Promise<number>((resolve) => {
-      const probe = NodeNet.createServer().listen(0, "127.0.0.1", () => {
-        const address = probe.address();
-        probe.close(() => resolve(typeof address === "object" && address ? address.port : 0));
-      });
-    });
+    const port = await freePort();
     const request = mcpAuthorizationRequest(
       page({ redirect_uri: `http://127.0.0.1:${port}/callback` }),
     );
@@ -62,5 +65,33 @@ describe("receiveLoopbackAuthCallback", () => {
     await expect(received).resolves.toBe(
       `http://127.0.0.1:${port}/callback?code=c-1&state=s-1&iss=https%3A%2F%2Fauth.example.com`,
     );
+  });
+
+  it("still opens the page when another listener, such as the agent's, holds the port", async () => {
+    const port = await freePort();
+    const holder = NodeNet.createServer();
+    await new Promise<void>((resolve) => holder.listen(port, "127.0.0.1", resolve));
+    try {
+      const request = mcpAuthorizationRequest(
+        page({ redirect_uri: `http://127.0.0.1:${port}/callback` }),
+      );
+      const opened: Array<string> = [];
+      const receive = (openWhenPortInUse: boolean) =>
+        receiveLoopbackAuthCallback(request, {
+          callbackUrl: (value) => mcpCallbackUrl(value, request),
+          portInUse: "busy",
+          openWhenPortInUse,
+          openBrowser: async (url) => {
+            opened.push(url);
+            return true;
+          },
+        });
+      await expect(receive(false)).rejects.toThrow("busy");
+      expect(opened).toEqual([]);
+      await expect(receive(true)).rejects.toThrow("busy");
+      expect(opened).toEqual([request.authorizationUrl]);
+    } finally {
+      await new Promise<void>((resolve) => holder.close(() => resolve()));
+    }
   });
 });

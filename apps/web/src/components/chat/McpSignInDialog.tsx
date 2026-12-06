@@ -1,7 +1,7 @@
 import { mcpAuthorizationRequest } from "@onicode/shared/mcpAuthorizationRequest";
 import { T, useGT } from "gt-react";
 import { CheckIcon, CopyIcon, ExternalLinkIcon } from "~/icons";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { ensureLocalApi } from "../../localApi";
@@ -58,6 +58,17 @@ export function useMcpSignInDialog(options: {
   const [callbackUrl, setCallbackUrl] = useState("");
   // Counts attempts, so a result that lands after a close or a restart changes nothing.
   const attempt = useRef(0);
+  // The page whose redirect this computer is waiting for.
+  const relaying = useRef<string | null>(null);
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- frees the desktop's loopback listener when the dialog's owner unmounts mid-sign-in
+  useEffect(
+    () => () => {
+      if (relaying.current !== null) {
+        void window.desktopBridge?.cancelMcpOAuthCallback(relaying.current).catch(() => undefined);
+      }
+    },
+    [],
+  );
 
   const close = () => {
     attempt.current += 1;
@@ -109,7 +120,13 @@ export function useMcpSignInDialog(options: {
       void ensureLocalApi().shell.openExternal(page);
       return;
     }
+    // Already waiting for this page's redirect: the user closed the tab, so open it again.
+    if (relaying.current === page) {
+      void ensureLocalApi().shell.openExternal(page);
+      return;
+    }
     const current = attempt.current;
+    relaying.current = page;
     try {
       const callback = await receive(page);
       if (current !== attempt.current) return;
@@ -123,6 +140,8 @@ export function useMcpSignInDialog(options: {
         title: gt`Paste the address your browser opened to finish`,
         description: error instanceof Error ? error.message : undefined,
       });
+    } finally {
+      if (relaying.current === page) relaying.current = null;
     }
   };
 
