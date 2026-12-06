@@ -10,6 +10,7 @@ import {
   type RunId,
   type ThreadId,
 } from "@onicode/contracts";
+import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -34,6 +35,8 @@ import type { NpmPackage } from "./npm/NpmModuleResolver.ts";
 import { CodeModeServerAllows } from "./upstream/CodeModeServerAllows.ts";
 
 const STATE_THREAD_BLOB_BYTES = 256 * 1024 * 1024;
+// Rows per INSERT: 17 columns × 500 stays under SQLite's 32766 bound parameters.
+const INSERT_CHUNK_ROWS = 500;
 
 /** One value the worker captured, its bytes in `ValueCodec`'s encoding. */
 export interface CapturedValue {
@@ -1012,11 +1015,9 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
               `;
             }
             yield* Effect.forEach(
-              valueRows,
-              (row) => sql`INSERT INTO code_mode_values ${sql.insert(row)}`,
-              {
-                discard: true,
-              },
+              Arr.chunksOf(valueRows, INSERT_CHUNK_ROWS),
+              (rows) => sql`INSERT INTO code_mode_values ${sql.insert(rows)}`,
+              { discard: true },
             );
           }
 
@@ -1038,11 +1039,9 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
             }));
           if (declRows.length > 0) {
             yield* Effect.forEach(
-              declRows,
-              (row) => sql`INSERT OR REPLACE INTO code_mode_decls ${sql.insert(row)}`,
-              {
-                discard: true,
-              },
+              Arr.chunksOf(declRows, INSERT_CHUNK_ROWS),
+              (rows) => sql`INSERT OR REPLACE INTO code_mode_decls ${sql.insert(rows)}`,
+              { discard: true },
             );
           }
 
@@ -1062,11 +1061,9 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
           }));
           if (callRows.length > 0) {
             yield* Effect.forEach(
-              callRows,
-              (row) => sql`INSERT OR REPLACE INTO code_mode_calls ${sql.insert(row)}`,
-              {
-                discard: true,
-              },
+              Arr.chunksOf(callRows, INSERT_CHUNK_ROWS),
+              (rows) => sql`INSERT OR REPLACE INTO code_mode_calls ${sql.insert(rows)}`,
+              { discard: true },
             );
           }
 
@@ -1090,11 +1087,9 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
             }));
           if (packageRows.length > 0) {
             yield* Effect.forEach(
-              packageRows,
-              (row) => sql`INSERT OR REPLACE INTO code_mode_packages ${sql.insert(row)}`,
-              {
-                discard: true,
-              },
+              Arr.chunksOf(packageRows, INSERT_CHUNK_ROWS),
+              (rows) => sql`INSERT OR REPLACE INTO code_mode_packages ${sql.insert(rows)}`,
+              { discard: true },
             );
           }
           return moved.map((row) => row.name);

@@ -36,8 +36,12 @@ const CAPTURE_MODULE_SOURCE = ${JSON.stringify(CAPTURE_MODULE_SOURCE)};
 const CAPTURE_MS = 2000;
 let codec;
 const bound = new Map();
-const history = [];
+// Name → the first and the latest value an assignment replaced: a loop keeps two, not one per pass.
+const history = new Map();
 let historyBytes = 0;
+let historyOrder = 0;
+// Each kept value is a row and a blob file: it costs this much on top of its text.
+const CAPTURE_ENTRY_BYTES = 4096;
 let captureDeadline;
 let captured = false;
 const stopBits = new Int32Array(workerData.stop);
@@ -61,12 +65,17 @@ const isOom = (error) => /out of memory/i.test(String(error && error.message !==
 
 /** Encodes a value the script held; true when it was kept. */
 const keepFinal = (values, notPersisted, name, handle, budget) => {
-  const out = codec.encode(handle, Math.min(state.capture.finalMaxBytes, budget.left));
+  const room = Math.min(state.capture.finalMaxBytes, budget.left - CAPTURE_ENTRY_BYTES);
+  if (room <= 0) {
+    notPersisted[name] = "too_large";
+    return;
+  }
+  const out = codec.encode(handle, room);
   if (!out.ok) {
     notPersisted[name] = out.reason;
     return;
   }
-  budget.left -= out.text.length;
+  budget.left -= out.text.length + CAPTURE_ENTRY_BYTES;
   values.push({ name, kind: "final", type: out.type, preview: out.preview, text: out.text });
 };
 
@@ -79,7 +88,10 @@ const captureState = () => {
   if (state === undefined || captured || vm === undefined || codec === undefined) return;
   captured = true;
   captureDeadline = performance.now() + CAPTURE_MS;
-  const values = history.slice();
+  const values = [...history.values()]
+    .flatMap((kept) => (kept.last === undefined ? [kept.first] : [kept.first, kept.last]))
+    .sort((a, b) => a.order - b.order)
+    .map(({ order, ...entry }) => entry);
   const notPersisted = {};
   const budget = { left: state.capture.totalMaxBytes };
   let stuck;
@@ -418,20 +430,26 @@ const start = async () => {
       return vm.undefined;
     };
     host[${JSON.stringify(CAPTURE_WAS_GLOBAL)}] = (nameH, valueH, lineH, columnH) => {
-      const left = state.capture.historyMaxBytes - historyBytes;
+      const name = nameH.toString();
+      const kept = history.get(name);
+      const replaced = kept === undefined ? 0 : kept.last === undefined ? 0 : kept.last.text.length + CAPTURE_ENTRY_BYTES;
+      const left = state.capture.historyMaxBytes - historyBytes + replaced - CAPTURE_ENTRY_BYTES;
       if (left <= 0) return vm.undefined;
       const out = codec.encode(valueH, left);
       if (out.ok) {
-        historyBytes += out.text.length;
-        history.push({
-          name: nameH.toString(),
+        historyBytes += out.text.length + CAPTURE_ENTRY_BYTES - replaced;
+        const entry = {
+          order: historyOrder++,
+          name,
           kind: "overwritten",
           line: lineH.toNumber(),
           col: columnH.toNumber(),
           type: out.type,
           preview: out.preview,
           text: out.text,
-        });
+        };
+        if (kept === undefined) history.set(name, { first: entry, last: undefined });
+        else kept.last = entry;
       }
       return vm.undefined;
     };
