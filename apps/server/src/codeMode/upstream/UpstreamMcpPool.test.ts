@@ -731,23 +731,28 @@ it.effect("falls back across stdio versions starting from 2025-11-25", () =>
   }).pipe(Effect.scoped),
 );
 
-it.effect("a call that is in flight keeps its connection until it finishes", () =>
-  Effect.gen(function* () {
-    const { pool, gate, entered, killed } = yield* setup({});
-    yield* pool.prime(thread, [stdioServer("slow")], "/work");
-    yield* pool.tools(thread, "slow");
-    const call = yield* pool
-      .call({ threadId: thread, server: "slow", tool: "wait", args: {} })
-      .pipe(Effect.forkChild);
-    yield* Deferred.await(entered);
-    yield* pool.serverChanged("slow");
-    assert.deepEqual(killed, []);
-    yield* Deferred.succeed(gate, undefined);
-    const result = yield* Fiber.join(call);
-    assert.deepEqual(result.content, [{ type: "text", text: "done" }]);
-    assert.deepEqual(killed, ["slow"]);
-    yield* pool.forgetThread(thread);
-  }).pipe(Effect.scoped),
+it.effect(
+  "a call that is in flight keeps its connection until it finishes, and is counted though its thread left",
+  () => {
+    const metrics = recordedMetrics();
+    return Effect.gen(function* () {
+      const { pool, gate, entered, killed } = yield* setup({});
+      yield* pool.prime(thread, [stdioServer("slow")], "/work");
+      yield* pool.tools(thread, "slow");
+      const call = yield* pool
+        .call({ threadId: thread, server: "slow", tool: "wait", args: {} })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(entered);
+      yield* pool.serverChanged("slow");
+      assert.deepEqual(killed, []);
+      yield* pool.forgetThread(thread);
+      yield* Deferred.succeed(gate, undefined);
+      const result = yield* Fiber.join(call);
+      assert.deepEqual(result.content, [{ type: "text", text: "done" }]);
+      assert.deepEqual(killed, ["slow"]);
+      assert.include(metrics.lines, "mcp_upstream.call transport=stdio outcome=ok");
+    }).pipe(Effect.provideService(FeatureMetrics.FeatureMetricSink, metrics.sink), Effect.scoped);
+  },
 );
 
 it.effect("shuts down while a listing still waits for its server to connect", () =>
