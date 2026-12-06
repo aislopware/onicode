@@ -42,6 +42,7 @@ import {
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import { resolveCodexRollbackTurnCount } from "./Adapters/CodexAdapterV2.ts";
+import * as CodeModeStateStore from "../codeMode/CodeModeStateStore.ts";
 import * as HubExecControl from "../codeMode/HubExecControl.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
@@ -951,7 +952,7 @@ const seedRollbackHistory = Effect.gen(function* () {
   const deletedRefs: CheckpointId[] = [];
   const discardedRepositoryOrdinals: number[] = [];
   const committed: OrchestrationV2DomainEvent[] = [];
-  let duringRewind: Effect.Effect<void> = Effect.void;
+  let duringRewind: Effect.Effect<void, Error> = Effect.void;
   // Stands in for the folder lock a running turn-end capture holds.
   const cleanupLock = { wait: Effect.void };
   const serviceLayer = layerCheckpointRollbackService.pipe(
@@ -989,6 +990,7 @@ const seedRollbackHistory = Effect.gen(function* () {
             Effect.gen(function* () {
               for (const event of events) yield* store.apply(event);
               committed.push(...events);
+              steps.push("commit");
               return [];
             }).pipe(
               Effect.mapError(
@@ -1018,6 +1020,15 @@ const seedRollbackHistory = Effect.gen(function* () {
               () =>
                 void steps.push(
                   `stop ${stopped === threadId ? "thread" : stopped} ${[...runIds].toSorted().join(",")} ${cause}`,
+                ),
+            ),
+        }),
+        Layer.mock(CodeModeStateStore.CodeModeStateStore)({
+          rollback: (rolledBack, runIds) =>
+            Effect.sync(
+              () =>
+                void steps.push(
+                  `state ${rolledBack === threadId ? "thread" : rolledBack} ${[...runIds].toSorted().join(",")}`,
                 ),
             ),
         }),
@@ -1051,7 +1062,7 @@ const seedRollbackHistory = Effect.gen(function* () {
     discardedRepositoryOrdinals,
     repositoryScopeId,
     committed,
-    setDuringRewind: (effect: Effect.Effect<void>) => {
+    setDuringRewind: (effect: Effect.Effect<void, Error>) => {
       duringRewind = effect;
     },
     cleanupLock,
@@ -1092,10 +1103,14 @@ it.layer(layerProjections)("rollback history reads", (it) => {
 
       assert.deepEqual(history.rollbackCounts, [4]);
       assert.deepEqual(history.restored, [checkpointId(2)]);
-      // Scripts of the rolled-back runs end before any file is restored; earlier runs' keep going.
+      // Scripts of the rolled-back runs end before any file is restored, and their saved state
+      // goes once the runs are rolled back; earlier runs' keep going.
+      const discarded = [3, 4, 5, 6].map(runId).toSorted().join(",");
       assert.deepEqual(history.steps, [
-        `stop thread ${[3, 4, 5, 6].map(runId).toSorted().join(",")} rollback`,
+        `stop thread ${discarded} rollback`,
         "restore",
+        "commit",
+        `state thread ${discarded}`,
       ]);
       assert.sameMembers(history.deletedRefs, [3, 4, 5, 6].map(checkpointId));
       const runs = yield* sql<{ ordinal: number; status: string }>`
@@ -1261,9 +1276,22 @@ it.layer(layerProjections)("rollback history reads", (it) => {
           history.deletedRefs,
           history.discardedRepositoryOrdinals,
           history.committed,
+          history.steps,
         ],
-        [[], [], [], []],
+        [[], [], [], [], []],
       );
+    }),
+  );
+
+  it.effect("keeps the scripts and saved state of runs a failed provider rewind left", () =>
+    Effect.gen(function* () {
+      const history = yield* seedRollbackHistory;
+      history.setDuringRewind(Effect.fail(new Error("the provider refused the rewind")));
+
+      const exit = yield* Effect.exit(history.rollback(2));
+
+      assert.equal(exit._tag, "Failure");
+      assert.deepEqual([history.restored, history.committed, history.steps], [[], [], []]);
     }),
   );
 });
