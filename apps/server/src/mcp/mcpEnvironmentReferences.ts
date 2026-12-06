@@ -2,6 +2,7 @@ import type { McpServerVariable, ResolvedMcpServer } from "@onicode/contracts";
 import type { McpLeftOutServer } from "@onicode/provider-core/server/mcpSession";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -100,6 +101,16 @@ export function expandEnvironmentReferences(
   return { servers: expanded, leftOut };
 }
 
+/** Login-shell values already read in this pass, under {@link withLoginShellMemo}. */
+const loginShellMemo = Context.Reference<Map<string, string | undefined> | null>(
+  "onicode/mcp/loginShellMemo",
+  { defaultValue: () => null },
+);
+
+/** Runs `effect` with each login-shell variable read at most once, for a pass over many threads. */
+export const withLoginShellMemo = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.suspend(() => Effect.provideService(effect, loginShellMemo, new Map()));
+
 /**
  * {@link expandEnvironmentReferences} from the environment Onicode runs in, then the login shell,
  * where a desktop launch never saw the user's exports. Read each time, so a rotated token counts.
@@ -112,14 +123,19 @@ export const resolveEnvironmentReferences = Effect.fn("resolveEnvironmentReferen
   const none: ReadonlyArray<McpLeftOutServer> = [];
   if (names.length === 0) return { servers, leftOut: none };
   const environment = yield* HostProcess.Environment;
-  const unset = names.filter((name) => environment[name] === undefined);
+  const memo = yield* loginShellMemo;
+  const unread = names.filter((name) => environment[name] === undefined && !memo?.has(name));
   const shell: Partial<Record<string, string>> =
-    unset.length === 0 || Option.isNone(spawner)
+    unread.length === 0 || Option.isNone(spawner)
       ? {}
-      : yield* readLoginShellVariables(unset).pipe(
+      : yield* readLoginShellVariables(unread).pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner.value),
         );
-  return expandEnvironmentReferences(servers, (name) => environment[name] ?? shell[name]);
+  for (const name of unread) memo?.set(name, shell[name]);
+  return expandEnvironmentReferences(
+    servers,
+    (name) => environment[name] ?? (memo === null ? shell[name] : memo.get(name)),
+  );
 });
 
 const SHELL_PRESENCE_MS = 60_000;
