@@ -244,7 +244,7 @@ const make = Effect.gen(function* () {
         shown
           ? record(card, status).pipe(
               Effect.catchCause((cause) =>
-                Effect.logWarning("Could not close a code-mode input card", {
+                Effect.logError("Could not close a code-mode input card", {
                   requestId: card.requestId,
                   cause,
                 }),

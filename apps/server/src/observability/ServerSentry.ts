@@ -4,6 +4,7 @@ import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 
 import * as ServerConfig from "../config.ts";
+import * as FeatureMetrics from "./FeatureMetrics.ts";
 import packageJson from "../../package.json" with { type: "json" };
 
 // Release builds name their Sentry project here. The repository names none, so forks send nothing.
@@ -80,10 +81,14 @@ export const start = Effect.fn("ServerSentry.start")(function* () {
         beforeSendTransaction: scrub,
         beforeSendSpan: scrub,
         beforeBreadcrumb: scrub,
+        beforeSendMetric: FeatureMetrics.sentryMetricBeforeSend,
       }),
     ),
     () => Effect.promise(() => Sentry.close(2_000)),
   );
 
-  return SharedSentry.makeSentryEffectInstrumentation({ ignoredSpanNames });
+  return {
+    ...SharedSentry.makeSentryEffectInstrumentation({ ignoredSpanNames }),
+    metrics: Sentry.metrics satisfies FeatureMetrics.SentryMetricsApi,
+  };
 });

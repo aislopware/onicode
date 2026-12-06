@@ -220,7 +220,7 @@ const make = Effect.gen(function* () {
     }).pipe(Effect.scoped, Effect.result);
 
     if (outcome._tag === "Failure") {
-      yield* Effect.logWarning("code mode type-check skipped", { error: String(outcome.failure) });
+      yield* Effect.logError("code mode type-check failed to run", { error: outcome.failure });
       return;
     }
     if (Option.isNone(outcome.success)) {

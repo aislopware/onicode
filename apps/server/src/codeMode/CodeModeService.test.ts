@@ -26,6 +26,7 @@ import * as McpClientInput from "../mcp/McpClientInput.ts";
 import type { McpCapability, McpThreadInvocationScope } from "../mcp/McpInvocationContext.ts";
 import { PushHooksPolicy } from "../mcp/PushHooksPolicy.ts";
 import { PullRequestPushTarget } from "../mcp/toolkits/pullRequests/pushTarget.ts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import { ClaudeRuleCache } from "../orchestration-v2/Adapters/ClaudeRuleCache.ts";
 import { MemoryService, type MemoryWriteRef } from "../memory/MemoryService.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
@@ -62,6 +63,20 @@ import { HubApprovalRegistry, type HubScriptAsk } from "./HubApprovalRegistry.ts
 import * as HubExecControl from "./HubExecControl.ts";
 
 const READ = "return await oni.threads.read({ threadId: 't' });";
+
+/** Collects what code mode sends to Sentry's metrics. */
+const metricSink = () => {
+  const sent: Array<{ readonly name: string; readonly attributes: object }> = [];
+  const api: FeatureMetrics.SentryMetricsApi = {
+    count: (name, _value, { attributes }) => sent.push({ name, attributes }),
+    distribution: (name, _value, { attributes }) => sent.push({ name, attributes }),
+  };
+  return {
+    provide: Effect.provideService(FeatureMetrics.FeatureMetricSink, api),
+    named: (name: string) =>
+      sent.filter((metric) => metric.name === name).map((metric) => metric.attributes),
+  };
+};
 const decodeEnvelope = Schema.decodeUnknownSync(Schema.fromJsonString(RunCodeEnvelope));
 
 interface Setup {
@@ -456,6 +471,7 @@ describe("CodeModeService.run", () => {
 
   it.effect("a background script answers running at once; its end is recorded, not replied", () => {
     const { layer, execRecords, ended } = setup();
+    const metrics = metricSink();
     return Effect.gen(function* () {
       yield* putGrant(READ, "toolu_bg", undefined, true);
       const envelope = yield* CodeModeService.CodeModeService.use((service) =>
@@ -466,7 +482,17 @@ describe("CodeModeService.run", () => {
       assert.strictEqual(end.status, "completed");
       assert.strictEqual(end.envelope?.text, '{\n  "title": "T"\n}');
       assert.deepEqual(execRecords, ["started", "completed"]);
-    }).pipe(Effect.provide(layer));
+      assert.deepStrictEqual(metrics.named("code_mode.run"), [
+        { provider: "claudeAgent", runtimeMode: "full-access", outcome: "background" },
+      ]);
+      // The call answered at once; the script's own duration is sampled when it ends.
+      assert.deepStrictEqual(metrics.named("code_mode.run.duration"), [
+        { provider: "claudeAgent", outcome: "ok" },
+      ]);
+      assert.deepStrictEqual(metrics.named("code_mode.op"), [
+        { namespace: "threads", outcome: "ok" },
+      ]);
+    }).pipe(Effect.provide(layer), metrics.provide);
   });
 
   it.effect("a grant whose expansion changed is a manifest_mismatch and nothing runs", () => {
@@ -487,10 +513,23 @@ describe("CodeModeService.run", () => {
       tool: "run_code",
     });
     const { layer } = setup({ typeError });
+    const metrics = metricSink();
     return Effect.gen(function* () {
       const { grants, input } = yield* putGrant(READ, "toolu_3");
       const error = errorOf(yield* run(READ, scopeWith(), "toolu_3"));
       assert.strictEqual(error?.reason, "type_error");
+      yield* run(READ, scopeWith(), "toolu_3");
+      const failed = {
+        provider: "claudeAgent",
+        runtimeMode: "full-access",
+        outcome: "typecheck_error",
+        errorCode: "invalid_arguments",
+        reason: "type_error",
+      };
+      assert.deepStrictEqual(metrics.named("code_mode.run"), [failed, failed]);
+      assert.deepStrictEqual(metrics.named("code_mode.retry"), [
+        { provider: "claudeAgent", previous: "typecheck_error" },
+      ]);
       const left = yield* grants.peek({
         threadId: testThreadId,
         toolUseId: "toolu_3",
@@ -498,7 +537,7 @@ describe("CodeModeService.run", () => {
         inputDigest: runCodeInputDigest(input),
       });
       assert.isDefined(left);
-    }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(layer), metrics.provide);
   });
 
   it.effect("grant-less Claude needs approval, even for a script the boundary allows", () => {
@@ -541,7 +580,23 @@ describe("CodeModeService.run", () => {
         runtimeMode: "approval-required",
         scriptAnswer: "accept",
       });
-      assert.isTrue((yield* run(WRITE, scope).pipe(Effect.provide(approved.layer))).ok);
+      const approvedMetrics = metricSink();
+      assert.isTrue(
+        (yield* run(WRITE, scope).pipe(Effect.provide(approved.layer), approvedMetrics.provide)).ok,
+      );
+      assert.deepStrictEqual(approvedMetrics.named("code_mode.disposition"), [
+        { provider: "codex", runtimeMode: "approval-required", disposition: "ask" },
+      ]);
+      assert.deepStrictEqual(approvedMetrics.named("code_mode.approval"), [
+        { provider: "codex", kind: "script", outcome: "asked" },
+        { provider: "codex", kind: "script", outcome: "approved" },
+      ]);
+      assert.deepStrictEqual(approvedMetrics.named("code_mode.run"), [
+        { provider: "codex", runtimeMode: "approval-required", outcome: "ok" },
+      ]);
+      assert.deepStrictEqual(approvedMetrics.named("code_mode.run.result_bytes"), [
+        { provider: "codex", spilled: false },
+      ]);
       assert.strictEqual(approved.pushes(), 1);
       assert.strictEqual(approved.cards[0]?.card.codeMode?.script, WRITE);
       assert.deepEqual(
@@ -554,8 +609,22 @@ describe("CodeModeService.run", () => {
         runtimeMode: "approval-required",
         scriptAnswer: "decline",
       });
-      const refused = errorOf(yield* run(WRITE, scope).pipe(Effect.provide(declined.layer)));
+      const declinedMetrics = metricSink();
+      const refused = errorOf(
+        yield* run(WRITE, scope).pipe(Effect.provide(declined.layer), declinedMetrics.provide),
+      );
       assert.deepEqual([refused?.code, refused?.reason], ["permission_denied", "declined"]);
+      assert.deepStrictEqual(declinedMetrics.named("code_mode.approval.wait"), [
+        { provider: "codex", kind: "script", outcome: "declined" },
+      ]);
+      assert.deepStrictEqual(declinedMetrics.named("code_mode.run"), [
+        {
+          provider: "codex",
+          runtimeMode: "approval-required",
+          outcome: "declined",
+          errorCode: "permission_denied",
+        },
+      ]);
       assert.strictEqual(declined.pushes(), 0);
 
       const plan = setup({
@@ -769,6 +838,7 @@ describe("CodeModeService.run push hooks", () => {
 
   it.effect("a declined question removes the grant and runs nothing", () => {
     const harness = setup({ runtimeMode: "auto", pushHooks: hooks });
+    const metrics = metricSink();
     return Effect.gen(function* () {
       const { peek } = yield* pushGrant("toolu_decline");
       const first = asClient();
@@ -779,7 +849,15 @@ describe("CodeModeService.run push hooks", () => {
       assert.strictEqual(error?.reason, "push_hooks_unapproved");
       assert.isUndefined(yield* peek);
       assert.strictEqual(harness.pushes(), 0);
-    }).pipe(Effect.provide(harness.layer));
+      assert.deepStrictEqual(metrics.named("code_mode.approval"), [
+        { provider: "claudeAgent", kind: "push_hooks", outcome: "asked" },
+        { provider: "claudeAgent", kind: "push_hooks", outcome: "declined" },
+      ]);
+      assert.deepStrictEqual(
+        metrics.named("code_mode.run").map((attributes) => Reflect.get(attributes, "outcome")),
+        ["approval_required", "denied"],
+      );
+    }).pipe(Effect.provide(harness.layer), metrics.provide);
   });
 
   it.effect("agy without a grant fails push_hooks_unapproved and never elicits", () => {

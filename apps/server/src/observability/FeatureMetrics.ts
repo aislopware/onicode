@@ -1,0 +1,508 @@
+import {
+  MemoryErrorCode,
+  OniErrorCode,
+  OniErrorReason,
+  PluginErrorReason,
+  PluginNativeProvider,
+  RuntimeMode,
+  SkillsErrorReason,
+} from "@onicode/contracts";
+import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Metric from "effect/Metric";
+
+/**
+ * Usage metrics for Onicode's agent features. Each one goes to the Effect metric registry (OTLP
+ * and Settings → Diagnostics) and, when Sentry runs, to Sentry's trace-connected metrics, which
+ * are not sampled with traces. Attributes are a closed set per metric: enum values or booleans,
+ * never names, paths, URLs, text or ids. `sentryMetricBeforeSend` enforces the same set again.
+ */
+
+type Domain = ReadonlyArray<string> | "boolean" | RegExp;
+
+type AttributeValue<D> =
+  D extends ReadonlyArray<infer V> ? V : D extends "boolean" ? boolean : string;
+
+export type FeatureAttributes<A extends Readonly<Record<string, Domain>>> = {
+  readonly [K in keyof A]?: AttributeValue<A[K]> | undefined;
+};
+
+export type FeatureMetricUnit = "none" | "millisecond" | "byte";
+
+type MetricKind = "counter" | "distribution";
+
+export interface FeatureMetric<
+  A extends Readonly<Record<string, Domain>>,
+  K extends MetricKind = MetricKind,
+> {
+  readonly name: string;
+  readonly kind: K;
+  readonly unit: FeatureMetricUnit;
+  readonly description: string;
+  readonly attributes: A;
+}
+
+/** Provider driver kinds Onicode ships. Anything else (ACP registry agents, dev) is `other`. */
+const PROVIDER_KINDS = [
+  "claudeAgent",
+  "codex",
+  "antigravity",
+  "cursor",
+  "grok",
+  "opencode",
+  "kiro",
+  "pi",
+  "muse",
+  "fx",
+  "commandCode",
+  "acpRegistry",
+  "other",
+] as const;
+export type ProviderKind = (typeof PROVIDER_KINDS)[number];
+
+const providerKinds: ReadonlySet<string> = new Set(PROVIDER_KINDS);
+
+export const providerKind = (driverKind: string | undefined): ProviderKind =>
+  driverKind !== undefined && providerKinds.has(driverKind)
+    ? (driverKind as ProviderKind)
+    : "other";
+
+const SOURCE_KINDS = ["builtin", "plugin", "user", "imported", "native", "repository"] as const;
+const TRANSPORT_KINDS = ["stdio", "http"] as const;
+const RUNTIME_MODES = RuntimeMode.literals;
+const ERROR_CODES = OniErrorCode.literals;
+const ERROR_REASONS = OniErrorReason.literals;
+/** A `Schema.TaggedError` tag: code, never data. */
+const ERROR_TAG = /^[A-Z][A-Za-z0-9]{0,63}$/u;
+/** The `<ns>` of an `oni.<ns>.*` op, or `mcp` for any upstream server's tool. */
+const OP_NAMESPACE = /^[a-z][A-Za-z]{0,31}$/u;
+
+const counter = <const A extends Readonly<Record<string, Domain>>>(
+  name: string,
+  description: string,
+  attributes: A,
+): FeatureMetric<A, "counter"> => ({
+  kind: "counter",
+  name,
+  unit: "none",
+  description,
+  attributes,
+});
+
+const distribution = <const A extends Readonly<Record<string, Domain>>>(
+  name: string,
+  unit: FeatureMetricUnit,
+  description: string,
+  attributes: A,
+): FeatureMetric<A, "distribution"> => ({
+  kind: "distribution",
+  name,
+  unit,
+  description,
+  attributes,
+});
+
+const RUN_CODE_OUTCOMES = [
+  "ok",
+  "script_error",
+  "typecheck_error",
+  "timeout",
+  "denied",
+  "declined",
+  "approval_required",
+  "cancelled",
+  "detached",
+  "background",
+  "failed",
+] as const;
+export type RunCodeOutcome = (typeof RUN_CODE_OUTCOMES)[number];
+
+export const codeModeRuns = counter("code_mode.run", "run_code calls by how they ended.", {
+  provider: PROVIDER_KINDS,
+  runtimeMode: RUNTIME_MODES,
+  outcome: RUN_CODE_OUTCOMES,
+  errorCode: ERROR_CODES,
+  reason: ERROR_REASONS,
+});
+
+export const codeModeRunDuration = distribution(
+  "code_mode.run.duration",
+  "millisecond",
+  "Wall time of a run_code call, from arrival to its reply or detach.",
+  { provider: PROVIDER_KINDS, outcome: RUN_CODE_OUTCOMES },
+);
+
+export const codeModeRunOps = distribution("code_mode.run.ops", "none", "Calls one script made.", {
+  provider: PROVIDER_KINDS,
+});
+
+export const codeModeOps = counter("code_mode.op", "Calls scripts made, by namespace.", {
+  namespace: OP_NAMESPACE,
+  outcome: ["ok", "failed"],
+});
+
+export const codeModeResultBytes = distribution(
+  "code_mode.run.result_bytes",
+  "byte",
+  "Text a run_code reply returned to the model.",
+  { provider: PROVIDER_KINDS, spilled: "boolean" },
+);
+
+export const codeModeRetries = counter(
+  "code_mode.retry",
+  "run_code calls that followed a failed run_code in the same turn.",
+  { provider: PROVIDER_KINDS, previous: RUN_CODE_OUTCOMES },
+);
+
+export const codeModeDispositions = counter(
+  "code_mode.disposition",
+  "Boundary decisions on a script, by the strictest call in it.",
+  {
+    provider: PROVIDER_KINDS,
+    runtimeMode: RUNTIME_MODES,
+    disposition: ["allow", "ask", "deny", "reject"],
+  },
+);
+
+const APPROVAL_KINDS = ["script", "push_hooks"] as const;
+const APPROVAL_OUTCOMES = [
+  "asked",
+  "approved",
+  "approved_session",
+  "declined",
+  "expired",
+  "cancelled",
+] as const;
+
+export const codeModeApprovals = counter(
+  "code_mode.approval",
+  "Approval cards for scripts: asked, then how each was answered.",
+  { provider: PROVIDER_KINDS, kind: APPROVAL_KINDS, outcome: APPROVAL_OUTCOMES },
+);
+
+export const codeModeApprovalWait = distribution(
+  "code_mode.approval.wait",
+  "millisecond",
+  "Time from showing a script approval card to its answer.",
+  { provider: PROVIDER_KINDS, kind: APPROVAL_KINDS, outcome: APPROVAL_OUTCOMES },
+);
+
+export const mcpUpstreamCalls = counter(
+  "mcp_upstream.call",
+  "Scripts' calls to the user's MCP servers.",
+  {
+    transport: TRANSPORT_KINDS,
+    outcome: ["ok", "tool_error", "input_required", "auth_required", "timeout", "failed"],
+    sourceKind: SOURCE_KINDS,
+  },
+);
+
+export const mcpUpstreamCallDuration = distribution(
+  "mcp_upstream.call.duration",
+  "millisecond",
+  "Latency of a script's call to an MCP server.",
+  {
+    transport: TRANSPORT_KINDS,
+    outcome: ["ok", "tool_error", "input_required", "auth_required", "timeout", "failed"],
+  },
+);
+
+export const mcpUpstreamConnections = counter(
+  "mcp_upstream.connect",
+  "Connections to the user's MCP servers.",
+  { transport: TRANSPORT_KINDS, outcome: ["ok", "auth_required", "failed"], errorTag: ERROR_TAG },
+);
+
+export const mcpSignIns = counter("mcp_upstream.sign_in", "MCP server OAuth sign-ins by stage.", {
+  stage: ["required", "started", "completed", "failed"],
+  errorTag: ERROR_TAG,
+});
+
+export const instructionsDeliveries = counter(
+  "instructions.delivery",
+  "Turns that carried the user's instructions, or why not.",
+  {
+    provider: PROVIDER_KINDS,
+    outcome: ["sent", "unchanged", "none", "failed"],
+    oversize: "boolean",
+  },
+);
+
+export const instructionsProposals = counter(
+  "instructions.proposal",
+  "Agents' proposals to change the user's instructions.",
+  { outcome: ["asked", "approved", "declined", "expired", "conflict", "failed"] },
+);
+
+export const skillActions = counter("skills.action", "Skill store operations.", {
+  action: ["list", "read", "install", "update", "remove", "import", "enable", "disable"],
+  outcome: ["ok", "failed"],
+  sourceKind: SOURCE_KINDS,
+  errorTag: ERROR_TAG,
+  reason: SkillsErrorReason.literals,
+});
+
+export const memoryActions = counter(
+  "memory.action",
+  "Memory operations by agents and users. An import counts the notes it copied.",
+  {
+    action: [
+      "save",
+      "edit",
+      "delete",
+      "recall",
+      "search",
+      "undo",
+      "restore",
+      "purge",
+      "confirm",
+      "promote",
+      "import",
+    ],
+    outcome: ["ok", "hit", "empty", "failed"],
+    actor: ["agent", "user"],
+    errorCode: MemoryErrorCode.literals,
+    source: ["claude", "codex"],
+  },
+);
+
+export const pluginActions = counter(
+  "plugins.action",
+  "Plugin operations by outcome. A review discarded or left to expire is `declined`/`expired`.",
+  {
+    action: [
+      "inspect",
+      "install",
+      "check_update",
+      "update",
+      "uninstall",
+      "import",
+      "enable",
+      "disable",
+      "configure",
+    ],
+    outcome: ["ok", "failed", "declined", "expired"],
+    stage: ["fetch", "manifest", "config", "staging", "write"],
+    source: ["local", "git", "native"],
+    agent: PluginNativeProvider.literals,
+    errorCode: PluginErrorReason.literals,
+  },
+);
+
+export const nativeMcpImports = counter(
+  "mcp_hub.native_import",
+  "Servers in the agents' own config files at startup: copied into Onicode, or why not.",
+  {
+    provider: PROVIDER_KINDS,
+    outcome: ["imported", "already_saved", "unsupported", "no_project", "unreadable", "failed"],
+  },
+);
+
+export const repositoryMcpTrust = counter(
+  "mcp_hub.repository_trust",
+  "A repository's .mcp.json servers: listings that showed some to review, and trust decisions.",
+  {
+    outcome: ["shown", "approved", "untrusted", "stale", "failed"],
+    actor: ["agent", "user"],
+  },
+);
+
+const CONTEXT_PARTS = [
+  "instructions",
+  "memory_index",
+  "skills_catalog",
+  "system_append",
+  "tool_list",
+] as const;
+
+export const contextBytes = distribution(
+  "context.bytes",
+  "byte",
+  "Text Onicode adds to an agent's turn, by part.",
+  { provider: PROVIDER_KINDS, part: CONTEXT_PARTS },
+);
+
+export type AnyFeatureMetric = FeatureMetric<Readonly<Record<string, Domain>>>;
+
+export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
+  codeModeRuns,
+  codeModeRunDuration,
+  codeModeRunOps,
+  codeModeOps,
+  codeModeResultBytes,
+  codeModeRetries,
+  codeModeDispositions,
+  codeModeApprovals,
+  codeModeApprovalWait,
+  mcpUpstreamCalls,
+  mcpUpstreamCallDuration,
+  mcpUpstreamConnections,
+  mcpSignIns,
+  instructionsDeliveries,
+  instructionsProposals,
+  skillActions,
+  memoryActions,
+  pluginActions,
+  nativeMcpImports,
+  repositoryMcpTrust,
+  contextBytes,
+];
+
+const byName = new Map(FEATURE_METRICS.map((metric) => [metric.name, metric]));
+
+const allowed = (domain: Domain, value: unknown): boolean => {
+  if (domain === "boolean") return typeof value === "boolean";
+  if (typeof value !== "string") return false;
+  return domain instanceof RegExp ? domain.test(value) : domain.includes(value);
+};
+
+/** The attributes the metric allows, values checked against their domains; the rest dropped. */
+const allowedAttributes = (
+  metric: FeatureMetric<Readonly<Record<string, Domain>>>,
+  attributes: Readonly<Record<string, unknown>>,
+): Record<string, string | boolean> => {
+  const kept: Record<string, string | boolean> = {};
+  for (const [key, value] of Object.entries(attributes)) {
+    const domain = Object.hasOwn(metric.attributes, key) ? metric.attributes[key] : undefined;
+    if (domain !== undefined && allowed(domain, value)) kept[key] = value as string | boolean;
+  }
+  return kept;
+};
+
+export interface SentryMetricsApi {
+  readonly count: (
+    name: string,
+    value: number,
+    options: { readonly attributes: Record<string, string | boolean> },
+  ) => void;
+  readonly distribution: (
+    name: string,
+    value: number,
+    options: {
+      readonly unit: FeatureMetricUnit;
+      readonly attributes: Record<string, string | boolean>;
+    },
+  ) => void;
+}
+
+/** Where feature metrics go besides the Effect registry. Set only while Sentry runs. */
+export const FeatureMetricSink = Context.Reference<SentryMetricsApi | undefined>(
+  "onicode/observability/FeatureMetricSink",
+  { defaultValue: () => undefined },
+);
+
+/** Attributes the Sentry SDK adds itself: release, environment and SDK. */
+const SDK_ATTRIBUTE = /^sentry\./u;
+
+interface SentryMetricLike {
+  name: string;
+  attributes?: Record<string, unknown> | undefined;
+}
+
+/**
+ * `beforeSendMetric`: sends only catalogued metrics, with only their allowed attributes and
+ * the SDK's own. A metric nobody catalogued is dropped rather than sent with unknown labels.
+ */
+export const sentryMetricBeforeSend = <M extends SentryMetricLike>(metric: M): M | null => {
+  const definition = byName.get(metric.name);
+  if (definition === undefined) return null;
+  const attributes = metric.attributes ?? {};
+  const sdk = Object.fromEntries(
+    Object.entries(attributes).filter(
+      ([key, value]) => SDK_ATTRIBUTE.test(key) && typeof value === "string",
+    ),
+  );
+  return { ...metric, attributes: { ...sdk, ...allowedAttributes(definition, attributes) } };
+};
+
+const metricSlug = (name: string) => `oni_feature_${name.replaceAll(".", "_")}`;
+
+const BOUNDARIES: Record<FeatureMetricUnit, ReadonlyArray<number>> = {
+  none: Metric.exponentialBoundaries({ start: 1, factor: 2, count: 12 }),
+  millisecond: Metric.exponentialBoundaries({ start: 10, factor: 2.5, count: 14 }),
+  byte: Metric.exponentialBoundaries({ start: 256, factor: 2, count: 16 }),
+};
+
+const effectMetrics = new Map<string, Metric.Metric<number, unknown>>(
+  FEATURE_METRICS.map((metric) => [
+    metric.name,
+    metric.kind === "counter"
+      ? Metric.counter(`${metricSlug(metric.name)}_total`, {
+          description: metric.description,
+          incremental: true,
+        })
+      : Metric.histogram(metricSlug(metric.name), {
+          description: metric.description,
+          boundaries: BOUNDARIES[metric.unit],
+          ...(metric.unit === "none" ? {} : { attributes: { unit: metric.unit } }),
+        }),
+  ]),
+);
+
+const recordMetric = Effect.fnUntraced(function* (
+  metric: FeatureMetric<Readonly<Record<string, Domain>>>,
+  value: number,
+  attributes: Readonly<Record<string, unknown>>,
+) {
+  const kept = allowedAttributes(metric, attributes);
+  const effectMetric = effectMetrics.get(metric.name);
+  if (effectMetric !== undefined) {
+    yield* Metric.update(
+      Metric.withAttributes(
+        effectMetric,
+        Object.fromEntries(
+          Object.entries(kept).map(([key, attribute]) => [key, String(attribute)]),
+        ),
+      ),
+      value,
+    );
+  }
+  const sink = yield* FeatureMetricSink;
+  if (sink === undefined) return;
+  // A metric must never fail the feature that records it.
+  yield* Effect.sync(() =>
+    metric.kind === "counter"
+      ? sink.count(metric.name, value, { attributes: kept })
+      : sink.distribution(metric.name, value, { unit: metric.unit, attributes: kept }),
+  ).pipe(Effect.catchDefect(() => Effect.void));
+});
+
+/** Adds `value` (default 1) to a counter. */
+export const count = <const A extends Readonly<Record<string, Domain>>>(
+  metric: FeatureMetric<A, "counter">,
+  attributes: FeatureAttributes<A>,
+  value = 1,
+): Effect.Effect<void> => recordMetric(metric, value, attributes);
+
+/** Records one sample of a distribution. Negative and non-finite values are dropped. */
+export const sample = <const A extends Readonly<Record<string, Domain>>>(
+  metric: FeatureMetric<A, "distribution">,
+  value: number,
+  attributes: FeatureAttributes<A>,
+): Effect.Effect<void> =>
+  Number.isFinite(value) && value >= 0 ? recordMetric(metric, value, attributes) : Effect.void;
+
+const encoder = new TextEncoder();
+export const utf8Bytes = (text: string): number => encoder.encode(text).byteLength;
+
+/** The `_tag` of a typed failure, for metric attributes and stable log messages. */
+export const errorTagOf = (error: unknown): string =>
+  typeof error === "object" &&
+  error !== null &&
+  "_tag" in error &&
+  typeof error._tag === "string" &&
+  ERROR_TAG.test(error._tag)
+    ? error._tag
+    : error instanceof Error && ERROR_TAG.test(error.name)
+      ? error.name
+      : "Unknown";
+
+/** `errorTagOf` for the first failure or defect in a cause; `Interrupted` when only interrupts. */
+export const causeTagOf = (cause: Cause.Cause<unknown>): string => {
+  for (const reason of cause.reasons) {
+    if (reason._tag === "Fail") return errorTagOf(reason.error);
+    if (reason._tag === "Die") return errorTagOf(reason.defect);
+  }
+  return "Interrupted";
+};
