@@ -1066,6 +1066,7 @@ function runBrowserAccessScenario(input: {
           }),
           browserUseServiceLayer: Layer.mock(BrowserUseService.BrowserUseService)({
             ready: Effect.succeed(true),
+            dataMode: true,
             mcpServer: ({ target }) =>
               Effect.succeedSome({ command: "/tools/obu", args: ["mcp", target], env: {} }),
           }),
@@ -3853,7 +3854,11 @@ it.effect(
   () =>
     Effect.gen(function* () {
       // An agent-owned Chrome by default, so turning browser use off leaves preview-driver as is.
-      const run = (codeMode: boolean, target: AgentBrowserUseTarget = "isolated") =>
+      const run = (
+        codeMode: boolean,
+        target: AgentBrowserUseTarget = "isolated",
+        dataMode = true,
+      ) =>
         Effect.gen(function* () {
           const state = yield* Ref.make(emptyState);
           const threadId = ThreadId.make("thread-provider-session-manager-code-mode-browser");
@@ -3912,6 +3917,7 @@ it.effect(
                   },
                   browserUseServiceLayer: Layer.mock(BrowserUseService.BrowserUseService)({
                     ready: Effect.succeed(true),
+                    dataMode,
                     mcpServer: ({ target }) =>
                       Effect.succeedSome({ command: "/tools/obu", args: ["mcp", target], env: {} }),
                   }),
@@ -3954,6 +3960,21 @@ it.effect(
         suppressed: ["browser"],
         target: "panel",
       });
+
+      // An obu without data mode cannot run browser.*: the thread keeps the direct server.
+      for (const [target, previewDriver] of [
+        ["isolated", false],
+        ["panel", true],
+      ] as const) {
+        const { credential: _old, ...oldObuFields } = (yield* run(true, target, false)).on;
+        assert.deepEqual(oldObuFields, {
+          browserUse: false,
+          previewDriver,
+          driver: target,
+          suppressed: undefined,
+          target: undefined,
+        });
+      }
 
       const plain = yield* run(false);
       assert.deepEqual(

@@ -107,6 +107,7 @@ const withRuns = <A, E>(
       ),
   });
   const browserUse = Layer.mock(BrowserUseService.BrowserUseService)({
+    dataMode: true,
     dataSession: () => Effect.succeed(obu.client),
   });
   const layer = Layer.mergeAll(

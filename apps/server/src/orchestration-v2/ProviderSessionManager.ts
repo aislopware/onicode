@@ -939,6 +939,12 @@ export const layerWithOptions = (
                     ? browserUseAllowed
                     : undefined;
                 const drivesPanel = browserUse?.target === "panel";
+                // An obu without data mode cannot run `browser.*`, so code mode keeps the direct
+                // `browser` server there.
+                const codeModeBrowserUse =
+                  browserUse !== undefined &&
+                  Option.isSome(browserUseService) &&
+                  browserUseService.value.dataMode;
                 const browserMcpServerFor = (
                   scope: import("../mcp/McpInvocationContext.ts").McpThreadInvocationScope,
                 ) =>
@@ -983,7 +989,7 @@ export const layerWithOptions = (
                 const codeModeSession = (
                   granted: ReadonlySet<import("../mcp/McpInvocationContext.ts").McpCapability>,
                 ) => {
-                  const browser = granted.has("browser-use") && browserUse !== undefined;
+                  const browser = granted.has("browser-use") && codeModeBrowserUse;
                   const computer = granted.has("computer");
                   const suppressedStdioServerNames = [
                     ...(browser ? ["browser"] : []),
@@ -1032,8 +1038,7 @@ export const layerWithOptions = (
                     resolved.capabilities.has("preview-driver") === drivesPanel &&
                     // Other threads swap browser use in place; a code-mode credential carries it.
                     resolved.capabilities.has("browser-use") ===
-                      (Option.getOrElse(codeMode, () => carriedCodeMode) &&
-                        browserUse !== undefined) &&
+                      (Option.getOrElse(codeMode, () => carriedCodeMode) && codeModeBrowserUse) &&
                     resolved.capabilities.has("computer") ===
                       (Option.getOrElse(codeMode, () => carriedCodeMode) && codeModeComputer) &&
                     // A failed capability read cannot tell that the live credential is wrong.
@@ -1099,7 +1104,7 @@ export const layerWithOptions = (
                 );
                 if (Option.getOrElse(codeMode, () => carriedCodeMode)) {
                   capabilities.add("code-mode");
-                  if (browserUse !== undefined) capabilities.add("browser-use");
+                  if (codeModeBrowserUse) capabilities.add("browser-use");
                   if (codeModeComputer) capabilities.add("computer");
                 }
                 const credential = yield* mcpSessionRegistry.issue({
