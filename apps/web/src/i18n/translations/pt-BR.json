@@ -21166,7 +21166,7 @@
   "8c5c52778b03ca0e": "Os agentes deixam de recebê-lo do Onicode.",
   "93f4645eb48bd182": "Desativado nas configurações. O Onicode ainda mantém o login.",
   "3c68f10b11e4853c": "Desativado nas configurações.",
-  "17362e8085667426": "Roda nesta máquina; os agentes o iniciam por conta própria.",
+  "a750d0e45ae04953": "Roda nesta máquina; o Onicode o inicia para os scripts.",
   "259290ed61a804d3": "HTTP sem criptografia para outra máquina; o Onicode não envia login para ele.",
   "a3185dc5609e375a": "Conectado. Atualize o Onicode nessa máquina para os agentes usarem.",
   "d0f10e6c26c3eb66": "Atualize o Onicode nessa máquina para entrar aqui.",

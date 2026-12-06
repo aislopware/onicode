@@ -21150,7 +21150,7 @@
   "8c5c52778b03ca0e": "Los agentes dejan de recibirlo de Onicode.",
   "93f4645eb48bd182": "Desactivado en la configuración. Onicode mantiene su inicio de sesión.",
   "3c68f10b11e4853c": "Desactivado en la configuración.",
-  "17362e8085667426": "Se ejecuta en esta máquina; los agentes lo inician ellos mismos.",
+  "a750d0e45ae04953": "Se ejecuta en esta máquina; Onicode lo inicia para los scripts.",
   "259290ed61a804d3": "HTTP sin cifrar a otra máquina; Onicode no le enviará un inicio de sesión.",
   "a3185dc5609e375a": "Sesión iniciada. Actualiza Onicode en esa máquina para que los agentes lo usen.",
   "d0f10e6c26c3eb66": "Actualiza Onicode en esa máquina para iniciar sesión aquí.",

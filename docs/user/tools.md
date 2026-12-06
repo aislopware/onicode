@@ -107,8 +107,8 @@ use the server without asking. **Script state** in Thread details lists those se
 **Script state** in a thread's menu on mobile; **Revoke** takes one back. In a Claude thread, `/mcp`
 lists them too.
 
-Set `"enabled": false` on a server to switch it off without removing it. The names `onicode` and
-`onicode-direct` are reserved for Onicode.
+Set `"enabled": false` on a server to switch it off without removing it. The name `onicode` is
+reserved for Onicode.
 
 ## Skills
 

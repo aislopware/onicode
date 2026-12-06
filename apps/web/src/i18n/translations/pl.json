@@ -22832,7 +22832,7 @@
   "8c5c52778b03ca0e": "Agenci przestają go dostawać od Onicode.",
   "93f4645eb48bd182": "Wyłączony w ustawieniach. Onicode nadal przechowuje logowanie.",
   "3c68f10b11e4853c": "Wyłączony w ustawieniach.",
-  "17362e8085667426": "Działa na tym komputerze; agenci uruchamiają go sami.",
+  "a750d0e45ae04953": "Działa na tym komputerze; Onicode uruchamia go dla skryptów.",
   "259290ed61a804d3": "Nieszyfrowane HTTP do innego komputera; Onicode nie wyśle tam logowania.",
   "a3185dc5609e375a": "Zalogowano. Zaktualizuj Onicode na tym komputerze, aby agenci mogli z niego korzystać.",
   "d0f10e6c26c3eb66": "Zaktualizuj Onicode na tym komputerze, aby się tu zalogować.",

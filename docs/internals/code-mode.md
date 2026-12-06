@@ -24,12 +24,11 @@ servers lack.
 
 `CodeModeService` judges every driver but Claude and Antigravity by the generic rows of
 [`directCallDisposition`](../../apps/server/src/codeMode/directCallDisposition.ts): the runtime mode
-alone, with asks on a `hub-exec` script card (`HubApprovalRegistry.askScript`). An adapter with its
-own boundary must return an explicit boolean, or its sessions get `run_code` judged as generic. The
-generic path decides at entry, so adapters let the provider's own approval of Onicode's `run_code`
-through (ACP permission requests, OpenCode's `onicode_run_code` rule, Pi's `tool_call` hook, Codex's
-per-tool `approval_mode = "approve"`);
-otherwise the person is asked twice.
+alone, with asks on a `hub-exec` script card (`HubApprovalRegistry.askScript`). The generic path
+decides at entry, so adapters let the provider's own approval of Onicode's `run_code` through (ACP
+permission requests that name it in MCP metadata or a title, never a shell command, which could
+chain others; OpenCode's `onicode_run_code` rule, Pi's `tool_call` hook, Codex's per-tool
+`approval_mode = "approve"`); otherwise the person is asked twice.
 
 A generic exec detaches to the background after 45 s in the foreground: third-party MCP clients
 drop a tool call at about 60 s, and a detached exec's result wakes the thread instead. Its script
