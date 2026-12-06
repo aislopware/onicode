@@ -23272,5 +23272,7 @@
   "51c467b4b26baa1f": "Actualizar una skill",
   "4d5b9b7b0607e186": "Eliminar una skill",
   "98bace0bf7a85364": "Importar una skill",
-  "5de22ee4da948a07": "Activar o desactivar una skill"
+  "5de22ee4da948a07": "Activar o desactivar una skill",
+  "cbe55120fb4a289d": "El servidor de este entorno es anterior a las skills",
+  "e412064c312c873e": "Actualízalo para gestionar skills aquí."
 }

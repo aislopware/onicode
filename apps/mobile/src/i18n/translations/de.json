@@ -14527,5 +14527,11 @@
   "51c467b4b26baa1f": "Einen Skill aktualisieren",
   "4d5b9b7b0607e186": "Einen Skill löschen",
   "98bace0bf7a85364": "Einen Skill importieren",
-  "5de22ee4da948a07": "Einen Skill ein- oder ausschalten"
+  "5de22ee4da948a07": "Einen Skill ein- oder ausschalten",
+  "00fce97e893c9b3d": "Aktualisiere Onicode in dieser Umgebung, um dort Skills zu verwalten.",
+  "f1642d6daf9ca619": ["Geladen von ", ["providers"]],
+  "dacd97801a2d6395": ["Onicode gibt ihn an ", ["providers"]],
+  "09f8dba209f5cad4": [["providers"], " nutzen ihren eigenen Skill mit diesem Namen"],
+  "d4081e645779171e": ["Der Schalter erreicht ", ["providers"], " nicht"],
+  "bfcb7c67650df822": "Agenten lesen ihn über den MCP-Server."
 }

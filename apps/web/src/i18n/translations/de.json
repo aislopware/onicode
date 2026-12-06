@@ -23298,5 +23298,7 @@
   "51c467b4b26baa1f": "Einen Skill aktualisieren",
   "4d5b9b7b0607e186": "Einen Skill löschen",
   "98bace0bf7a85364": "Einen Skill importieren",
-  "5de22ee4da948a07": "Einen Skill ein- oder ausschalten"
+  "5de22ee4da948a07": "Einen Skill ein- oder ausschalten",
+  "cbe55120fb4a289d": "Der Server dieser Umgebung ist älter als Skills",
+  "e412064c312c873e": "Aktualisiere ihn, um hier Skills zu verwalten."
 }

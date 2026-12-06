@@ -15756,5 +15756,11 @@
   "51c467b4b26baa1f": "Zaktualizuj umiejętność",
   "4d5b9b7b0607e186": "Usuń umiejętność",
   "98bace0bf7a85364": "Zaimportuj umiejętność",
-  "5de22ee4da948a07": "Włącz lub wyłącz umiejętność"
+  "5de22ee4da948a07": "Włącz lub wyłącz umiejętność",
+  "00fce97e893c9b3d": "Zaktualizuj Onicode w tym środowisku, aby zarządzać tam umiejętnościami.",
+  "f1642d6daf9ca619": ["Wczytywany przez ", ["providers"]],
+  "dacd97801a2d6395": ["Onicode przekazuje go do ", ["providers"]],
+  "09f8dba209f5cad4": [["providers"], " używają własnej umiejętności o tej nazwie"],
+  "d4081e645779171e": ["Przełącznik nie działa w ", ["providers"]],
+  "bfcb7c67650df822": "Agenci odczytują go przez serwer MCP."
 }

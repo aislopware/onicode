@@ -23274,5 +23274,7 @@
   "51c467b4b26baa1f": "Atualizar uma skill",
   "4d5b9b7b0607e186": "Excluir uma skill",
   "98bace0bf7a85364": "Importar uma skill",
-  "5de22ee4da948a07": "Ligar ou desligar uma skill"
+  "5de22ee4da948a07": "Ligar ou desligar uma skill",
+  "cbe55120fb4a289d": "O servidor deste ambiente é anterior às skills",
+  "e412064c312c873e": "Atualize-o para gerenciar skills aqui."
 }

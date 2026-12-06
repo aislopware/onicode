@@ -223,6 +223,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   webhookSchedules: Schema.optionalKey(Schema.Boolean),
   /** Server answers the plugins RPCs (Settings → Plugins). */
   plugins: Schema.optionalKey(Schema.Boolean),
+  /** Server answers the skills RPCs (Settings → Skills). */
+  skills: Schema.optionalKey(Schema.Boolean),
   /** Server honors `freshContext` on sends; older servers ignore it and keep the old context. */
   freshContext: Schema.optionalKey(Schema.Boolean),
   /** Server holds a steer sent into an automatic compaction until it ends; older servers send it at once. */

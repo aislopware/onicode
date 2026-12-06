@@ -185,6 +185,9 @@ function ProjectOverviewContent(props: {
     props.connectedTargets.find((entry) => entry.environmentId === member.environmentId),
   );
   const offline = memberTargets.some((target) => target === undefined);
+  const skillTargets = props.connectedTargets.filter(
+    (target) => target.serverConfig.environment.capabilities.skills === true,
+  );
   // Older servers drop pin and archive, so their projects do not offer them.
   // Offline members are checked when the write runs, so their reason can show.
   const canOrganize =
@@ -491,11 +494,11 @@ function ProjectOverviewContent(props: {
           />
         );
       })}
-      {props.connectedTargets.length > 0 ? (
+      {skillTargets.length > 0 ? (
         <SettingsSection title={gt`Skills`}>
           {props.members
             .filter((member) =>
-              props.connectedTargets.some((entry) => entry.environmentId === member.environmentId),
+              skillTargets.some((entry) => entry.environmentId === member.environmentId),
             )
             .map((member) => {
               const environment = props.environments.find(

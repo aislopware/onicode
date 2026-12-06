@@ -1,4 +1,5 @@
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
+import { skillProviderSummary } from "@onicode/client-runtime/skills";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -51,6 +52,7 @@ export function SettingsEnvironmentSkillsRouteScreen({
   const insets = useSafeAreaInsets();
   const { presentation } = useEnvironmentPresentation(route.params.environmentId);
   const connected = presentation?.connection.phase === "connected";
+  const supported = presentation?.serverConfig?.environment.capabilities.skills === true;
   return (
     <SettingsScreen title={gt`Skills`}>
       <ScreenScrollView
@@ -60,16 +62,20 @@ export function SettingsEnvironmentSkillsRouteScreen({
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
         keyboardShouldPersistTaps="handled"
       >
-        {connected ? (
+        {!connected ? (
+          <Text className="px-2 text-base text-foreground-muted">
+            <T>Connect to the environment first.</T>
+          </Text>
+        ) : !supported ? (
+          <Text className="px-2 text-base text-foreground-muted">
+            <T>Update Onicode on this environment to manage skills there.</T>
+          </Text>
+        ) : (
           <Skills
             key={`${route.params.environmentId}:${route.params.projectId ?? ""}`}
             environmentId={route.params.environmentId}
             projectId={route.params.projectId}
           />
-        ) : (
-          <Text className="px-2 text-base text-foreground-muted">
-            <T>Connect to the environment first.</T>
-          </Text>
         )}
       </ScreenScrollView>
     </SettingsScreen>
@@ -170,7 +176,10 @@ function SkillListRow({
   readonly onDetail: (detail: Detail) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const failureText = useFailureText();
+  const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
+  const summary = skillProviderSummary(row, providers ?? null, m);
   const setEnabled = useAtomCommand(serverEnvironment.skillsSetEnabled, { reportFailure: false });
   const read = useAtomCommand(serverEnvironment.skillsRead, { reportFailure: false });
   const checkUpdate = useAtomCommand(serverEnvironment.skillsCheckUpdate, {
@@ -300,6 +309,11 @@ function SkillListRow({
         </Menu>
         <View className="w-3" />
       </View>
+      {summary.length === 0 ? null : (
+        <Text textRole="footnote" className="px-4 pb-3 text-foreground-muted">
+          {summary}
+        </Text>
+      )}
       {error === null ? null : (
         <Text accessibilityRole="alert" className="px-4 pb-3 text-danger-foreground">
           {error}

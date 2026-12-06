@@ -468,7 +468,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                     />
                   </SettingsSection>
                 ) : null}
-                {connected ? (
+                {connected && capabilities?.skills === true ? (
                   <SettingsSection title={gt`Agents`}>
                     <SettingsActionRow
                       icon="doc.text"
