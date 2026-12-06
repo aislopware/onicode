@@ -14,6 +14,7 @@ import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 
 import { ComputerService, type DaemonEndpoint } from "../../computer/ComputerService.ts";
+import { HubExecControl } from "../HubExecControl.ts";
 import * as CuaSessions from "./CuaSessions.ts";
 
 // A cua-driver stand-in: `mcp --embedded --socket <config>` serves the tools its JSON config names.
@@ -100,6 +101,7 @@ const harness = Effect.gen(function* () {
         changes: Stream.fromPubSub(changes),
       }),
     ),
+    Layer.provide(Layer.mock(HubExecControl)({ events: Stream.never })),
   );
   return { daemon, restart, layer, marker, socketFor };
 });
@@ -168,20 +170,29 @@ describe("CuaSessions", () => {
   );
 
   it.effect(
-    "fails a later write of the same exec after a restart, lets reads and new execs through",
+    "fails a later write of the same exec after a restart until it reads again, per exec",
     () =>
       withSessions((h) =>
         Effect.gen(function* () {
+          const background = ExecId.make("exec-2");
           yield* echo();
+          yield* echo({ execId: background });
           yield* h.restart();
+          // The thread's other exec reading the new daemon does not re-arm this one.
+          expect((yield* echo({ execId: background })).socket).toBe("d2");
           const error = yield* call({ access: "write" }).pipe(Effect.flip);
           expect(error).toMatchObject({
             code: "unavailable",
             reason: "driver_restarted",
             data: { dispatched: "no" },
           });
+          // Retrying the refused write does not get it through either.
+          expect(yield* call({ access: "write" }).pipe(Effect.flip)).toMatchObject({
+            reason: "driver_restarted",
+          });
           expect((yield* echo()).socket).toBe("d2");
-          expect((yield* echo({ access: "write", execId: ExecId.make("exec-2") })).socket).toBe(
+          expect((yield* echo({ access: "write" })).socket).toBe("d2");
+          expect((yield* echo({ access: "write", execId: ExecId.make("exec-3") })).socket).toBe(
             "d2",
           );
         }),
