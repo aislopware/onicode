@@ -69,6 +69,7 @@ const layerWith = (log: Array<Logged>) =>
               log.push([execId, end.status]);
             }),
           ),
+          forget: Effect.fn("test.forget")(() => Effect.void),
         }),
       ),
     ),

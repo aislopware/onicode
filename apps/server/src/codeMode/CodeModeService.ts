@@ -163,6 +163,12 @@ interface Entry {
   readonly version: string | undefined;
 }
 
+const noRunningTurn = () =>
+  oniError("unavailable", "The thread has no running turn.", {
+    reason: "stopped",
+    tool: "run_code",
+  });
+
 const make = Effect.gen(function* () {
   const projection = yield* ProjectionStoreV2;
   const registry = yield* ProviderInstanceRegistry;
@@ -221,10 +227,7 @@ const make = Effect.gen(function* () {
     if (instance === undefined || provider === undefined) {
       return yield* off("This provider does not run code mode.");
     }
-    const stopped = oniError("unavailable", "The thread has no running turn.", {
-      reason: "stopped",
-      tool: "run_code",
-    });
+    const stopped = noRunningTurn();
     const shell = yield* projection
       .getThreadShell(thread.threadId)
       .pipe(Effect.orElseSucceed(() => null));
@@ -519,6 +522,11 @@ const make = Effect.gen(function* () {
           : []),
       ],
     });
+    // A Stop while the script was prepared found no exec to end; its run launches nothing more.
+    const shell = yield* projection
+      .getThreadShell(entry.ctx.threadId)
+      .pipe(Effect.orElseSucceed(() => null));
+    if (shell?.activeRunId !== entry.ctx.runId) return yield* noRunningTurn();
     if (grant !== undefined) yield* grants.consume(key);
     // The exec entry holds these same cells: HubExecControl flips `background` on a detach.
     const cells = makeCells({ background, capabilities: scope.capabilities });

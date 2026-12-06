@@ -60,6 +60,7 @@ const launch = Effect.fnUntraced(function* (
       runId: options.runId ?? runOne,
       cells,
       scheduledTaskId: options.scheduledTaskId,
+      journal: () => ({ execId, rows: [], text: `journal of ${execId}` }),
       onAdmitted: Deferred.succeed(admitted, undefined).pipe(Effect.asVoid),
     },
     Deferred.await(release).pipe(Effect.as("done")),
@@ -309,6 +310,27 @@ describe("HubExecControl", () => {
       assert.strictEqual((yield* hub.status(threadA, execId)).status, "cancelled");
       yield* Scope.close(scope, Exit.void);
     }),
+  );
+
+  it.effect(
+    "a foreground exec that Stop or Send now ends leaves its journal; a background one none",
+    () =>
+      Effect.gen(function* () {
+        const { hub, scope } = yield* setup;
+        for (const cause of ["stop", "steer_now", "interrupted"] as const) {
+          const foreground = yield* launch(hub);
+          yield* hub.stop(foreground.execId, cause);
+          assert.strictEqual(
+            (yield* hub.journal(threadA))?.text,
+            `journal of ${foreground.execId}`,
+          );
+          assert.isUndefined(yield* hub.journal(threadA));
+        }
+        yield* launch(hub, { background: true });
+        yield* hub.stopThread(threadA, "stop");
+        assert.isUndefined(yield* hub.journal(threadA));
+        yield* Scope.close(scope, Exit.void);
+      }),
   );
 
   it.effect("archive and delete forget the thread's ended execs", () =>

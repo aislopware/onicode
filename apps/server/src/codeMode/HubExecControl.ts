@@ -104,6 +104,9 @@ interface EndedExec {
   result?: RunCodeEnvelope | undefined;
 }
 
+/** A foreground exec these end never answered its call; the next turn reads its journal. */
+const JOURNALED_STOPS: ReadonlySet<ExecStopCause> = new Set(["interrupted", "stop", "steer_now"]);
+
 const THREAD_END_CAUSES: ReadonlySet<ExecStopCause> = new Set([
   "stop",
   "archive",
@@ -354,7 +357,12 @@ const make = Effect.gen(function* () {
               endedAt,
               settled: entry.settled,
             });
-            if (entry.cause === "interrupted" && input.journal !== undefined) {
+            if (
+              entry.cause !== undefined &&
+              JOURNALED_STOPS.has(entry.cause) &&
+              !input.cells.background.value &&
+              input.journal !== undefined
+            ) {
               journals.set(input.threadId, input.journal());
             }
             yield* PubSub.publish(events, {

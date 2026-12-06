@@ -229,7 +229,9 @@ const make = Effect.gen(function* () {
         );
       }
       // Canon 46: a foreground script moves to the background in place before anyone is asked.
-      if (!ctx.isBackground() && Option.isSome(hub)) {
+      // A call made while another call's detach is still under way waits for that detach too,
+      // so its card lands on the script's item.
+      if (Option.isSome(hub)) {
         const detached = yield* hub.value
           .detach(ctx.execId, "input_request", { server, tool })
           .pipe(Effect.result);
