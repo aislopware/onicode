@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { type OniError, ThreadId } from "@onicode/contracts";
 import { locatorBundle } from "@onicode/locator-engine/bundle";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -86,19 +87,36 @@ describe("ObuDataSessions", () => {
     ),
   );
 
-  it.effect("sends $/cancelRequest when a call is interrupted", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { sessions, requests } = yield* setup(() => Effect.succeed("pending"));
-        const client = yield* sessions.acquire(isolated, spec);
-        const waiting = yield* Effect.forkChild(client.call("observe", { waitMs: 8000 }));
-        const sent = yield* nextFrame(requests, "observe");
-        yield* Fiber.interrupt(waiting);
-        const cancel = yield* nextFrame(requests, "$/cancelRequest");
-        assert.deepStrictEqual(cancel.request.params, { id: sent.request.id });
-        assert.isUndefined(cancel.request.id);
-      }),
-    ),
+  it.effect(
+    "sends $/cancelRequest when a call is interrupted; a CANCELLED answer is an interrupt",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { sessions, requests } = yield* setup(() => Effect.succeed("pending"));
+          const client = yield* sessions.acquire(isolated, spec);
+          const waiting = yield* Effect.forkChild(client.call("observe", { waitMs: 8000 }));
+          const sent = yield* nextFrame(requests, "observe");
+          yield* Fiber.interrupt(waiting);
+          const cancel = yield* nextFrame(requests, "$/cancelRequest");
+          assert.deepStrictEqual(cancel.request.params, { id: sent.request.id });
+          assert.isUndefined(cancel.request.id);
+          const cancelled = {
+            error: {
+              code: -32000,
+              message: "observe was cancelled",
+              data: { code: "CANCELLED", dispatched: "no" },
+            },
+          };
+          yield* cancel.child.reply(sent.request.id ?? -1, cancelled);
+          const next = yield* Effect.forkChild(
+            Effect.exit(client.call("observe", { waitMs: 8000 })),
+          );
+          const again = yield* nextFrame(requests, "observe");
+          yield* again.child.reply(again.request.id ?? -1, cancelled);
+          const exit = yield* Fiber.join(next);
+          assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause));
+        }),
+      ),
   );
 
   it.effect(

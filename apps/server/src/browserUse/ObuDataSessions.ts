@@ -177,9 +177,12 @@ const make = Effect.gen(function* () {
       const deferred = pending.get(frame.value.id);
       if (deferred === undefined) return;
       pending.delete(frame.value.id);
-      if (frame.value.error !== undefined)
-        yield* Deferred.fail(deferred, rpcError(frame.value.error));
-      else yield* Deferred.succeed(deferred, frame.value.result ?? null);
+      if (frame.value.error === undefined)
+        return yield* Deferred.succeed(deferred, frame.value.result ?? null);
+      const error = rpcError(frame.value.error);
+      // obu cancels a request only when asked to: the call ends as an interrupt, not an error.
+      if (error.code === "CANCELLED") yield* Deferred.interrupt(deferred);
+      else yield* Deferred.fail(deferred, error);
     });
 
     yield* Stream.fromQueue(outbox).pipe(
