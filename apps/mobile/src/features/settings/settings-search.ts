@@ -185,9 +185,6 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`link machine`,
     msg({ context: "settings search keyword" })`fast worktree checkout`,
     msg({ context: "settings search keyword" })`clone cache`,
-    msg({ context: "settings search keyword" })`code mode`,
-    msg({ context: "settings search keyword" })`script`,
-    "run_code",
   ],
   SettingsEnvironmentMaintenance: [
     msg({ context: "settings search keyword" })`updates`,
