@@ -3518,6 +3518,7 @@
   "9266950e4a6cc54c": "Script approval",
   "fa01365a5054cb28": "Run this script?",
   "42d7e49094677979": "More calls are not shown.",
+  "ebb7620d5be1052e": ["Allow ", ["servers"], " in this thread"],
   "6002aad08203a189": "Reads",
   "9abcf28cde896569": "Changes",
   "348932aa7cbb0216": "Plans",
@@ -10372,7 +10373,7 @@
   "eaa192350a5a77de": "Fast worktree checkout",
   "830cf538cac08412": "On a Mac, clone new worktrees from a checkout cached in the Onicode home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
   "d8511017f9d132dc": "Code mode",
-  "ea0b7abfc74e7325": "Let Claude and Antigravity agents batch Onicode tool calls into one script. Each call keeps the approval it would need on its own. Turn it on for each machine. Takes effect in new sessions.",
+  "0fda20e90895c7e2": "Let Claude and Antigravity agents batch Onicode tool calls into one script. Each call keeps the approval it would need on its own; PreToolUse hooks see only the whole script. Turn it on for each machine. Takes effect in new sessions.",
   "053874d81eaeaa89": "Usage limits",
   "0b9bf3c26e587da8": "Resume after usage limits",
   "537b13fd9a0e132a": "Automatically resume threads when their usage limits reset. You can cancel auto-resume in each thread.",
@@ -10696,6 +10697,8 @@
   "a9030c9eba6d00fd": "link machine",
   "ff10e831e3611536": "fast worktree checkout",
   "1760c55a7a195c2c": "clone cache",
+  "41ce4f4620c63c06": "code mode",
+  "70deff46e26b263a": "script",
   "d4f8c09b90b099fd": "updates",
   "d35062d3bf8aee3b": "provider updates",
   "231fe0fdc5cf87a1": "restart",
@@ -11245,6 +11248,7 @@
     ],
     " The text ends with:"
   ],
+  "1ca4211f30d3e7e2": [["access"], " · asks"],
   "3554fbab5a8480ce": "Approval needed",
   "a5060e6a344b5097": "The provider process for this request is no longer available. Interrupt or restart the run to continue.",
   "72eea7fa7943b0d7": "This connection cannot respond to approvals.",
@@ -11789,6 +11793,8 @@
   "6dc6e15aee107fc5": ["From ", ["origin"]],
   "41205c2f80ac7c09": "Could not resume thread",
   "d775066d1e25943a": "Could not restore draft",
+  "dc7d83f76bc1da2c": ["Allows ", ["servers"]],
+  "5c50e406679be776": ["Script state: ", ["summary"]],
   "d553ec2f1eab7fcc": ["Script state · ", ["size"]],
   "5d951bbad16901a1": "Pinned",
   "e264ef2bf2dde949": ["npm: ", ["packages"]],
@@ -12957,6 +12963,17 @@
   "86d681e02962bb29": "Prompt",
   "386970de589b9a12": "What should the agent do each time?",
   "3c6e7b02cb4c62de": "Prompt",
+  "96b68c615f5298c5": "What scripts saved for later runs. An archived thread's goes after 7 days.",
+  "44c4fc61aece8b5b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["size"], " in ", ["count"], " thread"],
+        "other": [["size"], " in ", ["count"], " threads"]
+      }
+    ]
+  ],
   "640ef61ba6165793": ["Reorder ", ["item"]],
   "cad1b4daa85f3b10": "Filter settings environments and projects",
   "2cc08647bf57a097": [

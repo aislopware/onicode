@@ -4349,6 +4349,7 @@
   "9266950e4a6cc54c": "Zatwierdzenie skryptu",
   "fa01365a5054cb28": "Uruchomić ten skrypt?",
   "42d7e49094677979": "Pozostałe wywołania nie są wyświetlane.",
+  "ebb7620d5be1052e": ["Zezwól na ", ["servers"], " w tym wątku"],
   "6002aad08203a189": "Odczytuje",
   "9abcf28cde896569": "Zmienia",
   "348932aa7cbb0216": "Planuje",
@@ -18470,7 +18471,7 @@
   "a9a30551ce8c448f": "Hosty urządzeń Simlock",
   "830cf538cac08412": "Na Macu nowe worktree są klonowane z checkoutu przechowywanego w folderze katalogu domowego Onicode, zamiast zapisywać każdy plik po kolei. Gdy nie jest to możliwe, używany jest zwykły checkout gita. Wyłączenie usuwa ten cache.",
   "eaa192350a5a77de": "Szybki checkout worktree",
-  "a5d1a893af7db4ca": "Pozwala agentom Claude i Antigravity łączyć wywołania narzędzi Onicode w jeden skrypt. Każde wywołanie wymaga tego samego zatwierdzenia, co samodzielnie. Działa w nowych sesjach.",
+  "3a904b2cc3249b88": "Pozwala agentom Claude i Antigravity łączyć wywołania narzędzi Onicode w jeden skrypt. Każde wywołanie wymaga tego samego zatwierdzenia, co samodzielnie; hooki PreToolUse widzą tylko cały skrypt. Działa w nowych sesjach.",
   "d8511017f9d132dc": "Tryb kodu",
   "bff0033ea41eb38e": [
     "Pozwól agentom tutaj pracować na Twoich innych komputerach i odwrotnie. Włącz to osobno na każdym komputerze, po czym powiąż je w",

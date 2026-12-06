@@ -68,7 +68,7 @@ export function SettingsLabsRouteScreen() {
           icon="chevron.left.forwardslash.chevron.right"
           capability="codeMode"
           setting="codeMode"
-          description={gt`Let Claude and Antigravity agents batch Onicode tool calls into one script. Each call keeps the approval it would need on its own. Turn it on for each machine. Takes effect in new sessions.`}
+          description={gt`Let Claude and Antigravity agents batch Onicode tool calls into one script. Each call keeps the approval it would need on its own; PreToolUse hooks see only the whole script. Turn it on for each machine. Takes effect in new sessions.`}
         />
       </ScrollView>
     </SettingsScreen>

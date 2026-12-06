@@ -3564,6 +3564,7 @@
   "9266950e4a6cc54c": "Godkännande av skript",
   "fa01365a5054cb28": "Köra det här skriptet?",
   "42d7e49094677979": "Fler anrop visas inte.",
+  "ebb7620d5be1052e": ["Tillåt ", ["servers"], " i den här tråden"],
   "6002aad08203a189": "Läser",
   "9abcf28cde896569": "Ändrar",
   "348932aa7cbb0216": "Planerar",
@@ -16893,7 +16894,7 @@
   "a9a30551ce8c448f": "Simlock-enhetsvärdar",
   "830cf538cac08412": "På en Mac klonas nya worktrees från en utcheckning som cachas i Onicode-hemmappen i stället för att varje fil skrivs. Använder Gits vanliga utcheckning när det inte går. Om du stänger av det tas cachen bort.",
   "eaa192350a5a77de": "Snabb utcheckning av worktree",
-  "a5d1a893af7db4ca": "Låter Claude- och Antigravity-agenter samla Onicodes verktygsanrop i ett skript. Varje anrop behåller det godkännande det skulle behöva på egen hand. Gäller nya sessioner.",
+  "3a904b2cc3249b88": "Låter Claude- och Antigravity-agenter samla Onicodes verktygsanrop i ett skript. Varje anrop behåller det godkännande det skulle behöva på egen hand; PreToolUse-hookar ser bara hela skriptet. Gäller nya sessioner.",
   "d8511017f9d132dc": "Kodläge",
   "bff0033ea41eb38e": [
     "Låt agenter här arbeta på dina andra datorer, och deras här. Aktivera det på varje dator och länka dem sedan under",

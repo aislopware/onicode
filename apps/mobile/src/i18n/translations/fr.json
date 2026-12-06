@@ -3602,6 +3602,7 @@
   "9266950e4a6cc54c": "Approbation du script",
   "fa01365a5054cb28": "Exécuter ce script ?",
   "42d7e49094677979": "Les autres appels ne sont pas affichés.",
+  "ebb7620d5be1052e": ["Autoriser ", ["servers"], " dans ce fil"],
   "6002aad08203a189": "Lit",
   "9abcf28cde896569": "Modifie",
   "348932aa7cbb0216": "Planifie",
@@ -10549,7 +10550,7 @@
   "eaa192350a5a77de": "Checkout rapide des worktrees",
   "830cf538cac08412": "Sur Mac, clone les nouveaux worktrees depuis une copie en cache dans le dossier Onicode home au lieu d’écrire chaque fichier. Utilise le checkout Git normal quand ce n’est pas possible. La désactivation supprime le cache.",
   "d8511017f9d132dc": "Mode code",
-  "ea0b7abfc74e7325": "Permet aux agents Claude et Antigravity de regrouper les appels d’outils Onicode dans un seul script. Chaque appel garde l’approbation qu’il demanderait seul. À activer sur chaque machine. S’applique aux nouvelles sessions.",
+  "0fda20e90895c7e2": "Permet aux agents Claude et Antigravity de regrouper les appels d’outils Onicode dans un seul script. Chaque appel garde l’approbation qu’il demanderait seul ; les hooks PreToolUse ne voient que le script entier. À activer sur chaque machine. S’applique aux nouvelles sessions.",
   "053874d81eaeaa89": "Limites d’utilisation",
   "0b9bf3c26e587da8": "Reprendre après les limites d’utilisation",
   "537b13fd9a0e132a": "Reprend automatiquement les fils quand leurs limites d’utilisation sont réinitialisées. Vous pouvez annuler la reprise automatique dans chaque fil.",
@@ -10878,6 +10879,8 @@
   "a9030c9eba6d00fd": "associer une machine",
   "ff10e831e3611536": "checkout rapide des worktrees",
   "1760c55a7a195c2c": "cache de clonage",
+  "41ce4f4620c63c06": "mode code",
+  "70deff46e26b263a": "script",
   "d4f8c09b90b099fd": "mises à jour",
   "d35062d3bf8aee3b": "mises à jour des fournisseurs",
   "231fe0fdc5cf87a1": "redémarrer",
@@ -11435,6 +11438,7 @@
     ],
     " Le texte se termine par :"
   ],
+  "1ca4211f30d3e7e2": [["access"], " · demande"],
   "3554fbab5a8480ce": "Approbation requise",
   "a5060e6a344b5097": "Le processus du fournisseur pour cette demande n’est plus disponible. Interrompez ou redémarrez l’exécution pour continuer.",
   "72eea7fa7943b0d7": "Cette connexion ne peut pas répondre aux approbations.",
@@ -11989,6 +11993,8 @@
   "6dc6e15aee107fc5": ["Depuis ", ["origin"]],
   "41205c2f80ac7c09": "Impossible de reprendre le fil",
   "d775066d1e25943a": "Impossible de restaurer le brouillon",
+  "dc7d83f76bc1da2c": ["Autorise ", ["servers"]],
+  "5c50e406679be776": ["État des scripts : ", ["summary"]],
   "d553ec2f1eab7fcc": ["État des scripts · ", ["size"]],
   "5d951bbad16901a1": "Épinglé",
   "e264ef2bf2dde949": ["npm: ", ["packages"]],
@@ -13169,6 +13175,17 @@
   "86d681e02962bb29": "Prompt",
   "386970de589b9a12": "Que doit faire l’agent à chaque fois ?",
   "3c6e7b02cb4c62de": "Prompt",
+  "96b68c615f5298c5": "Ce que les scripts ont enregistré pour leurs prochaines exécutions. Celui d’un fil archivé est supprimé après 7 jours.",
+  "44c4fc61aece8b5b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["size"], " dans ", ["count"], " fil"],
+        "other": [["size"], " dans ", ["count"], " fils"]
+      }
+    ]
+  ],
   "640ef61ba6165793": ["Réordonner ", ["item"]],
   "cad1b4daa85f3b10": "Filtrer les environnements et projets des paramètres",
   "2cc08647bf57a097": [

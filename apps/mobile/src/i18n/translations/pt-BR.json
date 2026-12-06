@@ -3591,6 +3591,7 @@
   "9266950e4a6cc54c": "Aprovação de script",
   "fa01365a5054cb28": "Executar este script?",
   "42d7e49094677979": "As demais chamadas não são mostradas.",
+  "ebb7620d5be1052e": ["Permitir ", ["servers"], " nesta thread"],
   "6002aad08203a189": "Lê",
   "9abcf28cde896569": "Altera",
   "348932aa7cbb0216": "Planeja",
@@ -10531,7 +10532,7 @@
   "eaa192350a5a77de": "Checkout rápido de worktree",
   "830cf538cac08412": "No Mac, clona novos worktrees a partir de um checkout em cache na pasta Onicode home em vez de gravar cada arquivo. Usa o checkout normal do Git quando não consegue. Desativar exclui o cache.",
   "d8511017f9d132dc": "Modo código",
-  "ea0b7abfc74e7325": "Permite que agentes do Claude e do Antigravity agrupem chamadas de ferramentas do Onicode em um único script. Cada chamada mantém a aprovação que exigiria sozinha. Ative em cada máquina. Vale para novas sessões.",
+  "0fda20e90895c7e2": "Permite que agentes do Claude e do Antigravity agrupem chamadas de ferramentas do Onicode em um único script. Cada chamada mantém a aprovação que exigiria sozinha; hooks PreToolUse veem apenas o script inteiro. Ative em cada máquina. Vale para novas sessões.",
   "053874d81eaeaa89": "Limites de uso",
   "0b9bf3c26e587da8": "Retomar após limites de uso",
   "537b13fd9a0e132a": "Retoma as threads automaticamente quando os limites de uso delas forem redefinidos. Você pode cancelar a retomada automática em cada thread.",
@@ -10864,6 +10865,8 @@
   "a9030c9eba6d00fd": "vincular máquina",
   "ff10e831e3611536": "checkout rápido de worktree",
   "1760c55a7a195c2c": "cache de clones",
+  "41ce4f4620c63c06": "modo código",
+  "70deff46e26b263a": "script",
   "d4f8c09b90b099fd": "atualizações",
   "d35062d3bf8aee3b": "atualizações de provedores",
   "231fe0fdc5cf87a1": "reiniciar",
@@ -11417,6 +11420,7 @@
     ],
     " O texto termina com:"
   ],
+  "1ca4211f30d3e7e2": [["access"], " · pede permissão"],
   "3554fbab5a8480ce": "Aprovação necessária",
   "a5060e6a344b5097": "O processo do provedor desta solicitação não está mais disponível. Interrompa ou reinicie a execução para continuar.",
   "72eea7fa7943b0d7": "Esta conexão não pode responder a aprovações.",
@@ -11973,6 +11977,8 @@
   "6dc6e15aee107fc5": ["De ", ["origin"]],
   "41205c2f80ac7c09": "Não foi possível retomar a thread",
   "d775066d1e25943a": "Não foi possível restaurar o rascunho",
+  "dc7d83f76bc1da2c": ["Permite ", ["servers"]],
+  "5c50e406679be776": ["Estado dos scripts: ", ["summary"]],
   "d553ec2f1eab7fcc": ["Estado dos scripts · ", ["size"]],
   "5d951bbad16901a1": "Fixado",
   "e264ef2bf2dde949": ["npm: ", ["packages"]],
@@ -13147,6 +13153,17 @@
   "86d681e02962bb29": "Prompt",
   "386970de589b9a12": "O que o agente deve fazer a cada vez?",
   "3c6e7b02cb4c62de": "Prompt",
+  "96b68c615f5298c5": "O que os scripts salvaram para as próximas execuções. O de uma thread arquivada é apagado após 7 dias.",
+  "44c4fc61aece8b5b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["size"], " em ", ["count"], " thread"],
+        "other": [["size"], " em ", ["count"], " threads"]
+      }
+    ]
+  ],
   "640ef61ba6165793": ["Reordenar ", ["item"]],
   "cad1b4daa85f3b10": "Filtrar ambientes e projetos das configurações",
   "2cc08647bf57a097": [
