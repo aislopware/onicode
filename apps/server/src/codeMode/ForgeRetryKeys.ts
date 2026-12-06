@@ -98,14 +98,19 @@ export const withCallerForgeRetryKey = <A, E, R>(
 ): Effect.Effect<A, E | ForgeRetryInFlightError, R | McpInvocationContext.McpInvocationContext> =>
   McpInvocationContext.McpInvocationContext.use(({ thread }) => {
     if (clientRequestId === undefined || thread === undefined) return effect;
-    return Effect.flatMap(keys.claim(thread.threadId, op, clientRequestId), (claim) =>
-      claim._tag === "cached"
-        ? // Only `complete` below writes it, with this same op's success.
-          Effect.succeed(claim.value as A)
-        : effect.pipe(
-            Effect.onExit((exit) =>
-              Exit.isSuccess(exit) ? claim.complete(exit.value) : claim.release,
-            ),
-          ),
+    // The claim is acquired uninterruptibly, so an interrupt after it still releases the key.
+    return Effect.acquireUseRelease(
+      keys.claim(thread.threadId, op, clientRequestId),
+      (claim) =>
+        claim._tag === "cached"
+          ? // Only `complete` below writes it, with this same op's success.
+            Effect.succeed(claim.value as A)
+          : effect,
+      (claim, exit) =>
+        claim._tag === "cached"
+          ? Effect.void
+          : Exit.isSuccess(exit)
+            ? claim.complete(exit.value)
+            : claim.release,
     );
   });

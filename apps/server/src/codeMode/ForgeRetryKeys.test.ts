@@ -75,6 +75,28 @@ describe("ForgeRetryKeys", () => {
     }),
   );
 
+  it.effect("an interrupt between the claim and the call frees the key", () =>
+    Effect.gen(function* () {
+      const keys = yield* ForgeRetryKeys.ForgeRetryKeys;
+      const claimed = yield* Deferred.make<void>();
+      const yieldingKeys: ForgeRetryKeys.ForgeRetryKeys["Service"] = {
+        claim: (...args) =>
+          keys.claim(...args).pipe(
+            Effect.tap(() => Deferred.succeed(claimed, undefined)),
+            Effect.tap(() => Effect.yieldNow),
+          ),
+      };
+      const create = (service: ForgeRetryKeys.ForgeRetryKeys["Service"], value: string) =>
+        ForgeRetryKeys.withCallerForgeRetryKey(service, OP, "k1", Effect.succeed(value)).pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, testScope),
+        );
+      const first = yield* create(yieldingKeys, "first").pipe(Effect.forkChild);
+      yield* Deferred.await(claimed);
+      yield* Fiber.interrupt(first);
+      assert.strictEqual(yield* create(keys, "second"), "second");
+    }).pipe(Effect.provide(ForgeRetryKeys.layer)),
+  );
+
   it.effect("without a clientRequestId, or a calling thread, every call runs", () =>
     Effect.gen(function* () {
       const { create, runs } = yield* harness;
