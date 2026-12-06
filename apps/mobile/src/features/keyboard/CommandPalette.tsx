@@ -61,7 +61,7 @@ import {
 } from "../../state/project-icon-fallbacks";
 import { requestThreadMessageJump } from "../threads/threadMessageJump";
 import { useCanMoveThreads } from "../../state/threadHandoff";
-import { useCanClearScriptState } from "../../state/scriptState";
+import { useCanClearScriptState, useOffersScriptState } from "../../state/scriptState";
 import { clearThreadScriptState } from "../threads/clearThreadScriptState";
 import { useCanMoveThreadWorkspace } from "../threads/useThreadWorkspace";
 import { threadCanStartHandoff } from "@onicode/client-runtime/state/peerLinks";
@@ -319,6 +319,7 @@ export function CommandPalette(props: {
   const canMoveThreads = useCanMoveThreads(activeThreadRef?.environmentId ?? null);
   const canMoveWorkspace = useCanMoveThreadWorkspace(activeThreadRef?.environmentId ?? null);
   const canClearScriptState = useCanClearScriptState(activeThreadRef?.environmentId ?? null);
+  const offersScriptState = useOffersScriptState(activeThreadRef?.environmentId ?? null);
   const contentMatchByKey = new Map(
     search.matches
       .filter((match) => match.source === "user" || match.source === "assistant")
@@ -486,6 +487,15 @@ export function CommandPalette(props: {
           run: () => navigation.navigate("ThreadHandoff", activeThreadRef),
         });
       }
+      if (offersScriptState) {
+        actions.push({
+          key: "scriptState",
+          kind: "action",
+          title: gt`Script state`,
+          searchTerms: ["script", "state", "saved values", "code mode", "allowed", "mcp", "revoke"],
+          run: () => navigation.navigate("ThreadScriptState", activeThreadRef),
+        });
+      }
       if (canClearScriptState) {
         actions.push({
           key: "clearScriptState",
@@ -565,6 +575,7 @@ export function CommandPalette(props: {
     environments.length,
     canTriage,
     canClearScriptState,
+    offersScriptState,
     canMoveThreads,
     canMoveWorkspace,
     navigation,

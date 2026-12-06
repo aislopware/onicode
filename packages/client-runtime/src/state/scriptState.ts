@@ -10,7 +10,10 @@ export const offersScriptState = (
   config: Pick<ServerConfig, "environment" | "settings"> | null | undefined,
 ): boolean => config?.environment.capabilities.codeMode === true && config.settings.codeMode;
 
-/** The values, functions and packages a thread's scripts saved, on its environment's server. */
+/**
+ * The values, functions and packages a thread's scripts saved, and the MCP servers they may call
+ * without asking, on its environment's server.
+ */
 export function createScriptStateEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {
@@ -29,6 +32,15 @@ export function createScriptStateEnvironmentAtoms<R, E>(
       },
       onSuccess: ({ environmentId, input }, registry) =>
         Effect.sync(() => registry.refresh(read({ environmentId, input }))),
+    }),
+    /** `/mcp`'s `revoke-thread-allow`, so every provider has a way to see and undo the allow. */
+    revokeServerAllow: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:thread-script-state:revoke-server-allow",
+      tag: WS_METHODS.providerSessionMcpServerAction,
+      onSuccess: ({ environmentId, input }, registry) =>
+        Effect.sync(() =>
+          registry.refresh(read({ environmentId, input: { threadId: input.threadId } })),
+        ),
     }),
   };
 }

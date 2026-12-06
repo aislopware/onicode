@@ -6,6 +6,7 @@ import { type ExecId, type OniError, ThreadId } from "@onicode/contracts";
 import { differs, oracleProperty, pass, violation } from "@tanstack/oracles";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import { TestClock } from "effect/testing";
 import fc from "fast-check";
@@ -36,6 +37,7 @@ import {
   textOf,
   threadId,
 } from "./stateStoreOracleDriver.ts";
+import * as CodeModeServerAllows from "./upstream/CodeModeServerAllows.ts";
 
 const decoder = new TextDecoder();
 
@@ -598,4 +600,14 @@ it.effect(
       assert.deepEqual(yield* blobCheck, { orphans: 0, missing: 0 });
       assert.deepEqual(yield* sweepOrphanBlobs(), { blobs: 0, bytes: 0 });
     }).pipe(Effect.provide(storeLayer)),
+);
+
+it.effect("script state lists the servers the thread's scripts may call without asking", () =>
+  Effect.gen(function* () {
+    const allows = yield* CodeModeServerAllows.CodeModeServerAllows;
+    const { service: store } = yield* make();
+    yield* allows.add(threadId, ["linear", "github"]);
+    yield* allows.add(otherThread, ["sentry"]);
+    assert.deepEqual((yield* store.summary(threadId)).allowedServers, ["github", "linear"]);
+  }).pipe(Effect.provide(CodeModeServerAllows.layer.pipe(Layer.provideMerge(storeLayer)))),
 );

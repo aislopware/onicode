@@ -82,8 +82,7 @@ import { useSwipeRowDormant } from "../home/swipe-row-activation";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
 import { buildThreadTitleRegenerationMenuItems } from "./thread-title-regeneration-menu";
 import { useCanMoveThreadWorkspace } from "./useThreadWorkspace";
-import { clearThreadScriptState } from "./clearThreadScriptState";
-import { useCanClearScriptState } from "../../state/scriptState";
+import { useOffersScriptState } from "../../state/scriptState";
 import { canTurnThreadIntoProject, turnThreadIntoProject } from "./turnThreadIntoProject";
 import { threadCanArchive } from "../home/threadArchive";
 import { threadCanStartHandoff } from "@onicode/client-runtime/state/peerLinks";
@@ -1076,7 +1075,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const handleRename = useCallback(() => onRenameThread(thread), [onRenameThread, thread]);
   const { canOperateThread, triageOnly } = props;
   const canContinueElsewhere = props.canMoveThreads && threadCanStartHandoff(thread.handoff);
-  const canClearScriptState = useCanClearScriptState(thread.environmentId);
+  const offersScriptState = useOffersScriptState(thread.environmentId);
   const canMoveWorkspace =
     useCanMoveThreadWorkspace(thread.environmentId) &&
     thread.lineage.relationshipToParent !== "subagent" &&
@@ -1309,8 +1308,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             } satisfies MenuAction,
           ]
         : []),
-      ...(canClearScriptState
-        ? [{ id: "clear-script-state", title: gt`Clear script state…`, image: "eraser" }]
+      ...(offersScriptState
+        ? [{ id: "script-state", title: gt`Script state`, image: "tray.full" }]
         : []),
     ];
     if (snoozedRow) {
@@ -1391,7 +1390,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     );
   }, [
     autoSettleMenuItems,
-    canClearScriptState,
+    offersScriptState,
     canContinueElsewhere,
     canMoveWorkspace,
     thread.runtime,
@@ -1456,8 +1455,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           threadId: thread.id,
         });
       }
-      if (nativeEvent.event === "clear-script-state") {
-        clearThreadScriptState({ environmentId: thread.environmentId, threadId: thread.id });
+      if (nativeEvent.event === "script-state") {
+        navigation.navigate("ThreadScriptState", {
+          environmentId: thread.environmentId,
+          threadId: thread.id,
+        });
       }
       if (nativeEvent.event === "delete") handleDelete();
       if (nativeEvent.event === "snooze:custom") {

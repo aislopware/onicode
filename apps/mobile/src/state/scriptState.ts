@@ -10,12 +10,16 @@ import { environmentServerConfigsAtom } from "./server";
 
 export const scriptStateEnvironment = createScriptStateEnvironmentAtoms(connectionAtomRuntime);
 
+/** Whether `environmentId` saves script state, so its threads have some to show. */
+export function useOffersScriptState(environmentId: EnvironmentId | null): boolean {
+  return useAtomValue(
+    environmentServerConfigsAtom,
+    (configs) => environmentId !== null && offersScriptState(configs.get(environmentId)),
+  );
+}
+
 /** Whether `environmentId` saves script state and this app may clear it. */
 export function useCanClearScriptState(environmentId: EnvironmentId | null): boolean {
   const permitted = useAtomValue(scriptStateEnvironment.clear.permissionAtom(environmentId));
-  return useAtomValue(
-    environmentServerConfigsAtom,
-    (configs) =>
-      permitted && environmentId !== null && offersScriptState(configs.get(environmentId)),
-  );
+  return useOffersScriptState(environmentId) && permitted;
 }

@@ -221,6 +221,8 @@ export const ThreadScriptState = Schema.Struct({
   declarations: Schema.Array(Schema.Struct({ name: Schema.String, exec: ExecId })),
   packages: Schema.Array(Schema.Struct({ name: Schema.String, version: Schema.String })),
   totalBytes: NonNegativeInt,
+  /** MCP servers the user let this thread's scripts call without asking; revoke through `/mcp`'s action. */
+  allowedServers: Schema.optional(Schema.Array(Schema.String)),
 });
 export type ThreadScriptState = typeof ThreadScriptState.Type;
 

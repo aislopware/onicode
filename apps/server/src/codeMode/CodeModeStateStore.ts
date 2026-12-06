@@ -16,6 +16,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -30,6 +31,7 @@ import {
   STATE_RUN_RAW_BYTES,
 } from "./codeModeVmLimits.ts";
 import type { NpmPackage } from "./npm/NpmModuleResolver.ts";
+import { CodeModeServerAllows } from "./upstream/CodeModeServerAllows.ts";
 
 const STATE_THREAD_BLOB_BYTES = 256 * 1024 * 1024;
 
@@ -155,6 +157,7 @@ export interface ScriptStateSummary {
   readonly declarations: ReadonlyArray<{ readonly name: string; readonly exec: ExecId }>;
   readonly packages: ReadonlyArray<{ readonly name: string; readonly version: string }>;
   readonly totalBytes: number;
+  readonly allowedServers?: ReadonlyArray<string>;
 }
 
 export interface CodeModeStateUsage {
@@ -516,6 +519,7 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
   const sql = yield* SqlClient.SqlClient;
   const services = yield* Effect.context<FileSystem.FileSystem | Path.Path | ServerConfig>();
   const blobs = yield* blobFiles;
+  const serverAllows = Option.getOrUndefined(yield* Effect.serviceOption(CodeModeServerAllows));
 
   const provideServices = <A, E>(
     effect: Effect.Effect<
@@ -1367,6 +1371,9 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
           .toSorted((a, b) => a.name.localeCompare(b.name)),
         packages: (yield* lockOf(threadId)).map(({ name, version }) => ({ name, version })),
         totalBytes: bytes?.bytes ?? 0,
+        ...(serverAllows === undefined
+          ? {}
+          : { allowedServers: yield* serverAllows.list(threadId) }),
       } satisfies ScriptStateSummary;
     },
     Effect.catchTags({ SqlError: (error) => Effect.fail(storageFailure("read")(error)) }),

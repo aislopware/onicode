@@ -1056,11 +1056,13 @@ it.effect("requires provider management to sign an MCP server in or out through 
         Layer.merge(handlers, RpcAuthorization.layer([AuthOrchestrationOperateScope])),
       ),
     );
-    yield* operator[WS_METHODS.providerSessionMcpServerAction]({
-      threadId,
-      server: "linear",
-      action: "reconnect",
-    });
+    for (const action of ["reconnect", "revoke-thread-allow"] as const) {
+      yield* operator[WS_METHODS.providerSessionMcpServerAction]({
+        threadId,
+        server: "linear",
+        action,
+      });
+    }
     for (const action of ["authenticate", "clear-auth"] as const) {
       expect(
         yield* operator[WS_METHODS.providerSessionMcpServerAction]({
@@ -1088,6 +1090,6 @@ it.effect("requires provider management to sign an MCP server in or out through 
       action: "authenticate",
     });
     yield* manager[WS_METHODS.providerSessionMcpOAuthCallback](callback);
-    expect(handled).toEqual(["reconnect", "authenticate", "callback"]);
+    expect(handled).toEqual(["reconnect", "revoke-thread-allow", "authenticate", "callback"]);
   }).pipe(Effect.scoped),
 );

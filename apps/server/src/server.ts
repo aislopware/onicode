@@ -916,10 +916,13 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
             CodeModeStateStore.layer.pipe(
               Layer.provide(RuntimeLayer.layerEventSink),
               Layer.provide(SqlitePersistence.layerConfig),
+              // "Allow <server> in this thread": the boundary, drivers and the runtime read it, and
+              // script state lists it.
+              Layer.provideMerge(
+                CodeModeServerAllows.layer.pipe(Layer.provide(SqlitePersistence.layerConfig)),
+              ),
             ),
             NpmModuleResolver.layer.pipe(Layer.provide(SafeHttpFetch.layer)),
-            // "Allow <server> in this thread": the boundary, drivers and the runtime read it.
-            CodeModeServerAllows.layer.pipe(Layer.provide(SqlitePersistence.layerConfig)),
           ),
         ),
         Layer.provideMerge(CodeModePushHooks.layer),
