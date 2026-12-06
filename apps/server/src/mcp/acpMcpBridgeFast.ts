@@ -7,8 +7,6 @@ import {
   AGY_PLUGIN_BRIDGE,
   MCP_BRIDGE_GENERATION_HEADER,
   MCP_BRIDGE_HEADER,
-  MCP_TOOL_EXPOSURE_HEADER,
-  parseMcpToolExposureMode,
 } from "@onicode/provider-core/server/mcpSession";
 import { responsePayloadsAsync } from "@onicode/shared/mcpSse";
 import type * as Undici from "undici";
@@ -79,14 +77,10 @@ export async function runAcpMcpBridge(
   if (plugin && env.ONICODE_ACP_MCP_PLUGIN !== "1") return 2;
 
   const generation = env.ONICODE_ACP_MCP_GENERATION;
-  const toolExposure = plugin
-    ? undefined
-    : parseMcpToolExposureMode(env.ONICODE_ACP_MCP_TOOL_EXPOSURE);
   const fixedHeaders: Record<string, string> = {
     "content-type": "application/json",
     accept: "application/json, text/event-stream",
     authorization,
-    ...(toolExposure === undefined ? {} : { [MCP_TOOL_EXPOSURE_HEADER]: toolExposure }),
     ...(plugin ? { [MCP_BRIDGE_HEADER]: AGY_PLUGIN_BRIDGE } : {}),
     ...(plugin && generation !== undefined && generation.length > 0
       ? { [MCP_BRIDGE_GENERATION_HEADER]: generation }

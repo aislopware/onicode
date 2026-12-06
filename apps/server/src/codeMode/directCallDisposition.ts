@@ -235,7 +235,7 @@ export const directCallDisposition = (input: DirectCallDispositionInput): CodeMo
   // Row 9: agy, both callers.
   const readOnly =
     isReadOnlySandbox(policy.sandboxPolicy) || (code && policy.interactionMode === "plan");
-  if (readOnly && (isRead || op.tool === "tool_search")) return "allow";
+  if (readOnly && isRead) return "allow";
   const base = input.acpBase ?? "ask";
   if (base === "deny") return "deny";
   if (

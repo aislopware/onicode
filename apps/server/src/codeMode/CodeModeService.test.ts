@@ -55,7 +55,6 @@ import {
 import { CodeModeStateStore, type CommitInput, type Hydration } from "./CodeModeStateStore.ts";
 import * as CodeModeTypeCheck from "./CodeModeTypeCheck.ts";
 import * as CodeModeVmRunner from "./CodeModeVmRunner.ts";
-import { CodeModeWithdrawals, type WithdrawalKey } from "./CodeModeWithdrawals.ts";
 import * as CodeModeWorkers from "./CodeModeWorkers.ts";
 import * as HubExecControl from "./HubExecControl.ts";
 
@@ -82,7 +81,6 @@ interface Setup {
 }
 
 const setup = (options: Setup = {}) => {
-  const withdrawn: Array<WithdrawalKey & { readonly reason: string }> = [];
   const recorded: Array<unknown> = [];
   let pushes = 0;
   const execRecords: Array<string> = [];
@@ -219,9 +217,6 @@ const setup = (options: Setup = {}) => {
       recordRunCodeImages: (_threadId, key, images) =>
         Effect.sync(() => recorded.push({ key, images })),
     }),
-    Layer.mock(CodeModeWithdrawals)({
-      withdraw: (input) => Effect.sync(() => withdrawn.push(input)),
-    }),
     Layer.mock(CodeModeTypeCheck.CodeModeTypeCheck)({
       check: () =>
         Effect.suspend(() => {
@@ -234,7 +229,7 @@ const setup = (options: Setup = {}) => {
     }),
   );
   const layer = CodeModeService.layer.pipe(Layer.provideMerge(runtime), Layer.provideMerge(mocks));
-  return { layer, withdrawn, recorded, pushes: () => pushes, execRecords, ended, commits };
+  return { layer, recorded, pushes: () => pushes, execRecords, ended, commits };
 };
 
 const scopeWith = (
@@ -535,11 +530,10 @@ describe("CodeModeService.run", () => {
           }).pipe(Effect.provide(degraded.layer)),
         );
         assert.strictEqual(error?.reason, "approval_required");
-        assert.deepEqual(degraded.withdrawn, []);
       }),
   );
 
-  it.effect("agy Ask: a claim needs approval, live auto is unclaimed, otherwise withdrawn", () =>
+  it.effect("agy Ask: a claim needs approval, live auto is unclaimed, otherwise refused", () =>
     Effect.gen(function* () {
       const scope = scopeWith(["code-mode"], "antigravity");
       const claimed = setup({ driver: "antigravity", runtimeMode: "approval-required" });
@@ -553,9 +547,8 @@ describe("CodeModeService.run", () => {
       }).pipe(Effect.provide(claimed.layer));
       assert.strictEqual(withClaim?.reason, "approval_required");
       assert.isUndefined(withClaim?.data);
-      assert.deepEqual(claimed.withdrawn, []);
 
-      // agy's guardian let it through without asking; the version keeps code mode.
+      // agy's guardian let it through without asking.
       const auto = setup({
         driver: "antigravity",
         runtimeMode: "approval-required",
@@ -564,17 +557,13 @@ describe("CodeModeService.run", () => {
       const unclaimed = errorOf(yield* run(READ, scope).pipe(Effect.provide(auto.layer)));
       assert.strictEqual(unclaimed?.reason, "approval_required");
       assert.deepEqual(unclaimed?.data, { unclaimed: true });
-      assert.deepEqual(auto.withdrawn, []);
 
       const drift = setup({ driver: "antigravity", runtimeMode: "approval-required" });
       const withdrawnError = errorOf(yield* run(READ, scope).pipe(Effect.provide(drift.layer)));
       assert.strictEqual(withdrawnError?.code, "unavailable");
       assert.strictEqual(withdrawnError?.reason, "code_mode_withdrawn");
       assert.include(withdrawnError?.message ?? "", "Antigravity 1.2.3");
-      assert.deepEqual(
-        drift.withdrawn.map((entry) => [entry.driver, entry.version]),
-        [["antigravity", "1.2.3"]],
-      );
+      assert.include(withdrawnError?.message ?? "", "Update Antigravity");
     }),
   );
 

@@ -5,86 +5,6 @@ import { EnvironmentId, McpServerName, ProviderInstanceId, ThreadId } from "@oni
 import { acpMcpContext, acpUnnamedTextEndsInsideCode } from "./adapter.ts";
 
 describe("acpMcpContext", () => {
-  it("reaches gateway-routed servers over the stdio bridge when the agent takes no HTTP", () => {
-    const endpoint = "http://127.0.0.1:3773/mcp";
-    const context = acpMcpContext(
-      {
-        environmentId: EnvironmentId.make("environment"),
-        threadId: ThreadId.make("thread"),
-        providerSessionId: "session",
-        providerInstanceId: ProviderInstanceId.make("fx"),
-        endpoint,
-        authorizationHeader: "Bearer session",
-        browserToolsAvailable: false,
-        tools: {
-          servers: [
-            {
-              name: McpServerName.make("notes"),
-              transport: {
-                type: "http",
-                url: `${endpoint}/up/notes`,
-                headers: [{ name: "Authorization", value: "Bearer session", sensitive: true }],
-              },
-            },
-          ],
-          disabledSkills: [],
-          fingerprint: "",
-        },
-      },
-      { command: "/usr/bin/onicode", entrypoint: undefined },
-      true,
-      undefined,
-      undefined,
-    );
-    const bridged = context.servers.find((server) => server.name === "notes");
-    expect(bridged).toMatchObject({
-      command: "/usr/bin/onicode",
-      env: expect.arrayContaining([
-        { name: "ONICODE_ACP_MCP_ENDPOINT", value: `${endpoint}/up/notes` },
-        { name: "ONICODE_ACP_MCP_AUTHORIZATION", value: "Bearer session" },
-      ]),
-    });
-    // An agent that takes HTTP gets the gateway address directly.
-    expect(context.httpServers.find((server) => server.name === "notes")).toMatchObject({
-      type: "http",
-      url: `${endpoint}/up/notes`,
-    });
-  });
-
-  it("keeps a user server named like one code mode leaves out masked", () => {
-    const context = acpMcpContext(
-      {
-        environmentId: EnvironmentId.make("environment"),
-        threadId: ThreadId.make("thread"),
-        providerSessionId: "session",
-        providerInstanceId: ProviderInstanceId.make("antigravity"),
-        endpoint: "http://127.0.0.1:3773/mcp",
-        authorizationHeader: "Bearer session",
-        browserToolsAvailable: false,
-        suppressedStdioServerNames: ["browser"],
-        tools: {
-          servers: [
-            {
-              name: McpServerName.make("browser"),
-              transport: { type: "stdio", command: "user-browser", args: [], env: [] },
-            },
-          ],
-          disabledSkills: [],
-          fingerprint: "",
-        },
-      },
-      { command: "/usr/bin/onicode", entrypoint: undefined },
-      true,
-      undefined,
-      undefined,
-    );
-    for (const list of [context.servers, context.acpServers, context.httpServers]) {
-      expect(list.map((server) => server.name)).not.toContain("browser");
-    }
-  });
-});
-
-describe("acpMcpContext delivery", () => {
   const endpoint = "http://127.0.0.1:3773/mcp";
   const session = {
     environmentId: EnvironmentId.make("environment"),
@@ -94,6 +14,7 @@ describe("acpMcpContext delivery", () => {
     endpoint,
     authorizationHeader: "Bearer session",
     browserToolsAvailable: false,
+    computerMcpServer: { command: "/usr/bin/computer", args: ["mcp"], env: {} },
     tools: {
       servers: [
         {
@@ -109,29 +30,21 @@ describe("acpMcpContext delivery", () => {
   const names = (servers: ReadonlyArray<object>) =>
     servers.map((server) => ("name" in server ? server.name : undefined));
 
-  it("leaves Onicode out of the session on the plugin route and keeps the user's servers", () => {
-    const context = acpMcpContext(session, self, true, "proxy", undefined, undefined, "plugin");
-    expect(names(context.servers)).toEqual(["notes"]);
-    expect(names(context.acpServers)).toEqual(["notes"]);
-    expect(names(context.httpServers)).toEqual(["notes"]);
-    expect(context.bridgeToolExposure).toBeUndefined();
+  it("never hands the agent the user's servers: code mode's hub serves them", () => {
+    const context = acpMcpContext(session, self, true, "proxy");
+    expect(names(context.servers)).toEqual(["onicode", "computer"]);
+    expect(names(context.acpServers)).toEqual(["onicode", "computer"]);
+    expect(names(context.httpServers)).toEqual(["onicode", "computer"]);
+  });
+
+  it("leaves Onicode out of the session on the plugin route", () => {
+    const context = acpMcpContext(session, self, true, "proxy", "plugin");
+    expect(names(context.servers)).toEqual(["computer"]);
+    expect(names(context.acpServers)).toEqual(["computer"]);
+    expect(names(context.httpServers)).toEqual(["computer"]);
     expect(context.processEnvironment).toMatchObject({
       ONICODE_ACP_MCP_ENDPOINT: endpoint,
       ONICODE_ACP_MCP_AUTHORIZATION: "Bearer session",
-    });
-  });
-
-  it("keeps Onicode's deferring proxy server on the session route", () => {
-    const context = acpMcpContext(session, self, true, "proxy", undefined);
-    expect(context.servers[0]).toMatchObject({
-      name: "onicode",
-      env: expect.arrayContaining([
-        { name: "ONICODE_ACP_MCP_TOOL_EXPOSURE", value: "deferred-proxy" },
-      ]),
-    });
-    expect(context.httpServers[0]).toMatchObject({
-      name: "onicode",
-      headers: expect.arrayContaining([{ name: "oni-tool-exposure", value: "deferred-proxy" }]),
     });
   });
 });

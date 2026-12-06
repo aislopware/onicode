@@ -36,6 +36,7 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as CodeModeTestkit from "../codeMode/codeModeTestkit.ts";
 import * as ClaudeAdapterV2 from "./Adapters/ClaudeAdapterV2.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectWorker from "./EffectWorker.ts";
@@ -215,6 +216,7 @@ it.effect.each(deliveries)(
       const batchAbort = new AbortController();
       const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
         instanceId: modelSelection.instanceId,
+        codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
         settings,
         environment: {},
         attachmentsDir: cwd,
@@ -552,6 +554,7 @@ it.effect("applies an effort change to the running Claude query without waiting 
     const flagSettings: unknown[] = [];
     const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
       instanceId: modelSelection.instanceId,
+      codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
       settings,
       environment: {},
       attachmentsDir: cwd,
@@ -677,6 +680,7 @@ const renamedClaudeSessionTitles = (options: { readonly renameDuringStartup: boo
     const startupReleased = yield* Deferred.make<void>();
     const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
       instanceId: modelSelection.instanceId,
+      codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
       settings,
       environment: {},
       attachmentsDir: cwd,
@@ -893,6 +897,7 @@ it.effect("offers a continuation for a later wake after a queued continuation is
         const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
         const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
           instanceId: modelSelection.instanceId,
+          codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
           settings,
           environment: {},
           attachmentsDir: cwd,
@@ -1179,6 +1184,7 @@ it.effect.each([
     const cancelAsked = yield* Deferred.make<void>();
     const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
       instanceId: modelSelection.instanceId,
+      codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
       settings,
       environment: {},
       attachmentsDir: cwd,
@@ -2173,6 +2179,7 @@ const exitWhileIdle = (options: {
         Effect.gen(function* () {
           const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
             instanceId: modelSelection.instanceId,
+            codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
             settings,
             environment: {},
             attachmentsDir: cwd,

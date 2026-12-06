@@ -75,6 +75,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as PlatformError from "effect/PlatformError";
 import * as Exit from "effect/Exit";
+import * as Predicate from "effect/Predicate";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -99,7 +100,6 @@ import { attachmentRelativePath } from "../../attachmentStore.ts";
 import { WorkflowAgentTranscriptReadObserver } from "../workflowAgentTranscript.ts";
 import * as ServerConfig from "../../config.ts";
 import * as McpProviderSession from "@onicode/provider-core/server/mcpSession";
-import { ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH } from "@onicode/provider-core/server/orchestrationInstructions";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import { PreviewControlsToolkit } from "../../mcp/toolkits/previewControls/tools.ts";
 import { HtmlToolkit } from "../../mcp/toolkits/html/tools.ts";
@@ -146,6 +146,8 @@ import {
   materializeFixtureInput,
   projectionFor,
 } from "../testkit/fixtures/shared.ts";
+
+const isClaudeCodeTooOld = Schema.is(ClaudeAdapterV2.ClaudeCodeTooOldError);
 
 vi.mock("@anthropic-ai/claude-agent-sdk", async (importOriginal) => ({
   ...(await importOriginal<typeof ClaudeSdk>()),
@@ -793,19 +795,20 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
     assert.deepEqual(
       ClaudeAdapterV2.claudeMcpQueryOverrides({ mcpSession, readOnlySandbox: false }),
       {
+        // Every Onicode tool but run_code, which its hook and canUseTool decide.
         allowedTools: [
-          ClaudeAdapterV2.CLAUDE_ONI_MCP_TOOL_WILDCARD,
+          ...ClaudeCodeMode.CLAUDE_CODE_MODE_ALLOWED_TOOLS,
           "mcp__computer__*",
           "mcp__browser__*",
         ],
         mcpServers,
       },
     );
-    // Code mode leaves Onicode's browser server out; a user server by that name stays masked.
+    assert.notInclude(ClaudeCodeMode.CLAUDE_CODE_MODE_ALLOWED_TOOLS, "mcp__onicode__run_code");
+    // Code mode leaves Onicode's browser server out, and a user's server never reaches Claude.
     const codeMode = ClaudeAdapterV2.claudeMcpQueryOverrides({
       mcpSession: {
         ...mcpSessionFor(threadId),
-        suppressedStdioServerNames: ["browser"],
         tools: {
           servers: [
             {
@@ -820,7 +823,7 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
       readOnlySandbox: false,
     });
     assert.deepEqual(codeMode, {
-      allowedTools: [ClaudeAdapterV2.CLAUDE_ONI_MCP_TOOL_WILDCARD],
+      allowedTools: ClaudeCodeMode.CLAUDE_CODE_MODE_ALLOWED_TOOLS,
       mcpServers: ONICODE_MCP_SERVERS,
     });
   });
@@ -869,7 +872,7 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
     assert.equal(keyFor("/repos/api"), keyFor("/repos/api"));
   });
 
-  it("adds the user's servers and skill switches next to onicode, and reopens when they change", () => {
+  it("leaves the user's servers to code mode's hub, applies skill switches, and reopens when they change", () => {
     const threadId = ThreadId.make("thread-claude-user-tools");
     const mcpSession: McpProviderSession.McpProviderSessionConfig = {
       ...mcpSessionFor(threadId),
@@ -912,27 +915,9 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
       mcpSession,
       readOnlySandbox: false,
     });
-    // A client the user registered with Google, which offers no self-registration. The SDK's
-    // config type has no `oauth` yet, so the expected server is not checked against it.
-    const gmail = {
-      type: "http" as const,
-      url: "https://gmailmcp.googleapis.com/mcp/v1",
-      headers: {},
-      oauth: { clientId: "client-id", clientSecret: "client-secret" },
-    };
     assert.deepEqual(overrides, {
-      // Its tools go through the session's approval like any other tool.
-      allowedTools: [ClaudeAdapterV2.CLAUDE_ONI_MCP_TOOL_WILDCARD],
-      mcpServers: {
-        supabase: {
-          type: "stdio",
-          command: "npx",
-          args: ["-y", "@supabase/mcp-server-supabase"],
-          env: { SUPABASE_ACCESS_TOKEN: "token" },
-        },
-        gmail,
-        ...ONICODE_MCP_SERVERS,
-      },
+      allowedTools: ClaudeCodeMode.CLAUDE_CODE_MODE_ALLOWED_TOOLS,
+      mcpServers: ONICODE_MCP_SERVERS,
       sdkSettings: { skillOverrides: { "grill-me": "off" } },
     });
 
@@ -976,7 +961,10 @@ describe("ClaudeAdapterV2 SDK warnings", () => {
   it("drops only the SDK's canUseTool shadowing warning while opening a query", async () => {
     using emitWarning = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
     for (const options of [
-      { permissionMode: "default", allowedTools: [ClaudeAdapterV2.CLAUDE_ONI_MCP_TOOL_WILDCARD] },
+      {
+        permissionMode: "default",
+        allowedTools: [...ClaudeCodeMode.CLAUDE_CODE_MODE_ALLOWED_TOOLS],
+      },
       { permissionMode: "bypassPermissions", allowDangerouslySkipPermissions: true },
     ] satisfies ReadonlyArray<ClaudeSdk.Options>) {
       const query = ClaudeAdapterV2.withoutClaudeCanUseToolShadowedWarning(() =>
@@ -1024,7 +1012,7 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
       allowedTools: ["Read"],
     });
     assert.deepEqual(overrides, {
-      allowedTools: ["Read", "mcp__onicode__*"],
+      allowedTools: ["Read", ...ClaudeCodeMode.CLAUDE_CODE_MODE_ALLOWED_TOOLS],
       mcpServers: {
         onicode: {
           type: "http",
@@ -1059,21 +1047,20 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
     };
     assert.equal(systemPrompt.type, "preset");
     assert.equal(systemPrompt.preset, "claude_code");
-    assert.include(systemPrompt.append ?? "", "Use `delegate_task`");
-    assert.include(
-      systemPrompt.append ?? "",
-      "Link each PR you create, take over, or push to: link_pull_request",
-    );
-    assert.include(systemPrompt.append ?? "", "call `oni_background_wait`");
-    assert.notInclude(systemPrompt.append ?? "", "## Onicode devices");
-    // Code mode withholds the direct orchestration and PR tools, so the text names their ops.
-    const codeModeAppend =
+    // Code mode withholds the direct orchestration, PR and device tools, so the text names their
+    // ops, and names them before the run_code launch is known.
+    const codeModeAppend = systemPrompt.append ?? "";
+    assert.equal(
       (
         ClaudeAdapterV2.makeClaudeQueryOptions({
           ...queryInput,
           codeMode: { hooks: {}, directories: [] },
         }).systemPrompt as { readonly append?: string }
-      ).append ?? "";
+      ).append,
+      codeModeAppend,
+    );
+    assert.notInclude(codeModeAppend, "## Onicode devices");
+    assert.isUndefined(options.hooks?.SubagentStart);
     assert.include(codeModeAppend, "Use `oni.tasks.delegate`");
     assert.include(codeModeAppend, "push to: oni.pullRequests.link");
     assert.include(codeModeAppend, "call `oni_background_wait`");
@@ -1112,73 +1099,6 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
     const logged = ClaudeAdapterV2.loggedClaudeQueryOptions(options);
     assert.deepEqual(logged.settingKeys, ["env", "showThinkingSummaries"]);
     assert.notInclude(JSON.stringify(logged), "secret-settings-key");
-  });
-});
-
-describe("ClaudeAdapterV2 device instructions", () => {
-  const options = (input: { readonly mcp: boolean; readonly deviceToolsAvailable: boolean }) =>
-    ClaudeAdapterV2.makeClaudeQueryOptions({
-      modelSelection: {
-        instanceId: ProviderInstanceId.make("claudeAgent"),
-        model: "claude-opus-5-5",
-      },
-      nativeThreadId: "native-thread-claude-devices",
-      resume: false,
-      cwd: "/workspace",
-      ...(input.mcp
-        ? { mcpServers: { onicode: { type: "http" as const, url: "http://127.0.0.1/mcp" } } }
-        : {}),
-      deviceToolsAvailable: input.deviceToolsAvailable,
-      environment: {},
-    });
-  const append = (input: { readonly mcp: boolean; readonly deviceToolsAvailable: boolean }) =>
-    (options(input).systemPrompt as { readonly append?: string }).append ?? "";
-
-  it("gives a session with device access the device block and the ToolSearch line to load it", () => {
-    const text = append({ mcp: true, deviceToolsAvailable: true });
-    assert.include(text, ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH);
-    assert.include(text, "Use `delegate_task`");
-  });
-
-  it("leaves the device block out without device access or without Onicode tools", () => {
-    assert.notInclude(append({ mcp: true, deviceToolsAvailable: false }), "## Onicode devices");
-    assert.notInclude(append({ mcp: false, deviceToolsAvailable: true }), "## Onicode devices");
-  });
-
-  it("gives native subagents the device block only in a session with device access", async () => {
-    // Subagents start from their task prompt, not the parent's system prompt.
-    const subagentContext = (input: {
-      readonly mcp: boolean;
-      readonly deviceToolsAvailable: boolean;
-    }) =>
-      Promise.all(
-        (options(input).hooks?.SubagentStart ?? []).flatMap((matcher) =>
-          matcher.hooks.map((hook) =>
-            hook(
-              {
-                hook_event_name: "SubagentStart",
-                agent_id: "agent-1",
-                agent_type: "general-purpose",
-                session_id: "native-thread-claude-devices",
-                transcript_path: "/transcript.jsonl",
-                cwd: "/workspace",
-              },
-              undefined,
-              { signal: new AbortController().signal },
-            ),
-          ),
-        ),
-      );
-    assert.deepEqual(await subagentContext({ mcp: true, deviceToolsAvailable: true }), [
-      {
-        hookSpecificOutput: {
-          hookEventName: "SubagentStart",
-          additionalContext: ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
-        },
-      },
-    ]);
-    assert.deepEqual(await subagentContext({ mcp: true, deviceToolsAvailable: false }), []);
-    assert.deepEqual(await subagentContext({ mcp: false, deviceToolsAvailable: true }), []);
   });
 });
 
@@ -1695,6 +1615,7 @@ describe("ClaudeAdapterV2 asks Claude Code forwards", () => {
       let openedOptions: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions | undefined;
       const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
         instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+        codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
         settings: DEFAULT_CLAUDE_SETTINGS,
         environment: {},
         attachmentsDir,
@@ -1721,7 +1642,7 @@ describe("ClaudeAdapterV2 asks Claude Code forwards", () => {
                 mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
                 mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                 reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                listPermissionRules: Effect.die("unexpected permission rules read"),
+                listPermissionRules: Effect.succeed({ rules: [] }),
                 getContextUsage: Effect.die("unexpected context usage read"),
                 sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
                 initializationResult: Effect.die("unexpected initialization result read"),
@@ -1830,6 +1751,7 @@ describe("ClaudeAdapterV2 asks Claude Code forwards", () => {
       let openedOptions: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions | undefined;
       const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
         instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+        codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
         settings: DEFAULT_CLAUDE_SETTINGS,
         environment: {},
         attachmentsDir,
@@ -1856,7 +1778,7 @@ describe("ClaudeAdapterV2 asks Claude Code forwards", () => {
                 mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
                 mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                 reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                listPermissionRules: Effect.die("unexpected permission rules read"),
+                listPermissionRules: Effect.succeed({ rules: [] }),
                 getContextUsage: Effect.die("unexpected context usage read"),
                 sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
                 initializationResult: Effect.die("unexpected initialization result read"),
@@ -1970,6 +1892,7 @@ describe("ClaudeAdapterV2 append-system-prompt-file launch argument", () => {
     const opened: Array<ClaudeAdapterV2.ClaudeAgentSdkQueryOptions> = [];
     const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
       instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+      codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
       settings: { ...DEFAULT_CLAUDE_SETTINGS, launchArgs },
       environment: {},
       attachmentsDir: yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-claude-append-" }),
@@ -1996,7 +1919,7 @@ describe("ClaudeAdapterV2 append-system-prompt-file launch argument", () => {
               mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
               mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
               reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-              listPermissionRules: Effect.die("unexpected permission rules read"),
+              listPermissionRules: Effect.succeed({ rules: [] }),
               getContextUsage: Effect.die("unexpected context usage read"),
               sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
               initializationResult: Effect.die("unexpected initialization result read"),
@@ -2273,6 +2196,7 @@ describe("ClaudeAdapterV2 provider installation gate", () => {
       const instanceId = ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID;
       const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
         instanceId,
+        codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
         settings: DEFAULT_CLAUDE_SETTINGS,
         environment: {},
         attachmentsDir: yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-claude-gate-" }),
@@ -2308,7 +2232,7 @@ describe("ClaudeAdapterV2 provider installation gate", () => {
                 mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
                 mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                 reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                listPermissionRules: Effect.die("unexpected permission rules read"),
+                listPermissionRules: Effect.succeed({ rules: [] }),
                 getContextUsage: Effect.die("unexpected context usage read"),
                 sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
                 initializationResult: Effect.die("unexpected initialization result read"),
@@ -2393,7 +2317,7 @@ describe("ClaudeAdapterV2 provider installation gate", () => {
 });
 
 describe("ClaudeAdapterV2 user tools", () => {
-  it.effect("opens the turn's query with the user's servers and skill switches", () =>
+  it.effect("opens the turn's query with skill switches and without the user's servers", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -2405,6 +2329,7 @@ describe("ClaudeAdapterV2 user tools", () => {
         let openedOptions: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions | undefined;
         const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
           instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+          codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
           settings: DEFAULT_CLAUDE_SETTINGS,
           environment: {},
           attachmentsDir,
@@ -2431,7 +2356,7 @@ describe("ClaudeAdapterV2 user tools", () => {
                   mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
                   mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                   reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                  listPermissionRules: Effect.die("unexpected permission rules read"),
+                  listPermissionRules: Effect.succeed({ rules: [] }),
                   getContextUsage: Effect.die("unexpected context usage read"),
                   sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
                   initializationResult: Effect.die("unexpected initialization result read"),
@@ -2498,11 +2423,11 @@ describe("ClaudeAdapterV2 user tools", () => {
           }),
         );
 
-        assert.deepInclude(openedOptions?.mcpServers ?? {}, {
-          docs: { type: "stdio", command: "npx", args: ["docs-mcp"], env: {} },
-          browser: { type: "stdio", command: "obu", args: ["mcp"], env: {} },
-        });
-        // Only Onicode's own servers are pre-approved; the user's follow the permission mode.
+        // The user's servers reach scripts through code mode's hub, never Claude's own config.
+        assert.deepEqual(Object.keys(openedOptions?.mcpServers ?? {}).sort(), [
+          "browser",
+          "onicode",
+        ]);
         assert.include(openedOptions?.allowedTools ?? [], "mcp__browser__*");
         assert.notInclude(openedOptions?.allowedTools ?? [], "mcp__docs__*");
         const settings = openedOptions?.settings;
@@ -2582,7 +2507,7 @@ const captureSdkExecutablePaths = Effect.fn("captureSdkExecutablePaths")(functio
             mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
             mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
             reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-            listPermissionRules: Effect.die("unexpected permission rules read"),
+            listPermissionRules: Effect.succeed({ rules: [] }),
             getContextUsage: Effect.die("unexpected context usage read"),
             sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
             initializationResult: Effect.die("unexpected initialization result read"),
@@ -2679,6 +2604,7 @@ describe("ClaudeAdapterV2 resumeThread", () => {
         );
         const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
           instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+          codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
           settings: DEFAULT_CLAUDE_SETTINGS,
           environment: { CLAUDE_CONFIG_DIR: configDir },
           attachmentsDir: configDir,
@@ -2768,6 +2694,7 @@ describe("ClaudeAdapterV2 resume compaction", () => {
       let openedOptions: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions | undefined;
       const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
         instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+        codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
         settings: DEFAULT_CLAUDE_SETTINGS,
         environment: {},
         attachmentsDir,
@@ -2794,7 +2721,7 @@ describe("ClaudeAdapterV2 resume compaction", () => {
                 mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
                 mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                 reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                listPermissionRules: Effect.die("unexpected permission rules read"),
+                listPermissionRules: Effect.succeed({ rules: [] }),
                 getContextUsage: Effect.die("unexpected context usage read"),
                 sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
                 initializationResult: Effect.die("unexpected initialization result read"),
@@ -3139,6 +3066,7 @@ describe("ClaudeAdapterV2 attachments", () => {
         const queued = yield* Deferred.make<void>();
         const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
           instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+          codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
           settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath: claudeHome },
           environment: {},
           attachmentsDir,
@@ -3193,7 +3121,7 @@ describe("ClaudeAdapterV2 attachments", () => {
                   mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
                   mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                   reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                  listPermissionRules: Effect.die("unexpected permission rules read"),
+                  listPermissionRules: Effect.succeed({ rules: [] }),
                   getContextUsage: Effect.die("unexpected context usage read"),
                   sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
                   initializationResult: Effect.die("unexpected initialization result read"),
@@ -3738,6 +3666,7 @@ describe("ClaudeAdapterV2 native fork", () => {
         const forkCalls: Array<ClaudeAdapterV2.ClaudeAgentSdkSessionForkInput> = [];
         const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
           instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+          codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
           settings: DEFAULT_CLAUDE_SETTINGS,
           environment: { CLAUDE_CONFIG_DIR: relativeConfigDir ? "config" : configDir },
           attachmentsDir,
@@ -3764,7 +3693,7 @@ describe("ClaudeAdapterV2 native fork", () => {
                   mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
                   mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                   reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                  listPermissionRules: Effect.die("unexpected permission rules read"),
+                  listPermissionRules: Effect.succeed({ rules: [] }),
                   getContextUsage: Effect.die("unexpected context usage read"),
                   sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
                   initializationResult: Effect.die("unexpected initialization result read"),
@@ -4105,6 +4034,7 @@ describe("ClaudeAdapterV2 native session identity", () => {
         const openedQueries: Array<ClaudeAdapterV2.ClaudeAgentSdkQueryOpenInput> = [];
         const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
           instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+          codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
           settings: DEFAULT_CLAUDE_SETTINGS,
           environment: { CLAUDE_CONFIG_DIR: attachmentsDir },
           attachmentsDir,
@@ -4131,7 +4061,7 @@ describe("ClaudeAdapterV2 native session identity", () => {
                   mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
                   mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                   reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                  listPermissionRules: Effect.die("unexpected permission rules read"),
+                  listPermissionRules: Effect.succeed({ rules: [] }),
                   getContextUsage: Effect.die("unexpected context usage read"),
                   sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
                   initializationResult: Effect.die("unexpected initialization result read"),
@@ -4578,7 +4508,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         idAllocator,
         ...(options?.onSessionInit ? { onSessionInit: options.onSessionInit } : {}),
         ...(options?.routeModelCatalog ? { routeModelCatalog: options.routeModelCatalog } : {}),
-        ...(options?.codeMode ? { codeMode: options.codeMode } : {}),
+        codeMode: options?.codeMode ?? (yield* CodeModeTestkit.inertClaudeCodeMode),
         continuationRequests: {
           offer: (request) =>
             Effect.sync(() => {
@@ -7258,7 +7188,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         const liveModes: Array<string> = [];
         const hub = yield* HubExecControl.HubExecControl;
         const codeMode: ClaudeCodeMode.ClaudeCodeMode = {
-          supported: Effect.succeed(true),
+          cliVersion: Effect.undefined,
           boundary: {
             card: boundary.card,
             allowServers: (_threadId, decision) =>
@@ -7383,7 +7313,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           const allowedTools = opened.allowedTools ?? [];
           assert.include(allowedTools, "mcp__onicode__oni_thread_read");
           assert.notInclude(allowedTools, ClaudeCodeMode.CLAUDE_RUN_CODE_TOOL);
-          assert.notInclude(allowedTools, ClaudeAdapterV2.CLAUDE_ONI_MCP_TOOL_WILDCARD);
+          assert.notInclude(allowedTools, "mcp__onicode__*");
           assert.includeMembers(opened.additionalDirectories ?? [], [
             `${root}/docs`,
             `${root}/spills`,
@@ -7446,6 +7376,23 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           );
           assert.deepEqual(liveModes, ["default", "acceptEdits"]);
         }).pipe(Effect.scoped, Effect.provide(codeModeLayers)),
+    );
+
+    it.effect("refuses a turn with Onicode's tools on a CLI too old to guard run_code", () =>
+      Effect.gen(function* () {
+        const { codeMode } = yield* makeCodeMode({ ask: false });
+        const exit = yield* Effect.exit(
+          openCodeModeTurn({ codeMode: { ...codeMode, cliVersion: Effect.succeed("2.1.316") } }),
+        );
+        assert.isTrue(Exit.isFailure(exit));
+        const failure = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined;
+        const error = Predicate.hasProperty(failure, "cause") ? failure.cause : undefined;
+        assert.instanceOf(error, ClaudeAdapterV2.ClaudeCodeTooOldError);
+        assert.include(
+          isClaudeCodeTooOld(error) ? error.message : "",
+          `Claude Code 2.1.316 cannot guard Onicode's run_code tool. Update it to ${ClaudeCodeMode.CLAUDE_RUN_CODE_MIN_VERSION} or newer`,
+        );
+      }).pipe(Effect.scoped, Effect.provide(codeModeLayers)),
     );
 
     it.effect(
@@ -20720,6 +20667,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         [];
       const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
         instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+        codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
         settings: DEFAULT_CLAUDE_SETTINGS,
         environment: {},
         attachmentsDir,
@@ -20754,7 +20702,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                 mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
                 mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                 reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                listPermissionRules: Effect.die("unexpected permission rules read"),
+                listPermissionRules: Effect.succeed({ rules: [] }),
                 getContextUsage: Effect.die("unexpected context usage read"),
                 sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
                 initializationResult: Effect.die("unexpected initialization result read"),
@@ -20928,6 +20876,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     const continuationOffers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
     const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
       instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+      codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
       settings: DEFAULT_CLAUDE_SETTINGS,
       environment: { CLAUDE_CONFIG_DIR: claudeConfigDir },
       attachmentsDir,
@@ -20975,7 +20924,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
               mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
               reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-              listPermissionRules: Effect.die("unexpected permission rules read"),
+              listPermissionRules: Effect.succeed({ rules: [] }),
               getContextUsage: Effect.die("unexpected context usage read"),
               sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
               initializationResult: Effect.die("unexpected initialization result read"),
@@ -21239,6 +21188,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     const sessionInits = yield* Queue.unbounded<string>();
     const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
       instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+      codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
       settings: DEFAULT_CLAUDE_SETTINGS,
       environment: {},
       attachmentsDir,
@@ -21272,7 +21222,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
               mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
               reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-              listPermissionRules: Effect.die("unexpected permission rules read"),
+              listPermissionRules: Effect.succeed({ rules: [] }),
               getContextUsage: Effect.die("unexpected context usage read"),
               sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
               initializationResult: Effect.die("unexpected initialization result read"),
@@ -21464,6 +21414,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         const events: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
         const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
           instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+          codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
           settings: DEFAULT_CLAUDE_SETTINGS,
           environment: {},
           attachmentsDir,
@@ -21503,7 +21454,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                   mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
                   mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                   reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                  listPermissionRules: Effect.die("unexpected permission rules read"),
+                  listPermissionRules: Effect.succeed({ rules: [] }),
                   getContextUsage: Effect.die("unexpected context usage read"),
                   sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
                   initializationResult: Effect.die("unexpected initialization result read"),
@@ -24992,6 +24943,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       const events: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
       const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
         instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+        codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
         settings: DEFAULT_CLAUDE_SETTINGS,
         environment: {},
         attachmentsDir,
@@ -25022,7 +24974,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                 mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
                 mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                 reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                listPermissionRules: Effect.die("unexpected permission rules read"),
+                listPermissionRules: Effect.succeed({ rules: [] }),
                 getContextUsage: Effect.die("unexpected context usage read"),
                 sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
                 initializationResult: Effect.die("unexpected initialization result read"),
@@ -28887,6 +28839,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         [];
       const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
         instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+        codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
         settings: DEFAULT_CLAUDE_SETTINGS,
         environment: {},
         attachmentsDir,
@@ -28920,7 +28873,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                 mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
                 mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                 reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                listPermissionRules: Effect.die("unexpected permission rules read"),
+                listPermissionRules: Effect.succeed({ rules: [] }),
                 getContextUsage: Effect.die("unexpected context usage read"),
                 sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
                 initializationResult: Effect.die("unexpected initialization result read"),
@@ -29074,6 +29027,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           [];
         const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
           instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+          codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
           settings: DEFAULT_CLAUDE_SETTINGS,
           environment: {},
           attachmentsDir,
@@ -29107,7 +29061,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                   mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
                   mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                   reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                  listPermissionRules: Effect.die("unexpected permission rules read"),
+                  listPermissionRules: Effect.succeed({ rules: [] }),
                   getContextUsage: Effect.die("unexpected context usage read"),
                   sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
                   initializationResult: Effect.die("unexpected initialization result read"),
@@ -29266,6 +29220,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       const events: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
       const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
         instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+        codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
         settings: DEFAULT_CLAUDE_SETTINGS,
         environment: {},
         attachmentsDir,
@@ -29294,7 +29249,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                 mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
                 mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                 reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                listPermissionRules: Effect.die("unexpected permission rules read"),
+                listPermissionRules: Effect.succeed({ rules: [] }),
                 getContextUsage: Effect.die("unexpected context usage read"),
                 sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
                 initializationResult: Effect.die("unexpected initialization result read"),
@@ -29469,6 +29424,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       const firstTurnTerminal = yield* Deferred.make<void>();
       const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
         instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+        codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
         settings: {
           ...DEFAULT_CLAUDE_SETTINGS,
           launchArgs: "--append-system-prompt-file rules.md",
@@ -29502,7 +29458,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                 mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
                 mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                 reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                listPermissionRules: Effect.die("unexpected permission rules read"),
+                listPermissionRules: Effect.succeed({ rules: [] }),
                 getContextUsage: Effect.die("unexpected context usage read"),
                 sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
                 initializationResult: Effect.die("unexpected initialization result read"),
@@ -29619,6 +29575,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         const events: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
         const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
           instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+          codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
           settings: DEFAULT_CLAUDE_SETTINGS,
           environment: {},
           attachmentsDir,
@@ -29658,7 +29615,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                   mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
                   mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                   reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                  listPermissionRules: Effect.die("unexpected permission rules read"),
+                  listPermissionRules: Effect.succeed({ rules: [] }),
                   getContextUsage: Effect.die("unexpected context usage read"),
                   sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
                   initializationResult: Effect.die("unexpected initialization result read"),
@@ -29765,6 +29722,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       const events: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
       const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
         instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+        codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
         settings: DEFAULT_CLAUDE_SETTINGS,
         environment: {},
         attachmentsDir,
@@ -29789,7 +29747,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
               mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
               reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-              listPermissionRules: Effect.die("unexpected permission rules read"),
+              listPermissionRules: Effect.succeed({ rules: [] }),
               getContextUsage: Effect.die("unexpected context usage read"),
               sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
               initializationResult: Effect.die("unexpected initialization result read"),

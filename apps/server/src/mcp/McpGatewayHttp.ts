@@ -313,7 +313,6 @@ const makeHandler = Effect.gen(function* () {
 const codeModeServersDigest = (settings: Settings) =>
   sha256Hex(
     canonicalJson([
-      settings.codeMode,
       settings.mcpServers,
       Object.entries(settings.projectSettingsOverrides).map(([id, entry]) => [
         id,

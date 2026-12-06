@@ -23,13 +23,13 @@ import type { HubExecControl } from "../../codeMode/HubExecControl.ts";
 import type { ClaudeRuleCache } from "./ClaudeRuleCache.ts";
 
 /** The first Claude Code whose `initialize` reports `hook_on_failure_supported` (SDK 0.3.317). */
-const CLAUDE_RUN_CODE_MIN_VERSION = "2.1.317";
+export const CLAUDE_RUN_CODE_MIN_VERSION = "2.1.317";
 export const CLAUDE_RUN_CODE_TOOL = `mcp__onicode__${RUN_CODE_TOOL_NAME}`;
 
-/** What the adapter needs for Labs code mode; the driver builds it from its env. */
+/** What the adapter needs for code mode; the driver builds it from its env. */
 export interface ClaudeCodeMode {
-  /** The CLI honours `onFailure: "block"`, so the PreToolUse hook can guard `run_code`. */
-  readonly supported: Effect.Effect<boolean>;
+  /** The installed CLI's version, when known: an older one cannot run the `run_code` guard. */
+  readonly cliVersion: Effect.Effect<string | null | undefined>;
   readonly boundary: Pick<CodeModeBoundary["Service"], "decide" | "card" | "allowServers">;
   readonly grants: CodeModeGrants["Service"];
   readonly hub: HubExecControl["Service"];
@@ -40,15 +40,19 @@ export interface ClaudeCodeMode {
 const versionParts = (version: string) =>
   (/^(\d+)\.(\d+)\.(\d+)/.exec(version.trim())?.slice(1) ?? []).map(Number);
 
-export const claudeSupportsRunCode = (version: string | null | undefined) => {
+/**
+ * A CLI that reports a version below the first that honours `onFailure: "block"`, which the
+ * PreToolUse hook guarding `run_code` needs. An unknown version is let through.
+ */
+export const claudeCliTooOld = (version: string | null | undefined) => {
   if (version === null || version === undefined) return false;
   const have = versionParts(version);
   const need = versionParts(CLAUDE_RUN_CODE_MIN_VERSION);
   if (have.length !== 3) return false;
   for (let index = 0; index < 3; index += 1) {
-    if (have[index]! !== need[index]!) return have[index]! > need[index]!;
+    if (have[index]! !== need[index]!) return have[index]! < need[index]!;
   }
-  return true;
+  return false;
 };
 
 /** Never `run_code`: the hook and `canUseTool` decide it, so no allow rule may skip them. */

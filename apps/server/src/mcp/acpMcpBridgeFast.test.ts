@@ -139,16 +139,13 @@ describe("runAcpMcpBridge", () => {
   it.live("sends the route's headers", () =>
     Effect.gen(function* () {
       const { received, url } = yield* fixture;
-      const session = yield* startBridge(
-        sessionEnv(url, { ONICODE_ACP_MCP_TOOL_EXPOSURE: "deferred-proxy" }),
-      );
+      const session = yield* startBridge(sessionEnv(url));
       yield* session.send({ jsonrpc: "2.0", id: 1, method: "tools/list" });
       const sessionRequest = yield* Queue.take(received);
       expect(sessionRequest.headers).toMatchObject({
         "content-type": "application/json",
         accept: "application/json, text/event-stream",
         authorization: "Bearer bridge-test",
-        "oni-tool-exposure": "deferred-proxy",
       });
       expect(sessionRequest.headers).not.toHaveProperty("oni-mcp-bridge");
       yield* answer(sessionRequest, { jsonrpc: "2.0", id: 1, result: { tools: [] } });
@@ -158,9 +155,7 @@ describe("runAcpMcpBridge", () => {
         result: { tools: [] },
       });
 
-      const plugin = yield* startBridge(
-        pluginEnv(url, { ONICODE_ACP_MCP_TOOL_EXPOSURE: "deferred-proxy" }),
-      );
+      const plugin = yield* startBridge(pluginEnv(url));
       yield* plugin.send({ jsonrpc: "2.0", id: 1, method: "tools/list" });
       const pluginRequest = yield* Queue.take(received);
       expect(pluginRequest.headers).toMatchObject({
@@ -168,7 +163,6 @@ describe("runAcpMcpBridge", () => {
         "oni-mcp-bridge": "agy-plugin",
         "oni-mcp-bridge-generation": "generation-1",
       });
-      expect(pluginRequest.headers).not.toHaveProperty("oni-tool-exposure");
       yield* answer(pluginRequest, { jsonrpc: "2.0", id: 1, result: { tools: [] } });
       yield* Queue.take(plugin.lines);
     }).pipe(Effect.scoped),

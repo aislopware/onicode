@@ -5094,6 +5094,30 @@ it.layer(
   });
 
   describe("checkClaudeProviderStatus", () => {
+    it.effect("reports a Claude Code too old to guard run_code as an error", () =>
+      Effect.gen(function* () {
+        const status = yield* checkClaudeProviderStatus(
+          defaultClaudeSettings,
+          claudeCapabilities(),
+          process.env,
+        );
+        assert.deepInclude(status, {
+          installed: true,
+          version: "2.1.316",
+          status: "error",
+          message: "Claude Code 2.1.316 is too old for Onicode. Update it to 2.1.317 or newer.",
+        });
+      }).pipe(
+        Effect.provide(
+          layerMockSpawner((args) => {
+            const joined = args.join(" ");
+            if (joined === "--version") return { stdout: "2.1.316\n", stderr: "", code: 0 };
+            throw new Error(`Unexpected args: ${joined}`);
+          }),
+        ),
+      ),
+    );
+
     it.effect("drops a retired gateway model when the surviving model is configured manually", () =>
       Effect.gen(function* () {
         const surviving = { value: "gateway/current", displayName: "Current", description: "" };
@@ -5203,7 +5227,7 @@ it.layer(
         Effect.provide(
           layerMockSpawner((args) => {
             const joined = args.join(" ");
-            if (joined === "--version") return { stdout: "1.0.0\n", stderr: "", code: 0 };
+            if (joined === "--version") return { stdout: "2.1.400\n", stderr: "", code: 0 };
             throw new Error(`Unexpected args: ${joined}`);
           }),
         ),
@@ -5280,7 +5304,7 @@ it.layer(
         Effect.provide(
           layerMockSpawner((args) => {
             const joined = args.join(" ");
-            if (joined === "--version") return { stdout: "2.1.316\n", stderr: "", code: 0 };
+            if (joined === "--version") return { stdout: "2.1.332\n", stderr: "", code: 0 };
             throw new Error(`Unexpected args: ${joined}`);
           }),
         ),
@@ -5347,7 +5371,7 @@ it.layer(
         Effect.provide(
           layerMockSpawner((args) => {
             const joined = args.join(" ");
-            if (joined === "--version") return { stdout: "1.0.0\n", stderr: "", code: 0 };
+            if (joined === "--version") return { stdout: "2.1.400\n", stderr: "", code: 0 };
             throw new Error(`Unexpected args: ${joined}`);
           }),
         ),
@@ -5405,7 +5429,7 @@ it.layer(
           Effect.provide(
             layerMockSpawner((args) => {
               const joined = args.join(" ");
-              if (joined === "--version") return { stdout: "1.0.0\n", stderr: "", code: 0 };
+              if (joined === "--version") return { stdout: "2.1.400\n", stderr: "", code: 0 };
               throw new Error(`Unexpected args: ${joined}`);
             }),
           ),
@@ -5428,20 +5452,20 @@ it.layer(
               {
                 model: { slug: "claude-next", name: "Next", isCustom: false, capabilities: null },
                 runtime: {},
-                compatibility: { minVersion: "1.1.0" },
+                compatibility: { minVersion: "2.2.0" },
               },
             ],
           },
         );
         assert.strictEqual(status.auth.status, "unauthenticated");
         assert.deepStrictEqual(status.updateRequiredModels, [
-          { slug: "claude-next", name: "Next", minVersion: "1.1.0" },
+          { slug: "claude-next", name: "Next", minVersion: "2.2.0" },
         ]);
       }).pipe(
         Effect.provide(
           layerMockSpawner((args) => {
             const joined = args.join(" ");
-            if (joined === "--version") return { stdout: "1.0.0\n", stderr: "", code: 0 };
+            if (joined === "--version") return { stdout: "2.1.400\n", stderr: "", code: 0 };
             throw new Error(`Unexpected args: ${joined}`);
           }),
         ),
@@ -5491,7 +5515,7 @@ it.layer(
           Effect.provide(
             layerMockSpawner((args) => {
               const joined = args.join(" ");
-              if (joined === "--version") return { stdout: "1.0.0\n", stderr: "", code: 0 };
+              if (joined === "--version") return { stdout: "2.1.400\n", stderr: "", code: 0 };
               throw new Error(`Unexpected args: ${joined}`);
             }),
           ),
@@ -5553,7 +5577,7 @@ it.layer(
           Effect.provide(
             layerMockSpawner((args) => {
               const joined = args.join(" ");
-              if (joined === "--version") return { stdout: "1.0.0\n", stderr: "", code: 0 };
+              if (joined === "--version") return { stdout: "2.1.400\n", stderr: "", code: 0 };
               throw new Error(`Unexpected args: ${joined}`);
             }),
           ),
@@ -5589,7 +5613,7 @@ it.layer(
         Effect.provide(
           layerMockSpawner((args) => {
             const joined = args.join(" ");
-            if (joined === "--version") return { stdout: "1.0.0\n", stderr: "", code: 0 };
+            if (joined === "--version") return { stdout: "2.1.400\n", stderr: "", code: 0 };
             throw new Error(`Unexpected args: ${joined}`);
           }),
         ),
@@ -5613,7 +5637,7 @@ it.layer(
         Effect.provide(
           layerMockSpawner((args) => {
             const joined = args.join(" ");
-            if (joined === "--version") return { stdout: "1.0.0\n", stderr: "", code: 0 };
+            if (joined === "--version") return { stdout: "2.1.400\n", stderr: "", code: 0 };
             throw new Error(`Unexpected args: ${joined}`);
           }),
         ),
@@ -5632,7 +5656,7 @@ it.layer(
         Effect.provide(
           layerMockSpawner((args) => {
             const joined = args.join(" ");
-            if (joined === "--version") return { stdout: "1.0.0\n", stderr: "", code: 0 };
+            if (joined === "--version") return { stdout: "2.1.400\n", stderr: "", code: 0 };
             throw new Error(`Unexpected args: ${joined}`);
           }),
         ),
@@ -5678,7 +5702,7 @@ it.layer(
         Effect.provide(
           layerMockSpawner((args) => {
             const joined = args.join(" ");
-            if (joined === "--version") return { stdout: "1.0.0\n", stderr: "", code: 0 };
+            if (joined === "--version") return { stdout: "2.1.400\n", stderr: "", code: 0 };
             throw new Error(`Unexpected args: ${joined}`);
           }),
         ),

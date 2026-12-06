@@ -122,7 +122,6 @@ const withRuns = <A, E>(
     resolve: (token) => Effect.succeed(options.credentials?.[token]),
   });
   const browserUse = Layer.mock(BrowserUseService.BrowserUseService)({
-    dataMode: true,
     dataSession: ({ scope }) =>
       Effect.sync(() => {
         opened.push(scope);

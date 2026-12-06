@@ -25,7 +25,6 @@ import {
   applyAntigravityAcpModelSelection,
   antigravityPermissionDisposition,
   antigravityServesOnicode,
-  antigravityServesPluginMcp,
   antigravityRuntimeModeForSessionMode,
   antigravitySessionMeta,
   antigravitySessionMode,
@@ -72,30 +71,19 @@ function makeModelRuntime(
 }
 
 describe("antigravityServesOnicode", () => {
-  // The model manifest accepts the same `v` and `agy_acp_server_` prefixes.
+  // Onicode loads only as a profile plugin. The model manifest accepts the same `v` and
+  // `agy_acp_server_` prefixes; a version that names no release is let through.
   it.each([
     ["1.5.0", false],
-    ["v1.5.0", false],
-    ["agy_acp_server_1.5.0", false],
-    ["1.5.1", true],
-    ["agy_acp_server_1.5.12", true],
-    ["custom", true],
-  ] as const)("%s → %s", (version, serves) => {
-    expect(antigravityServesOnicode(version)).toBe(serves);
-  });
-});
-
-describe("antigravityServesPluginMcp", () => {
-  // An external launcher reports no version and keeps the session route.
-  it.each([
-    [null, false],
-    ["custom", false],
     ["1.5.24", false],
+    ["v1.5.24", false],
+    ["agy_acp_server_1.5.24", false],
     ["1.5.25", true],
     ["agy_acp_server_1.5.25", true],
     ["1.6.0", true],
+    ["custom", true],
   ] as const)("%s → %s", (version, serves) => {
-    expect(antigravityServesPluginMcp(version)).toBe(serves);
+    expect(antigravityServesOnicode(version)).toBe(serves);
   });
 });
 
@@ -347,25 +335,10 @@ describe("Antigravity Auto", () => {
       for (const [oniCall, readOnlySandbox] of [
         [request("Run mcp_onicode_oni_thread_list?"), "allow"],
         [request("Run mcp_onicode_send_to_user?"), "allow"],
-        [request("Run mcp_onicode_tool_search?"), "allow"],
         [request("Run mcp_onicode_oni_mcp_servers_read?"), "allow"],
         [request("Run mcp_onicode_oni_mcp_server_update?"), "deny"],
-        [request("Run mcp_onicode_tool_call?", { name: "preview_status", arguments: {} }), "deny"],
-        // A proxied call is read-only when the tool it names is.
-        [
-          request("Run mcp_onicode_tool_call?", { name: "oni_thread_list", arguments: {} }),
-          "allow",
-        ],
         [
           request("MCP Tool delegate_task", { ServerName: "onicode", ToolName: "delegate_task" }),
-          "deny",
-        ],
-        [
-          request("MCP Tool tool_call", {
-            ServerName: "onicode",
-            ToolName: "tool_call",
-            Arguments: { name: "preview_status", arguments: {} },
-          }),
           "deny",
         ],
       ] as const) {
@@ -384,11 +357,12 @@ describe("Antigravity Auto", () => {
         // Names no server, so another MCP server's tool of the same name looks identical.
         request("Running preview_status"),
         request("Running tool_call"),
-        request("Run mcp_onicode_tool_call?"),
+        // Onicode serves no search or proxy tool, so neither names one of its tools.
+        request("Run mcp_onicode_tool_search?"),
+        request("Run mcp_onicode_tool_call?", { name: "oni_thread_list", arguments: {} }),
         request("Run mcp_onicode_tool_call?", { name: "tool_call", arguments: {} }),
         request("Run mcp_onicode_tool_call?", { name: "tool_search", arguments: {} }),
         request("Run mcp_onicode_tool_call?", { name: "unknown_tool", arguments: {} }),
-        // run_code through tool_call would skip the code-mode card in `auto`.
         request("Run mcp_onicode_tool_call?", { name: "run_code", arguments: { code: "1" } }),
         request("MCP Tool tool_call", {
           ServerName: "onicode",

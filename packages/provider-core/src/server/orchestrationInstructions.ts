@@ -1,5 +1,4 @@
 import type { ProviderInteractionMode } from "@onicode/contracts";
-import type { McpToolExposureMode } from "./mcpSession.ts";
 
 import { opensWithSlashCommand } from "./ProviderAdapter.ts";
 
@@ -90,32 +89,15 @@ export const ONICODE_CODE_BROWSER_TOOL_INSTRUCTIONS = `
 When browser work was asked, the browser Onicode gives you does it: the \`browser\` tools (\`act\`, \`see\`, \`vision\`) when you have them, whose instructions say which browser they drive. Otherwise \`preview_*\`, a tab of your own in the Browser panel that the user can watch: \`preview_status\` first, then \`preview_open\` if no tab can be automated, and snapshot locators over coordinates. Switch browsers only if the tools are absent or \`preview_open\` says unsupported, the user asks, or two browser calls fail on one step. Then quote the error and switch.
 `;
 
-const ONICODE_CODE_DEVICE_TOOLS = [
-  "device_list",
-  "device_open",
-  "device_screenshot",
-  "device_close",
-];
+/** Device guidance for sessions holding the `device` capability, from top-level threads to delegated children. */
+export const ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS = `## Onicode devices
 
-const deviceToolInstructions = (loadTools: string) => `## Onicode devices
-
-When a task needs an iOS Simulator or Android Emulator, on this machine or on an SSH device host such as a remote Mac, use the device tools so the user can watch it in the Device panel.${loadTools}
+When a task needs an iOS Simulator or Android Emulator, on this machine or on an SSH device host such as a remote Mac, use the device tools so the user can watch it in the Device panel.
 1. Call \`device_list\` unless you have the device's \`hostId\` and \`deviceId\`.
 2. Call \`device_open\` with both. It returns an \`agent-device\` command bound to that device; if you lose it, call \`device_open\` again. Run that command for every app launch or relaunch, deep link, tap, text entry, alert, setting, screenshot and recording; its snapshots, screenshots and input need \`open <app>\` first, and \`help <command>\` lists the options.
 3. Call \`device_screenshot\` to look at the screen.
 
 Never do those with \`xcrun simctl\`, \`idb\`, \`adb\`, ssh, or scripts that wrap them. ssh, simctl and adb stay fine for builds, installs, code sync, Metro, port forwards, logs, the project's test runners, and what agent-device cannot do, such as \`simctl addmedia\` or \`simctl keychain add-root-cert\`. These rules override memory notes, docs and delegated tasks that say otherwise; drive a device another way (ssh, simctl, a project script), skip these tools or close another session only when the user explicitly asks, and then do it. A recipe in a task you were delegated is not that ask. If a device tool or the command it returned fails, quote its error and follow its advice once, but never reuse or close another session unless the user explicitly asked; if it still fails, tell the user and stop, unless they explicitly asked for another route. If the platform you need is unavailable, say so. When you delegate device work, pass the \`hostId\` and \`deviceId\` and tell the child to use \`device_open\`; never write ssh or simctl steps for the device into its task.`;
-
-/** Device guidance for sessions holding the `device` capability, from top-level threads to delegated children. */
-export const ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS = deviceToolInstructions("");
-
-/** Claude Code defers MCP tools behind ToolSearch, so Claude's copy says how to load them. */
-export const ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH = deviceToolInstructions(
-  ` Load them with ToolSearch \`select:${ONICODE_CODE_DEVICE_TOOLS.map((tool) => `mcp__onicode__${tool}`).join(",")}\`.`,
-);
-
-const ONICODE_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS =
-  "Deferred Onicode tools: only core orchestration tools, `tool_search`, and `tool_call` are declared directly. For any Onicode tool not declared directly (including `delegate_task` if omitted, or optional tools like `preview_*`, `device_*`, `html_preview`, `html_render`, `oni_thread_*`, `oni_project_*`, `oni_worktree_*`, pull requests, `schedule_task`, `request_secret`, etc.), call `tool_search` to get its schema and `tool_call({ name, arguments })` to run it.";
 
 // ACP only: some ACP agents accept the injected MCP server but never expose
 // its tools, so they need the terminal transport other harnesses never use.
@@ -137,7 +119,6 @@ export interface OniAcpInstructionState {
   readonly interactionMode: ProviderInteractionMode;
   readonly hasOniMcp: boolean;
   readonly hasDeviceTools: boolean;
-  readonly toolExposure?: McpToolExposureMode | undefined;
   /** A code-mode session drives the browser and Onicode through `run_code`; direct-tool text is left out. */
   readonly codeMode?: boolean | undefined;
 }
@@ -154,7 +135,6 @@ export function oniAcpPromptWithInstructions(input: {
     input.previousState?.interactionMode === input.state.interactionMode &&
     input.previousState.hasOniMcp === input.state.hasOniMcp &&
     input.previousState.hasDeviceTools === input.state.hasDeviceTools &&
-    input.previousState.toolExposure === input.state.toolExposure &&
     (input.previousState.codeMode === true) === (input.state.codeMode === true)
   ) {
     return input.prompt;
@@ -166,16 +146,13 @@ export function oniAcpPromptWithInstructions(input: {
     ...(!input.state.hasOniMcp
       ? []
       : input.state.codeMode === true
-        ? // Code mode drives the browser and devices through run_code; the device text, the terminal
-          // fallback and the proxy name only direct tools code mode withholds.
+        ? // Code mode drives the browser and devices through run_code; the device text and the
+          // terminal fallback name only direct tools code mode withholds.
           [ONICODE_CODE_MODE_ORCHESTRATION_INSTRUCTIONS.trim()]
         : [
             ONICODE_CODE_BROWSER_TOOL_INSTRUCTIONS.trim(),
             ...(input.state.hasDeviceTools ? [ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
             ONICODE_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
-            ...(input.state.toolExposure === "deferred-proxy"
-              ? [ONICODE_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS]
-              : []),
             ONICODE_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS,
           ]),
   ];

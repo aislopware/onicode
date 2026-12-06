@@ -86,7 +86,7 @@ export class ProviderMcpSignInError extends Schema.TaggedError<ProviderMcpSignIn
 
 /**
  * Why the gateway can't serve a server. `turned-off`: switched off, still listed so its sign-in can
- * go; `labs-off`: neither Labs → MCP gateway nor Code mode is on; `runs-locally`: a command server
+ * go; `labs-off`: only older servers send it (code mode now always signs in); `runs-locally`: a command server
  * agents start themselves; `insecure-address`: plain HTTP to another machine, sent no credential.
  */
 export const McpGatewayUnavailableReason = Schema.Literals([

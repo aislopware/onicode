@@ -117,7 +117,6 @@ import {
   isCompactionCommandMessage,
   parseGoalCommand,
   type MessageId,
-  mcpServerVariableRecord,
   type ModelSelection,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
@@ -155,7 +154,6 @@ import {
   type ProviderUserInputAnswers,
   type ProviderThreadId,
   type RunId,
-  type ResolvedMcpServer,
   type ThreadId,
   resolveIdleCompaction,
   isDelegatedAppThread,
@@ -211,9 +209,11 @@ import * as HubExecControl from "../../codeMode/HubExecControl.ts";
 import * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
 import {
   CLAUDE_CODE_MODE_ALLOWED_TOOLS,
+  CLAUDE_RUN_CODE_MIN_VERSION,
   CLAUDE_RUN_CODE_TOOL,
   type ClaudeCodeMode,
   type ClaudeRunCodeCall,
+  claudeCliTooOld,
   claudeCodeModeCompactionHooks,
   claudeCodeModeDirectories,
   claudeCodeModeDirectoryRules,
@@ -281,12 +281,7 @@ import {
   type ClaudeScopedLimitNames,
 } from "../../provider/claudeUsageLimits.ts";
 import type { ManagedServerProvider } from "@onicode/provider-core/server/snapshot";
-import {
-  hasDirectDeviceTools,
-  ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
-  ONICODE_CODE_MODE_ORCHESTRATION_INSTRUCTIONS,
-  ONICODE_CODE_ORCHESTRATION_INSTRUCTIONS,
-} from "@onicode/provider-core/server/orchestrationInstructions";
+import { ONICODE_CODE_MODE_ORCHESTRATION_INSTRUCTIONS } from "@onicode/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@onicode/provider-core/server/runtimeInstructions";
 import {
   mcpToolPresentation,
@@ -698,6 +693,7 @@ export const ClaudeProviderCapabilitiesV2 = {
     supportsMcpTools: true,
     supportsDynamicToolCallbacks: true,
     supportsBackgroundWait: true,
+    supportsCodeMode: true,
   },
   approvals: {
     supportsCommandApproval: true,
@@ -961,6 +957,15 @@ class ClaudeSessionForkTimeoutError extends Schema.TaggedError<ClaudeSessionFork
 ) {
   override get message(): string {
     return `Claude did not finish copying the conversation within ${CLAUDE_SESSION_FORK_DEADLINE}.`;
+  }
+}
+
+export class ClaudeCodeTooOldError extends Schema.TaggedError<ClaudeCodeTooOldError>()(
+  "ClaudeCodeTooOldError",
+  { version: Schema.NullOr(Schema.String) },
+) {
+  override get message(): string {
+    return `Claude Code ${this.version ?? "of an unknown version"} cannot guard Onicode's run_code tool. Update it to ${CLAUDE_RUN_CODE_MIN_VERSION} or newer, then send the message again.`;
   }
 }
 
@@ -2900,15 +2905,6 @@ const CLAUDE_SEND_TO_USER_INSTRUCTIONS = `
 Text you write before a tool call may reach the user only as a one-line summary. When the user must read something in full before your turn ends, such as a draft, a code block, or what a question you're about to ask refers to, send it with \`send_to_user\`. Put everything else in your final reply.
 `;
 
-// Native subagents start from their task, not this session's system prompt.
-const subagentDeviceInstructions: HookCallback = () =>
-  Promise.resolve({
-    hookSpecificOutput: {
-      hookEventName: "SubagentStart",
-      additionalContext: ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
-    },
-  });
-
 export function makeClaudeQueryOptions(input: {
   readonly modelSelection: ModelSelection;
   readonly modelCatalog?: ClaudeModelCatalog;
@@ -2925,8 +2921,6 @@ export function makeClaudeQueryOptions(input: {
   readonly sdkSettings?: string | ClaudeSdkSettings;
   readonly environment?: NodeJS.ProcessEnv;
   readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
-  /** The thread's Onicode MCP session holds the `device` capability. */
-  readonly deviceToolsAvailable?: boolean;
   readonly tools?: ClaudeAgentSdkQueryTools;
   readonly allowedTools?: ReadonlyArray<string>;
   readonly disallowedTools?: ReadonlyArray<string>;
@@ -2935,7 +2929,7 @@ export function makeClaudeQueryOptions(input: {
   readonly onUserDialog?: ClaudeQueryOptions["onUserDialog"];
   readonly onElicitation?: ClaudeQueryOptions["onElicitation"];
   readonly onStop?: HookCallback;
-  /** Labs code mode: its hooks and the thread's code-mode directories. */
+  /** Code mode's hooks and the thread's code-mode directories; set with Onicode's server. */
   readonly codeMode?: {
     readonly hooks: Readonly<Partial<Record<HookEvent, ReadonlyArray<HookCallbackMatcher>>>>;
     readonly directories: ReadonlyArray<string>;
@@ -3034,7 +3028,6 @@ export function makeClaudeQueryOptions(input: {
               : { ENABLE_TOOL_SEARCH: input.toolSearchOverride }),
           },
         } as ClaudeSdkSettings);
-  const deviceInstructions = input.mcpServers !== undefined && input.deviceToolsAvailable === true;
   const disallowedTools = [
     ...new Set([
       ...(input.disallowedTools ?? []),
@@ -3105,27 +3098,19 @@ export function makeClaudeQueryOptions(input: {
         buildRuntimeInstructions({
           harness: "Claude Code",
           runtimePolicy: { cwd: input.cwd, workspace: input.workspace },
-          codeMode: input.codeMode !== undefined,
+          codeMode: input.mcpServers?.[CLAUDE_ONI_MCP_SERVER] !== undefined,
         }) +
           (input.mcpServers?.[CLAUDE_ONI_MCP_SERVER] === undefined
             ? ""
-            : (input.codeMode === undefined
-                ? ONICODE_CODE_ORCHESTRATION_INSTRUCTIONS
-                : ONICODE_CODE_MODE_ORCHESTRATION_INSTRUCTIONS) +
+            : ONICODE_CODE_MODE_ORCHESTRATION_INSTRUCTIONS +
               CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
-              CLAUDE_SEND_TO_USER_INSTRUCTIONS +
-              (deviceInstructions
-                ? `\n${ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
-                : "")),
+              CLAUDE_SEND_TO_USER_INSTRUCTIONS),
         ...launchAppendSystemPrompt,
       ].join("\n\n"),
     },
-    ...(deviceInstructions || input.onStop !== undefined || input.codeMode !== undefined
+    ...(input.onStop !== undefined || input.codeMode !== undefined
       ? {
           hooks: {
-            ...(deviceInstructions
-              ? { SubagentStart: [{ hooks: [subagentDeviceInstructions] }] }
-              : {}),
             ...(input.onStop === undefined ? {} : { Stop: [{ hooks: [input.onStop] }] }),
             ...Object.fromEntries(
               Object.entries(input.codeMode?.hooks ?? {}).map(([event, matchers]) => [
@@ -3234,8 +3219,6 @@ export const readClaudeLaunchArgSettings = Effect.fn("ClaudeAdapterV2.readLaunch
   },
 );
 
-export const CLAUDE_ONI_MCP_TOOL_WILDCARD = "mcp__onicode__*";
-
 // Native tools that Onicode's MCP server replaces, or that only another host can use.
 const CLAUDE_TOOLS_UNUSED_UNDER_ONICODE: ReadonlyArray<string> = [
   // oni_thread_list and oni_thread_send reach other sessions.
@@ -3275,25 +3258,19 @@ export function claudeMcpQueryOverrides(input: {
     return input.allowedTools === undefined ? {} : { allowedTools: input.allowedTools };
   }
   const tools = session.tools ?? McpProviderSession.EMPTY_MCP_PROVIDER_SESSION_TOOLS;
+  // The user's servers reach Claude only through run_code's hub, never its own config.
   const stdioServers = McpProviderSession.stdioMcpServers(session);
-  // A user server never takes the name of Onicode's own, even one code mode leaves out.
-  const owned = new Set(McpProviderSession.ownedStdioServerNames(session));
-  // The user's servers are not pre-approved: full access already skips the
-  // prompt, so an allow rule would only bypass the modes that ask to approve.
   const mcpAllowedTools = input.readOnlySandbox
     ? CLAUDE_READ_ONLY_ONI_MCP_ALLOWED_TOOLS
     : [
-        // Code mode names every tool but run_code, which the hook and canUseTool decide.
-        ...(session.capabilities?.has("code-mode") === true
-          ? CLAUDE_CODE_MODE_ALLOWED_TOOLS
-          : [CLAUDE_ONI_MCP_TOOL_WILDCARD]),
+        // Every Onicode tool but run_code, which the hook and canUseTool decide.
+        ...CLAUDE_CODE_MODE_ALLOWED_TOOLS,
         // Turning a stdio server on is the consent; a prompt per call would make it unusable.
         ...stdioServers.map(([name]) => `mcp__${name}__*`),
       ];
   return {
     allowedTools: Array.from(new Set([...(input.allowedTools ?? []), ...mcpAllowedTools])),
     mcpServers: {
-      ...claudeUserMcpServers(tools.servers.filter((server) => !owned.has(server.name))),
       ...Object.fromEntries(
         stdioServers.map(([name, server]) => [
           name,
@@ -3327,50 +3304,6 @@ export function claudeMcpQueryOverrides(input: {
           },
         }),
   };
-}
-
-function claudeUserMcpServers(
-  servers: ReadonlyArray<ResolvedMcpServer>,
-): NonNullable<ClaudeQueryOptions["mcpServers"]> {
-  return Object.fromEntries(
-    servers.map((server) => [
-      server.name,
-      server.transport.type === "stdio"
-        ? {
-            type: "stdio" as const,
-            command: server.transport.command,
-            args: [...server.transport.args],
-            env: mcpServerVariableRecord(server.transport.env),
-          }
-        : claudeHttpMcpServer(server.transport),
-    ]),
-  );
-}
-
-type ClaudeHttpMcpServer = Extract<
-  NonNullable<ClaudeQueryOptions["mcpServers"]>[string],
-  { type: "http" }
->;
-
-/**
- * The CLI reads a pre-registered OAuth client from `oauth` (`claude mcp add --client-id` writes
- * the same shape), though the SDK's config type does not list it yet.
- */
-function claudeHttpMcpServer(transport: Extract<ResolvedMcpServer["transport"], { type: "http" }>) {
-  const { oauth } = transport;
-  return {
-    type: "http" as const,
-    url: transport.url,
-    headers: mcpServerVariableRecord(transport.headers),
-    ...(oauth === undefined
-      ? {}
-      : {
-          oauth: {
-            clientId: oauth.clientId,
-            ...(oauth.clientSecret?.value ? { clientSecret: oauth.clientSecret.value } : {}),
-          },
-        }),
-  } as ClaudeHttpMcpServer;
 }
 
 function providerSession(input: {
@@ -6786,8 +6719,7 @@ export interface ClaudeAdapterV2Options {
     ) => Effect.Effect<void>;
   };
   readonly installationGate?: ProviderInstallationGate.ProviderInstallationGate["Service"];
-  /** Labs code mode; absent, the adapter never declares it. */
-  readonly codeMode?: ClaudeCodeMode;
+  readonly codeMode: ClaudeCodeMode;
 }
 
 export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
@@ -7090,15 +7022,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: adapterOptions.instanceId,
     driver: CLAUDE_PROVIDER,
-    getCapabilities: Effect.fn("ClaudeAdapterV2.getCapabilities")(function* () {
-      const codeMode = adapterOptions.codeMode;
-      if (codeMode === undefined || !(yield* codeMode.supported)) {
-        return ClaudeProviderCapabilitiesV2;
-      }
-      return {
-        ...ClaudeProviderCapabilitiesV2,
-        tools: { ...ClaudeProviderCapabilitiesV2.tools, supportsCodeMode: true },
-      };
+    getCapabilities: Effect.fn("ClaudeAdapterV2.getCapabilities")(function () {
+      return Effect.succeed(ClaudeProviderCapabilitiesV2);
     }),
     planSelectionTransition: Effect.fn("ClaudeAdapterV2.planSelectionTransition")(function () {
       return Effect.succeed(turnScopedSelectionTransition());
@@ -11281,9 +11206,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           if ((yield* Ref.get(activeTurn))?.providerTurnId === input.context.providerTurnId) {
             yield* reportStartupPhase(undefined);
           }
-          if (adapterOptions.codeMode !== undefined) {
-            yield* adapterOptions.codeMode.grants.endTurn(input.context.input.threadId);
-          }
+          yield* adapterOptions.codeMode.grants.endTurn(input.context.input.threadId);
           if (input.status === "completed") {
             yield* reasoningDeltas.flushTurn(input.context.nativeTurnId);
             yield* assistantDeltas.flushTurn(input.context.nativeTurnId);
@@ -14890,7 +14813,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             });
           }
 
-          if (adapterOptions.codeMode !== undefined && toolName === CLAUDE_RUN_CODE_TOOL) {
+          if (toolName === CLAUDE_RUN_CODE_TOOL) {
             return yield* canUseRunCode(adapterOptions.codeMode, {
               context,
               toolName,
@@ -15643,6 +15566,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           queryPolicy: Effect.Success<ReturnType<typeof queryPolicyForTurn>>,
         ) {
           const mcpSession = yield* mcpSessions.read(turnInput.threadId);
+          const cliVersion = yield* adapterOptions.codeMode.cliVersion;
+          if (mcpSession !== undefined && claudeCliTooOld(cliVersion)) {
+            return yield* new ClaudeCodeTooOldError({ version: cliVersion ?? null });
+          }
           // Claude Code defers its goal Stop hook only for its own background tasks, so a goal
           // re-prompts in a loop while Onicode work that will wake this thread is still running.
           const onStop: HookCallback = () =>
@@ -15662,10 +15589,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               : { allowedTools: queryPolicy.allowedTools }),
           });
           const codeModeLaunch =
-            adapterOptions.codeMode !== undefined &&
-            mcpSession?.capabilities?.has("code-mode") === true
-              ? yield* claudeCodeModeLaunch(adapterOptions.codeMode, turnInput, queryPolicy)
-              : undefined;
+            mcpSession === undefined
+              ? undefined
+              : yield* claudeCodeModeLaunch(adapterOptions.codeMode, turnInput, queryPolicy);
           // The deny rules ride in the thread's settings, so they also feed the policy key.
           const mcpOverrides =
             codeModeLaunch === undefined
@@ -15947,7 +15873,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...(mcpOverrides.mcpServers === undefined
               ? {}
               : { mcpServers: mcpOverrides.mcpServers }),
-            deviceToolsAvailable: hasDirectDeviceTools(mcpSession?.capabilities),
             permissionMode: queryPolicy.permissionMode,
             ...(queryPolicy.allowDangerouslySkipPermissions === undefined
               ? {}
@@ -16423,10 +16348,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       Effect.provideService(Path.Path, path),
                     );
             const querySession = yield* openQuery(turnInput, nativeThreadId, queryPolicy);
-            if (
-              adapterOptions.codeMode !== undefined &&
-              (yield* mcpSessions.read(turnInput.threadId))?.capabilities?.has("code-mode") === true
-            ) {
+            if ((yield* mcpSessions.read(turnInput.threadId)) !== undefined) {
               // The boundary reads the rules the CLI reports, refreshed each turn and on ConfigChange.
               yield* refreshCodeModeRules(adapterOptions.codeMode, turnInput.threadId);
             }
@@ -17120,13 +17042,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             if (waiting === undefined || offered === undefined || offered.priority === "now") {
               return;
             }
-            if (adapterOptions.codeMode !== undefined) {
-              // Claude reads the steer when the stopped run_code returns, its journal in the result.
-              yield* adapterOptions.codeMode.hub.stopForeground(
-                currentTurn.input.threadId,
-                "steer_now",
-              );
-            }
+            // Claude reads the steer when the stopped run_code returns, its journal in the result.
+            yield* adapterOptions.codeMode.hub.stopForeground(
+              currentTurn.input.threadId,
+              "steer_now",
+            );
             const [uuid, steer] = waiting;
             const nowUuid = yield* random.uuidV4().pipe(Effect.filterOrFail(isClaudePromptUuid));
             // Between the cancel and the offer the prompt exists nowhere but here.
@@ -18309,8 +18229,8 @@ export const createClaudeAdapterV2 = Effect.fn("ClaudeAdapterV2Driver.create")(
       ClaudeAdapterV2Options,
       "scopedLimitNames" | "onUsageLimits" | "onSessionInit" | "modelCatalog" | "routeModelCatalog"
     > & {
-      /** Whether the installed CLI can guard `run_code`; unset means it cannot. */
-      readonly supportsCodeMode?: Effect.Effect<boolean>;
+      /** The installed CLI's version; unset means unknown. */
+      readonly cliVersion?: Effect.Effect<string | null | undefined>;
     } = {},
   ) {
     const { instanceId, environment, enabled, config } = input;
@@ -18330,9 +18250,9 @@ export const createClaudeAdapterV2 = Effect.fn("ClaudeAdapterV2Driver.create")(
     const path = yield* Path.Path;
     const random = yield* SecureRandom.SecureRandom;
     const binaryPath = expandHomePath(config.binaryPath, yield* HostProcess.HomeDirectory);
-    const { supportsCodeMode, ...adapterHooks } = hooks;
+    const { cliVersion, ...adapterHooks } = hooks;
     const codeMode: ClaudeCodeMode = {
-      supported: supportsCodeMode ?? Effect.succeed(false),
+      cliVersion: cliVersion ?? Effect.undefined,
       boundary: yield* CodeModeBoundary.CodeModeBoundary,
       grants: yield* CodeModeGrants.CodeModeGrants,
       hub: yield* HubExecControl.HubExecControl,

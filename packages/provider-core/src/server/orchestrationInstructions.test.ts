@@ -4,7 +4,6 @@ import {
   ONICODE_CODE_BROWSER_TOOL_INSTRUCTIONS,
   hasDirectDeviceTools,
   ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS,
-  ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   ONICODE_CODE_MODE_ORCHESTRATION_INSTRUCTIONS,
   ONICODE_CODE_ORCHESTRATION_INSTRUCTIONS,
   oniAcpPromptWithInstructions,
@@ -27,13 +26,6 @@ describe("Onicode device instructions", () => {
     // device_open rejects `id`, which is only device_list's field for the device.
     assert.notInclude(ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS, "`id`");
     assert.notInclude(ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS, "ToolSearch");
-    const loadLine =
-      " Load them with ToolSearch `select:mcp__onicode__device_list,mcp__onicode__device_open,mcp__onicode__device_screenshot,mcp__onicode__device_close`.";
-    assert.include(ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH, loadLine);
-    assert.equal(
-      ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH.replace(loadLine, ""),
-      ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS,
-    );
   });
 
   it("open the app before the returned command's snapshots, screenshots and input", () => {
@@ -108,12 +100,6 @@ describe("Onicode device instructions", () => {
       "Again.",
     );
     assert.notInclude(oniAcpPromptWithInstructions({ prompt: "Hi.", state }), "## Onicode devices");
-    const withProxy = oniAcpPromptWithInstructions({
-      prompt: "Render a chart.",
-      state: { ...state, toolExposure: "deferred-proxy" },
-    });
-    assert.include(withProxy, "including `delegate_task`");
-    assert.include(withProxy, "tool_call({ name, arguments })");
     assert.notInclude(oniAcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
     // The terminal fallback reaches only direct tools, which code mode withholds.
     const inCodeMode = oniAcpPromptWithInstructions({

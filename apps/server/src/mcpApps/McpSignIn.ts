@@ -447,7 +447,6 @@ const make = Effect.gen(function* () {
   const environmentServers = Effect.gen(function* () {
     const none = {
       enabled: false,
-      onicodeSignsIn: false,
       servers: [] as const,
       switchedOn: new Set<string>(),
       usedThroughCodeMode: new Set<string>(),
@@ -470,13 +469,10 @@ const make = Effect.gen(function* () {
     );
     // Code-mode sessions route the same servers: switched on and not left out. Without a thread,
     // no project or thread switch applies.
-    const usedThroughCodeMode = new Set(
-      current.codeMode ? [...switchedOn].filter((name) => !leftOut.has(name)) : [],
-    );
+    const usedThroughCodeMode = new Set([...switchedOn].filter((name) => !leftOut.has(name)));
     return {
       // Clients read `enabled` as an Onicode grant serving every agent, which only the gateway does.
       enabled: current.mcpGatewayEnabled,
-      onicodeSignsIn: current.mcpGatewayEnabled || current.codeMode,
       servers,
       switchedOn,
       usedThroughCodeMode,
@@ -488,20 +484,14 @@ const make = Effect.gen(function* () {
       Effect.mapError(() => fail(server, "Couldn't read this environment's settings.")),
     );
 
-  const unavailableReason = (
-    onicodeSignsIn: boolean,
-    switchedOn: ReadonlySet<string>,
-    server: ResolvedMcpServer,
-  ) =>
+  const unavailableReason = (switchedOn: ReadonlySet<string>, server: ResolvedMcpServer) =>
     server.transport.type !== "http"
       ? ("runs-locally" as const)
       : !switchedOn.has(server.name)
         ? ("turned-off" as const)
         : parseCredentialDestination(server.transport.url) === undefined
           ? ("insecure-address" as const)
-          : onicodeSignsIn
-            ? undefined
-            : ("labs-off" as const);
+          : undefined;
 
   /**
    * Signed in, the server is asked for the icon it advertises, as an agent's request would. The
@@ -547,13 +537,13 @@ const make = Effect.gen(function* () {
   }).pipe(Effect.withSpan("McpSignIn.serverIcons"));
 
   const gatewayServers = Effect.gen(function* () {
-    const { enabled, onicodeSignsIn, servers, switchedOn, usedThroughCodeMode, summaries } =
+    const { enabled, servers, switchedOn, usedThroughCodeMode, summaries } =
       yield* environmentServers;
     const listed = yield* Effect.forEach(
       servers,
       (server) =>
         Effect.gen(function* () {
-          const unavailable = unavailableReason(onicodeSignsIn, switchedOn, server);
+          const unavailable = unavailableReason(switchedOn, server);
           // A grant Onicode holds is a sign-in, through any outage, and it must stay possible to sign
           // out of. Only without one is the server asked: a status check may refresh a held
           // grant, and a timeout cutting that short could lose a rotated token.
@@ -601,14 +591,11 @@ const make = Effect.gen(function* () {
 
   /** A server Onicode may sign in to for the gateway or code mode right now. */
   const gatewayServer = Effect.fn("McpSignIn.gatewayServer")(function* (name: string) {
-    const { onicodeSignsIn, servers, switchedOn } = yield* serversFor(name);
+    const { servers, switchedOn } = yield* serversFor(name);
     const server = servers.find((candidate) => candidate.name === name);
     if (server === undefined)
       return yield* fail(name, `${name} isn't one of this environment's servers.`);
-    const unavailable = unavailableReason(onicodeSignsIn, switchedOn, server);
-    if (unavailable === "labs-off") {
-      return yield* fail(name, "Turn on Labs → MCP gateway or Code mode to sign servers in here.");
-    }
+    const unavailable = unavailableReason(switchedOn, server);
     if (unavailable !== undefined || Option.isNone(oauth)) {
       return yield* fail(name, `Onicode can't sign ${name} in for the gateway.`);
     }

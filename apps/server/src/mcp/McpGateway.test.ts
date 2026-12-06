@@ -754,7 +754,7 @@ it.live("asks for a sign-in when a routed grant is lost, and recovers without a 
   }).pipe(Effect.scoped),
 );
 
-it.effect("only a change to MCP servers or code mode re-reads code mode's servers", () =>
+it.effect("only a change to MCP servers re-reads code mode's servers", () =>
   Effect.gen(function* () {
     const changes = yield* Queue.unbounded<typeof DEFAULT_SERVER_SETTINGS>();
     const reread = yield* Queue.unbounded<void>();
@@ -788,7 +788,9 @@ it.effect("only a change to MCP servers or code mode re-reads code mode's server
       { ...DEFAULT_SERVER_SETTINGS, fastWorktreeCheckout: true },
       withServer,
       { ...withServer, fastWorktreeCheckout: true },
-      { ...withServer, codeMode: true },
+      // The old Labs switch no longer matters.
+      { ...withServer, fastWorktreeCheckout: true, codeMode: false },
+      DEFAULT_SERVER_SETTINGS,
     ]);
     yield* Queue.take(reread);
     yield* Queue.take(reread);

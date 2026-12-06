@@ -191,7 +191,7 @@ it.effect("signs a gateway server in through Onicode, then reopens the idle agen
 );
 
 it.effect(
-  "keeps the agent's own sign-in when Labs is off or Onicode can't sign the server in",
+  "keeps the agent's own sign-in when the gateway is off or Onicode can't sign the server in",
   () =>
     Effect.gen(function* () {
       for (const options of [{ enabled: false }, { enabled: true, oniCantSignIn: true }]) {
@@ -292,8 +292,6 @@ const toolsHarness = (
   enabled: boolean,
   options: {
     readonly signOutFails?: boolean;
-    /** Labs → Code mode. */
-    readonly codeMode?: boolean;
     readonly extraServers?: Readonly<Record<string, McpServerConfig>>;
     readonly projectSettingsOverrides?: NonNullable<
       Parameters<typeof ServerSettings.ServerSettingsService.layerTest>[0]
@@ -357,7 +355,6 @@ const toolsHarness = (
     Layer.provide(
       ServerSettings.ServerSettingsService.layerTest({
         mcpGatewayEnabled: enabled,
-        codeMode: options.codeMode === true,
         ...(options.projectSettingsOverrides === undefined
           ? {}
           : { projectSettingsOverrides: options.projectSettingsOverrides }),
@@ -430,9 +427,25 @@ it.effect("lists the environment's servers for the gateway without a secret", ()
     assert.deepStrictEqual(listed, {
       enabled: true,
       servers: [
-        { name: "docs", summary: "https://docs.example/mcp", signIn: "no-sign-in" },
-        { name: "files", summary: "files-mcp", unavailable: "runs-locally", signIn: "no-sign-in" },
-        { name: "logs", summary: "https://logs.example/mcp", signIn: "signed-out" },
+        {
+          name: "docs",
+          summary: "https://docs.example/mcp",
+          signIn: "no-sign-in",
+          usedThroughCodeMode: true,
+        },
+        {
+          name: "files",
+          summary: "files-mcp",
+          unavailable: "runs-locally",
+          signIn: "no-sign-in",
+          usedThroughCodeMode: true,
+        },
+        {
+          name: "logs",
+          summary: "https://logs.example/mcp",
+          signIn: "signed-out",
+          usedThroughCodeMode: true,
+        },
         {
           name: "old",
           summary: "https://old.example/mcp",
@@ -444,6 +457,7 @@ it.effect("lists the environment's servers for the gateway without a secret", ()
           summary: "http://plain.example/mcp",
           unavailable: "insecure-address",
           signIn: "no-sign-in",
+          usedThroughCodeMode: true,
         },
       ],
     });
@@ -454,7 +468,6 @@ it.effect("lists the environment's servers for the gateway without a secret", ()
     // Code mode reaches every switched-on server its sessions keep, a command one included, but
     // not one whose variable isn't set. The gateway stays off for clients.
     const codeMode = yield* toolsHarness(false, {
-      codeMode: true,
       extraServers: {
         unset: {
           enabled: true,
@@ -502,24 +515,15 @@ it.effect("signs a server in and out from Settings, and only while Onicode can s
     assert.deepStrictEqual(calls.serverChanged, ["logs"]);
     assert.deepStrictEqual(calls.codeModeChanged, ["logs", "logs"]);
 
-    // Nothing to sign in for a command server, plain HTTP off this machine, or with Labs off.
+    // Nothing to sign in for a command server or plain HTTP off this machine.
     for (const name of ["files", "plain"]) {
       const error = yield* Effect.flip(
         service.gatewaySignInStart({ server: McpServerName.make(name) }),
       );
       assert.include(error.detail, "can't sign");
     }
-    const off = yield* toolsHarness(false).signIn;
-    assert.include(
-      (yield* Effect.flip(off.gatewaySignInStart(logs))).detail,
-      "Turn on Labs → MCP gateway or Code mode",
-    );
-    assert.strictEqual(
-      (yield* off.gatewayServers).servers.find((s) => s.name === "logs")?.unavailable,
-      "labs-off",
-    );
-    // Code mode alone lets Onicode sign servers in.
-    const codeMode = toolsHarness(false, { codeMode: true });
+    // With the gateway off, code mode still has Onicode sign servers in.
+    const codeMode = toolsHarness(false);
     const codeModeService = yield* codeMode.signIn;
     yield* codeModeService.gatewaySignInStart(logs);
     yield* codeModeService.gatewaySignInComplete({ ...logs, callbackUrl });

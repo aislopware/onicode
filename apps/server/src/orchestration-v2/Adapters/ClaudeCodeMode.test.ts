@@ -29,7 +29,7 @@ const makeCodeMode = (forced: { current: Forced }) =>
   Effect.gen(function* () {
     const boundary = yield* CodeModeBoundary.CodeModeBoundary;
     return {
-      supported: Effect.succeed(true),
+      cliVersion: Effect.undefined,
       boundary: {
         card: boundary.card,
         allowServers: boundary.allowServers,
@@ -252,15 +252,15 @@ describe("Claude code-mode launch options", () => {
   });
 
   it.each([
-    ["2.1.316", false],
-    ["2.1.317", true],
-    ["2.1.400 (Claude Code)", true],
-    ["2.2.0", true],
-    ["1.9.999", false],
+    ["2.1.316", true],
+    ["2.1.317", false],
+    ["2.1.400 (Claude Code)", false],
+    ["2.2.0", false],
+    ["1.9.999", true],
     ["next", false],
     [null, false],
-  ] as const)("a %s CLI guards run_code: %s", (version, supported) => {
-    assert.strictEqual(ClaudeCodeMode.claudeSupportsRunCode(version), supported);
+  ] as const)("a %s CLI is too old for run_code's guard: %s", (version, tooOld) => {
+    assert.strictEqual(ClaudeCodeMode.claudeCliTooOld(version), tooOld);
   });
 
   it("denies Claude's writes on the logical and the real path, Windows paths in POSIX form", () => {

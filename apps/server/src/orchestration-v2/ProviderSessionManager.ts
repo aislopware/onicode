@@ -616,13 +616,6 @@ export const layerWithOptions = (
             Effect.map((settings) => settings.promptSuggestionsEnabled),
             Effect.orElseSucceed(() => false),
           );
-      // Labs code mode: unreadable settings keep it off.
-      const codeModeEnabled = Option.isNone(serverSettings)
-        ? Effect.succeed(false)
-        : serverSettings.value.getSettings.pipe(
-            Effect.map((settings) => settings.codeMode),
-            Effect.orElseSucceed(() => false),
-          );
       const agentAccessSettings = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
         function* (threadId: ThreadId, providerInstanceId: ProviderInstanceId) {
           if (Option.isNone(serverSettings)) {
@@ -839,13 +832,13 @@ export const layerWithOptions = (
           });
         },
       );
-      // Provided below the runtime with the gateway; graphs without it give every thread its servers.
+      // Provided below the runtime with the gateway; graphs without it route no servers.
       const upstreamPool = yield* Effect.serviceOption(UpstreamMcpPool.UpstreamMcpPool);
       /** Threads whose last prepare gave the user's servers to code mode's hub. */
       const hubRoutedThreads = new Set<ThreadId>();
       /** One route per server: a code-mode thread's scripts reach them all, its provider none. */
       const splitUserServers = (codeModeThread: boolean, tools: McpProviderSessionTools) =>
-        codeModeThread && Option.isSome(upstreamPool)
+        codeModeThread
           ? { direct: agentTools([], tools.disabledSkills, tools.leftOut), hub: tools.servers }
           : { direct: tools, hub: undefined };
       /** Primes the pool with a code-mode thread's servers; a thread that left code mode is forgotten. */
@@ -939,12 +932,8 @@ export const layerWithOptions = (
                     ? browserUseAllowed
                     : undefined;
                 const drivesPanel = browserUse?.target === "panel";
-                // An obu without data mode cannot run `browser.*`, so code mode keeps the direct
-                // `browser` server there.
                 const codeModeBrowserUse =
-                  browserUse !== undefined &&
-                  Option.isSome(browserUseService) &&
-                  browserUseService.value.dataMode;
+                  browserUse !== undefined && Option.isSome(browserUseService);
                 const browserMcpServerFor = (
                   scope: import("../mcp/McpInvocationContext.ts").McpThreadInvocationScope,
                 ) =>
@@ -973,16 +962,15 @@ export const layerWithOptions = (
                 if (Option.getOrElse(backgroundWait, () => false)) {
                   capabilities.add("background-wait");
                 }
-                const codeModeSetting = yield* codeModeEnabled;
                 const codeMode = Option.map(
                   toolCapabilities,
-                  (tools) => codeModeSetting && tools.supportsCodeMode === true,
+                  (tools) => tools.supportsCodeMode === true,
                 );
                 // A failed read takes code-mode from the credential it replaces (below), so a flaky
                 // read never drops it from a thread that had it.
                 let carriedCodeMode = false;
                 // Code mode drives the browser through `browser.*`, so the direct `browser` server
-                // stays out and a user's server by that name stays masked.
+                // stays out.
                 // `computer.*` replaces the direct server only where the OS's role table is final.
                 const codeModeComputer =
                   computerAllowed && Option.isSome(computerService) && desktopRolesFinal(platform);
@@ -991,15 +979,8 @@ export const layerWithOptions = (
                 ) => {
                   const browser = granted.has("browser-use") && codeModeBrowserUse;
                   const computer = granted.has("computer");
-                  const suppressedStdioServerNames = [
-                    ...(browser ? ["browser"] : []),
-                    ...(computer ? ["computer"] : []),
-                  ];
                   return {
                     ...(computerMcpServer && !computer ? { computerMcpServer } : {}),
-                    ...(suppressedStdioServerNames.length > 0
-                      ? { suppressedStdioServerNames }
-                      : {}),
                     ...(browser ? { browserUse } : {}),
                   };
                 };
@@ -1027,7 +1008,7 @@ export const layerWithOptions = (
                     resolved.thread.threadId === threadId &&
                     resolved.thread.providerInstanceId === providerInstanceId
                   ) {
-                    carriedCodeMode = codeModeSetting && resolved.capabilities.has("code-mode");
+                    carriedCodeMode = resolved.capabilities.has("code-mode");
                   }
                   if (
                     resolved !== undefined &&
@@ -1044,7 +1025,7 @@ export const layerWithOptions = (
                     // A failed capability read cannot tell that the live credential is wrong.
                     (Option.isNone(backgroundWait) ||
                       resolved.capabilities.has("background-wait") === backgroundWait.value) &&
-                    // Labs on or off re-issues, which is how run_code appears and goes away.
+                    // A provider switch that changes code mode re-issues.
                     (Option.isNone(codeMode) ||
                       resolved.capabilities.has("code-mode") === codeMode.value) &&
                     // A credential issued while the lineage read failed is replaced once it works.
@@ -1059,7 +1040,6 @@ export const layerWithOptions = (
                       const {
                         computerMcpServer: _computer,
                         browserMcpServer: _browser,
-                        suppressedStdioServerNames: _suppressed,
                         browserUse: _browserUse,
                         ...kept
                       } = existing;

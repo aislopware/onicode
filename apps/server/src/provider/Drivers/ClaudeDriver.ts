@@ -38,7 +38,6 @@ import {
   type ClaudeCapabilitiesProbe,
 } from "../ClaudeProvider.ts";
 import { makeManagedServerProvider } from "@onicode/provider-core/server/managedProvider";
-import { claudeSupportsRunCode } from "../../orchestration-v2/Adapters/ClaudeCodeMode.ts";
 import * as ModelCatalog from "@onicode/provider-core/server/ModelCatalog";
 import {
   isClaudeFastModeBlocked,
@@ -203,8 +202,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         onSessionInit: (cwd) => Queue.offer(workspaceRescans, cwd).pipe(Effect.asVoid),
         modelCatalog: turnModelCatalog,
         routeModelCatalog: modelRoutes.route,
-        supportsCodeMode: Effect.suspend(() => readCurrentSnapshot).pipe(
-          Effect.map((current) => claudeSupportsRunCode(current?.version)),
+        cliVersion: Effect.suspend(() => readCurrentSnapshot).pipe(
+          Effect.map((current) => current?.version),
         ),
       },
     ).pipe(
