@@ -8,6 +8,7 @@ import * as Path from "effect/Path";
 import type { PlatformError } from "effect/PlatformError";
 
 import * as ServerConfig from "../config.ts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as SkillFetcher from "./SkillFetcher.ts";
 import * as SkillStore from "./SkillStore.ts";
 
@@ -52,6 +53,7 @@ it.layer(NodeServices.layer)("SkillStore", (it) => {
       const path = yield* Path.Path;
       const source = yield* fs.makeTempDirectoryScoped({ prefix: "oni-skill-source-" });
       yield* writeSkill(path.join(source, "review"), "review");
+      const actions: Array<object> = [];
       yield* withStore((store, root) =>
         Effect.gen(function* () {
           const preview = yield* store.preview({ source: path.join(source, "review") });
@@ -82,7 +84,23 @@ it.layer(NodeServices.layer)("SkillStore", (it) => {
           const spent = yield* store.install({ token: again.token }).pipe(Effect.flip);
           assert.strictEqual(spent.reason, "stale-token");
         }),
+      ).pipe(
+        Effect.provideService(FeatureMetrics.FeatureMetricSink, {
+          count: (name, _value, { attributes }) => {
+            if (name === "skills.action") actions.push(attributes);
+          },
+          distribution: () => {},
+        }),
       );
+      const ok = { action: "install", outcome: "ok", sourceKind: "user" };
+      const failed = (reason: string) => ({
+        action: "install",
+        outcome: "failed",
+        sourceKind: "user",
+        errorTag: "SkillsError",
+        reason,
+      });
+      assert.deepStrictEqual(actions, [ok, failed("slug-taken"), ok, failed("stale-token")]);
     }),
   );
 

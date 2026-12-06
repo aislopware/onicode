@@ -13,6 +13,7 @@ import {
   type CodeModeBoundary,
 } from "../../codeMode/CodeModeBoundary.ts";
 import { runCodeSha256 } from "../../codeMode/codeModeHash.ts";
+import { scriptCardAnswered, scriptCardAsked } from "../../codeMode/scriptCardMetrics.ts";
 import { antigravityOniMcpCall } from "../../provider/acp/AntigravityAcpSupport.ts";
 
 export interface AntigravityCodeMode {
@@ -78,23 +79,35 @@ export const antigravityRunCodePermission = Effect.fn("AntigravityCodeMode.permi
     case "Allow":
       yield* codeMode.grants.put({ ...approvedGrant(threadId, decision), source: "parity" });
       return { _tag: "Allow" } satisfies OnicodePermissionDecision;
-    case "Ask":
+    case "Ask": {
+      const askedAt = yield* scriptCardAsked("antigravity");
       return {
         _tag: "Ask",
         card: codeMode.boundary.card(decision),
         // The thread allow is Onicode's own list; agy is answered `allow_once` either way.
         onDecision: (accepted: boolean, forThread = false) =>
-          accepted
-            ? codeMode.grants
-                .put({ ...approvedGrant(threadId, decision, true), source: "user_card" })
-                .pipe(
-                  Effect.andThen(
-                    forThread ? codeMode.boundary.allowServers(threadId, decision) : Effect.void,
-                  ),
-                  Effect.asVoid,
-                )
-            : Effect.void,
+          scriptCardAnswered(
+            "antigravity",
+            askedAt,
+            !accepted ? "declined" : forThread ? "approved_session" : "approved",
+          ).pipe(
+            Effect.andThen(
+              accepted
+                ? codeMode.grants
+                    .put({ ...approvedGrant(threadId, decision, true), source: "user_card" })
+                    .pipe(
+                      Effect.andThen(
+                        forThread
+                          ? codeMode.boundary.allowServers(threadId, decision)
+                          : Effect.void,
+                      ),
+                      Effect.asVoid,
+                    )
+                : Effect.void,
+            ),
+          ),
       } satisfies OnicodePermissionDecision;
+    }
   }
 });
 

@@ -27,6 +27,8 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
 import { ONICODE_SKILL_SCOPE } from "./providerSkills.ts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
+import { recordSkillAction, skillSourceKind } from "./skillTelemetry.ts";
 import { readSkillFile } from "./skillTree.ts";
 import { SkillStore, type StoredSkill } from "./SkillStore.ts";
 
@@ -237,8 +239,7 @@ export const skillsTarget = Effect.fn("Skills.target")(function* (input: {
   return { projectId: thread.projectId, thread } satisfies SkillsListTarget;
 });
 
-/** What clients and agents list: for a thread, its folder's skills and its own switches. */
-export const listSkills = Effect.fn("Skills.list")(function* (
+const buildList = Effect.fnUntraced(function* (
   target: SkillsListTarget,
   options?: { readonly rescan?: boolean },
 ) {
@@ -259,10 +260,33 @@ export const listSkills = Effect.fn("Skills.list")(function* (
   });
 });
 
+/** What clients and agents list: for a thread, its folder's skills and its own switches. */
+export const listSkills = Effect.fn("Skills.list")(function* (target: SkillsListTarget) {
+  const list = yield* buildList(target);
+  yield* Effect.annotateCurrentSpan({
+    "skills.count": list.skills.length,
+    "skills.enabled_count": list.skills.filter((skill) => skill.enabled).length,
+  });
+  return list;
+}, recordSkillAction("list"));
+
 const decoder = new TextDecoder();
 
 /** A file of any listed skill by name: Onicode's first, then a provider's own, then MCP. */
 export const readSkill = Effect.fn("Skills.read")(function* (
+  target: SkillsListTarget & { readonly name: string; readonly file?: string | undefined },
+) {
+  const { file } = yield* readAnySkill(target).pipe(
+    recordSkillAction("read", (read) => read.sourceKind),
+  );
+  yield* Effect.annotateCurrentSpan({
+    "skills.read_bytes": FeatureMetrics.utf8Bytes(file.text),
+    "skills.read_truncated": file.truncated === true,
+  });
+  return file;
+});
+
+const readAnySkill = Effect.fnUntraced(function* (
   target: SkillsListTarget & { readonly name: string; readonly file?: string | undefined },
 ) {
   const store = yield* SkillStore;
@@ -271,7 +295,7 @@ export const readSkill = Effect.fn("Skills.read")(function* (
   const stored = (yield* store.list).find((skill) => skill.name.toLowerCase() === key);
   if (stored !== undefined) {
     const read = yield* store.read(stored.slug, target.file);
-    return {
+    const file: SkillFileRead = {
       name: stored.name,
       origin: stored.source._tag === "native" ? "native" : "onicode",
       directory: stored.directory,
@@ -279,7 +303,8 @@ export const readSkill = Effect.fn("Skills.read")(function* (
       text: read.text,
       ...(read.truncated ? { truncated: true } : {}),
       files: read.files,
-    } satisfies SkillFileRead;
+    };
+    return { file, sourceKind: skillSourceKind(stored.source) };
   }
   const { cwd, providers } = yield* threadToolsContext(target);
   for (const provider of providers) {
@@ -292,7 +317,7 @@ export const readSkill = Effect.fn("Skills.read")(function* (
     if (skill === undefined || path.basename(skill.path).toLowerCase() !== "skill.md") continue;
     const directory = path.dirname(skill.path);
     const read = yield* readSkillFile(directory, target.file);
-    return {
+    const file: SkillFileRead = {
       name: skill.name,
       origin: "native",
       directory,
@@ -300,7 +325,8 @@ export const readSkill = Effect.fn("Skills.read")(function* (
       text: read.text,
       ...(read.truncated ? { truncated: true } : {}),
       files: read.files,
-    } satisfies SkillFileRead;
+    };
+    return { file, sourceKind: "native" as const };
   }
   const mcp = (yield* listMcpSkills(target.thread?.id)).find(
     (skill) => skill.name.toLowerCase() === key,
@@ -329,7 +355,8 @@ export const readSkill = Effect.fn("Skills.read")(function* (
             : "",
       )
       .join("\n");
-    return { name: mcp.name, origin: "mcp", file, text, files: [] } satisfies SkillFileRead;
+    const read: SkillFileRead = { name: mcp.name, origin: "mcp", file, text, files: [] };
+    return { file: read, sourceKind: undefined };
   }
   return yield* new SkillsError({
     reason: "not-found",
@@ -361,7 +388,7 @@ export const watchSkills = Effect.fn("Skills.watch")(function* (target: SkillsLi
       Stream.fromEffect(listSkills(target)),
       changes.pipe(
         Stream.debounce("200 millis"),
-        Stream.mapEffect(() => listSkills(target, { rescan: false })),
+        Stream.mapEffect(() => buildList(target, { rescan: false })),
       ),
     ).pipe(Stream.changesWith((left, right) => JSON.stringify(left) === JSON.stringify(right)));
   }

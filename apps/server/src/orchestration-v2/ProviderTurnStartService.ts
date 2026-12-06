@@ -3,6 +3,7 @@ import {
   type InstructionsTurnDelivery,
 } from "../instructions/InstructionsService.ts";
 import { WORKSPACE_MISSING_ERROR_CODE, missingWorkspaceMessage } from "@onicode/contracts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@onicode/shared/model";
 import { projectComposerContextForProvider } from "@onicode/shared/composerContextReferences";
@@ -2799,10 +2800,13 @@ export const layer: Layer.Layer<
                   })
                   .pipe(
                     Effect.catchCause((cause) =>
-                      Effect.logWarning("Failed to read instructions for a turn", {
-                        runId: run.id,
-                        cause,
-                      }).pipe(Effect.as(undefined)),
+                      (Cause.hasInterruptsOnly(cause)
+                        ? Effect.void
+                        : Effect.logError(
+                            `${FeatureMetrics.causeTagOf(cause)}: instructions for a turn failed`,
+                            { runId: run.id, cause },
+                          )
+                      ).pipe(Effect.as(undefined)),
                     ),
                   );
           const instructionsPlan = instructionsDelivery?.plan ?? { type: "none" as const };

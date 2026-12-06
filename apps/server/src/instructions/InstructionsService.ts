@@ -13,12 +13,14 @@ import {
   type RunId,
   type ThreadId,
 } from "@onicode/contracts";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import {
   AgentInstructionsRepository,
@@ -208,23 +210,53 @@ const make = Effect.gen(function* () {
     return resolveInstructions({ environment: environment.text, project, rules });
   });
 
-  const planDelivery = Effect.fn("InstructionsService.planDelivery")(function* (input: {
-    readonly projectId: ProjectId | null;
-    readonly providerThread: OrchestrationV2ProviderThread;
-  }) {
-    const current = yield* resolve({ projectId: input.projectId });
-    const delivery = yield* repository
-      .getDelivery(input.providerThread.id)
-      .pipe(Effect.mapError(storeFailed));
-    return {
-      plan: planInstructionsDelivery({
+  const planDelivery = Effect.fn("InstructionsService.planDelivery")(
+    function* (input: {
+      readonly projectId: ProjectId | null;
+      readonly providerThread: OrchestrationV2ProviderThread;
+    }) {
+      const provider = FeatureMetrics.providerKind(input.providerThread.driver);
+      const current = yield* resolve({ projectId: input.projectId });
+      const delivery = yield* repository
+        .getDelivery(input.providerThread.id)
+        .pipe(Effect.mapError(storeFailed));
+      const plan = planInstructionsDelivery({
         current,
         delivery: Option.getOrUndefined(delivery),
         nativeThreadId: input.providerThread.nativeThreadRef?.nativeId ?? null,
-      }),
-      standing: current === null ? "" : renderInstructionsBlock(current.body, false),
-    } satisfies InstructionsTurnDelivery;
-  });
+      });
+      const standing = current === null ? "" : renderInstructionsBlock(current.body, false);
+      const sentBytes = plan.type === "send" ? FeatureMetrics.utf8Bytes(plan.block) : 0;
+      const standingBytes = FeatureMetrics.utf8Bytes(standing);
+      yield* Effect.annotateCurrentSpan({
+        "instructions.sent_bytes": sentBytes,
+        "instructions.standing_bytes": standingBytes,
+      });
+      yield* FeatureMetrics.count(FeatureMetrics.instructionsDeliveries, {
+        provider,
+        outcome: plan.type === "send" ? "sent" : current === null ? "none" : "unchanged",
+        oversize: standingBytes > INSTRUCTIONS_WARN_BYTES,
+      });
+      if (plan.type === "send") {
+        yield* FeatureMetrics.sample(FeatureMetrics.contextBytes, sentBytes, {
+          provider,
+          part: "instructions",
+        });
+      }
+      return { plan, standing } satisfies InstructionsTurnDelivery;
+    },
+    (effect, input) =>
+      effect.pipe(
+        Effect.tapCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.void
+            : FeatureMetrics.count(FeatureMetrics.instructionsDeliveries, {
+                provider: FeatureMetrics.providerKind(input.providerThread.driver),
+                outcome: "failed",
+              }),
+        ),
+      ),
+  );
 
   const recordDelivery = Effect.fn("InstructionsService.recordDelivery")(function* (input: {
     readonly threadId: ThreadId;

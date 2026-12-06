@@ -18,6 +18,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
 import { HubApprovalRegistry } from "../codeMode/HubApprovalRegistry.ts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import { InstructionsService } from "./InstructionsService.ts";
 
@@ -118,7 +119,7 @@ const make = Effect.gen(function* () {
   const cards = yield* HubApprovalRegistry;
   const projects = yield* ProjectStore.ProjectStoreV2;
 
-  const propose = Effect.fn("InstructionsProposals.propose")(function* (input: {
+  const proposeOnce = Effect.fnUntraced(function* (input: {
     readonly threadId: ThreadId;
     readonly runId: RunId;
     readonly scope: AgentInstructionsScope;
@@ -161,6 +162,12 @@ const make = Effect.gen(function* () {
         ? {}
         : { reason: input.reason.trim() }),
     };
+    const counted = (
+      outcome: FeatureMetrics.FeatureAttributes<
+        typeof FeatureMetrics.instructionsProposals.attributes
+      >["outcome"],
+    ) => FeatureMetrics.count(FeatureMetrics.instructionsProposals, { outcome });
+    yield* counted("asked");
     const decision: ProviderApprovalDecision = yield* cards
       .confirm({
         threadId: input.threadId,
@@ -191,8 +198,17 @@ const make = Effect.gen(function* () {
       bytes: current.bytes,
       oversized: current.bytes > INSTRUCTIONS_WARN_BYTES,
     });
-    if (decision !== "accept") return unchanged(decision === "decline" ? "declined" : "expired");
-    return yield* instructions
+    yield* Effect.annotateCurrentSpan({
+      "instructions.proposal.added_lines": patch.addedLines,
+      "instructions.proposal.removed_lines": patch.removedLines,
+      "instructions.proposal.accepted": decision === "accept",
+    });
+    if (decision !== "accept") {
+      const status = decision === "decline" ? "declined" : "expired";
+      yield* counted(status);
+      return unchanged(status);
+    }
+    const result = yield* instructions
       .write({ scope: input.scope, text: proposed, expectedUpdatedAt: current.updatedAt })
       .pipe(
         Effect.map((written) => ({
@@ -205,6 +221,27 @@ const make = Effect.gen(function* () {
           () => Effect.succeed(unchanged("conflict")),
         ),
       );
+    if (result.status !== "unchanged") yield* counted(result.status);
+    return result;
+  });
+
+  const propose = Effect.fn("InstructionsProposals.propose")(function* (input: {
+    readonly threadId: ThreadId;
+    readonly runId: RunId;
+    readonly scope: AgentInstructionsScope;
+    readonly text: string;
+    readonly reason?: string | undefined;
+  }) {
+    return yield* proposeOnce(input).pipe(
+      Effect.tapError((error) =>
+        Effect.all([
+          FeatureMetrics.count(FeatureMetrics.instructionsProposals, { outcome: "failed" }),
+          error.reason === "project_not_found"
+            ? Effect.void
+            : Effect.logError(`${error._tag}: an instructions proposal failed`, { error }),
+        ]),
+      ),
+    );
   });
 
   return InstructionsProposals.of({ propose });

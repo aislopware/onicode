@@ -7,6 +7,7 @@ import * as Path from "effect/Path";
 import { describe, expect } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as SkillDelivery from "./SkillDelivery.ts";
 
 const withDelivery = <A, E, R>(
@@ -42,7 +43,20 @@ it.layer(NodeServices.layer)("SkillDelivery", (it) => {
         const home = path.dirname(delivery.storeRoot);
         const deploy = yield* skillIn(home, "deploy");
         const review = yield* skillIn(home, "review");
-        const view = yield* delivery.claude({ skills: [review, deploy], nativeNames: ["Review"] });
+        const catalog: Array<unknown> = [];
+        const view = yield* delivery
+          .claude({ skills: [review, deploy], nativeNames: ["Review"] })
+          .pipe(
+            Effect.provideService(FeatureMetrics.FeatureMetricSink, {
+              count: () => {},
+              distribution: (name, value, { attributes }) =>
+                catalog.push([name, value, attributes]),
+            }),
+          );
+        // Only the skill Claude does not list itself counts: "deploy" plus its separators.
+        assert.deepStrictEqual(catalog, [
+          ["context.bytes", 10, { provider: "claudeAgent", part: "skills_catalog" }],
+        ]);
         assert.isDefined(view);
         assert.deepStrictEqual(view!.names, ["deploy"]);
         assert.deepStrictEqual(

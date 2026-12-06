@@ -3,12 +3,9 @@ import { isSkillDisabled } from "@onicode/shared/agentTools";
 import * as Effect from "effect/Effect";
 
 import * as ServerSettingsService from "../serverSettings.ts";
+import { recordSkillAction } from "./skillTelemetry.ts";
 
-/**
- * Switches a skill on or off for the environment, or for one project. The same settings keys a
- * client's settings patch writes; a thread's own switches stay on the thread.
- */
-export const setSkillEnabled = Effect.fn("Skills.setEnabled")(
+const writeSkillSwitch = Effect.fnUntraced(
   function* (input: {
     readonly name: string;
     readonly enabled: boolean;
@@ -41,3 +38,17 @@ export const setSkillEnabled = Effect.fn("Skills.setEnabled")(
     (cause) => new SkillsError({ reason: "io", message: "Couldn't save the skill switch.", cause }),
   ),
 );
+
+/**
+ * Switches a skill on or off for the environment, or for one project. The same settings keys a
+ * client's settings patch writes; a thread's own switches stay on the thread.
+ */
+export const setSkillEnabled = Effect.fn("Skills.setEnabled")(function* (input: {
+  readonly name: string;
+  readonly enabled: boolean;
+  readonly projectId?: ProjectId | undefined;
+}) {
+  return yield* writeSkillSwitch(input).pipe(
+    recordSkillAction(input.enabled ? "enable" : "disable"),
+  );
+});

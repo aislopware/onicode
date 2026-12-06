@@ -15,7 +15,9 @@ import type { OnicodeSessionSkill } from "@onicode/provider-core/server/mcpSessi
 import { randomUuidV4 } from "@onicode/provider-core/server/randomUuid";
 
 import * as ServerConfig from "../config.ts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import { skillStorePaths } from "./SkillStore.ts";
+import { skillCatalogBytes } from "./skillTelemetry.ts";
 
 /** Claude lists skills in 1% of the context window (4 characters a token) unless told otherwise. */
 const CLAUDE_DEFAULT_LISTING_FRACTION = 0.01;
@@ -135,6 +137,21 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const recordCatalog = Effect.fnUntraced(function* (
+    provider: FeatureMetrics.ProviderKind,
+    skills: ReadonlyArray<OnicodeSessionSkill>,
+  ) {
+    const bytes = skillCatalogBytes(skills);
+    yield* Effect.annotateCurrentSpan({
+      "skills.count": skills.length,
+      "skills.catalog_bytes": bytes,
+    });
+    yield* FeatureMetrics.sample(FeatureMetrics.contextBytes, bytes, {
+      provider,
+      part: "skills_catalog",
+    });
+  });
+
   /** Links each skill folder under `skillsDir`; agents follow the links, the store stays the only copy. */
   const linkSkills = Effect.fn("SkillDelivery.linkSkills")(function* (
     skillsDir: string,
@@ -154,6 +171,7 @@ const make = Effect.gen(function* () {
     const skills = input.skills
       .filter((skill) => !native.has(lower(skill.name)))
       .toSorted((left, right) => left.slug.localeCompare(right.slug));
+    yield* recordCatalog("claudeAgent", skills);
     if (skills.length === 0) return undefined;
     const key = viewKey(
       skills.map((skill) => `${skill.slug}@${skill.contentHash}@${skill.directory}`),
@@ -177,6 +195,7 @@ const make = Effect.gen(function* () {
       .filter((skill) => !disabled.has(lower(skill.name)))
       .toSorted((left, right) => left.slug.localeCompare(right.slug));
     const exclude = [...new Set(input.disabled)].toSorted();
+    yield* recordCatalog("antigravity", skills);
     if (skills.length === 0 && exclude.length === 0) return undefined;
     const key = viewKey([
       ...skills.map((skill) => `${skill.slug}@${skill.contentHash}@${skill.directory}`),
