@@ -1191,6 +1191,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "repository-mcp-servers",
+    title: msg("Suggested by repository"),
+    to: "/settings/tools",
+    scope: "project",
+    searchTerms: [msg("mcp.json repository project mcp servers trust review untrust suggested")],
+  },
+  {
     id: "agent-browser-access",
     title: msg("Agent browser access"),
     to: "/settings/browser",
