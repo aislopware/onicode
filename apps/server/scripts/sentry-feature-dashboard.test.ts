@@ -17,6 +17,11 @@ describe("sentry-feature-dashboard", () => {
     const [first] = dashboardBody(7).widgets;
     expect(first?.widgetType).toBe("tracemetrics");
     expect(first?.queries[0]?.aggregates).toEqual(["sum(value,code_mode.run,counter,none)"]);
+    const failures = dashboardBody(7).widgets.find(
+      (widget) => widget.title === "run_code failure reasons",
+    );
+    expect(failures?.queries[0]?.conditions).toBe("has:errorCode");
+    expect(first?.queries[0]?.conditions).toBe("");
     expect(metricField("p95", FeatureMetrics.codeModeRunDuration)).toBe(
       "p95(value,code_mode.run.duration,distribution,millisecond)",
     );
