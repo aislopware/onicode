@@ -37,6 +37,7 @@ import {
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2TurnItem,
   type OrchestrationV2UserInputQuestion,
+  type ProviderApprovalDecision,
   type ProviderOptionDescriptor,
   type ProviderUserInputAnswers,
 } from "@onicode/contracts";
@@ -9270,7 +9271,8 @@ describe("AcpAdapterV2", () => {
                   }
                 : {}),
             },
-            onDecision: (decision) => Effect.sync(() => void input.decisions.push(decision)),
+            onDecision: (decision: ProviderApprovalDecision) =>
+              Effect.sync(() => void input.decisions.push(decision)),
           };
         }),
     }) satisfies Partial<AcpAdapterV2Flavor>;

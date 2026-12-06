@@ -4,6 +4,7 @@ import {
   ProviderInstanceId,
   type OniError,
   type OrchestrationV2ProviderCapabilities,
+  type ProviderApprovalDecision,
   type ProviderSetupError,
   type ThreadId,
 } from "@onicode/contracts";
@@ -224,7 +225,7 @@ const pushHooksPermission = Effect.fn("AntigravityAdapterV2.pushHooksPermission"
   return {
     _tag: "Ask" as const,
     card: { prompt: pushHooksQuestion(named, unapproved), pushHooks: named },
-    onDecision: (decision) =>
+    onDecision: (decision: ProviderApprovalDecision) =>
       isAcceptedDecision(decision)
         ? services.codeModeGrants.putPushHooks({ threadId, cwd, digest })
         : Effect.void,
@@ -360,7 +361,7 @@ export function makeAntigravityAcpAdapterFlavor(
       card: {
         prompt: `Let Antigravity read ${paths.length === 1 ? paths[0] : `${paths.length} files`} outside this thread's folders?`,
       },
-      onDecision: (decision) =>
+      onDecision: (decision: ProviderApprovalDecision) =>
         Effect.sync(() => {
           if (!isAcceptedDecision(decision)) return;
           const approved = approvedReads.get(threadId) ?? new Set<string>();

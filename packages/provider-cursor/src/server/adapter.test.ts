@@ -3494,8 +3494,8 @@ describe("CursorAdapterV2", () => {
 
   it("loads no MCP servers from Cursor's own mcp.json files in any SDK build", () => {
     // Our @cursor/sdk patch; a version bump that drops it lets ~/.cursor/mcp.json start servers again.
-    const require = NodeModule.createRequire(import.meta.url);
-    const dist = NodePath.dirname(NodePath.dirname(require.resolve("@cursor/sdk")));
+    const requireSdk = NodeModule.createRequire(import.meta.url);
+    const dist = NodePath.dirname(NodePath.dirname(requireSdk.resolve("@cursor/sdk")));
     for (const bundle of ["esm/614.js", "cjs/614.js", "bundled/index.js"]) {
       const source = NodeFs.readFileSync(NodePath.join(dist, bundle), "utf8");
       assert.include(source, "includeProjectMcp:!1,includeUserMcp:!1", bundle);
