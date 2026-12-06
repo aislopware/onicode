@@ -132,7 +132,7 @@
     "name": "a handle passed to an unknown callee escapes",
     "code": "const page = browser.page(); JSON.stringify(page)",
     "calls": [],
-    "wild": ["browser.expect", "browser.locator", "browser.page"]
+    "wild": ["browser.expect", "browser.locator", "browser.obu", "browser.page"]
   },
   {
     "name": "the root passed to an unknown callee escapes",
@@ -144,7 +144,7 @@
     "name": "a handle in an option object to an oni op escapes",
     "code": "await oni.threads.send({ body: browser.page() })",
     "calls": ["oni.threads.send"],
-    "wild": ["browser.expect", "browser.locator", "browser.page"]
+    "wild": ["browser.expect", "browser.locator", "browser.obu", "browser.page"]
   },
   {
     "name": "an inline option to a fake filter escapes",
@@ -210,7 +210,7 @@
     "name": "storing another class into a handle list escapes it",
     "code": "const rows = await browser.page().locator(\"a\").all(); rows.push(browser.page()); for (const r of rows) await r.click()",
     "calls": ["browser.locator.all", "browser.locator.click"],
-    "wild": ["browser.expect", "browser.locator", "browser.page"]
+    "wild": ["browser.expect", "browser.locator", "browser.obu", "browser.page"]
   },
   {
     "name": "writing a handle list member escapes the list",
@@ -246,7 +246,7 @@
     "name": "a handle stored on a class instance escapes",
     "code": "class C { constructor(p) { this.p = p } } new C(browser.page())",
     "calls": [],
-    "wild": ["browser.expect", "browser.locator", "browser.page"]
+    "wild": ["browser.expect", "browser.locator", "browser.obu", "browser.page"]
   },
   {
     "name": "a hoisted option object escapes its locator",
@@ -258,6 +258,6 @@
     "name": "an escaped op method widens to its result's ops too",
     "code": "const f = browser.newPage; console.log(f)",
     "calls": [],
-    "wild": ["browser.expect", "browser.locator", "browser.newPage", "browser.page"]
+    "wild": ["browser.expect", "browser.locator", "browser.newPage", "browser.obu", "browser.page"]
   }
 ]

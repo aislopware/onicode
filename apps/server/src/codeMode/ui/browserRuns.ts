@@ -357,23 +357,38 @@ export const makeRuns = Effect.gen(function* () {
       ),
   } satisfies OpRuns;
 
-  const obuArgs = (args: unknown) =>
-    ((args as { readonly args: ReadonlyArray<unknown> }).args[0] ?? {}) as Readonly<
-      Record<string, unknown>
-    >;
+  type ObuInput<K extends keyof typeof OBU_INPUTS> = Input<(typeof OBU_INPUTS)[K]>;
+  const obuArgs = (input: { readonly args: ReadonlyArray<unknown> }) =>
+    (input.args[0] ?? {}) as Readonly<Record<string, unknown>>;
 
+  /** obu's tools on the page's tab; writes take its lane as page actions do. */
   const obuRuns = {
-    "browser.obu.see": (ctx, args) => withDriver(ctx, (driver) => driver.obu.see(obuArgs(args))),
-    "browser.obu.state": (ctx, args) =>
-      withDriver(ctx, (driver) => driver.obu.state(obuArgs(args))),
-    "browser.obu.setState": (ctx, args) =>
-      withDriver(ctx, (driver) => driver.obu.setState(obuArgs(args))),
-    "browser.obu.vision": (ctx, args) =>
-      withDriver(ctx, (driver) => driver.obu.vision(obuArgs(args))),
-    "browser.obu.evaluate": (ctx, args) =>
-      withDriver(ctx, (driver) =>
-        driver.obu.evaluate((args as Input<typeof OBU_INPUTS.evaluate>).args[0]),
-      ),
+    "browser.obu.see": (ctx, args) => {
+      const input = args as ObuInput<"see">;
+      return onPage(ctx, input.root, (driver, tab) => driver.obu.see(tab, obuArgs(input)), {
+        lane: false,
+      });
+    },
+    "browser.obu.state": (ctx, args) => {
+      const input = args as ObuInput<"state">;
+      return onPage(ctx, input.root, (driver, tab) => driver.obu.state(tab, obuArgs(input)), {
+        lane: false,
+      });
+    },
+    "browser.obu.vision": (ctx, args) => {
+      const input = args as ObuInput<"vision">;
+      return onPage(ctx, input.root, (driver, tab) => driver.obu.vision(tab, obuArgs(input)), {
+        lane: false,
+      });
+    },
+    "browser.obu.setState": (ctx, args) => {
+      const input = args as ObuInput<"setState">;
+      return onPage(ctx, input.root, (driver, tab) => driver.obu.setState(tab, obuArgs(input)));
+    },
+    "browser.obu.evaluate": (ctx, args) => {
+      const input = args as ObuInput<"evaluate">;
+      return onPage(ctx, input.root, (driver, tab) => driver.obu.evaluate(tab, input.args[0]));
+    },
   } satisfies OpRuns;
 
   return {

@@ -63,6 +63,8 @@ const fakeObu = (perform: Record<string, unknown> = {}) => {
         return { url: String(params.url ?? ""), title: "T" };
       case "tabs.open":
         return { id: "tab-3" };
+      case "obu.call":
+        return { content: [{ type: "text", text: "null" }] };
       default:
         return {};
     }
@@ -286,6 +288,34 @@ describe("browserRuns", () => {
         "hidden_in_thread",
       );
     }),
+  );
+
+  it.effect("obu's tools run on their page's tab, not on obu's working tab", () =>
+    withRuns({ browserUse: panel }, ({ runs, obu }) =>
+      Effect.gen(function* () {
+        const ctx = testExecContext("return 1;");
+        // A page from newPage(): its tab is never the active one.
+        yield* run(runs, "browser.obu.see", ctx, {
+          root: { kind: "page", pin: 1, tab: "tab-3" },
+          args: [{ mode: "content" }],
+        });
+        yield* run(runs, "browser.obu.evaluate", ctx, {
+          root: { kind: "page", pin: 1, tab: "tab-3" },
+          args: ["document.title"],
+        });
+        // browser.obu: the active tab, pinned at its first call.
+        yield* run(runs, "browser.obu.state", ctx, { root: page(2), args: [{ op: "cookies" }] });
+        const calls = obu.sent.filter((entry) => entry.method === "obu.call");
+        assert.deepStrictEqual(
+          calls.map((entry) => [entry.params.tab, entry.params.tool]),
+          [
+            ["tab-3", "see"],
+            ["tab-3", "act"],
+            ["tab-1", "state"],
+          ],
+        );
+      }),
+    ),
   );
 
   it.effect("newPage opens a tab and goto navigates the pinned one", () =>

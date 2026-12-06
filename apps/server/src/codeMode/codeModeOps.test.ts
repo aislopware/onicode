@@ -156,18 +156,35 @@ describe("code mode op rows", () => {
     }
     // A sink always writes, so the plan and approval rows already see it.
     for (const meta of sinks) expect(meta.access, meta.op).toBe("write");
-    // Of the UI surfaces, only browser reads are sources: device and desktop show the user's apps.
+    // Of the UI surfaces, only browser ops are sources: device and desktop show the user's apps.
     const uiSources = CODE_MODE_OP_CATALOGUE.filter(
       (meta) => meta.taintSource === true && !meta.op.startsWith("oni."),
     );
-    for (const meta of uiSources) {
-      expect(meta.op.startsWith("browser.") && meta.access === "read", meta.op).toBe(true);
-    }
-    expect(uiSources.map((meta) => meta.op)).toEqual(
-      expect.arrayContaining(["browser.page.screenshot", "browser.obu.see", "browser.tabs"]),
-    );
-    for (const meta of BROWSER_OPS.filter((op) => op.access === "read")) {
-      expect(meta.taintSource, meta.op).toBe(true);
-    }
+    for (const meta of uiSources) expect(meta.op.startsWith("browser."), meta.op).toBe(true);
+    // Every browser op that returns page content is one, writes included; these return none.
+    expect(
+      BROWSER_OPS.filter((op) => op.taintSource !== true)
+        .map((op) => op.op)
+        .toSorted(),
+    ).toEqual([
+      "browser.newPage",
+      "browser.page.close",
+      "browser.page.keyboard.down",
+      "browser.page.keyboard.press",
+      "browser.page.keyboard.type",
+      "browser.page.keyboard.up",
+      "browser.page.setDialogPolicy",
+    ]);
+    for (const op of [
+      "browser.obu.evaluate",
+      "browser.obu.setState",
+      "browser.page.goto",
+      "browser.locator.selectOption",
+      "browser.locator.click",
+    ])
+      expect(
+        uiSources.map((meta) => meta.op),
+        op,
+      ).toContain(op);
   });
 });

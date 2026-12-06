@@ -132,6 +132,34 @@ describe("browser prelude", () => {
     }),
   );
 
+  it.effect(
+    "page.obu sends its page's root, and browser.obu a root of its own on the active tab",
+    () =>
+      Effect.gen(function* () {
+        const roots: Array<unknown> = [];
+        const record: OpSpec["run"] = (_ctx, input) =>
+          Effect.sync(() => {
+            roots.push((input as { readonly root: unknown }).root);
+            return null;
+          });
+        const ops = [
+          browserOp("browser.obu.see", record),
+          browserOp("browser.obu.evaluate", record),
+        ];
+        yield* Effect.gen(function* () {
+          yield* runScript(`
+          await browser.page("tab-9").obu.see();
+          await browser.obu.evaluate("1");
+        `);
+          const [tabRoot, activeRoot] = roots as ReadonlyArray<Record<string, unknown>>;
+          assert.deepInclude(tabRoot, { kind: "page", tab: "tab-9" });
+          assert.strictEqual(activeRoot?.kind, "page");
+          assert.notProperty(activeRoot, "tab");
+          assert.notStrictEqual(activeRoot?.pin, tabRoot?.pin);
+        }).pipe(Effect.provide(layerFor(ops)));
+      }),
+  );
+
   it.effect("lastDialog() is the page's last reported dialog, and op results drop it", () =>
     Effect.gen(function* () {
       const ops = [

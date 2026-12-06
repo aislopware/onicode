@@ -266,35 +266,35 @@ describe("BrowserDriver", () => {
       ({ driver, sent }) =>
         Effect.gen(function* () {
           const refused = [
-            driver.obu.see({ url: "https://example.com" }),
-            driver.obu.see({ block: "images" }),
-            driver.obu.see({ clear: true }),
-            driver.obu.vision({ url: "https://example.com" }),
-            driver.obu.vision({ path: "/tmp/x.png" }),
-            driver.obu.state({ op: "open-tab", url: "https://example.com" }),
-            driver.obu.state({ op: "set-cookie", name: "a", value: "b" }),
-            driver.obu.state({ op: "block", classes: "images" }),
-            driver.obu.setState({ op: "save", name: "s" }),
-            driver.obu.setState({ op: "switch-tab", target_id: "t" }),
-            driver.obu.setState({ op: "compress", mode: "on" }),
-            driver.obu.setState({ op: "block" }),
+            driver.obu.see("tab-1", { url: "https://example.com" }),
+            driver.obu.see("tab-1", { block: "images" }),
+            driver.obu.see("tab-1", { clear: true }),
+            driver.obu.vision("tab-1", { url: "https://example.com" }),
+            driver.obu.vision("tab-1", { path: "/tmp/x.png" }),
+            driver.obu.state("tab-1", { op: "open-tab", url: "https://example.com" }),
+            driver.obu.state("tab-1", { op: "set-cookie", name: "a", value: "b" }),
+            driver.obu.state("tab-1", { op: "block", classes: "images" }),
+            driver.obu.setState("tab-1", { op: "save", name: "s" }),
+            driver.obu.setState("tab-1", { op: "switch-tab", target_id: "t" }),
+            driver.obu.setState("tab-1", { op: "compress", mode: "on" }),
+            driver.obu.setState("tab-1", { op: "block" }),
           ];
           for (const effect of refused) {
             const failure = failureOf(yield* Effect.exit(effect)) as OniError | undefined;
             assert.strictEqual(failure?.reason, "unsupported_argument");
           }
           assert.strictEqual(sent.length, 0);
-          yield* driver.obu.state({ op: "cookies" });
-          yield* driver.obu.state({ op: "block" });
-          yield* driver.obu.setState({ op: "set-ls", name: "a", value: "b" });
-          yield* driver.obu.setState({ op: "block", clear: true });
+          yield* driver.obu.state("tab-1", { op: "cookies" });
+          yield* driver.obu.state("tab-1", { op: "block" });
+          yield* driver.obu.setState("tab-1", { op: "set-ls", name: "a", value: "b" });
+          yield* driver.obu.setState("tab-1", { op: "block", clear: true });
           assert.deepStrictEqual(
             sent.map((entry) => entry.params),
             [
-              { tool: "state", args: { op: "cookies" } },
-              { tool: "state", args: { op: "block" } },
-              { tool: "state", args: { op: "set-ls", name: "a", value: "b" } },
-              { tool: "state", args: { op: "block", clear: true } },
+              { tab: "tab-1", tool: "state", args: { op: "cookies" } },
+              { tab: "tab-1", tool: "state", args: { op: "block" } },
+              { tab: "tab-1", tool: "state", args: { op: "set-ls", name: "a", value: "b" } },
+              { tab: "tab-1", tool: "state", args: { op: "block", clear: true } },
             ],
           );
         }),
@@ -309,7 +309,7 @@ describe("BrowserDriver", () => {
         ),
       ({ driver, sent, stateDir }) =>
         Effect.gen(function* () {
-          const result = yield* driver.obu.vision({ format: "png" });
+          const result = yield* driver.obu.vision("tab-1", { format: "png" });
           const args = sent[0]?.params.args as Record<string, unknown>;
           assert.strictEqual(sent[0]?.params.tool, "vision");
           assert.isTrue(
@@ -336,7 +336,7 @@ describe("BrowserDriver", () => {
         ),
       ({ driver, sent, ingested }) =>
         Effect.gen(function* () {
-          const exit = yield* Effect.exit(driver.obu.vision({}));
+          const exit = yield* Effect.exit(driver.obu.vision("tab-1", {}));
           const failure = failureOf(exit) as OniError | undefined;
           assert.strictEqual(failure?.code, "upstream_error");
           assert.strictEqual(failure?.message, "vision file not written");
@@ -361,8 +361,12 @@ describe("BrowserDriver", () => {
           () => Effect.succeed({ content: [{ type: "text", text }] }),
           ({ driver, sent }) =>
             Effect.gen(function* () {
-              assert.deepStrictEqual(yield* driver.obu.evaluate("document.title"), expected);
+              assert.deepStrictEqual(
+                yield* driver.obu.evaluate("tab-1", "document.title"),
+                expected,
+              );
               assert.deepStrictEqual(sent[0]?.params, {
+                tab: "tab-1",
                 tool: "act",
                 args: { action: "eval", js: "document.title", format: "json" },
               });
