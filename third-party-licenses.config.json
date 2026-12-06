@@ -382,6 +382,15 @@
       }
     },
     {
+      "name": "esrecurse",
+      "version": "4.3.0",
+      "sourceUrl": "https://github.com/estools/esrecurse",
+      "generatedNotice": {
+        "licenseId": "BSD-2-Clause",
+        "copyrights": ["Copyright (C) 2014 Yusuke Suzuki <utatane.tea@gmail.com>"]
+      }
+    },
+    {
       "name": "glob-to-regexp",
       "generatedNotice": {
         "licenseId": "BSD-2-Clause",
