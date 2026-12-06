@@ -3069,13 +3069,15 @@ export const layer: Layer.Layer<
         readonly mayDeliver: boolean;
       } =
         !compaction && !slashCommand
-          ? yield* instructions
-              .prepareTurn({
-                threadId: projection.thread.id,
-                projectId: projection.thread.projectId,
-              })
-              // Unsure, take the path that can deliver; planning resolves again and logs.
-              .pipe(Effect.orElseSucceed(() => ({ mayDeliver: true })))
+          ? yield* (
+              instructions
+                .prepareTurn({
+                  threadId: projection.thread.id,
+                  projectId: projection.thread.projectId,
+                })
+                // Unsure, take the path that can deliver; planning resolves again and logs.
+                .pipe(Effect.orElseSucceed(() => ({ mayDeliver: true })))
+            )
           : { mayDeliver: false };
       const deliverySession =
         effectiveHandoffs.length === 0 &&

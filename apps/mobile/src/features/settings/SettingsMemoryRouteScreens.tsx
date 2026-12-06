@@ -591,43 +591,43 @@ export function SettingsMemoryNoteRouteScreen({
             />
             {list.data?.promoteAvailable
               ? promoteTargets.map((projectId) => (
-              <ListActionRow
-                key={projectId ?? "environment"}
-                icon="text.alignleft"
-                label={gt`Move to instructions`}
-                description={
-                  projectId === undefined
-                    ? gt`Every thread on this environment follows it, and the note leaves memory.`
-                    : gt`Every thread in ${{ project: projectTitle(projectId) }} follows it, and the note leaves memory.`
-                }
-                disabled={!canPromote || action.busy}
-                onPress={() =>
-                  Dialog.confirm({
-                    title: gt`Move to instructions?`,
-                    message:
+                  <ListActionRow
+                    key={projectId ?? "environment"}
+                    icon="text.alignleft"
+                    label={gt`Move to instructions`}
+                    description={
                       projectId === undefined
-                        ? gt`The note becomes an instruction and leaves memory. You can restore it from Deleted.`
-                        : gt`The note becomes an instruction of ${{ project: projectTitle(projectId) }} and leaves memory. You can restore it from Deleted.`,
-                    confirmText: gt`Move`,
-                    onConfirm: () =>
-                      void action
-                        .run(gt`Could not move note`, () =>
-                          promote({
-                            environmentId,
-                            input: {
-                              scope,
-                              name,
-                              ...(projectId === undefined ? {} : { projectId }),
-                            },
-                          }),
-                        )
-                        .then((result) => {
-                          if (result !== null) leave();
-                        }),
-                  })
-                }
-              />
-              ))
+                        ? gt`Every thread on this environment follows it, and the note leaves memory.`
+                        : gt`Every thread in ${{ project: projectTitle(projectId) }} follows it, and the note leaves memory.`
+                    }
+                    disabled={!canPromote || action.busy}
+                    onPress={() =>
+                      Dialog.confirm({
+                        title: gt`Move to instructions?`,
+                        message:
+                          projectId === undefined
+                            ? gt`The note becomes an instruction and leaves memory. You can restore it from Deleted.`
+                            : gt`The note becomes an instruction of ${{ project: projectTitle(projectId) }} and leaves memory. You can restore it from Deleted.`,
+                        confirmText: gt`Move`,
+                        onConfirm: () =>
+                          void action
+                            .run(gt`Could not move note`, () =>
+                              promote({
+                                environmentId,
+                                input: {
+                                  scope,
+                                  name,
+                                  ...(projectId === undefined ? {} : { projectId }),
+                                },
+                              }),
+                            )
+                            .then((result) => {
+                              if (result !== null) leave();
+                            }),
+                      })
+                    }
+                  />
+                ))
               : null}
             <ListActionRow
               icon="trash"

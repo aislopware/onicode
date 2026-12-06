@@ -10610,6 +10610,11 @@
   "4a2528bddfc4b083": "La solicitud falló.",
   "0487a7e8af9d650d": "Conecta un entorno para ver su memoria.",
   "88811154ed734369": "Ningún entorno coincide con estos filtros. Cambia el filtro de arriba.",
+  "59ded5a598eeb696": [
+    ["environment"],
+    ": este servidor no guarda memoria. Actualiza Onicode en él para usarla."
+  ],
+  "86036a2e9dbe9119": "El servidor de este entorno no guarda memoria. Actualiza Onicode en él para usarla.",
   "378c4dc256e5e46a": [["environment"], ": ", ["directory"]],
   "5d7f88cff012483f": "Aún no hay notas de memoria",
   "7af52b7d61296d03": "Los agentes guardan notas a medida que aprenden tus preferencias y este código. También puedes escribir una.",
@@ -10635,9 +10640,18 @@
   "e49303776b6dd93a": "No se pudo cambiar la nota",
   "aefa7d0bde5653ce": "Mover a instrucciones",
   "7005fbeac81412bf": "Todos los hilos de este entorno la seguirán, y la nota saldrá de la memoria.",
-  "7ae360fdb8f890d2": "Todos los hilos de este proyecto la seguirán, y la nota saldrá de la memoria.",
+  "02f91377ac932f7f": [
+    "Todos los hilos de ",
+    ["project"],
+    " la seguirán, y la nota saldrá de la memoria."
+  ],
   "775c5b060cbd7631": "¿Mover a instrucciones?",
   "3351e445fcd08158": "La nota se convierte en una instrucción y sale de la memoria. Puedes restaurarla desde Eliminadas.",
+  "aa8f176288a20ba1": [
+    "La nota se convierte en una instrucción de ",
+    ["project"],
+    " y sale de la memoria. Puedes restaurarla desde Eliminadas."
+  ],
   "c9403ff5411abf38": "No se pudo mover la nota",
   "bc4488f7d4ceab77": "Puedes restaurarla más tarde.",
   "f5f5efe1b07459b8": "No se pudo eliminar la nota",

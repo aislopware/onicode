@@ -589,8 +589,7 @@ describe("MemoryService", () => {
           const consolidationShown = memory.list.pipe(
             Effect.provide(tasks),
             Effect.map(
-              (result) =>
-                result.scopes.find((entry) => entry.scope === repo)?.consolidationTaskId,
+              (result) => result.scopes.find((entry) => entry.scope === repo)?.consolidationTaskId,
             ),
           );
           assert.isUndefined(yield* consolidationShown);

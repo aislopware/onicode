@@ -260,10 +260,10 @@ layer("InstructionsService", (it) => {
         providerThread,
         prompted: false,
       });
-      assert.deepEqual([promptless.plan.type, promptless.standing.includes("Use pnpm.")], [
-        "none",
-        true,
-      ]);
+      assert.deepEqual(
+        [promptless.plan.type, promptless.standing.includes("Use pnpm.")],
+        ["none", true],
+      );
 
       // Removing the text revokes it in the conversation that saw it, once.
       yield* service.write({ scope: { type: "environment" }, text: "" });

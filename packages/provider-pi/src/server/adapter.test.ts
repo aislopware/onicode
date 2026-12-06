@@ -3069,10 +3069,7 @@ describe("PiAdapterV2", () => {
         return String(prompt["message"]).includes("Releases ship on Tuesdays");
       });
 
-      assert.deepEqual(
-        [yield* turn(1), yield* turn(2, true), yield* turn(3)],
-        [true, false, true],
-      );
+      assert.deepEqual([yield* turn(1), yield* turn(2, true), yield* turn(3)], [true, false, true]);
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 

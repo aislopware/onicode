@@ -11720,6 +11720,11 @@
   "4a2528bddfc4b083": "Żądanie nie powiodło się.",
   "0487a7e8af9d650d": "Połącz środowisko, aby zobaczyć jego pamięć.",
   "88811154ed734369": "Żadne środowiska nie pasują do tych filtrów. Zmień filtr powyżej.",
+  "59ded5a598eeb696": [
+    ["environment"],
+    ": ten serwer nie przechowuje pamięci. Zaktualizuj na nim Onicode, aby z niej korzystać."
+  ],
+  "86036a2e9dbe9119": "Serwer tego środowiska nie przechowuje pamięci. Zaktualizuj na nim Onicode, aby z niej korzystać.",
   "378c4dc256e5e46a": [["environment"], ": ", ["directory"]],
   "5d7f88cff012483f": "Pamięć jest jeszcze pusta",
   "7af52b7d61296d03": "Agenci zapisują notatki, gdy poznają Twoje preferencje i ten kod. Możesz też napisać własną.",
@@ -11745,9 +11750,18 @@
   "e49303776b6dd93a": "Nie udało się zmienić notatki",
   "aefa7d0bde5653ce": "Przenieś do instrukcji",
   "7005fbeac81412bf": "Każdy wątek w tym środowisku będzie jej przestrzegać, a notatka zniknie z pamięci.",
-  "7ae360fdb8f890d2": "Każdy wątek w tym projekcie będzie jej przestrzegać, a notatka zniknie z pamięci.",
+  "02f91377ac932f7f": [
+    "Każdy wątek w ",
+    ["project"],
+    " będzie jej przestrzegać, a notatka zniknie z pamięci."
+  ],
   "775c5b060cbd7631": "Przenieść do instrukcji?",
   "3351e445fcd08158": "Notatka staje się instrukcją i znika z pamięci. Możesz ją przywrócić z sekcji Usunięte.",
+  "aa8f176288a20ba1": [
+    "Notatka staje się instrukcją projektu ",
+    ["project"],
+    " i znika z pamięci. Możesz ją przywrócić z sekcji Usunięte."
+  ],
   "c9403ff5411abf38": "Nie udało się przenieść notatki",
   "bc4488f7d4ceab77": "Możesz ją później przywrócić.",
   "f5f5efe1b07459b8": "Nie udało się usunąć notatki",

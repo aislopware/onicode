@@ -10595,6 +10595,11 @@
   "4a2528bddfc4b083": "Die Anfrage ist fehlgeschlagen.",
   "0487a7e8af9d650d": "Verbinde eine Umgebung, um ihr Gedächtnis zu sehen.",
   "88811154ed734369": "Keine Umgebungen entsprechen diesen Filtern. Ändere den Filter oben.",
+  "59ded5a598eeb696": [
+    ["environment"],
+    ": Dieser Server führt kein Gedächtnis. Aktualisiere Onicode dort, um es zu nutzen."
+  ],
+  "86036a2e9dbe9119": "Der Server dieser Umgebung führt kein Gedächtnis. Aktualisiere Onicode dort, um es zu nutzen.",
   "378c4dc256e5e46a": [["environment"], ": ", ["directory"]],
   "5d7f88cff012483f": "Noch keine Gedächtnisnotizen",
   "7af52b7d61296d03": "Agenten speichern Notizen, während sie deine Vorlieben und diesen Code kennenlernen. Du kannst auch selbst eine schreiben.",
@@ -10620,9 +10625,18 @@
   "e49303776b6dd93a": "Notiz konnte nicht geändert werden",
   "aefa7d0bde5653ce": "In Anweisungen verschieben",
   "7005fbeac81412bf": "Jeder Thread in dieser Umgebung befolgt sie, und die Notiz wird aus dem Gedächtnis entfernt.",
-  "7ae360fdb8f890d2": "Jeder Thread in diesem Projekt befolgt sie, und die Notiz wird aus dem Gedächtnis entfernt.",
+  "02f91377ac932f7f": [
+    "Jeder Thread in ",
+    ["project"],
+    " befolgt sie, und die Notiz wird aus dem Gedächtnis entfernt."
+  ],
   "775c5b060cbd7631": "In Anweisungen verschieben?",
   "3351e445fcd08158": "Die Notiz wird zu einer Anweisung und aus dem Gedächtnis entfernt. Du kannst sie unter „Gelöscht“ wiederherstellen.",
+  "aa8f176288a20ba1": [
+    "Die Notiz wird zu einer Anweisung von ",
+    ["project"],
+    " und aus dem Gedächtnis entfernt. Du kannst sie unter „Gelöscht“ wiederherstellen."
+  ],
   "c9403ff5411abf38": "Notiz konnte nicht verschoben werden",
   "bc4488f7d4ceab77": "Du kannst sie später wiederherstellen.",
   "f5f5efe1b07459b8": "Notiz konnte nicht gelöscht werden",

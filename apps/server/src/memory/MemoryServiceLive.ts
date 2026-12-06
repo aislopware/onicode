@@ -907,9 +907,7 @@ export const make = Effect.gen(function* () {
   const undo = Effect.fn("MemoryService.undo")(
     function* (input: MemoryUndoInput) {
       if (input.updatedAt !== undefined) {
-        const live = yield* store
-          .read(input.scope, input.name)
-          .pipe(Effect.mapError(storeFailure));
+        const live = yield* store.read(input.scope, input.name).pipe(Effect.mapError(storeFailure));
         if (live?.updatedAt !== input.updatedAt) {
           return yield* new MemoryError({
             code: "conflict",

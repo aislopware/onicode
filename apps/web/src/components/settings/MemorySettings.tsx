@@ -788,8 +788,8 @@ function PromoteButton({
             <AlertDialogDescription>
               {target === undefined ? (
                 <T>
-                  It joins this environment&apos;s instructions, which every thread in every
-                  project follows, and leaves memory.
+                  It joins this environment&apos;s instructions, which every thread in every project
+                  follows, and leaves memory.
                 </T>
               ) : (
                 gt`It joins the instructions of ${{ project: titleOf(target) }}, which every thread there follows, and leaves memory.`

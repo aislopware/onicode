@@ -268,18 +268,16 @@ const make = Effect.gen(function* () {
   const approvals = yield* Effect.serviceOption(HubApprovalRegistry);
 
   const memorySaved = (execId: ExecId) =>
-    memory
-      .takeExecWrites(execId)
-      .pipe(
-        Effect.map((writes) =>
-          writes.map(({ scope, name, revisionId, updatedAt }) => ({
-            scope,
-            name,
-            ...(revisionId === undefined ? {} : { revisionId }),
-            ...(updatedAt === undefined ? {} : { updatedAt }),
-          })),
-        ),
-      );
+    memory.takeExecWrites(execId).pipe(
+      Effect.map((writes) =>
+        writes.map(({ scope, name, revisionId, updatedAt }) => ({
+          scope,
+          name,
+          ...(revisionId === undefined ? {} : { revisionId }),
+          ...(updatedAt === undefined ? {} : { updatedAt }),
+        })),
+      ),
+    );
 
   const off = (message: string) =>
     oniError("unavailable", message, { reason: "code_mode_off", tool: "run_code" });

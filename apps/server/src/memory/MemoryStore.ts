@@ -112,7 +112,9 @@ export class MemoryStore extends Context.Service<
       scope: MemoryScopeId,
     ) => Effect.Effect<ReadonlyArray<MemoryNoteSummary>, MemoryStoreError>;
     /** Every name the scope has held: live, deleted, or purged. */
-    readonly knownNames: (scope: MemoryScopeId) => Effect.Effect<ReadonlySet<string>, MemoryStoreError>;
+    readonly knownNames: (
+      scope: MemoryScopeId,
+    ) => Effect.Effect<ReadonlySet<string>, MemoryStoreError>;
     readonly read: (
       scope: MemoryScopeId,
       name: string,

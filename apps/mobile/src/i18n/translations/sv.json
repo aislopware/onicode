@@ -10528,6 +10528,11 @@
   "4a2528bddfc4b083": "Begäran misslyckades.",
   "0487a7e8af9d650d": "Anslut en miljö för att se dess minne.",
   "88811154ed734369": "Inga miljöer matchar de här filtren. Ändra filtret ovan.",
+  "59ded5a598eeb696": [
+    ["environment"],
+    ": den här servern sparar inget minne. Uppdatera Onicode där för att använda det."
+  ],
+  "86036a2e9dbe9119": "Den här miljöns server sparar inget minne. Uppdatera Onicode där för att använda det.",
   "378c4dc256e5e46a": [["environment"], ": ", ["directory"]],
   "5d7f88cff012483f": "Inget minne än",
   "7af52b7d61296d03": "Agenter sparar anteckningar när de lär sig dina preferenser och den här koden. Du kan också skriva en själv.",
@@ -10553,9 +10558,18 @@
   "e49303776b6dd93a": "Kunde inte ändra anteckningen",
   "aefa7d0bde5653ce": "Flytta till instruktioner",
   "7005fbeac81412bf": "Alla trådar i den här miljön följer den, och anteckningen lämnar minnet.",
-  "7ae360fdb8f890d2": "Alla trådar i det här projektet följer den, och anteckningen lämnar minnet.",
+  "02f91377ac932f7f": [
+    "Alla trådar i ",
+    ["project"],
+    " följer den, och anteckningen lämnar minnet."
+  ],
   "775c5b060cbd7631": "Flytta till instruktioner?",
   "3351e445fcd08158": "Anteckningen blir en instruktion och lämnar minnet. Du kan återställa den från Borttagna.",
+  "aa8f176288a20ba1": [
+    "Anteckningen blir en instruktion för ",
+    ["project"],
+    " och lämnar minnet. Du kan återställa den från Borttagna."
+  ],
   "c9403ff5411abf38": "Kunde inte flytta anteckningen",
   "bc4488f7d4ceab77": "Du kan återställa den senare.",
   "f5f5efe1b07459b8": "Kunde inte ta bort anteckningen",

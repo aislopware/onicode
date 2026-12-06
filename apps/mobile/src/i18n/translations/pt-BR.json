@@ -10611,6 +10611,11 @@
   "4a2528bddfc4b083": "A solicitação falhou.",
   "0487a7e8af9d650d": "Conecte um ambiente para ver a memória dele.",
   "88811154ed734369": "Nenhum ambiente corresponde a estes filtros. Altere o filtro acima.",
+  "59ded5a598eeb696": [
+    ["environment"],
+    ": este servidor não guarda memória. Atualize o Onicode nele para usá-la."
+  ],
+  "86036a2e9dbe9119": "O servidor deste ambiente não guarda memória. Atualize o Onicode nele para usá-la.",
   "378c4dc256e5e46a": [["environment"], ": ", ["directory"]],
   "5d7f88cff012483f": "Nenhuma memória ainda",
   "7af52b7d61296d03": "Os agentes salvam notas conforme aprendem suas preferências e este código. Você também pode escrever uma.",
@@ -10636,9 +10641,18 @@
   "e49303776b6dd93a": "Não foi possível alterar a nota",
   "aefa7d0bde5653ce": "Mover para instruções",
   "7005fbeac81412bf": "Todas as threads deste ambiente passam a segui-la, e a nota sai da memória.",
-  "7ae360fdb8f890d2": "Todas as threads deste projeto passam a segui-la, e a nota sai da memória.",
+  "02f91377ac932f7f": [
+    "Todas as threads de ",
+    ["project"],
+    " passam a segui-la, e a nota sai da memória."
+  ],
   "775c5b060cbd7631": "Mover para instruções?",
   "3351e445fcd08158": "A nota vira uma instrução e sai da memória. Você pode restaurá-la em Excluídas.",
+  "aa8f176288a20ba1": [
+    "A nota vira uma instrução de ",
+    ["project"],
+    " e sai da memória. Você pode restaurá-la em Excluídas."
+  ],
   "c9403ff5411abf38": "Não foi possível mover a nota",
   "bc4488f7d4ceab77": "Você pode restaurá-la depois.",
   "f5f5efe1b07459b8": "Não foi possível excluir a nota",

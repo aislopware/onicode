@@ -10457,6 +10457,11 @@
   "4a2528bddfc4b083": "The request failed.",
   "0487a7e8af9d650d": "Connect an environment to see its memory.",
   "88811154ed734369": "No environments match these filters. Change the filter above.",
+  "59ded5a598eeb696": [
+    ["environment"],
+    ": this server does not keep memory. Update Onicode on it to use it."
+  ],
+  "86036a2e9dbe9119": "This environment's server does not keep memory. Update Onicode on it to use it.",
   "378c4dc256e5e46a": [["environment"], ": ", ["directory"]],
   "5d7f88cff012483f": "No memory yet",
   "7af52b7d61296d03": "Agents save notes as they learn your preferences and this code. You can also write one.",
@@ -10482,9 +10487,14 @@
   "e49303776b6dd93a": "Could not change note",
   "aefa7d0bde5653ce": "Move to instructions",
   "7005fbeac81412bf": "Every thread on this environment follows it, and the note leaves memory.",
-  "7ae360fdb8f890d2": "Every thread in this project follows it, and the note leaves memory.",
+  "02f91377ac932f7f": ["Every thread in ", ["project"], " follows it, and the note leaves memory."],
   "775c5b060cbd7631": "Move to instructions?",
   "3351e445fcd08158": "The note becomes an instruction and leaves memory. You can restore it from Deleted.",
+  "aa8f176288a20ba1": [
+    "The note becomes an instruction of ",
+    ["project"],
+    " and leaves memory. You can restore it from Deleted."
+  ],
   "c9403ff5411abf38": "Could not move note",
   "bc4488f7d4ceab77": "You can restore it later.",
   "f5f5efe1b07459b8": "Could not delete note",

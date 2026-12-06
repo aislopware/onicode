@@ -10622,6 +10622,11 @@
   "4a2528bddfc4b083": "La requête a échoué.",
   "0487a7e8af9d650d": "Connectez un environnement pour voir sa mémoire.",
   "88811154ed734369": "Aucun environnement ne correspond à ces filtres. Modifiez le filtre ci-dessus.",
+  "59ded5a598eeb696": [
+    ["environment"],
+    " : ce serveur ne conserve pas de mémoire. Mettez Onicode à jour dessus pour l’utiliser."
+  ],
+  "86036a2e9dbe9119": "Le serveur de cet environnement ne conserve pas de mémoire. Mettez Onicode à jour dessus pour l’utiliser.",
   "378c4dc256e5e46a": [["environment"], ": ", ["directory"]],
   "5d7f88cff012483f": "Aucune note de mémoire pour l’instant",
   "7af52b7d61296d03": "Les agents enregistrent des notes à mesure qu’ils découvrent vos préférences et ce code. Vous pouvez aussi en rédiger une.",
@@ -10647,9 +10652,18 @@
   "e49303776b6dd93a": "Impossible de modifier la note",
   "aefa7d0bde5653ce": "Déplacer vers les instructions",
   "7005fbeac81412bf": "Tous les fils de cet environnement la suivront, et la note quittera la mémoire.",
-  "7ae360fdb8f890d2": "Tous les fils de ce projet la suivront, et la note quittera la mémoire.",
+  "02f91377ac932f7f": [
+    "Tous les fils de ",
+    ["project"],
+    " la suivront, et la note quittera la mémoire."
+  ],
   "775c5b060cbd7631": "Déplacer vers les instructions ?",
   "3351e445fcd08158": "La note devient une instruction et quitte la mémoire. Vous pouvez la restaurer depuis « Supprimées ».",
+  "aa8f176288a20ba1": [
+    "La note devient une instruction de ",
+    ["project"],
+    " et quitte la mémoire. Vous pouvez la restaurer depuis « Supprimées »."
+  ],
   "c9403ff5411abf38": "Impossible de déplacer la note",
   "bc4488f7d4ceab77": "Vous pourrez la restaurer plus tard.",
   "f5f5efe1b07459b8": "Impossible de supprimer la note",
