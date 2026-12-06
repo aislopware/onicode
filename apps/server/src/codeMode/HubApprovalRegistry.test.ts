@@ -346,6 +346,17 @@ describe("HubApprovalRegistry", () => {
             assert.deepEqual([closed.requestId, closed.status], [card.requestId, "expired"]);
           }
           assert.isFalse(yield* respond(card.requestId, "accept"));
+          if (testCase.answer === "accept") {
+            // An approval its asker could not apply closes the same card as expired.
+            yield* registry.withdrawApproval(question);
+            assert.deepInclude(yield* Queue.take(cards), {
+              requestId: card.requestId,
+              nodeId: card.nodeId,
+              turnItemId: card.turnItemId,
+              status: "expired",
+              withdrawsApproval: true,
+            });
+          }
         }),
       { hub: false },
     ),

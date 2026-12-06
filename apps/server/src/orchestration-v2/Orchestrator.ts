@@ -13145,14 +13145,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
         return;
       }
+      if (request === undefined) return;
+      const withdrawn =
+        command.withdrawsApproval === true &&
+        command.status === "expired" &&
+        request.status === "resolved" &&
+        request.decision === "accept";
       // An answer already resolved it through runtime-request.respond; nothing is left to close.
-      if (request === undefined || request.status !== "pending") return;
+      if (request.status !== "pending" && !withdrawn) return;
       const closedStatus =
         command.status === "resolved" &&
         command.decision !== "decline" &&
         command.decision !== "cancel"
           ? ("completed" as const)
           : ("cancelled" as const);
+      const { decision: _approved, ...unanswered } = request;
       yield* emitEvent({
         type: "runtime-request.updated",
         threadId: command.threadId,
@@ -13161,7 +13168,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerInstanceId: run.providerInstanceId,
         occurredAt: now,
         payload: {
-          ...request,
+          ...(withdrawn ? unanswered : request),
           status: command.status,
           resolvedAt: now,
           ...(command.decision === undefined ? {} : { decision: command.decision }),

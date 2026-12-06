@@ -146,6 +146,7 @@ it.effect("opens, answers and closes an upstream input card for a background scr
       target: ReturnType<typeof card>,
       status: "pending" | "resolved" | "expired" | "cancelled",
       decision?: "accept" | "decline",
+      withdrawsApproval?: true,
     ) =>
       orchestrator.dispatch({
         type: "code_exec_request.record",
@@ -161,6 +162,7 @@ it.effect("opens, answers and closes an upstream input card for a background scr
         // A tier-2 script card carries the script for the client's code-mode card.
         codeMode: { script: "await oni.threads.list()", manifest: [] },
         ...(decision === undefined ? {} : { decision }),
+        ...(withdrawsApproval === undefined ? {} : { withdrawsApproval }),
       });
     const read = Effect.gen(function* () {
       const records = yield* projections.getThreadRecords(threadId, [
@@ -234,6 +236,28 @@ it.effect("opens, answers and closes an upstream input card for a background scr
     assert.equal(
       afterAnswer.turnItems.find((item) => item.id === answered.turnItemId)?.status,
       "completed",
+    );
+    // A plain late expiry cannot relabel the answer either.
+    yield* record("code-exec-request:expire-answered", answered, "expired");
+    assert.deepInclude(
+      (yield* read).runtimeRequests.find((candidate) => candidate.id === answered.requestId),
+      { status: "resolved", decision: "accept" },
+    );
+    // An approval its asker could not apply closes as expired, so the card does not read as done.
+    yield* record("code-exec-request:withdraw", answered, "expired", undefined, true);
+    const withdrawn = yield* read;
+    const withdrawnRequest = withdrawn.runtimeRequests.find(
+      (candidate) => candidate.id === answered.requestId,
+    );
+    assert.equal(withdrawnRequest?.status, "expired");
+    assert.isUndefined(withdrawnRequest?.decision);
+    assert.equal(
+      withdrawn.nodes.find((candidate) => candidate.id === answered.nodeId)?.status,
+      "cancelled",
+    );
+    assert.equal(
+      withdrawn.turnItems.find((item) => item.id === answered.turnItemId)?.status,
+      "cancelled",
     );
 
     // A script that ends or times out first takes its card down unanswered.

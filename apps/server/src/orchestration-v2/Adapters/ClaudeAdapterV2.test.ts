@@ -17,6 +17,7 @@ import { beforeEach, vi } from "vite-plus/test";
 import type {
   ElicitationRequest,
   ElicitationResult,
+  HookInput,
   Query as ClaudeQuery,
   SDKMessage,
   SDKResultMessage,
@@ -1193,53 +1194,89 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
   });
 });
 
-describe("ClaudeAdapterV2 subagent instructions", () => {
+describe("ClaudeAdapterV2 standing instructions", () => {
+  const hookContexts = (
+    input: HookInput,
+    options: {
+      readonly standing?: () => string | undefined;
+      readonly codeModeHooks?: ReturnType<typeof ClaudeCodeMode.claudeCodeModeCompactionHooks>;
+    } = {},
+  ) =>
+    Promise.all(
+      (
+        ClaudeAdapterV2.makeClaudeQueryOptions({
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("claudeAgent"),
+            model: "claude-opus-5-5",
+          },
+          nativeThreadId: "native-thread-claude-instructions",
+          resume: false,
+          cwd: "/workspace",
+          mcpServers: { onicode: { type: "http" as const, url: "http://127.0.0.1/mcp" } },
+          ...(options.standing === undefined ? {} : { standingUserInstructions: options.standing }),
+          ...(options.codeModeHooks === undefined
+            ? {}
+            : { codeMode: { hooks: options.codeModeHooks, directories: [] } }),
+          environment: {},
+        }).hooks?.[input.hook_event_name] ?? []
+      ).flatMap((matcher) =>
+        matcher.hooks.map((hook) =>
+          hook(input, undefined, { signal: new AbortController().signal }),
+        ),
+      ),
+    );
+  const base = {
+    session_id: "native-thread-claude-instructions",
+    transcript_path: "/transcript.jsonl",
+    cwd: "/workspace",
+  };
+  const subagentStart: HookInput = {
+    ...base,
+    hook_event_name: "SubagentStart",
+    agent_id: "agent-1",
+    agent_type: "general-purpose",
+  };
+  const sessionStart = (source: "startup" | "resume" | "clear" | "compact"): HookInput => ({
+    ...base,
+    hook_event_name: "SessionStart",
+    source,
+  });
+  const standing = "<user_instructions>Use pnpm.</user_instructions>";
+
   it("gives native subagents the user's latest instructions", async () => {
     // Subagents start from their task prompt, not the parent's system prompt.
-    const subagentContext = (userInstructions?: () => string | undefined) =>
-      Promise.all(
-        (
-          ClaudeAdapterV2.makeClaudeQueryOptions({
-            modelSelection: {
-              instanceId: ProviderInstanceId.make("claudeAgent"),
-              model: "claude-opus-5-5",
-            },
-            nativeThreadId: "native-thread-claude-subagents",
-            resume: false,
-            cwd: "/workspace",
-            mcpServers: { onicode: { type: "http" as const, url: "http://127.0.0.1/mcp" } },
-            ...(userInstructions === undefined
-              ? {}
-              : { subagentUserInstructions: userInstructions }),
-            environment: {},
-          }).hooks?.SubagentStart ?? []
-        ).flatMap((matcher) =>
-          matcher.hooks.map((hook) =>
-            hook(
-              {
-                hook_event_name: "SubagentStart",
-                agent_id: "agent-1",
-                agent_type: "general-purpose",
-                session_id: "native-thread-claude-subagents",
-                transcript_path: "/transcript.jsonl",
-                cwd: "/workspace",
-              },
-              undefined,
-              { signal: new AbortController().signal },
-            ),
-          ),
-        ),
-      );
-    assert.deepEqual(await subagentContext(), []);
+    assert.deepEqual(await hookContexts(subagentStart), []);
 
     // The user's instructions follow the latest turn, and an empty block adds nothing.
-    let standing: string | undefined = "<user_instructions>Use pnpm.</user_instructions>";
-    const latest = () => standing;
-    assert.deepEqual(await subagentContext(latest), [
+    let latest: string | undefined = standing;
+    assert.deepEqual(await hookContexts(subagentStart, { standing: () => latest }), [
       { hookSpecificOutput: { hookEventName: "SubagentStart", additionalContext: standing } },
     ]);
-    standing = undefined;
-    assert.deepEqual(await subagentContext(latest), [{}]);
+    latest = undefined;
+    assert.deepEqual(await hookContexts(subagentStart, { standing: () => latest }), [{}]);
+  });
+
+  it("restates the user's instructions after a compaction, beside code mode's paths", async () => {
+    // A turn that compacts keeps running on a summary of the prompt that carried the block.
+    const codeModeHooks = ClaudeCodeMode.claudeCodeModeCompactionHooks({
+      docs: "/cm/docs",
+      mcpDocs: "/cm/mcp",
+      spills: "/cm/spills",
+      media: "/cm/media",
+    });
+    const compacted = await hookContexts(sessionStart("compact"), {
+      standing: () => standing,
+      codeModeHooks,
+    });
+    assert.deepEqual(compacted[0], {
+      hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: standing },
+    });
+    assert.include(JSON.stringify(compacted[1]), "/cm/docs");
+    // A fresh or resumed session gets the block in its next prompt instead.
+    assert.deepEqual(
+      await hookContexts(sessionStart("startup"), { standing: () => standing, codeModeHooks }),
+      [{}, {}],
+    );
   });
 });
 

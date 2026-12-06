@@ -48,7 +48,8 @@ it still saves them.
 When you tell an agent something like "from now on, always run the linter before committing", it
 may ask to add that to your instructions. You see the change as a diff on a card in the thread and
 choose **Approve** or **Decline**. Nothing changes until you approve, and agents can never edit
-your instructions themselves. If you edit them while the card is open, your edit wins and the
-agent is told to look again.
+your instructions themselves. If they changed while the card was open, approving still adds the
+change when it fits the new text, such as a new paragraph. When it no longer fits, your newer text
+stays, the card shows as expired, and the agent is told to look again.
 
 Older mobile app versions show the same card as text, with the diff in it.
