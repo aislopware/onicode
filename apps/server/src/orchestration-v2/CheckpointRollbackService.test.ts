@@ -29,6 +29,7 @@ import * as Path from "effect/Path";
 import * as Option from "effect/Option";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerConfig from "../config.ts";
@@ -55,6 +56,8 @@ import type * as ProviderAdapter from "@onicode/provider-core/server/ProviderAda
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import { layerNoTaskFolders } from "./ProviderTurnStartService.testkit.ts";
+
+class RewindRefused extends Schema.TaggedError<RewindRefused>()("RewindRefused", {}) {}
 
 const unrelatedProject = Option.some({
   workspaceRoot: "/nonexistent/oni-rollback-project",
@@ -1286,7 +1289,7 @@ it.layer(layerProjections)("rollback history reads", (it) => {
   it.effect("keeps the scripts and saved state of runs a failed provider rewind left", () =>
     Effect.gen(function* () {
       const history = yield* seedRollbackHistory;
-      history.setDuringRewind(Effect.fail(new Error("the provider refused the rewind")));
+      history.setDuringRewind(Effect.fail(new RewindRefused()));
 
       const exit = yield* Effect.exit(history.rollback(2));
 

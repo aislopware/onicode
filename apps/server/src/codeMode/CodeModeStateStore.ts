@@ -226,6 +226,10 @@ const zstdDecompress = NodeUtil.promisify(NodeZlib.zstdDecompress);
 const sha256Hex = (bytes: Uint8Array | string) =>
   NodeCrypto.createHash("sha256").update(bytes).digest("hex");
 
+class BlobCodecError extends Schema.TaggedError<BlobCodecError>()("BlobCodecError", {
+  cause: Schema.Defect(),
+}) {}
+
 /** Logs the store's own error; the script sees only what failed, never database or file text. */
 const storageFailure = (operation: string) => (cause: unknown) =>
   Effect.logWarning(`Script state could not be ${operation}`, { cause }).pipe(
@@ -356,9 +360,10 @@ const blobFiles = Effect.gen(function* () {
   ) {
     const file = fileOf(sha256);
     const compressed = new Uint8Array(
-      yield* Effect.tryPromise({ try: () => zstdCompress(raw), catch: (cause) => cause }).pipe(
-        Effect.catch(storageFailure("saved")),
-      ),
+      yield* Effect.tryPromise({
+        try: () => zstdCompress(raw),
+        catch: (cause) => new BlobCodecError({ cause }),
+      }).pipe(Effect.catch(storageFailure("saved"))),
     );
     if (yield* fs.exists(file)) return compressed.length;
     yield* fs.makeDirectory(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -373,7 +378,7 @@ const blobFiles = Effect.gen(function* () {
     return new Uint8Array(
       yield* Effect.tryPromise({
         try: () => zstdDecompress(compressed),
-        catch: (cause) => cause,
+        catch: (cause) => new BlobCodecError({ cause }),
       }).pipe(Effect.catch(storageFailure("read"))),
     );
   });
