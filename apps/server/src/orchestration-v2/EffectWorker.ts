@@ -707,7 +707,10 @@ export const layerExecutor: Layer.Layer<
               [
                 resourceCleanup.cleanupTerminals(effect.threadId),
                 resourceCleanup.cleanupDevices(effect.threadId),
-                resourceCleanup.cleanupCodeMode(effect.threadId),
+                resourceCleanup.cleanupCodeMode(
+                  effect.threadId,
+                  effect.request.threadDeleted === true ? "delete" : "archive",
+                ),
                 resourceCleanup.cleanupComputerSessions(effect.threadId),
               ],
               (cleanup) => cleanup,

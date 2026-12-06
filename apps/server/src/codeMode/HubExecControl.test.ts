@@ -311,6 +311,28 @@ describe("HubExecControl", () => {
     }),
   );
 
+  it.effect("archive and delete forget the thread's ended execs", () =>
+    Effect.gen(function* () {
+      const { hub, scope } = yield* setup;
+      for (const cause of ["archive", "delete"] as const) {
+        const done = yield* launch(hub, { background: true });
+        yield* done.finish;
+        yield* done.join;
+        const running = yield* launch(hub, { background: true });
+        const elsewhere = yield* launch(hub, { background: true, threadId: threadB });
+        yield* elsewhere.finish;
+        yield* elsewhere.join;
+        yield* hub.stopThread(threadA, cause);
+        for (const exec of [done, running]) {
+          const missing = errorOf(yield* hub.status(threadA, exec.execId).pipe(Effect.exit));
+          assert.strictEqual(missing.reason, "exec_not_found");
+        }
+        assert.strictEqual((yield* hub.status(threadB, elsewhere.execId)).status, "completed");
+      }
+      yield* Scope.close(scope, Exit.void);
+    }),
+  );
+
   it.effect("server shutdown stops every exec with cause shutdown", () =>
     Effect.gen(function* () {
       const { hub, scope } = yield* setup;

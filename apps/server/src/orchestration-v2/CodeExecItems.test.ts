@@ -321,3 +321,29 @@ it.effect("the item's Stop reaches the exec through the reactor; archive stops t
     ),
   ),
 );
+
+it.effect("a record that lands after its thread is deleted writes nothing", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:code-exec-deleted");
+    const run = yield* threadWithRun(threadId);
+    yield* record(threadId, run, "exec-8", 1, "running");
+    yield* orchestrator.dispatch({
+      type: "thread.delete",
+      commandId: CommandId.make("delete:code-exec-deleted"),
+      threadId,
+    });
+
+    yield* record(threadId, run, "exec-8", 2, "interrupted");
+    yield* record(threadId, run, "exec-9", 1, "running");
+
+    const { turnItems } = yield* projections.getThreadRecords(threadId, ["turnItems"]);
+    assert.deepEqual(
+      turnItems
+        .filter((item) => item.id.startsWith("exec-item:"))
+        .map((item) => [item.id, item.status]),
+      [["exec-item:exec-8", "running"]],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
