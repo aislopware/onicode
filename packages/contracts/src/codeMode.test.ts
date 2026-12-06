@@ -1,8 +1,15 @@
 import { assert, describe, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 
-import { CodeModeCard, CodeModeManifestEntry, ExecStatus, RunCodeEnvelope } from "./codeMode.ts";
+import {
+  CodeModeCard,
+  CodeModeManifestEntry,
+  decodeRunCodeInput,
+  ExecStatus,
+  RunCodeEnvelope,
+} from "./codeMode.ts";
 import { OrchestrationV2TurnItem } from "./orchestrationV2.ts";
 import { StorageCleanupReport } from "./settings.ts";
 
@@ -118,4 +125,15 @@ describe("code mode wire", () => {
     };
     assert.deepEqual<unknown>(decodeStatus(status), status);
   });
+
+  it.effect("run_code reads a null field as left out", () =>
+    Effect.gen(function* () {
+      assert.deepEqual(
+        yield* decodeRunCodeInput({ code: "return 1;", from: null, background: null }),
+        { code: "return 1;" },
+      );
+      const missing = yield* Effect.flip(decodeRunCodeInput({ code: null }));
+      assert.include(missing.message, "code");
+    }),
+  );
 });

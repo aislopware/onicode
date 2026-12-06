@@ -3,7 +3,7 @@ import {
   oniError,
   OniError,
   RUN_CODE_TOOL_NAME,
-  RunCodeInput,
+  decodeRunCodeInput,
   type ThreadId,
 } from "@onicode/contracts";
 import type { CodeModeGrants } from "@onicode/provider-core/server/CodeModeGrants";
@@ -73,19 +73,18 @@ export interface ClaudeRunCodeCall {
   readonly agentId?: string | undefined;
 }
 
-const decodeRunCodeInput = Schema.decodeUnknownEffect(RunCodeInput);
 const encodeError = Schema.encodeEffect(Schema.fromJsonString(OniError));
 
 const errorReason = (error: OniError) =>
   encodeError(error).pipe(Effect.orElseSucceed(() => error.message));
 
 const decideCall = Effect.fnUntraced(function* (codeMode: ClaudeCodeMode, call: ClaudeRunCodeCall) {
-  const decoded = yield* decodeRunCodeInput(call.toolInput).pipe(Effect.option);
-  if (decoded._tag === "None") {
+  const decoded = yield* decodeRunCodeInput(call.toolInput).pipe(Effect.result);
+  if (decoded._tag === "Failure") {
     return {
       _tag: "Undecodable" as const,
       reason: yield* errorReason(
-        oniError("invalid_arguments", "run_code takes { code: string }.", {
+        oniError("invalid_arguments", `run_code: ${decoded.failure.message}`, {
           reason: "decode_failed",
           tool: RUN_CODE_TOOL_NAME,
         }),
@@ -96,7 +95,7 @@ const decideCall = Effect.fnUntraced(function* (codeMode: ClaudeCodeMode, call: 
   const decision = yield* codeMode.boundary.decide({
     threadId: call.threadId,
     provider: "claude",
-    input: decoded.value,
+    input: decoded.success,
     policy: call.policy,
     liveMode: call.liveMode,
     rules,

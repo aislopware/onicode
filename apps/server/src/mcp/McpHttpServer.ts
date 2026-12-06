@@ -27,6 +27,7 @@ import {
   RuntimeMode,
   OrchestrationV2LinkedSender,
   RUN_CODE_TOOL_NAME,
+  decodeRunCodeInput,
   RunCodeInput,
   type ThreadId,
 } from "@onicode/contracts";
@@ -1419,8 +1420,6 @@ const layerToolExposure = Layer.effect(
     );
   }),
 );
-
-const decodeRunCodeInput = Schema.decodeUnknownEffect(RunCodeInput);
 
 /**
  * Registered with `addTool`, not as a toolkit: `registerToolkit` sets `structuredContent` on every

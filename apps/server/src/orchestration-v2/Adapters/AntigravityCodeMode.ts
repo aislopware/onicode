@@ -1,4 +1,4 @@
-import { RUN_CODE_TOOL_NAME, RunCodeInput, type ThreadId } from "@onicode/contracts";
+import { decodeRunCodeInput, RUN_CODE_TOOL_NAME, type ThreadId } from "@onicode/contracts";
 import type {
   AcpOnicodeDelivery,
   OnicodePermissionDecision,
@@ -8,7 +8,6 @@ import type { ProviderAdapterV2RuntimePolicy } from "@onicode/provider-core/serv
 import { CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS } from "@onicode/provider-core/server/runtimeInstructions";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 import {
@@ -30,8 +29,6 @@ export interface AntigravityCodeMode {
 /** A permission request for `run_code` in any of agy's four shapes, plugin or session route. */
 export const claimsRunCode = (request: EffectAcpSchema.RequestPermissionRequest) =>
   antigravityOniMcpCall(request)?.tool === RUN_CODE_TOOL_NAME;
-
-const decodeRunCodeInput = Schema.decodeUnknownEffect(RunCodeInput);
 
 /** Only the card shows push hooks, so only its approval carries their digests. */
 const approvedGrant = (threadId: ThreadId, decision: BoundaryDecision, onCard = false) => ({

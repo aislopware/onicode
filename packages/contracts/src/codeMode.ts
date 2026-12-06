@@ -266,6 +266,16 @@ export const RunCodeInput = Schema.Struct({
 });
 export type RunCodeInput = typeof RunCodeInput.Type;
 
+const decodeRunCodeFields = Schema.decodeUnknownEffect(RunCodeInput);
+
+/** Models send `null` for a field they mean to leave out. */
+export const decodeRunCodeInput = (input: unknown) =>
+  decodeRunCodeFields(
+    typeof input === "object" && input !== null && !Array.isArray(input)
+      ? Object.fromEntries(Object.entries(input).filter(([, value]) => value !== null))
+      : input,
+  );
+
 export const RunCodeImage = Schema.Struct({
   type: Schema.Literal("image"),
   mimeType: Schema.String,
