@@ -338,7 +338,7 @@ const antigravityUserConfigFiles = [
   ["config", "mcp_config.json"],
 ] as const;
 
-/** agy's own MCP servers; the Onicode-only policy leaves the user's copy out of the profile. */
+/** agy's own MCP servers: Onicode is the only MCP path, so the user's file stays out of the profile. */
 const isMcpConfigFile = (segments: ReadonlyArray<string>) =>
   segments.join("/") === "config/mcp_config.json";
 
@@ -389,7 +389,6 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
   readonly profileDirectory: string;
   readonly userHome: string;
   readonly platform: NodeJS.Platform;
-  readonly userMcpServers: boolean;
 }): Effect.fn.Return<void, never, FileSystem.FileSystem | Path.Path> {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -407,9 +406,7 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
           (segments) =>
             [
               path.join(input.profileDirectory, ...segments),
-              input.userMcpServers || !isMcpConfigFile(segments)
-                ? path.join(userGemini, ...segments)
-                : undefined,
+              isMcpConfigFile(segments) ? undefined : path.join(userGemini, ...segments),
               "file",
             ] as const,
         )),
@@ -473,7 +470,6 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
   function* (input: {
     readonly profileDirectory: string;
     readonly userHome: string;
-    readonly userMcpServers: boolean;
   }): Effect.fn.Return<void, never, FileSystem.FileSystem | Path.Path> {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -494,10 +490,7 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
           delete copies[key];
           return;
         }
-        const source =
-          input.userMcpServers || !isMcpConfigFile(segments)
-            ? yield* readOptional(target)
-            : undefined;
+        const source = isMcpConfigFile(segments) ? undefined : yield* readOptional(target);
         if (source === undefined) {
           if (current !== undefined) yield* fs.remove(link);
           delete copies[key];
@@ -534,8 +527,6 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   readonly auth?: AntigravityAuthConfig;
   readonly userHome?: string;
   readonly isolated?: boolean;
-  /** False under the Onicode-only policy: agy's own `mcp_config.json` stays out of the profile. */
-  readonly userMcpServers?: boolean;
 }) {
   const auth = input.auth ?? ANTIGRAVITY_PERSONAL_AUTH;
   const fs = yield* FileSystem.FileSystem;
@@ -678,19 +669,9 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
     );
   }
   if (!input.isolated) {
-    const userMcpServers = input.userMcpServers ?? true;
-    yield* linkAntigravityUserConfig({
-      profileDirectory: geminiHome,
-      userHome,
-      platform,
-      userMcpServers,
-    });
+    yield* linkAntigravityUserConfig({ profileDirectory: geminiHome, userHome, platform });
     if (platform === "win32") {
-      yield* copyAntigravityUserConfigFiles({
-        profileDirectory: geminiHome,
-        userHome,
-        userMcpServers,
-      });
+      yield* copyAntigravityUserConfigFiles({ profileDirectory: geminiHome, userHome });
     }
   }
   return profile;

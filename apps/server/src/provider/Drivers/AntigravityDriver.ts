@@ -109,7 +109,6 @@ import {
 } from "@onicode/provider-core/server/driver";
 import { mergeProviderInstanceEnvironment } from "@onicode/provider-core/server/instanceEnvironment";
 import { withInstanceIdentity } from "@onicode/provider-core/server/instanceIdentity";
-import * as ServerSettings from "../../serverSettings.ts";
 import { readProviderStatusCache, resolveProviderStatusCachePath } from "../providerStatusCache.ts";
 import { discoverAntigravitySkills, resolveAntigravityUserHome } from "./AntigravitySkills.ts";
 
@@ -233,14 +232,6 @@ export const AntigravityDriver: ProviderDriver<
     const nativeProcessTable = Option.getOrUndefined(
       yield* Effect.serviceOption(NativeTelemetryClient),
     )?.processIdentities;
-    const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
-    /** Read at each spawn: the profile is rebuilt then, so a new process follows the policy. */
-    const userMcpServers = Option.isNone(serverSettings)
-      ? Effect.succeed(true)
-      : serverSettings.value.getSettings.pipe(
-          Effect.map((current) => current.nativeMcpPolicy[instanceId] !== "onicode-only"),
-          Effect.orElseSucceed(() => true),
-        );
     // One reader per instance, so its sessions share one macOS descendant poll; `ps` stays the fallback.
     const darwinDescendantProcessTableReader =
       nativeProcessTable === undefined
@@ -448,7 +439,6 @@ export const AntigravityDriver: ProviderDriver<
         baseEnv: processEnvironment,
         auth,
         userHome,
-        userMcpServers: yield* userMcpServers,
         ...(options?.isolated === undefined ? {} : { isolated: options.isolated }),
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),

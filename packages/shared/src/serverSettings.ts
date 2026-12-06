@@ -497,7 +497,6 @@ export function applyServerSettingsPatch(
     usagePriceOverrides: usagePriceOverridesPatch,
     usageModelAliases: usageModelAliasesPatch,
     mcpServers: mcpServersPatch,
-    nativeMcpPolicy: nativeMcpPolicyPatch,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
     projectSettingsOverrideKeys: projectSettingsOverrideKeysPatch,
@@ -744,9 +743,6 @@ export function applyServerSettingsPatch(
     // transport, or keep a variable the client removed.
     ...(mcpServersPatch !== undefined
       ? { mcpServers: mergeSettingsEntries(current.mcpServers, mcpServersPatch) }
-      : {}),
-    ...(nativeMcpPolicyPatch !== undefined
-      ? { nativeMcpPolicy: mergeSettingsEntries(current.nativeMcpPolicy, nativeMcpPolicyPatch) }
       : {}),
     ...(patch.disabledSkills !== undefined ? { disabledSkills: patch.disabledSkills } : {}),
     ...(patch.sourceControlWriterModelSelection !== undefined

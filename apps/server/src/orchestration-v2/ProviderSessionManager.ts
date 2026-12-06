@@ -693,9 +693,6 @@ export const layerWithOptions = (
             {
               fullAccessOnly: [...heldBack],
               repositoryMcpServerNames,
-              ...(settings.nativeMcpPolicy[providerInstanceId] === "onicode-only"
-                ? { nativeMcp: "onicode-only" as const }
-                : {}),
             },
           );
         },

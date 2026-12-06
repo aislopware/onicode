@@ -120,13 +120,6 @@ export const McpServerRepositoryPin = Schema.Struct({
 export type McpServerRepositoryPin = typeof McpServerRepositoryPin.Type;
 
 /**
- * Whether a provider instance keeps the MCP servers its agent loads from its own config (`keep`) or
- * gets only Onicode's (`onicode-only`). Absent means `keep`.
- */
-export const NativeMcpPolicy = Schema.Literals(["keep", "onicode-only"]);
-export type NativeMcpPolicy = typeof NativeMcpPolicy.Type;
-
-/**
  * One server in a project's overrides. With a transport it adds a server to
  * the project, or replaces the environment's server of the same name. Without
  * one it only switches the inherited server on or off for the project.

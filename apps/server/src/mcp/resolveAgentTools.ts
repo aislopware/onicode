@@ -56,28 +56,22 @@ export function agentTools(
   servers: ReadonlyArray<ResolvedMcpServer>,
   skills: ReadonlyArray<string>,
   leftOut: ReadonlyArray<McpLeftOutServer> = [],
-  extra: Pick<
-    McpProviderSessionTools,
-    "fullAccessOnly" | "nativeMcp" | "repositoryMcpServerNames"
-  > = {},
+  extra: Pick<McpProviderSessionTools, "fullAccessOnly" | "repositoryMcpServerNames"> = {},
 ): McpProviderSessionTools {
   const disabledSkills = [...new Set(skills)].toSorted();
   const fullAccessOnly = [...new Set(extra.fullAccessOnly ?? [])].toSorted();
   const repositoryMcpServerNames = [...new Set(extra.repositoryMcpServerNames ?? [])].toSorted();
-  const nativeMcp = extra.nativeMcp;
   const fingerprint =
     servers.length === 0 &&
     disabledSkills.length === 0 &&
     fullAccessOnly.length === 0 &&
-    repositoryMcpServerNames.length === 0 &&
-    nativeMcp === undefined
+    repositoryMcpServerNames.length === 0
       ? ""
       : JSON.stringify({
           servers,
           disabledSkills,
           ...(fullAccessOnly.length === 0 ? {} : { fullAccessOnly }),
           ...(repositoryMcpServerNames.length === 0 ? {} : { repositoryMcpServerNames }),
-          ...(nativeMcp === undefined ? {} : { nativeMcp }),
         });
   return {
     servers,
@@ -86,16 +80,14 @@ export function agentTools(
     ...(leftOut.length === 0 ? {} : { leftOut }),
     ...(fullAccessOnly.length === 0 ? {} : { fullAccessOnly }),
     ...(repositoryMcpServerNames.length === 0 ? {} : { repositoryMcpServerNames }),
-    ...(nativeMcp === undefined ? {} : { nativeMcp }),
   };
 }
 
 /** The parts of a session's tools that are not servers or skills, to carry into a rebuilt set. */
 export const agentToolExtras = (
   tools: McpProviderSessionTools,
-): Pick<McpProviderSessionTools, "fullAccessOnly" | "nativeMcp" | "repositoryMcpServerNames"> => ({
+): Pick<McpProviderSessionTools, "fullAccessOnly" | "repositoryMcpServerNames"> => ({
   ...(tools.fullAccessOnly === undefined ? {} : { fullAccessOnly: tools.fullAccessOnly }),
-  ...(tools.nativeMcp === undefined ? {} : { nativeMcp: tools.nativeMcp }),
   ...(tools.repositoryMcpServerNames === undefined
     ? {}
     : { repositoryMcpServerNames: tools.repositoryMcpServerNames }),

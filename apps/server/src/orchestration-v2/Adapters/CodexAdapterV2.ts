@@ -1864,15 +1864,15 @@ function codexNativeMcpServers(mcpServers: unknown): CodexNativeMcpServers {
   };
 }
 
-/** The native servers an Onicode-only thread turns off: all but Onicode's and the ones it set. */
+/** Onicode is the only MCP path: every native server but Onicode's and the ones it set is off. */
 function codexNativeMcpServersOff(
   native: CodexNativeMcpServers | undefined,
   mcpSession: McpProviderSession.McpProviderSessionConfig | undefined,
 ): ReadonlyArray<string> {
   const tools = mcpSession?.tools;
-  if (native === undefined || tools?.nativeMcp !== "onicode-only") return [];
+  if (native === undefined || mcpSession === undefined) return [];
   const own = new Set([
-    ...tools.servers.map((server) => server.name),
+    ...(tools?.servers ?? []).map((server) => server.name),
     ...McpProviderSession.ownedStdioServerNames(mcpSession),
   ]);
   return native.names.filter((name) => !isCodexOniMcpServer(name) && !own.has(name)).toSorted();
@@ -1913,6 +1913,7 @@ function codexThreadRuntimeParams(input: {
   const userServerNames = new Set(
     oniServer === undefined ? [] : tools.servers.map((server) => server.name),
   );
+  const nativeOff = new Set(codexNativeMcpServersOff(input.nativeMcpServers, mcpSession));
   return {
     ...(input.runtimePolicy?.cwd == null ? {} : { cwd: input.runtimePolicy.cwd }),
     ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
@@ -1930,7 +1931,7 @@ function codexThreadRuntimeParams(input: {
             // A server from settings replaces the config.toml one and carries the id itself.
             ...Object.fromEntries(
               (input.nativeMcpServers?.stdio ?? [])
-                .filter((name) => !userServerNames.has(name))
+                .filter((name) => !userServerNames.has(name) && !nativeOff.has(name))
                 .map((name) => [
                   `mcp_servers.${name}.env.${PortScanner.AGENT_THREAD_ENV}`,
                   input.threadId,
@@ -1972,13 +1973,8 @@ function codexThreadRuntimeParams(input: {
           },
         ]),
       ),
-      // The user chose Onicode's servers only; the thread's config outranks config.toml.
-      ...Object.fromEntries(
-        codexNativeMcpServersOff(input.nativeMcpServers, mcpSession).map((name) => [
-          `mcp_servers.${name}.enabled`,
-          false,
-        ]),
-      ),
+      // Onicode is the only MCP path; the thread's config outranks config.toml.
+      ...Object.fromEntries([...nativeOff].map((name) => [`mcp_servers.${name}.enabled`, false])),
       // Thread config is Codex's session-flags layer, which its skill rules
       // read alongside the user's config.toml; a later name rule wins.
       ...(tools.disabledSkills.length === 0

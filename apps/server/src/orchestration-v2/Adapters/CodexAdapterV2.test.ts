@@ -3681,7 +3681,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             mcp_optional_startup_grace_ms: 10_000,
             "features.concurrent_reasoning_summaries": true,
             "shell_environment_policy.set.ONICODE_THREAD_ID": `thread-${scenario}`,
-            "mcp_servers.envprobe.env.ONICODE_THREAD_ID": `thread-${scenario}`,
+            // Onicode is the only MCP path: config.toml's servers are off in its sessions.
+            "mcp_servers.envprobe.enabled": false,
+            "mcp_servers.remote.enabled": false,
             "mcp_servers.onicode": {
               url: "http://127.0.0.1:43123/mcp",
               tool_timeout_sec: 3_900,
@@ -3725,7 +3727,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
 
   // regression: #40756 removing a stdio MCP server from a loaded chat must not break its next turn
   it.effect(
-    "keeps a loaded thread usable after a stdio MCP server is removed or the native policy changes",
+    "keeps a loaded thread usable after a stdio MCP server is removed and turns native servers off",
     () =>
       Effect.gen(function* () {
         const scenario = "removed-stdio-mcp";
@@ -3892,7 +3894,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         assert.equal(loadedConfig["mcp_servers.alpha.env.ONICODE_THREAD_ID"], threadId);
         assert.equal(loadedConfig["model_reasoning_effort"], "high");
 
-        // Onicode-only turns config.toml's servers off; the thread loads again to read it.
+        // With Onicode's session, config.toml's servers are off; the thread loads again to read it.
         configuredMcpServers = {
           alpha: { command: "python3" },
           docs: { url: "https://docs.example.com/mcp" },
@@ -3907,7 +3909,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           endpoint: "http://127.0.0.1:43123/mcp",
           authorizationHeader: "Bearer secret-codex-token",
           browserToolsAvailable: true,
-          tools: { servers: [], disabledSkills: [], fingerprint: "a", nativeMcp: "onicode-only" },
+          tools: { servers: [], disabledSkills: [], fingerprint: "a" },
         });
         yield* turn("attempt-3");
         assert.equal(turnSeq, 3);
@@ -3918,7 +3920,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         // Codex splits override keys on dots, so that one can't be named and stays on.
         assert.isFalse(Object.keys(loadedConfig).some((key) => key.includes("dotted")));
 
-        // Back to keep: the next turn loads the thread without the switches.
+        // A server Onicode runs under the same name stays Onicode's.
         yield* sessions.set({
           environmentId: EnvironmentId.make(`environment-${scenario}`),
           threadId,
@@ -3927,10 +3929,17 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           endpoint: "http://127.0.0.1:43123/mcp",
           authorizationHeader: "Bearer secret-codex-token",
           browserToolsAvailable: true,
-          tools: { servers: [], disabledSkills: [], fingerprint: "b" },
+          tools: {
+            servers: [
+              { name: "docs", transport: { type: "http", url: "https://d.example", headers: [] } },
+            ],
+            disabledSkills: [],
+            fingerprint: "b",
+          },
         });
         yield* turn("attempt-4");
-        assert.isUndefined(loadedConfig["mcp_servers.alpha.enabled"]);
+        assert.equal(loadedConfig["mcp_servers.alpha.enabled"], false);
+        assert.isUndefined(loadedConfig["mcp_servers.docs.enabled"]);
       }).pipe(
         Effect.scoped,
         Effect.provide(

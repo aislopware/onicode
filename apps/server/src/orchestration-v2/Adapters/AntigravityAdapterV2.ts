@@ -748,12 +748,16 @@ export function makeAntigravityAcpAdapterFlavor(
     sessionModeForPolicy: antigravitySessionModeForPolicy,
     runtimeModeForSessionMode: antigravityRuntimeModeForSessionMode,
     clientFileSystem: {
-      readTextFile: (request, cwd, extraRoots, threadId) =>
+      readTextFile: (request, policy, threadId) =>
         readAntigravityClientTextFile({
           fileSystem: options.fileSystem,
           path: options.path,
-          cwd,
-          allowedRoots: antigravityClientFileRoots(cwd, extraRoots, threadId),
+          cwd: policy.cwd,
+          allowedRoots: antigravityClientFileRoots(
+            policy.cwd,
+            policy.workspace?.extraRoots ?? [],
+            threadId,
+          ),
           // A spill is one long JSON line; a line window would hand agy all of it.
           lineSliceRoots: [codeModeThreadDirs(options.host.paths.stateDir, threadId).spills],
           request,

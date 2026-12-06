@@ -64,8 +64,6 @@ export interface McpProviderSessionTools {
    * in Full access.
    */
   readonly fullAccessOnly?: ReadonlyArray<string>;
-  /** The provider instance drops the servers its agent loads from its own config. */
-  readonly nativeMcp?: "onicode-only";
   /**
    * Names in the session folder's `.mcp.json`. Onicode never lets an agent start them from the
    * file; the ones the user trusted reach it as `servers`.

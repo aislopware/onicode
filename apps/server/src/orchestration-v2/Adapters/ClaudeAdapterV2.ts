@@ -3277,7 +3277,7 @@ export function claudeMcpQueryOverrides(input: {
   readonly allowedTools?: ReadonlyArray<string>;
   readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
   readonly sdkSettings?: ClaudeSdkSettings;
-  /** The user chose Onicode's servers only: Claude's own config and claude.ai's stay out. */
+  /** Onicode is the only MCP path: Claude's own config and claude.ai's stay out. */
   readonly strictMcpConfig?: true;
 } {
   const session = input.mcpSession;
@@ -3285,7 +3285,6 @@ export function claudeMcpQueryOverrides(input: {
     return input.allowedTools === undefined ? {} : { allowedTools: input.allowedTools };
   }
   const tools = session.tools ?? McpProviderSession.EMPTY_MCP_PROVIDER_SESSION_TOOLS;
-  const onicodeOnly = tools.nativeMcp === "onicode-only";
   const repositoryServers = tools.repositoryMcpServerNames ?? [];
   const stdioServers = McpProviderSession.stdioMcpServers(session);
   // A user server never takes the name of Onicode's own, even one code mode leaves out.
@@ -3326,28 +3325,22 @@ export function claudeMcpQueryOverrides(input: {
         timeout: CLAUDE_ONI_MCP_TOOL_TIMEOUT_MS,
       },
     },
-    ...(onicodeOnly && input.managedMcpConfig !== true ? { strictMcpConfig: true as const } : {}),
-    ...(tools.disabledSkills.length === 0 && repositoryServers.length === 0 && !onicodeOnly
-      ? {}
-      : {
-          // The flag-settings layer outranks the user's and project's settings files.
-          sdkSettings: {
-            // An "off" hides the skill from both the model and the slash menu.
-            ...(tools.disabledSkills.length === 0
-              ? {}
-              : {
-                  skillOverrides: Object.fromEntries(
-                    tools.disabledSkills.map((name) => [name, "off" as const]),
-                  ),
-                }),
-            // A repository's .mcp.json reaches the agent only once the user trusts it in Onicode.
-            ...(repositoryServers.length === 0
-              ? {}
-              : { disabledMcpjsonServers: [...repositoryServers] }),
-            // A user's settings.json env outranks the process env, so this rides in both.
-            ...(onicodeOnly ? { env: { ENABLE_CLAUDEAI_MCP_SERVERS: "false" } } : {}),
-          },
-        }),
+    ...(input.managedMcpConfig === true ? {} : { strictMcpConfig: true as const }),
+    sdkSettings: {
+      // The flag-settings layer outranks the user's and project's settings files.
+      // An "off" hides the skill from both the model and the slash menu.
+      ...(tools.disabledSkills.length === 0
+        ? {}
+        : {
+            skillOverrides: Object.fromEntries(
+              tools.disabledSkills.map((name) => [name, "off" as const]),
+            ),
+          }),
+      // A repository's .mcp.json reaches the agent only once the user trusts it in Onicode.
+      ...(repositoryServers.length === 0 ? {} : { disabledMcpjsonServers: [...repositoryServers] }),
+      // A user's settings.json env outranks the process env, so this rides in both.
+      env: { ENABLE_CLAUDEAI_MCP_SERVERS: "false" },
+    },
   };
 }
 
@@ -15688,7 +15681,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               }),
             );
           const managedMcpConfig =
-            mcpSession?.tools?.nativeMcp === "onicode-only" &&
+            mcpSession !== undefined &&
             (yield* hasClaudeManagedMcpConfig().pipe(
               Effect.provideService(FileSystem.FileSystem, fileSystem),
               Effect.provideService(HostProcess.Platform, hostPlatform),
@@ -15991,9 +15984,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...(mcpOverrides.strictMcpConfig === undefined
               ? {}
               : { strictMcpConfig: mcpOverrides.strictMcpConfig }),
-            ...(mcpSession?.tools?.nativeMcp === "onicode-only"
-              ? { claudeAiMcpServers: false as const }
-              : {}),
+            ...(mcpSession === undefined ? {} : { claudeAiMcpServers: false as const }),
             deviceToolsAvailable: hasDirectDeviceTools(mcpSession?.capabilities),
             permissionMode: queryPolicy.permissionMode,
             ...(queryPolicy.allowDangerouslySkipPermissions === undefined
