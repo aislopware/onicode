@@ -253,7 +253,7 @@ describe("CodeModeExecLauncher", () => {
   );
 
   it.effect.each([true, false])(
-    "an exec whose item cannot be written is stopped and its call fails (background: %s)",
+    "an exec whose item cannot be written is stopped, drops what it held, and its call fails (background: %s)",
     (background) =>
       Effect.gen(function* () {
         const log = yield* Queue.unbounded<Recorded>();
@@ -263,7 +263,7 @@ describe("CodeModeExecLauncher", () => {
         yield* Effect.gen(function* () {
           const launcher = yield* CodeModeExecLauncher.CodeModeExecLauncher;
           const hub = yield* HubExecControl.HubExecControl;
-          const exec = yield* controlled(background);
+          const exec = yield* controlled(background, log);
           const call = launcher.run(
             background
               ? exec.input
@@ -280,7 +280,7 @@ describe("CodeModeExecLauncher", () => {
           yield* launcher.idle;
           assert.deepEqual(
             (yield* Queue.clear(log)).filter((entry) => entry[0] !== "extend"),
-            [],
+            [["discard", exec.ctx.execId]],
           );
         }).pipe(Effect.provide(layer));
       }),

@@ -13494,6 +13494,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (existing !== undefined && !isOrchestrationV2WorkActive(existing.status)) return;
     // An archived thread's own items still end; one that starts after the archive is never shown.
     if (existing === undefined && projection.thread.archivedAt !== null) return;
+    // Stop ended the items it found; a script launched just before it gets none, and the
+    // launcher stops a script whose item fails.
+    if (
+      existing === undefined &&
+      (!isActiveRun(run) || (yield* stopReachedRun(command, command.threadId, run.id)))
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Run ${command.runId} is not active.`,
+      });
+    }
     const providerThreads =
       existing?.nativeItemRef != null || run.providerThreadId === null
         ? []
