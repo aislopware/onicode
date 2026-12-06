@@ -44,7 +44,11 @@ describe("CodeModeDocs", () => {
     const directOnly = CODE_MODE_OP_CATALOGUE.filter((op) => op.directOnly);
     assert.isNotEmpty(directOnly);
     for (const [file, text] of Object.entries(files)) {
-      for (const op of directOnly) assert.notInclude(text, op.op, `${file} names ${op.op}`);
+      for (const op of directOnly) {
+        // `oni.environment.link` is a prefix of the real `oni.environment.links`.
+        const named = new RegExp(`${op.op.replaceAll(".", "\\.")}(?![\\w])`);
+        assert.notMatch(text, named, `${file} names ${op.op}`);
+      }
     }
     assert.include(files["oni.mcpServers.d.ts"]!, "request_secret");
   });

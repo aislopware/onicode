@@ -67,7 +67,11 @@ describe("Onicode harness instructions", () => {
     assert.include(later, DEVICE_LINE);
     assert.notInclude(later, "## Onicode");
     assert.equal(
-      run({ orchestrationDelivered: true, hasDeviceTools: true, deviceInstructionsDelivered: true }),
+      run({
+        orchestrationDelivered: true,
+        hasDeviceTools: true,
+        deviceInstructionsDelivered: true,
+      }),
       "Check the login screen.",
     );
 
