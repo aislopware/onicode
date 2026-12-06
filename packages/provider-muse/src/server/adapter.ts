@@ -358,6 +358,8 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
       // Only idle host failures can be retried on this runtime.
       let relaunchable = false;
       let nativeSessionId: string | undefined;
+      // Keyed by the native session: a fresh session or a compaction has not seen the notes.
+      const appNotes = makeAppContextPrefix();
       let thread: OrchestrationV2ProviderThread | undefined;
       let active: ActiveTurn | undefined;
       let lastProviderTurn: OrchestrationV2ProviderTurn | undefined;
@@ -1517,6 +1519,13 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
             turn.items.set(item.itemId, item);
             turn.dirty.delete(item.itemId);
             yield* publishItem(turn, item);
+            if (
+              item.kind === "compaction" &&
+              item.status === "completed" &&
+              (!item.outcome || item.outcome === "compacted") &&
+              nativeSessionId !== undefined
+            )
+              appNotes.forget(nativeSessionId);
             if (turn.compact && item.kind === "compaction" && item.status !== "inProgress") {
               yield* finish(
                 turn,
@@ -2065,7 +2074,6 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
           ),
         );
       });
-      const appNotes = makeAppContextPrefix();
       const prompt = Effect.fnUntraced(function* (
         message: ProviderAdapter.ProviderAdapterV2TurnMessage,
       ) {
@@ -2222,7 +2230,10 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
               (root) => museCanonicalPath(root).pipe(Effect.flatMap(museWorkspaceRoot)),
             );
             const mcpSession = yield* mcpSessions.read(turnInput.threadId);
-            const notes = appNotes.take(turnInput.providerThread.id, turnInput.appContext);
+            const notes = appNotes.take(
+              nativeSessionId ?? turnInput.providerThread.id,
+              turnInput.appContext,
+            );
             const result = yield* request(
               "turn/start",
               {
