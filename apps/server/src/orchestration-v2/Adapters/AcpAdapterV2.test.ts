@@ -1095,7 +1095,6 @@ function assertReinjectedInstructions(
 ) {
   const text = blocks[0]?.text ?? "";
   assert.include(text, "Onicode interaction mode: Default");
-  assert.include(text, "## Onicode browser");
   assert.include(text, "Onicode orchestration");
   assert.include(text, `<user_request>\n${request}\n</user_request>`);
   assert.include(blocks[1]?.text ?? "", "<runtime_info>");
@@ -3490,7 +3489,6 @@ describe("AcpAdapterV2", () => {
         const firstDefault = yield* runTurn(2, defaultPolicy, "First default request.");
         assert.equal(firstDefault.textBlockCount, 2);
         assert.include(firstDefault.prompt, "Onicode interaction mode: Default");
-        assert.include(firstDefault.prompt, "## Onicode browser");
         assert.include(firstDefault.prompt, "Onicode orchestration");
         assert.include(firstDefault.prompt, "<runtime_info>");
         assert.notInclude(

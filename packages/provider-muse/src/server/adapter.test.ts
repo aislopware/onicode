@@ -399,7 +399,6 @@ describe("MuseAdapterV2", () => {
         authorizationHeader: "Bearer thread-scoped-test-token",
         browserToolsAvailable: true,
         computerMcpServer: { command: "cua-driver", args: ["mcp"], env: { CUA: "1" } },
-        browserMcpServer: { command: "obu", args: ["mcp"], env: {} },
       });
       for (const nativeId of [undefined, "saved-native-session"]) {
         const fake = yield* makeFakeMuse();
@@ -421,20 +420,13 @@ describe("MuseAdapterV2", () => {
               args: ["mcp"],
               env: { CUA: "1" },
             },
-            browser: {
-              transport: "stdio",
-              mode: "optional",
-              command: "obu",
-              args: ["mcp"],
-              env: {},
-            },
           },
         });
       }
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
-  it.effect("gives a code-mode thread its linking instructions as run_code ops", () =>
+  it.effect("gives a thread its linking instructions as run_code ops", () =>
     Effect.gen(function* () {
       yield* (yield* McpProviderSessions.McpProviderSessions).set({
         environmentId: EnvironmentId.make("test-environment"),
@@ -444,7 +436,6 @@ describe("MuseAdapterV2", () => {
         endpoint: "http://127.0.0.1:43210/mcp",
         authorizationHeader: "Bearer thread-scoped-test-token",
         browserToolsAvailable: true,
-        capabilities: new Set(["code-mode"]),
       });
       const fake = yield* makeFakeMuse();
       fake.host.initializeResult.grantedCapabilities.push("sessionMcp");

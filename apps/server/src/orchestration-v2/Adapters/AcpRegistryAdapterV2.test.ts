@@ -1586,7 +1586,6 @@ describe("AcpRegistryAdapterV2", () => {
           endpoint,
           browserToolsAvailable: false,
           computerMcpServer: { command: "cua-driver", args: ["mcp"], env: { CUA: "1" } },
-          browserMcpServer: { command: "obu", args: ["mcp"], env: {} },
           // The user's servers reach scripts through code mode's hub, never the agent.
           tools: {
             servers: ["linear", "browser"].map((name) => ({
@@ -1671,7 +1670,6 @@ describe("AcpRegistryAdapterV2", () => {
         args: ["mcp"],
         env: [{ name: "CUA", value: "1" }],
       };
-      const browser = { name: "browser", command: "obu", args: ["mcp"], env: [] };
       const http = (authorization: string) => [
         {
           type: "http",
@@ -1680,7 +1678,6 @@ describe("AcpRegistryAdapterV2", () => {
           headers: [{ name: "Authorization", value: authorization }],
         },
         computer,
-        browser,
       ];
       const stdio = (authorization: string) => [
         {
@@ -1694,14 +1691,13 @@ describe("AcpRegistryAdapterV2", () => {
           ],
         },
         computer,
-        browser,
       ];
 
       assert.deepEqual(
         yield* sessionMcpServers({ agentId: "github-copilot-cli" }, { ONICODE_ACP_MCP_HTTP: "1" }),
         { new: http("Bearer opened-token"), load: http("Bearer rotated-token") },
       );
-      const acp = [{ type: "acp", name: "onicode", serverId: "onicode" }, computer, browser];
+      const acp = [{ type: "acp", name: "onicode", serverId: "onicode" }, computer];
       assert.deepEqual(
         yield* sessionMcpServers(
           { agentId: "github-copilot-cli" },
@@ -1855,7 +1851,7 @@ describe("AcpRegistryAdapterV2", () => {
               ordinal === 1
                 ? oniAcpPromptWithInstructions({
                     prompt: "test prompt",
-                    state: { interactionMode: "default", hasOniMcp: false, hasDeviceTools: false },
+                    state: { interactionMode: "default", hasOniMcp: false },
                   })
                 : "test prompt",
           },
