@@ -42,6 +42,9 @@ export class PublicAccess extends Context.Service<
     readonly webhookOrigins: Stream.Stream<string | null>;
     readonly changes: Stream.Stream<PublicAccessStatus>;
     readonly set: (status: PublicAccessStatus) => Effect.Effect<void>;
+    /** The loopback port Funnel forwards to, while that listener is open, else null. */
+    readonly listenerPort: () => number | null;
+    readonly setListenerPort: (port: number | null) => Effect.Effect<void>;
   }
 >()("onicode/publicAccess/PublicAccess") {}
 
@@ -111,6 +114,7 @@ export const layer = Layer.effect(
     const settings = yield* ServerSettings.ServerSettingsService;
     const policy = yield* ManagedPolicy.ManagedPolicy;
     const ref = yield* SubscriptionRef.make<PublicAccessStatus>({ _tag: "off" });
+    let listenerPort: number | null = null;
     const status = SubscriptionRef.get(ref);
     const origin = Effect.map(status, (current) => (current._tag === "on" ? current.origin : null));
     const webhookOrigin = Effect.all([origin, settings.getSettings]).pipe(
@@ -134,6 +138,10 @@ export const layer = Layer.effect(
       changes: SubscriptionRef.changes(ref),
       set: Effect.fn("PublicAccess.set")(function* (next: PublicAccessStatus) {
         yield* SubscriptionRef.set(ref, next);
+      }),
+      listenerPort: () => listenerPort,
+      setListenerPort: Effect.fn("PublicAccess.setListenerPort")(function* (port: number | null) {
+        listenerPort = port;
       }),
     });
   }),
@@ -201,6 +209,11 @@ const expose = Effect.fn("PublicAccess.expose")(function* <E, R>(app: PublicApp<
     return yield* new PublicAccessUnavailable({ reason: "unknown" });
   }
   const localPort = address.port;
+  // Code mode's fetch refuses it as the server's own, like the Funnel origin in front of it.
+  const access = yield* PublicAccess;
+  yield* Effect.acquireRelease(access.setListenerPort(localPort), () =>
+    access.setListenerPort(null),
+  );
   const target = (port: number): TailscaleFunnelTarget => ({
     localHost: LOCAL_HOST,
     localPort: port,

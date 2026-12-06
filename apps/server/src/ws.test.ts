@@ -1101,7 +1101,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(IssueService.IssueService)({}),
   Layer.mock(ThreadIssueService.ThreadIssueService)({}),
   Layer.mock(IssueTrackerConnections.IssueTrackerConnections)({}),
-  Layer.mock(PublicAccess.PublicAccess)({}),
+  Layer.mock(PublicAccess.PublicAccess)({ listenerPort: () => null }),
   Layer.mock(McpOAuth.McpOAuth)({}),
   Layer.mock(PullRequestSyncReactor.PullRequestSyncReactor)({}),
   Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),

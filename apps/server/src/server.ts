@@ -657,7 +657,10 @@ const layerTaskFolders = TaskFolders.layer.pipe(
 );
 
 // One shared value: a second build would hold its own status and never see Funnel come on.
-const layerPublicAccessState = PublicAccess.layer.pipe(Layer.provide(ManagedPolicy.layer));
+// Memoized: the server's public listener and code mode's fetch see one instance.
+const layerPublicAccessState = PublicAccess.layer.pipe(
+  Layer.provide(Layer.mergeAll(ManagedPolicy.layer, layerServerSettings)),
+);
 
 const layerScheduledTaskWebhookOrigin = Layer.mergeAll(
   Layer.effect(
@@ -1400,7 +1403,7 @@ const layerMakeServer = Layer.unwrap(
       Layer.provideMerge(
         UpstreamMcpPool.layer.pipe(
           Layer.provideMerge(UpstreamMcpTypings.layer),
-          Layer.provide(SafeHttpFetch.layer),
+          Layer.provide(SafeHttpFetch.layer.pipe(Layer.provide(layerPublicAccessState))),
         ),
       ),
       // One gateway for the sessions that route through it and the /mcp/up route that serves them.

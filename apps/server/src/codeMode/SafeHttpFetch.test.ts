@@ -11,12 +11,17 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as HttpClient from "effect/http/HttpClient";
+import * as Stream from "effect/Stream";
+import * as Layer from "effect/Layer";
 
+import { PublicAccess } from "../publicAccess/PublicAccess.ts";
 import {
   isLoopbackLiteralHost,
+  layer as safeHttpFetchLayer,
   make,
   makeNodeTransport,
   type ResolveHost,
+  SafeHttpFetch,
   type SafeHttpTransport,
   type TransportResponse,
 } from "./SafeHttpFetch.ts";
@@ -710,6 +715,31 @@ describe("SafeHttpFetch over real loopback sockets", () => {
           Effect.flatMap((response) => response.text),
         );
         expect(text).toBe("streamed");
+      }),
+    ),
+  );
+
+  it.live("refuses the loopback listener Funnel forwards to", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const listener = yield* listen((_request, response) => response.end("public"));
+        const publicAccess = Layer.succeed(
+          PublicAccess,
+          PublicAccess.of({
+            origin: Effect.succeed(null),
+            webhookOrigin: Effect.succeed(null),
+            webhookOrigins: Stream.empty,
+            changes: Stream.empty,
+            set: () => Effect.void,
+            listenerPort: () => listener.port,
+            setListenerPort: () => Effect.void,
+          }),
+        );
+        const safe = yield* SafeHttpFetch.pipe(
+          Effect.provide(safeHttpFetchLayer.pipe(Layer.provide(publicAccess))),
+        );
+        const exit = yield* Effect.exit(safe.fetch(get(`http://127.0.0.1:${listener.port}/`)));
+        expect(failureReason(exit)).toBe("fetch_own_server");
       }),
     ),
   );

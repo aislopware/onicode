@@ -193,6 +193,7 @@ describe("oni.fetch", () => {
     const net = network(() => Effect.succeed(""));
     const funnel = Layer.mock(PublicAccess)({
       origin: Effect.succeed("https://node.tail1234.ts.net"),
+      listenerPort: () => null,
     });
     return Effect.gen(function* () {
       const runs = yield* FetchOpRuns.makeRuns;

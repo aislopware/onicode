@@ -30,6 +30,7 @@ import {
   isGloballyRoutable,
   isPrivateOrTailnetAddress,
 } from "../mcp/McpWebhookTransport.ts";
+import { PublicAccess } from "../publicAccess/PublicAccess.ts";
 import { ServerConfig } from "../config.ts";
 
 const FETCH_TIMEOUT_MS = 120_000;
@@ -803,6 +804,7 @@ export const layer = Layer.effect(
           NetAddress.isInetAddress(httpServer.address) ? [httpServer.address.port] : [],
       }),
     ];
+    const publicAccess = yield* PublicAccess;
     const node = yield* Effect.acquireRelease(Effect.sync(makeNodeTransport), (value) =>
       Effect.sync(value.close),
     );
@@ -814,7 +816,10 @@ export const layer = Layer.effect(
     });
     return make({
       transport: node.transport,
-      ownPorts: () => ownPorts,
+      ownPorts: () => {
+        const listener = publicAccess.listenerPort();
+        return listener === null ? ownPorts : [...ownPorts, listener];
+      },
       servePorts: () => servePorts,
     });
   }),
