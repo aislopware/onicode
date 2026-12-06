@@ -25,6 +25,18 @@ const CODE_MODE_OPS = {
 const CODE_MODE_TOOL_RULE = `- Code mode: call the \`oni.*\` ops below in a \`run_code\` script, as its index lists them; names without \`oni.\` are direct tools. A direct Onicode tool name you meet elsewhere, such as a note's \`task_status\`, means its \`oni.*\` op (\`oni.tasks.status\`).
 `;
 
+const BROWSER_USE_RULES = `It is not the user's own browser: when they name theirs or another tool for a task, use what they named.`;
+const BROWSER_WHEN_RULES = `Never use your browser unasked to verify or show your own edit. Use it when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat browser calls from an earlier turn. Public pages: web fetch or search, unless browser work was asked (then the browser only, no web fetch) or a page you must read comes back blocked or empty. Close a tab you opened before you reply, unless the user asked for it or uses it.`;
+const ownBrowserExceptions = (calls: string) =>
+  `The project's own tests and scripts, a debug port the task names, and a browser the user or their instructions tell you to use for the task are not that. If two ${calls} calls fail on one step, quote the error; another browser is then allowed.`;
+
+const DIRECT_BROWSER_RULES = `- Your browser is Onicode's, a tab of your own that the user can watch: the \`browser\` tools (\`act\`, \`see\`, \`vision\`) when you have them, else \`preview_*\`. Recording is \`preview_recording_*\` either way, of a Browser panel tab. ${BROWSER_USE_RULES} If the \`browser\` tools' instructions describe a different browser, go by them. ${BROWSER_WHEN_RULES}
+- With the \`browser\` tools, never start a browser of your own (Chrome, a headless shell, Playwright, Puppeteer) or attach to one over a debug port to read a page or take a screenshot: \`vision\` saves the image to \`path\`, at a \`size\`, of the \`full\` page. ${ownBrowserExceptions("\`browser\`")}`;
+
+/** Code mode drives the browser from \`run_code\`; the direct \`browser\` tools stay only where it cannot. */
+const CODE_MODE_BROWSER_RULES = `- Your browser is Onicode's, a tab of your own that the user can watch: \`browser.*\` in \`run_code\`. If a script says it is not available in this thread, the \`browser\` tools (\`act\`, \`see\`, \`vision\`) when you have them, else \`oni.preview.*\`. Recording is \`oni.preview.startRecording\` and \`oni.preview.stopRecording\` either way, of a Browser panel tab. ${BROWSER_USE_RULES} \`browser.info()\` says which browser it drives; go by its note. ${BROWSER_WHEN_RULES}
+- With \`browser.*\`, never start a browser of your own (Chrome, a headless shell, Playwright, Puppeteer) or attach to one over a debug port to read a page or take a screenshot: \`browser.obu.vision\` takes one at a \`size\`, of the \`full\` page, as an image to \`image()\`; to keep it as a file, write \`oni.images.bytes\` with \`oni.fs.write\`. ${ownBrowserExceptions("browser")}`;
+
 // Codex truncates entries over 4,000 bytes; keep each section self-contained and below that limit.
 export const onicodeOrchestrationSections = (
   nativeSubagents = true,
@@ -56,8 +68,7 @@ ${codeMode ? CODE_MODE_TOOL_RULE : ""}- ${
     `### Visuals and preview
 
 - Answer data with a trend or comparison with a chart and show any visual the user asks for here: pass an HTML file path or inline HTML to \`${t("html_preview")}\`, then \`${t("html_render")}\`. A screenshot on disk or a text description doesn't show it. Never start a server for it. Page tools write only on user request. Never use them to show results. Asked for an image to post, send or use elsewhere: a \`.png\` file and its path, never \`${t("html_render")}\`.
-- Your browser is Onicode's, a tab of your own that the user can watch: the \`browser\` tools (\`act\`, \`see\`, \`vision\`) when you have them, else \`preview_*\`. Recording is \`preview_recording_*\` either way, of a Browser panel tab. It is not the user's own browser: when they name theirs or another tool for a task, use what they named. If the \`browser\` tools' instructions describe a different browser, go by them. Never use your browser unasked to verify or show your own edit. Use it when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat browser calls from an earlier turn. Public pages: web fetch or search, unless browser work was asked (then the browser only, no web fetch) or a page you must read comes back blocked or empty. Close a tab you opened before you reply, unless the user asked for it or uses it.
-- With the \`browser\` tools, never start a browser of your own (Chrome, a headless shell, Playwright, Puppeteer) or attach to one over a debug port to read a page or take a screenshot: \`vision\` saves the image to \`path\`, at a \`size\`, of the \`full\` page. The project's own tests and scripts, a debug port the task names, and a browser the user or their instructions tell you to use for the task are not that. If two \`browser\` calls fail on one step, quote the error; another browser is then allowed.`,
+${codeMode ? CODE_MODE_BROWSER_RULES : DIRECT_BROWSER_RULES}`,
   ];
 };
 

@@ -47,8 +47,13 @@ describe("code mode withholding", () => {
   });
 
   it("leaves code-mode instructions naming only ops and the tools a code-mode thread lists", () => {
-    const withheld = [...CODE_MODE_COVERED_TOOLS].filter((tool) =>
-      isWithheldForCodeMode(CODE_MODE, tool),
+    // Covered, not only withheld: a group still listed beside its ops is named by its ops.
+    const directOnly = new Set(
+      CODE_MODE_OP_CATALOGUE.filter((op) => op.directOnly).map((op) => op.tool),
+    );
+    // Built-in ops have no direct tool; their `tool` is the op's own dotted name.
+    const covered = [...CODE_MODE_COVERED_TOOLS].filter(
+      (tool) => !tool.includes(".") && !directOnly.has(tool),
     );
     const ops = CODE_MODE_OP_CATALOGUE.map((op) => op.op);
     const texts = {
@@ -67,10 +72,16 @@ describe("code mode withholding", () => {
     for (const [name, text] of Object.entries(texts)) {
       // Only the rule that maps a direct name met elsewhere to its op names one.
       expect(
-        withheld.filter((tool) => new RegExp(`\\b${tool}\\b`).test(text)),
+        covered.filter((tool) => new RegExp(`\\b${tool}\\b`).test(text)),
         name,
       ).toEqual(name === "pullRequestLinking" ? [] : ["task_status"]);
-      for (const [named] of text.matchAll(/\boni\.[\w.]*[\w*]/g)) {
+      for (const [, prefix] of text.matchAll(/\b([a-z]+_)\*/g)) {
+        expect(
+          covered.some((tool) => tool.startsWith(prefix!)),
+          `${name}: ${prefix}*`,
+        ).toBe(false);
+      }
+      for (const [named] of text.matchAll(/\b(?:oni|browser)\.[\w.]*[\w*]/g)) {
         const known = named.endsWith(".*")
           ? named === "oni.*" || ops.some((op) => op.startsWith(named.slice(0, -1)))
           : ops.includes(named);
