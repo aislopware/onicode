@@ -318,11 +318,12 @@ export function makeAntigravityAcpAdapterFlavor(
     (codeMode !== undefined && claimsRunCode(request));
   const claimsRead = (request: EffectAcpSchema.RequestPermissionRequest) =>
     request.toolCall.kind === "read" && antigravityReadPaths(request).length > 0;
-  /** Paths outside a thread's folders the person let agy read; they stay readable for the process. */
+  /** Paths outside a thread's folders the person let agy read; they stay readable for the session. */
   const approvedReads = new Map<ThreadId, Set<string>>();
-  /** Reads outside the thread's folders follow the runtime mode (deep2 decision 12). */
+  /** Reads outside the thread's folders follow the runtime mode (deep2 decision 12); Plan asks. */
   const readsAnywhere = (policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy) =>
-    policy.runtimeMode === "full-access" || policy.runtimeMode === "auto";
+    policy.interactionMode !== "plan" &&
+    (policy.runtimeMode === "full-access" || policy.runtimeMode === "auto");
   const otherThreadsDirs = () => {
     const roots = codeModeRoots(options.host.paths.stateDir);
     return [roots.spills, roots.media, roots.mcpDocs];
@@ -334,6 +335,7 @@ export function makeAntigravityAcpAdapterFlavor(
   }): Effect.Effect<OnicodePermissionDecision> => {
     const { threadId, policy, request } = input;
     const inside = antigravityReadDisposition(request, {
+      cwd: policy.cwd,
       threadId,
       readRoots: [
         ...antigravityClientFileRoots(policy.cwd, policy.workspace?.extraRoots ?? [], threadId),
@@ -343,9 +345,10 @@ export function makeAntigravityAcpAdapterFlavor(
     });
     if (inside === "deny") return Effect.succeed({ _tag: "Deny" });
     if (inside === "allow" || readsAnywhere(policy)) return Effect.succeed({ _tag: "Allow" });
-    const paths = antigravityReadPaths(request).filter(
-      (path): path is string => path !== undefined,
-    );
+    const named = antigravityReadPaths(request, policy.cwd);
+    const paths = named.filter((path): path is string => path !== undefined);
+    // A path Onicode can't resolve could be approved only by a name that isn't the file's.
+    if (paths.length < named.length) return Effect.succeed({ _tag: "Deny" });
     return Effect.succeed({
       _tag: "Ask",
       card: {
@@ -459,6 +462,15 @@ export function makeAntigravityAcpAdapterFlavor(
     function* (input: AcpAdapterV2RuntimeInput) {
       const scope = yield* Scope.fork(yield* Effect.scope);
       const spawnedAt = yield* Clock.currentTimeMillis;
+      // Approved reads last as long as this session.
+      const approved = new Set<string>();
+      approvedReads.set(input.threadId, approved);
+      yield* Scope.addFinalizer(
+        scope,
+        Effect.sync(() => {
+          if (approvedReads.get(input.threadId) === approved) approvedReads.delete(input.threadId);
+        }),
+      );
       let profileMcpChecked = profileDirectory === undefined;
       let stopProfileMcpWait: Deferred.Deferred<void> | undefined;
       const pluginRoute =
@@ -873,6 +885,7 @@ export function makeAntigravityAcpAdapterFlavor(
       }),
     permissionDisposition: (policy, request, { threadId }) =>
       antigravityPermissionDisposition(policy, request, {
+        cwd: policy.cwd,
         threadId,
         readRoots: antigravityClientFileRoots(
           policy.cwd,
@@ -884,9 +897,10 @@ export function makeAntigravityAcpAdapterFlavor(
     approvalOptions: antigravityApprovalOptions,
     claimsPermission: (request: EffectAcpSchema.RequestPermissionRequest) =>
       claimsRead(request) || claimsOnicodePermission(request),
-    // "Allow for this thread" would let every later push or script through unasked.
+    // "Allow for this thread" would let every later push or script through unasked, and an
+    // approved read covers only the paths it named.
     answerablePermissionOptions: (request: EffectAcpSchema.RequestPermissionRequest) =>
-      claimsOnicodePermission(request)
+      claimsRead(request) || claimsOnicodePermission(request)
         ? request.options.filter((option) => option.kind !== "allow_always")
         : request.options,
     onicodePermission: (input) =>

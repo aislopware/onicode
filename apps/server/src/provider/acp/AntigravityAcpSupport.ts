@@ -277,25 +277,33 @@ function antigravityOniMcpTool(
 
 /** Where an agy read request may reach without asking, and whose code-mode files are its own. */
 export interface AntigravityReadScope {
+  /** The session's folder, which a relative path is read from. */
+  readonly cwd?: string | null;
   readonly threadId: ThreadId;
   readonly readRoots: ReadonlyArray<string>;
   readonly stateDir: string;
 }
 
-/** Every path a read request names: its locations and agy's `rawInput.Path`, canonical. */
-export function antigravityReadPaths(request: EffectAcpSchema.RequestPermissionRequest) {
+/**
+ * Every path a read request names: its locations and agy's `rawInput.Path`, canonical, a relative
+ * one from `cwd`. Undefined for one that can't be resolved.
+ */
+export function antigravityReadPaths(
+  request: EffectAcpSchema.RequestPermissionRequest,
+  cwd?: string | null,
+) {
   const named = [
     ...(request.toolCall.locations ?? []).map((location) => location.path),
     unknownRecord(request.toolCall.rawInput)?.Path,
   ].filter((path): path is string => typeof path === "string" && path.length > 0);
-  return named.map((path) => acpCanonicalPathForContainment(path));
+  return named.map((path) => acpCanonicalPathForContainment(path, cwd ?? undefined));
 }
 
 export function antigravityReadDisposition(
   request: EffectAcpSchema.RequestPermissionRequest,
   scope: AntigravityReadScope,
 ): AcpPermissionDisposition | undefined {
-  const paths = antigravityReadPaths(request);
+  const paths = antigravityReadPaths(request, scope.cwd);
   if (paths.length === 0) return undefined;
   // Canonicalizing also normalizes the separators these joins use.
   const canonical = (paths: ReadonlyArray<string>) =>
