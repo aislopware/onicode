@@ -1004,13 +1004,15 @@ export const AntigravityDriver: ProviderDriver<
     onProfilePrepared = ensureTokenWatch();
     yield* ensureTokenWatch();
     const defaultModel = currentCatalog.pipe(Effect.map((catalog) => catalog?.defaultChatModel));
-    // A launcher with no version of its own keeps the session route. Resolving takes the managed
-    // runtime's lock, so a spawn and the reads around it share one answer.
+    // An external CLI is asked for its version; one that names none keeps the session route.
+    // Resolving takes the managed runtime's lock, so a spawn and the reads around it share one answer.
     const onicodeDelivery = yield* installation
       .resolve(settings.binaryPath, processEnvironment)
       .pipe(
-        Effect.map((executable): AcpOnicodeDelivery =>
-          antigravityServesPluginMcp(executable.version) ? "plugin" : "session",
+        Effect.flatMap(AntigravityInstallation.antigravityExecutableVersion),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.map((version): AcpOnicodeDelivery =>
+          antigravityServesPluginMcp(version) ? "plugin" : "session",
         ),
         Effect.orElseSucceed((): AcpOnicodeDelivery => "session"),
         Effect.cachedWithTTL("30 seconds"),

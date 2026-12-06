@@ -65,6 +65,11 @@ const completeFirstPromptOnCancel = process.env.ONICODE_ACP_COMPLETE_FIRST_PROMP
 const floodStderr = process.env.ONICODE_ACP_FLOOD_STDERR === "1";
 const hangPromptForever = process.env.ONICODE_ACP_HANG_PROMPT_FOREVER === "1";
 const agentVersion = process.env.ONICODE_ACP_AGENT_VERSION ?? "0.0.0";
+// Like the agy CLI, which Onicode asks for its version before choosing how to serve its tools.
+if (process.argv.includes("--version")) {
+  process.stdout.write(`${agentVersion}\n`);
+  process.exit(0);
+}
 const geminiApiKey = process.env.GEMINI_API_KEY;
 const idleError = process.env.ONICODE_ACP_IDLE_ERROR;
 const emitTrackedToolCallKindThenHang =

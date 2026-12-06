@@ -1063,6 +1063,35 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
       }),
   );
 
+  // The fake CLIs are POSIX shell scripts.
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "reads an external CLI's version from --version, and none from one that cannot say",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "oni-agy-version-" });
+        const cli = (name: string, body: string) =>
+          Effect.gen(function* () {
+            const executablePath = path.join(directory, name);
+            yield* fs.writeFileString(executablePath, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+            return {
+              executablePath,
+              source: "path" as const,
+              version: null,
+              managedVersionDirectory: null,
+            };
+          });
+        const version = AntigravityInstallation.antigravityExecutableVersion;
+        expect(yield* version(yield* cli("agy", "echo 1.5.25"))).toBe("1.5.25");
+        expect(yield* version(yield* cli("agy-quiet", "echo antigravity"))).toBeNull();
+        expect(yield* version(yield* cli("agy-broken", "echo 1.5.25; exit 2"))).toBeNull();
+        expect(yield* version({ ...(yield* cli("agy-managed", "exit 1")), version: "1.6.0" })).toBe(
+          "1.6.0",
+        );
+      }),
+  );
+
   // The mocked Linux PATH walk needs POSIX paths; Windows temp paths contain colons.
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     "honors explicit paths and reports invalid overrides without falling back",

@@ -11,7 +11,7 @@ import {
 } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@onicode/shared/nodeRuntime";
-import { resolveCommandPath } from "@onicode/shared/shell";
+import { resolveCommandPath, resolveSpawnCommand } from "@onicode/shared/shell";
 import * as Clock from "effect/Clock";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -121,6 +121,34 @@ export type AntigravityOutdatedBuild =
       readonly reason: "executable_replaced";
       readonly executablePath: string;
     };
+
+/**
+ * A managed release's version, else what an external CLI prints for `--version`; `null` when it
+ * prints none or does not answer within 5 s.
+ */
+export const antigravityExecutableVersion = Effect.fn("AntigravityInstallation.executableVersion")(
+  function* (executable: AntigravityExecutable) {
+    if (executable.version !== null) return executable.version;
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const resolved = yield* resolveSpawnCommand(executable.executablePath, ["--version"]);
+    // No stdin: a launcher that ignores `--version` and serves ACP reads EOF and exits.
+    const child = yield* spawner.spawn(
+      ChildProcess.make(resolved.command, resolved.args, {
+        shell: resolved.shell,
+        stdin: "ignore",
+        stderr: "ignore",
+      }),
+    );
+    const [output, exitCode] = yield* Effect.all(
+      [child.stdout.pipe(Stream.decodeText(), Stream.mkString), child.exitCode],
+      { concurrency: "unbounded" },
+    );
+    return exitCode === 0 ? (/\b(\d+\.\d+\.\d+)\b/.exec(output)?.[1] ?? null) : null;
+  },
+  Effect.scoped,
+  Effect.timeoutOrElse({ duration: "5 seconds", orElse: () => Effect.succeed(null) }),
+  Effect.orElseSucceed(() => null),
+);
 
 /**
  * Snapshot what `executable` points at on disk. Managed releases live in immutable
