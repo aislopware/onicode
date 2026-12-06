@@ -277,7 +277,6 @@ const make = Effect.gen(function* () {
       rules: entry.provider === "claude" ? rules.get(threadId) : "none",
       managedOnly: entry.provider === "claude" && rules.managedOnly(threadId),
       writesEnabled: CODE_MODE_WRITES_ENABLED,
-      fullAccess: entry.policy.runtimeMode === "full-access",
     });
     const approvalRequired = (data?: Record<string, unknown>) =>
       oniError("permission_denied", "The script needs approval before it runs.", {
@@ -343,8 +342,6 @@ const make = Effect.gen(function* () {
     const hooks = yield* scriptPushHooks(pushHooks, {
       manifest,
       threadId: entry.ctx.threadId,
-      fullAccess: entry.policy.runtimeMode === "full-access",
-      policy: entry.policy,
     });
     const missing = Object.entries(hooks).filter(
       ([cwd, cwdHooks]) => grant.approvedPushDigests[cwd] !== cwdHooks.digest,

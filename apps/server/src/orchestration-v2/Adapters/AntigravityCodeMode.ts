@@ -74,7 +74,6 @@ export const antigravityRunCodePermission = Effect.fn("AntigravityCodeMode.permi
     liveMode: (yield* codeMode.liveSessionMode(threadId)) ?? "default",
     rules: "none",
     writesEnabled: CODE_MODE_WRITES_ENABLED,
-    fullAccess: policy.runtimeMode === "full-access",
   });
   switch (decision._tag) {
     case "Reject":

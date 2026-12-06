@@ -102,7 +102,6 @@ const decideCall = Effect.fnUntraced(function* (codeMode: ClaudeCodeMode, call: 
     rules,
     managedOnly: codeMode.rules.managedOnly(call.threadId),
     writesEnabled: CODE_MODE_WRITES_ENABLED,
-    fullAccess: call.policy.runtimeMode === "full-access",
   });
   return { _tag: "Decided" as const, decision, rules };
 });

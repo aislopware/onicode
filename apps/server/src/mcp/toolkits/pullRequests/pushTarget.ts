@@ -2,6 +2,7 @@ import type {
   OrchestrationProjectShell,
   OrchestrationV2ThreadShell,
   ProviderApprovalPushHooks,
+  RuntimeMode,
   ThreadId,
 } from "@onicode/contracts";
 import * as Context from "effect/Context";
@@ -131,6 +132,16 @@ export const pushHooksQuestion = (
   return `Push ${branch} and run this repository's ${named} (contents ${key})?`;
 };
 
+/**
+ * Whether a thread's pushes run the repository's hooks unasked: only where its own commands run
+ * unasked, by the rule a worktree's commands follow. `pull_request_create` and a script's
+ * approval both use it, so a script never skips a question the direct call would ask.
+ */
+export const pushHooksRunUnasked = (
+  thread: Pick<OrchestrationV2ThreadShell, "linkOrigin" | "runtimeMode" | "interactionMode">,
+  maxRuntimeMode: RuntimeMode | undefined,
+) => TaskFolders.projectCommandsForAgent(thread.linkOrigin, thread, maxRuntimeMode) === "permitted";
+
 export interface PullRequestPushTargetShape {
   /**
    * Where `pull_request_create` pushes from for this thread, and what: the repository the thread
@@ -144,6 +155,8 @@ export interface PullRequestPushTargetShape {
     { readonly cwd: string; readonly branch: string; readonly fullAccess: boolean },
     PullRequestForgeError
   >;
+  /** `resolve`'s `fullAccess` alone; false for a thread that cannot be read. */
+  readonly runsHooksUnasked: (threadId: ThreadId) => Effect.Effect<boolean>;
 }
 
 /**
@@ -197,10 +210,15 @@ const make = Effect.gen(function* () {
         input.head ??
         (yield* gitCore.statusDetails(cwd).pipe(Effect.mapError(forgeFailure))).branch ??
         "HEAD";
-      const fullAccess =
-        TaskFolders.projectCommandsForAgent(thread.linkOrigin, thread, maxRuntimeMode) ===
-        "permitted";
-      return { cwd, branch, fullAccess };
+      return { cwd, branch, fullAccess: pushHooksRunUnasked(thread, maxRuntimeMode) };
+    }),
+    runsHooksUnasked: Effect.fn("PullRequests.pushHooksRunUnasked")(function* (threadId) {
+      const thread = yield* projections
+        .getThreadShell(threadId)
+        .pipe(Effect.orElseSucceed(() => null));
+      return (
+        thread !== null && thread.deletedAt === null && pushHooksRunUnasked(thread, maxRuntimeMode)
+      );
     }),
   });
 });

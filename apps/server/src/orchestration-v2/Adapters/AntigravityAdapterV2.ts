@@ -161,7 +161,7 @@ export interface AntigravityAdapterV2Options {
    * agy cancels every MCP elicitation unseen, so a direct `pull_request_create` asks about
    * the repository's push hooks on Onicode's own approval card, and the answer waits here.
    */
-  readonly pushTarget?: PullRequestPushTargetShape;
+  readonly pushTarget?: Pick<PullRequestPushTargetShape, "resolve">;
   readonly gitCore?: Pick<GitVcsDriver.GitVcsDriver["Service"], "pushHooks">;
   readonly codeModeGrants?: CodeModeGrants.CodeModeGrants["Service"];
   /** `"plugin"`: agy loads Onicode's server from the profile, as a plugin with a long call limit. */
@@ -193,7 +193,7 @@ const claimsPullRequestCreate = (request: EffectAcpSchema.RequestPermissionReque
 const pushHooksPermission = Effect.fn("AntigravityAdapterV2.pushHooksPermission")(function* (
   input: Parameters<NonNullable<AcpAdapterV2Flavor["onicodePermission"]>>[0],
   services: {
-    readonly pushTarget: PullRequestPushTargetShape;
+    readonly pushTarget: Pick<PullRequestPushTargetShape, "resolve">;
     readonly gitCore: Pick<GitVcsDriver.GitVcsDriver["Service"], "pushHooks">;
     readonly codeModeGrants: CodeModeGrants.CodeModeGrants["Service"];
   },

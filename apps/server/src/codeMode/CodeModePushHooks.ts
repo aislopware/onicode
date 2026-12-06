@@ -53,6 +53,8 @@ export class CodeModePushHooks extends Context.Service<
     readonly read: (
       targets: ReadonlyArray<CodeModePushTarget>,
     ) => Effect.Effect<Readonly<Record<string, CodeModeCwdPushHooks>>>;
+    /** Whether the thread's pushes run their hooks unasked, by `pull_request_create`'s rule. */
+    readonly runUnasked: (threadId: ThreadId) => Effect.Effect<boolean>;
   }
 >()("onicode/codeMode/CodeModePushHooks") {}
 
@@ -126,7 +128,11 @@ const make = Effect.gen(function* () {
     return Object.fromEntries(read.filter((entry) => entry !== undefined));
   });
 
-  return CodeModePushHooks.of({ resolveTargets, read });
+  return CodeModePushHooks.of({
+    resolveTargets,
+    read,
+    runUnasked: pushTarget.runsHooksUnasked,
+  });
 });
 
 export const layer = Layer.effect(CodeModePushHooks, make);

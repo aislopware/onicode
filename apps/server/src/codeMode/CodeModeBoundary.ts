@@ -97,7 +97,6 @@ export interface BoundaryInput {
   /** Claude reports that only managed settings apply: code mode adds no allow of its own. */
   readonly managedOnly?: boolean | undefined;
   readonly writesEnabled: boolean;
-  readonly fullAccess: boolean;
 }
 
 export interface BoundaryDecision {
@@ -134,21 +133,18 @@ export interface Expansion {
 }
 
 /**
- * §4.3: the hooks the script's pushes would run, by cwd, below Full access. A head that is not a
- * constant, or does not resolve, fails `push_target_unresolved`.
+ * §4.3: the hooks the script's pushes would run, by cwd, where `pull_request_create` would ask
+ * about them. A head that is not a constant, or does not resolve, fails `push_target_unresolved`.
  */
 export const scriptPushHooks = Effect.fnUntraced(function* (
   pushHooks: CodeModePushHooks["Service"],
   input: {
     readonly manifest: Pick<Manifest, "pushHeads">;
     readonly threadId: ThreadId;
-    readonly fullAccess: boolean;
-    readonly policy: Pick<ProviderAdapterV2RuntimePolicy, "interactionMode">;
   },
 ) {
-  // Full access runs the repository's hooks unasked, except in plan (`projectCommandsForAgent`).
-  const runsHooksUnasked = input.fullAccess && input.policy.interactionMode !== "plan";
-  if (input.manifest.pushHeads.length === 0 || runsHooksUnasked) return {};
+  if (input.manifest.pushHeads.length === 0) return {};
+  if (yield* pushHooks.runUnasked(input.threadId)) return {};
   const targets = yield* pushHooks.resolveTargets(input.manifest, input.threadId);
   return yield* pushHooks.read(targets);
 });
@@ -582,8 +578,6 @@ const make = Effect.gen(function* () {
     const hooks = yield* scriptPushHooks(pushHooks, {
       manifest,
       threadId: input.threadId,
-      fullAccess: input.fullAccess,
-      policy: input.policy,
     }).pipe(Effect.result);
     if (hooks._tag === "Failure") return reject(hooks.failure);
     if (Object.keys(hooks.success).length === 0) return decided;
