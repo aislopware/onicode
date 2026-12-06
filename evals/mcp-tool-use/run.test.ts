@@ -32,6 +32,7 @@ import {
   normalizeToolName,
   pastedText,
   type SampleRun,
+  settle,
   shellOutput,
   namedPathsLine,
   shellRequest,
@@ -1350,6 +1351,13 @@ it("links a PR a shell command created, as Onicode does, but not one it only rea
     base,
   );
   assert.deepEqual([...sample.linked], ["https://github.com/acme/app/pull/124"]);
+});
+
+it("records an MCP tool's text blocks from Claude Code as their text", () => {
+  const call: Parameters<typeof settle>[0] = { step: 0, tool: "request_secret", input: {} };
+  const text = '{"status":"saved","files":{"token":"/f"}}';
+  settle(call, { type: "tool_result", tool_use_id: "t", content: [{ type: "text", text }] });
+  assert.equal(call.output, text);
 });
 
 it("reads the tool output from the simulator's JSON reply", () => {

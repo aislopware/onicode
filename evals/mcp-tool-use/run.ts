@@ -3225,10 +3225,19 @@ export const recordedCall = (step: number, use: typeof ToolUse.Type): Call => {
 };
 
 /** Records on a call what the agent saw, so graders can count failed attempts. */
+// Claude Code returns an MCP tool's text blocks as they came; graders read the text.
+const blocksText = (content: unknown) =>
+  Array.isArray(content) &&
+  content.every(
+    (block) => isRecord(block) && block.type === "text" && typeof block.text === "string",
+  )
+    ? content.map((block) => String(block.text)).join("\n")
+    : valueText(content);
+
 export const settle = (call: Call | undefined, result: Block) => {
   if (call !== undefined) {
     call.failed = result.is_error === true;
-    call.output = valueText(result.content);
+    call.output = blocksText(result.content);
   }
   return result;
 };
