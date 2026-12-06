@@ -13638,5 +13638,41 @@
   "dacd97801a2d6395": ["Onicode가 ", ["providers"], "에 전달"],
   "09f8dba209f5cad4": [["providers"], "은(는) 같은 이름의 자체 스킬을 사용"],
   "d4081e645779171e": ["스위치가 ", ["providers"], "에는 적용되지 않음"],
-  "bfcb7c67650df822": "에이전트가 MCP 서버를 통해 읽습니다."
+  "bfcb7c67650df822": "에이전트가 MCP 서버를 통해 읽습니다.",
+  "de7f446026fe37da": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["스킬 ", ["count"], "개"]
+      }
+    ]
+  ],
+  "d83dc11e56879805": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["MCP 서버 ", ["count"], "개"]
+      }
+    ]
+  ],
+  "7f61c5bba14d425d": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["규칙 ", ["count"], "개"]
+      }
+    ]
+  ],
+  "d3e96d5011c63305": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["파일 ", ["count"], "개, ", ["size"]]
+      }
+    ]
+  ]
 }

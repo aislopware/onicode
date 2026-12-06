@@ -13716,5 +13716,41 @@
   "dacd97801a2d6395": ["Onicode が ", ["providers"], " に渡します"],
   "09f8dba209f5cad4": [["providers"], " は同名の独自スキルを使います"],
   "d4081e645779171e": ["スイッチは ", ["providers"], " に反映されません"],
-  "bfcb7c67650df822": "エージェントは MCP サーバー経由で読み込みます。"
+  "bfcb7c67650df822": "エージェントは MCP サーバー経由で読み込みます。",
+  "de7f446026fe37da": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["スキル ", ["count"], " 件"]
+      }
+    ]
+  ],
+  "d83dc11e56879805": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["MCP サーバー ", ["count"], " 件"]
+      }
+    ]
+  ],
+  "7f61c5bba14d425d": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["ルール ", ["count"], " 件"]
+      }
+    ]
+  ],
+  "d3e96d5011c63305": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " ファイル、", ["size"]]
+      }
+    ]
+  ]
 }

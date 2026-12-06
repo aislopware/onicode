@@ -591,7 +591,11 @@ function AddSkillForm({
     if (result._tag === "Failure") setFailure(formatEnvironmentQueryError(result.cause, m));
     else setHits(result.value.skills);
   };
-  const invalidRename = Object.values(rename).some((slug) => !SKILL_SLUG_PATTERN.test(slug));
+  // An unchecked skill's field is hidden, so only chosen skills' new names count.
+  const chosenRename = Object.fromEntries(
+    Object.entries(rename).filter(([name]) => chosen.has(name)),
+  );
+  const invalidRename = Object.values(chosenRename).some((slug) => !SKILL_SLUG_PATTERN.test(slug));
   const submit = async () => {
     if (preview === null || chosen.size === 0 || invalidRename) return;
     setBusy(true);
@@ -601,7 +605,7 @@ function AddSkillForm({
       input: {
         token: preview.token,
         skills: [...chosen],
-        ...(Object.keys(rename).length === 0 ? {} : { rename }),
+        ...(Object.keys(chosenRename).length === 0 ? {} : { rename: chosenRename }),
       },
     });
     setBusy(false);

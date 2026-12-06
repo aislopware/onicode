@@ -11,6 +11,8 @@ import {
   type PluginUserConfigInput,
   type PluginUserConfigValue,
 } from "@onicode/contracts";
+import { mFallback, msg, part, plural } from "gt-i18n";
+import type { M, Msg } from "gt-i18n";
 
 /** The provider columns an install review shows, in order. */
 export const PLUGIN_PROVIDER_GROUPS: ReadonlyArray<PluginProviderGroup> = [
@@ -151,4 +153,40 @@ export function pluginNativeAttention(
   list: PluginList | undefined,
 ): ReadonlyArray<PluginNativeEntry> {
   return (list?.native ?? []).filter((entry) => entry.state !== "imported");
+}
+
+/** What a plugin brings, counted: "2 skills, 1 command, hooks"; empty when it brings nothing. */
+export function pluginSurfaceSummary(surfaces: PluginSurfaces, resolve: M = mFallback): string {
+  const counted = (total: number, message: (count: number) => Msg): string | null =>
+    total > 0 ? resolve(message(total)) : null;
+  return [
+    counted(
+      surfaces.skills.length,
+      (count) =>
+        msg`${plural({ count }, { one: part`${{ count }} skill`, other: part`${{ count }} skills` })}`,
+    ),
+    counted(
+      surfaces.commands.length,
+      (count) =>
+        msg`${plural({ count }, { one: part`${{ count }} command`, other: part`${{ count }} commands` })}`,
+    ),
+    counted(
+      surfaces.agents.length,
+      (count) =>
+        msg`${plural({ count }, { one: part`${{ count }} subagent`, other: part`${{ count }} subagents` })}`,
+    ),
+    counted(
+      surfaces.mcpServers.length,
+      (count) =>
+        msg`${plural({ count }, { one: part`${{ count }} MCP server`, other: part`${{ count }} MCP servers` })}`,
+    ),
+    counted(
+      surfaces.rules.length,
+      (count) =>
+        msg`${plural({ count }, { one: part`${{ count }} rule`, other: part`${{ count }} rules` })}`,
+    ),
+    surfaces.hooks === null ? null : resolve(msg("hooks")),
+  ]
+    .filter((entry) => entry !== null)
+    .join(", ");
 }

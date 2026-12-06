@@ -23355,5 +23355,45 @@
   "98bace0bf7a85364": "Importer une skill",
   "5de22ee4da948a07": "Activer ou désactiver une skill",
   "cbe55120fb4a289d": "Le serveur de cet environnement est antérieur aux skills",
-  "e412064c312c873e": "Mettez-le à jour pour gérer les skills ici."
+  "e412064c312c873e": "Mettez-le à jour pour gérer les skills ici.",
+  "de7f446026fe37da": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " skill"],
+        "other": [["count"], " skills"]
+      }
+    ]
+  ],
+  "d83dc11e56879805": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " serveur MCP"],
+        "other": [["count"], " serveurs MCP"]
+      }
+    ]
+  ],
+  "7f61c5bba14d425d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " règle"],
+        "other": [["count"], " règles"]
+      }
+    ]
+  ],
+  "d3e96d5011c63305": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fichier, ", ["size"]],
+        "other": [["count"], " fichiers, ", ["size"]]
+      }
+    ]
+  ]
 }

@@ -14537,5 +14537,45 @@
   "dacd97801a2d6395": ["Onicode le fournit à ", ["providers"]],
   "09f8dba209f5cad4": [["providers"], " utilisent leur propre skill de ce nom"],
   "d4081e645779171e": ["Le bouton ne s'applique pas à ", ["providers"]],
-  "bfcb7c67650df822": "Les agents le lisent via le serveur MCP."
+  "bfcb7c67650df822": "Les agents le lisent via le serveur MCP.",
+  "de7f446026fe37da": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " skill"],
+        "other": [["count"], " skills"]
+      }
+    ]
+  ],
+  "d83dc11e56879805": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " serveur MCP"],
+        "other": [["count"], " serveurs MCP"]
+      }
+    ]
+  ],
+  "7f61c5bba14d425d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " règle"],
+        "other": [["count"], " règles"]
+      }
+    ]
+  ],
+  "d3e96d5011c63305": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fichier, ", ["size"]],
+        "other": [["count"], " fichiers, ", ["size"]]
+      }
+    ]
+  ]
 }

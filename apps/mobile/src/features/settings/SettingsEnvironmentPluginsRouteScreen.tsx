@@ -9,6 +9,7 @@ import {
   pluginConfigMissing,
   pluginDeliveryRows,
   pluginNativeAttention,
+  pluginSurfaceSummary,
   pluginSourceFromInput,
   type PluginSourceProblem,
 } from "@onicode/client-runtime/plugins";
@@ -28,7 +29,7 @@ import type {
   PluginUserConfigValue,
 } from "@onicode/contracts";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { msg, T, useGT, useMessages } from "gt-react-native";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react-native";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -431,6 +432,7 @@ function PluginDetail({
     );
   }
 
+  const surfaceSummary = pluginSurfaceSummary(plugin.surfaces, m);
   return (
     <>
       <SettingsSection
@@ -443,7 +445,7 @@ function PluginDetail({
         <ListToggleRow
           icon="bolt.circle"
           label={gt`Use this plugin`}
-          description={pluginParts(plugin, gt)}
+          description={surfaceSummary === "" ? undefined : surfaceSummary}
           value={plugin.enabled}
           disabled={!canManage || busy !== null}
           onValueChange={(enabled) => void toggle(enabled)}
@@ -497,19 +499,6 @@ function PluginDetail({
       )}
     </>
   );
-}
-
-function pluginParts(plugin: PluginSummary, gt: ReturnType<typeof useGT>): string | undefined {
-  const { surfaces } = plugin;
-  const parts = [
-    surfaces.skills.length > 0 && gt`${{ count: surfaces.skills.length }} skills`,
-    surfaces.commands.length > 0 && gt`${{ count: surfaces.commands.length }} commands`,
-    surfaces.agents.length > 0 && gt`${{ count: surfaces.agents.length }} subagents`,
-    surfaces.mcpServers.length > 0 && gt`${{ count: surfaces.mcpServers.length }} MCP servers`,
-    surfaces.rules.length > 0 && gt`${{ count: surfaces.rules.length }} rules`,
-    surfaces.hooks !== null && gt`hooks`,
-  ].filter((part): part is string => typeof part === "string");
-  return parts.length === 0 ? undefined : parts.join(", ");
 }
 
 /**
@@ -789,7 +778,7 @@ function PluginReviewForm({
       )}
       <PluginDeliveryList inspection={inspection} />
       <SettingsSection
-        title={gt`${{ count: inspection.fileCount }} files, ${{ size: formatBytes(inspection.totalBytes, locale, m) }}`}
+        title={gt`${plural({ count: inspection.fileCount }, { one: part`${{ count: inspection.fileCount }} file, ${{ size: formatBytes(inspection.totalBytes, locale, m) }}`, other: part`${{ count: inspection.fileCount }} files, ${{ size: formatBytes(inspection.totalBytes, locale, m) }}` })}`}
       >
         {inspection.files.slice(0, 200).map((file) => (
           <Text

@@ -23132,5 +23132,45 @@
   "98bace0bf7a85364": "Importera en skill",
   "5de22ee4da948a07": "Slå på eller av en skill",
   "cbe55120fb4a289d": "Den här miljöns server är äldre än skills",
-  "e412064c312c873e": "Uppdatera den för att hantera skills här."
+  "e412064c312c873e": "Uppdatera den för att hantera skills här.",
+  "de7f446026fe37da": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " färdighet"],
+        "other": [["count"], " färdigheter"]
+      }
+    ]
+  ],
+  "d83dc11e56879805": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " MCP-server"],
+        "other": [["count"], " MCP-servrar"]
+      }
+    ]
+  ],
+  "7f61c5bba14d425d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " regel"],
+        "other": [["count"], " regler"]
+      }
+    ]
+  ],
+  "d3e96d5011c63305": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fil, ", ["size"]],
+        "other": [["count"], " filer, ", ["size"]]
+      }
+    ]
+  ]
 }

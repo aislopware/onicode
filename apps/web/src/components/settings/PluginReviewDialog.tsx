@@ -18,8 +18,8 @@ import {
   pluginSourceFromInput,
   type PluginSourceProblem,
 } from "@onicode/client-runtime/plugins";
-import { T, useGT, useMessages } from "gt-react";
-import { type ReactNode, useId, useRef, useState } from "react";
+import { T, useGT, useMessages, plural, part } from "gt-react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { formatEnvironmentQueryError } from "../../state/query";
@@ -129,13 +129,8 @@ export function usePluginDialog(environmentId: EnvironmentId) {
     <Dialog
       open={session !== null}
       onOpenChange={(next) => {
-        if (next || session === null) return;
-        // Closing a review drops the copy fetched for it.
-        if (session.mode.kind === "update" && session.mode.check.kind === "ready") {
-          const { stagingId } = session.mode.check.inspection;
-          void discard({ environmentId, input: { stagingId } });
-        }
-        close(session.id);
+        // A review drops its fetched copy when it unmounts unconfirmed.
+        if (!next && session !== null) close(session.id);
       }}
     >
       <DialogPopup className="max-w-2xl">{body}</DialogPopup>
@@ -338,6 +333,16 @@ function PluginReviewStep({
     reportFailure: false,
   });
   const discard = useAtomCommand(serverEnvironment.discardPluginReview, { reportFailure: false });
+  // Escape, the backdrop and Cancel all leave the fetched copy behind unless it was used.
+  const used = useRef(false);
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- drops the server's staged copy when the review closes unconfirmed.
+  useEffect(
+    () => () => {
+      if (!used.current) void discard({ environmentId, input: { stagingId: inspection.stagingId } });
+    },
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- runs once, on unmount; the command is a fresh closure each render.
+    [],
+  );
   const [draft, setDraft] = useState<PluginConfigDraft>(() =>
     pluginConfigDraft(inspection.userConfigFields),
   );
@@ -348,10 +353,7 @@ function PluginReviewStep({
   const missing =
     adding && attempted ? pluginConfigMissing(inspection.userConfigFields, draft) : [];
 
-  const cancel = () => {
-    void discard({ environmentId, input: { stagingId: inspection.stagingId } });
-    onClose();
-  };
+  const cancel = () => onClose();
 
   const confirm = async () => {
     setAttempted(true);
@@ -375,6 +377,7 @@ function PluginReviewStep({
       setFailure(formatEnvironmentQueryError(result.cause, m));
       return;
     }
+    used.current = true;
     onClose();
     toastManager.add({
       type: "success",
@@ -514,7 +517,7 @@ function PluginReview({ inspection }: { readonly inspection: PluginInspection })
       <PluginDeliveryTable inspection={inspection} />
       <details className="group">
         <summary className="cursor-pointer text-muted-foreground">
-          {gt`${{ count: inspection.fileCount }} files, ${{ size: formatBytes(inspection.totalBytes, locale, m) }}`}
+          {gt`${plural({ count: inspection.fileCount }, { one: part`${{ count: inspection.fileCount }} file, ${{ size: formatBytes(inspection.totalBytes, locale, m) }}`, other: part`${{ count: inspection.fileCount }} files, ${{ size: formatBytes(inspection.totalBytes, locale, m) }}` })}`}
         </summary>
         <ul className="mt-2 grid max-h-48 gap-0.5 overflow-y-auto rounded-md border p-2 font-mono text-xs">
           {inspection.files.map((file) => (
