@@ -204,7 +204,7 @@ Read the matching doc before changing code in that area; code review enforces th
 - Auth, MCP, tailnet identity, assets: `04_environment-auth.md`, `SECURITY.md`. Remote routes, peer links, previews, remote desktop: `05_remote.md`. Server updates: `07_server-updates.md`. Client connection runtime: `09_connection-runtime.md`.
 - Web UI and React Compiler: `10_web-ui.md`. Mobile: `11_mobile-layout.md`, `12_mobile-navigation.md`, `13_mobile-development.md`. Translations: `14_i18n.md`.
 - Tests: `15_testing.md`, `docs/operations/scenarios.md`. Performance: `16_performance-regressions.md`. Scripts: `17_scripts.md`.
-- Push notifications: `push-notifications.md`, `docs/operations/push-gateway.md`. Browser use: `browser-use.md`. Computer use: `computer-use.md`.
+- Push notifications: `push-notifications.md`, `docs/operations/push-gateway.md`. Browser use: `browser-use.md`. Computer use: `computer-use.md`. Code mode: `code-mode.md`.
 
 ## Taste
 
