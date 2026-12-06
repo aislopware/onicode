@@ -11,6 +11,7 @@ import * as CodeModeSpills from "../CodeModeSpills.ts";
 import { testExecContext, testScope } from "../codeModeTestkit.ts";
 import * as CodeModeVmRunner from "../CodeModeVmRunner.ts";
 import { ClaudeRuleCache } from "../../orchestration-v2/Adapters/ClaudeRuleCache.ts";
+import { PublicAccess } from "../../publicAccess/PublicAccess.ts";
 import { SafeHttpFetch, type SafeFetchInput } from "../SafeHttpFetch.ts";
 import * as FetchOpRuns from "./fetchOpRuns.ts";
 import { FETCH_OPS } from "./fetchOps.ts";
@@ -186,6 +187,25 @@ describe("oni.fetch", () => {
       assert.isFalse(admits?.(new URL("https://blocked.example/")));
       assert.isFalse(admits?.(new URL("https://ci.internal.example/")));
     }).pipe(Effect.provide(Layer.merge(layerWith(net), rules)));
+  });
+
+  it.effect("the server's Funnel origin is refused, as a URL and as a hop", () => {
+    const net = network(() => Effect.succeed(""));
+    const funnel = Layer.mock(PublicAccess)({
+      origin: Effect.succeed("https://node.tail1234.ts.net"),
+    });
+    return Effect.gen(function* () {
+      const runs = yield* FetchOpRuns.makeRuns;
+      const anyOrigin = testExecContext("const u = globalThis.u; return await oni.fetch(u);");
+      const refused = yield* runs["oni.fetch.read"](anyOrigin, {
+        url: "https://NODE.tail1234.ts.net:443/mcp",
+      }).pipe(Effect.flip);
+      assert.strictEqual(refused.reason, "fetch_own_server");
+      assert.lengthOf(net.requests, 0);
+      yield* runs["oni.fetch.read"](anyOrigin, { url: "https://open.example/" });
+      assert.isFalse(net.requests[0]?.admits?.(new URL("https://node.tail1234.ts.net/oauth")));
+      assert.isTrue(net.requests[0]?.admits?.(new URL("https://node.tail1234.ts.net:8443/")));
+    }).pipe(Effect.provide(Layer.merge(layerWith(net), funnel)));
   });
 
   it.effect("an origin the manifest did not name is refused before any request", () => {
