@@ -7597,6 +7597,43 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         }).pipe(Effect.scoped, Effect.provide(codeModeLayers)),
     );
 
+    it.effect(
+      "a thread allow that races the call's abort runs nothing and leaves no rule or allow",
+      () =>
+        Effect.gen(function* () {
+          const { codeMode, allowed } = yield* makeCodeMode({ ask: true, offer: ["linear"] });
+          const { harness, canUseTool } = yield* openCodeModeTurn({ codeMode });
+          const toolUseId = "toolu_run_code_aborted_allow";
+          // The abort lands after the answer won the race, before the answer is read.
+          let aborted = false;
+          const signal = {
+            get aborted() {
+              return aborted;
+            },
+            addEventListener: () => undefined,
+            removeEventListener: () => undefined,
+          } as unknown as AbortSignal;
+          const permission = yield* Effect.promise(() =>
+            canUseTool(
+              ClaudeCodeMode.CLAUDE_RUN_CODE_TOOL,
+              { code: READ },
+              { signal, toolUseID: toolUseId, requestId: toolUseId },
+            ),
+          ).pipe(Effect.forkScoped);
+          const request = yield* Queue.take(harness.runtimeRequestReceipts);
+          aborted = true;
+          yield* harness.runtime.respondToRuntimeRequest({
+            requestId: request.runtimeRequest.id,
+            decision: "acceptForSession",
+          });
+          const result = yield* Fiber.join(permission);
+          assert.strictEqual(result.behavior, "deny");
+          assert.notProperty(result, "updatedPermissions");
+          assert.isUndefined(yield* grantFor(codeMode, harness.threadId, toolUseId));
+          assert.deepEqual(allowed, []);
+        }).pipe(Effect.scoped, Effect.provide(codeModeLayers)),
+    );
+
     it.effect("a plan read runs without a card; with approvals off an ask denies without one", () =>
       Effect.gen(function* () {
         const forced = { ask: false };
