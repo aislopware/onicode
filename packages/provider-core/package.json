@@ -31,6 +31,10 @@
       "types": "./src/server/CodeModeGrants.ts",
       "import": "./src/server/CodeModeGrants.ts"
     },
+    "./server/nonceFence": {
+      "types": "./src/server/nonceFence.ts",
+      "import": "./src/server/nonceFence.ts"
+    },
     "./server/collectStreamText": {
       "types": "./src/server/collectStreamText.ts",
       "import": "./src/server/collectStreamText.ts"

@@ -164,6 +164,9 @@ import * as ServerSettings from "./serverSettings.ts";
 import * as ManagedLimits from "./policy/managedLimits.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
+import * as MemoryProjects from "./memory/MemoryProjects.ts";
+import * as MemoryService from "./memory/MemoryService.ts";
+import * as MemoryStore from "./memory/MemoryStore.ts";
 import * as NativeAppIconResolver from "./assets/NativeAppIconResolver.ts";
 import * as AntigravityInstallation from "./provider/AntigravityInstallation.ts";
 import * as ProviderInstallation from "./provider/providerInstallation.ts";
@@ -949,6 +952,15 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
           }),
         ),
       ),
+    ),
+  ),
+  // Turn starts, steers, the /mcp tools and Settings share one store and its caches.
+  Layer.provideMerge(
+    MemoryService.layer.pipe(
+      Layer.provideMerge(MemoryStore.layer),
+      Layer.provide(MemoryProjects.layer.pipe(Layer.provide(RuntimeLayer.layerProjectService))),
+      Layer.provide(layerServerSettings),
+      Layer.provide(GitVcsDriver.layer),
     ),
   ),
   Layer.provideMerge(layerWorkspace),

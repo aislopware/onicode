@@ -563,6 +563,10 @@
       "types": "./src/markdownHast.ts",
       "import": "./src/markdownHast.ts"
     },
+    "./memoryText": {
+      "types": "./src/memoryText.ts",
+      "import": "./src/memoryText.ts"
+    },
     "./markdownFrontmatter": {
       "types": "./src/markdownFrontmatter.ts",
       "import": "./src/markdownFrontmatter.ts"
