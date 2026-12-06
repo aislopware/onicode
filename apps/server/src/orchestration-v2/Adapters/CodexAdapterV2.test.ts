@@ -145,6 +145,29 @@ describe("CodexAdapterV2 context usage", () => {
   });
 });
 
+describe("CodexAdapterV2 thread load key", () => {
+  it("changes with the native servers turned off, skill rules and plugins, not other config", () => {
+    const base = {
+      model_reasoning_effort: "high",
+      "mcp_servers.docs.enabled": false,
+      "mcp_servers.onicode": { url: "http://127.0.0.1/mcp" },
+    };
+    const key = CodexAdapterV2.codexThreadLoadKey(base);
+    assert.equal(
+      CodexAdapterV2.codexThreadLoadKey({ ...base, model_reasoning_effort: "low" }),
+      key,
+    );
+    for (const changed of [
+      { ...base, "mcp_servers.docs.enabled": true },
+      { ...base, skills: { config: [{ name: "review", enabled: false }] } },
+      { ...base, plugins: { "lint@acme": { enabled: false } } },
+      { ...base, hooks: { Stop: [{ hooks: [{ type: "command", command: "true" }] }] } },
+    ]) {
+      assert.notEqual(CodexAdapterV2.codexThreadLoadKey(changed), key);
+    }
+  });
+});
+
 describe("CodexAdapterV2 assistant message streaming", () => {
   it.effect("flushes buffered text synchronously before item and turn completion", () =>
     Effect.gen(function* () {

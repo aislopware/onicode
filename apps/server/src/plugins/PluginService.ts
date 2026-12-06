@@ -100,6 +100,8 @@ export class PluginService extends Context.Service<
     readonly list: Effect.Effect<PluginList>;
     readonly get: (id: PluginId) => Effect.Effect<PluginSummary, PluginError>;
     readonly changes: Stream.Stream<PluginList>;
+    /** Bumped on every change `changes` reports. */
+    readonly revision: Effect.Effect<number>;
     /** Fetches a plugin into staging and says what it would install, without installing it. */
     readonly inspect: (source: PluginSource) => Effect.Effect<PluginInspection, PluginError>;
     readonly install: (input: {
@@ -1217,6 +1219,7 @@ const make = Effect.gen(function* () {
       return summarize(yield* findRecord(id));
     }),
     changes: SubscriptionRef.changes(revision).pipe(Stream.mapEffect(() => list)),
+    revision: SubscriptionRef.get(revision),
     inspect: Effect.fn("PluginService.inspect")(
       function* (source) {
         return yield* inspection(yield* stage(source));

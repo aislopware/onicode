@@ -1921,14 +1921,22 @@ function codexNativeMcpServersOff(
   return native.names.filter((name) => !isCodexOniMcpServer(name) && !own.has(name)).toSorted();
 }
 
-/** The `mcp_servers.<name>.enabled = false` keys of a thread config, in one comparable string. */
-function codexNativeMcpOffKey(config: unknown): string {
+/**
+ * The parts of a thread config Codex reads only when it loads the thread, in one comparable
+ * string: the `mcp_servers.<name>.enabled = false` keys, skill rules, and plugin hooks and switches.
+ */
+export function codexThreadLoadKey(config: unknown): string {
   if (config === null || typeof config !== "object") return "";
-  return Object.entries(config)
-    .filter(([key, value]) => value === false && /^mcp_servers\.[^.]+\.enabled$/.test(key))
-    .map(([key]) => key)
-    .toSorted()
-    .join("\n");
+  const entries = Object.entries(config);
+  return JSON.stringify([
+    entries
+      .filter(([key, value]) => value === false && /^mcp_servers\.[^.]+\.enabled$/.test(key))
+      .map(([key]) => key)
+      .toSorted(),
+    entries
+      .filter(([key]) => key === "skills" || key === "hooks" || key === "plugins")
+      .toSorted(([left], [right]) => left.localeCompare(right)),
+  ]);
 }
 
 function codexThreadRuntimeParams(input: {
@@ -2884,7 +2892,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             nativeThreadId,
             new Set([...(pinnedStdioMcpServers.get(nativeThreadId) ?? []), ...native.stdio]),
           );
-          pinnedNativeMcpOff.set(nativeThreadId, codexNativeMcpOffKey(config));
+          pinnedNativeMcpOff.set(nativeThreadId, codexThreadLoadKey(config));
         };
         /** Codex acceptForSession covers only the exact command or patch, not future commands. */
         const sessionApprovals = new Map<
@@ -9061,9 +9069,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               runtimeParams !== undefined &&
               ((pinned !== undefined &&
                 [...pinned].some((name) => !nativeMcpServers.stdio.includes(name))) ||
-                // Thread config is read once per load, so a changed native policy loads it again.
+                // Thread config is read once per load, so a changed native policy, skill rule or
+                // plugin loads it again.
                 (pinnedOff !== undefined &&
-                  pinnedOff !== codexNativeMcpOffKey(runtimeParams.config)))
+                  pinnedOff !== codexThreadLoadKey(runtimeParams.config)))
             ) {
               // Only a fresh load drops the removed server's override. Like withLoadedThread,
               // resume with the thread's saved model and cwd.
