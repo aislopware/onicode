@@ -360,7 +360,10 @@ export const emitNamespaceFile = (
           outputName = block.ty(schema, `${pascal(method)}Result`, false);
         }
       }
-      const args = inputName === undefined ? "args?: {}" : `args: ${inputName}`;
+      // An op with no required field is callable with no argument, as models write it.
+      const required = Array.isArray(member.input.required) && member.input.required.length > 0;
+      const args =
+        inputName === undefined ? "args?: {}" : `args${required ? "" : "?"}: ${inputName}`;
       const doc = member.description === undefined ? undefined : escapeDoc(member.description);
       // `function delete()` does not parse; an aliased export gives the same `oni.x.delete`.
       const declared = RESERVED_WORDS.has(method) ? `_${method}` : method;

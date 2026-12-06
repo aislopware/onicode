@@ -3082,6 +3082,46 @@
       }
     ]
   ],
+  "87fac95f4095c980": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " servidor de lenguaje"],
+        "other": [["count"], " servidores de lenguaje"]
+      }
+    ]
+  ],
+  "b3542d80f5b3b683": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " estilo de salida"],
+        "other": [["count"], " estilos de salida"]
+      }
+    ]
+  ],
+  "f333bc44746a3a7f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " monitor"],
+        "other": [["count"], " monitores"]
+      }
+    ]
+  ],
+  "2c262dd19167eafb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " herramienta de línea de comandos"],
+        "other": [["count"], " herramientas de línea de comandos"]
+      }
+    ]
+  ],
   "a495ba95bc2fe017": "hooks",
   "a4656c0da1840e7b": [
     "Usar ",
@@ -4002,16 +4042,6 @@
   "2e3539a242bc0579": "subagente",
   "9f2be60c5c4088af": "comando",
   "4ef14ea53a1ee0ae": "monitor",
-  "f333bc44746a3a7f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " monitor"],
-        "other": [["count"], " monitores"]
-      }
-    ]
-  ],
   "8961edb3139b2008": "tarea en segundo plano",
   "6468f143714ade18": [
     [

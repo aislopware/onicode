@@ -3100,6 +3100,46 @@
       }
     ]
   ],
+  "87fac95f4095c980": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Sprachserver"],
+        "other": [["count"], " Sprachserver"]
+      }
+    ]
+  ],
+  "b3542d80f5b3b683": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Ausgabestil"],
+        "other": [["count"], " Ausgabestile"]
+      }
+    ]
+  ],
+  "f333bc44746a3a7f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Monitor"],
+        "other": [["count"], " Monitore"]
+      }
+    ]
+  ],
+  "2c262dd19167eafb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Kommandozeilentool"],
+        "other": [["count"], " Kommandozeilentools"]
+      }
+    ]
+  ],
   "a495ba95bc2fe017": "Hooks",
   "a4656c0da1840e7b": [
     ["names"],
@@ -4023,16 +4063,6 @@
   "2e3539a242bc0579": "Subagent",
   "9f2be60c5c4088af": "Befehl",
   "4ef14ea53a1ee0ae": "Monitor",
-  "f333bc44746a3a7f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Monitor"],
-        "other": [["count"], " Monitore"]
-      }
-    ]
-  ],
   "8961edb3139b2008": "Hintergrundaufgabe",
   "6468f143714ade18": [
     [

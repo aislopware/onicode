@@ -3857,6 +3857,54 @@
       }
     ]
   ],
+  "87fac95f4095c980": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " serwery językowe"],
+        "many": [["count"], " serwerów językowych"],
+        "one": [["count"], " serwer językowy"],
+        "other": [["count"], " serwera językowego"]
+      }
+    ]
+  ],
+  "b3542d80f5b3b683": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " style wyjścia"],
+        "many": [["count"], " stylów wyjścia"],
+        "one": [["count"], " styl wyjścia"],
+        "other": [["count"], " stylu wyjścia"]
+      }
+    ]
+  ],
+  "f333bc44746a3a7f": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " monitory"],
+        "many": [["count"], " monitorów"],
+        "one": [["count"], " monitor"],
+        "other": [["count"], " monitorów"]
+      }
+    ]
+  ],
+  "2c262dd19167eafb": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " narzędzia wiersza poleceń"],
+        "many": [["count"], " narzędzi wiersza poleceń"],
+        "one": [["count"], " narzędzie wiersza poleceń"],
+        "other": [["count"], " narzędzia wiersza poleceń"]
+      }
+    ]
+  ],
   "a495ba95bc2fe017": "hooki",
   "a4656c0da1840e7b": [
     "Używanie ",
@@ -4798,18 +4846,6 @@
   "2e3539a242bc0579": "subagent",
   "9f2be60c5c4088af": "polecenie",
   "4ef14ea53a1ee0ae": "monitor",
-  "f333bc44746a3a7f": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " monitory"],
-        "many": [["count"], " monitorów"],
-        "one": [["count"], " monitor"],
-        "other": [["count"], " monitorów"]
-      }
-    ]
-  ],
   "8961edb3139b2008": "zadanie w tle",
   "6468f143714ade18": [
     [

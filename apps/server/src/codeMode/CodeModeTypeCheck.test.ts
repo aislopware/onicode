@@ -179,6 +179,14 @@ describe("CodeModeTypeCheck", () => {
         extraDts: [],
       });
       assert.strictEqual(wrong?.reason, "type_error");
+      // An op with no required input takes no argument; one with a required field still needs it.
+      const bare = yield* check({
+        code: "return await oni.orchestrator.capabilities();",
+        extraDts: [],
+      });
+      assert.isUndefined(bare, bare?.message);
+      const missing = yield* check({ code: "await oni.tasks.status();", extraDts: [] });
+      assert.strictEqual(missing?.reason, "type_error");
     }).pipe(Effect.provide(layer)),
   );
 

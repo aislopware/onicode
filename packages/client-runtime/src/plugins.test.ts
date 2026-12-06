@@ -52,6 +52,9 @@ describe("pluginDeliveryRows", () => {
     expect(pluginSurfaceSummary({ ...surfaces, skills: ["a", "b"], hooks: null })).toBe(
       "2 skills, 1 command, 1 MCP server",
     );
+    expect(pluginSurfaceSummary({ ...surfaces, lspServers: ["rust"], hooks: null })).toBe(
+      "1 skill, 1 command, 1 MCP server, 1 language server",
+    );
   });
 });
 

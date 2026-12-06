@@ -185,6 +185,26 @@ export function pluginSurfaceSummary(surfaces: PluginSurfaces, resolve: M = mFal
       (count) =>
         msg`${plural({ count }, { one: part`${{ count }} rule`, other: part`${{ count }} rules` })}`,
     ),
+    counted(
+      surfaces.lspServers.length,
+      (count) =>
+        msg`${plural({ count }, { one: part`${{ count }} language server`, other: part`${{ count }} language servers` })}`,
+    ),
+    counted(
+      surfaces.outputStyles.length,
+      (count) =>
+        msg`${plural({ count }, { one: part`${{ count }} output style`, other: part`${{ count }} output styles` })}`,
+    ),
+    counted(
+      surfaces.monitors.length,
+      (count) =>
+        msg`${plural({ count }, { one: part`${{ count }} monitor`, other: part`${{ count }} monitors` })}`,
+    ),
+    counted(
+      surfaces.bin.length,
+      (count) =>
+        msg`${plural({ count }, { one: part`${{ count }} command-line tool`, other: part`${{ count }} command-line tools` })}`,
+    ),
     surfaces.hooks === null ? null : resolve(msg("hooks")),
   ]
     .filter((entry) => entry !== null)
