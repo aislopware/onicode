@@ -209,6 +209,21 @@ describe("CodeModeStateTransform.build", () => {
     assert.deepEqual(run.leaked, ["undefined", "undefined"]);
   });
 
+  it("type-checks a versioned import under the package's name; the VM keeps the version", () => {
+    const code = [
+      'import { parse } from "yaml@2.9.1";',
+      "import { x } from '@scope/pkg@^2/sub';",
+      'const s = "yaml@2.9.1";',
+      "parse(s) + x;",
+    ].join("\n");
+    const out = built(build({ code, hydratedNames: [], declarations: [] }));
+    assert.include(out.check, 'import { parse } from "yaml";');
+    assert.include(out.check, "import { x } from '@scope/pkg/sub';");
+    assert.include(out.check, 'const s = "yaml@2.9.1";');
+    assert.include(out.vm, 'from "yaml@2.9.1"');
+    assert.include(out.vm, 'from "@scope/pkg@^2/sub"');
+  });
+
   it("records each overwrite of a top-level or hydrated binding with its user position", async () => {
     const code = [
       "let total = 0, other = '';",

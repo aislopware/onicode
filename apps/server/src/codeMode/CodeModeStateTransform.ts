@@ -198,6 +198,8 @@ export interface StateScan {
 interface ScriptImport {
   readonly start: number;
   readonly end: number;
+  /** The specifier's string literal, quotes included. */
+  readonly source: { readonly start: number; readonly end: number };
   readonly specifier: string;
   readonly typeOnly: boolean;
 }
@@ -237,7 +239,8 @@ const parseScript = (code: string): Parsed | OniError => {
   const threadImports: Array<ThreadImport> = [];
   for (const statement of children(program, "body")) {
     if (statement.type !== "ImportDeclaration") continue;
-    const specifier = nameOf(child(statement, "source")) ?? "";
+    const sourceNode = child(statement, "source");
+    const specifier = nameOf(sourceNode) ?? "";
     const line = positionOf(starts, statement.start).line;
     if (specifier === CAPTURE_MODULE) {
       return rejected(`${CAPTURE_MODULE} is internal to Onicode`, { line });
@@ -266,11 +269,29 @@ const parseScript = (code: string): Parsed | OniError => {
     imports.push({
       start: statement.start,
       end: statement.end,
+      source: {
+        start: sourceNode?.start ?? statement.start,
+        end: sourceNode?.end ?? statement.start,
+      },
       specifier,
       typeOnly: statement.importKind === "type",
     });
   }
   return { program, imports, threadImports };
+};
+
+/**
+ * `pkg@range/sub` as `pkg/sub`: the type-check finds a package's declarations under its name, while
+ * the VM's loader serves the specifier as written.
+ */
+const versionless = (specifier: string) => {
+  const parts = specifier.split("/");
+  const at = specifier.startsWith("@") ? 1 : 0;
+  const head = parts[at];
+  const version = head === undefined ? -1 : head.indexOf("@");
+  if (head === undefined || version <= 0) return specifier;
+  parts[at] = head.slice(0, version);
+  return parts.join("/");
 };
 
 /** Blanks `[start, end)` of `text`, keeping its newlines so lines stay where they were. */
@@ -297,12 +318,26 @@ const builder = () => {
  * `oni:thread` imports, then `export default async function __oniMain() { … }` with 3.0's
  * trailing-expression return. TypeScript, types kept: the `check` text.
  */
-const moduleText = (code: string, parsed: Parsed, generated: ReadonlyArray<string>) => {
+const moduleText = (
+  code: string,
+  parsed: Parsed,
+  generated: ReadonlyArray<string>,
+  specifierOf: (specifier: string) => string = (specifier) => specifier,
+) => {
   const starts = lineStarts(code);
   const out = builder();
   let body = code;
   for (const entry of parsed.imports) {
-    out.push(code.slice(entry.start, entry.end), positionOf(starts, entry.start).line);
+    const renamed = specifierOf(entry.specifier);
+    const statement =
+      renamed === entry.specifier
+        ? code.slice(entry.start, entry.end)
+        : code.slice(entry.start, entry.source.start) +
+          code[entry.source.start] +
+          renamed +
+          code[entry.source.end - 1] +
+          code.slice(entry.source.end, entry.end);
+    out.push(statement, positionOf(starts, entry.start).line);
     body = blank(body, entry.start, entry.end);
   }
   if (generated.length > 0)
@@ -726,7 +761,8 @@ export const build = (input: BuildInput): StateBuild | OniError => {
   const analysisHead = analysis.done();
   const headLines = analysisHead.map.length - 1;
   return {
-    check: check.text,
+    // The same lines, so the check keeps the line map.
+    check: moduleText(input.code, script, generated, versionless).text,
     checkLineMap: check.map,
     analysis: `${headLines === 0 ? "" : analysisHead.text}${body}`,
     analysisLineMap: [...analysisHead.map.slice(0, headLines), ...jsLineMap],
