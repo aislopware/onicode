@@ -277,6 +277,7 @@ import {
 } from "../../provider/claudeUsageLimits.ts";
 import type { ManagedServerProvider } from "@onicode/provider-core/server/snapshot";
 import {
+  hasDirectDeviceTools,
   ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   ONICODE_CODE_MODE_ORCHESTRATION_INSTRUCTIONS,
   ONICODE_CODE_ORCHESTRATION_INSTRUCTIONS,
@@ -3266,6 +3267,8 @@ export function claudeMcpQueryOverrides(input: {
   }
   const tools = session.tools ?? McpProviderSession.EMPTY_MCP_PROVIDER_SESSION_TOOLS;
   const stdioServers = McpProviderSession.stdioMcpServers(session);
+  // A user server never takes the name of Onicode's own, even one code mode leaves out.
+  const owned = new Set(McpProviderSession.ownedStdioServerNames(session));
   // The user's servers are not pre-approved: full access already skips the
   // prompt, so an allow rule would only bypass the modes that ask to approve.
   const mcpAllowedTools = input.readOnlySandbox
@@ -3281,7 +3284,7 @@ export function claudeMcpQueryOverrides(input: {
   return {
     allowedTools: Array.from(new Set([...(input.allowedTools ?? []), ...mcpAllowedTools])),
     mcpServers: {
-      ...claudeUserMcpServers(tools.servers),
+      ...claudeUserMcpServers(tools.servers.filter((server) => !owned.has(server.name))),
       ...Object.fromEntries(
         stdioServers.map(([name, server]) => [
           name,
@@ -16041,7 +16044,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...(mcpOverrides.mcpServers === undefined
               ? {}
               : { mcpServers: mcpOverrides.mcpServers }),
-            deviceToolsAvailable: mcpSession?.capabilities?.has("device") === true,
+            deviceToolsAvailable: hasDirectDeviceTools(mcpSession?.capabilities),
             permissionMode: queryPolicy.permissionMode,
             ...(queryPolicy.allowDangerouslySkipPermissions === undefined
               ? {}

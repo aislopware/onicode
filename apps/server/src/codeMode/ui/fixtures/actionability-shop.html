@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Shop fixture</title>
+    <style>
+      body {
+        font: 14px system-ui;
+        margin: 20px;
+      }
+      #overlay {
+        position: fixed;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.3);
+      }
+      #mover {
+        position: relative;
+        left: 0;
+        transition: left 600ms linear;
+      }
+      #mover.go {
+        left: 300px;
+      }
+      .hidden {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Shop</h1>
+    <nav aria-label="Main"><a href="#home">Home</a> <a href="#cart">Cart (0)</a></nav>
+    <main>
+      <label for="q">Search products</label>
+      <input id="q" type="search" placeholder="phone, case…" />
+      <button id="go">Search</button>
+      <div id="spinner" class="hidden" role="status">Loading…</div>
+      <ul id="results" aria-label="Results"></ul>
+
+      <section aria-label="Editor">
+        <button id="save">Save</button> <button>Save draft</button> <button>Add to cart</button>
+        <div id="status" role="status"></div>
+      </section>
+
+      <section aria-label="Checkout">
+        <label><input type="checkbox" id="sub" /> Subscribe to news</label>
+        <button id="submit" disabled>Submit order</button>
+        <button id="pay">Pay now</button>
+        <button id="mover" data-testid="mover">Moving target</button>
+        <button style="display: none">Secret button</button>
+        <span style="visibility: hidden">Invisible text</span>
+        <input aria-label="Email" id="email" value="a@b.c" />
+      </section>
+    </main>
+    <div id="overlay" class="hidden"></div>
+    <script>
+      const $ = (s) => document.querySelector(s);
+      $("#go").onclick = () => {
+        $("#spinner").classList.remove("hidden");
+        setTimeout(() => {
+          $("#spinner").classList.add("hidden");
+          for (const name of ["Phone X", "phone case", "Headphones"]) {
+            const li = document.createElement("li");
+            li.innerHTML = `<span>${name}</span> <button>Add to cart</button>`;
+            li.querySelector("button").onclick = () => {
+              $("#status").textContent = `Added ${name}`;
+            };
+            $("#results").append(li);
+          }
+        }, 900);
+      };
+      $("#save").onclick = () => setTimeout(() => ($("#status").textContent = "Saved"), 700);
+      // arm(): disabled submit enables after 700 ms, overlay covers Pay for 600 ms, mover animates 600 ms
+      window.arm = () => {
+        setTimeout(() => ($("#submit").disabled = false), 700);
+        $("#overlay").classList.remove("hidden");
+        setTimeout(() => $("#overlay").classList.add("hidden"), 600);
+        $("#mover").classList.add("go");
+      };
+      $("#pay").onclick = () => ($("#status").textContent = "Paid");
+      $("#submit").onclick = () => ($("#status").textContent = "Submitted");
+      $("#mover").onclick = () => ($("#status").textContent = "Moved and clicked");
+    </script>
+  </body>
+</html>

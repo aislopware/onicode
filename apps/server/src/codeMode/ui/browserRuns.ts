@@ -1,0 +1,387 @@
+import { type OniError, oniError } from "@onicode/contracts";
+import * as LocatorEngine from "@onicode/locator-engine/engine";
+import type { ScriptLocatorExpr, ScriptRootRef } from "@onicode/locator-engine/expression";
+import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
+import * as HostProcess from "@onicode/shared/HostProcess";
+import * as Effect from "effect/Effect";
+
+import * as BrowserUseService from "../../browserUse/BrowserUseService.ts";
+import type { ExecContext } from "../CodeModeContext.ts";
+import * as CodeModeLanes from "../CodeModeLanes.ts";
+import type * as CodeModeMedia from "../CodeModeMedia.ts";
+import type { OpRuns } from "../CodeModeRegistry.ts";
+import type * as HubPolicy from "../HubPolicy.ts";
+import * as BrowserDriver from "./BrowserDriver.ts";
+import { KEYBOARD_INPUTS, OBU_INPUTS, PAGE_INPUTS, ROOT_INPUTS } from "./browserSurface.ts";
+import * as UiRootPins from "./UiRootPins.ts";
+import {
+  EXPECT_INPUTS,
+  LOCATOR_ACTION_INPUTS,
+  LOCATOR_READ_INPUTS,
+  predicateOf,
+  toTextMatch,
+  waitOf,
+} from "./uiShared.ts";
+
+type Input<T extends { readonly Type: unknown }> = T["Type"];
+type ActionVerb = keyof typeof LOCATOR_ACTION_INPUTS;
+type ReadVerb = keyof typeof LOCATOR_READ_INPUTS;
+
+const browserOff = oniError("permission_denied", "Browser use is off for this thread.", {
+  reason: "hidden_in_thread",
+});
+
+/** obu's `perform` arguments (spec-ui §2.2) and the action's timeout, from the script's. */
+const performArgs = (
+  verb: ActionVerb,
+  args: Input<(typeof LOCATOR_ACTION_INPUTS)[ActionVerb]>["args"],
+  controlOrMeta: "Meta" | "Control",
+): { readonly perform: Readonly<Record<string, unknown>>; readonly timeout?: number } => {
+  const [first, second] = args as ReadonlyArray<unknown>;
+  const options = (value: unknown) =>
+    (value ?? {}) as { readonly timeout?: number } & Readonly<Record<string, unknown>>;
+  const withTimeout = (perform: Readonly<Record<string, unknown>>, value: unknown) => {
+    const timeout = options(value).timeout;
+    return timeout === undefined ? { perform } : { perform, timeout };
+  };
+  switch (verb) {
+    case "click":
+    case "dblclick": {
+      const click = options(first) as Input<typeof LOCATOR_ACTION_INPUTS.click>["args"][0] & {};
+      return withTimeout(
+        {
+          ...(click.button === undefined ? {} : { button: click.button }),
+          ...(click.modifiers === undefined
+            ? {}
+            : {
+                modifiers: click.modifiers.map((key) =>
+                  key === "ControlOrMeta" ? controlOrMeta : key,
+                ),
+              }),
+        },
+        first,
+      );
+    }
+    case "fill":
+      return withTimeout({ value: first }, second);
+    case "pressSequentially": {
+      const delay = options(second).delay;
+      return withTimeout({ text: first, ...(delay === undefined ? {} : { delay }) }, second);
+    }
+    case "press":
+      return withTimeout({ key: first }, second);
+    case "selectOption": {
+      const values = Array.isArray(first) ? first : [first];
+      return withTimeout({ values: values.map(toTextMatch) }, second);
+    }
+    case "setInputFiles":
+      return withTimeout({ files: Array.isArray(first) ? first : [first] }, second);
+    default:
+      return withTimeout({}, first);
+  }
+};
+
+const entries = <T extends Record<string, unknown>>(table: T) =>
+  Object.keys(table) as unknown as ReadonlyArray<Extract<keyof T, string>>;
+
+/**
+ * The `browser.*` runs (spec-ui §1.7, canon 36). Locator and `expect` runs build the exec's
+ * `UiDriver` and call the engine; the rest call `BrowserDriver`. Page ops hold their tab's lane.
+ */
+export const makeRuns = Effect.gen(function* () {
+  const engine = yield* LocatorEngine.LocatorEngine;
+  const pins = yield* UiRootPins.UiRootPins;
+  const lanes = yield* CodeModeLanes.CodeModeLanes;
+  const browserUse = yield* BrowserUseService.BrowserUseService;
+  const sessions = yield* McpProviderSessions.McpProviderSessions;
+  // obu drives a browser on this host, so ControlOrMeta follows this host's platform.
+  const controlOrMeta = (yield* HostProcess.Platform) === "darwin" ? "Meta" : "Control";
+  const driverContext = yield* Effect.context<
+    CodeModeMedia.CodeModeMedia | HubPolicy.HubPolicy | CodeModeLanes.CodeModeLanes
+  >();
+
+  const browserOf = (ctx: ExecContext) =>
+    sessions
+      .read(ctx.threadId)
+      .pipe(
+        Effect.flatMap((entry) =>
+          entry?.browserUse === undefined
+            ? Effect.fail(browserOff)
+            : Effect.succeed(entry.browserUse),
+        ),
+      );
+
+  /** `body` with the exec's driver over the thread's `obu data` session. */
+  const withDriver = <A>(
+    ctx: ExecContext,
+    body: (driver: BrowserDriver.BrowserDriver) => Effect.Effect<A, OniError>,
+  ) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const target = yield* browserOf(ctx);
+        const client = yield* browserUse.dataSession({ scope: ctx.scope, ...target });
+        const driver = yield* BrowserDriver.make(ctx, client).pipe(Effect.provide(driverContext));
+        return yield* body(driver);
+      }),
+    );
+
+  const resolveRoot =
+    (ctx: ExecContext, driver: BrowserDriver.BrowserDriver): UiRootPins.ResolveRoot =>
+    (root) =>
+      (root.kind === "page" && root.tab !== undefined
+        ? Effect.succeed(root.tab)
+        : driver.tab().pipe(Effect.map((tab) => tab.id))
+      ).pipe(Effect.map((tab) => ({ kind: "page" as const, threadId: ctx.threadId, tab })));
+
+  const pageTab = (ctx: ExecContext, driver: BrowserDriver.BrowserDriver, root: ScriptRootRef) =>
+    pins.resolve(ctx, root, resolveRoot(ctx, driver)).pipe(
+      Effect.flatMap((resolved) =>
+        resolved.kind === "page"
+          ? Effect.succeed(resolved.tab)
+          : Effect.fail(
+              oniError("invalid_arguments", "A browser page op needs a page.", {
+                reason: "bad_locator",
+              }),
+            ),
+      ),
+    );
+
+  const locator = (
+    ctx: ExecContext,
+    driver: BrowserDriver.BrowserDriver,
+    expr: ScriptLocatorExpr,
+  ) =>
+    UiRootPins.resolveLocator(ctx, expr, resolveRoot(ctx, driver)).pipe(
+      Effect.provideService(UiRootPins.UiRootPins, pins),
+    );
+
+  /** A page op in its tab's lane, the one locator actions on that tab take. */
+  const onPage = <A>(
+    ctx: ExecContext,
+    root: ScriptRootRef,
+    body: (driver: BrowserDriver.BrowserDriver, tab: string) => Effect.Effect<A, OniError>,
+    options: { readonly lane: boolean } = { lane: true },
+  ) =>
+    withDriver(ctx, (driver) =>
+      pageTab(ctx, driver, root).pipe(
+        Effect.flatMap((tab) =>
+          options.lane
+            ? lanes.withLane(ctx, `browser:${ctx.threadId}:${tab}`, body(driver, tab))
+            : body(driver, tab),
+        ),
+      ),
+    );
+
+  const actionRuns = Object.fromEntries(
+    entries(LOCATOR_ACTION_INPUTS).map((verb) => [
+      `browser.locator.${verb}`,
+      (ctx: ExecContext, args: unknown) => {
+        const input = args as Input<(typeof LOCATOR_ACTION_INPUTS)[typeof verb]>;
+        return withDriver(ctx, (driver) =>
+          Effect.gen(function* () {
+            const expr = yield* locator(ctx, driver, input.expr);
+            const { perform, timeout } = performArgs(verb, input.args, controlOrMeta);
+            let dialog: BrowserDriver.BrowserDialog | null = null;
+            const ui = driver.ui({
+              onDialog: (opened) => {
+                dialog = opened;
+              },
+            });
+            const readback = yield* engine.act(
+              ui,
+              expr,
+              verb,
+              perform,
+              timeout === undefined ? {} : { timeoutMs: timeout },
+            );
+            return { value: verb === "selectOption" ? readback : undefined, dialog };
+          }),
+        );
+      },
+    ]),
+  ) satisfies OpRuns;
+
+  const readRuns = Object.fromEntries(
+    entries(LOCATOR_READ_INPUTS).map((verb: ReadVerb) => [
+      `browser.locator.${verb}`,
+      (ctx: ExecContext, args: unknown) => {
+        const input = args as Input<(typeof LOCATOR_READ_INPUTS)[typeof verb]>;
+        return withDriver(ctx, (driver) =>
+          Effect.gen(function* () {
+            const expr = yield* locator(ctx, driver, input.expr);
+            if (verb !== "screenshot") return yield* engine.read(driver.ui(), expr, verb);
+            const options = (input.args as ReadonlyArray<unknown>)[0] as
+              | Input<typeof LOCATOR_READ_INPUTS.screenshot>["args"][0]
+              | undefined;
+            return yield* engine.screenshot(
+              driver.ui({
+                ...(options?.type === undefined ? {} : { format: options.type }),
+                ...(options?.quality === undefined ? {} : { quality: options.quality }),
+              }),
+              expr,
+            );
+          }),
+        );
+      },
+    ]),
+  ) satisfies OpRuns;
+
+  const expectRuns = Object.fromEntries(
+    entries(EXPECT_INPUTS).map((matcher) => [
+      `browser.expect.${matcher}`,
+      (ctx: ExecContext, args: unknown) => {
+        const input = args as Input<(typeof EXPECT_INPUTS)[typeof matcher]>;
+        return withDriver(ctx, (driver) =>
+          Effect.gen(function* () {
+            const expr = yield* locator(ctx, driver, input.expr);
+            const { predicate, options } = predicateOf(matcher, input.args);
+            yield* engine.expect(driver.ui(), expr, predicate, {
+              ...waitOf(options),
+              not: input.not,
+            });
+            return null;
+          }),
+        );
+      },
+    ]),
+  ) satisfies OpRuns;
+
+  type PageInput<K extends keyof typeof PAGE_INPUTS> = Input<(typeof PAGE_INPUTS)[K]>;
+  type KeyboardInput<K extends keyof typeof KEYBOARD_INPUTS> = Input<(typeof KEYBOARD_INPUTS)[K]>;
+
+  const navigation = (kind: "reload" | "back" | "forward") => (ctx: ExecContext, args: unknown) => {
+    const input = args as PageInput<"reload">;
+    const options = input.args[0];
+    return onPage(ctx, input.root, (driver, tab) =>
+      driver.navigate(
+        tab,
+        kind,
+        options?.waitUntil === undefined ? {} : { waitUntil: options.waitUntil },
+      ),
+    );
+  };
+
+  const keyboard = (op: "press" | "down" | "up") => (ctx: ExecContext, args: unknown) => {
+    const input = args as KeyboardInput<"press">;
+    return onPage(ctx, input.root, (driver, tab) =>
+      driver.keyboard(tab, op, input.args[0]).pipe(Effect.as(null)),
+    );
+  };
+
+  const pageRuns = {
+    "browser.page.goto": (ctx, args) => {
+      const input = args as PageInput<"goto">;
+      const [url, options] = input.args;
+      return onPage(ctx, input.root, (driver, tab) =>
+        driver.navigate(tab, "goto", {
+          url,
+          ...(options?.waitUntil === undefined ? {} : { waitUntil: options.waitUntil }),
+        }),
+      );
+    },
+    "browser.page.reload": navigation("reload"),
+    "browser.page.goBack": navigation("back"),
+    "browser.page.goForward": navigation("forward"),
+    "browser.page.close": (ctx, args) => {
+      const input = args as PageInput<"close">;
+      return onPage(ctx, input.root, (driver, tab) => driver.closeTab(tab).pipe(Effect.as(null)));
+    },
+    "browser.page.setDialogPolicy": (ctx, args) => {
+      const input = args as PageInput<"setDialogPolicy">;
+      const [policy] = input.args;
+      return onPage(ctx, input.root, (driver, tab) =>
+        driver.dialogPolicy(tab, policy.accept, policy.promptText).pipe(Effect.as(null)),
+      );
+    },
+    "browser.page.url": (ctx, args) =>
+      onPage(
+        ctx,
+        (args as PageInput<"url">).root,
+        (driver, tab) => driver.tab(tab).pipe(Effect.map((entry) => entry.url)),
+        { lane: false },
+      ),
+    "browser.page.title": (ctx, args) =>
+      onPage(
+        ctx,
+        (args as PageInput<"title">).root,
+        (driver, tab) => driver.tab(tab).pipe(Effect.map((entry) => entry.title)),
+        { lane: false },
+      ),
+    "browser.page.screenshot": (ctx, args) => {
+      const input = args as PageInput<"screenshot">;
+      const options = input.args[0];
+      return onPage(
+        ctx,
+        input.root,
+        (driver, tab) =>
+          driver.screenshot({
+            tab,
+            format: options?.type ?? "png",
+            ...(options?.fullPage === undefined ? {} : { fullPage: options.fullPage }),
+            ...(options?.quality === undefined ? {} : { quality: options.quality }),
+          }),
+        { lane: false },
+      );
+    },
+    "browser.page.keyboard.press": keyboard("press"),
+    "browser.page.keyboard.down": keyboard("down"),
+    "browser.page.keyboard.up": keyboard("up"),
+    "browser.page.keyboard.type": (ctx, args) => {
+      const input = args as KeyboardInput<"type">;
+      const [text, options] = input.args;
+      return onPage(ctx, input.root, (driver, tab) =>
+        driver.keyboard(tab, "type", text, options?.delay).pipe(Effect.as(null)),
+      );
+    },
+  } satisfies OpRuns;
+
+  const rootRuns = {
+    "browser.newPage": (ctx, args) =>
+      withDriver(ctx, (driver) =>
+        driver
+          .openTab((args as Input<typeof ROOT_INPUTS.newPage>).args[0])
+          .pipe(Effect.map((tab) => ({ tab }))),
+      ),
+    "browser.tabs": (ctx) => withDriver(ctx, (driver) => driver.tabs),
+    "browser.info": (ctx) =>
+      browserOf(ctx).pipe(
+        Effect.map(({ target }) => ({
+          target,
+          note:
+            target === "panel"
+              ? BrowserUseService.PANEL_NOTE
+              : target === "isolated"
+                ? BrowserUseService.ISOLATED_NOTE
+                : null,
+        })),
+      ),
+  } satisfies OpRuns;
+
+  const obuArgs = (args: unknown) =>
+    ((args as { readonly args: ReadonlyArray<unknown> }).args[0] ?? {}) as Readonly<
+      Record<string, unknown>
+    >;
+
+  const obuRuns = {
+    "browser.obu.see": (ctx, args) => withDriver(ctx, (driver) => driver.obu.see(obuArgs(args))),
+    "browser.obu.state": (ctx, args) =>
+      withDriver(ctx, (driver) => driver.obu.state(obuArgs(args))),
+    "browser.obu.setState": (ctx, args) =>
+      withDriver(ctx, (driver) => driver.obu.setState(obuArgs(args))),
+    "browser.obu.vision": (ctx, args) =>
+      withDriver(ctx, (driver) => driver.obu.vision(obuArgs(args))),
+    "browser.obu.evaluate": (ctx, args) =>
+      withDriver(ctx, (driver) =>
+        driver.obu.evaluate((args as Input<typeof OBU_INPUTS.evaluate>).args[0]),
+      ),
+  } satisfies OpRuns;
+
+  return {
+    ...actionRuns,
+    ...readRuns,
+    ...expectRuns,
+    ...pageRuns,
+    ...rootRuns,
+    ...obuRuns,
+  } satisfies OpRuns;
+});

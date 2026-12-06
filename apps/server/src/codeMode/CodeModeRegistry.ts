@@ -1,4 +1,5 @@
 import type { OniError, OpAccess, ThreadId } from "@onicode/contracts";
+import * as LocatorEngine from "@onicode/locator-engine/engine";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -12,6 +13,12 @@ import { CODE_MODE_OP_ROWS } from "./codeModeOps.ts";
 import * as MediaOps from "./mediaOps.ts";
 import * as OniAttachmentOps from "./oniAttachmentOps.ts";
 import * as OniFsOps from "./oniFsOps.ts";
+import * as BrowserRuns from "./ui/browserRuns.ts";
+import * as DesktopDriver from "./ui/DesktopDriver.ts";
+import * as DesktopRuns from "./ui/desktopRuns.ts";
+import * as DeviceDriver from "./ui/DeviceDriver.ts";
+import * as DeviceRuns from "./ui/deviceRuns.ts";
+import * as UiRootPins from "./ui/UiRootPins.ts";
 
 /** Step 4 adds "upstream". */
 export type OpServer = "onicode" | "browser" | "computer";
@@ -98,8 +105,6 @@ export const layer = Layer.effect(
   make(
     Effect.all([
       BuiltInOpRun.makeRuns(T.attachment, rows),
-      BuiltInOpRun.makeRuns(T.deviceStandard, rows),
-      BuiltInOpRun.makeRuns(T.deviceScreenshot, rows),
       BuiltInOpRun.makeRuns(T.environment, rows),
       BuiltInOpRun.makeRuns(T.htmlRender, rows),
       BuiltInOpRun.makeRuns(T.htmlPreview, rows),
@@ -117,6 +122,16 @@ export const layer = Layer.effect(
       OniFsOps.makeRuns,
       OniAttachmentOps.makeRuns,
       MediaOps.makeRuns,
+      BrowserRuns.makeRuns,
+      DeviceRuns.makeRuns,
+      DesktopRuns.makeRuns,
     ]),
   ),
-).pipe(Layer.provide(BUILT_IN_HANDLERS), Layer.provide(BUILT_IN_DEPS));
+).pipe(
+  Layer.provide(BUILT_IN_HANDLERS),
+  Layer.provide(BUILT_IN_DEPS),
+  // The drivers take the registry's own lanes and media, so a surface lane is one permit.
+  Layer.provide(Layer.mergeAll(DeviceDriver.layer, DesktopDriver.layer)),
+  // Every UI surface's runs share one engine and one set of root pins.
+  Layer.provide(Layer.mergeAll(LocatorEngine.layer, UiRootPins.layer)),
+);

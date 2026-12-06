@@ -163,7 +163,7 @@ const failedHosts = <H extends { readonly id: DeviceHostId }>(
     return status?.status === "failed" && status.detail ? [{ host, detail: status.detail }] : [];
   });
 
-const pickDevice = Effect.fn("handlers.pickDevice")(function* (
+export const pickDevice = Effect.fn("handlers.pickDevice")(function* (
   state: {
     readonly hosts: ReadonlyArray<DeviceHostSummary>;
     readonly hostStatuses: DeviceServiceState["hostStatuses"];

@@ -118,11 +118,16 @@ const ONICODE_CODE_ACP_PLAN_MODE_INSTRUCTIONS = `## Onicode interaction mode: Pl
 
 Investigate with read-only actions and do not edit files or otherwise execute the implementation. Resolve discoverable facts before asking questions. When the requirements are decision complete, return a concrete implementation plan and do not start implementing it. Treat this mode as active until Onicode supplies a different interaction-mode instruction.`;
 
+/** Code mode withholds the direct `device_*` tools, so their guidance would name missing tools. */
+export const hasDirectDeviceTools = (capabilities: ReadonlySet<string> | undefined) =>
+  capabilities?.has("device") === true && !capabilities.has("code-mode");
+
 export interface OniAcpInstructionState {
   readonly interactionMode: ProviderInteractionMode;
   readonly hasOniMcp: boolean;
   readonly hasDeviceTools: boolean;
   readonly toolExposure?: McpToolExposureMode | undefined;
+  /** A code-mode session drives the browser and Onicode through `run_code`; direct-tool text is left out. */
   readonly codeMode?: boolean | undefined;
 }
 
@@ -139,7 +144,7 @@ export function oniAcpPromptWithInstructions(input: {
     input.previousState.hasOniMcp === input.state.hasOniMcp &&
     input.previousState.hasDeviceTools === input.state.hasDeviceTools &&
     input.previousState.toolExposure === input.state.toolExposure &&
-    input.previousState.codeMode === input.state.codeMode
+    (input.previousState.codeMode === true) === (input.state.codeMode === true)
   ) {
     return input.prompt;
   }
@@ -150,12 +155,9 @@ export function oniAcpPromptWithInstructions(input: {
     ...(!input.state.hasOniMcp
       ? []
       : input.state.codeMode === true
-        ? // The terminal fallback and the proxy reach only the direct tools code mode withholds.
-          [
-            ONICODE_CODE_BROWSER_TOOL_INSTRUCTIONS.trim(),
-            ...(input.state.hasDeviceTools ? [ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
-            ONICODE_CODE_MODE_ORCHESTRATION_INSTRUCTIONS.trim(),
-          ]
+        ? // Code mode drives the browser and devices through run_code; the device text, the terminal
+          // fallback and the proxy name only direct tools code mode withholds.
+          [ONICODE_CODE_MODE_ORCHESTRATION_INSTRUCTIONS.trim()]
         : [
             ONICODE_CODE_BROWSER_TOOL_INSTRUCTIONS.trim(),
             ...(input.state.hasDeviceTools ? [ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),

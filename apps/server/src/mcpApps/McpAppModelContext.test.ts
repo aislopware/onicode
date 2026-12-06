@@ -1,10 +1,19 @@
-import { ExecId, RunId, ThreadId, TurnItemId } from "@onicode/contracts";
+import {
+  type AgentBrowserUseTarget,
+  ExecId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+} from "@onicode/contracts";
 import { assert, it } from "@effect/vitest";
+import type { McpProviderSessionConfig } from "@onicode/provider-core/server/mcpSession";
+import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import * as NodeSqliteClient from "@onicode/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { ISOLATED_NOTE, PANEL_NOTE } from "../browserUse/BrowserUseService.ts";
 import * as HubExecControl from "../codeMode/HubExecControl.ts";
 import { runMigrations } from "../persistence/Migrations.ts";
 import * as McpAppModelContext from "./McpAppModelContext.ts";
@@ -216,3 +225,46 @@ layer("McpAppModelContext", (it) => {
     }).pipe(Effect.provide(HubExecControl.layer)),
   );
 });
+
+it.effect("tells a code-mode thread with browser use which browser browser.* drives", () =>
+  Effect.gen(function* () {
+    const store = McpAppModelContext.McpAppModelContext.of({
+      set: () => Effect.void,
+      forThread: () => Effect.succeed([]),
+    });
+    const entriesFor = (session: Partial<McpProviderSessionConfig> | undefined) =>
+      McpAppModelContext.forProvider(store, threadId, RunId.make("run-a")).pipe(
+        Effect.provide(
+          Layer.mock(McpProviderSessions.McpProviderSessions)({
+            read: () => Effect.succeed(session as McpProviderSessionConfig | undefined),
+          }),
+        ),
+      );
+    const codeMode = new Set(["code-mode", "browser-use"]);
+    const cases: ReadonlyArray<readonly [AgentBrowserUseTarget, string | undefined]> = [
+      ["panel", PANEL_NOTE],
+      ["isolated", ISOLATED_NOTE],
+      ["personal", undefined],
+    ];
+    for (const [target, note] of cases) {
+      assert.deepStrictEqual(
+        yield* entriesFor({ capabilities: codeMode, browserUse: { target, port: null } }),
+        [
+          {
+            key: "code_mode_browser",
+            text: `browser.* drives the ${target} browser.${note === undefined ? "" : ` ${note}`}`,
+          },
+        ],
+      );
+    }
+    const browserUse = { target: "panel", port: null } as const;
+    for (const session of [
+      undefined,
+      { capabilities: new Set(["browser-use"]), browserUse },
+      { capabilities: new Set(["code-mode"]), browserUse },
+      { capabilities: codeMode },
+    ]) {
+      assert.deepStrictEqual(yield* entriesFor(session), []);
+    }
+  }),
+);

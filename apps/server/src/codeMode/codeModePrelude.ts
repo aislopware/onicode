@@ -1,3 +1,4 @@
+import { UI_SHARED_PRELUDE } from "./ui/uiShared.ts";
 import { type UiSurfaceSpec, uiSurfacePrelude } from "./UiSurfaceSpec.ts";
 
 /** A tree of op names under each root, leaves calling the gate with their full name. */
@@ -41,8 +42,15 @@ export const makeCodeModePrelude = (input: {
   readonly opNames: ReadonlyArray<string>;
   readonly surfaces: ReadonlyArray<UiSurfaceSpec>;
 }) => {
-  const trees = rootTrees(input.opNames);
-  const surfacePrelude = input.surfaces.map(uiSurfacePrelude).join("\n");
+  // A surface's root is its handle class instance, built by its own prelude.
+  const surfaceRoots = new Set<string>(input.surfaces.map((surface) => surface.root));
+  const trees = rootTrees(
+    input.opNames.filter((name) => !surfaceRoots.has(name.slice(0, name.indexOf(".")))),
+  );
+  const surfacePrelude =
+    input.surfaces.length === 0
+      ? ""
+      : [UI_SHARED_PRELUDE, ...input.surfaces.map(uiSurfacePrelude)].join("\n");
   return `(function () {
 "use strict";
 const g = globalThis;

@@ -300,11 +300,6 @@ const ROW_INPUTS: ReadonlyArray<CodeModeOpRowInput> = [
   read("oni.preview.waitFor", "preview_wait_for"),
   write("oni.preview.startRecording", "preview_recording_start"),
   write("oni.preview.stopRecording", "preview_recording_stop"),
-  // Devices (3.3 replaces these with device.* surface ops)
-  read("oni.device.list", "device_list"),
-  write("oni.device.open", "device_open", { omitResult: ["quickStart"] }),
-  read("oni.device.screenshot", "device_screenshot"),
-  write("oni.device.close", "device_close"),
   // HTML and messages
   read("oni.html.preview", "html_preview"),
   write("oni.html.render", "html_render"),

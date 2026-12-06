@@ -13,6 +13,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -37,10 +38,25 @@ export class ComputerService extends Context.Service<
     /** Installs and starts the driver when needed. None when it cannot run on this machine. */
     readonly mcpServer: Effect.Effect<Option.Option<McpStdioServer>>;
     readonly status: Effect.Effect<ComputerAccessStatus>;
+    /** The running daemon, started when needed, for clients Onicode drives itself. */
+    readonly daemonEndpoint: Effect.Effect<DaemonEndpoint, ComputerDriverStartError>;
+    /**
+     * Emits on every start, stop and unexpected exit the newest generation no client may use:
+     * the one that ended, or on a start the one before it. Clients of it or older reconnect.
+     */
+    readonly changes: Stream.Stream<number>;
   }
 >()("onicode/computer/ComputerService") {}
 
-const DRIVER_ENVIRONMENT = {
+export interface DaemonEndpoint {
+  readonly executable: string;
+  readonly endpoint: string;
+  readonly generation: number;
+  readonly permissionMode: AgentComputerPermissionMode;
+  readonly permissions: Permissions;
+}
+
+export const DRIVER_ENVIRONMENT = {
   CUA_DRIVER_RS_TELEMETRY_ENABLED: "false",
   CUA_DRIVER_RS_UPDATE_CHECK: "false",
 };
@@ -55,7 +71,10 @@ const decodeDriverPermissions = Schema.decodeUnknownEffect(
   Schema.fromJsonString(DriverPermissions),
 );
 
-type Permissions = { readonly accessibility: boolean; readonly screenRecording: boolean } | null;
+export type Permissions = {
+  readonly accessibility: boolean;
+  readonly screenRecording: boolean;
+} | null;
 
 type DaemonState =
   | { readonly _tag: "stopped" }
@@ -64,6 +83,7 @@ type DaemonState =
       readonly scope: Scope.Closeable;
       readonly executable: string;
       readonly endpoint: string;
+      readonly generation: number;
       readonly permissionMode: AgentComputerPermissionMode;
       readonly permissions: Permissions;
     }
@@ -99,6 +119,7 @@ export const make = Effect.gen(function* () {
   const pidFile = path.join(runtimeDirectory, "d.pid");
   const gate = yield* Semaphore.make(1);
   let daemon: DaemonState = { _tag: "stopped" };
+  const generations = yield* PubSub.unbounded<number>();
 
   const readPermissions = Effect.fn("ComputerService.readPermissions")(
     function* (executable: string, endpoint: string) {
@@ -133,6 +154,7 @@ export const make = Effect.gen(function* () {
   ) {
     const scope = yield* Scope.make();
     const endpoint = nextEndpoint();
+    const started = generation;
     return yield* Effect.gen(function* () {
       const child = yield* spawner
         .spawn(
@@ -210,10 +232,10 @@ export const make = Effect.gen(function* () {
       yield* exited.pipe(
         Effect.andThen(
           gate.withPermit(
-            Effect.sync(() => {
-              if (daemon._tag === "running" && daemon.scope === scope) {
-                daemon = { _tag: "failed", message: "cua-driver stopped unexpectedly." };
-              }
+            Effect.suspend(() => {
+              if (daemon._tag !== "running" || daemon.scope !== scope) return Effect.void;
+              daemon = { _tag: "failed", message: "cua-driver stopped unexpectedly." };
+              return PubSub.publish(generations, started);
             }),
           ),
         ),
@@ -225,6 +247,7 @@ export const make = Effect.gen(function* () {
         scope,
         executable,
         endpoint,
+        generation: started,
         permissionMode,
         permissions,
       } as const;
@@ -234,7 +257,11 @@ export const make = Effect.gen(function* () {
   const stopLocked = Effect.suspend(() => {
     const current = daemon;
     daemon = { _tag: "stopped" };
-    return current._tag === "running" ? Scope.close(current.scope, Exit.void) : Effect.void;
+    return current._tag === "running"
+      ? Scope.close(current.scope, Exit.void).pipe(
+          Effect.andThen(PubSub.publish(generations, current.generation)),
+        )
+      : Effect.void;
   });
 
   const ensureRunning = Effect.fn("ComputerService.ensureRunning")(function* () {
@@ -261,6 +288,7 @@ export const make = Effect.gen(function* () {
           ),
         );
         daemon = started;
+        yield* PubSub.publish(generations, started.generation - 1);
         return started;
       }),
     );
@@ -345,7 +373,28 @@ export const make = Effect.gen(function* () {
     } satisfies ComputerAccessStatus;
   }).pipe(Effect.withSpan("ComputerService.status"));
 
-  return ComputerService.of({ mcpServer, status });
+  const daemonEndpoint = ensureRunning().pipe(
+    Effect.map((running): DaemonEndpoint => ({
+      executable: running.executable,
+      endpoint: running.endpoint,
+      generation: running.generation,
+      permissionMode: running.permissionMode,
+      permissions: running.permissions,
+    })),
+    Effect.mapError((cause) =>
+      cause._tag === "ComputerDriverStartError"
+        ? cause
+        : new ComputerDriverStartError({ detail: cause.message, cause }),
+    ),
+    Effect.withSpan("ComputerService.daemonEndpoint"),
+  );
+
+  return ComputerService.of({
+    mcpServer,
+    status,
+    daemonEndpoint,
+    changes: Stream.fromPubSub(generations),
+  });
 });
 
 export const layer = Layer.effect(ComputerService, make);

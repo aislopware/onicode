@@ -49,6 +49,7 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2PendingBackgroundTask,
   OrchestrationV2ProviderThread,
+  McpServerName,
   OrchestrationV2ProviderTurnTokenUsage,
   ProjectId,
   ProviderInstanceId,
@@ -800,6 +801,28 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
         mcpServers,
       },
     );
+    // Code mode leaves Onicode's browser server out; a user server by that name stays masked.
+    const codeMode = ClaudeAdapterV2.claudeMcpQueryOverrides({
+      mcpSession: {
+        ...mcpSessionFor(threadId),
+        suppressedStdioServerNames: ["browser"],
+        tools: {
+          servers: [
+            {
+              name: McpServerName.make("browser"),
+              transport: { type: "stdio", command: "user-browser", args: [], env: [] },
+            },
+          ],
+          disabledSkills: [],
+          fingerprint: "user-browser",
+        },
+      },
+      readOnlySandbox: false,
+    });
+    assert.deepEqual(codeMode, {
+      allowedTools: [ClaudeAdapterV2.CLAUDE_ONI_MCP_TOOL_WILDCARD],
+      mcpServers: ONICODE_MCP_SERVERS,
+    });
   });
 
   it("invalidates live-query reuse when MCP credentials rotate or tracked folders change", () => {

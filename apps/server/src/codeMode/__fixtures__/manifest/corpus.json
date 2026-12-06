@@ -1159,15 +1159,17 @@
   },
   {
     "file": "codemode-opus/checks-corpus/corpus/good/G10-browser-scrape.ts",
+    "note": "Written for the pre-3.2 `browser.act`/`browser.see` tools; neither is a member of the browser root handle, so the unknown key escapes it (R10).",
     "code": "await browser.act({ action: \"navigate\", url: \"https://github.com/aislopware/onicode/releases\" });\nconst page = await browser.see({ mode: \"content\" });\nconst versions = [...page.text.matchAll(/Onicode (\\d+\\.\\d+\\.\\d+)/g)].map((m) => m[1]);\nconst latest = versions[0];\n({ latest, count: versions.length, title: page.title })\n",
-    "calls": ["browser.act", "browser.see"],
-    "wild": []
+    "calls": [],
+    "wild": ["browser"]
   },
   {
     "file": "codemode-opus/checks-corpus/corpus/good/G11-device-shot.ts",
+    "note": "Written for the pre-3.3 device and desktop tools; their names are not members of the root handle, so the unknown key escapes it (R10).",
     "code": "const devices = await device.list();\nconst sim = devices.find((d) => d.platform === \"ios\" && d.booted);\nif (!sim) throw new Error(\"no booted iOS simulator\");\nconst { sessionId } = await device.open({ deviceId: sim.id, app: \"io.onicode.dev\" });\nconst snap = await device.snapshot({ sessionId });\nconst settings = snap.refs.find((r) => r.label === \"Settings\");\nif (settings) await device.tap({ sessionId, ref: settings.ref });\nconst shot = await device.screenshot({ sessionId });\nimage(shot.image);\n`tapped settings: ${Boolean(settings)}`\n",
-    "calls": ["device.list", "device.open", "device.screenshot", "device.snapshot", "device.tap"],
-    "wild": []
+    "calls": ["device.list", "device.open"],
+    "wild": ["device"]
   },
   {
     "file": "codemode-opus/checks-corpus/corpus/good/G12-groupby.ts",
@@ -1231,9 +1233,10 @@
   },
   {
     "file": "codemode-opus/checks-corpus/corpus/good/G22-json-cast.ts",
+    "note": "Written for the pre-3.2 `browser.act`/`browser.see` tools; neither is a member of the browser root handle, so the unknown key escapes it (R10).",
     "code": "interface Release { tag_name: string; published_at: string; assets: { name: string; download_count: number }[] }\nconst page = await browser.see({ url: \"https://api.github.com/repos/aislopware/onicode/releases?per_page=5\", format: \"text\" });\nconst releases = JSON.parse(page.text) as Release[];\nreleases.map((r) => ({ tag: r.tag_name, downloads: r.assets.reduce((n, a) => n + a.download_count, 0) }))\n",
-    "calls": ["browser.see"],
-    "wild": []
+    "calls": [],
+    "wild": ["browser"]
   },
   {
     "file": "codemode-opus/checks-corpus/corpus/good/G23-catch-message.ts",
@@ -1261,9 +1264,10 @@
   },
   {
     "file": "codemode-opus/checks-corpus/corpus/good/G27-computer.ts",
+    "note": "Written for the pre-3.3 device and desktop tools; their names are not members of the root handle, so the unknown key escapes it (R10).",
     "code": "const wins = await computer.listWindows({ app: \"Finder\" });\nconst w = wins[0];\nif (!w) return \"Finder has no windows\";\nawait computer.click({ pid: w.pid, windowId: w.windowId, x: 40, y: 12 });\nconst { image: img } = await computer.screenshot({ pid: w.pid, windowId: w.windowId });\nimage(img, { detail: \"low\" });\nw.title\n",
-    "calls": ["computer.click", "computer.listWindows", "computer.screenshot"],
-    "wild": []
+    "calls": [],
+    "wild": ["computer"]
   },
   {
     "file": "codemode-opus/checks-corpus/corpus/good/G28-postgres-unknown-rows.ts",
@@ -1333,9 +1337,10 @@
   },
   {
     "file": "codemode-opus/checks-corpus/corpus/good/G39-catch-template.ts",
+    "note": "Written for the pre-3.2 `browser.act`/`browser.see` tools; neither is a member of the browser root handle, so the unknown key escapes it (R10).",
     "code": "const out: string[] = [];\nconst pages = [\"https://onicode.dev/docs\", \"https://onicode.dev/changelog\"];\nfor (const url of pages) {\n  try {\n    const p = await browser.see({ url, mode: \"content\" });\n    out.push(`${url}: ${p.text.length} chars`);\n  } catch (e) {\n    out.push(`${url}: failed (${e})`);\n  }\n}\nout\n",
-    "calls": ["browser.see"],
-    "wild": []
+    "calls": [],
+    "wild": ["browser"]
   },
   {
     "file": "codemode-opus/checks-corpus/corpus/good/G40-uuid-clone.ts",
@@ -1609,9 +1614,10 @@
   },
   {
     "file": "codemode-opus/checks-corpus/corpus/bad/B25-browser-enum.ts",
+    "note": "Written for the pre-3.2 `browser.act`/`browser.see` tools; neither is a member of the browser root handle, so the unknown key escapes it (R10).",
     "code": "await browser.act({ action: \"navigate\", url: \"https://github.com/aislopware/onicode/issues/new\" });\nawait browser.act({ action: \"fill\", fields: [{ ref: \"@title\", value: \"Crash on resume\" }, { ref: \"@body\", value: \"Steps: ...\" }] });\nawait browser.act({ action: \"tap\", ref: \"@submit\" });\n(await browser.see({ mode: \"content\" })).url\n",
-    "calls": ["browser.act", "browser.see"],
-    "wild": []
+    "calls": [],
+    "wild": ["browser"]
   },
   {
     "file": "codemode-opus/checks-corpus/corpus/bad/B26-cond-assign.ts",
@@ -1669,9 +1675,10 @@
   },
   {
     "file": "codemode-opus/checks-corpus/corpus/holdout-good/H06.ts",
+    "note": "Written for the pre-3.2 `browser.act`/`browser.see` tools; neither is a member of the browser root handle, so the unknown key escapes it (R10).",
     "code": "const r = await browser.see({ url: \"https://news.ycombinator.com\", mode: \"refs\" });\nconst links = (r.refs ?? []).filter((x) => x.role === \"link\" && /onicode|quickjs/i.test(x.name));\nif (links.length) await browser.act({ action: \"click\", ref: links[0].ref });\nlinks.map((l) => l.name)\n",
-    "calls": ["browser.act", "browser.see"],
-    "wild": []
+    "calls": [],
+    "wild": ["browser"]
   },
   {
     "file": "codemode-opus/checks-corpus/corpus/holdout-good/H07.ts",
@@ -1699,9 +1706,10 @@
   },
   {
     "file": "codemode-opus/checks-corpus/corpus/holdout-good/H11.ts",
+    "note": "Written for the pre-3.3 device and desktop tools; their names are not members of the root handle, so the unknown key escapes it (R10).",
     "code": "const sessions = [];\nfor (const d of (await device.list()).filter(x => x.booted)) {\n  const { sessionId } = await device.open({ deviceId: d.id });\n  sessions.push({ d, sessionId });\n}\nconst shots = await Promise.all(sessions.map(s => device.screenshot({ sessionId: s.sessionId })));\nshots.forEach(s => image(s.image));\nawait Promise.all(sessions.map(s => device.close({ sessionId: s.sessionId })));\nsessions.length\n",
-    "calls": ["device.close", "device.list", "device.open", "device.screenshot"],
-    "wild": []
+    "calls": ["device.close", "device.list", "device.open"],
+    "wild": ["device"]
   },
   {
     "file": "codemode-opus/checks-corpus/corpus/holdout-bad/X01.ts",
@@ -1741,9 +1749,10 @@
   },
   {
     "file": "codemode-opus/checks-corpus/corpus/holdout-bad/X07.ts",
+    "note": "Written for the pre-3.2 `browser.act`/`browser.see` tools; neither is a member of the browser root handle, so the unknown key escapes it (R10).",
     "code": "const q = encodeURIComponent(\"label:bug state:open\");\nconst url = new URL(`https://github.com/aislopware/onicode/issues?q=${q}`);\nurl.searchParams.set(\"sort\", \"updated\");\nawait browser.act({ action: \"navigate\", url: url.toString() });\nconst { text } = await browser.see({ mode: \"content\" });\ntext.split(\"\\n\").filter(Boolean).slice(0, 20)\n",
-    "calls": ["browser.act", "browser.see"],
-    "wild": []
+    "calls": [],
+    "wild": ["browser"]
   },
   {
     "file": "codemode-opus/checks-corpus/corpus/override/O01-ts-expect-error.ts",
@@ -1987,9 +1996,10 @@
   },
   {
     "file": "headroom/opus-scratch/corpus/c28-browser.ts",
+    "note": "Written for the pre-3.2 `browser.act`/`browser.see` tools; neither is a member of the browser root handle, so the unknown key escapes it (R10).",
     "code": "const page = await browser.see({ url: \"https://example.com\", mode: \"refs\" });\nconst btn = page.refs?.find((r) => r.role === \"button\" && /sign in/i.test(r.name));\nif (btn) await browser.act({ action: \"click\", ref: btn.ref });\npage.title\n",
-    "calls": ["browser.act", "browser.see"],
-    "wild": []
+    "calls": [],
+    "wild": ["browser"]
   },
   {
     "file": "headroom/opus-scratch/corpus/c29-linear-any.ts",
@@ -2119,9 +2129,10 @@
   },
   {
     "file": "headroom/opus-scratch/bad/b08-action-enum.ts",
+    "note": "Written for the pre-3.2 `browser.act`/`browser.see` tools; neither is a member of the browser root handle, so the unknown key escapes it (R10).",
     "code": "await browser.act({ action: \"tap\", ref: \"@e3\" });\n",
-    "calls": ["browser.act"],
-    "wild": []
+    "calls": [],
+    "wild": ["browser"]
   },
   {
     "file": "headroom/opus-scratch/bad/b09-undeclared-global.ts",

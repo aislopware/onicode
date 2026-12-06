@@ -68,6 +68,84 @@ describe("CodeModeTypeCheck", () => {
       }).pipe(Effect.provide(layer)),
   );
 
+  it.live("checks browser scripts against the surface typings", () =>
+    Effect.gen(function* () {
+      const clean = yield* check({
+        code: [
+          "const p = browser.page();",
+          'await p.goto("http://localhost:3000");',
+          'await p.getByRole("button", { name: "Save" }).click();',
+          'await expect(p.getByText("Saved")).toBeVisible();',
+          'await expect.poll(() => p.title()).toContain("Saved");',
+          'for (const row of await p.locator("tr").all()) console.log(await row.textContent());',
+          'await p.locator("iframe").first().contentFrame().locator("iframe").contentFrame().getByLabel("Card").fill("4242");',
+          "p.lastDialog()?.message;",
+        ].join("\n"),
+        extraDts: [],
+      });
+      assert.isUndefined(clean, clean?.message);
+      const wrong = yield* check({
+        code: 'const p = browser.page();\nawait p.getByRole("buton").click();',
+        extraDts: [],
+      });
+      assert.strictEqual(wrong?.reason, "type_error");
+      assert.strictEqual(diagnosticsOf(wrong)[0]?.line, 2);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.live("checks device scripts against the surface typings", () =>
+    Effect.gen(function* () {
+      const clean = yield* check({
+        code: [
+          'const { device: opened } = await device.open({ platform: "ios" });',
+          'await device.launch("com.onicode.dev");',
+          "const s = device.screen({ deviceId: opened.id });",
+          'await s.getByRole("button", { name: "Save" }).click();',
+          'await expect(s.getByText("Saved")).toBeVisible();',
+          'await device.command.deepLink({ url: "onicode-dev://settings" });',
+          'await device.command.rotate({ orientation: "landscape-left" });',
+          "const shot = await s.screenshot();",
+          "image(shot);",
+          "await device.close({ shutdown: false });",
+        ].join("\n"),
+        extraDts: [],
+      });
+      assert.isUndefined(clean, clean?.message);
+      const wrong = yield* check({
+        code: 'await device.command.logs({ action: "start" });',
+        extraDts: [],
+      });
+      assert.strictEqual(wrong?.reason, "type_error");
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.live("checks desktop scripts against the surface typings", () =>
+    Effect.gen(function* () {
+      const clean = yield* check({
+        code: [
+          'const app = computer.app("Calculator");',
+          "if (!(await app.isRunning())) await app.launch();",
+          'await app.getByRole("button", { name: "7" }).click();',
+          'await expect(app.getByText("56")).toBeVisible();',
+          'await app.press("Meta+S");',
+          'await app.menu(["File", "Save…"]);',
+          'await app.modal().getByRole("button", { name: "Save" }).click();',
+          "const title = await app.window().title();",
+          "image(await app.screenshot());",
+          'const windows = await computer.tools.list_windows({ app: "Calculator" });',
+          "console.log(title, windows);",
+        ].join("\n"),
+        extraDts: [],
+      });
+      assert.isUndefined(clean, clean?.message);
+      const wrong = yield* check({
+        code: 'await computer.app("Calculator").menu("File");',
+        extraDts: [],
+      });
+      assert.strictEqual(wrong?.reason, "type_error");
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.live("wrapped code is not wrapped again; a node_modules barrel resolves", () =>
     Effect.gen(function* () {
       const barrel = [

@@ -1,0 +1,1000 @@
+[
+  {
+    "app_name": "System Settings",
+    "element_count": 318,
+    "elements": [
+      {
+        "actions": ["AXRaise"],
+        "depth": 0,
+        "element_index": 0,
+        "element_token": "s00000004:0",
+        "frame": {
+          "h": 625,
+          "w": 740,
+          "x": 680,
+          "y": 108
+        },
+        "label": "Spotlight",
+        "role": "AXWindow",
+        "subrole": "AXStandardWindow",
+        "title": "Spotlight"
+      },
+      {
+        "actions": ["AXRaise"],
+        "depth": 1,
+        "element_index": 107,
+        "element_token": "s00000004:107",
+        "frame": {
+          "h": 375,
+          "w": 470,
+          "x": 815,
+          "y": 233
+        },
+        "parent_index": 0,
+        "role": "AXSheet"
+      }
+    ],
+    "elements_complete": false,
+    "filtered_element_count": 2,
+    "invalidated_snapshot_ids": ["s00000003"],
+    "pid": 81730,
+    "returned_element_count": 2,
+    "snapshot_id": "s00000004",
+    "timeout_ms": 1000,
+    "total_element_count": 318,
+    "tree_format": "elements",
+    "truncated": false,
+    "window_id": 1007,
+    "window_title": "Spotlight"
+  },
+  {
+    "app_name": "System Settings",
+    "element_count": 691,
+    "elements": [
+      {
+        "actions": ["AXRaise"],
+        "depth": 0,
+        "element_index": 0,
+        "element_token": "s0000000b:0",
+        "frame": {
+          "h": 448,
+          "w": 880,
+          "x": 610,
+          "y": 196
+        },
+        "label": "open-panel",
+        "role": "AXSheet"
+      },
+      {
+        "actions": ["AXShowMenu"],
+        "depth": 3,
+        "description": "column view",
+        "element_index": 47,
+        "element_token": "s0000000b:47",
+        "enabled": true,
+        "frame": {
+          "h": 320,
+          "w": 882,
+          "x": 609,
+          "y": 260
+        },
+        "label": "column view",
+        "parent_index": 0,
+        "role": "AXBrowser"
+      },
+      {
+        "actions": ["AXShowMenu"],
+        "depth": 4,
+        "element_index": 48,
+        "element_token": "s0000000b:48",
+        "enabled": true,
+        "frame": {
+          "h": 1623,
+          "w": 246,
+          "x": 769,
+          "y": -352
+        },
+        "parent_index": 47,
+        "role": "AXList"
+      },
+      {
+        "actions": ["AXOpen", "AXShowMenu", "AXConfirm"],
+        "depth": 5,
+        "element_index": 120,
+        "element_token": "s0000000b:120",
+        "enabled": true,
+        "frame": {
+          "h": 18,
+          "w": 74,
+          "x": 806,
+          "y": 1218
+        },
+        "label": "Workspace",
+        "parent_index": 48,
+        "role": "AXTextField",
+        "selected": false,
+        "value": "Workspace"
+      }
+    ],
+    "elements_complete": false,
+    "filtered_element_count": 4,
+    "invalidated_snapshot_ids": ["s0000000a"],
+    "pid": 81730,
+    "returned_element_count": 4,
+    "snapshot_id": "s0000000b",
+    "timeout_ms": 8000,
+    "total_element_count": 691,
+    "tree_format": "elements",
+    "truncated": false,
+    "window_id": 1016
+  },
+  {
+    "app_name": "System Settings",
+    "element_count": 691,
+    "elements": [
+      {
+        "actions": ["AXRaise"],
+        "depth": 0,
+        "element_index": 0,
+        "element_token": "s0000000c:0",
+        "frame": {
+          "h": 448,
+          "w": 880,
+          "x": 610,
+          "y": 196
+        },
+        "label": "open-panel",
+        "role": "AXSheet"
+      },
+      {
+        "actions": ["AXShowMenu"],
+        "depth": 3,
+        "description": "column view",
+        "element_index": 47,
+        "element_token": "s0000000c:47",
+        "enabled": true,
+        "frame": {
+          "h": 320,
+          "w": 882,
+          "x": 609,
+          "y": 260
+        },
+        "label": "column view",
+        "parent_index": 0,
+        "role": "AXBrowser"
+      },
+      {
+        "actions": ["AXShowMenu"],
+        "depth": 4,
+        "element_index": 48,
+        "element_token": "s0000000c:48",
+        "enabled": true,
+        "frame": {
+          "h": 1623,
+          "w": 246,
+          "x": 769,
+          "y": -352
+        },
+        "parent_index": 47,
+        "role": "AXList"
+      },
+      {
+        "actions": ["AXOpen", "AXShowMenu", "AXConfirm"],
+        "depth": 5,
+        "element_index": 120,
+        "element_token": "s0000000c:120",
+        "enabled": true,
+        "frame": {
+          "h": 18,
+          "w": 111,
+          "x": 806,
+          "y": 1218
+        },
+        "label": "Workspace",
+        "parent_index": 48,
+        "role": "AXTextField",
+        "selected": false,
+        "value": "Workspace"
+      }
+    ],
+    "elements_complete": false,
+    "filtered_element_count": 4,
+    "invalidated_snapshot_ids": ["s0000000b"],
+    "pid": 81730,
+    "returned_element_count": 4,
+    "snapshot_id": "s0000000c",
+    "timeout_ms": 8000,
+    "total_element_count": 691,
+    "tree_format": "elements",
+    "truncated": false,
+    "window_id": 1016
+  },
+  {
+    "app_name": "TextEdit",
+    "element_count": 375,
+    "elements": [
+      {
+        "actions": ["AXRaise"],
+        "depth": 0,
+        "element_index": 0,
+        "element_token": "s00000006:0",
+        "frame": {
+          "h": 505,
+          "w": 603,
+          "x": 213,
+          "y": 77
+        },
+        "label": "Untitled",
+        "role": "AXWindow",
+        "subrole": "AXStandardWindow",
+        "title": "Untitled"
+      },
+      {
+        "actions": ["AXPress", "Name:Show color panel\nTarget:0x0\nSelector:(null)"],
+        "depth": 1,
+        "description": "text color",
+        "element_index": 22,
+        "element_token": "s00000006:22",
+        "enabled": true,
+        "frame": {
+          "h": 22,
+          "w": 22,
+          "x": 310,
+          "y": 116
+        },
+        "label": "text color",
+        "parent_index": 0,
+        "role": "AXButton",
+        "value": "Clear"
+      },
+      {
+        "actions": ["AXPress", "Name:Show color panel\nTarget:0x0\nSelector:(null)"],
+        "depth": 1,
+        "description": "text background color",
+        "element_index": 23,
+        "element_token": "s00000006:23",
+        "enabled": true,
+        "frame": {
+          "h": 22,
+          "w": 22,
+          "x": 335,
+          "y": 116
+        },
+        "label": "text background color",
+        "parent_index": 0,
+        "role": "AXButton",
+        "value": "Clear"
+      },
+      {
+        "actions": ["AXShowMenu", "AXConfirm"],
+        "depth": 1,
+        "description": "font size",
+        "element_index": 26,
+        "element_token": "s00000006:26",
+        "enabled": true,
+        "frame": {
+          "h": 22,
+          "w": 52,
+          "x": 530,
+          "y": 116
+        },
+        "label": "font size",
+        "parent_index": 0,
+        "role": "AXComboBox",
+        "value": "12"
+      },
+      {
+        "actions": ["AXPress"],
+        "depth": 2,
+        "description": "font size",
+        "element_index": 27,
+        "element_token": "s00000006:27",
+        "enabled": true,
+        "frame": {
+          "h": 15,
+          "w": 20,
+          "x": 558,
+          "y": 119
+        },
+        "label": "font size",
+        "parent_index": 26,
+        "role": "AXButton"
+      },
+      {
+        "actions": ["AXPress"],
+        "depth": 1,
+        "element_index": 34,
+        "element_token": "s00000006:34",
+        "enabled": true,
+        "frame": {
+          "h": 16,
+          "w": 16,
+          "x": 221,
+          "y": 85
+        },
+        "parent_index": 0,
+        "role": "AXButton",
+        "subrole": "AXCloseButton"
+      },
+      {
+        "actions": ["AXPress", "AXZoomWindow", "AXShowMenu"],
+        "depth": 1,
+        "element_index": 35,
+        "element_token": "s00000006:35",
+        "enabled": true,
+        "frame": {
+          "h": 16,
+          "w": 16,
+          "x": 267,
+          "y": 85
+        },
+        "parent_index": 0,
+        "role": "AXButton",
+        "subrole": "AXFullScreenButton"
+      },
+      {
+        "actions": ["AXPress"],
+        "depth": 1,
+        "element_index": 36,
+        "element_token": "s00000006:36",
+        "enabled": true,
+        "frame": {
+          "h": 16,
+          "w": 16,
+          "x": 244,
+          "y": 85
+        },
+        "parent_index": 0,
+        "role": "AXButton",
+        "subrole": "AXMinimizeButton"
+      }
+    ],
+    "elements_complete": false,
+    "filtered_element_count": 8,
+    "invalidated_snapshot_ids": ["s00000005"],
+    "pid": 50796,
+    "returned_element_count": 8,
+    "snapshot_id": "s00000006",
+    "timeout_ms": 1000,
+    "total_element_count": 375,
+    "tree_format": "elements",
+    "truncated": false,
+    "window_id": 3074,
+    "window_title": "Untitled"
+  },
+  {
+    "app_name": "Brave Browser",
+    "capture_coverage": {
+      "browser_chrome": {
+        "status": "may_be_incomplete_in_window_scope"
+      },
+      "recovery": {
+        "act_target": {
+          "display_id": "primary",
+          "kind": "desktop"
+        },
+        "inspect": "get_desktop_state",
+        "verify": "get_desktop_state",
+        "when": "verified_window_action_ineffective"
+      }
+    },
+    "capture_id": "capture_c33172415cce4869a6da6e152d51c565_0000000000000003",
+    "element_count": 839,
+    "elements": [
+      {
+        "actions": ["AXRaise"],
+        "depth": 0,
+        "element_index": 0,
+        "element_token": "s00000012:0",
+        "frame": {
+          "h": 981,
+          "w": 1440,
+          "x": 185,
+          "y": 30
+        },
+        "label": "[redacted] - Brave",
+        "role": "AXWindow",
+        "screenshot_frame": {
+          "h": 681,
+          "w": 1000,
+          "x": 0,
+          "y": 0
+        },
+        "subrole": "AXStandardWindow",
+        "title": "[redacted] - Brave"
+      },
+      {
+        "actions": ["AXPress", "AXShowMenu"],
+        "depth": 3,
+        "description": "[redacted]",
+        "element_index": 6,
+        "element_token": "s00000012:6",
+        "enabled": true,
+        "frame": {
+          "h": 28,
+          "w": 768,
+          "x": 481,
+          "y": 76
+        },
+        "label": "[redacted]",
+        "parent_index": 0,
+        "placeholder": "Search Google or type a URL",
+        "role": "AXTextField",
+        "screenshot_frame": {
+          "h": 19,
+          "w": 533,
+          "x": 206,
+          "y": 32
+        },
+        "selected": false,
+        "title": "[redacted]",
+        "value": "[redacted]"
+      },
+      {
+        "actions": ["AXShowMenu", "AXScrollToVisible"],
+        "depth": 2,
+        "element_index": 16,
+        "element_token": "s00000012:16",
+        "enabled": true,
+        "frame": {
+          "h": 900,
+          "w": 1440,
+          "x": 185,
+          "y": 111
+        },
+        "in_web_content": true,
+        "label": "[redacted]",
+        "parent_index": 0,
+        "role": "AXWebArea",
+        "screenshot_frame": {
+          "h": 625,
+          "w": 1000,
+          "x": 0,
+          "y": 56
+        },
+        "selected": false,
+        "title": "[redacted]"
+      },
+      {
+        "actions": ["AXShowMenu", "AXScrollToVisible"],
+        "depth": 3,
+        "element_index": 17,
+        "element_token": "s00000012:17",
+        "enabled": true,
+        "frame": {
+          "h": 16,
+          "w": 417,
+          "x": 647,
+          "y": 240
+        },
+        "in_web_content": true,
+        "label": "[redacted]",
+        "parent_index": 16,
+        "role": "AXStaticText",
+        "screenshot_frame": {
+          "h": 11,
+          "w": 290,
+          "x": 321,
+          "y": 146
+        },
+        "selected": false,
+        "value": "[redacted]"
+      },
+      {
+        "actions": ["AXPress", "AXShowMenu", "AXScrollToVisible"],
+        "depth": 3,
+        "description": "[redacted]",
+        "element_index": 18,
+        "element_token": "s00000012:18",
+        "enabled": true,
+        "frame": {
+          "h": 37,
+          "w": 542,
+          "x": 634,
+          "y": 287
+        },
+        "in_web_content": true,
+        "label": "[redacted]",
+        "parent_index": 16,
+        "role": "AXTextField",
+        "screenshot_frame": {
+          "h": 26,
+          "w": 376,
+          "x": 312,
+          "y": 178
+        },
+        "selected": false,
+        "title": "[redacted]",
+        "value": "[redacted]"
+      },
+      {
+        "actions": ["AXPress", "AXShowMenu", "AXScrollToVisible"],
+        "depth": 3,
+        "description": "[redacted]",
+        "element_index": 19,
+        "element_token": "s00000012:19",
+        "enabled": true,
+        "frame": {
+          "h": 23,
+          "w": 32,
+          "x": 1127,
+          "y": 294
+        },
+        "in_web_content": true,
+        "label": "[redacted]",
+        "parent_index": 16,
+        "role": "AXButton",
+        "screenshot_frame": {
+          "h": 16,
+          "w": 22,
+          "x": 654,
+          "y": 183
+        },
+        "selected": false,
+        "title": "[redacted]"
+      },
+      {
+        "actions": ["AXPress", "AXShowMenu"],
+        "depth": 2,
+        "description": "Tab search",
+        "element_index": 21,
+        "element_token": "s00000012:21",
+        "enabled": true,
+        "frame": {
+          "h": 28,
+          "w": 28,
+          "x": 1587,
+          "y": 36
+        },
+        "label": "Tab search",
+        "parent_index": 0,
+        "role": "AXPopUpButton",
+        "screenshot_frame": {
+          "h": 19,
+          "w": 19,
+          "x": 974,
+          "y": 4
+        },
+        "selected": false,
+        "title": "Tab search"
+      },
+      {
+        "actions": ["AXPress", "AXShowMenu"],
+        "depth": 3,
+        "description": "[redacted]",
+        "element_index": 25,
+        "element_token": "s00000012:25",
+        "enabled": true,
+        "frame": {
+          "h": 40,
+          "w": 248,
+          "x": 1012,
+          "y": 30
+        },
+        "label": "[redacted]",
+        "parent_index": 0,
+        "role": "AXRadioButton",
+        "screenshot_frame": {
+          "h": 28,
+          "w": 172,
+          "x": 574,
+          "y": 0
+        },
+        "selected": true,
+        "subrole": "AXTabButton",
+        "title": "[redacted]",
+        "value": "[redacted]"
+      },
+      {
+        "actions": ["AXCancel"],
+        "depth": 0,
+        "element_index": 31,
+        "element_token": "s00000012:31",
+        "enabled": true,
+        "frame": {
+          "h": 30,
+          "w": 1920,
+          "x": 0,
+          "y": 0
+        },
+        "role": "AXMenuBar",
+        "screenshot_frame": {
+          "h": 21,
+          "w": 1333,
+          "x": -128,
+          "y": -21
+        },
+        "selected": false
+      },
+      {
+        "actions": ["AXCancel", "AXPress", "AXPick"],
+        "depth": 1,
+        "element_index": 145,
+        "element_token": "s00000012:145",
+        "enabled": true,
+        "frame": {
+          "h": 30,
+          "w": 44,
+          "x": 141,
+          "y": 0
+        },
+        "label": "Edit",
+        "parent_index": 31,
+        "role": "AXMenuBarItem",
+        "screenshot_frame": {
+          "h": 21,
+          "w": 31,
+          "x": -31,
+          "y": -21
+        },
+        "selected": false,
+        "title": "Edit"
+      },
+      {
+        "actions": ["AXCancel"],
+        "depth": 2,
+        "element_index": 146,
+        "element_token": "s00000012:146",
+        "enabled": true,
+        "parent_index": 145,
+        "role": "AXMenu",
+        "selected": false
+      },
+      {
+        "actions": ["AXCancel", "AXPress", "AXPick"],
+        "depth": 3,
+        "element_index": 151,
+        "element_token": "s00000012:151",
+        "enabled": false,
+        "label": "Copy",
+        "parent_index": 146,
+        "role": "AXMenuItem",
+        "selected": false,
+        "title": "Copy"
+      },
+      {
+        "actions": ["AXCancel", "AXPress", "AXPick"],
+        "depth": 3,
+        "element_index": 158,
+        "element_token": "s00000012:158",
+        "enabled": true,
+        "label": "Find",
+        "parent_index": 146,
+        "role": "AXMenuItem",
+        "selected": false,
+        "title": "Find"
+      },
+      {
+        "actions": ["AXCancel"],
+        "depth": 4,
+        "element_index": 159,
+        "element_token": "s00000012:159",
+        "enabled": true,
+        "parent_index": 158,
+        "role": "AXMenu",
+        "selected": false
+      },
+      {
+        "actions": ["AXCancel", "AXPress", "AXPick"],
+        "depth": 5,
+        "element_index": 165,
+        "element_token": "s00000012:165",
+        "enabled": false,
+        "label": "Use Selection for Find",
+        "parent_index": 159,
+        "role": "AXMenuItem",
+        "selected": false,
+        "title": "Use Selection for Find"
+      },
+      {
+        "actions": ["AXCancel", "AXPress", "AXPick"],
+        "depth": 1,
+        "element_index": 242,
+        "element_token": "s00000012:242",
+        "enabled": true,
+        "frame": {
+          "h": 30,
+          "w": 65,
+          "x": 233,
+          "y": 0
+        },
+        "label": "History",
+        "parent_index": 31,
+        "role": "AXMenuBarItem",
+        "screenshot_frame": {
+          "h": 21,
+          "w": 45,
+          "x": 33,
+          "y": -21
+        },
+        "selected": false,
+        "title": "History"
+      },
+      {
+        "actions": ["AXCancel"],
+        "depth": 2,
+        "element_index": 243,
+        "element_token": "s00000012:243",
+        "enabled": true,
+        "parent_index": 242,
+        "role": "AXMenu",
+        "selected": false
+      },
+      {
+        "actions": ["AXCancel", "AXPress", "AXPick"],
+        "depth": 3,
+        "element_index": 261,
+        "element_token": "s00000012:261",
+        "enabled": true,
+        "label": "[redacted]",
+        "parent_index": 243,
+        "role": "AXMenuItem",
+        "selected": false,
+        "title": "[redacted]"
+      },
+      {
+        "actions": ["AXCancel", "AXPress", "AXPick"],
+        "depth": 1,
+        "element_index": 278,
+        "element_token": "s00000012:278",
+        "enabled": true,
+        "frame": {
+          "h": 30,
+          "w": 88,
+          "x": 297,
+          "y": 0
+        },
+        "label": "Bookmarks",
+        "parent_index": 31,
+        "role": "AXMenuBarItem",
+        "screenshot_frame": {
+          "h": 21,
+          "w": 61,
+          "x": 78,
+          "y": -21
+        },
+        "selected": false,
+        "title": "Bookmarks"
+      },
+      {
+        "actions": ["AXCancel"],
+        "depth": 2,
+        "element_index": 279,
+        "element_token": "s00000012:279",
+        "enabled": true,
+        "parent_index": 278,
+        "role": "AXMenu",
+        "selected": false
+      },
+      {
+        "actions": ["AXCancel", "AXPress", "AXPick"],
+        "depth": 3,
+        "element_index": 291,
+        "element_token": "s00000012:291",
+        "enabled": true,
+        "label": "[redacted]",
+        "parent_index": 279,
+        "role": "AXMenuItem",
+        "selected": false,
+        "title": "[redacted]"
+      },
+      {
+        "actions": ["AXCancel"],
+        "depth": 4,
+        "element_index": 292,
+        "element_token": "s00000012:292",
+        "enabled": true,
+        "parent_index": 291,
+        "role": "AXMenu",
+        "selected": false
+      },
+      {
+        "actions": ["AXCancel", "AXPress", "AXPick"],
+        "depth": 5,
+        "element_index": 302,
+        "element_token": "s00000012:302",
+        "enabled": true,
+        "label": "[redacted]",
+        "parent_index": 292,
+        "role": "AXMenuItem",
+        "selected": false,
+        "title": "[redacted]"
+      },
+      {
+        "actions": ["AXCancel"],
+        "depth": 6,
+        "element_index": 303,
+        "element_token": "s00000012:303",
+        "enabled": true,
+        "parent_index": 302,
+        "role": "AXMenu",
+        "selected": false
+      },
+      {
+        "actions": ["AXCancel", "AXPress", "AXPick"],
+        "depth": 7,
+        "element_index": 305,
+        "element_token": "s00000012:305",
+        "enabled": true,
+        "label": "[redacted]",
+        "parent_index": 303,
+        "role": "AXMenuItem",
+        "selected": false,
+        "title": "[redacted]"
+      },
+      {
+        "actions": ["AXCancel", "AXPress", "AXPick"],
+        "depth": 3,
+        "element_index": 669,
+        "element_token": "s00000012:669",
+        "enabled": true,
+        "label": "[redacted]",
+        "parent_index": 279,
+        "role": "AXMenuItem",
+        "selected": false,
+        "title": "[redacted]"
+      },
+      {
+        "actions": ["AXCancel"],
+        "depth": 4,
+        "element_index": 670,
+        "element_token": "s00000012:670",
+        "enabled": true,
+        "parent_index": 669,
+        "role": "AXMenu",
+        "selected": false
+      },
+      {
+        "actions": ["AXCancel", "AXPress", "AXPick"],
+        "depth": 5,
+        "element_index": 680,
+        "element_token": "s00000012:680",
+        "enabled": true,
+        "label": "[redacted]",
+        "parent_index": 670,
+        "role": "AXMenuItem",
+        "selected": false,
+        "title": "[redacted]"
+      },
+      {
+        "actions": ["AXCancel", "AXPress", "AXPick"],
+        "depth": 5,
+        "element_index": 681,
+        "element_token": "s00000012:681",
+        "enabled": true,
+        "label": "[redacted]",
+        "parent_index": 670,
+        "role": "AXMenuItem",
+        "selected": false,
+        "title": "[redacted]"
+      },
+      {
+        "actions": ["AXCancel", "AXPress", "AXPick"],
+        "depth": 1,
+        "element_index": 759,
+        "element_token": "s00000012:759",
+        "enabled": true,
+        "frame": {
+          "h": 30,
+          "w": 42,
+          "x": 450,
+          "y": 0
+        },
+        "label": "Tab",
+        "parent_index": 31,
+        "role": "AXMenuBarItem",
+        "screenshot_frame": {
+          "h": 21,
+          "w": 29,
+          "x": 184,
+          "y": -21
+        },
+        "selected": false,
+        "title": "Tab"
+      },
+      {
+        "actions": ["AXCancel"],
+        "depth": 2,
+        "element_index": 760,
+        "element_token": "s00000012:760",
+        "enabled": true,
+        "parent_index": 759,
+        "role": "AXMenu",
+        "selected": false
+      },
+      {
+        "actions": ["AXCancel", "AXPress", "AXPick"],
+        "depth": 3,
+        "element_index": 783,
+        "element_token": "s00000012:783",
+        "enabled": true,
+        "label": "[redacted]",
+        "parent_index": 760,
+        "role": "AXMenuItem",
+        "selected": false,
+        "title": "[redacted]"
+      },
+      {
+        "actions": ["AXCancel", "AXPress", "AXPick"],
+        "depth": 1,
+        "element_index": 784,
+        "element_token": "s00000012:784",
+        "enabled": true,
+        "frame": {
+          "h": 30,
+          "w": 70,
+          "x": 491,
+          "y": 0
+        },
+        "label": "Window",
+        "parent_index": 31,
+        "role": "AXMenuBarItem",
+        "screenshot_frame": {
+          "h": 21,
+          "w": 49,
+          "x": 213,
+          "y": -21
+        },
+        "selected": false,
+        "title": "Window"
+      },
+      {
+        "actions": ["AXCancel"],
+        "depth": 2,
+        "element_index": 785,
+        "element_token": "s00000012:785",
+        "enabled": true,
+        "parent_index": 784,
+        "role": "AXMenu",
+        "selected": false
+      },
+      {
+        "actions": ["AXCancel", "AXPress", "AXPick"],
+        "depth": 3,
+        "element_index": 834,
+        "element_token": "s00000012:834",
+        "enabled": true,
+        "label": "[redacted]",
+        "parent_index": 785,
+        "role": "AXMenuItem",
+        "selected": false,
+        "title": "[redacted]"
+      }
+    ],
+    "elements_complete": false,
+    "filtered_element_count": 35,
+    "invalidated_snapshot_ids": ["s00000011"],
+    "observations": [
+      {
+        "depth": 1,
+        "frame": {
+          "h": 981,
+          "w": 1440,
+          "x": 185,
+          "y": 30
+        },
+        "label": "[redacted] - Brave",
+        "parent_index": 0,
+        "role": "AXGroup"
+      }
+    ],
+    "pid": 74713,
+    "returned_element_count": 35,
+    "screenshot_frame_valid": true,
+    "screenshot_mime_type": "image/png",
+    "screenshot_scale": 1,
+    "snapshot_id": "s00000012",
+    "timeout_ms": 1000,
+    "total_element_count": 839,
+    "tree_format": "elements",
+    "truncated": false,
+    "window_bounds": {
+      "height": 981,
+      "width": 1440,
+      "x": 185,
+      "y": 30
+    },
+    "window_id": 33519,
+    "window_title": "[redacted] - Brave"
+  }
+]

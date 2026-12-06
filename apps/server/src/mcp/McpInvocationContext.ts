@@ -29,6 +29,10 @@ const ALL_MCP_CAPABILITIES = [
   "background-wait",
   // Labs code mode: the session lists `run_code` and withholds the tools it covers.
   "code-mode",
+  // Code mode drives the thread's browser through `browser.*`.
+  "browser-use",
+  // Code mode drives desktop apps through `computer.*`, where the OS's role table is final.
+  "computer",
 ] as const;
 export type McpCapability = (typeof ALL_MCP_CAPABILITIES)[number];
 

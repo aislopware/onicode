@@ -11,6 +11,7 @@ import { resolveAttachmentRelativePath } from "../attachmentPaths.ts";
 import { parseAttachmentFileExtension, resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as CodeModeDirs from "../codeMode/CodeModeDirs.ts";
 import * as HubExecControl from "../codeMode/HubExecControl.ts";
+import * as CuaSessions from "../codeMode/ui/CuaSessions.ts";
 import * as ServerConfig from "../config.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as PreviewManager from "../preview/Manager.ts";
@@ -41,6 +42,8 @@ export class ResourceCleanupService extends Context.Reference<{
   readonly cleanupPreviews: (threadId: string) => Effect.Effect<void, ResourceCleanupError>;
   /** Releases the thread's device claims, as `device_close` does; the devices stay booted. */
   readonly cleanupDevices: (threadId: ThreadId) => Effect.Effect<void, ResourceCleanupError>;
+  /** Closes the thread's code-mode cua-driver client; the shared daemon keeps running. */
+  readonly cleanupComputerSessions: (threadId: ThreadId) => Effect.Effect<void>;
   readonly cleanupAttachments: (
     attachmentIds: ReadonlyArray<string>,
   ) => Effect.Effect<void, ResourceCleanupError>;
@@ -52,6 +55,7 @@ export class ResourceCleanupService extends Context.Reference<{
     cleanupTerminals: () => Effect.void,
     cleanupPreviews: () => Effect.void,
     cleanupDevices: () => Effect.void,
+    cleanupComputerSessions: () => Effect.void,
     cleanupAttachments: () => Effect.void,
     cleanupCodeMode: () => Effect.void,
   }),
@@ -70,6 +74,7 @@ export const layer = Layer.effect(
     const execs = yield* Effect.serviceOption(HubExecControl.HubExecControl);
     const codeModeDirs = yield* Effect.serviceOption(CodeModeDirs.CodeModeDirs);
     const codeModeGrants = yield* Effect.serviceOption(CodeModeGrants.CodeModeGrants);
+    const cuaSessions = yield* Effect.serviceOption(CuaSessions.CuaSessions);
     return {
       cleanupScheduledTasks: Effect.fn("ResourceCleanupService.cleanupScheduledTasks")(function (
         threadId: ThreadId,
@@ -141,6 +146,11 @@ export const layer = Layer.effect(
             );
         }
       }),
+      cleanupComputerSessions: Effect.fn("ResourceCleanupService.cleanupComputerSessions")(
+        function* (threadId: ThreadId) {
+          if (Option.isSome(cuaSessions)) yield* cuaSessions.value.close(threadId);
+        },
+      ),
       cleanupAttachments: Effect.fn("ResourceCleanupService.cleanupAttachments")(function (
         attachmentIds: ReadonlyArray<string>,
       ) {

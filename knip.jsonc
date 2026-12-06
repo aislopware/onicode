@@ -167,6 +167,13 @@
       "entry": ["test/fixtures/*.ts"],
       "ignoreIssues": { "src/_generated/**": ["exports", "types"] },
     },
+    "packages/locator-engine": {
+      "includeEntryExports": true,
+      // `scripts/bundle.ts` builds the page bundle from `src/dom/entry.ts`.
+      "entry": ["src/dom/entry.ts"],
+      // Vendored Playwright internals stay whole so they diff cleanly against upstream.
+      "ignoreIssues": { "src/dom/vendor/**": ["exports", "types"] },
+    },
     "packages/issue-tracker-linear": {
       // graphqlgen reads its config; the generated operations export every selection's class.
       "entry": ["graphql.config.ts"],

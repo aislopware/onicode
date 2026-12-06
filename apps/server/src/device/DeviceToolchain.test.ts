@@ -8,9 +8,12 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProcessRunner from "../processRunner.ts";
 import {
+  AGENT_DEVICE_VERSION,
   deviceToolVersions,
   DEVICE_HUB_VERSION,
+  ensureAgentDevice,
   ensureDeviceHub,
+  isAgentDeviceInstalled,
   isDeviceHubInstalled,
 } from "./DeviceToolchain.ts";
 
@@ -96,4 +99,62 @@ it.effect("unreadable inventory stays unknown instead of reporting no installs",
     ),
     Effect.provide(NodeServices.layer),
   ),
+);
+
+it.effect("an agent-device install counts as complete only with its SDK entry", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const base = yield* fs.makeTempDirectoryScoped({ prefix: "oni-device-sdk-" });
+    const writeEntries = (prefix: string, withSdk: boolean) =>
+      Effect.gen(function* () {
+        const pkg = path.join(prefix, "node_modules", "agent-device");
+        yield* fs.makeDirectory(path.join(pkg, "bin"), { recursive: true });
+        yield* fs.writeFileString(path.join(pkg, "bin", "agent-device.mjs"), "");
+        if (!withSdk) return;
+        yield* fs.makeDirectory(path.join(pkg, "dist", "src"), { recursive: true });
+        yield* fs.writeFileString(path.join(pkg, "dist", "src", "index.js"), "");
+      });
+    const npmWriting = (withSdk: boolean) =>
+      ProcessRunner.ProcessRunner.of({
+        run: (input) =>
+          writeEntries(input.args[input.args.indexOf("--prefix") + 1]!, withSdk).pipe(
+            Effect.orDie,
+            Effect.as({
+              code: ChildProcessSpawner.ExitCode(0),
+              stdout: "",
+              stderr: "",
+              timedOut: false,
+              stdoutTruncated: false,
+              stderrTruncated: false,
+              stdoutInvalidUtf8: false,
+              stderrInvalidUtf8: false,
+            }),
+          ),
+      });
+
+    const error = yield* ensureAgentDevice(base).pipe(
+      Effect.provideService(ProcessRunner.ProcessRunner, npmWriting(false)),
+      Effect.flip,
+    );
+    expect(error.step).toBe("verifying the installed entry point");
+
+    const installDir = path.join(base, "tools", "agent-device", AGENT_DEVICE_VERSION);
+    yield* writeEntries(installDir, false);
+    yield* fs.writeFileString(path.join(installDir, ".install-complete"), AGENT_DEVICE_VERSION);
+    expect(yield* isAgentDeviceInstalled(base)).toBe(false);
+    expect((yield* deviceToolVersions(base))?.agent.installedVersions).toEqual([]);
+
+    yield* fs.remove(installDir, { recursive: true });
+    const installed = yield* ensureAgentDevice(base).pipe(
+      Effect.provideService(ProcessRunner.ProcessRunner, npmWriting(true)),
+    );
+    expect(installed.sdkEntryPath).toBe(
+      path.join(installDir, "node_modules", "agent-device", "dist", "src", "index.js"),
+    );
+    expect(yield* isAgentDeviceInstalled(base)).toBe(true);
+    expect((yield* deviceToolVersions(base))?.agent.installedVersions).toEqual([
+      AGENT_DEVICE_VERSION,
+    ]);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

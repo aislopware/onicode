@@ -1,4 +1,5 @@
 import type { RunId, ThreadId, TurnItemId } from "@onicode/contracts";
+import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import * as Context from "effect/Context";
 import * as NodeSqliteClient from "@onicode/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
@@ -8,6 +9,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { ISOLATED_NOTE, PANEL_NOTE } from "../browserUse/BrowserUseService.ts";
 import * as HubExecControl from "../codeMode/HubExecControl.ts";
 
 export const MCP_APP_MODEL_CONTEXT_MAX_BYTES = 16 * 1024;
@@ -45,6 +47,38 @@ export class McpAppModelContext extends Context.Service<
   }
 >()("onicode/mcpApps/McpAppModelContext") {}
 
+/**
+ * Which browser a code-mode thread's `browser.*` drives. It goes per turn, so the static code-mode
+ * index stays byte-stable; it has no update time, since only a target change changes it.
+ */
+const codeModeBrowserEntry = Effect.fn("McpAppModelContext.codeModeBrowser")(function* (
+  threadId: ThreadId,
+) {
+  const sessions = yield* Effect.serviceOption(McpProviderSessions.McpProviderSessions);
+  if (Option.isNone(sessions)) return [];
+  const session = yield* sessions.value.read(threadId);
+  const browserUse = session?.browserUse;
+  if (
+    browserUse === undefined ||
+    session?.capabilities?.has("code-mode") !== true ||
+    !session.capabilities.has("browser-use")
+  ) {
+    return [];
+  }
+  const note =
+    browserUse.target === "panel"
+      ? PANEL_NOTE
+      : browserUse.target === "isolated"
+        ? ISOLATED_NOTE
+        : undefined;
+  return [
+    {
+      key: "code_mode_browser",
+      text: `browser.* drives the ${browserUse.target} browser.${note === undefined ? "" : ` ${note}`}`,
+    },
+  ];
+});
+
 /** The run's notes as a provider turn or steer sends them; a failed read sends none. */
 export const forProvider = Effect.fn("McpAppModelContext.forProvider")(function* (
   modelContext: McpAppModelContext["Service"],
@@ -60,19 +94,23 @@ export const forProvider = Effect.fn("McpAppModelContext.forProvider")(function*
         ),
       ),
     );
-  const notes = entries.map((entry) => ({
-    // The item id alone is unique and needs no escaping; server and
-    // tool names are free text that would break the tag Codex wraps
-    // the context in.
-    key: `mcp_app_${entry.itemId.replace(/[^\w.-]/g, "_")}`,
-    text: entry.text,
-    updatedAt: entry.updatedAt,
-  }));
+  const notes: ReadonlyArray<{ key: string; text: string; updatedAt?: string }> = entries.map(
+    (entry) => ({
+      // The item id alone is unique and needs no escaping; server and
+      // tool names are free text that would break the tag Codex wraps
+      // the context in.
+      key: `mcp_app_${entry.itemId.replace(/[^\w.-]/g, "_")}`,
+      text: entry.text,
+      updatedAt: entry.updatedAt,
+    }),
+  );
+  const browser = yield* codeModeBrowserEntry(threadId);
   const execs = yield* Effect.serviceOption(HubExecControl.HubExecControl);
   const journal = Option.isSome(execs) ? yield* execs.value.journal(threadId) : undefined;
-  if (journal === undefined) return notes;
+  if (journal === undefined) return [...notes, ...browser];
   return [
     ...notes,
+    ...browser,
     {
       key: "code_mode_journal",
       text: `Your last run_code script was stopped before its result reached you. Its calls, as "seq op outcome time":\n${journal.text}`,

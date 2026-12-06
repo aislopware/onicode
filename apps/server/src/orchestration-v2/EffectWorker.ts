@@ -700,13 +700,15 @@ export const layerExecutor: Layer.Layer<
               ),
             );
           // Archive and delete queue this one per-thread teardown, so it also releases the
-          // thread's device claims (the devices stay booted for other threads) and its scripts.
+          // thread's device claims, its scripts and its code-mode desktop session; devices and the
+          // cua daemon stay up for other threads.
           case "terminal.cleanup":
             return Effect.partition(
               [
                 resourceCleanup.cleanupTerminals(effect.threadId),
                 resourceCleanup.cleanupDevices(effect.threadId),
                 resourceCleanup.cleanupCodeMode(effect.threadId),
+                resourceCleanup.cleanupComputerSessions(effect.threadId),
               ],
               (cleanup) => cleanup,
             ).pipe(

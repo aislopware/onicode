@@ -1,4 +1,5 @@
 import type {
+  AgentBrowserUseTarget,
   EnvironmentId,
   ProviderInstanceId,
   ResolvedMcpServer,
@@ -86,6 +87,10 @@ export interface McpProviderSessionConfig {
   readonly computerMcpServer?: McpStdioServer;
   /** obu's MCP server, present when this session browses with obu. */
   readonly browserMcpServer?: McpStdioServer;
+  /** Onicode's stdio servers left out because `run_code` drives them; user servers by these names stay masked. */
+  readonly suppressedStdioServerNames?: ReadonlyArray<string>;
+  /** The browser `browser.*` drives in code mode. Server-internal: providers ignore it. */
+  readonly browserUse?: { readonly target: AgentBrowserUseTarget; readonly port: number | null };
   /** True while a delegated task this thread started will wake it with its result. */
   readonly hasPendingWake?: Effect.Effect<boolean>;
   /** The user's servers and skill switches; absent means none. */
@@ -116,6 +121,19 @@ export const stdioMcpServers = (
 export const ownMcpServerNames = (
   config: Pick<McpProviderSessionConfig, "computerMcpServer" | "browserMcpServer"> | undefined,
 ): ReadonlyArray<string> => stdioMcpServers(config).map(([name]) => name);
+
+/** {@link ownMcpServerNames} plus the suppressed ones: the names a user's server may not take. */
+export const ownedStdioServerNames = (
+  config:
+    | Pick<
+        McpProviderSessionConfig,
+        "computerMcpServer" | "browserMcpServer" | "suppressedStdioServerNames"
+      >
+    | undefined,
+): ReadonlyArray<string> => [
+  ...ownMcpServerNames(config),
+  ...(config?.suppressedStdioServerNames ?? []),
+];
 
 export function withAgentDeviceEnvironment(
   base: NodeJS.ProcessEnv,

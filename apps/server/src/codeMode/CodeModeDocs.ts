@@ -13,6 +13,7 @@ import { sha256Hex } from "./codeModeHash.ts";
 import { codeModeRoots } from "./codeModePaths.ts";
 import { CODE_MODE_BUILT_IN_TOOLS, CODE_MODE_OP_ROWS } from "./codeModeOps.ts";
 import { docRewriter, emitNamespaceFile, type TypingOp } from "./codeModeTypings.ts";
+import { UI_SHARED_TYPINGS } from "./ui/uiShared.ts";
 import { UI_SURFACES } from "./UiSurfaceSpec.ts";
 
 export const CODE_MODE_INDEX_MAX_CHARS = 4_000;
@@ -133,11 +134,7 @@ const NON_TOOL_DOCS: Readonly<
   },
 };
 
-const IMAGE_RESULT_TOOLS: ReadonlySet<string> = new Set([
-  "preview_snapshot",
-  "device_screenshot",
-  "html_preview",
-]);
+const IMAGE_RESULT_TOOLS: ReadonlySet<string> = new Set(["preview_snapshot", "html_preview"]);
 
 type JsonObject = { readonly [key: string]: unknown };
 const isObject = (value: unknown): value is JsonObject =>
@@ -255,6 +252,7 @@ export const buildDocFiles = (): CodeModeDocFiles => {
     files[file] = emitNamespaceFile(file.replace(/\.d\.ts$/, ""), ops, escapeDoc);
   }
   for (const surface of UI_SURFACES) files[`${surface.root}.d.ts`] = surface.typings;
+  if (UI_SURFACES.length > 0) files["ui.d.ts"] = UI_SHARED_TYPINGS;
   const buildHash = sha256Hex(
     JSON.stringify(Object.entries(files).toSorted(([a], [b]) => a.localeCompare(b))),
   ).slice(0, 16);
@@ -276,6 +274,14 @@ const namespaceLines = (files: Readonly<Record<string, string>>) =>
       return line.length <= NAMESPACE_LINE_MAX ? line : `${line.slice(0, NAMESPACE_LINE_MAX - 1)}…`;
     });
 
+/** A UI surface's line names its root's methods; its target stays out, so the index is stable. */
+const surfaceLines = () =>
+  UI_SURFACES.map((surface) => {
+    const root = surface.handles.find((handle) => handle.name === surface.rootClass);
+    const methods = (root?.methods ?? []).map((method) => method.name).join(", ");
+    return `- \`${surface.root}\`: ${methods}; locators and \`expect\` (\`${surface.root}.d.ts\`, \`ui.d.ts\`)`;
+  });
+
 /** Design §5's rules, one line per namespace, and where the exact typings are. */
 export const buildIndex = (dir: string, files: Readonly<Record<string, string>>) => {
   const index = [
@@ -294,6 +300,7 @@ export const buildIndex = (dir: string, files: Readonly<Record<string, string>>)
     `Exact typings: one \`.d.ts\` per namespace in \`${dir}\` (\`core.d.ts\` has OniError, ImageRef, image() and the globals). Read the files you need in one parallel batch before writing the script.`,
     "",
     ...namespaceLines(files),
+    ...surfaceLines(),
   ].join("\n");
   return index.length <= CODE_MODE_INDEX_MAX_CHARS
     ? index

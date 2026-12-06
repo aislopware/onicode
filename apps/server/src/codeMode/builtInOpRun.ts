@@ -133,11 +133,7 @@ const withoutKeys = (result: unknown, row: CodeModeOpRow) => {
   return kept;
 };
 
-const IMAGE_TOOLS: ReadonlySet<string> = new Set([
-  "preview_snapshot",
-  "device_screenshot",
-  "html_preview",
-]);
+const IMAGE_TOOLS: ReadonlySet<string> = new Set(["preview_snapshot", "html_preview"]);
 
 type AnyTools = Record<string, Tool.Any>;
 type HandleOutcome = { readonly encodedResult: unknown };

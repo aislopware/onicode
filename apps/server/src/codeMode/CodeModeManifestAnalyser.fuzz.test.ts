@@ -6,6 +6,7 @@ import { describe, expect, it } from "@effect/vitest";
 import cases from "./__fixtures__/manifest/cases.json" with { type: "json" };
 import corpus from "./__fixtures__/manifest/corpus.json" with { type: "json" };
 import tamper from "./__fixtures__/manifest/tamper.json" with { type: "json" };
+import uiScripts from "./__fixtures__/manifest/ui-scripts.json" with { type: "json" };
 import {
   analyseScript,
   CODE_MODE_WRAP_HEADER,
@@ -63,12 +64,20 @@ const TOKENS = [
   "with",
   ":",
   " as ",
+  "browser.page()",
+  ".locator('a')",
+  ".all()",
+  "expect(",
+  ".poll(",
+  "Promise.all([",
+  ".entries()",
+  ".filter({ has: ",
 ] as const;
 
 const isOniError = Schema.is(OniError);
 
 describe("CodeModeManifestAnalyser", () => {
-  it("matches the 39 pattern cases", () => {
+  it("matches the pattern cases", () => {
     for (const fixture of cases as ReadonlyArray<Fixture & { name: string }>) {
       check(fixture.name, fixture);
     }
@@ -84,6 +93,21 @@ describe("CodeModeManifestAnalyser", () => {
     expect(corpus).toHaveLength(419);
     for (const fixture of corpus as ReadonlyArray<Fixture & { file: string }>) {
       check(fixture.file, fixture);
+    }
+  });
+
+  it("types the 32 r5 UI scripts' handles: every runtime call, no wildcard", () => {
+    expect(uiScripts).toHaveLength(32);
+    for (const script of uiScripts as ReadonlyArray<
+      Fixture & { file: string; runtime: ReadonlyArray<string> }
+    >) {
+      const result = analyseScript(script.code);
+      expect(result, script.file).not.toBeInstanceOf(OniError);
+      const manifest = result as Manifest;
+      // A dynamic flag always widens, so no wildcard also means no dynamic flag.
+      expect(manifest.wild, script.file).toEqual([]);
+      expect(manifest.calls, script.file).toEqual(expect.arrayContaining([...script.runtime]));
+      expect(manifest.calls, script.file).toEqual(script.calls);
     }
   });
 

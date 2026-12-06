@@ -1,0 +1,22 @@
+@onicode/locator-engine includes code from the following projects.
+
+Playwright v1.65.2 (https://github.com/microsoft/playwright)
+Copyright (c) Microsoft Corporation.
+Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0).
+
+The files in src/dom/vendor/playwright/ are copied from Playwright with their license headers:
+roleUtils.ts, domUtils.ts and selectorUtils.ts from packages/injected/src; sortInDOMOrder.ts from
+packages/injected/src/selectorEvaluator.ts; cssTokenizer.ts, stringUtils.ts and the AriaRole type
+in ariaRole.ts from packages/isomorphic. Changes: relative import paths, the AttributeSelectorPart
+type inlined into selectorUtils.ts, type-check suppression comments, and two element checks in
+selectorUtils.ts and domUtils.ts made independent of the element's realm (marked "Onicode:"). cssTokenizer.ts derives
+from Tab Atkins' parse-css, which is CC0.
+
+@e2e-dev/mobile v0.13.1 (https://github.com/e2e-inc/e2e/tree/main/packages/mobile)
+Copyright 2026 TesterArmy, Inc.
+Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0).
+
+src/roles/device.ts, ios.ts and android.ts port the snapshot projection of dist/nodes.js to
+TypeScript. Changes: static text gets no role and images get `img`; an unknown kind becomes
+`group` with children, else no role; Android resource ids lose their package; inherited labels and
+identifiers are restored; the output is the locator engine's `TreeNode` list.

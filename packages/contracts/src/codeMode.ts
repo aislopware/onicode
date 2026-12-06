@@ -47,10 +47,14 @@ export const OniErrorReason = Schema.Literals([
   "binary_file",
   // not_found
   "spill_purged",
+  "device_not_open",
+  "window_not_found",
+  "app_not_running",
   // conflict
   "retry_in_flight",
   "edit_mismatch",
   "state_changed",
+  "app_not_launched",
   // unavailable
   "exec_deadline",
   "stopped",
@@ -61,6 +65,10 @@ export const OniErrorReason = Schema.Literals([
   "cpu_limit",
   "memory_limit",
   "deadlock",
+  "device_unreachable",
+  "driver_restarted",
+  "driver_tool_missing",
+  "screen_locked",
   // result_too_large
   "spilled",
   "image_too_large",
@@ -72,6 +80,21 @@ export const OniErrorReason = Schema.Literals([
   "manifest_mismatch",
   "worker_crashed",
   "script_threw",
+  // UI surfaces, browser (3.2): locator engine and obu data mode
+  "LOCATOR_NOT_FOUND",
+  "LOCATOR_AMBIGUOUS",
+  "NOT_ACTIONABLE",
+  "ASSERTION_FAILED",
+  "tab_not_found",
+  "human_control",
+  "host_authorization",
+  "browser_closed",
+  "obu_too_old",
+  "panel_cdp_restricted",
+  "node_unstable",
+  "bad_locator",
+  "unsupported_action",
+  "unsupported_argument",
 ]);
 export type OniErrorReason = typeof OniErrorReason.Type;
 

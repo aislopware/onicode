@@ -2410,11 +2410,10 @@ it.effect(
           refused("preview_snapshot"),
         );
         // Code mode's withholding holds on the stable list: the capability is fixed per session.
-        // A covered tool leaves, alwaysLoad entry included; a direct-only one and device_* stay.
+        // A covered tool leaves, alwaysLoad entry included, device_* too; preview_* stays.
         const codeMode = yield* session("codeMode");
         const codeModeList = yield* codeMode.listed;
         expect(namesOf(codeModeList)).toEqual([
-          "device_open",
           "forge_tool",
           "oni_background_wait",
           "plain_tool",
@@ -2426,7 +2425,7 @@ it.effect(
         expect(yield* codeMode.call("oni_thread_organize")).toMatchObject(
           refused("oni_thread_organize"),
         );
-        expect(yield* codeMode.call("device_open")).toMatchObject({ result: { isError: false } });
+        expect(yield* codeMode.call("device_open")).toMatchObject(refused("device_open"));
         // A session-route client never lists a withheld tool, and naming it anyway is refused.
         const claude = yield* session("claudeDriver", false);
         expect(yield* claude.listed).not.toContain("preview_snapshot");

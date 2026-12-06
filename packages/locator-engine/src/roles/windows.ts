@@ -1,0 +1,55 @@
+import type { AriaRole } from "../expression.ts";
+import type { DesktopRoleTable } from "./desktop.ts";
+
+// Provisional (§4.8): UIA control type names, with no real-app recording yet.
+const ROLES: Readonly<Record<string, AriaRole | "">> = {
+  Button: "button",
+  SplitButton: "button",
+  Hyperlink: "link",
+  Edit: "textbox",
+  ComboBox: "combobox",
+  CheckBox: "checkbox",
+  RadioButton: "radio",
+  Slider: "slider",
+  Spinner: "spinbutton",
+  ProgressBar: "progressbar",
+  Image: "img",
+  MenuBar: "menubar",
+  Menu: "menu",
+  MenuItem: "menuitem",
+  Tab: "tablist",
+  TabItem: "tab",
+  List: "list",
+  ListItem: "listitem",
+  Table: "grid",
+  DataGrid: "grid",
+  DataItem: "row",
+  Header: "row",
+  HeaderItem: "columnheader",
+  Tree: "tree",
+  TreeItem: "treeitem",
+  ToolBar: "toolbar",
+  AppBar: "toolbar",
+  StatusBar: "status",
+  ToolTip: "tooltip",
+  Document: "document",
+  ScrollBar: "scrollbar",
+  Separator: "separator",
+  Group: "group",
+  Pane: "group",
+  SemanticZoom: "group",
+  Window: "",
+  TitleBar: "",
+  Thumb: "",
+  Text: "",
+};
+
+export const WINDOWS_ROLES: DesktopRoleTable = {
+  final: false,
+  windowRoles: new Set(["Window"]),
+  menuBarRoles: new Set(["MenuBar"]),
+  scrollRoles: new Set(),
+  roleOf: (raw, context) =>
+    raw.role === "Window" && context.underWindow ? "dialog" : ROLES[raw.role],
+  nameOf: () => undefined,
+};
