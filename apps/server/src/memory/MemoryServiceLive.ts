@@ -396,7 +396,8 @@ export const make = Effect.gen(function* () {
     }
   });
 
-  const recordWrite = (agent: MemoryAgent, ref: MemoryWriteRef) => {
+  /** `saved`: a save or update, which the script's transcript row offers to undo. */
+  const recordWrite = (agent: MemoryAgent, ref: MemoryWriteRef, saved = true) => {
     if (agent.turnKey !== undefined) {
       const count = turnWrites.get(agent.turnKey) ?? 0;
       turnWrites.delete(agent.turnKey);
@@ -407,7 +408,7 @@ export const make = Effect.gen(function* () {
         if (oldest !== undefined) turnWrites.delete(oldest);
       }
     }
-    if (agent.execId === undefined) return;
+    if (agent.execId === undefined || !saved) return;
     const writes = execWrites.get(agent.execId) ?? [];
     writes.push(ref);
     execWrites.set(agent.execId, writes);
@@ -516,7 +517,7 @@ export const make = Effect.gen(function* () {
     const revisionId = yield* store.remove(scope, input.name).pipe(Effect.mapError(storeFailure));
     if (revisionId === undefined) return yield* notFound(input.name);
     const ref = { scope, name: input.name, revisionId, created: false } satisfies MemoryWriteRef;
-    recordWrite(agent, ref);
+    recordWrite(agent, ref, false);
     return ref;
   });
 

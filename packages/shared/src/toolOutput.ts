@@ -66,7 +66,17 @@ interface CompactToolOutput {
   guides?: Array<{ outcome: "started" | "running" | "failed" }>;
   checks?: Array<{ rerun: boolean }>;
   sentMessage?: string;
+  memory?: MemorySaved[];
 }
+
+/** A memory note a save or update wrote, which its transcript row can undo. */
+export interface MemorySaved {
+  readonly scope: string;
+  readonly name: string;
+  readonly revisionId?: string;
+}
+
+const MEMORY_SAVE_TOOLS = new Set(["oni_memory_save", "oni_memory_update"]);
 
 // The marker follows a short timestamp and exit-status header; a longer remainder fails the
 // string budget by length before it is encoded.
@@ -149,7 +159,44 @@ function readToolResult(value: unknown, toolName: string | null | undefined, max
   const text = result.data.text;
   const returned =
     typeof text === "string" && !failed ? readResult(text, budget, 1).data : undefined;
-  return { result: { ...(returned === undefined ? {} : { data: returned }), failed }, budget };
+  return {
+    result: { ...(returned === undefined ? {} : { data: returned }), failed },
+    budget,
+    envelope: result.data,
+  };
+}
+
+function readMemorySaved(entry: { readonly [key: string]: unknown }): MemorySaved | undefined {
+  const scope = boundedId(entry.scope);
+  const name = boundedId(entry.name);
+  if (scope === undefined || name === undefined) return undefined;
+  const revisionId = boundedId(entry.revisionId);
+  return revisionId === undefined ? { scope, name } : { scope, name, revisionId };
+}
+
+/**
+ * The notes a direct save or update wrote, or those a script lists in its envelope; an
+ * already-compacted output keeps them under `memory`.
+ */
+function memorySavedOf(
+  data: Record<PropertyKey, unknown> | undefined,
+  envelope: Record<PropertyKey, unknown> | undefined,
+  toolName: string | null | undefined,
+  failed: boolean,
+): MemorySaved[] | undefined {
+  const listed = envelope?.memory ?? data?.memory;
+  if (listed !== undefined) return readEntries(listed, readMemorySaved);
+  if (failed || data === undefined || !MEMORY_SAVE_TOOLS.has(resolveOniMcpToolId(toolName) ?? "")) {
+    return undefined;
+  }
+  const saved = readMemorySaved(data);
+  return saved === undefined ? undefined : [saved];
+}
+
+/** What the "Memory saved · Undo" chip of a transcript row undoes; empty when it has none. */
+export function memorySavedOfToolOutput(output: unknown): ReadonlyArray<MemorySaved> {
+  if (!Predicate.isObject(output)) return [];
+  return readEntries(output.memory, readMemorySaved) ?? [];
 }
 
 function boundedId(value: unknown): string | undefined {
@@ -180,13 +227,14 @@ export function compactDynamicToolOutput(
 ): CompactToolOutput | undefined {
   const readsThread = resolveOniMcpToolId(toolName) === "oni_thread_read";
   // Thread-read pages can exceed the generic envelope budget before JSON escaping.
-  const { result, budget } = readToolResult(
-    value,
-    toolName,
-    readsThread ? 128 * 1024 : MAX_PARSED_BYTES,
-  );
+  const read = readToolResult(value, toolName, readsThread ? 128 * 1024 : MAX_PARSED_BYTES);
+  const { result, budget } = read;
   const output: CompactToolOutput = result.failed ? { isError: true } : {};
   const data = budget.exceeded ? undefined : result.data;
+  const memory = budget.exceeded
+    ? undefined
+    : memorySavedOf(data, "envelope" in read ? read.envelope : undefined, toolName, result.failed);
+  if (memory !== undefined && memory.length > 0) output.memory = memory;
   if (data !== undefined) {
     for (const key of ["threadId", "messageId", "taskId", "scheduledTaskId"] as const) {
       const id = boundedId(data[key]);
@@ -278,6 +326,7 @@ export function compactDynamicToolOutput(
     output[MCP_APP_OUTPUT_KEY] = rest;
   }
   if (oversized()) delete output[MCP_APP_OUTPUT_KEY];
+  if (oversized()) delete output.memory;
   if (readsThread && output.thread && oversized()) {
     output.thread = { threadId: output.thread.threadId };
   }

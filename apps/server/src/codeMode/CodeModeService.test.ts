@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
   ExecId,
+  MemoryScopeId,
   oniError,
   type OniError,
   ProviderDriverKind,
@@ -26,6 +27,7 @@ import type { McpCapability, McpThreadInvocationScope } from "../mcp/McpInvocati
 import { PushHooksPolicy } from "../mcp/PushHooksPolicy.ts";
 import { PullRequestPushTarget } from "../mcp/toolkits/pullRequests/pushTarget.ts";
 import { ClaudeRuleCache } from "../orchestration-v2/Adapters/ClaudeRuleCache.ts";
+import { MemoryService, type MemoryWriteRef } from "../memory/MemoryService.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import { RuntimePolicyV2 } from "../orchestration-v2/RuntimePolicy.ts";
 import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
@@ -67,6 +69,8 @@ interface Setup {
   readonly runtimeMode?: "full-access" | "approval-required" | "auto";
   readonly liveMode?: string;
   readonly activeRun?: boolean;
+  /** The memory notes each exec saved. */
+  readonly memoryWrites?: ReadonlyArray<MemoryWriteRef>;
   /** A Stop ends the run while the script is type-checked. */
   readonly stopDuringCheck?: boolean;
   readonly typeError?: OniError;
@@ -213,6 +217,9 @@ const setup = (options: Setup = {}) => {
         Effect.succeed({ runtimeMode, interactionMode: "default", cwd: "/workspace" } as const),
     }),
     Layer.mock(ClaudeRuleCache)({ get: () => [], managedOnly: () => false }),
+    Layer.mock(MemoryService)({
+      takeExecWrites: () => Effect.succeed(options.memoryWrites ?? []),
+    }),
     Layer.mock(McpProviderSessions)({
       read: () => Effect.undefined,
       liveSessionMode: () => Effect.succeed(options.liveMode),
@@ -366,9 +373,14 @@ describe("CodeModeService.run", () => {
   });
 
   it.effect(
-    "a Claude grant runs once, only for its call id: the value comes back and the grant is consumed",
+    "a Claude grant runs once, only for its call id: the value and saved notes come back and the grant is consumed",
     () => {
-      const { layer } = setup();
+      const { layer } = setup({
+        memoryWrites: [
+          { scope: MemoryScopeId.make("global"), name: "terse", created: true },
+          { scope: MemoryScopeId.make("global"), name: "ci", created: false, revisionId: "r-1" },
+        ],
+      });
       return Effect.gen(function* () {
         const { grants, input } = yield* putGrant(READ, "toolu_1");
         const unbound = errorOf(yield* run(READ, scopeWith()));
@@ -376,6 +388,10 @@ describe("CodeModeService.run", () => {
         const envelope = yield* run(READ, scopeWith(), "toolu_1");
         assert.isTrue(envelope.ok);
         assert.strictEqual(envelope.ok ? envelope.text : undefined, '{\n  "title": "T"\n}');
+        assert.deepStrictEqual(envelope.memory, [
+          { scope: MemoryScopeId.make("global"), name: "terse" },
+          { scope: MemoryScopeId.make("global"), name: "ci", revisionId: "r-1" },
+        ]);
         const left = yield* grants.peek({
           threadId: testThreadId,
           toolUseId: "toolu_1",

@@ -42,6 +42,7 @@ export interface ResultInput {
   /** 3b: what the exec read and saved, at most 1 KB on the wire. */
   readonly state?: RunCodeEnvelope["state"] | undefined;
   readonly packages?: RunCodeEnvelope["packages"] | undefined;
+  readonly memory?: RunCodeEnvelope["memory"] | undefined;
 }
 
 export interface BuiltResult {
@@ -161,6 +162,9 @@ export const buildRunCodeResult = Effect.fn("CodeMode.buildResult")(function* (i
   if (input.state !== undefined) envelope = { ...envelope, state: boundedState(input.state) };
   if (input.packages !== undefined && input.packages.length > 0) {
     envelope = { ...envelope, packages: input.packages };
+  }
+  if (input.memory !== undefined && input.memory.length > 0) {
+    envelope = { ...envelope, memory: input.memory };
   }
   if (input.images.length > 0) envelope = { ...envelope, images: input.images };
 

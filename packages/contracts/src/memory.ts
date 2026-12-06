@@ -141,6 +141,15 @@ export const MemoryMutationResult = Schema.Struct({
 });
 export type MemoryMutationResult = typeof MemoryMutationResult.Type;
 
+/** A note an agent saved, as its transcript row offers Undo for it (see `MemoryUndoInput`). */
+export const MemorySavedRef = Schema.Struct({
+  scope: MemoryScopeId,
+  name: MemoryNoteName,
+  /** Absent when the save created the note: Undo then deletes it. */
+  revisionId: Schema.optional(TrimmedNonEmptyString),
+});
+export type MemorySavedRef = typeof MemorySavedRef.Type;
+
 export const MemoryNoteRef = Schema.Struct({
   scope: MemoryScopeId,
   name: MemoryNoteName,

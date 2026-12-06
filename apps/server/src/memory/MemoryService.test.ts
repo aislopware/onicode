@@ -196,7 +196,14 @@ describe("MemoryService", () => {
           /metadata:\n {2}type: feedback\n {2}title: Run focused checks\n {2}writer: agent/,
         );
         assert.match(file, /origin_thread: thread-1/);
-        assert.deepStrictEqual(yield* memory.takeExecWrites(ExecId.make("exec-1")), [saved]);
+        // A delete is no save: the script's row offers no Undo for it.
+        const exec = agent({ execId: ExecId.make("exec-1") });
+        yield* memory.agentSave(exec, { ...note({ name: "scratch" }), scope: "global" });
+        yield* memory.agentDelete(exec, { name: "scratch", scope: "global" });
+        assert.deepStrictEqual(
+          (yield* memory.takeExecWrites(ExecId.make("exec-1"))).map((write) => write.name),
+          ["run-focused-checks", "scratch"],
+        );
         assert.deepStrictEqual(yield* memory.takeExecWrites(ExecId.make("exec-1")), []);
 
         const index = yield* memory.indexFor(projectId);
