@@ -178,6 +178,7 @@ import {
   subagentThreadTitle,
 } from "@onicode/provider-core/server/subagentProjection";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
+import { escapeExternalContextText } from "@onicode/provider-core/server/externalContext";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import { buildWorkspaceInstructions } from "@onicode/provider-core/server/runtimeInstructions";
 
@@ -933,12 +934,16 @@ function codexCyberAccess(
   return descriptor?.type === "select" ? { defaultProgram: descriptor.currentValue } : undefined;
 }
 
-// MCP-written app context must be quoted user input, not developer instructions.
+// MCP-written app context must be quoted user input, not developer instructions. Codex fences it
+// as `<external_KEY>` without escaping, so the value arrives escaped.
 const codexAppContext = (
   appContext: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"],
 ): NonNullable<CodexTurnStartParams["additionalContext"]> =>
   Object.fromEntries(
-    (appContext ?? []).map((entry) => [entry.key, { kind: "untrusted", value: entry.text }]),
+    (appContext ?? []).map((entry) => [
+      entry.key,
+      { kind: "untrusted", value: escapeExternalContextText(entry.text) },
+    ]),
   );
 
 // Codex merges keyed context only after admitting a request; an undecodable reply was admitted.
@@ -2474,6 +2479,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                       content: [
                         {
                           type: "input_text",
+                          // Already escaped by codexAppContext; fenced as Codex fences it.
                           text: `<external_${key}>${entry.value}</external_${key}>`,
                         },
                       ],

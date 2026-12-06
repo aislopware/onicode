@@ -303,6 +303,7 @@ import {
 } from "@onicode/provider-core/server/failure";
 import { turnScopedSelectionTransition } from "@onicode/provider-core/server/selectionTransition";
 import { providerMessageTextWithAttachmentPaths } from "@onicode/provider-core/server/attachmentPrompt";
+import { renderExternalContextBlocks } from "@onicode/provider-core/server/externalContext";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import {
   ProviderAdapterDriverCreateError,
@@ -3980,13 +3981,10 @@ const withClaudeAppContext = (
   ) {
     return message;
   }
-  const contextBlocks = appContext.map((entry) => {
-    const updatedAt = entry.updatedAt === undefined ? "" : ` updated_at="${entry.updatedAt}"`;
-    return {
-      type: "text" as const,
-      text: `<external_${entry.key}${updatedAt}>${entry.text}</external_${entry.key}>`,
-    };
-  });
+  const contextBlocks = renderExternalContextBlocks(appContext).map((text) => ({
+    type: "text" as const,
+    text,
+  }));
   const bytes = Buffer.byteLength(encodeClaudeJson(contextBlocks));
   reservation.budget.pending.bytes += bytes;
   reservation.bytes += bytes;

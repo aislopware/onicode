@@ -181,6 +181,7 @@ import {
   makeSubagentConversationArtifacts,
   subagentThreadTitle,
 } from "@onicode/provider-core/server/subagentProjection";
+import { renderExternalContextBlocks } from "@onicode/provider-core/server/externalContext";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 
 export const ACP_PROTOCOL = "acp.ndjson-jsonrpc" as const;
@@ -206,11 +207,6 @@ function isAgentBusyPromptError(error: EffectAcpErrors.AcpError): boolean {
 type AcpAppContextEntry = NonNullable<
   ProviderAdapter.ProviderAdapterV2TurnInput["appContext"]
 >[number];
-
-function formatAcpAppContextEntry(entry: AcpAppContextEntry): string {
-  const updatedAt = entry.updatedAt === undefined ? "" : ` updated_at="${entry.updatedAt}"`;
-  return `<external_${entry.key}${updatedAt}>${entry.text}</external_${entry.key}>`;
-}
 
 function unsentAcpAppContext(
   appContext: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"],
@@ -12153,9 +12149,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
           if (appContextEntries.length > 0) {
             prompt.unshift(
-              ...appContextEntries.map((entry) => ({
+              ...renderExternalContextBlocks(appContextEntries).map((block) => ({
                 type: "text" as const,
-                text: formatAcpAppContextEntry(entry),
+                text: block,
               })),
             );
           }
@@ -13213,9 +13209,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     context.appContextOffered = appContextOffered;
                   }
                   const steerPrompt: Array<EffectAcpSchema.ContentBlock> = [
-                    ...appContextEntries.map((entry) => ({
+                    ...renderExternalContextBlocks(appContextEntries).map((block) => ({
                       type: "text" as const,
-                      text: formatAcpAppContextEntry(entry),
+                      text: block,
                     })),
                     { type: "text", text },
                     ...attachmentBlocks,
@@ -13812,12 +13808,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 seenAppContext,
                 isNativeSlashCommand,
               );
+              const fencedContext = renderExternalContextBlocks(appContextEntries).join("\n");
               const steerText =
                 appContextEntries.length === 0
                   ? text
                   : text.length > 0
-                    ? `${appContextEntries.map(formatAcpAppContextEntry).join("\n")}\n\n${text}`
-                    : appContextEntries.map(formatAcpAppContextEntry).join("\n");
+                    ? `${fencedContext}\n\n${text}`
+                    : fencedContext;
               const appContextSequence =
                 appContextEntries.length === 0 ? 0 : ++context.appContextSequence;
               const steerId = yield* steering.send(
