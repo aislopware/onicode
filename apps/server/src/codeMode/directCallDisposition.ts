@@ -159,11 +159,13 @@ export const directCallDisposition = (input: DirectCallDispositionInput): CodeMo
     return input.acpBase ?? "ask";
   }
   // Row 7b: oni.fetch stands in for the provider's own curl, so the Onicode pre-allow is not its
-  // consent. Only a loopback-literal origin stays an Onicode read or write (rows 8–9).
+  // consent. Only a read of a loopback-literal origin stays an Onicode read (rows 8–9); a write
+  // there asks as `curl -X POST localhost:…` through Bash would (a deliberate step past §2.6).
   if (
     code &&
-    (op.op === FETCH_READ_OP || op.op === FETCH_WRITE_OP) &&
-    (input.origin === undefined || !isLoopbackLiteralUrl(input.origin))
+    (op.op === FETCH_WRITE_OP ||
+      (op.op === FETCH_READ_OP &&
+        (input.origin === undefined || !isLoopbackLiteralUrl(input.origin))))
   ) {
     if (provider === "claude") {
       if (input.liveMode === "bypassPermissions") return "allow";

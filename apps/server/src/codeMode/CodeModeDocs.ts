@@ -171,7 +171,8 @@ interface FetchResponse {
 /**
  * HTTP from the sandbox: https anywhere, http only to this machine, the LAN or the tailnet. A GET
  * or HEAD to a host other than localhost, 127.x or [::1], and every other method, may need the
- * user's approval. Redirects are followed for GET and HEAD only, and never off localhost.
+ * user's approval. Redirects are followed for GET and HEAD only, never off localhost, and only
+ * to origins the script fetches by literal URL when it names any; otherwise the 3xx is returned.
  */
 function fetch(url: string, init?: FetchInit): Promise<FetchResponse>;`;
 

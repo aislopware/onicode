@@ -427,7 +427,9 @@ const reference = (plan: Plan): Expected => {
     return at("edit-stand-in", autoEdits && quiet ? "allow" : (input.acpBase ?? "ask"));
   }
   const origin = ORIGINS[history.origin];
-  if (code && isFetch(history.op) && (origin === undefined || !LOOPBACK_ORIGINS.has(origin))) {
+  // A write asks wherever it goes, loopback included, as the provider's own curl would.
+  const offLoopback = origin === undefined || !LOOPBACK_ORIGINS.has(origin);
+  if (code && isFetch(history.op) && (history.op === "fetchWrite" || offLoopback)) {
     if (history.provider === "claude") {
       if (history.claudeMode === "bypassPermissions") return at("fetch-off-loopback", "allow");
       return at("fetch-off-loopback", history.claudeMode === "dontAsk" || never ? "deny" : "ask");
@@ -585,6 +587,14 @@ oracleProperty({
         caller: "code",
         codeOp: "fetchRead",
         claudeMode: "default",
+        origin: 1,
+      }),
+      constructed("loopback write asks like a direct curl", ["fetch-off-loopback"], {
+        provider: "claude",
+        caller: "code",
+        codeOp: "fetchWrite",
+        claudeMode: "default",
+        writesEnabled: true,
         origin: 1,
       }),
       constructed("Claude read and pre-allowed write", ["claude-read"], {
@@ -909,7 +919,7 @@ describe("oni.fetch rows (canon 42)", () => {
     ).toBe("deny");
   });
 
-  it("a loopback-literal read follows the Onicode read rows; a write the write rows", () => {
+  it("a loopback-literal read follows the Onicode read rows; a write asks like curl", () => {
     const origin = "http://localhost:5173";
     expect(fetchCall({ provider: "claude", mode: "default", op: OPS.fetchRead, origin })).toBe(
       "allow",
@@ -917,9 +927,20 @@ describe("oni.fetch rows (canon 42)", () => {
     expect(
       fetchCall({ provider: "antigravity", mode: "approval-required", op: OPS.fetchRead, origin }),
     ).toBe(agyCode("approval-required", OPS.onicodeRead));
+    // Coordinator decision: POST, PUT, PATCH and DELETE to loopback ask in Claude default, as a
+    // direct `curl -X DELETE localhost:…` through Bash does; bypass still allows.
     expect(fetchCall({ provider: "claude", mode: "default", op: OPS.fetchWrite, origin })).toBe(
-      "allow",
+      "ask",
     );
+    expect(
+      fetchCall({ provider: "claude", mode: "bypassPermissions", op: OPS.fetchWrite, origin }),
+    ).toBe("allow");
+    expect(
+      fetchCall({ provider: "antigravity", mode: "approval-required", op: OPS.fetchWrite, origin }),
+    ).toBe("ask");
+    expect(
+      fetchCall({ provider: "antigravity", mode: "full-access", op: OPS.fetchWrite, origin }),
+    ).toBe("allow");
     expect(
       fetchCall({
         provider: "claude",
