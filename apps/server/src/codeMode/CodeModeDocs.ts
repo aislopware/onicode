@@ -426,7 +426,7 @@ export const buildIndex = (
     "",
     "A script that may write can need the user's approval before it starts; Onicode asks nothing while it runs.",
     "",
-    `Exact typings: one \`.d.ts\` per namespace in \`${dir}\` (\`core.d.ts\` has OniError, ImageRef, image() and the globals). Read the files you need in one parallel batch before writing the script.`,
+    `Exact typings: one \`<namespace>.d.ts\` per namespace below, such as \`oni.tasks.d.ts\`, in \`${dir}\` (\`core.d.ts\` has OniError, ImageRef, image() and the globals). Read the files you need in one parallel batch before writing the script.`,
     "",
     `\`mcp.<server>.<tool>(args)\` calls the user's own MCP servers; their typings are \`index.d.ts\` in this thread's folder under \`${mcpDocsRoot}\`.`,
     "",

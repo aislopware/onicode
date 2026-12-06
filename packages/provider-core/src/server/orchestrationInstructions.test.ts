@@ -91,7 +91,10 @@ describe("Onicode harness instructions", () => {
       previousState: state,
     });
     assert.include(withDevices, DEVICE_LINE);
-    assert.match(withDevices, /^<oni_code_instructions>\n## Onicode\n/);
+    assert.match(
+      withDevices,
+      /^<oni_code_instructions>\n## Onicode interaction mode: Default\n[\s\S]*\n## Onicode\n/,
+    );
     assert.equal(
       oniAcpPromptWithInstructions({ prompt: "Again.", state, previousState: state }),
       "Again.",

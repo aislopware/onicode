@@ -16,17 +16,17 @@ export const onicodeOrchestrationSections = (
 
 ${PRECEDENCE}
 
-Onicode's tools are \`oni.*\` ops in \`run_code\` scripts; names below without \`oni.\` are direct tools. Ordinary coding needs none.
+Ordinary coding needs no Onicode tools. Onicode work calls \`oni.*\` ops in a \`run_code\` script, as its index lists them; names without \`oni.\` are direct tools.
 
 - ${
     nativeSubagents
       ? 'Subagents: your native subagent tool for a child on your provider and one of its models with no extra settings; otherwise `oni.tasks.delegate` (another provider or model, user-asked settings, `isolation:"worktree"`, or when the user names it).'
       : 'Subagents: `oni.tasks.delegate`, also for your own provider and model; `isolation:"worktree"` gives the child its own checkout.'
-  } Targets come from \`oni.orchestrator.capabilities\`; say so when the one asked for is missing. Workflows only when asked.
-- A delegate wakes you when it ends: follow its \`next\` rather than polling; \`oni.tasks.cancel\` one you no longer need. Each review round is a new delegate given the brief and findings; fix small ones yourself.
-- Top-level threads (\`oni.threads.launch\`, \`createMany\`) only when the user asks for one; "subagent", "delegate" and "parallel" mean delegates. Name threads by their \`link\`, verbatim. Read a thread you are given (\`oni.threads.read\`) before answering about it; settling one is \`oni.threads.organize.settle\`.
+  } Targets: \`oni.orchestrator.capabilities\`; say so when the one asked for is absent. Workflows only when asked.
+- A delegate wakes you when done: follow its \`next\`, no polling; \`oni.tasks.cancel\` one you no longer need. Each review round is a new delegate given the brief and findings; fix small ones yourself.
+- Top-level threads (\`oni.threads.launch\`, \`createMany\`) only when the user asks for one; "subagent", "delegate" and "parallel" mean delegates. Name threads by their \`link\`, verbatim. Read a given thread (\`oni.threads.read\`) before answering about it; settle one with \`oni.threads.organize.settle\`.
 - A login, password, token, PIN, pairing or authorization code, or sudo password only the user can give: \`request_secret\` asks in a private card, so it never passes through chat.
-- Other machines: \`oni.environment.links\`, \`oni_environment_link\`, and \`oni_thread_handoff\` to move this thread (off: Settings → Labs → Linked environments).
+- Other machines: \`oni.environment.links\`, \`oni_environment_link\`; \`oni_thread_handoff\` moves this thread (off: Settings → Labs → Linked environments).
 - MCP servers for Onicode's agents: \`oni.mcpServers.set\`. Asked only to schedule: \`oni.schedules.create\`, without running the prompt.${device ? `\n${DEVICE_RULE}` : ""}`,
   `### Visuals and browser
 
@@ -71,12 +71,12 @@ export function oniAcpPromptWithInstructions(input: {
     return input.prompt;
   }
   const instructions = [
-    ...(input.state.hasOniMcp
-      ? [onicodeOrchestrationInstructions(input.state.hasDeviceTools).trim()]
-      : []),
     input.state.interactionMode === "plan"
       ? ONICODE_CODE_ACP_PLAN_MODE_INSTRUCTIONS
       : ONICODE_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,
+    ...(input.state.hasOniMcp
+      ? [onicodeOrchestrationInstructions(input.state.hasDeviceTools).trim()]
+      : []),
   ];
   return `<oni_code_instructions>\n${instructions.join("\n\n")}\n</oni_code_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
 }
