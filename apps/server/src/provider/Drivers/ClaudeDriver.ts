@@ -187,6 +187,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     // Retain reports until the registry subscribes; end its listener on teardown.
     const workspaceRescans = yield* Queue.unbounded<string, Cause.Done>();
     yield* Effect.addFinalizer(() => Queue.end(workspaceRescans));
+    const usesApiCredentials = Effect.suspend(() => readCurrentSnapshot).pipe(
+      Effect.map((current) => current?.auth.type === "apiKey"),
+    );
     const orchestrationAdapter = yield* createClaudeAdapterV2(
       {
         instanceId,
@@ -205,9 +208,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         cliVersion: Effect.suspend(() => readCurrentSnapshot).pipe(
           Effect.map((current) => current?.version),
         ),
-        usesApiCredentials: Effect.suspend(() => readCurrentSnapshot).pipe(
-          Effect.map((current) => current?.auth.type === "apiKey"),
-        ),
+        usesApiCredentials,
       },
     ).pipe(
       Effect.mapError(
@@ -225,6 +226,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       processEnv,
       turnModelCatalog,
       modelRoutes.route,
+      usesApiCredentials,
     );
 
     // Per-instance capabilities cache: keyed on binary + resolved HOME so
