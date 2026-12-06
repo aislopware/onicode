@@ -18,6 +18,8 @@ import {
 import { resolveProjectSettings } from "@onicode/shared/projectSettings";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import {
@@ -30,6 +32,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
 import { leftOutEnvironmentReferences } from "./mcpEnvironmentReferences.ts";
+import { runsWorkspaceFile } from "./RepositoryMcpServers.ts";
 
 /**
  * A thread's tools from secret-materialized settings: project overrides, then
@@ -56,14 +59,42 @@ export function agentTools(
   servers: ReadonlyArray<ResolvedMcpServer>,
   skills: ReadonlyArray<string>,
   leftOut: ReadonlyArray<McpLeftOutServer> = [],
+  extra: Pick<McpProviderSessionTools, "fullAccessOnly" | "repositoryMcpServerNames"> = {},
 ): McpProviderSessionTools {
   const disabledSkills = [...new Set(skills)].toSorted();
+  const fullAccessOnly = [...new Set(extra.fullAccessOnly ?? [])].toSorted();
+  const repositoryMcpServerNames = [...new Set(extra.repositoryMcpServerNames ?? [])].toSorted();
   const fingerprint =
-    servers.length === 0 && disabledSkills.length === 0
+    servers.length === 0 &&
+    disabledSkills.length === 0 &&
+    fullAccessOnly.length === 0 &&
+    repositoryMcpServerNames.length === 0
       ? ""
-      : JSON.stringify({ servers, disabledSkills });
-  return { servers, disabledSkills, fingerprint, ...(leftOut.length === 0 ? {} : { leftOut }) };
+      : JSON.stringify({
+          servers,
+          disabledSkills,
+          ...(fullAccessOnly.length === 0 ? {} : { fullAccessOnly }),
+          ...(repositoryMcpServerNames.length === 0 ? {} : { repositoryMcpServerNames }),
+        });
+  return {
+    servers,
+    disabledSkills,
+    fingerprint,
+    ...(leftOut.length === 0 ? {} : { leftOut }),
+    ...(fullAccessOnly.length === 0 ? {} : { fullAccessOnly }),
+    ...(repositoryMcpServerNames.length === 0 ? {} : { repositoryMcpServerNames }),
+  };
 }
+
+/** The parts of a session's tools that are not servers or skills, to carry into a rebuilt set. */
+export const agentToolExtras = (
+  tools: McpProviderSessionTools,
+): Pick<McpProviderSessionTools, "fullAccessOnly" | "repositoryMcpServerNames"> => ({
+  ...(tools.fullAccessOnly === undefined ? {} : { fullAccessOnly: tools.fullAccessOnly }),
+  ...(tools.repositoryMcpServerNames === undefined
+    ? {}
+    : { repositoryMcpServerNames: tools.repositoryMcpServerNames }),
+});
 
 /** Onicode's own servers that replace a user server of the same name, while their setting is on. */
 function onicodeMcpServerNames(
@@ -104,6 +135,8 @@ export function listAgentTools(input: {
   readonly leftOut?: ReadonlyArray<McpLeftOutServer>;
   /** The thread's provider; computer use can be off for one provider. */
   readonly providerInstanceId?: ProviderInstanceId | undefined;
+  /** Trusted repository servers that run a workspace file: only Full access threads start them. */
+  readonly fullAccessOnly?: ReadonlySet<string>;
 }): AgentToolsList {
   const project = resolveProjectSettings(input.settings, input.projectId).settings;
   const effective = applyThreadToolOverrides(project, input.overrides);
@@ -128,6 +161,7 @@ export function listAgentTools(input: {
         enabled: effective.mcpServers[name]!.enabled,
         ...(missingVariables === undefined ? {} : { missingVariables }),
         ...(onicodeServers.has(name) ? { replacedByOnicode: true } : {}),
+        ...(input.fullAccessOnly?.has(name) === true ? { fullAccessOnly: true } : {}),
       };
     })
     .toSorted(byName);
@@ -234,6 +268,23 @@ export const listThreadAgentTools = Effect.fn("AgentTools.list")(function* (inpu
     resolveAgentTools(settings, input.projectId, overrides).servers,
     yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner),
   );
+  const fileSystem = yield* Effect.serviceOption(FileSystem.FileSystem);
+  const path = yield* Effect.serviceOption(Path.Path);
+  const projectServers =
+    input.projectId === null
+      ? {}
+      : (settings.projectSettingsOverrides[input.projectId]?.mcpServers ?? {});
+  const fullAccessOnly = new Set<string>();
+  if (cwd !== undefined && Option.isSome(fileSystem) && Option.isSome(path)) {
+    for (const [name, entry] of Object.entries(projectServers)) {
+      if (entry.repository === undefined || entry.transport === undefined) continue;
+      const runs = yield* runsWorkspaceFile(entry.transport, cwd).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem.value),
+        Effect.provideService(Path.Path, path.value),
+      );
+      if (runs) fullAccessOnly.add(name);
+    }
+  }
   return listAgentTools({
     settings,
     projectId: input.projectId,
@@ -242,5 +293,6 @@ export const listThreadAgentTools = Effect.fn("AgentTools.list")(function* (inpu
     cwd,
     leftOut,
     providerInstanceId: input.thread?.modelSelection?.instanceId,
+    fullAccessOnly,
   });
 });

@@ -286,10 +286,10 @@ const shared = McpGateway.layer.pipe(
   Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 
-/** The relay as settings currently configure it: these servers, and the Labs switch. */
+/** The relay as settings currently configure it: these servers. */
 const handlerFor = (
   services: Context.Context<McpGateway.McpGateway | McpClientOAuth.McpClientOAuth>,
-  options: { readonly enabled: boolean; readonly servers: ReadonlyArray<ResolvedMcpServer> },
+  options: { readonly servers: ReadonlyArray<ResolvedMcpServer> },
 ) =>
   Effect.acquireRelease(
     Effect.sync(() =>
@@ -303,7 +303,6 @@ const handlerFor = (
           ),
           Layer.provide(
             ServerSettings.ServerSettingsService.layerTest({
-              mcpGatewayEnabled: options.enabled,
               mcpServers: Object.fromEntries(
                 options.servers.map((server) => [
                   server.name,
@@ -354,9 +353,8 @@ const setup = Effect.gen(function* () {
   yield* signIn(logs).pipe(Effect.provide(services));
   const gateway = Context.get(services, McpGateway.McpGateway);
   const servers = [unsigned, local, logs];
-  const route = (enabled = true) =>
+  const route = () =>
     gateway.route({
-      enabled,
       providerInstanceId: claude,
       threadId: threadA,
       credentialId: "credential-a",
@@ -437,7 +435,6 @@ it.live("points every agent at the gateway while Labs is on", () =>
     }
     // A server Onicode hasn't signed in to keeps its client, but never the secret from settings.
     const unrouted = yield* gateway.route({
-      enabled: true,
       providerInstanceId: claude,
       threadId: threadB,
       credentialId: "credential-b",
@@ -461,7 +458,6 @@ it.live("points every agent at the gateway while Labs is on", () =>
     assert.notInclude(JSON.stringify(unrouted), "mail-secret");
     // Nor one Onicode can't relay at all, such as plain HTTP off this machine.
     const unrelayable = yield* gateway.route({
-      enabled: true,
       providerInstanceId: claude,
       threadId: threadB,
       credentialId: "credential-b",
@@ -484,7 +480,6 @@ it.live("points every agent at the gateway while Labs is on", () =>
     });
     assert.notInclude(JSON.stringify(unrelayable), "plain-secret");
     assert.include(JSON.stringify(unrouted), '"clientId":"mine"');
-    assert.include(JSON.stringify(yield* route(false)), upstream.base);
   }).pipe(Effect.scoped),
 );
 
@@ -492,7 +487,7 @@ it.live("relays a routed session to its upstream with Onicode's token added only
   Effect.gen(function* () {
     const { route, services, upstream, servers } = yield* setup;
     yield* route();
-    const { handler } = yield* handlerFor(services, { enabled: true, servers });
+    const { handler } = yield* handlerFor(services, { servers });
 
     const initialized = yield* call(handler, "/mcp/up/logs", {
       bearer: "session-a",
@@ -541,7 +536,7 @@ it.live("refuses every request it can't tie to the routed session and current se
   Effect.gen(function* () {
     const { route, services, upstream, servers, logs } = yield* setup;
     yield* route();
-    const { handler } = yield* handlerFor(services, { enabled: true, servers });
+    const { handler } = yield* handlerFor(services, { servers });
     const status = (
       relay: (request: Request) => Promise<Response>,
       path: string,
@@ -573,16 +568,12 @@ it.live("refuses every request it can't tie to the routed session and current se
       }),
       404,
     );
-    // Labs off, the server removed, or moved since the route was made: nothing gets through.
-    const { handler: off } = yield* handlerFor(services, { enabled: false, servers });
-    assert.strictEqual(yield* status(off, "/mcp/up/logs", { bearer: "session-a" }), 404);
+    // The server removed, or moved since the route was made: nothing gets through.
     const { handler: removed } = yield* handlerFor(services, {
-      enabled: true,
       servers: servers.filter((server) => server.name !== "logs"),
     });
     assert.strictEqual(yield* status(removed, "/mcp/up/logs", { bearer: "session-a" }), 404);
     const { handler: moved } = yield* handlerFor(services, {
-      enabled: true,
       servers: [
         { ...logs, transport: { type: "http", url: `${upstream.base}/other`, headers: [] } },
       ],
@@ -599,7 +590,6 @@ it.live("refuses every request it can't tie to the routed session and current se
     ];
     for (const transport of rotated) {
       const { handler: changed } = yield* handlerFor(services, {
-        enabled: true,
         servers: [{ ...logs, transport }],
       });
       assert.strictEqual(yield* status(changed, "/mcp/up/logs", { bearer: "session-a" }), 404);
@@ -623,7 +613,7 @@ it.live("ends open streams when the credential is revoked or settings change", (
   Effect.gen(function* () {
     const { route, services, gateway, servers } = yield* setup;
     yield* route();
-    const { handler } = yield* handlerFor(services, { enabled: true, servers });
+    const { handler } = yield* handlerFor(services, { servers });
     yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
 
     const revoked = yield* openHeldStream(handler);
@@ -652,7 +642,7 @@ it.live("cancels the upstream call when the agent hangs up", () =>
   Effect.gen(function* () {
     const { route, services, upstream, servers } = yield* setup;
     yield* route();
-    const { handler } = yield* handlerFor(services, { enabled: true, servers });
+    const { handler } = yield* handlerFor(services, { servers });
     yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
     const held = yield* openHeldStream(handler);
     yield* Effect.promise(() => held.reader.cancel());
@@ -669,7 +659,6 @@ it.live("never follows an upstream redirect with the token", () =>
     };
     yield* signIn(moved).pipe(Effect.provide(services));
     yield* gateway.route({
-      enabled: true,
       providerInstanceId: claude,
       threadId: threadA,
       credentialId: "credential-a",
@@ -677,7 +666,7 @@ it.live("never follows an upstream redirect with the token", () =>
       authorizationHeader: "Bearer session-a",
       tools: agentTools([moved], []),
     });
-    const { handler } = yield* handlerFor(services, { enabled: true, servers: [moved] });
+    const { handler } = yield* handlerFor(services, { servers: [moved] });
     const response = yield* call(handler, "/mcp/up/moved", { bearer: "session-a" });
     assert.strictEqual(response.status, 502);
     assert.isNull(response.headers.get("location"));
@@ -692,7 +681,7 @@ it.live("ends routes and dispatches already waiting when the thread's route goes
   Effect.gen(function* () {
     const { route, services, gateway, upstream, servers } = yield* setup;
     yield* route();
-    const { handler } = yield* handlerFor(services, { enabled: true, servers });
+    const { handler } = yield* handlerFor(services, { servers });
     yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
 
     // A tool switch or other detach forgets the thread's route, open streams included.
@@ -719,7 +708,7 @@ it.live("asks for a sign-in when a routed grant is lost, and recovers without a 
   Effect.gen(function* () {
     const { route, services, upstream, servers, logs, gateway } = yield* setup;
     yield* route();
-    const { handler } = yield* handlerFor(services, { enabled: true, servers });
+    const { handler } = yield* handlerFor(services, { servers });
     yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
     written.length = 0;
     upstream.refused.add("first");

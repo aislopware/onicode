@@ -17,7 +17,7 @@ import * as Ref from "effect/Ref";
 import * as McpClientOAuth from "./McpClientOAuth.ts";
 import type { McpThreadInvocationScope } from "./McpInvocationContext.ts";
 import { parseCredentialDestination } from "./mcpUpstreamDestination.ts";
-import { agentTools } from "./resolveAgentTools.ts";
+import { agentToolExtras, agentTools } from "./resolveAgentTools.ts";
 
 export const MCP_GATEWAY_PATH_PREFIX = "/mcp/up/";
 
@@ -43,7 +43,6 @@ interface ThreadBinding {
 }
 
 export interface McpGatewayRouteInput {
-  readonly enabled: boolean;
   readonly providerInstanceId: ProviderInstanceId;
   readonly threadId: ThreadId;
   readonly credentialId: string;
@@ -152,10 +151,6 @@ const make = Effect.gen(function* () {
     );
 
   const route = Effect.fn("McpGateway.route")(function* (input: McpGatewayRouteInput) {
-    if (!input.enabled) {
-      yield* removeWhere((threadId) => threadId === input.threadId);
-      return input.tools;
-    }
     const candidates = new Map<string, McpGatewayUpstream>();
     const routed = new Set<string>();
     const servers: Array<ResolvedMcpServer> = [];
@@ -200,7 +195,7 @@ const make = Effect.gen(function* () {
       };
       yield* Ref.update(bindings, (map) => new Map(map).set(input.threadId, binding));
     }
-    return agentTools(servers, input.tools.disabledSkills);
+    return agentTools(servers, input.tools.disabledSkills, [], agentToolExtras(input.tools));
   });
 
   const signInTarget = Effect.fn("McpGateway.signInTarget")(function* (

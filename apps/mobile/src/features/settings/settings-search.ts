@@ -110,6 +110,10 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`delete project`,
     msg({ context: "settings search keyword" })`pin`,
     msg({ context: "settings search keyword" })`pinned projects`,
+    ".mcp.json",
+    msg({ context: "settings search keyword" })`mcp servers`,
+    msg({ context: "settings search keyword" })`suggested by repository`,
+    msg({ context: "settings search keyword" })`trust`,
   ],
   SettingsOrganization: [
     msg({ context: "settings search keyword" })`language`,

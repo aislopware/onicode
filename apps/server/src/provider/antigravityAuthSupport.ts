@@ -338,6 +338,10 @@ const antigravityUserConfigFiles = [
   ["config", "mcp_config.json"],
 ] as const;
 
+/** agy's own MCP servers: Onicode is the only MCP path, so the user's file stays out of the profile. */
+const isMcpConfigFile = (segments: ReadonlyArray<string>) =>
+  segments.join("/") === "config/mcp_config.json";
+
 const ISOLATED_PROFILE_FILES = [
   [ANTIGRAVITY_ACP_DIRECTORY_NAME, "settings.json"],
   [ANTIGRAVITY_ACP_DIRECTORY_NAME, "antigravity-oauth-token"],
@@ -402,14 +406,14 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
           (segments) =>
             [
               path.join(input.profileDirectory, ...segments),
-              path.join(userGemini, ...segments),
+              isMcpConfigFile(segments) ? undefined : path.join(userGemini, ...segments),
               "file",
             ] as const,
         )),
   ] as const) {
     yield* Effect.gen(function* () {
       // The harness creates these folders itself, and mkdir fails on a dangling link.
-      if (!(yield* fs.exists(target))) {
+      if (target === undefined || !(yield* fs.exists(target))) {
         const linked = yield* fs.readLink(link).pipe(
           Effect.as(true),
           Effect.orElseSucceed(() => false),
@@ -486,7 +490,7 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
           delete copies[key];
           return;
         }
-        const source = yield* readOptional(target);
+        const source = isMcpConfigFile(segments) ? undefined : yield* readOptional(target);
         if (source === undefined) {
           if (current !== undefined) yield* fs.remove(link);
           delete copies[key];

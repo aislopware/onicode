@@ -113,11 +113,14 @@ honoring `inherits`, `include_only`, and `exclude`. Use absolute paths there:
 Antigravity does not expand `~`, so `~/.agents/skills` points inside the config
 file's own folder.
 
-Global MCP servers in `~/.gemini/config/mcp_config.json` are available in
-Antigravity threads. A new session waits up to 5 seconds for them to start
-before the first turn, so a broken server delays it. While that file lists
-servers, Antigravity does not write titles or commit messages, so Onicode uses
-another provider for them when one is ready.
+Antigravity threads get MCP servers from Onicode only. Onicode copies the
+servers in `~/.gemini/config/mcp_config.json` into its own list once and leaves
+that file out of the threads' Antigravity, without changing it; see
+[MCP servers](./tools.md#servers-from-your-agents-own-configs).
+
+Antigravity reads files in the thread's folders on its own. A file elsewhere
+follows the thread's permission mode: Full access and Auto read it, otherwise
+Onicode asks first.
 
 Antigravity receives images directly, and reads PDFs and text files as
 documents. Other attachments, including audio and videos, are passed as a saved

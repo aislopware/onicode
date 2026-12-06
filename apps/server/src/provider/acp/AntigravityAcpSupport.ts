@@ -317,7 +317,7 @@ export interface AntigravityReadScope {
 }
 
 /** Every path a read request names: its locations and agy's `rawInput.Path`, canonical. */
-function antigravityReadPaths(request: EffectAcpSchema.RequestPermissionRequest) {
+export function antigravityReadPaths(request: EffectAcpSchema.RequestPermissionRequest) {
   const named = [
     ...(request.toolCall.locations ?? []).map((location) => location.path),
     unknownRecord(request.toolCall.rawInput)?.Path,
@@ -325,7 +325,7 @@ function antigravityReadPaths(request: EffectAcpSchema.RequestPermissionRequest)
   return named.map((path) => acpCanonicalPathForContainment(path));
 }
 
-function antigravityReadDisposition(
+export function antigravityReadDisposition(
   request: EffectAcpSchema.RequestPermissionRequest,
   scope: AntigravityReadScope,
 ): AcpPermissionDisposition | undefined {

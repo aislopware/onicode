@@ -1,3 +1,4 @@
+import { mcpAuthorizationRequest } from "@onicode/shared/mcpAuthorizationRequest";
 import { T, useGT } from "gt-react";
 import { CheckIcon, CopyIcon, ExternalLinkIcon } from "~/icons";
 import { useId, useRef, useState } from "react";
@@ -27,10 +28,22 @@ type SignIn =
   | { readonly phase: "ready" | "finishing"; readonly url: string }
   | { readonly phase: "failed"; readonly url: string | null; readonly message: string };
 
+/** Whether this desktop can receive the page's loopback redirect itself (RFC 8252). */
+function relayable(url: string) {
+  if (window.desktopBridge === undefined) return false;
+  try {
+    mcpAuthorizationRequest(url);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
- * The paste-back sign-in for an MCP server: the user approves in a browser, then pastes the
- * address it lands on, which is often a localhost page on another machine. Callers decide who
- * signs in, the agent or Onicode.
+ * The sign-in for an MCP server: the user approves in a browser. On desktop the redirect lands on
+ * this computer and goes to the environment over its connection, wherever it runs; otherwise, or
+ * when that fails, the user pastes the address the browser landed on. Callers decide who signs in,
+ * the agent or Onicode.
  */
 export function useMcpSignInDialog(options: {
   readonly server: string;
@@ -48,6 +61,14 @@ export function useMcpSignInDialog(options: {
 
   const close = () => {
     attempt.current += 1;
+    if (
+      signIn !== null &&
+      signIn.phase !== "starting" &&
+      signIn.url !== null &&
+      relayable(signIn.url)
+    ) {
+      void window.desktopBridge?.cancelMcpOAuthCallback(signIn.url).catch(() => undefined);
+    }
     setSignIn(null);
   };
   const done = () => {
@@ -68,11 +89,12 @@ export function useMcpSignInDialog(options: {
       setSignIn({ phase: "ready", url: result.value });
     }
   };
-  const finish = async (url: string) => {
-    if (callbackUrl.trim().length === 0) return;
+  const finish = async (url: string, received?: string) => {
+    const callback = (received ?? callbackUrl).trim();
+    if (callback.length === 0) return;
     const current = attempt.current;
     setSignIn({ phase: "finishing", url });
-    const result = await options.complete(callbackUrl.trim());
+    const result = await options.complete(callback);
     if (current !== attempt.current) return;
     if (!result.ok) {
       setSignIn({ phase: "failed", url, message: result.message });
@@ -81,6 +103,28 @@ export function useMcpSignInDialog(options: {
     }
   };
   const url = signIn !== null && signIn.phase !== "starting" ? signIn.url : null;
+  const openSignInPage = async (page: string) => {
+    const receive = window.desktopBridge?.receiveMcpOAuthCallback;
+    if (receive === undefined || !relayable(page)) {
+      void ensureLocalApi().shell.openExternal(page);
+      return;
+    }
+    const current = attempt.current;
+    try {
+      const callback = await receive(page);
+      if (current !== attempt.current) return;
+      setCallbackUrl(callback);
+      await finish(page, callback);
+    } catch (error) {
+      if (current !== attempt.current) return;
+      // The port may be taken, or the browser is on another device: pasting still works.
+      toastManager.add({
+        type: "warning",
+        title: gt`Paste the address your browser opened to finish`,
+        description: error instanceof Error ? error.message : undefined,
+      });
+    }
+  };
 
   const dialog = (
     <Dialog
@@ -94,8 +138,9 @@ export function useMcpSignInDialog(options: {
           <DialogTitle>{gt`Sign in to ${{ server }}`}</DialogTitle>
           <DialogDescription>
             <T>
-              Approve access in your browser. It then opens a page that may not load: copy that
-              page's address and paste it here.
+              Approve access in your browser. Onicode finishes on its own when the browser is on
+              this computer; otherwise the browser opens a page that may not load: copy that page's
+              address and paste it here.
             </T>
           </DialogDescription>
         </DialogHeader>
@@ -115,11 +160,7 @@ export function useMcpSignInDialog(options: {
               }}
             >
               <div className="flex flex-wrap gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void ensureLocalApi().shell.openExternal(url)}
-                >
+                <Button variant="outline" size="sm" onClick={() => void openSignInPage(url)}>
                   <ExternalLinkIcon aria-hidden />
                   <T>Open sign-in page</T>
                 </Button>

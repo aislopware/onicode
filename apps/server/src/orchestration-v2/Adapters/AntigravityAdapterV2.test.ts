@@ -1198,7 +1198,7 @@ describe("AntigravityAdapterV2 client file system", () => {
 
       const threadId = ThreadId.make("thread-antigravity-containment");
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-        runtimeMode: "full-access",
+        runtimeMode: "approval-required",
         interactionMode: "default",
         cwd: workspace,
       });
@@ -1382,7 +1382,7 @@ describe("AntigravityAdapterV2 workspace changes", () => {
       yield* fileSystem.writeFileString(path.join(workspaceB, "b.txt"), "from b");
       const policyFor = (cwd: string) =>
         ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-          runtimeMode: "full-access",
+          runtimeMode: "approval-required",
           interactionMode: "default",
           cwd,
         });
@@ -1410,7 +1410,7 @@ describe("AntigravityAdapterV2 workspace changes", () => {
             title: "Antigravity workspace change",
             providerInstanceId: instanceId,
             modelSelection,
-            runtimeMode: "full-access",
+            runtimeMode: "approval-required",
             interactionMode: "default",
             branch: null,
             worktreePath: workspaceB,
@@ -7055,7 +7055,7 @@ describe("AntigravityAdapterV2 subagent reads", () => {
         defaultModel: Effect.undefined,
       });
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-        runtimeMode: "full-access",
+        runtimeMode: "approval-required",
         interactionMode: "default",
         cwd: workspace,
       });
@@ -7081,7 +7081,7 @@ describe("AntigravityAdapterV2 subagent reads", () => {
           title: "Antigravity subagent reads",
           providerInstanceId: instanceId,
           modelSelection,
-          runtimeMode: "full-access",
+          runtimeMode: "approval-required",
           interactionMode: "default",
           branch: null,
           worktreePath: workspace,
@@ -7493,7 +7493,7 @@ describe("AntigravityAdapterV2 extra roots and context window", () => {
 
         const threadId = ThreadId.make("thread-antigravity-extra-roots");
         const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-          runtimeMode: "full-access",
+          runtimeMode: "approval-required",
           interactionMode: "default",
           cwd: workspace,
           workspace: { folders: [], extraRoots: [extraRoot] },
@@ -7541,7 +7541,7 @@ describe("AntigravityAdapterV2 extra roots and context window", () => {
 
         // Updating workspace extraRoots on a later turn takes effect without restarting the runtime.
         const updatedPolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-          runtimeMode: "full-access",
+          runtimeMode: "approval-required",
           interactionMode: "default",
           cwd: workspace,
           workspace: { folders: [], extraRoots: [secondExtraRoot] },

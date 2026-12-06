@@ -60,6 +60,16 @@ export interface McpProviderSessionTools {
   /** Enabled servers that `servers` lacks, so clients can say why. */
   readonly leftOut?: ReadonlyArray<McpLeftOutServer>;
   /**
+   * Trusted repository servers left out because they run a workspace file and the thread is not
+   * in Full access.
+   */
+  readonly fullAccessOnly?: ReadonlyArray<string>;
+  /**
+   * Names in the session folder's `.mcp.json`. Onicode never lets an agent start them from the
+   * file; the ones the user trusted reach it as `servers`.
+   */
+  readonly repositoryMcpServerNames?: ReadonlyArray<string>;
+  /**
    * Changes whenever `servers` or `disabledSkills` do, without exposing a
    * secret. Adapters compare it to decide when a live process is stale.
    */

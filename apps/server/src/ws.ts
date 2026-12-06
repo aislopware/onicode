@@ -2,6 +2,8 @@ import {
   AgentToolsListError,
   GitCommandError,
   OrchestrationDispatchCommandError,
+  type ProjectId,
+  RepositoryMcpServerError,
 } from "@onicode/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
@@ -12,6 +14,7 @@ import * as Context from "effect/Context";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
+import * as RepositoryMcpServers from "./mcp/RepositoryMcpServers.ts";
 import { listThreadAgentTools } from "./mcp/resolveAgentTools.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
@@ -1509,6 +1512,28 @@ export const layerWsRpc = (
       const publicAccess = yield* PublicAccess.PublicAccess;
       const mcpOAuth = yield* McpOAuth.McpOAuth;
       const agentMcpServers = yield* AgentMcpServers.AgentMcpServers;
+      const repositoryMcpServers = yield* Effect.serviceOption(
+        RepositoryMcpServers.RepositoryMcpServers,
+      );
+      /** The project's folder, whose `.mcp.json` the repository's suggestions come from. */
+      const repositoryMcp = Effect.fn("ws.repositoryMcp")(function* (projectId: ProjectId) {
+        if (Option.isNone(repositoryMcpServers)) {
+          return yield* new RepositoryMcpServerError({
+            message: "This environment can't read repository MCP servers.",
+          });
+        }
+        const project = yield* projectService
+          .getById(projectId)
+          .pipe(
+            Effect.mapError(
+              () => new RepositoryMcpServerError({ message: "Couldn't read the project." }),
+            ),
+          );
+        if (Option.isNone(project)) {
+          return yield* new RepositoryMcpServerError({ message: "The project was not found." });
+        }
+        return { service: repositoryMcpServers.value, root: project.value.workspaceRoot };
+      });
       const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
       const commandOutputHub = yield* CommandOutputHub.CommandOutputHub;
       const threadViewers = yield* ThreadViewers.ThreadViewers;
@@ -2940,6 +2965,15 @@ export const layerWsRpc = (
             Effect.andThen(peerLinkRequests.answer(input)),
           ),
         [WS_METHODS.toolsAgentMcpServers]: () => agentMcpServers.list,
+        [WS_METHODS.toolsRepositoryMcpServers]: (input) =>
+          repositoryMcp(input.projectId).pipe(
+            Effect.flatMap(({ service, root }) => service.list(input.projectId, root)),
+          ),
+        [WS_METHODS.toolsRepositoryMcpServerTrust]: (input) =>
+          repositoryMcp(input.projectId).pipe(
+            Effect.flatMap(({ service, root }) => service.trust(input, root)),
+            Effect.asVoid,
+          ),
         [WS_METHODS.toolsList]: Effect.fnUntraced(function* (input) {
           const thread =
             input.threadId === undefined

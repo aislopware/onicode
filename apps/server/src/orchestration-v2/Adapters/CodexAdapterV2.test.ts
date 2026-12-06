@@ -3727,7 +3727,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               mcp_optional_startup_grace_ms: 10_000,
               "features.concurrent_reasoning_summaries": true,
               "shell_environment_policy.set.ONICODE_THREAD_ID": `thread-${scenario}`,
-              "mcp_servers.envprobe.env.ONICODE_THREAD_ID": `thread-${scenario}`,
+              // Onicode is the only MCP path: config.toml's servers are off in its sessions.
+              "mcp_servers.envprobe.enabled": false,
+              "mcp_servers.remote.enabled": false,
               // run_code covers both direct-only tools, so code mode needs no second server.
               ...(codeMode
                 ? {
@@ -3776,182 +3778,231 @@ describe("CodexAdapterV2 post-settle continuation", () => {
   );
 
   // regression: #40756 removing a stdio MCP server from a loaded chat must not break its next turn
-  it.effect("keeps a loaded thread usable after a stdio MCP server is removed", () =>
-    Effect.gen(function* () {
-      const scenario = "removed-stdio-mcp";
-      const nativeThreadId = `native-${scenario}`;
-      const threadId = ThreadId.make(`thread-${scenario}`);
-      const input = yield* Queue.unbounded<Uint8Array, Cause.Done>();
-      const emit = (frame: unknown) =>
-        Queue.offer(input, new TextEncoder().encode(JSON.stringify(frame) + "\n"));
+  it.effect(
+    "keeps a loaded thread usable after a stdio MCP server is removed and turns native servers off",
+    () =>
+      Effect.gen(function* () {
+        const scenario = "removed-stdio-mcp";
+        const nativeThreadId = `native-${scenario}`;
+        const threadId = ThreadId.make(`thread-${scenario}`);
+        const input = yield* Queue.unbounded<Uint8Array, Cause.Done>();
+        const emit = (frame: unknown) =>
+          Queue.offer(input, new TextEncoder().encode(JSON.stringify(frame) + "\n"));
 
-      let configuredMcpServers: Record<string, unknown> = {
-        alpha: { command: "python3" },
-        beta: { command: "node" },
-      };
-      let loaded = false;
-      let loadedConfig: Record<string, unknown> = {};
-      let turnSeq = 0;
-      const preamble = codexReplayPreamble({
-        nativeThreadId,
-        nativeTurnId: "unused",
-        prompt: "unused",
-      });
-      const threadPayload =
-        preamble[4]?.type === "emit_inbound" &&
-        Predicate.isObject(preamble[4].frame) &&
-        Predicate.isObject(preamble[4].frame["result"])
-          ? preamble[4].frame["result"]
-          : {};
-      const loadConfig = (params: Record<string, unknown>) => {
-        loaded = true;
-        loadedConfig = Predicate.isObject(params["config"]) ? { ...params["config"] } : {};
-      };
+        let configuredMcpServers: Record<string, unknown> = {
+          alpha: { command: "python3" },
+          beta: { command: "node" },
+        };
+        let loaded = false;
+        let loadedConfig: Record<string, unknown> = {};
+        let turnSeq = 0;
+        const preamble = codexReplayPreamble({
+          nativeThreadId,
+          nativeTurnId: "unused",
+          prompt: "unused",
+        });
+        const threadPayload =
+          preamble[4]?.type === "emit_inbound" &&
+          Predicate.isObject(preamble[4].frame) &&
+          Predicate.isObject(preamble[4].frame["result"])
+            ? preamble[4].frame["result"]
+            : {};
+        const loadConfig = (params: Record<string, unknown>) => {
+          loaded = true;
+          loadedConfig = Predicate.isObject(params["config"]) ? { ...params["config"] } : {};
+        };
 
-      const client = yield* CodexClient.make(
-        Stdio.make({
-          args: Effect.succeed([]),
-          stdin: Stream.fromQueue(input),
-          stdout: () =>
-            Sink.forEach((chunk: string | Uint8Array) =>
-              Effect.gen(function* () {
-                const frame = JSON.parse(
-                  typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk),
-                ) as {
-                  readonly id?: number;
-                  readonly method: string;
-                  readonly params?: Record<string, unknown>;
-                };
-                if (frame.id === undefined) return;
-                const params = frame.params ?? {};
-                switch (frame.method) {
-                  case "initialize":
-                    return yield* emit({
-                      id: frame.id,
-                      result: {
-                        userAgent: "Onicode/0.172.0",
-                        codexHome: "/tmp/codex-home",
-                        platformFamily: "unix",
-                        platformOs: "linux",
-                      },
-                    });
-                  case "config/read":
-                    return yield* emit({
-                      id: frame.id,
-                      result: { config: { mcp_servers: configuredMcpServers }, origins: {} },
-                    });
-                  case "thread/start":
-                    loadConfig(params);
-                    return yield* emit({ id: frame.id, result: threadPayload });
-                  case "thread/unsubscribe":
-                    loaded = false;
-                    loadedConfig = {};
-                    return yield* emit({ id: frame.id, result: { status: "unsubscribed" } });
-                  case "thread/resume":
-                    // Codex keeps a loaded thread's config overrides on an in-place resume.
-                    if (!loaded) loadConfig(params);
-                    return yield* emit({
-                      id: frame.id,
-                      result: { thread: { id: nativeThreadId, updatedAt: 1782622441 } },
-                    });
-                  case "turn/start": {
-                    // Codex rejects an env override for a server the config no longer defines.
-                    const orphan = Object.keys(loadedConfig).some((key) => {
-                      const name = /^mcp_servers\.([^.]+)\.env\./.exec(key)?.[1];
-                      return name !== undefined && !(name in configuredMcpServers);
-                    });
-                    if (orphan) {
+        const client = yield* CodexClient.make(
+          Stdio.make({
+            args: Effect.succeed([]),
+            stdin: Stream.fromQueue(input),
+            stdout: () =>
+              Sink.forEach((chunk: string | Uint8Array) =>
+                Effect.gen(function* () {
+                  const frame = JSON.parse(
+                    typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk),
+                  ) as {
+                    readonly id?: number;
+                    readonly method: string;
+                    readonly params?: Record<string, unknown>;
+                  };
+                  if (frame.id === undefined) return;
+                  const params = frame.params ?? {};
+                  switch (frame.method) {
+                    case "initialize":
                       return yield* emit({
                         id: frame.id,
-                        error: {
-                          code: -32603,
-                          message: "failed to load workspace requirements: invalid data",
+                        result: {
+                          userAgent: "Onicode/0.172.0",
+                          codexHome: "/tmp/codex-home",
+                          platformFamily: "unix",
+                          platformOs: "linux",
+                        },
+                      });
+                    case "config/read":
+                      return yield* emit({
+                        id: frame.id,
+                        result: { config: { mcp_servers: configuredMcpServers }, origins: {} },
+                      });
+                    case "thread/start":
+                      loadConfig(params);
+                      return yield* emit({ id: frame.id, result: threadPayload });
+                    case "thread/unsubscribe":
+                      loaded = false;
+                      loadedConfig = {};
+                      return yield* emit({ id: frame.id, result: { status: "unsubscribed" } });
+                    case "thread/resume":
+                      // Codex keeps a loaded thread's config overrides on an in-place resume.
+                      if (!loaded) loadConfig(params);
+                      return yield* emit({
+                        id: frame.id,
+                        result: { thread: { id: nativeThreadId, updatedAt: 1782622441 } },
+                      });
+                    case "turn/start": {
+                      // Codex rejects an env override for a server the config no longer defines.
+                      const orphan = Object.keys(loadedConfig).some((key) => {
+                        const name = /^mcp_servers\.([^.]+)\.env\./.exec(key)?.[1];
+                        return name !== undefined && !(name in configuredMcpServers);
+                      });
+                      if (orphan) {
+                        return yield* emit({
+                          id: frame.id,
+                          error: {
+                            code: -32603,
+                            message: "failed to load workspace requirements: invalid data",
+                          },
+                        });
+                      }
+                      turnSeq += 1;
+                      const turnId = `turn-${turnSeq}`;
+                      yield* emit({
+                        id: frame.id,
+                        result: { turn: makeCodexReplayTurn({ id: turnId, status: "inProgress" }) },
+                      });
+                      return yield* emit({
+                        method: "turn/completed",
+                        params: {
+                          threadId: nativeThreadId,
+                          turn: makeCodexReplayTurn({ id: turnId, status: "completed" }),
                         },
                       });
                     }
-                    turnSeq += 1;
-                    const turnId = `turn-${turnSeq}`;
-                    yield* emit({
-                      id: frame.id,
-                      result: { turn: makeCodexReplayTurn({ id: turnId, status: "inProgress" }) },
-                    });
-                    return yield* emit({
-                      method: "turn/completed",
-                      params: {
-                        threadId: nativeThreadId,
-                        turn: makeCodexReplayTurn({ id: turnId, status: "completed" }),
-                      },
-                    });
+                    default:
+                      return yield* emit({ id: frame.id, result: {} });
                   }
-                  default:
-                    return yield* emit({ id: frame.id, result: {} });
-                }
-              }),
-            ),
-          stderr: () => Sink.drain,
-        }),
-        {},
-        Effect.never,
-      );
+                }),
+              ),
+            stderr: () => Sink.drain,
+          }),
+          {},
+          Effect.never,
+        );
 
-      const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
-        instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
-        settings: DEFAULT_CODEX_SETTINGS,
-        environment: {},
-        clientFactory: { open: () => Effect.succeed(client) },
-        digest: yield* Digest.Digest,
-        fileSystem: yield* FileSystem.FileSystem,
-        idAllocator: yield* IdAllocator.IdAllocatorV2,
-        serverConfig: yield* ProviderReplayHarness.makeReplayServerConfig(scenario).pipe(
-          Effect.orDie,
-        ),
-      });
-      const runtime = yield* adapter.openSession({
-        threadId,
-        providerSessionId: ProviderSessionId.make(`session-${scenario}`),
-        modelSelection: CODEX_TEST_MODEL_SELECTION,
-        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
-      });
-      const providerThread = yield* runtime.ensureThread({
-        threadId,
-        modelSelection: CODEX_TEST_MODEL_SELECTION,
-        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
-      });
-      const turn = (attempt: string) =>
-        Effect.gen(function* () {
-          return yield* runtime.startTurn({
-            ...makeCodexTestTurnInput({
-              threadId,
-              providerThread,
-              now: yield* DateTime.now,
-              attemptId: RunAttemptId.make(attempt),
-              text: attempt,
-            }),
-            modelSelection: {
-              ...CODEX_TEST_MODEL_SELECTION,
-              options: [{ id: "reasoningEffort", value: "high" }],
-            },
-          });
+        const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
+          instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+          settings: DEFAULT_CODEX_SETTINGS,
+          environment: {},
+          clientFactory: { open: () => Effect.succeed(client) },
+          digest: yield* Digest.Digest,
+          fileSystem: yield* FileSystem.FileSystem,
+          idAllocator: yield* IdAllocator.IdAllocatorV2,
+          serverConfig: yield* ProviderReplayHarness.makeReplayServerConfig(scenario).pipe(
+            Effect.orDie,
+          ),
         });
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make(`session-${scenario}`),
+          modelSelection: CODEX_TEST_MODEL_SELECTION,
+          runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection: CODEX_TEST_MODEL_SELECTION,
+          runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+        });
+        const turn = (attempt: string) =>
+          Effect.gen(function* () {
+            return yield* runtime.startTurn({
+              ...makeCodexTestTurnInput({
+                threadId,
+                providerThread,
+                now: yield* DateTime.now,
+                attemptId: RunAttemptId.make(attempt),
+                text: attempt,
+              }),
+              modelSelection: {
+                ...CODEX_TEST_MODEL_SELECTION,
+                options: [{ id: "reasoningEffort", value: "high" }],
+              },
+            });
+          });
 
-      yield* turn("attempt-1");
-      configuredMcpServers = { alpha: { command: "python3" } };
-      yield* turn("attempt-2");
+        yield* turn("attempt-1");
+        configuredMcpServers = { alpha: { command: "python3" } };
+        yield* turn("attempt-2");
 
-      assert.equal(turnSeq, 2);
-      assert.equal(loadedConfig["mcp_servers.alpha.env.ONICODE_THREAD_ID"], threadId);
-      assert.equal(loadedConfig["model_reasoning_effort"], "high");
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
+        assert.equal(turnSeq, 2);
+        assert.equal(loadedConfig["mcp_servers.alpha.env.ONICODE_THREAD_ID"], threadId);
+        assert.equal(loadedConfig["model_reasoning_effort"], "high");
+
+        // With Onicode's session, config.toml's servers are off; the thread loads again to read it.
+        configuredMcpServers = {
+          alpha: { command: "python3" },
+          docs: { url: "https://docs.example.com/mcp" },
+          "dotted.name": { command: "node" },
+        };
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        yield* sessions.set({
+          environmentId: EnvironmentId.make(`environment-${scenario}`),
+          threadId,
+          providerSessionId: `provider-session-${scenario}`,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer secret-codex-token",
+          browserToolsAvailable: true,
+          tools: { servers: [], disabledSkills: [], fingerprint: "a" },
+        });
+        yield* turn("attempt-3");
+        assert.equal(turnSeq, 3);
+        assert.equal(loadedConfig["mcp_servers.alpha.enabled"], false);
+        assert.equal(loadedConfig["mcp_servers.docs.enabled"], false);
+        assert.isUndefined(loadedConfig["mcp_servers.onicode.enabled"]);
+        assert.isDefined(loadedConfig["mcp_servers.onicode"]);
+        // Codex splits override keys on dots, so that one can't be named and stays on.
+        assert.isFalse(Object.keys(loadedConfig).some((key) => key.includes("dotted")));
+
+        // A server Onicode runs under the same name stays Onicode's.
+        yield* sessions.set({
+          environmentId: EnvironmentId.make(`environment-${scenario}`),
+          threadId,
+          providerSessionId: `provider-session-${scenario}`,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer secret-codex-token",
+          browserToolsAvailable: true,
+          tools: {
+            servers: [
+              { name: "docs", transport: { type: "http", url: "https://d.example", headers: [] } },
+            ],
+            disabledSkills: [],
+            fingerprint: "b",
+          },
+        });
+        yield* turn("attempt-4");
+        assert.equal(loadedConfig["mcp_servers.alpha.enabled"], false);
+        assert.isUndefined(loadedConfig["mcp_servers.docs.enabled"]);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
         ),
       ),
-    ),
   );
 
   // regression: #36520 MCP servers can tell a delegate_task child from a user thread

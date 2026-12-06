@@ -57,6 +57,8 @@ import {
   antigravityOniMcpCall,
   antigravityModelOptions,
   antigravityPermissionDisposition,
+  antigravityReadDisposition,
+  antigravityReadPaths,
   antigravitySessionModeForPolicy,
   antigravityRuntimeModeForSessionMode,
   antigravitySteersWithPrompt,
@@ -95,6 +97,7 @@ import {
   normalizeAntigravityToolCall,
 } from "../../provider/acp/AntigravityProtocol.ts";
 import { isAntigravitySignInRequiredError } from "../../provider/antigravityAuthSupport.ts";
+import type * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import {
   AcpProviderCapabilitiesV2,
   acpDefaultPromptFailureClass,
@@ -102,6 +105,7 @@ import {
   type AcpAdapterV2Flavor,
   type AcpAdapterV2RuntimeInput,
   type AcpOnicodeDelivery,
+  type OnicodePermissionDecision,
 } from "@onicode/provider-acp/server/adapter";
 
 const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
@@ -311,6 +315,50 @@ export function makeAntigravityAcpAdapterFlavor(
   const claimsOnicodePermission = (request: EffectAcpSchema.RequestPermissionRequest) =>
     (pushHookServices !== undefined && claimsPullRequestCreate(request)) ||
     (codeMode !== undefined && claimsRunCode(request));
+  const claimsRead = (request: EffectAcpSchema.RequestPermissionRequest) =>
+    request.toolCall.kind === "read" && antigravityReadPaths(request).length > 0;
+  /** Paths outside a thread's folders the person let agy read; they stay readable for the process. */
+  const approvedReads = new Map<ThreadId, Set<string>>();
+  /** Reads outside the thread's folders follow the runtime mode (deep2 decision 12). */
+  const readsAnywhere = (policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy) =>
+    policy.runtimeMode === "full-access" || policy.runtimeMode === "auto";
+  const otherThreadsDirs = () => {
+    const roots = codeModeRoots(options.host.paths.stateDir);
+    return [roots.spills, roots.media, roots.mcpDocs];
+  };
+  const readPermission = (input: {
+    readonly threadId: ThreadId;
+    readonly policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+    readonly request: EffectAcpSchema.RequestPermissionRequest;
+  }): Effect.Effect<OnicodePermissionDecision> => {
+    const { threadId, policy, request } = input;
+    const inside = antigravityReadDisposition(request, {
+      threadId,
+      readRoots: [
+        ...antigravityClientFileRoots(policy.cwd, policy.workspace?.extraRoots ?? [], threadId),
+        ...(approvedReads.get(threadId) ?? []),
+      ],
+      stateDir: options.host.paths.stateDir,
+    });
+    if (inside === "deny") return Effect.succeed({ _tag: "Deny" });
+    if (inside === "allow" || readsAnywhere(policy)) return Effect.succeed({ _tag: "Allow" });
+    const paths = antigravityReadPaths(request).filter(
+      (path): path is string => path !== undefined,
+    );
+    return Effect.succeed({
+      _tag: "Ask",
+      card: {
+        prompt: `Let Antigravity read ${paths.length === 1 ? paths[0] : `${paths.length} files`} outside this thread's folders?`,
+      },
+      onDecision: (accepted: boolean) =>
+        Effect.sync(() => {
+          if (!accepted) return;
+          const approved = approvedReads.get(threadId) ?? new Set<string>();
+          for (const path of paths) approved.add(path);
+          approvedReads.set(threadId, approved);
+        }),
+    });
+  };
   const rawRuntimes = new WeakMap<
     AcpSessionRuntime.AcpSessionRuntime["Service"],
     AcpSessionRuntime.AcpSessionRuntime["Service"]
@@ -748,12 +796,19 @@ export function makeAntigravityAcpAdapterFlavor(
     sessionModeForPolicy: antigravitySessionModeForPolicy,
     runtimeModeForSessionMode: antigravityRuntimeModeForSessionMode,
     clientFileSystem: {
-      readTextFile: (request, cwd, extraRoots, threadId) =>
+      readTextFile: (request, policy, threadId) =>
         readAntigravityClientTextFile({
           fileSystem: options.fileSystem,
           path: options.path,
-          cwd,
-          allowedRoots: antigravityClientFileRoots(cwd, extraRoots, threadId),
+          cwd: policy.cwd,
+          allowedRoots: antigravityClientFileRoots(
+            policy.cwd,
+            policy.workspace?.extraRoots ?? [],
+            threadId,
+          ),
+          deniedRoots: otherThreadsDirs(),
+          readAnywhere: readsAnywhere(policy),
+          approved: [...(approvedReads.get(threadId) ?? [])],
           // A spill is one long JSON line; a line window would hand agy all of it.
           lineSliceRoots: [codeModeThreadDirs(options.host.paths.stateDir, threadId).spills],
           request,
@@ -780,22 +835,21 @@ export function makeAntigravityAcpAdapterFlavor(
         stateDir: options.host.paths.stateDir,
       }),
     approvalOptions: antigravityApprovalOptions,
-    ...(pushHookServices === undefined && codeMode === undefined
-      ? {}
-      : {
-          claimsPermission: claimsOnicodePermission,
-          // "Allow for this thread" would let every later push or script through unasked.
-          answerablePermissionOptions: (request: EffectAcpSchema.RequestPermissionRequest) =>
-            claimsOnicodePermission(request)
-              ? request.options.filter((option) => option.kind !== "allow_always")
-              : request.options,
-          onicodePermission: (input) =>
-            codeMode !== undefined && claimsRunCode(input.request)
-              ? antigravityRunCodePermission(codeMode, input)
-              : pushHookServices === undefined
-                ? Effect.undefined
-                : pushHooksPermission(input, pushHookServices),
-        }),
+    claimsPermission: (request: EffectAcpSchema.RequestPermissionRequest) =>
+      claimsRead(request) || claimsOnicodePermission(request),
+    // "Allow for this thread" would let every later push or script through unasked.
+    answerablePermissionOptions: (request: EffectAcpSchema.RequestPermissionRequest) =>
+      claimsOnicodePermission(request)
+        ? request.options.filter((option) => option.kind !== "allow_always")
+        : request.options,
+    onicodePermission: (input) =>
+      claimsRead(input.request)
+        ? readPermission(input)
+        : codeMode !== undefined && claimsRunCode(input.request)
+          ? antigravityRunCodePermission(codeMode, input)
+          : pushHookServices === undefined
+            ? Effect.undefined
+            : pushHooksPermission(input, pushHookServices),
     // Absent would read as the generic path, which agy never takes: its boundary is its own.
     supportsCodeMode: options.supportsCodeMode ?? Effect.succeed(false),
     ...(hubExecControl === undefined

@@ -1669,6 +1669,16 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:agent-mcp-servers",
       tag: WS_METHODS.toolsAgentMcpServers,
     }),
+    /** Servers a project's `.mcp.json` suggests; trusting saves settings, which re-reads them. */
+    repositoryMcpServers: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:repository-mcp-servers",
+      tag: WS_METHODS.toolsRepositoryMcpServers,
+      refreshTrigger: ({ environmentId }) => settingsValueAtom(environmentId),
+    }),
+    trustRepositoryMcpServer: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:trust-repository-mcp-server",
+      tag: WS_METHODS.toolsRepositoryMcpServerTrust,
+    }),
     mcpGatewaySignInStart: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:mcp-gateway-sign-in-start",
       tag: WS_METHODS.mcpGatewaySignInStart,

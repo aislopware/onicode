@@ -525,51 +525,61 @@ it.effect("keeps a stale list usable, re-lists after the TTL and closes idle con
   }).pipe(Effect.scoped),
 );
 
-it.effect("a new prime or a policy change closes only connections whose config moved", () =>
-  Effect.gen(function* () {
-    const { pool, hits } = yield* setup({
-      http: {
-        "a.localhost": [McpProtocol.v2026_07_28],
-        "b.localhost": [McpProtocol.v2026_07_28],
-        "c.localhost": [McpProtocol.v2026_07_28],
-      },
-    });
-    let current: ReadonlyArray<ResolvedMcpServer> = [
-      http("a", "a.localhost"),
-      http("b", "b.localhost"),
-    ];
-    yield* pool.prime(
-      thread,
-      current,
-      "/work",
-      Effect.sync(() => current),
-    );
-    yield* pool.tools(thread, "a");
-    yield* pool.tools(thread, "b");
-    assert.equal(initializations(hits, "a.localhost"), 1);
+it.effect(
+  "a new prime, a policy or a thread change closes only connections whose config moved",
+  () =>
+    Effect.gen(function* () {
+      const { pool, hits } = yield* setup({
+        http: {
+          "a.localhost": [McpProtocol.v2026_07_28],
+          "b.localhost": [McpProtocol.v2026_07_28],
+          "c.localhost": [McpProtocol.v2026_07_28],
+        },
+      });
+      let current: ReadonlyArray<ResolvedMcpServer> = [
+        http("a", "a.localhost"),
+        http("b", "b.localhost"),
+      ];
+      yield* pool.prime(
+        thread,
+        current,
+        "/work",
+        Effect.sync(() => current),
+      );
+      yield* pool.tools(thread, "a");
+      yield* pool.tools(thread, "b");
+      assert.equal(initializations(hits, "a.localhost"), 1);
 
-    // A settings change that moves nothing keeps every connection.
-    yield* pool.policyChanged;
-    yield* pool.call({ threadId: thread, server: "a", tool: "echo", args: { text: "x" } });
-    assert.equal(initializations(hits, "a.localhost"), 1);
+      // A settings change that moves nothing keeps every connection.
+      yield* pool.policyChanged;
+      yield* pool.call({ threadId: thread, server: "a", tool: "echo", args: { text: "x" } });
+      assert.equal(initializations(hits, "a.localhost"), 1);
 
-    // `b` moves to another address; `a` stays.
-    current = [http("a", "a.localhost"), http("b", "c.localhost")];
-    yield* pool.policyChanged;
-    yield* pool.call({ threadId: thread, server: "b", tool: "echo", args: { text: "x" } });
-    yield* pool.call({ threadId: thread, server: "a", tool: "echo", args: { text: "x" } });
-    assert.equal(initializations(hits, "a.localhost"), 1);
-    assert.equal(initializations(hits, "c.localhost"), 1);
+      // `b` moves to another address; `a` stays.
+      current = [http("a", "a.localhost"), http("b", "c.localhost")];
+      yield* pool.policyChanged;
+      yield* pool.call({ threadId: thread, server: "b", tool: "echo", args: { text: "x" } });
+      yield* pool.call({ threadId: thread, server: "a", tool: "echo", args: { text: "x" } });
+      assert.equal(initializations(hits, "a.localhost"), 1);
+      assert.equal(initializations(hits, "c.localhost"), 1);
 
-    // A prime without `a` drops it from the thread.
-    yield* pool.prime(thread, [http("b", "c.localhost")], "/work");
-    assert.deepEqual(yield* pool.serversForThread(thread), ["b"]);
-    const refused = yield* pool.tools(thread, "a").pipe(Effect.flip);
-    assert.equal(refused.reason._tag, "TransportError");
-    assert.isUndefined(yield* pool.signInTarget(thread, "a"));
-    assert.equal((yield* pool.signInTarget(thread, "b"))?.name, "b");
-    yield* pool.forgetThread(thread);
-  }).pipe(Effect.scoped),
+      // The thread switching `a` off re-reads only this thread; an unknown thread reports so.
+      current = [http("b", "c.localhost")];
+      assert.isTrue(yield* pool.threadChanged(thread));
+      assert.deepEqual(yield* pool.serversForThread(thread), ["b"]);
+      assert.isFalse(yield* pool.threadChanged(ThreadId.make("thread:never-primed")));
+      current = [http("a", "a.localhost"), http("b", "c.localhost")];
+      yield* pool.threadChanged(thread);
+
+      // A prime without `a` drops it from the thread.
+      yield* pool.prime(thread, [http("b", "c.localhost")], "/work");
+      assert.deepEqual(yield* pool.serversForThread(thread), ["b"]);
+      const refused = yield* pool.tools(thread, "a").pipe(Effect.flip);
+      assert.equal(refused.reason._tag, "TransportError");
+      assert.isUndefined(yield* pool.signInTarget(thread, "a"));
+      assert.equal((yield* pool.signInTarget(thread, "b"))?.name, "b");
+      yield* pool.forgetThread(thread);
+    }).pipe(Effect.scoped),
 );
 
 it.effect("starts stdio servers in the thread's worktree and keeps at most 16 running", () =>

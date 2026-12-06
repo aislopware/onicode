@@ -24,6 +24,10 @@ const resolveClientFilePath = Effect.fn("AntigravityClientFiles.resolveClientFil
     readonly cwd?: string | null;
     readonly allowedRoots: ReadonlyArray<string>;
     readonly requestPath: string;
+    /** Outside `allowedRoots`: never these, then anywhere, or under one of `approved`. */
+    readonly deniedRoots?: ReadonlyArray<string>;
+    readonly readAnywhere?: boolean;
+    readonly approved?: ReadonlyArray<string>;
   }) {
     const { path } = input;
     const outside = EffectAcpErrors.AcpRequestError.invalidParams(
@@ -59,14 +63,19 @@ const resolveClientFilePath = Effect.fn("AntigravityClientFiles.resolveClientFil
       candidate = parent;
     }
     // An empty or relative root would resolve against the server's own cwd.
-    const roots = yield* Effect.forEach(
-      input.allowedRoots.filter((root) => path.isAbsolute(root)),
-      (root) => input.fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root)),
-    );
-    if (!roots.some((root) => isInsideRoot(path, root, real))) {
-      return yield* outside;
+    const canonicalRoots = (roots: ReadonlyArray<string>) =>
+      Effect.forEach(
+        roots.filter((root) => path.isAbsolute(root)),
+        (root) => input.fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root)),
+      );
+    const within = (roots: ReadonlyArray<string>) =>
+      roots.some((root) => isInsideRoot(path, root, real));
+    if (within(yield* canonicalRoots(input.allowedRoots))) return real;
+    if (within(yield* canonicalRoots(input.deniedRoots ?? []))) return yield* outside;
+    if (input.readAnywhere === true || within(yield* canonicalRoots(input.approved ?? []))) {
+      return real;
     }
-    return real;
+    return yield* outside;
   },
 );
 
@@ -113,6 +122,9 @@ export const readAntigravityClientTextFile = Effect.fn("AntigravityClientFiles.r
     /** Where a file too large to read whole may still be read a line slice at a time. */
     readonly lineSliceRoots?: ReadonlyArray<string>;
     readonly request: EffectAcpSchema.ReadTextFileRequest;
+    readonly deniedRoots?: ReadonlyArray<string>;
+    readonly readAnywhere?: boolean;
+    readonly approved?: ReadonlyArray<string>;
   }): Effect.fn.Return<EffectAcpSchema.ReadTextFileResponse, EffectAcpErrors.AcpError> {
     const filePath = yield* resolveClientFilePath({ ...input, requestPath: input.request.path });
     const info = yield* input.fileSystem

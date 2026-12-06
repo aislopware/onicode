@@ -230,6 +230,7 @@ function layerSessions(
       detach: () => Effect.void,
       retireThread: () => Effect.die("unused retireThread"),
       forgetLoadedProviderThread: () => Effect.void,
+      refreshThreadMcpServers: () => Effect.succeed(false),
       subscribePromptSuggestion: () => Stream.empty,
     }),
   );

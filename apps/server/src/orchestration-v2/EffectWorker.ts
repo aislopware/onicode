@@ -260,6 +260,9 @@ export const layerExecutor: Layer.Layer<
                     }),
                 ),
               );
+          case "provider-session.refresh-mcp-servers":
+            // A thread outside code mode reads its switches on its next prepare.
+            return providerSessions.refreshThreadMcpServers(effect.threadId).pipe(Effect.asVoid);
           case "provider-session.apply-thread-title":
             return providerTurnControl.applyThreadTitle({ threadId: effect.threadId }).pipe(
               Effect.mapError(

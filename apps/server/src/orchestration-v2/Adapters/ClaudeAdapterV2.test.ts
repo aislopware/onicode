@@ -209,6 +209,11 @@ const ULTRACODE_CUSTOM_MODEL_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)
     },
   ],
 });
+/** Onicode is the only MCP path, so every session keeps Claude's own servers out. */
+const ONICODE_ONLY_MCP = {
+  strictMcpConfig: true,
+  sdkSettings: { env: { ENABLE_CLAUDEAI_MCP_SERVERS: "false" } },
+} as const;
 const CLAUDE_TEST_MODEL_SELECTION = {
   instanceId: ProviderInstanceId.make(ClaudeAdapterV2.CLAUDE_PROVIDER),
   model: "claude-sonnet-4-6",
@@ -789,6 +794,7 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
         ...ClaudeAdapterV2.CLAUDE_READ_ONLY_ONI_MCP_ALLOWED_TOOLS,
       ],
       mcpServers,
+      ...ONICODE_ONLY_MCP,
     });
     assert.deepEqual(
       ClaudeAdapterV2.claudeMcpQueryOverrides({ mcpSession, readOnlySandbox: false }),
@@ -799,6 +805,7 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
           "mcp__browser__*",
         ],
         mcpServers,
+        ...ONICODE_ONLY_MCP,
       },
     );
     // Code mode leaves Onicode's browser server out; a user server by that name stays masked.
@@ -822,6 +829,7 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
     assert.deepEqual(codeMode, {
       allowedTools: [ClaudeAdapterV2.CLAUDE_ONI_MCP_TOOL_WILDCARD],
       mcpServers: ONICODE_MCP_SERVERS,
+      ...ONICODE_ONLY_MCP,
     });
   });
 
@@ -869,7 +877,7 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
     assert.equal(keyFor("/repos/api"), keyFor("/repos/api"));
   });
 
-  it("adds the user's servers and skill switches next to onicode, and reopens when they change", () => {
+  it("adds the user's servers and skill switches, keeps Claude's own MCP config out, and reopens when they change", () => {
     const threadId = ThreadId.make("thread-claude-user-tools");
     const mcpSession: McpProviderSession.McpProviderSessionConfig = {
       ...mcpSessionFor(threadId),
@@ -933,7 +941,11 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
         gmail,
         ...ONICODE_MCP_SERVERS,
       },
-      sdkSettings: { skillOverrides: { "grill-me": "off" } },
+      strictMcpConfig: true,
+      sdkSettings: {
+        skillOverrides: { "grill-me": "off" },
+        env: { ENABLE_CLAUDEAI_MCP_SERVERS: "false" },
+      },
     });
 
     const initialKey = ClaudeAdapterV2.claudeEffectiveQueryPolicyKey(queryPolicy, overrides);
@@ -945,6 +957,51 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
       }),
     );
     assert.notEqual(clearedKey, initialKey);
+
+    // Onicode is the only MCP path: Claude's own and claude.ai's servers stay out, and a
+    // repository's never auto-start.
+    const onicodeOnlySession = {
+      ...mcpSession,
+      tools: {
+        servers: [],
+        disabledSkills: [],
+        fingerprint: "b",
+        repositoryMcpServerNames: ["docs"],
+      },
+    };
+    const onicodeOnly = ClaudeAdapterV2.claudeMcpQueryOverrides({
+      mcpSession: onicodeOnlySession,
+      readOnlySandbox: false,
+    });
+    assert.equal(onicodeOnly.strictMcpConfig, true);
+    assert.deepEqual(onicodeOnly.sdkSettings, {
+      disabledMcpjsonServers: ["docs"],
+      env: { ENABLE_CLAUDEAI_MCP_SERVERS: "false" },
+    });
+    assert.notEqual(
+      ClaudeAdapterV2.claudeEffectiveQueryPolicyKey(queryPolicy, onicodeOnly),
+      clearedKey,
+    );
+    // managed-mcp.json forbids the strict flag and already keeps other config out.
+    const managed = ClaudeAdapterV2.claudeMcpQueryOverrides({
+      mcpSession: onicodeOnlySession,
+      readOnlySandbox: false,
+      managedMcpConfig: true,
+    });
+    assert.isUndefined(managed.strictMcpConfig);
+    assert.deepEqual(managed.sdkSettings, onicodeOnly.sdkSettings);
+    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      nativeThreadId: "native",
+      resume: false,
+      cwd: "/workspace",
+      environment: { PATH: "/bin" },
+      strictMcpConfig: true,
+      claudeAiMcpServers: false,
+    });
+    assert.equal(options.strictMcpConfig, true);
+    assert.equal(options.env?.ENABLE_CLAUDEAI_MCP_SERVERS, "false");
+    assert.equal(options.env?.PATH, "/bin");
   });
 
   it("matches the read-only allowlist to the orchestrator toolkit annotations", () => {
@@ -1035,6 +1092,7 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
           timeout: ClaudeAdapterV2.CLAUDE_ONI_MCP_TOOL_TIMEOUT_MS,
         },
       },
+      ...ONICODE_ONLY_MCP,
     });
 
     const queryInput = {

@@ -56,6 +56,9 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     modelSelection: ModelSelection,
   }),
   Schema.Struct({
+    type: Schema.Literal("provider-session.refresh-mcp-servers"),
+  }),
+  Schema.Struct({
     type: Schema.Literal("provider-session.apply-thread-title"),
     title: Schema.String,
   }),
@@ -161,6 +164,7 @@ export type OrchestrationEffectRequestV2 = typeof OrchestrationEffectRequestV2.T
 export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
   "provider-runtime.continue",
   "provider-session.detach",
+  "provider-session.refresh-mcp-servers",
   "provider-thread.rollback",
   "checkpoint.capture",
   "scheduled-tasks.cleanup",

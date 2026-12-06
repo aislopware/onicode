@@ -82,12 +82,12 @@ export class ProviderMcpSignInError extends Schema.TaggedError<ProviderMcpSignIn
   }
 }
 
-// ── Labs MCP gateway: sign-ins Onicode holds for the environment's servers ──
+// ── MCP gateway: sign-ins Onicode holds for the environment's servers ──
 
 /**
  * Why the gateway can't serve a server. `turned-off`: switched off, still listed so its sign-in can
- * go; `labs-off`: neither Labs → MCP gateway nor Code mode is on; `runs-locally`: a command server
- * agents start themselves; `insecure-address`: plain HTTP to another machine, sent no credential.
+ * go; `runs-locally`: a command server; `insecure-address`: plain HTTP to another machine, sent no
+ * credential. `labs-off` is no longer sent; old servers send it.
  */
 export const McpGatewayUnavailableReason = Schema.Literals([
   "turned-off",

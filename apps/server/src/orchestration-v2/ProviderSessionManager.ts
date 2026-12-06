@@ -36,6 +36,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FiberSet from "effect/FiberSet";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -68,7 +69,9 @@ import {
 } from "@onicode/provider-core/server/mcpSession";
 import * as UpstreamMcpPool from "../codeMode/upstream/UpstreamMcpPool.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
-import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
+import { agentToolExtras, agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
+import * as RepositoryMcpServers from "../mcp/RepositoryMcpServers.ts";
+import { runsWorkspaceFile } from "../mcp/RepositoryMcpServers.ts";
 import { resolveEnvironmentReferences } from "../mcp/mcpEnvironmentReferences.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
@@ -358,6 +361,11 @@ export interface ProviderSessionManagerV2Shape {
     readonly modelSelection: ModelSelection;
     readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
   }) => Effect.Effect<void>;
+  /**
+   * Re-reads the thread's MCP servers into code mode's pool after its tool switches changed; false
+   * when the thread has no code-mode servers yet, so its next prepare reads them.
+   */
+  readonly refreshThreadMcpServers: (threadId: ThreadId) => Effect.Effect<boolean>;
   /** The thread's latest predicted next prompt, then each replacement. */
   readonly subscribePromptSuggestion: (
     threadId: ThreadId,
@@ -595,7 +603,12 @@ export const layerWithOptions = (
             leftOut: expanded.leftOut,
           });
         }
-        return agentTools(expanded.servers, tools.disabledSkills, expanded.leftOut);
+        return agentTools(
+          expanded.servers,
+          tools.disabledSkills,
+          expanded.leftOut,
+          agentToolExtras(tools),
+        );
       });
       const eventSink = yield* EventSink.EventSinkV2;
       const commandOutput = yield* CommandOutputHub.CommandOutputHub;
@@ -623,7 +636,77 @@ export const layerWithOptions = (
             Effect.map((settings) => settings.codeMode),
             Effect.orElseSucceed(() => false),
           );
-      const agentAccessSettings = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
+      const repositoryMcp = yield* Effect.serviceOption(RepositoryMcpServers.RepositoryMcpServers);
+      const path = yield* Effect.serviceOption(Path.Path);
+      /**
+       * The provider instance's native-server policy, the names in the session folder's
+       * `.mcp.json`, and trusted repository servers that run a workspace file held back outside
+       * Full access. Applied after everything else, so even withheld tools keep the file's
+       * servers out of Claude.
+       */
+      const sessionToolPolicy = Effect.fn("ProviderSessionManagerV2.sessionToolPolicy")(
+        function* (
+          threadId: ThreadId,
+          providerInstanceId: ProviderInstanceId,
+          tools: McpProviderSessionTools,
+        ) {
+          if (Option.isNone(serverSettings)) return tools;
+          const settings = yield* serverSettings.value.getSettings;
+          const thread = yield* projectionStore.getThread(threadId);
+          const cwd =
+            thread.worktreePath ??
+            (Option.isSome(projectService)
+              ? Option.getOrUndefined(
+                  Option.map(
+                    yield* projectService.value
+                      .getById(thread.projectId)
+                      .pipe(Effect.orElseSucceed(() => Option.none())),
+                    (project) => project.workspaceRoot,
+                  ),
+                )
+              : undefined);
+          const repositoryMcpServerNames =
+            cwd === undefined || Option.isNone(repositoryMcp)
+              ? []
+              : yield* repositoryMcp.value.names(cwd);
+          const projectServers =
+            settings.projectSettingsOverrides[thread.projectId]?.mcpServers ?? {};
+          const fullAccessOnly =
+            cwd === undefined || thread.runtimeMode === "full-access"
+              ? []
+              : yield* Effect.filter(tools.servers, (server) =>
+                  Object.hasOwn(projectServers, server.name) &&
+                  projectServers[server.name]!.repository !== undefined
+                    ? Option.isNone(path)
+                      ? Effect.succeed(true)
+                      : runsWorkspaceFile(server.transport, cwd).pipe(
+                          Effect.provideService(FileSystem.FileSystem, fileSystem),
+                          Effect.provideService(Path.Path, path.value),
+                        )
+                    : Effect.succeed(false),
+                );
+          const heldBack = new Set(fullAccessOnly.map((server) => server.name));
+          return agentTools(
+            tools.servers.filter((server) => !heldBack.has(server.name)),
+            tools.disabledSkills,
+            tools.leftOut,
+            {
+              fullAccessOnly: [...heldBack],
+              repositoryMcpServerNames,
+            },
+          );
+        },
+        Effect.orElseSucceed((): McpProviderSessionTools | undefined => undefined),
+      );
+      const agentAccessSettings = (threadId: ThreadId, providerInstanceId: ProviderInstanceId) =>
+        agentAccessSettingsBase(threadId, providerInstanceId).pipe(
+          Effect.flatMap((access) =>
+            sessionToolPolicy(threadId, providerInstanceId, access.tools).pipe(
+              Effect.map((tools) => ({ ...access, tools: tools ?? access.tools })),
+            ),
+          ),
+        );
+      const agentAccessSettingsBase = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
         function* (threadId: ThreadId, providerInstanceId: ProviderInstanceId) {
           if (Option.isNone(serverSettings)) {
             return {
@@ -809,13 +892,7 @@ export const layerWithOptions = (
       const isMcpCredentialReserved = (threadId: ThreadId, mcpCredentialId: string) =>
         (mcpCredentialReservations.get(mcpReservationKey(threadId, mcpCredentialId)) ?? 0) > 0;
       const mcpGateway = yield* Effect.serviceOption(McpGateway.McpGateway);
-      const mcpGatewayEnabled = Option.isNone(serverSettings)
-        ? Effect.succeed(false)
-        : serverSettings.value.getSettings.pipe(
-            Effect.map((settings) => settings.mcpGatewayEnabled),
-            Effect.orElseSucceed(() => false),
-          );
-      /** Labs: points servers Onicode signed in to at /mcp/up/<name>; anything else is unchanged. */
+      /** Points servers Onicode signed in to at /mcp/up/<name>; anything else is unchanged. */
       const routeThroughGateway = Effect.fn("ProviderSessionManagerV2.routeThroughGateway")(
         function* (
           threadId: ThreadId,
@@ -829,7 +906,6 @@ export const layerWithOptions = (
         ) {
           if (Option.isNone(mcpGateway)) return tools;
           return yield* mcpGateway.value.route({
-            enabled: yield* mcpGatewayEnabled,
             providerInstanceId,
             threadId,
             credentialId: credential.providerSessionId,
@@ -846,7 +922,10 @@ export const layerWithOptions = (
       /** One route per server: a code-mode thread's scripts reach them all, its provider none. */
       const splitUserServers = (codeModeThread: boolean, tools: McpProviderSessionTools) =>
         codeModeThread && Option.isSome(upstreamPool)
-          ? { direct: agentTools([], tools.disabledSkills, tools.leftOut), hub: tools.servers }
+          ? {
+              direct: agentTools([], tools.disabledSkills, tools.leftOut, agentToolExtras(tools)),
+              hub: tools.servers,
+            }
           : { direct: tools, hub: undefined };
       /** Primes the pool with a code-mode thread's servers; a thread that left code mode is forgotten. */
       const routeToHub = Effect.fn("ProviderSessionManagerV2.routeToHub")(function* (
@@ -4764,6 +4843,12 @@ export const layerWithOptions = (
                 ),
               ),
             ),
+        ),
+        refreshThreadMcpServers: Effect.fn("ProviderSessionManagerV2.refreshThreadMcpServers")(
+          function* (threadId) {
+            if (Option.isNone(upstreamPool) || !hubRoutedThreads.has(threadId)) return false;
+            return yield* upstreamPool.value.threadChanged(threadId);
+          },
         ),
         forgetLoadedProviderThread: (input) =>
           Ref.update(sessions, (current) => {

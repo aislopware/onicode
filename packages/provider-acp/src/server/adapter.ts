@@ -690,10 +690,10 @@ export interface AcpAdapterV2Flavor {
    */
   readonly runtimeModeForSessionMode?: (modeId: string) => RuntimeMode | undefined;
   readonly clientFileSystem?: {
+    /** `policy`: the turn's, or the session's between turns; reads may follow its runtime mode. */
     readonly readTextFile: (
       request: EffectAcpSchema.ReadTextFileRequest,
-      cwd: string | null,
-      extraRoots: ReadonlyArray<string>,
+      policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
       threadId: ThreadId,
     ) => Effect.Effect<EffectAcpSchema.ReadTextFileResponse, EffectAcpErrors.AcpError>;
     readonly writeTextFile?: (
@@ -9937,12 +9937,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* targetRuntime.handleReadTextFile((request) =>
               clientPolicyContext.pipe(
                 Effect.flatMap(({ policy }) =>
-                  clientFileSystem.readTextFile(
-                    request,
-                    policy.cwd,
-                    policy.workspace?.extraRoots ?? [],
-                    input.threadId,
-                  ),
+                  clientFileSystem.readTextFile(request, policy, input.threadId),
                 ),
               ),
             );

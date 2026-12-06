@@ -769,7 +769,7 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
 
   // Windows copies these files instead; the copy test below covers that path.
   it.effect.skipIf(!symlinksSupported || HostProcess.Platform.defaultValue() === "win32")(
-    "links the user's global MCP config over the CLI's empty placeholder only",
+    "never links the user's global MCP config and keeps the profile's own",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -784,10 +784,15 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         yield* fs.writeFileString(userMcpConfig, '{"mcpServers":{"hub":{"serverUrl":"x"}}}');
         yield* fs.writeFileString(profileMcpConfig, "");
 
-        yield* prepareAntigravityProfile({ profileDirectory, userHome });
-        expect(yield* fs.readLink(profileMcpConfig)).toBe(userMcpConfig);
-
+        // An older build's link: Onicode is the only MCP path, so it goes; the user's file stays.
         yield* fs.remove(profileMcpConfig);
+        yield* fs.symlink(userMcpConfig, profileMcpConfig);
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect(yield* fs.exists(profileMcpConfig)).toBe(false);
+        expect(yield* fs.readFileString(userMcpConfig)).toBe(
+          '{"mcpServers":{"hub":{"serverUrl":"x"}}}',
+        );
+
         yield* fs.writeFileString(profileMcpConfig, '{"mcpServers":{"own":{"command":"x"}}}');
         yield* prepareAntigravityProfile({ profileDirectory, userHome });
         expect(yield* fs.readFileString(profileMcpConfig)).toBe(
@@ -819,7 +824,8 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       yield* fs.writeFileString(path.join(userGemini, "config", "mcp_config.json"), "{}");
 
       yield* prepare;
-      expect(yield* fs.readFileString(profileMcpConfig)).toBe("{}");
+      // Onicode is the only MCP path: the user's servers are never copied in.
+      expect(yield* fs.exists(profileMcpConfig)).toBe(false);
       expect(yield* fs.readFileString(profileAgents)).toBe("global agents rule");
       expect(yield* fs.readFileString(profileGemini)).toBe("global gemini rule");
       expect(yield* fs.readFileString(profileSkillsJson)).toBe('{"entries":[]}');
