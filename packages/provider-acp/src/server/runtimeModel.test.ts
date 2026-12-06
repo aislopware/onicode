@@ -1832,8 +1832,16 @@ describe("isOnicodeRunCodeRequest", () => {
       toolCall: { toolCallId: "call-1", kind: "other" as const, title: "Tool call" },
       options: [],
     };
-    expect(isOnicodeRunCodeRequest(full, parsePermissionRequest(sparse).toolCall)).toBe(true);
-    expect(isOnicodeRunCodeRequest(sparse, parsePermissionRequest(full).toolCall)).toBe(true);
+    // `tracked` is what the turn kept from the `tool_call` notice, as the adapter passes it.
+    const tracked = (toolCall: (typeof full)["toolCall"] | (typeof sparse)["toolCall"]) => {
+      const event = parseSessionUpdateEvent({
+        sessionId: "session-1",
+        update: { sessionUpdate: "tool_call", ...toolCall },
+      } as EffectAcpSchema.SessionNotification).events[0];
+      return event?._tag === "ToolCallUpdated" ? event.toolCall : undefined;
+    };
+    expect(isOnicodeRunCodeRequest(full, tracked(sparse.toolCall))).toBe(true);
+    expect(isOnicodeRunCodeRequest(sparse, tracked(full.toolCall))).toBe(true);
   });
 
   it.each([

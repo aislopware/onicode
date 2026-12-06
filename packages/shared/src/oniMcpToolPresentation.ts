@@ -563,7 +563,6 @@ export const ONICODE_READ_ONLY_MCP_TOOL_NAMES: ReadonlyArray<string> = [
   "oni_environment_links",
   "oni_mcp_servers_read",
   "oni_instructions_read",
-  "oni_plugins_read",
   "oni_skills_list",
   "oni_skill_read",
   "oni_skill_search",

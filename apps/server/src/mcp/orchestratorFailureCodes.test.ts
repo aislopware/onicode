@@ -143,6 +143,7 @@ const SITES: Readonly<Record<string, ReadonlyArray<readonly [string, SiteCode]>>
     ['? "not_found" : error.reason === "exists"', "not_found"],
     ['? "conflict" : error.reason === "storage"', "conflict"],
     ["No provider install ${source.nativeId} is waiting ", "not_found"],
+    ["is already imported as ${imported.pluginId}", "conflict"],
     ["${inspection.name} is already installed as ${inspec", "conflict"],
     ['code: error.changed === true ? "conflict" : "orchestration_error"', "orchestration_error"],
     [': error.reason === "conflict" ? "conflict"', "conflict"],
