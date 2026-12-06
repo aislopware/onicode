@@ -1196,7 +1196,11 @@ export function isOnicodeRunCodeRequest(
       rawInput: params.toolCall.rawInput,
       _meta: params.toolCall._meta,
     });
-  const identity = toolCall === undefined ? undefined : extractMcpToolCallIdentity(toolCall);
+  // Auto-allowed, so never read from a shell command: one could chain other commands after it.
+  const identity =
+    toolCall === undefined
+      ? undefined
+      : extractMcpToolCallIdentity(toolCall, { commandFallbacks: false });
   return (
     identity !== undefined &&
     ONICODE_SERVER_NAME.test(identity.server) &&
@@ -1209,8 +1213,11 @@ export function extractMcpToolCallIdentity(
   toolCall: AcpToolCallState,
   options?: {
     readonly embeddedTerminalCommands?: ReadonlyArray<string>;
+    /** False reads only metadata and titles, never a shell command or a shell call's title. */
+    readonly commandFallbacks?: boolean;
   },
 ): AcpMcpToolCallIdentity | undefined {
+  const commandFallbacks = options?.commandFallbacks !== false;
   const rawInput = isRecord(toolCall.data.rawInput) ? toolCall.data.rawInput : undefined;
   const meta = isRecord(toolCall.data.meta) ? toolCall.data.meta : undefined;
   const server = typeof rawInput?.server === "string" ? rawInput.server.trim() : "";
@@ -1285,18 +1292,22 @@ export function extractMcpToolCallIdentity(
   }
   // Agents may expose MCP tools as shell commands named after the tool (`mcp__onicode_<tool> args`);
   // checked before titles so a `__` inside an argument cannot pass for a foreign server name.
-  const commandCall = ONICODE_MCP_COMMAND_CALL.exec(toolCall.command ?? "")?.groups;
+  const commandCall = commandFallbacks
+    ? ONICODE_MCP_COMMAND_CALL.exec(toolCall.command ?? "")?.groups
+    : undefined;
   if (commandCall?.program !== undefined && !/^\s*(?:--help|-h)\s*$/.test(commandCall.args ?? "")) {
     const commandTool = ONICODE_MCP_TITLE_CALL.exec(commandCall.program)?.groups?.tool;
     if (commandTool !== undefined && ONICODE_MCP_TOOL_NAMES.has(commandTool)) {
       return { server: "onicode", tool: commandTool };
     }
   }
+  // pi-acp titles a shell call with its command line.
+  const shellCall = toolCall.command !== undefined || toolCall.kind === "execute";
   const candidates = [
     meta?.toolName,
     claudeCode?.toolName,
     gooseToolCall?.toolName,
-    toolCall.data.title,
+    ...(commandFallbacks || !shellCall ? [toolCall.data.title] : []),
   ].filter((value): value is string => typeof value === "string");
   for (const candidate of candidates) {
     const trimmed = candidate.trim();
@@ -1321,6 +1332,7 @@ export function extractMcpToolCallIdentity(
       return { server: "onicode", tool: candidateTool };
     }
   }
+  if (!commandFallbacks) return undefined;
   const commands = [
     ...(toolCall.command === undefined ? [] : [toolCall.command]),
     // pi-acp reports the exec command line only as the verbatim title.

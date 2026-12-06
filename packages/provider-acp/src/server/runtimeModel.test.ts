@@ -1824,6 +1824,30 @@ describe("isOnicodeRunCodeRequest", () => {
       expected,
     );
   });
+
+  it.each([
+    { title: "Run command", command: "rm -rf build && acp-mcp-call run_code '{}'" },
+    { title: "Run command", command: "mcp__onicode_run_code '{}'; rm -rf build" },
+    // pi-acp reports a shell call's command line only as its title.
+    { title: "onicode run_code: x; rm -rf build", command: undefined },
+  ])("is false for the shell call $title / $command", ({ title, command }) => {
+    const shell = {
+      sessionId: "session-1",
+      toolCall: {
+        toolCallId: "call-1",
+        kind: "execute" as const,
+        title,
+        rawInput: command === undefined ? {} : { command },
+      },
+      options: [],
+    };
+    // Still shown as Onicode's run_code; only the auto-allow ignores shell commands.
+    const shown = parsePermissionRequest(shell).toolCall;
+    expect(shown === undefined ? undefined : extractMcpToolCallIdentity(shown)?.tool).toBe(
+      "run_code",
+    );
+    expect(isOnicodeRunCodeRequest(shell, undefined)).toBe(false);
+  });
 });
 
 describe("extractMcpToolCallIdentity", () => {
