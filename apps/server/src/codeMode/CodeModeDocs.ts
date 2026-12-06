@@ -475,11 +475,25 @@ const make = Effect.gen(function* () {
       data: { message: String(error) },
     });
 
+  /** Removes other builds' trees and crashed staging; releases before this one made those dirs 0555. */
+  const sweepStale = Effect.fn("CodeModeDocs.sweepStale")(
+    function* (target: string) {
+      const parent = path.dirname(target);
+      const keep = path.basename(target);
+      if (!(yield* fs.exists(parent))) return;
+      for (const entry of yield* fs.readDirectory(parent)) {
+        if (entry === keep || entry.startsWith(`${keep}.staging-`)) continue;
+        const stale = path.join(parent, entry);
+        yield* fs.chmod(stale, 0o755).pipe(Effect.ignore);
+        yield* fs.remove(stale, { recursive: true, force: true });
+      }
+    },
+    Effect.catch((error) => Effect.logWarning("Old code mode typings were not removed.", error)),
+  );
+
   /** Writes every file into a fresh directory beside `target`, then renames it into place. */
-  const writeTree = Effect.fn("CodeModeDocs.writeTree")(function* (
-    target: string,
-    readOnlyDir: boolean,
-  ) {
+  const writeTree = Effect.fn("CodeModeDocs.writeTree")(function* (target: string) {
+    yield* sweepStale(target);
     if (yield* fs.exists(target)) return;
     const staging = `${target}.staging-${process.pid}`;
     yield* fs.remove(staging, { recursive: true, force: true });
@@ -489,7 +503,6 @@ const make = Effect.gen(function* () {
       yield* fs.writeFileString(filePath, text);
       yield* fs.chmod(filePath, 0o444);
     }
-    if (readOnlyDir) yield* fs.chmod(staging, 0o555);
     yield* fs
       .rename(staging, target)
       .pipe(
@@ -507,7 +520,7 @@ const make = Effect.gen(function* () {
         yield* lock.withPermits(1)(
           docsReady
             ? Effect.void
-            : writeTree(dir, true).pipe(Effect.tap(() => Effect.sync(() => (docsReady = true)))),
+            : writeTree(dir).pipe(Effect.tap(() => Effect.sync(() => (docsReady = true)))),
         );
       }
       return { dir, index };
@@ -517,7 +530,7 @@ const make = Effect.gen(function* () {
         yield* lock.withPermits(1)(
           typeCheckReady
             ? Effect.void
-            : writeTree(typeCheckDir, false).pipe(
+            : writeTree(typeCheckDir).pipe(
                 Effect.tap(() => Effect.sync(() => (typeCheckReady = true))),
               ),
         );
