@@ -56,6 +56,33 @@ describe("FeatureMetrics", () => {
     }),
   );
 
+  it.effect("sends a Sentry metric inside the span that recorded it", () =>
+    Effect.gen(function* () {
+      const { api, sent } = fakeSentry();
+      const spans: Array<string> = [];
+      const sink: FeatureMetrics.SentryMetricsApi = {
+        ...api,
+        inSpan: (spanId, record) => {
+          spans.push(spanId);
+          record();
+        },
+      };
+      const callerSpanId = yield* Effect.gen(function* () {
+        yield* FeatureMetrics.count(FeatureMetrics.codeModeRuns, {
+          provider: "claudeAgent",
+          outcome: "timeout",
+          errorCode: "unavailable",
+        });
+        return (yield* Effect.currentSpan).spanId;
+      }).pipe(
+        Effect.withSpan("caller"),
+        Effect.provideService(FeatureMetrics.FeatureMetricSink, sink),
+      );
+      assert.deepStrictEqual(spans, [callerSpanId]);
+      assert.lengthOf(sent, 1);
+    }),
+  );
+
   it.effect("sends distributions with their unit and drops values outside their domains", () =>
     Effect.gen(function* () {
       const { api, sent } = fakeSentry();

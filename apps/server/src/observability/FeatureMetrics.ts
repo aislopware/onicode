@@ -385,6 +385,8 @@ export interface SentryMetricsApi {
       readonly attributes: Record<string, string | boolean>;
     },
   ) => void;
+  /** Runs `record` inside the Sentry span bridged from that Effect span, if any. */
+  readonly inSpan?: (effectSpanId: string, record: () => void) => void;
 }
 
 /** Where feature metrics go besides the Effect registry. Set only while Sentry runs. */
@@ -461,11 +463,17 @@ const recordMetric = Effect.fnUntraced(function* (
   }
   const sink = yield* FeatureMetricSink;
   if (sink === undefined) return;
-  // A metric must never fail the feature that records it.
-  yield* Effect.sync(() =>
+  // Sentry spans are never active on their own (fibers share the event loop), so bind the caller's.
+  const parent = yield* Effect.option(Effect.currentParentSpan);
+  const record = () =>
     metric.kind === "counter"
       ? sink.count(metric.name, value, { attributes: kept })
-      : sink.distribution(metric.name, value, { unit: metric.unit, attributes: kept }),
+      : sink.distribution(metric.name, value, { unit: metric.unit, attributes: kept });
+  // A metric must never fail the feature that records it.
+  yield* Effect.sync(() =>
+    parent._tag === "Some" && sink.inSpan !== undefined
+      ? sink.inSpan(parent.value.spanId, record)
+      : record(),
   ).pipe(Effect.catchDefect(() => Effect.void));
 });
 

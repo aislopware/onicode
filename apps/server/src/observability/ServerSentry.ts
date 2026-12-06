@@ -87,8 +87,13 @@ export const start = Effect.fn("ServerSentry.start")(function* () {
     () => Effect.promise(() => Sentry.close(2_000)),
   );
 
+  const instrumentation = SharedSentry.makeSentryEffectInstrumentation({ ignoredSpanNames });
   return {
-    ...SharedSentry.makeSentryEffectInstrumentation({ ignoredSpanNames }),
-    metrics: Sentry.metrics satisfies FeatureMetrics.SentryMetricsApi,
+    ...instrumentation,
+    metrics: {
+      count: Sentry.metrics.count,
+      distribution: Sentry.metrics.distribution,
+      inSpan: instrumentation.inSpan,
+    } satisfies FeatureMetrics.SentryMetricsApi,
   };
 });
