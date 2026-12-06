@@ -6,13 +6,16 @@ import { type ExecId, type OniError, ThreadId } from "@onicode/contracts";
 import { differs, oracleProperty, pass, violation } from "@tanstack/oracles";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 import { TestClock } from "effect/testing";
 import fc from "fast-check";
 
 import {
   archivedThreadsWithState,
+  type CapturedDeclaration,
   type CapturedValue,
   cleanupThreadState,
   type CodeModeStateStore,
@@ -37,6 +40,7 @@ import {
   textOf,
   threadId,
 } from "./stateStoreOracleDriver.ts";
+import * as ServerConfig from "../config.ts";
 import * as CodeModeServerAllows from "./upstream/CodeModeServerAllows.ts";
 
 const decoder = new TextDecoder();
@@ -442,6 +446,7 @@ const save = (
   run: number,
   values: ReadonlyArray<CapturedValue>,
   calls: ReadonlyArray<{ readonly seq: number; readonly bytes: Uint8Array }> = [],
+  declarations: ReadonlyArray<CapturedDeclaration> = [],
 ) =>
   Effect.gen(function* () {
     const { base } = yield* store.hydrate({ threadId: thread, freeNames: [], threadImports: [] });
@@ -451,7 +456,7 @@ const save = (
       runId: runOf(run),
       base,
       values,
-      declarations: [],
+      declarations,
       calls: calls.map((call) => ({
         seq: call.seq,
         op: "oni.threads.read",
@@ -519,6 +524,160 @@ it.effect("a run fork copies the source's state up to the fork run, before any r
     assert.deepEqual(yield* store.list(forkThread), []);
     assert.lengthOf(yield* store.list(threadId), 3);
     assert.deepEqual(yield* blobCheck, { orphans: 0, missing: 0 });
+  }).pipe(Effect.provide(storeLayer)),
+);
+
+const declared = (name: string, uses: ReadonlyArray<string>): CapturedDeclaration => ({
+  name,
+  declKind: "function",
+  source: `function ${name}() { return ${uses.join(" + ") || "0"}; }`,
+  uses,
+});
+
+it.effect(
+  "a saved declaration brings the saved values and declarations it uses, as they stand",
+  () =>
+    Effect.gen(function* () {
+      const { service: store } = yield* make();
+      yield* save(
+        store,
+        threadId,
+        "exec-0",
+        0,
+        [captured("a", 0, "final"), captured("b", 1, "final")],
+        [],
+        [declared("helper", ["b"]), declared("gone", []), declared("top", ["a", "helper", "gone"])],
+      );
+      // A later exec deletes a helper the declaration uses.
+      yield* store.remove({
+        threadId,
+        execId: "exec-1" as ExecId,
+        runId: runOf(1),
+        name: "gone",
+      });
+
+      const hydration = yield* store.hydrate({ threadId, freeNames: ["top"], threadImports: [] });
+      assert.deepEqual(
+        hydration.declarations.map((declaration) => declaration.name),
+        ["helper", "top"],
+      );
+      assert.deepEqual(
+        hydration.values.map((value) => [value.name, decoder.decode(value.bytes)]),
+        [
+          ["a", textOf(0)],
+          ["b", textOf(1)],
+        ],
+      );
+      assert.sameMembers(Object.keys(hydration.base.hydrated), ["a", "b"]);
+    }).pipe(Effect.provide(storeLayer)),
+);
+
+it.effect("a run from an earlier exec names that exec's place among the thread's scripts", () =>
+  Effect.gen(function* () {
+    const { service: store } = yield* make();
+    for (const [index, exec] of ["exec-a", "exec-b", "exec-c"].entries()) {
+      yield* save(store, threadId, exec, index, [captured("a", index, "final")]);
+    }
+    const from = yield* store.hydrate({
+      threadId,
+      from: "exec-b" as ExecId,
+      freeNames: ["a"],
+      threadImports: [],
+    });
+    assert.deepEqual(
+      [from.fromOrdinal, from.values.map((value) => decoder.decode(value.bytes))],
+      [2, [textOf(1)]],
+    );
+    const latest = yield* store.hydrate({ threadId, freeNames: ["a"], threadImports: [] });
+    assert.isUndefined(latest.fromOrdinal);
+  }).pipe(Effect.provide(storeLayer)),
+);
+
+it.effect("clearing a run fork before its copy keeps the source's state out of it", () =>
+  Effect.gen(function* () {
+    const { service: store } = yield* make();
+    yield* insertThread(threadId, {});
+    yield* insertRun(threadId, 0, "completed");
+    yield* save(store, threadId, "exec-0", 0, [captured("a", 0, "final")]);
+    yield* insertThread(forkThread, { forkedFrom: { type: "run", threadId, runId: runOf(0) } });
+
+    yield* store.clear(forkThread);
+    yield* store.hydrate({ threadId: forkThread, freeNames: [...NAMES], threadImports: [] });
+
+    assert.deepEqual(yield* store.list(forkThread), []);
+    assert.lengthOf(yield* store.list(threadId), 1);
+  }).pipe(Effect.provide(storeLayer)),
+);
+
+it.effect("a capture that lands after its thread is deleted saves nothing", () =>
+  Effect.gen(function* () {
+    const { service: store } = yield* make();
+    const sql = yield* SqlClient.SqlClient;
+    yield* insertThread(threadId, {});
+    const { base } = yield* store.hydrate({ threadId, freeNames: [], threadImports: [] });
+    yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = '2026-12-02T00:00:00.000Z'
+      WHERE thread_id = ${threadId}`;
+
+    const result = yield* store.commit({
+      threadId,
+      execId: "exec-0" as ExecId,
+      runId: runOf(0),
+      base,
+      values: [captured("a", 0, "final")],
+      declarations: [declared("f", [])],
+      calls: [
+        {
+          seq: 0,
+          op: "oni.threads.read",
+          status: "ok",
+          result: new Uint8Array([1]),
+          startedAt: 0,
+          completedAt: 0,
+        },
+      ],
+      packages: [],
+      notPersisted: {},
+    });
+
+    assert.deepEqual(result.saved, []);
+    assert.deepEqual(yield* store.list(threadId), []);
+    assert.deepEqual((yield* store.summary(threadId)).declarations, []);
+    assert.deepEqual(yield* blobCheck, { orphans: 0, missing: 0 });
+  }).pipe(Effect.provide(storeLayer)),
+);
+
+it.effect("the orphan sweep passes over files and folders it did not write", () =>
+  Effect.gen(function* () {
+    const { service: store } = yield* make();
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const config = yield* ServerConfig.ServerConfig;
+    yield* save(store, threadId, "exec-0", 0, [captured("a", 0, "final")]);
+    const root = path.join(config.stateDir, "code-mode-state", "blobs");
+    yield* fs.writeFileString(path.join(root, ".DS_Store"), "finder");
+    yield* fs.makeDirectory(path.join(root, "notes", "nested"), { recursive: true });
+    const [prefix] = (yield* fs.readDirectory(root)).filter((name) => /^[0-9a-f]{2}$/.test(name));
+    yield* fs.makeDirectory(path.join(root, prefix!, "stray-folder"));
+
+    assert.deepEqual(yield* sweepOrphanBlobs(), { blobs: 0, bytes: 0 });
+    assert.isTrue(yield* fs.exists(path.join(root, ".DS_Store")));
+    assert.isTrue(yield* fs.exists(path.join(root, prefix!, "stray-folder")));
+    assert.strictEqual(decoder.decode((yield* store.get(threadId, "a")).bytes), textOf(0));
+  }).pipe(Effect.provide(storeLayer)),
+);
+
+it.effect("a storage failure tells the script what failed, not the database's own words", () =>
+  Effect.gen(function* () {
+    const { service: store } = yield* make();
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`DROP TABLE code_mode_packages`;
+
+    const error = yield* Effect.flip(store.summary(threadId));
+
+    assert.deepEqual(
+      [error.code, error.message, error.data],
+      ["internal", "Script state could not be read.", undefined],
+    );
   }).pipe(Effect.provide(storeLayer)),
 );
 

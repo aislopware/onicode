@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { NonNegativeInt, PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 export const ExecId = TrimmedNonEmptyString.pipe(Schema.brand("ExecId"));
 export type ExecId = typeof ExecId.Type;
@@ -206,6 +206,8 @@ export const CodeModeCard = Schema.Struct({
   hydrated: Schema.optional(
     Schema.Struct({
       from: Schema.optional(ExecId),
+      /** `from`'s place among the thread's scripts that saved state, so the card reads "from #n". */
+      fromOrdinal: Schema.optional(PositiveInt),
       names: Schema.Array(Schema.String),
       declarations: Schema.Array(CodeModeCardDeclaration),
     }),

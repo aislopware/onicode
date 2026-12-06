@@ -47,6 +47,7 @@ import {
   applyTaint,
   FETCH_READ_OP,
   FETCH_WRITE_OP,
+  isTaintSource,
   type TaintSummary,
   taintUnrestricted,
 } from "./taint.ts";
@@ -203,6 +204,12 @@ const manifestRows = (
     return [...origins].map((origin) => (origin === undefined ? { op } : { op, origin }));
   });
 
+/** Whether the script reads untrusted content (§2.5 static sources), whatever the mode. */
+export const manifestReadsUntrusted = (
+  manifest: Pick<Manifest, "wild" | "fetches">,
+  ops: ReadonlyArray<OpMeta>,
+) => manifestRows(manifest, ops).some(isTaintSource);
+
 /** sha256 of the sorted, unique op names of the expansion: a tool that appears later changes it. */
 export const expansionDigest = (ops: ReadonlyArray<Pick<OpMeta, "op">>) =>
   sha256Hex(canonicalJson([...new Set(ops.map((op) => op.op))].toSorted()));
@@ -224,11 +231,13 @@ const stateCardRows = (prepared: PreparedRun | undefined, from: ExecId | undefin
   const values = prepared?.hydration.values ?? [];
   const declarations = prepared?.hydration.declarations ?? [];
   const packages = prepared?.resolution?.topLevel ?? [];
+  const fromOrdinal = from === undefined ? undefined : prepared?.hydration.fromOrdinal;
   const hydrated: CodeModeCard["hydrated"] =
     values.length === 0 && declarations.length === 0
       ? undefined
       : {
           ...(from === undefined ? {} : { from }),
+          ...(fromOrdinal === undefined ? {} : { fromOrdinal }),
           names: values.map((value) => value.name),
           declarations: declarations.map(({ name, execId }) => ({ name, execId })),
         };
@@ -236,7 +245,7 @@ const stateCardRows = (prepared: PreparedRun | undefined, from: ExecId | undefin
     ...(values.length === 0
       ? []
       : [
-          `Uses saved values: ${values.map((value) => value.name).join(", ")}${from === undefined ? "" : ` (from exec ${from})`}`,
+          `Uses saved values: ${values.map((value) => value.name).join(", ")}${from === undefined ? "" : ` (from ${fromOrdinal === undefined ? "" : `script #${fromOrdinal}, `}exec ${from})`}`,
         ]),
     ...(declarations.length === 0
       ? []
@@ -290,6 +299,7 @@ const judge = (
   return applyTaint({
     entries: rows,
     unrestricted: taintUnrestricted({
+      provider: input.provider,
       runtimeMode: input.policy.runtimeMode,
       liveMode: input.liveMode,
     }),

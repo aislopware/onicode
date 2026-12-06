@@ -76,18 +76,26 @@ export interface LaunchInput {
   readonly scheduledTaskId?: string | undefined;
   /** Runs in the exec's fiber when a queued background exec is admitted. */
   readonly onAdmitted?: Effect.Effect<void> | undefined;
-  /** The thread's archive or delete, read live inside the admission a thread stop waits out. */
+  /**
+   * The thread's archive or delete, or the end of the run that launched the exec, read live inside
+   * the admission a thread stop waits out.
+   */
   readonly threadClosed: Effect.Effect<ThreadClosure | undefined, OniError>;
   /** Runs when the exec starts or stops waiting on the user, for its `exec:` item. */
   readonly onWaiting?: ((waiting: boolean) => Effect.Effect<void>) | undefined;
 }
 
-export type ThreadClosure = "archive" | "delete";
+/** `stop`: the run that launched the exec is no longer the thread's active run. */
+export type ThreadClosure = "archive" | "delete" | "stop";
 
-/** The thread's archive or delete from its projection; a thread that is gone counts as deleted. */
+/**
+ * The thread's archive or delete from its projection, and with `runId`, `stop` once that run is no
+ * longer active (a Stop while the script was prepared); a thread that is gone counts as deleted.
+ */
 export const threadClosedFrom = (
   projections: Pick<ProjectionStore.ProjectionStoreV2["Service"], "getThreadShell">,
   threadId: ThreadId,
+  runId?: RunId,
 ) =>
   projections.getThreadShell(threadId).pipe(
     Effect.map((shell): ThreadClosure | undefined =>
@@ -95,7 +103,9 @@ export const threadClosedFrom = (
         ? "delete"
         : shell.archivedAt !== null
           ? "archive"
-          : undefined,
+          : runId !== undefined && shell.activeRunId !== runId
+            ? "stop"
+            : undefined,
     ),
     Effect.mapError(() =>
       oniError("internal", "The script's thread could not be read; the script did not start.", {
@@ -133,8 +143,13 @@ interface EndedExec {
   readonly startedAt: number;
   readonly endedAt: number;
   readonly settled: Deferred.Deferred<void>;
+  /** The exec read untrusted content, so its result carries it too. */
+  readonly tainted: boolean;
   result?: RunCodeEnvelope | undefined;
 }
+
+/** A foreground exec these end never answered its call; the next turn reads its journal. */
+const JOURNALED_STOPS: ReadonlySet<ExecStopCause> = new Set(["interrupted", "stop", "steer_now"]);
 
 const THREAD_END_CAUSES: ReadonlySet<ExecStopCause> = new Set([
   "stop",
@@ -202,6 +217,8 @@ export class HubExecControl extends Context.Service<
     /** The final envelope, for `oni.exec.status` and `oni.exec.wait`. */
     readonly recordResult: (execId: ExecId, result: RunCodeEnvelope) => Effect.Effect<void>;
     readonly status: (threadId: ThreadId, execId: ExecId) => Effect.Effect<ExecStatus, OniError>;
+    /** Whether the exec read untrusted content; false for one this thread does not know. */
+    readonly tainted: (threadId: ThreadId, execId: ExecId) => Effect.Effect<boolean>;
     /** The status once the exec has settled or `timeoutMs` passed, whichever is first. */
     readonly wait: (
       threadId: ThreadId,
@@ -338,7 +355,9 @@ const make = Effect.gen(function* () {
     if (closed !== undefined) {
       return yield* oniError(
         "unavailable",
-        `The thread is ${closed === "archive" ? "archived" : "deleted"}; the script did not start.`,
+        closed === "stop"
+          ? "The thread has no running turn; the script did not start."
+          : `The thread is ${closed === "archive" ? "archived" : "deleted"}; the script did not start.`,
         { reason: "stopped", tool: "run_code", data: { cause: closed } },
       );
     }
@@ -414,8 +433,14 @@ const make = Effect.gen(function* () {
               startedAt: entry.startedAt,
               endedAt,
               settled: entry.settled,
+              tainted: input.cells.tainted.value,
             });
-            if (entry.cause === "interrupted" && input.journal !== undefined) {
+            if (
+              entry.cause !== undefined &&
+              JOURNALED_STOPS.has(entry.cause) &&
+              !input.cells.background.value &&
+              input.journal !== undefined
+            ) {
               journals.set(input.threadId, input.journal());
             }
             yield* PubSub.publish(events, {
@@ -609,6 +634,13 @@ const make = Effect.gen(function* () {
       if (settled !== undefined) Deferred.doneUnsafe(settled, Exit.void);
     }),
     status,
+    tainted: Effect.fn("HubExecControl.tainted")(function* (threadId: ThreadId, execId: ExecId) {
+      const entry = entries.get(execId);
+      if (entry !== undefined && entry.input.threadId === threadId) {
+        return entry.input.cells.tainted.value;
+      }
+      return endedOf(threadId, execId)?.tainted === true;
+    }),
     wait,
     narrow,
     hasForegroundExec: Effect.fn("HubExecControl.hasForegroundExec")(function* (threadId) {

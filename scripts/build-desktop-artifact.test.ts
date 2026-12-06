@@ -574,6 +574,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         "node_modules/quickjs-wasi/extensions/url/url.so",
         "node_modules/@oxc-parser/binding-darwin-arm64/parser.darwin-arm64.node",
         "node_modules/@oxc-transform/binding-linux-x64-gnu/transform.linux-x64-gnu.node",
+        "node_modules/@rolldown/binding-darwin-arm64/rolldown-binding.darwin-arm64.node",
         "node_modules/@tsrs/darwin-arm64/tsrs",
         "node_modules/@tsrs/linux-x64-gnu/lib.es5.d.ts",
       ];

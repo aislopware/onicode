@@ -68,6 +68,7 @@ export const testExecContext = (
     policy: { runtimeMode: "full-access", interactionMode: "default", cwd: "/workspace" },
     manifest,
     admitted: new Set(manifest.calls),
+    readsUntrusted: false,
     scope: testScope,
     // A scope override is the exec's entry credential, so the live capabilities start from it.
     ...cellReaders(

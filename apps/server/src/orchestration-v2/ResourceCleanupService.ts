@@ -52,7 +52,10 @@ export class ResourceCleanupService extends Context.Reference<{
     attachmentIds: ReadonlyArray<string>,
   ) => Effect.Effect<void, ResourceCleanupError>;
   /** Ends the thread's scripts and drops their spills, media, grants and journal. */
-  readonly cleanupCodeMode: (threadId: ThreadId) => Effect.Effect<void, ResourceCleanupError>;
+  readonly cleanupCodeMode: (
+    threadId: ThreadId,
+    cause: "archive" | "delete",
+  ) => Effect.Effect<void, ResourceCleanupError>;
   /** Deletes the thread's script state rows, then the blobs no other thread references. */
   readonly cleanupCodeModeState: (threadId: ThreadId) => Effect.Effect<void, ResourceCleanupError>;
 }>("onicode/orchestration-v2/ResourceCleanupService", {
@@ -147,11 +150,12 @@ export const layer = Layer.effect(
       }),
       cleanupCodeMode: Effect.fn("ResourceCleanupService.cleanupCodeMode")(function* (
         threadId: ThreadId,
+        cause: "archive" | "delete",
       ) {
         if (Option.isSome(execs)) {
           // The thread's archive or delete event has usually stopped them already.
           if (yield* execs.value.hasActiveExec(threadId)) {
-            yield* execs.value.stopThread(threadId, "archive");
+            yield* execs.value.stopThread(threadId, cause);
           }
           yield* execs.value.clearJournal(threadId);
         }

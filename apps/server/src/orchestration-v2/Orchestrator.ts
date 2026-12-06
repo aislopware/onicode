@@ -13473,6 +13473,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         turnItemNodeIds: [command.nodeId],
       })
       .pipe(mapDispatchError(command));
+    // A script stopped by the delete can still report its end; the deleted thread keeps nothing.
     if (projection.thread.deletedAt !== null) return;
     const run = projection.runs.find((candidate) => candidate.id === command.runId);
     if (run === undefined) {

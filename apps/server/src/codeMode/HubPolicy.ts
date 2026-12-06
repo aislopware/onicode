@@ -29,7 +29,7 @@ import {
   isReadOnlySandbox,
   withServerAllows,
 } from "./directCallDisposition.ts";
-import { FETCH_READ_OP, FETCH_WRITE_OP } from "./taint.ts";
+import { FETCH_READ_OP, FETCH_WRITE_OP, liveTaint, taintUnrestricted } from "./taint.ts";
 import { CodeModeServerAllows } from "./upstream/CodeModeServerAllows.ts";
 
 const READ_RULE_TOOLS: ReadonlySet<string> = new Set(["Read"]);
@@ -373,7 +373,7 @@ const make = Effect.gen(function* () {
         ? yield* serverAllows.value.list(ctx.threadId)
         : [];
     const claude = ctx.provider === "claude" && Option.isSome(rules) ? rules.value : undefined;
-    const live = directCallDisposition({
+    const direct = directCallDisposition({
       caller: "code",
       provider: ctx.provider,
       policy,
@@ -397,6 +397,18 @@ const make = Effect.gen(function* () {
             }),
           }
         : {}),
+    });
+    // §2.5's static rule, under the live mode: a launch under full access or bypass skipped it.
+    const live = liveTaint({
+      disposition: direct,
+      call: { op, origin },
+      readsUntrusted: ctx.readsUntrusted,
+      unrestricted: taintUnrestricted({
+        provider: ctx.provider,
+        runtimeMode: policy.runtimeMode,
+        liveMode,
+      }),
+      approvalNever: policy.approvalPolicy === "never",
     });
     const covered = liveCallCovered({
       live,

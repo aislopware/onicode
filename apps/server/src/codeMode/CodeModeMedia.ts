@@ -135,6 +135,8 @@ export class CodeModeMedia extends Context.Service<
 interface ExecMedia {
   readonly pinned: Set<string>;
   readonly attached: Array<RunCodeImage>;
+  /** Counts attaches still writing, so concurrent ones see each other against the caps. */
+  attaching: number;
   attachedBytes: number;
 }
 
@@ -147,7 +149,7 @@ const make = Effect.gen(function* () {
   const execMedia = (execId: ExecId) => {
     let entry = execs.get(execId);
     if (entry === undefined) {
-      entry = { pinned: new Set(), attached: [], attachedBytes: 0 };
+      entry = { pinned: new Set(), attached: [], attaching: 0, attachedBytes: 0 };
       execs.set(execId, entry);
     }
     return entry;
@@ -251,7 +253,7 @@ const make = Effect.gen(function* () {
         mimeType: EXT_MIME[ext],
       };
       yield* Effect.addFinalizer(() =>
-        execMedia(ctx.execId).pinned.has(slot.path)
+        execs.get(ctx.execId)?.pinned.has(slot.path) === true
           ? Effect.void
           : fs.remove(slot.path, { force: true }).pipe(Effect.ignore),
       );
@@ -295,7 +297,7 @@ const make = Effect.gen(function* () {
         });
       }
       if (
-        entry.attached.length >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS ||
+        entry.attached.length + entry.attaching >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS ||
         entry.attachedBytes + bytes.byteLength > ATTACHED_TOTAL_MAX_BYTES
       ) {
         return yield* tooLarge("The result already carries as many images as a message may.");
@@ -303,22 +305,31 @@ const make = Effect.gen(function* () {
       const ext = MIME_EXT[ref.mimeType] ?? "png";
       const attachmentId = createAttachmentId(ctx.threadId, ext);
       if (attachmentId === null) return yield* ioFailed("no attachment id for this thread");
-      yield* fs
-        .makeDirectory(config.attachmentsDir, { recursive: true })
-        .pipe(
-          Effect.andThen(fs.writeFile(attachmentFile(attachmentId, ref.mimeType), bytes)),
-          Effect.mapError(ioFailed),
-        );
-      const image: RunCodeImage = {
-        type: "image",
-        mimeType: ref.mimeType,
-        attachmentId,
-        name: `${ref.id}.${ext}`,
-        sizeBytes: bytes.byteLength,
-      };
-      entry.attached.push(image);
+      entry.attaching += 1;
       entry.attachedBytes += bytes.byteLength;
-      return image;
+      const written = yield* fs.makeDirectory(config.attachmentsDir, { recursive: true }).pipe(
+        Effect.andThen(fs.writeFile(attachmentFile(attachmentId, ref.mimeType), bytes)),
+        Effect.mapError(ioFailed),
+        Effect.onExit(() =>
+          Effect.sync(() => {
+            entry.attaching -= 1;
+          }),
+        ),
+        Effect.tapCause(() =>
+          Effect.sync(() => {
+            entry.attachedBytes -= bytes.byteLength;
+          }),
+        ),
+        Effect.as({
+          type: "image",
+          mimeType: ref.mimeType,
+          attachmentId,
+          name: `${ref.id}.${ext}`,
+          sizeBytes: bytes.byteLength,
+        } satisfies RunCodeImage),
+      );
+      entry.attached.push(written);
+      return written;
     }),
     finish: Effect.fn("CodeModeMedia.finish")((execId: ExecId) =>
       Effect.sync(() => {

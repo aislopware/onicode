@@ -8,7 +8,7 @@ import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../../config.ts";
 import * as CodeModeBreakers from "../CodeModeBreakers.ts";
-import type { ExecContext } from "../CodeModeContext.ts";
+import { cellReaders, type ExecContext, makeCells } from "../CodeModeContext.ts";
 import * as CodeModeInterpreter from "../CodeModeInterpreter.ts";
 import * as CodeModeLanes from "../CodeModeLanes.ts";
 import * as CodeModeMedia from "../CodeModeMedia.ts";
@@ -31,8 +31,12 @@ const SELF_MAP = '{"$t":"m","v":[["k",1],["self",{"$t":"ref","i":0}]]}';
 
 type StoreCall = readonly [string, ...ReadonlyArray<unknown>];
 
-/** The store as the runs see it; `recorded` answers `callResult` by seq. */
-const fakeStore = (calls: Array<StoreCall>, recorded: Map<number, Uint8Array>) =>
+/** The store as the runs see it; `recorded` answers `callResult` by seq, from `ops` or a var read. */
+const fakeStore = (
+  calls: Array<StoreCall>,
+  recorded: Map<number, Uint8Array>,
+  ops: ReadonlyMap<number, string> = new Map(),
+) =>
   Layer.mock(CodeModeStateStore)({
     list: () =>
       Effect.succeed([
@@ -55,7 +59,8 @@ const fakeStore = (calls: Array<StoreCall>, recorded: Map<number, Uint8Array>) =
         calls.push(["calls", threadId, execId, page]);
         return { rows: [] };
       }),
-    callResult: (_threadId, _execId, seq) => Effect.succeed(recorded.get(seq)!),
+    callResult: (_threadId, _execId, seq) =>
+      Effect.succeed({ op: ops.get(seq) ?? "oni.vars.get", bytes: recorded.get(seq)! }),
   });
 
 const layerWith = (store: ReturnType<typeof fakeStore>) => {
@@ -93,7 +98,8 @@ const layerWith = (store: ReturnType<typeof fakeStore>) => {
 const runScript = Effect.fnUntraced(function* (code: string) {
   const interpreter = yield* CodeModeInterpreter.CodeModeInterpreter;
   const runner = yield* CodeModeVmRunner.CodeModeVmRunner;
-  const ctx: ExecContext = testExecContext(code);
+  const cells = makeCells({ background: false, capabilities: new Set(["code-mode"]) });
+  const ctx: ExecContext = testExecContext(code, cellReaders(cells));
   const exit = yield* runner
     .run({
       execId: ctx.execId,
@@ -102,7 +108,7 @@ const runScript = Effect.fnUntraced(function* (code: string) {
       gate: (message) => interpreter.gate(ctx, message),
     })
     .pipe(Effect.scoped, Effect.exit);
-  return { exit, ctx, calls: interpreter.calls(ctx) };
+  return { exit, ctx, calls: interpreter.calls(ctx), tainted: cells.tainted.value };
 });
 
 const valueOf = <A>(exit: Exit.Exit<{ readonly value: A }, unknown>) =>
@@ -143,6 +149,30 @@ describe("oni.vars and oni.exec call history", () => {
       assert.deepEqual(valueOf(second.exit), [true, false, [7, 8]]);
     }).pipe(Effect.provide(layerWith(fakeStore(calls, recorded))));
   });
+
+  it.effect(
+    "a recorded result of a source, a fetch or another exec's result taints its reader",
+    () => {
+      const json = new Uint8Array([0, ...encoder.encode('"x"')]);
+      const ops = new Map([
+        [0, "oni.vars.get"],
+        [1, "oni.issues.read"],
+        [2, "oni.fetch.get"],
+        [3, "oni.exec.wait"],
+        [4, "mcp.gone.tool"],
+      ]);
+      const recorded = new Map([...ops.keys()].map((seq) => [seq, json]));
+      return Effect.gen(function* () {
+        const tainted = [];
+        for (const seq of ops.keys()) {
+          const read = yield* runScript(`return await oni.exec.callResult('exec-x', ${seq});`);
+          assert.strictEqual(valueOf(read.exit), "x");
+          tainted.push(read.tainted);
+        }
+        assert.deepEqual(tainted, [false, true, true, true, true]);
+      }).pipe(Effect.provide(layerWith(fakeStore([], recorded, ops))));
+    },
+  );
 
   it.effect("delete names the calling exec and run; history and calls default their limits", () => {
     const calls: Array<StoreCall> = [];

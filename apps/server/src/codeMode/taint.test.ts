@@ -41,6 +41,8 @@ describe("applyTaint", () => {
       ["allow", "allow"],
     ],
     ["remote fetch write is a sink", [issueRead, fetchWrite("https://x.dev")], ["allow", "ask"]],
+    // The answer to a remote POST is someone else's text too, as the runtime latch already says.
+    ["remote fetch write is a source", [fetchWrite("https://x.dev"), comment], ["ask", "ask"]],
     [
       "loopback fetch write is no sink",
       [issueRead, fetchWrite("http://127.0.0.1:8080")],
@@ -64,7 +66,7 @@ describe("applyTaint", () => {
         approvalNever: false,
       }).taint,
     ).toEqual({
-      sources: ["oni.fetch.read https://a.dev", "oni.issues.read"],
+      sources: ["oni.fetch.read https://a.dev", "oni.fetch.write", "oni.issues.read"],
       sinks: ["oni.fetch.write", "oni.issues.comment"],
     });
   });
@@ -77,11 +79,18 @@ describe("applyTaint", () => {
         (entry) => entry.disposition,
       ),
     ).toEqual(["allow", "deny"]);
-    expect(taintUnrestricted({ runtimeMode: "full-access", liveMode: "default" })).toBe(true);
-    expect(
-      taintUnrestricted({ runtimeMode: "approval-required", liveMode: "bypassPermissions" }),
-    ).toBe(true);
-    expect(taintUnrestricted({ runtimeMode: "auto", liveMode: "auto" })).toBe(false);
+    // Claude goes by its permission mode: full access that runs as default (plan, a managed
+    // ceiling) is not bypass; agy goes by its runtime mode.
+    for (const [provider, runtimeMode, liveMode, unrestricted] of [
+      ["claude", "full-access", "bypassPermissions", true],
+      ["claude", "full-access", "default", false],
+      ["claude", "full-access", "plan", false],
+      ["claude", "approval-required", "bypassPermissions", true],
+      ["antigravity", "full-access", "full-access", true],
+      ["antigravity", "auto", "auto", false],
+    ] as const) {
+      expect(taintUnrestricted({ provider, runtimeMode, liveMode })).toBe(unrestricted);
+    }
   });
 });
 

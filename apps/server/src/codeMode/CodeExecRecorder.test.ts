@@ -1,18 +1,29 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
+  CommandId,
   ExecId,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   type RunCodeEnvelope,
   type RunCodeImage,
+  RunId,
+  ThreadId,
 } from "@onicode/contracts";
 import { MAX_TOOL_OUTPUT_IMAGES } from "@onicode/shared/toolOutput";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
 
+import * as ServerConfig from "../config.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import {
   buildWake,
   type CodeExecEnd,
+  CodeExecRecorder,
   codeExecTitle,
   formatExecDuration,
+  layer as recorderLayer,
   WAKE_RESULT_MAX_BYTES,
 } from "./CodeExecRecorder.ts";
 
@@ -43,6 +54,27 @@ const endWith = (envelope: RunCodeEnvelope, tainted = false) => {
   };
   return { end, spilled };
 };
+
+const start = {
+  threadId: ThreadId.make("thread-wake"),
+  runId: RunId.make("run-wake"),
+  execId,
+  code: "return 1;",
+  queued: false,
+};
+
+/** The real recorder over a dispatch the test answers. */
+const recorderWith = (
+  dispatch: ThreadManagementService.ThreadManagementService["Service"]["dispatch"],
+) =>
+  recorderLayer.pipe(
+    Layer.provide(Layer.mock(ThreadManagementService.ThreadManagementService)({ dispatch })),
+    Layer.provide(
+      ServerConfig.layerTest(process.cwd(), { prefix: "code-exec-recorder" }).pipe(
+        Layer.provideMerge(NodeServices.layer),
+      ),
+    ),
+  );
 
 const wake = (end: CodeExecEnd) =>
   buildWake({ execId, end, elapsedMs: 12 * 60_000, attachmentPath: (id) => `/attachments/${id}` });
@@ -144,4 +176,27 @@ describe("CodeExecRecorder", () => {
     assert.strictEqual(formatExecDuration(42_000), "42s");
     assert.strictEqual(formatExecDuration(95 * 60_000), "1h 35m");
   });
+
+  it.effect("a failed item write fails started, and the exec has no item to update", () =>
+    Effect.gen(function* () {
+      const commands: Array<string> = [];
+      const layer = recorderWith((command) => {
+        commands.push(command.type);
+        return Effect.fail(
+          new Orchestrator.OrchestratorDispatchError({
+            commandId: CommandId.make("code-exec:x"),
+            commandType: command.type,
+            cause: "database locked",
+          }),
+        );
+      });
+      yield* Effect.gen(function* () {
+        const recorder = yield* CodeExecRecorder;
+        const exit = yield* recorder.started(start).pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(exit));
+        yield* recorder.progress(execId, { status: "running", callCount: 3 });
+        assert.deepEqual(commands, ["code_exec.record"]);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
 });

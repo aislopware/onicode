@@ -4,9 +4,12 @@ import * as NodeNet from "node:net";
 import * as NodeStream from "node:stream";
 import * as NodeZlib from "node:zlib";
 
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as HttpClient from "effect/http/HttpClient";
 
 import {
@@ -196,6 +199,23 @@ describe("SafeHttpFetch addresses", () => {
     }),
   );
 
+  it.effect(
+    "refuses a name that rebinds to this host on the server's own port at connect time",
+    () =>
+      Effect.gen(function* () {
+        const net = fakeNet({ "rebind.test": [["93.184.216.34"], ["192.168.1.20"]] }, () => ({}));
+        const safe = fetchWith(net, [4321]);
+        const exit = yield* Effect.exit(safe.fetch(get("https://rebind.test:4321/")));
+        expect(failureReason(exit)).toBe("fetch_own_server");
+        expect(net.resolved).toEqual(["rebind.test", "rebind.test"]);
+        expect(net.connections).toEqual([]);
+        // Another port of the same address is not the server.
+        const other = fakeNet({ "me.lan": ["192.168.1.20"] }, () => ({ body: "dev" }));
+        const response = yield* fetchWith(other, [4321]).fetch(get("http://me.lan:3000/"));
+        expect(new TextDecoder().decode(response.body)).toBe("dev");
+      }),
+  );
+
   it("treats only localhost, 127/8 and ::1 as loopback literals", () => {
     for (const host of [
       "localhost",
@@ -312,6 +332,41 @@ describe("SafeHttpFetch redirects", () => {
       }),
   );
 
+  it.effect("returns a redirect to an origin the caller did not admit unfollowed", () =>
+    Effect.gen(function* () {
+      const net = fakeNet({ "approved.example": ["93.184.216.34"] }, (url) =>
+        url.hostname === "approved.example" && url.pathname === "/start"
+          ? { status: 302, headers: [["location", "/next"]] }
+          : url.hostname === "approved.example"
+            ? { status: 302, headers: [["location", "http://192.168.1.1/cgi-bin/reboot"]] }
+            : { body: "router" },
+      );
+      const response = yield* fetchWith(net).fetch({
+        ...get("https://approved.example/start"),
+        admits: (url) => url.origin === "https://approved.example",
+      });
+      expect(response.status).toBe(302);
+      expect(response.url).toBe("https://approved.example/next");
+      expect(response.headers).toContainEqual(["location", "http://192.168.1.1/cgi-bin/reboot"]);
+      expect(net.connections.map((connection) => connection.url)).toEqual([
+        "https://approved.example/start",
+        "https://approved.example/next",
+      ]);
+    }),
+  );
+
+  it.effect("returns a remote 302 into loopback unfollowed, whatever the caller admits", () =>
+    Effect.gen(function* () {
+      const net = fakeNet({ "a.test": ["93.184.216.34"] }, () => ({
+        status: 302,
+        headers: [["location", "http://127.0.0.1:9222/json/new"]],
+      }));
+      const response = yield* fetchWith(net).fetch(get("https://a.test/"));
+      expect(response.status).toBe(302);
+      expect(net.connections.map((connection) => connection.url)).toEqual(["https://a.test/"]);
+    }),
+  );
+
   it.effect("follows loopback hops but stops where a chain leaves loopback at hop 3", () =>
     Effect.gen(function* () {
       const chain: Record<string, string> = {
@@ -353,13 +408,84 @@ describe("SafeHttpFetch bodies", () => {
       expect(new TextDecoder().decode(response.body)).toBe(plain);
       const over = yield* Effect.exit(safe.fetch({ ...get("https://a.test/"), maxBytes: 1000 }));
       expect(Exit.isFailure(over) && failureReason(over)).not.toBe("success");
-      const overflow = yield* safe.fetch({
+    }),
+  );
+
+  it.effect("streams a body over the memory cap to a file, within the overflow cap", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-fetch-spill-" });
+      const plain = "y".repeat(64 * 1024);
+      const net = fakeNet({ "a.test": ["93.184.216.34"] }, () => ({
+        headers: [["content-encoding", "gzip"]],
+        body: NodeZlib.gzipSync(plain),
+      }));
+      const safe = fetchWith(net);
+      let files = 0;
+      const overflow = (maxBytes: number) => ({
+        maxBytes,
+        file: Effect.sync(() => `${dir}/body-${++files}`),
+      });
+      const spilled = yield* safe.fetch({
         ...get("https://a.test/"),
         maxBytes: 1000,
-        overflowBytes: 8192,
+        overflow: overflow(128 * 1024),
       });
-      expect(overflow.overflow).toBe(true);
-      expect(overflow.body.byteLength).toBe(4096);
+      expect(spilled.body.byteLength).toBe(0);
+      expect(spilled.spilled).toEqual({ path: `${dir}/body-1`, bytes: plain.length });
+      expect(yield* fs.readFileString(`${dir}/body-1`)).toBe(plain);
+      const over = yield* Effect.exit(
+        safe.fetch({ ...get("https://a.test/"), maxBytes: 1000, overflow: overflow(32 * 1024) }),
+      );
+      expect(failureReason(over)).not.toBe("success");
+      expect(yield* fs.exists(`${dir}/body-2`)).toBe(false);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("a compressed body whose connection resets fails instead of hanging", () =>
+    Effect.gen(function* () {
+      const source = new NodeStream.PassThrough();
+      source.write(NodeZlib.gzipSync("x".repeat(100_000)).subarray(0, 64));
+      const safe = make({
+        resolve: async () => ["93.184.216.34"],
+        ownPorts: () => [],
+        transport: async () => {
+          setImmediate(() =>
+            source.destroy(Object.assign(new Error("socket hang up"), { code: "ECONNRESET" })),
+          );
+          return {
+            status: 200,
+            statusText: "",
+            headers: [["content-encoding", "gzip"]],
+            body: source,
+          };
+        },
+      });
+      const exit = yield* Effect.exit(safe.fetch(get("https://a.test/")));
+      assert.isTrue(Exit.isFailure(exit));
+    }),
+  );
+
+  it.effect("an interrupted read destroys the source stream", () =>
+    Effect.gen(function* () {
+      const source = new NodeStream.PassThrough();
+      source.write("partial");
+      let answer = () => {};
+      const answered = new Promise<void>((done) => {
+        answer = done;
+      });
+      const safe = make({
+        resolve: async () => ["93.184.216.34"],
+        ownPorts: () => [],
+        transport: async () => {
+          answer();
+          return { status: 200, statusText: "", headers: [], body: source };
+        },
+      });
+      const fiber = yield* Effect.forkChild(safe.fetch(get("https://a.test/")));
+      yield* Effect.promise(() => answered);
+      yield* Fiber.interrupt(fiber);
+      expect(source.destroyed).toBe(true);
     }),
   );
 });
@@ -419,20 +545,25 @@ describe("SafeHttpFetch npm profile", () => {
 });
 
 describe("SafeHttpFetch mcp profile", () => {
-  it.effect("returns a redirect without following it, and keeps a credential off plain http", () =>
+  it.effect("returns a redirect without following it, and sends configured headers as given", () =>
     Effect.gen(function* () {
-      const net = fakeNet({ "mcp.test": ["93.184.216.34"], "nas.lan": ["192.168.1.5"] }, () => ({
-        status: 307,
-        headers: [["location", "https://elsewhere.test/"]],
-      }));
+      const net = fakeNet({ "mcp.test": ["93.184.216.34"], "nas.lan": ["192.168.1.5"] }, (url) =>
+        url.hostname === "mcp.test"
+          ? { status: 307, headers: [["location", "https://elsewhere.test/"]] }
+          : { body: "{}" },
+      );
       const client = fetchWith(net).httpClient("mcp");
       const response = yield* client.get("https://mcp.test/mcp");
       expect(response.status).toBe(307);
-      const withToken = yield* Effect.exit(
-        client.get("http://nas.lan/mcp", { headers: { authorization: "Bearer t" } }),
-      );
-      assert.isTrue(Exit.isFailure(withToken));
-      expect(net.connections.map((connection) => connection.url)).toEqual(["https://mcp.test/mcp"]);
+      const lan = yield* client.get("http://nas.lan/mcp", {
+        headers: { authorization: "Bearer configured" },
+      });
+      expect(lan.status).toBe(200);
+      expect(net.connections.map((connection) => connection.url)).toEqual([
+        "https://mcp.test/mcp",
+        "http://nas.lan/mcp",
+      ]);
+      expect(net.connections[1]!.headers.authorization).toBe("Bearer configured");
     }),
   );
 });

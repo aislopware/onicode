@@ -209,7 +209,7 @@ export class UpstreamMcpPool extends Context.Service<
 const make = Effect.gen(function* () {
   const oauth = yield* McpClientOAuth.McpClientOAuth;
   const typings = yield* UpstreamMcpTypings.UpstreamMcpTypings;
-  // Pinned DNS, no redirects, and a credential only where Onicode may send one.
+  // Pinned DNS and no redirects; Onicode's token goes only where `httpClientFor` lets it.
   const baseHttp = (yield* SafeHttpFetch).httpClient("mcp");
   const spawner = yield* ChildProcessSpawner;
   const poolScope = yield* Effect.scope;
@@ -273,7 +273,11 @@ const make = Effect.gen(function* () {
 
   // ── Auth ────────────────────────────────────────────────────────────
 
-  /** Every request with Onicode's current token, refreshed once on a 401 (canon: `McpClientOAuth`). */
+  /**
+   * Every request with Onicode's current token, refreshed once on a 401 (canon: `McpClientOAuth`).
+   * The token goes only where `parseCredentialDestination` allows; the owner's configured headers
+   * go wherever the owner pointed the server, as they do on a direct connection.
+   */
   const httpClientFor = (server: ResolvedMcpServer & { readonly transport: McpHttpTransport }) => {
     const signsIn = parseCredentialDestination(server.transport.url) !== undefined;
     const send = (request: HttpClientRequest.HttpClientRequest) =>

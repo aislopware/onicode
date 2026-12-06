@@ -3,6 +3,7 @@ import { type ImageRef, oniError, type OniError } from "@onicode/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import { McpClientError, McpSchema } from "effect/ai";
 
@@ -91,6 +92,8 @@ const makeLayer = (options: {
   readonly checkAfterAnswer?: OniError;
   /** The pool's background half is full. */
   readonly backgroundFull?: boolean;
+  /** A detach under way: the hub's detach returns once this opens. */
+  readonly detachGate?: Deferred.Deferred<void>;
 }) => {
   const harness: Harness = {
     calls: [],
@@ -149,9 +152,16 @@ const makeLayer = (options: {
           detach: (execId, cause, waitingOn) =>
             options.backgroundFull === true
               ? Effect.fail(oniError("unavailable", "full", { reason: "background_full" }))
-              : Effect.sync(() => {
-                  harness.detached.push({ execId, cause, waitingOn });
-                }),
+              : (options.detachGate === undefined
+                  ? Effect.void
+                  : Deferred.await(options.detachGate)
+                ).pipe(
+                  Effect.andThen(
+                    Effect.sync(() => {
+                      harness.detached.push({ execId, cause, waitingOn });
+                    }),
+                  ),
+                ),
           waitingOnUser: (_execId, effect) =>
             Effect.acquireUseRelease(
               Effect.sync(() => {
@@ -445,9 +455,33 @@ describe("UpstreamMcpAdapter input requests", () => {
         inputResponses: { confirm: { action: "accept" } },
         requestState: "state-1",
       });
-      assert.deepEqual(harness.detached, []);
     }).pipe(Effect.provide(layer));
   });
+
+  it.effect(
+    "a call whose script another call is detaching asks only once the detach is done",
+    () => {
+      const detachGate = Deferred.makeUnsafe<void>();
+      const { layer, harness } = makeLayer({
+        call: (_input, attempt) =>
+          attempt === 1
+            ? Effect.fail(inputRequired("s"))
+            : Effect.succeed(new McpSchema.CallToolResult({ content: [] })),
+        detachGate,
+      });
+      return Effect.gen(function* () {
+        // The other call's detach already moved the script to the background; its item is not
+        // written until that detach completes.
+        const call = yield* run("mcp.linear.create_issue", {}).pipe(
+          Effect.forkChild({ startImmediately: true }),
+        );
+        assert.deepEqual(harness.asked, []);
+        yield* Deferred.succeed(detachGate, undefined);
+        yield* Fiber.join(call);
+        assert.strictEqual(harness.asked.length, 1);
+      }).pipe(Effect.provide(layer));
+    },
+  );
 
   it.effect("a mode that changed while the card waited cancels upstream and fails the call", () => {
     const changed = oniError("permission_denied", "changed", { reason: "mode_changed" });

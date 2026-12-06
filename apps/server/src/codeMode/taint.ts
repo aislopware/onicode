@@ -1,6 +1,8 @@
 import type { CodeModeDisposition, OpAccess } from "@onicode/contracts";
 import { isLocalLoopbackHost } from "@onicode/shared/hostClassification";
 
+import type { CodeModeProvider } from "./CodeModeContext.ts";
+
 export const FETCH_READ_OP = "oni.fetch.read";
 export const FETCH_WRITE_OP = "oni.fetch.write";
 
@@ -29,14 +31,21 @@ export interface TaintSummary {
   readonly sinks: ReadonlyArray<string>;
 }
 
-const offLoopback = (entry: TaintEntry) =>
+const offLoopback = (entry: Pick<TaintEntry, "origin">) =>
   entry.origin === undefined || !isLoopbackLiteralUrl(entry.origin);
 
-const isSource = (entry: TaintEntry) =>
-  entry.op.taintSource === true || (entry.op.op === FETCH_READ_OP && offLoopback(entry));
+type TaintCall = Pick<TaintEntry, "op" | "origin">;
 
-const isSink = (entry: TaintEntry) =>
+/** A remote fetch of either method answers with someone else's text, as the runtime latch says. */
+export const isTaintSource = (entry: TaintCall) =>
+  entry.op.taintSource === true ||
+  ((entry.op.op === FETCH_READ_OP || entry.op.op === FETCH_WRITE_OP) && offLoopback(entry));
+
+const isTaintSink = (entry: TaintCall) =>
   entry.op.publishSink === true || (entry.op.op === FETCH_WRITE_OP && offLoopback(entry));
+
+const isSource = isTaintSource;
+const isSink = isTaintSink;
 
 const labels = (entries: ReadonlyArray<TaintEntry>) =>
   [
@@ -59,7 +68,9 @@ export const applyTaint = <E extends TaintEntry>(input: {
 }): { readonly entries: ReadonlyArray<E>; readonly taint?: TaintSummary } => {
   const sources = input.entries.filter(isSource);
   const sinks = input.entries.filter(isSink);
-  if (sources.length === 0 || sinks.length === 0 || input.unrestricted) {
+  // A lone remote write is both, but its answer cannot feed its own request.
+  const alone = sources.length === 1 && sinks.length === 1 && sources[0] === sinks[0];
+  if (sources.length === 0 || sinks.length === 0 || alone || input.unrestricted) {
     return { entries: input.entries };
   }
   const raised: CodeModeDisposition = input.approvalNever ? "deny" : "ask";
@@ -71,8 +82,32 @@ export const applyTaint = <E extends TaintEntry>(input: {
   };
 };
 
+/**
+ * The same rule for one call of a background exec judged against the live mode: when its
+ * manifest reads untrusted content, an `allow` for a sink becomes what a fresh boundary gives.
+ */
+export const liveTaint = (input: {
+  readonly disposition: CodeModeDisposition;
+  readonly call: TaintCall;
+  readonly readsUntrusted: boolean;
+  readonly unrestricted: boolean;
+  readonly approvalNever: boolean;
+}): CodeModeDisposition =>
+  input.disposition === "allow" &&
+  input.readsUntrusted &&
+  !input.unrestricted &&
+  isTaintSink(input.call)
+    ? input.approvalNever
+      ? "deny"
+      : "ask"
+    : input.disposition;
+
 /** Full access on agy, bypass on Claude: the modes the taint rule leaves alone. */
 export const taintUnrestricted = (input: {
+  readonly provider: CodeModeProvider;
   readonly runtimeMode: string;
   readonly liveMode: string;
-}): boolean => input.runtimeMode === "full-access" || input.liveMode === "bypassPermissions";
+}): boolean =>
+  input.provider === "claude"
+    ? input.liveMode === "bypassPermissions"
+    : input.runtimeMode === "full-access";

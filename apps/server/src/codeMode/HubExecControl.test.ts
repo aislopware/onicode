@@ -12,8 +12,10 @@ import * as Scope from "effect/Scope";
 import { TestClock } from "effect/testing";
 
 import type { McpCapability } from "../mcp/McpInvocationContext.ts";
-import { type ExecCells, makeCells } from "./CodeModeContext.ts";
+import { cellReaders, type ExecCells, makeCells } from "./CodeModeContext.ts";
+import { testExecContext } from "./codeModeTestkit.ts";
 import * as HubExecControl from "./HubExecControl.ts";
+import * as ExecOpRuns from "./ops/execOpRuns.ts";
 
 const isOniError = Schema.is(OniError);
 const threadA = ThreadId.make("thread-a");
@@ -62,6 +64,7 @@ const launch = Effect.fnUntraced(function* (
       runId: options.runId ?? runOne,
       cells,
       scheduledTaskId: options.scheduledTaskId,
+      journal: () => ({ execId, rows: [], text: `journal of ${execId}` }),
       onAdmitted: Deferred.succeed(admitted, undefined).pipe(Effect.asVoid),
       threadClosed: Effect.undefined,
       onWaiting: options.onWaiting,
@@ -312,6 +315,45 @@ describe("HubExecControl", () => {
       }),
   );
 
+  it.effect("reading a tainted exec's result taints the reader; its status alone does not", () =>
+    Effect.gen(function* () {
+      const { hub, scope } = yield* setup;
+      const runs = yield* ExecOpRuns.makeRuns.pipe(
+        Effect.provideService(HubExecControl.HubExecControl, hub),
+      );
+      const reader = () => {
+        const cells = makeCells({ background: false, capabilities: CODE_MODE });
+        return {
+          cells,
+          ctx: testExecContext("return 1;", { ...cellReaders(cells), threadId: threadA }),
+        };
+      };
+      const tainted = yield* launch(hub, { background: true });
+      const clean = yield* launch(hub, { background: true });
+      tainted.cells.tainted.value = true;
+
+      const early = reader();
+      yield* runs["oni.exec.status"](early.ctx, { execId: tainted.execId });
+      assert.isFalse(early.cells.tainted.value);
+
+      for (const exec of [tainted, clean]) {
+        yield* exec.finish;
+        yield* exec.join;
+        yield* hub.recordResult(exec.execId, { ok: true, execId: exec.execId, text: "1" });
+      }
+      const read = [];
+      for (const op of ["oni.exec.status", "oni.exec.wait", "oni.exec.stop"] as const) {
+        for (const exec of [tainted, clean]) {
+          const { cells, ctx } = reader();
+          yield* runs[op](ctx, { execId: exec.execId });
+          read.push(cells.tainted.value);
+        }
+      }
+      assert.deepEqual(read, [true, false, true, false, true, false]);
+      yield* Scope.close(scope, Exit.void);
+    }),
+  );
+
   it.effect("a stop that the exec's first step wakes ends it", () =>
     Effect.gen(function* () {
       const { hub, scope } = yield* setup;
@@ -363,6 +405,49 @@ describe("HubExecControl", () => {
       yield* Fiber.join(stopping);
       assert.isUndefined(yield* hub.phase(execId));
       assert.strictEqual(stoppedCause(yield* join.pipe(Effect.exit)), "archive");
+      yield* Scope.close(scope, Exit.void);
+    }),
+  );
+
+  it.effect(
+    "a foreground exec that Stop or Send now ends leaves its journal; a background one none",
+    () =>
+      Effect.gen(function* () {
+        const { hub, scope } = yield* setup;
+        for (const cause of ["stop", "steer_now", "interrupted"] as const) {
+          const foreground = yield* launch(hub);
+          yield* hub.stop(foreground.execId, cause);
+          assert.strictEqual(
+            (yield* hub.journal(threadA))?.text,
+            `journal of ${foreground.execId}`,
+          );
+          assert.isUndefined(yield* hub.journal(threadA));
+        }
+        yield* launch(hub, { background: true });
+        yield* hub.stopThread(threadA, "stop");
+        assert.isUndefined(yield* hub.journal(threadA));
+        yield* Scope.close(scope, Exit.void);
+      }),
+  );
+
+  it.effect("archive and delete forget the thread's ended execs", () =>
+    Effect.gen(function* () {
+      const { hub, scope } = yield* setup;
+      for (const cause of ["archive", "delete"] as const) {
+        const done = yield* launch(hub, { background: true });
+        yield* done.finish;
+        yield* done.join;
+        const running = yield* launch(hub, { background: true });
+        const elsewhere = yield* launch(hub, { background: true, threadId: threadB });
+        yield* elsewhere.finish;
+        yield* elsewhere.join;
+        yield* hub.stopThread(threadA, cause);
+        for (const exec of [done, running]) {
+          const missing = errorOf(yield* hub.status(threadA, exec.execId).pipe(Effect.exit));
+          assert.strictEqual(missing.reason, "exec_not_found");
+        }
+        assert.strictEqual((yield* hub.status(threadB, elsewhere.execId)).status, "completed");
+      }
       yield* Scope.close(scope, Exit.void);
     }),
   );

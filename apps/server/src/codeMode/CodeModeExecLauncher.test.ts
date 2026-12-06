@@ -21,20 +21,50 @@ import * as HubExecControl from "./HubExecControl.ts";
 type Recorded =
   | readonly ["started", ExecId, boolean]
   | readonly ["ended", ExecId, CodeExecRecorder.CodeExecEnd["status"], boolean]
-  | readonly ["extend", ExecId, number];
+  | readonly ["extend", ExecId, number]
+  | readonly ["forget", ExecId]
+  | readonly ["discard", ExecId]
+  | readonly ["progress", ExecId, CodeExecRecorder.CodeExecProgress | undefined, number];
 
-const layerWith = (log: Queue.Queue<Recorded>) =>
-  CodeModeExecLauncher.layer.pipe(
+interface LayerOptions {
+  /** Runs before `started` records; its failure is the item write failing. */
+  readonly beforeStarted?: Effect.Effect<void, OniError>;
+  /** Progress updates of a started exec go to the log too, as the recorder writes only those. */
+  readonly logProgress?: boolean;
+  /** Sees every progress update, recorded or not. */
+  readonly onProgress?: (
+    execId: ExecId,
+    update: { readonly status?: CodeExecRecorder.CodeExecProgress },
+  ) => Effect.Effect<void>;
+  readonly callCount?: () => number;
+}
+
+const layerWith = (log: Queue.Queue<Recorded>, options: LayerOptions = {}) => {
+  const started = new Set<ExecId>();
+  return CodeModeExecLauncher.layer.pipe(
     Layer.provideMerge(HubExecControl.layer),
     Layer.provide(
       Layer.succeed(
         CodeExecRecorder.CodeExecRecorder,
         CodeExecRecorder.CodeExecRecorder.of({
           started: (input) =>
-            Queue.offer(log, ["started", input.execId, input.queued]).pipe(Effect.asVoid),
-          progress: () => Effect.void,
+            (options.beforeStarted ?? Effect.void).pipe(
+              Effect.andThen(Effect.sync(() => started.add(input.execId))),
+              Effect.andThen(Queue.offer(log, ["started", input.execId, input.queued])),
+              Effect.asVoid,
+            ),
+          progress: (execId, update) =>
+            (options.onProgress?.(execId, update) ?? Effect.void).pipe(
+              Effect.andThen(
+                options.logProgress === true && started.has(execId)
+                  ? Queue.offer(log, ["progress", execId, update.status, update.callCount])
+                  : Effect.void,
+              ),
+              Effect.asVoid,
+            ),
           ended: (execId, end) =>
             Queue.offer(log, ["ended", execId, end.status, end.tainted]).pipe(Effect.asVoid),
+          forget: (execId) => Queue.offer(log, ["forget", execId]).pipe(Effect.asVoid),
         }),
       ),
     ),
@@ -48,7 +78,7 @@ const layerWith = (log: Queue.Queue<Recorded>) =>
       Layer.mock(CodeModeInterpreter.CodeModeInterpreter)({
         journal: (ctx) => ({ execId: ctx.execId, rows: [], text: "" }),
         calls: () => [],
-        callCount: () => 3,
+        callCount: options.callCount ?? (() => 3),
       }),
     ),
     Layer.provide(
@@ -58,9 +88,10 @@ const layerWith = (log: Queue.Queue<Recorded>) =>
       }),
     ),
   );
+};
 
-/** An exec the test ends: `finish` succeeds it with `value`. */
-const controlled = Effect.fnUntraced(function* (background: boolean) {
+/** An exec the test ends: `finish` succeeds it with `value`. A discard goes to `log`. */
+const controlled = Effect.fnUntraced(function* (background: boolean, log?: Queue.Queue<Recorded>) {
   const cells = makeCells({ background, capabilities: new Set(["code-mode"]) });
   const ctx = testExecContext("return 1;", cellReaders(cells));
   const release = yield* Deferred.make<string, OniError>();
@@ -83,6 +114,10 @@ const controlled = Effect.fnUntraced(function* (background: boolean) {
             : { ok: false, execId: ctx.execId, error: oniError("internal", "failed") },
         ),
       envelopeOf: (envelope: RunCodeEnvelope) => envelope,
+      discard:
+        log === undefined
+          ? undefined
+          : Queue.offer(log, ["discard", ctx.execId]).pipe(Effect.asVoid),
     } satisfies CodeModeExecLauncher.LaunchExecInput<string, RunCodeEnvelope>,
   };
 });
@@ -171,7 +206,7 @@ describe("CodeModeExecLauncher", () => {
       yield* Effect.gen(function* () {
         const launcher = yield* CodeModeExecLauncher.CodeModeExecLauncher;
         const hub = yield* HubExecControl.HubExecControl;
-        const exec = yield* controlled(true);
+        const exec = yield* controlled(true, log);
         const outcome = yield* launcher.run(exec.input);
         assert.deepEqual(outcome, {
           _tag: "Answered",
@@ -179,7 +214,220 @@ describe("CodeModeExecLauncher", () => {
         });
         assert.deepEqual(yield* Queue.take(log), ["started", exec.ctx.execId, false]);
         yield* hub.stopThread(exec.ctx.threadId, "archive");
+        assert.deepEqual(yield* Queue.take(log), ["discard", exec.ctx.execId]);
         assert.deepEqual(yield* Queue.take(log), ["ended", exec.ctx.execId, "cancelled", false]);
+      }).pipe(Effect.provide(layerWith(log)));
+    }),
+  );
+
+  it.effect(
+    "a background launch interrupted before its item exists still gets item and watcher",
+    () =>
+      Effect.gen(function* () {
+        const log = yield* Queue.unbounded<Recorded>();
+        const entered = yield* Deferred.make<void>();
+        const gate = yield* Deferred.make<void>();
+        const layer = layerWith(log, {
+          beforeStarted: Deferred.succeed(entered, undefined).pipe(
+            Effect.andThen(Deferred.await(gate)),
+          ),
+        });
+        yield* Effect.gen(function* () {
+          const launcher = yield* CodeModeExecLauncher.CodeModeExecLauncher;
+          const exec = yield* controlled(true);
+          const call = yield* launcher.run(exec.input).pipe(Effect.forkChild);
+          yield* Deferred.await(entered);
+          const interrupting = yield* Fiber.interrupt(call).pipe(
+            Effect.forkChild({ startImmediately: true }),
+          );
+          yield* Deferred.succeed(gate, undefined);
+          yield* Fiber.join(interrupting);
+          yield* Deferred.succeed(exec.release, "done");
+          yield* launcher.idle;
+          assert.deepEqual(yield* Queue.clear(log), [
+            ["started", exec.ctx.execId, false],
+            ["ended", exec.ctx.execId, "completed", false],
+          ]);
+        }).pipe(Effect.provide(layer));
+      }),
+  );
+
+  it.effect.each([true, false])(
+    "an exec whose item cannot be written is stopped and its call fails (background: %s)",
+    (background) =>
+      Effect.gen(function* () {
+        const log = yield* Queue.unbounded<Recorded>();
+        const layer = layerWith(log, {
+          beforeStarted: Effect.fail(oniError("internal", "no item")),
+        });
+        yield* Effect.gen(function* () {
+          const launcher = yield* CodeModeExecLauncher.CodeModeExecLauncher;
+          const hub = yield* HubExecControl.HubExecControl;
+          const exec = yield* controlled(background);
+          const call = launcher.run(
+            background
+              ? exec.input
+              : {
+                  ...exec.input,
+                  exec: hub
+                    .detach(exec.ctx.execId, "input_request")
+                    .pipe(Effect.andThen(Deferred.await(exec.release))),
+                },
+          );
+          const exit = yield* call.pipe(Effect.exit);
+          assert.isTrue(Exit.isFailure(exit));
+          assert.isFalse(yield* hub.hasActiveExec(exec.ctx.threadId));
+          yield* launcher.idle;
+          assert.deepEqual(
+            (yield* Queue.clear(log)).filter((entry) => entry[0] !== "extend"),
+            [],
+          );
+        }).pipe(Effect.provide(layer));
+      }),
+  );
+
+  it.effect("a request closed while its exec detaches leaves a background exec with its item", () =>
+    Effect.gen(function* () {
+      const log = yield* Queue.unbounded<Recorded>();
+      yield* Effect.gen(function* () {
+        const launcher = yield* CodeModeExecLauncher.CodeModeExecLauncher;
+        const hub = yield* HubExecControl.HubExecControl;
+        const exec = yield* controlled(false);
+        const running = yield* Deferred.make<void>();
+        const call = yield* launcher
+          .run({
+            ...exec.input,
+            exec: Deferred.succeed(running, undefined).pipe(
+              Effect.andThen(Deferred.await(exec.release)),
+            ),
+          })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(running);
+        // The upstream adapter's detach flips the exec to background, then the request closes.
+        const detaching = yield* hub
+          .detach(exec.ctx.execId, "input_request")
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Fiber.interrupt(call);
+        yield* Fiber.join(detaching);
+        assert.isTrue(yield* hub.hasActiveExec(exec.ctx.threadId));
+        yield* Deferred.succeed(exec.release, "answered");
+        yield* launcher.idle;
+        assert.deepEqual(yield* Queue.clear(log), [
+          ["extend", exec.ctx.execId, exec.input.arrivedAt + BACKGROUND_WALL_MS],
+          ["started", exec.ctx.execId, false],
+          ["ended", exec.ctx.execId, "completed", false],
+        ]);
+      }).pipe(Effect.provide(layerWith(log)));
+    }),
+  );
+
+  it.effect("the item's call count refreshes with the calls made since", () =>
+    Effect.gen(function* () {
+      const log = yield* Queue.unbounded<Recorded>();
+      let calls = 0;
+      yield* Effect.gen(function* () {
+        const launcher = yield* CodeModeExecLauncher.CodeModeExecLauncher;
+        const exec = yield* controlled(true);
+        yield* launcher.run(exec.input);
+        calls = 7;
+        yield* TestClock.adjust(CodeExecRecorder.PROGRESS_REFRESH_MS);
+        const progress = (yield* Queue.clear(log)).filter((entry) => entry[0] === "progress");
+        assert.deepEqual(progress.at(-1), ["progress", exec.ctx.execId, undefined, 7]);
+        yield* Deferred.succeed(exec.release, "done");
+        yield* launcher.idle;
+      }).pipe(Effect.provide(layerWith(log, { logProgress: true, callCount: () => calls })));
+    }),
+  );
+
+  it.effect("a queued exec admitted before its item exists still shows running", () =>
+    Effect.gen(function* () {
+      const log = yield* Queue.unbounded<Recorded>();
+      const gate = yield* Deferred.make<void>();
+      const entered = yield* Deferred.make<void>();
+      const admissions = yield* Queue.unbounded<ExecId>();
+      let gated = false;
+      const layer = layerWith(log, {
+        logProgress: true,
+        onProgress: (execId, update) =>
+          update.status === "running"
+            ? Queue.offer(admissions, execId).pipe(Effect.asVoid)
+            : Effect.void,
+        beforeStarted: Effect.suspend(() =>
+          gated
+            ? Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(gate)))
+            : Effect.void,
+        ),
+      });
+      yield* Effect.gen(function* () {
+        const launcher = yield* CodeModeExecLauncher.CodeModeExecLauncher;
+        // Two background execs hold the background half of the memory pool.
+        const holders = [yield* controlled(true), yield* controlled(true)];
+        for (const holder of holders) yield* launcher.run(holder.input);
+        gated = true;
+        const queued = yield* controlled(true);
+        const call = yield* launcher.run(queued.input).pipe(Effect.forkChild);
+        yield* Deferred.await(entered);
+        // A slot frees and admits the queued exec while its item is still being written.
+        yield* Deferred.succeed(holders[0]!.release, "done");
+        assert.strictEqual(yield* Queue.take(admissions), queued.ctx.execId);
+        yield* Deferred.succeed(gate, undefined);
+        assert.deepEqual(yield* Fiber.join(call), {
+          _tag: "Answered",
+          envelope: { ok: true, execId: queued.ctx.execId, status: "queued" },
+        });
+        const entries = (yield* Queue.clear(log)).filter(
+          (entry) =>
+            entry[1] === queued.ctx.execId && !(entry[0] === "progress" && entry[2] === undefined),
+        );
+        assert.deepEqual(entries, [
+          ["started", queued.ctx.execId, true],
+          ["progress", queued.ctx.execId, "running", 3],
+        ]);
+        for (const exec of [holders[1]!, queued]) yield* Deferred.succeed(exec.release, "done");
+        yield* launcher.idle;
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("the watcher forgets an exec a thread Stop ended", () =>
+    Effect.gen(function* () {
+      const log = yield* Queue.unbounded<Recorded>();
+      yield* Effect.gen(function* () {
+        const launcher = yield* CodeModeExecLauncher.CodeModeExecLauncher;
+        const hub = yield* HubExecControl.HubExecControl;
+        const exec = yield* controlled(true, log);
+        yield* launcher.run(exec.input);
+        yield* hub.stopThread(exec.ctx.threadId, "stop");
+        yield* launcher.idle;
+        assert.deepEqual(yield* Queue.clear(log), [
+          ["started", exec.ctx.execId, false],
+          ["discard", exec.ctx.execId],
+          ["forget", exec.ctx.execId],
+        ]);
+      }).pipe(Effect.provide(layerWith(log)));
+    }),
+  );
+
+  it.effect("a request closed on a foreground exec stops it and drops what it held", () =>
+    Effect.gen(function* () {
+      const log = yield* Queue.unbounded<Recorded>();
+      yield* Effect.gen(function* () {
+        const launcher = yield* CodeModeExecLauncher.CodeModeExecLauncher;
+        const hub = yield* HubExecControl.HubExecControl;
+        const exec = yield* controlled(false, log);
+        const running = yield* Deferred.make<void>();
+        const call = yield* launcher
+          .run({
+            ...exec.input,
+            exec: Deferred.succeed(running, undefined).pipe(
+              Effect.andThen(Deferred.await(exec.release)),
+            ),
+          })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(running);
+        yield* Fiber.interrupt(call);
+        assert.isFalse(yield* hub.hasActiveExec(exec.ctx.threadId));
+        assert.deepEqual(yield* Queue.clear(log), [["discard", exec.ctx.execId]]);
       }).pipe(Effect.provide(layerWith(log)));
     }),
   );

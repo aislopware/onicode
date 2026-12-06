@@ -39,6 +39,8 @@ export interface LaunchExecInput<A, R> {
   /** The §5 reply for the exec's exit: a foreground call answers with it, a background end records its envelope. */
   readonly reply: (exit: Exit.Exit<A, OniError>) => Effect.Effect<R>;
   readonly envelopeOf: (reply: R) => RunCodeEnvelope;
+  /** Runs instead of `reply` when the exec ends with no reply to build: drops what it held. */
+  readonly discard?: Effect.Effect<void> | undefined;
 }
 
 export type LaunchOutcome<R> =
@@ -102,9 +104,9 @@ const make = Effect.gen(function* () {
     join: Effect.Effect<A, OniError>,
   ): Effect.Effect<void> => {
     const { ctx } = input;
-    const refresh = recorder
-      .progress(ctx.execId, { callCount: interpreter.callCount(ctx) })
-      .pipe(Effect.repeat(Schedule.spaced(CodeExecRecorder.PROGRESS_REFRESH_MS)), Effect.asVoid);
+    const refresh = Effect.suspend(() =>
+      recorder.progress(ctx.execId, { callCount: interpreter.callCount(ctx) }),
+    ).pipe(Effect.repeat(Schedule.spaced(CodeExecRecorder.PROGRESS_REFRESH_MS)), Effect.asVoid);
     return Effect.gen(function* () {
       const exit = yield* join.pipe(
         Effect.raceFirst(Effect.andThen(refresh, Effect.never)),
@@ -112,7 +114,8 @@ const make = Effect.gen(function* () {
       );
       const outcome = watcherOutcome(exit);
       const callCount = interpreter.callCount(ctx);
-      if (outcome === "nothing") return;
+      if (outcome !== "result") yield* input.discard ?? Effect.void;
+      if (outcome === "nothing") return yield* recorder.forget(ctx.execId);
       if (outcome === "cancelled") {
         yield* recorder.ended(ctx.execId, {
           status: "cancelled",
@@ -146,28 +149,54 @@ const make = Effect.gen(function* () {
     callCount: () => interpreter.callCount(input.ctx),
     scheduledTaskId: input.scheduledTaskId,
     threadClosed: input.threadClosed,
-    onAdmitted: recorder.progress(input.ctx.execId, {
-      status: "running",
-      callCount: interpreter.callCount(input.ctx),
-    }),
+    onAdmitted: admittedProgress(input.ctx),
     onWaiting: (waiting) =>
-      recorder.progress(input.ctx.execId, {
-        status: waiting ? "waiting" : "running",
-        callCount: interpreter.callCount(input.ctx),
-      }),
+      Effect.suspend(() =>
+        recorder.progress(input.ctx.execId, {
+          status: waiting ? "waiting" : "running",
+          callCount: interpreter.callCount(input.ctx),
+        }),
+      ),
+  });
+
+  const admittedProgress = (ctx: ExecContext) =>
+    Effect.suspend(() =>
+      recorder.progress(ctx.execId, { status: "running", callCount: interpreter.callCount(ctx) }),
+    );
+
+  /**
+   * Gives a launched exec its item and watcher, or stops it when the item cannot be written: an
+   * exec without either is one Stop cannot reach. Runs uninterruptibly.
+   */
+  const adopt = Effect.fnUntraced(function* <A, R>(
+    input: LaunchExecInput<A, R>,
+    join: Effect.Effect<A, OniError>,
+    queued: boolean,
+  ) {
+    const { ctx } = input;
+    yield* recorder
+      .started({
+        threadId: ctx.threadId,
+        runId: ctx.runId,
+        execId: ctx.execId,
+        code: input.code,
+        queued,
+      })
+      .pipe(Effect.tapError(() => hub.stop(ctx.execId, "interrupted")));
+    // An admission between the launch and the item found nothing to update.
+    if (queued && (yield* hub.phase(ctx.execId)) === "running") yield* admittedProgress(ctx);
+    yield* forkWatcher(input, join);
   });
 
   const runBackground = Effect.fnUntraced(function* <A, R>(input: LaunchExecInput<A, R>) {
-    const join = yield* hub.launch(launchInput(input), input.exec);
-    const queued = (yield* hub.phase(input.ctx.execId)) === "queued";
-    yield* recorder.started({
-      threadId: input.ctx.threadId,
-      runId: input.ctx.runId,
-      execId: input.ctx.execId,
-      code: input.code,
-      queued,
-    });
-    yield* forkWatcher(input, join);
+    const queued = yield* Effect.uninterruptible(
+      Effect.gen(function* () {
+        const join = yield* hub.launch(launchInput(input), input.exec);
+        const queued = (yield* hub.phase(input.ctx.execId)) === "queued";
+        yield* adopt(input, join, queued);
+        return queued;
+      }),
+    );
     return answered<R>({
       ok: true,
       execId: input.ctx.execId,
@@ -177,7 +206,6 @@ const make = Effect.gen(function* () {
 
   const runForeground = Effect.fnUntraced(function* <A, R>(input: LaunchExecInput<A, R>) {
     const { ctx } = input;
-    const join = yield* hub.launch(launchInput(input), input.exec);
     const watchdog = Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
       const at = input.foregroundDeadline - DETACH_BEFORE_DEADLINE_MS;
@@ -188,36 +216,40 @@ const make = Effect.gen(function* () {
     const detachRequested = hub
       .detachRequested(ctx.execId)
       .pipe(Effect.map((waitingOn) => ({ _tag: "Detached", waitingOn }) as const));
-    const joined = join.pipe(
-      Effect.exit,
-      Effect.map((exit) => ({ _tag: "Joined", exit }) as const),
-    );
-    // A request that closes interrupts this fiber; the onInterrupt then stops a still-foreground exec.
-    const first = yield* Effect.raceAll([joined, detachRequested, watchdog]).pipe(
-      Effect.onInterrupt(() =>
-        ctx.isBackground() ? Effect.void : hub.stop(ctx.execId, "interrupted"),
-      ),
+    const first = yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const join = yield* hub.launch(launchInput(input), input.exec);
+        const joined = join.pipe(
+          Effect.exit,
+          Effect.map((exit) => ({ _tag: "Joined", exit }) as const),
+        );
+        // Once detached the exec belongs to no request: its item and watcher must exist either way.
+        const finishDetach = runner
+          .extendDeadline(ctx.execId, input.arrivedAt + BACKGROUND_WALL_MS)
+          .pipe(
+            Effect.andThen(adopt(input, join, false)),
+            Effect.ensuring(hub.completeDetach(ctx.execId)),
+          );
+        const raced = yield* restore(Effect.raceAll([joined, detachRequested, watchdog])).pipe(
+          Effect.exit,
+        );
+        if (Exit.isSuccess(raced)) {
+          if (raced.value._tag === "Detached") yield* finishDetach;
+          return raced.value;
+        }
+        // A request that closes interrupts this fiber: a foreground exec stops with it, one a
+        // detach already moved to the background keeps running as one.
+        yield* ctx.isBackground()
+          ? Effect.ignore(finishDetach)
+          : hub.stop(ctx.execId, "interrupted").pipe(Effect.andThen(input.discard ?? Effect.void));
+        return yield* Effect.failCause(raced.cause);
+      }),
     );
     if (first._tag === "Joined") {
       const reply = yield* input.reply(first.exit);
       yield* hub.recordResult(ctx.execId, input.envelopeOf(reply));
       return { _tag: "Replied", reply } satisfies LaunchOutcome<R>;
     }
-    // Once detached the exec belongs to no request: its item and watcher must exist either way.
-    yield* Effect.uninterruptible(
-      Effect.gen(function* () {
-        yield* runner.extendDeadline(ctx.execId, input.arrivedAt + BACKGROUND_WALL_MS);
-        yield* recorder.started({
-          threadId: ctx.threadId,
-          runId: ctx.runId,
-          execId: ctx.execId,
-          code: input.code,
-          queued: false,
-        });
-        yield* forkWatcher(input, join);
-        yield* hub.completeDetach(ctx.execId);
-      }),
-    );
     return answered<R>({
       ok: true,
       execId: ctx.execId,

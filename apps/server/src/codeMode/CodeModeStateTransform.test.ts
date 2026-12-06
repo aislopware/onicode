@@ -127,6 +127,30 @@ describe("CodeModeStateTransform.scan", () => {
     assert.include(result.declarations[0]!.source, "xs: number[]");
   });
 
+  it("reports a declaration that reads an import as not saved, with those that call it", () => {
+    const result = scan(
+      [
+        'import { parse } from "yaml";',
+        'import { helper, other as o } from "oni:thread";',
+        "function viaPackage() { return parse('a: 1'); }",
+        "function viaAlias() { return o(); }",
+        "function caller() { return viaPackage(); }",
+        "function saved() { return helper(); }",
+        "saved();",
+      ].join("\n"),
+    );
+    if (isOniError(result)) assert.fail(result.message);
+    assert.deepEqual(
+      result.declarations.map((declaration) => declaration.name),
+      ["saved"],
+    );
+    assert.deepEqual(result.notPersisted, {
+      viaPackage: "uses_import",
+      viaAlias: "uses_import",
+      caller: "uses_import",
+    });
+  });
+
   it("refuses imports the sandbox cannot serve", () => {
     const cases = [
       [`import { bind } from "${CAPTURE_MODULE}";\nbind("x", () => 1);`, "manifest_rejected"],
@@ -183,6 +207,21 @@ describe("CodeModeStateTransform.build", () => {
     assert.strictEqual(run.returned, 5);
     assert.deepEqual(run.values, { rows: [4, 5] });
     assert.deepEqual(run.leaked, ["undefined", "undefined"]);
+  });
+
+  it("type-checks a versioned import under the package's name; the VM keeps the version", () => {
+    const code = [
+      'import { parse } from "yaml@2.9.1";',
+      "import { x } from '@scope/pkg@^2/sub';",
+      'const s = "yaml@2.9.1";',
+      "parse(s) + x;",
+    ].join("\n");
+    const out = built(build({ code, hydratedNames: [], declarations: [] }));
+    assert.include(out.check, 'import { parse } from "yaml";');
+    assert.include(out.check, "import { x } from '@scope/pkg/sub';");
+    assert.include(out.check, 'const s = "yaml@2.9.1";');
+    assert.include(out.vm, 'from "yaml@2.9.1"');
+    assert.include(out.vm, 'from "@scope/pkg@^2/sub"');
   });
 
   it("records each overwrite of a top-level or hydrated binding with its user position", async () => {

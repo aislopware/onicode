@@ -167,6 +167,23 @@ describe.each(runners)("CodeModeVmRunner state mode (%s)", (name, layer) => {
       assert.deepEqual(summary(captures[0]).history, [["done", 1, 2, 1]]);
     }).pipe(provide));
 
+  test("a loop keeps only the first and last value its assignments replaced", () =>
+    Effect.gen(function* () {
+      const out = built(
+        "let t = 0;\nfor (let i = 1; i <= 1000; i++) t += i;\nlet u = 1;\nu = 2;\nt",
+      );
+      const { captures } = yield* runBuilt(out);
+      assert.deepEqual(summary(captures[0]), {
+        finals: { t: 500_500, u: 2 },
+        history: [
+          ["t", 0, 2, 33],
+          ["t", 499_500, 2, 33],
+          ["u", 1, 4, 1],
+        ],
+        notPersisted: {},
+      });
+    }).pipe(provide));
+
   test("captures after a CPU interrupt", () =>
     Effect.gen(function* () {
       const out = built("let spins = 7;\nfor (;;) {}");
@@ -230,3 +247,17 @@ describe.each(runners)("CodeModeVmRunner state mode (%s)", (name, layer) => {
       assert.lengthOf(captures, 0);
     }).pipe(provide));
 });
+
+it.effect("each saved value counts a file's worth toward the capture budget", () =>
+  Effect.gen(function* () {
+    const names = Array.from({ length: 20_000 }, (_, index) => `v${index}`);
+    const out = built(`${names.map((name, index) => `const ${name} = ${index};`).join("\n")}\n0`);
+    const { captures } = yield* runBuilt(out);
+    const { finals, notPersisted } = summary(captures[0]);
+    // 64 MiB of capture at 4 KiB a value, less the values' own text.
+    assert.isAbove(Object.keys(finals).length, 16_000);
+    assert.isBelow(Object.keys(finals).length, 16_384);
+    assert.strictEqual(Object.keys(finals).length + Object.keys(notPersisted).length, 20_000);
+    assert.strictEqual(notPersisted.v19999, "too_large");
+  }).pipe(Effect.provide(runners[0][1].pipe(Layer.provide(NodeServices.layer)))),
+);

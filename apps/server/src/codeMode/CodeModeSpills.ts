@@ -102,6 +102,11 @@ export class CodeModeSpills extends Context.Service<
   {
     readonly admit: typeof admitReply;
     readonly spill: (owner: SpillOwner, value: unknown) => Effect.Effect<RunCodeSpill, OniError>;
+    /**
+     * A fresh path in the thread's spill dir for a file the caller writes itself, such as a body
+     * streamed there; the next `spill` counts it toward the quota.
+     */
+    readonly reserve: (owner: SpillOwner, suffix: string) => Effect.Effect<string, OniError>;
     /** Reads a file; a purged spill fails `not_found { spill_purged }`, so every oni.fs read goes here. */
     readonly read: (
       threadId: ThreadId,
@@ -156,12 +161,25 @@ const make = Effect.gen(function* () {
     }
   });
 
+  // The counter leads the name, so spills written in the same millisecond still age in order.
+  const nextBase = (owner: SpillOwner) => {
+    counter += 1;
+    return `${String(counter).padStart(10, "0")}-${owner.execId}`;
+  };
+
+  const reserve = Effect.fn("CodeModeSpills.reserve")(function* (
+    owner: SpillOwner,
+    suffix: string,
+  ) {
+    const dir = dirOf(owner.threadId);
+    yield* fs.makeDirectory(dir, { recursive: true });
+    return path.join(dir, `${nextBase(owner)}.${suffix}`);
+  }, Effect.mapError(writeFailed));
+
   const spill = Effect.fn("CodeModeSpills.spill")(
     function* (owner: SpillOwner, value: unknown) {
       const dir = dirOf(owner.threadId);
-      counter += 1;
-      // The counter leads the name, so spills written in the same millisecond still age in order.
-      const plan = spillFiles(value, `${String(counter).padStart(10, "0")}-${owner.execId}`);
+      const plan = spillFiles(value, nextBase(owner));
       yield* fs.makeDirectory(dir, { recursive: true });
       let bytes = 0;
       for (const [name, data] of plan.files) {
@@ -195,6 +213,7 @@ const make = Effect.gen(function* () {
   return CodeModeSpills.of({
     admit: admitReply,
     spill,
+    reserve,
     read: Effect.fn("CodeModeSpills.read")(function* (_threadId, target, input) {
       return yield* whenPresent(target, "oni.fs.read", readFileSlice(target, input));
     }),

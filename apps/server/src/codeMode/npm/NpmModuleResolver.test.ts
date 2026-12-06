@@ -3,6 +3,7 @@ import { assert, describe, expect, it } from "@effect/vitest";
 import { OniError } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -12,7 +13,11 @@ import * as TestClock from "effect/testing/TestClock";
 import { ServerConfig } from "../../config.ts";
 import * as ServerConfigModule from "../../config.ts";
 import * as SafeHttpFetch from "../SafeHttpFetch.ts";
-import { fakeRegistry, type FakeVersion } from "./npmRegistry.testFixtures.ts";
+import {
+  fakeRegistry,
+  type FakeRegistryOptions,
+  type FakeVersion,
+} from "./npmRegistry.testFixtures.ts";
 import * as NpmModuleResolver from "./NpmModuleResolver.ts";
 
 const NOW = Date.parse("2026-12-05T12:00:00.000Z");
@@ -27,8 +32,9 @@ const module = (text: string): FakeVersion["files"] => [
 const withRegistry = (
   packages: Parameters<typeof fakeRegistry>[1],
   latest?: Parameters<typeof fakeRegistry>[2],
+  options?: FakeRegistryOptions,
 ) => {
-  const registry = fakeRegistry(NOW, packages, latest);
+  const registry = fakeRegistry(NOW, packages, latest, options);
   const safeLayer = Layer.succeed(
     SafeHttpFetch.SafeHttpFetch,
     SafeHttpFetch.make({
@@ -59,6 +65,12 @@ const resolveWith = (
   }).pipe(Effect.provide(setup.layer));
 
 const isOniError = Schema.is(OniError);
+
+const errorOf = <A, E>(exit: Exit.Exit<A, E>) => {
+  if (Exit.isSuccess(exit)) return undefined;
+  const failure = exit.cause.reasons.find((reason) => reason._tag === "Fail");
+  return failure?._tag === "Fail" && isOniError(failure.error) ? failure.error : undefined;
+};
 
 const reasonOf = <A, E>(exit: Exit.Exit<A, E>) => {
   if (Exit.isSuccess(exit)) return "success";
@@ -150,6 +162,95 @@ describe("NpmModuleResolver.resolve", () => {
     }),
   );
 
+  it.effect.each([["gamma#/../../../../escaped"], ["a/../../b"], ["Gamma"], ["@x"]] as const)(
+    "refuses the dependency name %s before fetching it",
+    ([dependency]) =>
+      Effect.gen(function* () {
+        const setup = withRegistry({
+          beta: [
+            {
+              version: "2.0.0",
+              ageMs: 5 * DAY,
+              dependencies: { [dependency]: "^3.0.0" },
+              files: module("export {};"),
+            },
+          ],
+          gamma: [{ version: "3.0.0", ageMs: 9 * DAY, files: module("export const g = 3;") }],
+          b: [{ version: "3.0.0", ageMs: 9 * DAY, files: module("export const b = 3;") }],
+        });
+        const exit = yield* Effect.exit(resolveWith(setup, ["beta"]));
+        expect(reasonOf(exit)).toBe("package_unavailable");
+        expect(setup.registry.served).toEqual(["https://registry.npmjs.org/beta"]);
+      }),
+  );
+
+  it.effect("refuses a packument that names another package", () =>
+    Effect.gen(function* () {
+      const setup = withRegistry(
+        { alpha: [{ version: "1.0.0", ageMs: 3 * DAY, files: module("export {};") }] },
+        {},
+        { documentNames: { alpha: "other" } },
+      );
+      expect(reasonOf(yield* Effect.exit(resolveWith(setup, ["alpha"])))).toBe(
+        "package_unavailable",
+      );
+    }),
+  );
+
+  it.effect("refuses a locked version whose integrity changed on the registry", () =>
+    Effect.gen(function* () {
+      const setup = withRegistry(versions("alpha"));
+      const first = yield* resolveWith(setup, ["alpha"]);
+      const lock = first.packages.map((entry) => ({ ...entry, integrity: "sha512-b2xk" }));
+      const error = errorOf(yield* Effect.exit(resolveWith(setup, ["alpha"], lock)));
+      expect([error?.reason, (error?.data as { why?: string } | undefined)?.why]).toEqual([
+        "package_unavailable",
+        "integrity_changed",
+      ]);
+    }),
+  );
+
+  it.effect("never counts a version without a readable publish time as a day old", () =>
+    Effect.gen(function* () {
+      const setup = withRegistry({
+        alpha: [
+          { version: "1.0.0", ageMs: 3 * DAY, published: "soon", files: module("export {};") },
+        ],
+      });
+      expect(reasonOf(yield* Effect.exit(resolveWith(setup, ["alpha"])))).toBe(
+        "package_unavailable",
+      );
+    }),
+  );
+
+  it.effect("names both ranges when an exact pin and a dependency's range disagree", () =>
+    Effect.gen(function* () {
+      const setup = withRegistry({
+        beta: [
+          {
+            version: "2.0.0",
+            ageMs: 5 * DAY,
+            dependencies: { gamma: "^3.0.0" },
+            files: module("export {};"),
+          },
+        ],
+        gamma: [
+          { version: "3.0.0", ageMs: 9 * DAY, files: module("export const g = 3;") },
+          { version: "4.0.0", ageMs: 9 * DAY, files: module("export const g = 4;") },
+        ],
+      });
+      const error = errorOf(yield* Effect.exit(resolveWith(setup, ["beta", "gamma@4.0.0"])));
+      expect(error?.message).toContain("no single release satisfies (4.0.0, ^3.0.0)");
+    }),
+  );
+
+  it.effect("stops reading a registry answer once it passes its cap", () =>
+    Effect.gen(function* () {
+      const setup = withRegistry(versions("alpha"), {}, { endless: ["alpha"] });
+      expect(reasonOf(yield* Effect.exit(resolveWith(setup, ["alpha"])))).toBe("package_too_large");
+    }),
+  );
+
   it.effect("fails package_unavailable when no version is old enough", () =>
     Effect.gen(function* () {
       const setup = withRegistry({
@@ -210,6 +311,56 @@ describe("NpmModuleResolver.load", () => {
         expect(
           setup.registry.served.slice(servedBefore).filter((url) => url.endsWith(".tgz")),
         ).toEqual([]);
+      }).pipe(Effect.provide(setup.layer));
+    }),
+  );
+
+  it.effect("keeps a build in progress through another load's eviction", () =>
+    Effect.gen(function* () {
+      const reached = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const setup = withRegistry(
+        {
+          one: [{ version: "1.0.0", ageMs: 5 * DAY, files: module("export const one = 1;") }],
+          two: [
+            {
+              version: "1.0.0",
+              ageMs: 5 * DAY,
+              dependencies: { one: "^1.0.0" },
+              files: module('import { one } from "one"; export const two = one + 1;'),
+            },
+          ],
+          solo: [{ version: "1.0.0", ageMs: 5 * DAY, files: module("export const s = 1;") }],
+        },
+        {},
+        {
+          hold: (url) => {
+            if (!url.endsWith("/two-1.0.0.tgz")) return undefined;
+            reached.resolve();
+            return release.promise;
+          },
+        },
+      );
+      yield* Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const config = yield* ServerConfig;
+        // "one" is unpacked into the build folder; "two" waits on its tarball.
+        const building = yield* Effect.forkChild(loadWith(setup, ["two"]));
+        yield* Effect.promise(() => reached.promise);
+        // An older cache entry puts the cache over its 512 MiB, without the disk space.
+        const old = path.join(config.providerStatusCacheDir, "code-mode-npm", "old");
+        yield* fs.makeDirectory(old, { recursive: true });
+        yield* fs.writeFileString(path.join(old, "manifest.json"), "{}");
+        yield* fs.writeFileString(path.join(old, "big"), "");
+        yield* fs.truncate(path.join(old, "big"), 600 * 1024 * 1024);
+
+        yield* loadWith(setup, ["solo"]);
+        release.resolve();
+        const loaded = yield* Fiber.join(building);
+
+        expect(Object.keys(loaded.modules)).toEqual(["two"]);
+        expect(yield* fs.exists(old)).toBe(false);
       }).pipe(Effect.provide(setup.layer));
     }),
   );

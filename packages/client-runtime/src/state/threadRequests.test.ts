@@ -282,6 +282,13 @@ describe("a push hooks approval", () => {
     ]);
   });
 
+  it("names the exec saved values come from by its place in the thread when the server knows it", () => {
+    const hydrated = { from: ExecId.make("exec-7"), names: ["rows"], declarations: [] };
+    expect(
+      codeModeCardNotes({ ...codeMode, hydrated: { ...hydrated, fromOrdinal: 3 } })[0]?.detail,
+    ).toBe("from #3");
+  });
+
   it("collapses a script past twenty lines until expanded", () => {
     const lines = Array.from({ length: 21 }, (_, index) => `line ${index + 1}`);
     expect(codeModeScriptPreview(lines.slice(0, 20).join("\n"), false).hiddenLines).toBe(0);

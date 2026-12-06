@@ -29,6 +29,8 @@ describe("readNpmTarball", () => {
     ["symlink", { path: "l", type: "symlink", target: "/etc/passwd" }, "Link"],
     ["hardlink", { path: "l", type: "hardlink", target: "package/a" }, "Link"],
     ["traversal", { path: "../../escape.js", text: "x" }, "UnsafePath"],
+    ["negative pax size", { path: "d", type: "pax-dir", paxSize: "-1536" }, "Corrupt"],
+    ["signed pax size", { path: "d", type: "pax-dir", paxSize: "+0" }, "Corrupt"],
   ] as const)("refuses a %s", (_, entry, tag) => {
     expect(readNpmTarball(npmTarball([entry]))._tag).toBe(tag);
   });

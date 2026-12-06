@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeModule from "node:module";
 
 import { oniError, OniError } from "@onicode/contracts";
+import * as KeyedLock from "@onicode/shared/KeyedLock";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -27,6 +28,7 @@ const requireExternal = NodeModule.createRequire(import.meta.url);
 const NPM_MIN_AGE_MS = 24 * 60 * 60 * 1000;
 const NPM_MAX_CLOSURE = 200;
 const NPM_RESOLVE_BUDGET_MS = 20_000;
+const NPM_LOAD_BUDGET_MS = 60_000;
 const NPM_BUNDLE_MAX_BYTES = 4 * 1024 * 1024;
 const NPM_TYPES_MAX_BYTES = 4 * 1024 * 1024;
 const NPM_CACHE_MAX_BYTES = 512 * 1024 * 1024;
@@ -77,6 +79,14 @@ const isNodeBuiltin = (source: string) =>
   source.startsWith("node:") || NODE_BUILTINS.has(source.split("/")[0]!);
 
 const NAME_PART = /^[a-z0-9][a-z0-9._~-]*$/;
+
+/** `name` or `@scope/name`: the names the registry serves and `node_modules/` holds. */
+const isNpmName = (name: string) => {
+  const parts = name.startsWith("@") ? name.slice(1).split("/") : [name];
+  return (
+    parts.length === (name.startsWith("@") ? 2 : 1) && parts.every((part) => NAME_PART.test(part))
+  );
+};
 
 const unavailable = (message: string, data?: Record<string, unknown>) =>
   oniError("unavailable", message, { reason: "package_unavailable", tool: "import", data });
@@ -179,13 +189,14 @@ const factsFrom = (document: typeof Packument.Type): PackageFacts => {
         ([peer]) => optionalPeers[peer]?.optional !== true,
       ),
     );
-    const published = document.time?.[version];
+    const published = Date.parse(document.time?.[version] ?? "");
     versions.set(version, {
       version,
       dependencies: { ...peers, ...entry.dependencies },
       tarball: entry.dist.tarball,
       integrity: entry.dist.integrity,
-      publishedAt: published === undefined ? undefined : Date.parse(published),
+      // An unreadable time is not a day old: NaN would pass every age check.
+      publishedAt: Number.isFinite(published) ? published : undefined,
     });
   }
   return { name: document.name, latest: document["dist-tags"]?.latest, versions };
@@ -205,7 +216,18 @@ const pickVersion = (
 ): VersionFacts | undefined => {
   const exact = ranges.find(isExactVersion);
   const candidates = [...facts.versions.values()].filter((entry) => {
-    if (exact !== undefined) return entry.version === Semver.clean(exact);
+    if (exact !== undefined) {
+      return (
+        entry.version === Semver.clean(exact) &&
+        ranges.every(
+          (range) =>
+            range === undefined ||
+            range === "*" ||
+            range === "latest" ||
+            Semver.satisfies(entry.version, range),
+        )
+      );
+    }
     if (entry.publishedAt === undefined || now - entry.publishedAt < NPM_MIN_AGE_MS) return false;
     const bare = ranges.every(
       (range) => range === undefined || range === "*" || range === "latest",
@@ -230,7 +252,8 @@ const sriMatches = (integrity: string, bytes: Uint8Array) => {
   return sha512.includes(actual);
 };
 
-const packumentUrl = (name: string) => `${NPM_REGISTRY_ORIGIN}/${name.replace("/", "%2f")}`;
+const packumentUrl = (name: string) =>
+  `${NPM_REGISTRY_ORIGIN}/${name.split("/").map(encodeURIComponent).join("%2f").replace(/^%40/, "@")}`;
 
 const closureKey = (packages: ReadonlyArray<NpmPackage>, imports: ReadonlyArray<string>) =>
   sha256Hex(
@@ -293,21 +316,25 @@ const make = Effect.gen(function* () {
   const client = safe.httpClient("npm");
   const cacheRoot = path.join(config.providerStatusCacheDir, "code-mode-npm");
   const metadata = new Map<string, { readonly at: number; readonly facts: PackageFacts }>();
+  // One build per closure at a time; evict passes over the folders being built.
+  const builds = yield* KeyedLock.make<string>();
+  const building = new Set<string>();
 
+  /** The body, or `undefined` once it passes `max`: reading stops there. */
   const readBounded = (response: HttpClientResponse.HttpClientResponse, max: number) =>
-    response.stream.pipe(
-      Stream.runFold(
-        () => ({ chunks: [] as Array<Uint8Array>, bytes: 0 }),
-        (state, chunk) => {
-          state.bytes += chunk.byteLength;
-          if (state.bytes <= max) state.chunks.push(chunk);
-          return state;
-        },
-      ),
-      Effect.map((state) =>
-        state.bytes > max ? undefined : new Uint8Array(Buffer.concat(state.chunks)),
-      ),
-    );
+    Effect.suspend(() => {
+      const chunks: Array<Uint8Array> = [];
+      let bytes = 0;
+      return response.stream.pipe(
+        Stream.takeUntil((chunk) => {
+          bytes += chunk.byteLength;
+          if (bytes <= max) chunks.push(chunk);
+          return bytes > max;
+        }),
+        Stream.runDrain,
+        Effect.map(() => (bytes > max ? undefined : new Uint8Array(Buffer.concat(chunks)))),
+      );
+    });
 
   const download = Effect.fn("NpmModuleResolver.download")(function* (url: string, max: number) {
     const response = yield* client.get(url, { headers: { accept: "application/json" } });
@@ -327,6 +354,11 @@ const make = Effect.gen(function* () {
     const document = yield* decodePackument(new TextDecoder().decode(bytes)).pipe(
       Effect.mapError(() => unavailable(`The registry's answer for ${name} is unreadable.`)),
     );
+    if (document.name !== name) {
+      return yield* unavailable(`The registry answered ${document.name} for ${name}.`, {
+        package: name,
+      });
+    }
     const facts = factsFrom(document);
     metadata.delete(name);
     metadata.set(name, { at: now, facts });
@@ -339,7 +371,7 @@ const make = Effect.gen(function* () {
     roots: ReadonlyArray<NpmSpecifier>,
   ) {
     const now = yield* Clock.currentTimeMillis;
-    const locked = new Map(lock.map((entry) => [entry.name, entry.version]));
+    const locked = new Map(lock.map((entry) => [entry.name, entry]));
     // Names whose ranges disagreed in an earlier round: picked against every range seen.
     const forced = new Map<string, string>();
     for (let round = 0; round < 8; round++) {
@@ -368,7 +400,7 @@ const make = Effect.gen(function* () {
           continue;
         }
         const facts = yield* packageFacts(name);
-        const pinned = forced.get(name) ?? locked.get(name);
+        const pinned = forced.get(name) ?? locked.get(name)?.version;
         const fromPin =
           pinned === undefined
             ? undefined
@@ -379,6 +411,17 @@ const make = Effect.gen(function* () {
                     : Semver.satisfies(pinned, range)))
               ? facts.versions.get(pinned)
               : undefined;
+        const lockedEntry = locked.get(name);
+        if (
+          fromPin !== undefined &&
+          lockedEntry?.version === fromPin.version &&
+          fromPin.integrity !== lockedEntry.integrity
+        ) {
+          return yield* unavailable(
+            `${name}@${fromPin.version} on the registry no longer matches the thread's lock.`,
+            { package: name, why: "integrity_changed" },
+          );
+        }
         const version = fromPin ?? pickVersion(facts, [range], now);
         if (version === undefined) {
           return yield* unavailable(
@@ -391,6 +434,13 @@ const make = Effect.gen(function* () {
           return yield* tooLarge(`The packages need more than ${NPM_MAX_CLOSURE} dependencies.`);
         }
         for (const [dependency, dependencyRange] of Object.entries(version.dependencies)) {
+          // A dependency's name becomes a registry URL and a folder: only real names go on.
+          if (!isNpmName(dependency)) {
+            return yield* unavailable(
+              `${name}@${version.version} depends on "${dependency}", which is not an npm package name.`,
+              { package: name, dependency },
+            );
+          }
           queue.push([dependency, dependencyRange]);
         }
       }
@@ -549,7 +599,8 @@ const make = Effect.gen(function* () {
         if (source.startsWith("\0")) return null;
         const resolved = await this.resolve(source, importer, { ...options, skipSelf: true });
         if (resolved !== null && !resolved.external) {
-          if (!resolved.id.startsWith(`${root}/`)) {
+          const relative = path.relative(root, resolved.id);
+          if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) {
             refusal ??= unavailable(`"${source}" resolved outside the package closure.`);
             throw new Error(refusal.message);
           }
@@ -612,7 +663,8 @@ const make = Effect.gen(function* () {
 
   const evict = Effect.fn("NpmModuleResolver.evict")(function* () {
     const names = yield* fs.readDirectory(cacheRoot).pipe(Effect.orElseSucceed(() => []));
-    const entries = yield* Effect.forEach(names, (name) =>
+    const done = names.filter((name) => !building.has(path.join(cacheRoot, name)));
+    const entries = yield* Effect.forEach(done, (name) =>
       Effect.gen(function* () {
         const dir = path.join(cacheRoot, name);
         const info = yield* fs.stat(path.join(dir, "manifest.json")).pipe(Effect.option);
@@ -634,7 +686,12 @@ const make = Effect.gen(function* () {
     dir: string,
   ) {
     const work = `${dir}.tmp-${process.pid}-${++buildSequence}`;
-    yield* Effect.addFinalizer(() => fs.remove(work, { recursive: true }).pipe(Effect.ignore));
+    building.add(work);
+    yield* Effect.addFinalizer(() =>
+      fs
+        .remove(work, { recursive: true })
+        .pipe(Effect.ignore, Effect.ensuring(Effect.sync(() => building.delete(work)))),
+    );
     const types: Array<{ path: string; text: string }> = [];
     const typed = new Set<string>();
     let typeBytes = 0;
@@ -642,8 +699,15 @@ const make = Effect.gen(function* () {
       const tarball = resolution.tarballs[`${entry.name}@${entry.version}`];
       if (tarball === undefined) return yield* unavailable(`No tarball for ${entry.name}.`);
       const files = yield* unpack(entry, tarball);
+      const packageRoot = path.join(work, "node_modules", entry.name);
       for (const file of files) {
-        const target = path.join(work, "node_modules", entry.name, file.path);
+        const target = path.join(packageRoot, file.path);
+        const relative = path.relative(packageRoot, target);
+        if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) {
+          return yield* unavailable(`${entry.name} has a file outside its folder (${file.path}).`, {
+            package: entry.name,
+          });
+        }
         yield* fs.makeDirectory(path.dirname(target), { recursive: true });
         yield* fs.writeFile(target, file.bytes);
       }
@@ -679,20 +743,36 @@ const make = Effect.gen(function* () {
       );
       const dir = path.join(cacheRoot, key);
       const manifestPath = path.join(dir, "manifest.json");
-      const cached = yield* fs.readFileString(manifestPath).pipe(
-        Effect.map(decodeManifest),
-        Effect.orElseSucceed(() => ({ _tag: "None" }) as const),
-      );
-      if (cached._tag === "Some") {
+      const cachedManifest = Effect.gen(function* () {
+        const cached = yield* fs.readFileString(manifestPath).pipe(
+          Effect.map(decodeManifest),
+          Effect.orElseSucceed(() => ({ _tag: "None" }) as const),
+        );
+        if (cached._tag === "None") return undefined;
         const seconds = (yield* Clock.currentTimeMillis) / 1000;
         yield* fs.utimes(manifestPath, seconds, seconds).pipe(Effect.ignore);
         return cached.value satisfies NpmLoaded;
-      }
-      yield* fs.makeDirectory(cacheRoot, { recursive: true });
-      const manifest = yield* build(resolution, dir);
+      });
+      const hit = yield* cachedManifest;
+      if (hit !== undefined) return hit;
+      // A second load of the same closure waits for the first build, then reads its result.
+      const manifest = yield* builds.withLock(
+        key,
+        Effect.gen(function* () {
+          const built = yield* cachedManifest;
+          if (built !== undefined) return built;
+          yield* fs.makeDirectory(cacheRoot, { recursive: true });
+          return yield* build(resolution, dir);
+        }),
+      );
       yield* evict();
       return manifest satisfies NpmLoaded;
     },
+    (effect) =>
+      Effect.timeoutOrElse(effect, {
+        duration: NPM_LOAD_BUDGET_MS,
+        orElse: () => Effect.fail(unavailable("Preparing the npm packages took longer than 60 s.")),
+      }),
     Effect.mapError((error) =>
       isOniError(error)
         ? error

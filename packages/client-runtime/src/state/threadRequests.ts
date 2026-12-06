@@ -436,9 +436,16 @@ export function codeModeCardNotes(
             ...(from === undefined
               ? {}
               : {
-                  detail: resolve(
-                    msg({ context: "where saved values come from" })`from ${{ exec: from }}`,
-                  ),
+                  detail:
+                    hydrated?.fromOrdinal === undefined
+                      ? resolve(
+                          msg({ context: "where saved values come from" })`from ${{ exec: from }}`,
+                        )
+                      : resolve(
+                          msg({
+                            context: "where saved values come from: the nth script of the thread",
+                          })`from #${{ ordinal: hydrated.fromOrdinal }}`,
+                        ),
                 }),
           },
         ]),

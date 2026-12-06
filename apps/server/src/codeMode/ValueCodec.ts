@@ -4,7 +4,7 @@
  * Source text, like `codeModeWorker.ts`; `$t`-tagged JSON, containers seen before as `ref`.
  */
 export const valueCodecSource = String.raw`
-const VALUE_CODEC_INTRINSICS = "(() => { const d = Object.getOwnPropertyDescriptor, ta = Object.getPrototypeOf(Uint8Array.prototype); return { mapForEach: Map.prototype.forEach, setForEach: Set.prototype.forEach, mapSet: Map.prototype.set, setAdd: Set.prototype.add, getTime: Date.prototype.getTime, reSource: d(RegExp.prototype, 'source').get, reFlags: d(RegExp.prototype, 'flags').get, taBuffer: d(ta, 'buffer').get, taOffset: d(ta, 'byteOffset').get, taLength: d(ta, 'byteLength').get, Map, Set, Date, RegExp, errors: { Error, TypeError, RangeError, SyntaxError, ReferenceError, EvalError, URIError }, typed: { Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array, Float32Array, Float64Array, BigInt64Array, BigUint64Array } }; })()";
+const VALUE_CODEC_INTRINSICS = "(() => { const d = Object.getOwnPropertyDescriptor, ta = Object.getPrototypeOf(Uint8Array.prototype); return { mapForEach: Map.prototype.forEach, setForEach: Set.prototype.forEach, mapSet: Map.prototype.set, setAdd: Set.prototype.add, getTime: Date.prototype.getTime, reSource: d(RegExp.prototype, 'source').get, reFlags: d(RegExp.prototype, 'flags').get, taBuffer: d(ta, 'buffer').get, taOffset: d(ta, 'byteOffset').get, taLength: d(ta, 'byteLength').get, Map, Set, Date, RegExp, errors: { Error, TypeError, RangeError, SyntaxError, ReferenceError, EvalError, URIError }, errorProtos: { Error: Error.prototype, TypeError: TypeError.prototype, RangeError: RangeError.prototype, SyntaxError: SyntaxError.prototype, ReferenceError: ReferenceError.prototype, EvalError: EvalError.prototype, URIError: URIError.prototype }, typed: { Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array, Float32Array, Float64Array, BigInt64Array, BigUint64Array } }; })()";
 const VALUE_CODEC_ERRORS = ["Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError", "EvalError", "URIError"];
 const VALUE_CODEC_TYPED = ["Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array"];
 const VALUE_CODEC_B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -42,18 +42,20 @@ const captureValueCodecIntrinsics = (vm, evaluated) => {
   const take = (name) => handle.getProp(name);
   const group = (key, names) => {
     const groupHandle = handle.getProp(key);
-    const out = {};
+    // Null-prototype, so a saved name such as "toString" never reaches Object.prototype.
+    const out = Object.create(null);
     for (const name of names) out[name] = groupHandle.getProp(name);
     groupHandle.dispose();
     return out;
   };
   const typed = group("typed", VALUE_CODEC_TYPED);
   const errors = group("errors", VALUE_CODEC_ERRORS);
+  const errorProtos = group("errorProtos", VALUE_CODEC_ERRORS);
   const intrinsics = {
     mapForEach: take("mapForEach"), setForEach: take("setForEach"), mapSet: take("mapSet"), setAdd: take("setAdd"),
     getTime: take("getTime"), reSource: take("reSource"), reFlags: take("reFlags"),
     taBuffer: take("taBuffer"), taOffset: take("taOffset"), taLength: take("taLength"),
-    Map: take("Map"), Set: take("Set"), Date: take("Date"), RegExp: take("RegExp"), errors, typed,
+    Map: take("Map"), Set: take("Set"), Date: take("Date"), RegExp: take("RegExp"), errors, errorProtos, typed,
   };
   handle.dispose();
   return intrinsics;
@@ -71,16 +73,39 @@ const makeValueCodec = (vm, intrinsics) => {
     return vm.undefined;
   });
 
-  const encode = (root, maxBytes) => {
+  /** deadline: a performance.now() past which the walk gives up as "interrupted". */
+  const encode = (root, maxBytes, deadline) => {
     const seen = new Map();
     let bytes = 0;
     let containers = 0;
+    let steps = 0;
     const charge = (n) => {
       bytes += n;
       if (bytes > maxBytes) throw { codecFailure: "too_large" };
     };
     const fail = (reason) => {
       throw { codecFailure: reason };
+    };
+    // The walk calls into the VM but runs no guest code, so the VM's interrupt never stops it.
+    const tick = () => {
+      if (deadline !== undefined && (++steps & 255) === 0 && performance.now() > deadline) fail("interrupted");
+    };
+    /** The nearest built-in error class on the chain, read without running a getter or trap. */
+    const errorName = (h) => {
+      let current = h.getPrototypeOf();
+      try {
+        for (let depth = 0; depth < MAX_DEPTH && current.isObject && !current.isProxy; depth++) {
+          for (const name of VALUE_CODEC_ERRORS) {
+            if (current.identity === intrinsics.errorProtos[name].identity) return name;
+          }
+          const next = current.getPrototypeOf();
+          current.dispose();
+          current = next;
+        }
+        return "Error";
+      } finally {
+        current.dispose();
+      }
     };
     const ownData = (h, key) => {
       const descriptor = h.getOwnPropertyDescriptor(key);
@@ -104,9 +129,19 @@ const makeValueCodec = (vm, intrinsics) => {
     };
     const walk = (h, depth) => {
       if (depth > MAX_DEPTH) fail("too_deep");
-      if (h.isUndefined) return { $t: "u" };
-      if (h.isNull) return null;
-      if (h.isBool) return h.toBoolean();
+      tick();
+      if (h.isUndefined) {
+        charge(10);
+        return { $t: "u" };
+      }
+      if (h.isNull) {
+        charge(4);
+        return null;
+      }
+      if (h.isBool) {
+        charge(5);
+        return h.toBoolean();
+      }
       if (h.isNumber) {
         const n = h.toNumber();
         charge(8);
@@ -130,15 +165,34 @@ const makeValueCodec = (vm, intrinsics) => {
       if (h.isWeakMap || h.isWeakSet || h.isWeakRef) fail("weak");
       if (h.isDataView) fail("dataview");
       const identity = h.identity;
-      if (seen.has(identity)) return { $t: "ref", i: seen.get(identity) };
+      if (seen.has(identity)) {
+        charge(20);
+        return { $t: "ref", i: seen.get(identity) };
+      }
       seen.set(identity, containers++);
       charge(2);
       if (h.isArray) {
         const out = [];
         const length = h.length;
+        // A comma a slot, charged first: a length no budget covers fails before any walk.
+        charge(length);
+        // Holes are found among the own keys, so a sparse array costs no VM call per hole.
+        const present = new Set();
+        for (const key of h.getOwnPropertyKeys()) {
+          if (typeof key === "string") present.add(key);
+          else key.dispose();
+        }
         for (let i = 0; i < length; i++) {
-          const descriptor = ownData(h, String(i));
+          const index = String(i);
+          if (!present.has(index)) {
+            tick();
+            charge(10);
+            out.push({ $t: "u" });
+            continue;
+          }
+          const descriptor = ownData(h, index);
           if (descriptor === undefined) {
+            charge(10);
             out.push({ $t: "u" });
             continue;
           }
@@ -230,13 +284,15 @@ const makeValueCodec = (vm, intrinsics) => {
         }
       }
       if (h.isError) {
-        return { $t: "e", n: h.constructorName || "Error", v: out };
+        return { $t: "e", n: errorName(h), v: out };
       }
       return Object.prototype.hasOwnProperty.call(out, "$t") ? { $t: "o", v: out } : out;
     };
     try {
       const value = walk(root, 0);
       const text = JSON.stringify(value);
+      // Escapes and multi-byte characters can outgrow the walk's estimate.
+      if (Buffer.byteLength(text, "utf8") > maxBytes) fail("too_large");
       return { ok: true, text, type: typeName(root), preview: text.length <= 200 ? text : text.slice(0, 199) + "…" };
     } catch (error) {
       if (error && typeof error.codecFailure === "string") return { ok: false, reason: error.codecFailure };
@@ -323,7 +379,7 @@ const makeValueCodec = (vm, intrinsics) => {
           return buffer.dup();
         }
         case "ta": {
-          const ctor = intrinsics.typed[node.k] || intrinsics.typed.Uint8Array;
+          const ctor = Object.hasOwn(intrinsics.typed, node.k) ? intrinsics.typed[node.k] : intrinsics.typed.Uint8Array;
           const buffer = vm.newArrayBuffer(valueCodecUnbase64(node.v));
           const view = vm.construct(ctor, buffer);
           buffer.dispose();
@@ -332,7 +388,8 @@ const makeValueCodec = (vm, intrinsics) => {
         }
         case "e": {
           const message = vm.newString(typeof node.v.message === "string" ? node.v.message : "");
-          const error = vm.construct(intrinsics.errors[node.n] || intrinsics.errors.Error, message);
+          const ctor = Object.hasOwn(intrinsics.errors, node.n) ? intrinsics.errors[node.n] : intrinsics.errors.Error;
+          const error = vm.construct(ctor, message);
           message.dispose();
           created.push(error);
           for (const key of Object.keys(node.v)) define(error, key, build(node.v[key]));

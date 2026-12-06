@@ -4,6 +4,7 @@ import {
   type ExecId,
   MessageId,
   NodeId,
+  oniError,
   type OniError,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   type RunCodeEnvelope,
@@ -63,8 +64,8 @@ interface Recorded {
 export class CodeExecRecorder extends Context.Service<
   CodeExecRecorder,
   {
-    /** Creates the exec's `exec:` item in the run that launched it. */
-    readonly started: (input: CodeExecStart) => Effect.Effect<void>;
+    /** Creates the exec's `exec:` item in the run that launched it; fails when it could not. */
+    readonly started: (input: CodeExecStart) => Effect.Effect<void, OniError>;
     /** State changes at once; call-count refreshes at most every 30 s. */
     readonly progress: (
       execId: ExecId,
@@ -72,6 +73,8 @@ export class CodeExecRecorder extends Context.Service<
     ) => Effect.Effect<void>;
     /** Ends the item; a completed or failed exec wakes the thread, a cancelled one does not. */
     readonly ended: (execId: ExecId, end: CodeExecEnd) => Effect.Effect<void>;
+    /** Drops an exec whose item someone else ended or removed. */
+    readonly forget: (execId: ExecId) => Effect.Effect<void>;
   }
 >()("onicode/codeMode/CodeExecRecorder") {}
 
@@ -215,13 +218,17 @@ const make = Effect.gen(function* () {
               },
             }),
       })
-      .pipe(
-        Effect.asVoid,
+      .pipe(Effect.asVoid);
+  };
+
+  const logFailure =
+    (execId: ExecId) =>
+    <E>(effect: Effect.Effect<void, E>) =>
+      effect.pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("code exec record failed", { execId, cause }),
         ),
       );
-  };
 
   const activeOutput = (recorded: Recorded) => ({
     execId: recorded.start.execId,
@@ -244,7 +251,21 @@ const make = Effect.gen(function* () {
       writes: 0,
     };
     execs.set(input.execId, recorded);
-    yield* dispatch(recorded, { status: recorded.status, output: activeOutput(recorded) });
+    yield* dispatch(recorded, { status: recorded.status, output: activeOutput(recorded) }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.sync(() => execs.delete(input.execId)).pipe(
+          Effect.andThen(Effect.logWarning("code exec item could not be created", { cause })),
+          Effect.andThen(
+            Effect.fail(
+              oniError("internal", "The script's item could not be recorded, so it was stopped.", {
+                tool: "run_code",
+                data: { execId: input.execId },
+              }),
+            ),
+          ),
+        ),
+      ),
+    );
   });
 
   const progress = Effect.fn("CodeExecRecorder.progress")(function* (
@@ -264,7 +285,9 @@ const make = Effect.gen(function* () {
     if (update.status !== undefined) recorded.status = update.status;
     recorded.callCount = update.callCount;
     recorded.refreshedAt = now;
-    yield* dispatch(recorded, { status: recorded.status, output: activeOutput(recorded) });
+    yield* dispatch(recorded, { status: recorded.status, output: activeOutput(recorded) }).pipe(
+      logFailure(execId),
+    );
   });
 
   const ended = Effect.fn("CodeExecRecorder.ended")(function* (execId: ExecId, end: CodeExecEnd) {
@@ -280,7 +303,7 @@ const make = Effect.gen(function* () {
           callCount: end.callCount,
           startedAt: recorded.startedAt,
         },
-      });
+      }).pipe(logFailure(execId));
       return;
     }
     const now = yield* Clock.currentTimeMillis;
@@ -309,10 +332,17 @@ const make = Effect.gen(function* () {
         callCount: end.callCount,
       },
       wake,
-    });
+    }).pipe(logFailure(execId));
   });
 
-  return CodeExecRecorder.of({ started, progress, ended });
+  return CodeExecRecorder.of({
+    started,
+    progress,
+    ended,
+    forget: Effect.fn("CodeExecRecorder.forget")(function* (execId: ExecId) {
+      execs.delete(execId);
+    }),
+  });
 });
 
 export const layer = Layer.effect(CodeExecRecorder, make);

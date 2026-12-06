@@ -219,7 +219,7 @@ export const planThreadDeletion = Effect.fn("ThreadDeletion.planThreadDeletion")
     id: `effect:${command.commandId}:terminal.cleanup`,
     commandId: command.commandId,
     threadId: command.threadId,
-    request: { type: "terminal.cleanup" },
+    request: { type: "terminal.cleanup", threadDeleted: true },
   });
   effects.push({
     id: `effect:${command.commandId}:preview.cleanup`,

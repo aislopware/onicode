@@ -67,6 +67,8 @@ interface Setup {
   readonly runtimeMode?: "full-access" | "approval-required" | "auto";
   readonly liveMode?: string;
   readonly activeRun?: boolean;
+  /** A Stop ends the run while the script is type-checked. */
+  readonly stopDuringCheck?: boolean;
   readonly typeError?: OniError;
   readonly read?: Effect.Effect<unknown>;
   /** The hooks a push from each cwd would run; the thread pushes from `/workspace`. */
@@ -97,6 +99,7 @@ const setup = (options: Setup = {}) => {
         execRecords.push(end.status);
         yield* Deferred.succeed(ended, end);
       }),
+      forget: Effect.fn("test.forget")(function* () {}),
     }),
   );
   const ops = [
@@ -181,14 +184,18 @@ const setup = (options: Setup = {}) => {
     CodeModeGrants.layer,
   ).pipe(Layer.provideMerge(base));
   const runtimeMode = options.runtimeMode ?? "full-access";
+  let active = options.activeRun ?? true;
   const mocks = Layer.mergeAll(
     Layer.mock(ProjectionStoreV2)({
       getThreadShell: () =>
-        Effect.succeed({
-          activeRunId: (options.activeRun ?? true) ? RunId.make("run-1") : null,
-          archivedAt: null,
-          deletedAt: null,
-        } as never),
+        Effect.sync(
+          () =>
+            ({
+              activeRunId: active ? RunId.make("run-1") : null,
+              archivedAt: null,
+              deletedAt: null,
+            }) as never,
+        ),
       getThread: () => Effect.succeed({ modelSelection: {} } as never),
       getThreadRecords: () => Effect.succeed({ runs: [], messages: [] } as never),
     }),
@@ -216,10 +223,13 @@ const setup = (options: Setup = {}) => {
     }),
     Layer.mock(CodeModeTypeCheck.CodeModeTypeCheck)({
       check: () =>
-        Effect.andThen(
-          options.duringCheck?.current ?? Effect.void,
-          options.typeError === undefined ? Effect.void : Effect.fail(options.typeError),
-        ),
+        Effect.suspend(() => {
+          if (options.stopDuringCheck === true) active = false;
+          return Effect.andThen(
+            options.duringCheck?.current ?? Effect.void,
+            options.typeError === undefined ? Effect.void : Effect.fail(options.typeError),
+          );
+        }),
     }),
   );
   const layer = CodeModeService.layer.pipe(Layer.provideMerge(runtime), Layer.provideMerge(mocks));
@@ -475,6 +485,21 @@ describe("CodeModeService.run", () => {
       assert.strictEqual(stopped?.reason, "stopped");
     }),
   );
+
+  it.effect("a Stop while the script is prepared launches nothing", () => {
+    const { layer, execRecords } = setup({ stopDuringCheck: true });
+    return Effect.gen(function* () {
+      yield* putGrant(READ, "toolu_stopped", undefined, true);
+      const envelope = yield* CodeModeService.CodeModeService.use((service) =>
+        service.run({ code: READ, background: true }, scopeWith(), { toolUseId: "toolu_stopped" }),
+      ).pipe(Effect.map(envelopeOf));
+      assert.strictEqual(errorOf(envelope)?.reason, "stopped");
+      assert.isFalse(
+        yield* HubExecControl.HubExecControl.use((hub) => hub.hasActiveExec(testThreadId)),
+      );
+      assert.deepEqual(execRecords, []);
+    }).pipe(Effect.provide(layer));
+  });
 
   it.effect("a script the boundary rejects returns its error", () => {
     const { layer } = setup();

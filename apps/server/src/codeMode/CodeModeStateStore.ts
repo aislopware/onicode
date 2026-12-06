@@ -10,6 +10,7 @@ import {
   type RunId,
   type ThreadId,
 } from "@onicode/contracts";
+import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -34,6 +35,8 @@ import type { NpmPackage } from "./npm/NpmModuleResolver.ts";
 import { CodeModeServerAllows } from "./upstream/CodeModeServerAllows.ts";
 
 const STATE_THREAD_BLOB_BYTES = 256 * 1024 * 1024;
+// Rows per INSERT: 17 columns × 500 stays under SQLite's 32766 bound parameters.
+const INSERT_CHUNK_ROWS = 500;
 
 /** One value the worker captured, its bytes in `ValueCodec`'s encoding. */
 export interface CapturedValue {
@@ -100,6 +103,8 @@ export interface HydratedDeclaration {
 
 export interface Hydration {
   readonly base: StateBase;
+  /** The `from` exec's place among the thread's scripts that saved state, the first being 1. */
+  readonly fromOrdinal?: number | undefined;
   readonly values: ReadonlyArray<HydratedValue>;
   /** Dependencies before dependents. */
   readonly declarations: ReadonlyArray<HydratedDeclaration>;
@@ -198,11 +203,12 @@ export class CodeModeStateStore extends Context.Service<
       { readonly rows: ReadonlyArray<CallRow>; readonly nextCursor?: number },
       OniError
     >;
+    /** A recorded call's result, with the op that returned it. */
     readonly callResult: (
       threadId: ThreadId,
       execId: ExecId,
       seq: number,
-    ) => Effect.Effect<Uint8Array, OniError>;
+    ) => Effect.Effect<{ readonly op: string; readonly bytes: Uint8Array }, OniError>;
     readonly summary: (threadId: ThreadId) => Effect.Effect<ScriptStateSummary, OniError>;
     readonly clear: (threadId: ThreadId) => Effect.Effect<void, OniError>;
     /** Drops the rows, lock rows included, written under `runIds`. */
@@ -223,10 +229,15 @@ const zstdDecompress = NodeUtil.promisify(NodeZlib.zstdDecompress);
 const sha256Hex = (bytes: Uint8Array | string) =>
   NodeCrypto.createHash("sha256").update(bytes).digest("hex");
 
+class BlobCodecError extends Schema.TaggedError<BlobCodecError>()("BlobCodecError", {
+  cause: Schema.Defect(),
+}) {}
+
+/** Logs the store's own error; the script sees only what failed, never database or file text. */
 const storageFailure = (operation: string) => (cause: unknown) =>
-  oniError("internal", `Script state could not be ${operation}.`, {
-    data: { cause: cause instanceof Error ? cause.message : String(cause) },
-  });
+  Effect.logWarning(`Script state could not be ${operation}`, { cause }).pipe(
+    Effect.andThen(Effect.fail(oniError("internal", `Script state could not be ${operation}.`))),
+  );
 
 const evicted = (names: ReadonlyArray<string>) =>
   oniError(
@@ -352,7 +363,10 @@ const blobFiles = Effect.gen(function* () {
   ) {
     const file = fileOf(sha256);
     const compressed = new Uint8Array(
-      yield* Effect.tryPromise({ try: () => zstdCompress(raw), catch: storageFailure("saved") }),
+      yield* Effect.tryPromise({
+        try: () => zstdCompress(raw),
+        catch: (cause) => new BlobCodecError({ cause }),
+      }).pipe(Effect.catch(storageFailure("saved"))),
     );
     if (yield* fs.exists(file)) return compressed.length;
     yield* fs.makeDirectory(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -367,8 +381,8 @@ const blobFiles = Effect.gen(function* () {
     return new Uint8Array(
       yield* Effect.tryPromise({
         try: () => zstdDecompress(compressed),
-        catch: storageFailure("read"),
-      }),
+        catch: (cause) => new BlobCodecError({ cause }),
+      }).pipe(Effect.catch(storageFailure("read"))),
     );
   });
 
@@ -454,12 +468,16 @@ export const sweepOrphanBlobs = Effect.fn("CodeModeStateStore.sweepOrphanBlobs")
     );
     let removed = 0;
     let bytes = 0;
+    // Only what the store writes: two-hex-digit folders of files. Anything else is left alone.
     for (const prefix of yield* fs.readDirectory(blobs.root)) {
+      if (!/^[0-9a-f]{2}$/.test(prefix)) continue;
       const directory = path.join(blobs.root, prefix);
+      if ((yield* fs.stat(directory)).type !== "Directory") continue;
       for (const name of yield* fs.readDirectory(directory)) {
         if (referenced.has(name)) continue;
         const file = path.join(directory, name);
         const info = yield* fs.stat(file);
+        if (info.type !== "File") continue;
         yield* fs.remove(file, { force: true });
         removed += 1;
         bytes += Number(info.size);
@@ -569,6 +587,20 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
       )
     `.pipe(Effect.map(([row]) => row?.seq ?? undefined));
 
+  const execOrdinal = (threadId: ThreadId, execId: ExecId) =>
+    sql<{ readonly ordinal: number }>`
+      WITH firsts AS (
+        SELECT exec_id, MIN(commit_seq) AS first FROM (
+          SELECT exec_id, commit_seq FROM code_mode_values WHERE thread_id = ${threadId}
+          UNION ALL SELECT exec_id, commit_seq FROM code_mode_decls WHERE thread_id = ${threadId}
+          UNION ALL SELECT exec_id, commit_seq FROM code_mode_calls WHERE thread_id = ${threadId}
+          UNION ALL SELECT exec_id, commit_seq FROM code_mode_packages WHERE thread_id = ${threadId}
+        ) GROUP BY exec_id
+      )
+      SELECT COUNT(*) AS ordinal FROM firsts
+      WHERE first <= (SELECT first FROM firsts WHERE exec_id = ${execId})
+    `.pipe(Effect.map(([row]) => row?.ordinal ?? 0));
+
   const headValues = (threadId: ThreadId, names: ReadonlyArray<string>, atOrBelow: number) =>
     names.length === 0
       ? Effect.succeed(new Map<string, HeadValueRow>())
@@ -613,35 +645,36 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
 
   /**
    * Copies a run fork's source state up to the fork run: rows of that run and of earlier runs of
-   * the source not rolled back, commit order kept. Once per thread, even after a later clear.
+   * the source not rolled back, commit order kept. Once per thread; a clear before it counts as it.
    */
   const copyFork = Effect.fn("CodeModeStateStore.copyFork")(function* (threadId: ThreadId) {
-    const [fork] = yield* sql<{
-      readonly type: string | null;
-      readonly source: ThreadId | null;
-      readonly run: RunId | null;
-      readonly copied: number;
-    }>`
+    const copiedAt = yield* nowIso;
+    const usedAt = yield* Clock.currentTimeMillis;
+    // One transaction from the check to the mark, so a clear in between cannot be copied over.
+    yield* sql.withTransaction(
+      Effect.gen(function* () {
+        const [fork] = yield* sql<{
+          readonly type: string | null;
+          readonly source: ThreadId | null;
+          readonly run: RunId | null;
+          readonly copied: number;
+        }>`
       SELECT json_extract(thread.payload_json, '$.forkedFrom.type') AS type,
         json_extract(thread.payload_json, '$.forkedFrom.threadId') AS source,
         json_extract(thread.payload_json, '$.forkedFrom.runId') AS run,
         EXISTS (SELECT 1 FROM code_mode_forks WHERE thread_id = ${threadId}) AS copied
       FROM orchestration_v2_projection_threads thread WHERE thread.thread_id = ${threadId}
     `;
-    if (fork === undefined || fork.type !== "run" || fork.copied === 1) return;
-    if (fork.source === null || fork.run === null) return;
-    const source = fork.source;
-    const runs = sql`
+        if (fork === undefined || fork.type !== "run" || fork.copied === 1) return;
+        if (fork.source === null || fork.run === null) return;
+        const source = fork.source;
+        const runs = sql`
       SELECT run.run_id FROM orchestration_v2_projection_runs run
       WHERE run.thread_id = ${source} AND run.status <> 'rolled_back'
         AND run.ordinal <= (
           SELECT ordinal FROM orchestration_v2_projection_runs WHERE run_id = ${fork.run}
         )
     `;
-    const copiedAt = yield* nowIso;
-    const usedAt = yield* Clock.currentTimeMillis;
-    yield* sql.withTransaction(
-      Effect.gen(function* () {
         yield* sql`
           INSERT OR IGNORE INTO code_mode_values (thread_id, exec_id, run_id, commit_seq, seq, name,
             kind, blob_sha256, blob_bytes, value_type, preview, line, col, size_bytes, pinned,
@@ -696,6 +729,7 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
         return { base: { commitSeq: latest, hydrated: {} }, values: [], declarations: [], lock };
       }
       let at = latest;
+      let fromOrdinal: number | undefined;
       if (input.from !== undefined) {
         const seq = yield* execCommitSeq(input.threadId, input.from);
         if (seq === undefined) {
@@ -709,13 +743,21 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
           );
         }
         at = seq;
+        fromOrdinal = yield* execOrdinal(input.threadId, input.from);
       }
       const wanted = [...new Set([...input.freeNames, ...input.threadImports])];
-      const values = yield* headValues(input.threadId, wanted, at);
       const decls = yield* headDecls(input.threadId, at);
+      const usesOf = new Map([...decls].map(([name, row]) => [name, decodeUses(row.uses_json)]));
+      // Every name a declaration could reach: a later value or delete may hide any of them.
+      const values = yield* headValues(
+        input.threadId,
+        [...new Set([...wanted, ...decls.keys(), ...[...usesOf.values()].flat()])],
+        at,
+      );
 
       const declarations: Array<HydratedDeclaration> = [];
       const visiting = new Set<string>();
+      const used = new Set<string>();
       const visit = (name: string) => {
         if (visiting.has(name)) return;
         const row = decls.get(name);
@@ -724,7 +766,10 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
         // A later value or delete under the same name hides the declaration.
         if (value !== undefined && value.commit_seq > row.commit_seq) return;
         visiting.add(name);
-        for (const used of decodeUses(row.uses_json)) visit(used);
+        for (const usedName of usesOf.get(name) ?? []) {
+          used.add(usedName);
+          visit(usedName);
+        }
         declarations.push({
           name: row.name,
           execId: row.exec_id,
@@ -744,7 +789,8 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
         );
       }
 
-      const hydratedRows = input.freeNames.flatMap((name) => {
+      // The script's own free names, and the saved values its declarations read.
+      const hydratedRows = [...new Set([...input.freeNames, ...used])].flatMap((name) => {
         const row = values.get(name);
         if (row === undefined || row.kind !== "final" || visiting.has(name)) return [];
         return [row];
@@ -788,13 +834,14 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
             hydratedValues.map((value) => [value.name, value.blobSha256]),
           ),
         },
+        ...(fromOrdinal === undefined ? {} : { fromOrdinal }),
         values: hydratedValues,
         declarations,
         lock,
       } satisfies Hydration;
     },
     (effect) => provideServices(effect),
-    Effect.catchTags({ SqlError: (error) => Effect.fail(storageFailure("read")(error)) }),
+    Effect.catchTags({ SqlError: storageFailure("read") }),
   );
 
   /**
@@ -931,8 +978,23 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
     yield* unlinkUnreferenced(chosen.map((candidate) => candidate.sha));
   });
 
+  const threadDeleted = (threadId: ThreadId) =>
+    sql<{ readonly deleted: number }>`
+      SELECT EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_threads
+        WHERE thread_id = ${threadId} AND deleted_at IS NOT NULL
+      ) AS deleted
+    `.pipe(Effect.map(([row]) => row?.deleted === 1));
+
   const commit = Effect.fn("CodeModeStateStore.commit")(
     function* (input: CommitInput) {
+      // A capture can land after its thread was deleted (a Stop's capture runs on): it saves nothing.
+      const discarded = {
+        saved: [],
+        notPersisted: input.notPersisted,
+        conflicts: [],
+      } satisfies CommitResult;
+      if (yield* threadDeleted(input.threadId)) return discarded;
       const plan = planCapture(input.values, input.base.hydrated);
       const deletedHere = new Set(
         (yield* sql<{ readonly name: string }>`
@@ -960,6 +1022,8 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
 
       const conflicts = yield* sql.withTransaction(
         Effect.gen(function* () {
+          // Deletion's cleanup waits on the blob gate this commit holds, so this check is final.
+          if (yield* threadDeleted(input.threadId)) return undefined;
           const commitSeq = yield* nextCommitSeq(input.threadId);
           const names = finals.map((value) => value.name);
           const moved =
@@ -1012,11 +1076,9 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
               `;
             }
             yield* Effect.forEach(
-              valueRows,
-              (row) => sql`INSERT INTO code_mode_values ${sql.insert(row)}`,
-              {
-                discard: true,
-              },
+              Arr.chunksOf(valueRows, INSERT_CHUNK_ROWS),
+              (rows) => sql`INSERT INTO code_mode_values ${sql.insert(rows)}`,
+              { discard: true },
             );
           }
 
@@ -1038,11 +1100,9 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
             }));
           if (declRows.length > 0) {
             yield* Effect.forEach(
-              declRows,
-              (row) => sql`INSERT OR REPLACE INTO code_mode_decls ${sql.insert(row)}`,
-              {
-                discard: true,
-              },
+              Arr.chunksOf(declRows, INSERT_CHUNK_ROWS),
+              (rows) => sql`INSERT OR REPLACE INTO code_mode_decls ${sql.insert(rows)}`,
+              { discard: true },
             );
           }
 
@@ -1062,11 +1122,9 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
           }));
           if (callRows.length > 0) {
             yield* Effect.forEach(
-              callRows,
-              (row) => sql`INSERT OR REPLACE INTO code_mode_calls ${sql.insert(row)}`,
-              {
-                discard: true,
-              },
+              Arr.chunksOf(callRows, INSERT_CHUNK_ROWS),
+              (rows) => sql`INSERT OR REPLACE INTO code_mode_calls ${sql.insert(rows)}`,
+              { discard: true },
             );
           }
 
@@ -1090,16 +1148,18 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
             }));
           if (packageRows.length > 0) {
             yield* Effect.forEach(
-              packageRows,
-              (row) => sql`INSERT OR REPLACE INTO code_mode_packages ${sql.insert(row)}`,
-              {
-                discard: true,
-              },
+              Arr.chunksOf(packageRows, INSERT_CHUNK_ROWS),
+              (rows) => sql`INSERT OR REPLACE INTO code_mode_packages ${sql.insert(rows)}`,
+              { discard: true },
             );
           }
           return moved.map((row) => row.name);
         }),
       );
+      if (conflicts === undefined) {
+        yield* unlinkUnreferenced([...blobBytes.keys()]);
+        return discarded;
+      }
       yield* evict(input.threadId);
 
       const notPersisted: Record<string, string> = { ...input.notPersisted };
@@ -1118,8 +1178,8 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
     (effect) => provideServices(effect),
     blobGate.withPermits(1),
     Effect.catchTags({
-      SqlError: (error) => Effect.fail(storageFailure("saved")(error)),
-      PlatformError: (error) => Effect.fail(storageFailure("saved")(error)),
+      SqlError: storageFailure("saved"),
+      PlatformError: storageFailure("saved"),
     }),
   );
 
@@ -1135,7 +1195,7 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
         }))
         .toSorted((a, b) => a.name.localeCompare(b.name));
     },
-    Effect.catchTags({ SqlError: (error) => Effect.fail(storageFailure("read")(error)) }),
+    Effect.catchTags({ SqlError: storageFailure("read") }),
   );
 
   const history = Effect.fn("CodeModeStateStore.history")(
@@ -1168,7 +1228,7 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
         preview: row.preview,
       }));
     },
-    Effect.catchTags({ SqlError: (error) => Effect.fail(storageFailure("read")(error)) }),
+    Effect.catchTags({ SqlError: storageFailure("read") }),
   );
 
   const get = Effect.fn("CodeModeStateStore.get")(
@@ -1213,7 +1273,7 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
       return { type: row.value_type, bytes: bytes.value };
     },
     (effect) => provideServices(effect),
-    Effect.catchTags({ SqlError: (error) => Effect.fail(storageFailure("read")(error)) }),
+    Effect.catchTags({ SqlError: storageFailure("read") }),
   );
 
   const remove = Effect.fn("CodeModeStateStore.remove")(
@@ -1258,7 +1318,7 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
         }),
       );
     },
-    Effect.catchTags({ SqlError: (error) => Effect.fail(storageFailure("saved")(error)) }),
+    Effect.catchTags({ SqlError: storageFailure("saved") }),
   );
 
   const pin = Effect.fn("CodeModeStateStore.pin")(
@@ -1272,7 +1332,7 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
         WHERE thread_id = ${threadId} AND exec_id = ${head.exec_id} AND seq = ${head.seq}
       `;
     },
-    Effect.catchTags({ SqlError: (error) => Effect.fail(storageFailure("saved")(error)) }),
+    Effect.catchTags({ SqlError: storageFailure("saved") }),
   );
 
   const callsOf = Effect.fn("CodeModeStateStore.calls")(
@@ -1313,16 +1373,17 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
         ? { rows: pageRows, nextCursor: pageRows.at(-1)!.seq }
         : { rows: pageRows };
     },
-    Effect.catchTags({ SqlError: (error) => Effect.fail(storageFailure("read")(error)) }),
+    Effect.catchTags({ SqlError: storageFailure("read") }),
   );
 
   const callResult = Effect.fn("CodeModeStateStore.callResult")(
     function* (threadId: ThreadId, execId: ExecId, seq: number) {
       const [row] = yield* sql<{
+        readonly op: string;
         readonly result_blob_sha256: string | null;
         readonly status: string;
       }>`
-        SELECT result_blob_sha256, status FROM code_mode_calls
+        SELECT op, result_blob_sha256, status FROM code_mode_calls
         WHERE thread_id = ${threadId} AND exec_id = ${execId} AND seq = ${seq}
       `;
       if (row === undefined) {
@@ -1339,10 +1400,10 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
       if (row.result_blob_sha256 === null) return yield* notRecorded;
       const bytes = yield* blobs.read(row.result_blob_sha256).pipe(Effect.option);
       if (bytes._tag === "None") return yield* notRecorded;
-      return bytes.value;
+      return { op: row.op, bytes: bytes.value };
     },
     (effect) => provideServices(effect),
-    Effect.catchTags({ SqlError: (error) => Effect.fail(storageFailure("read")(error)) }),
+    Effect.catchTags({ SqlError: storageFailure("read") }),
   );
 
   const summary = Effect.fn("CodeModeStateStore.summary")(
@@ -1376,16 +1437,20 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
           : { allowedServers: yield* serverAllows.list(threadId) }),
       } satisfies ScriptStateSummary;
     },
-    Effect.catchTags({ SqlError: (error) => Effect.fail(storageFailure("read")(error)) }),
+    Effect.catchTags({ SqlError: storageFailure("read") }),
   );
 
   const clear = Effect.fn("CodeModeStateStore.clear")(
     function* (threadId: ThreadId) {
+      // A run fork not copied yet stays empty: the clear stands in for its copy.
+      yield* sql`
+        INSERT OR IGNORE INTO code_mode_forks (thread_id, copied_at) VALUES (${threadId}, ${yield* nowIso})
+      `;
       yield* provideServices(cleanupThreadState(threadId));
     },
     Effect.catchTags({
-      SqlError: (error) => Effect.fail(storageFailure("cleared")(error)),
-      PlatformError: (error) => Effect.fail(storageFailure("cleared")(error)),
+      SqlError: storageFailure("cleared"),
+      PlatformError: storageFailure("cleared"),
     }),
   );
 
@@ -1414,8 +1479,8 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
       }).pipe(blobGate.withPermits(1));
     },
     Effect.catchTags({
-      SqlError: (error) => Effect.fail(storageFailure("rolled back")(error)),
-      PlatformError: (error) => Effect.fail(storageFailure("rolled back")(error)),
+      SqlError: storageFailure("rolled back"),
+      PlatformError: storageFailure("rolled back"),
     }),
   );
 

@@ -200,6 +200,13 @@ const make = Effect.gen(function* () {
       const listed: Array<string> = [];
       for (const entry of input.extraDts) {
         const target = path.join(root, entry.path);
+        const relative = path.relative(root, target);
+        if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) {
+          yield* Effect.logWarning("code mode type-check skipped a file outside its folder", {
+            path: entry.path,
+          });
+          continue;
+        }
         yield* fs.makeDirectory(path.dirname(target), { recursive: true });
         yield* fs.writeFileString(target, entry.text);
         if (!entry.path.startsWith("node_modules/")) listed.push(entry.path);

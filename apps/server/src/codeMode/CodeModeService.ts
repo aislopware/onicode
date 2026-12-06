@@ -35,6 +35,7 @@ import {
   CODE_MODE_WRITES_ENABLED,
   CodeModeBoundary,
   expansionDigest,
+  manifestReadsUntrusted,
   scriptPushHooks,
   type PreparedRun,
 } from "./CodeModeBoundary.ts";
@@ -149,7 +150,13 @@ interface Entry {
   readonly providerInstanceId: ProviderInstanceId;
   readonly ctx: Omit<
     ExecContext,
-    "manifest" | "admitted" | "grant" | "isBackground" | "capabilities" | "markTainted"
+    | "manifest"
+    | "admitted"
+    | "readsUntrusted"
+    | "grant"
+    | "isBackground"
+    | "capabilities"
+    | "markTainted"
   >;
   /** From the message that started the run: one live background exec per scheduled task. */
   readonly scheduledTaskId: string | undefined;
@@ -483,7 +490,7 @@ const make = Effect.gen(function* () {
                   )
                 : Effect.succeed({
                     manifest: decision.manifest,
-                    ops: decision.entries,
+                    ops: decision.ops ?? [],
                   }),
             ),
           )
@@ -530,6 +537,7 @@ const make = Effect.gen(function* () {
       ...cellReaders(cells),
       manifest: expanded.manifest,
       admitted: new Set(expanded.ops.map((op) => op.op)),
+      readsUntrusted: manifestReadsUntrusted(expanded.manifest, expanded.ops),
       ...(grant === undefined || approvedPushDigests === undefined
         ? {}
         : {
@@ -553,7 +561,7 @@ const make = Effect.gen(function* () {
           declarations: prepared.scan.declarations,
           calls: interpreter.calls(ctx),
           packages: prepared.resolution?.packages ?? [],
-          notPersisted: capture.notPersisted,
+          notPersisted: { ...prepared.scan.notPersisted, ...capture.notPersisted },
         })
         .pipe(
           Effect.tap((result) =>
@@ -574,7 +582,7 @@ const make = Effect.gen(function* () {
       // The VM's own wall deadline is at least this, so the detach comes first.
       foregroundDeadline: Math.min(arrivedAt + VM_WALL_MS, hardEndAt),
       scheduledTaskId: entry.scheduledTaskId,
-      threadClosed: threadClosedFrom(projection, ctx.threadId),
+      threadClosed: threadClosedFrom(projection, ctx.threadId, ctx.runId),
       exec: workers.exec({
         ctx,
         source: expanded.manifest.source,
@@ -595,6 +603,7 @@ const make = Effect.gen(function* () {
       }),
       reply: (exit) => replyFor(ctx, entry.provider, exit, { prepared, committed }),
       envelopeOf: (built: BuiltResult) => built.envelope,
+      discard: media.finish(ctx.execId).pipe(Effect.asVoid),
     });
     return { entry, outcome };
   });

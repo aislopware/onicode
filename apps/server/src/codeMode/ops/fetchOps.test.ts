@@ -6,6 +6,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 
 import { cellReaders, makeCells } from "../CodeModeContext.ts";
+import { laneOf } from "../CodeModeInterpreter.ts";
 import * as CodeModeSpills from "../CodeModeSpills.ts";
 import { testExecContext, testScope } from "../codeModeTestkit.ts";
 import * as CodeModeVmRunner from "../CodeModeVmRunner.ts";
@@ -69,6 +70,7 @@ const layerWith = (net: ReturnType<typeof network>) =>
     Layer.mock(CodeModeSpills.CodeModeSpills)({
       admit: () => ({ admitted: true, estimate: 0 }),
       spill: () => Effect.succeed({ path: "/spills/body.json", bytes: 1, format: "json" as const }),
+      reserve: () => Effect.succeed("/spills/body"),
     }),
     CodeModeVmRunner.layerInProcessWith(FETCH_OPS.map((op) => op.op)).pipe(
       Layer.provide(NodeServices.layer),
@@ -136,6 +138,28 @@ describe("oni.fetch", () => {
         ],
       );
     }).pipe(Effect.provide(layerWith(net)));
+  });
+
+  it.effect("every redirect hop must be an origin the manifest named for the op", () => {
+    const net = network(() => Effect.succeed(""));
+    return Effect.gen(function* () {
+      const runs = yield* FetchOpRuns.makeRuns;
+      const named = testExecContext("return await oni.fetch('https://approved.example/a');");
+      yield* runs["oni.fetch.read"](named, { url: "https://approved.example/a" });
+      const admits = net.requests[0]?.admits;
+      assert.isDefined(admits);
+      assert.isTrue(admits(new URL("https://approved.example/b")));
+      assert.isFalse(admits(new URL("http://192.168.1.1/cgi-bin/reboot")));
+      assert.isFalse(admits(new URL("http://localhost:9200/")));
+
+      const anyOrigin = testExecContext("const u = globalThis.u; return await oni.fetch(u);");
+      yield* runs["oni.fetch.read"](anyOrigin, { url: "https://elsewhere.example/" });
+      assert.isTrue(net.requests[1]?.admits?.(new URL("http://192.168.1.1/")));
+    }).pipe(Effect.provide(layerWith(net)));
+  });
+
+  it("runs at most four fetches of one exec at a time", () => {
+    for (const op of FETCH_OPS) assert.equal(laneOf(op, {}), "fetches");
   });
 
   it.effect("an origin the manifest did not name is refused before any request", () => {
