@@ -55,7 +55,12 @@ import { CODE_MODE_OP_CATALOGUE } from "../../apps/server/src/codeMode/codeModeC
 import { CODE_MODE_OP_ROWS } from "../../apps/server/src/codeMode/codeModeOps.ts";
 import { typingsFilesRead, typingsRead } from "./docsShell.ts";
 import { typeCheckScript } from "./scriptTypeCheck.ts";
-import { directOnlyDenial, executeRunCode, type OpOutcome } from "./runCodeSim.ts";
+import {
+  directOnlyDenial,
+  executeRunCode,
+  type OpOutcome,
+  type RunCodeHost,
+} from "./runCodeSim.ts";
 import { answerBrowserOp } from "./browserScript.ts";
 import { answerDeviceOp } from "./deviceScript.ts";
 import * as Contracts from "@onicode/contracts";
@@ -2585,26 +2590,8 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
   }
   const mock = nextMock(sample, name, testCase.setup.mocks?.[name], input);
   if (name === Contracts.RUN_CODE_TOOL_NAME && (mock === undefined || mock === "default")) {
-    const runPromise = Effect.runPromiseWith(yield* Effect.context<HttpClient.HttpClient>());
-    const ops = { count: 0 };
-    const envelope = yield* Effect.promise(() =>
-      executeRunCode(input, {
-        op: (op, args) =>
-          runPromise(answerScriptOp(sample, config, `${call.id}_op${ops.count++}`, op, args)),
-        typeCheck: async (code) => {
-          const error = await typeCheckScript(code);
-          return error === undefined
-            ? undefined
-            : {
-                code: error.code,
-                message: error.message,
-                ...(error.reason === undefined ? {} : { reason: error.reason }),
-                ...(error.tool === undefined ? {} : { tool: error.tool }),
-              };
-        },
-      }),
-    );
-    return toolResult(call.id, envelope);
+    const host = yield* runCodeHost(sample, config, call.id);
+    return toolResult(call.id, yield* Effect.promise(() => executeRunCode(input, host)));
   }
   const driver = testCase.setup.world?.browserDriver;
   if (driver !== undefined && isBrowserDriverTool(call.name)) {
@@ -3207,6 +3194,35 @@ const withheldOp = (sample: Sample, meta: { readonly op: string; readonly server
   if (meta.server === "computer") return true;
   return meta.op.startsWith("device.") && world?.deviceAgentAccess === false;
 };
+
+/**
+ * What answers one run_code exec's ops and type-check from the sample's world: the seam any script
+ * runtime plugs into. Each op is an op name and its decoded input, and its outcome is a value or
+ * Onicode's error.
+ */
+export const runCodeHost = Effect.fn("evaluateMcpToolUse.runCodeHost")(function* (
+  sample: Sample,
+  config: Config,
+  callId: string,
+) {
+  const runPromise = Effect.runPromiseWith(yield* Effect.context<HttpClient.HttpClient>());
+  let ops = 0;
+  return {
+    op: (op, input) =>
+      runPromise(answerScriptOp(sample, config, `${callId}_op${ops++}`, op, input)),
+    typeCheck: async (code) => {
+      const error = await typeCheckScript(code);
+      return error === undefined
+        ? undefined
+        : {
+            code: error.code,
+            message: error.message,
+            ...(error.reason === undefined ? {} : { reason: error.reason }),
+            ...(error.tool === undefined ? {} : { tool: error.tool }),
+          };
+    },
+  } satisfies RunCodeHost;
+});
 
 /**
  * One op of a run_code script, answered from the world. An op that runs an Onicode tool is
