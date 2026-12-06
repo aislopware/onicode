@@ -70,7 +70,7 @@ const keepFinal = (values, notPersisted, name, handle, budget) => {
     notPersisted[name] = "too_large";
     return;
   }
-  const out = codec.encode(handle, room);
+  const out = codec.encode(handle, room, captureDeadline);
   if (!out.ok) {
     notPersisted[name] = out.reason;
     return;

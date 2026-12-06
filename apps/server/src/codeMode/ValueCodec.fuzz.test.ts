@@ -24,7 +24,7 @@ const wasm = NodeFS.readFileSync(
 
 type Handle = QuickJsWasi.JSValueHandle;
 interface Codec {
-  readonly encode: (handle: Handle, maxBytes: number) => ValueCodecResult;
+  readonly encode: (handle: Handle, maxBytes: number, deadline?: number) => ValueCodecResult;
   readonly decode: (text: string) => Handle;
 }
 const factory = NodeVM.compileFunction(
@@ -136,6 +136,56 @@ describe("ValueCodec", () => {
       expect(result.ok ? undefined : result.reason, code).toBe(reason);
     }
     expect(vm.evalCode("hit").toNumber()).toBe(0);
+  });
+
+  it("charges holes, primitives and repeated references against the cap", async () => {
+    const { vm, codec } = await session();
+    const cases = [
+      ["(() => { const a = []; a.length = 2e6; return a; })()", 1 << 20],
+      ["(() => { const a = []; a.length = 2 ** 32 - 1; return a; })()", 1 << 20],
+      ["new Array(5000).fill(false)", 1000],
+      ["new Array(5000).fill(null)", 1000],
+      ["(() => { const o = { k: 1 }; return new Array(1000).fill(o); })()", 1000],
+      ["'\\u0000'.repeat(400)", 1000],
+    ] as const;
+    for (const [code, maxBytes] of cases) {
+      const handle = vm.evalCode(code);
+      const result = codec.encode(handle, maxBytes);
+      handle.dispose();
+      expect(result.ok ? result.text.length : result.reason, code).toBe("too_large");
+    }
+  });
+
+  it("stops at its deadline", async () => {
+    const { vm, codec } = await session();
+    const handle = vm.evalCode("Array.from({ length: 5000 }, (_, i) => ({ i }))");
+    expect(codec.encode(handle, 1 << 20, -1)).toEqual({
+      ok: false,
+      reason: "interrupted",
+    });
+    expect(codec.encode(handle, 1 << 20, Number.POSITIVE_INFINITY).ok).toBe(true);
+    handle.dispose();
+  });
+
+  it("names an error by its built-in class, without running the script's getters", async () => {
+    const source = await session();
+    const target = await session();
+    const handle = source.vm.evalCode(
+      "[(() => { class toString extends Error {} return new toString('a'); })(), (() => { class Odd extends TypeError { static get name() { hit++; return 'x'; } } return new Odd('b'); })()]",
+    );
+    const encoded = source.codec.encode(handle, 1 << 20);
+    handle.dispose();
+    expect(source.vm.evalCode("hit").toNumber()).toBe(0);
+    expect(encoded.ok).toBe(true);
+    if (!encoded.ok) return;
+    const decoded = target.codec.decode(encoded.text);
+    target.vm.setProp(target.vm.global, "v", decoded);
+    decoded.dispose();
+    const facts = target.vm.evalCode(
+      "JSON.stringify([v[0] instanceof Error, v[0].message, v[1] instanceof TypeError, v[1].message])",
+    );
+    expect(JSON.parse(facts.toString())).toEqual([true, "a", true, "b"]);
+    facts.dispose();
   });
 
   it("restores identity, prototypes and special numbers in a fresh VM", async () => {
