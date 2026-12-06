@@ -135,6 +135,50 @@ describe("HubApprovalRegistry", () => {
     ),
   );
 
+  it.effect("a tier-2 script card carries the script, answers once and closes on interrupt", () =>
+    withRegistry(
+      (cards) =>
+        Effect.gen(function* () {
+          const execId = ExecId.make("exec:script");
+          const card = {
+            prompt: "Run a script that may call 1 Onicode tool:\n- oni.threads.send (write, ask)",
+            codeMode: { script: "await oni.threads.send({})", manifest: [] },
+            pushHooksByCwd: {
+              "/repo": { branch: "main", files: [".husky/pre-push"], commands: [] },
+            },
+            extraOptions: [
+              { decision: "acceptForSession" as const, label: "Allow linear in this thread" },
+            ],
+          };
+          const askScript = HubApprovalRegistry.HubApprovalRegistry.use((registry) =>
+            registry.askScript({ execId, threadId, runId, card }),
+          );
+          const answered = yield* askScript.pipe(Effect.forkChild);
+          const shown = yield* Queue.take(cards);
+          assert.strictEqual(shown.requestId, `runtime-request:hub-exec:${execId}:script`);
+          assert.deepEqual(
+            [shown.prompt, shown.codeMode, shown.pushHooksByCwd],
+            [card.prompt, card.codeMode, card.pushHooksByCwd],
+          );
+          assert.deepEqual(
+            shown.options.map((option) => option.decision),
+            ["cancel", "decline", "accept", "acceptForSession"],
+          );
+          assert.isTrue(yield* respond(shown.requestId, "accept"));
+          assert.strictEqual(yield* Fiber.join(answered), "accept");
+
+          // No exec runs yet, so the call's own interruption closes its card.
+          const abandoned = yield* askScript.pipe(Effect.forkChild);
+          const open = yield* Queue.take(cards);
+          yield* Fiber.interrupt(abandoned);
+          const closed = yield* Queue.take(cards);
+          assert.deepEqual([closed.requestId, closed.status], [open.requestId, "cancelled"]);
+          assert.isFalse(yield* respond(open.requestId, "accept"));
+        }),
+      { hub: true },
+    ),
+  );
+
   it.effect("approving a form answers the consent it can fill; cancel cancels", () =>
     withRegistry((cards) =>
       Effect.gen(function* () {

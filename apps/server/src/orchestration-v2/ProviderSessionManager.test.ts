@@ -3680,7 +3680,8 @@ it.effect(
         readonly current: Effect.Effect<ReadonlyArray<{ readonly name: string }>> | undefined;
       }
       const scenario = (options: {
-        readonly supportsCodeMode: boolean;
+        /** Absent: a tier-2 adapter, which declares nothing and takes the generic path. */
+        readonly supportsCodeMode: boolean | undefined;
         readonly steps: (helpers: {
           readonly open: (threadId: ThreadId) => Effect.Effect<{
             readonly providerSessionId: ProviderSessionId;
@@ -3763,10 +3764,13 @@ it.effect(
                   capabilityReadFails: readFails,
                   capabilities: {
                     ...CodexCapabilities,
-                    tools: {
-                      ...CodexCapabilities.tools,
-                      supportsCodeMode: options.supportsCodeMode,
-                    },
+                    tools:
+                      options.supportsCodeMode === undefined
+                        ? CodexCapabilities.tools
+                        : {
+                            ...CodexCapabilities.tools,
+                            supportsCodeMode: options.supportsCodeMode,
+                          },
                   },
                   serverSettingsLayer: settingsLayer,
                 }).pipe(Layer.provide(poolLayer)),
@@ -3832,7 +3836,18 @@ it.effect(
           }).pipe(Effect.orDie),
       });
 
-      // Labs on, but an adapter that does not declare code mode.
+      // A tier-2 adapter declares nothing and gets code mode through the generic path.
+      yield* scenario({
+        supportsCodeMode: undefined,
+        steps: ({ open }) =>
+          Effect.gen(function* () {
+            const opened = yield* open(ThreadId.make("thread-provider-session-manager-tier-2"));
+            assert.isTrue(opened.codeMode);
+            assert.deepEqual(opened.servers, []);
+          }),
+      });
+
+      // Labs on, but an adapter that says it cannot serve code mode now.
       yield* scenario({
         supportsCodeMode: false,
         steps: ({ open, primed, forgotten }) =>

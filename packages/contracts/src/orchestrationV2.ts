@@ -410,7 +410,10 @@ export const OrchestrationV2ToolCapabilities = Schema.Struct({
   supportsDynamicToolCallbacks: Schema.Boolean,
   /** The agent can mark background work it resumes from, so the thread holds as waiting. */
   supportsBackgroundWait: Schema.optional(Schema.Boolean),
-  /** The adapter can serve `run_code`: Claude from its CLI version, Antigravity from its plugin route. */
+  /**
+   * `false` when the adapter cannot serve `run_code` now (Claude from its CLI version, Antigravity
+   * from its plugin route); absent means it can, through the generic tier-2 path.
+   */
   supportsCodeMode: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationV2ToolCapabilities = typeof OrchestrationV2ToolCapabilities.Type;
@@ -4439,9 +4442,10 @@ const OrchestrationV2InternalCommand = Schema.Union([
     ),
   }),
   /**
-   * Records or updates the card for an input request an upstream MCP server sent a background
-   * script. The request answers through `hub-exec:<execId>`, never a provider session, so the
-   * script waits on Onicode, not on a turn.
+   * Records or updates Onicode's own card for a script: an upstream MCP server's input request in a
+   * background script, or a tier-2 script that needs approval before it runs (`codeMode` set). The
+   * request answers through `hub-exec:<execId>`, never a provider session, so the script waits on
+   * Onicode, not on a turn.
    */
   Schema.Struct({
     type: Schema.Literal("code_exec_request.record"),
@@ -4458,6 +4462,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     prompt: Schema.String,
     options: Schema.Array(ProviderApprovalOption),
     decision: Schema.optional(ProviderApprovalDecision),
+    codeMode: Schema.optional(CodeModeCard),
+    pushHooksByCwd: Schema.optional(Schema.Record(Schema.String, ProviderApprovalPushHooks)),
   }),
 ]);
 export type OrchestrationV2InternalCommand = typeof OrchestrationV2InternalCommand.Type;

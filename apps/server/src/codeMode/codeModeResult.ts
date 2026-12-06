@@ -19,6 +19,7 @@ import * as CodeModeSpills from "./CodeModeSpills.ts";
 const RESULT_TEXT_MAX_BYTES: Readonly<Record<CodeModeProvider, number>> = {
   claude: 32 * 1024,
   antigravity: 8 * 1024,
+  generic: 16 * 1024,
 };
 /** Design §7: agy shows an image inline only up to this size; larger ones are read from disk. */
 const AGY_INLINE_IMAGE_MAX_BYTES = 10_240;
@@ -27,6 +28,8 @@ const CLAUDE_BASE64_MAX_BYTES = 12 * 1024 * 1024;
 const CLAUDE_IMAGE_MAX_EDGE = 2_000;
 const CLAUDE_IMAGE_MAX_TILES = 4_784;
 const CLAUDE_IMAGE_NOTE_TOKENS = 160;
+/** Tier 2: images inline while their raw bytes fit this, the rest by path. */
+const GENERIC_INLINE_IMAGES_MAX_BYTES = 4 * 1024 * 1024;
 
 export type ExecResult =
   | { readonly _tag: "Returned"; readonly value: unknown; readonly logs: string }
@@ -186,6 +189,20 @@ export const buildRunCodeResult = Effect.fn("CodeMode.buildResult")(function* (i
       base64 += encoded;
       inline.push({ image, bytes: bytes.value });
     }
+  } else if (input.provider === "generic") {
+    let total = 0;
+    for (const image of input.images) {
+      const fits =
+        inline.length < MAX_TOOL_OUTPUT_IMAGES &&
+        total + image.sizeBytes <= GENERIC_INLINE_IMAGES_MAX_BYTES;
+      const bytes = fits ? yield* media.attachedBytes(image).pipe(Effect.option) : undefined;
+      if (bytes !== undefined && bytes._tag === "Some") {
+        total += bytes.value.byteLength;
+        inline.push({ image, bytes: bytes.value });
+      } else {
+        offWire.push({ image, path: media.attachedPath(image) });
+      }
+    }
   } else {
     for (const image of input.images) {
       const bytes =
@@ -202,7 +219,9 @@ export const buildRunCodeResult = Effect.fn("CodeMode.buildResult")(function* (i
     content.push({
       type: "text",
       text: [
-        "Images too large to show here; read each with read_file:",
+        input.provider === "generic"
+          ? "Images too large to show here; open each file:"
+          : "Images too large to show here; read each with read_file:",
         ...offWire.map((entry) => `- ${entry.path}`),
       ].join("\n"),
     });

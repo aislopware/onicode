@@ -57,6 +57,7 @@ import * as CodeModeTypeCheck from "./CodeModeTypeCheck.ts";
 import * as CodeModeVmRunner from "./CodeModeVmRunner.ts";
 import { CodeModeWithdrawals, type WithdrawalKey } from "./CodeModeWithdrawals.ts";
 import * as CodeModeWorkers from "./CodeModeWorkers.ts";
+import { HubApprovalRegistry, type HubScriptAsk } from "./HubApprovalRegistry.ts";
 import * as HubExecControl from "./HubExecControl.ts";
 
 const READ = "return await oni.threads.read({ threadId: 't' });";
@@ -64,7 +65,10 @@ const decodeEnvelope = Schema.decodeUnknownSync(Schema.fromJsonString(RunCodeEnv
 
 interface Setup {
   readonly driver?: "claudeAgent" | "antigravity" | "codex";
-  readonly runtimeMode?: "full-access" | "approval-required" | "auto";
+  readonly runtimeMode?: "full-access" | "approval-required" | "auto" | "auto-accept-edits";
+  readonly interactionMode?: "default" | "plan";
+  /** What the person answers on Onicode's own card for a tier-2 script. */
+  readonly scriptAnswer?: "accept" | "decline";
   readonly liveMode?: string;
   readonly activeRun?: boolean;
   /** A Stop ends the run while the script is type-checked. */
@@ -84,6 +88,7 @@ interface Setup {
 const setup = (options: Setup = {}) => {
   const withdrawn: Array<WithdrawalKey & { readonly reason: string }> = [];
   const recorded: Array<unknown> = [];
+  const cards: Array<HubScriptAsk> = [];
   let pushes = 0;
   const execRecords: Array<string> = [];
   const ended = Deferred.makeUnsafe<CodeExecRecorder.CodeExecEnd>();
@@ -210,7 +215,11 @@ const setup = (options: Setup = {}) => {
     }),
     Layer.mock(RuntimePolicyV2)({
       resolve: () =>
-        Effect.succeed({ runtimeMode, interactionMode: "default", cwd: "/workspace" } as const),
+        Effect.succeed({
+          runtimeMode,
+          interactionMode: options.interactionMode ?? "default",
+          cwd: "/workspace",
+        } as const),
     }),
     Layer.mock(ClaudeRuleCache)({ get: () => [], managedOnly: () => false }),
     Layer.mock(McpProviderSessions)({
@@ -221,6 +230,13 @@ const setup = (options: Setup = {}) => {
     }),
     Layer.mock(CodeModeWithdrawals)({
       withdraw: (input) => Effect.sync(() => withdrawn.push(input)),
+    }),
+    Layer.mock(HubApprovalRegistry)({
+      askScript: (input) =>
+        Effect.sync(() => {
+          cards.push(input);
+          return options.scriptAnswer ?? "cancel";
+        }),
     }),
     Layer.mock(CodeModeTypeCheck.CodeModeTypeCheck)({
       check: () =>
@@ -234,7 +250,16 @@ const setup = (options: Setup = {}) => {
     }),
   );
   const layer = CodeModeService.layer.pipe(Layer.provideMerge(runtime), Layer.provideMerge(mocks));
-  return { layer, withdrawn, recorded, pushes: () => pushes, execRecords, ended, commits };
+  return {
+    layer,
+    withdrawn,
+    recorded,
+    cards,
+    pushes: () => pushes,
+    execRecords,
+    ended,
+    commits,
+  };
 };
 
 const scopeWith = (
@@ -475,20 +500,62 @@ describe("CodeModeService.run", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("off, other providers and a thread with no run never reach the boundary", () =>
+  it.effect("off and a thread with no run never reach the boundary", () =>
     Effect.gen(function* () {
       const off = setup();
       const noCapability = errorOf(yield* run(READ, scopeWith([])).pipe(Effect.provide(off.layer)));
       assert.strictEqual(noCapability?.reason, "code_mode_off");
 
-      const codex = setup({ driver: "codex" });
-      const other = errorOf(yield* run(READ).pipe(Effect.provide(codex.layer)));
-      assert.strictEqual(other?.reason, "code_mode_off");
-
       const idle = setup({ activeRun: false });
       const stopped = errorOf(yield* run(READ).pipe(Effect.provide(idle.layer)));
       assert.strictEqual(stopped?.code, "unavailable");
       assert.strictEqual(stopped?.reason, "stopped");
+    }),
+  );
+
+  it.effect("tier 2 decides at entry from the runtime mode and asks on Onicode's own card", () =>
+    Effect.gen(function* () {
+      const scope = scopeWith(["code-mode"], "codex");
+      const WRITE = `return await oni.pullRequests.create({ title: "t", body: "b" });`;
+
+      const read = setup({ driver: "codex", runtimeMode: "approval-required" });
+      assert.isTrue((yield* run(READ, scope).pipe(Effect.provide(read.layer))).ok);
+      assert.deepEqual(read.cards, []);
+
+      const auto = setup({ driver: "codex", runtimeMode: "auto" });
+      assert.isTrue((yield* run(WRITE, scope).pipe(Effect.provide(auto.layer))).ok);
+      assert.deepEqual([auto.cards.length, auto.pushes()], [0, 1]);
+
+      const approved = setup({
+        driver: "codex",
+        runtimeMode: "approval-required",
+        scriptAnswer: "accept",
+      });
+      assert.isTrue((yield* run(WRITE, scope).pipe(Effect.provide(approved.layer))).ok);
+      assert.strictEqual(approved.pushes(), 1);
+      assert.strictEqual(approved.cards[0]?.card.codeMode?.script, WRITE);
+      assert.deepEqual(
+        approved.cards[0]?.card.codeMode?.manifest.map((entry) => entry.disposition),
+        ["ask"],
+      );
+
+      const declined = setup({
+        driver: "codex",
+        runtimeMode: "approval-required",
+        scriptAnswer: "decline",
+      });
+      const refused = errorOf(yield* run(WRITE, scope).pipe(Effect.provide(declined.layer)));
+      assert.deepEqual([refused?.code, refused?.reason], ["permission_denied", "declined"]);
+      assert.strictEqual(declined.pushes(), 0);
+
+      const plan = setup({
+        driver: "codex",
+        runtimeMode: "full-access",
+        interactionMode: "plan",
+      });
+      const denied = errorOf(yield* run(WRITE, scope).pipe(Effect.provide(plan.layer)));
+      assert.strictEqual(denied?.code, "permission_denied");
+      assert.deepEqual([plan.cards.length, plan.pushes()], [0, 0]);
     }),
   );
 

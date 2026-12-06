@@ -1,6 +1,6 @@
-// Reference-model oracle for `directCallDisposition`: rows 1–9 restated per provider, rule coverage
-// from an explicit table instead of glob matching, and agy direct calls judged against today's
-// `antigravityPermissionDisposition`.
+// Reference-model oracle for `directCallDisposition`: rows 1–9 restated per provider (tier 2 as
+// `generic`, from Onicode's runtime mode alone), rule coverage from an explicit table instead of
+// glob matching, and agy direct calls judged against today's `antigravityPermissionDisposition`.
 import { describe, expect, it } from "@effect/vitest";
 import type { CodeModeDisposition, RuntimeMode } from "@onicode/contracts";
 import {
@@ -238,7 +238,7 @@ interface DrawnRule {
 
 /** Drawn from primitive leaves only, so constructed histories shrink; `view` reads it. */
 interface History {
-  readonly provider: "claude" | "antigravity";
+  readonly provider: "claude" | "antigravity" | "generic";
   readonly caller: "direct" | "code";
   readonly codeOp: OpKey;
   readonly directOp: OpKey;
@@ -265,9 +265,9 @@ interface View extends History {
   readonly claudeRules: "unreadable" | ReadonlyArray<DrawnRule>;
 }
 
-/** Claude's CLI decides its own direct calls, so a Claude history is always a code one. */
+/** Claude's CLI and tier-2 providers decide their own direct calls: only agy has direct histories. */
 const view = (history: History): View => {
-  const caller = history.provider === "claude" ? "code" : history.caller;
+  const caller = history.provider === "antigravity" ? history.caller : "code";
   return {
     ...history,
     caller,
@@ -284,7 +284,7 @@ interface Plan {
 }
 
 const historyArb: fc.Arbitrary<History> = fc.record({
-  provider: fc.constantFrom("claude" as const, "antigravity" as const),
+  provider: fc.constantFrom("claude" as const, "antigravity" as const, "generic" as const),
   caller: fc.constantFrom("direct" as const, "code" as const),
   codeOp: fc.constantFrom(...CODE_OPS),
   directOp: fc.constantFrom(...AGY_DIRECT_OPS),
@@ -331,16 +331,18 @@ const resolve = (drawn: History): Plan => {
   };
   const request = permissionRequest(op.tool);
   const agy = history.provider === "antigravity";
-  const rules: DirectCallDispositionInput["rules"] = agy
-    ? "none"
-    : history.claudeRules === "unreadable"
-      ? "unreadable"
-      : history.claudeRules.map((rule) => ({
-          behavior: rule.behavior,
-          rule: rule.name,
-          ...(rule.notInEffect ? { notInEffect: true } : {}),
-          ...(rule.session ? { source: "session" } : {}),
-        }));
+  const generic = history.provider === "generic";
+  const rules: DirectCallDispositionInput["rules"] =
+    agy || generic
+      ? "none"
+      : history.claudeRules === "unreadable"
+        ? "unreadable"
+        : history.claudeRules.map((rule) => ({
+            behavior: rule.behavior,
+            rule: rule.name,
+            ...(rule.notInEffect ? { notInEffect: true } : {}),
+            ...(rule.session ? { source: "session" } : {}),
+          }));
   return {
     history,
     request,
@@ -354,14 +356,16 @@ const resolve = (drawn: History): Plan => {
         approvalPolicy: history.approvalPolicy,
         sandboxPolicy,
       },
-      liveMode: agy
-        ? history.runtimeMode === "auto" && history.agyDegraded
-          ? "default"
-          : history.runtimeMode
-        : history.claudeMode,
+      liveMode: generic
+        ? history.runtimeMode
+        : agy
+          ? history.runtimeMode === "auto" && history.agyDegraded
+            ? "default"
+            : history.runtimeMode
+          : history.claudeMode,
       rules,
       serverAllows: history.serverAllow ? ["linear"] : [],
-      managedOnly: !agy && history.managedOnly,
+      managedOnly: history.provider === "claude" && history.managedOnly,
       writesEnabled: history.writesEnabled,
       op,
       ...(isFetch(history.op) && ORIGINS[history.origin] !== undefined
@@ -396,6 +400,26 @@ const reference = (plan: Plan): Expected => {
 
   if (code && op.directOnly) return at("direct-only", "deny");
   if (code && write && !history.writesEnabled) return at("read-only-step", "deny");
+  if (history.provider === "generic") {
+    const origin = ORIGINS[history.origin];
+    const leavesLoopback =
+      history.op === "fetchWrite" ||
+      (history.op === "fetchRead" && (origin === undefined || !LOOPBACK_ORIGINS.has(origin)));
+    if (!write && !leavesLoopback) return at("generic-read", "allow");
+    if (history.interactionMode === "plan" || readOnlySandbox) {
+      return at("generic-read-only", "deny");
+    }
+    if (history.runtimeMode === "full-access" || history.runtimeMode === "auto") {
+      return at("generic-auto", "allow");
+    }
+    if (history.op === "upstreamWrite" && history.serverAllow) {
+      return at("generic-server-allow", "allow");
+    }
+    if (history.op === "fsWrite" && history.runtimeMode === "auto-accept-edits") {
+      return at("generic-accept-edits", "allow");
+    }
+    return at("generic-ask", askOrDeny);
+  }
   if (history.provider === "claude") {
     if (history.claudeRules === "unreadable") return at("rules-unreadable", askOrDeny);
     const live = history.claudeRules.filter((rule) => !rule.notInEffect);
@@ -515,6 +539,12 @@ const STATES = [
   "upstream-agy-server-allow",
   "upstream-agy-auto-ask",
   "upstream-agy-base",
+  "generic-read",
+  "generic-read-only",
+  "generic-auto",
+  "generic-server-allow",
+  "generic-accept-edits",
+  "generic-ask",
 ] as const;
 
 const constructed = (
@@ -787,6 +817,60 @@ oracleProperty({
         writesEnabled: true,
         runtimeMode: "full-access",
       }),
+      constructed("tier-2 upstream read in plan", ["generic-read"], {
+        provider: "generic",
+        codeOp: "upstreamRead",
+        runtimeMode: "approval-required",
+        interactionMode: "plan",
+      }),
+      constructed("tier-2 write in plan under Full access", ["generic-read-only"], {
+        provider: "generic",
+        codeOp: "onicodeWrite",
+        writesEnabled: true,
+        runtimeMode: "full-access",
+        interactionMode: "plan",
+      }),
+      constructed("tier-2 remote fetch in a read-only sandbox", ["generic-read-only"], {
+        provider: "generic",
+        codeOp: "fetchRead",
+        runtimeMode: "auto",
+        sandbox: 1,
+        origin: 3,
+      }),
+      constructed("tier-2 browser write in Auto", ["generic-auto"], {
+        provider: "generic",
+        codeOp: "browserWrite",
+        writesEnabled: true,
+        runtimeMode: "auto",
+        approvalPolicy: "on-request",
+      }),
+      constructed("tier-2 upstream write the thread allowed", ["generic-server-allow"], {
+        provider: "generic",
+        codeOp: "upstreamWrite",
+        writesEnabled: true,
+        runtimeMode: "approval-required",
+        serverAllow: true,
+      }),
+      constructed("tier-2 file write under accept-edits", ["generic-accept-edits"], {
+        provider: "generic",
+        codeOp: "fsWrite",
+        writesEnabled: true,
+        runtimeMode: "auto-accept-edits",
+      }),
+      constructed("tier-2 write under approval-required", ["generic-ask"], {
+        provider: "generic",
+        codeOp: "onicodeWrite",
+        writesEnabled: true,
+        runtimeMode: "approval-required",
+      }),
+      constructed("tier-2 loopback write under never", ["generic-ask"], {
+        provider: "generic",
+        codeOp: "fetchWrite",
+        writesEnabled: true,
+        runtimeMode: "auto-accept-edits",
+        approvalPolicy: "never",
+        origin: 1,
+      }),
     ],
   },
   resolve,
@@ -839,6 +923,17 @@ oracleProperty({
       name: "rejects-an-unasked-remote-fetch",
       law: "fetch-off-loopback",
       history: { constructed: "remote fetch in Claude default" },
+      corrupt: (trace) =>
+        trace.map((observation) =>
+          observation.checkpoint === "disposition"
+            ? { ...observation, value: "allow" }
+            : observation,
+        ),
+    },
+    {
+      name: "rejects-an-unasked-tier-2-write",
+      law: "generic-ask",
+      history: { constructed: "tier-2 write under approval-required" },
       corrupt: (trace) =>
         trace.map((observation) =>
           observation.checkpoint === "disposition"

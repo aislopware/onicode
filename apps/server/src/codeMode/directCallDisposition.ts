@@ -22,7 +22,7 @@ export type DispositionOp = Pick<
 >;
 
 export interface DirectCallDispositionInput {
-  /** "direct" is agy only: Claude's CLI decides its own direct calls. */
+  /** "direct" is agy only: Claude's CLI and tier-2 providers decide their own direct calls. */
   readonly caller: "direct" | "code";
   readonly provider: CodeModeProvider;
   readonly policy: Pick<
@@ -31,7 +31,7 @@ export interface DirectCallDispositionInput {
   > & {
     readonly interactionMode?: ProviderAdapterV2RuntimePolicy["interactionMode"] | undefined;
   };
-  /** Claude `permission_mode`, agy session mode. */
+  /** Claude `permission_mode`, agy session mode, the runtime mode on tier 2. */
   readonly liveMode: string;
   readonly rules: ClaudeRules | "unreadable" | "none";
   /**
@@ -126,6 +126,30 @@ export const isReadOnlySandbox = (sandboxPolicy: unknown) =>
   sandboxPolicy !== null &&
   (sandboxPolicy as { readonly type?: unknown }).type === "readOnly";
 
+/**
+ * Tier 2: no provider rules or boundary, only Onicode's runtime mode. Reads run; a write (and an
+ * `oni.fetch` that leaves loopback) is refused in plan or a read-only sandbox, runs under Full
+ * access and Auto, and otherwise asks on Onicode's own card.
+ */
+const genericDisposition = (
+  input: DirectCallDispositionInput,
+  isRead: boolean,
+  askOrDeny: CodeModeDisposition,
+): CodeModeDisposition => {
+  const { op, policy } = input;
+  const offLoopbackFetch =
+    op.op === FETCH_WRITE_OP ||
+    (op.op === FETCH_READ_OP &&
+      (input.origin === undefined || !isLoopbackLiteralUrl(input.origin)));
+  if (isRead && !offLoopbackFetch) return "allow";
+  if (policy.interactionMode === "plan" || isReadOnlySandbox(policy.sandboxPolicy)) return "deny";
+  if (policy.runtimeMode === "full-access" || policy.runtimeMode === "auto") return "allow";
+  const server = op.server === "upstream" ? parseUpstreamOp(op.op)?.server : undefined;
+  if (server !== undefined && (input.serverAllows ?? []).includes(server)) return "allow";
+  if (op.directEquivalent === "Edit" && policy.runtimeMode === "auto-accept-edits") return "allow";
+  return askOrDeny;
+};
+
 export const directCallDisposition = (input: DirectCallDispositionInput): CodeModeDisposition => {
   const { caller, provider, policy, op } = input;
   const never = policy.approvalPolicy === "never";
@@ -138,6 +162,7 @@ export const directCallDisposition = (input: DirectCallDispositionInput): CodeMo
   if (code && op.directOnly) return "deny";
   // Row 2
   if (code && op.access === "write" && !input.writesEnabled) return "deny";
+  if (provider === "generic") return genericDisposition(input, isRead, askOrDeny);
   if (provider === "claude") {
     // Row 3
     if (code && input.rules === "unreadable") return askOrDeny;

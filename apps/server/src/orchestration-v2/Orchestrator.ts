@@ -13115,6 +13115,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             prompt: command.prompt,
             appName: command.appName,
             options: command.options,
+            ...(command.codeMode === undefined ? {} : { codeMode: command.codeMode }),
+            ...(command.pushHooksByCwd === undefined
+              ? {}
+              : { pushHooksByCwd: command.pushHooksByCwd }),
           },
         });
         return;
