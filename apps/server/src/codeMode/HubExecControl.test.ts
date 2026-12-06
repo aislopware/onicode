@@ -61,6 +61,7 @@ const launch = Effect.fnUntraced(function* (
       cells,
       scheduledTaskId: options.scheduledTaskId,
       onAdmitted: Deferred.succeed(admitted, undefined).pipe(Effect.asVoid),
+      threadClosed: Effect.undefined,
     },
     Deferred.await(release).pipe(Effect.as("done")),
   );
@@ -306,6 +307,7 @@ describe("HubExecControl", () => {
             threadId: threadA,
             runId: runOne,
             cells: makeCells({ background: false, capabilities: CODE_MODE }),
+            threadClosed: Effect.undefined,
           },
           Deferred.succeed(begun, undefined).pipe(Effect.andThen(Effect.never)),
         )
@@ -313,6 +315,36 @@ describe("HubExecControl", () => {
       yield* Deferred.await(begun);
       yield* hub.stop(execId, "stop");
       assert.strictEqual((yield* hub.status(threadA, execId)).status, "cancelled");
+      yield* Scope.close(scope, Exit.void);
+    }),
+  );
+
+  it.effect("a thread stop waits out a launch still reading its thread, then stops it", () =>
+    Effect.gen(function* () {
+      const { hub, scope } = yield* setup;
+      const execId = ExecId.make("exec-reading-thread");
+      const read = yield* Deferred.make<void>();
+      // The launch read its thread open just before the archive committed.
+      const launching = yield* hub
+        .launch(
+          {
+            execId,
+            threadId: threadA,
+            runId: runOne,
+            cells: makeCells({ background: false, capabilities: CODE_MODE }),
+            threadClosed: Deferred.await(read).pipe(Effect.as(undefined)),
+          },
+          Effect.never,
+        )
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      const stopping = yield* hub
+        .stopThread(threadA, "archive")
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.succeed(read, undefined);
+      const join = yield* Fiber.join(launching);
+      yield* Fiber.join(stopping);
+      assert.isUndefined(yield* hub.phase(execId));
+      assert.strictEqual(stoppedCause(yield* join.pipe(Effect.exit)), "archive");
       yield* Scope.close(scope, Exit.void);
     }),
   );

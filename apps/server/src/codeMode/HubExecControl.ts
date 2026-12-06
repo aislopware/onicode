@@ -19,9 +19,11 @@ import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import type * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import type { McpCapability } from "../mcp/McpInvocationContext.ts";
+import type * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import type { ExecCells } from "./CodeModeContext.ts";
 import { CODE_MODE_VM_LIMITS } from "./codeModeVmLimits.ts";
 
@@ -72,7 +74,31 @@ export interface LaunchInput {
   readonly scheduledTaskId?: string | undefined;
   /** Runs in the exec's fiber when a queued background exec is admitted. */
   readonly onAdmitted?: Effect.Effect<void> | undefined;
+  /** The thread's archive or delete, read live inside the admission a thread stop waits out. */
+  readonly threadClosed: Effect.Effect<ThreadClosure | undefined, OniError>;
 }
+
+export type ThreadClosure = "archive" | "delete";
+
+/** The thread's archive or delete from its projection; a thread that is gone counts as deleted. */
+export const threadClosedFrom = (
+  projections: Pick<ProjectionStore.ProjectionStoreV2["Service"], "getThreadShell">,
+  threadId: ThreadId,
+) =>
+  projections.getThreadShell(threadId).pipe(
+    Effect.map((shell): ThreadClosure | undefined =>
+      shell === null || shell.deletedAt !== null
+        ? "delete"
+        : shell.archivedAt !== null
+          ? "archive"
+          : undefined,
+    ),
+    Effect.mapError(() =>
+      oniError("internal", "The script's thread could not be read; the script did not start.", {
+        tool: "run_code",
+      }),
+    ),
+  );
 
 export type ExecPhase = "queued" | "running";
 
@@ -195,6 +221,9 @@ const make = Effect.gen(function* () {
   const journals = new Map<ThreadId, ExecJournal>();
   const queue: Array<ExecEntry> = [];
   let backgroundPermits = 0;
+  // One launch admits at a time and a thread stop takes its list under the same permit, so a
+  // launch either lands in the list or reads the archive or delete that stop followed.
+  const admission = yield* Semaphore.make(1);
 
   const liveBackground = (threadId?: ThreadId) => {
     let count = 0;
@@ -264,7 +293,7 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
     cause: ExecStopCause,
   ) {
-    yield* stopAll(execsOf(threadId), cause);
+    yield* stopAll(yield* admission.withPermits(1)(Effect.sync(() => execsOf(threadId))), cause);
     // The thread left use: nothing reads its ended execs or journal again.
     if (cause === "archive" || cause === "delete") {
       ended.delete(threadId);
@@ -279,10 +308,18 @@ const make = Effect.gen(function* () {
     }
   });
 
-  const launch = Effect.fn("HubExecControl.launch")(function* <A>(
+  const admit = Effect.fn("HubExecControl.launch")(function* <A>(
     input: LaunchInput,
     exec: Effect.Effect<A, OniError, Scope.Scope>,
   ) {
+    const closed = yield* input.threadClosed;
+    if (closed !== undefined) {
+      return yield* oniError(
+        "unavailable",
+        `The thread is ${closed === "archive" ? "archived" : "deleted"}; the script did not start.`,
+        { reason: "stopped", tool: "run_code", data: { cause: closed } },
+      );
+    }
     const background = input.cells.background.value;
     if (background && input.scheduledTaskId !== undefined) {
       const running = [...entries.values()].find(
@@ -388,6 +425,8 @@ const make = Effect.gen(function* () {
       }),
     );
   });
+  const launch = <A>(input: LaunchInput, exec: Effect.Effect<A, OniError, Scope.Scope>) =>
+    admission.withPermits(1)(admit(input, exec));
 
   const detach = Effect.fn("HubExecControl.detach")(function* (
     execId: ExecId,

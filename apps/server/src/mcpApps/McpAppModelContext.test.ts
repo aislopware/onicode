@@ -221,6 +221,7 @@ layer("McpAppModelContext", (it) => {
           runId,
           cells: makeCells({ background: false, capabilities: new Set() }),
           journal: () => ({ execId, rows: [], text: "1 oni.fs.read ok 3ms" }),
+          threadClosed: Effect.undefined,
         },
         Effect.never,
       );

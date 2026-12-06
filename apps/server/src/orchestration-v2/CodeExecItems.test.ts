@@ -281,9 +281,11 @@ it.effect("the item's Stop reaches the exec through the reactor; archive stops t
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const hub = yield* HubExecControl.HubExecControl;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
     yield* Effect.flatMap(CodeModeThreadReactor.make, (reactor) => reactor.start());
     const threadId = ThreadId.make("thread:code-exec-reactor");
     const run = yield* threadWithRun(threadId);
+    const started: Array<string> = [];
     const launch = (execId: string) =>
       hub.launch(
         {
@@ -291,9 +293,17 @@ it.effect("the item's Stop reaches the exec through the reactor; archive stops t
           threadId,
           runId: run.id,
           cells: makeCells({ background: true, capabilities: new Set(["code-mode"]) }),
+          threadClosed: HubExecControl.threadClosedFrom(projections, threadId),
         },
-        Effect.never,
+        Effect.sync(() => void started.push(execId)).pipe(Effect.andThen(Effect.never)),
       );
+    const refusal = (execId: string) =>
+      Effect.gen(function* () {
+        const error = yield* launch(execId).pipe(Effect.asVoid, Effect.flip);
+        assert.isUndefined(yield* hub.phase(ExecId.make(execId)));
+        assert.notInclude(started, execId);
+        return [error.reason, error.data];
+      });
     const stopped = yield* launch("exec-6");
     const archived = yield* launch("exec-7");
     yield* record(threadId, run, "exec-6", 1, "running");
@@ -316,11 +326,22 @@ it.effect("the item's Stop reaches the exec through the reactor; archive stops t
     // A start recorded after the archive, or the delete, adds no item no reactor would stop.
     yield* record(threadId, run, "exec-8", 1, "running");
     assert.isUndefined((yield* execItem(threadId, "exec-8")).item);
+    // A launch after the reactor's stop is refused; once unarchived the thread launches again.
+    assert.deepEqual(yield* refusal("exec-10"), ["stopped", { cause: "archive" }]);
+    yield* orchestrator.dispatch({
+      type: "thread.unarchive",
+      commandId: CommandId.make("unarchive:code-exec-reactor"),
+      threadId,
+    });
+    const reopened = yield* launch("exec-11");
+    assert.strictEqual(yield* hub.phase(ExecId.make("exec-11")), "running");
     yield* orchestrator.dispatch({
       type: "thread.delete",
       commandId: CommandId.make("delete:code-exec-reactor"),
       threadId,
     });
+    assert.deepEqual((yield* Effect.flip(reopened)).data, { cause: "delete" });
+    assert.deepEqual(yield* refusal("exec-12"), ["stopped", { cause: "delete" }]);
     yield* record(threadId, run, "exec-9", 1, "running");
     assert.isUndefined((yield* execItem(threadId, "exec-9")).item);
   }).pipe(

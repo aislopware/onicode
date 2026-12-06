@@ -67,6 +67,7 @@ import type { VmCapture } from "./CodeModeVmRunner.ts";
 import { NpmModuleResolver } from "./npm/NpmModuleResolver.ts";
 import { CodeModeWithdrawals } from "./CodeModeWithdrawals.ts";
 import { BACKGROUND_WALL_MS, CodeModeWorkers, VM_WALL_MS } from "./CodeModeWorkers.ts";
+import { threadClosedFrom } from "./HubExecControl.ts";
 
 /** Design §3: queueing and the pre-VM questions count against this, the VM gets at most 60 min of it. */
 const HARD_END_MS = 64 * 60 * 1000;
@@ -571,6 +572,7 @@ const make = Effect.gen(function* () {
       // The VM's own wall deadline is at least this, so the detach comes first.
       foregroundDeadline: Math.min(arrivedAt + VM_WALL_MS, hardEndAt),
       scheduledTaskId: entry.scheduledTaskId,
+      threadClosed: threadClosedFrom(projection, ctx.threadId),
       exec: workers.exec({
         ctx,
         source: expanded.manifest.source,

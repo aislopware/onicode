@@ -184,11 +184,11 @@ const setup = (options: Setup = {}) => {
   const mocks = Layer.mergeAll(
     Layer.mock(ProjectionStoreV2)({
       getThreadShell: () =>
-        Effect.succeed(
-          (options.activeRun ?? true)
-            ? ({ activeRunId: RunId.make("run-1") } as never)
-            : ({ activeRunId: null } as never),
-        ),
+        Effect.succeed({
+          activeRunId: (options.activeRun ?? true) ? RunId.make("run-1") : null,
+          archivedAt: null,
+          deletedAt: null,
+        } as never),
       getThread: () => Effect.succeed({ modelSelection: {} } as never),
       getThreadRecords: () => Effect.succeed({ runs: [], messages: [] } as never),
     }),

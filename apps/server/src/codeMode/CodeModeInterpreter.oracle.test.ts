@@ -314,6 +314,7 @@ describe("CodeModeInterpreter", () => {
           threadId: ctx.threadId,
           runId: ctx.runId,
           cells: makeCells({ background: false, capabilities: ctx.capabilities() }),
+          threadClosed: Effect.undefined,
         },
         workers.exec({ ctx, source: ctx.manifest.source, hardEndAt: HARD_END_AT }),
       );

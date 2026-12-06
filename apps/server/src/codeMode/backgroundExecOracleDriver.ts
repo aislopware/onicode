@@ -132,6 +132,7 @@ const runHistory = Effect.fn("BackgroundExecOracle.runHistory")(function* (histo
       code: "return 1;",
       arrivedAt: 0,
       foregroundDeadline: Number.MAX_SAFE_INTEGER,
+      threadClosed: Effect.undefined,
       exec: Deferred.succeed(begun, undefined).pipe(Effect.andThen(Deferred.await(release))),
       reply: (exit) =>
         Effect.succeed(

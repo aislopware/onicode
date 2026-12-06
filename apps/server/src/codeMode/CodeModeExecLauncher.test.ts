@@ -74,6 +74,7 @@ const controlled = Effect.fnUntraced(function* (background: boolean) {
       code: "// poll\nreturn 1;",
       arrivedAt: 0,
       foregroundDeadline: 60 * 60_000,
+      threadClosed: Effect.undefined,
       exec: Deferred.await(release),
       reply: (exit: Exit.Exit<string, OniError>): Effect.Effect<RunCodeEnvelope> =>
         Effect.succeed(

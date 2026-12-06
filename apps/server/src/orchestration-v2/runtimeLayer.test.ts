@@ -725,6 +725,7 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
             threadId,
             runId: RunId.make(`run:${lifecycle}`),
             cells: makeCells({ background: false, capabilities: new Set() }),
+            threadClosed: Effect.undefined,
           },
           Effect.never,
         );
