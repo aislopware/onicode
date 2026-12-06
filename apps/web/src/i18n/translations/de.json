@@ -5629,6 +5629,20 @@
       }
     ]
   ],
+  "bf30c2b26e7379b8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Skript ausgeführt",
+        "declined": "Ausführen eines Skripts abgelehnt",
+        "failed": "Skript konnte nicht ausgeführt werden",
+        "inProgress": "Skript wird ausgeführt",
+        "other": "Skript wird ausgeführt",
+        "stopped": "Ausführen eines Skripts abgebrochen"
+      }
+    ]
+  ],
   "35bce3e0c031e2f9": "Komprimieren des Kontexts fehlgeschlagen",
   "e6f8df86f9a695b1": "Komprimieren des Kontexts gestoppt",
   "9993eae2878cea04": "Kontext wird komprimiert",

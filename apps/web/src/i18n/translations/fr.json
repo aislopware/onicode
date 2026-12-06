@@ -5601,6 +5601,20 @@
       }
     ]
   ],
+  "bf30c2b26e7379b8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Script exécuté",
+        "declined": "Refus d’exécuter un script",
+        "failed": "Impossible d’exécuter un script",
+        "inProgress": "Exécution d’un script",
+        "other": "Exécution d’un script",
+        "stopped": "Arrêt de l’exécution d’un script"
+      }
+    ]
+  ],
   "35bce3e0c031e2f9": "Échec du compactage du contexte",
   "e6f8df86f9a695b1": "Compactage du contexte arrêté",
   "9993eae2878cea04": "Compactage du contexte",

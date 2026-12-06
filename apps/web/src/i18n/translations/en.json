@@ -5499,6 +5499,20 @@
       }
     ]
   ],
+  "bf30c2b26e7379b8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Ran a script",
+        "declined": "Declined to run a script",
+        "failed": "Failed to run a script",
+        "inProgress": "Running a script",
+        "other": "Running a script",
+        "stopped": "Stopped running a script"
+      }
+    ]
+  ],
   "35bce3e0c031e2f9": "Context compaction failed",
   "e6f8df86f9a695b1": "Context compaction stopped",
   "9993eae2878cea04": "Compacting context",

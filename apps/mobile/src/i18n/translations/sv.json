@@ -5559,6 +5559,20 @@
       }
     ]
   ],
+  "bf30c2b26e7379b8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Körde ett skript",
+        "declined": "Avböjde att köra ett skript",
+        "failed": "Kunde inte köra ett skript",
+        "inProgress": "Kör ett skript",
+        "other": "Kör ett skript",
+        "stopped": "Slutade köra ett skript"
+      }
+    ]
+  ],
   "35bce3e0c031e2f9": "Kontextkomprimeringen misslyckades",
   "e6f8df86f9a695b1": "Kontextkomprimeringen stoppades",
   "9993eae2878cea04": "Komprimerar kontext",

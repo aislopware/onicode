@@ -5590,6 +5590,20 @@
       }
     ]
   ],
+  "bf30c2b26e7379b8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Executou um script",
+        "declined": "Recusou-se a executar um script",
+        "failed": "Falha ao executar um script",
+        "inProgress": "Executando um script",
+        "other": "Executando um script",
+        "stopped": "Parou de executar um script"
+      }
+    ]
+  ],
   "35bce3e0c031e2f9": "Falha ao compactar o contexto",
   "e6f8df86f9a695b1": "Compactação do contexto interrompida",
   "9993eae2878cea04": "Compactando o contexto",

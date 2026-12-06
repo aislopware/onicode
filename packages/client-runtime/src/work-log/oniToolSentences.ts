@@ -966,4 +966,11 @@ const ONICODE_TOOL_SENTENCES: ReadonlyMap<string, OniToolSentence> = new Map<
         msg`${select({ status }, { inProgress: "Sending a message", completed: "Sent a message", failed: "Failed to send a message", declined: "Declined to send a message", stopped: "Stopped sending a message", other: "Sending a message" })}`,
     },
   ],
+  [
+    "Run\nRunning\nRan\na script",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select({ status }, { inProgress: "Running a script", completed: "Ran a script", failed: "Failed to run a script", declined: "Declined to run a script", stopped: "Stopped running a script", other: "Running a script" })}`,
+    },
+  ],
 ]);

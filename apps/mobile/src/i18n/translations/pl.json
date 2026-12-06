@@ -6306,6 +6306,20 @@
       }
     ]
   ],
+  "bf30c2b26e7379b8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Uruchomiono skrypt",
+        "declined": "Odrzucono uruchomienie skryptu",
+        "failed": "Nie udało się uruchomić skryptu",
+        "inProgress": "Uruchamianie skryptu",
+        "other": "Uruchamianie skryptu",
+        "stopped": "Zatrzymano uruchamianie skryptu"
+      }
+    ]
+  ],
   "35bce3e0c031e2f9": "Kompaktowanie kontekstu nie powiodło się",
   "e6f8df86f9a695b1": "Kompaktowanie kontekstu zatrzymane",
   "9993eae2878cea04": "Kompaktowanie kontekstu",
