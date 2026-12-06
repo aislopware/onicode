@@ -373,6 +373,23 @@ export interface CodeModeApprovalRow {
   readonly asks: boolean;
 }
 
+/** The approval's options, with a script card's thread allow named in the client's language. */
+export function approvalOptions(
+  approval: Pick<ThreadPendingApproval, "options" | "codeMode">,
+  resolve: M = mFallback,
+): ReadonlyArray<ProviderApprovalOption> | undefined {
+  const servers = approval.codeMode?.offerServers;
+  if (approval.options === undefined || servers === undefined) return approval.options;
+  const label = resolve(
+    msg({
+      context: "an approval option; the names are MCP servers a script calls",
+    })`Allow ${{ servers: servers.join(", ") }} in this thread`,
+  );
+  return approval.options.map((option) =>
+    option.decision === "acceptForSession" ? { ...option, label } : option,
+  );
+}
+
 /** The calls a script's manifest names, in the order it lists them. */
 export function codeModeApprovalRows(
   card: CodeModeCard,

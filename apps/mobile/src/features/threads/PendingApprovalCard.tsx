@@ -9,6 +9,7 @@ import {
   type ApprovalTextPart,
   approvalTextParts,
   CODE_MODE_APPROVAL_QUESTION,
+  approvalOptions,
   CODE_MODE_MANIFEST_TRUNCATED,
   codeModeApprovalRows,
   codeModeCardNotes,
@@ -40,7 +41,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const gt = useGT();
   const m = useMessages();
   const locale = useFormattingLocale();
-  const options: ReadonlyArray<ProviderApprovalOption> = props.approval.options ?? [
+  const options: ReadonlyArray<ProviderApprovalOption> = approvalOptions(props.approval, m) ?? [
     { decision: "accept", label: gt`Allow once` },
     { decision: "acceptForSession", label: gt`Allow session` },
     {
@@ -154,7 +155,6 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   );
 }
 
-/** A script approval's code, collapsed past twenty lines, and the calls it would make. */
 /** The branch and hooks a push would run; a script's, by checkout. */
 function PushHooksRows(props: { readonly approval: PendingApproval }) {
   const m = useMessages();
@@ -174,8 +174,10 @@ function PushHooksRows(props: { readonly approval: PendingApproval }) {
   );
 }
 
+/** A script approval's code, collapsed past twenty lines, and the calls it would make. */
 function CodeModeApprovalDetails(props: { readonly card: CodeModeCard }) {
   const m = useMessages();
+  const gt = useGT();
   const [expanded, setExpanded] = useState(false);
   const preview = codeModeScriptPreview(props.card.script, expanded);
   return (
@@ -202,7 +204,11 @@ function CodeModeApprovalDetails(props: { readonly card: CodeModeCard }) {
                 : "font-sans text-xs text-foreground-muted"
             }
           >
-            {row.access}
+            {row.asks
+              ? gt({
+                  context: "a script's call: what it does, then that it needs the user's approval",
+                })`${{ access: row.access }} · asks`
+              : row.access}
           </Text>
           <Text selectable className="font-sans text-sm leading-normal text-foreground">
             <Text className="font-mono text-sm text-foreground">{row.op}</Text>

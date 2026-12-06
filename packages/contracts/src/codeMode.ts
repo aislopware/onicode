@@ -215,6 +215,8 @@ export const CodeModeCard = Schema.Struct({
   taint: Schema.optional(
     Schema.Struct({ sources: Schema.Array(Schema.String), sinks: Schema.Array(Schema.String) }),
   ),
+  /** The servers the card's `acceptForSession` option allows, for a client to name in its language. */
+  offerServers: Schema.optional(Schema.Array(Schema.String)),
 });
 export type CodeModeCard = typeof CodeModeCard.Type;
 

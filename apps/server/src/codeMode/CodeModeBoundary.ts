@@ -325,6 +325,7 @@ const serverAllowOffer = (
   return after.entries.every((entry) => entry.disposition === "allow") ? servers : [];
 };
 
+/** In English for older clients; newer ones name the card's `offerServers` themselves. */
 const serverAllowOption = (servers: ReadonlyArray<string>): ProviderApprovalOption => ({
   decision: "acceptForSession",
   label: `Allow ${servers.join(", ")} in this thread`,
@@ -634,6 +635,7 @@ const make = Effect.gen(function* () {
         ...(state.hydrated === undefined ? {} : { hydrated: state.hydrated }),
         ...(state.packages === undefined ? {} : { packages: state.packages }),
         ...(decision.taint === undefined ? {} : { taint: decision.taint }),
+        ...(decision.offerServers === undefined ? {} : { offerServers: decision.offerServers }),
       },
       ...(decision.pushHooksByCwd === undefined ? {} : { pushHooksByCwd: decision.pushHooksByCwd }),
       ...(decision.offerServers === undefined
