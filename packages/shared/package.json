@@ -535,6 +535,14 @@
       "types": "./src/codexAuthRequest.ts",
       "import": "./src/codexAuthRequest.ts"
     },
+    "./loopbackAuthCallback": {
+      "types": "./src/loopbackAuthCallback.ts",
+      "import": "./src/loopbackAuthCallback.ts"
+    },
+    "./mcpAuthorizationRequest": {
+      "types": "./src/mcpAuthorizationRequest.ts",
+      "import": "./src/mcpAuthorizationRequest.ts"
+    },
     "./oauthCallback": {
       "types": "./src/oauthCallback.ts",
       "import": "./src/oauthCallback.ts"
