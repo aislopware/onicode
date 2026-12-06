@@ -677,7 +677,7 @@ export const layerWithOptions = (
        * Full access. Applied after everything else, so even withheld tools keep the file's
        * servers out of Claude.
        */
-      const sessionToolPolicy = Effect.fn("ProviderSessionManagerV2.sessionToolPolicy")(
+      const readSessionToolPolicy = Effect.fn("ProviderSessionManagerV2.sessionToolPolicy")(
         function* (
           threadId: ThreadId,
           providerInstanceId: ProviderInstanceId,
@@ -731,30 +731,31 @@ export const layerWithOptions = (
             tools.onicodeSkills,
           );
         },
-        // Unable to tell which servers run a workspace file, it holds back every stdio one.
-        (effect, threadId, _providerInstanceId, tools) =>
-          effect.pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning(
-                "Left the thread's stdio MCP servers out: its tool policy failed.",
-                {
-                  threadId,
-                  cause,
-                },
-              ).pipe(
-                Effect.as(
-                  agentTools(
-                    tools.servers.filter((server) => server.transport.type !== "stdio"),
-                    tools.disabledSkills,
-                    tools.leftOut,
-                    agentToolExtras(tools),
-                    tools.onicodeSkills,
-                  ),
+      );
+      // Unable to tell which servers run a workspace file, it holds back every stdio one.
+      const sessionToolPolicy = (
+        threadId: ThreadId,
+        providerInstanceId: ProviderInstanceId,
+        tools: McpProviderSessionTools,
+      ) =>
+        readSessionToolPolicy(threadId, providerInstanceId, tools).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Left the thread's stdio MCP servers out: its tool policy failed.", {
+              threadId,
+              cause,
+            }).pipe(
+              Effect.as(
+                agentTools(
+                  tools.servers.filter((server) => server.transport.type !== "stdio"),
+                  tools.disabledSkills,
+                  tools.leftOut,
+                  agentToolExtras(tools),
+                  tools.onicodeSkills,
                 ),
               ),
             ),
           ),
-      );
+        );
       const agentAccessSettings = (threadId: ThreadId, providerInstanceId: ProviderInstanceId) =>
         agentAccessSettingsBase(threadId, providerInstanceId).pipe(
           Effect.flatMap((access) =>
@@ -763,90 +764,71 @@ export const layerWithOptions = (
             ),
           ),
         );
-      const agentAccessSettingsBase = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
-        function* (threadId: ThreadId, providerInstanceId: ProviderInstanceId) {
-          if (Option.isNone(serverSettings)) {
+      /**
+       * `agentAccessSettings` without its withholding fallback: fails when a read fails. Untraced,
+       * since its callers' spans cover it.
+       */
+      const readAgentAccess = Effect.fnUntraced(function* (
+        threadId: ThreadId,
+        providerInstanceId: ProviderInstanceId,
+      ) {
+        if (Option.isNone(serverSettings)) {
+          return {
+            browser: true,
+            device: false,
+            computer: false,
+            browserUse: undefined,
+            tools: EMPTY_MCP_PROVIDER_SESSION_TOOLS,
+          };
+        }
+        const settings = yield* serverSettings.value.getSettings;
+        const thread = yield* projectionStore.getThread(threadId);
+        const entries = Object.values(settings.projectSettingsOverrides);
+        const browserUseOverridden = entries.some(
+          (entry) => entry.enableAgentBrowserUse !== undefined,
+        );
+        /** A driver in the Browser panel needs the panel; without it there is nothing to drive. */
+        const browserUse = (enabled: boolean, browser: boolean) =>
+          enabled && (settings.agentBrowserUseTarget !== "panel" || browser)
+            ? { target: settings.agentBrowserUseTarget, port: settings.agentBrowserUsePort }
+            : undefined;
+        const browserOverridden = entries.some(
+          (entry) => entry.enableAgentBrowserAccess !== undefined,
+        );
+        const deviceOverridden = entries.some(
+          (entry) => entry.enableAgentDeviceAccess !== undefined,
+        );
+        const computerOverridden = entries.some(
+          (entry) => entry.enableAgentComputerAccess !== undefined,
+        );
+        const providerAllowsComputer =
+          settings.agentComputerAccessProviders[providerInstanceId] !== false;
+        if (
+          browserOverridden ||
+          deviceOverridden ||
+          computerOverridden ||
+          browserUseOverridden
+        ) {
+          const project = Option.isSome(projectService)
+            ? yield* projectService.value.getById(thread.projectId)
+            : Option.none();
+          if (Option.isNone(project)) {
+            const browser = browserOverridden ? false : settings.enableAgentBrowserAccess;
             return {
-              browser: true,
-              device: false,
-              computer: false,
-              browserUse: undefined,
-              tools: EMPTY_MCP_PROVIDER_SESSION_TOOLS,
-            };
-          }
-          return yield* Effect.gen(function* () {
-            const settings = yield* serverSettings.value.getSettings;
-            const thread = yield* projectionStore.getThread(threadId);
-            const entries = Object.values(settings.projectSettingsOverrides);
-            const browserUseOverridden = entries.some(
-              (entry) => entry.enableAgentBrowserUse !== undefined,
-            );
-            /** A driver in the Browser panel needs the panel; without it there is nothing to drive. */
-            const browserUse = (enabled: boolean, browser: boolean) =>
-              enabled && (settings.agentBrowserUseTarget !== "panel" || browser)
-                ? { target: settings.agentBrowserUseTarget, port: settings.agentBrowserUsePort }
-                : undefined;
-            const browserOverridden = entries.some(
-              (entry) => entry.enableAgentBrowserAccess !== undefined,
-            );
-            const deviceOverridden = entries.some(
-              (entry) => entry.enableAgentDeviceAccess !== undefined,
-            );
-            const computerOverridden = entries.some(
-              (entry) => entry.enableAgentComputerAccess !== undefined,
-            );
-            const providerAllowsComputer =
-              settings.agentComputerAccessProviders[providerInstanceId] !== false;
-            if (
-              browserOverridden ||
-              deviceOverridden ||
-              computerOverridden ||
-              browserUseOverridden
-            ) {
-              const project = Option.isSome(projectService)
-                ? yield* projectService.value.getById(thread.projectId)
-                : Option.none();
-              if (Option.isNone(project)) {
-                const browser = browserOverridden ? false : settings.enableAgentBrowserAccess;
-                return {
-                  browser,
-                  device:
-                    settings.enableDeviceSupport &&
-                    !deviceOverridden &&
-                    settings.enableAgentDeviceAccess,
-                  computer:
-                    !computerOverridden &&
-                    settings.enableAgentComputerAccess &&
-                    providerAllowsComputer,
-                  browserUse: browserUse(
-                    !browserUseOverridden && settings.enableAgentBrowserUse,
-                    browser,
-                  ),
-                  // Project tool settings are keyed by id, so they apply without the project.
-                  tools: yield* withEnvironmentReferences(
-                    threadId,
-                    yield* withStoreSkills(
-                      resolveAgentTools(
-                        settings,
-                        thread.projectId,
-                        thread.toolOverrides,
-                        yield* pluginSessionTools,
-                      ),
-                      thread,
-                    ),
-                  ),
-                };
-              }
-            }
-            const effective = resolveProjectSettings(settings, thread.projectId).settings;
-            return {
-              browser: effective.enableAgentBrowserAccess,
-              device: settings.enableDeviceSupport && effective.enableAgentDeviceAccess,
-              computer: effective.enableAgentComputerAccess && providerAllowsComputer,
+              browser,
+              device:
+                settings.enableDeviceSupport &&
+                !deviceOverridden &&
+                settings.enableAgentDeviceAccess,
+              computer:
+                !computerOverridden &&
+                settings.enableAgentComputerAccess &&
+                providerAllowsComputer,
               browserUse: browserUse(
-                effective.enableAgentBrowserUse,
-                effective.enableAgentBrowserAccess,
+                !browserUseOverridden && settings.enableAgentBrowserUse,
+                browser,
               ),
+              // Project tool settings are keyed by id, so they apply without the project.
               tools: yield* withEnvironmentReferences(
                 threadId,
                 yield* withStoreSkills(
@@ -860,7 +842,34 @@ export const layerWithOptions = (
                 ),
               ),
             };
-          }).pipe(
+          }
+        }
+        const effective = resolveProjectSettings(settings, thread.projectId).settings;
+        return {
+          browser: effective.enableAgentBrowserAccess,
+          device: settings.enableDeviceSupport && effective.enableAgentDeviceAccess,
+          computer: effective.enableAgentComputerAccess && providerAllowsComputer,
+          browserUse: browserUse(
+            effective.enableAgentBrowserUse,
+            effective.enableAgentBrowserAccess,
+          ),
+          tools: yield* withEnvironmentReferences(
+            threadId,
+            yield* withStoreSkills(
+              resolveAgentTools(
+                settings,
+                thread.projectId,
+                thread.toolOverrides,
+                yield* pluginSessionTools,
+              ),
+              thread,
+            ),
+          ),
+        };
+      });
+      const agentAccessSettingsBase = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
+        function* (threadId: ThreadId, providerInstanceId: ProviderInstanceId) {
+          return yield* readAgentAccess(threadId, providerInstanceId).pipe(
             Effect.catch((cause) =>
               Effect.gen(function* () {
                 yield* Effect.logWarning(
@@ -992,13 +1001,23 @@ export const layerWithOptions = (
         providerInstanceId: ProviderInstanceId,
         cwd: string,
         hub: McpProviderSessionTools["servers"],
+        /** The session's MCP credential; the pool keeps the thread while it lasts. */
+        session: string,
       ) {
         if (Option.isNone(upstreamPool)) return;
-        const current = agentAccessSettings(threadId, providerInstanceId).pipe(
-          Effect.map(({ tools }) => tools.servers),
+        // Unlike a session being opened, a live set is kept when the read cannot tell.
+        const current = readAgentAccess(threadId, providerInstanceId).pipe(
+          Effect.flatMap((access) =>
+            readSessionToolPolicy(threadId, providerInstanceId, access.tools),
+          ),
+          Effect.map((tools) => tools.servers),
         );
-        yield* upstreamPool.value.prime(threadId, hub, cwd, current);
+        yield* upstreamPool.value.prime(threadId, hub, cwd, { current, session });
       });
+      const endHubSession = (threadId: ThreadId, session?: string) =>
+        Option.isNone(upstreamPool)
+          ? Effect.void
+          : upstreamPool.value.sessionEnded(threadId, session);
       const revokeCredential = (providerSessionId: string) =>
         mcpSessionRegistry.revokeProviderSession(providerSessionId);
       /**
@@ -1169,7 +1188,13 @@ export const layerWithOptions = (
                         ...kept
                       } = existing;
                       const { direct, hub } = splitUserServers(tools);
-                      yield* routeToHub(threadId, providerInstanceId, cwd, hub);
+                      yield* routeToHub(
+                        threadId,
+                        providerInstanceId,
+                        cwd,
+                        hub,
+                        existing.providerSessionId,
+                      );
                       yield* mcpSessions.set({
                         ...kept,
                         ...codeModeSession(resolved.capabilities),
@@ -1198,7 +1223,13 @@ export const layerWithOptions = (
                   subagent,
                 });
                 const { direct, hub } = splitUserServers(tools);
-                yield* routeToHub(threadId, providerInstanceId, cwd, hub);
+                yield* routeToHub(
+                  threadId,
+                  providerInstanceId,
+                  cwd,
+                  hub,
+                  credential.config.providerSessionId,
+                );
                 yield* mcpSessions.set({
                   ...credential.config,
                   ...codeModeSession(capabilities),
@@ -1220,6 +1251,7 @@ export const layerWithOptions = (
           ? mcpSessionRegistry.revokeThread(threadId).pipe(
               Effect.tap(() => mcpSessions.clear(threadId)),
               Effect.tap(() => Effect.sync(() => preparedSkillInputs.delete(threadId))),
+              Effect.tap(() => endHubSession(threadId)),
             )
           : mcpSessionRegistry.revokeProviderSession(mcpCredentialId).pipe(
               Effect.tap(() =>
@@ -1237,6 +1269,7 @@ export const layerWithOptions = (
                   for (const id of held) {
                     if (id !== undefined && id !== mcpCredentialId) yield* revokeCredential(id);
                   }
+                  yield* endHubSession(threadId, mcpCredentialId);
                 }),
               ),
             );

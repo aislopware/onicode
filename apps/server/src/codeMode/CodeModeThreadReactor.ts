@@ -73,6 +73,15 @@ export const make = Effect.gen(function* () {
         hub.narrow(threadId, capabilities).pipe(FiberSet.run(stopping), Effect.asVoid),
       ),
     );
+    // A thread whose session ended keeps its MCP connections only while its execs run.
+    if (Option.isSome(pool)) {
+      const upstream = pool.value;
+      yield* forkParked(
+        Stream.runForEach(hub.events, (event) =>
+          event._tag === "ExecEnded" ? upstream.execEnded(event.threadId) : Effect.void,
+        ),
+      );
+    }
   });
   return { start };
 });

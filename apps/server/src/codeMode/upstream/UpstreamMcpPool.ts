@@ -11,6 +11,7 @@ import {
   type ResolvedMcpServer,
   type ThreadId,
 } from "@onicode/contracts";
+import * as KeyedLock from "@onicode/shared/KeyedLock";
 import { resolveSpawnCommand } from "@onicode/shared/shell";
 import * as McpClient from "effect/ai/McpClient";
 import * as McpClientError from "effect/ai/McpClientError";
@@ -27,6 +28,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as ChildProcess from "effect/process/ChildProcess";
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 import * as Scope from "effect/Scope";
@@ -34,6 +36,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as McpClientOAuth from "../../mcp/McpClientOAuth.ts";
 import * as FeatureMetrics from "../../observability/FeatureMetrics.ts";
+import { HubExecControl } from "../HubExecControl.ts";
 import { SafeHttpFetch } from "../SafeHttpFetch.ts";
 import { parseCredentialDestination } from "../../mcp/mcpUpstreamDestination.ts";
 import * as UpstreamMcpTypings from "./UpstreamMcpTypings.ts";
@@ -128,11 +131,22 @@ interface ServerEntry {
   readonly fingerprint: string;
 }
 
+/**
+ * Reads the thread's hub servers again, for `policyChanged`; the pool reads no settings itself. It
+ * fails when it cannot tell, so the thread keeps the set it has.
+ */
+type CurrentServers = Effect.Effect<ReadonlyArray<ResolvedMcpServer>, unknown>;
+
 interface ThreadEntry {
   readonly cwd: string;
   readonly servers: ReadonlyMap<string, ServerEntry>;
-  /** Reads the thread's hub servers again, for `policyChanged`; the pool reads no settings itself. */
-  readonly current: Effect.Effect<ReadonlyArray<ResolvedMcpServer>> | undefined;
+  readonly current: CurrentServers | undefined;
+}
+
+export interface PrimeOptions {
+  readonly current?: CurrentServers;
+  /** The provider session's MCP credential: `sessionEnded` with another one leaves the thread. */
+  readonly session?: string;
 }
 
 interface Connection {
@@ -178,12 +192,13 @@ export class UpstreamMcpPool extends Context.Service<
     /**
      * Replaces the thread's hub-routed servers and starts listing them without waiting. Servers
      * left out lose their connections and typings. `current` re-reads the set on `policyChanged`.
+     * The thread stays until archived or deleted, or until its session ends and no exec runs.
      */
     readonly prime: (
       threadId: ThreadId,
       servers: ReadonlyArray<ResolvedMcpServer>,
       cwd: string,
-      current?: Effect.Effect<ReadonlyArray<ResolvedMcpServer>>,
+      options?: PrimeOptions,
     ) => Effect.Effect<void>;
     /** Joins an in-flight listing; lists when cold, expired or `refresh`; else the cached list. */
     readonly tools: (
@@ -216,6 +231,13 @@ export class UpstreamMcpPool extends Context.Service<
       uri: string,
     ) => Effect.Effect<McpSchema.ReadResourceResult, McpClientError.McpClientError>;
     readonly forgetThread: (threadId: ThreadId) => Effect.Effect<void>;
+    /**
+     * The thread's provider session ended, the one holding `session` or any when left out: the
+     * thread is forgotten unless a later session primed it or one of its execs still runs.
+     */
+    readonly sessionEnded: (threadId: ThreadId, session?: string) => Effect.Effect<void>;
+    /** One of the thread's execs ended: a thread no session holds goes with its last exec. */
+    readonly execEnded: (threadId: ThreadId) => Effect.Effect<void>;
     /** After a sign-in, sign-out or save: reconnects the server and re-lists it where it is used. */
     readonly serverChanged: (name: string) => Effect.Effect<void>;
     /** Settings changed: re-reads each thread's servers and closes connections whose config moved. */
@@ -241,8 +263,13 @@ const make = Effect.gen(function* () {
   const baseHttp = (yield* SafeHttpFetch).httpClient("mcp");
   const spawner = yield* ChildProcessSpawner;
   const poolScope = yield* Effect.scope;
+  const execs = yield* Effect.serviceOption(HubExecControl);
 
   const threads = new Map<ThreadId, ThreadEntry>();
+  /** Threads a live provider session primed, to that session's credential when it named one. */
+  const holders = new Map<ThreadId, string | undefined>();
+  /** Orders a thread's primes and forgets: a late forget must not drop a fresh prime's typings. */
+  const threadLock = yield* KeyedLock.make<ThreadId>();
   const connections = new Map<string, Connection>();
   /** Connections being opened, each in its own fiber; callers await it and may give up alone. */
   const connecting = new Map<
@@ -254,6 +281,7 @@ const make = Effect.gen(function* () {
   >();
   const listings = new Map<string, Listing>();
   const resourceListings = new Map<string, ResourceListing>();
+  /** By fingerprint, as `listings`: threads on one config share one listing. */
   const listingInFlight = new Map<
     string,
     Fiber.Fiber<ReadonlyArray<McpSchema.Tool>, McpClientError.McpClientError>
@@ -619,15 +647,27 @@ const make = Effect.gen(function* () {
       { discard: true },
     );
 
+  const listingFailed = (
+    threadId: ThreadId,
+    server: string,
+    error: McpClientError.McpClientError,
+  ) =>
+    setStatus(threadId, server, statusOfError(error), error.message).pipe(
+      Effect.andThen(typings.failed(threadId, server, error.reason._tag)),
+    );
+
   const list = (threadId: ThreadId, server: string, entry: ServerEntry) =>
     withConnection(threadId, server, (connection) =>
-      connection.client.listToolsWithCacheHint().pipe(
-        Effect.map(({ tools, cacheHint }) => ({
-          tools,
-          resources: connection.client.capabilities.resources !== undefined,
-          ttlMs: cacheHint?.ttlMs ?? LIST_TTL_MS,
-        })),
-      ),
+      // Threads on this config share the result, so it must come from this config.
+      connection.fingerprint !== entry.fingerprint
+        ? Effect.fail(poolError(`${server} changed while it was being listed; try again.`))
+        : connection.client.listToolsWithCacheHint().pipe(
+            Effect.map(({ tools, cacheHint }) => ({
+              tools,
+              resources: connection.client.capabilities.resources !== undefined,
+              ttlMs: cacheHint?.ttlMs ?? LIST_TTL_MS,
+            })),
+          ),
     ).pipe(
       Effect.flatMap((listed) =>
         Effect.gen(function* () {
@@ -637,11 +677,7 @@ const make = Effect.gen(function* () {
           return listing.tools;
         }),
       ),
-      Effect.tapError((error) =>
-        setStatus(threadId, server, statusOfError(error), error.message).pipe(
-          Effect.andThen(typings.failed(threadId, server, error.reason._tag)),
-        ),
-      ),
+      Effect.tapError((error) => listingFailed(threadId, server, error)),
     );
 
   const tools = Effect.fn("UpstreamMcpPool.tools")(function* (
@@ -663,9 +699,14 @@ const make = Effect.gen(function* () {
       }
       return cached.tools;
     }
-    const key = threadServerKey(threadId, server);
+    const key = entry.fingerprint;
     const inFlight = listingInFlight.get(key);
-    if (inFlight !== undefined) return yield* Fiber.join(inFlight);
+    if (inFlight !== undefined) {
+      // The listing reports its failure to the thread that started it.
+      return yield* Fiber.join(inFlight).pipe(
+        Effect.tapError((error) => listingFailed(threadId, server, error)),
+      );
+    }
     // Its own fiber, so a caller that gives up never strands the others joining it.
     const fiber = yield* list(threadId, server, entry).pipe(
       Effect.onExit(() =>
@@ -716,7 +757,7 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
     servers: ReadonlyArray<ResolvedMcpServer>,
     cwd: string,
-    current: Effect.Effect<ReadonlyArray<ResolvedMcpServer>> | undefined,
+    current: CurrentServers | undefined,
   ) {
     const entries = new Map<string, ServerEntry>(
       servers.map((server) => [
@@ -738,13 +779,11 @@ const make = Effect.gen(function* () {
       if (before?.fingerprint === entry.fingerprint) continue;
       moved.push(name);
       statuses.set(threadServerKey(threadId, name), { status: "pending" });
-      listingInFlight.delete(threadServerKey(threadId, name));
     }
     for (const name of previous?.servers.keys() ?? []) {
       if (entries.has(name)) continue;
       statuses.delete(threadServerKey(threadId, name));
       lanes.delete(threadServerKey(threadId, name));
-      listingInFlight.delete(threadServerKey(threadId, name));
     }
     yield* typings.setServers(threadId, [...entries.keys()]);
     for (const name of moved) {
@@ -763,10 +802,17 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
     servers: ReadonlyArray<ResolvedMcpServer>,
     cwd: string,
-    current?: Effect.Effect<ReadonlyArray<ResolvedMcpServer>>,
+    options?: PrimeOptions,
   ) {
-    yield* applyServers(threadId, servers, cwd, current);
-    yield* warm(threadId, threads.get(threadId)!.servers.keys());
+    yield* threadLock.withLock(
+      threadId,
+      Effect.suspend(() => {
+        holders.set(threadId, options?.session);
+        return applyServers(threadId, servers, cwd, options?.current);
+      }),
+    );
+    // A forget may have run meanwhile.
+    yield* warm(threadId, threads.get(threadId)?.servers.keys() ?? []);
   });
 
   const serversForThread = (threadId: ThreadId) =>
@@ -859,21 +905,56 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const forgetThread = Effect.fn("UpstreamMcpPool.forgetThread")(function* (threadId: ThreadId) {
+  /** `keep` is checked under the thread's lock, so no prime slips in between. */
+  const dropThread = (threadId: ThreadId, keep?: (thread: ThreadEntry | undefined) => boolean) =>
+    threadLock.withLock(
+      threadId,
+      Effect.gen(function* () {
+        const thread = threads.get(threadId);
+        if (keep?.(thread) === true) return;
+        threads.delete(threadId);
+        holders.delete(threadId);
+        pruneFingerprints();
+        for (const connection of connections.values()) {
+          if (connection.threadId === threadId) yield* retire(connection);
+        }
+        for (const name of thread?.servers.keys() ?? []) {
+          const key = threadServerKey(threadId, name);
+          statuses.delete(key);
+          lanes.delete(key);
+        }
+        yield* typings.forgetThread(threadId);
+      }),
+    );
+
+  const forgetThread = Effect.fn("UpstreamMcpPool.forgetThread")((threadId: ThreadId) =>
+    dropThread(threadId),
+  );
+
+  /** Forgets a thread no session holds once none of its execs runs. */
+  const forgetUnheld = Effect.fnUntraced(function* (threadId: ThreadId) {
     const thread = threads.get(threadId);
-    threads.delete(threadId);
-    pruneFingerprints();
-    for (const connection of connections.values()) {
-      if (connection.threadId === threadId) yield* retire(connection);
-    }
-    for (const name of thread?.servers.keys() ?? []) {
-      const key = threadServerKey(threadId, name);
-      statuses.delete(key);
-      lanes.delete(key);
-      listingInFlight.delete(key);
-    }
-    yield* typings.forgetThread(threadId);
+    if (thread === undefined || holders.has(threadId)) return;
+    if (Option.isSome(execs) && (yield* execs.value.hasActiveExec(threadId))) return;
+    // A session may have primed it again while that was read.
+    yield* dropThread(threadId, (now) => holders.has(threadId) || now !== thread);
   });
+
+  const sessionEnded = Effect.fn("UpstreamMcpPool.sessionEnded")(function* (
+    threadId: ThreadId,
+    session?: string,
+  ) {
+    if (!holders.has(threadId)) return;
+    const holder = holders.get(threadId);
+    // A replacement session primed it under its own credential.
+    if (session !== undefined && holder !== undefined && holder !== session) return;
+    holders.delete(threadId);
+    yield* forgetUnheld(threadId);
+  });
+
+  const execEnded = Effect.fn("UpstreamMcpPool.execEnded")((threadId: ThreadId) =>
+    forgetUnheld(threadId),
+  );
 
   const serverChanged = Effect.fn("UpstreamMcpPool.serverChanged")(function* (name: string) {
     for (const connection of connections.values()) {
@@ -885,7 +966,8 @@ const make = Effect.gen(function* () {
       if (entry === undefined) continue;
       users.push(threadId);
       resourceListings.delete(entry.fingerprint);
-      listingInFlight.delete(threadServerKey(threadId, name));
+      // Its listing ran on the connection just retired.
+      listingInFlight.delete(entry.fingerprint);
       statuses.set(threadServerKey(threadId, name), { status: "pending" });
     }
     // The old list keeps serving op lookups until a re-list replaces it.
@@ -908,9 +990,16 @@ const make = Effect.gen(function* () {
         }).pipe(Effect.as(undefined)),
       ),
     );
-    // The thread may have been primed again or forgotten while its servers were read.
-    if (servers === undefined || threads.get(threadId) !== thread) return;
-    const moved = yield* applyServers(threadId, servers, thread.cwd, thread.current);
+    if (servers === undefined) return;
+    const moved = yield* threadLock.withLock(
+      threadId,
+      Effect.suspend(() =>
+        // The thread may have been primed again or forgotten while its servers were read.
+        threads.get(threadId) === thread
+          ? applyServers(threadId, servers, thread.cwd, thread.current)
+          : Effect.succeed<ReadonlyArray<string>>([]),
+      ),
+    );
     yield* warm(threadId, moved);
   });
 
@@ -969,6 +1058,8 @@ const make = Effect.gen(function* () {
     listResources,
     readResource,
     forgetThread,
+    sessionEnded,
+    execEnded,
     serverChanged,
     policyChanged,
     threadChanged,

@@ -3751,6 +3751,7 @@ it.effect(
                 Layer.mock(UpstreamMcpPool.UpstreamMcpPool)({
                   prime: (threadId) => Ref.update(primed, (all) => [...all, threadId]),
                   forgetThread: () => Effect.void,
+                  sessionEnded: () => Effect.void,
                   listed: () => new Map(),
                 }),
               ),
@@ -3788,7 +3789,9 @@ it.effect(
         readonly threadId: ThreadId;
         readonly servers: ReadonlyArray<string>;
         readonly cwd: string;
-        readonly current: Effect.Effect<ReadonlyArray<{ readonly name: string }>> | undefined;
+        readonly current:
+          | Effect.Effect<ReadonlyArray<{ readonly name: string }>, unknown>
+          | undefined;
       }
       const scenario = (options: {
         /** An installed plugin with one server. */
@@ -3802,29 +3805,63 @@ it.effect(
             readonly servers: ReadonlyArray<string>;
           }>;
           readonly readFails: Ref.Ref<boolean>;
+          readonly settingsFail: Ref.Ref<boolean>;
           readonly settings: ServerSettings.ServerSettingsService["Service"];
           readonly primed: Ref.Ref<ReadonlyArray<Primed>>;
           readonly forgotten: Ref.Ref<ReadonlyArray<ThreadId>>;
+          readonly release: (providerSessionId: ProviderSessionId) => Effect.Effect<void>;
+          /** Each thread whose session the pool was told ended, with that session's credential. */
+          readonly ended: Ref.Ref<ReadonlyArray<readonly [ThreadId, string | undefined]>>;
         }) => Effect.Effect<void>;
       }) =>
         Effect.gen(function* () {
           const state = yield* Ref.make(emptyState);
           const readFails = yield* Ref.make(false);
+          const settingsFail = yield* Ref.make(false);
           const primed = yield* Ref.make<ReadonlyArray<Primed>>([]);
           const forgotten = yield* Ref.make<ReadonlyArray<ThreadId>>([]);
-          const settingsLayer = ServerSettings.layerTest({
-            enableAgentBrowserAccess: true,
-            // The old Labs switch is ignored: every provider session runs code mode.
-            codeMode: false,
-            mcpServers: { docs },
-          }).pipe(Layer.orDie);
+          const ended = yield* Ref.make<ReadonlyArray<readonly [ThreadId, string | undefined]>>(
+            [],
+          );
+          const settingsLayer = Layer.effect(
+            ServerSettings.ServerSettingsService,
+            Effect.map(ServerSettings.ServerSettingsService, (real) => ({
+              ...real,
+              getSettings: Effect.flatMap(Ref.get(settingsFail), (fails) =>
+                fails
+                  ? Effect.fail(
+                      new ServerSettingsError({
+                        settingsPath: "settings.json",
+                        operation: "read-secret",
+                      }),
+                    )
+                  : real.getSettings,
+              ),
+            })),
+          ).pipe(
+            Layer.provide(
+              ServerSettings.layerTest({
+                enableAgentBrowserAccess: true,
+                // The old Labs switch is ignored: every provider session runs code mode.
+                codeMode: false,
+                mcpServers: { docs },
+              }).pipe(Layer.orDie),
+            ),
+          );
           const poolLayer = Layer.mock(UpstreamMcpPool.UpstreamMcpPool)({
-            prime: (threadId, servers, cwd, current) =>
+            prime: (threadId, servers, cwd, options) =>
               Ref.update(primed, (all) => [
                 ...all,
-                { threadId, servers: servers.map((server) => server.name), cwd, current },
+                {
+                  threadId,
+                  servers: servers.map((server) => server.name),
+                  cwd,
+                  current: options?.current,
+                },
               ]),
             forgetThread: (threadId) => Ref.update(forgotten, (all) => [...all, threadId]),
+            sessionEnded: (threadId, session) =>
+              Ref.update(ended, (all) => [...all, [threadId, session] as const]),
             listed: () => new Map(),
           });
           const effect = Effect.gen(function* () {
@@ -3865,7 +3902,18 @@ it.effect(
                   servers: (config.tools?.servers ?? []).map((server) => server.name),
                 };
               }).pipe(Effect.orDie);
-            yield* options.steps({ open, readFails, settings, primed, forgotten });
+            const release = (providerSessionId: ProviderSessionId) =>
+              manager.release({ providerSessionId, reason: "idle_timeout" }).pipe(Effect.orDie);
+            yield* options.steps({
+              open,
+              readFails,
+              settingsFail,
+              settings,
+              primed,
+              forgotten,
+              release,
+              ended,
+            });
           });
           yield* effect.pipe(
             Effect.provide(
@@ -3911,7 +3959,7 @@ it.effect(
       });
 
       yield* scenario({
-        steps: ({ open, readFails, settings, primed, forgotten }) =>
+        steps: ({ open, readFails, settingsFail, settings, primed, forgotten, release, ended }) =>
           Effect.gen(function* () {
             const threadId = ThreadId.make("thread-provider-session-manager-code-mode");
             const first = yield* open(threadId);
@@ -3929,6 +3977,11 @@ it.effect(
               (yield* hub!.current!).map((server) => server.name),
               ["notes"],
             );
+            // A settings read that fails fails the re-read, so the pool keeps the live set rather
+            // than taking the withheld one a session being opened gets.
+            yield* Ref.set(settingsFail, true);
+            assert.instanceOf(yield* Effect.flip(hub!.current!), ServerSettingsError);
+            yield* Ref.set(settingsFail, false);
             // A failed read cannot tell that the live credential is wrong: no re-issue.
             yield* Ref.set(readFails, true);
             const reused = yield* open(threadId);
@@ -3959,6 +4012,14 @@ it.effect(
             assert.deepEqual(hubs.find((entry) => entry.threadId === freshThreadId)?.servers, [
               "notes",
             ]);
+            // A released session lets the pool drop its thread, under the credential it primed.
+            const loneThreadId = ThreadId.make("thread-provider-session-manager-code-mode-release");
+            const lone = yield* open(loneThreadId);
+            yield* release(lone.providerSessionId);
+            assert.deepEqual(
+              (yield* Ref.get(ended)).filter(([endedThreadId]) => endedThreadId === loneThreadId),
+              [[loneThreadId, lone.credential]],
+            );
           }).pipe(Effect.orDie),
       });
 
@@ -4326,6 +4387,7 @@ it.effect(
             Layer.mock(UpstreamMcpPool.UpstreamMcpPool)({
               prime: (_threadId, servers) => Ref.set(hub, servers),
               forgetThread: () => Effect.void,
+              sessionEnded: () => Effect.void,
               listed: () => new Map(),
             }),
             Layer.mock(SkillStore.SkillStore)({

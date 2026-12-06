@@ -35,6 +35,7 @@ import * as ServerConfig from "../../config.ts";
 import * as McpClientOAuth from "../../mcp/McpClientOAuth.ts";
 import * as FeatureMetrics from "../../observability/FeatureMetrics.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import * as HubExecControl from "../HubExecControl.ts";
 import * as SafeHttpFetch from "../SafeHttpFetch.ts";
 import * as UpstreamMcpPolicyWatch from "./UpstreamMcpPolicyWatch.ts";
 import * as UpstreamMcpPool from "./UpstreamMcpPool.ts";
@@ -279,6 +280,8 @@ const setup = Effect.fnUntraced(function* (options: {
   readonly oauth?: (refused: string | undefined) => string | undefined;
   /** The production address and credential rules over the fake upstreams, names resolved here. */
   readonly safeHttp?: { readonly dns: Readonly<Record<string, ReadonlyArray<string>>> };
+  /** Whether a thread has an exec running; without it the pool runs without code mode's execs. */
+  readonly activeExec?: (threadId: ThreadId) => boolean;
 }) {
   const gate = yield* Deferred.make<void>();
   const entered = yield* Deferred.make<void>();
@@ -313,6 +316,13 @@ const setup = Effect.fnUntraced(function* (options: {
             ),
       ),
       Layer.provide(Layer.succeed(Spawner.ChildProcessSpawner, stdio.spawner)),
+      Layer.provide(
+        options.activeExec === undefined
+          ? Layer.empty
+          : Layer.mock(HubExecControl.HubExecControl)({
+              hasActiveExec: (threadId) => Effect.sync(() => options.activeExec!(threadId)),
+            }),
+      ),
       Layer.provideMerge(
         ServerConfig.layerTest(process.cwd(), { prefix: "oni-upstream-pool-test-" }),
       ),
@@ -588,12 +598,7 @@ it.effect(
         http("a", "a.localhost"),
         http("b", "b.localhost"),
       ];
-      yield* pool.prime(
-        thread,
-        current,
-        "/work",
-        Effect.sync(() => current),
-      );
+      yield* pool.prime(thread, current, "/work", { current: Effect.sync(() => current) });
       yield* pool.tools(thread, "a");
       yield* pool.tools(thread, "b");
       assert.equal(initializations(hits, "a.localhost"), 1);
@@ -704,6 +709,64 @@ it.effect("a connection whose caller gave up while it opened still closes when i
     yield* pool.readResource(thread, "solo", "demo://guide");
     assert.equal(spawned.length, 3);
     yield* pool.forgetThread(thread);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a thread whose session ended stays only while one of its execs runs", () =>
+  Effect.gen(function* () {
+    let running = true;
+    const { pool, typings, fs } = yield* setup({
+      http: { "kept.localhost": [McpProtocol.v2025_11_25] },
+      activeExec: (threadId) => threadId === thread && running,
+    });
+    const kept = [http("kept", "kept.localhost")];
+    yield* pool.prime(thread, kept, "/work", { session: "credential-1" });
+    yield* pool.tools(thread, "kept");
+    // A replacement session primed it under its own credential; the old one's end leaves it.
+    yield* pool.prime(thread, kept, "/work", { session: "credential-2" });
+    yield* pool.sessionEnded(thread, "credential-1");
+    // An exec ending while its session lasts leaves it too.
+    yield* pool.execEnded(thread);
+    assert.deepEqual(yield* pool.serversForThread(thread), ["kept"]);
+    // The session ends while a background exec runs: the exec keeps the connections.
+    yield* pool.sessionEnded(thread, "credential-2");
+    yield* pool.call({ threadId: thread, server: "kept", tool: "echo", args: { text: "x" } });
+    running = false;
+    yield* pool.execEnded(thread);
+    assert.deepEqual(yield* pool.serversForThread(thread), []);
+    assert.isFalse(yield* fs.exists(typings.dir(thread)));
+
+    // A thread with no exec goes with its session, whichever credential ends it.
+    yield* pool.prime(other, kept, "/work", { session: "credential-3" });
+    yield* pool.sessionEnded(other);
+    assert.deepEqual(yield* pool.serversForThread(other), []);
+    // A later prime brings it back.
+    yield* pool.prime(other, kept, "/work", { session: "credential-4" });
+    assert.deepEqual(yield* pool.serversForThread(other), ["kept"]);
+    yield* pool.forgetThread(other);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("threads on one config share a listing that is still in flight", () =>
+  Effect.gen(function* () {
+    const { pool, spawned, hold } = yield* setup({});
+    const starting = yield* makeHold;
+    hold.current = starting;
+    yield* pool.prime(thread, [stdioServer("shared")], "/work");
+    yield* Deferred.await(starting.arrived);
+    yield* pool.prime(other, [stdioServer("shared")], "/work");
+    // Runs until it waits, so it asks while the first listing is still starting its server.
+    const joining = yield* pool
+      .tools(other, "shared")
+      .pipe(Effect.forkChild({ startImmediately: true }));
+    hold.current = undefined;
+    yield* Deferred.succeed(starting.release, undefined);
+    yield* Fiber.join(joining);
+    yield* pool.tools(thread, "shared");
+    assert.equal(spawned.length, 1);
+    assert.equal((yield* pool.statusForThread(other))[0]?.status, "connected");
+    yield* pool.forgetThread(thread);
+    yield* pool.forgetThread(other);
   }).pipe(Effect.scoped),
 );
 
