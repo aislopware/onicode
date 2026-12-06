@@ -50,6 +50,7 @@ const locate = (
         nodes,
         ...(nearest && matches.length === 0 ? { nearest: nearestNodes(view, expr) } : {}),
         ...(note.ambiguousFrame === undefined ? {} : { ambiguousFrame: note.ambiguousFrame }),
+        ...(note.crossOriginFrame === undefined ? {} : { crossOriginFrame: true }),
       });
     });
   } catch (error) {
@@ -101,6 +102,7 @@ export const makeObserver = (window: PageWindow, registry: HandleRegistry): Obse
   const document = window.document;
   const observe = (request: ObserveRequest): Promise<ObserveResult> => {
     const nearest = request.nearest === true;
+    const firstStarted = window.performance.now();
     const first = locate(document, registry, request.expr, nearest);
     if (
       "error" in first ||
@@ -114,7 +116,7 @@ export const makeObserver = (window: PageWindow, registry: HandleRegistry): Obse
       let done = false;
       let dirty = false;
       let lastLocateAt = window.performance.now();
-      let lastDuration = 0;
+      let lastDuration = lastLocateAt - firstStarted;
       let frame: number | undefined;
       let delayed: number | undefined;
       const roots: Array<Node> = [];
@@ -142,10 +144,12 @@ export const makeObserver = (window: PageWindow, registry: HandleRegistry): Obse
         lastDuration = lastLocateAt - started;
         if ("error" in next || next.rev !== sinceRev) finish(next);
       };
+      // A locate costs at most a fifth of the main thread, whatever wakes it.
+      const untilDue = () =>
+        Math.max(MIN_INTERVAL_MS, 4 * lastDuration) - (window.performance.now() - lastLocateAt);
       const schedule = () => {
         if (done || frame !== undefined || delayed !== undefined) return;
-        const wait =
-          Math.max(MIN_INTERVAL_MS, 4 * lastDuration) - (window.performance.now() - lastLocateAt);
+        const wait = untilDue();
         if (wait <= 0) {
           relocate();
           return;
@@ -187,9 +191,10 @@ export const makeObserver = (window: PageWindow, registry: HandleRegistry): Obse
         schedule();
       };
       watch(document, false);
+      // Layout-only changes (a resize, a style sheet) mutate nothing the observer sees.
       const backstop = window.setInterval(() => {
         if (dirty) schedule();
-        else relocate();
+        else if (frame === undefined && delayed === undefined && untilDue() <= 0) relocate();
       }, BACKSTOP_MS);
       const deadline = window.setTimeout(
         () => finish({ rev: sinceRev, unchanged: true }),

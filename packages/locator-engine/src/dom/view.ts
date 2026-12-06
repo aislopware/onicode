@@ -1,7 +1,7 @@
 import type { UiNode } from "../expression.ts";
 import { capNodeText, MAX_NODE_TEXT, type NodeView } from "../match.ts";
 import { queryCss } from "./css.ts";
-import { isElementVisible } from "./vendor/playwright/domUtils.ts";
+import { isElementVisible, parentElementOrShadowHost } from "./vendor/playwright/domUtils.ts";
 import {
   beginAriaCaches,
   endAriaCaches,
@@ -54,37 +54,151 @@ const isFrame = (element: Element): element is HTMLIFrameElement | HTMLFrameElem
 export const frameOf = (document: Document, top: Document): Element | null =>
   document === top ? null : (document.defaultView?.frameElement ?? null);
 
+export type Box = readonly [number, number, number, number];
+
+/**
+ * How a point in a frame's viewport maps into its own document's viewport: `parent = origin +
+ * point × scale`. The scale is CSS `zoom` or a scale transform on the frame element.
+ */
+export interface FrameMap {
+  readonly x: number;
+  readonly y: number;
+  readonly sx: number;
+  readonly sy: number;
+}
+
+const IDENTITY: FrameMap = { x: 0, y: 0, sx: 1, sy: 1 };
+
 /** Where a frame's content (its viewport's origin) sits in its own document's viewport. */
-export const contentOrigin = (frame: Element): readonly [number, number] => {
+export const contentMap = (frame: Element): FrameMap => {
   const rect = frame.getBoundingClientRect();
+  const { offsetWidth, offsetHeight } = frame as HTMLElement;
+  // `getBoundingClientRect` is zoomed and transformed; offset sizes, `clientLeft` and the
+  // computed padding are the frame's own, unscaled CSS pixels.
+  const sx = offsetWidth > 0 && rect.width > 0 ? rect.width / offsetWidth : 1;
+  const sy = offsetHeight > 0 && rect.height > 0 ? rect.height / offsetHeight : 1;
   const style = frame.ownerDocument.defaultView?.getComputedStyle(frame);
-  return [
-    rect.left + frame.clientLeft + (Number.parseFloat(style?.paddingLeft ?? "") || 0),
-    rect.top + frame.clientTop + (Number.parseFloat(style?.paddingTop ?? "") || 0),
-  ];
+  return {
+    x: rect.left + (frame.clientLeft + (Number.parseFloat(style?.paddingLeft ?? "") || 0)) * sx,
+    y: rect.top + (frame.clientTop + (Number.parseFloat(style?.paddingTop ?? "") || 0)) * sy,
+    sx,
+    sy,
+  };
 };
 
-/** How far `element`'s document's viewport sits from the top document's, through its frames. */
-export const frameOffset = (element: Element, top: Document): readonly [number, number] => {
-  let x = 0;
-  let y = 0;
+/** `inner` then `outer`: a point in `inner`'s source space, in `outer`'s target space. */
+const compose = (outer: FrameMap, inner: FrameMap): FrameMap => ({
+  x: outer.x + inner.x * outer.sx,
+  y: outer.y + inner.y * outer.sy,
+  sx: inner.sx * outer.sx,
+  sy: inner.sy * outer.sy,
+});
+
+export const mapBox = (map: FrameMap, [x, y, w, h]: Box): Box => [
+  map.x + x * map.sx,
+  map.y + y * map.sy,
+  w * map.sx,
+  h * map.sy,
+];
+
+/** How `element`'s document's viewport maps into the top document's, through its frames. */
+export const topMap = (element: Element, top: Document): FrameMap => {
+  let map = IDENTITY;
   for (let frame = frameOf(element.ownerDocument, top); frame !== null;) {
-    const [fx, fy] = contentOrigin(frame);
-    x += fx;
-    y += fy;
+    map = compose(contentMap(frame), map);
     frame = frameOf(frame.ownerDocument, top);
   }
-  return [x, y];
+  return map;
 };
 
+const rectBox = (rect: DOMRect): Box => [rect.x, rect.y, rect.width, rect.height];
+
 /** The element's box in the top document's viewport. */
-export const topBox = (
-  element: Element,
-  top: Document,
-): readonly [number, number, number, number] => {
-  const rect = element.getBoundingClientRect();
-  const [dx, dy] = frameOffset(element, top);
-  return [rect.x + dx, rect.y + dy, rect.width, rect.height];
+export const topBox = (element: Element, top: Document): Box =>
+  mapBox(topMap(element, top), rectBox(element.getBoundingClientRect()));
+
+export const intersect = (a: Box, b: Box): Box => {
+  const x = Math.max(a[0], b[0]);
+  const y = Math.max(a[1], b[1]);
+  const right = Math.min(a[0] + a[2], b[0] + b[2]);
+  const bottom = Math.min(a[1] + a[3], b[1] + b[3]);
+  return [x, y, Math.max(0, right - x), Math.max(0, bottom - y)];
+};
+
+export const isEmptyBox = (box: Box) => box[2] <= 0 || box[3] <= 0;
+
+const viewportBox = (document: Document): Box => {
+  const view = document.defaultView;
+  return view === null ? [0, 0, 0, 0] : [0, 0, view.innerWidth, view.innerHeight];
+};
+
+type Placement = "flow" | "absolute" | "fixed";
+
+const placementOf = (style: CSSStyleDeclaration): Placement =>
+  style.position === "fixed" ? "fixed" : style.position === "absolute" ? "absolute" : "flow";
+
+const CONTAINS_FIXED = /\b(transform|perspective|filter)\b/;
+
+/** Whether `style`'s element is the containing block of a descendant placed `placement`. */
+const contains = (style: CSSStyleDeclaration, placement: Placement): boolean => {
+  if (placement === "flow") return true;
+  const forFixed =
+    style.transform !== "none" ||
+    style.perspective !== "none" ||
+    style.filter !== "none" ||
+    /\b(layout|paint|strict|content)\b/.test(style.contain) ||
+    CONTAINS_FIXED.test(style.willChange);
+  return forFixed || (placement === "absolute" && style.position !== "static");
+};
+
+/** The flat-tree parent: a slotted element's slot, a shadow root's host. */
+const flatParent = (element: Element): Element | undefined =>
+  element.assignedSlot ?? parentElementOrShadowHost(element);
+
+/**
+ * The overflow clips over `element` in its own document's viewport: each ancestor on its
+ * containing-block chain whose overflow is not visible clips it to its scrollport. The root's and
+ * a propagated body's overflow belong to the viewport.
+ */
+const ancestorClip = (element: Element, box: Box): Box => {
+  const view = element.ownerDocument.defaultView;
+  if (view === null) return box;
+  const root = element.ownerDocument.documentElement;
+  const body = element.ownerDocument.body;
+  const bodyPropagates = root !== null && view.getComputedStyle(root).overflow === "visible";
+  let placement = placementOf(view.getComputedStyle(element));
+  let clipped = box;
+  for (let node = flatParent(element); node !== undefined; node = flatParent(node)) {
+    if (node === root || (node === body && bodyPropagates)) break;
+    const style = view.getComputedStyle(node);
+    if (!contains(style, placement)) continue;
+    if (style.overflowX !== "visible" || style.overflowY !== "visible") {
+      const rect = node.getBoundingClientRect();
+      clipped = intersect(clipped, [
+        rect.x + node.clientLeft,
+        rect.y + node.clientTop,
+        node.clientWidth,
+        node.clientHeight,
+      ]);
+    }
+    placement = placementOf(style);
+  }
+  return clipped;
+};
+
+/**
+ * The part of the element that shows, in the top document's viewport: its box cut by each
+ * viewport on the way up and, with `clips`, by each overflow clip on the way up.
+ */
+export const visibleBox = (element: Element, top: Document, clips: boolean): Box => {
+  const own = element.ownerDocument;
+  let box = intersect(rectBox(element.getBoundingClientRect()), viewportBox(own));
+  if (clips) box = ancestorClip(element, box);
+  for (let frame = frameOf(own, top); frame !== null; frame = frameOf(frame.ownerDocument, top)) {
+    box = intersect(mapBox(contentMap(frame), box), viewportBox(frame.ownerDocument));
+    if (clips) box = ancestorClip(frame, box);
+  }
+  return box;
 };
 
 /** Playwright's `frameVisible`: every frame element above `element` is visible. */

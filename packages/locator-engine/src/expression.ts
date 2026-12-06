@@ -350,6 +350,8 @@ export type Observation =
       readonly degraded?: string;
       /** Matches are from the first frame; a locator for one element refuses this. */
       readonly ambiguousFrame?: AmbiguousFrame;
+      /** A `contentFrame()` step reached a cross-origin frame, which no locator enters. */
+      readonly crossOriginFrame?: true;
     }
   | { readonly rev: string; readonly unchanged: true };
 
@@ -365,6 +367,7 @@ export const Observation: Schema.Codec<Observation> = Schema.Union([
     truncated: Schema.optionalKey(Schema.Literal(true)),
     degraded: Schema.optionalKey(Schema.String),
     ambiguousFrame: Schema.optionalKey(Schema.Struct({ step: Schema.Int, total: Schema.Int })),
+    crossOriginFrame: Schema.optionalKey(Schema.Literal(true)),
   }),
 ]);
 

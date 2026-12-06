@@ -225,13 +225,21 @@ const remainingUntil = Effect.fnUntraced(function* (deadline: number) {
   return deadline - (yield* Clock.currentTimeMillis);
 });
 
+const CROSS_ORIGIN_HINT =
+  "contentFrame() reached a cross-origin frame, which locators cannot enter; use page.obu.* (see, evaluate) on its page.";
+
 const notFound = Effect.fnUntraced(function* (driver: UiDriver, expr: LocatorExpr) {
   const last = yield* driver.observe(expr, { waitMs: 0, nearest: true });
   const nearest = isUnchanged(last) ? [] : (last.nearest ?? []);
-  return yield* oniError("not_found", `${describeExpr(expr)} matched no element.`, {
-    reason: "LOCATOR_NOT_FOUND",
-    data: { nearest },
-  });
+  const crossOrigin = !isUnchanged(last) && last.crossOriginFrame === true;
+  return yield* oniError(
+    "not_found",
+    `${describeExpr(expr)} matched no element.${crossOrigin ? ` ${CROSS_ORIGIN_HINT}` : ""}`,
+    {
+      reason: "LOCATOR_NOT_FOUND",
+      data: { nearest, ...(crossOrigin ? { hint: CROSS_ORIGIN_HINT } : {}) },
+    },
+  );
 });
 
 const textMatches = (m: TextMatch, value: string, mode: "full" | "contain" | "value") => {

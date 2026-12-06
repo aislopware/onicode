@@ -253,6 +253,18 @@ describe("LocatorEngine.act", () => {
     }),
   );
 
+  it.effect("says a contentFrame() that reached a cross-origin frame is why nothing matched", () =>
+    Effect.gen(function* () {
+      const { driver } = fakeDriver({
+        observations: [makeObservation({ total: 0, nodes: [], crossOriginFrame: true })],
+      });
+      const error = yield* errorOf(engine.act(driver, exprOn("browser"), "click", undefined));
+      expect(error).toMatchObject({ code: "not_found", reason: "LOCATOR_NOT_FOUND" });
+      expect(error.message).toContain("cross-origin frame");
+      expect(error.data).toMatchObject({ hint: expect.stringContaining("obu") });
+    }),
+  );
+
   it.effect("takes the surface lane once for the whole loop, and perform takes none", () =>
     Effect.gen(function* () {
       const { driver, state } = fakeDriver({

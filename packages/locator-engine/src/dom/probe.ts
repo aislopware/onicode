@@ -6,16 +6,19 @@ import type { PageWindow } from "./view.ts";
 import { parentElementOrShadowHost } from "./vendor/playwright/domUtils.ts";
 import { getCheckedWithoutMixed } from "./vendor/playwright/roleUtils.ts";
 import {
-  contentOrigin,
+  contentMap,
   describeElement,
   followLabel,
   frameOf,
   isDisabled,
   isEditable,
+  isEmptyBox,
   isHtml,
   isHtmlElement,
   isLive,
   topBox,
+  topMap,
+  visibleBox,
 } from "./view.ts";
 
 export type ProbeAction =
@@ -39,8 +42,9 @@ export interface ProbeRefusal {
 }
 
 /**
- * Where to dispatch: the centre of the target's box after any scroll, in CSS pixels of the top
- * document's viewport (a target in a same-origin frame is offset by its frames).
+ * Where to dispatch, in CSS pixels of the top document's viewport: for a pointer action the point
+ * that passed the hit test (the centre of the part that shows), else the box's centre. `box` is
+ * the whole target, offset and scaled by its frames.
  */
 export interface ProbeOk {
   readonly ok: true;
@@ -52,26 +56,8 @@ export interface ProbeOk {
 export type ProbeResult = ProbeOk | ProbeRefusal | PageError;
 
 const MOVE_TOLERANCE_PX = 1;
-
-type Box = readonly [number, number, number, number];
-
-const intersects = (window: Window | null, [x, y, w, h]: Box) =>
-  window !== null &&
-  w > 0 &&
-  h > 0 &&
-  x + w > 0 &&
-  y + h > 0 &&
-  x < window.innerWidth &&
-  y < window.innerHeight;
-
-/** Whether the target's box shows in its own frame's viewport and in the top one. */
-const inViewport = (window: PageWindow, element: Element) => {
-  const rect = element.getBoundingClientRect();
-  return (
-    intersects(element.ownerDocument.defaultView, [rect.x, rect.y, rect.width, rect.height]) &&
-    intersects(window, topBox(element, window.document))
-  );
-};
+/** How much of the box may be cut off, in CSS pixels, before it counts as partly hidden. */
+const CLIP_TOLERANCE_PX = 0.5;
 
 /** Two animation frames on a visible page; two macrotasks on a hidden one, which paints none. */
 const twoFrames = (window: PageWindow): Promise<void> =>
@@ -118,9 +104,9 @@ const fileInputOf = (element: Element): HTMLInputElement | undefined => {
 };
 
 /**
- * The hit test at the target's centre, `(x, y)` in its own document's viewport: the topmost
- * element there must be the target or inside it, and each frame on the way up must be the
- * topmost element at that point in its parent document. Answers the point in the top viewport.
+ * The hit test at `(x, y)` in the target's own document's viewport: the topmost element there
+ * must be the target or inside it, and each frame on the way up must be the topmost element at
+ * that point in its parent document. Answers the point in the top viewport.
  */
 const hitTest = (
   window: PageWindow,
@@ -141,13 +127,43 @@ const hitTest = (
     if (document === window.document) return { x, y };
     const frame = frameOf(document, window.document);
     if (frame === null) return { refusal: "NODE_STALE" };
-    const [dx, dy] = contentOrigin(frame);
-    x += dx;
-    y += dy;
+    const map = contentMap(frame);
+    x = map.x + x * map.sx;
+    y = map.y + y * map.sy;
     target = frame;
     document = frame.ownerDocument;
   }
 };
+
+/** Whether the whole box shows, through every viewport and overflow clip above it. */
+const fullyShown = (window: PageWindow, element: Element) => {
+  const box = topBox(element, window.document);
+  const shown = visibleBox(element, window.document, true);
+  return box.every((value, index) => Math.abs(value - (shown[index] ?? 0)) <= CLIP_TOLERANCE_PX);
+};
+
+/**
+ * Where to press: the centre of the part that shows. The clip walk follows containing blocks but
+ * not every case (an escaping popup, say), so an empty clipped part falls back to the viewports'
+ * cut alone, and the hit test has the last word. In the target's own document's viewport.
+ */
+const pressPoint = (
+  window: PageWindow,
+  element: Element,
+): { readonly x: number; readonly y: number } | undefined => {
+  const top = window.document;
+  const clipped = visibleBox(element, top, true);
+  const shown = isEmptyBox(clipped) ? visibleBox(element, top, false) : clipped;
+  if (isEmptyBox(shown)) return undefined;
+  const map = topMap(element, top);
+  return {
+    x: (shown[0] + shown[2] / 2 - map.x) / map.sx,
+    y: (shown[1] + shown[3] / 2 - map.y) / map.sy,
+  };
+};
+
+/** Actions that press or move the pointer: only these wait for a stable box and a hit test. */
+const POINTER_ACTIONS = new Set<ProbeAction>(["click", "dblclick", "hover", "check", "uncheck"]);
 
 const NO_DISABLED_CHECK = new Set<ProbeAction>([
   "hover",
@@ -159,7 +175,8 @@ const NO_DISABLED_CHECK = new Set<ProbeAction>([
 /**
  * §2.4 steps 1–5: resolve, scroll into view, stability, enabled/editable, hit test. A refusal
  * means nothing was dispatched. `setInputFiles` stops after step 1 and the label retarget; the
- * scroll actions after step 2.
+ * scroll actions after step 2. As in Playwright, only pointer actions wait for a stable box and
+ * take the hit test; keys go to the focused element wherever it shows.
  */
 export const probe = async (
   window: PageWindow,
@@ -180,28 +197,33 @@ export const probe = async (
       };
     return { ok: true, x: 0, y: 0, box: topBox(input, window.document) };
   }
-  // Scrolling a target in a same-origin frame scrolls the frames above it too.
-  if (!inViewport(window, element))
+  // Partly shown is not enough: the press point must be inside the part that shows. Scrolling a
+  // target in a same-origin frame scrolls the frames and scrollers above it too.
+  if (!fullyShown(window, element))
     element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
-  if (action === "scrollIntoView" || action === "scrollUntilVisible") {
-    const box = topBox(element, window.document);
-    return { ok: true, x: box[0] + box[2] / 2, y: box[1] + box[3] / 2, box };
+  const pointer = POINTER_ACTIONS.has(action);
+  if (pointer) {
+    const before = topBox(element, window.document);
+    await twoFrames(window);
+    if (!isLive(element, window.document)) return { refusal: "NODE_STALE" };
+    const after = topBox(element, window.document);
+    if (before.some((value, index) => Math.abs(value - (after[index] ?? 0)) > MOVE_TOLERANCE_PX))
+      return { refusal: "MOVING" };
   }
-  const before = topBox(element, window.document);
-  await twoFrames(window);
-  if (!isLive(element, window.document)) return { refusal: "NODE_STALE" };
-  const after = topBox(element, window.document);
-  if (before.some((value, index) => Math.abs(value - (after[index] ?? 0)) > MOVE_TOLERANCE_PX))
-    return { refusal: "MOVING" };
+  const box = topBox(element, window.document);
+  if (action === "scrollIntoView" || action === "scrollUntilVisible")
+    return { ok: true, x: box[0] + box[2] / 2, y: box[1] + box[3] / 2, box };
   if (!NO_DISABLED_CHECK.has(action) && isDisabled(element)) return { refusal: "DISABLED" };
   if ((action === "fill" || action === "pressSequentially") && !isEditable(element))
     return { refusal: "NOT_EDITABLE" };
-  const rect = element.getBoundingClientRect();
-  if (rect.width <= 0 || rect.height <= 0)
+  if (!pointer) return { ok: true, x: box[0] + box[2] / 2, y: box[1] + box[3] / 2, box };
+  if (box[2] <= 0 || box[3] <= 0)
     return { refusal: "OUTSIDE_VIEWPORT", detail: "the target has an empty box" };
-  const hit = hitTest(window, element, rect.x + rect.width / 2, rect.y + rect.height / 2);
+  const point = pressPoint(window, element);
+  if (point === undefined) return { refusal: "OUTSIDE_VIEWPORT" };
+  const hit = hitTest(window, element, point.x, point.y);
   if ("refusal" in hit) return hit;
-  return { ok: true, x: hit.x, y: hit.y, box: after };
+  return { ok: true, x: hit.x, y: hit.y, box };
 };
 
 export type ReadWhat = "textContent" | "innerText" | "inputValue" | "boundingBox" | "checked";
