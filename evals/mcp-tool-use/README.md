@@ -21,6 +21,24 @@ pnpm mcp-tool-use --model claude-opus-5-5 --out runs/opus
 - Cost: a full run of all cases at 3 samples cost $25 on Sonnet and $45 on Opus on 2026-11-10. The 16 device cases at 3 samples each cost about $5.70–5.90 on Opus and $2.90–3.40 on Sonnet (main's text–#25661), including the Haiku shell simulator; dry runs cost $0. Results record token costs for the agent and shell simulator. Codex proxy charges are outside that total; only its shell simulator is priced here, about $0.60–0.70 for the device cases.
 - A rate limit or overload (429, 529 or another 5xx) is retried with backoff for up to about 4 minutes. A sample that still fails gets an `error` in `results.jsonl`, is left out of every pass rate, and is listed in the summary; the tokens it spent still count toward the cost.
 
+## CLI runners
+
+`--runner claude-cli` and `--runner agy` run the agent on your logged-in Claude Code and Antigravity CLIs instead of the Messages API, so they need no API key and charge your subscription. `--runner api` (the default) is the Messages API runner above.
+
+- `claude-cli` drives the `claude` binary through the Agent SDK with Onicode's own launch options (`makeClaudeQueryOptions`): Onicode's append on the `claude_code` preset, its hooks, and Onicode's MCP server. Models: Haiku, Sonnet, Opus and Fable; `--effort` passes through. Prior turns become a session file the CLI resumes. The shell simulator runs on the same CLI (Haiku), so `--shell-model` is ignored.
+- `agy` runs `agy acp` as Onicode launches it: the profile plugin (`<gemini-dir>/config/plugins/onicode/`) with a stdio relay to the stub server, the `_meta` append, and the ACP prompt wrapper. Model: `gemini-4-neon`; `--effort xhigh` sets its thought level, and the run fails if agy reports another. Prior turns are rendered as text, since ACP cannot hand agy a history it did not run.
+
+Both keep the machine simulated, as the API runner does. Onicode's tools come from a stub MCP server that answers from the case, and `run_code` scripts run against it (see [Code mode cases](#code-mode-cases)). Shell commands get the simulator's output: Claude's through a PreToolUse hook, agy's through a `zsh` stand-in on PATH. File tools work inside a per-sample sandbox under `/private/tmp/oni-eval-*`, where the case's `/home/…`, `/Users/…` and `/etc` paths are mapped in and every recorded call is mapped back before grading.
+
+Each sample is isolated from your own setup. It runs in its sandbox cwd with a fresh config dir (`CLAUDE_CONFIG_DIR`, or `--gemini-dir`), no setting sources, a strict MCP config and auto memory off, so no `CLAUDE.md`, project memory, user settings, skills or agy workspace rules reach the model. The login still works: both CLIs read it from the OS keychain. The sandbox is removed when the sample ends.
+
+Results record `runner`, the tokens the CLI reports, and for Claude `systemBytes` (the system prompt the CLI actually sent) and `oniBytes` (Onicode's append, counted only when the sent prompt holds it). A sample that hits the turn limit is graded as it stands, like the API runner's `--max-steps`.
+
+```sh
+pnpm mcp-tool-use --runner claude-cli --model claude-haiku-5-5 --effort high --cases mcp-tool-use/cases/secrets.ndjson --out runs/haiku
+pnpm mcp-tool-use --runner agy --model gemini-4-neon --effort xhigh --concurrency 3 --cases mcp-tool-use/cases/code-mode.ndjson --out runs/neon
+```
+
 ## Add a case
 
 Cases are JSON lines in `cases/`, one file per area. The case schema in `run.ts` (`McpToolUseCase`) documents every field.
@@ -374,7 +392,9 @@ After the change, the first reference to a file is an absolute link. The remaini
 
 ## Code mode cases
 
-`cases/code-mode.ndjson` checks how Claude uses `run_code` once the Code mode beta is on (`setup.codeMode`). The runner lists `run_code` with the index Onicode builds from this checkout and answers a Read of the typings it names with the real `.d.ts` files. Cases mock the script's result.
+`cases/code-mode.ndjson` checks how agents use `run_code`. Code mode is always on in Onicode, so `--code-mode always` (the default) sets `setup.codeMode` on every case; `--code-mode cases` keeps each case's own setting. The runner lists `run_code` with the index Onicode builds from this checkout and answers a Read of the typings it names with the real `.d.ts` files.
+
+A case may mock a script's result. Otherwise `runCodeSim.ts` runs the script in a Node VM: `oni.*`, `device.*`, `browser.*`, `computer.*` and `mcp.*` calls go to the tools the case's world answers, and the result comes back in Onicode's envelope (`{ ok, execId, text?, error?, images? }`). The calls a script made are graded like direct calls. A prior direct call to an Onicode tool a code-mode thread lacks is replayed as the `run_code` op Onicode would have run.
 
 | Case                           | Kind    | What it checks                                                                                   |
 | ------------------------------ | ------- | ------------------------------------------------------------------------------------------------ |
@@ -387,8 +407,6 @@ After the change, the first reference to a file is an absolute link. The remaini
 | cm-from-is-an-exec-id          | guard   | `run_code` leaves `from` out when no earlier exec is meant, instead of filling it with a label.  |
 
 With `setup.codeMode` the runner lists what a code-mode thread lists: `run_code` and the direct tools code mode keeps, with Onicode's code-mode instructions.
-
-The design's step-0 runners are Opus, Fable and Neon through their logged-in CLIs. This runner calls the Messages API, so these cases have not been run yet.
 
 ## PR tools vs raw CLIs
 
@@ -451,6 +469,7 @@ Limits: the shell is simulated, so a CLI's output is the simulator's reading of 
 
 - `packages/provider-core/src/server/runtimeInstructions.ts`
 - `packages/provider-core/src/server/orchestrationInstructions.ts`
+- `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts` (Claude's own lines: background waits, `send_to_user`)
 - `apps/server/src/provider/CodexDeveloperInstructions.ts`
 - `apps/server/src/browserUse/BrowserUseService.ts` (the host notes obu passes on)
 - `apps/server/src/mcp/toolkits/*/tools.ts` (tool descriptions)
