@@ -1,5 +1,6 @@
 // Onicode is the only MCP path: sessions turn the agents' own servers off, so the servers their
-// config files name are copied into Onicode once, written values going to the secret store.
+// config files name are copied into Onicode, written values going to the secret store. A copy the
+// user has not edited follows later edits of its entry.
 import {
   type McpServerConfig,
   McpServerName,
@@ -19,7 +20,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
-import { canonicalJson } from "../codeMode/codeModeHash.ts";
+import { canonicalJson, sha256Hex } from "../codeMode/codeModeHash.ts";
 import * as ServerConfig from "../config.ts";
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
@@ -29,12 +30,26 @@ import * as ServerSettingsService from "../serverSettings.ts";
 import { configFiles } from "./AgentMcpServers.ts";
 
 const LEDGER_FILE = "native-mcp-imports.json";
-const Ledger = Schema.fromJsonString(Schema.Array(Schema.String));
+/**
+ * Each entry a run handled, with the hash of its transport then ("" when not known: switch-offs,
+ * and entries from before hashes were kept). Older servers wrote the keys alone.
+ */
+const Ledger = Schema.fromJsonString(
+  Schema.Union([Schema.Array(Schema.String), Schema.Record(Schema.String, Schema.String)]),
+);
 const decodeLedger = Schema.decodeUnknownOption(Ledger);
 const encodeLedger = Schema.encodeSync(Ledger);
+const readLedger = (text: string): Map<string, string> =>
+  Option.match(decodeLedger(text), {
+    onNone: () => new Map(),
+    onSome: (ledger) =>
+      Array.isArray(ledger)
+        ? new Map(ledger.map((key) => [key, ""]))
+        : new Map(Object.entries(ledger)),
+  });
 
 export interface NativeMcpImportResult {
-  /** Saved names, environment-wide and per project. */
+  /** Saved names, copied or updated, environment-wide and per project. */
   readonly environment: ReadonlyArray<string>;
   readonly projects: ReadonlyArray<{ readonly projectId: ProjectId; readonly name: string }>;
 }
@@ -62,14 +77,26 @@ const transportKey = (transport: McpServerTransport) => {
   );
 };
 
+/** An OAuth client the user registered on Onicode's copy stays with it; agents' files have none. */
+const keepOAuth = (
+  transport: McpServerTransport,
+  current: McpServerTransport | undefined,
+): McpServerTransport =>
+  transport.type === "http" && current?.type === "http" && current.oauth !== undefined
+    ? { ...transport, oauth: current.oauth }
+    : transport;
+
 export class NativeMcpImport extends Context.Service<
   NativeMcpImport,
   {
     /**
      * Copies each server the agents' config files name that no earlier run copied. A server the
-     * user deleted afterwards is not copied again; a project server waits for its project.
+     * user deleted afterwards is not copied again; a project server waits for its project. An
+     * entry edited since its copy updates the copy, unless the user changed or removed it.
      */
     readonly run: Effect.Effect<NativeMcpImportResult>;
+    /** {@link run}, if a config file changed since the last run; else only a stat of each. */
+    readonly runIfChanged: Effect.Effect<NativeMcpImportResult>;
   }
 >()("onicode/mcp/NativeMcpImport") {}
 
@@ -81,17 +108,32 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const files = yield* configFiles;
   const ledgerPath = path.join(config.stateDir, LEDGER_FILE);
-  // Startup and each new project start a run; one at a time, so the ledger is read after it's written.
+  // Startup, each new project and changed files start a run; one at a time, so the ledger is read
+  // after it's written.
   const oneRun = yield* Semaphore.make(1);
+  /** Each file's modification time and size when the last run read it. */
+  const stamps = new Map<string, string>();
+  const readStamps = Effect.forEach(files, (file) =>
+    fs.stat(file.path).pipe(
+      Effect.map((info) => {
+        const modified = Option.match(info.mtime, { onNone: () => 0, onSome: (at) => at.getTime() });
+        return `${modified}:${info.size}`;
+      }),
+      Effect.orElseSucceed(() => "missing"),
+      Effect.map((stamp) => [file.path, stamp] as const),
+    ),
+  );
   // Entries no run can import stay out of the ledger, so a later fix can still import them; this
   // keeps each one counted once per server start instead of on every run.
   const reported = new Set<string>();
 
-  const run = Effect.gen(function* () {
+  const runUnlocked = Effect.gen(function* () {
+    // Read before the files, so a write during the run starts another one.
+    for (const [file, stamp] of yield* readStamps) stamps.set(file, stamp);
     const ledgerText = yield* fs.readFileString(ledgerPath).pipe(Effect.option);
-    const ledger = new Set(
-      Option.isNone(ledgerText) ? [] : Option.getOrElse(decodeLedger(ledgerText.value), () => []),
-    );
+    const ledger = Option.isNone(ledgerText)
+      ? new Map<string, string>()
+      : readLedger(ledgerText.value);
     const settings = yield* settingsService.getSettings;
     const environment: Record<string, McpServerConfig> = {};
     const taken = new Set(Object.keys(settings.mcpServers));
@@ -102,6 +144,11 @@ const make = Effect.gen(function* () {
       ]),
     );
     const projectServers = new Map<ProjectId, Map<string, McpServerProjectOverride>>();
+    /** The saved copy, by name, whose transport hashes to `hash`. */
+    const savedWithHash = (hash: string) => {
+      for (const [key, name] of saved) if (sha256Hex(key) === hash) return { key, name };
+      return undefined;
+    };
     const projectOf = (folder: string) =>
       projects.getByWorkspaceRoot(folder).pipe(Effect.orElseSucceed(() => Option.none()));
     let ledgerChanged = false;
@@ -133,29 +180,49 @@ const make = Effect.gen(function* () {
           continue;
         }
         const entry = { enabled: !server.disabled, transport: server.transport };
+        const transport = transportKey(server.transport);
+        const hash = sha256Hex(transport);
+        const previous = ledger.get(key);
         if (server.project === undefined) {
-          if (!ledger.has(key)) {
-            ledger.add(key);
+          if (previous === undefined) {
+            ledger.set(key, hash);
             ledgerChanged = true;
-            if (saved.has(transportKey(server.transport))) {
+            if (saved.has(transport)) {
               counted(file.driver, "already_saved");
             } else {
               counted(file.driver, "imported");
               const name = suggestMcpServerName(server.name, taken);
-              saved.set(transportKey(server.transport), name);
+              saved.set(transport, name);
               taken.add(name);
               environment[name] = entry;
             }
+          } else if (previous !== hash) {
+            ledger.set(key, hash);
+            ledgerChanged = true;
+            // Recorded before hashes were kept, or saved with these values already: nothing to do.
+            const copy = previous === "" || saved.has(transport) ? null : savedWithHash(previous);
+            if (copy === undefined) {
+              counted(file.driver, "user_edited");
+            } else if (copy !== null) {
+              const current = environment[copy.name] ?? settings.mcpServers[copy.name];
+              environment[copy.name] = {
+                enabled: current?.enabled ?? entry.enabled,
+                transport: keepOAuth(server.transport, current?.transport),
+              };
+              saved.delete(copy.key);
+              saved.set(transport, copy.name);
+              counted(file.driver, "updated");
+            }
           }
           // Switched off in some projects only: those projects get it off, each once.
-          const name = saved.get(transportKey(server.transport));
+          const name = saved.get(transport);
           if (name === undefined) continue;
           for (const folder of server.disabledIn ?? []) {
             const offKey = [file.path, folder, server.name, "off"].join("\n");
             if (ledger.has(offKey)) continue;
             const project = yield* projectOf(folder);
             if (Option.isNone(project)) continue;
-            ledger.add(offKey);
+            ledger.set(offKey, "");
             ledgerChanged = true;
             const projectId = project.value.id;
             const own = settings.projectSettingsOverrides[projectId]?.mcpServers ?? {};
@@ -167,24 +234,46 @@ const make = Effect.gen(function* () {
           }
           continue;
         }
-        if (ledger.has(key)) continue;
+        if (previous === hash) continue;
         const project = yield* projectOf(server.project);
         if (Option.isNone(project)) {
-          countedOnce(key, file.driver, "no_project");
+          if (previous === undefined) countedOnce(key, file.driver, "no_project");
           continue;
         }
-        ledger.add(key);
+        ledger.set(key, hash);
         ledgerChanged = true;
         const projectId = project.value.id;
         const own = settings.projectSettingsOverrides[projectId]?.mcpServers ?? {};
         const pending =
           projectServers.get(projectId) ?? new Map<string, McpServerProjectOverride>();
+        const projectCopies = new Map([...Object.entries(own), ...pending]);
         const keys = new Set(
-          [...Object.values(own), ...pending.values()].flatMap((other) =>
+          [...projectCopies.values()].flatMap((other) =>
             other.transport === undefined ? [] : [transportKey(other.transport)],
           ),
         );
-        if (saved.has(transportKey(server.transport)) || keys.has(transportKey(server.transport))) {
+        if (previous !== undefined) {
+          if (previous === "" || saved.has(transport) || keys.has(transport)) continue;
+          const copy = [...projectCopies].find(
+            ([, other]) =>
+              other.transport !== undefined &&
+              sha256Hex(transportKey(other.transport)) === previous,
+          );
+          if (copy === undefined) {
+            // A copy the environment already had stays the environment's.
+            if (savedWithHash(previous) === undefined) counted(file.driver, "user_edited");
+            continue;
+          }
+          const [name, current] = copy;
+          pending.set(name, {
+            ...current,
+            transport: keepOAuth(server.transport, current.transport),
+          });
+          projectServers.set(projectId, pending);
+          counted(file.driver, "updated");
+          continue;
+        }
+        if (saved.has(transport) || keys.has(transport)) {
           counted(file.driver, "already_saved");
           continue;
         }
@@ -208,7 +297,10 @@ const make = Effect.gen(function* () {
     }
     if (ledgerChanged) {
       yield* fs.makeDirectory(path.dirname(ledgerPath), { recursive: true });
-      yield* fs.writeFileString(ledgerPath, encodeLedger([...ledger].toSorted()));
+      yield* fs.writeFileString(
+        ledgerPath,
+        encodeLedger(Object.fromEntries([...ledger].toSorted(([a], [b]) => a.localeCompare(b)))),
+      );
     }
     for (const [key, amount] of tally) {
       const [driver, outcome] = key.split("\u0000") as [string, ImportOutcome];
@@ -224,12 +316,19 @@ const make = Effect.gen(function* () {
         Object.keys(environment).length +
         [...projectServers.values()].reduce((total, servers) => total + servers.size, 0),
     });
-    return {
+    const result: NativeMcpImportResult = {
       environment: Object.keys(environment),
       projects: [...projectServers].flatMap(([projectId, servers]) =>
         [...servers.keys()].map((name) => ({ projectId, name })),
       ),
     };
+    if (result.environment.length + result.projects.length > 0) {
+      yield* Effect.logInfo("Copied the agents' own MCP servers into Onicode.", {
+        environment: result.environment,
+        projects: result.projects.length,
+      });
+    }
+    return result;
   }).pipe(
     Effect.catchCause((cause) =>
       FeatureMetrics.count(FeatureMetrics.nativeMcpImports, { outcome: "failed" }).pipe(
@@ -243,10 +342,19 @@ const make = Effect.gen(function* () {
       ),
     ),
     Effect.withSpan("NativeMcpImport.run"),
-    oneRun.withPermits(1),
   );
 
-  return NativeMcpImport.of({ run });
+  const run = runUnlocked.pipe(oneRun.withPermits(1));
+  // Checked again inside the permit, so sessions opening together after one edit run once.
+  const runIfChanged = Effect.gen(function* () {
+    const now = yield* readStamps;
+    if (now.every(([file, stamp]) => stamps.get(file) === stamp)) {
+      return { environment: [], projects: [] } satisfies NativeMcpImportResult;
+    }
+    return yield* runUnlocked;
+  }).pipe(oneRun.withPermits(1));
+
+  return NativeMcpImport.of({ run, runIfChanged });
 });
 
 export const layer = Layer.effect(NativeMcpImport, make);
@@ -259,16 +367,7 @@ export const layerStartup = Layer.effectDiscard(
   Effect.gen(function* () {
     const importer = yield* NativeMcpImport;
     const events = yield* OrchestrationEventStore.OrchestrationEventStore;
-    const run = importer.run.pipe(
-      Effect.tap(({ environment, projects }) =>
-        environment.length + projects.length === 0
-          ? Effect.void
-          : Effect.logInfo("Copied the agents' own MCP servers into Onicode.", {
-              environment,
-              projects: projects.length,
-            }),
-      ),
-    );
+    const run = importer.run;
     yield* forkParked(run);
     yield* forkParked(
       Stream.runForEach(

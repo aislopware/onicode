@@ -26,16 +26,17 @@ const countingSink = () => {
   return { counts, sink };
 };
 
-/** `times` import runs of one server reading `home`'s config files, with a project at each of `roots`. */
-const importRun = (home: string, roots: ReadonlyMap<string, ProjectId>, times = 1) =>
+/** One server's importer reading `home`'s config files, with a project at each of `roots`. */
+const withImporter = <A, E, R>(
+  home: string,
+  roots: ReadonlyMap<string, ProjectId>,
+  use: (importer: NativeMcpImport.NativeMcpImport["Service"]) => Effect.Effect<A, E, R>,
+) =>
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
     const settings = yield* ServerSettings.ServerSettingsService;
     return yield* Effect.gen(function* () {
-      const importer = yield* NativeMcpImport.NativeMcpImport;
-      let result = yield* importer.run;
-      for (let run = 1; run < times; run++) result = yield* importer.run;
-      return result;
+      return yield* use(yield* NativeMcpImport.NativeMcpImport);
     }).pipe(
       Effect.provide(
         NativeMcpImport.layer.pipe(
@@ -58,6 +59,16 @@ const importRun = (home: string, roots: ReadonlyMap<string, ProjectId>, times = 
       Effect.provideService(HostProcess.Environment, {}),
     );
   });
+
+/** `times` import runs of one server reading `home`'s config files, with a project at each of `roots`. */
+const importRun = (home: string, roots: ReadonlyMap<string, ProjectId>, times = 1) =>
+  withImporter(home, roots, (importer) =>
+    Effect.gen(function* () {
+      let result = yield* importer.run;
+      for (let run = 1; run < times; run++) result = yield* importer.run;
+      return result;
+    }),
+  );
 
 it.effect(
   "copies the agents' own servers once, values included, and never re-adds a deleted one",
@@ -284,4 +295,102 @@ it.effect("knows a saved server by its values and keeps Claude's per-project swi
       ).pipe(Layer.provideMerge(NodeServices.layer)),
     ),
   ),
+);
+
+it.effect(
+  "an edited entry updates a copy the user left alone, once its config file has moved",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "oni-native-mcp-home-" });
+      const repo = path.join(home, "repo");
+      const claudeJson = path.join(home, ".claude.json");
+      // Each version has the same size, so only the modification time tells them apart.
+      const write = (version: "a" | "b", modifiedAt: number) =>
+        fs
+          .writeFileString(
+            claudeJson,
+            JSON.stringify({
+              mcpServers: {
+                linear: {
+                  type: "http",
+                  url: `https://${version}.example/mcp`,
+                  headers: { Authorization: `Bearer tok-${version}` },
+                },
+                notes: { command: `notes-mc${version}` },
+              },
+              projects: {
+                [repo]: { mcpServers: { db: { command: "db-mcp", args: [`--${version}`] } } },
+              },
+            }),
+          )
+          .pipe(Effect.andThen(fs.utimes(claudeJson, modifiedAt, modifiedAt)));
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const config = yield* ServerConfig.ServerConfig;
+      const metrics = countingSink();
+      yield* write("a", 1_000);
+
+      const [unchanged, moved] = yield* withImporter(
+        home,
+        new Map([[repo, projectId]]),
+        (importer) =>
+          Effect.gen(function* () {
+            yield* importer.run;
+            // The user's own edit of a copy stays theirs.
+            yield* settings.updateSettings({
+              mcpServers: {
+                notes: {
+                  enabled: true,
+                  transport: { type: "stdio", command: "my-notes", args: [], env: [] },
+                },
+              },
+            });
+            yield* write("b", 1_000);
+            const unchanged = yield* importer.runIfChanged;
+            yield* fs.utimes(claudeJson, 2_000, 2_000);
+            const moved = yield* importer.runIfChanged;
+            return [unchanged, moved] as const;
+          }),
+      ).pipe(Effect.provideService(FeatureMetrics.FeatureMetricSink, metrics.sink));
+
+      assert.deepEqual(unchanged, { environment: [], projects: [] });
+      assert.deepEqual(moved, { environment: ["linear"], projects: [{ projectId, name: "db" }] });
+      const saved = yield* settings.getSettings;
+      assert.deepEqual(
+        saved.mcpServers.linear?.transport.type === "http"
+          ? [saved.mcpServers.linear.transport.url, saved.mcpServers.linear.transport.headers[0]?.value]
+          : [],
+        ["https://b.example/mcp", "Bearer tok-b"],
+      );
+      assert.deepEqual(saved.mcpServers.notes?.transport, {
+        type: "stdio",
+        command: "my-notes",
+        args: [],
+        env: [],
+      });
+      assert.deepEqual(saved.projectSettingsOverrides[projectId]?.mcpServers?.db?.transport, {
+        type: "stdio",
+        command: "db-mcp",
+        args: ["--b"],
+        env: [],
+      });
+      assert.includeMembers(metrics.counts, [
+        "mcp_hub.native_import claudeAgent updated 2",
+        "mcp_hub.native_import claudeAgent user_edited 1",
+      ]);
+      // The ledger keeps hashes of what it copied, never the values.
+      const ledger = yield* fs.readFileString(
+        path.join(config.stateDir, "native-mcp-imports.json"),
+      );
+      assert.notInclude(ledger, "tok-");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          ServerSettings.ServerSettingsService.layerTest(),
+          ServerConfig.layerTest(process.cwd(), { prefix: "oni-native-mcp-" }),
+        ).pipe(Layer.provideMerge(NodeServices.layer)),
+      ),
+    ),
 );
