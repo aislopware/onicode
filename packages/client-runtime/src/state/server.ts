@@ -1842,6 +1842,57 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:scheduled-tasks:live",
       tag: WS_METHODS.scheduledTasksSubscribe,
     }),
+    /** Installed plugins and the providers' own installs, live. */
+    pluginsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:plugins:live",
+      tag: WS_METHODS.pluginsSubscribe,
+    }),
+    /** Fetches a plugin into review without installing it. */
+    inspectPlugin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:plugins:inspect",
+      tag: WS_METHODS.pluginsInspect,
+    }),
+    installPlugin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:plugins:install",
+      tag: WS_METHODS.pluginsInstall,
+    }),
+    checkPluginUpdate: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:plugins:check-update",
+      tag: WS_METHODS.pluginsCheckUpdate,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => `${environmentId}\n${input.id}`,
+      },
+    }),
+    applyPluginUpdate: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:plugins:apply-update",
+      tag: WS_METHODS.pluginsApplyUpdate,
+    }),
+    setPluginEnabled: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:plugins:set-enabled",
+      tag: WS_METHODS.pluginsSetEnabled,
+    }),
+    setPluginConfig: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:plugins:set-config",
+      tag: WS_METHODS.pluginsSetConfig,
+    }),
+    uninstallPlugin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:plugins:uninstall",
+      tag: WS_METHODS.pluginsUninstall,
+    }),
+    discardPluginReview: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:plugins:discard-staging",
+      tag: WS_METHODS.pluginsDiscardStaging,
+    }),
+    importNativePlugin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:plugins:import-native",
+      tag: WS_METHODS.pluginsImportNative,
+    }),
+    rescanNativePlugins: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:plugins:rescan-native",
+      tag: WS_METHODS.pluginsRescanNative,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
     // A cold transcript scan is measured in seconds, so persist settled daily summaries
     // locally and keep results warm across window switches and revisits. Automatic reads
     // allow the server to reuse a recent superset scan; explicit Refresh forces a fresh scan.

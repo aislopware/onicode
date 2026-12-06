@@ -1697,6 +1697,86 @@
       }
     ]
   ],
+  "e50d35fb222419a7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Plugins ", ["count"], "-mal geprüft"],
+        "other": ["Plugins ", ["count"], "-mal geprüft"]
+      }
+    ]
+  ],
+  "ef4654f3897f8faf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], "-mal versucht, Plugins zu prüfen"],
+        "other": [["count"], "-mal versucht, Plugins zu prüfen"]
+      }
+    ]
+  ],
+  "7e6e7bb75993ee3c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Plugin installiert"],
+        "other": [["count"], " Plugins installiert"]
+      }
+    ]
+  ],
+  "2d35c40a9867406d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ", ["count"], " Plugin zu installieren"],
+        "other": ["Versucht, ", ["count"], " Plugins zu installieren"]
+      }
+    ]
+  ],
+  "e17660de4bd72da3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Plugin aktualisiert"],
+        "other": [["count"], " Plugins aktualisiert"]
+      }
+    ]
+  ],
+  "9106518066644df7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ", ["count"], " Plugin zu aktualisieren"],
+        "other": ["Versucht, ", ["count"], " Plugins zu aktualisieren"]
+      }
+    ]
+  ],
+  "20aed6b84cdd2b6e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Plugin deinstalliert"],
+        "other": [["count"], " Plugins deinstalliert"]
+      }
+    ]
+  ],
+  "5b2b0d57a09ac7e1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ", ["count"], " Plugin zu deinstallieren"],
+        "other": ["Versucht, ", ["count"], " Plugins zu deinstallieren"]
+      }
+    ]
+  ],
   "e9b9f9db57cc859f": [
     [
       "count",
@@ -5444,6 +5524,62 @@
         "inProgress": "MCP-Server wird entfernt",
         "other": "MCP-Server wird entfernt",
         "stopped": "Entfernen des MCP-Servers abgebrochen"
+      }
+    ]
+  ],
+  "e468eb155e7d04c5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Plugins aufgelistet",
+        "declined": "Auflisten der Plugins abgelehnt",
+        "failed": "Plugins konnten nicht aufgelistet werden",
+        "inProgress": "Plugins werden aufgelistet",
+        "other": "Plugins werden aufgelistet",
+        "stopped": "Auflisten der Plugins gestoppt"
+      }
+    ]
+  ],
+  "64ce11acbc332e8e": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Ein Plugin installiert",
+        "declined": "Installation eines Plugins abgelehnt",
+        "failed": "Ein Plugin konnte nicht installiert werden",
+        "inProgress": "Ein Plugin wird installiert",
+        "other": "Ein Plugin wird installiert",
+        "stopped": "Installation eines Plugins gestoppt"
+      }
+    ]
+  ],
+  "0e19c9060ccfe0d8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Ein Plugin aktualisiert",
+        "declined": "Aktualisierung eines Plugins abgelehnt",
+        "failed": "Ein Plugin konnte nicht aktualisiert werden",
+        "inProgress": "Ein Plugin wird aktualisiert",
+        "other": "Ein Plugin wird aktualisiert",
+        "stopped": "Aktualisierung eines Plugins gestoppt"
+      }
+    ]
+  ],
+  "14603a80aca6f105": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Ein Plugin deinstalliert",
+        "declined": "Deinstallation eines Plugins abgelehnt",
+        "failed": "Ein Plugin konnte nicht deinstalliert werden",
+        "inProgress": "Ein Plugin wird deinstalliert",
+        "other": "Ein Plugin wird deinstalliert",
+        "stopped": "Deinstallation eines Plugins gestoppt"
       }
     ]
   ],
@@ -17330,6 +17466,106 @@
   "dfabc4c20ab78d41": "Keine Lizenzen entsprechen dieser Suche.",
   "a6f0345697704afa": "Open-Source-Hinweise werden geladen…",
   "b52370a0dcac31a2": "Vorschau der Panel-Animation erneut abspielen",
+  "dd3b83e636657ab8": [["name"], " aktualisieren"],
+  "985a1835b6029cd3": [
+    ["name"],
+    " ist bereits installiert. Prüfe stattdessen, ob es ein Update gibt."
+  ],
+  "ba0cd9dbaedd403e": "Plugin hinzufügen",
+  "35aeafc51ae40ad1": "Standard-Branch",
+  "83af7104b683b346": "Repository-Stammverzeichnis",
+  "558f3f297f08986b": [["name"], " installiert"],
+  "625c0a722530bbc6": [["name"], " aktualisiert"],
+  "d67979d953e1ea79": [["name"], " installieren?"],
+  "c9dc3595f65b60d4": [["name"], " aktualisieren?"],
+  "6bff49ce9750fccb": [["name"], " auf ", ["version"], " aktualisieren?"],
+  "7d20e8ee3932825e": ["Hinzugefügt: ", ["file"]],
+  "6f3e004f8c23c1f4": ["Geändert: ", ["file"]],
+  "2372cfe8e71f2a16": ["Entfernt: ", ["file"]],
+  "87bbc99e21f15e16": [["count"], " Dateien, ", ["size"]],
+  "65374fed05a022ab": "wird ausgeführt",
+  "d9df2280899265d0": "Gespeichert. Leer lassen, um ihn zu behalten.",
+  "773d76bb83e6f84b": ["Einstellungen von ", ["name"], " gespeichert"],
+  "eab3518a87ea573f": ["Einstellungen von ", ["name"]],
+  "a4fd2fac7a2e5f9b": "Quelle wird abgerufen…",
+  "a9f65535026fdf9e": "Es ist aktuell: Die Quelle hat nichts Neues.",
+  "b17001f9f6c83e45": "Aus einem Ordner in dieser Umgebung oder einem Git-Repository. Nichts wird ausgeführt, bevor du es geprüft hast.",
+  "d7273216fe3aae85": "Ordner oder Git-URL",
+  "4f0f7d7e2843c78a": "Branch, Tag oder Commit",
+  "a3df1e422ca4825c": "Ordner im Repository",
+  "e39a57514be028e9": "Prüfen",
+  "8a135e63b19b5636": "Einstellungen",
+  "b848773fd942cc02": "Installieren",
+  "6b1da89bf7daab6e": "Aktualisieren",
+  "106cd6d0562cc7d8": "Gib den vollständigen Pfad eines Ordners oder eine Git-URL ein.",
+  "eec79f7b3f3c4819": "Schreib den vollständigen Pfad des Ordners, ohne ~.",
+  "81267fdd2d1724e0": "Gib den vollständigen Pfad des Ordners ein, beginnend mit /.",
+  "771bf36f803991f3": "Es führt dies auf diesem Rechner aus",
+  "0cc76da7926df01d": "Es führt dies neu auf diesem Rechner aus",
+  "0e69d5f40934023c": "Nichts: Es hat keine Hooks, Server oder Programme.",
+  "e2fb20ffcf133b45": "Geänderte Dateien",
+  "40e6525b33e2921d": "Was jeder Agent bekommt",
+  "ccef644892149a28": "Teil",
+  "5a0feb12d263e29c": "Andere Agenten",
+  "4ebad3a0708124a9": "Skills",
+  "5a5d9be1bd5e6980": "Befehle",
+  "78fd6b4fbfd33603": "Subagenten",
+  "413838695184a020": "Hooks",
+  "48ac957ea04170bc": "Regeln",
+  "b8e612e6835eada0": "Language Server",
+  "a6d8d7d3245af6a8": "Ausgabestile",
+  "5d4f39bb5fdbaaa6": "Monitore",
+  "0e32b78a2f946845": "Programme im PATH",
+  "6488a89429ce671f": "Ja",
+  "4139dce88eaa59e1": "Umgewandelt",
+  "6195ba7d8bb5329f": "Über Onicode",
+  "3e1c961b12afae84": "Nein",
+  "1a9acf7d03fd6cc8": "Gib einen Wert ein.",
+  "f1aaf43e68c3cfa5": "Vertrauliche Werte werden im Geheimnisspeicher dieser Umgebung aufbewahrt.",
+  "60b330d6c0b5f65c": "Plugins",
+  "e8b93f4734968f39": [["name"], " konnte nicht eingeschaltet werden"],
+  "000964e574211d39": [["name"], " konnte nicht ausgeschaltet werden"],
+  "e0e83db04ff9498c": [["name"], " konnte nicht deinstalliert werden"],
+  "44b0816b9914e0a8": [["name"], " deinstalliert"],
+  "8a1642d4321c4add": [["name"], " verwenden"],
+  "fdcf26a33767bef3": ["Mehr für ", ["name"]],
+  "99857a9215e7e0e7": [["name"], " deinstallieren?"],
+  "aa07a42dcd6d22f0": ["Aus ", ["provider"], " importiert"],
+  "22a9b7a45ec96a17": "Die Plugins deiner Agenten konnten nicht gesucht werden",
+  "bcd686aaf7e5f5ee": "Von deinen Agenten installiert",
+  "2c4a73ce12d0913c": [["name"], " konnte nicht importiert werden"],
+  "d091099a0d9420a1": [["name"], " importiert"],
+  "7ff01e4c69ed605d": ["Aus ", ["provider"]],
+  "09a8d622e10913e3": "Konnte nicht gelesen werden.",
+  "4fbefb1c7c9b4642": [["count"], " Skills"],
+  "1d990ea9290fef93": [["count"], " Befehle"],
+  "762efad2a58134a8": [["count"], " Subagenten"],
+  "e84a62361c97bfad": [["count"], " MCP-Server"],
+  "6f8a7ce97b5e910b": [["count"], " Regeln"],
+  "a495ba95bc2fe017": "Hooks",
+  "4d562e8c5d1ace66": "Der Server dieser Umgebung ist älter als Plugins",
+  "38761e7192893a96": "Aktualisiere ihn, um hier Plugins zu installieren.",
+  "13cf707459294230": "Skills, Befehle, Subagenten, Hooks, Regeln und MCP-Server in einem Paket. Jeder Agent in dieser Umgebung bekommt, was sein Anbieter unterstützt.",
+  "607045576d4a95cb": "Plugin hinzufügen",
+  "582e155f909e9bc4": "Plugins werden geladen…",
+  "b5b0aa9b4a174875": "Plugins konnten nicht geladen werden",
+  "de329c80bb5b1d0d": "Noch keine Plugins",
+  "834dca19d70a91ee": "Füge eines aus einem Ordner oder einem Git-Repository hinzu. Plugins, die du in Claude Code, Codex, Cursor oder Antigravity installiert hast, erscheinen hier von selbst.",
+  "6472da9c524f5c07": "Braucht Einstellungen, bevor seine Server starten.",
+  "ab00765d82e973e8": "Einstellungen…",
+  "366fa1b1e8edd6cc": "Nach Update suchen…",
+  "4b52efd61bcd2303": "Deinstallieren…",
+  "d02d3885b7326a98": "An",
+  "8e73b883d41d4102": "Aus",
+  "93ab97ca7f4e79bc": "Seine Dateien, Daten und gespeicherten Einstellungen werden hier gelöscht. Die vom Anbieter installierte Kopie bleibt aus, bis du sie wieder importierst.",
+  "923c717fe0fe509b": "Seine Dateien, Daten und gespeicherten Einstellungen werden gelöscht.",
+  "cc0e82d6578ff61e": "Deinstallieren",
+  "a12a8ecc9a611639": "Onicode kopiert die Plugins, die Claude Code, Codex, Cursor und Antigravity installiert haben, und schaltet deren eigene Kopien aus, damit jeder Agent ein Plugin nur einmal lädt. Ihre Dateien bleiben unverändert.",
+  "a6f17de142e80da5": "Erneut suchen",
+  "1c09f969044d7fd0": "Jedes Plugin, das deine Agenten installiert haben, ist in Onicode",
+  "cb58482c3003ec69": "Du hast es hier deinstalliert, daher bleibt seine eigene Kopie aus.",
+  "4e5a2b480c553e97": "Ein anderes Plugin mit diesem Namen ist installiert, daher bleibt seine eigene Kopie aus.",
+  "e30b840393c5dc4c": "Importieren",
   "1ecf552066a9867c": [["signal"], " senden"],
   "7048eb1a797cac72": [
     {
@@ -17522,7 +17758,6 @@
     },
     " dieses Projekts richtet Worktree-Threads mit eigenen Befehlen ein. Sie laufen auf dem Rechner dieser Umgebung mit deinen Berechtigungen und nur so, wie sie hier genehmigt wurden: Ändert sich der Text eines Befehls, muss er erneut genehmigt werden."
   ],
-  "8e73b883d41d4102": "Aus",
   "f6a91589456cca50": "Genehmigt",
   "c92657bb7f2293ff": "Genehmigung nötig",
   "f1e5c1be1ac92361": "Genehmigen",
@@ -20010,7 +20245,6 @@
   "3d5a80b3632103bb": "Ein Community-Farbdesign für deinen Editor.",
   "f02a82691ebf5309": ["Quelle von ", ["name"], " anzeigen"],
   "7db56829d11fb697": [["name"], " wird aktualisiert"],
-  "dd3b83e636657ab8": [["name"], " aktualisieren"],
   "1edeca56924fd717": [["name"], " wird installiert"],
   "b262e505f1757e67": [["name"], " installieren"],
   "b2fa8f0ed78a0d2f": "Community-Designs durchsuchen",
@@ -20652,6 +20886,8 @@
   "b5d75a73f2c6d897": "automatisierungen zeitplan intervall einmalig webhook url zustellungen signatur filter",
   "d0a704131bf21945": "werkzeuge tools mcp server hinzufügen bearbeiten entfernen anmelden abmelden oauth gateway connector token widerrufen",
   "152ac21fae301582": "importieren übernehmen mcp server claude codex grok cursor kiro antigravity konfiguration",
+  "b2a66cb56f7b7182": "Plugins installieren aktualisieren deinstallieren entfernen deaktivieren aktivieren prüfen Git Repository Ordner",
+  "7bab5af0ad34610c": "Plugins importieren Claude Code Codex Cursor Antigravity Marketplace Skills Hooks Befehle",
   "9218dce2812c9f0d": "erlauben deaktivieren aktivieren öffnen steuern vorschau tools sitzungen projekt überschreiben",
   "81aca3de1b2118ca": "gerät hosts ssh remote mac mini identität schlüssel verbindung eas expo cloud simlock pool gateway lokale simulatoren",
   "13af20be1cca2a7e": "Agenten können Geräte nutzen",

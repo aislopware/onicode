@@ -1687,6 +1687,86 @@
       }
     ]
   ],
+  "e50d35fb222419a7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kontrollerade plugins ", ["count"], " gång"],
+        "other": ["Kontrollerade plugins ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "ef4654f3897f8faf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte kontrollera plugins ", ["count"], " gång"],
+        "other": ["Försökte kontrollera plugins ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "7e6e7bb75993ee3c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Installerade ", ["count"], " plugin"],
+        "other": ["Installerade ", ["count"], " plugins"]
+      }
+    ]
+  ],
+  "2d35c40a9867406d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte installera ", ["count"], " plugin"],
+        "other": ["Försökte installera ", ["count"], " plugins"]
+      }
+    ]
+  ],
+  "e17660de4bd72da3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Uppdaterade ", ["count"], " plugin"],
+        "other": ["Uppdaterade ", ["count"], " plugins"]
+      }
+    ]
+  ],
+  "9106518066644df7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte uppdatera ", ["count"], " plugin"],
+        "other": ["Försökte uppdatera ", ["count"], " plugins"]
+      }
+    ]
+  ],
+  "20aed6b84cdd2b6e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Avinstallerade ", ["count"], " plugin"],
+        "other": ["Avinstallerade ", ["count"], " plugins"]
+      }
+    ]
+  ],
+  "5b2b0d57a09ac7e1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte avinstallera ", ["count"], " plugin"],
+        "other": ["Försökte avinstallera ", ["count"], " plugins"]
+      }
+    ]
+  ],
   "e9b9f9db57cc859f": [
     [
       "count",
@@ -5377,6 +5457,62 @@
       }
     ]
   ],
+  "e468eb155e7d04c5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listade plugins",
+        "declined": "Avböjde att lista plugins",
+        "failed": "Kunde inte lista plugins",
+        "inProgress": "Listar plugins",
+        "other": "Listar plugins",
+        "stopped": "Slutade lista plugins"
+      }
+    ]
+  ],
+  "64ce11acbc332e8e": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Installerade ett plugin",
+        "declined": "Avböjde att installera ett plugin",
+        "failed": "Kunde inte installera ett plugin",
+        "inProgress": "Installerar ett plugin",
+        "other": "Installerar ett plugin",
+        "stopped": "Slutade installera ett plugin"
+      }
+    ]
+  ],
+  "0e19c9060ccfe0d8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Uppdaterade ett plugin",
+        "declined": "Avböjde att uppdatera ett plugin",
+        "failed": "Kunde inte uppdatera ett plugin",
+        "inProgress": "Uppdaterar ett plugin",
+        "other": "Uppdaterar ett plugin",
+        "stopped": "Slutade uppdatera ett plugin"
+      }
+    ]
+  ],
+  "14603a80aca6f105": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Avinstallerade ett plugin",
+        "declined": "Avböjde att avinstallera ett plugin",
+        "failed": "Kunde inte avinstallera ett plugin",
+        "inProgress": "Avinstallerar ett plugin",
+        "other": "Avinstallerar ett plugin",
+        "stopped": "Slutade avinstallera ett plugin"
+      }
+    ]
+  ],
   "18b653ce619754d2": [
     [
       "status",
@@ -6015,6 +6151,9 @@
   "5c9546c1890c92e4": "Inställningar",
   "5fc39e81d8249875": "Miljöer",
   "96f454d7c26fe401": "Använd i en annan app",
+  "60b330d6c0b5f65c": "Plugins",
+  "4eb369bdc08b8895": "Plugin",
+  "d5e1d01a22c1ab3e": "Lägg till plugin",
   "3d57efc5e941cd4b": "Trådar",
   "d539069ef50b4453": "Versionshantering och ärenden",
   "0fbd3d602ac34d33": "Leverantör",
@@ -9828,6 +9967,7 @@
   "5bb94761835c3a6c": "Andra appar",
   "13358be809b1ba8a": "Använd i en annan app (MCP)",
   "1e4b10484ef5f0f9": "Anslut Claude Code, Codex, ChatGPT och andra appar till den här miljön.",
+  "d06388e2bf319e45": "Färdigheter, kommandon, hooks, regler och MCP-servrar som varje agent här får.",
   "764828e4b7507466": "Fjärrskrivbord",
   "880078d5909f2abe": "Visa skärm",
   "9ab5c295738af58a": "Se och styr den här datorn medan dess skrivbordsapp delar den.",
@@ -9921,6 +10061,86 @@
   "e23dba7815539383": "Agenter slutför inloggningen bara via https eller på datorn som kör Onicode. Slå på Tailscale HTTPS i Inställningar → Delning och åtkomst på den datorn, eller slå på offentliga agenter.",
   "9f22628da190a33f": "Molnappar, som Claude och ChatGPT, når Onicode från internet. Offentliga agenter publicerar bara /mcp, dess inloggning och filuppladdningar via Tailscale Funnel; varje app behöver fortfarande ditt godkännande. Tailnetet behöver HTTPS-certifikat och nodattributet funnel.",
   "ef124701a4e16fa3": "Den här enheten kan inte ändra miljöns inställningar.",
+  "2cd0d013edfeba7d": "Ange en mapps fullständiga sökväg eller en Git-URL.",
+  "05ae4c5022eb49db": "Skriv mappens fullständiga sökväg, utan ~.",
+  "eee4c42c963a94db": "Ange mappens fullständiga sökväg, med / först.",
+  "81c0015028c3f3ab": "Andra agenter",
+  "66029954dc3532cb": "MCP-servrar",
+  "3625049ca3119da9": "Färdigheter",
+  "a1959ad320a84f28": "Kommandon",
+  "9a471246c0b75e69": "Underagenter",
+  "730ad93daf52a148": "Hooks",
+  "fdd84b7633150ae6": "Regler",
+  "880da46af12828bc": "Språkservrar",
+  "bc11e6465ef8c00d": "Utdatastilar",
+  "ae6d85850ebaf06e": "Övervakare",
+  "4b5df5b5d931fa48": "Program i PATH",
+  "1576ca9943828f5c": "Ja",
+  "50e8493a09ba1bce": "Konverterat",
+  "93ae2fa5b129bf50": "Via Onicode",
+  "8d237c21512045de": "Nej",
+  "693ea2b78c273b2a": "Installerade",
+  "f5a11f2aede2297d": "Behöver inställningar innan dess servrar startar.",
+  "b447d6cc43e835b5": "På",
+  "30744965b7824336": "Av",
+  "bcd686aaf7e5f5ee": "Installerade av dina agenter",
+  "75c3586f32df6c51": "Onicode kopierar de plugins som Claude Code, Codex, Cursor och Antigravity installerat och stänger av deras egna kopior så att varje agent läser in ett plugin en gång. Deras filer lämnas orörda.",
+  "c7a733f1cb056742": ["Importera ", ["name"]],
+  "a2f1549af9666a0f": ["Försök med ", ["name"], " igen"],
+  "29aa685875f7469e": "Sök igen",
+  "99857a9215e7e0e7": ["Avinstallera ", ["name"], "?"],
+  "14750d0d9adc7da7": "Dess filer, data och sparade inställningar raderas här. Kopian som leverantören installerade förblir avstängd tills du importerar den igen.",
+  "1b64074801513b55": "Dess filer, data och sparade inställningar raderas.",
+  "07b773573e17e28a": "Avinstallera",
+  "fad65976b2b49e6d": "Använd det här pluginet",
+  "52cc637aba4cf9bd": "Varningar",
+  "86a99c2fdac34df7": "Hantera",
+  "776f77d1c58ba70e": "Det är uppdaterat: källan har inget nytt.",
+  "932f2a294276dece": "Sök efter uppdatering",
+  "985a1835b6029cd3": [["name"], " är redan installerat. Sök efter en uppdatering i stället."],
+  "180a160f89d51b43": "Källa",
+  "24eec4bbb0412226": "Mapp eller Git-URL",
+  "7787c69735791ab3": "Gren, tagg eller commit",
+  "35aeafc51ae40ad1": "Standardgren",
+  "c887d06efc60d90c": "Mapp i repot",
+  "80eea8bf570080ab": "Granska",
+  "7d20e8ee3932825e": ["Tillagd: ", ["file"]],
+  "6f3e004f8c23c1f4": ["Ändrad: ", ["file"]],
+  "2372cfe8e71f2a16": ["Borttagen: ", ["file"]],
+  "d67979d953e1ea79": ["Installera ", ["name"], "?"],
+  "c9dc3595f65b60d4": ["Uppdatera ", ["name"], "?"],
+  "6bff49ce9750fccb": ["Uppdatera ", ["name"], " till ", ["version"], "?"],
+  "fd6010ca4b4a2ef4": "Det kör detta på den här datorn",
+  "360a67265a8f8920": "Det kör nu även detta på den här datorn",
+  "87bbc99e21f15e16": [["count"], " filer, ", ["size"]],
+  "65374fed05a022ab": "körs",
+  "00170ec99e166656": "Installera",
+  "7c16da895b8f6c2a": "Uppdatera",
+  "06ab196fd8ea86c5": "Vad varje agent får",
+  "d9df2280899265d0": "Sparat. Lämna tomt för att behålla det.",
+  "9bd836962df8fce4": "Sparat.",
+  "4081299c6229e7e8": "Känsliga värden sparas i den här miljöns hemlighetslager.",
+  "cca4965d5969b5ef": "Spara inställningar",
+  "fa006f8bb5e1662f": ["Från ", ["provider"], "."],
+  "83260e6d83150408": "Du avinstallerade det här, så dess egen kopia förblir avstängd.",
+  "de3046751ad380d9": "Ett annat plugin med det här namnet är installerat, så dess egen kopia förblir avstängd.",
+  "09a8d622e10913e3": "Det gick inte att läsa.",
+  "aa07a42dcd6d22f0": ["Importerat från ", ["provider"]],
+  "4fbefb1c7c9b4642": [["count"], " färdigheter"],
+  "1d990ea9290fef93": [["count"], " kommandon"],
+  "762efad2a58134a8": [["count"], " underagenter"],
+  "e84a62361c97bfad": [["count"], " MCP-servrar"],
+  "6f8a7ce97b5e910b": [["count"], " regler"],
+  "a495ba95bc2fe017": "hooks",
+  "b5db0e9ef0beac19": "Det här pluginet är inte längre installerat.",
+  "b3dcd16c1f1ed1e6": "Uppdatera Onicode i den här miljön för att installera plugins där.",
+  "582e155f909e9bc4": "Läser in plugins…",
+  "13cf707459294230": "Färdigheter, kommandon, underagenter, hooks, regler och MCP-servrar i ett paket. Varje agent i den här miljön får det som dess leverantör stöder.",
+  "ab28f17bc4d6aaff": "Inga plugins än. Plugins som du installerat i Claude Code, Codex, Cursor eller Antigravity dyker upp här av sig själva.",
+  "6472da9c524f5c07": "Behöver inställningar innan dess servrar startar.",
+  "b17001f9f6c83e45": "Från en mapp i den här miljön eller ett Git-repo. Inget körs förrän du har granskat det.",
+  "0e69d5f40934023c": "Inget: det har inga hooks, servrar eller program.",
+  "1a9acf7d03fd6cc8": "Ange ett värde.",
   "0dba4d3b48f689c8": "Köa",
   "956651298f452ba0": "Ditt meddelande väntar och körs när den aktuella omgången är klar.",
   "e36ec1053d6d6d48": "Styr om",
@@ -10320,7 +10540,6 @@
   "f10b70ce3d236ea6": "Låt agenter använda förhandsvisningswebbläsaren i appen.",
   "e2c145d54ad3df58": "Ta bort agentmedförfattare vid merge",
   "a3fb8ed4e97fd182": "Ta bort igenkända agentmedförfattare från merge- och squash-meddelanden hos värdar som stöder det, och behåll mänskliga medförfattare. Gäller även automatisk merge. Gäller inte merge-köer, stack-merges och befintliga commits.",
-  "35aeafc51ae40ad1": "Standardgren",
   "5dd232f61ab522d2": "Pulla automatiskt",
   "6c4bb78722352f63": "Håll standardgrenen aktuell när det inte finns några lokala ändringar.",
   "0412f6f83f185579": "Kloner",
@@ -10673,6 +10892,10 @@
   "5ffd9314b2dc2650": "externa agenter",
   "2afe2ddba7a67fc1": "agentinloggning",
   "90d4662273a1938c": "agenttoken",
+  "a4dd217a098e5fe2": "plugins",
+  "9d049fe8ac073264": "installera plugin",
+  "6f6018edd7df132a": "färdigheter",
+  "a8e90d3b18586528": "hooks",
   "5de16c52eebfced6": "push",
   "5cd5f0f321150acb": "aviseringar",
   "c72e241accfe5c70": "liveaktivitet",
@@ -10918,8 +11141,6 @@
   "9291d0f6e8eeb956": "Bildbibliotek",
   "bff221736dc3a885": "Välj filer",
   "cfa7bb72203c70a8": "Lägg till bilaga",
-  "a1959ad320a84f28": "Kommandon",
-  "3625049ca3119da9": "Färdigheter",
   "f7ac5250636f5042": "Omnämnanden",
   "51b91978b22fe2c8": "Söker filer…",
   "0da821c9ea7d44c7": "Inga matchande pull requests.",
@@ -11435,7 +11656,6 @@
     ]
   ],
   "5e9c35f11c5fc13a": "Hantera MCP-servrar",
-  "66029954dc3532cb": "MCP-servrar",
   "3f307590332875aa": ["Kunde inte uppdatera ", ["server"]],
   "d9ff3921cf636b51": ["Slutför inloggningen på ", ["server"]],
   "7acbbca42cc7672d": "När du har godkänt åtkomsten öppnar webbläsaren en sida som inte läses in. Kopiera sidans adress och klistra in den här.",
@@ -12449,7 +12669,6 @@
     ["store"],
     " för att fortsätta arbeta."
   ],
-  "7c16da895b8f6c2a": "Uppdatera",
   "d12a151665e71680": ["Onicode ", ["version"], " är tillgänglig"],
   "c20743aa62849df5": ["Uppdatera från ", ["store"], " för att få den."],
   "6753deea17e91bf5": "Delad användning i ChatGPT",

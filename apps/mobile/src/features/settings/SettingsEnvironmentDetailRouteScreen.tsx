@@ -446,6 +446,18 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                     </SettingsSection>
                   </>
                 ) : null}
+                {connected && capabilities?.plugins === true ? (
+                  <SettingsSection title={gt`Plugins`}>
+                    <SettingsActionRow
+                      icon="cube"
+                      label={gt`Plugins`}
+                      description={gt`Skills, commands, hooks, rules and MCP servers every agent here gets.`}
+                      onPress={() =>
+                        navigation.navigate("SettingsEnvironmentPlugins", { environmentId })
+                      }
+                    />
+                  </SettingsSection>
+                ) : null}
                 {connected && config.remoteDesktop === true ? (
                   <SettingsSection title={gt`Remote desktop`}>
                     <SettingsActionRow

@@ -2034,6 +2034,102 @@
       }
     ]
   ],
+  "e50d35fb222419a7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sprawdzono wtyczki ", ["count"], " raz"],
+        "few": ["Sprawdzono wtyczki ", ["count"], " razy"],
+        "many": ["Sprawdzono wtyczki ", ["count"], " razy"],
+        "other": ["Sprawdzono wtyczki ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "ef4654f3897f8faf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano sprawdzić wtyczki ", ["count"], " raz"],
+        "few": ["Próbowano sprawdzić wtyczki ", ["count"], " razy"],
+        "many": ["Próbowano sprawdzić wtyczki ", ["count"], " razy"],
+        "other": ["Próbowano sprawdzić wtyczki ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "7e6e7bb75993ee3c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Zainstalowano ", ["count"], " wtyczkę"],
+        "few": ["Zainstalowano ", ["count"], " wtyczki"],
+        "many": ["Zainstalowano ", ["count"], " wtyczek"],
+        "other": ["Zainstalowano ", ["count"], " wtyczki"]
+      }
+    ]
+  ],
+  "2d35c40a9867406d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano zainstalować ", ["count"], " wtyczkę"],
+        "few": ["Próbowano zainstalować ", ["count"], " wtyczki"],
+        "many": ["Próbowano zainstalować ", ["count"], " wtyczek"],
+        "other": ["Próbowano zainstalować ", ["count"], " wtyczki"]
+      }
+    ]
+  ],
+  "e17660de4bd72da3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Zaktualizowano ", ["count"], " wtyczkę"],
+        "few": ["Zaktualizowano ", ["count"], " wtyczki"],
+        "many": ["Zaktualizowano ", ["count"], " wtyczek"],
+        "other": ["Zaktualizowano ", ["count"], " wtyczki"]
+      }
+    ]
+  ],
+  "9106518066644df7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano zaktualizować ", ["count"], " wtyczkę"],
+        "few": ["Próbowano zaktualizować ", ["count"], " wtyczki"],
+        "many": ["Próbowano zaktualizować ", ["count"], " wtyczek"],
+        "other": ["Próbowano zaktualizować ", ["count"], " wtyczki"]
+      }
+    ]
+  ],
+  "20aed6b84cdd2b6e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Odinstalowano ", ["count"], " wtyczkę"],
+        "few": ["Odinstalowano ", ["count"], " wtyczki"],
+        "many": ["Odinstalowano ", ["count"], " wtyczek"],
+        "other": ["Odinstalowano ", ["count"], " wtyczki"]
+      }
+    ]
+  ],
+  "5b2b0d57a09ac7e1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano odinstalować ", ["count"], " wtyczkę"],
+        "few": ["Próbowano odinstalować ", ["count"], " wtyczki"],
+        "many": ["Próbowano odinstalować ", ["count"], " wtyczek"],
+        "other": ["Próbowano odinstalować ", ["count"], " wtyczki"]
+      }
+    ]
+  ],
   "e9b9f9db57cc859f": [
     [
       "count",
@@ -6174,6 +6270,62 @@
         "inProgress": "Usuwanie serwera MCP",
         "other": "Usuwanie serwera MCP",
         "stopped": "Zatrzymano usuwanie serwera MCP"
+      }
+    ]
+  ],
+  "e468eb155e7d04c5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Wyświetlono listę wtyczek",
+        "declined": "Odrzucono wyświetlenie listy wtyczek",
+        "failed": "Nie udało się wyświetlić listy wtyczek",
+        "inProgress": "Wyświetlanie listy wtyczek",
+        "other": "Wyświetlanie listy wtyczek",
+        "stopped": "Zatrzymano wyświetlanie listy wtyczek"
+      }
+    ]
+  ],
+  "64ce11acbc332e8e": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Zainstalowano wtyczkę",
+        "declined": "Odrzucono instalację wtyczki",
+        "failed": "Nie udało się zainstalować wtyczki",
+        "inProgress": "Instalowanie wtyczki",
+        "other": "Instalowanie wtyczki",
+        "stopped": "Zatrzymano instalowanie wtyczki"
+      }
+    ]
+  ],
+  "0e19c9060ccfe0d8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Zaktualizowano wtyczkę",
+        "declined": "Odrzucono aktualizację wtyczki",
+        "failed": "Nie udało się zaktualizować wtyczki",
+        "inProgress": "Aktualizowanie wtyczki",
+        "other": "Aktualizowanie wtyczki",
+        "stopped": "Zatrzymano aktualizowanie wtyczki"
+      }
+    ]
+  ],
+  "14603a80aca6f105": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Odinstalowano wtyczkę",
+        "declined": "Odrzucono odinstalowanie wtyczki",
+        "failed": "Nie udało się odinstalować wtyczki",
+        "inProgress": "Odinstalowywanie wtyczki",
+        "other": "Odinstalowywanie wtyczki",
+        "stopped": "Zatrzymano odinstalowywanie wtyczki"
       }
     ]
   ],
@@ -18794,6 +18946,106 @@
   "dfabc4c20ab78d41": "Żadna licencja nie pasuje do tego wyszukiwania.",
   "a6f0345697704afa": "Wczytywanie uwag open source…",
   "b52370a0dcac31a2": "Podgląd animacji panelu powtórek",
+  "dd3b83e636657ab8": ["Zaktualizuj ", ["name"]],
+  "985a1835b6029cd3": [
+    ["name"],
+    " jest już zainstalowana. Sprawdź zamiast tego, czy jest aktualizacja."
+  ],
+  "ba0cd9dbaedd403e": "Dodaj wtyczkę",
+  "35aeafc51ae40ad1": "Domyślna gałąź",
+  "83af7104b683b346": "Katalog główny repozytorium",
+  "558f3f297f08986b": ["Zainstalowano ", ["name"]],
+  "625c0a722530bbc6": ["Zaktualizowano ", ["name"]],
+  "d67979d953e1ea79": ["Zainstalować ", ["name"], "?"],
+  "c9dc3595f65b60d4": ["Zaktualizować ", ["name"], "?"],
+  "6bff49ce9750fccb": ["Zaktualizować ", ["name"], " do ", ["version"], "?"],
+  "7d20e8ee3932825e": ["Dodano: ", ["file"]],
+  "6f3e004f8c23c1f4": ["Zmieniono: ", ["file"]],
+  "2372cfe8e71f2a16": ["Usunięto: ", ["file"]],
+  "87bbc99e21f15e16": ["Pliki: ", ["count"], ", ", ["size"]],
+  "65374fed05a022ab": "uruchamiany",
+  "d9df2280899265d0": "Zapisano. Zostaw puste, aby zachować.",
+  "773d76bb83e6f84b": ["Zapisano ustawienia ", ["name"]],
+  "eab3518a87ea573f": ["Ustawienia ", ["name"]],
+  "a4fd2fac7a2e5f9b": "Pobieranie źródła…",
+  "a9f65535026fdf9e": "Jest aktualna: źródło nie ma nic nowego.",
+  "b17001f9f6c83e45": "Z folderu w tym środowisku lub z repozytorium Git. Nic nie zostanie uruchomione, dopóki tego nie przejrzysz.",
+  "d7273216fe3aae85": "Folder lub URL Git",
+  "4f0f7d7e2843c78a": "Gałąź, tag lub commit",
+  "a3df1e422ca4825c": "Folder w repozytorium",
+  "e39a57514be028e9": "Przejrzyj",
+  "8a135e63b19b5636": "Ustawienia",
+  "b848773fd942cc02": "Zainstaluj",
+  "6b1da89bf7daab6e": "Zaktualizuj",
+  "106cd6d0562cc7d8": "Wpisz pełną ścieżkę folderu lub URL Git.",
+  "eec79f7b3f3c4819": "Wpisz pełną ścieżkę folderu, bez ~.",
+  "81267fdd2d1724e0": "Wpisz pełną ścieżkę folderu, zaczynając od /.",
+  "771bf36f803991f3": "Uruchamia to na tym komputerze",
+  "0cc76da7926df01d": "Teraz uruchamia też to na tym komputerze",
+  "0e69d5f40934023c": "Nic: nie ma hooków, serwerów ani programów.",
+  "e2fb20ffcf133b45": "Zmienione pliki",
+  "40e6525b33e2921d": "Co dostaje każdy agent",
+  "ccef644892149a28": "Element",
+  "5a0feb12d263e29c": "Inni agenci",
+  "4ebad3a0708124a9": "Umiejętności",
+  "5a5d9be1bd5e6980": "Polecenia",
+  "78fd6b4fbfd33603": "Subagenci",
+  "413838695184a020": "Hooki",
+  "48ac957ea04170bc": "Reguły",
+  "b8e612e6835eada0": "Serwery języka",
+  "a6d8d7d3245af6a8": "Style wyjścia",
+  "5d4f39bb5fdbaaa6": "Monitory",
+  "0e32b78a2f946845": "Programy w PATH",
+  "6488a89429ce671f": "Tak",
+  "4139dce88eaa59e1": "Przekonwertowane",
+  "6195ba7d8bb5329f": "Przez Onicode",
+  "3e1c961b12afae84": "Nie",
+  "1a9acf7d03fd6cc8": "Wpisz wartość.",
+  "f1aaf43e68c3cfa5": "Wrażliwe wartości są przechowywane w magazynie sekretów tego środowiska.",
+  "60b330d6c0b5f65c": "Wtyczki",
+  "e8b93f4734968f39": ["Nie udało się włączyć ", ["name"]],
+  "000964e574211d39": ["Nie udało się wyłączyć ", ["name"]],
+  "e0e83db04ff9498c": ["Nie udało się odinstalować ", ["name"]],
+  "44b0816b9914e0a8": ["Odinstalowano ", ["name"]],
+  "8a1642d4321c4add": ["Używaj ", ["name"]],
+  "fdcf26a33767bef3": ["Więcej dla ", ["name"]],
+  "99857a9215e7e0e7": ["Odinstalować ", ["name"], "?"],
+  "aa07a42dcd6d22f0": ["Zaimportowano z ", ["provider"]],
+  "22a9b7a45ec96a17": "Nie udało się wyszukać wtyczek Twoich agentów",
+  "bcd686aaf7e5f5ee": "Zainstalowane przez Twoich agentów",
+  "2c4a73ce12d0913c": ["Nie udało się zaimportować ", ["name"]],
+  "d091099a0d9420a1": ["Zaimportowano ", ["name"]],
+  "7ff01e4c69ed605d": ["Z ", ["provider"]],
+  "09a8d622e10913e3": "Nie udało się jej odczytać.",
+  "4fbefb1c7c9b4642": ["Umiejętności: ", ["count"]],
+  "1d990ea9290fef93": ["Polecenia: ", ["count"]],
+  "762efad2a58134a8": ["Subagenci: ", ["count"]],
+  "e84a62361c97bfad": ["Serwery MCP: ", ["count"]],
+  "6f8a7ce97b5e910b": ["Reguły: ", ["count"]],
+  "a495ba95bc2fe017": "hooki",
+  "4d562e8c5d1ace66": "Serwer tego środowiska jest starszy niż wtyczki",
+  "38761e7192893a96": "Zaktualizuj go, aby instalować tu wtyczki.",
+  "13cf707459294230": "Umiejętności, polecenia, subagenci, hooki, reguły i serwery MCP w jednym pakiecie. Każdy agent w tym środowisku dostaje to, co obsługuje jego dostawca.",
+  "607045576d4a95cb": "Dodaj wtyczkę",
+  "582e155f909e9bc4": "Wczytywanie wtyczek…",
+  "b5b0aa9b4a174875": "Nie udało się wczytać wtyczek",
+  "de329c80bb5b1d0d": "Brak wtyczek",
+  "834dca19d70a91ee": "Dodaj ją z folderu lub repozytorium Git. Wtyczki zainstalowane w Claude Code, Codex, Cursor lub Antigravity pojawią się tu same.",
+  "6472da9c524f5c07": "Wymaga ustawień, zanim uruchomią się jej serwery.",
+  "ab00765d82e973e8": "Ustawienia…",
+  "366fa1b1e8edd6cc": "Sprawdź aktualizację…",
+  "4b52efd61bcd2303": "Odinstaluj…",
+  "d02d3885b7326a98": "Włączone",
+  "8e73b883d41d4102": "Wył.",
+  "93ab97ca7f4e79bc": "Jej pliki, dane i zapisane ustawienia zostaną tu usunięte. Kopia zainstalowana przez dostawcę pozostanie wyłączona, dopóki znowu jej nie zaimportujesz.",
+  "923c717fe0fe509b": "Jej pliki, dane i zapisane ustawienia zostaną usunięte.",
+  "cc0e82d6578ff61e": "Odinstaluj",
+  "a12a8ecc9a611639": "Onicode kopiuje wtyczki zainstalowane przez Claude Code, Codex, Cursor i Antigravity oraz wyłącza ich własne kopie, aby każdy agent wczytał wtyczkę tylko raz. Ich pliki pozostają bez zmian.",
+  "a6f17de142e80da5": "Szukaj ponownie",
+  "1c09f969044d7fd0": "Wszystkie wtyczki zainstalowane przez Twoich agentów są w Onicode",
+  "cb58482c3003ec69": "Odinstalowano ją tutaj, więc jej własna kopia pozostaje wyłączona.",
+  "4e5a2b480c553e97": "Zainstalowana jest inna wtyczka o tej nazwie, więc jej własna kopia pozostaje wyłączona.",
+  "e30b840393c5dc4c": "Importuj",
   "1ecf552066a9867c": ["Wyślij ", ["signal"]],
   "7048eb1a797cac72": [
     "Wyślij ",
@@ -18981,7 +19233,6 @@
     },
     " tego projektu konfiguruje wątki worktree własnymi poleceniami. Działają one na komputerze tego środowiska z twoimi uprawnieniami i tylko w sposób tutaj zatwierdzony: polecenie, którego treść się zmieni, wymaga ponownego zatwierdzenia."
   ],
-  "8e73b883d41d4102": "Wył.",
   "f6a91589456cca50": "Zatwierdzone",
   "c92657bb7f2293ff": "Wymaga zatwierdzenia",
   "f1e5c1be1ac92361": "Zatwierdź",
@@ -21558,7 +21809,6 @@
   "3d5a80b3632103bb": "Motyw kolorów od społeczności dla Twojego edytora.",
   "f02a82691ebf5309": ["Zobacz źródło ", ["name"]],
   "7db56829d11fb697": ["Aktualizowanie ", ["name"]],
-  "dd3b83e636657ab8": ["Zaktualizuj ", ["name"]],
   "1edeca56924fd717": ["Instalowanie ", ["name"]],
   "b262e505f1757e67": ["Zainstaluj ", ["name"]],
   "b2fa8f0ed78a0d2f": "Szukaj motywów społeczności",
@@ -22211,6 +22461,8 @@
   "b5d75a73f2c6d897": "automatyzacje harmonogram interwał jednorazowo webhook url dostarczenia podpis filtry",
   "d0a704131bf21945": "narzędzia tools mcp serwer dodaj edytuj usuń zaloguj wyloguj oauth brama konektor token unieważnij",
   "152ac21fae301582": "importuj mcp serwery claude codex grok cursor kiro antigravity konfiguracja",
+  "b2a66cb56f7b7182": "wtyczki zainstaluj zaktualizuj odinstaluj usuń wyłącz włącz przejrzyj git repozytorium folder",
+  "7bab5af0ad34610c": "importuj wtyczki claude code codex cursor antigravity marketplace umiejętności hooki polecenia",
   "9218dce2812c9f0d": "zezwól wyłącz włącz otwórz steruj podgląd narzędzia sesje nadpisanie projektu",
   "81aca3de1b2118ca": "hosty urządzeń ssh zdalny mac mini tożsamość klucz połączenie eas expo cloud simlock pula brama lokalne symulatory",
   "13af20be1cca2a7e": "Agenci mogą używać urządzeń",

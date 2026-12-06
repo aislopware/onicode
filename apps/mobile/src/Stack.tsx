@@ -118,6 +118,11 @@ import { SettingsProviderAccountsRouteScreen } from "./features/settings/Setting
 import { SettingsEnvironmentDetailRouteScreen } from "./features/settings/SettingsEnvironmentDetailRouteScreen";
 import { SettingsEnvironmentMcpRouteScreen } from "./features/settings/SettingsEnvironmentMcpRouteScreen";
 import {
+  SettingsEnvironmentPluginAddRouteScreen,
+  SettingsEnvironmentPluginRouteScreen,
+  SettingsEnvironmentPluginsRouteScreen,
+} from "./features/settings/SettingsEnvironmentPluginsRouteScreen";
+import {
   SettingsIssueTrackerRouteScreen,
   SettingsSourceControlProviderRouteScreen,
 } from "./features/settings/SettingsSourceControlDetailRouteScreens";
@@ -186,6 +191,9 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsEnvironments: msg("Environments"),
   SettingsEnvironmentDetail: msg("Environment"),
   SettingsEnvironmentMcp: msg("Use in another app"),
+  SettingsEnvironmentPlugins: msg("Plugins"),
+  SettingsEnvironmentPlugin: msg("Plugin"),
+  SettingsEnvironmentPluginAdd: msg("Add plugin"),
   SettingsEnvironmentNewThreads: msg("Threads"),
   SettingsEnvironmentSourceControl: msg("Source control & issues"),
   SettingsSourceControlProvider: msg({
@@ -273,6 +281,21 @@ const SETTINGS_SCREENS = {
   SettingsEnvironmentMcp: createNativeStackScreen({
     screen: SettingsEnvironmentMcpRouteScreen,
     linking: "settings/environments/:environmentId/mcp",
+    options: settingsPage(),
+  }),
+  SettingsEnvironmentPlugins: createNativeStackScreen({
+    screen: SettingsEnvironmentPluginsRouteScreen,
+    linking: "settings/environments/:environmentId/plugins",
+    options: settingsPage(),
+  }),
+  SettingsEnvironmentPluginAdd: createNativeStackScreen({
+    screen: SettingsEnvironmentPluginAddRouteScreen,
+    linking: "settings/environments/:environmentId/plugins/add",
+    options: settingsPage(),
+  }),
+  SettingsEnvironmentPlugin: createNativeStackScreen({
+    screen: SettingsEnvironmentPluginRouteScreen,
+    linking: "settings/environments/:environmentId/plugins/:pluginId",
     options: settingsPage(),
   }),
   // Old links to New threads and Agent behavior open Threads, which absorbed them.

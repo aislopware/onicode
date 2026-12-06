@@ -1669,6 +1669,86 @@
       }
     ]
   ],
+  "e50d35fb222419a7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Checked plugins ", ["count"], " time"],
+        "other": ["Checked plugins ", ["count"], " times"]
+      }
+    ]
+  ],
+  "ef4654f3897f8faf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to check plugins ", ["count"], " time"],
+        "other": ["Tried to check plugins ", ["count"], " times"]
+      }
+    ]
+  ],
+  "7e6e7bb75993ee3c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Installed ", ["count"], " plugin"],
+        "other": ["Installed ", ["count"], " plugins"]
+      }
+    ]
+  ],
+  "2d35c40a9867406d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to install ", ["count"], " plugin"],
+        "other": ["Tried to install ", ["count"], " plugins"]
+      }
+    ]
+  ],
+  "e17660de4bd72da3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Updated ", ["count"], " plugin"],
+        "other": ["Updated ", ["count"], " plugins"]
+      }
+    ]
+  ],
+  "9106518066644df7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to update ", ["count"], " plugin"],
+        "other": ["Tried to update ", ["count"], " plugins"]
+      }
+    ]
+  ],
+  "20aed6b84cdd2b6e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Uninstalled ", ["count"], " plugin"],
+        "other": ["Uninstalled ", ["count"], " plugins"]
+      }
+    ]
+  ],
+  "5b2b0d57a09ac7e1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to uninstall ", ["count"], " plugin"],
+        "other": ["Tried to uninstall ", ["count"], " plugins"]
+      }
+    ]
+  ],
   "e9b9f9db57cc859f": [
     [
       "count",
@@ -5314,6 +5394,62 @@
         "inProgress": "Removing an MCP server",
         "other": "Removing an MCP server",
         "stopped": "Stopped removing an MCP server"
+      }
+    ]
+  ],
+  "e468eb155e7d04c5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listed plugins",
+        "declined": "Declined to list plugins",
+        "failed": "Failed to list plugins",
+        "inProgress": "Listing plugins",
+        "other": "Listing plugins",
+        "stopped": "Stopped listing plugins"
+      }
+    ]
+  ],
+  "64ce11acbc332e8e": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Installed a plugin",
+        "declined": "Declined to install a plugin",
+        "failed": "Failed to install a plugin",
+        "inProgress": "Installing a plugin",
+        "other": "Installing a plugin",
+        "stopped": "Stopped installing a plugin"
+      }
+    ]
+  ],
+  "0e19c9060ccfe0d8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Updated a plugin",
+        "declined": "Declined to update a plugin",
+        "failed": "Failed to update a plugin",
+        "inProgress": "Updating a plugin",
+        "other": "Updating a plugin",
+        "stopped": "Stopped updating a plugin"
+      }
+    ]
+  ],
+  "14603a80aca6f105": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Uninstalled a plugin",
+        "declined": "Declined to uninstall a plugin",
+        "failed": "Failed to uninstall a plugin",
+        "inProgress": "Uninstalling a plugin",
+        "other": "Uninstalling a plugin",
+        "stopped": "Stopped uninstalling a plugin"
       }
     ]
   ],
@@ -17093,6 +17229,103 @@
   "dfabc4c20ab78d41": "No licenses match that search.",
   "a6f0345697704afa": "Loading open-source notices…",
   "b52370a0dcac31a2": "Replay panel animation preview",
+  "dd3b83e636657ab8": ["Update ", ["name"]],
+  "985a1835b6029cd3": [["name"], " is already installed. Check it for an update instead."],
+  "ba0cd9dbaedd403e": "Add a plugin",
+  "35aeafc51ae40ad1": "Default branch",
+  "83af7104b683b346": "Repository root",
+  "558f3f297f08986b": ["Installed ", ["name"]],
+  "625c0a722530bbc6": ["Updated ", ["name"]],
+  "d67979d953e1ea79": ["Install ", ["name"], "?"],
+  "c9dc3595f65b60d4": ["Update ", ["name"], "?"],
+  "6bff49ce9750fccb": ["Update ", ["name"], " to ", ["version"], "?"],
+  "7d20e8ee3932825e": ["Added ", ["file"]],
+  "6f3e004f8c23c1f4": ["Changed ", ["file"]],
+  "2372cfe8e71f2a16": ["Removed ", ["file"]],
+  "87bbc99e21f15e16": [["count"], " files, ", ["size"]],
+  "65374fed05a022ab": "runs",
+  "d9df2280899265d0": "Stored. Leave empty to keep it.",
+  "773d76bb83e6f84b": ["Saved ", ["name"], "'s settings"],
+  "eab3518a87ea573f": [["name"], " settings"],
+  "a4fd2fac7a2e5f9b": "Fetching its source…",
+  "a9f65535026fdf9e": "It's up to date: its source has nothing new.",
+  "b17001f9f6c83e45": "From a folder on this environment or a Git repository. Nothing runs until you review it.",
+  "d7273216fe3aae85": "Folder or Git URL",
+  "4f0f7d7e2843c78a": "Branch, tag or commit",
+  "a3df1e422ca4825c": "Folder in the repository",
+  "e39a57514be028e9": "Review",
+  "8a135e63b19b5636": "Settings",
+  "b848773fd942cc02": "Install",
+  "6b1da89bf7daab6e": "Update",
+  "106cd6d0562cc7d8": "Enter a folder's full path or a Git URL.",
+  "eec79f7b3f3c4819": "Write the folder's full path, without ~.",
+  "81267fdd2d1724e0": "Enter the folder's full path, starting with /.",
+  "771bf36f803991f3": "It runs these on this machine",
+  "0cc76da7926df01d": "It newly runs these on this machine",
+  "0e69d5f40934023c": "Nothing: it has no hooks, servers or programs.",
+  "e2fb20ffcf133b45": "Changed files",
+  "40e6525b33e2921d": "What each agent gets",
+  "ccef644892149a28": "Part",
+  "5a0feb12d263e29c": "Other agents",
+  "4ebad3a0708124a9": "Skills",
+  "5a5d9be1bd5e6980": "Commands",
+  "78fd6b4fbfd33603": "Subagents",
+  "413838695184a020": "Hooks",
+  "48ac957ea04170bc": "Rules",
+  "b8e612e6835eada0": "Language servers",
+  "a6d8d7d3245af6a8": "Output styles",
+  "5d4f39bb5fdbaaa6": "Monitors",
+  "0e32b78a2f946845": "Programs on PATH",
+  "6488a89429ce671f": "Yes",
+  "4139dce88eaa59e1": "Converted",
+  "6195ba7d8bb5329f": "Through Onicode",
+  "3e1c961b12afae84": "No",
+  "1a9acf7d03fd6cc8": "Enter a value.",
+  "f1aaf43e68c3cfa5": "Sensitive values are kept in this environment's secret store.",
+  "60b330d6c0b5f65c": "Plugins",
+  "e8b93f4734968f39": ["Couldn't turn on ", ["name"]],
+  "000964e574211d39": ["Couldn't turn off ", ["name"]],
+  "e0e83db04ff9498c": ["Couldn't uninstall ", ["name"]],
+  "44b0816b9914e0a8": ["Uninstalled ", ["name"]],
+  "8a1642d4321c4add": ["Use ", ["name"]],
+  "fdcf26a33767bef3": ["More for ", ["name"]],
+  "99857a9215e7e0e7": ["Uninstall ", ["name"], "?"],
+  "aa07a42dcd6d22f0": ["Imported from ", ["provider"]],
+  "22a9b7a45ec96a17": "Couldn't look for your agents' plugins",
+  "bcd686aaf7e5f5ee": "Installed by your agents",
+  "2c4a73ce12d0913c": ["Couldn't import ", ["name"]],
+  "d091099a0d9420a1": ["Imported ", ["name"]],
+  "7ff01e4c69ed605d": ["From ", ["provider"]],
+  "09a8d622e10913e3": "Couldn't read it.",
+  "4fbefb1c7c9b4642": [["count"], " skills"],
+  "1d990ea9290fef93": [["count"], " commands"],
+  "762efad2a58134a8": [["count"], " subagents"],
+  "e84a62361c97bfad": [["count"], " MCP servers"],
+  "6f8a7ce97b5e910b": [["count"], " rules"],
+  "a495ba95bc2fe017": "hooks",
+  "4d562e8c5d1ace66": "This environment's server is older than plugins",
+  "38761e7192893a96": "Update it to install plugins here.",
+  "13cf707459294230": "Skills, commands, subagents, hooks, rules and MCP servers in one package. Every agent on this environment gets what its provider supports.",
+  "607045576d4a95cb": "Add plugin",
+  "582e155f909e9bc4": "Loading plugins…",
+  "b5b0aa9b4a174875": "Couldn't load plugins",
+  "de329c80bb5b1d0d": "No plugins yet",
+  "834dca19d70a91ee": "Add one from a folder or a Git repository. Plugins you installed in Claude Code, Codex, Cursor or Antigravity show up here on their own.",
+  "6472da9c524f5c07": "Needs settings before its servers start.",
+  "ab00765d82e973e8": "Settings…",
+  "366fa1b1e8edd6cc": "Check for update…",
+  "4b52efd61bcd2303": "Uninstall…",
+  "d02d3885b7326a98": "On",
+  "8e73b883d41d4102": "Off",
+  "93ab97ca7f4e79bc": "Its files, its data and its stored settings are deleted here. The copy its provider installed stays off until you import it again.",
+  "923c717fe0fe509b": "Its files, its data and its stored settings are deleted.",
+  "cc0e82d6578ff61e": "Uninstall",
+  "a12a8ecc9a611639": "Onicode copies the plugins Claude Code, Codex, Cursor and Antigravity installed, and turns their own copies off so each agent loads a plugin once. Their files stay as they are.",
+  "a6f17de142e80da5": "Look again",
+  "1c09f969044d7fd0": "Every plugin your agents installed is in Onicode",
+  "cb58482c3003ec69": "You uninstalled it here, so its own copy stays off.",
+  "4e5a2b480c553e97": "Another plugin with this name is installed, so its own copy stays off.",
+  "e30b840393c5dc4c": "Import",
   "1ecf552066a9867c": ["Send ", ["signal"]],
   "7048eb1a797cac72": [
     "Send ",
@@ -17280,7 +17513,6 @@
     },
     " sets up worktree threads with its own commands. They run on this environment's machine with your permissions, and only as approved here: a command whose text changes needs approval again."
   ],
-  "8e73b883d41d4102": "Off",
   "f6a91589456cca50": "Approved",
   "c92657bb7f2293ff": "Needs approval",
   "f1e5c1be1ac92361": "Approve",
@@ -19758,7 +19990,6 @@
   "3d5a80b3632103bb": "A community color theme for your editor.",
   "f02a82691ebf5309": ["View source for ", ["name"]],
   "7db56829d11fb697": ["Updating ", ["name"]],
-  "dd3b83e636657ab8": ["Update ", ["name"]],
   "1edeca56924fd717": ["Installing ", ["name"]],
   "b262e505f1757e67": ["Install ", ["name"]],
   "b2fa8f0ed78a0d2f": "Search community themes",
@@ -20386,6 +20617,8 @@
   "b5d75a73f2c6d897": "automations schedule interval once webhook url deliveries signature filters",
   "d0a704131bf21945": "tools mcp server add edit remove sign in sign out oauth gateway connector token revoke",
   "152ac21fae301582": "import mcp servers claude codex grok cursor kiro antigravity config",
+  "b2a66cb56f7b7182": "plugins install update uninstall remove disable enable review git repository folder",
+  "7bab5af0ad34610c": "import plugins claude code codex cursor antigravity marketplace skills hooks commands",
   "9218dce2812c9f0d": "allow disable enable open drive preview tools sessions project override",
   "81aca3de1b2118ca": "device hosts ssh remote mac mini identity key connection eas expo cloud simlock pool gateway local simulators",
   "13af20be1cca2a7e": "Agents can use devices",

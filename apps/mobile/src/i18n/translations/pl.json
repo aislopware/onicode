@@ -2037,6 +2037,102 @@
       }
     ]
   ],
+  "e50d35fb222419a7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sprawdzono wtyczki ", ["count"], " raz"],
+        "few": ["Sprawdzono wtyczki ", ["count"], " razy"],
+        "many": ["Sprawdzono wtyczki ", ["count"], " razy"],
+        "other": ["Sprawdzono wtyczki ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "ef4654f3897f8faf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano sprawdzić wtyczki ", ["count"], " raz"],
+        "few": ["Próbowano sprawdzić wtyczki ", ["count"], " razy"],
+        "many": ["Próbowano sprawdzić wtyczki ", ["count"], " razy"],
+        "other": ["Próbowano sprawdzić wtyczki ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "7e6e7bb75993ee3c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Zainstalowano ", ["count"], " wtyczkę"],
+        "few": ["Zainstalowano ", ["count"], " wtyczki"],
+        "many": ["Zainstalowano ", ["count"], " wtyczek"],
+        "other": ["Zainstalowano ", ["count"], " wtyczki"]
+      }
+    ]
+  ],
+  "2d35c40a9867406d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano zainstalować ", ["count"], " wtyczkę"],
+        "few": ["Próbowano zainstalować ", ["count"], " wtyczki"],
+        "many": ["Próbowano zainstalować ", ["count"], " wtyczek"],
+        "other": ["Próbowano zainstalować ", ["count"], " wtyczki"]
+      }
+    ]
+  ],
+  "e17660de4bd72da3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Zaktualizowano ", ["count"], " wtyczkę"],
+        "few": ["Zaktualizowano ", ["count"], " wtyczki"],
+        "many": ["Zaktualizowano ", ["count"], " wtyczek"],
+        "other": ["Zaktualizowano ", ["count"], " wtyczki"]
+      }
+    ]
+  ],
+  "9106518066644df7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano zaktualizować ", ["count"], " wtyczkę"],
+        "few": ["Próbowano zaktualizować ", ["count"], " wtyczki"],
+        "many": ["Próbowano zaktualizować ", ["count"], " wtyczek"],
+        "other": ["Próbowano zaktualizować ", ["count"], " wtyczki"]
+      }
+    ]
+  ],
+  "20aed6b84cdd2b6e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Odinstalowano ", ["count"], " wtyczkę"],
+        "few": ["Odinstalowano ", ["count"], " wtyczki"],
+        "many": ["Odinstalowano ", ["count"], " wtyczek"],
+        "other": ["Odinstalowano ", ["count"], " wtyczki"]
+      }
+    ]
+  ],
+  "5b2b0d57a09ac7e1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano odinstalować ", ["count"], " wtyczkę"],
+        "few": ["Próbowano odinstalować ", ["count"], " wtyczki"],
+        "many": ["Próbowano odinstalować ", ["count"], " wtyczek"],
+        "other": ["Próbowano odinstalować ", ["count"], " wtyczki"]
+      }
+    ]
+  ],
   "e9b9f9db57cc859f": [
     [
       "count",
@@ -6124,6 +6220,62 @@
       }
     ]
   ],
+  "e468eb155e7d04c5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Wyświetlono listę wtyczek",
+        "declined": "Odrzucono wyświetlenie listy wtyczek",
+        "failed": "Nie udało się wyświetlić listy wtyczek",
+        "inProgress": "Wyświetlanie listy wtyczek",
+        "other": "Wyświetlanie listy wtyczek",
+        "stopped": "Zatrzymano wyświetlanie listy wtyczek"
+      }
+    ]
+  ],
+  "64ce11acbc332e8e": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Zainstalowano wtyczkę",
+        "declined": "Odrzucono instalację wtyczki",
+        "failed": "Nie udało się zainstalować wtyczki",
+        "inProgress": "Instalowanie wtyczki",
+        "other": "Instalowanie wtyczki",
+        "stopped": "Zatrzymano instalowanie wtyczki"
+      }
+    ]
+  ],
+  "0e19c9060ccfe0d8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Zaktualizowano wtyczkę",
+        "declined": "Odrzucono aktualizację wtyczki",
+        "failed": "Nie udało się zaktualizować wtyczki",
+        "inProgress": "Aktualizowanie wtyczki",
+        "other": "Aktualizowanie wtyczki",
+        "stopped": "Zatrzymano aktualizowanie wtyczki"
+      }
+    ]
+  ],
+  "14603a80aca6f105": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Odinstalowano wtyczkę",
+        "declined": "Odrzucono odinstalowanie wtyczki",
+        "failed": "Nie udało się odinstalować wtyczki",
+        "inProgress": "Odinstalowywanie wtyczki",
+        "other": "Odinstalowywanie wtyczki",
+        "stopped": "Zatrzymano odinstalowywanie wtyczki"
+      }
+    ]
+  ],
   "18b653ce619754d2": [
     [
       "status",
@@ -6791,6 +6943,9 @@
   "5c9546c1890c92e4": "Ustawienia",
   "5fc39e81d8249875": "Środowiska",
   "96f454d7c26fe401": "Użyj w innej aplikacji",
+  "60b330d6c0b5f65c": "Wtyczki",
+  "4eb369bdc08b8895": "Wtyczka",
+  "d5e1d01a22c1ab3e": "Dodaj wtyczkę",
   "3d57efc5e941cd4b": "Wątki",
   "d539069ef50b4453": "Kontrola wersji i zgłoszenia",
   "0fbd3d602ac34d33": "Dostawca",
@@ -10974,6 +11129,7 @@
   "5bb94761835c3a6c": "Inne aplikacje",
   "13358be809b1ba8a": "Użyj w innej aplikacji (MCP)",
   "1e4b10484ef5f0f9": "Połącz Claude Code, Codex, ChatGPT i inne aplikacje z tym środowiskiem.",
+  "d06388e2bf319e45": "Umiejętności, polecenia, hooki, reguły i serwery MCP, które dostaje tu każdy agent.",
   "764828e4b7507466": "Zdalny pulpit",
   "880078d5909f2abe": "Wyświetl ekran",
   "9ab5c295738af58a": "Oglądaj ten komputer i steruj nim, gdy jego aplikacja desktopowa go udostępnia.",
@@ -11069,6 +11225,89 @@
   "e23dba7815539383": "Agenci kończą logowanie tylko przez https lub na komputerze z Onicode. Włącz Tailscale HTTPS w Ustawienia → Udostępnianie i dostęp na tym komputerze lub włącz publicznych agentów.",
   "9f22628da190a33f": "Aplikacje chmurowe, takie jak Claude i ChatGPT, łączą się z Onicode z internetu. Publiczni agenci publikują tylko /mcp, jego logowanie i przesyłanie plików przez Tailscale Funnel; każda aplikacja nadal wymaga twojego zatwierdzenia. Tailnet potrzebuje certyfikatów HTTPS i atrybutu węzła funnel.",
   "ef124701a4e16fa3": "To urządzenie nie może zmieniać ustawień tego środowiska.",
+  "2cd0d013edfeba7d": "Wpisz pełną ścieżkę folderu lub URL Git.",
+  "05ae4c5022eb49db": "Wpisz pełną ścieżkę folderu, bez ~.",
+  "eee4c42c963a94db": "Wpisz pełną ścieżkę folderu, zaczynając od /.",
+  "81c0015028c3f3ab": "Inni agenci",
+  "66029954dc3532cb": "Serwery MCP",
+  "3625049ca3119da9": "Umiejętności",
+  "a1959ad320a84f28": "Polecenia",
+  "9a471246c0b75e69": "Subagenci",
+  "730ad93daf52a148": "Hooki",
+  "fdd84b7633150ae6": "Reguły",
+  "880da46af12828bc": "Serwery języka",
+  "bc11e6465ef8c00d": "Style wyjścia",
+  "ae6d85850ebaf06e": "Monitory",
+  "4b5df5b5d931fa48": "Programy w PATH",
+  "1576ca9943828f5c": "Tak",
+  "50e8493a09ba1bce": "Przekonwertowane",
+  "93ae2fa5b129bf50": "Przez Onicode",
+  "8d237c21512045de": "Nie",
+  "693ea2b78c273b2a": "Zainstalowane",
+  "f5a11f2aede2297d": "Wymaga ustawień, zanim uruchomią się jej serwery.",
+  "b447d6cc43e835b5": "Włączone",
+  "30744965b7824336": "Wyłączone",
+  "bcd686aaf7e5f5ee": "Zainstalowane przez Twoich agentów",
+  "75c3586f32df6c51": "Onicode kopiuje wtyczki zainstalowane przez Claude Code, Codex, Cursor i Antigravity oraz wyłącza ich własne kopie, aby każdy agent wczytał wtyczkę tylko raz. Ich pliki pozostają bez zmian.",
+  "c7a733f1cb056742": ["Importuj ", ["name"]],
+  "a2f1549af9666a0f": ["Spróbuj ponownie: ", ["name"]],
+  "29aa685875f7469e": "Szukaj ponownie",
+  "99857a9215e7e0e7": ["Odinstalować ", ["name"], "?"],
+  "14750d0d9adc7da7": "Jej pliki, dane i zapisane ustawienia zostaną tu usunięte. Kopia zainstalowana przez dostawcę pozostanie wyłączona, dopóki znowu jej nie zaimportujesz.",
+  "1b64074801513b55": "Jej pliki, dane i zapisane ustawienia zostaną usunięte.",
+  "07b773573e17e28a": "Odinstaluj",
+  "fad65976b2b49e6d": "Używaj tej wtyczki",
+  "52cc637aba4cf9bd": "Ostrzeżenia",
+  "86a99c2fdac34df7": "Zarządzaj",
+  "776f77d1c58ba70e": "Jest aktualna: źródło nie ma nic nowego.",
+  "932f2a294276dece": "Sprawdź aktualizację",
+  "985a1835b6029cd3": [
+    ["name"],
+    " jest już zainstalowana. Sprawdź zamiast tego, czy jest aktualizacja."
+  ],
+  "180a160f89d51b43": "Źródło",
+  "24eec4bbb0412226": "Folder lub URL Git",
+  "7787c69735791ab3": "Gałąź, tag lub commit",
+  "35aeafc51ae40ad1": "Domyślna gałąź",
+  "c887d06efc60d90c": "Folder w repozytorium",
+  "80eea8bf570080ab": "Przejrzyj",
+  "7d20e8ee3932825e": ["Dodano: ", ["file"]],
+  "6f3e004f8c23c1f4": ["Zmieniono: ", ["file"]],
+  "2372cfe8e71f2a16": ["Usunięto: ", ["file"]],
+  "d67979d953e1ea79": ["Zainstalować ", ["name"], "?"],
+  "c9dc3595f65b60d4": ["Zaktualizować ", ["name"], "?"],
+  "6bff49ce9750fccb": ["Zaktualizować ", ["name"], " do ", ["version"], "?"],
+  "fd6010ca4b4a2ef4": "Uruchamia to na tym komputerze",
+  "360a67265a8f8920": "Teraz uruchamia też to na tym komputerze",
+  "87bbc99e21f15e16": ["Pliki: ", ["count"], ", ", ["size"]],
+  "65374fed05a022ab": "uruchamiany",
+  "00170ec99e166656": "Zainstaluj",
+  "7c16da895b8f6c2a": "Zaktualizuj",
+  "06ab196fd8ea86c5": "Co dostaje każdy agent",
+  "d9df2280899265d0": "Zapisano. Zostaw puste, aby zachować.",
+  "9bd836962df8fce4": "Zapisano.",
+  "4081299c6229e7e8": "Wrażliwe wartości są przechowywane w magazynie sekretów tego środowiska.",
+  "cca4965d5969b5ef": "Zapisz ustawienia",
+  "fa006f8bb5e1662f": ["Z ", ["provider"], "."],
+  "83260e6d83150408": "Odinstalowano ją tutaj, więc jej własna kopia pozostaje wyłączona.",
+  "de3046751ad380d9": "Zainstalowana jest inna wtyczka o tej nazwie, więc jej własna kopia pozostaje wyłączona.",
+  "09a8d622e10913e3": "Nie udało się jej odczytać.",
+  "aa07a42dcd6d22f0": ["Zaimportowano z ", ["provider"]],
+  "4fbefb1c7c9b4642": ["Umiejętności: ", ["count"]],
+  "1d990ea9290fef93": ["Polecenia: ", ["count"]],
+  "762efad2a58134a8": ["Subagenci: ", ["count"]],
+  "e84a62361c97bfad": ["Serwery MCP: ", ["count"]],
+  "6f8a7ce97b5e910b": ["Reguły: ", ["count"]],
+  "a495ba95bc2fe017": "hooki",
+  "b5db0e9ef0beac19": "Ta wtyczka nie jest już zainstalowana.",
+  "b3dcd16c1f1ed1e6": "Zaktualizuj Onicode w tym środowisku, aby instalować tam wtyczki.",
+  "582e155f909e9bc4": "Wczytywanie wtyczek…",
+  "13cf707459294230": "Umiejętności, polecenia, subagenci, hooki, reguły i serwery MCP w jednym pakiecie. Każdy agent w tym środowisku dostaje to, co obsługuje jego dostawca.",
+  "ab28f17bc4d6aaff": "Brak wtyczek. Wtyczki zainstalowane w Claude Code, Codex, Cursor lub Antigravity pojawią się tu same.",
+  "6472da9c524f5c07": "Wymaga ustawień, zanim uruchomią się jej serwery.",
+  "b17001f9f6c83e45": "Z folderu w tym środowisku lub z repozytorium Git. Nic nie zostanie uruchomione, dopóki tego nie przejrzysz.",
+  "0e69d5f40934023c": "Nic: nie ma hooków, serwerów ani programów.",
+  "1a9acf7d03fd6cc8": "Wpisz wartość.",
   "0dba4d3b48f689c8": "Kolejka",
   "956651298f452ba0": "Twoja wiadomość czeka i zostanie uruchomiona po zakończeniu bieżącej tury.",
   "e36ec1053d6d6d48": "Steruj",
@@ -11471,7 +11710,6 @@
   "f10b70ce3d236ea6": "Pozwalaj agentom używać przeglądarki podglądu w aplikacji.",
   "e2c145d54ad3df58": "Usuwaj informacje o autorstwie agentów przy scalaniu",
   "a3fb8ed4e97fd182": "Usuwa rozpoznane informacje o autorstwie agentów z komunikatów scalenia i squasha na hostach, które to obsługują, zachowując ludzkich współautorów. Obejmuje automatyczne scalanie. Nie obejmuje kolejek scalania, scalania stosów i istniejących commitów.",
-  "35aeafc51ae40ad1": "Domyślna gałąź",
   "5dd232f61ab522d2": "Automatycznie pulluj",
   "6c4bb78722352f63": "Utrzymuj domyślną gałąź na bieżąco, gdy nie ma lokalnych zmian.",
   "0412f6f83f185579": "Klony",
@@ -11842,6 +12080,10 @@
   "5ffd9314b2dc2650": "zewnętrzni agenci",
   "2afe2ddba7a67fc1": "logowanie agenta",
   "90d4662273a1938c": "token agenta",
+  "a4dd217a098e5fe2": "wtyczki",
+  "9d049fe8ac073264": "zainstaluj wtyczkę",
+  "6f6018edd7df132a": "umiejętności",
+  "a8e90d3b18586528": "hooki",
   "5de16c52eebfced6": "push",
   "5cd5f0f321150acb": "alerty",
   "c72e241accfe5c70": "live activity",
@@ -12089,8 +12331,6 @@
   "9291d0f6e8eeb956": "Biblioteka zdjęć",
   "bff221736dc3a885": "Wybierz pliki",
   "cfa7bb72203c70a8": "Dodaj załącznik",
-  "a1959ad320a84f28": "Polecenia",
-  "3625049ca3119da9": "Umiejętności",
   "f7ac5250636f5042": "Wzmianki",
   "51b91978b22fe2c8": "Przeszukiwanie plików…",
   "0da821c9ea7d44c7": "Brak pasujących pull requestów.",
@@ -12615,7 +12855,6 @@
     ]
   ],
   "5e9c35f11c5fc13a": "Zarządzaj serwerami MCP",
-  "66029954dc3532cb": "Serwery MCP",
   "3f307590332875aa": ["Nie udało się zaktualizować ", ["server"]],
   "d9ff3921cf636b51": ["Dokończ logowanie do ", ["server"]],
   "7acbbca42cc7672d": "Po zatwierdzeniu dostępu przeglądarka otworzy stronę, która się nie wczytuje. Skopiuj adres tej strony i wklej go tutaj.",
@@ -13687,7 +13926,6 @@
     ["store"],
     ", aby dalej pracować."
   ],
-  "7c16da895b8f6c2a": "Zaktualizuj",
   "d12a151665e71680": ["Dostępne jest Onicode ", ["version"]],
   "c20743aa62849df5": ["Zaktualizuj z ", ["store"], ", aby je otrzymać."],
   "6753deea17e91bf5": "Udostępnione użycie ChatGPT",

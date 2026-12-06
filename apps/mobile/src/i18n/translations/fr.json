@@ -1705,6 +1705,86 @@
       }
     ]
   ],
+  "e50d35fb222419a7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A consulté les plugins ", ["count"], " fois"],
+        "other": ["A consulté les plugins ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "ef4654f3897f8faf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A tenté de consulter les plugins ", ["count"], " fois"],
+        "other": ["A tenté de consulter les plugins ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "7e6e7bb75993ee3c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A installé ", ["count"], " plugin"],
+        "other": ["A installé ", ["count"], " plugins"]
+      }
+    ]
+  ],
+  "2d35c40a9867406d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A tenté d’installer ", ["count"], " plugin"],
+        "other": ["A tenté d’installer ", ["count"], " plugins"]
+      }
+    ]
+  ],
+  "e17660de4bd72da3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A mis à jour ", ["count"], " plugin"],
+        "other": ["A mis à jour ", ["count"], " plugins"]
+      }
+    ]
+  ],
+  "9106518066644df7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A tenté de mettre à jour ", ["count"], " plugin"],
+        "other": ["A tenté de mettre à jour ", ["count"], " plugins"]
+      }
+    ]
+  ],
+  "20aed6b84cdd2b6e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A désinstallé ", ["count"], " plugin"],
+        "other": ["A désinstallé ", ["count"], " plugins"]
+      }
+    ]
+  ],
+  "5b2b0d57a09ac7e1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A tenté de désinstaller ", ["count"], " plugin"],
+        "other": ["A tenté de désinstaller ", ["count"], " plugins"]
+      }
+    ]
+  ],
   "e9b9f9db57cc859f": [
     [
       "count",
@@ -5419,6 +5499,62 @@
       }
     ]
   ],
+  "e468eb155e7d04c5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Plugins listés",
+        "declined": "Liste des plugins refusée",
+        "failed": "Échec de la liste des plugins",
+        "inProgress": "Liste des plugins en cours",
+        "other": "Liste des plugins en cours",
+        "stopped": "Liste des plugins arrêtée"
+      }
+    ]
+  ],
+  "64ce11acbc332e8e": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Plugin installé",
+        "declined": "Installation d’un plugin refusée",
+        "failed": "Échec de l’installation d’un plugin",
+        "inProgress": "Installation d’un plugin",
+        "other": "Installation d’un plugin",
+        "stopped": "Installation d’un plugin arrêtée"
+      }
+    ]
+  ],
+  "0e19c9060ccfe0d8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Plugin mis à jour",
+        "declined": "Mise à jour d’un plugin refusée",
+        "failed": "Échec de la mise à jour d’un plugin",
+        "inProgress": "Mise à jour d’un plugin",
+        "other": "Mise à jour d’un plugin",
+        "stopped": "Mise à jour d’un plugin arrêtée"
+      }
+    ]
+  ],
+  "14603a80aca6f105": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Plugin désinstallé",
+        "declined": "Désinstallation d’un plugin refusée",
+        "failed": "Échec de la désinstallation d’un plugin",
+        "inProgress": "Désinstallation d’un plugin",
+        "other": "Désinstallation d’un plugin",
+        "stopped": "Désinstallation d’un plugin arrêtée"
+      }
+    ]
+  ],
   "18b653ce619754d2": [
     [
       "status",
@@ -6065,6 +6201,9 @@
   "5c9546c1890c92e4": "Paramètres",
   "5fc39e81d8249875": "Environnements",
   "96f454d7c26fe401": "Utiliser dans une autre app",
+  "60b330d6c0b5f65c": "Plugins",
+  "4eb369bdc08b8895": "Plugin",
+  "d5e1d01a22c1ab3e": "Ajouter un plugin",
   "3d57efc5e941cd4b": "Conversations",
   "d539069ef50b4453": "Gestion de versions et tickets",
   "0fbd3d602ac34d33": "Fournisseur",
@@ -9922,6 +10061,7 @@
   "5bb94761835c3a6c": "Autres apps",
   "13358be809b1ba8a": "Utiliser dans une autre app (MCP)",
   "1e4b10484ef5f0f9": "Connectez Claude Code, Codex, ChatGPT et d’autres apps à cet environnement.",
+  "d06388e2bf319e45": "Skills, commandes, hooks, règles et serveurs MCP que reçoit chaque agent ici.",
   "764828e4b7507466": "Bureau à distance",
   "880078d5909f2abe": "Voir l'écran",
   "9ab5c295738af58a": "Regardez et contrôlez cette machine pendant que son app de bureau la partage.",
@@ -10015,6 +10155,86 @@
   "e23dba7815539383": "Les agents ne terminent leur connexion qu’en https ou sur l’ordinateur qui exécute Onicode. Activez Tailscale HTTPS dans Paramètres → Partage et accès sur cet ordinateur, ou activez les agents publics.",
   "9f22628da190a33f": "Les apps cloud, comme Claude et ChatGPT, atteignent Onicode depuis internet. Agents publics ne publie que /mcp, sa connexion et les envois de fichiers via Tailscale Funnel ; chaque app a toujours besoin de votre approbation. Le tailnet a besoin de certificats HTTPS et de l’attribut de nœud funnel.",
   "ef124701a4e16fa3": "Cet appareil ne peut pas modifier les paramètres de cet environnement.",
+  "2cd0d013edfeba7d": "Saisissez le chemin complet d’un dossier ou une URL Git.",
+  "05ae4c5022eb49db": "Écrivez le chemin complet du dossier, sans ~.",
+  "eee4c42c963a94db": "Saisissez le chemin complet du dossier, en commençant par /.",
+  "81c0015028c3f3ab": "Autres agents",
+  "66029954dc3532cb": "Serveurs MCP",
+  "3625049ca3119da9": "Skills",
+  "a1959ad320a84f28": "Commandes",
+  "9a471246c0b75e69": "Sous-agents",
+  "730ad93daf52a148": "Hooks",
+  "fdd84b7633150ae6": "Règles",
+  "880da46af12828bc": "Serveurs de langage",
+  "bc11e6465ef8c00d": "Styles de sortie",
+  "ae6d85850ebaf06e": "Moniteurs",
+  "4b5df5b5d931fa48": "Programmes dans le PATH",
+  "1576ca9943828f5c": "Oui",
+  "50e8493a09ba1bce": "Converti",
+  "93ae2fa5b129bf50": "Via Onicode",
+  "8d237c21512045de": "Non",
+  "693ea2b78c273b2a": "Installés",
+  "f5a11f2aede2297d": "Nécessite des paramètres avant le démarrage de ses serveurs.",
+  "b447d6cc43e835b5": "Activé",
+  "30744965b7824336": "Désactivé",
+  "bcd686aaf7e5f5ee": "Installés par vos agents",
+  "75c3586f32df6c51": "Onicode copie les plugins installés par Claude Code, Codex, Cursor et Antigravity, et désactive leurs propres copies pour que chaque agent ne charge un plugin qu’une fois. Leurs fichiers restent tels quels.",
+  "c7a733f1cb056742": ["Importer ", ["name"]],
+  "a2f1549af9666a0f": ["Réessayer ", ["name"]],
+  "29aa685875f7469e": "Rechercher à nouveau",
+  "99857a9215e7e0e7": ["Désinstaller ", ["name"], " ?"],
+  "14750d0d9adc7da7": "Ses fichiers, ses données et ses paramètres enregistrés sont supprimés ici. La copie installée par son fournisseur reste désactivée jusqu’à ce que vous l’importiez à nouveau.",
+  "1b64074801513b55": "Ses fichiers, ses données et ses paramètres enregistrés sont supprimés.",
+  "07b773573e17e28a": "Désinstaller",
+  "fad65976b2b49e6d": "Utiliser ce plugin",
+  "52cc637aba4cf9bd": "Avertissements",
+  "86a99c2fdac34df7": "Gérer",
+  "776f77d1c58ba70e": "Il est à jour : sa source n’a rien de nouveau.",
+  "932f2a294276dece": "Rechercher une mise à jour",
+  "985a1835b6029cd3": [["name"], " est déjà installé. Recherchez plutôt une mise à jour."],
+  "180a160f89d51b43": "Source",
+  "24eec4bbb0412226": "Dossier ou URL Git",
+  "7787c69735791ab3": "Branche, tag ou commit",
+  "35aeafc51ae40ad1": "Branche par défaut",
+  "c887d06efc60d90c": "Dossier dans le dépôt",
+  "80eea8bf570080ab": "Vérifier",
+  "7d20e8ee3932825e": ["Ajouté : ", ["file"]],
+  "6f3e004f8c23c1f4": ["Modifié : ", ["file"]],
+  "2372cfe8e71f2a16": ["Supprimé : ", ["file"]],
+  "d67979d953e1ea79": ["Installer ", ["name"], " ?"],
+  "c9dc3595f65b60d4": ["Mettre à jour ", ["name"], " ?"],
+  "6bff49ce9750fccb": ["Mettre à jour ", ["name"], " vers ", ["version"], " ?"],
+  "fd6010ca4b4a2ef4": "Il exécute ceci sur cette machine",
+  "360a67265a8f8920": "Il exécute désormais aussi ceci sur cette machine",
+  "87bbc99e21f15e16": [["count"], " fichiers, ", ["size"]],
+  "65374fed05a022ab": "s’exécute",
+  "00170ec99e166656": "Installer",
+  "7c16da895b8f6c2a": "Mettre à jour",
+  "06ab196fd8ea86c5": "Ce que reçoit chaque agent",
+  "d9df2280899265d0": "Enregistré. Laissez vide pour le conserver.",
+  "9bd836962df8fce4": "Enregistré.",
+  "4081299c6229e7e8": "Les valeurs sensibles sont conservées dans le coffre de secrets de cet environnement.",
+  "cca4965d5969b5ef": "Enregistrer les paramètres",
+  "fa006f8bb5e1662f": ["Depuis ", ["provider"], "."],
+  "83260e6d83150408": "Vous l’avez désinstallé ici, sa propre copie reste donc désactivée.",
+  "de3046751ad380d9": "Un autre plugin portant ce nom est installé, sa propre copie reste donc désactivée.",
+  "09a8d622e10913e3": "Impossible de le lire.",
+  "aa07a42dcd6d22f0": ["Importé depuis ", ["provider"]],
+  "4fbefb1c7c9b4642": [["count"], " skills"],
+  "1d990ea9290fef93": [["count"], " commandes"],
+  "762efad2a58134a8": [["count"], " sous-agents"],
+  "e84a62361c97bfad": [["count"], " serveurs MCP"],
+  "6f8a7ce97b5e910b": [["count"], " règles"],
+  "a495ba95bc2fe017": "hooks",
+  "b5db0e9ef0beac19": "Ce plugin n’est plus installé.",
+  "b3dcd16c1f1ed1e6": "Mettez à jour Onicode sur cet environnement pour y installer des plugins.",
+  "582e155f909e9bc4": "Chargement des plugins…",
+  "13cf707459294230": "Skills, commandes, sous-agents, hooks, règles et serveurs MCP réunis dans un paquet. Chaque agent de cet environnement reçoit ce que son fournisseur prend en charge.",
+  "ab28f17bc4d6aaff": "Aucun plugin pour l’instant. Les plugins installés dans Claude Code, Codex, Cursor ou Antigravity apparaissent ici d’eux-mêmes.",
+  "6472da9c524f5c07": "Nécessite des paramètres avant le démarrage de ses serveurs.",
+  "b17001f9f6c83e45": "Depuis un dossier de cet environnement ou un dépôt Git. Rien ne s’exécute avant que vous l’ayez vérifié.",
+  "0e69d5f40934023c": "Rien : il n’a ni hooks, ni serveurs, ni programmes.",
+  "1a9acf7d03fd6cc8": "Saisissez une valeur.",
   "0dba4d3b48f689c8": "Mettre en file d’attente",
   "956651298f452ba0": "Votre message attend et s’exécute une fois le tour actuel terminé.",
   "e36ec1053d6d6d48": "Réorienter",
@@ -10418,7 +10638,6 @@
   "f10b70ce3d236ea6": "Autorise les agents à utiliser le navigateur d’aperçu intégré.",
   "e2c145d54ad3df58": "Retirer les crédits d’agent lors de la fusion",
   "a3fb8ed4e97fd182": "Retire les crédits d’agent reconnus des messages de fusion et de squash sur les hébergeurs qui le permettent, en gardant les co-auteurs humains. Inclut la fusion automatique. Exclut les files de fusion, les fusions de pile et les commits existants.",
-  "35aeafc51ae40ad1": "Branche par défaut",
   "5dd232f61ab522d2": "Pull automatique",
   "6c4bb78722352f63": "Maintient la branche par défaut à jour quand il n’y a pas de modifications locales.",
   "0412f6f83f185579": "Clones",
@@ -10775,6 +10994,10 @@
   "5ffd9314b2dc2650": "agents externes",
   "2afe2ddba7a67fc1": "connexion d’agent",
   "90d4662273a1938c": "token d’agent",
+  "a4dd217a098e5fe2": "plugins",
+  "9d049fe8ac073264": "installer un plugin",
+  "6f6018edd7df132a": "skills",
+  "a8e90d3b18586528": "hooks",
   "5de16c52eebfced6": "push",
   "5cd5f0f321150acb": "alertes",
   "c72e241accfe5c70": "live activity",
@@ -11024,8 +11247,6 @@
   "9291d0f6e8eeb956": "Photothèque",
   "bff221736dc3a885": "Choisir des fichiers",
   "cfa7bb72203c70a8": "Ajouter une pièce jointe",
-  "a1959ad320a84f28": "Commandes",
-  "3625049ca3119da9": "Skills",
   "f7ac5250636f5042": "Mentions",
   "51b91978b22fe2c8": "Recherche de fichiers…",
   "0da821c9ea7d44c7": "Aucune pull request correspondante.",
@@ -11550,7 +11771,6 @@
     ]
   ],
   "5e9c35f11c5fc13a": "Gérer les serveurs MCP",
-  "66029954dc3532cb": "Serveurs MCP",
   "3f307590332875aa": ["Impossible de mettre à jour ", ["server"]],
   "d9ff3921cf636b51": ["Terminer la connexion à ", ["server"]],
   "7acbbca42cc7672d": "Une fois l’accès approuvé, le navigateur ouvre une page qui ne se charge pas. Copiez l’adresse de cette page et collez-la ici.",
@@ -12572,7 +12792,6 @@
     ["store"],
     " pour continuer à travailler."
   ],
-  "7c16da895b8f6c2a": "Mettre à jour",
   "d12a151665e71680": ["Onicode ", ["version"], " est disponible"],
   "c20743aa62849df5": ["Mettez à jour depuis ", ["store"], " pour l'obtenir."],
   "6753deea17e91bf5": "Utilisation partagée ChatGPT",
