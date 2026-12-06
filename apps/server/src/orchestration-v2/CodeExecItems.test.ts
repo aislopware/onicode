@@ -313,6 +313,16 @@ it.effect("the item's Stop reaches the exec through the reactor; archive stops t
     });
     const archiveError = yield* Effect.flip(archived);
     assert.deepEqual(archiveError.data, { cause: "archive" });
+    // A start recorded after the archive, or the delete, adds no item no reactor would stop.
+    yield* record(threadId, run, "exec-8", 1, "running");
+    assert.isUndefined((yield* execItem(threadId, "exec-8")).item);
+    yield* orchestrator.dispatch({
+      type: "thread.delete",
+      commandId: CommandId.make("delete:code-exec-reactor"),
+      threadId,
+    });
+    yield* record(threadId, run, "exec-9", 1, "running");
+    assert.isUndefined((yield* execItem(threadId, "exec-9")).item);
   }).pipe(
     Effect.provide(
       Layer.mergeAll(HubExecControl.layer, McpSessionRegistryTest.layer).pipe(
