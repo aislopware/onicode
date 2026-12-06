@@ -381,6 +381,10 @@ const make = Effect.gen(function* () {
       entry.provider === "antigravity"
         ? ((yield* sessions.liveSessionMode(threadId)) ?? "default")
         : claudeRuntimeQueryPolicyForRuntimePolicy(entry.policy).permissionMode;
+    // agy's own request for this call was decided, and counted, by its permission hook.
+    const claimed =
+      entry.provider === "antigravity" &&
+      (yield* grants.takeClaim({ threadId, codeSha256: runCodeSha256(input) }));
     const decision = yield* boundary.decide({
       threadId,
       prepared,
@@ -392,6 +396,7 @@ const make = Effect.gen(function* () {
       rules: entry.provider === "claude" ? rules.get(threadId) : "none",
       managedOnly: entry.provider === "claude" && rules.managedOnly(threadId),
       writesEnabled: CODE_MODE_WRITES_ENABLED,
+      countDisposition: !claimed,
     });
     const approvalRequired = (data?: Record<string, unknown>) =>
       oniError("permission_denied", "The script needs approval before it runs.", {
@@ -416,9 +421,7 @@ const make = Effect.gen(function* () {
         return yield* approvalRequired();
       case "Ask": {
         if (entry.provider === "claude") return yield* approvalRequired();
-        if (yield* grants.takeClaim({ threadId, codeSha256: decision.codeSha256 })) {
-          return yield* approvalRequired();
-        }
+        if (claimed) return yield* approvalRequired();
         if (liveMode === "auto") {
           // agy shows hooks only on its own card, and skipped it: never asked here.
           if (decision.pushHooksByCwd !== undefined) {

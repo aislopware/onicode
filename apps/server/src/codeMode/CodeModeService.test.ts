@@ -741,6 +741,7 @@ describe("CodeModeService.run", () => {
     Effect.gen(function* () {
       const scope = scopeWith(["code-mode"], "antigravity");
       const claimed = setup({ driver: "antigravity", runtimeMode: "approval-required" });
+      const claimedMetrics = metricSink();
       const withClaim = yield* Effect.gen(function* () {
         const grants = yield* CodeModeGrants.CodeModeGrants;
         yield* grants.noteClaim({
@@ -748,9 +749,11 @@ describe("CodeModeService.run", () => {
           codeSha256: runCodeSha256({ code: READ }),
         });
         return errorOf(yield* run(READ, scope));
-      }).pipe(Effect.provide(claimed.layer));
+      }).pipe(Effect.provide(claimed.layer), claimedMetrics.provide);
       assert.strictEqual(withClaim?.reason, "approval_required");
       assert.isUndefined(withClaim?.data);
+      // agy's permission hook counted the claimed call's disposition already.
+      assert.deepEqual(claimedMetrics.named("code_mode.disposition"), []);
 
       // agy's guardian let it through without asking.
       const auto = setup({
@@ -758,9 +761,13 @@ describe("CodeModeService.run", () => {
         runtimeMode: "approval-required",
         liveMode: "auto",
       });
-      const unclaimed = errorOf(yield* run(READ, scope).pipe(Effect.provide(auto.layer)));
+      const autoMetrics = metricSink();
+      const unclaimed = errorOf(
+        yield* run(READ, scope).pipe(Effect.provide(auto.layer), autoMetrics.provide),
+      );
       assert.strictEqual(unclaimed?.reason, "approval_required");
       assert.deepEqual(unclaimed?.data, { unclaimed: true });
+      assert.lengthOf(autoMetrics.named("code_mode.disposition"), 1);
 
       const drift = setup({ driver: "antigravity", runtimeMode: "approval-required" });
       const withdrawnError = errorOf(yield* run(READ, scope).pipe(Effect.provide(drift.layer)));
