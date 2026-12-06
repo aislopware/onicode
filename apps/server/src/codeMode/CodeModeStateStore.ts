@@ -738,6 +738,7 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
             `No saved state of exec ${input.from} in this thread.`,
             {
               reason: "exec_not_found",
+              hint: "`from` takes an exec id (`exec-…`) from an earlier result. Leave it out to use the newest saved values.",
               data: { execId: input.from },
             },
           );

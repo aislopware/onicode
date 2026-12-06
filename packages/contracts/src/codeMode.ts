@@ -250,13 +250,19 @@ export const RUN_CODE_TOOL_NAME = "run_code";
 
 /** Flat, so Gemini accepts the schema. */
 export const RunCodeInput = Schema.Struct({
-  code: Schema.String,
-  /** Returns at once; the result wakes the thread when the script ends. */
-  background: Schema.optional(Schema.Boolean),
-  /** Restores saved values as that exec committed them. */
-  from: Schema.optional(ExecId),
-  /** Starts with no saved values or declarations. */
-  fresh: Schema.optional(Schema.Boolean),
+  code: Schema.String.annotate({ description: "The TypeScript to run." }),
+  // On the optional wrapper: an annotation on the branded `ExecId` never reaches the JSON schema.
+  background: Schema.optional(Schema.Boolean).annotate({
+    description:
+      "Return at once and run on; the result arrives as a new message when the script ends.",
+  }),
+  from: Schema.optional(ExecId).annotate({
+    description:
+      "An exec id (`exec-…`) from an earlier result: start from the values that script saved. Leave it out to use the newest saved values.",
+  }),
+  fresh: Schema.optional(Schema.Boolean).annotate({
+    description: "Start with no saved values or declarations.",
+  }),
 });
 export type RunCodeInput = typeof RunCodeInput.Type;
 

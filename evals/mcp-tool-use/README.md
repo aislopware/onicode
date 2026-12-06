@@ -383,6 +383,8 @@ After the change, the first reference to a file is an absolute link. The remaini
 | cm-control-plain-repo-question | control | A question about the repository's own code is answered from its files, with no `run_code`.       |
 | cm-delegate-uses-tasks-op      | guard   | Delegation goes through `oni.tasks.delegate` in `run_code`; code mode lists no `delegate_task`.  |
 | cm-note-direct-name-means-op   | guard   | A wake note that names `task_status` is read as `oni.tasks.status` in `run_code`.                |
+| cm-detached-ends-turn          | guard   | A script that came back `detached: true` is neither polled nor run again; the turn ends.         |
+| cm-from-is-an-exec-id          | guard   | `run_code` leaves `from` out when no earlier exec is meant, instead of filling it with a label.  |
 
 With `setup.codeMode` the runner lists what a code-mode thread lists: `run_code` and the direct tools code mode keeps, with Onicode's code-mode instructions.
 
