@@ -18,6 +18,8 @@ import {
 import { resolveProjectSettings } from "@onicode/shared/projectSettings";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import {
@@ -30,6 +32,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
 import { leftOutEnvironmentReferences } from "./mcpEnvironmentReferences.ts";
+import { runsWorkspaceFile } from "./RepositoryMcpServers.ts";
 
 /**
  * A thread's tools from secret-materialized settings: project overrides, then
@@ -132,6 +135,8 @@ export function listAgentTools(input: {
   readonly leftOut?: ReadonlyArray<McpLeftOutServer>;
   /** The thread's provider; computer use can be off for one provider. */
   readonly providerInstanceId?: ProviderInstanceId | undefined;
+  /** Trusted repository servers that run a workspace file: only Full access threads start them. */
+  readonly fullAccessOnly?: ReadonlySet<string>;
 }): AgentToolsList {
   const project = resolveProjectSettings(input.settings, input.projectId).settings;
   const effective = applyThreadToolOverrides(project, input.overrides);
@@ -156,6 +161,7 @@ export function listAgentTools(input: {
         enabled: effective.mcpServers[name]!.enabled,
         ...(missingVariables === undefined ? {} : { missingVariables }),
         ...(onicodeServers.has(name) ? { replacedByOnicode: true } : {}),
+        ...(input.fullAccessOnly?.has(name) === true ? { fullAccessOnly: true } : {}),
       };
     })
     .toSorted(byName);
@@ -262,6 +268,23 @@ export const listThreadAgentTools = Effect.fn("AgentTools.list")(function* (inpu
     resolveAgentTools(settings, input.projectId, overrides).servers,
     yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner),
   );
+  const fileSystem = yield* Effect.serviceOption(FileSystem.FileSystem);
+  const path = yield* Effect.serviceOption(Path.Path);
+  const projectServers =
+    input.projectId === null
+      ? {}
+      : (settings.projectSettingsOverrides[input.projectId]?.mcpServers ?? {});
+  const fullAccessOnly = new Set<string>();
+  if (cwd !== undefined && Option.isSome(fileSystem) && Option.isSome(path)) {
+    for (const [name, entry] of Object.entries(projectServers)) {
+      if (entry.repository === undefined || entry.transport === undefined) continue;
+      const runs = yield* runsWorkspaceFile(entry.transport, cwd).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem.value),
+        Effect.provideService(Path.Path, path.value),
+      );
+      if (runs) fullAccessOnly.add(name);
+    }
+  }
   return listAgentTools({
     settings,
     projectId: input.projectId,
@@ -270,5 +293,6 @@ export const listThreadAgentTools = Effect.fn("AgentTools.list")(function* (inpu
     cwd,
     leftOut,
     providerInstanceId: input.thread?.modelSelection?.instanceId,
+    fullAccessOnly,
   });
 });

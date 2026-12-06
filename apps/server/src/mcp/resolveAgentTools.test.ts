@@ -112,18 +112,25 @@ describe("listAgentTools", () => {
       overrides: undefined,
       providers: [],
       leftOut: [{ name: "tracker", missingVariables: ["TRACKER_TOKEN"] }],
+      fullAccessOnly: new Set(["tracker"]),
     });
     expect(
-      listed.mcpServers.map(({ name, missingVariables, replacedByOnicode }) => ({
+      listed.mcpServers.map(({ name, missingVariables, replacedByOnicode, fullAccessOnly }) => ({
         name,
         missingVariables,
         replacedByOnicode,
+        fullAccessOnly,
       })),
     ).toEqual([
       { name: "browser", missingVariables: undefined, replacedByOnicode: true },
       // Computer use is off, so the user's own `computer` server runs.
       { name: "computer", missingVariables: undefined, replacedByOnicode: undefined },
-      { name: "tracker", missingVariables: ["TRACKER_TOKEN"], replacedByOnicode: undefined },
+      {
+        name: "tracker",
+        missingVariables: ["TRACKER_TOKEN"],
+        replacedByOnicode: undefined,
+        fullAccessOnly: true,
+      },
     ]);
     const computerFor = (providerInstanceId: typeof claude | undefined) =>
       listAgentTools({
