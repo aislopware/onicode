@@ -73,7 +73,6 @@ import * as McpGateway from "../mcp/McpGateway.ts";
 import {
   agentToolExtras,
   agentTools,
-  pluginServerNames,
   resolveAgentTools,
   withOnicodeSkills,
 } from "../mcp/resolveAgentTools.ts";
@@ -1013,57 +1012,26 @@ export const layerWithOptions = (
       );
       // Provided below the runtime with the gateway; graphs without it route no servers.
       const upstreamPool = yield* Effect.serviceOption(UpstreamMcpPool.UpstreamMcpPool);
-      /** Threads whose last prepare gave the user's servers to code mode's hub. */
-      const hubRoutedThreads = new Set<ThreadId>();
-      /**
-       * One route per server: a code-mode thread's scripts reach them all, its provider none.
-       * Plugins' servers only ever reach agents through code mode.
-       */
-      const splitUserServers = (codeModeThread: boolean, tools: McpProviderSessionTools) =>
-        codeModeThread
-          ? {
-              direct: agentTools(
-                [],
-                tools.disabledSkills,
-                tools.leftOut,
-                agentToolExtras(tools),
-                tools.onicodeSkills,
-              ),
-              hub: tools.servers,
-            }
-          : pluginsThroughHub(tools);
-      const pluginsThroughHub = (tools: McpProviderSessionTools) => {
-        const fromPlugins = pluginServerNames(tools);
-        const hub = tools.servers.filter((server) => fromPlugins.has(server.name));
-        if (Option.isNone(upstreamPool) || hub.length === 0)
-          return { direct: tools, hub: undefined };
-        return {
-          direct: agentTools(
-            tools.servers.filter((server) => !fromPlugins.has(server.name)),
-            tools.disabledSkills,
-            tools.leftOut,
-            agentToolExtras(tools),
-            tools.onicodeSkills,
-          ),
-          hub,
-        };
-      };
-      /** Primes the pool with a code-mode thread's servers; a thread that left code mode is forgotten. */
+      /** The user's servers reach agents only through code mode's hub, never the provider. */
+      const splitUserServers = (tools: McpProviderSessionTools) => ({
+        direct: agentTools(
+          [],
+          tools.disabledSkills,
+          tools.leftOut,
+          agentToolExtras(tools),
+          tools.onicodeSkills,
+        ),
+        hub: tools.servers,
+      });
       const routeToHub = Effect.fn("ProviderSessionManagerV2.routeToHub")(function* (
         threadId: ThreadId,
         providerInstanceId: ProviderInstanceId,
         cwd: string,
-        hub: McpProviderSessionTools["servers"] | undefined,
-        codeModeThread: boolean,
+        hub: McpProviderSessionTools["servers"],
       ) {
         if (Option.isNone(upstreamPool)) return;
-        if (hub === undefined) {
-          if (hubRoutedThreads.delete(threadId)) yield* upstreamPool.value.forgetThread(threadId);
-          return;
-        }
-        hubRoutedThreads.add(threadId);
         const current = agentAccessSettings(threadId, providerInstanceId).pipe(
-          Effect.map(({ tools }) => splitUserServers(codeModeThread, tools).hub ?? []),
+          Effect.map(({ tools }) => tools.servers),
         );
         yield* upstreamPool.value.prime(threadId, hub, cwd, current);
       });
@@ -1140,50 +1108,30 @@ export const layerWithOptions = (
                     ? browserUseAllowed
                     : undefined;
                 const drivesPanel = browserUse?.target === "panel";
+                // Code mode drives the browser through `browser.*`; there is no direct server.
                 const codeModeBrowserUse =
                   browserUse !== undefined && Option.isSome(browserUseService);
-                const browserMcpServerFor = (
-                  scope: import("../mcp/McpInvocationContext.ts").McpThreadInvocationScope,
-                ) =>
-                  browserUse !== undefined &&
-                  !scope.capabilities.has("browser-use") &&
-                  Option.isSome(browserUseService)
-                    ? browserUseService.value
-                        .mcpServer({ scope, ...browserUse })
-                        .pipe(Effect.map(Option.getOrUndefined))
-                    : Effect.undefined;
                 const capabilities = new Set<
                   import("../mcp/McpInvocationContext.ts").McpCapability
                 >(["orchestration", "worktree", "pull-requests", "issues"]);
                 if (browserToolsAvailable) capabilities.add("preview");
                 if (drivesPanel) capabilities.add("preview-driver");
                 if (deviceToolsAvailable) capabilities.add("device");
-                const toolCapabilities = yield* registry.get(providerInstanceId).pipe(
+                const backgroundWait = yield* registry.get(providerInstanceId).pipe(
                   Effect.flatMap((adapter) => adapter.getCapabilities()),
-                  Effect.map((adapter) => adapter.tools),
+                  Effect.map((adapter) => adapter.tools.supportsBackgroundWait === true),
                   Effect.option,
-                );
-                const backgroundWait = Option.map(
-                  toolCapabilities,
-                  (tools) => tools.supportsBackgroundWait === true,
                 );
                 if (Option.getOrElse(backgroundWait, () => false)) {
                   capabilities.add("background-wait");
                 }
-                // Every provider runs code mode; tier 2 takes the generic path. Only an adapter
-                // that says it cannot (a runtime that cannot host it) stays out.
-                const codeMode = Option.map(
-                  toolCapabilities,
-                  (tools) => tools.supportsCodeMode !== false,
-                );
-                // A failed read takes code-mode from the credential it replaces (below), so a flaky
-                // read never drops it from a thread that had it.
-                let carriedCodeMode = false;
-                // Code mode drives the browser through `browser.*`, so the direct `browser` server
-                // stays out.
+                // Every provider runs code mode; tier 2 takes the generic path.
+                capabilities.add("code-mode");
+                if (codeModeBrowserUse) capabilities.add("browser-use");
                 // `computer.*` replaces the direct server only where the OS's role table is final.
                 const codeModeComputer =
                   computerAllowed && Option.isSome(computerService) && desktopRolesFinal(platform);
+                if (codeModeComputer) capabilities.add("computer");
                 const codeModeSession = (
                   granted: ReadonlySet<import("../mcp/McpInvocationContext.ts").McpCapability>,
                 ) => {
@@ -1216,28 +1164,16 @@ export const layerWithOptions = (
                   if (
                     resolved !== undefined &&
                     resolved.thread.threadId === threadId &&
-                    resolved.thread.providerInstanceId === providerInstanceId
-                  ) {
-                    carriedCodeMode = resolved.capabilities.has("code-mode");
-                  }
-                  if (
-                    resolved !== undefined &&
-                    resolved.thread.threadId === threadId &&
                     resolved.thread.providerInstanceId === providerInstanceId &&
                     resolved.capabilities.has("preview") === browserToolsAvailable &&
                     resolved.capabilities.has("device") === deviceToolsAvailable &&
                     resolved.capabilities.has("preview-driver") === drivesPanel &&
-                    // Other threads swap browser use in place; a code-mode credential carries it.
-                    resolved.capabilities.has("browser-use") ===
-                      (Option.getOrElse(codeMode, () => carriedCodeMode) && codeModeBrowserUse) &&
-                    resolved.capabilities.has("computer") ===
-                      (Option.getOrElse(codeMode, () => carriedCodeMode) && codeModeComputer) &&
+                    resolved.capabilities.has("browser-use") === codeModeBrowserUse &&
+                    resolved.capabilities.has("computer") === codeModeComputer &&
                     // A failed capability read cannot tell that the live credential is wrong.
                     (Option.isNone(backgroundWait) ||
                       resolved.capabilities.has("background-wait") === backgroundWait.value) &&
-                    // A provider switch that changes code mode re-issues.
-                    (Option.isNone(codeMode) ||
-                      resolved.capabilities.has("code-mode") === codeMode.value) &&
+                    resolved.capabilities.has("code-mode") &&
                     // A credential issued while the lineage read failed is replaced once it works.
                     (resolved.thread.subagent === true) === subagent
                   ) {
@@ -1246,25 +1182,21 @@ export const layerWithOptions = (
                     // Routing reads the secret store, so an interruption before the caller gets the
                     // credential releases the reservation, as during resolution.
                     yield* Effect.gen(function* () {
-                      const browserMcpServer = yield* browserMcpServerFor(resolved);
                       const {
                         computerMcpServer: _computer,
-                        browserMcpServer: _browser,
                         browserUse: _browserUse,
                         ...kept
                       } = existing;
-                      const codeModeThread = resolved.capabilities.has("code-mode");
-                      const { direct, hub } = splitUserServers(codeModeThread, tools);
+                      const { direct, hub } = splitUserServers(tools);
                       const routedTools = yield* routeThroughGateway(
                         threadId,
                         providerInstanceId,
                         existing,
                         direct,
                       );
-                      yield* routeToHub(threadId, providerInstanceId, cwd, hub, codeModeThread);
+                      yield* routeToHub(threadId, providerInstanceId, cwd, hub);
                       yield* mcpSessions.set({
                         ...kept,
-                        ...(browserMcpServer ? { browserMcpServer } : {}),
                         ...codeModeSession(resolved.capabilities),
                         ...gatewaySignInRequiredFor(threadId),
                         tools: routedTools,
@@ -1290,11 +1222,6 @@ export const layerWithOptions = (
                   ),
                   Effect.uninterruptible,
                 );
-                if (Option.getOrElse(codeMode, () => carriedCodeMode)) {
-                  capabilities.add("code-mode");
-                  if (codeModeBrowserUse) capabilities.add("browser-use");
-                  if (codeModeComputer) capabilities.add("computer");
-                }
                 const credential = yield* mcpSessionRegistry.issue({
                   threadId,
                   providerInstanceId,
@@ -1302,24 +1229,16 @@ export const layerWithOptions = (
                   capabilities,
                   subagent,
                 });
-                // The panel's driver acts as this credential's session, so it is built from its scope.
-                const issuedScope = yield* mcpSessionRegistry.resolve(
-                  credential.config.authorizationHeader.replace(/^Bearer\s+/, ""),
-                );
-                const browserMcpServer =
-                  issuedScope === undefined ? undefined : yield* browserMcpServerFor(issuedScope);
-                const codeModeThread = capabilities.has("code-mode");
-                const { direct, hub } = splitUserServers(codeModeThread, tools);
+                const { direct, hub } = splitUserServers(tools);
                 const routedTools = yield* routeThroughGateway(
                   threadId,
                   providerInstanceId,
                   credential.config,
                   direct,
                 );
-                yield* routeToHub(threadId, providerInstanceId, cwd, hub, codeModeThread);
+                yield* routeToHub(threadId, providerInstanceId, cwd, hub);
                 yield* mcpSessions.set({
                   ...credential.config,
-                  ...(browserMcpServer ? { browserMcpServer } : {}),
                   ...codeModeSession(capabilities),
                   ...gatewaySignInRequiredFor(threadId),
                   tools: routedTools,
@@ -4957,7 +4876,7 @@ export const layerWithOptions = (
         ),
         refreshThreadMcpServers: Effect.fn("ProviderSessionManagerV2.refreshThreadMcpServers")(
           function* (threadId) {
-            if (Option.isNone(upstreamPool) || !hubRoutedThreads.has(threadId)) return false;
+            if (Option.isNone(upstreamPool)) return false;
             return yield* upstreamPool.value.threadChanged(threadId);
           },
         ),

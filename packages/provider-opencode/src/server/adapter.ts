@@ -34,7 +34,6 @@ import {
   type ProviderInstanceId,
   type ProviderRequestKind,
   type ProviderSessionId,
-  mcpServerVariableRecord,
   type RuntimeRequestId,
   type ThreadId,
   settingsSecretLiteral,
@@ -68,10 +67,7 @@ import {
   summarizeNativeProtocolPayload,
 } from "@onicode/provider-core/server/nativeProtocolLogging";
 import { mergeProviderInstanceEnvironment } from "@onicode/provider-core/server/instanceEnvironment";
-import {
-  hasDirectDeviceTools,
-  oniOrchestrationSystemPrompt,
-} from "@onicode/provider-core/server/orchestrationInstructions";
+import { oniOrchestrationSystemPrompt } from "@onicode/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@onicode/provider-core/server/runtimeInstructions";
 import { appContextBlock } from "@onicode/provider-core/server/appContextPrefix";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
@@ -1195,12 +1191,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
 
         const mcpSession = yield* mcpSessions.read(input.threadId);
         const hasOniMcp = mcpSession !== undefined && !connection.external;
-        const codeMode = hasOniMcp && mcpSession.capabilities?.has("code-mode") === true;
-        const orchestrationSystemPrompt = oniOrchestrationSystemPrompt(
-          hasOniMcp,
-          hasDirectDeviceTools(mcpSession?.capabilities),
-          codeMode,
-        );
+        const orchestrationSystemPrompt = oniOrchestrationSystemPrompt(hasOniMcp);
         if (hasOniMcp) {
           yield* OpenCodeRuntime.runOpenCodeSdk("mcp.add", () =>
             client.mcp.add({
@@ -1229,48 +1220,6 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               ),
             );
           }
-        }
-        // A server Onicode starts serves this session alone. An external one shares
-        // added servers with every client in the directory, including threads
-        // that switched them off, so it gets none, like Onicode's own. One that fails
-        // to register must not stop the session. Onicode's own server wins a name clash.
-        const ownNames = new Set(hasOniMcp ? McpProviderSession.ownMcpServerNames(mcpSession) : []);
-        for (const server of connection.external ? [] : (mcpSession?.tools?.servers ?? [])) {
-          if (ownNames.has(server.name)) continue;
-          yield* OpenCodeRuntime.runOpenCodeSdk("mcp.add", () =>
-            client.mcp.add({
-              name: server.name,
-              config:
-                server.transport.type === "stdio"
-                  ? {
-                      type: "local",
-                      command: [server.transport.command, ...server.transport.args],
-                      environment: mcpServerVariableRecord(server.transport.env),
-                    }
-                  : {
-                      type: "remote",
-                      url: server.transport.url,
-                      headers: mcpServerVariableRecord(server.transport.headers),
-                    },
-            }),
-          ).pipe(
-            Effect.flatMap((response) => {
-              const status = response.data?.[server.name]?.status;
-              return status === undefined || status === "connected"
-                ? Effect.void
-                : Effect.logWarning("OpenCode did not connect an MCP server.", {
-                    server: server.name,
-                    status,
-                  });
-            }),
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Could not add an MCP server to OpenCode.", {
-                server: server.name,
-                errorTag: causeErrorTag(cause),
-                reasonCount: cause.reasons.length,
-              }),
-            ),
-          );
         }
 
         const now = yield* DateTime.now;
@@ -3707,7 +3656,6 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 harness: "OpenCode",
                 model: turn.modelSelection.model,
                 runtimePolicy: turn.runtimePolicy,
-                codeMode,
               }),
               appContextBlock(turn.appContext),
             ]

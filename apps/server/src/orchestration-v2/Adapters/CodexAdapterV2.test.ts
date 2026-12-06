@@ -190,7 +190,7 @@ describe("CodexAdapterV2 runtime policy", () => {
 
       const sharing = yield* build(true);
       const sharingInstructions = sharing.additionalContext?.["oni_code_orchestration_01"]?.value;
-      assert.include(sharingInstructions, "Use `delegate_task` for subagents");
+      assert.include(sharingInstructions, "Use `oni.tasks.delegate` for subagents");
       assert.notInclude(sharingInstructions, "spawn_agent");
 
       const local = yield* build(false);
@@ -2234,7 +2234,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
 
   it.effect.each([
     { serverName: "onicode", asked: true, expected: { own: true } },
-    { serverName: "onicode-direct", asked: true, expected: { own: true } },
     // A server Onicode did not register, or a request Onicode did not make: named as ever.
     { serverName: "deploys", asked: true, expected: { own: false } },
     { serverName: "onicode", asked: false, expected: { own: false } },
@@ -3653,129 +3652,105 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       ),
   );
 
-  it.effect.each([false, true])(
-    "adds the session MCP server and gives stdio servers the thread id (code mode %s)",
-    (codeMode) =>
-      Effect.gen(function* () {
-        const scenario = codeMode ? "launch-mcp-servers-code-mode" : "launch-mcp-servers";
-        yield* (yield* McpProviderSessions.McpProviderSessions).set({
-          environmentId: EnvironmentId.make("environment-codex-mcp"),
-          threadId: ThreadId.make(`thread-${scenario}`),
-          providerSessionId: `provider-session-${scenario}`,
-          providerInstanceId: ProviderInstanceId.make("codex"),
-          endpoint: "http://127.0.0.1:43123/mcp",
-          authorizationHeader: "Bearer secret-codex-token",
-          browserToolsAvailable: true,
-          computerMcpServer: { command: "cua-driver", args: ["mcp"], env: { CUA: "1" } },
-          browserMcpServer: { command: "obu", args: ["mcp"], env: {} },
-          ...(codeMode ? { capabilities: new Set(["code-mode"]) } : {}),
-        });
-        const requests: Array<unknown> = [];
-        const oniServer = {
-          url: "http://127.0.0.1:43123/mcp",
-          tool_timeout_sec: 3_900,
-          http_headers: { Authorization: "Bearer secret-codex-token" },
-        };
-        const preamble = codexReplayPreamble({
-          nativeThreadId: "launch-mcp-thread",
-          nativeTurnId: "unused",
-          prompt: "unused",
-        });
-        yield* makeCodexReplayHarness(
-          makeCodexReplayTranscript({
-            scenario,
-            entries: [
-              ...preamble.slice(0, 3),
-              {
-                type: "expect_outbound",
-                label: "config/read",
-                frame: { id: 2, method: "config/read", params: { includeLayers: false } },
-              },
-              {
-                type: "emit_inbound",
-                label: "config/read",
-                frame: {
-                  id: 2,
-                  result: {
-                    config: {
-                      mcp_servers: {
-                        envprobe: { command: "python3", env: { FOO: "bar" } },
-                        remote: { url: "https://example.com/mcp" },
-                        "dotted.name": { command: "node" },
-                      },
+  it.effect("adds the session MCP server and gives stdio servers the thread id", () =>
+    Effect.gen(function* () {
+      const scenario = "launch-mcp-servers-code-mode";
+      yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        environmentId: EnvironmentId.make("environment-codex-mcp"),
+        threadId: ThreadId.make(`thread-${scenario}`),
+        providerSessionId: `provider-session-${scenario}`,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer secret-codex-token",
+        browserToolsAvailable: true,
+        computerMcpServer: { command: "cua-driver", args: ["mcp"], env: { CUA: "1" } },
+        capabilities: new Set(["code-mode"]),
+      });
+      const requests: Array<unknown> = [];
+      const oniServer = {
+        url: "http://127.0.0.1:43123/mcp",
+        tool_timeout_sec: 3_900,
+        http_headers: { Authorization: "Bearer secret-codex-token" },
+      };
+      const preamble = codexReplayPreamble({
+        nativeThreadId: "launch-mcp-thread",
+        nativeTurnId: "unused",
+        prompt: "unused",
+      });
+      yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario,
+          entries: [
+            ...preamble.slice(0, 3),
+            {
+              type: "expect_outbound",
+              label: "config/read",
+              frame: { id: 2, method: "config/read", params: { includeLayers: false } },
+            },
+            {
+              type: "emit_inbound",
+              label: "config/read",
+              frame: {
+                id: 2,
+                result: {
+                  config: {
+                    mcp_servers: {
+                      envprobe: { command: "python3", env: { FOO: "bar" } },
+                      remote: { url: "https://example.com/mcp" },
+                      "dotted.name": { command: "node" },
                     },
-                    origins: {},
                   },
+                  origins: {},
                 },
               },
-              ...preamble.slice(3, 5).map((entry) => withReplayRequestId(entry, 3)),
-            ],
+            },
+            ...preamble.slice(3, 5).map((entry) => withReplayRequestId(entry, 3)),
+          ],
+        }),
+        () => Effect.void,
+        (method, params) =>
+          Effect.sync(() => {
+            if (method === "thread/start") requests.push(params);
           }),
-          () => Effect.void,
-          (method, params) =>
-            Effect.sync(() => {
-              if (method === "thread/start") requests.push(params);
-            }),
-        );
-        assert.deepEqual(requests, [
-          {
-            cwd: "/workspace",
-            model: "gpt-5.4",
-            threadSource: "user",
-            config: {
-              "tools.update_plan.enabled": true,
-              mcp_optional_startup_grace_ms: 10_000,
-              "features.concurrent_reasoning_summaries": true,
-              "features.memories": false,
-              "shell_environment_policy.set.ONICODE_THREAD_ID": `thread-${scenario}`,
-              // Onicode is the only MCP path: config.toml's servers are off in its sessions.
-              "mcp_servers.envprobe.enabled": false,
-              "mcp_servers.remote.enabled": false,
-              // run_code covers both direct-only tools, so code mode needs no second server.
-              ...(codeMode
-                ? {
-                    "mcp_servers.onicode": {
-                      ...oniServer,
-                      tools: { run_code: { approval_mode: "approve" } },
-                    },
-                  }
-                : {
-                    "mcp_servers.onicode": {
-                      ...oniServer,
-                      disabled_tools: ["oni_thread_wait", "delegate_task"],
-                    },
-                    "mcp_servers.onicode-direct": {
-                      ...oniServer,
-                      enabled_tools: ["oni_thread_wait", "delegate_task"],
-                      omit_tools_from: ["code_mode", "deferred"],
-                    },
-                  }),
-              "mcp_servers.computer": {
-                command: "cua-driver",
-                args: ["mcp"],
-                env: { CUA: "1" },
-                default_tools_approval_mode: "approve",
-              },
-              "mcp_servers.browser": {
-                command: "obu",
-                args: ["mcp"],
-                env: {},
-                default_tools_approval_mode: "approve",
-              },
+      );
+      assert.deepEqual(requests, [
+        {
+          cwd: "/workspace",
+          model: "gpt-5.4",
+          threadSource: "user",
+          config: {
+            "tools.update_plan.enabled": true,
+            mcp_optional_startup_grace_ms: 10_000,
+            "features.concurrent_reasoning_summaries": true,
+            "features.memories": false,
+            "shell_environment_policy.set.ONICODE_THREAD_ID": `thread-${scenario}`,
+            // Onicode is the only MCP path: config.toml's servers are off in its sessions.
+            "mcp_servers.envprobe.enabled": false,
+            "mcp_servers.remote.enabled": false,
+            "mcp_servers.onicode": {
+              ...oniServer,
+              tools: { run_code: { approval_mode: "approve" } },
+            },
+            "mcp_servers.computer": {
+              command: "cua-driver",
+              args: ["mcp"],
+              env: { CUA: "1" },
+              default_tools_approval_mode: "approve",
             },
           },
-        ]);
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(
-          Layer.mergeAll(
-            IdAllocator.layer,
-            McpProviderSessions.layer,
-            NodeServices.layer,
-            NodeCrypto.layer,
-          ),
+        },
+      ]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
         ),
       ),
+    ),
   );
 
   // regression: #40756 removing a stdio MCP server from a loaded chat must not break its next turn
@@ -3972,27 +3947,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         assert.isDefined(loadedConfig["mcp_servers.onicode"]);
         // Codex splits override keys on dots, so that one can't be named and stays on.
         assert.isFalse(Object.keys(loadedConfig).some((key) => key.includes("dotted")));
-
-        // A server Onicode runs under the same name stays Onicode's.
-        yield* sessions.set({
-          environmentId: EnvironmentId.make(`environment-${scenario}`),
-          threadId,
-          providerSessionId: `provider-session-${scenario}`,
-          providerInstanceId: ProviderInstanceId.make("codex"),
-          endpoint: "http://127.0.0.1:43123/mcp",
-          authorizationHeader: "Bearer secret-codex-token",
-          browserToolsAvailable: true,
-          tools: {
-            servers: [
-              { name: "docs", transport: { type: "http", url: "https://d.example", headers: [] } },
-            ],
-            disabledSkills: [],
-            fingerprint: "b",
-          },
-        });
-        yield* turn("attempt-4");
-        assert.equal(loadedConfig["mcp_servers.alpha.enabled"], false);
-        assert.isUndefined(loadedConfig["mcp_servers.docs.enabled"]);
       }).pipe(
         Effect.scoped,
         Effect.provide(
@@ -4089,7 +4043,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
-  it.effect("adds the user's MCP servers and skill switches as their own config keys", () =>
+  it.effect("adds skill switches as config keys and never the user's MCP servers", () =>
     Effect.gen(function* () {
       const scenario = "user-mcp-servers";
       yield* (yield* McpProviderSessions.McpProviderSessions).set({
@@ -4169,23 +4123,10 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           }),
       );
       const config = requests[0]?.config ?? {};
-      // One key per server, so launch-argument servers survive like with onicode.
-      assert.deepEqual(config["mcp_servers.linear"], {
-        url: "https://mcp.linear.app/mcp",
-        http_headers: { Authorization: "Bearer lin" },
-      });
-      // Its ports belong to the thread, like those of a config.toml server.
-      assert.deepEqual(config["mcp_servers.reports"], {
-        command: "reports-mcp",
-        args: [],
-        env: { ONICODE_THREAD_ID: `thread-${scenario}` },
-      });
-      // A client the user registered with Google, which offers no self-registration.
-      assert.deepEqual(config["mcp_servers.gmail"], {
-        url: "https://gmailmcp.googleapis.com/mcp/v1",
-        http_headers: {},
-        oauth: { client_id: "client-id", client_secret: "client-secret" },
-      });
+      // Code mode's hub serves them to scripts; the provider never holds them.
+      for (const name of ["linear", "reports", "gmail"]) {
+        assert.isUndefined(config[`mcp_servers.${name}`]);
+      }
       assert.isUndefined(config.mcp_servers);
       assert.deepEqual(config.skills, { config: [{ name: "grill-me", enabled: false }] });
     }).pipe(
@@ -5965,7 +5906,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       });
       assert.include(
         params.additionalContext?.oni_code_orchestration_01?.value ?? "",
-        "delegate_task",
+        "oni.tasks.delegate",
       );
       const entries = codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "work" });
       const transcript = makeCodexReplayTranscript({

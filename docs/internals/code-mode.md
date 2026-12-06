@@ -5,22 +5,23 @@ ops, the user's MCP servers, and the browser, device and computer drivers in a V
 Each call keeps the disposition it would get as a direct call, so one card covers the script. The
 traps below cross the provider adapters, the MCP layer, the contracts, and packaging.
 
-## Routing follows the session's capability
+## Every session runs code mode
 
-A session learns whether it has code mode when its credential is issued: the adapter's
-`supportsCodeMode` sets the `code-mode` capability, which decides whether `run_code` exists, which
-of the user's servers go to the hub instead of the provider, and whether the browser, device and
-computer servers are replaced
-([`ProviderSessionManager`](../../apps/server/src/orchestration-v2/ProviderSessionManager.ts)).
-There is no setting: `codeMode` stays in settings only for old clients, and the server always
-serves it as `true`, so their Labs switch springs back. A runtime too old to carry code mode is
-refused (Claude Code below `CLAUDE_RUN_CODE_MIN_VERSION`, Antigravity below the plugin release)
-rather than given direct tools. Clients key script-state surfaces on the environment's `codeMode`
-capability, which older servers lack.
+Every provider session's credential carries the `code-mode` capability
+([`ProviderSessionManager`](../../apps/server/src/orchestration-v2/ProviderSessionManager.ts)), so
+`run_code` always exists, the user's MCP servers reach scripts through the hub and never the
+provider, and the browser is `browser.*` rather than a `browser` MCP server. Only `computer.*`
+depends on the host: it replaces the `computer` stdio server where the OS's role table is final
+([computer use](./computer-use.md#code-mode)). There is no setting: `codeMode` stays in settings
+only for old clients, and the server always serves it as `true`, so their Labs switch springs back.
+A provider session's `supportsCodeMode` is ignored and stays on the wire for stored events and
+released clients. A runtime too old to carry code mode is refused (Claude Code below
+`CLAUDE_RUN_CODE_MIN_VERSION`, Antigravity below the plugin release) rather than given direct
+tools. Clients key script-state surfaces on the environment's `codeMode` capability, which older
+servers lack.
 
-## An adapter that says nothing takes the generic path
+## Providers other than Claude and Antigravity take the generic path
 
-`ProviderSessionManager` issues `code-mode` unless the adapter's `supportsCodeMode` is `false`, and
 `CodeModeService` judges every driver but Claude and Antigravity by the generic rows of
 [`directCallDisposition`](../../apps/server/src/codeMode/directCallDisposition.ts): the runtime mode
 alone, with asks on a `hub-exec` script card (`HubApprovalRegistry.askScript`). An adapter with its

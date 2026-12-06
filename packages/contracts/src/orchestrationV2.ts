@@ -411,10 +411,7 @@ export const OrchestrationV2ToolCapabilities = Schema.Struct({
   supportsDynamicToolCallbacks: Schema.Boolean,
   /** The agent can mark background work it resumes from, so the thread holds as waiting. */
   supportsBackgroundWait: Schema.optional(Schema.Boolean),
-  /**
-   * `false` when the adapter cannot serve `run_code` now (Claude from its CLI version, Antigravity
-   * from its plugin route); absent means it can, through the generic tier-2 path.
-   */
+  /** Ignored: every provider session runs code mode. Kept for stored events and released clients. */
   supportsCodeMode: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationV2ToolCapabilities = typeof OrchestrationV2ToolCapabilities.Type;

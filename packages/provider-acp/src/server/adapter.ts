@@ -153,7 +153,6 @@ import {
 } from "./sessionConfig.ts";
 import * as AcpSessionRuntime from "./AcpSessionRuntime.ts";
 import {
-  hasDirectDeviceTools,
   oniAcpPromptWithInstructions,
   type OniAcpInstructionState,
 } from "@onicode/provider-core/server/orchestrationInstructions";
@@ -727,8 +726,6 @@ export interface AcpAdapterV2Flavor {
     readonly policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
     readonly request: EffectAcpSchema.RequestPermissionRequest;
   }) => Effect.Effect<OnicodePermissionDecision>;
-  /** Labs code mode: whether this agent can be given `run_code` now, read at each credential issue. */
-  readonly supportsCodeMode?: Effect.Effect<boolean>;
   /**
    * "Send now" for a steer that already went out with the prompt: stops what keeps the agent from
    * reading it. Never `session/cancel`, and the steer is never sent again.
@@ -2978,21 +2975,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
   const watchPromptOutcome = flavor.watchPromptOutcome;
 
   const readCapabilities = Effect.gen(function* () {
-    const capabilities =
-      flavor.supportsNativeGoals === undefined
-        ? flavor.capabilities
-        : {
-            ...flavor.capabilities,
-            turns: {
-              ...flavor.capabilities.turns,
-              supportsNativeGoals: yield* flavor.supportsNativeGoals,
-            },
-          };
-    if (flavor.supportsCodeMode === undefined) return capabilities;
-    return {
-      ...capabilities,
-      tools: { ...capabilities.tools, supportsCodeMode: yield* flavor.supportsCodeMode },
-    };
+    return flavor.supportsNativeGoals === undefined
+      ? flavor.capabilities
+      : {
+          ...flavor.capabilities,
+          turns: {
+            ...flavor.capabilities.turns,
+            supportsNativeGoals: yield* flavor.supportsNativeGoals,
+          },
+        };
   });
 
   return ProviderAdapter.ProviderAdapterV2.of({
@@ -11897,8 +11888,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const instructionState = {
             interactionMode: turnInput.runtimePolicy.interactionMode,
             hasOniMcp: mcpSession !== undefined,
-            hasDeviceTools: hasDirectDeviceTools(mcpSession?.capabilities),
-            codeMode: mcpSession?.capabilities?.has("code-mode") === true,
           } satisfies OniAcpInstructionState;
           const userText =
             flavor.rewriteUserText === undefined
@@ -11947,7 +11936,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             pullRequestLinking:
               sessionSetup === null ||
               flavor.sessionCarriesPullRequestLinking?.(sessionSetup.initializeResult) !== true,
-            codeMode: instructionState.codeMode,
           });
           // The agent keeps its own history, so resend only after compaction or when the text changes.
           const sendRuntimeInstructions =

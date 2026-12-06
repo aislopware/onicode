@@ -20,7 +20,6 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import { codeModeThreadDirs } from "../../codeMode/codeModePaths.ts";
 import {
-  antigravityAcceptsUnadvertisedHttpMcp,
   antigravityAcpRuntimeProcessOwnership,
   applyAntigravityAcpModelSelection,
   antigravityPermissionDisposition,
@@ -84,27 +83,6 @@ describe("antigravityServesOnicode", () => {
     ["custom", true],
   ] as const)("%s → %s", (version, serves) => {
     expect(antigravityServesOnicode(version)).toBe(serves);
-  });
-});
-
-describe("antigravityAcceptsUnadvertisedHttpMcp", () => {
-  it.each([
-    [undefined, false],
-    ["custom", false],
-    ["1.5.1", false],
-    ["1.5.21", false],
-    ["v1.5.21", false],
-    ["1.5.22", true],
-    ["v1.5.22", true],
-    ["agy_acp_server_1.5.23", true],
-    ["1.6.0", true],
-  ] as const)("%s → %s", (version, accepts) => {
-    expect(
-      antigravityAcceptsUnadvertisedHttpMcp({
-        protocolVersion: 1,
-        ...(version === undefined ? {} : { agentInfo: { name: "agy", version } }),
-      }),
-    ).toBe(accepts);
   });
 });
 

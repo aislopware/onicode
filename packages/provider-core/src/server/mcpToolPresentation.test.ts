@@ -22,26 +22,17 @@ describe("mcpToolPresentation", () => {
     });
   });
 
-  it.each([
-    [
-      "mcp__computer__get_window_state",
-      "get window state",
-      { key: "computer-use", name: "Computer Use", kind: "computer" },
-    ],
-    ["mcp__browser__see", "see", { key: "browser-use", name: "Browser", kind: "browser" }],
-  ])(
-    "shows a driver's tool %s under the driver, not as an integration",
-    (toolName, title, toolSource) => {
-      expect(mcpToolPresentation({ toolName, ownServers: ["computer", "browser"] })).toEqual({
-        title,
-        toolSource,
-      });
-      // A server of the user's under that name, while Onicode's own is off.
-      const name = toolName.split("__")[1]!;
-      expect(mcpToolPresentation({ toolName, ownServers: [] })).toEqual({
-        title,
-        toolSource: { key: `mcp:${name}`, name, kind: "integration" },
-      });
-    },
-  );
+  it("shows the computer driver's tool under the driver, not as an integration", () => {
+    const toolName = "mcp__computer__get_window_state";
+    const title = "get window state";
+    expect(mcpToolPresentation({ toolName, ownServers: ["computer"] })).toEqual({
+      title,
+      toolSource: { key: "computer-use", name: "Computer Use", kind: "computer" },
+    });
+    // A server of the user's under that name, while Onicode's own is off.
+    expect(mcpToolPresentation({ toolName, ownServers: [] })).toEqual({
+      title,
+      toolSource: { key: "mcp:computer", name: "computer", kind: "integration" },
+    });
+  });
 });

@@ -784,7 +784,6 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
     const mcpSession = {
       ...mcpSessionFor(threadId),
       computerMcpServer: { command: "cua-driver", args: ["mcp"], env: { CUA: "1" } },
-      browserMcpServer: { command: "obu", args: ["mcp"], env: {} },
     };
     const overrides = ClaudeAdapterV2.claudeMcpQueryOverrides({
       mcpSession,
@@ -794,7 +793,6 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
 
     const mcpServers = {
       computer: { type: "stdio" as const, command: "cua-driver", args: ["mcp"], env: { CUA: "1" } },
-      browser: { type: "stdio" as const, command: "obu", args: ["mcp"], env: {} },
       ...ONICODE_MCP_SERVERS,
     };
     assert.deepEqual(overrides, {
@@ -809,17 +807,13 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
       ClaudeAdapterV2.claudeMcpQueryOverrides({ mcpSession, readOnlySandbox: false }),
       {
         // Every Onicode tool but run_code, which its hook and canUseTool decide.
-        allowedTools: [
-          ...ClaudeCodeMode.CLAUDE_CODE_MODE_ALLOWED_TOOLS,
-          "mcp__computer__*",
-          "mcp__browser__*",
-        ],
+        allowedTools: [...ClaudeCodeMode.CLAUDE_CODE_MODE_ALLOWED_TOOLS, "mcp__computer__*"],
         mcpServers,
         ...ONICODE_ONLY_MCP,
       },
     );
     assert.notInclude(ClaudeCodeMode.CLAUDE_CODE_MODE_ALLOWED_TOOLS, "mcp__onicode__run_code");
-    // Code mode leaves Onicode's browser server out, and a user's server never reaches Claude.
+    // A user's server never reaches Claude, even one named like an Onicode driver.
     const codeMode = ClaudeAdapterV2.claudeMcpQueryOverrides({
       mcpSession: {
         ...mcpSessionFor(threadId),
@@ -2528,17 +2522,11 @@ describe("ClaudeAdapterV2 user tools", () => {
           endpoint: "http://127.0.0.1:43123/mcp",
           authorizationHeader: "Bearer secret-claude-token",
           browserToolsAvailable: true,
-          browserMcpServer: { command: "obu", args: ["mcp"], env: {} },
           tools: {
             servers: [
               {
                 name: "docs",
                 transport: { type: "stdio", command: "npx", args: ["docs-mcp"], env: [] },
-              },
-              // Onicode's own browser server replaces a user server of that name.
-              {
-                name: "browser",
-                transport: { type: "stdio", command: "my-browser-mcp", args: [], env: [] },
               },
             ],
             disabledSkills: ["grill-me"],
@@ -2569,11 +2557,7 @@ describe("ClaudeAdapterV2 user tools", () => {
         );
 
         // The user's servers reach scripts through code mode's hub, never Claude's own config.
-        assert.deepEqual(Object.keys(openedOptions?.mcpServers ?? {}).sort(), [
-          "browser",
-          "onicode",
-        ]);
-        assert.include(openedOptions?.allowedTools ?? [], "mcp__browser__*");
+        assert.deepEqual(Object.keys(openedOptions?.mcpServers ?? {}).sort(), ["onicode"]);
         assert.notInclude(openedOptions?.allowedTools ?? [], "mcp__docs__*");
         const settings = openedOptions?.settings;
         assert.deepEqual(typeof settings === "object" ? settings.skillOverrides : undefined, {

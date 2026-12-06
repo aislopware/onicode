@@ -123,8 +123,8 @@ function tool(
   return { displayName, labels, icon, summaryAction };
 }
 
-// Codex registers "onicode-direct" for Onicode tools kept out of Code Mode; agy names the server
-// from Onicode's profile plugin "onicode_onicode".
+// Older Codex threads' history names "onicode-direct"; agy names the server from Onicode's profile
+// plugin "onicode_onicode".
 const ONICODE_MCP_SERVER_ALIASES = new Set([
   "onicode",
   "oni_code",

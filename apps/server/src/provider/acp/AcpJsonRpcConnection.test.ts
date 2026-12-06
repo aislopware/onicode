@@ -22,7 +22,6 @@ import { ChildProcessSpawner } from "effect/process";
 import { describe, expect } from "vite-plus/test";
 
 import * as AcpSessionRuntime from "@onicode/provider-acp/server/AcpSessionRuntime";
-import { makeAntigravityAcpRuntime } from "./AntigravityAcpSupport.ts";
 import { AgentScope } from "@onicode/shared/AgentScope";
 import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
@@ -694,86 +693,38 @@ describe("AcpSessionRuntime", () => {
     );
   });
 
-  // agy 1.5.22 advertises no mcpCapabilities, yet Antigravity threads must still reach the
-  // user's HTTP MCP servers. Agents that did not opt in keep the strict ACP filter.
-  it.effect.each([
-    { verb: "keeps", acceptsUnadvertisedHttpMcp: true },
-    { verb: "drops", acceptsUnadvertisedHttpMcp: undefined },
-  ])(
-    "$verb a user's HTTP MCP server for an agent that advertises no MCP transports",
-    ({ acceptsUnadvertisedHttpMcp }) => {
-      const requestEvents: Array<AcpSessionRuntime.AcpSessionRequestLogEvent> = [];
-      return Effect.gen(function* () {
-        const runtime = yield* AcpSessionRuntime.AcpSessionRuntime;
-        yield* runtime.start();
+  it.effect("drops an HTTP MCP server for an agent that advertises no MCP transports", () => {
+    const requestEvents: Array<AcpSessionRuntime.AcpSessionRequestLogEvent> = [];
+    return Effect.gen(function* () {
+      const runtime = yield* AcpSessionRuntime.AcpSessionRuntime;
+      yield* runtime.start();
 
-        const created = requestEvents.find(
-          (event) => event.method === "session/new" && event.status === "started",
-        );
-        const names = (
-          (created?.payload as { mcpServers?: ReadonlyArray<{ name: string }> } | undefined)
-            ?.mcpServers ?? []
-        ).map((server) => server.name);
-        expect(names).toEqual(
-          acceptsUnadvertisedHttpMcp ? ["onicode", "better-auth"] : ["onicode"],
-        );
-      }).pipe(
-        Effect.provide(
-          AcpSessionRuntime.layer({
-            spawn: { command: mockAgentCommand, args: mockAgentArgs },
-            cwd: process.cwd(),
-            clientInfo: { name: "oni-test", version: "0.0.0" },
-            authMethodId: "test",
-            ...(acceptsUnadvertisedHttpMcp ? { acceptsUnadvertisedHttpMcp } : {}),
-            mcpServers: [
-              { name: "onicode", command: "/usr/bin/node", args: [], env: [] },
-              {
-                type: "http",
-                name: "better-auth",
-                url: "https://mcp.better-auth.com/mcp",
-                headers: [],
-              },
-            ],
-            httpMcpServers: [
-              { type: "http", name: "onicode", url: "http://127.0.0.1:1/mcp", headers: [] },
-              {
-                type: "http",
-                name: "better-auth",
-                url: "https://mcp.better-auth.com/mcp",
-                headers: [],
-              },
-            ],
-            requestLogger: (event) =>
-              Effect.sync(() => {
-                requestEvents.push(event);
-              }),
-          }),
-        ),
-        Effect.scoped,
-        Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      const created = requestEvents.find(
+        (event) => event.method === "session/new" && event.status === "started",
       );
-    },
-  );
-
-  it.effect.each([
-    { version: "1.5.21", expected: ["onicode"] },
-    { version: "1.5.22", expected: ["onicode", "better-auth"] },
-  ])(
-    "makeAntigravityAcpRuntime passes unadvertised HTTP MCP servers only on agy 1.5.22+ ($version)",
-    ({ version, expected }) => {
-      const requestEvents: Array<AcpSessionRuntime.AcpSessionRequestLogEvent> = [];
-      return Effect.gen(function* () {
-        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-        const runtime = yield* makeAntigravityAcpRuntime({
-          childProcessSpawner: spawner,
-          spawn: {
-            command: mockAgentCommand,
-            args: mockAgentArgs,
-            env: { ONICODE_ACP_AGENT_VERSION: version },
-          },
+      const names = (
+        (created?.payload as { mcpServers?: ReadonlyArray<{ name: string }> } | undefined)
+          ?.mcpServers ?? []
+      ).map((server) => server.name);
+      expect(names).toEqual(["onicode"]);
+    }).pipe(
+      Effect.provide(
+        AcpSessionRuntime.layer({
+          spawn: { command: mockAgentCommand, args: mockAgentArgs },
           cwd: process.cwd(),
+          clientInfo: { name: "oni-test", version: "0.0.0" },
+          authMethodId: "test",
           mcpServers: [
             { name: "onicode", command: "/usr/bin/node", args: [], env: [] },
+            {
+              type: "http",
+              name: "better-auth",
+              url: "https://mcp.better-auth.com/mcp",
+              headers: [],
+            },
+          ],
+          httpMcpServers: [
+            { type: "http", name: "onicode", url: "http://127.0.0.1:1/mcp", headers: [] },
             {
               type: "http",
               name: "better-auth",
@@ -785,20 +736,12 @@ describe("AcpSessionRuntime", () => {
             Effect.sync(() => {
               requestEvents.push(event);
             }),
-        });
-        yield* runtime.start();
-
-        const created = requestEvents.find(
-          (event) => event.method === "session/new" && event.status === "started",
-        );
-        const names = (
-          (created?.payload as { mcpServers?: ReadonlyArray<{ name: string }> } | undefined)
-            ?.mcpServers ?? []
-        ).map((server) => server.name);
-        expect(names).toEqual(expected);
-      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
-    },
-  );
+        }),
+      ),
+      Effect.scoped,
+      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    );
+  });
 
   it.effect("supports v2 session deletion and secret-safe provider management", () => {
     const requestEvents: Array<AcpSessionRuntime.AcpSessionRequestLogEvent> = [];

@@ -166,7 +166,6 @@ const threadConfiguration = Schema.Struct({
       Schema.Struct({
         ...toolSwitch,
         missingVariables: AgentToolsMcpServer.fields.missingVariables,
-        replacedByOnicode: AgentToolsMcpServer.fields.replacedByOnicode,
         fullAccessOnly: AgentToolsMcpServer.fields.fullAccessOnly,
       }),
     ),

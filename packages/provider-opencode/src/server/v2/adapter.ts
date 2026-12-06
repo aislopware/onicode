@@ -40,7 +40,6 @@ import {
   type ModelSelection,
   type PlanId,
   type ProviderApprovalDecision,
-  mcpServerVariableRecord,
   type ProviderInstanceId,
   type RunId,
   type RuntimeRequestId,
@@ -73,10 +72,7 @@ import * as McpProviderSession from "@onicode/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import { buildRuntimeInstructions } from "@onicode/provider-core/server/runtimeInstructions";
 import { appContextBlock } from "@onicode/provider-core/server/appContextPrefix";
-import {
-  hasDirectDeviceTools,
-  oniOrchestrationSystemPrompt,
-} from "@onicode/provider-core/server/orchestrationInstructions";
+import { oniOrchestrationSystemPrompt } from "@onicode/provider-core/server/orchestrationInstructions";
 import { splitsSurrogatePair } from "@onicode/shared/assistantCitations";
 import { SKILL_MENTION_PATTERN } from "@onicode/shared/composerInlineTokens";
 import { HTML_RENDER_TOOL_NAME } from "@onicode/shared/htmlRender";
@@ -444,8 +440,6 @@ interface ThreadState {
     string,
     { readonly name: string; readonly directory: string; readonly config: string }
   >;
-  /** The user's MCP servers OpenCode may hold for this thread, kept until a removal succeeds. */
-  userMcp: Array<{ readonly name: string; readonly directory: string }>;
   instructions: string | undefined;
 }
 
@@ -492,62 +486,25 @@ export const oniMcpServerName = Effect.fn("oniMcpServerName")(function* (threadI
 });
 
 /**
- * The user's servers are registered per directory like Onicode's own, so each
- * thread registers its own copies under `oniu-<thread digest>-<name>` (at most
- * 62 characters, under OpenCode's 64) and its rules allow only those.
- */
-const userMcpServerPrefix = Effect.fn("userMcpServerPrefix")(function* (threadId: string) {
-  const crypto = yield* Digest.Digest;
-  const digest = yield* crypto
-    .digest(Digest.sha256, new TextEncoder().encode(threadId))
-    .pipe(Effect.orDie);
-  return `oniu-${Hex.encode(digest).slice(0, 8)}`;
-});
-
-/**
  * The rules that keep Onicode's MCP servers to their own thread, after the mode's:
  * the last matching rule wins, so every thread's Onicode server is denied and then
  * this thread's own is allowed again, in every mode. A subagent's session
  * inherits the thread's.
  */
-const mcpRules = (
-  mcpServerName: string | null,
-  userMcpServers: ReadonlyArray<string>,
-  staleUserMcpServers: ReadonlyArray<string>,
-): ReadonlyArray<Rule> => [
-  ...(mcpServerName === null
+const mcpRules = (mcpServerName: string | null): ReadonlyArray<Rule> =>
+  mcpServerName === null
     ? []
     : [
         { action: "onicode-*", resource: "*", effect: "deny" as const },
         { action: `${mcpServerName}_*`, resource: "*", effect: "allow" as const },
-      ]),
-  // Registrations are shared per directory, so another thread's user servers
-  // are denied even when this thread has none of its own.
-  ...(mcpServerName === null && userMcpServers.length === 0 && staleUserMcpServers.length === 0
-    ? []
-    : [rule("oniu-*", "deny")]),
-  // Only the servers settings give the thread, so one Onicode failed to remove stays denied. Names may
-  // hold "_", so `docs_*` also matches `docs_wiki`'s tools: the longer pattern goes last and wins.
-  ...[
-    ...userMcpServers.map((name) => rule(`${name}_*`, "allow")),
-    ...staleUserMcpServers.map((name) => rule(`${name}_*`, "deny")),
-  ].toSorted((left, right) => left.action.length - right.action.length),
-];
-
-interface UserToolRules {
-  /** Registered names of the thread's MCP servers. */
-  readonly mcpServers: ReadonlyArray<string>;
-  /** Registered names OpenCode may still hold that settings no longer give the thread. */
-  readonly staleMcpServers: ReadonlyArray<string>;
-  readonly disabledSkills: ReadonlyArray<string>;
-}
+      ];
 
 const sessionRules = (
   policy: RulesPolicy,
   paths: ReadonlyArray<Rule>,
   grants: ReadonlyArray<Rule>,
   mcpServerName: string | null,
-  userTools: UserToolRules,
+  disabledSkills: ReadonlyArray<string>,
 ): ReadonlyArray<Rule> => [
   ...(policy.runtimeMode === "full-access"
     ? [rule("*", "allow")]
@@ -569,9 +526,9 @@ const sessionRules = (
   // Plan edits are re-allowed only for plan paths; free-tier sessions refuse denied shell/read.
   ...(policy.interactionMode === "plan" ? [rule("edit", "deny")] : []),
   ...paths,
-  ...mcpRules(mcpServerName, userTools.mcpServers, userTools.staleMcpServers),
+  ...mcpRules(mcpServerName),
   // Skills the user switched off follow every allow, including saved grants.
-  ...userTools.disabledSkills.map((name): Rule => ({
+  ...disabledSkills.map((name): Rule => ({
     action: "skill",
     resource: name,
     effect: "deny",
@@ -924,8 +881,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
   let nativeGoalSupport: boolean | undefined;
   const mcpServerNameFor = (threadId: string) =>
     oniMcpServerName(threadId).pipe(Effect.provideService(Digest.Digest, crypto));
-  const userMcpPrefixFor = (threadId: string) =>
-    userMcpServerPrefix(threadId).pipe(Effect.provideService(Digest.Digest, crypto));
 
   const borrow = Effect.gen(function* () {
     const lent = yield* Deferred.make<
@@ -1045,7 +1000,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       externalPrompts: new Map(),
       mcp: undefined,
       stdio: new Map(),
-      userMcp: [],
       instructions: undefined,
     });
 
@@ -4350,7 +4304,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       thread: Pick<ThreadState, "directory" | "agent" | "grants">,
       policy: RulesPolicy,
       appThreadId: string | null,
-      registered: ReadonlyArray<{ readonly name: string }> = [],
     ) {
       const plan = policy.interactionMode === "plan";
       const paths =
@@ -4361,31 +4314,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         appThreadId === null
           ? undefined
           : (yield* mcpSessions.read(ThreadId.make(appThreadId)))?.tools;
-      const servers = tools?.servers ?? [];
-      const prefix =
-        appThreadId === null || servers.length === 0
-          ? undefined
-          : yield* userMcpPrefixFor(appThreadId);
-      const mcpServers =
-        prefix === undefined ? [] : servers.map((server) => `${prefix}-${server.name}`);
       return sessionRules(
         policy,
         paths,
         policy.runtimeMode === "full-access" ? [] : thread.grants,
         appThreadId === null ? null : yield* mcpServerNameFor(appThreadId),
-        {
-          mcpServers,
-          staleMcpServers: registered
-            .map((mcp) => mcp.name)
-            .filter((name) => !mcpServers.includes(name)),
-          disabledSkills: tools?.disabledSkills ?? [],
-        },
+        tools?.disabledSkills ?? [],
       );
     });
 
     const writeRules = Effect.fnUntraced(function* (state: ThreadState, policy: RulesPolicy) {
       const root = rootOf(state);
-      const rules = yield* rulesFor(state, policy, root.providerThread.appThreadId, root.userMcp);
+      const rules = yield* rulesFor(state, policy, root.providerThread.appThreadId);
       if (!sameRules(state.rules, rules)) {
         yield* client.session.update({
           sessionID: Session.ID.make(state.sessionId),
@@ -4714,9 +4654,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ),
       );
 
-    // User servers an unloaded thread failed to remove, retried at shutdown.
-    const strandedUserMcp: Array<{ readonly name: string; readonly directory: string }> = [];
-
     const addMcp = (server: string, directory: string, config: Mcp.ServerConfig, label: string) =>
       Effect.suspend(() => client.mcp.add({ server, location: { directory }, config })).pipe(
         Effect.timeout(INVENTORY_TIMEOUT),
@@ -4728,87 +4665,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     yield* Effect.addFinalizer(() =>
       Effect.forEach(
-        [
-          ...[...threads.values()].flatMap((state) => [
-            ...(state.mcp === undefined ? [] : [state.mcp]),
-            ...state.stdio.values(),
-            ...state.userMcp,
-          ]),
-          ...strandedUserMcp,
-        ],
+        [...threads.values()].flatMap((state) => [
+          ...(state.mcp === undefined ? [] : [state.mcp]),
+          ...state.stdio.values(),
+        ]),
         removeMcp,
         { concurrency: 8, discard: true },
       ),
     );
-
-    /**
-     * Registers the thread's MCP servers every turn, since idle Location
-     * eviction drops them, and removes the ones settings no longer give it.
-     * Each server is optional: one OpenCode rejects is logged and the turn still runs.
-     */
-    const prepareUserMcp = Effect.fnUntraced(function* (
-      state: ThreadState,
-      threadId: ThreadId,
-      directory: string,
-      mcpSession: McpProviderSession.McpProviderSessionConfig | undefined,
-    ) {
-      // Unlike Onicode's own endpoint, the user's servers do not depend on reaching
-      // Onicode, so an external OpenCode server gets them too.
-      const servers = mcpSession?.tools?.servers ?? [];
-      if (servers.length === 0 && state.userMcp.length === 0) return;
-      const prefix = yield* userMcpPrefixFor(threadId);
-      const wanted = new Set(servers.map((server) => `${prefix}-${server.name}`));
-      // One whose removal fails stays tracked, so the next turn or Stop retries it.
-      state.userMcp = yield* Effect.filter(
-        state.userMcp,
-        (mcp) =>
-          mcp.directory === directory && wanted.has(mcp.name)
-            ? Effect.succeed(true)
-            : removeMcp(mcp).pipe(Effect.map((removed) => !removed)),
-        { concurrency: 8 },
-      );
-      let fresh = false;
-      for (const server of servers) {
-        const name = `${prefix}-${server.name}`;
-        // Tracked before the add, so Stop also removes one an interruption cut short.
-        if (!state.userMcp.some((mcp) => mcp.name === name && mcp.directory === directory)) {
-          state.userMcp.push({ name, directory });
-          fresh = true;
-        }
-        // Re-adding an unchanged config keeps its existing connection.
-        yield* client.mcp
-          .add({
-            server: name,
-            location: { directory },
-            config:
-              server.transport.type === "stdio"
-                ? new Mcp.LocalConfig({
-                    type: "local",
-                    command: [server.transport.command, ...server.transport.args],
-                    environment: mcpServerVariableRecord(server.transport.env),
-                  })
-                : new Mcp.RemoteConfig({
-                    type: "remote",
-                    url: server.transport.url,
-                    headers: mcpServerVariableRecord(server.transport.headers),
-                  }),
-          })
-          .pipe(
-            Effect.timeout(INVENTORY_TIMEOUT),
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Could not add an MCP server to OpenCode.", {
-                server: server.name,
-                errorTag: causeErrorTag(cause),
-                reasonCount: cause.reasons.length,
-              }),
-            ),
-          );
-      }
-      // As for Onicode's server: before 2.2.6 a new server's tools load 100 ms after it connects.
-      if (fresh && compareSemverVersions(connection.version, "2.2.6") < 0) {
-        yield* Effect.sleep(MCP_TOOL_RELOAD_SETTLE);
-      }
-    });
 
     const prepareTurn = Effect.fnUntraced(function* (
       sessionId: string,
@@ -4904,20 +4768,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (addedFresh && compareSemverVersions(connection.version, "2.2.6") < 0) {
         yield* Effect.sleep(MCP_TOOL_RELOAD_SETTLE);
       }
-      yield* prepareUserMcp(state, turnInput.threadId, directory, mcpSession);
-      const codeMode = mcpAvailable && mcpSession?.capabilities?.has("code-mode") === true;
       const instructions = [
         buildRuntimeInstructions({
           harness: "OpenCode",
           model: turnInput.modelSelection.model,
           runtimePolicy: turnInput.runtimePolicy,
-          codeMode,
         }),
-        oniOrchestrationSystemPrompt(
-          mcpAvailable,
-          hasDirectDeviceTools(mcpSession?.capabilities),
-          codeMode,
-        ),
+        oniOrchestrationSystemPrompt(mcpAvailable),
         mcpAvailable
           ? 'To wait for a background shell you started (tests, a build), call `oni_background_wait` with `taskIds: ["<shellId>"]` before you end your turn. Do not mark work you leave running, or PRs.'
           : undefined,
@@ -5873,13 +5730,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
         if (state.mcp !== undefined) yield* removeMcp(state.mcp);
         for (const added of state.stdio.values()) yield* removeMcp(added);
-        strandedUserMcp.push(
-          ...(yield* Effect.filter(
-            state.userMcp,
-            (mcp) => removeMcp(mcp).pipe(Effect.map((removed) => !removed)),
-            { concurrency: 8 },
-          )),
-        );
       }),
       respondToRuntimeRequest: Effect.fn("OpenCode2Adapter.respondToRuntimeRequest")(
         function* (requestInput) {

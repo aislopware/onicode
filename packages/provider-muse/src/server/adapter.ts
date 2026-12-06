@@ -1806,17 +1806,12 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
       );
       const launchHost = Effect.fnUntraced(function* () {
         const epoch = ++hostEpoch;
-        const mcpSession = yield* mcpSessions.read(input.threadId);
-        const environment = McpProviderSession.withAgentDeviceEnvironment(
-          options.environment,
-          mcpSession,
-        );
         const launch = yield* agentScope.wrap({
           command: options.settings.binaryPath || "muse",
           args: [],
           name: "muse",
           threadId: input.threadId,
-          env: environment,
+          env: options.environment,
         });
         // Finalizers run in reverse order: reap detached work after closing the host.
         const scopeUnit = launch.unit;
@@ -1832,7 +1827,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
               binaryPath: launch.command,
               launchArgs: launch.args,
               cwd,
-              environment,
+              environment: options.environment,
               runtimeMode: input.runtimePolicy.runtimeMode,
               onProcessExit: (exit) => {
                 Deferred.doneUnsafe(processExited, Effect.succeed(exit));
@@ -2229,7 +2224,6 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
               turnInput.runtimePolicy.workspace?.extraRoots ?? [],
               (root) => museCanonicalPath(root).pipe(Effect.flatMap(museWorkspaceRoot)),
             );
-            const mcpSession = yield* mcpSessions.read(turnInput.threadId);
             const notes = appNotes.take(
               nativeSessionId ?? turnInput.providerThread.id,
               turnInput.appContext,
@@ -2245,7 +2239,6 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
                       model: session.model ?? undefined,
                       reasoningEffort: effort,
                       runtimePolicy: turnInput.runtimePolicy,
-                      codeMode: mcpSession?.capabilities?.has("code-mode") === true,
                     }),
                   },
                   ...(notes.prefix.length === 0

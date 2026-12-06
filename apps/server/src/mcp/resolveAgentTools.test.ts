@@ -92,7 +92,7 @@ describe("listAgentTools", () => {
     ).toEqual(["github", "tracker"]);
   });
 
-  it("says which servers sessions leave out and which Onicode's own servers replace", () => {
+  it("says which servers sessions leave out and which only Full access starts", () => {
     const stdio = (command: string) => ({
       enabled: true,
       transport: { type: "stdio" as const, command, args: [], env: [] },
@@ -100,14 +100,7 @@ describe("listAgentTools", () => {
     const listed = listAgentTools({
       settings: {
         ...DEFAULT_SERVER_SETTINGS,
-        enableAgentBrowserAccess: true,
-        enableAgentBrowserUse: true,
-        enableAgentComputerAccess: false,
-        mcpServers: {
-          browser: stdio("my-browser-mcp"),
-          computer: stdio("my-computer-mcp"),
-          tracker: stdio("tracker-mcp"),
-        },
+        mcpServers: { browser: stdio("my-browser-mcp"), tracker: stdio("tracker-mcp") },
       },
       projectId: null,
       overrides: undefined,
@@ -116,39 +109,15 @@ describe("listAgentTools", () => {
       fullAccessOnly: new Set(["tracker"]),
     });
     expect(
-      listed.mcpServers.map(({ name, missingVariables, replacedByOnicode, fullAccessOnly }) => ({
+      listed.mcpServers.map(({ name, missingVariables, fullAccessOnly }) => ({
         name,
         missingVariables,
-        replacedByOnicode,
         fullAccessOnly,
       })),
     ).toEqual([
-      { name: "browser", missingVariables: undefined, replacedByOnicode: true },
-      // Computer use is off, so the user's own `computer` server runs.
-      { name: "computer", missingVariables: undefined, replacedByOnicode: undefined },
-      {
-        name: "tracker",
-        missingVariables: ["TRACKER_TOKEN"],
-        replacedByOnicode: undefined,
-        fullAccessOnly: true,
-      },
+      { name: "browser", missingVariables: undefined },
+      { name: "tracker", missingVariables: ["TRACKER_TOKEN"], fullAccessOnly: true },
     ]);
-    const computerFor = (providerInstanceId: typeof claude | undefined) =>
-      listAgentTools({
-        settings: {
-          ...DEFAULT_SERVER_SETTINGS,
-          enableAgentComputerAccess: true,
-          agentComputerAccessProviders: { [codex]: false },
-          mcpServers: { computer: stdio("my-computer-mcp") },
-        },
-        projectId: null,
-        overrides: undefined,
-        providers: [],
-        providerInstanceId,
-      }).mcpServers[0]?.replacedByOnicode;
-    expect(computerFor(claude)).toBe(true);
-    // Computer use is off for Codex, so its sessions keep the user's server.
-    expect(computerFor(codex)).toBeUndefined();
   });
 
   it("lists plugins' servers by plugin; the user's server wins a name, and switches apply", () => {

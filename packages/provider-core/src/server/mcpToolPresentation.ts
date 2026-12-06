@@ -1,8 +1,8 @@
 import type { ToolActivityIcon, ToolActivitySource } from "@onicode/contracts";
 import { resolveOniMcpToolDefinition } from "@onicode/shared/oniMcpToolPresentation";
-import { BROWSER_USE_TOOL_SOURCE, COMPUTER_USE_TOOL_SOURCE } from "@onicode/shared/toolActivity";
+import { COMPUTER_USE_TOOL_SOURCE } from "@onicode/shared/toolActivity";
 
-import { BROWSER_MCP_SERVER_NAME, COMPUTER_MCP_SERVER_NAME } from "./mcpSession.ts";
+import { COMPUTER_MCP_SERVER_NAME } from "./mcpSession.ts";
 
 export function normalizeMcpText(value: unknown, maxLength = 160): string | undefined {
   if (typeof value !== "string") return undefined;
@@ -54,9 +54,6 @@ export function mcpToolPresentation(input: {
   const driver = input.ownServers.includes(server.toLowerCase()) ? server.toLowerCase() : undefined;
   if (driver === COMPUTER_MCP_SERVER_NAME) {
     return { ...(title ? { title } : {}), toolSource: COMPUTER_USE_TOOL_SOURCE };
-  }
-  if (driver === BROWSER_MCP_SERVER_NAME) {
-    return { ...(title ? { title } : {}), toolSource: BROWSER_USE_TOOL_SOURCE };
   }
   const name =
     normalizeMcpText(input.serverDisplayName) ??

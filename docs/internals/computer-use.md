@@ -37,8 +37,9 @@ live session's Onicode tools.
 
 ## Code mode
 
-A code-mode thread drives apps through `computer.*` ops in its own cua-driver
-session instead of the stdio proxy, and the `computer` server is suppressed.
+Every thread runs code mode. Where the ops are granted, a thread drives apps
+through `computer.*` ops in its own cua-driver session instead of the stdio
+proxy, and gets no `computer` server.
 cua's `browser_*` tools are never offered there: they would be a second driver
 on the page obu already drives, and the two would trade element refs. Locator
 actions need the role table of the OS to be pinned by real-app recordings,

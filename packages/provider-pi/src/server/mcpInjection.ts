@@ -13,7 +13,6 @@ import {
   ONICODE_STDIO_MCP_ENV,
   ONICODE_MCP_BEARER_ENV,
   ONICODE_MCP_URL_ENV,
-  ONICODE_PI_CODE_MODE_ENV,
   ONICODE_PI_RUNTIME_MODE_ENV,
   ONICODE_PI_MCP_EXTENSION_PATH_ENV,
 } from "./mcpExtensionSource.ts";
@@ -307,7 +306,6 @@ export function buildPiRpcLaunch(input: {
   delete environment[ONICODE_MCP_BEARER_ENV];
   delete environment[ONICODE_PI_MCP_EXTENSION_PATH_ENV];
   delete environment[ONICODE_STDIO_MCP_ENV];
-  delete environment[ONICODE_PI_CODE_MODE_ENV];
   const stdioServers = stdioMcpServers(input.mcpSession);
 
   return {
@@ -329,9 +327,6 @@ export function buildPiRpcLaunch(input: {
             [ONICODE_MCP_BEARER_ENV]: bearerTokenFromAuthorizationHeader(
               input.mcpSession.authorizationHeader,
             ),
-            ...(input.mcpSession.capabilities?.has("code-mode") === true
-              ? { [ONICODE_PI_CODE_MODE_ENV]: "1" }
-              : {}),
             ...(stdioServers.length > 0
               ? { [ONICODE_STDIO_MCP_ENV]: JSON.stringify(Object.fromEntries(stdioServers)) }
               : {}),

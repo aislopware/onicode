@@ -27,7 +27,7 @@ import type * as McpProviderSessions from "@onicode/provider-core/server/McpProv
 import { randomUuidV4 } from "@onicode/provider-core/server/randomUuid";
 import * as ProviderHost from "@onicode/provider-core/server/ProviderHost";
 import { makeProviderFailure } from "@onicode/provider-core/server/failure";
-import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@onicode/provider-core/server/runtimeInstructions";
+import { CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS } from "@onicode/provider-core/server/runtimeInstructions";
 import type { AntigravityAuth } from "../../provider/AntigravityAuth.ts";
 import * as FeatureMetrics from "../../observability/FeatureMetrics.ts";
 import type * as AcpSessionRuntime from "@onicode/provider-acp/server/AcpSessionRuntime";
@@ -59,7 +59,6 @@ import {
   antigravityReadPaths,
   antigravitySessionModeForPolicy,
   antigravityRuntimeModeForSessionMode,
-  antigravitySteersWithPrompt,
   applyAntigravityAcpModelSelection,
   buildAntigravityPrompt,
   type AntigravityAcpRuntimeInput,
@@ -429,8 +428,8 @@ export function makeAntigravityAcpAdapterFlavor(
     input: AcpAdapterV2RuntimeInput,
   ) {
     const codeModeThread = options.codeModeThread;
-    if (codeModeThread === undefined || input.mcpCapabilities?.has("code-mode") !== true) {
-      return PULL_REQUEST_LINKING_INSTRUCTIONS;
+    if (codeModeThread === undefined || input.mcpCapabilities === undefined) {
+      return CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS;
     }
     const dirs = yield* codeModeThread(input.threadId).pipe(
       Effect.tapError((error) =>
@@ -445,7 +444,7 @@ export function makeAntigravityAcpAdapterFlavor(
       Effect.option,
     );
     return Option.isNone(dirs)
-      ? PULL_REQUEST_LINKING_INSTRUCTIONS
+      ? CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS
       : antigravityCodeModeSystemPrompt(dirs.value.index);
   });
   const sessionSystemPromptAppend = Effect.fn("AntigravityAdapterV2.sessionSystemPromptAppend")(
@@ -809,7 +808,8 @@ export function makeAntigravityAcpAdapterFlavor(
     // has ended. A message sent while a command runs leaves the command alone.
     preserveRuntimeOnSettledInterrupt: true,
     // `agy acp` reads a prompt sent mid-turn as a steer; cancel-and-restart killed its subagents.
-    steersWithPrompt: antigravitySteersWithPrompt,
+    // agy steers a running turn with the next prompt from 1.5.0, below the oldest it serves.
+    steersWithPrompt: () => true,
     promptSteerBoundary: createAntigravityPromptSteerBoundary,
     ...(options.onSessionEvent === undefined ? {} : { onSessionEvent: options.onSessionEvent }),
     getModelContextWindow: (selection, session) => {
@@ -911,7 +911,6 @@ export function makeAntigravityAcpAdapterFlavor(
           : pushHookServices === undefined
             ? Effect.undefined
             : pushHooksPermission(input, pushHookServices),
-    supportsCodeMode: Effect.succeed(true),
     ...(hubExecControl === undefined
       ? {}
       : {

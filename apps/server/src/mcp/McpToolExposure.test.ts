@@ -62,12 +62,7 @@ describe("code mode withholding", () => {
       pullRequestLinking: CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS,
       acpPrompt: oniAcpPromptWithInstructions({
         prompt: "Delegate a review.",
-        state: {
-          interactionMode: "default",
-          hasOniMcp: true,
-          hasDeviceTools: true,
-          codeMode: true,
-        },
+        state: { interactionMode: "default", hasOniMcp: true },
       }),
     };
     for (const [name, text] of Object.entries(texts)) {

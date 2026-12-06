@@ -1074,8 +1074,6 @@ function runBrowserAccessScenario(input: {
           }),
           browserUseServiceLayer: Layer.mock(BrowserUseService.BrowserUseService)({
             ready: Effect.succeed(true),
-            mcpServer: ({ target }) =>
-              Effect.succeedSome({ command: "/tools/obu", args: ["mcp", target], env: {} }),
           }),
           serverSettingsLayer: (input.settingsUnreadable === true
             ? unreadableSettings
@@ -3793,8 +3791,6 @@ it.effect(
         readonly current: Effect.Effect<ReadonlyArray<{ readonly name: string }>> | undefined;
       }
       const scenario = (options: {
-        /** Absent: a tier-2 adapter, which declares nothing and takes the generic path. */
-        readonly supportsCodeMode: boolean | undefined;
         /** An installed plugin with one server. */
         readonly plugin?: boolean;
         readonly steps: (helpers: {
@@ -3818,7 +3814,7 @@ it.effect(
           const forgotten = yield* Ref.make<ReadonlyArray<ThreadId>>([]);
           const settingsLayer = ServerSettings.layerTest({
             enableAgentBrowserAccess: true,
-            // The old Labs switch is ignored: code mode follows the adapter alone.
+            // The old Labs switch is ignored: every provider session runs code mode.
             codeMode: false,
             mcpServers: { docs },
           }).pipe(Layer.orDie);
@@ -3878,16 +3874,7 @@ it.effect(
                   state,
                   idleTimeoutMs: 24 * 60 * 60 * 1_000,
                   capabilityReadFails: readFails,
-                  capabilities: {
-                    ...CodexCapabilities,
-                    tools:
-                      options.supportsCodeMode === undefined
-                        ? CodexCapabilities.tools
-                        : {
-                            ...CodexCapabilities.tools,
-                            supportsCodeMode: options.supportsCodeMode,
-                          },
-                  },
+                  capabilities: CodexCapabilities,
                   serverSettingsLayer: settingsLayer,
                 }).pipe(Layer.provide(poolLayer)),
                 settingsLayer,
@@ -3924,7 +3911,6 @@ it.effect(
       });
 
       yield* scenario({
-        supportsCodeMode: true,
         steps: ({ open, readFails, settings, primed, forgotten }) =>
           Effect.gen(function* () {
             const threadId = ThreadId.make("thread-provider-session-manager-code-mode");
@@ -3949,17 +3935,17 @@ it.effect(
             assert.equal(reused.credential, first.credential);
             assert.deepEqual(reused.servers, []);
             assert.deepEqual((yield* Ref.get(primed)).at(-1)?.servers, ["notes"]);
-            // A re-issue for another reason carries code-mode from the credential it replaces.
+            // A re-issue for another reason keeps code mode, whatever the read says.
             yield* settings.updateSettings({ enableAgentBrowserAccess: false });
             const carried = yield* open(threadId);
             assert.notEqual(carried.credential, first.credential);
             assert.isTrue(carried.codeMode);
             assert.deepEqual(carried.servers, []);
-            // A new thread whose read fails gets none, and its servers directly.
+            // So does a new thread whose read fails: its servers go to the hub too.
             const freshThreadId = ThreadId.make("thread-provider-session-manager-code-mode-new");
             const fresh = yield* open(freshThreadId);
-            assert.isFalse(fresh.codeMode);
-            assert.deepEqual(fresh.servers, ["notes"]);
+            assert.isTrue(fresh.codeMode);
+            assert.deepEqual(fresh.servers, []);
             // Writing the old switch changes nothing either.
             yield* Ref.set(readFails, false);
             yield* settings.updateSettings({ codeMode: false });
@@ -3970,51 +3956,29 @@ it.effect(
             assert.deepEqual(yield* Ref.get(forgotten), []);
             const hubs = yield* Ref.get(primed);
             assert.deepEqual(hubs.at(-1)?.servers, ["notes"]);
-            assert.isFalse(hubs.some((entry) => entry.threadId === freshThreadId));
+            assert.deepEqual(hubs.find((entry) => entry.threadId === freshThreadId)?.servers, [
+              "notes",
+            ]);
           }).pipe(Effect.orDie),
       });
 
-      // A tier-2 adapter declares nothing and gets code mode through the generic path.
+      // A plugin's servers reach agents through the hub beside the user's.
       yield* scenario({
-        supportsCodeMode: undefined,
-        steps: ({ open }) =>
-          Effect.gen(function* () {
-            const opened = yield* open(ThreadId.make("thread-provider-session-manager-tier-2"));
-            assert.isTrue(opened.codeMode);
-            assert.deepEqual(opened.servers, []);
-          }),
-      });
-
-      // An adapter that says it cannot serve code mode.
-      yield* scenario({
-        supportsCodeMode: false,
-        steps: ({ open, primed, forgotten }) =>
-          Effect.gen(function* () {
-            const opened = yield* open(
-              ThreadId.make("thread-provider-session-manager-no-code-mode"),
-            );
-            assert.isFalse(opened.codeMode);
-            assert.deepEqual(opened.servers, ["docs"]);
-            assert.deepEqual(yield* Ref.get(primed), []);
-            assert.deepEqual(yield* Ref.get(forgotten), []);
-          }),
-      });
-
-      // A plugin's servers reach agents only through the hub, even without code mode.
-      yield* scenario({
-        supportsCodeMode: false,
         plugin: true,
         steps: ({ open, primed }) =>
           Effect.gen(function* () {
             const threadId = ThreadId.make("thread-provider-session-manager-plugin");
             const opened = yield* open(threadId);
-            assert.isFalse(opened.codeMode);
-            assert.deepEqual(opened.servers, ["docs"]);
+            assert.isTrue(opened.codeMode);
+            assert.deepEqual(opened.servers, []);
             const [hub] = yield* Ref.get(primed);
-            assert.deepEqual([hub?.threadId, hub?.servers], [threadId, ["plugin_kit_files"]]);
+            assert.deepEqual(
+              [hub?.threadId, hub?.servers],
+              [threadId, ["docs", "plugin_kit_files"]],
+            );
             assert.deepEqual(
               (yield* hub!.current!).map((server) => server.name),
-              ["plugin_kit_files"],
+              ["docs", "plugin_kit_files"],
             );
           }),
       });
@@ -4022,11 +3986,11 @@ it.effect(
 );
 
 it.effect(
-  "ProviderSessionManagerV2 puts browser use in a code-mode credential and swaps it in place elsewhere",
+  "ProviderSessionManagerV2 puts browser use in the credential and re-issues when it changes",
   () =>
     Effect.gen(function* () {
       // An agent-owned Chrome by default, so turning browser use off leaves preview-driver as is.
-      const run = (codeMode: boolean, target: AgentBrowserUseTarget = "isolated") =>
+      const run = (target: AgentBrowserUseTarget = "isolated") =>
         Effect.gen(function* () {
           const state = yield* Ref.make(emptyState);
           const threadId = ThreadId.make("thread-provider-session-manager-code-mode-browser");
@@ -4061,7 +4025,6 @@ it.effect(
                 credential: config.providerSessionId,
                 browserUse: scope?.capabilities.has("browser-use") === true,
                 previewDriver: scope?.capabilities.has("preview-driver") === true,
-                driver: config.browserMcpServer?.args[1],
                 target: config.browserUse?.target,
               };
             });
@@ -4077,14 +4040,9 @@ it.effect(
                 layerTest({
                   state,
                   idleTimeoutMs: 24 * 60 * 60 * 1_000,
-                  capabilities: {
-                    ...CodexCapabilities,
-                    tools: { ...CodexCapabilities.tools, supportsCodeMode: codeMode },
-                  },
+                  capabilities: CodexCapabilities,
                   browserUseServiceLayer: Layer.mock(BrowserUseService.BrowserUseService)({
                     ready: Effect.succeed(true),
-                    mcpServer: ({ target }) =>
-                      Effect.succeedSome({ command: "/tools/obu", args: ["mcp", target], env: {} }),
                   }),
                   serverSettingsLayer: settingsLayer,
                 }),
@@ -4095,12 +4053,11 @@ it.effect(
           );
         });
 
-      const code = yield* run(true);
+      const code = yield* run();
       const { credential: _on, ...onFields } = code.on;
       assert.deepEqual(onFields, {
         browserUse: true,
         previewDriver: false,
-        driver: undefined,
         target: "isolated",
       });
       // Off re-issues, so run_code's browser ops leave with the credential; on brings them back.
@@ -4109,50 +4066,17 @@ it.effect(
       assert.deepEqual(offFields, {
         browserUse: false,
         previewDriver: false,
-        driver: undefined,
         target: undefined,
       });
       assert.notEqual(code.back.credential, offCredential);
       assert.isTrue(code.back.browserUse);
       // On the panel target the page tools stay withheld: the panel is still driven.
-      const { credential: _panel, ...panelFields } = (yield* run(true, "panel")).on;
+      const { credential: _panel, ...panelFields } = (yield* run("panel")).on;
       assert.deepEqual(panelFields, {
         browserUse: true,
         previewDriver: true,
-        driver: undefined,
         target: "panel",
       });
-
-      const plain = yield* run(false);
-      assert.deepEqual(
-        [plain.on, plain.off, plain.back].map(({ credential, ...fields }) => ({
-          same: credential === plain.on.credential,
-          ...fields,
-        })),
-        [
-          {
-            same: true,
-            browserUse: false,
-            previewDriver: false,
-            driver: "isolated",
-            target: undefined,
-          },
-          {
-            same: true,
-            browserUse: false,
-            previewDriver: false,
-            driver: undefined,
-            target: undefined,
-          },
-          {
-            same: true,
-            browserUse: false,
-            previewDriver: false,
-            driver: "isolated",
-            target: undefined,
-          },
-        ],
-      );
     }),
 );
 
@@ -4160,7 +4084,7 @@ it.effect(
   "ProviderSessionManagerV2 drives desktops through computer.* in code mode only where roles are final",
   () =>
     Effect.gen(function* () {
-      const run = (codeMode: boolean, platform: NodeJS.Platform) =>
+      const run = (platform: NodeJS.Platform) =>
         Effect.gen(function* () {
           const state = yield* Ref.make(emptyState);
           const threadId = ThreadId.make("thread-provider-session-manager-code-mode-computer");
@@ -4205,10 +4129,7 @@ it.effect(
                 layerTest({
                   state,
                   idleTimeoutMs: 24 * 60 * 60 * 1_000,
-                  capabilities: {
-                    ...CodexCapabilities,
-                    tools: { ...CodexCapabilities.tools, supportsCodeMode: codeMode },
-                  },
+                  capabilities: CodexCapabilities,
                   computerServiceLayer: Layer.mock(ComputerService.ComputerService)({
                     mcpServer: Effect.succeedSome(TEST_COMPUTER_MCP_SERVER),
                   }),
@@ -4222,8 +4143,8 @@ it.effect(
         });
       const fields = ({ credential: _, ...rest }: { readonly credential: string }) => rest;
 
-      // macOS's table is final: the grant replaces the direct server and masks a user's namesake.
-      const mac = yield* run(true, "darwin");
+      // macOS's table is final: the grant replaces the direct server.
+      const mac = yield* run("darwin");
       assert.deepEqual(fields(mac.on), {
         computer: true,
         server: undefined,
@@ -4236,12 +4157,8 @@ it.effect(
       });
 
       // Provisional tables keep the direct server, and the server swaps in place as before.
-      for (const [codeMode, platform] of [
-        [true, "linux"],
-        [true, "win32"],
-        [false, "darwin"],
-      ] as const) {
-        const { on, off } = yield* run(codeMode, platform);
+      for (const platform of ["linux", "win32"] as const) {
+        const { on, off } = yield* run(platform);
         assert.strictEqual(off.credential, on.credential, platform);
         assert.deepEqual(
           [fields(on), fields(off)],
@@ -4249,7 +4166,7 @@ it.effect(
             { computer: false, server: TEST_COMPUTER_MCP_SERVER.command },
             { computer: false, server: undefined },
           ],
-          `${platform} code mode ${codeMode}`,
+          platform,
         );
       }
     }),
@@ -8794,8 +8711,8 @@ it.effect(
           browserUse,
         }).pipe(
           Effect.map((config) => ({
-            // Scripts' `browser.*` drive it; the stdio server only outside code mode.
-            driver: config?.browserMcpServer?.args[1] ?? config?.browserUse?.target,
+            // Scripts' `browser.*` drive it.
+            driver: config?.browserUse?.target,
             drivesPanel: config?.capabilities?.has("preview-driver"),
           })),
         );
