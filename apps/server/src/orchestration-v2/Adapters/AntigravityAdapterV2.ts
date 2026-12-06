@@ -29,6 +29,7 @@ import * as ProviderHost from "@onicode/provider-core/server/ProviderHost";
 import { makeProviderFailure } from "@onicode/provider-core/server/failure";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@onicode/provider-core/server/runtimeInstructions";
 import type { AntigravityAuth } from "../../provider/AntigravityAuth.ts";
+import * as FeatureMetrics from "../../observability/FeatureMetrics.ts";
 import type * as AcpSessionRuntime from "@onicode/provider-acp/server/AcpSessionRuntime";
 import {
   pushHooksNamed,
@@ -101,7 +102,6 @@ import {
   makeAcpAdapterV2,
   type AcpAdapterV2Flavor,
   type AcpAdapterV2RuntimeInput,
-  type AcpOnicodeDelivery,
   type OnicodePermissionDecision,
 } from "@onicode/provider-acp/server/adapter";
 import { sessionPluginViews, syncAntigravityPlugins } from "../../plugins/PluginViews.ts";
@@ -413,33 +413,46 @@ export function makeAntigravityAcpAdapterFlavor(
       })
       .pipe(
         Effect.catch((error) =>
-          Effect.logWarning("Onicode's skills could not be prepared for Antigravity", {
+          Effect.logError(`${error._tag}: Onicode's skills could not be prepared for Antigravity`, {
             threadId,
-            message: error.message,
+            error,
           }).pipe(Effect.as(undefined)),
         ),
       );
     return view === undefined ? [] : [view.directory];
   });
   // A runtime without a thread credential (a helper or probe) gets no code-mode index.
+  const buildSessionSystemPromptAppend = Effect.fnUntraced(function* (
+    input: AcpAdapterV2RuntimeInput,
+  ) {
+    const codeModeThread = options.codeModeThread;
+    if (codeModeThread === undefined || input.mcpCapabilities?.has("code-mode") !== true) {
+      return PULL_REQUEST_LINKING_INSTRUCTIONS;
+    }
+    const dirs = yield* codeModeThread(input.threadId).pipe(
+      Effect.tapError((error) =>
+        Effect.logError(
+          `OniError ${error.code}: code mode's directories could not be made for Antigravity`,
+          {
+            threadId: input.threadId,
+            error,
+          },
+        ),
+      ),
+      Effect.option,
+    );
+    return Option.isNone(dirs)
+      ? PULL_REQUEST_LINKING_INSTRUCTIONS
+      : antigravityCodeModeSystemPrompt(dirs.value.index);
+  });
   const sessionSystemPromptAppend = Effect.fn("AntigravityAdapterV2.sessionSystemPromptAppend")(
     function* (input: AcpAdapterV2RuntimeInput) {
-      const codeModeThread = options.codeModeThread;
-      if (codeModeThread === undefined || input.mcpCapabilities?.has("code-mode") !== true) {
-        return PULL_REQUEST_LINKING_INSTRUCTIONS;
-      }
-      const dirs = yield* codeModeThread(input.threadId).pipe(
-        Effect.tapError((error) =>
-          Effect.logWarning("Code mode's directories could not be made for Antigravity", {
-            threadId: input.threadId,
-            message: error.message,
-          }),
-        ),
-        Effect.option,
-      );
-      return Option.isNone(dirs)
-        ? PULL_REQUEST_LINKING_INSTRUCTIONS
-        : antigravityCodeModeSystemPrompt(dirs.value.index);
+      const append = yield* buildSessionSystemPromptAppend(input);
+      yield* FeatureMetrics.sample(FeatureMetrics.contextBytes, FeatureMetrics.utf8Bytes(append), {
+        provider: "antigravity",
+        part: "system_append",
+      });
+      return append;
     },
   );
   const makeRuntime = Effect.fn("AntigravityAdapterV2.makeRuntime")(

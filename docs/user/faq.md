@@ -59,9 +59,9 @@ No. Onicode is a serious developer tool. Locally runnable models are not capable
 
 ## Does my code go to Onicode servers?
 
-No. There are no Onicode servers. Your code and prompts go from your machine to your provider (Anthropic, OpenAI, etc.), and your devices reach your machine over your own network or Tailscale. Apart from the error reports below, Onicode sends no usage data anywhere.
+No. There are no Onicode servers. Your code and prompts go from your machine to your provider (Anthropic, OpenAI, etc.), and your devices reach your machine over your own network or Tailscale. Apart from the error reports and anonymous usage counts below, Onicode sends no usage data anywhere.
 
-Some release builds send error reports to their publisher: crashes, errors, a sample of performance traces, a replay of the screen around an error with all text, media and links masked, and a count of app sessions so crash rates can be measured. Reports leave out log details, URL queries and your home folder path, but an error message or a desktop crash dump can still hold a fragment of what the app was working on. Turn them off for the desktop app and for each environment's server in **Settings → Diagnostics → Error reports**, or on mobile in **Settings → About → Diagnostics**, then restart. Builds from source send nothing.
+Some release builds send error reports to their publisher: crashes, errors, a sample of performance traces, a replay of the screen around an error with all text, media and links masked, and a count of app sessions so crash rates can be measured. Reports leave out log details, URL queries and your home folder path, but an error message or a desktop crash dump can still hold a fragment of what the app was working on. With error reports on, a server also sends anonymous counts of how its agent features are used, such as how agents' scripts end and how long they take, how often approvals are answered, and how much text Onicode adds to a turn, so its publisher can see what works. These counts carry only fixed categories, such as the provider kind or an outcome, and never names, paths, text or ids. Turn them off for the desktop app and for each environment's server in **Settings → Diagnostics → Error reports**, or on mobile in **Settings → About → Diagnostics**, then restart. Builds from source send nothing.
 
 ## How do I report a bug?
 

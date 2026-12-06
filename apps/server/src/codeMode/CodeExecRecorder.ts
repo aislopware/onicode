@@ -225,9 +225,7 @@ const make = Effect.gen(function* () {
     (execId: ExecId) =>
     <E>(effect: Effect.Effect<void, E>) =>
       effect.pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("code exec record failed", { execId, cause }),
-        ),
+        Effect.catchCause((cause) => Effect.logError("code exec record failed", { execId, cause })),
       );
 
   const activeOutput = (recorded: Recorded) => ({
@@ -254,7 +252,7 @@ const make = Effect.gen(function* () {
     yield* dispatch(recorded, { status: recorded.status, output: activeOutput(recorded) }).pipe(
       Effect.catchCause((cause) =>
         Effect.sync(() => execs.delete(input.execId)).pipe(
-          Effect.andThen(Effect.logWarning("code exec item could not be created", { cause })),
+          Effect.andThen(Effect.logError("code exec item could not be created", { cause })),
           Effect.andThen(
             Effect.fail(
               oniError("internal", "The script's item could not be recorded, so it was stopped.", {
@@ -315,7 +313,7 @@ const make = Effect.gen(function* () {
         resolveAttachmentPathById({ attachmentsDir: config.attachmentsDir, attachmentId }),
     }).pipe(
       Effect.catchCause((cause) =>
-        Effect.logWarning("code exec wake could not be built", { execId, cause }).pipe(
+        Effect.logError("code exec wake could not be built", { execId, cause }).pipe(
           Effect.as({
             text: `Background script exec:${execId} ${end.status === "completed" ? "finished" : "failed"}; its result could not be saved.`,
             attachments: [],

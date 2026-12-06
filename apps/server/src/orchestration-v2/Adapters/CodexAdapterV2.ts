@@ -1,5 +1,6 @@
 import { pipe } from "effect/Function";
 import * as DocumentText from "../../provider/DocumentText.ts";
+import * as FeatureMetrics from "../../observability/FeatureMetrics.ts";
 import { brokenRuntimeError } from "../../provider/providerCompatibility.ts";
 import {
   revertCodexThread,
@@ -126,6 +127,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
 import { codexSkillRoots } from "../../skills/providerSkills.ts";
+import { skillCatalogBytes } from "../../skills/skillTelemetry.ts";
 import * as SkillStore from "../../skills/SkillStore.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
@@ -1077,6 +1079,16 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
       Object.keys(appContext).length === 0
         ? undefined
         : { ...oniContext, ...workspaceContext, ...appContext };
+    const onicodeContextBytes = Object.values({ ...oniContext, ...workspaceContext }).reduce(
+      (total, entry) => total + FeatureMetrics.utf8Bytes(entry.value),
+      0,
+    );
+    if (onicodeContextBytes > 0) {
+      yield* FeatureMetrics.sample(FeatureMetrics.contextBytes, onicodeContextBytes, {
+        provider: "codex",
+        part: "system_append",
+      });
+    }
     return yield* decodeCodexTurnStartParams({
       threadId: input.nativeThreadId,
       input: input.codexInput,
@@ -2622,6 +2634,17 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           skillStore === undefined
             ? Effect.void
             : skillStore.list.pipe(
+                Effect.tap((skills) =>
+                  FeatureMetrics.sample(
+                    FeatureMetrics.contextBytes,
+                    skillCatalogBytes(
+                      skills.filter(
+                        (skill) => skill.nativeTo?.some((driver) => driver === "codex") !== true,
+                      ),
+                    ),
+                    { provider: "codex", part: "skills_catalog" },
+                  ),
+                ),
                 Effect.flatMap((skills) =>
                   client.request("skills/extraRoots/set", { extraRoots: codexSkillRoots(skills) }),
                 ),

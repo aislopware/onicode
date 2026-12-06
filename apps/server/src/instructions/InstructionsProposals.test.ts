@@ -1,10 +1,11 @@
 import { assert, it } from "@effect/vitest";
-import { type ProviderApprovalDecision, RunId, ThreadId } from "@onicode/contracts";
+import { ProjectId, type ProviderApprovalDecision, RunId, ThreadId } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 
 import { type HubConfirmation, HubApprovalRegistry } from "../codeMode/HubApprovalRegistry.ts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as AgentInstructions from "../persistence/AgentInstructions.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -62,6 +63,22 @@ const propose = (text: string, reason?: string) =>
     proposals.propose({ threadId, runId, scope: environment, text, reason }),
   );
 
+/** The `instructions.proposal` outcomes `effect` counted, and its exit. */
+const proposalOutcomes = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const outcomes: Array<unknown> = [];
+    const exit = yield* effect.pipe(
+      Effect.exit,
+      Effect.provideService(FeatureMetrics.FeatureMetricSink, {
+        count: (name, _value, { attributes }) => {
+          if (name === "instructions.proposal") outcomes.push(attributes.outcome);
+        },
+        distribution: () => {},
+      }),
+    );
+    return { outcomes, exit };
+  });
+
 const savedText = InstructionsService.InstructionsService.use((service) =>
   service.read({}).pipe(Effect.map((read) => read.environment.text)),
 );
@@ -95,7 +112,9 @@ it.effect.each([
 ] as const)("$case leaves the text alone", ({ decide, status }) =>
   withAnswers(decide, () =>
     Effect.gen(function* () {
-      assert.strictEqual((yield* propose("Use pnpm.")).status, status);
+      const { outcomes, exit } = yield* proposalOutcomes(propose("Use pnpm."));
+      assert.strictEqual(exit._tag === "Success" ? exit.value.status : undefined, status);
+      assert.deepEqual(outcomes, ["asked", status]);
       assert.strictEqual(yield* savedText, "");
     }),
   ),
@@ -115,11 +134,23 @@ it.effect("an edit while the card is open wins over the approval", () =>
   ),
 );
 
-it.effect("the same text asks nothing", () =>
+it.effect("the same text asks nothing; a missing project counts as failed", () =>
   withAnswers("accept", (cards) =>
     Effect.gen(function* () {
       assert.strictEqual((yield* propose("")).status, "unchanged");
       assert.deepEqual(yield* Ref.get(cards), []);
+      const missing = yield* proposalOutcomes(
+        InstructionsProposals.InstructionsProposals.use((proposals) =>
+          proposals.propose({
+            threadId,
+            runId,
+            scope: { type: "project", projectId: ProjectId.make("project:gone") },
+            text: "Use pnpm.",
+          }),
+        ),
+      );
+      assert.strictEqual(missing.exit._tag, "Failure");
+      assert.deepEqual(missing.outcomes, ["failed"]);
     }),
   ),
 );

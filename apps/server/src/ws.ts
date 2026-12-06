@@ -2998,7 +2998,7 @@ export const layerWsRpc = (
         [WS_METHODS.toolsAgentMcpServers]: () => agentMcpServers.list,
         [WS_METHODS.toolsRepositoryMcpServers]: (input) =>
           repositoryMcp(input.projectId).pipe(
-            Effect.flatMap(({ service, root }) => service.list(input.projectId, root)),
+            Effect.flatMap(({ service, root }) => service.list(input.projectId, root, "user")),
           ),
         [WS_METHODS.toolsRepositoryMcpServerTrust]: (input) =>
           repositoryMcp(input.projectId).pipe(

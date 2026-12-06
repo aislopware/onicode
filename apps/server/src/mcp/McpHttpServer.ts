@@ -122,6 +122,8 @@ import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolki
 import { IsPublicRequest } from "../publicAccess/publicRequest.ts";
 import { MCP_HTTP_PATH } from "../httpCors.ts";
 import { routineSpan } from "@onicode/shared/observability";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
+import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
 
 /**
  * Points an outside agent at the OAuth sign-in (RFC 9728), on whichever host it called. Launched
@@ -258,6 +260,44 @@ const bridgeListing = Effect.fnUntraced(function* (
     : undefined;
 });
 
+/** A thread's `tools/list` request, whose answer is the tool list its agent carries every turn. */
+const isThreadToolListing = Effect.fnUntraced(function* (
+  request: HttpServerRequest.HttpServerRequest,
+  scope: McpInvocationContext.McpInvocationScope,
+) {
+  if (scope.thread === undefined || request.method !== "POST") return false;
+  const message = yield* Effect.orElseSucceed(request.json, () => undefined);
+  return Predicate.isReadonlyObject(message) && message.method === "tools/list";
+});
+
+/** Counts the bytes of a tool list as the client receives them, JSON or SSE. */
+const measureToolList = (
+  response: HttpServerResponse.HttpServerResponse,
+  record: (bytes: number) => Effect.Effect<void>,
+): Effect.Effect<HttpServerResponse.HttpServerResponse> => {
+  const body = response.body;
+  if (body._tag === "Uint8Array") return record(body.body.byteLength).pipe(Effect.as(response));
+  if (body._tag !== "Stream") return Effect.succeed(response);
+  let bytes = 0;
+  return Effect.succeed(
+    HttpServerResponse.setBody(
+      response,
+      HttpBody.stream(
+        body.stream.pipe(
+          Stream.tap((chunk) =>
+            Effect.sync(() => {
+              bytes += chunk.byteLength;
+            }),
+          ),
+          Stream.onEnd(Effect.suspend(() => record(bytes))),
+        ),
+        body.contentType,
+        body.contentLength,
+      ),
+    ),
+  );
+};
+
 const decodeModeLimit = Schema.decodeUnknownOption(
   Schema.Struct({ runtimeMode: RuntimeMode, interactionMode: ProviderInteractionMode }),
 );
@@ -332,6 +372,7 @@ const FORGE_LOOKUP_WAIT = Duration.seconds(1);
 
 const makeMcpAuthMiddleware = Effect.gen(function* () {
   const registry = yield* McpSessionRegistry.McpSessionRegistry;
+  const providers = yield* Effect.serviceOption(ProviderInstanceRegistry);
   const clients = yield* Effect.serviceOption(McpClientAuthenticator);
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const runtimeModeCeiling = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
@@ -476,6 +517,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     if (yield* isUndefinedNotification(request)) return HttpServerResponse.empty({ status: 202 });
     const linkExpiresAt = admitted.client?.linkExpiresAt;
     const listing = yield* bridgeListing(request, admitted);
+    const toolListing = yield* isThreadToolListing(request, admitted);
     const response = yield* httpEffect.pipe(
       Effect.provideService(McpInvocationContext.McpInvocationContext, admitted),
       Effect.map(normalizeMcpHttpResponse),
@@ -494,7 +536,16 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     if (listing !== undefined && Option.isSome(readiness) && isSuccessStatus(response.status)) {
       yield* readiness.value.markListed(listing.threadId, listing.generation);
     }
-    return response;
+    if (!toolListing || admitted.thread === undefined || !isSuccessStatus(response.status)) {
+      return response;
+    }
+    const instance = Option.isSome(providers)
+      ? yield* providers.value.getInstance(admitted.thread.providerInstanceId)
+      : undefined;
+    const provider = FeatureMetrics.providerKind(instance?.driverKind);
+    return yield* measureToolList(response, (bytes) =>
+      FeatureMetrics.sample(FeatureMetrics.contextBytes, bytes, { provider, part: "tool_list" }),
+    );
   }) satisfies McpAuthMiddleware;
 }).pipe(Effect.withSpan("McpHttpServer.makeAuthMiddleware"));
 

@@ -21,6 +21,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { pushHooksQuestion } from "../mcp/toolkits/pullRequests/pushTarget.ts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import { CODE_MODE_OP_CATALOGUE } from "./codeModeCatalogue.ts";
 import type { CodeModeProvider } from "./CodeModeContext.ts";
 import { canonicalJson, runCodeInputDigest, runCodeSha256, sha256Hex } from "./codeModeHash.ts";
@@ -89,6 +90,8 @@ export interface BoundaryInput {
   /** The entry's own preparation; the boundary prepares when absent. */
   readonly prepared?: PreparedRun | undefined;
   readonly provider: CodeModeProvider;
+  /** The thread's provider driver, for metrics; tier 2 has no `provider` of its own. */
+  readonly driverKind?: string | undefined;
   readonly input: RunCodeInput;
   readonly policy: Pick<
     ProviderAdapterV2RuntimePolicy,
@@ -342,6 +345,23 @@ const serverAllowOption = (servers: ReadonlyArray<string>): ProviderApprovalOpti
   label: `Allow ${servers.join(", ")} in this thread`,
 });
 
+const DISPOSITION_OF = {
+  Allow: "allow",
+  Ask: "ask",
+  Deny: "deny",
+  Reject: "reject",
+} as const satisfies Record<BoundaryDecision["_tag"], string>;
+
+const metricProvider = (input: Pick<BoundaryInput, "provider" | "driverKind">) =>
+  FeatureMetrics.providerKind(
+    input.driverKind ??
+      (input.provider === "claude"
+        ? "claudeAgent"
+        : input.provider === "antigravity"
+          ? "antigravity"
+          : undefined),
+  );
+
 export class CodeModeBoundary extends Context.Service<
   CodeModeBoundary,
   {
@@ -513,7 +533,7 @@ const make = Effect.gen(function* () {
       .add(threadId, servers)
       .pipe(
         Effect.catch((error) =>
-          Effect.logWarning("code mode could not save a server allow", { error: error.message }),
+          Effect.logError(`code mode could not save a server allow: ${error._tag}`, { error }),
         ),
       );
   });
@@ -563,87 +583,99 @@ const make = Effect.gen(function* () {
     return { scan: scanned, hydration, resolution, built, inputDigest } satisfies PreparedRun;
   });
 
-  const decide = Effect.fn("CodeMode.decide")(function* (input: BoundaryInput) {
-    const prepared =
-      input.prepared === undefined
-        ? yield* prepare(input.threadId, input.input).pipe(Effect.result)
-        : ({ _tag: "Success", success: input.prepared } as const);
-    const inputDigest =
-      prepared._tag === "Success" ? prepared.success.inputDigest : runCodeInputDigest(input.input);
-    const codeSha256 = runCodeSha256(input.input);
-    const script = input.input.code;
-    const background = input.input.background === true ? { background: true as const } : {};
-    const reject = (error: OniError): BoundaryDecision => ({
-      _tag: "Reject",
-      script,
-      ...background,
-      entries: [],
-      inputDigest,
-      codeSha256,
-      manifestDigest: "",
-      error,
-    });
-    if (prepared._tag === "Failure") return reject(prepared.failure);
-    const analysed = yield* analyser
-      .analyse(input.input.code, preparedAnalysis(prepared.success.built))
-      .pipe(Effect.result);
-    if (analysed._tag === "Failure") return reject(analysed.failure);
-    const expanded = yield* expand(input.threadId, analysed.success).pipe(Effect.result);
-    if (expanded._tag === "Failure") return reject(expanded.failure);
-    const { manifest, ops } = expanded.success;
-    const allowed =
-      Option.isSome(serverAllows) && ops.some((op) => op.server === "upstream")
-        ? yield* serverAllows.value.list(input.threadId)
-        : [];
-    const judged = judge(input, manifest, ops, allowed);
-    const entries = judged.entries.map(({ op, origin, disposition }): CodeModeManifestEntry => {
-      const upstream = op.server === "upstream" ? parseUpstreamOp(op.op) : undefined;
+  const decide = Effect.fn("CodeMode.decide")(
+    function* (input: BoundaryInput) {
+      const prepared =
+        input.prepared === undefined
+          ? yield* prepare(input.threadId, input.input).pipe(Effect.result)
+          : ({ _tag: "Success", success: input.prepared } as const);
+      const inputDigest =
+        prepared._tag === "Success"
+          ? prepared.success.inputDigest
+          : runCodeInputDigest(input.input);
+      const codeSha256 = runCodeSha256(input.input);
+      const script = input.input.code;
+      const background = input.input.background === true ? { background: true as const } : {};
+      const reject = (error: OniError): BoundaryDecision => ({
+        _tag: "Reject",
+        script,
+        ...background,
+        entries: [],
+        inputDigest,
+        codeSha256,
+        manifestDigest: "",
+        error,
+      });
+      if (prepared._tag === "Failure") return reject(prepared.failure);
+      const analysed = yield* analyser
+        .analyse(input.input.code, preparedAnalysis(prepared.success.built))
+        .pipe(Effect.result);
+      if (analysed._tag === "Failure") return reject(analysed.failure);
+      const expanded = yield* expand(input.threadId, analysed.success).pipe(Effect.result);
+      if (expanded._tag === "Failure") return reject(expanded.failure);
+      const { manifest, ops } = expanded.success;
+      const allowed =
+        Option.isSome(serverAllows) && ops.some((op) => op.server === "upstream")
+          ? yield* serverAllows.value.list(input.threadId)
+          : [];
+      const judged = judge(input, manifest, ops, allowed);
+      const entries = judged.entries.map(({ op, origin, disposition }): CodeModeManifestEntry => {
+        const upstream = op.server === "upstream" ? parseUpstreamOp(op.op) : undefined;
+        return {
+          op: op.op,
+          tool: op.tool,
+          access: op.access,
+          // An upstream entry names the user's own server, as the card lists it.
+          ...(upstream !== undefined
+            ? { server: upstream.server }
+            : op.server === "onicode"
+              ? {}
+              : { server: op.server }),
+          ...(origin === undefined ? {} : { origin }),
+          disposition,
+        };
+      });
+      const tag = decisionTag(scriptDisposition(entries));
+      const offerServers = tag === "Ask" ? serverAllowOffer(input, manifest, ops, allowed) : [];
+      const decided = {
+        _tag: tag,
+        script,
+        ...background,
+        ...(judged.taint === undefined ? {} : { taint: judged.taint }),
+        manifest,
+        entries,
+        inputDigest,
+        codeSha256,
+        manifestDigest: expansionDigest(ops),
+        prepared: prepared.success,
+        ...(input.input.from === undefined ? {} : { from: input.input.from }),
+        ops,
+        ...(offerServers.length === 0 ? {} : { offerServers }),
+      } satisfies BoundaryDecision;
+      if (decided._tag === "Deny") return decided;
+      const hooks = yield* scriptPushHooks(pushHooks, {
+        manifest,
+        threadId: input.threadId,
+      }).pipe(Effect.result);
+      if (hooks._tag === "Failure") return reject(hooks.failure);
+      if (Object.keys(hooks.success).length === 0) return decided;
       return {
-        op: op.op,
-        tool: op.tool,
-        access: op.access,
-        // An upstream entry names the user's own server, as the card lists it.
-        ...(upstream !== undefined
-          ? { server: upstream.server }
-          : op.server === "onicode"
-            ? {}
-            : { server: op.server }),
-        ...(origin === undefined ? {} : { origin }),
-        disposition,
-      };
-    });
-    const tag = decisionTag(scriptDisposition(entries));
-    const offerServers = tag === "Ask" ? serverAllowOffer(input, manifest, ops, allowed) : [];
-    const decided = {
-      _tag: tag,
-      script,
-      ...background,
-      ...(judged.taint === undefined ? {} : { taint: judged.taint }),
-      manifest,
-      entries,
-      inputDigest,
-      codeSha256,
-      manifestDigest: expansionDigest(ops),
-      prepared: prepared.success,
-      ...(input.input.from === undefined ? {} : { from: input.input.from }),
-      ops,
-      ...(offerServers.length === 0 ? {} : { offerServers }),
-    } satisfies BoundaryDecision;
-    if (decided._tag === "Deny") return decided;
-    const hooks = yield* scriptPushHooks(pushHooks, {
-      manifest,
-      threadId: input.threadId,
-    }).pipe(Effect.result);
-    if (hooks._tag === "Failure") return reject(hooks.failure);
-    if (Object.keys(hooks.success).length === 0) return decided;
-    return {
-      ...decided,
-      // agy and tier 2 show hooks only on a card, so they make it ask (canon 15).
-      _tag: input.provider !== "claude" && decided._tag === "Allow" ? "Ask" : decided._tag,
-      pushHooksByCwd: mapHooks(hooks.success, (cwdHooks) => cwdHooks.named),
-      pushDigests: mapHooks(hooks.success, (cwdHooks) => cwdHooks.digest),
-    } satisfies BoundaryDecision;
-  });
+        ...decided,
+        // agy and tier 2 show hooks only on a card, so they make it ask (canon 15).
+        _tag: input.provider !== "claude" && decided._tag === "Allow" ? "Ask" : decided._tag,
+        pushHooksByCwd: mapHooks(hooks.success, (cwdHooks) => cwdHooks.named),
+        pushDigests: mapHooks(hooks.success, (cwdHooks) => cwdHooks.digest),
+      } satisfies BoundaryDecision;
+    },
+    (effect, input) =>
+      Effect.tap(effect, (decision) =>
+        FeatureMetrics.count(FeatureMetrics.codeModeDispositions, {
+          provider: metricProvider(input),
+          runtimeMode: input.policy.runtimeMode,
+          disposition: DISPOSITION_OF[decision._tag],
+        }),
+      ),
+  );
 
   const card = (decision: BoundaryDecision): OnicodeApprovalCard => {
     const script = decision.script;

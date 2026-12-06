@@ -12,6 +12,7 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import { TestClock } from "effect/testing";
 
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as AgentInstructions from "../persistence/AgentInstructions.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -61,8 +62,18 @@ const seedRun = (input: {
 
 const providerThread = {
   id: ProviderThreadId.make("provider-thread:main"),
+  driver: "claudeAgent",
   nativeThreadRef: { nativeId: "native-1" },
 } as OrchestrationV2ProviderThread;
+
+const recordingSink = () => {
+  const sent: Array<{ readonly name: string; readonly attributes: object }> = [];
+  const api: FeatureMetrics.SentryMetricsApi = {
+    count: (name, _value, { attributes }) => sent.push({ name, attributes }),
+    distribution: (name, _value, { attributes }) => sent.push({ name, attributes }),
+  };
+  return { api, sent };
+};
 
 layer("InstructionsService", (it) => {
   it.effect("saves, reads, trims and removes each scope; a stale save conflicts", () =>
@@ -164,7 +175,11 @@ layer("InstructionsService", (it) => {
       const service = yield* InstructionsService.InstructionsService;
       const sql = yield* SqlClient.SqlClient;
       yield* service.write({ scope: { type: "environment" }, text: "Use pnpm." });
-      const plan = () => service.planDelivery({ projectId: null, providerThread });
+      const metrics = recordingSink();
+      const plan = () =>
+        service
+          .planDelivery({ projectId: null, providerThread })
+          .pipe(Effect.provideService(FeatureMetrics.FeatureMetricSink, metrics.api));
 
       const first = yield* plan();
       assert.strictEqual(first.plan.type, "send");
@@ -178,6 +193,24 @@ layer("InstructionsService", (it) => {
         hash: first.plan.type === "send" ? first.plan.hash : "",
       });
       assert.strictEqual((yield* plan()).plan.type, "none");
+      yield* sql`ALTER TABLE agent_instruction_deliveries RENAME TO deliveries_away`;
+      yield* Effect.flip(plan());
+      yield* sql`ALTER TABLE deliveries_away RENAME TO agent_instruction_deliveries`;
+      assert.deepStrictEqual(metrics.sent, [
+        {
+          name: "instructions.delivery",
+          attributes: { provider: "claudeAgent", outcome: "sent", oversize: false },
+        },
+        { name: "context.bytes", attributes: { provider: "claudeAgent", part: "instructions" } },
+        {
+          name: "instructions.delivery",
+          attributes: { provider: "claudeAgent", outcome: "unchanged", oversize: false },
+        },
+        {
+          name: "instructions.delivery",
+          attributes: { provider: "claudeAgent", outcome: "failed" },
+        },
+      ]);
 
       // A compaction in a later run drops the block from context.
       yield* seedRun({ runId: "run:2", ordinal: 2 });

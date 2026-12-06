@@ -1,3 +1,4 @@
+import * as FeatureMetrics from "../../observability/FeatureMetrics.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import {
   compactDynamicToolOutput,
@@ -208,6 +209,7 @@ import * as CodeModeDirs from "../../codeMode/CodeModeDirs.ts";
 import * as SkillDelivery from "../../skills/SkillDelivery.ts";
 import { claudeSkillListingFraction } from "../../skills/SkillDelivery.ts";
 import * as HubExecControl from "../../codeMode/HubExecControl.ts";
+import { scriptCardAnswered, scriptCardAsked } from "../../codeMode/scriptCardMetrics.ts";
 import * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
 import {
   CLAUDE_CODE_MODE_ALLOWED_TOOLS,
@@ -2927,6 +2929,23 @@ const subagentStartContext =
     );
   };
 
+/** What Onicode appends to Claude Code's system prompt, before the user's own append text. */
+const claudeOnicodeSystemAppend = (input: {
+  readonly cwd: string | null;
+  readonly workspace?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["workspace"];
+  readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
+}): string =>
+  buildRuntimeInstructions({
+    harness: "Claude Code",
+    runtimePolicy: { cwd: input.cwd, workspace: input.workspace },
+    codeMode: input.mcpServers?.[CLAUDE_ONI_MCP_SERVER] !== undefined,
+  }) +
+  (input.mcpServers?.[CLAUDE_ONI_MCP_SERVER] === undefined
+    ? ""
+    : ONICODE_CODE_MODE_ORCHESTRATION_INSTRUCTIONS +
+      CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
+      CLAUDE_SEND_TO_USER_INSTRUCTIONS);
+
 export function makeClaudeQueryOptions(input: {
   readonly modelSelection: ModelSelection;
   readonly modelCatalog?: ClaudeModelCatalog;
@@ -3137,19 +3156,7 @@ export function makeClaudeQueryOptions(input: {
     systemPrompt: {
       type: "preset" as const,
       preset: "claude_code" as const,
-      append: [
-        buildRuntimeInstructions({
-          harness: "Claude Code",
-          runtimePolicy: { cwd: input.cwd, workspace: input.workspace },
-          codeMode: input.mcpServers?.[CLAUDE_ONI_MCP_SERVER] !== undefined,
-        }) +
-          (input.mcpServers?.[CLAUDE_ONI_MCP_SERVER] === undefined
-            ? ""
-            : ONICODE_CODE_MODE_ORCHESTRATION_INSTRUCTIONS +
-              CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
-              CLAUDE_SEND_TO_USER_INSTRUCTIONS),
-        ...launchAppendSystemPrompt,
-      ].join("\n\n"),
+      append: [claudeOnicodeSystemAppend(input), ...launchAppendSystemPrompt].join("\n\n"),
     },
     ...(input.subagentUserInstructions !== undefined ||
     input.onStop !== undefined ||
@@ -14832,6 +14839,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
           }
           const card = codeMode.boundary.card(verdict.decision);
+          const cardAskedAt = yield* scriptCardAsked("claudeAgent");
           const artifacts = yield* buildApprovalRequestArtifacts({
             context,
             nativeItemId: toolUseID,
@@ -14846,6 +14854,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             artifacts,
             "permission",
             callbackOptions.signal,
+          );
+          yield* scriptCardAnswered(
+            "claudeAgent",
+            cardAskedAt,
+            callbackOptions.signal.aborted || resolved.decision === "cancel"
+              ? "cancelled"
+              : resolved.decision === "acceptForSession" && card.extraOptions !== undefined
+                ? "approved_session"
+                : resolved.decision === "accept" || resolved.decision === "acceptForSession"
+                  ? "approved"
+                  : "declined",
           );
           // run_code never gets a session rule; "this thread" is honoured only where the card offered it.
           const approved =
@@ -15692,10 +15711,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   .claude({ skills, nativeNames: native.map((skill) => skill.name) })
                   .pipe(
                     Effect.tapError((error) =>
-                      Effect.logWarning("Onicode's skills could not be prepared for Claude.", {
-                        threadId: turnInput.threadId,
-                        message: error.message,
-                      }),
+                      Effect.logError(
+                        `${error._tag}: Onicode's skills could not be prepared for Claude`,
+                        { threadId: turnInput.threadId, error },
+                      ),
                     ),
                     Effect.orElseSucceed(() => undefined),
                   );
@@ -16077,6 +16096,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             subagentUserInstructions: () => subagentUserInstructions,
             ...(pluginViews.length === 0 ? {} : { pluginViews }),
           });
+          yield* FeatureMetrics.sample(
+            FeatureMetrics.contextBytes,
+            FeatureMetrics.utf8Bytes(
+              claudeOnicodeSystemAppend({
+                cwd: turnInput.runtimePolicy.cwd,
+                workspace: turnInput.runtimePolicy.workspace,
+                mcpServers: mcpOverrides.mcpServers,
+              }),
+            ),
+            { provider: "claudeAgent", part: "system_append" },
+          );
           const resolvedTurnCwd = yield* fileSystem
             .realPath(turnInput.runtimePolicy.cwd ?? ".")
             .pipe(Effect.orElseSucceed(() => turnInput.runtimePolicy.cwd));

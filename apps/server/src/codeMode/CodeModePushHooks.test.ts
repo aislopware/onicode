@@ -20,6 +20,7 @@ import { runCodeInputDigest, runCodeSha256 } from "./codeModeHash.ts";
 import * as CodeModePushHooks from "./CodeModePushHooks.ts";
 import { testStateLayer, testThreadId } from "./codeModeTestkit.ts";
 import type { CodeModeDirs } from "./CodeModeDirs.ts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as HubExecControl from "./HubExecControl.ts";
 
 const OWN = "/workspace/repo";
@@ -233,6 +234,13 @@ describe("CodeModePushHooks", () => {
           // Accepting agy's card writes the digest; the request never elicits.
           const boundary = yield* CodeModeBoundary.CodeModeBoundary;
           const grants = yield* CodeModeGrants.CodeModeGrants;
+          const cards: Array<{ readonly name: string; readonly outcome: unknown }> = [];
+          const sink: FeatureMetrics.SentryMetricsApi = {
+            count: (name, _value, { attributes }) =>
+              name === "code_mode.approval" && cards.push({ name, outcome: attributes.outcome }),
+            distribution: (name, _value, { attributes }) =>
+              cards.push({ name, outcome: attributes.outcome }),
+          };
           const permission = yield* antigravityRunCodePermission(
             { boundary, grants, liveSessionMode: () => Effect.succeed("auto-accept-edits") },
             {
@@ -249,11 +257,18 @@ describe("CodeModePushHooks", () => {
                 },
               },
             },
-          );
+          ).pipe(Effect.provideService(FeatureMetrics.FeatureMetricSink, sink));
           assert.strictEqual(permission._tag, "Ask");
           if (permission._tag !== "Ask") return;
           assert.deepStrictEqual(permission.card.pushHooksByCwd, decision.pushHooksByCwd);
-          yield* permission.onDecision(true);
+          yield* permission
+            .onDecision(true)
+            .pipe(Effect.provideService(FeatureMetrics.FeatureMetricSink, sink));
+          assert.deepStrictEqual(cards, [
+            { name: "code_mode.approval", outcome: "asked" },
+            { name: "code_mode.approval", outcome: "approved" },
+            { name: "code_mode.approval.wait", outcome: "approved" },
+          ]);
           const grant = yield* grants.peek({
             threadId: testThreadId,
             codeSha256: runCodeSha256({ code }),

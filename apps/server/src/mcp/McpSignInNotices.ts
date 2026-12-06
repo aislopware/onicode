@@ -4,8 +4,8 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Predicate from "effect/Predicate";
 
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 
@@ -79,15 +79,15 @@ const make = Effect.gen(function* () {
           },
         ],
       });
+      yield* FeatureMetrics.count(FeatureMetrics.mcpSignIns, { stage: "required" });
     },
     (effect, threadId: ThreadId, server: string, _requested?: boolean) =>
       effect.pipe(
         Effect.catch((cause) =>
-          Effect.logWarning("mcp-gateway.sign-in-notice-failed", {
-            threadId,
-            server,
-            cause: Predicate.hasProperty(cause, "_tag") ? cause._tag : "unknown",
-          }),
+          Effect.logError(
+            `An MCP sign-in notice could not be shown: ${FeatureMetrics.errorTagOf(cause)}`,
+            { threadId, server, cause },
+          ),
         ),
       ),
   );

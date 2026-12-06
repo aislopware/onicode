@@ -16906,7 +16906,7 @@
   "bfff22b0e9bec493": "Send error reports from this app",
   "370224c7d31d808c": "Describe a problem and send it to the publisher of this Onicode build with a short screen replay.",
   "7347d6503eaa8178": "Report a bug…",
-  "43a84a8992c08f6c": "Send this server's crashes, errors, and sampled performance traces to the publisher of its Onicode build.",
+  "5a7585cf661d2f68": "Send this server's crashes, errors, sampled performance traces, and anonymous feature usage counts to the publisher of its Onicode build.",
   "df109b0c0b06c0c6": "This server's build of Onicode does not send error reports.",
   "16a02f1df86aba14": "Restart the server to apply.",
   "a9689fc24312a847": "Send error reports from this server",

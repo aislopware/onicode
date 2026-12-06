@@ -6,6 +6,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as RepositoryMcpServers from "./RepositoryMcpServers.ts";
 
@@ -100,8 +101,14 @@ it.effect("a stdio server runs a workspace file only when a path it names resolv
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect("trusting pins the entry; an edited file asks for review; untrusting removes it", () =>
-  Effect.gen(function* () {
+it.effect("trusting pins the entry; an edited file asks for review; untrusting removes it", () => {
+  const recorded: Array<string> = [];
+  const sink: FeatureMetrics.SentryMetricsApi = {
+    count: (name, _value, { attributes }) =>
+      recorded.push(`${name} ${String(attributes.outcome)} ${String(attributes.actor)}`),
+    distribution: () => {},
+  };
+  return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const repository = yield* RepositoryMcpServers.RepositoryMcpServers;
     const settings = yield* ServerSettings.ServerSettingsService;
@@ -112,7 +119,7 @@ it.effect("trusting pins the entry; an edited file asks for review; untrusting r
       docs: { type: "http", url: "https://docs.example.com/mcp" },
       "my server": { command: "npx", args: ["-y", "srv"] },
     });
-    const suggested = yield* repository.list(projectId, root);
+    const suggested = yield* repository.list(projectId, root, "user");
     assert.deepEqual(
       suggested.servers.map(({ name, savedAs, state }) => ({ name, savedAs, state })),
       [
@@ -127,7 +134,7 @@ it.effect("trusting pins the entry; an edited file asks for review; untrusting r
       .trust({ projectId, name: "docs", sha256: "0".repeat(64) }, root)
       .pipe(Effect.flip);
     assert.isTrue(stale.changed);
-    yield* repository.trust({ projectId, name: "docs", sha256: docs.sha256 }, root);
+    yield* repository.trust({ projectId, name: "docs", sha256: docs.sha256 }, root, "agent");
     const saved = (yield* settings.getSettings).projectSettingsOverrides[projectId]?.mcpServers;
     assert.deepEqual(saved?.docs, {
       enabled: true,
@@ -152,5 +159,15 @@ it.effect("trusting pins the entry; an edited file asks for review; untrusting r
       (yield* settings.getSettings).projectSettingsOverrides[projectId]?.mcpServers?.docs,
     );
     assert.equal((yield* repository.list(projectId, root)).servers[0]?.state, "suggested");
-  }).pipe(Effect.scoped, Effect.provide(layer)),
-);
+    assert.deepEqual(recorded, [
+      "mcp_hub.repository_trust shown user",
+      "mcp_hub.repository_trust stale user",
+      "mcp_hub.repository_trust approved agent",
+      "mcp_hub.repository_trust untrusted user",
+    ]);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(layer),
+    Effect.provideService(FeatureMetrics.FeatureMetricSink, sink),
+  );
+});

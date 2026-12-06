@@ -235,7 +235,7 @@ class BlobCodecError extends Schema.TaggedError<BlobCodecError>()("BlobCodecErro
 
 /** Logs the store's own error; the script sees only what failed, never database or file text. */
 const storageFailure = (operation: string) => (cause: unknown) =>
-  Effect.logWarning(`Script state could not be ${operation}`, { cause }).pipe(
+  Effect.logError(`Script state could not be ${operation}`, { cause }).pipe(
     Effect.andThen(Effect.fail(oniError("internal", `Script state could not be ${operation}.`))),
   );
 
@@ -1521,7 +1521,7 @@ const layerWith = (limits?: StateLimits) =>
         Stream.runForEach((stored) =>
           copyFork(stored.event.threadId).pipe(
             Effect.catchCause((cause) =>
-              Effect.logWarning("code-mode state fork copy failed", { cause }),
+              Effect.logError("code-mode state fork copy failed", { cause }),
             ),
           ),
         ),

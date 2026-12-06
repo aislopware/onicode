@@ -39,6 +39,7 @@ import {
   type SkillTreeFile,
 } from "./skillTree.ts";
 import type { LinkedNativeSkill } from "./providerSkills.ts";
+import { recordSkillAction } from "./skillTelemetry.ts";
 
 /** An installed Onicode skill, one a plugin registered, or one linked from a provider's folder. */
 export interface StoredSkill {
@@ -225,7 +226,7 @@ const make = Effect.gen(function* () {
         if (SKILL_SLUG_PATTERN.test(slug) && Option.isSome(entry)) entries.set(slug, entry.value);
       }
     } else if (Option.isSome(raw)) {
-      yield* Effect.logWarning("The skill store manifest is unreadable; rebuilding it.", {
+      yield* Effect.logError("The skill store manifest is unreadable; rebuilding it.", {
         manifest: paths.manifest,
       });
     }
@@ -399,84 +400,87 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const install = Effect.fn("SkillStore.install")(function* (input: {
-    readonly token: string;
-    readonly skills?: ReadonlyArray<string> | undefined;
-    readonly rename?: Readonly<Record<string, string>> | undefined;
-  }) {
-    const held = (yield* Ref.get(previews)).get(input.token);
-    if (held === undefined) {
-      return yield* new SkillsError({
-        reason: "stale-token",
-        message: "That preview expired. Preview the source again.",
-      });
-    }
-    const wanted = input.skills ?? held.fetched.skills.map((skill) => skill.name);
-    const unknown = wanted.find(
-      (name) => !held.fetched.skills.some((skill) => skill.name === name),
-    );
-    if (unknown !== undefined) {
-      return yield* new SkillsError({
-        reason: "not-found",
-        message: `The source has no skill called ${unknown}.`,
-      });
-    }
-    const slugs = wanted.map((name) => input.rename?.[name] ?? skillSlugFor(name));
-    const result = yield* lock.withPermits(1)(
-      Effect.gen(function* () {
-        const entries = new Map(yield* Ref.get(manifest));
-        const clash = slugs.find(
-          (slug, index) => entries.has(slug) || slugs.indexOf(slug) !== index,
-        );
-        if (clash !== undefined) {
-          return yield* new SkillsError({
-            reason: "slug-taken",
-            message: `An Onicode skill called ${clash} is already installed. Give the new one another name.`,
-          });
-        }
-        const copied = yield* held.fetched.copyInto(
-          path.join(held.stagingDirectory, "install"),
-          wanted,
-        );
-        const now = yield* nowIso;
-        for (const [index, name] of wanted.entries()) {
-          const slug = slugs[index]!;
-          const folder = copied.find((entry) => entry.name === name)?.directory;
-          if (folder === undefined) {
+  const install = Effect.fn("SkillStore.install")(
+    function* (input: {
+      readonly token: string;
+      readonly skills?: ReadonlyArray<string> | undefined;
+      readonly rename?: Readonly<Record<string, string>> | undefined;
+    }) {
+      const held = (yield* Ref.get(previews)).get(input.token);
+      if (held === undefined) {
+        return yield* new SkillsError({
+          reason: "stale-token",
+          message: "That preview expired. Preview the source again.",
+        });
+      }
+      const wanted = input.skills ?? held.fetched.skills.map((skill) => skill.name);
+      const unknown = wanted.find(
+        (name) => !held.fetched.skills.some((skill) => skill.name === name),
+      );
+      if (unknown !== undefined) {
+        return yield* new SkillsError({
+          reason: "not-found",
+          message: `The source has no skill called ${unknown}.`,
+        });
+      }
+      const slugs = wanted.map((name) => input.rename?.[name] ?? skillSlugFor(name));
+      const result = yield* lock.withPermits(1)(
+        Effect.gen(function* () {
+          const entries = new Map(yield* Ref.get(manifest));
+          const clash = slugs.find(
+            (slug, index) => entries.has(slug) || slugs.indexOf(slug) !== index,
+          );
+          if (clash !== undefined) {
             return yield* new SkillsError({
-              reason: "fetch-failed",
-              message: `${name} was not copied from the source.`,
+              reason: "slug-taken",
+              message: `An Onicode skill called ${clash} is already installed. Give the new one another name.`,
             });
           }
-          const files = nameSkillTree(yield* readTree(folder), slug);
-          yield* adopt(slug, files);
-          const declared = held.fetched.skills.find((skill) => skill.name === name);
-          entries.set(slug, {
-            name: slug,
-            ...(declared?.description === undefined ? {} : { description: declared.description }),
-            source: held.fetched.source,
-            input: held.fetched.input,
-            ...(held.fetched.ref === undefined ? {} : { ref: held.fetched.ref }),
-            sourceSkillName: name,
-            installedAt: now,
-            updatedAt: now,
-            contentHash: skillTreeHash(files),
-          });
-        }
-        yield* writeManifest(entries).pipe(Effect.mapError(io("Couldn't save the skill store.")));
-        yield* Ref.set(manifest, entries);
-        return { installed: slugs };
-      }),
-    );
-    yield* Ref.update(previews, (map) => {
-      const next = new Map(map);
-      next.delete(input.token);
-      return next;
-    });
-    yield* releasePreview(held);
-    yield* bump;
-    return result;
-  });
+          const copied = yield* held.fetched.copyInto(
+            path.join(held.stagingDirectory, "install"),
+            wanted,
+          );
+          const now = yield* nowIso;
+          for (const [index, name] of wanted.entries()) {
+            const slug = slugs[index]!;
+            const folder = copied.find((entry) => entry.name === name)?.directory;
+            if (folder === undefined) {
+              return yield* new SkillsError({
+                reason: "fetch-failed",
+                message: `${name} was not copied from the source.`,
+              });
+            }
+            const files = nameSkillTree(yield* readTree(folder), slug);
+            yield* adopt(slug, files);
+            const declared = held.fetched.skills.find((skill) => skill.name === name);
+            entries.set(slug, {
+              name: slug,
+              ...(declared?.description === undefined ? {} : { description: declared.description }),
+              source: held.fetched.source,
+              input: held.fetched.input,
+              ...(held.fetched.ref === undefined ? {} : { ref: held.fetched.ref }),
+              sourceSkillName: name,
+              installedAt: now,
+              updatedAt: now,
+              contentHash: skillTreeHash(files),
+            });
+          }
+          yield* writeManifest(entries).pipe(Effect.mapError(io("Couldn't save the skill store.")));
+          yield* Ref.set(manifest, entries);
+          return { installed: slugs };
+        }),
+      );
+      yield* Ref.update(previews, (map) => {
+        const next = new Map(map);
+        next.delete(input.token);
+        return next;
+      });
+      yield* releasePreview(held);
+      yield* bump;
+      return result;
+    },
+    recordSkillAction("install", "user"),
+  );
 
   /** The tree an update would install, fetched fresh from the recorded source. */
   const fetchLatest = Effect.fn("SkillStore.fetchLatest")(function* (
@@ -556,52 +560,57 @@ const make = Effect.gen(function* () {
     return { slug, upToDate: false, token, files } satisfies SkillUpdateCheck;
   });
 
-  const applyUpdate = Effect.fn("SkillStore.applyUpdate")(function* (slug: string, token: string) {
-    const held = (yield* Ref.get(updates)).get(token);
-    if (held === undefined || held.slug !== slug) {
-      return yield* new SkillsError({
-        reason: "stale-token",
-        message: "That update check expired. Check for updates again.",
-      });
-    }
-    yield* lock.withPermits(1)(
-      Effect.gen(function* () {
-        const entries = new Map(yield* Ref.get(manifest));
-        const entry = entries.get(slug);
-        if (entry === undefined) return yield* notFound(slug);
-        const directory = path.join(paths.root, slug);
-        // The diff the user approved was against this exact content.
-        if (skillTreeHash(yield* readTree(directory)) !== held.baseHash) {
-          return yield* new SkillsError({
-            reason: "stale-token",
-            message: `${slug} changed since the update was checked. Check again.`,
-          });
-        }
-        const retired = path.join(paths.staging, `${slug}.old.${yield* randomUuidV4}`);
-        yield* fs.makeDirectory(paths.staging, { recursive: true }).pipe(Effect.ignore);
-        yield* fs.rename(directory, retired).pipe(Effect.mapError(io(`Couldn't replace ${slug}.`)));
-        yield* adopt(slug, held.files).pipe(
-          Effect.onError(() => fs.rename(retired, directory).pipe(Effect.ignore)),
-        );
-        yield* dropStaging(retired);
-        entries.set(slug, {
-          ...entry,
-          ...(held.description === undefined ? {} : { description: held.description }),
-          source: held.source,
-          updatedAt: yield* nowIso,
-          contentHash: held.contentHash,
+  const applyUpdate = Effect.fn("SkillStore.applyUpdate")(
+    function* (slug: string, token: string) {
+      const held = (yield* Ref.get(updates)).get(token);
+      if (held === undefined || held.slug !== slug) {
+        return yield* new SkillsError({
+          reason: "stale-token",
+          message: "That update check expired. Check for updates again.",
         });
-        yield* writeManifest(entries).pipe(Effect.mapError(io("Couldn't save the skill store.")));
-        yield* Ref.set(manifest, entries);
-      }),
-    );
-    yield* Ref.update(updates, (map) => {
-      const next = new Map(map);
-      next.delete(token);
-      return next;
-    });
-    yield* bump;
-  });
+      }
+      yield* lock.withPermits(1)(
+        Effect.gen(function* () {
+          const entries = new Map(yield* Ref.get(manifest));
+          const entry = entries.get(slug);
+          if (entry === undefined) return yield* notFound(slug);
+          const directory = path.join(paths.root, slug);
+          // The diff the user approved was against this exact content.
+          if (skillTreeHash(yield* readTree(directory)) !== held.baseHash) {
+            return yield* new SkillsError({
+              reason: "stale-token",
+              message: `${slug} changed since the update was checked. Check again.`,
+            });
+          }
+          const retired = path.join(paths.staging, `${slug}.old.${yield* randomUuidV4}`);
+          yield* fs.makeDirectory(paths.staging, { recursive: true }).pipe(Effect.ignore);
+          yield* fs
+            .rename(directory, retired)
+            .pipe(Effect.mapError(io(`Couldn't replace ${slug}.`)));
+          yield* adopt(slug, held.files).pipe(
+            Effect.onError(() => fs.rename(retired, directory).pipe(Effect.ignore)),
+          );
+          yield* dropStaging(retired);
+          entries.set(slug, {
+            ...entry,
+            ...(held.description === undefined ? {} : { description: held.description }),
+            source: held.source,
+            updatedAt: yield* nowIso,
+            contentHash: held.contentHash,
+          });
+          yield* writeManifest(entries).pipe(Effect.mapError(io("Couldn't save the skill store.")));
+          yield* Ref.set(manifest, entries);
+        }),
+      );
+      yield* Ref.update(updates, (map) => {
+        const next = new Map(map);
+        next.delete(token);
+        return next;
+      });
+      yield* bump;
+    },
+    recordSkillAction("update", "user"),
+  );
 
   const remove = Effect.fn("SkillStore.remove")(function* (slug: string) {
     yield* lock.withPermits(1)(
@@ -640,64 +649,67 @@ const make = Effect.gen(function* () {
       }),
     );
     yield* bump;
-  });
+  }, recordSkillAction("remove"));
 
-  const importNative = Effect.fn("SkillStore.importNative")(function* (input: {
-    readonly skillFile: string;
-    readonly driver: ProviderDriverKind;
-    readonly slug?: string | undefined;
-  }) {
-    if (path.basename(input.skillFile).toLowerCase() !== "skill.md") {
-      return yield* new SkillsError({
-        reason: "invalid-source",
-        message: "Only a skill folder with a SKILL.md can be copied into Onicode.",
-      });
-    }
-    const directory = path.dirname(path.resolve(input.skillFile));
-    if (directory === paths.root || directory.startsWith(`${paths.root}${path.sep}`)) {
-      return yield* new SkillsError({
-        reason: "invalid-source",
-        message: "That skill is already in Onicode's store.",
-      });
-    }
-    const original = yield* readTree(directory);
-    const skillFile = original.find((file) => file.path.toLowerCase() === "skill.md");
-    if (skillFile === undefined) {
-      return yield* new SkillsError({
-        reason: "invalid-source",
-        message: `${directory} has no SKILL.md.`,
-      });
-    }
-    const front = parseSkillFrontmatter(new TextDecoder().decode(skillFile.bytes));
-    const slug = input.slug ?? skillSlugFor(path.basename(directory));
-    const files = nameSkillTree(original, slug);
-    yield* lock.withPermits(1)(
-      Effect.gen(function* () {
-        const entries = new Map(yield* Ref.get(manifest));
-        if (entries.has(slug)) {
-          return yield* new SkillsError({
-            reason: "slug-taken",
-            message: `An Onicode skill called ${slug} is already installed. Give the copy another name.`,
-          });
-        }
-        yield* adopt(slug, files);
-        const now = yield* nowIso;
-        entries.set(slug, {
-          name: slug,
-          ...(front.description === undefined ? {} : { description: front.description }),
-          source: { _tag: "imported", driver: input.driver, path: path.resolve(input.skillFile) },
-          sourceSkillName: front.name ?? path.basename(directory),
-          installedAt: now,
-          updatedAt: now,
-          contentHash: skillTreeHash(files),
+  const importNative = Effect.fn("SkillStore.importNative")(
+    function* (input: {
+      readonly skillFile: string;
+      readonly driver: ProviderDriverKind;
+      readonly slug?: string | undefined;
+    }) {
+      if (path.basename(input.skillFile).toLowerCase() !== "skill.md") {
+        return yield* new SkillsError({
+          reason: "invalid-source",
+          message: "Only a skill folder with a SKILL.md can be copied into Onicode.",
         });
-        yield* writeManifest(entries).pipe(Effect.mapError(io("Couldn't save the skill store.")));
-        yield* Ref.set(manifest, entries);
-      }),
-    );
-    yield* bump;
-    return { installed: [slug] };
-  });
+      }
+      const directory = path.dirname(path.resolve(input.skillFile));
+      if (directory === paths.root || directory.startsWith(`${paths.root}${path.sep}`)) {
+        return yield* new SkillsError({
+          reason: "invalid-source",
+          message: "That skill is already in Onicode's store.",
+        });
+      }
+      const original = yield* readTree(directory);
+      const skillFile = original.find((file) => file.path.toLowerCase() === "skill.md");
+      if (skillFile === undefined) {
+        return yield* new SkillsError({
+          reason: "invalid-source",
+          message: `${directory} has no SKILL.md.`,
+        });
+      }
+      const front = parseSkillFrontmatter(new TextDecoder().decode(skillFile.bytes));
+      const slug = input.slug ?? skillSlugFor(path.basename(directory));
+      const files = nameSkillTree(original, slug);
+      yield* lock.withPermits(1)(
+        Effect.gen(function* () {
+          const entries = new Map(yield* Ref.get(manifest));
+          if (entries.has(slug)) {
+            return yield* new SkillsError({
+              reason: "slug-taken",
+              message: `An Onicode skill called ${slug} is already installed. Give the copy another name.`,
+            });
+          }
+          yield* adopt(slug, files);
+          const now = yield* nowIso;
+          entries.set(slug, {
+            name: slug,
+            ...(front.description === undefined ? {} : { description: front.description }),
+            source: { _tag: "imported", driver: input.driver, path: path.resolve(input.skillFile) },
+            sourceSkillName: front.name ?? path.basename(directory),
+            installedAt: now,
+            updatedAt: now,
+            contentHash: skillTreeHash(files),
+          });
+          yield* writeManifest(entries).pipe(Effect.mapError(io("Couldn't save the skill store.")));
+          yield* Ref.set(manifest, entries);
+        }),
+      );
+      yield* bump;
+      return { installed: [slug] };
+    },
+    recordSkillAction("import", "imported"),
+  );
 
   const registerPluginSkills = Effect.fn("SkillStore.registerPluginSkills")(function* (
     plugin: { readonly id: string; readonly name: string },

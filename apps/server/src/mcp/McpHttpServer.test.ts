@@ -74,6 +74,7 @@ import * as CodeModeLayer from "../codeMode/codeModeLayer.ts";
 import { permissiveHubPolicyLayer, testExecContext } from "../codeMode/codeModeTestkit.ts";
 import * as OniAttachments from "../codeMode/OniAttachments.ts";
 import { resolveAttachmentPathById } from "../attachmentStore.ts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
@@ -2714,6 +2715,13 @@ it.effect(
         const seen: Array<string | undefined> = [];
         const started = yield* Deferred.make<void>();
         const interrupted = yield* Deferred.make<void>();
+        const toolListBytes: Array<{ readonly value: number; readonly attributes: object }> = [];
+        const sink: FeatureMetrics.SentryMetricsApi = {
+          count: () => undefined,
+          distribution: (_name, value, { attributes }) => {
+            if (attributes.part === "tool_list") toolListBytes.push({ value, attributes });
+          },
+        };
         const serverLayer = McpHttpServer.layerMcpTransport(McpHttpServer.layerRunCode).pipe(
           Layer.provide(ServerSettings.layerTest()),
           Layer.provide(
@@ -2746,6 +2754,7 @@ it.effect(
           ),
         );
         yield* HttpRouter.serve(serverLayer, { disableListenLog: true, disableLogger: true }).pipe(
+          Layer.provide(Layer.succeed(FeatureMetrics.FeatureMetricSink, sink)),
           Layer.build,
         );
         const httpClient = yield* HttpClient.HttpClient;
@@ -2793,7 +2802,15 @@ it.effect(
 
         const codeModeSession = yield* initialize("codeMode");
         const codeMode = stateful("codeMode", codeModeSession);
-        const listed = sseResult(yield* codeMode(2, "tools/list", {})).result?.tools ?? [];
+        const listing = yield* codeMode(2, "tools/list", {});
+        const listed = sseResult(listing).result?.tools ?? [];
+        // The run_code listing is what the agent carries every turn, counted as the client got it.
+        expect(toolListBytes).toEqual([
+          {
+            value: new TextEncoder().encode(listing).byteLength,
+            attributes: { provider: "other", part: "tool_list" },
+          },
+        ]);
         expect(listed.map((tool) => tool.name)).toEqual(["run_code"]);
         expect(listed[0]?._meta).toEqual({
           "anthropic/alwaysLoad": true,

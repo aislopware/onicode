@@ -9,11 +9,22 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import * as ServerConfig from "../config.ts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as NativeMcpImport from "./NativeMcpImport.ts";
 
 const projectId = ProjectId.make("project:native-mcp");
+
+const countingSink = () => {
+  const counts: Array<string> = [];
+  const sink: FeatureMetrics.SentryMetricsApi = {
+    count: (name, value, { attributes }) =>
+      counts.push(`${name} ${attributes.provider ?? "-"} ${String(attributes.outcome)} ${value}`),
+    distribution: () => {},
+  };
+  return { counts, sink };
+};
 
 it.effect(
   "copies the agents' own servers once, values included, and never re-adds a deleted one",
@@ -74,7 +85,16 @@ it.effect(
         Effect.provideService(HostProcess.Environment, {}),
       );
 
-      const first = yield* run;
+      const metrics = countingSink();
+      const first = yield* run.pipe(
+        Effect.provideService(FeatureMetrics.FeatureMetricSink, metrics.sink),
+      );
+      assert.deepEqual(metrics.counts.toSorted(), [
+        "mcp_hub.native_import claudeAgent imported 2",
+        "mcp_hub.native_import claudeAgent unsupported 1",
+        "mcp_hub.native_import codex already_saved 1",
+        "mcp_hub.native_import codex imported 1",
+      ]);
       assert.deepEqual(first.environment.toSorted(), ["linear", "reports"]);
       assert.deepEqual(first.projects, [{ projectId, name: "db" }]);
       const saved = yield* settings.getSettings;
@@ -105,4 +125,35 @@ it.effect(
         ).pipe(Layer.provideMerge(NodeServices.layer)),
       ),
     ),
+);
+
+it.effect("counts a run that could not read the settings as failed", () =>
+  Effect.gen(function* () {
+    const metrics = countingSink();
+    const result = yield* Effect.gen(function* () {
+      return yield* (yield* NativeMcpImport.NativeMcpImport).run;
+    }).pipe(
+      Effect.provide(
+        NativeMcpImport.layer.pipe(
+          Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
+          Layer.provide(
+            Layer.mock(ServerSettings.ServerSettingsService)({
+              getSettings: Effect.die(new Error("settings store is gone")),
+            }),
+          ),
+        ),
+      ),
+      Effect.provideService(HostProcess.HomeDirectory, process.cwd()),
+      Effect.provideService(HostProcess.Environment, {}),
+      Effect.provideService(FeatureMetrics.FeatureMetricSink, metrics.sink),
+    );
+    assert.deepEqual(result, { environment: [], projects: [] });
+    assert.deepEqual(metrics.counts, ["mcp_hub.native_import - failed 1"]);
+  }).pipe(
+    Effect.provide(
+      ServerConfig.layerTest(process.cwd(), { prefix: "oni-native-mcp-" }).pipe(
+        Layer.provideMerge(NodeServices.layer),
+      ),
+    ),
+  ),
 );

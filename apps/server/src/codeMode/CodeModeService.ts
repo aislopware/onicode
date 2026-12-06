@@ -5,6 +5,8 @@ import {
   ExecId,
   oniError,
   type OniError,
+  OniErrorReason,
+  type ProviderApprovalDecision,
   type ProviderInstanceId,
   RunCodeEnvelope,
   type RunCodeInput,
@@ -13,6 +15,7 @@ import {
 } from "@onicode/contracts";
 import { CodeModeGrants, type RunCodeGrant } from "@onicode/provider-core/server/CodeModeGrants";
 import { McpProviderSessions } from "@onicode/provider-core/server/McpProviderSessions";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -24,6 +27,7 @@ import * as Schema from "effect/Schema";
 import { McpSchema } from "effect/ai";
 
 import * as McpClientInput from "../mcp/McpClientInput.ts";
+import type { Approval } from "../mcp/McpClientInput.ts";
 import { MemoryService } from "../memory/MemoryService.ts";
 import type { McpThreadInvocationScope } from "../mcp/McpInvocationContext.ts";
 import { pushHooksQuestion } from "../mcp/toolkits/pullRequests/pushTarget.ts";
@@ -31,6 +35,7 @@ import { ClaudeRuleCache } from "../orchestration-v2/Adapters/ClaudeRuleCache.ts
 import { claudeRuntimeQueryPolicyForRuntimePolicy } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import { RuntimePolicyV2 } from "../orchestration-v2/RuntimePolicy.ts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
 import {
   CODE_MODE_WRITES_ENABLED,
@@ -69,6 +74,7 @@ import type { VmCapture } from "./CodeModeVmRunner.ts";
 import { NpmModuleResolver } from "./npm/NpmModuleResolver.ts";
 import { BACKGROUND_WALL_MS, CodeModeWorkers, VM_WALL_MS } from "./CodeModeWorkers.ts";
 import { HubApprovalRegistry } from "./HubApprovalRegistry.ts";
+import { scriptCardAnswered, scriptCardAsked } from "./scriptCardMetrics.ts";
 import { threadClosedFrom } from "./HubExecControl.ts";
 
 /** Design §3: queueing and the pre-VM questions count against this, the VM gets at most 60 min of it. */
@@ -134,6 +140,70 @@ const envelopeState = (
   };
 };
 
+const SCRIPT_CARD_OUTCOME = {
+  accept: "approved",
+  acceptForSession: "approved_session",
+  acceptAlways: "approved_session",
+  decline: "declined",
+  cancel: "cancelled",
+} as const satisfies Record<ProviderApprovalDecision, string>;
+
+const PUSH_HOOKS_OUTCOME = {
+  accepted: "approved",
+  declined: "declined",
+  unconfirmed: "expired",
+  asked: "asked",
+  unavailable: undefined,
+} as const satisfies Record<Approval, string | undefined>;
+
+const TYPECHECK_REASONS: ReadonlySet<string> = new Set([
+  "type_error",
+  "compile_error",
+  "manifest_rejected",
+  "dynamic_import",
+]);
+const TIMEOUT_REASONS: ReadonlySet<string> = new Set([
+  "exec_deadline",
+  "cpu_limit",
+  "deadlock",
+  "memory_queue_timeout",
+]);
+/** Outcomes a following run_code in the same turn counts as a retry of. */
+const RETRIED_OUTCOMES: ReadonlySet<FeatureMetrics.RunCodeOutcome> = new Set([
+  "script_error",
+  "typecheck_error",
+  "timeout",
+  "denied",
+  "failed",
+]);
+/** Runs remembered for retry counting; the oldest is forgotten past this. */
+const RETRY_RUNS_MAX = 256;
+
+/** `ran`: the error came from the script's own run, not from the checks before it. */
+const runCodeOutcome = (
+  error: Pick<OniError, "code" | "reason"> | undefined,
+  ran: boolean,
+): FeatureMetrics.RunCodeOutcome => {
+  if (error === undefined) return "ok";
+  const reason = error.reason ?? "";
+  if (reason === "stopped") return "cancelled";
+  if (reason === "declined") return "declined";
+  if (reason === "approval_required") return "approval_required";
+  if (TYPECHECK_REASONS.has(reason)) return "typecheck_error";
+  if (TIMEOUT_REASONS.has(reason)) return "timeout";
+  if (error.code === "permission_denied") return "denied";
+  if (error.code === "internal" && reason !== "script_threw") return "failed";
+  return ran ? "script_error" : "failed";
+};
+
+const isOniErrorReason = Schema.is(OniErrorReason);
+
+const opNamespace = (op: string): string | undefined => {
+  if (isUpstreamName(op)) return "mcp";
+  const [head, namespace] = op.split(".", 3);
+  return head === "oni" && namespace !== undefined && namespace !== "" ? namespace : undefined;
+};
+
 const codeModeProviderOf = (driverKind: string): CodeModeProvider =>
   driverKind === "claudeAgent"
     ? "claude"
@@ -154,6 +224,7 @@ export class CodeModeService extends Context.Service<
 
 interface Entry {
   readonly provider: CodeModeProvider;
+  readonly driverKind: FeatureMetrics.ProviderKind;
   readonly providerInstanceId: ProviderInstanceId;
   readonly ctx: Omit<
     ExecContext,
@@ -232,6 +303,7 @@ const make = Effect.gen(function* () {
   const resolveEntry = Effect.fnUntraced(function* (
     scope: McpThreadInvocationScope,
     execId: ExecId,
+    onResolved?: (entry: Entry) => void,
   ) {
     const thread = scope.thread;
     if (!scope.capabilities.has("code-mode")) {
@@ -264,8 +336,9 @@ const make = Effect.gen(function* () {
     const snapshot = yield* instance.snapshot.getSnapshot;
     const scheduledTaskId = yield* scheduledTaskOf(thread.threadId, shell.activeRunId);
     const browserUse = (yield* sessions.read(thread.threadId))?.browserUse;
-    return {
+    const resolved = {
       provider,
+      driverKind: FeatureMetrics.providerKind(instance.driverKind),
       providerInstanceId: thread.providerInstanceId,
       scheduledTaskId,
       policy,
@@ -282,6 +355,8 @@ const make = Effect.gen(function* () {
         ...(browserUse === undefined ? {} : { browserUse }),
       },
     } satisfies Entry;
+    yield* Effect.sync(() => onResolved?.(resolved));
+    return resolved;
   });
 
   /** §3.8 step 3 without a grant: the boundary decides here, and only `Allow` in live agy auto runs. */
@@ -299,6 +374,7 @@ const make = Effect.gen(function* () {
       threadId,
       prepared,
       provider: entry.provider,
+      driverKind: entry.driverKind,
       input,
       policy: entry.policy,
       liveMode,
@@ -342,7 +418,8 @@ const make = Effect.gen(function* () {
           return yield* approvalRequired({ unclaimed: true });
         }
         const version = entry.version ?? "unknown";
-        yield* Effect.logWarning("run_code arrived without a claimed request", { version });
+        // Code mode is broken for this agy version: one issue for every thread it reaches.
+        yield* Effect.logError("run_code arrived without a claimed request", { version });
         return yield* oniError(
           "unavailable",
           `The script did not run: Onicode does not recognise Antigravity ${version}'s approval requests. Update Antigravity and try again.`,
@@ -366,6 +443,7 @@ const make = Effect.gen(function* () {
       threadId,
       prepared,
       provider: "generic",
+      driverKind: entry.driverKind,
       input,
       policy: entry.policy,
       liveMode: entry.policy.runtimeMode,
@@ -402,12 +480,27 @@ const make = Effect.gen(function* () {
         tool: "run_code",
       });
     }
-    const answer = yield* approvals.value.askScript({
-      execId: entry.ctx.execId,
-      threadId,
-      runId: entry.ctx.runId,
-      card: boundary.card(decision),
-    });
+    const askedAt = yield* scriptCardAsked(entry.driverKind);
+    const answer = yield* approvals.value
+      .askScript({
+        execId: entry.ctx.execId,
+        threadId,
+        runId: entry.ctx.runId,
+        card: boundary.card(decision),
+      })
+      .pipe(
+        Effect.onExit((exit) => {
+          const outcome =
+            exit._tag === "Success"
+              ? SCRIPT_CARD_OUTCOME[exit.value]
+              : Cause.hasInterruptsOnly(exit.cause)
+                ? "cancelled"
+                : undefined;
+          return outcome === undefined
+            ? Effect.void
+            : scriptCardAnswered(entry.driverKind, askedAt, outcome);
+        }),
+      );
     if (answer !== "accept" && answer !== "acceptForSession") {
       return yield* oniError("permission_denied", "The person declined the script. Nothing ran.", {
         reason: "declined",
@@ -468,6 +561,14 @@ const make = Effect.gen(function* () {
       Effect.timeoutOption(Duration.millis(Math.max(0, remaining))),
       Effect.map(Option.getOrElse(() => "unconfirmed" as const)),
     );
+    const pushHooksOutcome = PUSH_HOOKS_OUTCOME[answer];
+    if (pushHooksOutcome !== undefined) {
+      yield* FeatureMetrics.count(FeatureMetrics.codeModeApprovals, {
+        provider: entry.driverKind,
+        kind: "push_hooks",
+        outcome: pushHooksOutcome,
+      });
+    }
     switch (answer) {
       case "accepted": {
         const approved = { ...grant.approvedPushDigests, ...digests };
@@ -521,6 +622,7 @@ const make = Effect.gen(function* () {
     provider: CodeModeProvider,
     exit: Exit.Exit<{ readonly value: unknown; readonly logs: string }, OniError>,
     state?: { readonly prepared: PreparedRun; readonly committed: CommitResult | undefined },
+    metrics?: { readonly driverKind: FeatureMetrics.ProviderKind; readonly arrivedAt: number },
   ) {
     let result: ExecResult;
     let journal: ReturnType<typeof interpreter.journal> | undefined;
@@ -536,6 +638,7 @@ const make = Effect.gen(function* () {
       // What the model reads before a steer: the calls the stopped script made.
       if (error.reason === "stopped") journal = interpreter.journal(ctx);
     }
+    if (metrics !== undefined) yield* recordExec(ctx, result, metrics);
     const images = yield* media.finish(ctx.execId);
     return yield* buildRunCodeResult({
       threadId: ctx.threadId,
@@ -549,16 +652,60 @@ const make = Effect.gen(function* () {
     }).pipe(Effect.provide(resultServices));
   });
 
+  /** Once per script that ran: its calls, and a background script's own end. */
+  const recordExec = Effect.fnUntraced(function* (
+    ctx: ExecContext,
+    result: ExecResult,
+    metrics: { readonly driverKind: FeatureMetrics.ProviderKind; readonly arrivedAt: number },
+  ) {
+    const calls = interpreter.calls(ctx);
+    const byNamespace = new Map<string, { ok: number; failed: number }>();
+    for (const call of calls) {
+      const namespace = opNamespace(call.op);
+      if (namespace === undefined) continue;
+      const counts = byNamespace.get(namespace) ?? { ok: 0, failed: 0 };
+      if (call.status === "ok") counts.ok += 1;
+      else counts.failed += 1;
+      byNamespace.set(namespace, counts);
+    }
+    yield* FeatureMetrics.sample(FeatureMetrics.codeModeRunOps, calls.length, {
+      provider: metrics.driverKind,
+    });
+    for (const [namespace, counts] of byNamespace) {
+      for (const outcome of ["ok", "failed"] as const) {
+        if (counts[outcome] > 0) {
+          yield* FeatureMetrics.count(
+            FeatureMetrics.codeModeOps,
+            { namespace, outcome },
+            counts[outcome],
+          );
+        }
+      }
+    }
+    // A foreground call samples its own duration when it replies; a background one ends here.
+    if (ctx.isBackground()) {
+      yield* FeatureMetrics.sample(
+        FeatureMetrics.codeModeRunDuration,
+        (yield* Clock.currentTimeMillis) - metrics.arrivedAt,
+        {
+          provider: metrics.driverKind,
+          outcome: runCodeOutcome(result._tag === "Failed" ? result.error : undefined, true),
+        },
+      );
+    }
+  });
+
   const execute = Effect.fnUntraced(function* (
     input: RunCodeInput,
     scope: McpThreadInvocationScope,
     meta: CallMeta,
     execId: ExecId,
+    arrivedAt: number,
+    onResolved: (entry: Entry) => void,
   ) {
-    const arrivedAt = yield* Clock.currentTimeMillis;
     const background = input.background === true;
     const hardEndAt = arrivedAt + (background ? BACKGROUND_WALL_MS : HARD_END_MS);
-    const entry = yield* resolveEntry(scope, execId);
+    const entry = yield* resolveEntry(scope, execId, onResolved);
     // §2.4 step 5: the digest is recomputed here, so state that moved since the card is a conflict.
     const prepared = yield* boundary.prepare(entry.ctx.threadId, input);
     const key = {
@@ -699,11 +846,82 @@ const make = Effect.gen(function* () {
           onCapture,
         },
       }),
-      reply: (exit) => replyFor(ctx, entry.provider, exit, { prepared, committed }),
+      reply: (exit) =>
+        replyFor(
+          ctx,
+          entry.provider,
+          exit,
+          { prepared, committed },
+          { driverKind: entry.driverKind, arrivedAt },
+        ),
       envelopeOf: (built: BuiltResult) => built.envelope,
       discard: media.finish(ctx.execId).pipe(Effect.asVoid),
     });
     return { entry, outcome };
+  });
+
+  /** Run ids whose last run_code failed, oldest first, to count the retries that follow. */
+  const failedRuns = new Map<RunId, FeatureMetrics.RunCodeOutcome>();
+
+  const recordRun = Effect.fnUntraced(function* (input: {
+    readonly entry: Entry | undefined;
+    readonly driverKind: FeatureMetrics.ProviderKind;
+    readonly outcome: FeatureMetrics.RunCodeOutcome;
+    readonly error?: OniError | undefined;
+    readonly arrivedAt: number;
+    /** False for a background launch or a detach: its script samples its duration when it ends. */
+    readonly ended: boolean;
+    readonly built?: BuiltResult | undefined;
+  }) {
+    const provider = input.driverKind;
+    const reason = input.error?.reason;
+    yield* FeatureMetrics.count(FeatureMetrics.codeModeRuns, {
+      provider,
+      runtimeMode: input.entry?.policy.runtimeMode,
+      outcome: input.outcome,
+      errorCode: input.error?.code,
+      reason: isOniErrorReason(reason) ? reason : undefined,
+    });
+    const annotations: Record<string, number | boolean> = { "code_mode.ended": input.ended };
+    if (input.ended) {
+      const durationMs = (yield* Clock.currentTimeMillis) - input.arrivedAt;
+      annotations["code_mode.duration_ms"] = durationMs;
+      yield* FeatureMetrics.sample(FeatureMetrics.codeModeRunDuration, durationMs, {
+        provider,
+        outcome: input.outcome,
+      });
+    }
+    if (input.built !== undefined) {
+      const bytes = input.built.callToolResult.content.reduce(
+        (total, part) =>
+          part.type === "text" ? total + FeatureMetrics.utf8Bytes(part.text) : total,
+        0,
+      );
+      const spilled = input.built.envelope.spilled !== undefined;
+      annotations["code_mode.result_bytes"] = bytes;
+      annotations["code_mode.spilled"] = spilled;
+      yield* FeatureMetrics.sample(FeatureMetrics.codeModeResultBytes, bytes, {
+        provider,
+        spilled,
+      });
+    }
+    const runId = input.entry?.ctx.runId;
+    if (runId !== undefined) {
+      const previous = failedRuns.get(runId);
+      annotations["code_mode.retry"] = previous !== undefined;
+      if (previous !== undefined) {
+        yield* FeatureMetrics.count(FeatureMetrics.codeModeRetries, { provider, previous });
+      }
+      failedRuns.delete(runId);
+      if (RETRIED_OUTCOMES.has(input.outcome)) {
+        failedRuns.set(runId, input.outcome);
+        if (failedRuns.size > RETRY_RUNS_MAX) {
+          const oldest = failedRuns.keys().next();
+          if (oldest.done !== true) failedRuns.delete(oldest.value);
+        }
+      }
+    }
+    yield* Effect.annotateCurrentSpan(annotations);
   });
 
   const run = Effect.fn("CodeMode.run")(function* (
@@ -711,8 +929,21 @@ const make = Effect.gen(function* () {
     scope: McpThreadInvocationScope,
     meta: CallMeta,
   ) {
+    const arrivedAt = yield* Clock.currentTimeMillis;
     const execId = ExecId.make(`exec-${NodeCrypto.randomUUID()}`);
-    const executed = yield* execute(input, scope, meta, execId).pipe(Effect.result);
+    let entry: Entry | undefined;
+    const executed = yield* execute(input, scope, meta, execId, arrivedAt, (resolved) => {
+      entry = resolved;
+    }).pipe(
+      Effect.result,
+      Effect.onInterrupt(() =>
+        FeatureMetrics.count(FeatureMetrics.codeModeRuns, {
+          provider: entry?.driverKind ?? "other",
+          runtimeMode: entry?.policy.runtimeMode,
+          outcome: "cancelled",
+        }),
+      ),
+    );
     const instance = yield* registry.getInstance(scope.thread.providerInstanceId);
     const provider =
       executed._tag === "Success"
@@ -720,6 +951,8 @@ const make = Effect.gen(function* () {
         : instance === undefined
           ? "generic"
           : codeModeProviderOf(instance.driverKind);
+    const driverKind = entry?.driverKind ?? FeatureMetrics.providerKind(instance?.driverKind);
+    yield* Effect.annotateCurrentSpan({ "code_mode.background": input.background === true });
 
     let built: BuiltResult;
     if (executed._tag === "Failure") {
@@ -731,14 +964,41 @@ const make = Effect.gen(function* () {
         images: yield* media.finish(execId),
         memory: yield* memorySaved(execId),
       }).pipe(Effect.provide(resultServices));
+      yield* recordRun({
+        entry,
+        driverKind,
+        outcome: runCodeOutcome(executed.failure, false),
+        error: executed.failure,
+        arrivedAt,
+        ended: true,
+        built,
+      });
     } else if (executed.success.outcome._tag === "Answered") {
       // A background launch or a detach: the result arrives later as the wake.
-      const text = yield* encodeEnvelope(executed.success.outcome.envelope).pipe(
+      const envelope = executed.success.outcome.envelope;
+      yield* recordRun({
+        entry,
+        driverKind,
+        outcome: envelope.detached === true ? "detached" : "background",
+        arrivedAt,
+        ended: false,
+      });
+      const text = yield* encodeEnvelope(envelope).pipe(
         Effect.orElseSucceed(() => `{"ok":true,"execId":"${execId}"}`),
       );
       return new McpSchema.CallToolResult({ isError: false, content: [{ type: "text", text }] });
     } else {
       built = executed.success.outcome.reply;
+      const error = built.envelope.ok ? undefined : built.envelope.error;
+      yield* recordRun({
+        entry,
+        driverKind,
+        outcome: runCodeOutcome(error, true),
+        error,
+        arrivedAt,
+        ended: true,
+        built,
+      });
     }
     if (built.images.length > 0) {
       yield* sessions.recordRunCodeImages(
