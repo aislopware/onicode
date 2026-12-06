@@ -600,6 +600,7 @@ const make = Effect.gen(function* () {
       }),
       reply: (exit) => replyFor(ctx, entry.provider, exit, { prepared, committed }),
       envelopeOf: (built: BuiltResult) => built.envelope,
+      discard: media.finish(ctx.execId).pipe(Effect.asVoid),
     });
     return { entry, outcome };
   });

@@ -38,6 +38,8 @@ export interface LaunchExecInput<A, R> {
   /** The §5 reply for the exec's exit: a foreground call answers with it, a background end records its envelope. */
   readonly reply: (exit: Exit.Exit<A, OniError>) => Effect.Effect<R>;
   readonly envelopeOf: (reply: R) => RunCodeEnvelope;
+  /** Runs instead of `reply` when the exec ends with no reply to build: drops what it held. */
+  readonly discard?: Effect.Effect<void> | undefined;
 }
 
 export type LaunchOutcome<R> =
@@ -111,6 +113,7 @@ const make = Effect.gen(function* () {
       );
       const outcome = watcherOutcome(exit);
       const callCount = interpreter.callCount(ctx);
+      if (outcome !== "result") yield* input.discard ?? Effect.void;
       if (outcome === "nothing") return yield* recorder.forget(ctx.execId);
       if (outcome === "cancelled") {
         yield* recorder.ended(ctx.execId, {
@@ -229,7 +232,7 @@ const make = Effect.gen(function* () {
         // detach already moved to the background keeps running as one.
         yield* ctx.isBackground()
           ? Effect.ignore(finishDetach)
-          : hub.stop(ctx.execId, "interrupted");
+          : hub.stop(ctx.execId, "interrupted").pipe(Effect.andThen(input.discard ?? Effect.void));
         return yield* Effect.failCause(raced.cause);
       }),
     );

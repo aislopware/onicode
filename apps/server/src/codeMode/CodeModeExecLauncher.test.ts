@@ -23,6 +23,7 @@ type Recorded =
   | readonly ["ended", ExecId, CodeExecRecorder.CodeExecEnd["status"], boolean]
   | readonly ["extend", ExecId, number]
   | readonly ["forget", ExecId]
+  | readonly ["discard", ExecId]
   | readonly ["progress", ExecId, CodeExecRecorder.CodeExecProgress | undefined, number];
 
 interface LayerOptions {
@@ -89,8 +90,8 @@ const layerWith = (log: Queue.Queue<Recorded>, options: LayerOptions = {}) => {
   );
 };
 
-/** An exec the test ends: `finish` succeeds it with `value`. */
-const controlled = Effect.fnUntraced(function* (background: boolean) {
+/** An exec the test ends: `finish` succeeds it with `value`. A discard goes to `log`. */
+const controlled = Effect.fnUntraced(function* (background: boolean, log?: Queue.Queue<Recorded>) {
   const cells = makeCells({ background, capabilities: new Set(["code-mode"]) });
   const ctx = testExecContext("return 1;", cellReaders(cells));
   const release = yield* Deferred.make<string, OniError>();
@@ -112,6 +113,10 @@ const controlled = Effect.fnUntraced(function* (background: boolean) {
             : { ok: false, execId: ctx.execId, error: oniError("internal", "failed") },
         ),
       envelopeOf: (envelope: RunCodeEnvelope) => envelope,
+      discard:
+        log === undefined
+          ? undefined
+          : Queue.offer(log, ["discard", ctx.execId]).pipe(Effect.asVoid),
     } satisfies CodeModeExecLauncher.LaunchExecInput<string, RunCodeEnvelope>,
   };
 });
@@ -200,7 +205,7 @@ describe("CodeModeExecLauncher", () => {
       yield* Effect.gen(function* () {
         const launcher = yield* CodeModeExecLauncher.CodeModeExecLauncher;
         const hub = yield* HubExecControl.HubExecControl;
-        const exec = yield* controlled(true);
+        const exec = yield* controlled(true, log);
         const outcome = yield* launcher.run(exec.input);
         assert.deepEqual(outcome, {
           _tag: "Answered",
@@ -208,6 +213,7 @@ describe("CodeModeExecLauncher", () => {
         });
         assert.deepEqual(yield* Queue.take(log), ["started", exec.ctx.execId, false]);
         yield* hub.stopThread(exec.ctx.threadId, "archive");
+        assert.deepEqual(yield* Queue.take(log), ["discard", exec.ctx.execId]);
         assert.deepEqual(yield* Queue.take(log), ["ended", exec.ctx.execId, "cancelled", false]);
       }).pipe(Effect.provide(layerWith(log)));
     }),
@@ -388,14 +394,39 @@ describe("CodeModeExecLauncher", () => {
       yield* Effect.gen(function* () {
         const launcher = yield* CodeModeExecLauncher.CodeModeExecLauncher;
         const hub = yield* HubExecControl.HubExecControl;
-        const exec = yield* controlled(true);
+        const exec = yield* controlled(true, log);
         yield* launcher.run(exec.input);
         yield* hub.stopThread(exec.ctx.threadId, "stop");
         yield* launcher.idle;
         assert.deepEqual(yield* Queue.clear(log), [
           ["started", exec.ctx.execId, false],
+          ["discard", exec.ctx.execId],
           ["forget", exec.ctx.execId],
         ]);
+      }).pipe(Effect.provide(layerWith(log)));
+    }),
+  );
+
+  it.effect("a request closed on a foreground exec stops it and drops what it held", () =>
+    Effect.gen(function* () {
+      const log = yield* Queue.unbounded<Recorded>();
+      yield* Effect.gen(function* () {
+        const launcher = yield* CodeModeExecLauncher.CodeModeExecLauncher;
+        const hub = yield* HubExecControl.HubExecControl;
+        const exec = yield* controlled(false, log);
+        const running = yield* Deferred.make<void>();
+        const call = yield* launcher
+          .run({
+            ...exec.input,
+            exec: Deferred.succeed(running, undefined).pipe(
+              Effect.andThen(Deferred.await(exec.release)),
+            ),
+          })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(running);
+        yield* Fiber.interrupt(call);
+        assert.isFalse(yield* hub.hasActiveExec(exec.ctx.threadId));
+        assert.deepEqual(yield* Queue.clear(log), [["discard", exec.ctx.execId]]);
       }).pipe(Effect.provide(layerWith(log)));
     }),
   );
