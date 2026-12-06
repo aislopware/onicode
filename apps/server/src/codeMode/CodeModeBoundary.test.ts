@@ -230,6 +230,7 @@ describe("CodeModeBoundary", () => {
         hydrate: () =>
           Effect.succeed({
             ...emptyHydration,
+            fromOrdinal: 4,
             values: [
               {
                 name: "rows",
@@ -274,11 +275,12 @@ describe("CodeModeBoundary", () => {
       const shown = boundary.card(decision);
       assert.deepEqual(shown.codeMode?.hydrated, {
         from: ExecId.make("exec-1"),
+        fromOrdinal: 4,
         names: ["rows"],
         declarations: [{ name: "helper", execId: ExecId.make("exec-2") }],
       });
       assert.deepEqual(shown.codeMode?.packages, [yaml]);
-      assert.include(shown.prompt, "Uses saved values: rows (from exec exec-1)");
+      assert.include(shown.prompt, "Uses saved values: rows (from script #4, exec exec-1)");
       assert.include(shown.prompt, "Uses saved functions: helper (exec exec-2)");
       assert.include(shown.prompt, "npm packages: yaml@2.8.0");
     }).pipe(

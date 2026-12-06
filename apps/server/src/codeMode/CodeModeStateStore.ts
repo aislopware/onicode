@@ -103,6 +103,8 @@ export interface HydratedDeclaration {
 
 export interface Hydration {
   readonly base: StateBase;
+  /** The `from` exec's place among the thread's scripts that saved state, the first being 1. */
+  readonly fromOrdinal?: number | undefined;
   readonly values: ReadonlyArray<HydratedValue>;
   /** Dependencies before dependents. */
   readonly declarations: ReadonlyArray<HydratedDeclaration>;
@@ -585,6 +587,20 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
       )
     `.pipe(Effect.map(([row]) => row?.seq ?? undefined));
 
+  const execOrdinal = (threadId: ThreadId, execId: ExecId) =>
+    sql<{ readonly ordinal: number }>`
+      WITH firsts AS (
+        SELECT exec_id, MIN(commit_seq) AS first FROM (
+          SELECT exec_id, commit_seq FROM code_mode_values WHERE thread_id = ${threadId}
+          UNION ALL SELECT exec_id, commit_seq FROM code_mode_decls WHERE thread_id = ${threadId}
+          UNION ALL SELECT exec_id, commit_seq FROM code_mode_calls WHERE thread_id = ${threadId}
+          UNION ALL SELECT exec_id, commit_seq FROM code_mode_packages WHERE thread_id = ${threadId}
+        ) GROUP BY exec_id
+      )
+      SELECT COUNT(*) AS ordinal FROM firsts
+      WHERE first <= (SELECT first FROM firsts WHERE exec_id = ${execId})
+    `.pipe(Effect.map(([row]) => row?.ordinal ?? 0));
+
   const headValues = (threadId: ThreadId, names: ReadonlyArray<string>, atOrBelow: number) =>
     names.length === 0
       ? Effect.succeed(new Map<string, HeadValueRow>())
@@ -713,6 +729,7 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
         return { base: { commitSeq: latest, hydrated: {} }, values: [], declarations: [], lock };
       }
       let at = latest;
+      let fromOrdinal: number | undefined;
       if (input.from !== undefined) {
         const seq = yield* execCommitSeq(input.threadId, input.from);
         if (seq === undefined) {
@@ -726,6 +743,7 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
           );
         }
         at = seq;
+        fromOrdinal = yield* execOrdinal(input.threadId, input.from);
       }
       const wanted = [...new Set([...input.freeNames, ...input.threadImports])];
       const decls = yield* headDecls(input.threadId, at);
@@ -816,6 +834,7 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
             hydratedValues.map((value) => [value.name, value.blobSha256]),
           ),
         },
+        ...(fromOrdinal === undefined ? {} : { fromOrdinal }),
         values: hydratedValues,
         declarations,
         lock,

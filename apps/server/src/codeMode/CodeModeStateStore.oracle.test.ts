@@ -572,6 +572,27 @@ it.effect(
     }).pipe(Effect.provide(storeLayer)),
 );
 
+it.effect("a run from an earlier exec names that exec's place among the thread's scripts", () =>
+  Effect.gen(function* () {
+    const { service: store } = yield* make();
+    for (const [index, exec] of ["exec-a", "exec-b", "exec-c"].entries()) {
+      yield* save(store, threadId, exec, index, [captured("a", index, "final")]);
+    }
+    const from = yield* store.hydrate({
+      threadId,
+      from: "exec-b" as ExecId,
+      freeNames: ["a"],
+      threadImports: [],
+    });
+    assert.deepEqual(
+      [from.fromOrdinal, from.values.map((value) => decoder.decode(value.bytes))],
+      [2, [textOf(1)]],
+    );
+    const latest = yield* store.hydrate({ threadId, freeNames: ["a"], threadImports: [] });
+    assert.isUndefined(latest.fromOrdinal);
+  }).pipe(Effect.provide(storeLayer)),
+);
+
 it.effect("clearing a run fork before its copy keeps the source's state out of it", () =>
   Effect.gen(function* () {
     const { service: store } = yield* make();

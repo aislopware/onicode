@@ -235,11 +235,13 @@ const stateCardRows = (prepared: PreparedRun | undefined, from: ExecId | undefin
   const values = prepared?.hydration.values ?? [];
   const declarations = prepared?.hydration.declarations ?? [];
   const packages = prepared?.resolution?.topLevel ?? [];
+  const fromOrdinal = from === undefined ? undefined : prepared?.hydration.fromOrdinal;
   const hydrated: CodeModeCard["hydrated"] =
     values.length === 0 && declarations.length === 0
       ? undefined
       : {
           ...(from === undefined ? {} : { from }),
+          ...(fromOrdinal === undefined ? {} : { fromOrdinal }),
           names: values.map((value) => value.name),
           declarations: declarations.map(({ name, execId }) => ({ name, execId })),
         };
@@ -247,7 +249,7 @@ const stateCardRows = (prepared: PreparedRun | undefined, from: ExecId | undefin
     ...(values.length === 0
       ? []
       : [
-          `Uses saved values: ${values.map((value) => value.name).join(", ")}${from === undefined ? "" : ` (from exec ${from})`}`,
+          `Uses saved values: ${values.map((value) => value.name).join(", ")}${from === undefined ? "" : ` (from ${fromOrdinal === undefined ? "" : `script #${fromOrdinal}, `}exec ${from})`}`,
         ]),
     ...(declarations.length === 0
       ? []
