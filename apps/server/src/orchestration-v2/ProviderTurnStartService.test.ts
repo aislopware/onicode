@@ -94,6 +94,12 @@ import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter"
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderTurnStart from "./ProviderTurnStartService.ts";
 import { InstructionsService } from "../instructions/InstructionsService.ts";
+
+// The user saved no instructions.
+const noInstructions: Partial<InstructionsService["Service"]> = {
+  planDelivery: () => Effect.succeed({ plan: { type: "none" }, standing: "" }),
+  mayDeliver: () => Effect.succeed(false),
+};
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
@@ -190,6 +196,7 @@ function startWithMissingWorktree(
   const layer = ProviderTurnStart.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        Layer.mock(InstructionsService)(noInstructions),
         Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({
           runForThread: () => Effect.succeed({ status: "no-script" }),
         }),
@@ -1676,9 +1683,7 @@ function makeLocalCommandHarness(input: {
   const layer = ProviderTurnStart.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
-        input.instructions === undefined
-          ? Layer.empty
-          : Layer.mock(InstructionsService)(input.instructions),
+        Layer.mock(InstructionsService)(input.instructions ?? noInstructions),
         Layer.mock(ContextHandoffService.ContextHandoffServiceV2)({
           prepareProviderHandoff,
         }),

@@ -497,6 +497,7 @@ export class ProviderTurnStartServiceV2 extends Context.Service<
 export const layer: Layer.Layer<
   ProviderTurnStartServiceV2,
   never,
+  | InstructionsService
   | EventSink.EventSinkV2
   | ContextHandoffService.ContextHandoffServiceV2
   | IdAllocator.IdAllocatorV2
@@ -533,8 +534,7 @@ export const layer: Layer.Layer<
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree;
     const worktreeRestore = yield* ThreadWorktreeRestore;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
-    // The server always provides it; narrower test layers leave instructions out.
-    const instructions = yield* Effect.serviceOption(InstructionsService);
+    const instructions = yield* InstructionsService;
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -2789,9 +2789,9 @@ export const layer: Layer.Layer<
           ];
           // A native command or a native resume carries no prompt the block could go before.
           const instructionsDelivery: InstructionsTurnDelivery | undefined =
-            Option.isNone(instructions) || compact || slashCommand || turnInput.resume === true
+            compact || slashCommand || turnInput.resume === true
               ? undefined
-              : yield* instructions.value
+              : yield* instructions
                   .planDelivery({
                     projectId: projection.thread.projectId,
                     providerThread: targetThread,
@@ -2893,8 +2893,8 @@ export const layer: Layer.Layer<
                   ),
                 { discard: true },
               );
-              if (instructionsPlan.type === "send" && Option.isSome(instructions)) {
-                yield* instructions.value
+              if (instructionsPlan.type === "send") {
+                yield* instructions
                   .recordDelivery({
                     threadId: projection.thread.id,
                     runId: run.id,
@@ -3040,13 +3040,16 @@ export const layer: Layer.Layer<
       );
       // Instructions ride the same prompt-building path as handoffs, so they need its session.
       const instructionsMayDeliver =
-        Option.isSome(instructions) && !compaction && !slashCommand
-          ? yield* instructions.value
-              .mayDeliver({
-                threadId: projection.thread.id,
-                projectId: projection.thread.projectId,
-              })
-              .pipe(Effect.orElseSucceed(() => false))
+        !compaction && !slashCommand
+          ? yield* (
+              instructions
+                .mayDeliver({
+                  threadId: projection.thread.id,
+                  projectId: projection.thread.projectId,
+                })
+                // Unsure, take the path that can deliver; planning logs what failed.
+                .pipe(Effect.orElseSucceed(() => true))
+            )
           : false;
       const deliverySession =
         effectiveHandoffs.length === 0 &&
