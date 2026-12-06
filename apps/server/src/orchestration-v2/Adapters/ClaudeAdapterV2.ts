@@ -555,6 +555,7 @@ const WORKFLOW_MEMBER_TRANSCRIPT_FLUSH_MS = 500;
 const BACKGROUND_MOVE_TIMEOUT_MS = 5_000;
 // How long a Stop waits for the CLI to exit before the user is offered Force stop.
 const CLAUDE_STOP_CONFIRM_TIMEOUT_MS = 10_000;
+const CLAUDE_NATIVE_SKILL_SCAN_TTL_MS = 60_000;
 const CLAUDE_CANCEL_QUEUED_NOTICE_TIMEOUT_MS = 2_000;
 const CLAUDE_QUEUED_NOTICE_START_TIMEOUT_MS = 10_000;
 // A wake turn waits at most this long for the CLI to apply a changed model selection.
@@ -4408,6 +4409,16 @@ function withThreadSkillSettings(
     ...launch,
     ...thread,
     skillOverrides: { ...launch.skillOverrides, ...thread.skillOverrides },
+    // Onicode only raises the listing budget; the user's higher one stays.
+    ...(typeof launch.skillListingBudgetFraction === "number" &&
+    typeof thread.skillListingBudgetFraction === "number"
+      ? {
+          skillListingBudgetFraction: Math.max(
+            launch.skillListingBudgetFraction,
+            thread.skillListingBudgetFraction,
+          ),
+        }
+      : {}),
     ...(launch.enabledPlugins === undefined || thread.enabledPlugins === undefined
       ? {}
       : { enabledPlugins: { ...launch.enabledPlugins, ...thread.enabledPlugins } }),
@@ -7088,6 +7099,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
 
   // The Onicode skill view each thread's process got, which Claude lists as its own.
   const deliveredSkillDirs = new Map<ThreadId, string>();
+  const nativeSkillScans = new Map<
+    string,
+    {
+      readonly at: number;
+      readonly skills: Effect.Success<ReturnType<typeof discoverClaudeSkillTargets>>;
+    }
+  >();
   const userInvocableSkills = (cwd: string | null, threadId?: ThreadId) =>
     discoverClaudeSkillTargets(
       adapterOptions.settings,
@@ -15682,6 +15700,28 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         });
 
         /**
+         * Claude's own skills for a folder. Every turn asks, so a scan is reused for a minute; a
+         * skill added meanwhile only risks a name Onicode then delivers beside it.
+         */
+        const claudeNativeSkills = Effect.fnUntraced(function* (cwd: string | undefined) {
+          const now = yield* Clock.currentTimeMillis;
+          const cached = nativeSkillScans.get(cwd ?? "");
+          if (cached !== undefined && now - cached.at < CLAUDE_NATIVE_SKILL_SCAN_TTL_MS) {
+            return cached.skills;
+          }
+          const skills = yield* discoverClaudeSkillTargets(
+            adapterOptions.settings,
+            cwd,
+            adapterOptions.environment,
+          ).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+          );
+          nativeSkillScans.set(cwd ?? "", { at: now, skills });
+          return skills;
+        });
+
+        /**
          * Onicode's skills as an added folder of `.claude/skills`, minus names Claude already lists
          * for the folder, and the listing budget raised when every description would not fit.
          */
@@ -15693,31 +15733,26 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const skills = (mcpSession?.tools?.onicodeSkills ?? []).filter(
             (skill) => skill.nativeTo?.includes("claudeAgent") !== true,
           );
-          const native = yield* discoverClaudeSkillTargets(
-            adapterOptions.settings,
-            turnInput.runtimePolicy.cwd ?? undefined,
-            adapterOptions.environment,
-          ).pipe(
-            Effect.provideService(FileSystem.FileSystem, fileSystem),
-            Effect.provideService(Path.Path, path),
-          );
+          // Claude's own listing budget already covers its own skills.
+          if (delivery === undefined || skills.length === 0) {
+            deliveredSkillDirs.delete(turnInput.threadId);
+            return undefined;
+          }
+          const native = yield* claudeNativeSkills(turnInput.runtimePolicy.cwd ?? undefined);
           const disabled = new Set(
             (mcpSession?.tools?.disabledSkills ?? []).map((name) => name.toLowerCase()),
           );
-          const view =
-            delivery === undefined || skills.length === 0
-              ? undefined
-              : yield* delivery
-                  .claude({ skills, nativeNames: native.map((skill) => skill.name) })
-                  .pipe(
-                    Effect.tapError((error) =>
-                      Effect.logError(
-                        `${error._tag}: Onicode's skills could not be prepared for Claude`,
-                        { threadId: turnInput.threadId, error },
-                      ),
-                    ),
-                    Effect.orElseSucceed(() => undefined),
-                  );
+          const view = yield* delivery
+            .claude({ skills, nativeNames: native.map((skill) => skill.name) })
+            .pipe(
+              Effect.tapError((error) =>
+                Effect.logError(`${error._tag}: Onicode's skills could not be prepared for Claude`, {
+                  threadId: turnInput.threadId,
+                  error,
+                }),
+              ),
+              Effect.orElseSucceed(() => undefined),
+            );
           if (view === undefined) deliveredSkillDirs.delete(turnInput.threadId);
           else deliveredSkillDirs.set(turnInput.threadId, view.directory);
           const listed = [
@@ -15736,6 +15771,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
           nativeThreadId: string,
           queryPolicy: Effect.Success<ReturnType<typeof queryPolicyForTurn>>,
+          skillsLaunch: Effect.Success<ReturnType<typeof claudeSkillsLaunch>>,
         ) {
           const mcpSession = yield* mcpSessions.read(turnInput.threadId);
           const cliVersion = yield* adapterOptions.codeMode.cliVersion;
@@ -15771,7 +15807,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             mcpSession === undefined
               ? undefined
               : yield* claudeCodeModeLaunch(adapterOptions.codeMode, turnInput, queryPolicy);
-          const skillsLaunch = yield* claudeSkillsLaunch(turnInput, mcpSession);
           // The deny rules ride in the thread's settings, so they also feed the policy key.
           const extraDeny = [...(codeModeLaunch?.deny ?? []), ...(skillsLaunch?.deny ?? [])];
           const mcpOverrides =
@@ -16493,6 +16528,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 appliedSessionTitles.set(nativeThreadId, recordedTitle);
               }
             }
+            // Before the skills are read: `$name` dispatch must see this turn's Onicode skills.
+            const skillsLaunch = yield* claudeSkillsLaunch(
+              turnInput,
+              yield* mcpSessions.read(turnInput.threadId),
+            );
             const [skills, queryPolicy] = yield* Effect.all(
               [
                 promptUuid === null
@@ -16562,7 +16602,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
                       Effect.provideService(Path.Path, path),
                     );
-            const querySession = yield* openQuery(turnInput, nativeThreadId, queryPolicy);
+            const querySession = yield* openQuery(
+              turnInput,
+              nativeThreadId,
+              queryPolicy,
+              skillsLaunch,
+            );
             if ((yield* mcpSessions.read(turnInput.threadId)) !== undefined) {
               // The boundary reads the rules the CLI reports, refreshed each turn and on ConfigChange.
               yield* refreshCodeModeRules(adapterOptions.codeMode, turnInput.threadId);
