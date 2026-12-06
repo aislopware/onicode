@@ -240,6 +240,30 @@ export const claudeCliShellModel = async (
   const prompt = body.messages
     .flatMap((message) => message.content.map((block) => valueText(block.text)))
     .join("\n\n");
+  const usage: Usage = { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 };
+  let cost = 0;
+  let lastError: unknown;
+  // Structured output sometimes needs more than one try; a failed try is retried, not fatal.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const text = await shellModelAttempt(prompt, body, configDir, usage, (spent) => {
+        cost += spent;
+      });
+      if (text !== "") return { content: [{ type: "text", text }], usage, cost };
+    } catch (cause) {
+      lastError = cause;
+    }
+  }
+  throw new Error(`The shell simulator gave no output: ${String(lastError ?? "empty reply")}`);
+};
+
+const shellModelAttempt = async (
+  prompt: string,
+  body: { readonly model: string; readonly system: string },
+  configDir: string,
+  usage: Usage,
+  addCost: (usd: number) => void,
+) => {
   const stream = query({
     prompt,
     options: {
@@ -250,7 +274,7 @@ export const claudeCliShellModel = async (
       strictMcpConfig: true,
       settingSources: [],
       effort: "low",
-      maxTurns: 3,
+      maxTurns: 4,
       persistSession: false,
       outputFormat: { type: "json_schema", schema: SHELL_REPLY_SCHEMA },
       cwd: configDir,
@@ -258,13 +282,11 @@ export const claudeCliShellModel = async (
       pathToClaudeCodeExecutable: CLAUDE_BIN,
     },
   });
-  const usage: Usage = { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 };
   let text = "";
-  let cost = 0;
   for await (const message of stream) {
     if (message.type !== "result") continue;
     addResultUsage(usage, message);
-    cost += resultCost(message);
+    addCost(resultCost(message));
     text =
       message.subtype === "success"
         ? message.structured_output === undefined
@@ -272,7 +294,7 @@ export const claudeCliShellModel = async (
           : JSON.stringify(message.structured_output)
         : "";
   }
-  return { content: [{ type: "text", text }], usage, cost };
+  return text;
 };
 
 interface Spent {
@@ -339,6 +361,8 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runClaudeCliInSandbox")(funct
   const tmpWrites = new Set<string>();
   const simulatedReads = new Set<string>();
   let outputs = 0;
+  // A runner failure inside a hook or the stub ends the sample as an error, not as a tool result.
+  let failure: { readonly cause: unknown } | undefined;
   const answer = (id: string, name: string, input: unknown) =>
     runPromise(
       answerToolCall(sample, config, {
@@ -347,10 +371,17 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runClaudeCliInSandbox")(funct
         name,
         input: outOfSandbox(input),
       }),
-    ).then((block) => ({
-      text: toSandbox(valueText(block.content)),
-      isError: block.is_error === true,
-    }));
+    ).then(
+      (block) => ({
+        text: toSandbox(valueText(block.content)),
+        isError: block.is_error === true,
+      }),
+      (cause: unknown) => {
+        failure ??= { cause };
+        deadline.abort.abort();
+        return { text: "The eval runner failed on this call.", isError: true };
+      },
+    );
 
   const stub = yield* Effect.promise(() =>
     startStubServer({
@@ -623,7 +654,10 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runClaudeCliInSandbox")(funct
         for (const path of tmpWrites) NodeFS.rmSync(path, { force: true });
       }),
     ),
+    Effect.catch((error) => (failure === undefined ? Effect.fail(error) : Effect.void)),
   );
+  if (failure !== undefined)
+    return yield* new CliSampleError({ runner: "claude-cli", cause: failure.cause });
   const harness = harnessBytes(configDir, append);
   return {
     calls,
