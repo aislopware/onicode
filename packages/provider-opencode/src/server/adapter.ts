@@ -70,6 +70,7 @@ import {
 import { mergeProviderInstanceEnvironment } from "@onicode/provider-core/server/instanceEnvironment";
 import { oniOrchestrationSystemPrompt } from "@onicode/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@onicode/provider-core/server/runtimeInstructions";
+import { appContextBlock } from "@onicode/provider-core/server/appContextPrefix";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import { readableProviderErrorMessage } from "./providerErrorMessage.ts";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
@@ -318,6 +319,8 @@ interface ActiveOpenCodeTurn {
   readonly appThread: OrchestrationV2AppThread;
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+  /** The root turn's app notes; its system prompt repeats them with every prompt. */
+  readonly appContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
   readonly providerTurnId: OrchestrationV2ProviderTurn["id"];
   readonly providerThreadId: OrchestrationV2ProviderTurn["providerThreadId"];
   readonly runOrdinal: number;
@@ -3691,6 +3694,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 model: turn.modelSelection.model,
                 runtimePolicy: turn.runtimePolicy,
               }),
+              appContextBlock(turn.appContext),
             ]
               .filter(Boolean)
               .join("\n\n"),
@@ -4001,6 +4005,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 appThread: turnInput.appThread,
                 modelSelection: turnInput.modelSelection,
                 runtimePolicy: turnInput.runtimePolicy,
+                ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),
                 providerTurnId,
                 providerThreadId: turnInput.providerThread.id,
                 runOrdinal: turnInput.runOrdinal,

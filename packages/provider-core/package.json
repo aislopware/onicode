@@ -35,6 +35,10 @@
       "types": "./src/server/nonceFence.ts",
       "import": "./src/server/nonceFence.ts"
     },
+    "./server/appContextPrefix": {
+      "types": "./src/server/appContextPrefix.ts",
+      "import": "./src/server/appContextPrefix.ts"
+    },
     "./server/collectStreamText": {
       "types": "./src/server/collectStreamText.ts",
       "import": "./src/server/collectStreamText.ts"

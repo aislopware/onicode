@@ -2282,6 +2282,7 @@ export const layer: Layer.Layer<
           mcpAppModelContext,
           input.run.threadId,
           input.run.id,
+          input.appThread.projectId,
         );
         const turnInput = {
           appThread: input.appThread,

@@ -3680,6 +3680,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             "tools.update_plan.enabled": true,
             mcp_optional_startup_grace_ms: 10_000,
             "features.concurrent_reasoning_summaries": true,
+            "features.memories": false,
             "shell_environment_policy.set.ONICODE_THREAD_ID": `thread-${scenario}`,
             "mcp_servers.envprobe.env.ONICODE_THREAD_ID": `thread-${scenario}`,
             "mcp_servers.onicode": {

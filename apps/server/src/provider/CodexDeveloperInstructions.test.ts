@@ -6,6 +6,7 @@ import { describe, it } from "vite-plus/test";
 import {
   buildCodexAdditionalContext,
   CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES,
+  codexContextParts,
 } from "./CodexDeveloperInstructions.ts";
 
 describe("buildCodexAdditionalContext", () => {
@@ -82,3 +83,21 @@ describe("Codex device context", () => {
 function runtimeInstructions(runtime: Parameters<typeof buildCodexAdditionalContext>[0]) {
   return buildCodexAdditionalContext(runtime).oni_code_runtime!.value;
 }
+
+describe("codexContextParts", () => {
+  it("keeps a note that fits whole and cuts a long one into ordered parts under the cap", () => {
+    NodeAssert.deepEqual(codexContextParts("memo", "short"), [["memo", "short"]]);
+    const text = ["line one\n", "🦊".repeat(5), "\n", "x".repeat(12), "\nend"].join("");
+    const parts = codexContextParts("memo", text, 10);
+    NodeAssert.deepEqual(
+      parts.map(([key]) => key),
+      parts.map((_, index) => `memo_${String(index + 1).padStart(2, "0")}`),
+    );
+    NodeAssert.equal(parts.map(([, value]) => value).join(""), text);
+    for (const [, value] of parts) {
+      NodeAssert.ok(new TextEncoder().encode(value).byteLength <= 10);
+      NodeAssert.ok(!value.includes("\uFFFD"));
+    }
+    NodeAssert.equal(parts[0]?.[1], "line one\n");
+  });
+});

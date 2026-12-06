@@ -66,6 +66,7 @@ import {
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 import { oniOrchestrationPrompt } from "@onicode/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@onicode/provider-core/server/runtimeInstructions";
+import { appContextBlock } from "@onicode/provider-core/server/appContextPrefix";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import { makeProviderFailure } from "@onicode/provider-core/server/failure";
 import { turnScopedSelectionTransition } from "@onicode/provider-core/server/selectionTransition";
@@ -3056,12 +3057,17 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               detail: "Grok Build turn requires non-empty text or attachments.",
             });
           }
-          const runtimeInstructions = buildRuntimeInstructions({
-            harness: "Cursor",
-            model: turnInput.modelSelection.model,
-            runtimePolicy: turnInput.runtimePolicy,
-          });
-          // Resend only on a new/compacted/rewound conversation or when the model changes.
+          const runtimeInstructions = [
+            buildRuntimeInstructions({
+              harness: "Cursor",
+              model: turnInput.modelSelection.model,
+              runtimePolicy: turnInput.runtimePolicy,
+            }),
+            appContextBlock(turnInput.appContext),
+          ]
+            .filter((part) => part.length > 0)
+            .join("\n\n");
+          // Resend only on a new/compacted/rewound conversation, a model change or a changed note.
           const sendRuntimeInstructions = delivered.runtime !== runtimeInstructions;
           const text = sendRuntimeInstructions
             ? userText.length === 0

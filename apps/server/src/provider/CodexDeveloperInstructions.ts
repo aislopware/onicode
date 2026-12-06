@@ -10,6 +10,43 @@ import {
 /** Codex silently truncates additionalContext values over 1,000 tokens, counted as UTF-8 bytes / 4. */
 export const CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES = 4_000;
 
+const encoder = new TextEncoder();
+const utf8Length = (text: string) => encoder.encode(text).byteLength;
+
+/**
+ * One keyed note as Codex can hold it: whole when it fits, else `key_01`, `key_02`… parts cut at
+ * line ends, or between characters inside a line too long for one part.
+ */
+export function codexContextParts(
+  key: string,
+  text: string,
+  maxBytes = CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES,
+): ReadonlyArray<readonly [string, string]> {
+  if (utf8Length(text) <= maxBytes) return [[key, text]];
+  const parts: Array<string> = [];
+  let current = "";
+  const push = (piece: string) => {
+    if (current.length > 0 && utf8Length(current) + utf8Length(piece) > maxBytes) {
+      parts.push(current);
+      current = "";
+    }
+    if (utf8Length(piece) <= maxBytes) {
+      current += piece;
+      return;
+    }
+    for (const char of piece) {
+      if (utf8Length(current) + utf8Length(char) > maxBytes) {
+        parts.push(current);
+        current = "";
+      }
+      current += char;
+    }
+  };
+  for (const line of text.split(/(?<=\n)/)) push(line);
+  if (current.length > 0) parts.push(current);
+  return parts.map((part, index) => [`${key}_${String(index + 1).padStart(2, "0")}`, part]);
+}
+
 export interface OnicodeToolAvailability {
   readonly browser: boolean;
   readonly device: boolean;

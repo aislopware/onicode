@@ -129,7 +129,10 @@ import * as PortScanner from "../../preview/PortScanner.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
 import { expandHomePath } from "@onicode/provider-core/server/pathExpansion";
-import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstructions.ts";
+import {
+  buildCodexAdditionalContext,
+  codexContextParts,
+} from "../../provider/CodexDeveloperInstructions.ts";
 import {
   describeMcpElicitation,
   toMcpElicitationResponse,
@@ -938,7 +941,11 @@ const codexAppContext = (
   appContext: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"],
 ): NonNullable<CodexTurnStartParams["additionalContext"]> =>
   Object.fromEntries(
-    (appContext ?? []).map((entry) => [entry.key, { kind: "untrusted", value: entry.text }]),
+    (appContext ?? []).flatMap((entry) =>
+      codexContextParts(entry.key, entry.text).map(
+        ([key, value]) => [key, { kind: "untrusted" as const, value }] as const,
+      ),
+    ),
   );
 
 // Codex merges keyed context only after admitting a request; an undecodable reply was admitted.
@@ -1824,6 +1831,8 @@ export const CODEX_THREAD_CONFIG = {
   // Tool calls stop waiting on the detailed reasoning summary. Codex applies it only to its
   // built-in OpenAI provider and sends each summary section whole, not as token deltas.
   "features.concurrent_reasoning_summaries": true,
+  // Onicode's memory is the one memory in its threads; Codex's notes are imported into it.
+  "features.memories": false,
 } as const;
 
 // request_secret can wait an hour; keep Codex's MCP timeout above that.
