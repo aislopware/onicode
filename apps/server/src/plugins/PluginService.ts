@@ -6,6 +6,7 @@ import {
   type PluginInspection,
   type PluginList,
   type PluginNativeEntry,
+  type PluginNativeProvider,
   type PluginSource,
   PluginStagingId,
   type PluginSummary,
@@ -100,6 +101,8 @@ export class PluginService extends Context.Service<
     readonly list: Effect.Effect<PluginList>;
     readonly get: (id: PluginId) => Effect.Effect<PluginSummary, PluginError>;
     readonly changes: Stream.Stream<PluginList>;
+    /** Bumped on every change `changes` reports. */
+    readonly revision: Effect.Effect<number>;
     /** Fetches a plugin into staging and says what it would install, without installing it. */
     readonly inspect: (source: PluginSource) => Effect.Effect<PluginInspection, PluginError>;
     readonly install: (input: {
@@ -126,7 +129,10 @@ export class PluginService extends Context.Service<
     /** Looks for provider installs again and imports the new ones. */
     readonly rescanNative: Effect.Effect<PluginList, PluginError>;
     /** Imports one provider install, including one the user removed here before. */
-    readonly importNative: (nativeId: string) => Effect.Effect<PluginSummary, PluginError>;
+    readonly importNative: (
+      nativeId: string,
+      provider?: PluginNativeProvider,
+    ) => Effect.Effect<PluginSummary, PluginError>;
     readonly sessionTools: Effect.Effect<PluginToolsSnapshot>;
     /** Rule text of enabled plugins, for the instructions block. */
     readonly rules: Effect.Effect<
@@ -287,6 +293,39 @@ const make = Effect.gen(function* () {
         record.source.provider === plugin.provider &&
         record.source.nativeId === plugin.nativeId,
     );
+
+  /** The installed plugin a provider install would land on: ids follow names. */
+  const sameNamed = (
+    all: ReadonlyArray<Plugins.PluginRecord>,
+    plugin: Pick<NativePlugin, "name">,
+  ) => {
+    const id = pluginIdFromName(plugin.name);
+    return all.find((record) => record.id === id);
+  };
+
+  /** An older version's copy and the provider copies built from it; sessions reopen on the new one. */
+  const removeCopy = Effect.fn("PluginService.removeCopy")(
+    function* (record: Pick<Plugins.PluginRecord, "id" | "contentHash">) {
+      yield* fs.remove(installedDir(record), { recursive: true, force: true });
+      yield* fs.remove(fileManifestPath(record), { force: true });
+      const prefix = `${record.contentHash.slice(0, 16)}-`;
+      for (const driver of yield* fs.readDirectory(dirs.views)) {
+        const views = path.join(dirs.views, driver, record.id);
+        if (!(yield* fs.exists(views))) continue;
+        for (const key of yield* fs.readDirectory(views)) {
+          if (key.startsWith(prefix)) {
+            yield* fs.remove(path.join(views, key), { recursive: true, force: true });
+          }
+        }
+      }
+    },
+    (effect, record) =>
+      effect.pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not remove a plugin's older copy.", { id: record.id, cause }),
+        ),
+      ),
+  );
 
   // Copies of older versions and of removed plugins, left by an update or a crash.
   const collectGarbage = Effect.gen(function* () {
@@ -900,8 +939,22 @@ const make = Effect.gen(function* () {
         ),
       };
       const next = yield* recordFrom(entry, record, kept);
-      if (entry.contentHash !== record.contentHash) yield* placeCopy(entry);
-      yield* commit(next);
+      const placed = entry.contentHash === record.contentHash ? undefined : yield* placeCopy(entry);
+      yield* commit(next).pipe(
+        Effect.tapError(() =>
+          Effect.all([
+            placed === undefined
+              ? Effect.void
+              : Effect.all([
+                  fs.remove(placed.target, { recursive: true, force: true }).pipe(Effect.ignore),
+                  fs.remove(placed.manifest, { force: true }).pipe(Effect.ignore),
+                ]),
+            // Its tree moved into the copy above, so the review cannot be applied again.
+            dropStaging(input.stagingId),
+          ]),
+        ),
+      );
+      if (placed !== undefined) yield* removeCopy(record);
       yield* removeSecrets(
         record.id,
         record.storedSecrets.filter((key) => !kept.stored.includes(key)),
@@ -1043,7 +1096,7 @@ const make = Effect.gen(function* () {
         (entry) => entry.provider === plugin.provider && entry.nativeId === plugin.nativeId,
       );
       if (before?.state === "failed") return before;
-      const same = all.find((record) => record.name === plugin.name);
+      const same = sameNamed(all, plugin);
       return same === undefined
         ? { ...base, state: "failed", detail: "Not imported yet." }
         : { ...base, state: "duplicate", pluginId: same.id };
@@ -1095,7 +1148,7 @@ const make = Effect.gen(function* () {
     for (const plugin of found) {
       const all = yield* SubscriptionRef.get(records);
       if (recordOfNative(all, plugin) !== undefined || dismissed.has(nativeKey(plugin))) continue;
-      if (all.some((record) => record.name === plugin.name)) continue;
+      if (sameNamed(all, plugin) !== undefined) continue;
       yield* importOne(plugin).pipe(
         Effect.catch((error) =>
           error.reason === "exists"
@@ -1112,12 +1165,18 @@ const make = Effect.gen(function* () {
     return yield* list;
   });
 
-  const importNative = Effect.fn("PluginService.importNative")(function* (nativeId: string) {
+  const importNative = Effect.fn("PluginService.importNative")(function* (
+    nativeId: string,
+    provider?: PluginNativeProvider,
+  ) {
     const found = yield* discoverNative;
     yield* Ref.set(discovered, found);
     const all = yield* SubscriptionRef.get(records);
     const plugin = found.find(
-      (entry) => entry.nativeId === nativeId && recordOfNative(all, entry) === undefined,
+      (entry) =>
+        entry.nativeId === nativeId &&
+        (provider === undefined || entry.provider === provider) &&
+        recordOfNative(all, entry) === undefined,
     );
     if (plugin === undefined) {
       return yield* new PluginError({
@@ -1169,10 +1228,18 @@ const make = Effect.gen(function* () {
         claudeHooks: record.session.claudeHooks,
       });
     }
-    // Every install Onicode knows of is off natively: imported, removed here, or a duplicate.
+    // Off natively: installs imported, removed here, or duplicates. One Onicode could not take
+    // over stays the provider's.
     const found = yield* Ref.get(discovered);
+    const failed = new Set(
+      (yield* Ref.get(nativeEntries))
+        .filter((entry) => entry.state === "failed")
+        .map((entry) => nativeKey(entry)),
+    );
     const nativeIds = (provider: NativePlugin["provider"]) =>
-      found.filter((plugin) => plugin.provider === provider).map((plugin) => plugin.nativeId);
+      found
+        .filter((plugin) => plugin.provider === provider && !failed.has(nativeKey(plugin)))
+        .map((plugin) => plugin.nativeId);
     return {
       servers,
       plugins,
@@ -1227,6 +1294,7 @@ const make = Effect.gen(function* () {
       return summarize(yield* findRecord(id));
     }),
     changes: SubscriptionRef.changes(revision).pipe(Stream.mapEffect(() => list)),
+    revision: SubscriptionRef.get(revision),
     inspect: Effect.fn("PluginService.inspect")(
       function* (source) {
         return yield* inspection(yield* stage(source));
@@ -1255,9 +1323,11 @@ const make = Effect.gen(function* () {
       yield* dropStaging(stagingId);
     }),
     rescanNative: serialized(rescanNative()),
-    importNative: Effect.fn("PluginService.importNative.serialized")(function* (nativeId) {
-      return yield* serialized(importNative(nativeId));
-    }),
+    importNative: Effect.fn("PluginService.importNative.serialized")(
+      function* (nativeId, provider) {
+        return yield* serialized(importNative(nativeId, provider));
+      },
+    ),
     sessionTools,
     rules,
   });

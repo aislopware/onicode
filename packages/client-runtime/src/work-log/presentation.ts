@@ -859,6 +859,13 @@ function summaryActionPriority(action: ToolGroupAction | OniMcpToolSummaryAction
     case "plugin-install":
     case "plugin-update":
     case "plugin-uninstall":
+    case "skill-install":
+    case "skill-update":
+    case "skill-delete":
+    case "skill-import":
+    case "skill-switch":
+    case "mcp-repository-trust":
+    case "mcp-repository-untrust":
     case "attachment-prepare":
     case "attachment-discard":
     case "attachment-send":

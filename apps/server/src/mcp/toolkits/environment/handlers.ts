@@ -14,6 +14,7 @@ import {
   type ServerSettings,
 } from "@onicode/contracts";
 import { secretDestination } from "@onicode/shared/secretDestination";
+import { randomUuidV4 } from "@onicode/provider-core/server/randomUuid";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -704,7 +705,10 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
       let resolved: PluginSource;
       if ("nativeId" in source) {
         const native = (yield* pluginLists).native.find(
-          (entry) => entry.nativeId === source.nativeId && entry.state !== "imported",
+          (entry) =>
+            entry.nativeId === source.nativeId &&
+            (source.provider === undefined || entry.provider === source.provider) &&
+            entry.state !== "imported",
         );
         if (native === undefined) {
           return yield* new OrchestratorMcpFailure({
@@ -739,6 +743,8 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         yield* plugins.discardStaging(inspection.stagingId);
         return { status: "declined" as const };
       }
+      // The card can wait an hour; the caller may no longer be allowed to install.
+      yield* check.pipe(Effect.tapError(() => plugins.discardStaging(inspection.stagingId)));
       const values = yield* pluginConfigValues(userConfig ?? {}, caller?.projectId);
       const plugin = yield* plugins
         .install({ stagingId: inspection.stagingId, userConfig: values })
@@ -766,6 +772,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
             yield* plugins.discardStaging(inspection.stagingId);
             return { status: "declined" as const, plugin };
           }
+          yield* check.pipe(Effect.tapError(() => plugins.discardStaging(inspection.stagingId)));
           plugin = yield* plugins
             .applyUpdate({ id, stagingId: inspection.stagingId })
             .pipe(Effect.mapError(pluginFailure));
@@ -791,11 +798,13 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
       yield* access;
       const plugins = yield* PluginService.PluginService;
       const plugin = yield* plugins.get(id).pipe(Effect.mapError(pluginFailure));
+      // A fresh key per call: a declined card's key would never show a card again.
       const approved = yield* askPluginConsent(
-        `uninstall:${id}:${plugin.updatedAt}`,
+        `uninstall:${id}:${yield* randomUuidV4}`,
         pluginUninstallConsentPrompt(plugin),
       );
       if (!approved) return { status: "declined" as const };
+      yield* check;
       yield* plugins.uninstall(id).pipe(Effect.mapError(pluginFailure));
       return { status: "uninstalled" as const };
     }),

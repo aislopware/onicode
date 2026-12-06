@@ -7,6 +7,7 @@ import {
   pluginConfigMissing,
   pluginDeliveryRows,
   pluginSourceFromInput,
+  pluginSurfaceSummary,
 } from "./plugins.ts";
 
 const surfaces: PluginSurfaces = {
@@ -23,7 +24,7 @@ const surfaces: PluginSurfaces = {
 };
 
 describe("pluginDeliveryRows", () => {
-  it("lists only surfaces the plugin has, with each provider's delivery", () => {
+  it("lists only surfaces the plugin has, with each provider's delivery and a counted summary", () => {
     expect(pluginDeliveryRows(surfaces)).toEqual([
       {
         surface: "mcpServers",
@@ -46,6 +47,11 @@ describe("pluginDeliveryRows", () => {
         delivery: { claude: "native", codex: "converted", antigravity: "none", other: "none" },
       },
     ]);
+
+    expect(pluginSurfaceSummary(surfaces)).toBe("1 skill, 1 command, 1 MCP server, hooks");
+    expect(pluginSurfaceSummary({ ...surfaces, skills: ["a", "b"], hooks: null })).toBe(
+      "2 skills, 1 command, 1 MCP server",
+    );
   });
 });
 

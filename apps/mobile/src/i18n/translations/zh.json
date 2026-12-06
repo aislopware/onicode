@@ -1674,6 +1674,204 @@
       }
     ]
   ],
+  "13a02e2135e5d4b2": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["检查了 ", ["count"], " 次技能"]
+      }
+    ]
+  ],
+  "32649c2f5276dc04": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试检查技能 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "f0da123dcfec9a07": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["读取了 ", ["count"], " 个技能"]
+      }
+    ]
+  ],
+  "114ab0548727a566": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试读取 ", ["count"], " 个技能"]
+      }
+    ]
+  ],
+  "d0a1afcc67bc57a3": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["搜索了 ", ["count"], " 次技能"]
+      }
+    ]
+  ],
+  "3b4e93015b50b490": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试搜索技能 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "b0462ab0123001a6": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["安装了 ", ["count"], " 个技能"]
+      }
+    ]
+  ],
+  "7d93813ae665cc00": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["预览了 ", ["count"], " 个技能来源"]
+      }
+    ]
+  ],
+  "6da35d6e72b3c43f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试安装技能 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "ab3b0444830adc50": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["更新了 ", ["count"], " 个技能"]
+      }
+    ]
+  ],
+  "5c92950e93e5007d": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["检查了 ", ["count"], " 个技能的更新"]
+      }
+    ]
+  ],
+  "83b114cdc2781a4b": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试更新 ", ["count"], " 个技能"]
+      }
+    ]
+  ],
+  "a7262f3a350f7858": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["删除了 ", ["count"], " 个技能"]
+      }
+    ]
+  ],
+  "933c45ef6e7d9f21": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试删除 ", ["count"], " 个技能"]
+      }
+    ]
+  ],
+  "cf97377724afff48": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["导入了 ", ["count"], " 个技能"]
+      }
+    ]
+  ],
+  "9e66db011d1d8549": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试导入 ", ["count"], " 个技能"]
+      }
+    ]
+  ],
+  "8ffd23c3a089262e": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["切换了 ", ["count"], " 个技能"]
+      }
+    ]
+  ],
+  "29d1e5e3ce6f70ff": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试切换 ", ["count"], " 个技能"]
+      }
+    ]
+  ],
+  "426314ac72717790": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["信任了 ", ["count"], " 个项目 MCP 服务器"]
+      }
+    ]
+  ],
+  "bdce5b650f5b82dd": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试信任 ", ["count"], " 个项目 MCP 服务器"]
+      }
+    ]
+  ],
+  "8b502419c3b740c1": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["移除了 ", ["count"], " 个受信任的项目 MCP 服务器"]
+      }
+    ]
+  ],
+  "4193a37044aef0dd": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试移除 ", ["count"], " 个受信任的项目 MCP 服务器"]
+      }
+    ]
+  ],
   "e9b9f9db57cc859f": [
     [
       "count",
@@ -2423,6 +2621,52 @@
       }
     ]
   ],
+  "de7f446026fe37da": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 个技能"]
+      }
+    ]
+  ],
+  "3edf35ec15da6fc2": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 条命令"]
+      }
+    ]
+  ],
+  "31dc3f2217048e35": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 个子智能体"]
+      }
+    ]
+  ],
+  "d83dc11e56879805": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 个 MCP 服务器"]
+      }
+    ]
+  ],
+  "7f61c5bba14d425d": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 条规则"]
+      }
+    ]
+  ],
+  "a495ba95bc2fe017": "钩子",
   "a4656c0da1840e7b": [
     "使用 ",
     ["names"],
@@ -2588,6 +2832,11 @@
     "”读取凭据。请解锁后重试，或直接输入值。"
   ],
   "23420c58a977996a": "无法从凭据提供方读取凭据。",
+  "bfcb7c67650df822": "智能体通过 MCP 服务器读取它。",
+  "f1642d6daf9ca619": ["由 ", ["providers"], " 加载"],
+  "dacd97801a2d6395": ["Onicode 将其提供给 ", ["providers"]],
+  "09f8dba209f5cad4": [["providers"], " 使用自己的同名技能"],
+  "d4081e645779171e": ["开关不影响 ", ["providers"]],
   "5887433c45d03e78": "已复制会话",
   "f8dd92a3549f906f": "无法复制会话",
   "86dc00963b0c0848": "已复制 PR 链接",
@@ -3203,25 +3452,7 @@
   "4124c529476df32b": [["label"], " ", ["elapsed"]],
   "afb937fdab286709": [["label"], "，用时 ", ["elapsed"]],
   "2e3539a242bc0579": "子智能体",
-  "31dc3f2217048e35": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], " 个子智能体"]
-      }
-    ]
-  ],
   "9f2be60c5c4088af": "命令",
-  "3edf35ec15da6fc2": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], " 条命令"]
-      }
-    ]
-  ],
   "4ef14ea53a1ee0ae": "监控",
   "f333bc44746a3a7f": [
     [
@@ -5437,6 +5668,146 @@
       }
     ]
   ],
+  "bdcbdfc558fe00ed": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已列出技能",
+        "declined": "已拒绝列出技能",
+        "failed": "无法列出技能",
+        "inProgress": "正在列出技能",
+        "other": "正在列出技能",
+        "stopped": "已停止列出技能"
+      }
+    ]
+  ],
+  "b3c99034b4459f6c": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已读取技能",
+        "declined": "已拒绝读取技能",
+        "failed": "无法读取技能",
+        "inProgress": "正在读取技能",
+        "other": "正在读取技能",
+        "stopped": "已停止读取技能"
+      }
+    ]
+  ],
+  "a30a6f3baa9e02a1": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已搜索技能",
+        "declined": "已拒绝搜索技能",
+        "failed": "无法搜索技能",
+        "inProgress": "正在搜索技能",
+        "other": "正在搜索技能",
+        "stopped": "已停止搜索技能"
+      }
+    ]
+  ],
+  "844636c0e95adb87": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已安装技能",
+        "declined": "已拒绝安装技能",
+        "failed": "无法安装技能",
+        "inProgress": "正在安装技能",
+        "other": "正在安装技能",
+        "stopped": "已停止安装技能"
+      }
+    ]
+  ],
+  "f0ede5c87d0e76a4": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已更新技能",
+        "declined": "已拒绝更新技能",
+        "failed": "无法更新技能",
+        "inProgress": "正在更新技能",
+        "other": "正在更新技能",
+        "stopped": "已停止更新技能"
+      }
+    ]
+  ],
+  "79192c4b54b21936": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已删除技能",
+        "declined": "已拒绝删除技能",
+        "failed": "无法删除技能",
+        "inProgress": "正在删除技能",
+        "other": "正在删除技能",
+        "stopped": "已停止删除技能"
+      }
+    ]
+  ],
+  "3af7ba44af004853": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已导入技能",
+        "declined": "已拒绝导入技能",
+        "failed": "无法导入技能",
+        "inProgress": "正在导入技能",
+        "other": "正在导入技能",
+        "stopped": "已停止导入技能"
+      }
+    ]
+  ],
+  "445520ed0d26d487": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已切换技能",
+        "declined": "已拒绝切换技能",
+        "failed": "无法切换技能",
+        "inProgress": "正在切换技能",
+        "other": "正在切换技能",
+        "stopped": "已停止切换技能"
+      }
+    ]
+  ],
+  "d2d712cd42cd2f48": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已信任项目 MCP 服务器",
+        "declined": "已拒绝信任项目 MCP 服务器",
+        "failed": "无法信任项目 MCP 服务器",
+        "inProgress": "正在信任项目 MCP 服务器",
+        "other": "正在信任项目 MCP 服务器",
+        "stopped": "已停止信任项目 MCP 服务器"
+      }
+    ]
+  ],
+  "c7d89494f894a883": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已移除受信任的项目 MCP 服务器",
+        "declined": "已拒绝移除受信任的项目 MCP 服务器",
+        "failed": "无法移除受信任的项目 MCP 服务器",
+        "inProgress": "正在移除受信任的项目 MCP 服务器",
+        "other": "正在移除受信任的项目 MCP 服务器",
+        "stopped": "已停止移除受信任的项目 MCP 服务器"
+      }
+    ]
+  ],
   "35bce3e0c031e2f9": "上下文压缩失败",
   "e6f8df86f9a695b1": "上下文压缩已停止",
   "9993eae2878cea04": "正在压缩上下文",
@@ -5737,6 +6108,27 @@
   "80aef62df7099103": "预览 HTML 页面",
   "adc1435d48c7bf60": "渲染 HTML 页面",
   "badd5d18a9ce67c5": "发送消息",
+  "6b4becd2389614cc": "使用工作流运行",
+  "47cee5015b2d38b3": "提交结果",
+  "c3497a0567a9983e": "请求将此会话移到另一个环境",
+  "e1186a631f1ef9a1": "读取你的指令",
+  "91239395e07b265c": "提议修改指令",
+  "506f13ee4cc6b619": "列出插件",
+  "ff4427a7ebaf9fe2": "安装插件",
+  "e0a3beec68d01d19": "更新插件",
+  "b1ce90f2ffaea340": "卸载插件",
+  "187819f5c76a5d35": "从另一个环境导入会话",
+  "7820c77f1fedafc4": "运行脚本",
+  "ab21bda43feb62bf": "信任项目 MCP 服务器",
+  "29c2eb49c464feac": "移除受信任的项目 MCP 服务器",
+  "ccddfb759a49e3ad": "列出技能",
+  "391f14a7030355ba": "读取技能",
+  "56b74515b80d312a": "搜索技能",
+  "b2b24114e83b7551": "安装技能",
+  "51c467b4b26baa1f": "更新技能",
+  "4d5b9b7b0607e186": "删除技能",
+  "98bace0bf7a85364": "导入技能",
+  "5de22ee4da948a07": "开启或关闭技能",
   "a9fc75232c0c5868": [["ms"], " 毫秒"],
   "e52d745db2bfc09c": [["minutes"], " 分 ", ["seconds"], " 秒"],
   "69643c4709fff61e": [["hours"], " 小时 ", ["minutes"], " 分 ", ["seconds"], " 秒"],
@@ -9297,10 +9689,10 @@
   "d93a1da56450e50e": "已信任。只有完全访问的线程会启动它。",
   "7cc099a0557e5ca7": "已信任。此项目中的每个代理都会获得它。",
   "ea44e46c7638b8a4": "此项目 .mcp.json 中列出的服务器。在你信任之前，Onicode 不会启动其中任何一个；文件更改时会再次询问。",
-  "56823ab3c486d355": ["取消信任 ", ["server"]],
   "bfa01a7c4699160b": "查看",
   "6982ffd9055d1cfb": ["查看 ", ["server"], " 的更改"],
   "dd69de5086eb59eb": ["信任 ", ["server"]],
+  "56823ab3c486d355": ["取消信任 ", ["server"]],
   "921a3802f5c33865": "仓库的 .mcp.json 中没有 Onicode 能读取的服务器。",
   "b752d257b98e76e8": "Git 仓库",
   "bf3283f05a785a2d": "文件夹",
@@ -9560,7 +9952,15 @@
   "6bff49ce9750fccb": ["将 ", ["name"], " 更新到 ", ["version"], "？"],
   "fd6010ca4b4a2ef4": "它会在这台机器上运行以下内容",
   "360a67265a8f8920": "它会在这台机器上新运行以下内容",
-  "87bbc99e21f15e16": [["count"], " 个文件，", ["size"]],
+  "d3e96d5011c63305": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 个文件，", ["size"]]
+      }
+    ]
+  ],
   "65374fed05a022ab": "会运行",
   "00170ec99e166656": "安装",
   "7c16da895b8f6c2a": "更新",
@@ -9574,12 +9974,6 @@
   "de3046751ad380d9": "已安装另一个同名插件，因此它自己的副本保持关闭。",
   "09a8d622e10913e3": "无法读取。",
   "aa07a42dcd6d22f0": ["从 ", ["provider"], " 导入"],
-  "4fbefb1c7c9b4642": [["count"], " 个技能"],
-  "1d990ea9290fef93": [["count"], " 个命令"],
-  "762efad2a58134a8": [["count"], " 个子智能体"],
-  "e84a62361c97bfad": [["count"], " 个 MCP 服务器"],
-  "6f8a7ce97b5e910b": [["count"], " 条规则"],
-  "a495ba95bc2fe017": "钩子",
   "b5db0e9ef0beac19": "此插件已不再安装。",
   "b3dcd16c1f1ed1e6": "在此环境中更新 Onicode 后即可在那里安装插件。",
   "582e155f909e9bc4": "正在加载插件…",
@@ -9625,6 +10019,7 @@
   "640b6a2a65907cb6": ["MCP：", ["server"]],
   "cf175e1304b07369": ["插件：", ["plugin"]],
   "f869a783945c014a": "Onicode",
+  "00fce97e893c9b3d": "在此环境中更新 Onicode 后即可在那里管理技能。",
   "9c6936e59bee4e74": "还没有技能。请在下方添加。",
   "1e846a5f149d02b8": "请使用小写字母、数字、- 和 _，并以字母或数字开头。",
   "c2012eda0b042861": "没有匹配的技能。",

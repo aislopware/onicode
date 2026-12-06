@@ -2,7 +2,7 @@ import {
   SKILL_SLUG_PATTERN,
   SkillSource,
   SkillsError,
-  type ProviderDriverKind,
+  ProviderDriverKind,
   type SkillInstallResult,
   type SkillPreview,
   type SkillUpdateCheck,
@@ -52,9 +52,19 @@ export interface StoredSkill {
   readonly installedAt: string;
   readonly updatedAt: string;
   readonly contentHash: string;
-  /** Linked skills: the drivers that load its folder themselves. */
+  /** Linked and plugin skills: the drivers that load it themselves. */
   readonly nativeTo?: ReadonlyArray<ProviderDriverKind>;
 }
+
+/**
+ * The drivers that load a plugin's skills from Onicode's copy of the plugin, so the store
+ * delivers them only to the rest.
+ */
+export const PLUGIN_SKILL_NATIVE_DRIVERS: ReadonlyArray<ProviderDriverKind> = [
+  ProviderDriverKind.make("claudeAgent"),
+  ProviderDriverKind.make("antigravity"),
+  ProviderDriverKind.make("codex"),
+];
 
 export const skillStorePaths = (path: Path.Path, stateDir: string) => {
   const root = path.join(stateDir, "skills");
@@ -283,10 +293,13 @@ const make = Effect.gen(function* () {
       toStored(slug, entry),
     );
     const names = new Set(installed.map((skill) => skill.name.toLowerCase()));
-    const registered = [...(yield* Ref.get(plugins)).values()]
-      .flat()
-      .filter((skill) => !names.has(skill.name.toLowerCase()));
-    for (const skill of registered) names.add(skill.name.toLowerCase());
+    // Two plugins may ship a skill of the same name: the first keeps it, as against the store.
+    const registered = [...(yield* Ref.get(plugins)).values()].flat().filter((skill) => {
+      const key = skill.name.toLowerCase();
+      if (names.has(key)) return false;
+      names.add(key);
+      return true;
+    });
     const natives = (yield* Ref.get(linked)).filter(
       (skill) => !names.has(skill.name.toLowerCase()),
     );
@@ -322,6 +335,11 @@ const make = Effect.gen(function* () {
     const drop = sorted.filter(
       ([, value], index) => value.expiresAt <= now || sorted.length - index > MAX_HELD_PREVIEWS - 1,
     );
+    // Held updates keep their files in memory, so they expire on their own.
+    yield* Ref.update(
+      updates,
+      (map) => new Map([...map].filter(([, value]) => value.expiresAt > now)),
+    );
     if (drop.length === 0) return;
     yield* Ref.update(previews, (map) => {
       const next = new Map(map);
@@ -329,8 +347,6 @@ const make = Effect.gen(function* () {
       return next;
     });
     yield* Effect.forEach(drop, ([, value]) => releasePreview(value), { discard: true });
-    const updatesHeld = yield* Ref.get(updates);
-    yield* Ref.set(updates, new Map([...updatesHeld].filter(([, value]) => value.expiresAt > now)));
   });
 
   const read = Effect.fn("SkillStore.read")(function* (slug: string, file?: string) {
@@ -436,36 +452,58 @@ const make = Effect.gen(function* () {
               message: `An Onicode skill called ${clash} is already installed. Give the new one another name.`,
             });
           }
+          // A folder of its own per attempt, so a retry after a failure copies again.
           const copied = yield* held.fetched.copyInto(
-            path.join(held.stagingDirectory, "install"),
+            path.join(held.stagingDirectory, `install-${yield* randomUuidV4}`),
             wanted,
           );
+          // Every tree is read before any lands, and a failure part way takes the landed back out.
+          const trees = yield* Effect.forEach(wanted, (name, index) =>
+            Effect.gen(function* () {
+              const slug = slugs[index]!;
+              const folder = copied.find((entry) => entry.name === name)?.directory;
+              if (folder === undefined) {
+                return yield* new SkillsError({
+                  reason: "fetch-failed",
+                  message: `${name} was not copied from the source.`,
+                });
+              }
+              return { name, slug, files: nameSkillTree(yield* readTree(folder), slug) };
+            }),
+          );
           const now = yield* nowIso;
-          for (const [index, name] of wanted.entries()) {
-            const slug = slugs[index]!;
-            const folder = copied.find((entry) => entry.name === name)?.directory;
-            if (folder === undefined) {
-              return yield* new SkillsError({
-                reason: "fetch-failed",
-                message: `${name} was not copied from the source.`,
+          const adopted: Array<string> = [];
+          yield* Effect.gen(function* () {
+            for (const { name, slug, files } of trees) {
+              yield* adopt(slug, files);
+              adopted.push(slug);
+              const declared = held.fetched.skills.find((skill) => skill.name === name);
+              entries.set(slug, {
+                name: slug,
+                ...(declared?.description === undefined
+                  ? {}
+                  : { description: declared.description }),
+                source: held.fetched.source,
+                input: held.fetched.input,
+                ...(held.fetched.ref === undefined ? {} : { ref: held.fetched.ref }),
+                sourceSkillName: name,
+                installedAt: now,
+                updatedAt: now,
+                contentHash: skillTreeHash(files),
               });
             }
-            const files = nameSkillTree(yield* readTree(folder), slug);
-            yield* adopt(slug, files);
-            const declared = held.fetched.skills.find((skill) => skill.name === name);
-            entries.set(slug, {
-              name: slug,
-              ...(declared?.description === undefined ? {} : { description: declared.description }),
-              source: held.fetched.source,
-              input: held.fetched.input,
-              ...(held.fetched.ref === undefined ? {} : { ref: held.fetched.ref }),
-              sourceSkillName: name,
-              installedAt: now,
-              updatedAt: now,
-              contentHash: skillTreeHash(files),
-            });
-          }
-          yield* writeManifest(entries).pipe(Effect.mapError(io("Couldn't save the skill store.")));
+            yield* writeManifest(entries).pipe(
+              Effect.mapError(io("Couldn't save the skill store.")),
+            );
+          }).pipe(
+            Effect.onError(() =>
+              Effect.forEach(
+                adopted,
+                (slug) => fs.remove(path.join(paths.root, slug), { recursive: true, force: true }),
+                { discard: true },
+              ).pipe(Effect.ignore),
+            ),
+          );
           yield* Ref.set(manifest, entries);
           return { installed: slugs };
         }),
@@ -562,6 +600,7 @@ const make = Effect.gen(function* () {
 
   const applyUpdate = Effect.fn("SkillStore.applyUpdate")(
     function* (slug: string, token: string) {
+      yield* prunePreviews;
       const held = (yield* Ref.get(updates)).get(token);
       if (held === undefined || held.slug !== slug) {
         return yield* new SkillsError({
@@ -591,8 +630,9 @@ const make = Effect.gen(function* () {
             Effect.onError(() => fs.rename(retired, directory).pipe(Effect.ignore)),
           );
           yield* dropStaging(retired);
+          const { description: _previous, ...kept } = entry;
           entries.set(slug, {
-            ...entry,
+            ...kept,
             ...(held.description === undefined ? {} : { description: held.description }),
             source: held.source,
             updatedAt: yield* nowIso,
@@ -716,6 +756,7 @@ const make = Effect.gen(function* () {
     skills: ReadonlyArray<{ readonly name: string; readonly directory: string }>,
   ) {
     const now = yield* nowIso;
+    const previous = (yield* Ref.get(plugins)).get(plugin.id) ?? [];
     const stored = yield* Effect.forEach(skills, (skill) =>
       Effect.gen(function* () {
         const files = yield* readTree(skill.directory);
@@ -725,18 +766,37 @@ const make = Effect.gen(function* () {
             ? {}
             : parseSkillFrontmatter(new TextDecoder().decode(skillFile.bytes));
         const slug = skillSlugFor(skill.name);
+        const directory = path.resolve(skill.directory);
+        const contentHash = skillTreeHash(files);
+        const earlier = previous.find((entry) => entry.directory === directory);
         return {
           slug,
           name: slug,
           ...(front.description === undefined ? {} : { description: front.description }),
-          directory: path.resolve(skill.directory),
+          directory,
           source: { _tag: "plugin", pluginId: plugin.id, pluginName: plugin.name },
-          installedAt: now,
-          updatedAt: now,
-          contentHash: skillTreeHash(files),
+          installedAt: earlier?.installedAt ?? now,
+          updatedAt:
+            earlier !== undefined && earlier.contentHash === contentHash ? earlier.updatedAt : now,
+          contentHash,
+          nativeTo: PLUGIN_SKILL_NATIVE_DRIVERS,
         } satisfies StoredSkill;
       }),
     );
+    const same =
+      stored.length === previous.length &&
+      stored.every((skill, index) => {
+        const other = previous[index]!;
+        return (
+          skill.slug === other.slug &&
+          skill.directory === other.directory &&
+          skill.contentHash === other.contentHash &&
+          skill.description === other.description &&
+          other.source._tag === "plugin" &&
+          skill.source.pluginName === other.source.pluginName
+        );
+      });
+    if (same) return;
     yield* Ref.update(plugins, (map) => new Map(map).set(plugin.id, stored));
     yield* bump;
   });

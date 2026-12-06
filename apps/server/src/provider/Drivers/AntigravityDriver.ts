@@ -49,6 +49,7 @@ import { NativeTelemetryClient } from "../../resourceTelemetry/NativeTelemetryCl
 import * as AntigravityUsage from "./AntigravityUsage.ts";
 import * as CodeModeBoundary from "../../codeMode/CodeModeBoundary.ts";
 import * as CodeModeDirs from "../../codeMode/CodeModeDirs.ts";
+import * as ServerSettings from "../../serverSettings.ts";
 import * as SkillDelivery from "../../skills/SkillDelivery.ts";
 import * as HubExecControl from "../../codeMode/HubExecControl.ts";
 import * as McpBridgeReadiness from "../../mcp/McpBridgeReadiness.ts";
@@ -248,6 +249,7 @@ export const AntigravityDriver: ProviderDriver<
     const skillDelivery = Option.getOrUndefined(
       yield* Effect.serviceOption(SkillDelivery.SkillDelivery),
     );
+    const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
     const mcpSessionRegistry = yield* McpSessionRegistry.McpSessionRegistry;
     const selfInvocation = yield* resolveSelfInvocation();
     const installation = yield* AntigravityInstallation.AntigravityInstallation;
@@ -1028,6 +1030,14 @@ export const AntigravityDriver: ProviderDriver<
       hubExecControl,
       codeModeThread: codeModeDirs.forThread,
       ...(skillDelivery === undefined ? {} : { skillDelivery }),
+      ...(Option.isNone(serverSettings)
+        ? {}
+        : {
+            environmentDisabledSkills: serverSettings.value.getSettings.pipe(
+              Effect.map((settings) => settings.disabledSkills),
+              Effect.orElseSucceed((): ReadonlyArray<string> => []),
+            ),
+          }),
       revokeProviderSession: mcpSessionRegistry.revokeProviderSession,
       onSessionStarted: (started, cwd, session) =>
         provider

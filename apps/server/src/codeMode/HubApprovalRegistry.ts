@@ -67,7 +67,10 @@ const decodeElicitationOption = Schema.decodeUnknownOption(McpSchema.ElicitReque
 export interface HubConfirmation {
   readonly threadId: ThreadId;
   readonly runId: RunId;
-  /** Unique per question; a retry with the same key finds the same card. */
+  /**
+   * Unique per question; a retry with the same key while the card is open waits on that card. A
+   * key never comes back once its card closed: the card would not show again.
+   */
   readonly key: string;
   readonly appName: string;
   /** What old clients show: the question and its subject as plain text. */
@@ -362,6 +365,14 @@ const make = Effect.gen(function* () {
   const confirm = Effect.fn("HubApprovalRegistry.confirm")(function* (input: HubConfirmation) {
     const execId = ExecId.make(`${CONFIRMATION_EXEC_PREFIX}${input.key}`);
     const requestId = RuntimeRequestId.make(`runtime-request:hub-exec:${execId}:1`);
+    const open = pending.get(requestId);
+    if (open !== undefined) {
+      // A retry waits on the card already shown; its asker owns closing it.
+      const exit = yield* Effect.exit(
+        Deferred.await(open.answer).pipe(Effect.timeoutOption(input.timeout)),
+      );
+      return Exit.isSuccess(exit) && Option.isSome(exit.value) ? exit.value.value : "cancel";
+    }
     const card: PendingCard = {
       execId,
       threadId: input.threadId,

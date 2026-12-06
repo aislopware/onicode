@@ -284,7 +284,11 @@ export const PluginSetConfigInput = Schema.Struct({
   userConfig: Schema.Record(Schema.String, PluginUserConfigInput),
 });
 export const PluginStagingInput = Schema.Struct({ stagingId: PluginStagingId });
-export const PluginImportNativeInput = Schema.Struct({ nativeId: TrimmedNonEmptyString });
+export const PluginImportNativeInput = Schema.Struct({
+  nativeId: TrimmedNonEmptyString,
+  /** Which provider's install, when two providers list the same id. */
+  provider: Schema.optionalKey(PluginNativeProvider),
+});
 
 export const PluginErrorReason = Schema.Literals([
   "not_found",

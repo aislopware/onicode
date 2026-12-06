@@ -300,23 +300,26 @@ describe("HubApprovalRegistry", () => {
       (cards) =>
         Effect.gen(function* () {
           const registry = yield* HubApprovalRegistry.HubApprovalRegistry;
-          const asking = yield* registry
-            .confirm({
-              threadId,
-              runId,
-              key: "instructions:one",
-              appName: "Onicode",
-              prompt: "Change your instructions?",
-              instructionsProposal: {
-                scope: "environment",
-                patch: "@@ -0,0 +1,1 @@\n+Use pnpm.",
-                addedLines: 1,
-                removedLines: 0,
-              },
-              timeout: "1 hour",
-            })
-            .pipe(Effect.forkChild);
+          const question = {
+            threadId,
+            runId,
+            key: "instructions:one",
+            appName: "Onicode",
+            prompt: "Change your instructions?",
+            instructionsProposal: {
+              scope: "environment",
+              patch: "@@ -0,0 +1,1 @@\n+Use pnpm.",
+              addedLines: 1,
+              removedLines: 0,
+            },
+            timeout: "1 hour",
+          } as const;
+          const asking = yield* registry.confirm(question).pipe(Effect.forkChild);
           const card = yield* Queue.take(cards);
+          // A retry of the same question waits on the open card instead of replacing it.
+          const retry = yield* registry
+            .confirm(question)
+            .pipe(Effect.forkChild({ startImmediately: true }));
           assert.strictEqual(card.execId, "onicode-card:instructions:one");
           assert.strictEqual(card.instructionsProposal?.patch, "@@ -0,0 +1,1 @@\n+Use pnpm.");
           assert.deepEqual(
@@ -326,6 +329,7 @@ describe("HubApprovalRegistry", () => {
           if (testCase.answer === undefined) yield* TestClock.adjust("1 hour");
           else assert.isTrue(yield* respond(card.requestId, testCase.answer));
           assert.strictEqual(yield* Fiber.join(asking), testCase.expected);
+          assert.strictEqual(yield* Fiber.join(retry), testCase.expected);
           if (testCase.answer === undefined) {
             const closed = yield* Queue.take(cards);
             assert.deepEqual([closed.requestId, closed.status], [card.requestId, "expired"]);

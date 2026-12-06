@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import type { PlatformError } from "effect/PlatformError";
 import { describe, expect } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
@@ -12,10 +13,12 @@ import * as SkillDelivery from "./SkillDelivery.ts";
 
 const withDelivery = <A, E, R>(
   use: (delivery: SkillDelivery.SkillDelivery["Service"], home: string) => Effect.Effect<A, E, R>,
+  before?: (home: string) => Effect.Effect<void, PlatformError, FileSystem.FileSystem | Path.Path>,
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const home = yield* fs.makeTempDirectoryScoped({ prefix: "oni-skill-delivery-" });
+    if (before !== undefined) yield* Effect.orDie(before(home));
     return yield* Effect.gen(function* () {
       return yield* use(yield* SkillDelivery.SkillDelivery, home);
     }).pipe(
@@ -111,6 +114,39 @@ it.layer(NodeServices.layer)("SkillDelivery", (it) => {
       }),
     ),
   );
+
+  it.effect("links one folder per name and starts without the last run's views", () => {
+    let stale = "";
+    return withDelivery(
+      (delivery) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          assert.isFalse(yield* fs.exists(stale));
+          const home = path.dirname(delivery.storeRoot);
+          const review = yield* skillIn(home, "review");
+          // Two plugins' skills of one name: the first wins, the view still builds.
+          const view = yield* delivery.claude({
+            skills: [review, { ...review, directory: path.join(home, "elsewhere") }],
+            nativeNames: [],
+          });
+          assert.deepStrictEqual(
+            yield* fs.readDirectory(path.join(view!.directory, ".claude", "skills")),
+            ["review"],
+          );
+        }),
+      (home) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const config = yield* ServerConfig.ServerConfig.pipe(
+            Effect.provide(ServerConfig.layerTest(home, home)),
+          );
+          stale = path.join(config.stateDir, "skills-delivery", "claude", "old-view");
+          yield* fs.makeDirectory(stale, { recursive: true });
+        }).pipe(Effect.orDie),
+    );
+  });
 });
 
 describe("claudeSkillListingFraction", () => {

@@ -72,6 +72,16 @@ export type OniMcpToolSummaryAction =
   | "plugin-install"
   | "plugin-update"
   | "plugin-uninstall"
+  | "skill-list"
+  | "skill-read"
+  | "skill-search"
+  | "skill-install"
+  | "skill-update"
+  | "skill-delete"
+  | "skill-import"
+  | "skill-switch"
+  | "mcp-repository-trust"
+  | "mcp-repository-untrust"
   | "attachment-prepare"
   | "attachment-discard"
   | "attachment-send"
@@ -138,6 +148,12 @@ const ONICODE_MCP_SERVER_ALIASES = new Set([
 const MCP_SERVER_REMOVE = tool(
   ["Remove", "Removing", "Removed", "an MCP server"],
   "mcp-server-remove",
+);
+
+// `sha256: null` removes the trusted copy, so that call reads as a removal.
+const MCP_REPOSITORY_SERVER_UNTRUST = tool(
+  ["Remove", "Removing", "Removed", "a trusted project MCP server"],
+  "mcp-repository-untrust",
 );
 
 const PULL_REQUEST_SEARCH = tool(
@@ -485,6 +501,18 @@ const ONICODE_MCP_TOOLS: Readonly<Record<string, OniMcpToolDefinition>> = {
     ["Uninstall", "Uninstalling", "Uninstalled", "a plugin"],
     "plugin-uninstall",
   ),
+  oni_mcp_repository_server_trust: tool(
+    ["Trust", "Trusting", "Trusted", "a project MCP server"],
+    "mcp-repository-trust",
+  ),
+  oni_skills_list: tool(["List", "Listing", "Listed", "skills"], "skill-list"),
+  oni_skill_read: tool(["Read", "Reading", "Read", "a skill"], "skill-read"),
+  oni_skill_search: tool(["Search", "Searching", "Searched", "skills"], "skill-search"),
+  oni_skill_install: tool(["Install", "Installing", "Installed", "skills"], "skill-install"),
+  oni_skill_update: tool(["Update", "Updating", "Updated", "a skill"], "skill-update"),
+  oni_skill_delete: tool(["Delete", "Deleting", "Deleted", "a skill"], "skill-delete"),
+  oni_skill_import: tool(["Import", "Importing", "Imported", "a skill"], "skill-import"),
+  oni_skill_set_enabled: tool(["Switch", "Switching", "Switched", "a skill"], "skill-switch"),
   oni_thread_launch: tool(["Launch", "Launching", "Launched", "a project thread"], "thread-create"),
   oni_thread_import: tool(
     ["Import", "Importing", "Imported", "a thread from another environment"],
@@ -516,7 +544,7 @@ const ONICODE_MCP_TOOLS: Readonly<Record<string, OniMcpToolDefinition>> = {
 
 export const ONICODE_MCP_TOOL_NAMES: ReadonlySet<string> = new Set(Object.keys(ONICODE_MCP_TOOLS));
 
-// Keep in sync with OrchestratorToolkit Tool.Readonly annotations; ClaudeAdapterV2.test.ts checks this.
+// Keep in sync with the toolkits' Tool.Readonly annotations; ClaudeAdapterV2.test.ts checks this.
 export const ONICODE_READ_ONLY_MCP_TOOL_NAMES: ReadonlyArray<string> = [
   "orchestrator_capabilities",
   "list_scheduled_tasks",
@@ -536,6 +564,9 @@ export const ONICODE_READ_ONLY_MCP_TOOL_NAMES: ReadonlyArray<string> = [
   "oni_mcp_servers_read",
   "oni_instructions_read",
   "oni_plugins_read",
+  "oni_skills_list",
+  "oni_skill_read",
+  "oni_skill_search",
   "oni_theme_read",
   "html_preview",
   "html_render",
@@ -635,6 +666,9 @@ export function resolveOniMcpToolDefinition(
     if (typeof query === "string" && query.trim() !== "") return PULL_REQUEST_SEARCH;
   }
   if (name === "oni_mcp_server_update" && fields?.server === null) return MCP_SERVER_REMOVE;
+  if (name === "oni_mcp_repository_server_trust" && fields?.sha256 === null) {
+    return MCP_REPOSITORY_SERVER_UNTRUST;
+  }
   const action = fields?.action;
   const actionTool = typeof action === "string" ? ACTION_TOOLS[name]?.(action) : undefined;
   return actionTool !== undefined && Object.hasOwn(ONICODE_MCP_TOOLS, actionTool)

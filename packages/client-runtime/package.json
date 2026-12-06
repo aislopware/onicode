@@ -751,6 +751,10 @@
       "types": "./src/plugins.ts",
       "default": "./src/plugins.ts"
     },
+    "./skills": {
+      "types": "./src/skills.ts",
+      "default": "./src/skills.ts"
+    },
     "./issue-list": {
       "types": "./src/issueList.ts",
       "default": "./src/issueList.ts"

@@ -80,6 +80,23 @@ describe("summarizeOniToolCalls", () => {
     );
   });
 
+  it("tells installed and updated skills from previews and update checks", () => {
+    const preview = completed({ source: "o/r" }, { preview: { token: "t", skills: [] } });
+    const install = completed({ confirm: "t" }, { installed: ["deploy", "review"] });
+    expect(summarizeOniToolCalls("skill-install", [preview]).label).toBe(
+      "Previewed 1 skill source",
+    );
+    expect(summarizeOniToolCalls("skill-install", [preview, install]).label).toBe(
+      "Installed 2 skills",
+    );
+    const check = completed({ slug: "deploy" }, { check: { slug: "deploy", upToDate: false } });
+    const apply = completed({ slug: "deploy", apply: "t" }, { applied: true });
+    expect(summarizeOniToolCalls("skill-update", [check]).label).toBe(
+      "Checked 1 skill for updates",
+    );
+    expect(summarizeOniToolCalls("skill-update", [check, apply]).label).toBe("Updated 1 skill");
+  });
+
   it("counts the checks a CI rerun restarted, and the ones the host refused", () => {
     const rerun = (...outcomes: boolean[]) =>
       completed(

@@ -9,11 +9,13 @@ import {
   type SkillRow,
   type SkillUpdateCheck,
 } from "@onicode/contracts";
+import { skillProviderSummary } from "@onicode/client-runtime/skills";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react";
 import { EllipsisIcon, PlusIcon } from "~/icons";
 import { useState } from "react";
 
+import { useEnvironment } from "../../state/environments";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -66,12 +68,40 @@ export function SkillsSettingsPanel() {
       ? scope.members.find((member) => member.environmentId === environment.environmentId)?.id
       : undefined;
   return (
-    <SkillsSections
+    <SkillsGate
       key={`${environment.environmentId}:${projectId ?? ""}`}
       environmentId={environment.environmentId}
       projectId={projectId}
     />
   );
+}
+
+function SkillsGate({
+  environmentId,
+  projectId,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId | undefined;
+}) {
+  const gt = useGT();
+  const serverConfig = useEnvironment(environmentId)?.serverConfig;
+  if (
+    serverConfig !== undefined &&
+    serverConfig !== null &&
+    serverConfig.environment.capabilities.skills !== true
+  ) {
+    return (
+      <SettingsPageContainer>
+        <SettingsSection id="skills" title={gt`Skills`}>
+          <SettingsRow
+            title={<T>This environment's server is older than skills</T>}
+            description={<T>Update it to manage skills here.</T>}
+          />
+        </SettingsSection>
+      </SettingsPageContainer>
+    );
+  }
+  return <SkillsSections environmentId={environmentId} projectId={projectId} />;
 }
 
 type Dialogs =
@@ -198,37 +228,9 @@ function sourceLabel(row: SkillRow, gt: ReturnType<typeof useGT>) {
 
 /** One line on how the providers get it: loaded natively, delivered by Onicode, or not at all. */
 function useProviderSummary(environmentId: EnvironmentId, row: SkillRow) {
-  const gt = useGT();
+  const m = useMessages();
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
-  const nameOf = (instanceId: string) => {
-    const provider = providers?.find((entry) => entry.instanceId === instanceId);
-    return (
-      provider?.displayName ??
-      (provider === undefined ? undefined : PROVIDER_DISPLAY_NAMES[provider.driver]) ??
-      instanceId
-    );
-  };
-  const join = (views: ReadonlyArray<{ readonly instanceId: string }>) =>
-    views.map((view) => nameOf(view.instanceId)).join(", ");
-  if (row.origin === "mcp") return gt`Agents read it through the MCP server.`;
-  const own = row.providers.filter((view) => view.scope !== undefined && !view.delivered);
-  const delivered = row.providers.filter(
-    (view) => view.delivered || (row.origin === "onicode" && !view.shadowed),
-  );
-  const shadowed = row.providers.filter((view) => view.shadowed);
-  const unsupported = row.providers.filter((view) => view.switchUnsupported);
-  return [
-    own.length > 0 ? gt`Loaded by ${{ providers: join(own) }}` : null,
-    delivered.length > 0 ? gt`Onicode gives it to ${{ providers: join(delivered) }}` : null,
-    shadowed.length > 0
-      ? gt`${{ providers: join(shadowed) }} use their own skill of this name`
-      : null,
-    unsupported.length > 0
-      ? gt`The switch doesn't reach ${{ providers: join(unsupported) }}`
-      : null,
-  ]
-    .filter((part) => part !== null)
-    .join(" · ");
+  return skillProviderSummary(row, providers ?? null, m);
 }
 
 function SkillSettingsRow({
@@ -589,7 +591,11 @@ function AddSkillForm({
     if (result._tag === "Failure") setFailure(formatEnvironmentQueryError(result.cause, m));
     else setHits(result.value.skills);
   };
-  const invalidRename = Object.values(rename).some((slug) => !SKILL_SLUG_PATTERN.test(slug));
+  // An unchecked skill's field is hidden, so only chosen skills' new names count.
+  const chosenRename = Object.fromEntries(
+    Object.entries(rename).filter(([name]) => chosen.has(name)),
+  );
+  const invalidRename = Object.values(chosenRename).some((slug) => !SKILL_SLUG_PATTERN.test(slug));
   const submit = async () => {
     if (preview === null || chosen.size === 0 || invalidRename) return;
     setBusy(true);
@@ -599,7 +605,7 @@ function AddSkillForm({
       input: {
         token: preview.token,
         skills: [...chosen],
-        ...(Object.keys(rename).length === 0 ? {} : { rename }),
+        ...(Object.keys(chosenRename).length === 0 ? {} : { rename: chosenRename }),
       },
     });
     setBusy(false);

@@ -9,6 +9,7 @@ import {
   OrchestratorMcpFailure,
   PluginId,
   PluginNativeEntry,
+  PluginNativeProvider,
   PluginSummary,
   ProjectId,
   RepositoryMcpServer,
@@ -271,7 +272,7 @@ const McpRepositoryServerTrustTool = Tool.make("oni_mcp_repository_server_trust"
 const PluginInstallTool = Tool.make("oni_plugin_install", {
   ...pluginShared,
   description:
-    "Install a plugin from a local folder (`path`), a Git repository (`url`, optional `ref` and `subdir`), or a provider's own install (`nativeId` from `oni_plugins_read`). Live full-access or default caller only. The user approves on a card listing what it runs; `declined` means they refused. `userConfig` fills its settings; a sensitive one takes `{ secretRef }` from `request_secret`.",
+    "Install a plugin from a local folder (`path`), a Git repository (`url`, optional `ref` and `subdir`), or a provider's own install (`nativeId` and its `provider` from `oni_plugins_read`). Live full-access or default caller only. The user approves on a card listing what it runs; `declined` means they refused. `userConfig` fills its settings; a sensitive one takes `{ secretRef }` from `request_secret`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     source: Schema.Union([
@@ -281,7 +282,10 @@ const PluginInstallTool = Tool.make("oni_plugin_install", {
         ref: Schema.optionalKey(TrimmedNonEmptyString),
         subdir: Schema.optionalKey(TrimmedNonEmptyString),
       }),
-      Schema.Struct({ nativeId: TrimmedNonEmptyString }),
+      Schema.Struct({
+        nativeId: TrimmedNonEmptyString,
+        provider: Schema.optionalKey(PluginNativeProvider),
+      }),
     ]),
     userConfig: Schema.optional(PluginConfigWrite),
   }),

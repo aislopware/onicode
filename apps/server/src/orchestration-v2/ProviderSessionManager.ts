@@ -82,7 +82,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { linkedNativeSkills } from "../skills/providerSkills.ts";
 import { expandSkillMentions } from "../skills/skillExpansion.ts";
 import * as SkillStore from "../skills/SkillStore.ts";
-import { pluginSessionTools } from "../plugins/PluginService.ts";
+import { PluginService, pluginSessionTools } from "../plugins/PluginService.ts";
 import { resolveEnvironmentReferences } from "../mcp/mcpEnvironmentReferences.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
@@ -193,6 +193,8 @@ const activeTurnItemStatuses: ReadonlyArray<OrchestrationV2TurnItem["status"]> =
   "running",
   "waiting",
 ];
+
+const skillInputsKeyOf = (parts: ReadonlyArray<unknown>): string => JSON.stringify(parts);
 
 export class ProviderSessionOpenError extends Schema.TaggedError<ProviderSessionOpenError>()(
   "ProviderSessionOpenError",
@@ -1074,6 +1076,37 @@ export const layerWithOptions = (
         );
       });
       const mcpPrepareLock = yield* KeyedLock.make<ThreadId>();
+      const pluginService = yield* Effect.serviceOption(PluginService);
+      /**
+       * What a thread's skills and plugins are read from: the store, the plugins and the skill
+       * switches of the environment and its projects (a thread's own switches replace its session).
+       */
+      const skillInputsKey = Effect.gen(function* () {
+        const store = Option.isSome(skillStore) ? yield* skillStore.value.revision : 0;
+        const plugins = Option.isSome(pluginService) ? yield* pluginService.value.revision : 0;
+        const settings = Option.isNone(serverSettings)
+          ? undefined
+          : Option.getOrUndefined(yield* Effect.option(serverSettings.value.getSettings));
+        return skillInputsKeyOf([
+          store,
+          plugins,
+          settings?.disabledSkills ?? null,
+          Object.entries(settings?.projectSettingsOverrides ?? {}).map(([id, project]) => [
+            id,
+            project.disabledSkills ?? null,
+          ]),
+        ]);
+      });
+      /** Each thread's {@link skillInputsKey} when its tools were last read. */
+      const preparedSkillInputs = new Map<ThreadId, string>();
+      /** The parts of a session's tools a provider only reads when its process or thread starts. */
+      const sessionSkillsKey = (tools: McpProviderSessionTools | undefined) =>
+        JSON.stringify([
+          tools?.disabledSkills ?? [],
+          (tools?.onicodeSkills ?? []).map((skill) => `${skill.slug}@${skill.contentHash}`),
+          (tools?.plugins ?? []).map((plugin) => `${plugin.id}@${plugin.contentHash}`),
+          tools?.nativePluginsOff ?? null,
+        ]);
       /** Serialize prepares per thread so concurrent rotations cannot revoke each other's credentials. */
       const prepareMcpSession = (
         threadId: ThreadId,
@@ -1088,6 +1121,7 @@ export const layerWithOptions = (
           : mcpPrepareLock.withLock(
               threadId,
               Effect.gen(function* () {
+                const skillInputs = yield* skillInputsKey;
                 // Live providers build MCP clients once; reuse credentials across workspace handoffs.
                 const {
                   browser: browserToolsAvailable,
@@ -1208,6 +1242,7 @@ export const layerWithOptions = (
                         ),
                       ),
                     );
+                    preparedSkillInputs.set(threadId, skillInputs);
                     return { mcpCredentialId: existing.providerSessionId, issued: false };
                   }
                   dropMcpCredentialReservation(threadId, existing.providerSessionId);
@@ -1250,6 +1285,7 @@ export const layerWithOptions = (
                     ),
                 });
                 reserveMcpCredential(threadId, credential.config.providerSessionId);
+                preparedSkillInputs.set(threadId, skillInputs);
                 return { mcpCredentialId: credential.config.providerSessionId, issued: true };
               }),
             );
@@ -1257,6 +1293,7 @@ export const layerWithOptions = (
         mcpCredentialId === undefined
           ? mcpSessionRegistry.revokeThread(threadId).pipe(
               Effect.tap(() => mcpSessions.clear(threadId)),
+              Effect.tap(() => Effect.sync(() => preparedSkillInputs.delete(threadId))),
               Effect.tap(() =>
                 Option.isSome(mcpGateway) ? mcpGateway.value.forgetThread(threadId) : Effect.void,
               ),
@@ -1278,6 +1315,7 @@ export const layerWithOptions = (
                     yield* mcpSessions.pendingRevocation(threadId),
                   ]);
                   yield* mcpSessions.clear(threadId);
+                  preparedSkillInputs.delete(threadId);
                   for (const id of held) {
                     if (id !== undefined && id !== mcpCredentialId) yield* revokeCredential(id);
                   }
@@ -3192,18 +3230,64 @@ export const layerWithOptions = (
         );
       });
 
-      /** An exclusive runtime configures MCP at open, so it reopens once nothing would be lost. */
+      /** Reopens an exclusive runtime once nothing would be lost; one that cannot resume stays. */
+      const releaseExclusiveWhenIdle = Effect.fn("ProviderSessionManager.releaseExclusiveWhenIdle")(
+        function* (entry: LiveSessionEntry, detail: string) {
+          if (
+            entry.supportsMultipleProviderThreads ||
+            entry.runtime.canResumeAfterRestart === false ||
+            entry.busyTurns.size > 0
+          ) {
+            return;
+          }
+          const providerSessionId = entry.runtime.providerSessionId;
+          // Any activity during these reads bumps the generation and keeps the runtime.
+          const generation = entry.idleGeneration;
+          const hasPendingWork =
+            entry.runtime.hasPendingBackgroundWork === undefined
+              ? false
+              : yield* entry.runtime.hasPendingBackgroundWork.pipe(
+                  Effect.catchCause(() => Effect.succeed(true)),
+                );
+          if (hasPendingWork) return;
+          // Checked under the request permit so a runless request mid-persist is not cancelled.
+          const hasUnfinishedRecords = Effect.forEach(entry.attachedThreadIds, (threadId) =>
+            projectionStore.getThreadRecords(threadId, ["runtimeRequests", "providerThreads"], {
+              runtimeRequestStatuses: ["pending"],
+            }),
+          ).pipe(
+            Effect.map((projections) =>
+              projections.some(
+                (projection) =>
+                  projection.runtimeRequests.some(
+                    (request) =>
+                      request.responseCapability.type === "live" &&
+                      request.responseCapability.providerSessionId === providerSessionId,
+                  ) ||
+                  projection.providerThreads.some(
+                    (providerThread) =>
+                      providerThread.providerSessionId === providerSessionId &&
+                      (providerThread.pendingBackgroundTasks ?? []).length > 0,
+                  ),
+              ),
+            ),
+            Effect.orElseSucceed(() => true),
+          );
+          yield* releaseEntry({
+            providerSessionId,
+            reason: "idle_timeout",
+            detail,
+            onlyIfIdleGeneration: generation,
+            keepIf: hasUnfinishedRecords,
+          }).pipe(logReleaseFailure(providerSessionId));
+        },
+      );
+
+      /** An exclusive runtime configures MCP at open, so linked environments reopen it. */
       const releaseForLinkedEnvironments = Effect.fn(
         "ProviderSessionManager.releaseForLinkedEnvironments",
       )(function* (entry: LiveSessionEntry) {
-        if (
-          entry.supportsMultipleProviderThreads ||
-          entry.runtime.canResumeAfterRestart === false ||
-          entry.openedWithLinkedEnvironments === undefined ||
-          entry.busyTurns.size > 0
-        ) {
-          return;
-        }
+        if (entry.openedWithLinkedEnvironments === undefined) return;
         const linkedEnvironments = yield* readLinkedEnvironments;
         if (
           typeof linkedEnvironments !== "boolean" ||
@@ -3211,46 +3295,52 @@ export const layerWithOptions = (
         ) {
           return;
         }
-        const providerSessionId = entry.runtime.providerSessionId;
-        // Any activity during these reads bumps the generation and keeps the runtime.
-        const generation = entry.idleGeneration;
-        const hasPendingWork =
-          entry.runtime.hasPendingBackgroundWork === undefined
-            ? false
-            : yield* entry.runtime.hasPendingBackgroundWork.pipe(
-                Effect.catchCause(() => Effect.succeed(true)),
-              );
-        if (hasPendingWork) return;
-        // Checked under the request permit so a runless request mid-persist is not cancelled.
-        const hasUnfinishedRecords = Effect.forEach(entry.attachedThreadIds, (threadId) =>
-          projectionStore.getThreadRecords(threadId, ["runtimeRequests", "providerThreads"], {
-            runtimeRequestStatuses: ["pending"],
-          }),
-        ).pipe(
-          Effect.map((projections) =>
-            projections.some(
-              (projection) =>
-                projection.runtimeRequests.some(
-                  (request) =>
-                    request.responseCapability.type === "live" &&
-                    request.responseCapability.providerSessionId === providerSessionId,
-                ) ||
-                projection.providerThreads.some(
-                  (providerThread) =>
-                    providerThread.providerSessionId === providerSessionId &&
-                    (providerThread.pendingBackgroundTasks ?? []).length > 0,
-                ),
-            ),
-          ),
-          Effect.orElseSucceed(() => true),
+        yield* releaseExclusiveWhenIdle(
+          entry,
+          "Linked environments changed; reopening the provider session.",
         );
-        yield* releaseEntry({
-          providerSessionId,
-          reason: "idle_timeout",
-          detail: "Linked environments changed; reopening the provider session.",
-          onlyIfIdleGeneration: generation,
-          keepIf: hasUnfinishedRecords,
-        }).pipe(logReleaseFailure(providerSessionId));
+      });
+
+      /**
+       * Re-reads an attached thread's tools after the skill store, plugins or skill switches
+       * changed. Codex and the inline-skill providers read them on every turn; an exclusive
+       * runtime, which reads skills and plugins when it starts, reopens once nothing would be lost.
+       */
+      const refreshSkillTools = Effect.fn("ProviderSessionManager.refreshSkillTools")(function* (
+        entry: LiveSessionEntry,
+        threadId: ThreadId,
+      ) {
+        if (options.configureMcp === false) return;
+        const known = preparedSkillInputs.get(threadId);
+        if (known === undefined || known === (yield* skillInputsKey)) return;
+        const changed = yield* mcpPrepareLock.withLock(
+          threadId,
+          Effect.gen(function* () {
+            const existing = yield* mcpSessions.read(threadId);
+            if (existing === undefined) return false;
+            const skillInputs = yield* skillInputsKey;
+            const providerInstanceId = entry.runtime.instanceId;
+            const { tools } = yield* agentAccessSettings(threadId, providerInstanceId);
+            const { direct, hub } = splitUserServers(tools);
+            const routedTools = yield* routeThroughGateway(
+              threadId,
+              providerInstanceId,
+              existing,
+              direct,
+            );
+            yield* routeToHub(threadId, providerInstanceId, entry.runtime.providerSession.cwd, hub);
+            const latest = yield* mcpSessions.read(threadId);
+            if (latest?.providerSessionId !== existing.providerSessionId) return false;
+            yield* mcpSessions.set({ ...latest, tools: routedTools });
+            preparedSkillInputs.set(threadId, skillInputs);
+            return sessionSkillsKey(existing.tools) !== sessionSkillsKey(routedTools);
+          }),
+        );
+        if (!changed || entry.supportsMultipleProviderThreads) return;
+        yield* releaseExclusiveWhenIdle(
+          entry,
+          "Skills or plugins changed; reopening the provider session.",
+        );
       });
 
       const observeActivity = (
@@ -4370,6 +4460,10 @@ export const layerWithOptions = (
               const key = sessionKey(input.providerSessionId);
               const live = (yield* Ref.get(sessions)).get(key);
               if (live !== undefined) yield* releaseForLinkedEnvironments(live);
+              const kept = (yield* Ref.get(sessions)).get(key);
+              if (kept?.attachedThreadIds.has(input.threadId) === true) {
+                yield* refreshSkillTools(kept, input.threadId);
+              }
               const existing = (yield* Ref.get(sessions)).get(key);
               const target = {
                 providerSessionId: input.providerSessionId,

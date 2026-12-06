@@ -215,7 +215,7 @@ it.layer(NodeServices.layer)("PluginService", (it) => {
 
     it.effect("reviews an update by what changed and keeps the plugin's settings", () =>
       Effect.gen(function* () {
-        const { home, base, source } = yield* tempDirs();
+        const { fs, home, base, source } = yield* tempDirs();
         yield* writeTree(source, KIT_FILES);
         yield* withStore(home, base, ({ plugins }) =>
           Effect.gen(function* () {
@@ -243,6 +243,8 @@ it.layer(NodeServices.layer)("PluginService", (it) => {
             assert.deepStrictEqual(updated.userConfig, { token: { stored: true } });
             assert.deepStrictEqual(updated.surfaces.hooks, { format: "claude", events: ["Stop"] });
             assert.notStrictEqual((yield* plugins.sessionTools).plugins[0]!.root, before);
+            // The older copy goes once the update is in.
+            assert.isFalse(yield* fs.exists(before));
           }),
         );
       }),
@@ -330,15 +332,24 @@ it.layer(NodeServices.layer)("PluginService", (it) => {
 
     it.effect("imports each once, keeps the provider's on/off, and turns the native copy off", () =>
       Effect.gen(function* () {
-        const { path, home, base } = yield* tempDirs();
+        const { fs, path, home, base } = yield* tempDirs();
         yield* claudeInstall(
           home,
           [
             ["kit@market", path.join(home, "cache/market/kit")],
             ["kit@other", path.join(home, "cache/other/kit")],
+            // Another name for the same id is a duplicate too.
+            ["kit_@market", path.join(home, "cache/market/kit_")],
             ["quiet@market", path.join(home, "cache/market/quiet")],
+            ["zz@market", path.join(home, "cache/market/zz")],
           ],
-          { "kit@market": true, "quiet@market": false },
+          { "kit@market": true, "quiet@market": false, "zz@market": true },
+        );
+        // A link out of the plugin makes its import fail.
+        yield* writeTree(home, { "outside.txt": "x" });
+        yield* fs.symlink(
+          path.join(home, "outside.txt"),
+          path.join(home, "cache/market/zz/escape.txt"),
         );
         yield* withStore(home, base, ({ plugins }) =>
           Effect.gen(function* () {
@@ -355,11 +366,14 @@ it.layer(NodeServices.layer)("PluginService", (it) => {
               [
                 ["kit@market", "imported"],
                 ["kit@other", "duplicate"],
+                ["kit_@market", "duplicate"],
                 ["quiet@market", "imported"],
+                ["zz@market", "failed"],
               ],
             );
+            // One Onicode could not take over stays on in the provider.
             assert.deepStrictEqual((yield* plugins.sessionTools).nativePluginsOff, {
-              claude: ["kit@market", "kit@other", "quiet@market"],
+              claude: ["kit@market", "kit@other", "kit_@market", "quiet@market"],
               codex: [],
             });
           }),

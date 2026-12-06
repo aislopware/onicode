@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 import type { PlatformError } from "effect/PlatformError";
 
 import * as ServerConfig from "../config.ts";
@@ -135,6 +136,43 @@ it.layer(NodeServices.layer)("SkillStore", (it) => {
           yield* store.applyUpdate("deploy", check.token!);
           assert.include((yield* store.read("deploy")).text, "Version two.");
           assert.isTrue((yield* store.checkUpdate("deploy")).upToDate);
+
+          // A held update expires like a preview, and the stored description follows the source.
+          yield* fs.writeFileString(
+            path.join(folder, "SKILL.md"),
+            "---\nname: deploy\ndescription: Deploys version three.\n---\n\nVersion three.\n",
+          );
+          const late = yield* store.checkUpdate("deploy");
+          yield* TestClock.adjust("16 minutes");
+          const expired = yield* store.applyUpdate("deploy", late.token!).pipe(Effect.flip);
+          assert.strictEqual(expired.reason, "stale-token");
+          yield* store.applyUpdate("deploy", (yield* store.checkUpdate("deploy")).token!);
+          assert.strictEqual((yield* store.list)[0]?.description, "Deploys version three.");
+        }),
+      );
+    }),
+  );
+
+  it.effect("takes back what landed when an install fails part way, and can install again", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const source = yield* fs.makeTempDirectoryScoped({ prefix: "oni-skill-source-" });
+      yield* writeSkill(path.join(source, "skills", "alpha"), "alpha");
+      yield* writeSkill(path.join(source, "skills", "beta"), "beta");
+      yield* withStore((store, root) =>
+        Effect.gen(function* () {
+          const preview = yield* store.preview({ source });
+          // A file where beta's folder goes makes the second skill fail to land.
+          yield* fs.writeFileString(path.join(root, "beta"), "in the way");
+          const failed = yield* store.install({ token: preview.token }).pipe(Effect.flip);
+          assert.strictEqual(failed.reason, "io");
+          assert.isFalse(yield* fs.exists(path.join(root, "alpha")));
+          assert.deepStrictEqual(yield* store.list, []);
+
+          yield* fs.remove(path.join(root, "beta"));
+          const installed = yield* store.install({ token: preview.token });
+          assert.deepStrictEqual(installed.installed.toSorted(), ["alpha", "beta"]);
         }),
       );
     }),
@@ -180,12 +218,24 @@ it.layer(NodeServices.layer)("SkillStore", (it) => {
       const home = yield* fs.makeTempDirectoryScoped({ prefix: "oni-skill-home-" });
       const pluginSkill = path.join(home, "plugin", "skills", "lint");
       const nativeSkill = path.join(home, ".agents", "skills", "triage");
+      const otherSkill = path.join(home, "other", "skills", "lint");
       yield* writeSkill(pluginSkill, "lint");
+      yield* writeSkill(otherSkill, "lint");
       yield* writeSkill(nativeSkill, "triage");
       yield* withStore((store) =>
         Effect.gen(function* () {
           yield* store.registerPluginSkills({ id: "acme", name: "Acme" }, [
             { name: "lint", directory: pluginSkill },
+          ]);
+          const registeredAt = yield* store.revision;
+          // Registering the same set again (every plugin commit does) is no change.
+          yield* store.registerPluginSkills({ id: "acme", name: "Acme" }, [
+            { name: "lint", directory: pluginSkill },
+          ]);
+          assert.strictEqual(yield* store.revision, registeredAt);
+          // A second plugin's skill of the same name stays out, so no two share a slug.
+          yield* store.registerPluginSkills({ id: "other", name: "Other" }, [
+            { name: "lint", directory: otherSkill },
           ]);
           yield* store.linkNative([
             {
@@ -216,14 +266,19 @@ it.layer(NodeServices.layer)("SkillStore", (it) => {
               ["triage", "native", nativeSkill],
             ],
           );
+          // Claude, Antigravity and Codex load plugin skills from their copy of the plugin.
+          assert.deepStrictEqual(listed[0]?.nativeTo, SkillStore.PLUGIN_SKILL_NATIVE_DRIVERS);
           assert.strictEqual((yield* store.remove("lint").pipe(Effect.flip)).reason, "read-only");
           assert.strictEqual((yield* store.remove("triage").pipe(Effect.flip)).reason, "read-only");
           assert.isTrue(yield* fs.exists(nativeSkill));
 
           yield* store.unregisterPluginSkills("acme");
           assert.deepStrictEqual(
-            (yield* store.list).map((skill) => skill.slug),
-            ["triage"],
+            (yield* store.list).map((skill) => [skill.slug, skill.directory]),
+            [
+              ["lint", otherSkill],
+              ["triage", nativeSkill],
+            ],
           );
         }),
       );

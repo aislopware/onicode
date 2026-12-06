@@ -1925,6 +1925,226 @@
       }
     ]
   ],
+  "13a02e2135e5d4b2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A consulté les skills ", ["count"], " fois"],
+        "other": ["A consulté les skills ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "32649c2f5276dc04": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A tenté de consulter les skills ", ["count"], " fois"],
+        "other": ["A tenté de consulter les skills ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "f0da123dcfec9a07": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A lu ", ["count"], " skill"],
+        "other": ["A lu ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "114ab0548727a566": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A tenté de lire ", ["count"], " skill"],
+        "other": ["A tenté de lire ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "d0a1afcc67bc57a3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A recherché des skills ", ["count"], " fois"],
+        "other": ["A recherché des skills ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "3b4e93015b50b490": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A tenté de rechercher des skills ", ["count"], " fois"],
+        "other": ["A tenté de rechercher des skills ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "b0462ab0123001a6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A installé ", ["count"], " skill"],
+        "other": ["A installé ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "7d93813ae665cc00": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A prévisualisé ", ["count"], " source de skills"],
+        "other": ["A prévisualisé ", ["count"], " sources de skills"]
+      }
+    ]
+  ],
+  "6da35d6e72b3c43f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A tenté d’installer des skills ", ["count"], " fois"],
+        "other": ["A tenté d’installer des skills ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "ab3b0444830adc50": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A mis à jour ", ["count"], " skill"],
+        "other": ["A mis à jour ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "5c92950e93e5007d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A recherché des mises à jour pour ", ["count"], " skill"],
+        "other": ["A recherché des mises à jour pour ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "83b114cdc2781a4b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A tenté de mettre à jour ", ["count"], " skill"],
+        "other": ["A tenté de mettre à jour ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "a7262f3a350f7858": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A supprimé ", ["count"], " skill"],
+        "other": ["A supprimé ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "933c45ef6e7d9f21": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A tenté de supprimer ", ["count"], " skill"],
+        "other": ["A tenté de supprimer ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "cf97377724afff48": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A importé ", ["count"], " skill"],
+        "other": ["A importé ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "9e66db011d1d8549": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A tenté d’importer ", ["count"], " skill"],
+        "other": ["A tenté d’importer ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "8ffd23c3a089262e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A basculé ", ["count"], " skill"],
+        "other": ["A basculé ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "29d1e5e3ce6f70ff": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A tenté de basculer ", ["count"], " skill"],
+        "other": ["A tenté de basculer ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "426314ac72717790": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A approuvé ", ["count"], " serveur MCP du projet"],
+        "other": ["A approuvé ", ["count"], " serveurs MCP du projet"]
+      }
+    ]
+  ],
+  "bdce5b650f5b82dd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A tenté d’approuver ", ["count"], " serveur MCP du projet"],
+        "other": ["A tenté d’approuver ", ["count"], " serveurs MCP du projet"]
+      }
+    ]
+  ],
+  "8b502419c3b740c1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A retiré ", ["count"], " serveur MCP de confiance du projet"],
+        "other": ["A retiré ", ["count"], " serveurs MCP de confiance du projet"]
+      }
+    ]
+  ],
+  "4193a37044aef0dd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A tenté de retirer ", ["count"], " serveur MCP de confiance du projet"],
+        "other": ["A tenté de retirer ", ["count"], " serveurs MCP de confiance du projet"]
+      }
+    ]
+  ],
   "e9b9f9db57cc859f": [
     [
       "count",
@@ -2824,6 +3044,57 @@
       }
     ]
   ],
+  "de7f446026fe37da": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " skill"],
+        "other": [["count"], " skills"]
+      }
+    ]
+  ],
+  "3edf35ec15da6fc2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " commande"],
+        "other": [["count"], " commandes"]
+      }
+    ]
+  ],
+  "31dc3f2217048e35": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " sous-agent"],
+        "other": [["count"], " sous-agents"]
+      }
+    ]
+  ],
+  "d83dc11e56879805": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " serveur MCP"],
+        "other": [["count"], " serveurs MCP"]
+      }
+    ]
+  ],
+  "7f61c5bba14d425d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " règle"],
+        "other": [["count"], " règles"]
+      }
+    ]
+  ],
+  "a495ba95bc2fe017": "hooks",
   "a4656c0da1840e7b": [
     ["names"],
     " nécessite ",
@@ -3009,6 +3280,11 @@
     " ». Déverrouillez-le et réessayez, ou saisissez la valeur."
   ],
   "23420c58a977996a": "Impossible de lire le secret depuis le fournisseur de secrets.",
+  "bfcb7c67650df822": "Les agents le lisent via le serveur MCP.",
+  "f1642d6daf9ca619": ["Chargé par ", ["providers"]],
+  "dacd97801a2d6395": ["Onicode le fournit à ", ["providers"]],
+  "09f8dba209f5cad4": [["providers"], " utilisent leur propre skill de ce nom"],
+  "d4081e645779171e": ["Le bouton ne s'applique pas à ", ["providers"]],
   "5887433c45d03e78": "Fil copié",
   "f8dd92a3549f906f": "Échec de la copie du fil",
   "86dc00963b0c0848": "Lien de la PR copié",
@@ -3737,27 +4013,7 @@
   "4124c529476df32b": [["label"], " ", ["elapsed"]],
   "afb937fdab286709": [["label"], " en ", ["elapsed"]],
   "2e3539a242bc0579": "sous-agent",
-  "31dc3f2217048e35": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " sous-agent"],
-        "other": [["count"], " sous-agents"]
-      }
-    ]
-  ],
   "9f2be60c5c4088af": "commande",
-  "3edf35ec15da6fc2": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " commande"],
-        "other": [["count"], " commandes"]
-      }
-    ]
-  ],
   "4ef14ea53a1ee0ae": "moniteur",
   "f333bc44746a3a7f": [
     [
@@ -6008,6 +6264,146 @@
       }
     ]
   ],
+  "bdcbdfc558fe00ed": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Skills listées",
+        "declined": "Liste des skills refusée",
+        "failed": "Échec de la liste des skills",
+        "inProgress": "Liste des skills",
+        "other": "Liste des skills",
+        "stopped": "Liste des skills arrêtée"
+      }
+    ]
+  ],
+  "b3c99034b4459f6c": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Skill lue",
+        "declined": "Lecture d’une skill refusée",
+        "failed": "Échec de la lecture d’une skill",
+        "inProgress": "Lecture d’une skill",
+        "other": "Lecture d’une skill",
+        "stopped": "Lecture d’une skill arrêtée"
+      }
+    ]
+  ],
+  "a30a6f3baa9e02a1": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Skills recherchées",
+        "declined": "Recherche de skills refusée",
+        "failed": "Échec de la recherche de skills",
+        "inProgress": "Recherche de skills",
+        "other": "Recherche de skills",
+        "stopped": "Recherche de skills arrêtée"
+      }
+    ]
+  ],
+  "844636c0e95adb87": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Skills installées",
+        "declined": "Installation de skills refusée",
+        "failed": "Échec de l’installation de skills",
+        "inProgress": "Installation de skills",
+        "other": "Installation de skills",
+        "stopped": "Installation de skills arrêtée"
+      }
+    ]
+  ],
+  "f0ede5c87d0e76a4": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Skill mise à jour",
+        "declined": "Mise à jour d’une skill refusée",
+        "failed": "Échec de la mise à jour d’une skill",
+        "inProgress": "Mise à jour d’une skill",
+        "other": "Mise à jour d’une skill",
+        "stopped": "Mise à jour d’une skill arrêtée"
+      }
+    ]
+  ],
+  "79192c4b54b21936": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Skill supprimée",
+        "declined": "Suppression d’une skill refusée",
+        "failed": "Échec de la suppression d’une skill",
+        "inProgress": "Suppression d’une skill",
+        "other": "Suppression d’une skill",
+        "stopped": "Suppression d’une skill arrêtée"
+      }
+    ]
+  ],
+  "3af7ba44af004853": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Skill importée",
+        "declined": "Importation d’une skill refusée",
+        "failed": "Échec de l’importation d’une skill",
+        "inProgress": "Importation d’une skill",
+        "other": "Importation d’une skill",
+        "stopped": "Importation d’une skill arrêtée"
+      }
+    ]
+  ],
+  "445520ed0d26d487": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Skill basculée",
+        "declined": "Basculement d’une skill refusé",
+        "failed": "Échec du basculement d’une skill",
+        "inProgress": "Basculement d’une skill",
+        "other": "Basculement d’une skill",
+        "stopped": "Basculement d’une skill arrêté"
+      }
+    ]
+  ],
+  "d2d712cd42cd2f48": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Serveur MCP du projet approuvé",
+        "declined": "Approbation d’un serveur MCP du projet refusée",
+        "failed": "Échec de l’approbation d’un serveur MCP du projet",
+        "inProgress": "Approbation d’un serveur MCP du projet",
+        "other": "Approbation d’un serveur MCP du projet",
+        "stopped": "Approbation d’un serveur MCP du projet arrêtée"
+      }
+    ]
+  ],
+  "c7d89494f894a883": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Serveur MCP de confiance du projet retiré",
+        "declined": "Retrait d’un serveur MCP de confiance du projet refusé",
+        "failed": "Échec du retrait d’un serveur MCP de confiance du projet",
+        "inProgress": "Retrait d’un serveur MCP de confiance du projet",
+        "other": "Retrait d’un serveur MCP de confiance du projet",
+        "stopped": "Retrait d’un serveur MCP de confiance du projet arrêté"
+      }
+    ]
+  ],
   "35bce3e0c031e2f9": "Échec du compactage du contexte",
   "e6f8df86f9a695b1": "Compactage du contexte arrêté",
   "9993eae2878cea04": "Compactage du contexte",
@@ -6316,6 +6712,27 @@
   "80aef62df7099103": "Prévisualiser une page HTML",
   "adc1435d48c7bf60": "Rendre une page HTML",
   "badd5d18a9ce67c5": "Envoyer un message",
+  "6b4becd2389614cc": "Utiliser des exécutions de workflow",
+  "47cee5015b2d38b3": "Soumettre le résultat",
+  "c3497a0567a9983e": "Demander à déplacer ce fil vers un autre environnement",
+  "e1186a631f1ef9a1": "Lire tes instructions",
+  "91239395e07b265c": "Proposer une modification des instructions",
+  "506f13ee4cc6b619": "Lister les plugins",
+  "ff4427a7ebaf9fe2": "Installer un plugin",
+  "e0a3beec68d01d19": "Mettre à jour un plugin",
+  "b1ce90f2ffaea340": "Désinstaller un plugin",
+  "187819f5c76a5d35": "Importer un fil depuis un autre environnement",
+  "7820c77f1fedafc4": "Exécuter un script",
+  "ab21bda43feb62bf": "Faire confiance à un serveur MCP du projet",
+  "29c2eb49c464feac": "Retirer un serveur MCP de confiance du projet",
+  "ccddfb759a49e3ad": "Lister les skills",
+  "391f14a7030355ba": "Lire une skill",
+  "56b74515b80d312a": "Rechercher des skills",
+  "b2b24114e83b7551": "Installer des skills",
+  "51c467b4b26baa1f": "Mettre à jour une skill",
+  "4d5b9b7b0607e186": "Supprimer une skill",
+  "98bace0bf7a85364": "Importer une skill",
+  "5de22ee4da948a07": "Activer ou désactiver une skill",
   "a9fc75232c0c5868": [["ms"], " ms"],
   "e52d745db2bfc09c": [["minutes"], " min ", ["seconds"], " s"],
   "69643c4709fff61e": [["hours"], " h ", ["minutes"], " min ", ["seconds"], " s"],
@@ -10577,6 +10994,7 @@
   "d11beda88dc3fc1a": "Serveurs MCP",
   "1f5fd4f9dcf5161f": "Serveurs chargés par l’agent de ce fil. La désactivation et la déconnexion sont enregistrées dans les réglages de Claude Code, et s’appliquent donc aussi en dehors d’Onicode.",
   "157e8180182ccbf1": "Aucun serveur MCP n’est configuré.",
+  "de1bd3eccef0a075": "Il exécute un fichier de ce projet, qui peut changer sans que l’entrée change ; seuls les fils en accès complet le démarrent donc.",
   "78a1a02732fc74e8": "Se déconnecter",
   "475b0e26e6a166e0": "Autorisé dans ce fil",
   "224e9839195b63b2": "Révoquer",
@@ -17848,7 +18266,16 @@
   "7d20e8ee3932825e": ["Ajouté : ", ["file"]],
   "6f3e004f8c23c1f4": ["Modifié : ", ["file"]],
   "2372cfe8e71f2a16": ["Supprimé : ", ["file"]],
-  "87bbc99e21f15e16": [["count"], " fichiers, ", ["size"]],
+  "d3e96d5011c63305": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fichier, ", ["size"]],
+        "other": [["count"], " fichiers, ", ["size"]]
+      }
+    ]
+  ],
   "65374fed05a022ab": "s’exécute",
   "d9df2280899265d0": "Enregistré. Laissez vide pour le conserver.",
   "773d76bb83e6f84b": ["Paramètres de ", ["name"], " enregistrés"],
@@ -17903,12 +18330,6 @@
   "d091099a0d9420a1": [["name"], " importé"],
   "7ff01e4c69ed605d": ["Depuis ", ["provider"]],
   "09a8d622e10913e3": "Impossible de le lire.",
-  "4fbefb1c7c9b4642": [["count"], " skills"],
-  "1d990ea9290fef93": [["count"], " commandes"],
-  "762efad2a58134a8": [["count"], " sous-agents"],
-  "e84a62361c97bfad": [["count"], " serveurs MCP"],
-  "6f8a7ce97b5e910b": [["count"], " règles"],
-  "a495ba95bc2fe017": "hooks",
   "4d562e8c5d1ace66": "Le serveur de cet environnement est antérieur aux plugins",
   "38761e7192893a96": "Mettez-le à jour pour installer des plugins ici.",
   "13cf707459294230": "Skills, commandes, sous-agents, hooks, règles et serveurs MCP réunis dans un paquet. Chaque agent de cet environnement reçoit ce que son fournisseur prend en charge.",
@@ -19618,11 +20039,6 @@
     },
     " pointe vers cette passerelle."
   ],
-  "bfcb7c67650df822": "Les agents le lisent via le serveur MCP.",
-  "f1642d6daf9ca619": ["Chargé par ", ["providers"]],
-  "dacd97801a2d6395": ["Onicode le fournit à ", ["providers"]],
-  "09f8dba209f5cad4": [["providers"], " utilisent leur propre skill de ce nom"],
-  "d4081e645779171e": ["Le bouton ne s'applique pas à ", ["providers"]],
   "8dd675da1d7b9b38": ["Impossible de basculer ", ["skill"]],
   "d6779d9dc800ccc9": ["Impossible d'ouvrir ", ["skill"]],
   "22f11c2a0f205b87": ["Impossible de vérifier les mises à jour de ", ["skill"]],
@@ -19650,6 +20066,8 @@
   "e15d037f0f727ff6": "Onicode · installée",
   "0c15e8e82196952a": "Onicode · copiée",
   "f869a783945c014a": "Onicode",
+  "cbe55120fb4a289d": "Le serveur de cet environnement est antérieur aux skills",
+  "e412064c312c873e": "Mettez-le à jour pour gérer les skills ici.",
   "ce502615776d4075": "Chaque agent reçoit chaque skill une seule fois. Les boutons ici s'appliquent à tout l'environnement.",
   "43484bcfefb35bfd": "Les boutons ici s'appliquent à ce projet et remplacent ceux de l'environnement.",
   "8ec0442c1c7acd4b": "Ajouter une skill",
@@ -20851,7 +21269,6 @@
   "cca12782a68e8720": "Retirer la confiance",
   "c0b77fbdd5cd02f9": "Serveurs que nomme le .mcp.json de ce projet. Onicode n’en démarre aucun tant que vous ne lui faites pas confiance, et redemande quand le fichier change.",
   "431c7f2974c10317": "Les agents de ce projet peuvent le démarrer tel que le fichier le décrit maintenant. Onicode garde cette copie et redemande si le fichier change.",
-  "de1bd3eccef0a075": "Il exécute un fichier de ce projet, qui peut changer sans que l’entrée change ; seuls les fils en accès complet le démarrent donc.",
   "14d3934688924ba5": "Il remplace dans ce projet le serveur de l’environnement portant ce nom.",
   "91af683be036c07a": "Il remplace le serveur propre à ce projet portant ce nom.",
   "d89b299fd9a32ecc": "Faire confiance",

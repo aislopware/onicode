@@ -5,7 +5,7 @@ import type {
   PluginSource,
   PluginSummary,
 } from "@onicode/contracts";
-import { pluginNativeAttention } from "@onicode/client-runtime/plugins";
+import { pluginNativeAttention, pluginSurfaceSummary } from "@onicode/client-runtime/plugins";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react";
 import { EllipsisIcon, PlusIcon } from "~/icons";
@@ -204,7 +204,7 @@ function PluginRow({
     toastManager.add({ type: "success", title: gt`Uninstalled ${{ name: plugin.name }}` });
   };
 
-  const parts = pluginParts(plugin, gt);
+  const parts = pluginSurfaceSummary(plugin.surfaces, m);
   return (
     <>
       <SettingsRow
@@ -325,19 +325,6 @@ function PluginRow({
   );
 }
 
-function pluginParts(plugin: PluginSummary, gt: ReturnType<typeof useGT>): string {
-  const { surfaces } = plugin;
-  const counts = [
-    surfaces.skills.length > 0 && gt`${{ count: surfaces.skills.length }} skills`,
-    surfaces.commands.length > 0 && gt`${{ count: surfaces.commands.length }} commands`,
-    surfaces.agents.length > 0 && gt`${{ count: surfaces.agents.length }} subagents`,
-    surfaces.mcpServers.length > 0 && gt`${{ count: surfaces.mcpServers.length }} MCP servers`,
-    surfaces.rules.length > 0 && gt`${{ count: surfaces.rules.length }} rules`,
-    surfaces.hooks !== null && gt`hooks`,
-  ];
-  return counts.filter((part): part is string => typeof part === "string").join(", ");
-}
-
 function PluginSourceText({ source }: { readonly source: PluginSource }) {
   switch (source.type) {
     case "local":
@@ -450,7 +437,10 @@ function NativePluginRow({
   const [busy, setBusy] = useState(false);
   const run = async () => {
     setBusy(true);
-    const result = await importNative({ environmentId, input: { nativeId: entry.nativeId } });
+    const result = await importNative({
+      environmentId,
+      input: { nativeId: entry.nativeId, provider: entry.provider },
+    });
     setBusy(false);
     if (result._tag === "Failure") {
       toastManager.add({

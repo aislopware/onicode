@@ -142,18 +142,44 @@ describe("withStoreSkills", () => {
 });
 
 describe("codexSkillRoots", () => {
+  const local = { _tag: "local", path: "/src" } as const;
+  const native = {
+    _tag: "native",
+    driver: ProviderDriverKind.make("claudeAgent"),
+    path: "/home/user/.claude/skills",
+  } as const;
+  const plugin = { _tag: "plugin", pluginId: "acme", pluginName: "Acme" } as const;
+  const skills = [
+    { directory: "/state/skills/deploy", source: local },
+    { directory: "/state/skills/notes", source: local },
+    { directory: "/home/user/.claude/skills/review", source: native },
+    {
+      directory: "/home/user/.agents/skills/triage",
+      source: native,
+      nativeTo: [ProviderDriverKind.make("codex")],
+    },
+    {
+      directory: "/state/plugins/installed/acme/h1/skills/lint",
+      source: plugin,
+      nativeTo: [ProviderDriverKind.make("codex")],
+    },
+  ];
+
   it("lists each parent folder once and leaves out folders Codex scans itself", () => {
-    expect(
-      codexSkillRoots([
-        { directory: "/state/skills/deploy" },
-        { directory: "/state/skills/notes" },
-        { directory: "/home/user/.claude/skills/review" },
-        {
-          directory: "/home/user/.agents/skills/triage",
-          nativeTo: [ProviderDriverKind.make("codex")],
-        },
-      ]),
-    ).toEqual(["/home/user/.claude/skills", "/state/skills"]);
+    expect(codexSkillRoots(skills)).toEqual([
+      "/home/user/.claude/skills",
+      "/state/plugins/installed/acme/h1/skills",
+      "/state/skills",
+    ]);
+  });
+
+  it("sends plugin skills from Codex's plugin copies, together with the store's", () => {
+    expect(codexSkillRoots(skills, ["/state/plugins/views/codex/acme/k1/skills"])).toEqual([
+      "/home/user/.claude/skills",
+      "/state/plugins/views/codex/acme/k1/skills",
+      "/state/skills",
+    ]);
+    expect(codexSkillRoots(skills, [])).toEqual(["/home/user/.claude/skills", "/state/skills"]);
   });
 });
 

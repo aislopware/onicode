@@ -1110,4 +1110,174 @@ const ONICODE_TOOL_SENTENCES: ReadonlyMap<string, OniToolSentence> = new Map<
         msg`${select({ status }, { inProgress: "Running a script", completed: "Ran a script", failed: "Failed to run a script", declined: "Declined to run a script", stopped: "Stopped running a script", other: "Running a script" })}`,
     },
   ],
+  [
+    "List\nListing\nListed\nskills",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Listing skills",
+            completed: "Listed skills",
+            failed: "Failed to list skills",
+            declined: "Declined to list skills",
+            stopped: "Stopped listing skills",
+            other: "Listing skills",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Read\nReading\nRead\na skill",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Reading a skill",
+            completed: "Read a skill",
+            failed: "Failed to read a skill",
+            declined: "Declined to read a skill",
+            stopped: "Stopped reading a skill",
+            other: "Reading a skill",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Search\nSearching\nSearched\nskills",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Searching skills",
+            completed: "Searched skills",
+            failed: "Failed to search skills",
+            declined: "Declined to search skills",
+            stopped: "Stopped searching skills",
+            other: "Searching skills",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Install\nInstalling\nInstalled\nskills",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Installing skills",
+            completed: "Installed skills",
+            failed: "Failed to install skills",
+            declined: "Declined to install skills",
+            stopped: "Stopped installing skills",
+            other: "Installing skills",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Update\nUpdating\nUpdated\na skill",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Updating a skill",
+            completed: "Updated a skill",
+            failed: "Failed to update a skill",
+            declined: "Declined to update a skill",
+            stopped: "Stopped updating a skill",
+            other: "Updating a skill",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Delete\nDeleting\nDeleted\na skill",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Deleting a skill",
+            completed: "Deleted a skill",
+            failed: "Failed to delete a skill",
+            declined: "Declined to delete a skill",
+            stopped: "Stopped deleting a skill",
+            other: "Deleting a skill",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Import\nImporting\nImported\na skill",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Importing a skill",
+            completed: "Imported a skill",
+            failed: "Failed to import a skill",
+            declined: "Declined to import a skill",
+            stopped: "Stopped importing a skill",
+            other: "Importing a skill",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Switch\nSwitching\nSwitched\na skill",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Switching a skill",
+            completed: "Switched a skill",
+            failed: "Failed to switch a skill",
+            declined: "Declined to switch a skill",
+            stopped: "Stopped switching a skill",
+            other: "Switching a skill",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Trust\nTrusting\nTrusted\na project MCP server",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Trusting a project MCP server",
+            completed: "Trusted a project MCP server",
+            failed: "Failed to trust a project MCP server",
+            declined: "Declined to trust a project MCP server",
+            stopped: "Stopped trusting a project MCP server",
+            other: "Trusting a project MCP server",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Remove\nRemoving\nRemoved\na trusted project MCP server",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Removing a trusted project MCP server",
+            completed: "Removed a trusted project MCP server",
+            failed: "Failed to remove a trusted project MCP server",
+            declined: "Declined to remove a trusted project MCP server",
+            stopped: "Stopped removing a trusted project MCP server",
+            other: "Removing a trusted project MCP server",
+          },
+        )}`,
+    },
+  ],
 ]);

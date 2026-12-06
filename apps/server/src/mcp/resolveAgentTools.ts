@@ -152,13 +152,20 @@ export function withOnicodeSkills(
       };
     });
   const onicodeSkills = [
-    ...owned.map((skill): OnicodeSessionSkill => ({
-      slug: skill.slug,
-      name: skill.name,
-      ...(skill.description === undefined ? {} : { description: skill.description }),
-      directory: skill.directory,
-      contentHash: skill.contentHash,
-    })),
+    ...owned
+      .filter(
+        (skill) =>
+          skill.source._tag !== "plugin" ||
+          !isSkillDisabled(tools.disabledSkills, `${skill.source.pluginName}:${skill.name}`),
+      )
+      .map((skill): OnicodeSessionSkill => ({
+        slug: skill.slug,
+        name: skill.name,
+        ...(skill.description === undefined ? {} : { description: skill.description }),
+        directory: skill.directory,
+        contentHash: skill.contentHash,
+        ...(skill.nativeTo === undefined ? {} : { nativeTo: skill.nativeTo }),
+      })),
     ...linkedSkills,
   ].filter((skill) => !isSkillDisabled(tools.disabledSkills, skill.name));
   return agentTools(

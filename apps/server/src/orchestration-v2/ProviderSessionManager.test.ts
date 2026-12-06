@@ -8473,7 +8473,7 @@ it.effect(
 );
 
 it.effect(
-  "ProviderSessionManagerV2 rejects a second thread when the provider runtime is exclusive, and reopens it when Linked environments changes",
+  "ProviderSessionManagerV2 rejects a second thread when the provider runtime is exclusive, and reopens it when Linked environments or skill switches change",
   () =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
@@ -8535,6 +8535,26 @@ it.effect(
         });
         assert.equal((yield* Ref.get(state)).openCount, 2);
         assert.equal((yield* Ref.get(state)).closeCount, 1);
+
+        // It also reads skills only when it starts, so a changed skill switch reopens it.
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const reopen = manager.open({
+          threadId: firstThreadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* reopen;
+        assert.equal((yield* Ref.get(state)).openCount, 2);
+        yield* settings.updateSettings({ disabledSkills: ["review"] });
+        yield* reopen;
+        assert.equal((yield* Ref.get(state)).openCount, 3);
+        assert.equal((yield* Ref.get(state)).closeCount, 2);
+        assert.deepEqual((yield* mcpSessions.read(firstThreadId))?.tools?.disabledSkills, [
+          "review",
+        ]);
+        yield* reopen;
+        assert.equal((yield* Ref.get(state)).openCount, 3);
       });
 
       yield* effect.pipe(

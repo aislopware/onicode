@@ -1,5 +1,7 @@
-// @effect-diagnostics nodeBuiltinImport:off -- a view's folder name is a sha256 of what it holds.
+// @effect-diagnostics nodeBuiltinImport:off -- a view's folder name is a sha256 of what it holds,
+// and Effect's symlink has no type argument for Windows junctions.
 import * as NodeCrypto from "node:crypto";
+import * as NodeFSP from "node:fs/promises";
 
 import { SkillsError } from "@onicode/contracts";
 import * as Context from "effect/Context";
@@ -7,6 +9,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as HostProcess from "@onicode/shared/HostProcess";
+import * as Cause from "effect/Cause";
 import type { PlatformError } from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -102,14 +106,17 @@ const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const platform = yield* HostProcess.Platform;
   const paths = skillStorePaths(path, config.stateDir);
   const lock = yield* Semaphore.make(1);
+  // Views from an earlier run serve no live session: providers end with the server.
+  yield* fs.remove(paths.delivery, { recursive: true, force: true }).pipe(Effect.ignore);
 
   /** Builds `<delivery>/<provider>/<key>` once: a temp folder renamed into place, then made read-only. */
   const ensureView = Effect.fn("SkillDelivery.ensureView")(function* (
     provider: string,
     key: string,
-    build: (directory: string) => Effect.Effect<void, PlatformError>,
+    build: (directory: string) => Effect.Effect<void, PlatformError | Cause.UnknownError>,
   ) {
     const directory = path.join(paths.delivery, provider, key);
     return yield* lock.withPermits(1)(
@@ -158,8 +165,17 @@ const make = Effect.gen(function* () {
     skills: ReadonlyArray<OnicodeSessionSkill>,
   ) {
     yield* fs.makeDirectory(skillsDir, { recursive: true });
+    const linked = new Set<string>();
     for (const skill of skills) {
-      yield* fs.symlink(skill.directory, path.join(skillsDir, skill.slug));
+      if (linked.has(lower(skill.slug))) continue;
+      linked.add(lower(skill.slug));
+      const link = path.join(skillsDir, skill.slug);
+      // Directory symlinks need elevation or Developer Mode on Windows; junctions do not.
+      yield* Effect.tryPromise({
+        try: () =>
+          NodeFSP.symlink(skill.directory, link, platform === "win32" ? "junction" : "dir"),
+        catch: (cause) => new Cause.UnknownError(cause, "Could not link a skill folder."),
+      });
     }
   });
 

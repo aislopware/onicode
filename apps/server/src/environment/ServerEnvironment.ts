@@ -290,6 +290,7 @@ export const make = Effect.gen(function* () {
       webhookSchedules: true,
       plugins: true,
       repositoryMcpServers: true,
+      skills: true,
       freshContext: true,
       steersAfterCompaction: true,
       scheduledTaskThreadModes: true,
