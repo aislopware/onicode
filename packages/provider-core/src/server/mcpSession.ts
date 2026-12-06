@@ -7,14 +7,6 @@ import type {
 } from "@onicode/contracts";
 import type * as Effect from "effect/Effect";
 
-/**
- * Sent by MCP clients that cannot defer tools themselves. `"deferred"` lists a core set plus
- * `tool_search` (for clients that reload on `notifications/tools/list_changed`); `"deferred-proxy"`
- * keeps a fixed core set plus `tool_search` (with schemas) and `tool_call` (for clients that
- * freeze their toolbox per turn).
- */
-export const MCP_TOOL_EXPOSURE_HEADER = "oni-tool-exposure";
-
 /** Sent by agy's plugin bridge, whose process spawned as one generation lists the stable tool list. */
 export const MCP_BRIDGE_HEADER = "oni-mcp-bridge";
 export const MCP_BRIDGE_GENERATION_HEADER = "oni-mcp-bridge-generation";
@@ -31,15 +23,6 @@ export interface McpStdioServer {
 
 export const COMPUTER_MCP_SERVER_NAME = "computer";
 export const BROWSER_MCP_SERVER_NAME = "browser";
-
-export type McpToolExposureMode = "deferred" | "deferred-proxy";
-
-export function parseMcpToolExposureMode(
-  value: string | undefined,
-): McpToolExposureMode | undefined {
-  const trimmed = value?.trim();
-  return trimmed === "deferred" || trimmed === "deferred-proxy" ? trimmed : undefined;
-}
 
 /** A user server left out of a session because environment variables it names aren't set. */
 export interface McpLeftOutServer {
@@ -116,8 +99,6 @@ export interface McpProviderSessionConfig {
   readonly computerMcpServer?: McpStdioServer;
   /** obu's MCP server, present when this session browses with obu. */
   readonly browserMcpServer?: McpStdioServer;
-  /** Onicode's stdio servers left out because `run_code` drives them; user servers by these names stay masked. */
-  readonly suppressedStdioServerNames?: ReadonlyArray<string>;
   /** The browser `browser.*` drives in code mode. Server-internal: providers ignore it. */
   readonly browserUse?: { readonly target: AgentBrowserUseTarget; readonly port: number | null };
   /** True while a delegated task this thread started will wake it with its result. */
@@ -150,19 +131,6 @@ export const stdioMcpServers = (
 export const ownMcpServerNames = (
   config: Pick<McpProviderSessionConfig, "computerMcpServer" | "browserMcpServer"> | undefined,
 ): ReadonlyArray<string> => stdioMcpServers(config).map(([name]) => name);
-
-/** {@link ownMcpServerNames} plus the suppressed ones: the names a user's server may not take. */
-export const ownedStdioServerNames = (
-  config:
-    | Pick<
-        McpProviderSessionConfig,
-        "computerMcpServer" | "browserMcpServer" | "suppressedStdioServerNames"
-      >
-    | undefined,
-): ReadonlyArray<string> => [
-  ...ownMcpServerNames(config),
-  ...(config?.suppressedStdioServerNames ?? []),
-];
 
 export function withAgentDeviceEnvironment(
   base: NodeJS.ProcessEnv,

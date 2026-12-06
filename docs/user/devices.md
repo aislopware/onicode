@@ -95,8 +95,8 @@ Agents drive the device through the `agent-device` command line. Onicode
 Code installs and starts it only after **Agents can use devices** is on. iOS
 taps build a small test runner on first use, which takes a couple of minutes
 once per server. Restart an existing agent session after granting access so it
-receives the device CLI environment. With Labs code mode on, Claude and
-Antigravity drive devices from their scripts through `device.*` instead of the
+receives the device CLI environment. Claude and Antigravity drive devices from
+their [code mode](./code-mode.md) scripts through `device.*` instead of the
 device tools: open, launch an app, then find and tap elements by role and name.
 
 To keep agents away from simulators, turn off **Agents can use devices** in

@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Digest from "effect/crypto/Digest";
 import * as HostProcess from "@onicode/shared/HostProcess";
+import { compareSemverVersions } from "@onicode/shared/semver";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
@@ -90,4 +91,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("BrowserUseDriver
       expect(path.basename(yield* driver.executable)).toBe("obu.exe");
     }),
   );
+});
+
+it("pins an obu with data mode, which code mode's browser.* needs", () => {
+  expect(
+    compareSemverVersions(BrowserUseDriver.VERSION, BrowserUseDriver.DATA_MODE_SINCE),
+  ).toBeGreaterThanOrEqual(0);
 });

@@ -68,18 +68,3 @@ export const ensureOnicodePlugin = Effect.fn("AntigravityPluginMcp.ensure")(func
       .pipe(Effect.onError(() => fileSystem.remove(temp).pipe(Effect.ignore)));
   }
 });
-
-/**
- * Removes Onicode's plugin from a profile an agy before `PLUGIN_MCP_RELEASE` runs, which gets
- * Onicode through the session. The plugin route writes it back on its next spawn.
- */
-export const removeOnicodePlugin = Effect.fn("AntigravityPluginMcp.remove")(function* (input: {
-  readonly profileDirectory: string;
-}) {
-  const fileSystem = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  yield* fileSystem.remove(pluginDirectory(path, input.profileDirectory), {
-    recursive: true,
-    force: true,
-  });
-});

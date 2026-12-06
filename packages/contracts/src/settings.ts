@@ -1475,8 +1475,8 @@ export const ServerSettings = Schema.Struct({
   worktreesDirectory: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   /** macOS only, Labs beta: clone new worktrees from a cached checkout instead of writing every file. */
   fastWorktreeCheckout: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  /** Labs beta: Claude and Antigravity threads get `run_code`, which runs a script over Onicode's tools. */
-  codeMode: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Ignored: code mode is always on. Kept, and served as `true`, for clients with the old Labs switch. */
+  codeMode: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Server-maintained history keeps old worktrees eligible for cleanup and review diffs. */
   previousWorktreesDirectories: Schema.Array(TrimmedString).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),

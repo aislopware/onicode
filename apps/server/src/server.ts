@@ -122,7 +122,6 @@ import * as SafeHttpFetch from "./codeMode/SafeHttpFetch.ts";
 import * as CodeModeServerAllows from "./codeMode/upstream/CodeModeServerAllows.ts";
 import * as UpstreamMcpPool from "./codeMode/upstream/UpstreamMcpPool.ts";
 import * as UpstreamMcpTypings from "./codeMode/upstream/UpstreamMcpTypings.ts";
-import * as CodeModeWithdrawals from "./codeMode/CodeModeWithdrawals.ts";
 import * as HubExecControl from "./codeMode/HubExecControl.ts";
 import * as ClaudeRuleCache from "./orchestration-v2/Adapters/ClaudeRuleCache.ts";
 import * as PullRequestPushTarget from "./mcp/toolkits/pullRequests/pushTarget.ts";
@@ -1445,7 +1444,6 @@ const layerMakeServer = Layer.unwrap(
         Layer.mergeAll(
           CodeModeDirs.layer.pipe(Layer.provideMerge(CodeModeDocs.layer)),
           HubExecControl.layer,
-          CodeModeWithdrawals.layer.pipe(Layer.provide(layerServerSettings)),
           ClaudeRuleCache.layer,
         ),
       ),

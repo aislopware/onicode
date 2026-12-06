@@ -50,10 +50,9 @@ import * as AntigravityUsage from "./AntigravityUsage.ts";
 import * as CodeModeBoundary from "../../codeMode/CodeModeBoundary.ts";
 import * as CodeModeDirs from "../../codeMode/CodeModeDirs.ts";
 import * as SkillDelivery from "../../skills/SkillDelivery.ts";
-import * as CodeModeWithdrawals from "../../codeMode/CodeModeWithdrawals.ts";
 import * as HubExecControl from "../../codeMode/HubExecControl.ts";
-import { antigravitySupportsCodeMode } from "../../orchestration-v2/Adapters/AntigravityCodeMode.ts";
 import * as McpBridgeReadiness from "../../mcp/McpBridgeReadiness.ts";
+import { PLUGIN_MCP_RELEASE } from "../acp/AntigravityPluginMcp.ts";
 import * as McpSessionRegistry from "../../mcp/McpSessionRegistry.ts";
 import * as PullRequestPushTarget from "../../mcp/toolkits/pullRequests/pushTarget.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
@@ -73,15 +72,12 @@ import {
 import {
   antigravityModelOptions,
   antigravityServesOnicode,
-  antigravityServesPluginMcp,
   antigravitySessionMode,
   antigravityThinkingConfig,
   makeAntigravityAcpRuntime,
-  OPEN_MODEL_ACCESS_RELEASE,
   type AntigravityAcpRuntimeInput,
 } from "../acp/AntigravityAcpSupport.ts";
 import * as AcpSessionRuntime from "@onicode/provider-acp/server/AcpSessionRuntime";
-import type { AcpOnicodeDelivery } from "@onicode/provider-acp/server/adapter";
 import { readNativeProcessTable } from "@onicode/provider-core/server/processDescendants";
 import type { ServerProviderDraft } from "@onicode/provider-core/server/snapshotProbe";
 import {
@@ -191,7 +187,6 @@ export type AntigravityDriverEnv =
   | CodeModeBoundary.CodeModeBoundary
   | CodeModeDirs.CodeModeDirs
   | CodeModeGrants.CodeModeGrants
-  | CodeModeWithdrawals.CodeModeWithdrawals
   | Digest.Digest
   | SecureRandom.SecureRandom
   | FileSystem.FileSystem
@@ -247,7 +242,6 @@ export const AntigravityDriver: ProviderDriver<
     const codeModeGrants = yield* CodeModeGrants.CodeModeGrants;
     const codeModeBoundary = yield* CodeModeBoundary.CodeModeBoundary;
     const codeModeDirs = yield* CodeModeDirs.CodeModeDirs;
-    const codeModeWithdrawals = yield* CodeModeWithdrawals.CodeModeWithdrawals;
     const hubExecControl = yield* HubExecControl.HubExecControl;
     const bridgeReadiness = yield* McpBridgeReadiness.McpBridgeReadiness;
     const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
@@ -501,7 +495,7 @@ export const AntigravityDriver: ProviderDriver<
         return new ProviderSetupError({
           instanceId,
           operation: "runtime",
-          detail: `Antigravity ${version} only serves allowlisted editors, not Onicode. ${action} to ${OPEN_MODEL_ACCESS_RELEASE.join(".")} or newer, then retry.`,
+          detail: `Antigravity ${version} cannot load Onicode's tools. ${action} to ${PLUGIN_MCP_RELEASE.join(".")} or newer, then retry.`,
         });
       }
     });
@@ -1012,19 +1006,6 @@ export const AntigravityDriver: ProviderDriver<
     onProfilePrepared = ensureTokenWatch();
     yield* ensureTokenWatch();
     const defaultModel = currentCatalog.pipe(Effect.map((catalog) => catalog?.defaultChatModel));
-    // An external CLI is asked for its version; one that names none keeps the session route.
-    // Resolving takes the managed runtime's lock, so a spawn and the reads around it share one answer.
-    const onicodeDelivery = yield* installation
-      .resolve(settings.binaryPath, processEnvironment)
-      .pipe(
-        Effect.flatMap(AntigravityInstallation.antigravityExecutableVersion),
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Effect.map((version): AcpOnicodeDelivery =>
-          antigravityServesPluginMcp(version) ? "plugin" : "session",
-        ),
-        Effect.orElseSucceed((): AcpOnicodeDelivery => "session"),
-        Effect.cachedWithTTL("30 seconds"),
-      );
     const orchestrationAdapter = yield* makeAntigravityAdapterV2({
       instanceId,
       selfInvocation,
@@ -1041,18 +1022,12 @@ export const AntigravityDriver: ProviderDriver<
       pushTarget,
       gitCore,
       codeModeGrants,
-      onicodeDelivery,
       bridgeReadiness,
       mcpSessions,
       codeModeBoundary,
       hubExecControl,
       codeModeThread: codeModeDirs.forThread,
       ...(skillDelivery === undefined ? {} : { skillDelivery }),
-      supportsCodeMode: antigravitySupportsCodeMode({
-        delivery: onicodeDelivery,
-        version: provider.snapshot.getSnapshot.pipe(Effect.map((snapshot) => snapshot.version)),
-        withdrawals: codeModeWithdrawals,
-      }),
       revokeProviderSession: mcpSessionRegistry.revokeProviderSession,
       onSessionStarted: (started, cwd, session) =>
         provider

@@ -285,8 +285,6 @@ it.effect("keeps a provider session another thread still works on", () =>
 const toolsHarness = (
   options: {
     readonly signOutFails?: boolean;
-    /** Labs → Code mode. */
-    readonly codeMode?: boolean;
     readonly extraServers?: Readonly<Record<string, McpServerConfig>>;
     readonly projectSettingsOverrides?: NonNullable<
       Parameters<typeof ServerSettings.ServerSettingsService.layerTest>[0]
@@ -349,7 +347,6 @@ const toolsHarness = (
     ),
     Layer.provide(
       ServerSettings.ServerSettingsService.layerTest({
-        codeMode: options.codeMode === true,
         ...(options.projectSettingsOverrides === undefined
           ? {}
           : { projectSettingsOverrides: options.projectSettingsOverrides }),
@@ -422,9 +419,25 @@ it.effect("lists the environment's servers for the gateway without a secret", ()
     assert.deepStrictEqual(listed, {
       enabled: true,
       servers: [
-        { name: "docs", summary: "https://docs.example/mcp", signIn: "no-sign-in" },
-        { name: "files", summary: "files-mcp", unavailable: "runs-locally", signIn: "no-sign-in" },
-        { name: "logs", summary: "https://logs.example/mcp", signIn: "signed-out" },
+        {
+          name: "docs",
+          summary: "https://docs.example/mcp",
+          signIn: "no-sign-in",
+          usedThroughCodeMode: true,
+        },
+        {
+          name: "files",
+          summary: "files-mcp",
+          unavailable: "runs-locally",
+          signIn: "no-sign-in",
+          usedThroughCodeMode: true,
+        },
+        {
+          name: "logs",
+          summary: "https://logs.example/mcp",
+          signIn: "signed-out",
+          usedThroughCodeMode: true,
+        },
         {
           name: "old",
           summary: "https://old.example/mcp",
@@ -436,6 +449,7 @@ it.effect("lists the environment's servers for the gateway without a secret", ()
           summary: "http://plain.example/mcp",
           unavailable: "insecure-address",
           signIn: "no-sign-in",
+          usedThroughCodeMode: true,
         },
       ],
     });
@@ -446,7 +460,6 @@ it.effect("lists the environment's servers for the gateway without a secret", ()
     // Code mode reaches every switched-on server its sessions keep, a command one included, but
     // not one whose variable isn't set.
     const codeMode = yield* toolsHarness({
-      codeMode: true,
       extraServers: {
         unset: {
           enabled: true,
@@ -501,17 +514,6 @@ it.effect("signs a server in and out from Settings, and only while Onicode can s
       );
       assert.include(error.detail, "can't sign");
     }
-    // Under code mode too.
-    const codeMode = toolsHarness({ codeMode: true });
-    const codeModeService = yield* codeMode.signIn;
-    yield* codeModeService.gatewaySignInStart(logs);
-    yield* codeModeService.gatewaySignInComplete({ ...logs, callbackUrl });
-    const viaCodeMode = (yield* codeModeService.gatewayServers).servers.find(
-      (s) => s.name === "logs",
-    );
-    assert.strictEqual(viaCodeMode?.signIn, "signed-in");
-    assert.strictEqual(viaCodeMode?.unavailable, undefined);
-    assert.deepStrictEqual(codeMode.calls.codeModeChanged, ["logs"]);
   }),
 );
 

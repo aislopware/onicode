@@ -474,7 +474,8 @@ function McpGatewayServerStatus({
   readonly gatewayEnabled: boolean;
   readonly config: McpServerConfig | undefined;
 }) {
-  // Without an OAuth sign-in, the Labs switch changes nothing for the server.
+  // Only an older server, where code mode was a Labs switch, sends `labs-off`. Without an OAuth
+  // sign-in, the switch changes nothing for the server.
   const unavailable =
     server.unavailable === "labs-off" &&
     (server.signIn === "no-sign-in" || server.signIn === "unreachable")
@@ -493,9 +494,12 @@ function McpGatewayServerStatus({
       return <T>Plain HTTP to another machine; Onicode won't send it a sign-in.</T>;
     case "labs-off":
       return server.signIn === "signed-in" ? (
-        <T>Signed in. Turn on Labs → MCP gateway or Code mode for agents to use it.</T>
+        <T>
+          Signed in. Update Onicode on that machine, or turn on Labs → MCP gateway, for agents to
+          use it.
+        </T>
       ) : (
-        <T>Turn on Labs → MCP gateway or Code mode to sign in here.</T>
+        <T>Update Onicode on that machine, or turn on Labs → MCP gateway, to sign in here.</T>
       );
     case undefined:
       switch (server.signIn) {

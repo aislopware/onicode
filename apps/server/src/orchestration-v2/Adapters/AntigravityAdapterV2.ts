@@ -48,11 +48,7 @@ import {
   type AntigravityCodeMode,
 } from "./AntigravityCodeMode.ts";
 import type * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
-import {
-  ensureOnicodePlugin,
-  lazySchemasDir,
-  removeOnicodePlugin,
-} from "../../provider/acp/AntigravityPluginMcp.ts";
+import { ensureOnicodePlugin, lazySchemasDir } from "../../provider/acp/AntigravityPluginMcp.ts";
 import {
   antigravityAppendsSystemPrompt,
   antigravityOniMcpCall,
@@ -173,18 +169,14 @@ export interface AntigravityAdapterV2Options {
   readonly pushTarget?: Pick<PullRequestPushTargetShape, "resolve">;
   readonly gitCore?: Pick<GitVcsDriver.GitVcsDriver["Service"], "pushHooks">;
   readonly codeModeGrants?: CodeModeGrants.CodeModeGrants["Service"];
-  /** `"plugin"`: agy loads Onicode's server from the profile, as a plugin with a long call limit. */
-  readonly onicodeDelivery?: Effect.Effect<AcpOnicodeDelivery>;
   /** Where the plugin process reports that it listed Onicode's tools. */
   readonly bridgeReadiness?: McpBridgeReadiness.McpBridgeReadiness["Service"];
   /** The credential a plugin-route process was spawned with outlives a re-issue until it restarts. */
   readonly mcpSessions?: McpProviderSessions.McpProviderSessions["Service"];
   readonly revokeProviderSession?: (providerSessionId: string) => Effect.Effect<void>;
-  /** Labs code mode decides a claimed `run_code` request; without it agy decides as for any tool. */
+  /** Decides a claimed `run_code` request; tests without it let agy decide as for any tool. */
   readonly codeModeBoundary?: Pick<CodeModeBoundary["Service"], "decide" | "card" | "allowServers">;
   readonly hubExecControl?: Pick<HubExecControl["Service"], "hasForegroundExec" | "stopForeground">;
-  /** Whether agy can be given `run_code` now: the plugin route on a version code mode still trusts. */
-  readonly supportsCodeMode?: Effect.Effect<boolean>;
   /** `CodeModeDirs.forThread`: makes the docs, spill and media dirs before agy is told of them. */
   readonly codeModeThread?: (threadId: ThreadId) => Effect.Effect<CodeModeThreadDirs, OniError>;
   /** Hands Onicode's skills to each agy process and hides the thread's switched-off ones. */
@@ -428,7 +420,7 @@ export function makeAntigravityAcpAdapterFlavor(
       );
     return view === undefined ? [] : [view.directory];
   });
-  // Only a credential that carries code mode gets the index; otherwise the text stays as it was.
+  // A runtime without a thread credential (a helper or probe) gets no code-mode index.
   const sessionSystemPromptAppend = Effect.fn("AntigravityAdapterV2.sessionSystemPromptAppend")(
     function* (input: AcpAdapterV2RuntimeInput) {
       const codeModeThread = options.codeModeThread;
@@ -456,9 +448,9 @@ export function makeAntigravityAcpAdapterFlavor(
       let profileMcpChecked = profileDirectory === undefined;
       let stopProfileMcpWait: Deferred.Deferred<void> | undefined;
       const pluginRoute =
-        input.onicodeDelivery === "plugin" && profileDirectory !== undefined
-          ? { profileDirectory, generation: yield* randomUuidV4 }
-          : undefined;
+        profileDirectory === undefined
+          ? undefined
+          : { profileDirectory, generation: yield* randomUuidV4 };
       let pluginListed = pluginRoute === undefined || options.bridgeReadiness === undefined;
       if (pluginRoute !== undefined) {
         yield* ensureOnicodePlugin({
@@ -482,18 +474,6 @@ export function makeAntigravityAcpAdapterFlavor(
             readiness.forget(input.threadId, pluginRoute.generation),
           );
         }
-      } else if (profileDirectory !== undefined) {
-        // The bridge already refuses this process, so a plugin left behind only costs a failed start.
-        yield* removeOnicodePlugin({ profileDirectory }).pipe(
-          Effect.provideService(FileSystem.FileSystem, options.fileSystem),
-          Effect.provideService(Path.Path, options.path),
-          Effect.catch((error) =>
-            Effect.logWarning("Could not remove Onicode's plugin from the Antigravity profile", {
-              threadId: input.threadId,
-              message: error.message,
-            }),
-          ),
-        );
       }
       const runtime = yield* options
         .withProcess(
@@ -728,10 +708,8 @@ export function makeAntigravityAcpAdapterFlavor(
     supportsNativeGoals: options.supportsNativeGoals ?? Effect.succeed(false),
     // Agents that advertise HTTP MCP skip the stdio bridge process; others keep stdio.
     mcpOverHttp: true,
-    // Antigravity freezes its toolbox per turn, so optional Onicode tools run through `tool_call`.
-    // The plugin route lists every tool instead (the adapter skips this there).
-    deferMcpTools: "proxy",
-    ...(options.onicodeDelivery === undefined ? {} : { onicodeDelivery: options.onicodeDelivery }),
+    // Onicode's tools come from the profile plugin, never the session: the route code mode needs.
+    onicodeDelivery: Effect.succeed("plugin"),
     sessionCarriesPullRequestLinking: antigravityAppendsSystemPrompt,
     makeRuntime,
     buildAttachmentPrompt: ({ text, attachments, resolveAttachmentPath, promptCapabilities }) =>
@@ -885,8 +863,7 @@ export function makeAntigravityAcpAdapterFlavor(
           : pushHookServices === undefined
             ? Effect.undefined
             : pushHooksPermission(input, pushHookServices),
-    // Absent would read as the generic path, which agy never takes: its boundary is its own.
-    supportsCodeMode: options.supportsCodeMode ?? Effect.succeed(false),
+    supportsCodeMode: Effect.succeed(true),
     ...(hubExecControl === undefined
       ? {}
       : {

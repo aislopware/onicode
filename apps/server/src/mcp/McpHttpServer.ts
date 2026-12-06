@@ -68,8 +68,6 @@ import {
   AGY_PLUGIN_BRIDGE,
   MCP_BRIDGE_GENERATION_HEADER,
   MCP_BRIDGE_HEADER,
-  MCP_TOOL_EXPOSURE_HEADER,
-  parseMcpToolExposureMode,
 } from "@onicode/provider-core/server/mcpSession";
 import { cutText, decodeAsAdvertised } from "./builtInToolkits.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
@@ -106,8 +104,6 @@ import * as WorktreeHandlers from "./toolkits/worktree/handlers.ts";
 import { WorktreeToolkit } from "./toolkits/worktree/tools.ts";
 import * as WorktreeMcpService from "./WorktreeMcpService.ts";
 import * as PullRequestsHandlers from "./toolkits/pullRequests/handlers.ts";
-import * as ToolSearchHandlers from "./toolkits/toolSearch/handlers.ts";
-import { ToolSearchToolkit } from "./toolkits/toolSearch/tools.ts";
 import { PullRequestsToolkit } from "./toolkits/pullRequests/tools.ts";
 import * as IssuesHandlers from "./toolkits/issues/handlers.ts";
 import { IssuesToolkit } from "./toolkits/issues/tools.ts";
@@ -458,7 +454,6 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     // abandoned wait must not interrupt the lookup, or every retry starts it over.
     const forge =
       limited.thread === undefined ? undefined : yield* forgeOf(limited.thread.threadId);
-    const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
     const stableList =
       limited.thread !== undefined && request.headers[MCP_BRIDGE_HEADER] === AGY_PLUGIN_BRIDGE;
     return {
@@ -468,7 +463,6 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       origin,
       ...(publicRequest ? { publicRequest } : {}),
       ...(forge === undefined ? {} : { forge }),
-      ...(toolExposure === undefined ? {} : { toolExposure }),
       ...(stableList ? { toolList: "stable" as const } : {}),
     };
   });
@@ -1065,7 +1059,7 @@ const withToolResultCapture = Effect.fn("McpHttpServer.withToolResultCapture")(f
     addTool: Effect.fn("McpServer.addTool", { attributes: routineSpan })(function (options) {
       const toolName = options.tool.name;
       // html_render tracks its own path/hash recovery with publish cleanup in HtmlRender, and
-      // adapters only take back the tools this resolves, which leaves out tool_search.
+      // adapters only take back the tools this resolves.
       if (toolName === HTML_RENDER_TOOL_NAME || resolveOniMcpToolId(toolName) === null) {
         return server.addTool(options);
       }
@@ -1414,23 +1408,6 @@ const isToolRegistrationEnabled = (
   return enabledWhen(client?.initializePayload ?? enabledWhenFallbackClient);
 };
 
-const layerToolExposure = Layer.effect(
-  McpToolExposure.McpToolExposure,
-  Effect.gen(function* () {
-    const server = yield* McpServer.McpServer;
-    return McpToolExposure.make(
-      () =>
-        server.tools.map(({ tool, annotations }) => ({
-          name: tool.name,
-          description: tool.description ?? "",
-          inputSchema: tool.inputSchema,
-          isEnabled: () => isToolRegistrationEnabled(annotations),
-        })),
-      () => server.notifications["notifications/tools/list_changed"]({}),
-    );
-  }),
-);
-
 /**
  * Registered with `addTool`, not as a toolkit: `registerToolkit` sets `structuredContent` on every
  * success and cannot mix text and image blocks, and code mode needs neither to change.
@@ -1496,166 +1473,24 @@ export const layerRunCode = Layer.effectDiscard(
   withToolResultCapture(withToolSpans(withClientInput(registerRunCode()))),
 );
 
-const isMcpInvalidParams = Schema.is(McpSchema.InvalidParams);
-const isMcpInternalError = Schema.is(McpSchema.InternalError);
-
 /**
- * Runs a deferred Onicode MCP tool by name for ACP harnesses that freeze their tool list
- * per turn. Registered directly on `McpServer` so image results pass through intact.
+ * A tool `isWithheld` from a session is not listed, except on a stable list, where `layerScopeGate`
+ * refuses it at call.
  */
-const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* () {
-  const server = yield* McpServer.McpServer;
-  const annotations = Context.make(
-    McpSchema.EnabledWhen,
-    McpInvocationContext.hiddenFromOutsideClients,
-  );
-  yield* server.addTool({
-    tool: new McpSchema.Tool({
-      name: McpToolExposure.TOOL_CALL,
-      description:
-        "Invoke any Onicode MCP tool by exact name (find schemas with tool_search first).",
-      inputSchema: {
-        type: "object",
-        properties: {
-          name: { type: "string", description: "Exact Onicode MCP tool name." },
-          arguments: { type: "object", description: "Arguments object for that tool." },
-        },
-        required: ["name"],
-      },
-      annotations: {
-        readOnlyHint: false,
-        openWorldHint: false,
-      },
-    }),
-    annotations,
-    handle: (payload) =>
-      Effect.withFiber((fiber) => {
-        const invocation = Context.getOrUndefined(
-          fiber.context,
-          McpInvocationContext.McpInvocationContext,
-        );
-        if (invocation?.thread === undefined) {
-          return Effect.fail(
-            new McpSchema.InvalidParams({
-              message: "tool_call requires an active Onicode thread session.",
-            }),
-          );
-        }
-        const record =
-          typeof payload === "object" && payload !== null && !Array.isArray(payload)
-            ? (payload as Record<string, unknown>)
-            : undefined;
-        const name = typeof record?.name === "string" ? record.name.trim() : "";
-        if (name.length === 0) {
-          return Effect.fail(new McpSchema.InvalidParams({ message: "name is required." }));
-        }
-        if (
-          name === McpToolExposure.TOOL_CALL ||
-          name === McpToolExposure.TOOL_SEARCH ||
-          name === RUN_CODE_TOOL_NAME
-        ) {
-          return Effect.fail(
-            new McpSchema.InvalidParams({ message: `Cannot invoke '${name}' via tool_call.` }),
-          );
-        }
-        const rawArgs = record?.arguments;
-        if (
-          rawArgs !== undefined &&
-          (typeof rawArgs !== "object" || rawArgs === null || Array.isArray(rawArgs))
-        ) {
-          return Effect.fail(
-            new McpSchema.InvalidParams({ message: "arguments must be a JSON object." }),
-          );
-        }
-        const requestContext = Context.getOrUndefined(fiber.context, McpSchema.McpRequestContext);
-        const client =
-          Context.getOrUndefined(fiber.context, McpSchema.McpServerClient) ??
-          McpSchema.McpServerClient.of({
-            clientId: 0,
-            clientCapabilities: requestContext?.clientCapabilities ?? {},
-            clientInfo: requestContext?.clientInfo ?? enabledWhenFallbackClient.clientInfo,
-            protocolVersion: enabledWhenFallbackClient.protocolVersion,
-            initializePayload: {
-              protocolVersion: enabledWhenFallbackClient.protocolVersion,
-              capabilities: requestContext?.clientCapabilities ?? {},
-              clientInfo: requestContext?.clientInfo ?? enabledWhenFallbackClient.clientInfo,
-            },
-            getClient: Effect.die("Stateless MCP requests do not expose a client RPC handle."),
-          });
-        return server
-          .callTool({
-            name,
-            arguments: (rawArgs as Record<string, unknown> | undefined) ?? {},
-          })
-          .pipe(
-            Effect.provideService(McpSchema.McpServerClient, client),
-            Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
-            Effect.catch(
-              (
-                error,
-              ): Effect.Effect<
-                McpSchema.CallToolResult,
-                McpSchema.InternalError | McpSchema.InvalidParams
-              > => {
-                if (isMcpInvalidParams(error)) {
-                  const entry = server.tools.find(
-                    (candidate) =>
-                      candidate.tool.name === name &&
-                      isToolRegistrationEnabled(candidate.annotations, client.initializePayload),
-                  );
-                  if (entry !== undefined) {
-                    return Effect.succeed(
-                      new McpSchema.CallToolResult({
-                        isError: true,
-                        content: [
-                          {
-                            type: "text",
-                            text: `${error.message}\nExpected inputSchema: ${encodeJsonText(entry.tool.inputSchema)}`,
-                          },
-                        ],
-                      }),
-                    );
-                  }
-                  return Effect.fail(error);
-                }
-                return Effect.fail(
-                  isMcpInternalError(error)
-                    ? error
-                    : new McpSchema.InternalError({ message: error.message }),
-                );
-              },
-            ),
-          );
-      }),
-  });
-});
-
-/**
- * A session sending `MCP_TOOL_EXPOSURE_HEADER` lists only its core set (plus tools loaded in
- * `deferred` mode); others list all but `tool_search`/`tool_call`. A tool `isWithheld` from a
- * session is not listed, except on a stable list, where `layerScopeGate` refuses it at call.
- */
-const layerDeferredListing = McpServer.visibility(
-  Effect.gen(function* () {
-    const exposure = yield* McpToolExposure.McpToolExposure;
+const layerWithheldListing = McpServer.visibility(
+  Effect.succeed(
     // Untraced: it runs once per tool on every list request.
-    return Effect.fnUntraced(function* ({ method, target, headers }: McpServer.MiddlewareOptions) {
+    Effect.fnUntraced(function* ({ method, target }: McpServer.MiddlewareOptions) {
       if (method !== "tools/list") return true;
       const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
-      const stable = Option.isSome(scope) && scope.value.toolList === "stable";
-      const withheld = stable ? McpToolExposure.isWithheldForCodeMode : McpToolExposure.isWithheld;
-      if (Option.isSome(scope) && withheld(scope.value.capabilities, target)) return false;
-      if (stable) {
-        return target !== McpToolExposure.TOOL_SEARCH && target !== McpToolExposure.TOOL_CALL;
-      }
-      const providerSessionId = Option.getOrUndefined(scope)?.thread?.providerSessionId;
-      const mode = parseMcpToolExposureMode(headers[MCP_TOOL_EXPOSURE_HEADER]);
-      if (mode === undefined || providerSessionId === undefined) {
-        return target !== McpToolExposure.TOOL_SEARCH && target !== McpToolExposure.TOOL_CALL;
-      }
-      return exposure.isListed(providerSessionId, target, mode);
-    });
-  }),
+      if (Option.isNone(scope)) return true;
+      const withheld =
+        scope.value.toolList === "stable"
+          ? McpToolExposure.isWithheldForCodeMode
+          : McpToolExposure.isWithheld;
+      return !withheld(scope.value.capabilities, target);
+    }),
+  ),
   { global: true },
 );
 
@@ -1707,13 +1542,7 @@ const layerScopeGate = McpServer.middleware(
   { global: true },
 );
 
-/** Outside layerTools: the clients its budget measures never list `tool_search` or `tool_call`. */
-export const layerToolSearch = Layer.mergeAll(
-  toolkitRegistration(ToolSearchToolkit, ToolSearchHandlers.layer),
-  Layer.effectDiscard(registerToolCall()),
-  layerDeferredListing,
-  layerScopeGate,
-).pipe(Layer.provide(layerToolExposure));
+export const layerToolVisibility = Layer.mergeAll(layerWithheldListing, layerScopeGate);
 
 /**
  * A webhook subscription belongs to the outside client's session. Its id is the same for the
@@ -1777,5 +1606,5 @@ export const layerMilestoneEvents = Layer.effectDiscard(
 );
 
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents, layerRunCode),
+  Layer.mergeAll(layerTools, layerToolVisibility, layerMilestoneEvents, layerRunCode),
 );

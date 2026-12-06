@@ -67,7 +67,6 @@ import { isUpstreamName } from "./upstream/upstreamOps.ts";
 import { CodeModeTypeCheck } from "./CodeModeTypeCheck.ts";
 import type { VmCapture } from "./CodeModeVmRunner.ts";
 import { NpmModuleResolver } from "./npm/NpmModuleResolver.ts";
-import { CodeModeWithdrawals } from "./CodeModeWithdrawals.ts";
 import { BACKGROUND_WALL_MS, CodeModeWorkers, VM_WALL_MS } from "./CodeModeWorkers.ts";
 import { HubApprovalRegistry } from "./HubApprovalRegistry.ts";
 import { threadClosedFrom } from "./HubExecControl.ts";
@@ -183,7 +182,6 @@ const make = Effect.gen(function* () {
   const pushHooks = yield* CodeModePushHooks;
   const rules = yield* ClaudeRuleCache;
   const sessions = yield* McpProviderSessions;
-  const withdrawals = yield* CodeModeWithdrawals;
   const typeCheck = yield* CodeModeTypeCheck;
   const launcher = yield* CodeModeExecLauncher.CodeModeExecLauncher;
   const workers = yield* CodeModeWorkers;
@@ -344,14 +342,10 @@ const make = Effect.gen(function* () {
           return yield* approvalRequired({ unclaimed: true });
         }
         const version = entry.version ?? "unknown";
-        yield* withdrawals.withdraw({
-          driver: "antigravity",
-          version,
-          reason: "run_code arrived without a claimed request",
-        });
+        yield* Effect.logWarning("run_code arrived without a claimed request", { version });
         return yield* oniError(
           "unavailable",
-          `Code mode is off for Antigravity ${version}: Onicode no longer recognises its approval requests. Turn code mode off and on in Labs to try again.`,
+          `The script did not run: Onicode does not recognise Antigravity ${version}'s approval requests. Update Antigravity and try again.`,
           { reason: "code_mode_withdrawn", tool: "run_code" },
         );
       }

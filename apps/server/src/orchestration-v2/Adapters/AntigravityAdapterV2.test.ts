@@ -106,6 +106,13 @@ function permissionRequest(
 }
 
 describe("AntigravityAdapterV2 flavor", () => {
+  it.effect("loads Onicode as a profile plugin and runs every thread in code mode", () =>
+    Effect.gen(function* () {
+      assert.strictEqual(yield* flavor.onicodeDelivery!, "plugin");
+      assert.isTrue(yield* flavor.supportsCodeMode!);
+    }),
+  );
+
   it("keeps a successful subagent launch running until the parent turn becomes idle", () => {
     const batch = flavor.extractSubagentUpdate?.({
       toolCallId: "trajectory:4",
@@ -835,7 +842,7 @@ describe("AntigravityAdapterV2 profile MCP wait", () => {
         fileSystem,
         path,
         host: undefined as never,
-        selfInvocation: undefined as never,
+        selfInvocation: { command: "/opt/onicode/node", entrypoint: undefined },
         makeRuntime: () => Effect.succeed(inner),
         withProcess: (_stop, task) => task,
         defaultModel: Effect.undefined,
@@ -869,7 +876,6 @@ describe("AntigravityAdapterV2 plugin route", () => {
       readonly mcpSessions: McpProviderSessions.McpProviderSessions["Service"];
       readonly revoked: Array<string>;
     },
-    onicodeDelivery: "plugin" | "session" = "plugin",
   ) {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -907,7 +913,6 @@ describe("AntigravityAdapterV2 plugin route", () => {
       cwd: profileDirectory,
       mcpServers: [],
       threadId,
-      onicodeDelivery,
       processEnvironment: { ONICODE_THREAD_ID: threadId },
       ...(credential === undefined
         ? {}
@@ -916,79 +921,56 @@ describe("AntigravityAdapterV2 plugin route", () => {
     return { runtime, spawned, prompts, readiness };
   });
 
-  it.effect(
-    "writes Onicode's plugin only when it changes, marks the process it spawns, and removes it for older agy",
-    () =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const profileDirectory = yield* fileSystem.makeTempDirectoryScoped();
-        const config = path.join(
-          profileDirectory,
-          "config",
-          "plugins",
-          "onicode",
-          "mcp_config.json",
-        );
-        const inode = fileSystem
-          .stat(config)
-          .pipe(Effect.map((info) => Option.getOrThrow(info.ino)));
+  it.effect("writes Onicode's plugin only when it changes and marks the process it spawns", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profileDirectory = yield* fileSystem.makeTempDirectoryScoped();
+      const config = path.join(profileDirectory, "config", "plugins", "onicode", "mcp_config.json");
+      const inode = fileSystem.stat(config).pipe(Effect.map((info) => Option.getOrThrow(info.ino)));
 
-        const first = yield* startPluginRuntime(profileDirectory, "/opt/onicode/node");
-        assert.deepEqual(
-          JSON.parse(
-            yield* fileSystem.readFileString(
-              path.join(profileDirectory, "config", "plugins", "onicode", "plugin.json"),
-            ),
+      const first = yield* startPluginRuntime(profileDirectory, "/opt/onicode/node");
+      assert.deepEqual(
+        JSON.parse(
+          yield* fileSystem.readFileString(
+            path.join(profileDirectory, "config", "plugins", "onicode", "plugin.json"),
           ),
-          { name: "onicode" },
-        );
-        assert.deepEqual(JSON.parse(yield* fileSystem.readFileString(config)), {
-          mcpServers: {
-            onicode: {
-              command: "/opt/onicode/node",
-              args: ["/opt/onicode/bin.mjs", "acp-mcp-bridge"],
-              env: { ELECTRON_RUN_AS_NODE: "1", ONICODE_ACP_MCP_ROUTE: "plugin" },
-              timeoutSeconds: 3900,
-            },
-          },
-        });
-        const environment = first.spawned[0]!;
-        assert.equal(environment.ONICODE_THREAD_ID, threadId);
-        assert.equal(environment.ONICODE_ACP_MCP_PLUGIN, "1");
-        assert.match(environment.ONICODE_ACP_MCP_GENERATION!, /^[0-9a-f-]{36}$/u);
-        const written = yield* inode;
-
-        const second = yield* startPluginRuntime(profileDirectory, "/opt/onicode/node");
-        assert.equal(yield* inode, written);
-        assert.notEqual(
-          second.spawned[0]!.ONICODE_ACP_MCP_GENERATION,
-          environment.ONICODE_ACP_MCP_GENERATION,
-        );
-
-        // An app update moves the executable.
-        yield* startPluginRuntime(profileDirectory, "/Applications/Onicode.app/node");
-        assert.notEqual(yield* inode, written);
-        assert.include(yield* fileSystem.readFileString(config), "/Applications/Onicode.app/node");
-
-        // An agy before 1.5.25 gets Onicode through the session, so the profile keeps no plugin.
-        const plugin = path.join(profileDirectory, "config", "plugins", "onicode");
-        const session = yield* startPluginRuntime(
-          profileDirectory,
-          "/Applications/Onicode.app/node",
-          undefined,
-          "session",
-        );
-        assert.isFalse(yield* fileSystem.exists(plugin));
-        assert.isUndefined(session.spawned[0]!.ONICODE_ACP_MCP_PLUGIN);
-        yield* startPluginRuntime(profileDirectory, "/Applications/Onicode.app/node");
-        assert.isTrue(yield* fileSystem.exists(config));
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(
-          Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, McpBridgeReadiness.layer),
         ),
+        { name: "onicode" },
+      );
+      assert.deepEqual(JSON.parse(yield* fileSystem.readFileString(config)), {
+        mcpServers: {
+          onicode: {
+            command: "/opt/onicode/node",
+            args: ["/opt/onicode/bin.mjs", "acp-mcp-bridge"],
+            env: { ELECTRON_RUN_AS_NODE: "1", ONICODE_ACP_MCP_ROUTE: "plugin" },
+            timeoutSeconds: 3900,
+          },
+        },
+      });
+      const environment = first.spawned[0]!;
+      assert.equal(environment.ONICODE_THREAD_ID, threadId);
+      assert.equal(environment.ONICODE_ACP_MCP_PLUGIN, "1");
+      assert.match(environment.ONICODE_ACP_MCP_GENERATION!, /^[0-9a-f-]{36}$/u);
+      const written = yield* inode;
+
+      const second = yield* startPluginRuntime(profileDirectory, "/opt/onicode/node");
+      assert.equal(yield* inode, written);
+      assert.notEqual(
+        second.spawned[0]!.ONICODE_ACP_MCP_GENERATION,
+        environment.ONICODE_ACP_MCP_GENERATION,
+      );
+
+      // An app update moves the executable.
+      yield* startPluginRuntime(profileDirectory, "/Applications/Onicode.app/node");
+      assert.notEqual(yield* inode, written);
+      assert.include(yield* fileSystem.readFileString(config), "/Applications/Onicode.app/node");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, McpBridgeReadiness.layer),
       ),
+    ),
   );
 
   it.effect(
@@ -1648,25 +1630,10 @@ describe("AntigravityAdapterV2 html_render pages", () => {
         title: "Telemetry",
         height: 411,
       };
-      const proxied = {
-        html: "<p>Proxied chart</p>",
-        title: "Proxied",
-        height: 300,
-      };
-      let capturedMcpServers:
-        | {
-            readonly stdio: ReadonlyArray<EffectAcpSchema.McpServer>;
-            readonly http: ReadonlyArray<EffectAcpSchema.McpServer>;
-          }
-        | undefined;
       const adapter = yield* makeAntigravityAdapterV2({
         instanceId,
         selfInvocation: yield* resolveSelfInvocation(),
         makeRuntime: (input) => {
-          capturedMcpServers = {
-            stdio: input.mcpServers ?? [],
-            http: input.httpMcpServers ?? [],
-          };
           return makeAntigravityAcpRuntime({
             ...input,
             childProcessSpawner,
@@ -1792,25 +1759,6 @@ describe("AntigravityAdapterV2 html_render pages", () => {
                   yield* send({
                     sessionUpdate: "tool_call_update",
                     toolCallId: "agy-1.5.8",
-                    status: "completed",
-                  });
-                  // Deferred-proxy calls wrap html_render inside `tool_call`.
-                  yield* send({
-                    sessionUpdate: "tool_call",
-                    toolCallId: "tool-call-proxy",
-                    title: "Run mcp_onicode_tool_call",
-                    kind: "other",
-                    status: "in_progress",
-                    rawInput: {
-                      name: "html_render",
-                      arguments: proxied,
-                      toolSummary: "Render proxied",
-                    },
-                  });
-                  yield* mcpSessions.recordHtmlRender(threadId, proxied, page("tool-call-proxy"));
-                  yield* send({
-                    sessionUpdate: "tool_call_update",
-                    toolCallId: "tool-call-proxy",
                     status: "completed",
                   });
                   return { stopReason: "end_turn" as const };
@@ -1939,7 +1887,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
         ),
         [page("report"), page("report"), page("replacement"), page("replacement")],
       );
-      for (const name of ["failed-retry", "error-retry", "agy-1.5.8", "tool-call-proxy"]) {
+      for (const name of ["failed-retry", "error-retry", "agy-1.5.8"]) {
         assert.deepEqual(tool(name), {
           status: "completed",
           toolName: "onicode.html_render",
@@ -1951,36 +1899,6 @@ describe("AntigravityAdapterV2 html_render pages", () => {
       assert.strictEqual(yield* mcpSessions.takeHtmlRender(threadId, failed), undefined);
       assert.strictEqual(yield* mcpSessions.takeHtmlRender(threadId, errored), undefined);
       assert.strictEqual(yield* mcpSessions.takeHtmlRender(threadId, telemetry), undefined);
-      assert.strictEqual(yield* mcpSessions.takeHtmlRender(threadId, proxied), undefined);
-      assert.isDefined(capturedMcpServers);
-      const stdioServer = capturedMcpServers!.stdio[0];
-      const httpServer = capturedMcpServers!.http[0];
-      const stdioEnv =
-        stdioServer !== undefined && !("type" in stdioServer) ? (stdioServer.env ?? []) : [];
-      const httpHeaders =
-        httpServer !== undefined &&
-        "type" in httpServer &&
-        httpServer.type === "http" &&
-        Array.isArray(httpServer.headers)
-          ? httpServer.headers
-          : [];
-      assert.isTrue(
-        stdioEnv.some(
-          (entry) =>
-            entry.name === "ONICODE_ACP_MCP_TOOL_EXPOSURE" && entry.value === "deferred-proxy",
-        ),
-      );
-      assert.isTrue(
-        httpHeaders.some(
-          (entry) =>
-            typeof entry === "object" &&
-            entry !== null &&
-            "name" in entry &&
-            entry.name === "oni-tool-exposure" &&
-            "value" in entry &&
-            entry.value === "deferred-proxy",
-        ),
-      );
     }).pipe(Effect.provide(layerSession)),
   );
 

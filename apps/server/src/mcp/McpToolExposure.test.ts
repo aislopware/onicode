@@ -6,9 +6,7 @@ import {
 import { CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS } from "@onicode/provider-core/server/runtimeInstructions";
 
 import { CODE_MODE_COVERED_TOOLS, CODE_MODE_OP_CATALOGUE } from "../codeMode/codeModeCatalogue.ts";
-import * as Effect from "effect/Effect";
-
-import { isOpWithheld, isWithheld, isWithheldForCodeMode, make } from "./McpToolExposure.ts";
+import { isOpWithheld, isWithheld, isWithheldForCodeMode } from "./McpToolExposure.ts";
 
 const CODE_MODE = new Set(["orchestration", "code-mode"]);
 
@@ -30,17 +28,6 @@ describe("code mode withholding", () => {
   ])("%s withheld from a code-mode thread: %s", (tool, withheld) => {
     expect(isWithheldForCodeMode(CODE_MODE, tool)).toBe(withheld);
     expect(isWithheldForCodeMode(new Set(["orchestration"]), tool)).toBe(false);
-  });
-
-  it("lists run_code to a tier-2 client that defers Onicode's tools", () => {
-    const exposure = make(
-      () => [],
-      () => Effect.void,
-    );
-    for (const mode of ["deferred", "deferred-proxy"] as const) {
-      expect(exposure.isListed("session-1", "run_code", mode), mode).toBe(true);
-      expect(exposure.isListed("session-1", "tool_search", mode), mode).toBe(true);
-    }
   });
 
   it("never withholds an op for being covered; only the thread's own rules do", () => {

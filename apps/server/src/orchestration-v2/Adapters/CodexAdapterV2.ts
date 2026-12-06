@@ -1899,7 +1899,7 @@ function codexNativeMcpServersOff(
   if (native === undefined || mcpSession === undefined) return [];
   const own = new Set([
     ...(tools?.servers ?? []).map((server) => server.name),
-    ...McpProviderSession.ownedStdioServerNames(mcpSession),
+    ...McpProviderSession.ownMcpServerNames(mcpSession),
   ]);
   return native.names.filter((name) => !isCodexOniMcpServer(name) && !own.has(name)).toSorted();
 }

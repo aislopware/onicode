@@ -111,7 +111,7 @@ const claudeCodeMode = Effect.gen(function* () {
   const boundary = yield* CodeModeBoundary.CodeModeBoundary;
   const grants = yield* CodeModeGrants.CodeModeGrants;
   return {
-    supported: Effect.succeed(true),
+    cliVersion: Effect.undefined,
     boundary,
     grants,
     hub: {} as HubExecControl.HubExecControl["Service"],

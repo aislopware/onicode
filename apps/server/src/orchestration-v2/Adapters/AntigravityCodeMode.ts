@@ -1,8 +1,5 @@
 import { decodeRunCodeInput, RUN_CODE_TOOL_NAME, type ThreadId } from "@onicode/contracts";
-import type {
-  AcpOnicodeDelivery,
-  OnicodePermissionDecision,
-} from "@onicode/provider-acp/server/adapter";
+import type { OnicodePermissionDecision } from "@onicode/provider-acp/server/adapter";
 import type * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
 import type { ProviderAdapterV2RuntimePolicy } from "@onicode/provider-core/server/ProviderAdapter";
 import { CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS } from "@onicode/provider-core/server/runtimeInstructions";
@@ -16,7 +13,6 @@ import {
   type CodeModeBoundary,
 } from "../../codeMode/CodeModeBoundary.ts";
 import { runCodeSha256 } from "../../codeMode/codeModeHash.ts";
-import type { CodeModeWithdrawals } from "../../codeMode/CodeModeWithdrawals.ts";
 import { antigravityOniMcpCall } from "../../provider/acp/AntigravityAcpSupport.ts";
 
 export interface AntigravityCodeMode {
@@ -105,19 +101,3 @@ export const antigravityRunCodePermission = Effect.fn("AntigravityCodeMode.permi
 /** The session's appended instructions with code mode's docs index; byte-stable per build. */
 export const antigravityCodeModeSystemPrompt = (index: string) =>
   `${CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS}\n\n${index}\nRe-read paths from the exec journal after compaction.`;
-
-/**
- * `run_code` needs the plugin route, on a version the entry has not withdrawn code mode from. The
- * version is the snapshot's, the key the entry withdraws under.
- */
-export const antigravitySupportsCodeMode = Effect.fn("AntigravityCodeMode.supported")(
-  function* (input: {
-    readonly delivery: Effect.Effect<AcpOnicodeDelivery>;
-    readonly version: Effect.Effect<string | null | undefined>;
-    readonly withdrawals: Pick<CodeModeWithdrawals["Service"], "isWithdrawn">;
-  }) {
-    if ((yield* input.delivery) !== "plugin") return false;
-    const version = (yield* input.version) ?? "unknown";
-    return !(yield* input.withdrawals.isWithdrawn({ driver: "antigravity", version }));
-  },
-);

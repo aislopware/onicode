@@ -5,16 +5,18 @@ ops, the user's MCP servers, and the browser, device and computer drivers in a V
 Each call keeps the disposition it would get as a direct call, so one card covers the script. The
 traps below cross the provider adapters, the MCP layer, the contracts, and packaging.
 
-## Routing follows the session's capability, not the setting
+## Routing follows the session's capability
 
-A session learns whether it has code mode when its credential is issued: the `code-mode`
-capability decides whether `run_code` exists, which of the user's servers leave the provider's
-config for the hub, and whether the browser, device and computer servers are replaced. The Labs
-setting only decides the next credential
+A session learns whether it has code mode when its credential is issued: the adapter's
+`supportsCodeMode` sets the `code-mode` capability, which decides whether `run_code` exists, which
+of the user's servers go to the hub instead of the provider, and whether the browser, device and
+computer servers are replaced
 ([`ProviderSessionManager`](../../apps/server/src/orchestration-v2/ProviderSessionManager.ts)).
-Code that reads `settings.codeMode` to route a live session's call disagrees with what that
-session was told. Clients key on the environment's `codeMode` capability for the same reason:
-script state and server allows outlive the setting, so their surfaces stay while Labs is off.
+There is no setting: `codeMode` stays in settings only for old clients, and the server always
+serves it as `true`, so their Labs switch springs back. A runtime too old to carry code mode is
+refused (Claude Code below `CLAUDE_RUN_CODE_MIN_VERSION`, Antigravity below the plugin release)
+rather than given direct tools. Clients key script-state surfaces on the environment's `codeMode`
+capability, which older servers lack.
 
 ## An adapter that says nothing takes the generic path
 
@@ -31,13 +33,12 @@ otherwise the person is asked twice.
 A generic exec detaches to the background after 45 s in the foreground: third-party MCP clients
 drop a tool call at about 60 s, and a detached exec's result wakes the thread instead.
 
-## `run_code` is outside Onicode's allow wildcard
+## `run_code` is never in Claude's allow list
 
-Without code mode, Claude gets `mcp__onicode__*` in `allowedTools`. With it, the adapter lists
-every Onicode tool but `run_code` instead
-([`ClaudeAdapterV2`](../../apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts)): an allow
+The adapter lists every Onicode tool but `run_code` in `allowedTools`, never `mcp__onicode__*`
+([`ClaudeCodeMode`](../../apps/server/src/orchestration-v2/Adapters/ClaudeCodeMode.ts)): an allow
 rule would approve a script without the decision Onicode's hook and `canUseTool` make for it. A new
-wildcard or allow list for Claude must keep `run_code` out.
+allow list for Claude must keep `run_code` out.
 
 ## Claude's path rules need the real path, anchored with `//`
 

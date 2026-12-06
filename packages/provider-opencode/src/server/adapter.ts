@@ -1235,7 +1235,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
         // that switched them off, so it gets none, like Onicode's own. One that fails
         // to register must not stop the session. Onicode's own server wins a name clash.
         const ownNames = new Set(
-          hasOniMcp ? McpProviderSession.ownedStdioServerNames(mcpSession) : [],
+          hasOniMcp ? McpProviderSession.ownMcpServerNames(mcpSession) : [],
         );
         for (const server of connection.external ? [] : (mcpSession?.tools?.servers ?? [])) {
           if (ownNames.has(server.name)) continue;

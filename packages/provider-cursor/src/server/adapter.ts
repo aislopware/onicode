@@ -231,7 +231,7 @@ export function cursorMcpServers(
     return undefined;
   }
   // Onicode's own names win: a user server named like one that code mode replaced stays masked.
-  const owned = new Set([ONICODE_MCP_SERVER, ...McpProviderSession.ownedStdioServerNames(session)]);
+  const owned = new Set([ONICODE_MCP_SERVER, ...McpProviderSession.ownMcpServerNames(session)]);
   const servers = (session.tools?.servers ?? []).filter((server) => !owned.has(server.name));
   return {
     ...Object.fromEntries(

@@ -1,27 +1,24 @@
-# Code mode (Labs)
+# Code mode
 
-With code mode on, agents can batch many tool calls into one short script
-instead of calling tools one at a time. A script can read threads, drive the browser, a device or
+Agents batch many tool calls into one short script instead of calling tools one at a time. A
+script can read threads, drive the browser, a device or
 an app, call your MCP servers, and keep results for its next run, in one step. That saves turns
 and context on work such as checking ten pull requests or filling a form across several pages.
 
-## Turn on code mode
+## Which agents use it
 
-Code mode is off by default. Turn on **Settings → Labs → Code mode** for the server that runs
-the agents; the switch appears once every connected server supports it. On a server without a
-desktop, set `"codeMode": true` in `userdata/settings.json` in its Onicode home (`~/.onicode` by
-default).
+Every thread uses code mode, whatever its provider: Claude, Antigravity, Codex, OpenCode, Cursor,
+Grok Build, Pi, Kiro, fx, Muse Code, Command Code and ACP Registry agents. There is no switch. Claude
+needs Claude Code 2.1.317 or newer and Antigravity needs 1.5.25 or newer; with an older one, the
+provider shows an error asking you to update it, and a message to the thread is refused until you do.
 
-It takes effect in each thread's next session, for every provider: Claude, Antigravity, Codex,
-OpenCode, Cursor, Grok Build, Pi, Kiro, fx, Muse Code, Command Code and ACP Registry agents.
+## What agents get
 
-## What changes
-
-- Agents get a `run_code` tool that runs their scripts on the server, next to Onicode's own tools.
-- The browser, device and computer tools are replaced: scripts reach the same
+- A `run_code` tool that runs their scripts on the server, next to Onicode's own tools.
+- No separate browser, device and computer tools: scripts reach the same
   [browser](./browser-use.md), [devices](./devices.md) and, on macOS, [apps](./computer-use.md)
   from inside a script.
-- Your [MCP servers](./tools.md) are routed through Onicode: scripts call them, and they leave the
+- Your [MCP servers](./tools.md) through Onicode: scripts call them, and they stay out of the
   agent's own MCP config. **Settings → Tools** marks them **Used through code mode**.
 
 ## Approve a script
@@ -79,4 +76,4 @@ each machine.
 ## Limits
 
 Claude's `PreToolUse` hooks, yours and those of plugins, see the `run_code` call and its script,
-not each call inside it. If you enforce policy with hooks, keep code mode off.
+not each call inside it. Claude's permission rules still apply to each call.

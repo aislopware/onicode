@@ -56,6 +56,10 @@ import {
   readClaudeDeniedTools,
   readClaudeSettingsEnv,
 } from "./Drivers/ClaudeSkills.ts";
+import {
+  CLAUDE_RUN_CODE_MIN_VERSION,
+  claudeCliTooOld,
+} from "../orchestration-v2/Adapters/ClaudeCodeMode.ts";
 import type { ProviderWorkspaceSnapshot } from "@onicode/provider-core/server/driver";
 import { makeUnavailableUsageLimits } from "@onicode/provider-core/server/usageLimits";
 import {
@@ -821,6 +825,22 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
         status: "error",
         auth: { status: "unknown" },
         message: "Claude Agent CLI is installed but failed to run.",
+      },
+    });
+  }
+
+  if (claudeCliTooOld(parsedVersion)) {
+    return buildServerProvider({
+      presentation,
+      enabled: claudeSettings.enabled,
+      checkedAt,
+      models: allModels,
+      probe: {
+        installed: true,
+        version: parsedVersion,
+        status: "error",
+        auth: { status: "unknown" },
+        message: `Claude Code ${parsedVersion} is too old for Onicode. Update it to ${CLAUDE_RUN_CODE_MIN_VERSION} or newer.`,
       },
     });
   }

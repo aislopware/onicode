@@ -88,13 +88,6 @@ const OPS = {
     access: "write",
     directOnly: false,
   },
-  toolSearch: {
-    op: "tool_search",
-    tool: "tool_search",
-    server: "onicode",
-    access: "read",
-    directOnly: false,
-  },
   upstreamRead: {
     op: "mcp.linear.list_issues",
     tool: "list_issues",
@@ -149,7 +142,7 @@ const ORIGINS = [
   "http://192.168.1.20:8080",
   "https://example.com",
 ];
-const AGY_DIRECT_OPS: ReadonlyArray<OpKey> = ["onicodeRead", "onicodeWrite", "toolSearch"];
+const AGY_DIRECT_OPS: ReadonlyArray<OpKey> = ["onicodeRead", "onicodeWrite"];
 
 /**
  * Which ops each rule reaches, for deny and for ask, written out instead of derived; `allow` is
@@ -171,7 +164,6 @@ const RULE_POOL: Record<
     "onicodeWrite",
     "onicodePlanSafe",
     "directOnly",
-    "toolSearch",
     "browserRead",
     "browserWrite",
     "computerWrite",

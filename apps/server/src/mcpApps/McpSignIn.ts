@@ -463,9 +463,7 @@ const make = Effect.gen(function* () {
     );
     // Code-mode sessions route the same servers: switched on and not left out. Without a thread,
     // no project or thread switch applies.
-    const usedThroughCodeMode = new Set(
-      current.codeMode ? [...switchedOn].filter((name) => !leftOut.has(name)) : [],
-    );
+    const usedThroughCodeMode = new Set([...switchedOn].filter((name) => !leftOut.has(name)));
     return {
       // Onicode is the only MCP path: its grant serves every agent.
       enabled: true,

@@ -19,13 +19,13 @@ import * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
 
 import type { McpThreadInvocationScope } from "../mcp/McpInvocationContext.ts";
 import * as ClaudeRuleCache from "../orchestration-v2/Adapters/ClaudeRuleCache.ts";
+import type { ClaudeCodeMode } from "../orchestration-v2/Adapters/ClaudeCodeMode.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as RuntimePolicy from "../orchestration-v2/RuntimePolicy.ts";
 import * as CodeModeBoundary from "./CodeModeBoundary.ts";
 import * as CodeModePushHooks from "./CodeModePushHooks.ts";
 import { cellReaders, type ExecContext, makeCells } from "./CodeModeContext.ts";
 import * as CodeModeDirs from "./CodeModeDirs.ts";
-import * as CodeModeWithdrawals from "./CodeModeWithdrawals.ts";
 import { analyseScript } from "./CodeModeManifestAnalyser.ts";
 import * as CodeModeRegistry from "./CodeModeRegistry.ts";
 import { CodeModeStateStore, type Hydration } from "./CodeModeStateStore.ts";
@@ -172,7 +172,36 @@ export const driverServicesLayer = Layer.mergeAll(
   HubExecControl.layer,
   ClaudeRuleCache.layer,
   Layer.mock(CodeModeDirs.CodeModeDirs)({}),
-  Layer.mock(CodeModeWithdrawals.CodeModeWithdrawals)({ isWithdrawn: () => Effect.succeed(false) }),
+);
+
+/** Claude's code-mode seam for adapter tests that run no script: only turn ends and steers reach it. */
+export const inertClaudeCodeMode: Effect.Effect<ClaudeCodeMode> = Effect.gen(function* () {
+  return {
+    cliVersion: Effect.undefined,
+    boundary: {
+      decide: () => Effect.die("no script runs in this test"),
+      card: () => {
+        throw new Error("no script runs in this test");
+      },
+      allowServers: () => Effect.die("no script runs in this test"),
+    },
+    grants: yield* CodeModeGrants.CodeModeGrants,
+    hub: yield* HubExecControl.HubExecControl,
+    rules: yield* ClaudeRuleCache.ClaudeRuleCache,
+    dirs: yield* CodeModeDirs.CodeModeDirs,
+  };
+}).pipe(
+  Effect.provide(
+    Layer.mergeAll(
+      Layer.mock(CodeModeGrants.CodeModeGrants)({ endTurn: () => Effect.void }),
+      Layer.mock(HubExecControl.HubExecControl)({ stopForeground: () => Effect.void }),
+      ClaudeRuleCache.layer,
+      // A launch without its directories still gets the guard.
+      Layer.mock(CodeModeDirs.CodeModeDirs)({
+        forThread: () => Effect.fail(oniError("unavailable", "No code-mode directories here.")),
+      }),
+    ),
+  ),
 );
 
 /** The thread's mode as a background exec's live re-check reads it; tests flip it mid-exec. */

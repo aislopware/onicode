@@ -1067,7 +1067,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(CodexInstallation.CodexInstallation)({ managedDirectory: "/unused" }),
   Layer.mock(DeviceService.DeviceService)({}),
   Layer.mock(ComputerService.ComputerService)({}),
-  Layer.mock(BrowserUseService.BrowserUseService)({ dataMode: false }),
+  Layer.mock(BrowserUseService.BrowserUseService)({}),
   RemoteDesktop.layer,
   Layer.mock(EnvironmentTheme.EnvironmentThemeService)({}),
   Layer.mock(GitWorkflowService.GitWorkflowService)({}),
