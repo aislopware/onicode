@@ -39,7 +39,6 @@ import {
   summarize,
   oniDefault,
   oniSystemAppend,
-  oniSubagentContext,
   withBackgroundWait,
   withDevices,
 } from "./run.ts";
@@ -728,8 +727,9 @@ it("rebuilds the template from this checkout and sends a child Onicode's task pr
     "You are Claude Code.",
     `Main prompt.\n - Primary working directory: /home/user/app\n\n${oniSystemAppend("claude-sonnet-5-5")}`,
   ]);
-  // The eval offers the device tools, so Claude's append carries the device block.
-  assert.include(oniSystemAppend("claude-sonnet-5-5"), "## Onicode devices");
+  // Claude runs in code mode: devices go through run_code, so the append names no device tools.
+  assert.include(oniSystemAppend("claude-sonnet-5-5"), "- Code mode: call the `oni.*` ops");
+  assert.notInclude(oniSystemAppend("claude-sonnet-5-5"), "## Onicode devices");
   assert.equal(base.environment.cwd, "/home/user/app");
   assert.include(system[2], "model named Sonnet 5.5. The exact model ID is claude-sonnet-5-5.");
   const deferred = system[2]?.split("Load them first:\n")[1]?.split("\n\n")[0]?.split("\n") ?? [];
@@ -1934,7 +1934,7 @@ const deviceCases = () =>
 it.effect("builds device cases from product-backed worlds and synthetic prior turns", () =>
   Effect.gen(function* () {
     const cases = deviceCases();
-    assert.equal(new Set(cases.map((c) => c.id)).size, 19);
+    assert.equal(new Set(cases.map((c) => c.id)).size, 18);
     const base = buildBase(
       {
         ...template,
@@ -1958,9 +1958,6 @@ it.effect("builds device cases from product-backed worlds and synthetic prior tu
         testCase.id,
       );
     }
-    const native = cases.find((c) => c.id === "NAT-01")!;
-    assert.equal(native.kind, "bad");
-    assert.equal(native.setup.harness, "claude");
     assert.isNotEmpty(cases.find((c) => c.id === "SEED-01")!.setup.priorTurns!);
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
@@ -2984,29 +2981,6 @@ it.each([
     assert.equal(checks.find((check) => check.check.startsWith("device recording"))?.pass, pass);
   },
 );
-
-it("gives native children hook context while excluding the parent's Onicode append and history", async () => {
-  const testCase = deviceCases().find((c) => c.id === "NAT-01")!;
-  assert.isEmpty(testCase.setup.priorTurns ?? []);
-  const child = buildBase(template, {
-    model: "claude-sonnet-5-5",
-    keepUserInstructions: false,
-    nativeSubagent: true,
-  });
-  assert.notInclude(
-    child.system.map((block) => block.text).join("\n"),
-    oniSystemAppend("claude-sonnet-5-5"),
-  );
-  const subagentContext = await oniSubagentContext("claude-sonnet-5-5");
-  const messages = buildMessages(makeSample(testCase, { ...child, subagentContext }));
-  const shown = messages
-    .flatMap((message) => message.content)
-    .map((block) => block.text ?? "")
-    .join("\n");
-  if (subagentContext) assert.include(shown, subagentContext);
-  else assert.notInclude(shown, "SubagentStart hook additional context:");
-  assert.include(shown, testCase.prompt);
-});
 
 // Round-5 adversarial review counterexamples.
 it.each([

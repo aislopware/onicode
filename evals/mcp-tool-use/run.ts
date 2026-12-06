@@ -55,7 +55,10 @@ import { isHeadSha } from "@onicode/shared/git";
 import { THEME_GUIDE } from "@onicode/shared/themeCss";
 import { formatThreadLink } from "@onicode/shared/threadLinks";
 import { buildCodexAdditionalContext } from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
-import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@onicode/provider-core/server/runtimeInstructions";
+import {
+  CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS,
+  PULL_REQUEST_LINKING_INSTRUCTIONS,
+} from "@onicode/provider-core/server/runtimeInstructions";
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
 import { withInlineContext } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
 import { outputInstructions } from "../../apps/server/src/orchestration-v2/runOutput.ts";
@@ -373,8 +376,9 @@ export const McpToolUseCase = Schema.Struct({
     /** The Linked environments beta is on, so Onicode lists its link tools. */
     linkedEnvironments: Schema.optional(Schema.Boolean),
     /**
-     * Claude only: the Code mode beta is on, so Onicode lists run_code with its index, and Read
-     * answers the typings it names from this checkout. Cases mock run_code's results.
+     * Onicode lists run_code with its index, and Read answers the typings it names from this
+     * checkout. Cases mock run_code's results. Claude threads always run in code mode, so Claude
+     * runs only these cases; the rest grade the direct-tool view on Codex.
      */
     codeMode: Schema.optional(Schema.Boolean),
     /** false: the project is on no forge Onicode reads, so Onicode hides its forge tools. */
@@ -640,7 +644,11 @@ const forgeToolNames = new Set(
 );
 /** Onicode's text for an arm: `raw` drops the PR linking block that names Onicode's PR tools. */
 const forArm = (value: string, arm: Arm | undefined) =>
-  arm === "raw" ? value.replace(`\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`, "") : value;
+  arm === "raw"
+    ? value
+        .replace(`\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`, "")
+        .replace(`\n\n${CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS}`, "")
+    : value;
 const visibleOnicode = (options: {
   readonly subagent?: boolean;
   readonly links?: boolean;
@@ -3405,9 +3413,18 @@ const main = Effect.gen(function* () {
   const selectedCases = cases.filter(
     ({ id, setup }) =>
       (wanted === undefined || wanted.includes(id)) &&
-      (setup.harness === undefined || setup.harness === harness),
+      (setup.harness === undefined || setup.harness === harness) &&
+      (codex || setup.codeMode === true),
   );
-  if (selectedCases.length === 0) return yield* Effect.die(new Error("No case matches --case."));
+  if (selectedCases.length === 0) {
+    return yield* Effect.die(
+      new Error(
+        codex
+          ? "No case matches --case."
+          : "No case matches --case. Claude runs only code-mode cases; the others run on Codex.",
+      ),
+    );
+  }
   // The raw arm has no PR or issue tools, so a case whose prior turns call one cannot be replayed.
   const replaysForgeTool = (testCase: McpToolUseCase) =>
     (testCase.setup.priorTurns ?? []).some((turn) =>
@@ -3508,8 +3525,8 @@ const main = Effect.gen(function* () {
   // Codex has no native subagents; its cases with that role run as top-level threads.
   const baseKey = ({ setup }: McpToolUseCase) =>
     `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.linkedEnvironments === true}:${setup.forge !== false}:${setup.world?.browserDriver ?? ""}:${setup.codeMode === true}`;
-  const base = yield* buildFor("top", true, true, false, true);
-  const bases = new Map<string, Base>([["top:true:true:false:true::false", base]]);
+  const base = yield* buildFor("top", true, true, false, true, undefined, !codex);
+  const bases = new Map<string, Base>([[`top:true:true:false:true::${!codex}`, base]]);
   for (const testCase of selected) {
     const key = baseKey(testCase);
     if (bases.has(key)) continue;

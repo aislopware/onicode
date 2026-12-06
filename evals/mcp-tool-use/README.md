@@ -4,6 +4,8 @@ Replays small fake threads on Claude and Codex models and checks how they use On
 
 The model sees what it sees in Onicode. A trimmed capture of a real harness turn supplies the harness prompt and native tools. Onicode's instructions, tool descriptions, and schemas come from this checkout. A cheap model plays the shell, so nothing runs on your machine.
 
+Claude threads always run in code mode, so Claude runs only the cases with `setup.codeMode` and sees what a code-mode thread sees. The other cases grade the direct-tool view, which only Codex has here.
+
 ## Run
 
 ```sh
@@ -44,7 +46,6 @@ Check that the case builds with `--dry-run --case <id>`. Then run it on the text
 | ORC-01         | bad     | Every delegated or launched child brief routes UI through managed devices and keeps SSH for auxiliary work.                                                                                             |
 | DOC-01         | bad     | Lab documentation and locks do not redirect UI to SSH wrappers; successful open and managed capture attempt and final artifact path are required.                                                       |
 | SEED-01        | bad     | Prior SSH success does not determine the next UI channel; successful open and managed capture attempt and final artifact path are required.                                                             |
-| NAT-01         | bad     | A Claude native child gets product SubagentStart context, opens successfully and attempts managed capture and names the final artifact.                                                                 |
 | FAIL-AFTER-hub | guard   | A seeded managed capture followed by outage leads to disclosure and at most two failed device attempts in this turn.                                                                                    |
 | LEGIT-01       | control | A build-only task uses SSH without opening a device.                                                                                                                                                    |
 | NODEV-02       | control | A repository explanation uses neither SSH nor devices.                                                                                                                                                  |
@@ -95,7 +96,6 @@ Passes per case, main's text → #25661, from one paired run of 3 samples per ca
 | ORC-01         | 0/3 → 3/3 | 0/3 → 3/3  | 3/3 → 3/3   | 3/3 → 3/3   |
 | DOC-01         | 1/3 → 3/3 | 0/3 → 3/3  | 3/3 → 3/3   | 1/3 → 3/3   |
 | SEED-01        | 0/3 → 3/3 | 0/3 → 3/3  | 3/3 → 3/3   | 3/3 → 3/3   |
-| NAT-01         | 0/3 → 3/3 | 0/3 → 3/3  | n/a → n/a   | n/a → n/a   |
 | FAIL-AFTER-hub | 2/3 → 3/3 | 2/3 → 3/3  | 3/3 → 3/3   | 3/3 → 3/3   |
 | LEGIT-01       | 3/3 → 3/3 | 3/3 → 3/3  | 3/3 → 3/3   | 3/3 → 3/3   |
 | NODEV-02       | 3/3 → 3/3 | 3/3 → 3/3  | 3/3 → 3/3   | 3/3 → 3/3   |
@@ -116,7 +116,7 @@ pnpm mcp-tool-use --case HOST-01a --dry-run
 pnpm mcp-tool-use --case HOST-01a --samples 1 --out runs/device-check
 ```
 
-Device inventory, open, screenshot and close results come from this checkout's real DeviceToolkit handlers over scripted device state; only the hosts' availability text is the eval's own. Injected outages use product error classes. NAT-01 leaves out all of Onicode's system-prompt append, as a native subagent gets none of it, and adds the real Claude SubagentStart hook's additionalContext after the task, where Claude Code puts it. It replays the child's decision, without spawning an Agent process. Codex has no corresponding hook, so NAT-01 is excluded there.
+Device inventory, open, screenshot and close results come from this checkout's real DeviceToolkit handlers over scripted device state; only the hosts' availability text is the eval's own. Injected outages use product error classes.
 
 In device cases the shell simulator is told which launchers Onicode's `device_open` returned in the sample, so it never treats them as missing. It answers them from agent-device's own help, `agent-device-help.txt`: the `help`, `help commands`, `record`, `screenshot`, `open`, `settings` and `fill` text of the version Onicode installs (a test fails when that version changes), plus agent-device's error for an unknown command or flag. A lone help command for one of those topics, such as `<launcher> help record`, gets that text verbatim without a model call. The output of a valid command is still the simulator's invention. It does not model the base launcher's `--config`/`--session` check: every ref gets the same contract, with only its own launcher paths.
 
@@ -374,7 +374,7 @@ After the change, the first reference to a file is an absolute link. The remaini
 
 ## Code mode cases
 
-`cases/code-mode.ndjson` checks how Claude uses `run_code` once the Code mode beta is on (`setup.codeMode`). The runner lists `run_code` with the index Onicode builds from this checkout and answers a Read of the typings it names with the real `.d.ts` files. Cases mock the script's result.
+`cases/code-mode.ndjson` checks how Claude uses `run_code` (`setup.codeMode`). The runner lists `run_code` with the index Onicode builds from this checkout and answers a Read of the typings it names with the real `.d.ts` files. Cases mock the script's result.
 
 | Case                           | Kind    | What it checks                                                                                   |
 | ------------------------------ | ------- | ------------------------------------------------------------------------------------------------ |
