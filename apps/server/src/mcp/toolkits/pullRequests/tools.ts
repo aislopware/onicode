@@ -342,8 +342,7 @@ const LinkPullRequestTool = Tool.make("link_pull_request", {
   .annotate(Tool.OpenWorld, false);
 
 const LinkPullRequestsTool = Tool.make("link_pull_requests", {
-  description:
-    "Link several PRs to a thread. URLs that are not PRs come back in `invalidUrls`.",
+  description: "Link several PRs to a thread. URLs that are not PRs come back in `invalidUrls`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: PullRequestTargetInput.fields.threadId,
@@ -436,8 +435,7 @@ const WatchPullRequestTool = Tool.make("watch_pull_request", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromSubagents);
 
 const UnwatchPullRequestTool = Tool.make("unwatch_pull_request", {
-  description:
-    "Stop watching a PR for this thread. It stays linked.",
+  description: "Stop watching a PR for this thread. It stays linked.",
   parameters: PullRequestTargetInput,
   success: WatchPullRequestResult,
   failure: PullRequestToolError,

@@ -2405,7 +2405,9 @@ const make = Effect.gen(function* () {
     const callJournal = yield* sweepCallJournal(now).pipe(
       Effect.provide(stateContext),
       Effect.catch((error) =>
-        Effect.logWarning("code mode call journal cleanup failed", { error }).pipe(Effect.as(undefined)),
+        Effect.logWarning("code mode call journal cleanup failed", { error }).pipe(
+          Effect.as(undefined),
+        ),
       ),
     );
     const codeModeState = callJournal === undefined ? {} : { codeModeState: callJournal.usage };

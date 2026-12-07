@@ -41,8 +41,7 @@ const PreviewListTool = Tool.make("oni_preview_list", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 const PreviewCloseTool = Tool.make("oni_preview_close", {
   ...shared,
-  description:
-    "Close one preview tab this thread owns.",
+  description: "Close one preview tab this thread owns.",
   parameters: Schema.Struct({ tabId: PreviewTabId }),
   success: Schema.Struct({}),
 })

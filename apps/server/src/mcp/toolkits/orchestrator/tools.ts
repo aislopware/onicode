@@ -304,8 +304,7 @@ const ThreadSendTool = Tool.make("oni_thread_send", {
   .annotate(Tool.OpenWorld, true);
 
 const ThreadWaitTool = Tool.make("oni_thread_wait", {
-  description:
-    "Wait for a thread's run. No `runId`: latest. Idle: at once.",
+  description: "Wait for a thread's run. No `runId`: latest. Idle: at once.",
   parameters: OrchestratorMcpThreadWaitInput,
   success: OrchestratorMcpThreadWaitResult,
   failure: OrchestratorMcpFailure,
