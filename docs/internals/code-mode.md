@@ -1,9 +1,11 @@
 # Code mode
 
-Code mode gives agent sessions one `run_code` tool whose scripts call Onicode's
-ops, the user's MCP servers, and the browser, device and computer drivers in a VM on the server.
-Each call keeps the disposition it would get as a direct call, so one card covers the script. The
-traps below cross the provider adapters, the MCP layer, the contracts, and packaging.
+Code mode gives agent sessions one `run_code` tool. Each script runs as a fresh Bun process
+whose working directory is the thread's checkout, with Onicode's ops, the user's MCP servers and
+the browser, device and computer drivers as globals that call back into the server. Onicode
+neither confines nor inspects what a script does: the provider approves a script as a whole, as
+it approves a shell command, and nothing in memory survives the process. The traps below cross
+the provider adapters, the MCP layer, the contracts, and packaging.
 
 ## Every session runs code mode
 
@@ -17,32 +19,42 @@ only for old clients, and the server always serves it as `true`, so their Labs s
 A provider session's `supportsCodeMode` is ignored and stays on the wire for stored events and
 released clients. A runtime too old to carry code mode is refused (Claude Code below
 `CLAUDE_RUN_CODE_MIN_VERSION`, Antigravity below the plugin release) rather than given direct
-tools. Clients key script-state surfaces on the environment's `codeMode` capability, which older
-servers lack.
+tools.
 
-## Providers other than Claude and Antigravity take the generic path
+## A script is approved like a shell command
 
-`CodeModeService` judges every driver but Claude and Antigravity by the generic rows of
-[`directCallDisposition`](../../apps/server/src/codeMode/directCallDisposition.ts): the runtime mode
-alone, with asks on a `hub-exec` script card (`HubApprovalRegistry.askScript`). The generic path
-decides at entry, so adapters let the provider's own approval of Onicode's `run_code` through (ACP
-permission requests that name it in MCP metadata or a title, never a shell command, which could
-chain others; OpenCode's `onicode_run_code` rule, Pi's `tool_call` hook, Codex's per-tool
-`approval_mode = "approve"`); otherwise the person is asked twice.
+Claude's CLI judges `mcp__onicode__run_code` with the same mode, rules and auto classifier it
+applies to `Bash`, and Onicode's `canUseTool` shows the script card only when the CLI leaves the
+call open. Antigravity's permission request for `run_code` gets the disposition its own shell
+commands get. Neither offers "always allow": a standing grant on `run_code` would cover every
+future script, where Bash's covers one command prefix.
+
+Other providers take the generic path: `CodeModeService` decides at entry from the runtime mode
+alone, and the adapters let the provider's own approval of `run_code` through so nobody is asked
+twice.
+
+| Mode                                              | Script                                     |
+| ------------------------------------------------- | ------------------------------------------ |
+| Full access, Auto                                 | runs                                       |
+| Auto-accept edits, Approval required, Plan        | one card (`HubApprovalRegistry.askScript`) |
+| Read-only sandbox                                 | `permission_denied`                        |
+| `approvalPolicy: "never"` where a card would show | `permission_denied { approval_required }`  |
 
 A generic exec detaches to the background after 45 s in the foreground: third-party MCP clients
-drop a tool call at about 60 s, and a detached exec's result wakes the thread instead. Its script
-card waits inside the exec, so the 45 s include the wait and an approval after it still runs. A
-card nobody answers expires after an hour, and until it is answered the detached exec holds a
-background slot but none of the background memory half (`HubExecControl.askBeforeVm`): its VM has
-not started, and unanswered cards would otherwise starve every queued background script.
+drop a tool call at about 60 s, and a detached exec's result wakes the thread instead. Its card
+waits inside the exec, so the 45 s include the wait, and an approval after it still runs. A card
+nobody answers expires after an hour; until then the exec holds a background slot.
+
+Inside a script, only ops that ask on their own card (instruction proposals, plugin consent) and
+MCP servers asking the user for input stop for the person.
 
 ## `run_code` is never in Claude's allow list
 
 The adapter lists every Onicode tool but `run_code` in `allowedTools`, never `mcp__onicode__*`
-([`ClaudeCodeMode`](../../apps/server/src/orchestration-v2/Adapters/ClaudeCodeMode.ts)): an allow
-rule would approve a script without the decision Onicode's hook and `canUseTool` make for it. A new
-allow list for Claude must keep `run_code` out.
+([`ClaudeCodeMode`](../../apps/server/src/orchestration-v2/Adapters/ClaudeCodeMode.ts)). Keeping
+it out is the whole mechanism by which the CLI judges a script like Bash: an allow rule would run
+every script unasked, past the auto classifier too. A new allow list for Claude must keep
+`run_code` out.
 
 ## Claude's path rules need the real path, anchored with `//`
 
@@ -50,21 +62,52 @@ Claude anchors a rule path that starts with one `/` at the project (or `~/.claud
 settings); only `//` means the filesystem root. The deny rules that keep Claude's own edit tools
 out of a thread's code-mode directories are written with `//` on both the logical and the real
 path ([`ClaudeCodeMode`](../../apps/server/src/orchestration-v2/Adapters/ClaudeCodeMode.ts)), or a
-symlinked state dir routes around them. `directCallDisposition` reads the user's rules with the
-same anchoring, so the two must change together.
+symlinked directory routes around them.
 
-## A code-mode card never sets `pushHooks`
+## The Bun process
 
-Old clients hide an approval's `prompt` when `pushHooks` is set, which would hide the script. A
-script's pushes go in `pushHooksByCwd` beside `codeMode`, and `prompt` carries an English rendering
-of the whole card for clients that know neither field. Card fields that old clients decode, such as
-a manifest entry's `access` and `disposition`, are open strings on the wire for the same reason.
+The runner spawns
+`bun --no-orphans --install=fallback --no-env-file --config=<own bunfig> --preload <preload> -`.
+Each flag guards a trap measured on Bun 1.4.5:
 
-## Runtime files are unpacked per platform
+- **Stop kills the process group.** `--no-orphans` ends a script's children when Bun exits or
+  its parent dies, but not when Bun itself gets SIGTERM or SIGKILL: the children keep running.
+  POSIX spawns Bun `detached` and sends SIGKILL to the negative PID; Windows runs
+  `taskkill /T /F`.
+- **`--install=fallback`.** The default `auto` mode refuses to install in any directory that has
+  `node_modules`, so an npm import fails with `Cannot find package` in nearly every checkout.
+  `fallback` installs into Bun's global cache and leaves the checkout's `package.json` and
+  `node_modules` alone.
+- **`--no-env-file` and Onicode's own `--config`.** Bun otherwise loads the checkout's `.env*`
+  and its `bunfig.toml`, whose `preload` entries run before Onicode's preload. The script gets the
+  environment the provider's shell gets, filtered like a terminal's
+  ([`childProcessEnv`](../../packages/shared/src/childProcessEnv.ts)), and nothing the project
+  adds behind the agent's back.
+- **The script goes on stdin.** The entry is `<cwd>/[stdin]`, so `import "./src/x.ts"` resolves
+  from the checkout, and no command-line length limit applies (Windows caps it at 32 Ki). Stack
+  frames name `[stdin]`, which the runner rewrites to `script.ts`.
 
-The VM reads `quickjs-wasi`'s `.wasm` from disk, oxc and rolldown load native bindings, and `tsrs`
-runs a binary that reads `lib.*.d.ts` beside it. None of them work from inside an ASAR. The desktop
-build unpacks them in its `asarUnpack` globs, with a separate Windows list
-([`build-desktop-artifact.ts`](../../scripts/build-desktop-artifact.ts)), and the CLI bundle keeps
-them external ([`cli-external-packages.ts`](../../scripts/lib/cli-external-packages.ts)). A new
-code-mode runtime dependency needs an entry in both, or code mode works in dev and fails packaged.
+## Bun is installed on demand, not bundled
+
+Packaged builds carry no Bun. `resolveBunBinary`
+([`bunBinary`](../../apps/server/src/codeMode/bunBinary.ts)) takes `ONICODE_BUN_BINARY`, then
+the `@oven/bun-<platform>` package that the server's devDependency puts there in dev and CI, then
+the pinned npm tarball through [`PinnedTool`](../../apps/server/src/tools/PinnedTool.ts) into
+Onicode home. A session with code mode starts the download in the background, `run_code` waits
+for it, and a failure is `unavailable { runtime_unavailable }` that the next call retries.
+Bumping Bun means new `bytes` and `sha256` for every platform's tarball, and the index text names
+the version, so both change together.
+
+The code-mode dependencies that stay in the server, such as `oxc-parser`, load native bindings
+that cannot run from inside an ASAR. The desktop build unpacks them in its `asarUnpack` globs,
+with a separate Windows list ([`build-desktop-artifact.ts`](../../scripts/build-desktop-artifact.ts)),
+and the CLI bundle keeps them external
+([`cli-external-packages.ts`](../../scripts/lib/cli-external-packages.ts)). A new native
+dependency needs an entry in both, or code mode works in dev and fails packaged.
+
+## The index is byte-stable
+
+The index (`buildIndex` in [`CodeModeDocs`](../../apps/server/src/codeMode/CodeModeDocs.ts)) is
+the `run_code` description on every provider and Antigravity's system prompt addition, so it sits
+in the cached prompt prefix. It holds only facts that are the same for every session of an
+environment: no thread, time or per-session value, or every turn pays for an uncached prefix.
