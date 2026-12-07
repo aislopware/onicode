@@ -4134,18 +4134,6 @@
   "8674a5a661f14263": "Checkout",
   "9266950e4a6cc54c": "Approbation du script",
   "fa01365a5054cb28": "Exécuter ce script ?",
-  "42d7e49094677979": "Les autres appels ne sont pas affichés.",
-  "ebb7620d5be1052e": ["Autoriser ", ["servers"], " dans ce fil"],
-  "6002aad08203a189": "Lit",
-  "9abcf28cde896569": "Modifie",
-  "348932aa7cbb0216": "Planifie",
-  "1629e29d244649dd": "Valeurs enregistrées",
-  "d02b63ef65ca79ac": ["de ", ["exec"]],
-  "9839af7c98778f74": ["de #", ["ordinal"]],
-  "657f2f28c5b9b9ae": "Fonctions enregistrées",
-  "198717d445e6cbf1": "Paquets npm",
-  "c809d64f6ec58833": "Contenu non fiable",
-  "3a7db4b8920a8a11": ["Lit ", ["sources"], ", puis publie avec ", ["sinks"], "."],
   "7def8392bc9d90a3": "Arrière-plan",
   "0976c71cb6c8778d": "Continue jusqu’à 6 heures après ce tour.",
   "983f531acc51c3c2": "Pourquoi cette question ?",
@@ -9495,7 +9483,6 @@
   "c3f232dde5df8094": "Afficher tous les projets",
   "67e4f470a455ad23": ["Filtrer par ", ["project"]],
   "be9c6f9e4e9bd781": "Transformer en projet",
-  "369efa3060356fc6": "Effacer l’état des scripts…",
   "662e3aee2fab6995": "Comportement de la clôture automatique",
   "b342eb56e62beedd": "Suivre les paramètres",
   "8f769eaef1b7d7e8": "Jamais",
@@ -10274,7 +10261,6 @@
   "1b1131295f62c44c": "Le processus du fournisseur n’existe plus. Interrompez ou redémarrez le fil enfant pour répondre.",
   "e8d429770e168b94": "Arrêter le script en arrière-plan",
   "0be6b2546df12f66": "Arrêter",
-  "9f7112bc45024f69": "Demande",
   "d01a61c25f20ed3f": "Afficher tout le script",
   "410ca2b79a82f31f": [
     "Impossible de charger la sortie : ",
@@ -11633,12 +11619,7 @@
   "81b1680c7d256484": ["Ajout d’un worktree de ", ["name"], "…"],
   "e89974d6fdbe5552": "Retirer de ce fil",
   "562eeedc0de805fe": "Aucun autre dépôt",
-  "d553ec2f1eab7fcc": ["État des scripts · ", ["size"]],
-  "21a1c280094144b5": "Effacer l’état des scripts",
   "5d951bbad16901a1": "Épinglés",
-  "e264ef2bf2dde949": ["npm: ", ["packages"]],
-  "53950256708d4712": "Effacer l’état des scripts",
-  "d28e35bba0d23a5f": "déclaration",
   "261dc1d79b08bab9": ["Impossible de rediriger le port ", ["port"]],
   "b59db11faa0ed7ac": "Impossible d’ouvrir l’aperçu",
   "db2ab9179ba7afa9": "Impossible d’arrêter le serveur",
@@ -12067,10 +12048,6 @@
   "908cb49cd4195300": "Elle a peut-être été supprimée. Le texte sélectionné reste enregistré dans votre citation.",
   "93df0db4a795b0c2": "La citation ne renvoie pas à une réponse de l’assistant",
   "8b12cec191057d09": "Le texte sélectionné reste enregistré dans votre citation.",
-  "056c43c2cb2c46c6": "Effacer l’état des scripts de ce fil ?",
-  "78ad7b9b879112c6": "Les scripts suivants de ce fil démarrent sans les valeurs, fonctions et paquets que les précédents ont enregistrés.",
-  "80d607b7d1551dbf": "État des scripts effacé",
-  "af45ec83ba959d2e": "Impossible d’effacer l’état des scripts",
   "0114626b2f60c7b9": ["Compactage automatique vers ", ["tokens"], " tokens."],
   "6aa6204471bcf63b": "Le contexte est compacté automatiquement si nécessaire.",
   "599230b637e5b1a8": "En attente du serveur avant de pouvoir envoyer les pièces jointes",
@@ -12129,7 +12106,6 @@
   "4a5b2fa42b4f00e5": "Branche et pull request",
   "aa3c0b142e86e0b7": "Modifications",
   "89b47ad6c14843e3": "Serveurs",
-  "9491b58daea8d982": "État des scripts",
   "bc3eb65b3b8e1dd9": "Lignée",
   "ae019410a77801db": "Tâches de l’agent",
   "8adb8d5bf0dd8021": "Charge de la machine",
@@ -20692,26 +20668,6 @@
   "643ce90b70e3e880": "Worktrees",
   "6b24800eb19dce6d": "Journaux archivés",
   "d2ec244eb75fd586": "Artefacts du navigateur",
-  "170a9d1934e4d285": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          ["environment"],
-          " : ce que les scripts ont enregistré dans ",
-          ["count"],
-          " fil. Celui d’un fil archivé est supprimé après 7 jours."
-        ],
-        "other": [
-          ["environment"],
-          " : ce que les scripts ont enregistré dans ",
-          ["count"],
-          " fils. Celui d’un fil archivé est supprimé après 7 jours."
-        ]
-      }
-    ]
-  ],
   "13e7faef464f6529": [
     [
       "omitted",

@@ -4983,18 +4983,6 @@
   "8674a5a661f14263": "Checkout",
   "9266950e4a6cc54c": "Zatwierdzenie skryptu",
   "fa01365a5054cb28": "Uruchomić ten skrypt?",
-  "42d7e49094677979": "Pozostałe wywołania nie są wyświetlane.",
-  "ebb7620d5be1052e": ["Zezwól na ", ["servers"], " w tym wątku"],
-  "6002aad08203a189": "Odczytuje",
-  "9abcf28cde896569": "Zmienia",
-  "348932aa7cbb0216": "Planuje",
-  "1629e29d244649dd": "Zapisane wartości",
-  "d02b63ef65ca79ac": ["z ", ["exec"]],
-  "9839af7c98778f74": ["z #", ["ordinal"]],
-  "657f2f28c5b9b9ae": "Zapisane funkcje",
-  "198717d445e6cbf1": "Pakiety npm",
-  "c809d64f6ec58833": "Niezaufana treść",
-  "3a7db4b8920a8a11": ["Czyta ", ["sources"], ", a potem publikuje przez ", ["sinks"], "."],
   "7def8392bc9d90a3": "W tle",
   "0976c71cb6c8778d": "Działa do 6 godzin po tej turze.",
   "983f531acc51c3c2": "Dlaczego dostaję to pytanie?",
@@ -10558,7 +10546,6 @@
   "c3f232dde5df8094": "Pokaż wszystkie projekty",
   "67e4f470a455ad23": ["Filtruj według ", ["project"]],
   "be9c6f9e4e9bd781": "Przekształć w projekt",
-  "369efa3060356fc6": "Wyczyść stan skryptów…",
   "662e3aee2fab6995": "Zachowanie automatycznego dokańczania",
   "b342eb56e62beedd": "Zgodnie z ustawieniami",
   "8f769eaef1b7d7e8": "Nigdy",
@@ -11378,7 +11365,6 @@
   "1b1131295f62c44c": "Proces dostawcy zniknął. Przerwij albo uruchom ponownie wątek podrzędny, aby odpowiedzieć.",
   "e8d429770e168b94": "Zatrzymaj skrypt w tle",
   "0be6b2546df12f66": "Zatrzymaj",
-  "9f7112bc45024f69": "Pyta",
   "d01a61c25f20ed3f": "Pokaż cały skrypt",
   "410ca2b79a82f31f": [
     "Nie udało się wczytać wyjścia: ",
@@ -12751,12 +12737,7 @@
   "81b1680c7d256484": ["Dodawanie worktree repozytorium ", ["name"], "…"],
   "e89974d6fdbe5552": "Usuń z tego wątku",
   "562eeedc0de805fe": "Brak innych repozytoriów",
-  "d553ec2f1eab7fcc": ["Stan skryptów · ", ["size"]],
-  "21a1c280094144b5": "Wyczyść stan skryptów",
   "5d951bbad16901a1": "Przypięty",
-  "e264ef2bf2dde949": ["npm: ", ["packages"]],
-  "53950256708d4712": "Wyczyść stan skryptów",
-  "d28e35bba0d23a5f": "deklaracja",
   "261dc1d79b08bab9": ["Nie udało się przekierować portu ", ["port"]],
   "b59db11faa0ed7ac": "Nie można otworzyć podglądu",
   "db2ab9179ba7afa9": "Nie udało się zatrzymać serwera",
@@ -13195,10 +13176,6 @@
   "908cb49cd4195300": "Mogła zostać usunięta. Zaznaczony tekst jest nadal zapisany w Twoim cytacie.",
   "93df0db4a795b0c2": "Cytat nie odnosi się do odpowiedzi asystenta",
   "8b12cec191057d09": "Zaznaczony tekst jest nadal zapisany w Twoim cytacie.",
-  "056c43c2cb2c46c6": "Wyczyścić stan skryptów tego wątku?",
-  "78ad7b9b879112c6": "Kolejne skrypty w tym wątku zaczną bez wartości, funkcji i pakietów zapisanych przez wcześniejsze.",
-  "80d607b7d1551dbf": "Wyczyszczono stan skryptów",
-  "af45ec83ba959d2e": "Nie udało się wyczyścić stanu skryptów",
   "0114626b2f60c7b9": ["Kompaktuje automatycznie przy około ", ["tokens"], " tokenów."],
   "6aa6204471bcf63b": "Kontekst kompaktuje się automatycznie, gdy trzeba.",
   "599230b637e5b1a8": "Oczekiwanie na serwer, zanim będzie można wysłać załączniki plików",
@@ -13271,7 +13248,6 @@
   "4a5b2fa42b4f00e5": "Gałąź i pull request",
   "aa3c0b142e86e0b7": "Zmiany",
   "89b47ad6c14843e3": "Serwery",
-  "9491b58daea8d982": "Stan skryptów",
   "bc3eb65b3b8e1dd9": "Pochodzenie",
   "ae019410a77801db": "Zadania agenta",
   "8adb8d5bf0dd8021": "Obciążenie maszyny",
@@ -22245,38 +22221,6 @@
   "643ce90b70e3e880": "Worktree",
   "6b24800eb19dce6d": "Rotowane logi",
   "d2ec244eb75fd586": "Artefakty przeglądarki",
-  "170a9d1934e4d285": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [
-          ["environment"],
-          ": to, co skrypty zapisały w ",
-          ["count"],
-          " wątkach. Stan zarchiwizowanego wątku znika po 7 dniach."
-        ],
-        "many": [
-          ["environment"],
-          ": to, co skrypty zapisały w ",
-          ["count"],
-          " wątkach. Stan zarchiwizowanego wątku znika po 7 dniach."
-        ],
-        "one": [
-          ["environment"],
-          ": to, co skrypty zapisały w ",
-          ["count"],
-          " wątku. Stan zarchiwizowanego wątku znika po 7 dniach."
-        ],
-        "other": [
-          ["environment"],
-          ": to, co skrypty zapisały w ",
-          ["count"],
-          " wątku. Stan zarchiwizowanego wątku znika po 7 dniach."
-        ]
-      }
-    ]
-  ],
   "13e7faef464f6529": [
     [
       "omitted",
