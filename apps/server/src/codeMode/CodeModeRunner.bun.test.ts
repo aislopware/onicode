@@ -166,6 +166,12 @@ it.layer(layer, { excludeTestServices: true })("CodeModeRunner with real Bun", (
         { cwd },
       );
       assert.deepEqual(outcome.value, { value: 42, cwd: yield* fs.realPath(cwd) });
+      // A checkout path with spaces and parentheses still maps to script.ts.
+      const spaced = path.join(cwd, "My Project (v2)");
+      yield* fs.makeDirectory(spaced);
+      const thrown = yield* failure(run("const a = 1;\nthrow new Error('boom');", { cwd: spaced }));
+      assert.include(String(thrown.data.stack), "script.ts:2:");
+      assert.notInclude(String(thrown.data.stack), "My Project");
       // A checkout that is gone is named, not reported as a missing runtime.
       const gone = yield* failure(run("1", { cwd: path.join(cwd, "removed") }));
       assert.deepInclude(gone, { code: "not_found" });

@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off - oxc-parser is a native CLI runtime external, loaded with require.
 import * as NodeModule from "node:module";
+import * as NodePath from "node:path";
 
 import { type OniError, oniError } from "@onicode/contracts";
 import type * as OxcParser from "oxc-parser";
@@ -137,7 +138,12 @@ export const scriptEntry = (source: string): ScriptEntry | OniError => {
     const trailing = index === last;
     switch (statement.type) {
       case "ExpressionStatement":
-        if (trailing && statement.expression !== undefined && statement.directive == null) {
+        // A lone string is a directive to the parser, but only "use …" ones are meant as such.
+        if (
+          trailing &&
+          statement.expression !== undefined &&
+          (statement.directive == null || !statement.directive.startsWith("use "))
+        ) {
           const expression = source.slice(statement.expression.start, statement.expression.end);
           replace(statement, `return (${expression});`);
         }
@@ -192,12 +198,26 @@ const isWrapperFrame = (text: string, line1Offset: number) => {
   return match !== null && match[1] === "1" && Number(match[2]) <= line1Offset;
 };
 
+const STDIN = "[stdin]";
+
+/** Drops a checkout path the pattern cannot bound: one with spaces or parentheses. */
+const withoutRoots = (text: string, roots: ReadonlyArray<string>) =>
+  roots.reduce(
+    (out, root) =>
+      root.length === 0 ? out : out.split(`${root}${NodePath.sep}${STDIN}`).join(STDIN),
+    text,
+  );
+
 /**
  * Rewrites every `<cwd>/[stdin]:L:C` in Bun's text to `script.ts:L:C` in the script's columns,
- * dropping the wrapper's frames.
+ * dropping the wrapper's frames. `roots` are the checkout's paths as Bun may print them.
  */
-export const mapScriptStack = (text: string, line1Offset: number): string =>
-  text
+export const mapScriptStack = (
+  text: string,
+  line1Offset: number,
+  roots: ReadonlyArray<string> = [],
+): string =>
+  withoutRoots(text, roots)
     .split("\n")
     .filter((line) => !isWrapperFrame(line, line1Offset))
     .join("\n")

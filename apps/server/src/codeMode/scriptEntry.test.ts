@@ -61,6 +61,7 @@ describe("scriptEntry", () => {
       "});",
     ]);
     expect(bodyLines('"use strict"')).toEqual(['"use strict"', "});"]);
+    expect(bodyLines('// note\n"done"')).toEqual(["// note", 'return ("done");', "});"]);
   });
 
   it("reports a syntax error as compile_error at the script's line and column", () => {

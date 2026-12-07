@@ -286,13 +286,21 @@ export const cutLog = (input: {
   };
 };
 
+const realPath = (path: string) => {
+  try {
+    return NodeFS.realpathSync.native(path);
+  } catch {
+    return path;
+  }
+};
+
 const LOG_FILE_MAX_BYTES = 16 * 1024 * 1024;
 const LOG_CAPPED_NOTE = Buffer.from(
   `\n… the log file stops at ${LOG_FILE_MAX_BYTES / 1024 / 1024} MiB; later output is not saved.\n`,
 );
 
 /** stdout and stderr in arrival order: the whole in a file up to a cap, head and tail in memory. */
-const makeLogSink = (path: string) =>
+const makeLogSink = (path: string, roots: ReadonlyArray<string>) =>
   Effect.acquireRelease(
     Effect.try({
       try: () => {
@@ -350,10 +358,10 @@ const makeLogSink = (path: string) =>
           },
           view: (budget: number, line1Offset: number): RunLog => {
             const cut = cutLog({ head, tail, total, lines, budget, path });
-            return { text: mapScriptStack(cut.text, line1Offset), path, cut: cut.cut };
+            return { text: mapScriptStack(cut.text, line1Offset, roots), path, cut: cut.cut };
           },
           tail: (chars: number, line1Offset: number) =>
-            mapScriptStack(tail.slice(-chars), line1Offset),
+            mapScriptStack(tail.slice(-chars), line1Offset, roots),
           close: () => {
             if (!open) return;
             open = false;
@@ -595,11 +603,13 @@ export const makeProcessRunner = Effect.fn("CodeModeRunner.make")(function* (
     });
     return yield* Effect.gen(function* () {
       const started = yield* Clock.currentTimeMillis;
+      const roots = [...new Set([input.cwd, realPath(input.cwd)])];
       const log = yield* makeLogSink(
         NodePath.join(
           codeModeThreadDirs(config.stateDir, input.threadId).spills,
           `${input.execId}.log`,
         ),
+        roots,
       ).pipe(Scope.provide(scope));
       const child = yield* spawnBun({
         bun: binary,
@@ -634,7 +644,7 @@ export const makeProcessRunner = Effect.fn("CodeModeRunner.make")(function* (
       );
 
       const scriptFailure = (error: ScriptError) => {
-        const stack = mapScriptStack(error.stack ?? "", entry.line1Offset);
+        const stack = mapScriptStack(error.stack ?? "", entry.line1Offset, roots);
         if (error.kind === "oni") {
           return {
             error: toOniError(error.error, stack.length === 0 ? {} : { stack }),
@@ -642,13 +652,14 @@ export const makeProcessRunner = Effect.fn("CodeModeRunner.make")(function* (
           };
         }
         const at = scriptPosition(error.stack ?? "", entry.line1Offset);
+        const message = mapScriptStack(error.message, entry.line1Offset, roots);
         return {
-          error: oniError("internal", error.message, {
+          error: oniError("internal", message, {
             reason: "script_threw",
             tool: "run_code",
-            data: { name: error.name, message: error.message, stack, ...at },
+            data: { name: error.name, message, stack, ...at },
           }),
-          used: error.message.length + stack.length,
+          used: message.length + stack.length,
         };
       };
 
