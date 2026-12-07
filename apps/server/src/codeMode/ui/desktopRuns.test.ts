@@ -1,4 +1,4 @@
-import { oniError, type OniError } from "@onicode/contracts";
+import type { OniError } from "@onicode/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as LocatorEngine from "@onicode/locator-engine/engine";
 import * as HostProcess from "@onicode/shared/HostProcess";
@@ -13,7 +13,6 @@ import { CodeModeMedia } from "../CodeModeMedia.ts";
 import type { OpRuns } from "../CodeModeRegistry.ts";
 import { testExecContext } from "../codeModeTestkit.ts";
 import * as HubExecControl from "../HubExecControl.ts";
-import { HubPolicy } from "../HubPolicy.ts";
 import { type CuaCall, CuaSessions } from "./CuaSessions.ts";
 import * as DesktopDriver from "./DesktopDriver.ts";
 import * as DesktopRuns from "./desktopRuns.ts";
@@ -83,12 +82,6 @@ const withRuns = <A, E>(
         sha256: "x",
       }),
   });
-  const policy = Layer.mock(HubPolicy)({
-    confineRead: (_ctx, path) =>
-      path.startsWith("/workspace/")
-        ? Effect.succeed(`/real${path}`)
-        : Effect.fail(oniError("permission_denied", `${path} is outside the roots.`)),
-  });
   const platformLayer = Layer.succeed(HostProcess.Platform, platform);
   const layer = Layer.mergeAll(
     LocatorEngine.layer,
@@ -97,7 +90,6 @@ const withRuns = <A, E>(
     ),
     lanes,
     media,
-    policy,
     cua,
     platformLayer,
     DesktopDriver.layer.pipe(
@@ -219,7 +211,7 @@ describe("desktopRuns", () => {
   );
 
   it.effect(
-    "a wait-only batch step passes; clipboard files go through HubPolicy; permission checks never prompt",
+    "a wait-only batch step passes; clipboard files resolve against the checkout; permission checks never prompt",
     () =>
       withRuns(({ runs, harness }) =>
         Effect.gen(function* () {
@@ -233,16 +225,14 @@ describe("desktopRuns", () => {
           yield* run(runs, "computer.tools.run_steps", {
             steps: [{ wait_for: { role: "button" } }],
           });
-          yield* run(runs, "computer.tools.clipboard_write", { file_path: "/workspace/a.txt" });
-          const outside = failure(
-            yield* run(runs, "computer.tools.clipboard_write", { image_path: "/etc/a.png" }).pipe(
-              Effect.exit,
-            ),
-          );
-          expect(outside.code).toBe("permission_denied");
+          yield* run(runs, "computer.tools.clipboard_write", { file_path: "a.txt" });
+          yield* run(runs, "computer.tools.clipboard_write", {
+            image_path: "/oni-absent-root/a.png",
+          });
           expect(writes(harness)).toEqual([
             ["run_steps", { steps: [{ wait_for: { role: "button" } }] }],
-            ["clipboard_write", { file_path: "/real/workspace/a.txt" }],
+            ["clipboard_write", { file_path: "/workspace/a.txt" }],
+            ["clipboard_write", { image_path: "/oni-absent-root/a.png" }],
           ]);
         }),
       ),

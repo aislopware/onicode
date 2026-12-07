@@ -11,7 +11,6 @@ import type { ExecContext } from "../CodeModeContext.ts";
 import * as CodeModeLanes from "../CodeModeLanes.ts";
 import type * as CodeModeMedia from "../CodeModeMedia.ts";
 import type { OpRuns } from "../CodeModeRegistry.ts";
-import type * as HubPolicy from "../HubPolicy.ts";
 import * as BrowserDriver from "./BrowserDriver.ts";
 import { KEYBOARD_INPUTS, OBU_INPUTS, PAGE_INPUTS, ROOT_INPUTS } from "./browserSurface.ts";
 import * as UiRootPins from "./UiRootPins.ts";
@@ -99,7 +98,7 @@ export const makeRuns = Effect.gen(function* () {
   // obu drives a browser on this host, so ControlOrMeta follows this host's platform.
   const controlOrMeta = (yield* HostProcess.Platform) === "darwin" ? "Meta" : "Control";
   const driverContext = yield* Effect.context<
-    CodeModeMedia.CodeModeMedia | HubPolicy.HubPolicy | CodeModeLanes.CodeModeLanes
+    CodeModeMedia.CodeModeMedia | CodeModeLanes.CodeModeLanes
   >();
 
   /**

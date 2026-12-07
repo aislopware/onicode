@@ -19,7 +19,7 @@ import * as CodeModeLanes from "../CodeModeLanes.ts";
 import * as CodeModeMedia from "../CodeModeMedia.ts";
 import * as McpSessionRegistry from "../../mcp/McpSessionRegistry.ts";
 import type { McpThreadInvocationScope } from "../../mcp/McpInvocationContext.ts";
-import { permissiveHubPolicyLayer, testExecContext, testScope } from "../codeModeTestkit.ts";
+import { testExecContext, testScope } from "../codeModeTestkit.ts";
 import * as HubExecControl from "../HubExecControl.ts";
 import * as BrowserRuns from "./browserRuns.ts";
 import { BROWSER_OPS } from "./browserSurface.ts";
@@ -133,7 +133,6 @@ const withRuns = <A, E>(
     UiRootPins.layer.pipe(Layer.provide(hub)),
     CodeModeLanes.layer,
     CodeModeMedia.layer,
-    permissiveHubPolicyLayer,
     sessions,
     registry,
     browserUse,

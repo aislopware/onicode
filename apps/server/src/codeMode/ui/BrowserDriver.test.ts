@@ -1,11 +1,10 @@
 // @effect-diagnostics nodeBuiltinImport:off - the fake obu writes image files where it is told.
 import * as NodeFSP from "node:fs/promises";
-import * as NodeOS from "node:os";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { type OniError, ThreadId } from "@onicode/contracts";
+import type { OniError } from "@onicode/contracts";
 import type { LocatorExpr } from "@onicode/locator-engine/expression";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -15,12 +14,10 @@ import * as Path from "effect/Path";
 
 import { ObuDataError } from "../../browserUse/ObuDataSessions.ts";
 import * as ServerConfig from "../../config.ts";
-import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as CodeModeLanes from "../CodeModeLanes.ts";
 import * as CodeModeMedia from "../CodeModeMedia.ts";
 import { codeModeThreadDirs } from "../codeModePaths.ts";
-import { testExecContext, testLiveThreadLayer, testThreadId } from "../codeModeTestkit.ts";
-import * as HubPolicy from "../HubPolicy.ts";
+import { testExecContext, testThreadId } from "../codeModeTestkit.ts";
 import * as BrowserDriver from "./BrowserDriver.ts";
 
 const PNG_1X1 = Buffer.from(
@@ -40,7 +37,7 @@ const obuError = (
   extra: Partial<ConstructorParameters<typeof ObuDataError>[0]> = {},
 ) => new ObuDataError({ code, message: `obu: ${code}`, dispatched: "no", ...extra });
 
-/** A workspace cwd, the real policy and media, an `obu data` client answering from `answer`. */
+/** A workspace cwd, the real media, an `obu data` client answering from `answer`. */
 const withDriver = <A, E>(
   answer: Answer,
   body: (input: {
@@ -67,9 +64,7 @@ const withDriver = <A, E>(
         }),
       ),
     ).pipe(Layer.provide(CodeModeMedia.layer));
-    const layer = Layer.mergeAll(HubPolicy.layer, countedMedia, CodeModeLanes.layer).pipe(
-      Layer.provideMerge(GitVcsDriver.layer),
-      Layer.provide(testLiveThreadLayer()),
+    const layer = Layer.mergeAll(countedMedia, CodeModeLanes.layer).pipe(
       Layer.provideMerge(
         ServerConfig.layerTest(root, { prefix: "code-mode-browser-state" }).pipe(
           Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -212,27 +207,12 @@ describe("BrowserDriver", () => {
       }),
   );
 
-  it.effect("confines setInputFiles paths before obu sees them", () =>
+  it.effect("resolves setInputFiles paths against the checkout before obu sees them", () =>
     withDriver(
       () => Effect.succeed({ readback: ["a.txt"] }),
-      ({ driver, sent, root, stateDir }) =>
+      ({ driver, sent, root }) =>
         Effect.gen(function* () {
           const path = yield* Path.Path;
-          const otherMedia = codeModeThreadDirs(stateDir, ThreadId.make("another-thread")).media;
-          for (const file of [
-            path.join(NodeOS.homedir(), ".ssh", "id_ed25519"),
-            path.join(otherMedia, "img.png"),
-          ]) {
-            const exit = yield* Effect.exit(
-              driver.ui().perform(expr, "h1", "setInputFiles", { files: [file] }),
-            );
-            assert.strictEqual(
-              (failureOf(exit) as OniError | undefined)?.code,
-              "permission_denied",
-              file,
-            );
-          }
-          assert.isFalse(sent.some((entry) => entry.method === "perform"));
           yield* driver.ui().perform(expr, "h1", "setInputFiles", { files: ["upload/a.txt"] });
           const realRoot = yield* Effect.promise(() => NodeFSP.realpath(root));
           assert.deepStrictEqual(sent.at(-1)?.params, {

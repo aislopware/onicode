@@ -13,7 +13,6 @@ import { CodeModeMedia } from "../CodeModeMedia.ts";
 import { testExecContext, testThreadId } from "../codeModeTestkit.ts";
 import { HubApprovalRegistry, type HubInputAsk } from "../HubApprovalRegistry.ts";
 import { HubExecControl } from "../HubExecControl.ts";
-import { HubPolicy } from "../HubPolicy.ts";
 import { UpstreamMcpAdapter, layer as adapterLayer } from "./UpstreamMcpAdapter.ts";
 import { type UpstreamCallInput, UpstreamMcpPool } from "./UpstreamMcpPool.ts";
 import type { UpstreamListing } from "./UpstreamMcpTypings.ts";
@@ -88,8 +87,6 @@ const makeLayer = (options: {
     McpSchema.ReadResourceResult,
     McpClientError.McpClientError
   >;
-  /** Fails the live re-check after the user answered. */
-  readonly checkAfterAnswer?: OniError;
   /** The pool's background half is full. */
   readonly backgroundFull?: boolean;
   /** A detach under way: the hub's detach returns once this opens. */
@@ -120,12 +117,6 @@ const makeLayer = (options: {
           readResource: () =>
             options.readResource ??
             Effect.succeed({ contents: [] } as McpSchema.ReadResourceResult),
-        }),
-        Layer.mock(HubPolicy)({
-          check: () =>
-            harness.asked.length > 0 && options.checkAfterAnswer !== undefined
-              ? Effect.fail(options.checkAfterAnswer)
-              : Effect.void,
         }),
         Layer.mock(CodeModeMedia)({
           ingestBytes: (_ctx, _bytes, mimeType) =>
@@ -200,7 +191,7 @@ const failureOf = (exit: Exit.Exit<unknown, OniError>) => {
 };
 
 describe("UpstreamMcpAdapter ops", () => {
-  it.effect("tools and resources resolve from the last listing, with access and taint", () => {
+  it.effect("tools and resources resolve from the last listing, with their access", () => {
     const { layer } = makeLayer({});
     return Effect.gen(function* () {
       const adapter = yield* UpstreamMcpAdapter;
@@ -208,40 +199,32 @@ describe("UpstreamMcpAdapter ops", () => {
         op: op.op,
         access: op.access,
         directEquivalent: op.directEquivalent,
-        taint: op.taint,
       }));
       assert.deepEqual(ops, [
         {
           op: "mcp.docs.$resources.list",
           access: "read",
           directEquivalent: "mcp__docs__$resources_list",
-          taint: "source",
         },
         {
           op: "mcp.docs.$resources.read",
           access: "read",
           directEquivalent: "mcp__docs__$resources_read",
-          taint: "source",
         },
-        // A closed-world tool is neither.
         {
           op: "mcp.docs.search",
           access: "read",
           directEquivalent: "mcp__docs__search",
-          taint: "none",
         },
-        // An open-world write answers with someone else's text too, whatever its hints.
         {
           op: "mcp.linear.create_issue",
           access: "write",
           directEquivalent: "mcp__linear__create_issue",
-          taint: "both",
         },
         {
           op: "mcp.linear.list_issues",
           access: "read",
           directEquivalent: "mcp__linear__list_issues",
-          taint: "source",
         },
       ]);
       // A server that declared no resources has none, and `$` names are Onicode's.
@@ -477,26 +460,6 @@ describe("UpstreamMcpAdapter input requests", () => {
       }).pipe(Effect.provide(layer));
     },
   );
-
-  it.effect("a mode that changed while the card waited cancels upstream and fails the call", () => {
-    const changed = oniError("permission_denied", "changed", { reason: "mode_changed" });
-    const cancel = Deferred.makeUnsafe<UpstreamCallInput>();
-    // The upstream never answers the cancel; the script must not wait for it.
-    const { layer } = makeLayer({
-      call: (input, attempt) =>
-        attempt === 1
-          ? Effect.fail(inputRequired("s"))
-          : Deferred.succeed(cancel, input).pipe(Effect.andThen(Effect.never)),
-      checkAfterAnswer: changed,
-    });
-    return Effect.gen(function* () {
-      const error = failureOf(yield* run("mcp.linear.create_issue", {}).pipe(Effect.exit));
-      assert.strictEqual(error?.reason, "mode_changed");
-      const sent = yield* Deferred.await(cancel);
-      assert.deepEqual(sent.inputResponses, { confirm: { action: "cancel" } });
-      assert.strictEqual(sent.requestState, "s");
-    }).pipe(Effect.provide(layer));
-  });
 
   it.effect(
     "a foreground call detaches in place, waiting on that tool, before anyone is asked",
