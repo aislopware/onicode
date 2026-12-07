@@ -146,14 +146,9 @@ export const forProvider = Effect.fn("McpAppModelContext.forProvider")(function*
   const browser = [
     ...(projectId === undefined ? [] : yield* memoryEntry(projectId, driver)),
     ...(yield* codeModeSurfaceEntries(threadId)),
-    // Fixed text under a fixed key, so adapters send it once; the index can't name a thread's folder.
+    // One key whose text changes only with the servers' tools, so adapters resend it only then.
     ...(Option.isSome(typings) && (yield* typings.value.hasServers(threadId))
-      ? [
-          {
-            key: "code_mode_mcp_docs",
-            text: UpstreamMcpTypings.mcpDocsNote(typings.value.dir(threadId)),
-          },
-        ]
+      ? [{ key: "code_mode_mcp_docs", text: yield* typings.value.note(threadId) }]
       : []),
   ];
   const execs = yield* Effect.serviceOption(HubExecControl.HubExecControl);

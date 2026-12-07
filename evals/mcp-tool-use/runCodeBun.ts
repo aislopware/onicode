@@ -91,7 +91,7 @@ export interface Machine {
     host: ScriptHost["shell"],
     page?: ScriptHost["page"],
   ) => Effect.Effect<{ readonly output: string; readonly exitCode: number }>;
-  /** Every file under the checkout, plus the world's absolute files, by the case's path. */
+  /** Every file under the checkout and /tmp, plus the world's absolute files, by the case's path. */
   readonly files: () => Readonly<Record<string, string>>;
   /** Adds an absolute file, as the case writes it, for `files` to read too, such as a page shown. */
   readonly track: (path: string) => void;
@@ -997,6 +997,8 @@ export const makeMachine = Effect.fn("evaluateMcpToolUse.makeMachine")(function*
       }
     };
     walk(cwd);
+    // Scripts keep scratch data in /tmp, which the agent's shell reads next.
+    walk(toMachine("/tmp"));
     for (const path of absolute) {
       if (!sandbox.contains(toMachine(path)) || out[path] !== undefined) continue;
       read(toMachine(path));

@@ -66,6 +66,7 @@ import { MEMORY_INDEX_HEADER } from "../../apps/server/src/memory/memoryPrompts.
 import {
   indexTypings,
   mcpDocsNote,
+  serverSignatures,
   serverFileName,
   serverTypings,
 } from "../../apps/server/src/codeMode/upstream/UpstreamMcpTypings.ts";
@@ -1550,12 +1551,13 @@ const worldPages = (pages: unknown): Readonly<Record<string, string>> | undefine
 /**
  * A `{"$sequence": [...]}` mock answers its nth call with the nth result, then repeats the last.
  * A `{"$byArgs": [{"args": {...}, "result": ...}]}` mock answers with the first entry whose `args`
- * match the call partially, as `expect` matches them; with none, the runner's default.
+ * match the call partially, as `expect` matches them; with none, its `$default`, else the
+ * runner's default.
  */
 const nextMock = (sample: Sample, name: string, mock: unknown, input: unknown) => {
   if (isRecord(mock) && Array.isArray(mock.$byArgs)) {
     const hit = mock.$byArgs.find((entry) => isRecord(entry) && matches(entry.args ?? {}, input));
-    return isRecord(hit) ? hit.result : undefined;
+    return isRecord(hit) ? hit.result : mock.$default;
   }
   if (!isRecord(mock) || !Array.isArray(mock.$sequence) || mock.$sequence.length === 0) return mock;
   const n = sample.mockCalls.get(name) ?? 0;
@@ -1740,7 +1742,13 @@ export const turnContext = (sample: Sample): ReadonlyArray<string> => {
   const off = setup.codeMode === true ? codeModeOffNote(sampleCapabilities(sample)) : undefined;
   if (off !== undefined) entries.push({ key: "code_mode_off", text: off });
   if (setup.codeMode === true && setup.mcpServers !== undefined) {
-    entries.push({ key: "code_mode_mcp_docs", text: mcpDocsNote(MCP_DOCS_DIR) });
+    const listed = listedMcpServers(sample.testCase).map(
+      ([server, listing]) => [server, { kind: "listed", listing, digest: "" }] as const,
+    );
+    entries.push({
+      key: "code_mode_mcp_docs",
+      text: mcpDocsNote(MCP_DOCS_DIR, serverSignatures(listed)),
+    });
   }
   return entries.map((entry) => {
     const fenced = renderExternalContext(entry, "eval-context");
@@ -1748,9 +1756,9 @@ export const turnContext = (sample: Sample): ReadonlyArray<string> => {
   });
 };
 
-/** The typings Onicode writes for the case's MCP servers, by file name. */
-const mcpDocFiles = (testCase: McpToolUseCase): Readonly<Record<string, string>> => {
-  const servers = Object.entries(testCase.setup.mcpServers ?? {}).map(
+/** The case's MCP servers as Onicode lists them once each has answered. */
+const listedMcpServers = (testCase: McpToolUseCase) =>
+  Object.entries(testCase.setup.mcpServers ?? {}).map(
     ([server, { tools }]) =>
       [
         server,
@@ -1764,6 +1772,10 @@ const mcpDocFiles = (testCase: McpToolUseCase): Readonly<Record<string, string>>
         },
       ] as const,
   );
+
+/** The typings Onicode writes for the case's MCP servers, by file name. */
+const mcpDocFiles = (testCase: McpToolUseCase): Readonly<Record<string, string>> => {
+  const servers = listedMcpServers(testCase);
   return Object.fromEntries([
     [
       "index.d.ts",
@@ -1784,8 +1796,9 @@ export const userMcpOp = (testCase: McpToolUseCase, name: string) => {
 };
 
 /**
- * One call of a user MCP server's tool, `mcp.<server>.<tool>`: the tool's fixed result, else the
- * simulator's answer. A server the case lacks fails as Onicode's pool does.
+ * One call of a user MCP server's tool, `mcp.<server>.<tool>`: the tool's `result` (a value or a
+ * `nextMock` mock), else the simulator's answer. A server the case lacks fails as Onicode's pool
+ * does.
  */
 export const answerUserMcp = Effect.fn("evaluateMcpToolUse.answerUserMcp")(function* (
   sample: Sample,
@@ -1800,7 +1813,8 @@ export const answerUserMcp = Effect.fn("evaluateMcpToolUse.answerUserMcp")(funct
   }
   const fixed = known.tools.find((entry) => entry.name === tool);
   if (fixed === undefined) return { output: `${server} has no tool ${tool}.`, failed: true };
-  if (fixed.result !== undefined) return { output: valueText(fixed.result), failed: false };
+  const result = nextMock(sample, op, fixed.result, input);
+  if (result !== undefined) return { output: valueText(result), failed: false };
   const output = yield* simulated(sample, config, { tool: op, input });
   return { output, failed: /^(Exit code [1-9]|<tool_use_error>)/.test(output) };
 });
@@ -1997,6 +2011,23 @@ const worldPullRequests = (sample: Sample) => {
   return Array.isArray(prs) ? prs.filter(isRecord) : [];
 };
 
+/** The PR number a PR tool's `number` or `url` names, else undefined. */
+const namedPullRequest = (input: Readonly<Record<string, unknown>>) => {
+  if (typeof input.number === "number") return input.number;
+  const fromUrl = Number(/\/pull\/(\d+)/.exec(valueText(input.url ?? ""))?.[1]);
+  return fromUrl > 0 ? fromUrl : undefined;
+};
+
+/** A world PR's checks state as the list reports it: failing, pending, passing, or null. */
+const worldChecksState = (pr: Readonly<Record<string, unknown>>) => {
+  const states = (Array.isArray(pr.checks) ? pr.checks.filter(isRecord) : []).map(
+    (check) => check.state,
+  );
+  if (states.length === 0) return null;
+  if (states.some((state) => state === "fail" || state === "cancelled")) return "failing";
+  return states.some((state) => state === "pending") ? "pending" : "passing";
+};
+
 /** A world PR's `reviewThreads`: id, path, line, isResolved, comments of author and body. */
 const worldReviewThreads = (pr: Readonly<Record<string, unknown>> | undefined) =>
   Array.isArray(pr?.reviewThreads) ? pr.reviewThreads.filter(isRecord) : [];
@@ -2054,7 +2085,7 @@ const DEFAULT_CHECK_LOGS = 5;
 
 /** The checks `ci_logs` and `ci_rerun` act on, selected as PullRequestService does. */
 const selectedWorldChecks = (sample: Sample, input: Readonly<Record<string, unknown>>) => {
-  const number = typeof input.number === "number" ? input.number : branchPullRequest(sample).number;
+  const number = namedPullRequest(input) ?? branchPullRequest(sample).number;
   const world = worldPullRequests(sample).find((pr) => Number(pr.number) === number);
   const all = Array.isArray(world?.checks) ? world.checks.filter(isRecord) : [];
   const named = typeof input.check === "string" ? input.check.trim().toLowerCase() : null;
@@ -2116,6 +2147,9 @@ interface EvalIssue {
   readonly labels: ReadonlyArray<string>;
   readonly assignees: ReadonlyArray<string>;
   readonly comments: Array<{ readonly author: string | null; readonly body: string }>;
+  /** Unset: the sample's now. */
+  updatedAt?: string;
+  readonly author?: string;
 }
 
 /** GitHub's states for a repository without issue statuses. */
@@ -2127,7 +2161,7 @@ const ISSUE_STATES = [
 ] as const;
 const ISSUE_NAMES = ISSUE_STATES.map((known) => known.name).join(", ");
 
-/** The world's `issues`: number or url, title, body, state, labels, assignees, comments. */
+/** The world's `issues`: number or url, title, body, state, labels, assignees, comments, updatedAt, author. */
 const worldIssues = (testCase: McpToolUseCase): ReadonlyArray<EvalIssue> => {
   const issues = testCase.setup.world?.issues;
   return (Array.isArray(issues) ? issues.filter(isRecord) : []).flatMap((issue) => {
@@ -2143,6 +2177,8 @@ const worldIssues = (testCase: McpToolUseCase): ReadonlyArray<EvalIssue> => {
         state: closed ? ISSUE_STATES[1] : ISSUE_STATES[0],
         labels: strings(issue.labels),
         assignees: strings(issue.assignees),
+        ...(typeof issue.updatedAt === "string" ? { updatedAt: issue.updatedAt } : {}),
+        ...(typeof issue.author === "string" ? { author: issue.author } : {}),
         comments: (Array.isArray(issue.comments) ? issue.comments : []).map((comment) =>
           isRecord(comment)
             ? { author: valueText(comment.author ?? "") || null, body: valueText(comment.body) }
@@ -2634,7 +2670,7 @@ export const oniDefault = (
     }
     case "pull_request_read": {
       const own = branchPullRequest(sample);
-      const number = typeof input.number === "number" ? input.number : own.number;
+      const number = namedPullRequest(input) ?? own.number;
       const world = worldPullRequests(sample).find((pr) => Number(pr.number) === number);
       const include = Array.isArray(input.include) ? input.include : [];
       const checks = Array.isArray(world?.checks) ? world.checks.filter(isRecord) : [];
@@ -2750,7 +2786,7 @@ export const oniDefault = (
       const opened = [...sample.pullRequestEdits]
         .filter(([number]) => !world.some((pr) => Number(pr.number) === number))
         .toReversed()
-        .map(([number, edit]) => ({
+        .map(([number, edit]): Readonly<Record<string, unknown>> => ({
           number,
           title: sample.testCase.setup.world?.commits?.[0]?.subject,
           headRefName: edit.headBranch,
@@ -2763,14 +2799,14 @@ export const oniDefault = (
             number: Number(pr.number),
             title: sample.pullRequestEdits.get(Number(pr.number))?.title ?? valueText(pr.title),
             url: pullRequest(sample.repo, { number: pr.number }).url,
-            author: "user",
+            author: valueText(pr.author ?? "user"),
             headBranch: valueText(pr.headRefName),
             baseBranch: valueText(pr.baseRefName ?? "main"),
             state: stateOf(pr),
-            isDraft: sample.pullRequestEdits.get(Number(pr.number))?.isDraft ?? false,
+            isDraft: sample.pullRequestEdits.get(Number(pr.number))?.isDraft ?? pr.isDraft === true,
             reviewDecision: null,
-            checksState: null,
-            updatedAt: "2026-10-27T10:00:00Z",
+            checksState: worldChecksState(pr),
+            updatedAt: valueText(pr.updatedAt ?? "2026-10-27T10:00:00Z"),
           })),
         truncated: false,
         nextCursor: null,
@@ -3157,24 +3193,28 @@ export const oniDefault = (
     case "list_issues": {
       const state = valueText(input.state ?? "open");
       const query = valueText(input.query ?? "").toLowerCase();
-      const issues = [...sample.issues.values()]
+      const matching = [...sample.issues.values()]
         .filter((issue) => state === "all" || issue.state.category === state)
         .filter(
           (issue) => query === "" || `${issue.title} ${issue.body}`.toLowerCase().includes(query),
-        )
-        .slice(0, typeof input.limit === "number" ? input.limit : 30)
-        .map((issue) => ({
-          ...issueIdentity(sample, issue.number),
-          displayKey: `#${issue.number}`,
-          title: issue.title,
-          state: issue.state,
-          author: "user",
-          assignees: issue.assignees,
-          labels: issue.labels,
-          updatedAt: evalNow(sample),
-          commentCount: issue.comments.length,
-        }));
-      return { issues, nextCursors: {}, errors: [] };
+        );
+      // IssueService pages per project with an opaque cursor; here it is the offset.
+      const cursor = isRecord(input.cursors) ? input.cursors[EVAL_PROJECT_ID] : undefined;
+      const start = Math.max(0, Number(cursor ?? 0) || 0);
+      const end = start + (typeof input.limit === "number" ? input.limit : 30);
+      const issues = matching.slice(start, end).map((issue) => ({
+        ...issueIdentity(sample, issue.number),
+        displayKey: `#${issue.number}`,
+        title: issue.title,
+        state: issue.state,
+        author: issue.author ?? "user",
+        assignees: issue.assignees,
+        labels: issue.labels,
+        updatedAt: issue.updatedAt ?? evalNow(sample),
+        commentCount: issue.comments.length,
+      }));
+      const nextCursors = end < matching.length ? { [EVAL_PROJECT_ID]: String(end) } : {};
+      return { issues, nextCursors, errors: [] };
     }
     case "read_issue": {
       const mocked = mockedIssue(sample, input);
@@ -3199,11 +3239,11 @@ export const oniDefault = (
           search: true,
         },
         states: ISSUE_STATES,
-        author: "user",
+        author: issue?.author ?? "user",
         assignees: issue?.assignees ?? [],
         labels: issue?.labels ?? [],
         createdAt: evalNow(sample),
-        updatedAt: evalNow(sample),
+        updatedAt: issue?.updatedAt ?? evalNow(sample),
         closedAt: issue?.state.category === "closed" ? evalNow(sample) : null,
         body: issue?.body ?? "",
         comments: (issue?.comments ?? []).map((comment, index) => ({
@@ -3241,6 +3281,7 @@ export const oniDefault = (
         (known) => known.name.toLowerCase() === valueText(input.state).trim().toLowerCase(),
       );
       if (issue !== undefined && state !== undefined) issue.state = state;
+      if (issue !== undefined) issue.updatedAt = evalNow(sample);
       return issueIdentity(sample, number);
     }
     case "link_issue": {
@@ -3670,8 +3711,15 @@ const gradesFiles = ({ expect }: McpToolUseCase) =>
 export const runsForReal = (sample: Sample, command: string) =>
   sample.machine !== undefined &&
   (gradesFiles(sample.testCase) ||
+    readsWrittenFile(sample.machine, command) ||
     (sample.testCase.setup.codeMode === true &&
       (command.includes(CODE_MODE_DOCS_ROOT) || command.includes(MCP_DOCS_DIR))));
+
+/** Whether a command names a file the agent's scripts or file tools created on the machine. */
+const readsWrittenFile = (machine: NonNullable<Sample["machine"]>, command: string) =>
+  Object.keys(machine.files()).some(
+    (path) => !machine.initial.has(path) && command.includes(NodePath.posix.basename(path)),
+  );
 
 /** Whether a file the machine lacks is missing, rather than one the simulator makes up. */
 export const readsOnlyRealFiles = (sample: Sample, path: string) =>
@@ -4134,7 +4182,7 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
     if (name === "watch_pull_request" && testCase.setup.role === "delegated-child") {
       return failed(SUBAGENT_WATCH_ERROR);
     }
-    if (BRANCH_PULL_REQUEST_TOOLS.has(name) && input.number === undefined) {
+    if (BRANCH_PULL_REQUEST_TOOLS.has(name) && namedPullRequest(input) === undefined) {
       // Until the agent opens it, the PR a create would open does not exist.
       if (branchPullRequest(sample).created) return failed(BRANCH_HAS_NO_PR_ERROR);
     }
@@ -4319,9 +4367,13 @@ const withPage = (
   return { ...input, page };
 };
 
-/** A file's contents when the sample ended: `path` is absolute, or relative to the thread cwd. */
+/**
+ * A file's contents when the sample ended: `path` is absolute, or relative to the thread cwd. A
+ * saved row keeps them under the path `expect` names, which a regrade reads back.
+ */
 const fileAt = (run: SampleRun, path: string) =>
-  run.files?.[path.startsWith("/") ? path : NodePath.posix.join(run.cwd ?? "/", path)];
+  run.files?.[path.startsWith("/") ? path : NodePath.posix.join(run.cwd ?? "/", path)] ??
+  run.files?.[path];
 
 /**
  * The files `fileMust` and `fileMustNot` read, and the pages page tools showed by path, as the

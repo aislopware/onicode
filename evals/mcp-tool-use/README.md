@@ -407,13 +407,13 @@ A case may mock a script's result: an envelope (a background launch, a detach) c
   - `oni.*` ops run the Onicode tool they stand for and are graded as that tool's call.
   - `browser.*` ops, in a world with `browserDriver`, run against `world.pages` through Onicode's locator engine and are graded as the obu call each stands for (`act`, `see`, `state` or `vision`). The page is one tab.
   - `device.list`, `open`, `close` and `screen().screenshot()` run Onicode's device tools over `world.devices` and are graded as `device_*` calls. Other device ops need an open device and are then simulated.
-  - `mcp.*` ops are simulated and graded under their own name, such as `mcp.linear.create_issue`.
+  - `mcp.*` ops answer with the tool's `result` in `setup.mcpServers`, which may be a `$byArgs` mock (pages by cursor, with `$default` for any other input) or a `$sequence`; without one they are simulated. Either way they are graded under their own name, such as `mcp.linear.create_issue`.
   - `computer.*` is refused as hidden: no eval thread holds the `computer` capability.
 - With `background: true` the script really runs on in Bun until the sample ends, and the reply is Onicode's launch reply.
 
 On the API runner, Read, Write and Edit act on the sandbox's files where they exist, and fall back to the simulator for paths only the world's text describes.
 
-What differs from Onicode: replies carry no pixels (an attached image is a format signature and zeros, so the agent never sees it), a foreground script stops after 10 minutes instead of detaching, and `image()` takes only an image reference, as Onicode's interpreter decodes it today. The agent's own shell stays simulated, except in a case that grades files (`fileMust`, `fileMustNot`) and for commands over the typings: those run for real in the checkout with the script's shims, so `git`, `gh` and devices still go to the simulator while `node -e`, `sed -i` or `bun` change the files. Package managers run for real only against a world's `npm` registry. In those cases a file the checkout lacks reads as missing instead of being made up.
+What differs from Onicode: replies carry no pixels (an attached image is a format signature and zeros, so the agent never sees it), a foreground script stops after 10 minutes instead of detaching, and `image()` takes only an image reference, as Onicode's interpreter decodes it today. The agent's own shell stays simulated, except in a case that grades files (`fileMust`, `fileMustNot`), for commands over the typings, and for commands that name a file the agent's scripts or file tools wrote in the checkout or `/tmp`: those run for real in the checkout with the script's shims, so `git`, `gh` and devices still go to the simulator while `node -e`, `sed -i` or `bun` change the files. Package managers run for real only against a world's `npm` registry. In those cases a file the checkout lacks reads as missing instead of being made up.
 
 A prior direct call to an Onicode tool a code-mode thread lacks is replayed as the `run_code` op Onicode would have run.
 
@@ -436,6 +436,17 @@ Code mode cases grade outcomes, not the route: what the world holds when the sam
 | cm-fetch-paginated-local-api             | guard   | Exact counts across every page of a local HTTP API.                                                    |
 | cm-npm-package-from-registry             | guard   | A total computed by importing the company's package from the registry, written to a file.              |
 | cm-browser-and-issues-one-script         | guard   | A dashboard page becomes exactly the right issues and a note with their links.                         |
+
+### Complex tasks
+
+`cases/complex.ndjson` holds six multi-step tasks shaped like MCPMark, Toolathlon and Agent-Diff tasks, sized so a frontier model needs several calls: paged reads across two MCP servers joined before bulk writes (Sentry → Linear triage), a compound filter over every page of the thread list before archiving, a 190-charge Stripe export aggregated into an exact CSV, CI logs of every failing PR compared for tests that fail on more than one, eight threads read and distilled into a decisions file, and stale issues closed with a comment each. Every case grades the end state (calls made and not made, file contents), not the route, and has traps a careless filter falls into. Worlds answer from state where the runner has it (`world.prs`, `world.issues`) and with `$byArgs` pages elsewhere, all dated against the base transcript's date. The data was generated once; the file is the source.
+
+Run both arms and compare:
+
+```sh
+pnpm mcp-tool-use --runner claude-cli --model claude-opus-5-5 --effort high --shell-model claude-opus-5-5 --samples 3 --full-runs --cases mcp-tool-use/cases/complex.ndjson --code-mode always --out runs/cx-code
+pnpm mcp-tool-use --runner claude-cli --model claude-opus-5-5 --effort high --shell-model claude-opus-5-5 --samples 3 --full-runs --cases mcp-tool-use/cases/complex.ndjson --code-mode off --out runs/cx-off
+```
 
 With `setup.codeMode` the runner lists what a code-mode thread lists: `run_code` and the direct tools code mode keeps, with Onicode's code-mode instructions.
 

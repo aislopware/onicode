@@ -133,3 +133,9 @@ cannot type them. Claude and Antigravity also get every op's signature in their 
 (`buildSignatureSection`), under the same byte-stability rule. Without it, models spent a turn or
 more per task guessing and reading typings files; with it, the mcp-tool-use benchmark showed fewer
 model calls than direct tools. Other providers get only the index.
+
+The user's MCP servers vary per thread and list asynchronously, so their signatures cannot join
+that cached prefix. They ride in the `code_mode_mcp_docs` turn note instead (`serverSignatures` in
+[`UpstreamMcpTypings`](../../apps/server/src/codeMode/upstream/UpstreamMcpTypings.ts)), whose text
+changes only when a server's tools do; a server still loading, or past the note's budget, is left
+to its typings file.

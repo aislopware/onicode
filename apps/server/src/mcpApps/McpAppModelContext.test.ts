@@ -215,6 +215,8 @@ layer("McpAppModelContext", (it) => {
             Layer.mock(UpstreamMcpTypings.UpstreamMcpTypings)({
               dir: () => "/state/code-mode-mcp-docs/thread-context",
               hasServers: () => Effect.sync(() => served),
+              note: () =>
+                Effect.succeed("mcp.* typings are in /state/code-mode-mcp-docs/thread-context."),
               takeChanges: () => Effect.sync(() => changes.splice(0)),
             }),
           ),

@@ -261,6 +261,9 @@ it("grades the checkout the sample left and its cost budgets", () => {
   assert.deepEqual(failed({ fileMustNot: { "/home/user/app/a.txt": ["2\\.4"] } }, run), [
     "fileMustNot /home/user/app/a.txt /2\\.4/",
   ]);
+  // A saved row keeps files under the path `expect` names, and a regrade reads them there.
+  const saved = { ...run, files: { "a.txt": "version 2.4.0\n" } };
+  assert.deepEqual(failed({ fileMust: { "a.txt": ["2\\.4\\.0"] } }, saved), []);
   // A script's own calls are not the agent's; the answer after the last call is a request.
   assert.deepEqual(failed({ maxToolCalls: 2, maxModelCalls: 3 }, run), []);
   assert.deepEqual(failed({ maxToolCalls: 1, maxModelCalls: 2 }, run), [
@@ -799,6 +802,9 @@ it.live("runs the agent's shell for real where it edits graded files or reads th
     const plain = yield* onMachine({ ...childCase, setup }, base);
     const docs = "/home/user/.onicode/userdata/code-mode-docs";
     assert.isFalse(runsForReal(plain, "cat src/date.ts"));
+    // A file the agent's script wrote is real to its shell too.
+    NodeFS.writeFileSync(plain.machine?.toMachine("/tmp/charges.json") ?? "", "[]");
+    assert.isTrue(runsForReal(plain, "python3 -c 'open(\"/tmp/charges.json\")'"));
     const typings = yield* bash(
       plain,
       `grep -c "interface DelegateInput {" ${docs}/*/oni.tasks/delegate.d.ts`,
@@ -1507,6 +1513,23 @@ it("lists and reads world PRs in their own state, with the diff when asked", () 
       }
     ).checks.map((check) => check.name);
   assert.deepEqual(ciNames({ check: " test " }), ["Test"]);
+  // A PR's URL names it as its number does, and the list reports its checks.
+  assert.deepEqual(
+    (
+      oniDefault(ciSample, "ci_logs", { url: "https://github.com/acme/app/pull/7" }) as {
+        checks: Array<{ name: string }>;
+      }
+    ).checks.map((check) => check.name),
+    ["Lint"],
+  );
+  assert.equal(
+    (
+      oniDefault(ciSample, "pull_request_list", {}) as {
+        pullRequests: Array<{ checksState: unknown }>;
+      }
+    ).pullRequests[0]?.checksState,
+    "failing",
+  );
   const shards = makeSample(
     {
       ...childCase,
@@ -1627,7 +1650,17 @@ it.effect(
         threads: [{ threadId: "t1", title: "Cookies", text: "Decision: SameSite=Lax." }],
       } as const;
       const linear = {
-        tools: [{ name: "create_issue", inputSchema: {}, result: { identifier: "ACME-1" } }],
+        tools: [
+          { name: "create_issue", inputSchema: {}, result: { identifier: "ACME-1" } },
+          {
+            name: "list_issues",
+            inputSchema: {},
+            result: {
+              $byArgs: [{ args: { after: null }, result: { nodes: [1], next: "c1" } }],
+              $default: { nodes: [] },
+            },
+          },
+        ],
       };
       const sample = (codeMode: boolean) =>
         makeSample(
@@ -1672,6 +1705,11 @@ it.effect(
         output: '{"identifier":"ACME-1"}',
         failed: false,
       });
+      // A `$byArgs` result pages by input; an unmatched page gets its `$default`.
+      const page = (after?: string) =>
+        answerUserMcp(seeded, scriptConfig, "mcp.linear.list_issues", { after });
+      assert.equal((yield* page()).output, '{"nodes":[1],"next":"c1"}');
+      assert.equal((yield* page("c1")).output, '{"nodes":[]}');
       assert.deepEqual(yield* answerUserMcp(seeded, scriptConfig, "mcp.notion.search", {}), {
         output: "notion is not one of this thread's MCP servers.",
         failed: true,
@@ -1786,6 +1824,23 @@ it("answers memory, pending questions and issues from the sample's world", () =>
     );
   assert.deepEqual(listed("open"), [`#${filed.key}`]);
   assert.deepEqual(listed("all"), ["#42", `#${filed.key}`]);
+  // The list pages by `limit`, with the next page's cursor under the project's id.
+  const page = (cursors?: Record<string, string>) =>
+    answer("list_issues", { state: "all", limit: 1, ...(cursors ? { cursors } : {}) }) as {
+      issues: Array<{ displayKey: string }>;
+      nextCursors: Record<string, string>;
+    };
+  const first = page();
+  assert.deepEqual(
+    first.issues.map((found) => found.displayKey),
+    ["#42"],
+  );
+  const second = page(first.nextCursors);
+  assert.deepEqual(
+    second.issues.map((found) => found.displayKey),
+    [`#${filed.key}`],
+  );
+  assert.deepEqual(second.nextCursors, {});
   assert.match(refusal("set_issue_state", { key: "42", state: "Shipped" }), /no issue state/);
   // A saved MCP server reads back with its secret as `{ stored }`, never the ref or value.
   const linearServer = {

@@ -68,6 +68,12 @@ it.effect("writes the index, each listed server's file, and only real changes", 
     const index = yield* read(path.join(dir, "index.d.ts"));
     assert.include(index, "// linear: mcp-linear.d.ts: list-issues(team)\n");
     assert.include(index, "// google-drive: mcp-google-drive.d.ts (loading)");
+    // The turn note carries listed servers' signatures; one still loading is left to its file.
+    const note = yield* typings.note(thread);
+    assert.include(note, `in ${dir}. Their tools`);
+    assert.include(note, 'mcp.linear:\n  "list-issues"({ team }) → {count?} // Lists issues.');
+    assert.notInclude(note, "$secret");
+    assert.include(note, "Read the files for servers not listed here.");
     // The first listing after prime is not news: the index line already pointed the model here.
     assert.deepEqual(yield* typings.takeChanges(thread), []);
 

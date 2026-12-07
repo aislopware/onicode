@@ -14,6 +14,7 @@ import * as Path from "effect/Path";
 
 import * as ServerConfig from "../../config.ts";
 import { codeModeThreadDirs } from "../codeModePaths.ts";
+import { compactInput, compactResult } from "../codeModeTypings.ts";
 import { docComment, emitType, inputIsOptional, propertyKey, quote } from "./jsonSchemaEmitter.ts";
 
 const MCP_DOCS_INDEX = "index.d.ts";
@@ -112,9 +113,68 @@ export const indexTypings = (servers: ReadonlyArray<readonly [string, ServerStat
     "",
   ].join("\n");
 
-/** The turn note that names the folder holding a thread's `mcp.*` typings. */
-export const mcpDocsNote = (dir: string) =>
-  `The typings of your mcp.* servers are index.d.ts and the files it names in ${dir}.`;
+const SIGNATURES_MAX_CHARS = 6000;
+const DESCRIPTION_MAX_CHARS = 160;
+const NO_KEYS: ReadonlySet<string> = new Set();
+
+/** A description's opening, cut at a sentence end where one fits. */
+const brief = (text: string) => {
+  const flat = text.replace(/\s+/g, " ").trim();
+  if (flat.length <= DESCRIPTION_MAX_CHARS) return flat;
+  const cut = flat.slice(0, DESCRIPTION_MAX_CHARS);
+  const end = cut.lastIndexOf(". ");
+  return end > 40 ? cut.slice(0, end + 1) : `${cut.slice(0, DESCRIPTION_MAX_CHARS - 1)}…`;
+};
+
+/**
+ * Listed servers' tools, one line each, so a script can be written without reading the files.
+ * Servers past the budget, and those still loading, are left to their files.
+ */
+export const serverSignatures = (servers: ReadonlyArray<readonly [string, ServerState]>) => {
+  const blocks: Array<string> = [];
+  let size = 0;
+  let omitted = false;
+  for (const [server, state] of servers) {
+    if (state.kind !== "listed") {
+      omitted = true;
+      continue;
+    }
+    const access = propertyKey(server) === server ? `mcp.${server}` : `mcp[${quote(server)}]`;
+    const lines = state.listing.tools
+      .filter((tool) => !tool.name.startsWith("$"))
+      .map((tool) => {
+        const input = compactInput(tool.inputSchema as Parameters<typeof compactInput>[0], NO_KEYS);
+        const result =
+          tool.outputSchema === undefined
+            ? ""
+            : ` → ${compactResult(tool.outputSchema as Parameters<typeof compactResult>[0])}`;
+        const about = tool.description ?? tool.title;
+        return `  ${propertyKey(tool.name)}(${input})${result}${about === undefined ? "" : ` // ${brief(about)}`}`;
+      });
+    const block = [`${access}:`, ...lines].join("\n");
+    if (size + block.length > SIGNATURES_MAX_CHARS) {
+      omitted = true;
+      continue;
+    }
+    size += block.length;
+    blocks.push(block);
+  }
+  return { text: blocks.join("\n"), omitted };
+};
+
+/** The turn note that names the folder holding a thread's `mcp.*` typings, and their signatures. */
+export const mcpDocsNote = (
+  dir: string,
+  signatures: ReturnType<typeof serverSignatures> = { text: "", omitted: true },
+) => {
+  const where = `The typings of your mcp.* servers are index.d.ts and the files it names in ${dir}.`;
+  if (signatures.text === "") return where;
+  return [
+    `${where} Their tools, as input → result; a tool without a result type returns its text, parsed as JSON when it is JSON:`,
+    signatures.text,
+    ...(signatures.omitted ? ["Read the files for servers not listed here."] : []),
+  ].join("\n");
+};
 
 const digestOf = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
 
@@ -133,6 +193,8 @@ export class UpstreamMcpTypings extends Context.Service<
     readonly dir: (threadId: ThreadId) => string;
     /** Whether the thread's scripts reach any user MCP server, so its directory is worth naming. */
     readonly hasServers: (threadId: ThreadId) => Effect.Effect<boolean>;
+    /** The turn note for the thread's servers: their folder and the signatures of those listed. */
+    readonly note: (threadId: ThreadId) => Effect.Effect<string>;
     /** Replaces the thread's servers: new ones show `(loading)`, dropped ones lose their file. */
     readonly setServers: (
       threadId: ThreadId,
@@ -307,9 +369,15 @@ const make = Effect.gen(function* () {
   const hasServers = (threadId: ThreadId) =>
     Effect.sync(() => (threads.get(threadId)?.servers.size ?? 0) > 0);
 
+  const note = (threadId: ThreadId) =>
+    Effect.sync(() =>
+      mcpDocsNote(dir(threadId), serverSignatures([...(threads.get(threadId)?.servers ?? [])])),
+    );
+
   return UpstreamMcpTypings.of({
     dir,
     hasServers,
+    note,
     setServers,
     listed,
     failed,
