@@ -31,7 +31,13 @@ const environmentId = EnvironmentId.make("environment-v2");
 describe("V2 client presentation", () => {
   it("changes the shown working duration exactly when its label changes", () => {
     let changes = 0;
-    for (let ms = -1_000; ms <= 2 * 60 * 60 * 1_000; ms += 250) {
+    // Every 250 ms for 3 minutes, then around each later minute boundary and mid-minute.
+    const samples: Array<number> = [];
+    for (let ms = -1_000; ms <= 3 * 60 * 1_000; ms += 250) samples.push(ms);
+    for (let minute = 4; minute <= 120; minute++) {
+      for (const offset of [-250, 0, 250, 30_000]) samples.push(minute * 60 * 1_000 + offset);
+    }
+    for (const ms of samples) {
       const shown = workingDurationShownMs(ms);
       expect(formatWorkingDurationLabel(shown)).toBe(formatWorkingDurationLabel(ms));
       const labelChanged = formatWorkingDurationLabel(ms) !== formatWorkingDurationLabel(ms - 250);
