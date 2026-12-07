@@ -276,7 +276,11 @@ it.layer(layer, { excludeTestServices: true })("CodeModeRunner with real Bun", (
       assert.include(lingering.data, { exitCode: 4, value: 6 });
       const crashed = yield* failure(run('process.kill(process.pid, "SIGKILL");'));
       assert.include(crashed, { reason: "worker_crashed" });
-      assert.include(crashed.data, { signal: "SIGKILL" });
+      // Windows has no signals: a killed process reports exit code 1.
+      assert.include(
+        crashed.data,
+        platform === "win32" ? { exitCode: 1, signal: null } : { signal: "SIGKILL" },
+      );
       const clean = yield* run("process.exit(0);");
       assert.isUndefined(clean.value);
     }),
@@ -350,8 +354,12 @@ it.layer(layer, { excludeTestServices: true })("CodeModeRunner with real Bun", (
         `,
       ).pipe(Effect.provideService(HostProcess.Platform, "win32"));
       assert.strictEqual(outcome.value, "held");
-      // Answered before the process exited: the exit is unknown.
-      assert.deepEqual(outcome.exit, { code: null, signal: null });
+      // Answered before the process exited: the exit is unknown. A real Windows taskkill works,
+      // and its exit code 1 is the runner's kill, not the script's.
+      assert.deepEqual(
+        outcome.exit,
+        platform === "win32" ? { code: 1, signal: null } : { code: null, signal: null },
+      );
     }),
   );
 

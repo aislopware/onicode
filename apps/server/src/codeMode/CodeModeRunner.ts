@@ -804,7 +804,8 @@ export const makeProcessRunner = Effect.fn("CodeModeRunner.make")(function* (
                 ),
               );
         // `process.exitCode` set by the script: the value stands, but the run did not end clean.
-        if (exit.code !== null && exit.code !== 0) {
+        // Not after our own kill: a Windows `taskkill` leaves exit code 1 and no signal.
+        if (!killed && exit.code !== null && exit.code !== 0) {
           return yield* failWith(
             scriptExitFailure(exit.code, log.tail(LOG_TAIL_CHARS, entry.line1Offset), { value }),
             (message.json?.length ?? 0) + LOG_TAIL_CHARS,
