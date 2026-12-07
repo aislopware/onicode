@@ -81,7 +81,8 @@ const wake = (end: CodeExecEnd) =>
 describe("CodeExecRecorder", () => {
   it.effect("a clean wake: status line, then the plain result text the call would have read", () =>
     Effect.gen(function* () {
-      const text = '[ok · 720.00 s · exec-wake]\nchecking\n{\n  "green": true\n}\nImages: shot-1.png';
+      const text =
+        '[ok · 720.00 s · exec-wake]\nchecking\n{\n  "green": true\n}\nImages: shot-1.png';
       const { end, spilled } = endWith({ ok: true, execId, text, images: [image(1)] });
       const built = yield* wake(end);
       assert.strictEqual(

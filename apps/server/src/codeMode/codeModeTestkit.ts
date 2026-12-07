@@ -3,15 +3,10 @@ import {
   ExecId,
   oniError,
   type OniError,
-  type OrchestrationV2AppThread,
-  ProjectId,
   ProviderInstanceId,
-  type ProviderInteractionMode,
   RunId,
-  type RuntimeMode,
   ThreadId,
 } from "@onicode/contracts";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -20,8 +15,6 @@ import * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
 
 import type { McpThreadInvocationScope } from "../mcp/McpInvocationContext.ts";
 import type { ClaudeCodeMode } from "../orchestration-v2/Adapters/ClaudeCodeMode.ts";
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import * as RuntimePolicy from "../orchestration-v2/RuntimePolicy.ts";
 import { cellReaders, type ExecContext, makeCells } from "./CodeModeContext.ts";
 import * as CodeModeDirs from "./CodeModeDirs.ts";
 import * as CodeModeRegistry from "./CodeModeRegistry.ts";

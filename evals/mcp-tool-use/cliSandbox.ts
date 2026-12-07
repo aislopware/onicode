@@ -21,7 +21,9 @@ export interface Sandbox {
   readonly contains: (path: string) => boolean;
 }
 
-const TMP_BASE = NodeFS.existsSync("/private/tmp") ? "/private/tmp" : NodeFS.realpathSync(NodeOS.tmpdir());
+const TMP_BASE = NodeFS.existsSync("/private/tmp")
+  ? "/private/tmp"
+  : NodeFS.realpathSync(NodeOS.tmpdir());
 
 export const makeSandbox = (base = TMP_BASE): Sandbox => {
   const root = NodePath.join(base, `oni-eval-${NodeCrypto.randomBytes(5).toString("hex")}`);

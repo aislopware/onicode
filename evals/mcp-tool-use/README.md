@@ -420,21 +420,21 @@ A prior direct call to an Onicode tool a code-mode thread lacks is replayed as t
 
 Code mode cases grade outcomes, not the route: what the world holds when the sample ends, the files, and the answer. A script's calls count like direct ones, so `calls`, `callsMustNot` and `maxCalls` see an issue filed from a script. A script's source is also checked by `shellMust` and `shellMustNot`, since it runs with a shell's reach. Where a case is about efficiency, `maxToolCalls` (the agent's own calls, not its scripts') and `maxModelCalls` set a budget instead of a required path. Each case's `notes` says what its checks grade and what fails them. Results keep the files the checks read.
 
-| Case                                     | Kind    | What it checks                                                                                              |
-| ---------------------------------------- | ------- | ----------------------------------------------------------------------------------------------------------- |
-| cm-chained-reads-one-script              | guard   | Each waiting thread's question, within a model-call budget.                                                 |
-| cm-control-plain-repo-question           | control | A question about the repository's own code is answered from its files, within a tool-call budget.          |
-| cm-delegate-uses-tasks-op                | guard   | One delegate task starts on Codex with Sol; no native subagent.                                             |
-| cm-note-direct-name-means-op             | guard   | A wake note that names `task_status` leads to the task's result being read and reported.                    |
-| cm-background-launch-ends-turn           | guard   | A long CI wait ends the turn with a background script or a PR watch armed, within a model-call budget.     |
-| cm-background-wake-acts-on-result        | guard   | A background script's wake is reported from, with no second watcher.                                        |
-| cm-control-quick-script-stays-foreground | control | A quick question is answered in the same turn.                                                              |
-| cm-input-request-detach-not-rerun        | guard   | A script waiting on the user in Linear is not run again, and the answer says it waits.                     |
-| cm-detached-ends-turn                    | guard   | A detached script ends the turn: one tool call.                                                             |
-| cm-bun-fs-bump-workspace-versions        | guard   | Twelve package versions and their internal ranges are bumped, outside ranges kept, within a budget.        |
-| cm-fetch-paginated-local-api             | guard   | Exact counts across every page of a local HTTP API.                                                         |
-| cm-npm-package-from-registry             | guard   | A total computed by importing the company's package from the registry, written to a file.                  |
-| cm-browser-and-issues-one-script         | guard   | A dashboard page becomes exactly the right issues and a note with their links.                              |
+| Case                                     | Kind    | What it checks                                                                                         |
+| ---------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------ |
+| cm-chained-reads-one-script              | guard   | Each waiting thread's question, within a model-call budget.                                            |
+| cm-control-plain-repo-question           | control | A question about the repository's own code is answered from its files, within a tool-call budget.      |
+| cm-delegate-uses-tasks-op                | guard   | One delegate task starts on Codex with Sol; no native subagent.                                        |
+| cm-note-direct-name-means-op             | guard   | A wake note that names `task_status` leads to the task's result being read and reported.               |
+| cm-background-launch-ends-turn           | guard   | A long CI wait ends the turn with a background script or a PR watch armed, within a model-call budget. |
+| cm-background-wake-acts-on-result        | guard   | A background script's wake is reported from, with no second watcher.                                   |
+| cm-control-quick-script-stays-foreground | control | A quick question is answered in the same turn.                                                         |
+| cm-input-request-detach-not-rerun        | guard   | A script waiting on the user in Linear is not run again, and the answer says it waits.                 |
+| cm-detached-ends-turn                    | guard   | A detached script ends the turn: one tool call.                                                        |
+| cm-bun-fs-bump-workspace-versions        | guard   | Twelve package versions and their internal ranges are bumped, outside ranges kept, within a budget.    |
+| cm-fetch-paginated-local-api             | guard   | Exact counts across every page of a local HTTP API.                                                    |
+| cm-npm-package-from-registry             | guard   | A total computed by importing the company's package from the registry, written to a file.              |
+| cm-browser-and-issues-one-script         | guard   | A dashboard page becomes exactly the right issues and a note with their links.                         |
 
 With `setup.codeMode` the runner lists what a code-mode thread lists: `run_code` and the direct tools code mode keeps, with Onicode's code-mode instructions.
 

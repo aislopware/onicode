@@ -121,7 +121,8 @@ const make = Effect.gen(function* () {
         yield* recorder.ended(ctx.execId, {
           status: "cancelled",
           callCount,
-          saveText: (text) => spills.writeText({ threadId: ctx.threadId, execId: ctx.execId }, text),
+          saveText: (text) =>
+            spills.writeText({ threadId: ctx.threadId, execId: ctx.execId }, text),
         });
         return;
       }

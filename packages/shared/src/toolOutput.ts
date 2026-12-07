@@ -238,8 +238,7 @@ function readToolResult(value: unknown, toolName: string | null | undefined, max
   const failed = result.failed || found.envelope.ok === false;
   const { text } = found;
   if (text !== undefined && text.length > RUN_CODE_PARSED_BYTES) budget.exceeded = true;
-  const valueText =
-    text !== undefined && !failed && !budget.exceeded ? runCodeValueText(text) : "";
+  const valueText = text !== undefined && !failed && !budget.exceeded ? runCodeValueText(text) : "";
   const returned = valueText === "" ? undefined : readResult(valueText, budget, 1).data;
   return {
     result: { ...(returned === undefined ? {} : { data: returned }), failed },
@@ -254,7 +253,11 @@ function readToolResult(value: unknown, toolName: string | null | undefined, max
  */
 export function runCodeItemOutput(
   output: unknown,
-  envelope: { readonly ok: boolean; readonly images?: ReadonlyArray<RunCodeImage> | undefined },
+  envelope: {
+    readonly ok: boolean;
+    readonly images?: ReadonlyArray<RunCodeImage> | undefined;
+    readonly [key: string]: unknown;
+  },
 ): unknown {
   const images = envelope.images ?? [];
   const reported = Array.isArray(output)

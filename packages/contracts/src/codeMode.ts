@@ -423,8 +423,7 @@ export const runCodeEnvelopeFromText = (text: string): RunCodeEnvelope | undefin
     ok: RUN_CODE_OK_STATUSES.has(header.status),
     execId: header.execId,
     text,
-    ...(flags.includes("background") &&
-    (header.status === "running" || header.status === "queued")
+    ...(flags.includes("background") && (header.status === "running" || header.status === "queued")
       ? { status: header.status }
       : {}),
     ...(flags.includes("detached") ? { detached: true as const } : {}),

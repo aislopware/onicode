@@ -2251,7 +2251,7 @@ const make = Effect.gen(function* () {
     }
   });
 
-  // Builds before #967 left their typings directories 0555, which a recursive remove cannot empty.
+  // Older builds left their typings directories 0555, which a recursive remove cannot empty.
   const cleanCodeModeOldBuilds = Effect.fn("StorageCleanup.cleanCodeModeOldBuilds")(function* () {
     const total = { files: 0, bytes: 0 };
     for (const target of codeModeOldBuildPaths({

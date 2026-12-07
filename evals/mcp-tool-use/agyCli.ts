@@ -179,7 +179,12 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runAgyInSandbox")(function* (
   sandbox: Sandbox,
 ) {
   const agyBase: Base = { ...base, reminders: [], gitStatusAt: 0 };
-  const { machine, testCase: resolved } = yield* withMachine(testCase, agyBase, sandbox, "antigravity");
+  const { machine, testCase: resolved } = yield* withMachine(
+    testCase,
+    agyBase,
+    sandbox,
+    "antigravity",
+  );
   const sample = { ...makeSample(resolved, agyBase), shellUsage: spent.shellUsage, machine };
   yield* withDevices(sample);
   yield* withBackgroundWait(sample);

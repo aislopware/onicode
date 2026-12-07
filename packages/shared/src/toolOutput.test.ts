@@ -155,7 +155,15 @@ describe("compactDynamicToolOutput", () => {
       ok: true,
       execId: "exec-1",
       memory,
-      images: [{ type: "image", mimeType: "image/png", attachmentId: "thread-1-shot", name: "chart.png", sizeBytes: 4 }],
+      images: [
+        {
+          type: "image",
+          mimeType: "image/png",
+          attachmentId: "thread-1-shot",
+          name: "chart.png",
+          sizeBytes: 4,
+        },
+      ],
     });
     expect(sentMessageFromToolItem({ toolName: "mcp__onicode__run_code", output: item })).toBe(
       "Sent",
@@ -173,7 +181,11 @@ describe("compactDynamicToolOutput", () => {
     expect(compactDynamicToolOutput([{ type: "text", text: failedText }], "run_code")).toEqual({
       isError: true,
     });
-    expect(readRunCodeEnvelope(failedText)).toEqual({ ok: false, execId: "exec-2", text: failedText });
+    expect(readRunCodeEnvelope(failedText)).toEqual({
+      ok: false,
+      execId: "exec-2",
+      text: failedText,
+    });
     const detached = "[running · exec-3 · detached · waiting on github.create_issue]";
     expect(readRunCodeEnvelope([{ type: "text", text: detached }])).toEqual({
       ok: true,

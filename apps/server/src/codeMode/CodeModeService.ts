@@ -658,7 +658,14 @@ const make = Effect.gen(function* () {
         built,
       });
     }
-    yield* recordForItem(scope.thread.threadId, meta, provider, execId, built.encoded, built.images);
+    yield* recordForItem(
+      scope.thread.threadId,
+      meta,
+      provider,
+      execId,
+      built.encoded,
+      built.images,
+    );
     return built.callToolResult;
   });
 

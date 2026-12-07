@@ -1,11 +1,9 @@
 #!/usr/bin/env node
 // @effect-diagnostics nodeBuiltinImport:off globalFetch:off - Standalone relay processes outside any Effect runtime.
 /**
- * `mcp <url>`: agy's plugin MCP server, relaying stdio JSON-RPC to the runner's stub over HTTP.
- * `zsh <url> ...argv`: agy runs commands as `zsh -c`; the runner answers the agent's commands and
- * passes agy's own housekeeping to the real zsh.
- * `exec <url> <name> ...argv`: a run_code script's shim for a simulated command (`git`, `gh`, …);
- * the runner answers the command line from the simulated machine.
+ * `mcp <url>`: relays agy's plugin MCP stdio to the runner's stub over HTTP.
+ * `zsh <url> ...argv`: agy's `zsh -c`; the runner answers the agent's commands, the real zsh the rest.
+ * `exec <url> <name> ...argv`: a script's shim for a simulated command (`git`, `gh`, …).
  */
 import * as NodeChildProcess from "node:child_process";
 import * as NodeReadline from "node:readline";
@@ -64,6 +62,8 @@ if (mode === "mcp" && url !== undefined) relayMcp(url);
 else if (mode === "zsh" && url !== undefined) void runShell(url, rest);
 else if (mode === "exec" && url !== undefined && rest.length > 0) void runExec(url, rest);
 else {
-  process.stderr.write("usage: cliBridges.ts mcp <url> | zsh <url> [argv...] | exec <url> <name> [argv...]\n");
+  process.stderr.write(
+    "usage: cliBridges.ts mcp <url> | zsh <url> [argv...] | exec <url> <name> [argv...]\n",
+  );
   process.exit(2);
 }

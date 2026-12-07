@@ -1,8 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off - synchronous hashes over small strings.
 import * as NodeCrypto from "node:crypto";
 
-import type { RunCodeInput } from "@onicode/contracts";
-
 /** JSON with object keys sorted at every depth and `undefined` members left out. */
 export const canonicalJson = (value: unknown): string => {
   if (Array.isArray(value))

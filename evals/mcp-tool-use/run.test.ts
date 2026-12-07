@@ -515,7 +515,8 @@ const runScript = (sample: Sample, input: Readonly<Record<string, unknown>>, ste
 /** The value a script returned: its result text less the header and the note lines after it. */
 const returned = (envelope: { readonly text?: string | undefined } | undefined) => {
   const lines = envelope?.text?.replace(/^\[ok · [^\]]*\]\n/, "").split("\n");
-  while (lines !== undefined && lines.length > 0 && RUN_CODE_NOTE_LINE.test(lines.at(-1)!)) lines.pop();
+  while (lines !== undefined && lines.length > 0 && RUN_CODE_NOTE_LINE.test(lines.at(-1)!))
+    lines.pop();
   return lines?.join("\n");
 };
 

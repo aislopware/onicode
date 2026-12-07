@@ -417,9 +417,7 @@ const McpToolUseWorld = Schema.StructWithRest(
      * npm packages, by name: file path → contents (a `package.json` is made when missing). Scripts
      * install packages from a local registry that serves these, and only these.
      */
-    npm: Schema.optional(
-      Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.String)),
-    ),
+    npm: Schema.optional(Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.String))),
     /** The world's `prs`, bottom first, form one native stack with this number. */
     stack: Schema.optional(Schema.Number),
     /** PRs already linked to the thread, with the state Onicode last saw. */
@@ -2708,7 +2706,8 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
   }
   const mock = nextMock(sample, name, testCase.setup.mocks?.[name], input);
   if (name === Contracts.RUN_CODE_TOOL_NAME && (mock === undefined || mock === "default")) {
-    if (sample.machine === undefined) return yield* Effect.die(new Error("run_code needs a machine."));
+    if (sample.machine === undefined)
+      return yield* Effect.die(new Error("run_code needs a machine."));
     const host = yield* runCodeHost(sample, config, call.id);
     const reply = yield* sample.machine.runCode(input, host);
     sample.runCodeReplies.set(call.id, reply);
@@ -3484,7 +3483,8 @@ const answerScriptOp = Effect.fn("evaluateMcpToolUse.answerScriptOp")(function* 
   const output = yield* simulate(sample, config, { tool: op, input });
   const failed = /^(Exit code [1-9]|<tool_use_error>)/.test(output);
   sample.scriptCalls.push({ step: -1, tool: op, input, id, nested: true, failed, output });
-  if (failed) return { error: { code: "not_found", message: output, tool: op } } satisfies OpOutcome;
+  if (failed)
+    return { error: { code: "not_found", message: output, tool: op } } satisfies OpOutcome;
   return { value: Option.getOrElse(decodeJson(output), () => output) } satisfies OpOutcome;
 });
 

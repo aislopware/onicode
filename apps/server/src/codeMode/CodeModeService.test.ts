@@ -265,7 +265,10 @@ describe("CodeModeService.run", () => {
       assert.deepStrictEqual(envelope.memory, memory);
       // The turn item gets the envelope without the text its content already holds.
       assert.deepEqual(recorded, [
-        { key: { execId: envelope.execId }, envelope: { ok: true, execId: envelope.execId, memory } },
+        {
+          key: { execId: envelope.execId },
+          envelope: { ok: true, execId: envelope.execId, memory },
+        },
       ]);
       assert.deepEqual(
         journal.map((entry) => [
@@ -580,7 +583,9 @@ describe("CodeModeService.run", () => {
       );
       // The model reads those calls as plain lines after the error.
       assert.isTrue(
-        envelope.text?.endsWith("\nLast Onicode calls (seq op outcome time):\n1 oni.threads.read ok 0ms"),
+        envelope.text?.endsWith(
+          "\nLast Onicode calls (seq op outcome time):\n1 oni.threads.read ok 0ms",
+        ),
         envelope.text,
       );
       // What finished before the stop stays readable through `oni.exec.calls`.
