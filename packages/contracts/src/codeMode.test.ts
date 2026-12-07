@@ -53,14 +53,17 @@ const card = {
 };
 
 describe("code mode wire", () => {
-  it("an older client decodes a card that runs in the background, reads state and pins packages", () => {
+  it("a card with a manifest, saved state and packages still decodes", () => {
     const old = decodeOldCard(card);
     assert.strictEqual(old.script, "return 1;");
     assert.deepEqual<unknown>(decodeCard(card), card);
-    assert.deepEqual(decodeCard({ script: "return 1;", manifest: [] }), {
-      script: "return 1;",
-      manifest: [],
-    });
+  });
+
+  it("a card from a server without manifests decodes on old and new clients", () => {
+    const current = { script: "return 1;", manifest: [] };
+    assert.deepEqual(decodeOldCard(current), current);
+    assert.deepEqual(decodeCard(current), current);
+    assert.deepEqual(decodeCard({ script: "return 1;" }), { script: "return 1;" });
   });
 
   it("a card whose call does or decides something this client doesn't know still decodes", () => {
@@ -126,10 +129,13 @@ describe("code mode wire", () => {
     assert.deepEqual<unknown>(decodeStatus(status), status);
   });
 
-  it.effect("run_code reads a null field as left out", () =>
+  it.effect("run_code reads a null field as left out and drops the old state fields", () =>
     Effect.gen(function* () {
+      assert.deepEqual(yield* decodeRunCodeInput({ code: "return 1;", background: null }), {
+        code: "return 1;",
+      });
       assert.deepEqual(
-        yield* decodeRunCodeInput({ code: "return 1;", from: null, background: null }),
+        yield* decodeRunCodeInput({ code: "return 1;", from: "exec-1", fresh: true }),
         { code: "return 1;" },
       );
       const missing = yield* Effect.flip(decodeRunCodeInput({ code: null }));

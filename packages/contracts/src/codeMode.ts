@@ -22,7 +22,9 @@ export type OniErrorCode = typeof OniErrorCode.Type;
 
 /**
  * The reasons this server knows. Producers type against it; the wire field is a plain string,
- * so a newer server's reason never breaks an older client or peer.
+ * so a newer server's reason never breaks an older client or peer. Literals are never removed:
+ * old records and peers still carry the ones scripts on Bun no longer produce (manifest, grant,
+ * taint, fetch, package, memory and CPU caps, breakers, saved state).
  */
 export const OniErrorReason = Schema.Literals([
   // permission_denied
@@ -30,6 +32,7 @@ export const OniErrorReason = Schema.Literals([
   "declined",
   "direct_only",
   "op_not_in_manifest",
+  /** The op exists but this thread does not offer it. */
   "hidden_in_thread",
   "read_only_step",
   "plan_write_unapproved",
@@ -46,6 +49,7 @@ export const OniErrorReason = Schema.Literals([
   "fetch_scheme",
   "fetch_own_server",
   // invalid_arguments
+  /** The script does not parse; the line and column are in `data`. */
   "compile_error",
   "type_error",
   "manifest_rejected",
@@ -69,7 +73,9 @@ export const OniErrorReason = Schema.Literals([
   "app_not_launched",
   "scheduled_exec_running",
   // unavailable
+  /** The run outlived its deadline and its process tree was killed. */
   "exec_deadline",
+  /** The user or the agent stopped the run and its process tree was killed. */
   "stopped",
   "memory_queue_timeout",
   "peer_too_old",
@@ -85,8 +91,11 @@ export const OniErrorReason = Schema.Literals([
   "sign_in_required",
   "upstream_timeout",
   "upstream_unreachable",
+  /** Every background slot of the thread or environment is taken. */
   "background_full",
   "package_unavailable",
+  /** No script runtime: install failed (`data.detail`) or the platform has none (`data.platform`). */
+  "runtime_unavailable",
   // result_too_large
   "spilled",
   "image_too_large",
@@ -99,6 +108,7 @@ export const OniErrorReason = Schema.Literals([
   // internal
   "io_failed",
   "manifest_mismatch",
+  /** The script's process exited without a result. */
   "worker_crashed",
   "script_threw",
   // UI surfaces, browser (3.2): locator engine and obu data mode
@@ -201,11 +211,12 @@ export type CodeModePackage = typeof CodeModePackage.Type;
 
 export const CodeModeCard = Schema.Struct({
   script: Schema.String,
-  manifest: Schema.Array(CodeModeCardEntry),
+  /** Not read any more; servers still send `[]` because released clients require it. */
+  manifest: Schema.optional(Schema.Array(CodeModeCardEntry)),
   manifestTruncated: Schema.optional(Schema.Boolean),
   /** Runs past this turn; the prompt says so for older clients. */
   background: Schema.optional(Schema.Literal(true)),
-  /** Saved values and declarations the script reads from earlier execs. */
+  /** Saved values and declarations the script read from earlier execs; no longer produced. */
   hydrated: Schema.optional(
     Schema.Struct({
       from: Schema.optional(ExecId),
@@ -225,7 +236,7 @@ export const CodeModeCard = Schema.Struct({
 });
 export type CodeModeCard = typeof CodeModeCard.Type;
 
-/** What a thread's scripts saved, for Thread details. */
+/** What a thread's scripts saved. Served empty now that scripts keep no state; old clients read it. */
 export const ThreadScriptState = Schema.Struct({
   values: Schema.Array(
     Schema.Struct({
@@ -254,17 +265,9 @@ export const RUN_CODE_TOOL_NAME = "run_code";
 /** Flat, so Gemini accepts the schema. */
 export const RunCodeInput = Schema.Struct({
   code: Schema.String.annotate({ description: "The TypeScript to run." }),
-  // On the optional wrapper: an annotation on the branded `ExecId` never reaches the JSON schema.
   background: Schema.optional(Schema.Boolean).annotate({
     description:
       "Return at once and run on; the result arrives as a new message when the script ends.",
-  }),
-  from: Schema.optional(ExecId).annotate({
-    description:
-      "An exec id (`exec-…`) from an earlier result: start from the values that script saved. Leave it out to use the newest saved values.",
-  }),
-  fresh: Schema.optional(Schema.Boolean).annotate({
-    description: "Start with no saved values or declarations.",
   }),
 });
 export type RunCodeInput = typeof RunCodeInput.Type;
@@ -339,7 +342,9 @@ export const RunCodeEnvelope = Schema.Struct({
   waitingOn: Schema.optional(RunCodeWaitingOn),
   /** Set for a background launch. */
   status: Schema.optional(Schema.Literals(["running", "queued"])),
+  /** No longer produced: each script is a fresh process. Kept so old records decode. */
   state: Schema.optional(RunCodeState),
+  /** No longer produced. Kept so old records decode. */
   packages: Schema.optional(
     Schema.Array(Schema.Struct({ name: Schema.String, version: Schema.String })),
   ),

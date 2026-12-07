@@ -2185,7 +2185,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
     appName: Schema.optional(Schema.String),
     pushHooks: Schema.optional(ProviderApprovalPushHooks),
     options: Schema.optional(Schema.Array(ProviderApprovalOption)),
-    /** A `run_code` script and its manifest. Never set with `pushHooks`: old clients hide `prompt` then. */
+    /** A `run_code` script. Never set with `pushHooks`: old clients hide `prompt` then. */
     codeMode: Schema.optional(CodeModeCard),
     pushHooksByCwd: Schema.optional(Schema.Record(Schema.String, ProviderApprovalPushHooks)),
     /** An agent's proposed change to the user's instructions; `prompt` holds a shorter copy. */
@@ -3166,7 +3166,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     appName: Schema.optional(Schema.String),
     pushHooks: Schema.optional(ProviderApprovalPushHooks),
     options: Schema.optional(Schema.Array(ProviderApprovalOption)),
-    /** A `run_code` script and its manifest. Never set with `pushHooks`: old clients hide `prompt` then. */
+    /** A `run_code` script. Never set with `pushHooks`: old clients hide `prompt` then. */
     codeMode: Schema.optional(CodeModeCard),
     pushHooksByCwd: Schema.optional(Schema.Record(Schema.String, ProviderApprovalPushHooks)),
     /** An agent's proposed change to the user's instructions; `prompt` holds a shorter copy. */
