@@ -4,6 +4,8 @@
  * names in docs rewritten to code paths. A port of the emitter the typings evals measured.
  */
 
+import { quote, resolveRef } from "./upstream/jsonSchemaEmitter.ts";
+
 type Json = unknown;
 type JsonObject = { readonly [key: string]: Json };
 
@@ -498,75 +500,114 @@ const nonFinite = (schema: Json) =>
   Array.isArray(schema.enum) &&
   schema.enum.every((value) => value === "Infinity" || value === "-Infinity" || value === "NaN");
 
+/** A literal as the typings write it: a string with hidden characters escaped. */
+const literal = (value: Json) => (typeof value === "string" ? quote(value) : JSON.stringify(value));
+
+type Resolved = { readonly node: Json; readonly refs: ReadonlyArray<string> };
+
+/**
+ * The node a schema value stands for, for the one-line forms: a local `$ref` (any JSON pointer,
+ * siblings kept), a single-member `allOf`, and a `type` array as a union; with the refs followed.
+ */
+const resolver = (schema: JsonObject) => {
+  const resolve = (value: Json, refs: ReadonlyArray<string> = []): Resolved => {
+    if (!isObject(value) || refs.length >= MAX_REF_HOPS) return { node: value, refs };
+    if (typeof value.$ref === "string") {
+      const { $ref, ...siblings } = value;
+      if (refs.includes($ref)) return { node: undefined, refs };
+      const target = resolveRef(schema, $ref);
+      return resolve(isObject(target) ? { ...target, ...siblings } : siblings, [...refs, $ref]);
+    }
+    if (Array.isArray(value.allOf) && value.allOf.length === 1) {
+      const { allOf, ...rest } = value;
+      const inner = resolve(allOf[0], refs);
+      return { node: isObject(inner.node) ? { ...inner.node, ...rest } : rest, refs: inner.refs };
+    }
+    if (Array.isArray(value.type)) {
+      const { type, ...rest } = value;
+      return { node: { anyOf: type.map((each: Json) => ({ ...rest, type: each })) }, refs };
+    }
+    return { node: value, refs };
+  };
+  return resolve;
+};
+
+const MAX_REF_HOPS = 8;
+/** Schema nodes one line may visit; a huge schema degrades to `unknown` rather than a huge line. */
+const NODE_BUDGET = 2_000;
+
+/**
+ * Walks a schema for a one-line form: `visit` sees each node once resolved, with `next` to walk
+ * its children. A `$ref` already open on the path reads as `{…}` for an object, else `unknown`;
+ * anything past the node budget reads as `unknown`.
+ */
+const walker = (schema: JsonObject) => {
+  const resolve = resolver(schema);
+  let budget = NODE_BUDGET;
+  return <A extends ReadonlyArray<unknown>>(
+    visit: (node: JsonObject, next: (value: Json, ...args: A) => string, ...args: A) => string,
+  ) => {
+    const walk = (value: Json, seen: ReadonlySet<string>, ...args: A): string => {
+      const { node, refs } = resolve(value);
+      budget -= 1;
+      if (!isObject(node) || budget < 0) return "unknown";
+      if (refs.some((ref) => seen.has(ref))) return hasProperties(node) ? "{…}" : "unknown";
+      const inner = refs.length === 0 ? seen : new Set([...seen, ...refs]);
+      return visit(node, (child, ...rest) => walk(child, inner, ...rest), ...args);
+    };
+    return (value: Json, ...args: A) => walk(value, new Set(), ...args);
+  };
+};
+
 /** An input schema's top-level keys and their types on one line, nested objects as `{…}`. */
 export const inputShapeLine = (schema: JsonObject): string => {
-  const defs = isObject(schema.$defs) ? schema.$defs : {};
-  const resolve = (value: Json, depth = 0): Json =>
-    depth < 8 && isObject(value) && typeof value.$ref === "string"
-      ? resolve(defs[value.$ref.split("/").pop() ?? ""], depth + 1)
-      : value;
-  const brief = (value: Json, nested: boolean): string => {
-    const node = resolve(value);
-    if (!isObject(node)) return "unknown";
+  const brief = walker(schema)<[nested: boolean]>((node, next, nested) => {
     const constant = constOf(node);
-    if (constant !== undefined) return JSON.stringify(constant);
-    if (Array.isArray(node.enum)) return node.enum.map((item) => JSON.stringify(item)).join(" | ");
+    if (constant !== undefined) return literal(constant);
+    if (Array.isArray(node.enum)) return node.enum.map(literal).join(" | ");
     const variants = Array.isArray(node.anyOf) ? node.anyOf : node.oneOf;
     if (Array.isArray(variants))
       return [
         ...new Set(
-          variants
-            .filter((variant) => !nonFinite(variant))
-            .map((variant) => brief(variant, nested)),
+          variants.filter((variant) => !nonFinite(variant)).map((variant) => next(variant, nested)),
         ),
       ].join(" | ");
     if (node.type === "array") {
-      const item = brief(node.items, true);
+      const item = next(node.items, true);
       return item.includes(" ") && !item.startsWith("{") ? `(${item})[]` : `${item}[]`;
     }
-    if (hasProperties(node)) return nested ? "{…}" : object(node);
+    if (hasProperties(node)) {
+      if (nested) return "{…}";
+      const required = new Set(Array.isArray(node.required) ? node.required : []);
+      const fields = Object.entries(node.properties).map(
+        ([key, value]) => `${ident(key)}${required.has(key) ? "" : "?"}: ${next(value, true)}`,
+      );
+      return `{ ${fields.join("; ")} }`;
+    }
     if (node.type === "integer") return "number";
-    if (typeof node.type === "string") return node.type;
-    return "unknown";
-  };
-  const object = (node: JsonObject & { readonly properties: JsonObject }) => {
-    const required = new Set(Array.isArray(node.required) ? node.required : []);
-    const fields = Object.entries(node.properties).map(
-      ([key, value]) => `${ident(key)}${required.has(key) ? "" : "?"}: ${brief(value, true)}`,
-    );
-    return `{ ${fields.join("; ")} }`;
-  };
+    return typeof node.type === "string" ? node.type : "unknown";
+  });
   return brief(schema, false);
 };
 
-const resolver = (schema: JsonObject) => {
-  const defs = isObject(schema.$defs) ? schema.$defs : {};
-  const resolve = (value: Json, depth = 0): Json =>
-    depth < 8 && isObject(value) && typeof value.$ref === "string"
-      ? resolve(defs[value.$ref.split("/").pop() ?? ""], depth + 1)
-      : value;
-  return resolve;
-};
-
-const PRIMITIVE = /^(?:string|number|boolean|unknown)$/;
+/** A key's type is left out when it is a string, or anything at all; the section's header says so. */
+const BARE = /^(?:string|any)$/;
 /** A nested input object is spelled out to this depth and length, else shown as `{…}`. */
 const NESTED_DEPTH = 1;
 const NESTED_MAX_CHARS = 160;
-const ENUM_VALUES_SHOWN = 8;
+const ENUM_VALUES_SHOWN = 16;
 
 /**
- * An input as its top-level keys, `?` on optional ones, with a type only where the name can't
- * carry it: literals, unions of them, arrays and objects. `null` and optional `omit` keys are left out.
+ * An input as its top-level keys, `?` on optional ones, with a type unless it is a string.
+ * `null` and optional `omit` keys are left out. A root with no keys reads as `args`.
  */
 export const compactInput = (schema: JsonObject, omit: ReadonlySet<string>): string => {
-  const resolve = resolver(schema);
-  const brief = (value: Json, depth: number): string => {
-    const node = resolve(value);
-    if (!isObject(node)) return "unknown";
+  type Args = [depth: number, skip: ReadonlySet<string>];
+  const brief = walker(schema)<Args>((node, next, depth, skip) => {
     const constant = constOf(node);
-    if (constant !== undefined) return JSON.stringify(constant);
+    if (constant !== undefined) return literal(constant);
     if (Array.isArray(node.enum)) {
-      const values = node.enum.map((item) => JSON.stringify(item));
+      const values = node.enum.map(literal);
       return values.length <= ENUM_VALUES_SHOWN
         ? values.join(" | ")
         : [...values.slice(0, ENUM_VALUES_SHOWN), "…"].join(" | ");
@@ -576,43 +617,47 @@ export const compactInput = (schema: JsonObject, omit: ReadonlySet<string>): str
       const kept = variants.filter(
         (variant) => !nonFinite(variant) && !(isObject(variant) && variant.type === "null"),
       );
-      return [...new Set(kept.map((variant) => brief(variant, depth)))].join(" | ");
+      return [...new Set(kept.map((variant) => next(variant, depth, NO_KEYS)))].join(" | ");
     }
     if (node.type === "array") {
-      const item = brief(node.items, depth);
+      const item = next(node.items, depth, NO_KEYS);
       return item.includes(" | ") || (item.includes(" ") && !item.startsWith("{"))
         ? `(${item})[]`
         : `${item}[]`;
     }
     if (hasProperties(node)) {
-      if (depth >= NESTED_DEPTH) return "{…}";
-      const text = fields(node, depth + 1, new Set());
-      return text.length <= NESTED_MAX_CHARS ? text : "{…}";
+      if (depth > NESTED_DEPTH) return "{…}";
+      const required = new Set(Array.isArray(node.required) ? node.required : []);
+      const list = Object.entries(node.properties)
+        .filter(([key]) => required.has(key) || !skip.has(key))
+        .map(([key, value]) => {
+          const type = next(value, depth + 1, NO_KEYS);
+          const name = `${ident(key)}${required.has(key) ? "" : "?"}`;
+          return BARE.test(type) ? name : `${name}: ${type}`;
+        });
+      const text = list.length === 0 ? "{}" : `{ ${list.join(", ")} }`;
+      return depth > 0 && text.length > NESTED_MAX_CHARS ? "{…}" : text;
     }
     if (node.type === "integer") return "number";
-    return typeof node.type === "string" ? node.type : "unknown";
-  };
-  const fields = (
-    node: JsonObject & { readonly properties: JsonObject },
-    depth: number,
-    skip: ReadonlySet<string>,
-  ) => {
-    const required = new Set(Array.isArray(node.required) ? node.required : []);
-    const list = Object.entries(node.properties)
-      .filter(([key]) => required.has(key) || !skip.has(key))
-      .map(([key, value]) => {
-        const type = brief(value, depth);
-        const name = `${ident(key)}${required.has(key) ? "" : "?"}`;
-        return PRIMITIVE.test(type) ? name : `${name}: ${type}`;
-      });
-    return list.length === 0 ? "{}" : `{ ${list.join(", ")} }`;
-  };
-  const root = resolve(schema);
-  return hasProperties(root) ? fields(root, 0, omit) : "";
+    if (node.type === "object") return "object";
+    if (typeof node.type === "string") return node.type;
+    return Object.keys(node).every((key) => key === "description" || key === "title")
+      ? "any"
+      : "unknown";
+  });
+  const root = resolver(schema)(schema).node;
+  if (!isObject(root)) return "args";
+  if (hasProperties(root)) return brief(root, 0, omit);
+  // MCP servers write a tool without arguments as a bare `{ type: "object" }`.
+  const open =
+    root.additionalProperties !== undefined ||
+    Array.isArray(root.anyOf) ||
+    Array.isArray(root.oneOf);
+  return open ? "args" : "";
 };
 
-const RESULT_KEYS_SHOWN = 8;
-const ITEM_KEYS_SHOWN = 5;
+const NO_KEYS: ReadonlySet<string> = new Set();
+const ITEM_KEYS_SHOWN = 12;
 
 /**
  * A result as its top-level keys, `?` on optional ones, and a list's items by their first keys,
@@ -627,15 +672,15 @@ export const compactResult = (schema: JsonObject): string => {
     );
     return fields.length <= shown ? fields : [...fields.slice(0, shown), "…"];
   };
-  const branches = (node: Json): ReadonlyArray<Json> => {
-    const resolved = resolve(node);
-    if (!isObject(resolved)) return [resolved];
-    const variants = Array.isArray(resolved.anyOf) ? resolved.anyOf : resolved.oneOf;
-    return Array.isArray(variants)
-      ? variants
-          .flatMap(branches)
-          .filter((variant) => !(isObject(variant) && variant.type === "null"))
-      : [resolved];
+  const branches = (value: Json, seen: ReadonlySet<string> = new Set()): ReadonlyArray<Json> => {
+    const { node, refs } = resolve(value);
+    if (!isObject(node) || refs.some((ref) => seen.has(ref))) return [];
+    const variants = Array.isArray(node.anyOf) ? node.anyOf : node.oneOf;
+    if (!Array.isArray(variants)) return [node];
+    const inner = new Set([...seen, ...refs]);
+    return variants
+      .flatMap((variant) => branches(variant, inner))
+      .filter((variant) => !(isObject(variant) && variant.type === "null"));
   };
   const field = (key: string, value: Json, required: boolean) => {
     const name = `${ident(key)}${required ? "" : "?"}`;
@@ -645,21 +690,17 @@ export const compactResult = (schema: JsonObject): string => {
       ? `${name}: {${keyList(items, ITEM_KEYS_SHOWN).join(", ")}}[]`
       : name;
   };
-  const shape = (value: Json): string => {
-    const node = resolve(value);
-    if (!isObject(node)) return "unknown";
+  const shape = walker(schema)<[]>((node, next) => {
     const variants = Array.isArray(node.anyOf) ? node.anyOf : node.oneOf;
-    if (Array.isArray(variants)) return [...new Set(branches(node).map(shape))].join(" | ");
-    if (node.type === "array") return `${shape(node.items)}[]`;
+    if (Array.isArray(variants))
+      return [...new Set(branches(node).map((branch) => next(branch)))].join(" | ");
+    if (node.type === "array") return `${next(node.items)}[]`;
     if (!hasProperties(node)) {
       return node.type === "integer" ? "number" : String(node.type ?? "unknown");
     }
     const required = new Set(Array.isArray(node.required) ? node.required : []);
     const keys = Object.keys(node.properties);
-    const fields = keys
-      .slice(0, RESULT_KEYS_SHOWN)
-      .map((key) => field(key, node.properties[key], required.has(key)));
-    return `{${[...fields, ...(keys.length > RESULT_KEYS_SHOWN ? ["…"] : [])].join(", ")}}`;
-  };
+    return `{${keys.map((key) => field(key, node.properties[key], required.has(key))).join(", ")}}`;
+  });
   return shape(schema);
 };

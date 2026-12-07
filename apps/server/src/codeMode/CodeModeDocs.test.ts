@@ -225,7 +225,7 @@ describe("CodeModeDocs", () => {
     );
     assert.include(
       signatures,
-      '\noni.memory:\n  read({ names: string[], scope?: "project" | "global" }) → {notes: {scope, name, type, title, description, …}[], missing}',
+      '\noni.memory:\n  read({ names: string[], scope?: "project" | "global" }) → {notes: {scope, name, type, title, description, writer, originThreadId?, updatedAt?, body}[], missing}',
     );
     assert.notInclude(signatures, "clientRequestId");
     assert.include(signatures, "  unlink({ environmentId }) →");

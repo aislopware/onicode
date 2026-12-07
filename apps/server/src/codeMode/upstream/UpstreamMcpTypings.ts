@@ -15,7 +15,14 @@ import * as Path from "effect/Path";
 import * as ServerConfig from "../../config.ts";
 import { codeModeThreadDirs } from "../codeModePaths.ts";
 import { compactInput, compactResult } from "../codeModeTypings.ts";
-import { docComment, emitType, inputIsOptional, propertyKey, quote } from "./jsonSchemaEmitter.ts";
+import {
+  docComment,
+  emitType,
+  inputIsOptional,
+  propertyKey,
+  quote,
+  sanitizeDescription,
+} from "./jsonSchemaEmitter.ts";
 
 const MCP_DOCS_INDEX = "index.d.ts";
 
@@ -119,11 +126,29 @@ const NO_KEYS: ReadonlySet<string> = new Set();
 
 /** A description's opening, cut at a sentence end where one fits. */
 const brief = (text: string) => {
-  const flat = text.replace(/\s+/g, " ").trim();
-  if (flat.length <= DESCRIPTION_MAX_CHARS) return flat;
-  const cut = flat.slice(0, DESCRIPTION_MAX_CHARS);
+  const flat = Array.from(sanitizeDescription(text).replace(/\s+/g, " ").trim());
+  if (flat.length <= DESCRIPTION_MAX_CHARS) return flat.join("");
+  const cut = flat.slice(0, DESCRIPTION_MAX_CHARS).join("");
   const end = cut.lastIndexOf(". ");
-  return end > 40 ? cut.slice(0, end + 1) : `${cut.slice(0, DESCRIPTION_MAX_CHARS - 1)}…`;
+  return end > 40 ? cut.slice(0, end + 1) : `${flat.slice(0, DESCRIPTION_MAX_CHARS - 1).join("")}…`;
+};
+
+/** A tool's input on one line; a schema the compact form can't read shows as `…`. */
+const toolInput = (tool: McpSchema.Tool) => {
+  try {
+    return compactInput(tool.inputSchema as Parameters<typeof compactInput>[0], NO_KEYS);
+  } catch {
+    return "…";
+  }
+};
+
+const toolResult = (tool: McpSchema.Tool) => {
+  if (tool.outputSchema === undefined) return "";
+  try {
+    return ` → ${compactResult(tool.outputSchema as Parameters<typeof compactResult>[0])}`;
+  } catch {
+    return "";
+  }
 };
 
 /**
@@ -143,13 +168,10 @@ export const serverSignatures = (servers: ReadonlyArray<readonly [string, Server
     const lines = state.listing.tools
       .filter((tool) => !tool.name.startsWith("$"))
       .map((tool) => {
-        const input = compactInput(tool.inputSchema as Parameters<typeof compactInput>[0], NO_KEYS);
-        const result =
-          tool.outputSchema === undefined
-            ? ""
-            : ` → ${compactResult(tool.outputSchema as Parameters<typeof compactResult>[0])}`;
+        const name = propertyKey(tool.name) === tool.name ? tool.name : `[${quote(tool.name)}]`;
         const about = tool.description ?? tool.title;
-        return `  ${propertyKey(tool.name)}(${input})${result}${about === undefined ? "" : ` // ${brief(about)}`}`;
+        const doc = about === undefined ? "" : ` // ${brief(about)}`;
+        return `  ${name}(${toolInput(tool)})${toolResult(tool)}${doc}`;
       });
     const block = [`${access}:`, ...lines].join("\n");
     if (size + block.length > SIGNATURES_MAX_CHARS) {

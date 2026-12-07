@@ -8,8 +8,9 @@ import {
 } from "@onicode/shared/testing/fuzz";
 import { describe, expect, it } from "vite-plus/test";
 
+import { compactInput, compactResult } from "../codeModeTypings.ts";
 import { docComment, emitType, sanitizeDescription } from "./jsonSchemaEmitter.ts";
-import { serverTypings } from "./UpstreamMcpTypings.ts";
+import { mcpDocsNote, serverSignatures, serverTypings } from "./UpstreamMcpTypings.ts";
 
 const NASTY_TEXT = [
   "plain",
@@ -196,6 +197,46 @@ describe("jsonSchemaEmitter fuzz", () => {
       });
       expect(wellFormed(text)).toBe(true);
       expect(HIDDEN.test(text)).toBe(false);
+    });
+  });
+
+  it("writes one bounded line per schema for any schema, recursive ones included", () => {
+    runFuzzSync("codeModeTypings.compact", readFuzzConfig(), (rng) => {
+      const schema = randomSchema(rng, 0) as never;
+      const input = compactInput(schema, new Set());
+      const result = compactResult(schema);
+      for (const line of [input, result]) {
+        expect(line).not.toMatch(/[\r\n]/);
+        expect(line.length).toBeLessThan(20_000);
+      }
+      expect(compactInput(schema, new Set())).toBe(input);
+      expect(compactResult(schema)).toBe(result);
+    });
+  });
+
+  it("builds a turn note within budget, with no hidden text, for any tool list", () => {
+    runFuzzSync("UpstreamMcpTypings.serverSignatures", readFuzzConfig(), (rng) => {
+      const servers = Array.from({ length: rng.range(1, 3) }, (_, index) => {
+        const tools = Array.from({ length: rng.range(0, 6) }, () => ({
+          name: rng.pick(NAMES) || "t",
+          description: mutateString(rng.pick(NASTY_TEXT), rng, NASTY_TEXT, 2_000),
+          inputSchema: randomSchema(rng, 0),
+          outputSchema: rng.bool() ? randomSchema(rng, 0) : undefined,
+        }));
+        return [
+          `${rng.pick(["linear", "google-drive", "a_b"])}${index}`,
+          rng.bool(0.8)
+            ? { kind: "listed", listing: { tools, resources: false }, digest: "" }
+            : { kind: "loading" },
+        ] as never;
+      });
+      const signatures = serverSignatures(servers);
+      expect(signatures.text.length).toBeLessThanOrEqual(6_000 + servers.length);
+      expect(HIDDEN.test(signatures.text)).toBe(false);
+      for (const line of signatures.text.split("\n").filter((each) => each !== "")) {
+        expect(line).toMatch(/^(mcp[.[]|  \S)/);
+      }
+      expect(mcpDocsNote("/docs", signatures)).toContain("/docs");
     });
   });
 

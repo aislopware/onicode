@@ -16,6 +16,8 @@ const MAX_UNION_MEMBERS = 200;
 const HIDDEN_CHARACTERS =
   /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\u{e0000}-\u{e007f}]/gu;
 
+const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
+
 // The hidden set (tag characters as their surrogate pairs) plus U+2028/U+2029, which end a
 // line inside a `//` comment.
 const LITERAL_ESCAPES =
@@ -40,11 +42,14 @@ export const quote = (text: string): string =>
 
 /** Text safe inside a `/** … *\/` comment: no hidden characters, no comment end, at most `max` characters. */
 export const sanitizeDescription = (text: string, max = MAX_DESCRIPTION_CHARS): string => {
-  const visible = text
-    .replace(/\r\n?|[\u2028\u2029]/g, "\n")
-    .replace(HIDDEN_CHARACTERS, "")
-    .replaceAll("*/", "* /")
-    .trim();
+  // Lone surrogates go first: removing a character between two halves would otherwise join
+  // them into a hidden one. Removal repeats until nothing changes, as it can join `*` and `/`.
+  let visible = text.replace(LONE_SURROGATE, "").replace(/\r\n?|[\u2028\u2029]/g, "\n");
+  for (let previous = ""; previous !== visible; ) {
+    previous = visible;
+    visible = visible.replace(HIDDEN_CHARACTERS, "").replaceAll("*/", "* /");
+  }
+  visible = visible.trim();
   const characters = Array.from(visible);
   if (characters.length <= max) return visible;
   return `${characters
@@ -80,7 +85,7 @@ const decodePointerSegment = (segment: string) =>
   decodeURIComponent(segment).replaceAll("~1", "/").replaceAll("~0", "~");
 
 /** A local `$ref` (`#`, `#/$defs/X`, `#/definitions/X`, any JSON pointer into the root). */
-const resolveRef = (root: unknown, ref: string): unknown => {
+export const resolveRef = (root: unknown, ref: string): unknown => {
   if (ref === "#") return root;
   if (!ref.startsWith("#/")) return undefined;
   let node: unknown = root;

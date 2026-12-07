@@ -155,6 +155,7 @@ describe("emitType", () => {
 describe("descriptions", () => {
   it("strips hidden characters and comment ends, and caps the length", () => {
     expect(sanitizeDescription("a\u202Eb\u{E0041}c */ d\u200B")).toBe("abc * / d");
+    expect(sanitizeDescription("x\uDB40\u200B\uDC7Fy *\u200B/")).toBe("xy * /");
     const long = sanitizeDescription("x".repeat(600));
     expect(Array.from(long)).toHaveLength(512);
     expect(long.endsWith("…")).toBe(true);

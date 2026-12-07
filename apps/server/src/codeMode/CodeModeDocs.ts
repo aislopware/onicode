@@ -202,10 +202,11 @@ const imageResultSchema = (
       };
     }
     if (!isObject(node.properties) || !("screenshot" in node.properties)) return node;
+    // First, so the one-line signature, which shows only the first keys, names them.
+    const { screenshot: _screenshot, ...rest } = node.properties;
     return {
       ...node,
       properties: {
-        ...node.properties,
         screenshot: pixelsAlways
           ? { ts: "ImageRef", description: "Pass it to `image()` to see it." }
           : {
@@ -216,6 +217,7 @@ const imageResultSchema = (
         ...(save
           ? { screenshotPath: { type: "string", description: "Where the PNG was saved." } }
           : {}),
+        ...rest,
       },
     };
   };
@@ -385,7 +387,7 @@ const surfaceSignatures = (surface: (typeof UI_SURFACES)[number]) => {
 export const buildSignatureSection = (dir: string) =>
   [
     "# Onicode script functions",
-    `For \`run_code\` scripts. One line per function, \`fn(input) → result\`; results show their top-level keys (\`?\` optional, \`…\` more). Most \`oni\` functions also take \`environmentId?\` for another environment. Docs, limits and nested types are in \`${dir}\`: \`oni.memory.d.ts\` per namespace, and for a namespace with a folder one file per function, such as \`oni.threads/list.d.ts\`. Write scripts straight from these lines: a wrong input throws an OniError naming the field, which costs less than reading typings first. Open a file only for a nested shape or a limit the line leaves out. A screenshot is an \`ImageRef\`: \`image(ref)\` shows it to you, \`Bun.write(path, await oni.images.bytes(ref))\` saves it.`,
+    `For \`run_code\` scripts. One line per function, \`fn(input) → result\`. An input key shows its type unless it is a string; results list every top-level key and a list's first item keys; \`?\` marks optional, \`…\` more. Most \`oni\` functions also take \`environmentId?\` for another environment. Docs, limits and nested types are in \`${dir}\`: \`oni.memory.d.ts\` per namespace, and for a namespace with a folder one file per function, such as \`oni.threads/list.d.ts\`. Write scripts straight from these lines: a wrong input throws an OniError naming the field, which costs less than reading typings first. Open a file only for a nested shape or a limit the line leaves out. A screenshot is an \`ImageRef\`: \`image(ref)\` shows it to you, \`Bun.write(path, await oni.images.bytes(ref))\` saves it.`,
     "",
     buildSignatures(),
   ].join("\n");
