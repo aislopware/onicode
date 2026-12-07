@@ -307,6 +307,16 @@ it.effect(
           },
         ],
       );
+      // Without its own browser, a thread with the Browser panel's tools still has that route.
+      assert.deepStrictEqual(
+        yield* entriesFor({ capabilities: new Set(["code-mode", "device", "preview"]) }),
+        [
+          {
+            key: "code_mode_off",
+            text: "Not in this thread: browser.*, computer.*. Each needs a setting; a call names it. `oni.preview.*` works the Browser panel.",
+          },
+        ],
+      );
     }),
 );
 

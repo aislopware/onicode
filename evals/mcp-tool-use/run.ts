@@ -4830,6 +4830,8 @@ const threadGateHint = ({ testCase: { setup } }: Sample, meta: { readonly tool: 
 const sampleCapabilities = ({ testCase: { setup } }: Sample) => {
   const driver = setup.world?.browserDriver;
   return new Set([
+    // Every eval thread has Onicode's browser tools.
+    "preview",
     ...(driver === undefined ? [] : ["browser-use"]),
     ...(driver === "panel" ? PANEL_DRIVER : []),
     ...(setup.world?.deviceAgentAccess === false ? [] : ["device"]),

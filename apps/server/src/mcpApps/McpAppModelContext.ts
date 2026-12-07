@@ -59,9 +59,12 @@ export const codeModeOffNote = (capabilities: ReadonlySet<string>) => {
     ...(capabilities.has("device") ? [] : ["device.*"]),
     ...(capabilities.has("computer") ? [] : ["computer.*"]),
   ];
-  return off.length === 0
-    ? undefined
-    : `Not in this thread: ${off.join(", ")}. Each needs a setting; a call names it.`;
+  if (off.length === 0) return undefined;
+  const panel =
+    !capabilities.has("browser-use") && capabilities.has("preview")
+      ? " `oni.preview.*` works the Browser panel."
+      : "";
+  return `Not in this thread: ${off.join(", ")}. Each needs a setting; a call names it.${panel}`;
 };
 
 /**
