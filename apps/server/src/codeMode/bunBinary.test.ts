@@ -144,20 +144,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("bunBinary", (it)
   );
 });
 
-it("pins one Bun for the devDependency and the download, on the three supported platforms", () => {
+it("pins one Bun for the devDependency and the download, on every CLI archive platform", () => {
   expect(BunBinary.BUN_VERSION).toBe(serverPackage.devDependencies.bun);
   expect(BunBinary.bunRelease("darwin", "arm64")?.url).toBe(
     `https://registry.npmjs.org/@oven/bun-darwin-aarch64/-/bun-darwin-aarch64-${BunBinary.BUN_VERSION}.tgz`,
   );
   expect(BunBinary.bunRelease("linux", "x64")?.url).toMatch(/\/@oven\/bun-linux-x64\/-\//);
+  expect(BunBinary.bunRelease("linux", "arm64")?.url).toMatch(/\/bun-linux-aarch64-[\d.]+\.tgz$/);
   expect(BunBinary.bunRelease("win32", "x64")?.url).toMatch(/\/bun-windows-x64-[\d.]+\.tgz$/);
-  for (const [os, arch] of [
-    ["win32", "arm64"],
-    ["darwin", "x64"],
-    ["linux", "arm64"],
-  ] as const) {
-    expect(BunBinary.bunRelease(os, arch)).toBeNull();
-  }
+  expect(BunBinary.bunRelease("win32", "arm64")?.url).toMatch(/\/bun-windows-aarch64-[\d.]+\.tgz$/);
+  // Node single executables segfault on darwin-x64, so no CLI ships there.
+  expect(BunBinary.bunRelease("darwin", "x64")).toBeNull();
 });
 
 it("finds the dev package's binary when the bun devDependency is installed", () => {

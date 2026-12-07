@@ -55,6 +55,14 @@
       "windows-x64": {
         "bytes": 55298018,
         "sha256": "24bd048cece1cebc183c422aaf81aef78cc904ed76f7810d7c1bed2ef85446f0"
+      },
+      "linux-aarch64": {
+        "bytes": 52595012,
+        "sha256": "c3cd56594c9d5d025df87f77c68ad4699a49b52551f0f3232be6f727533fe08c"
+      },
+      "windows-aarch64": {
+        "bytes": 50487214,
+        "sha256": "716455e0c0b14f499f32a433175a8e0cc931312d51033621f60ed95e0ade3d6b"
       }
     }
   }

@@ -26,7 +26,9 @@ export const bunPlatform = (
 ): BunPlatform | null => {
   if (platform === "darwin" && arch === "arm64") return "darwin-aarch64";
   if (platform === "linux" && arch === "x64") return "linux-x64";
+  if (platform === "linux" && arch === "arm64") return "linux-aarch64";
   if (platform === "win32" && arch === "x64") return "windows-x64";
+  if (platform === "win32" && arch === "arm64") return "windows-aarch64";
   return null;
 };
 
@@ -115,8 +117,10 @@ export const makeBunBinary = Effect.fn("CodeModeRunner.bunBinary")(function* (
     release,
     payload: { kind: "archive", exclude: [] },
   });
-  const devBinary = options.devBinary ?? (() => devBunBinary(platform, arch));
+  const dev = (options.devBinary ?? (() => devBunBinary(platform, arch)))();
   const lock = yield* Semaphore.make(1);
+  let installed: string | undefined;
+  let unsupportedLogged = false;
 
   const install = Effect.fn("CodeModeRunner.install")(function* () {
     if ((yield* tool.state).state === "installed") return yield* tool.executable;
@@ -143,16 +147,19 @@ export const makeBunBinary = Effect.fn("CodeModeRunner.bunBinary")(function* (
   const executable = Effect.suspend(() => {
     const override = environment.ONICODE_BUN_BINARY?.trim();
     if (override) return Effect.succeed(override);
-    const dev = devBinary();
     if (dev !== undefined) return Effect.succeed(dev);
+    if (installed !== undefined && NodeFS.existsSync(installed)) return Effect.succeed(installed);
     return lock.withPermit(install()).pipe(
+      Effect.tap((path) => Effect.sync(() => (installed = path))),
       Effect.catchTags({
-        PinnedToolUnsupportedError: (error) =>
-          Effect.logError("code mode has no Bun for this platform", { error }).pipe(
-            Effect.andThen(
-              Effect.fail(unavailable({ platform: `${error.platform}-${error.arch}` })),
-            ),
-          ),
+        PinnedToolUnsupportedError: (error) => {
+          const failure = Effect.fail(unavailable({ platform: `${error.platform}-${error.arch}` }));
+          if (unsupportedLogged) return failure;
+          unsupportedLogged = true;
+          return Effect.logError("code mode has no Bun for this platform", { error }).pipe(
+            Effect.andThen(failure),
+          );
+        },
         PinnedToolInstallError: (error) =>
           Effect.logError("code mode could not install Bun", { error }).pipe(
             Effect.andThen(Effect.fail(unavailable({ detail: error.detail }))),
