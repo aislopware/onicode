@@ -295,16 +295,15 @@ jobs:
           retention-days: 7
 
   # Nightly and manual pre-release iOS verification only — never runs on pull_request or routine
-  # pushes so PR CI stays 100% Linux and Mac Studio is not woken on every commit.
+  # pushes so PR CI stays 100% Linux.
   ios:
     name: iOS scenarios
     needs: changes
     if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.ios != 'false' }}
-    runs-on: ${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted", "macOS", "ARM64", "onicode-ios"]') || 'macos-26' }}
+    runs-on: macos-26
     timeout-minutes: 90
     env:
-      # The shared client cache needs a login this job does not have; actions/cache stands in on
-      # hosted runners.
+      # The shared client cache needs a login this job does not have; actions/cache stands in.
       ONICODE_NATIVE_CLIENT_CACHE: "off"
     steps:
       - name: Checkout
@@ -316,18 +315,12 @@ jobs:
             !/.repos/
           sparse-checkout-cone-mode: false
 
-      # A cancelled run can stop before its own cleanup at the end.
-      - name: Clear what an earlier run left
-        if: runner.environment == 'self-hosted'
-        run: .github/scripts/reset-ios-scenarios.sh
-
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
 
       # The newest saved client. One built for another native fingerprint is ignored below, and
       # the build that replaces it is saved under its own.
       - name: Restore the dev client
-        if: runner.environment == 'github-hosted'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/onicode/native-clients/artifacts/ios
@@ -335,7 +328,6 @@ jobs:
           restore-keys: ios-dev-client-
 
       - name: Cache CocoaPods
-        if: runner.environment == 'github-hosted'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/Library/Caches/CocoaPods
@@ -351,7 +343,7 @@ jobs:
           echo "fingerprint=$(jq -er .fingerprint <<< "$prepared")" >> "$GITHUB_OUTPUT"
 
       - name: Save the dev client
-        if: runner.environment == 'github-hosted' && steps.client.outputs.source == 'build'
+        if: steps.client.outputs.source == 'build'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/onicode/native-clients/artifacts/ios
@@ -359,9 +351,7 @@ jobs:
 
       # A device of its own: the image's simulators repeat names across runtimes. A hosted runner
       # has 7 GB, less than a stock iOS simulator takes, so it boots without the background
-      # services a scenario never touches. On the self-hosted runner, the first run on a new
-      # runtime also prepares the template later runs clone, which can outlast simslim's 10-minute
-      # boot wait.
+      # services a scenario never touches.
       - name: Create a slim simulator
         timeout-minutes: 40
         run: |
@@ -378,19 +368,13 @@ jobs:
           key: resource-monitor-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/resource-monitor/Cargo.toml', 'native/resource-monitor/Cargo.lock', 'native/resource-monitor/build.rs', 'native/resource-monitor/src/**') }}
 
       # Without it Metro transforms every module again, which takes four minutes on a hosted
-      # runner. The self-hosted runner keeps the directory, which Metro never prunes.
+      # runner.
       - name: Locate Metro's cache
         id: metro
-        run: |
-          dir="$(node -p 'require("node:os").tmpdir()')/metro-cache"
-          if [[ "$RUNNER_ENVIRONMENT" == self-hosted && -d "$dir" ]] && (( $(du -sk "$dir" | cut -f1) > 4 * 1024 * 1024 )); then
-            rm -rf "$dir"
-          fi
-          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+        run: echo "dir=$(node -p 'require("node:os").tmpdir()')/metro-cache" >> "$GITHUB_OUTPUT"
 
       - name: Restore Metro's cache
         id: metro_cache
-        if: runner.environment == 'github-hosted'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.metro.outputs.dir }}
@@ -401,7 +385,7 @@ jobs:
         run: vp run scenarios --target ios
 
       - name: Save Metro's cache
-        if: ${{ !cancelled() && runner.environment == 'github-hosted' && steps.metro_cache.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && steps.metro_cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.metro.outputs.dir }}
@@ -424,7 +408,3 @@ jobs:
             !scripts/.e2e/**/*.zip
           include-hidden-files: true
           retention-days: 7
-
-      - name: Leave the runner as the next run expects it
-        if: always() && runner.environment == 'self-hosted'
-        run: .github/scripts/reset-ios-scenarios.sh

@@ -1,8 +1,9 @@
 # Self-hosted CI runners
 
-Two machines in the maintainers' office take CI jobs beside GitHub's hosted runners. Both run
+One machine in the maintainers' office takes CI jobs beside GitHub's hosted runners. It runs
 only code a maintainer pushed: the repository is public, and a fork's pull request always goes to
-a hosted runner. Each runner's job-started hook refuses anything else.
+a hosted runner. Each runner's job-started hook refuses anything else. macOS and iOS jobs run on
+hosted runners.
 
 ## office-1: Linux (`office-linux`)
 
@@ -53,19 +54,3 @@ gh api -X POST orgs/aislopware/actions/runners/registration-token --jq .token \
 A rebuilt image reaches a runner only when its container is recreated, and its volume keeps the
 runner's own self-updates. Deleting a volume unregisters nothing: remove the runner in the org's
 settings too.
-
-## Mac Studio: macOS and iOS (`onicode-ios`)
-
-The `onicode-gh` tart VM runs the macOS and iOS jobs (release builds, iOS scenarios, the iOS dev
-client) for this repository and `oni-browser-use`; [Releases](../../docs/operations/release.md)
-covers what its job-started hook admits. The Mac Studio is shared with the company's GitLab runner
-and emulators, so the VM runs only while GitHub has work for it:
-[`ondemand.sh`](mac-studio/ondemand.sh), started by its LaunchAgent, starts the VM when a job for
-`onicode-ios` is queued and stops it after 15 minutes with none queued or running. A job therefore
-waits a minute or two for the VM to boot. It needs the same read-only token in
-`~/onicode-gh/github-token`; its log is `~/onicode-gh/ondemand.log`. Add a workflow that uses
-`onicode-ios` to its `WATCHED` list, or its jobs wait until something else wakes the VM.
-
-The VM's `--net-softnet-block` runs `softnet` as root. A Homebrew upgrade drops the binary's setuid
-bit, so tart uses sudo instead: `/etc/sudoers.d/softnet` allows `/opt/homebrew/bin/softnet` without
-a password. Without it the VM fails to start and `vm.log` says "root privileges are required".

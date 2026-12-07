@@ -3,16 +3,14 @@ name: iOS Dev Client
 # Builds the iOS dev client for main's native fingerprint when no saved one matches, so the
 # nightly and manual iOS scenario runs restore it instead of building it. A run that leaves the
 # fingerprint alone ends after the lookup, which runs on Linux (the fingerprint is the same on
-# every machine) so it never wakes the Mac Studio unless native code actually changed.
+# every machine) so it takes a macOS runner only when native code actually changed.
 #
 # Runs nightly (shortly before nightly iOS scenarios) and via workflow_dispatch — never on
-# routine pushes to main. On main it runs on the self-hosted runner on the maintainers' Mac Studio,
-# so the iOS scenarios that run there find the client in its own cache. A dispatch from another
-# branch builds on a hosted runner, because the runner group admits only main.
+# routine pushes to main.
 on:
   workflow_dispatch:
   # Runs nightly 45 minutes before nightly Scenarios (`15 20 * * *`) so native changes have a warm
-  # iOS dev client ready without waking Mac Studio on routine pushes.
+  # iOS dev client ready.
   schedule:
     - cron: "30 19 * * *"
 
@@ -63,7 +61,7 @@ jobs:
     name: Build the iOS dev client
     needs: lookup
     if: needs.lookup.outputs.hit != 'true'
-    runs-on: ${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted", "macOS", "ARM64", "onicode-ios"]') || 'macos-26' }}
+    runs-on: macos-26
     timeout-minutes: 60
     env:
       # The shared client cache needs a login this job does not have; actions/cache stands in.
@@ -81,7 +79,6 @@ jobs:
         uses: ./.github/actions/setup-ci-deps
 
       - name: Restore the dev client
-        if: runner.environment == 'github-hosted'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/onicode/native-clients/artifacts/ios
@@ -89,7 +86,6 @@ jobs:
           restore-keys: ios-dev-client-
 
       - name: Cache CocoaPods
-        if: runner.environment == 'github-hosted'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/Library/Caches/CocoaPods
@@ -104,8 +100,6 @@ jobs:
           echo "source=$(jq -er .source <<< "$prepared")" >> "$GITHUB_OUTPUT"
           echo "fingerprint=$(jq -er .fingerprint <<< "$prepared")" >> "$GITHUB_OUTPUT"
 
-      # Also when the client came from the runner's own store: the lookup missed it, and saving
-      # it lets the next push stop there.
       - name: Save the dev client
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

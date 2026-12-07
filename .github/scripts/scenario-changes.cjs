@@ -21,7 +21,6 @@ const IOS_ONLY_EXACT = new Set([
   "scripts/scenarios/oni-mobile.ts",
   "scripts/mobile-native-client.ts",
   ".github/scripts/create-ios-scenario-simulator.sh",
-  ".github/scripts/reset-ios-scenarios.sh",
 ]);
 
 // Classify by platform target: iOS scenarios import `./oni-mobile.ts` (even when importing

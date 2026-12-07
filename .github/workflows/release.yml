@@ -12,11 +12,6 @@ name: Release
 # Mobile ships each chosen platform as a store build when its native fingerprint has no production
 # build yet, and otherwise as an OTA update to the builds that share it.
 #
-# iOS builds on the self-hosted runner labelled onicode-ios (a macOS VM that keeps its ccache, pnpm
-# store and CocoaPods cache between runs), and so does macOS when no iOS build shares the run: the
-# one runner would make the desktop release wait for the iOS build. -f mac_runner=github moves both
-# to hosted macOS runners.
-#
 # Hosted runners install from the registry with no pnpm store cache: restoring one took as long as
 # the downloads, and the stores filled the repository's 10 GB of cache, which evicted the Gradle
 # and ccache entries that the Android build takes 20 minutes to do without.
@@ -40,11 +35,6 @@ on:
         description: Build macOS, Linux and Windows. Releasing needs them.
         type: boolean
         default: true
-      mac_runner:
-        description: Where the macOS and iOS builds run. Self-hosted builds macOS on a hosted runner when the run also ships iOS.
-        type: choice
-        options: [self-hosted, github]
-        default: self-hosted
 
 permissions:
   contents: read
@@ -72,7 +62,7 @@ jobs:
   macos:
     name: Build macOS
     if: github.ref == 'refs/heads/main' && inputs.desktop
-    runs-on: ${{ inputs.mac_runner == 'self-hosted' && (inputs.mobile == 'none' || inputs.mobile == 'android') && fromJSON('["self-hosted", "macOS", "ARM64", "onicode-ios"]') || 'macos-26' }}
+    runs-on: macos-26
     timeout-minutes: 90
     env:
       # The desktop build needs every workspace package but the mobile app, whose React Native
@@ -82,10 +72,6 @@ jobs:
       build: ${{ steps.build.outputs.build }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The runner empties its temporary directory before every job; the user's own one stays.
-      - name: Keep the build's temporary files in the job
-        if: runner.environment == 'self-hosted'
-        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
@@ -163,7 +149,7 @@ jobs:
   mobile:
     name: Ship ${{ matrix.platform }}
     if: github.ref == 'refs/heads/main' && inputs.mobile != 'none'
-    runs-on: ${{ matrix.platform == 'android' && 'ubuntu-26.04' || inputs.mac_runner == 'github' && 'macos-26' || fromJSON('["self-hosted", "macOS", "ARM64", "onicode-ios"]') }}
+    runs-on: ${{ matrix.platform == 'android' && 'ubuntu-26.04' || 'macos-26' }}
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -191,8 +177,7 @@ jobs:
       # every run, so compiler arguments repeat and ccache hits. React Native's iOS ccache wrapper
       # swaps in its own config file, so the cache directory and size go in the environment. It
       # also execs $CCACHE_BINARY, a build setting Xcode never exports to the compiler, so without
-      # it here clang runs uncached. Hosted runners save the directory with ccache-action; the
-      # self-hosted runner keeps its own outside the cleaned workspace.
+      # it here clang runs uncached. ccache-action saves the directory.
       - name: Pin the staging base and ccache
         run: |
           {
@@ -200,14 +185,9 @@ jobs:
             echo "BETTER_UPDATE_BUILD_DIR=$RUNNER_TEMP/bu-build"
             echo "CCACHE_BASEDIR=$RUNNER_TEMP"
             echo "CCACHE_BINARY=ccache"
+            echo "CCACHE_DIR=$GITHUB_WORKSPACE/.ccache"
+            echo "CCACHE_MAXSIZE=5G"
           } >> "$GITHUB_ENV"
-          if [[ "$RUNNER_ENVIRONMENT" == github-hosted ]]; then
-            echo "CCACHE_DIR=$GITHUB_WORKSPACE/.ccache" >> "$GITHUB_ENV"
-            echo "CCACHE_MAXSIZE=5G" >> "$GITHUB_ENV"
-          else
-            echo "CCACHE_DIR=$HOME/Library/Caches/onicode-ccache" >> "$GITHUB_ENV"
-            echo "CCACHE_MAXSIZE=30G" >> "$GITHUB_ENV"
-          fi
       # Verify Apple SDK swiftc module tests before installing or building an iOS release.
       - name: Test iOS native modules
         if: matrix.platform == 'ios'
@@ -313,7 +293,7 @@ jobs:
               || echo "::warning::Uploading the OTA source maps to Sentry failed."
           fi
 
-      - if: steps.plan.outputs.native == 'true' && runner.environment == 'github-hosted'
+      - if: steps.plan.outputs.native == 'true'
         uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2.26
         with:
           key: mobile-${{ matrix.platform }}
@@ -336,7 +316,7 @@ jobs:
           printf '%s\n' org.gradle.caching=true org.gradle.parallel=true >> ~/.gradle/gradle.properties
 
       - name: Cache CocoaPods
-        if: steps.plan.outputs.native == 'true' && matrix.platform == 'ios' && runner.environment == 'github-hosted'
+        if: steps.plan.outputs.native == 'true' && matrix.platform == 'ios'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/Library/Caches/CocoaPods
