@@ -79,6 +79,7 @@ jobs:
       ios: ${{ steps.detect.outputs.ios }}
       suite: ${{ steps.detect.outputs.suite }}
       desktop_shards: ${{ steps.detect.outputs.desktop_shards }}
+      runners: ${{ steps.route.outputs.runners }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -88,6 +89,7 @@ jobs:
             /package.json
             /scripts/package.json
             /.github/scripts/scenario-changes.cjs
+            /.github/scripts/route-runners.cjs
             /scripts/scenario-shard.ts
             /scripts/lib/scenario-selection.ts
             /scripts/lib/scenario-shards.ts
@@ -155,6 +157,12 @@ jobs:
           else
             echo "desktop_shards=[1]" | tee -a "$GITHUB_OUTPUT"
           fi
+
+      - name: Route the Mac job
+        id: route
+        env:
+          MAC_RUNNER_HEARTBEAT: ${{ vars.MAC_RUNNER_HEARTBEAT }}
+        run: node .github/scripts/route-runners.cjs --mac ios
 
   # One stack serves a run's scenarios one after another, so the suite is split across runners
   # instead: each shard starts its own app. PRs run the thin Tier-1 + impacted set across 3 Linux
@@ -300,7 +308,7 @@ jobs:
     name: iOS scenarios
     needs: changes
     if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.ios != 'false' }}
-    runs-on: macos-26
+    runs-on: ${{ fromJSON(needs.changes.outputs.runners).ios }}
     timeout-minutes: 90
     env:
       # The shared client cache needs a login this job does not have; actions/cache stands in.
@@ -320,7 +328,9 @@ jobs:
 
       # The newest saved client. One built for another native fingerprint is ignored below, and
       # the build that replaces it is saved under its own.
+      # The MacBook keeps the client, CocoaPods and Metro's cache on its own cache disk.
       - name: Restore the dev client
+        if: runner.environment == 'github-hosted'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/onicode/native-clients/artifacts/ios
@@ -328,6 +338,7 @@ jobs:
           restore-keys: ios-dev-client-
 
       - name: Cache CocoaPods
+        if: runner.environment == 'github-hosted'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/Library/Caches/CocoaPods
@@ -368,13 +379,14 @@ jobs:
           key: resource-monitor-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/resource-monitor/Cargo.toml', 'native/resource-monitor/Cargo.lock', 'native/resource-monitor/build.rs', 'native/resource-monitor/src/**') }}
 
       # Without it Metro transforms every module again, which takes four minutes on a hosted
-      # runner.
+      # runner. The MacBook's TMPDIR is on its cache disk, which keeps the directory.
       - name: Locate Metro's cache
         id: metro
         run: echo "dir=$(node -p 'require("node:os").tmpdir()')/metro-cache" >> "$GITHUB_OUTPUT"
 
       - name: Restore Metro's cache
         id: metro_cache
+        if: runner.environment == 'github-hosted'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.metro.outputs.dir }}
@@ -385,7 +397,7 @@ jobs:
         run: vp run scenarios --target ios
 
       - name: Save Metro's cache
-        if: ${{ !cancelled() && steps.metro_cache.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && runner.environment == 'github-hosted' && steps.metro_cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.metro.outputs.dir }}

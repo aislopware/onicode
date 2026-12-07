@@ -1,9 +1,9 @@
 # Self-hosted CI runners
 
-One machine in the maintainers' office takes CI jobs beside GitHub's hosted runners. It runs
-only code a maintainer pushed: the repository is public, and a fork's pull request always goes to
-a hosted runner. Each runner's job-started hook refuses anything else. macOS and iOS jobs run on
-hosted runners.
+Two machines take CI jobs beside GitHub's hosted runners: office-1 (Linux) and a maintainer's
+MacBook (macOS and iOS). Both run only code a maintainer pushed: the repository is public, and a
+fork's pull request always goes to a hosted runner. Each runner's job-started hook refuses
+anything else.
 
 ## office-1: Linux (`office-linux`)
 
@@ -54,3 +54,57 @@ gh api -X POST orgs/aislopware/actions/runners/registration-token --jq .token \
 A rebuilt image reaches a runner only when its container is recreated, and its volume keeps the
 runner's own self-updates. Deleting a volume unregisters nothing: remove the runner in the org's
 settings too.
+
+## MacBook: macOS and iOS (`onicode-mac`)
+
+The Mac jobs (release builds, nightly iOS scenarios, the iOS dev client, the iOS native module
+tests) go to a maintainer's MacBook Pro (M2 Pro, 32 GB) while it reports in, and to hosted
+`macos-26` otherwise. Hosted macOS is slower (a cold iOS dev client build took 395 s on the
+MacBook and over 26 minutes hosted) and often has no capacity for arm64 jobs.
+
+[`agent.sh`](macbook/agent.sh), a LaunchAgent on the MacBook, watches for queued `onicode-mac`
+jobs. For each one it clones a fresh VM from the `onicode-mac-base` tart image, registers a
+one-job (JIT) runner in the `macbook` runner group, and deletes the VM afterwards. Nothing a job
+leaves behind reaches the next one, except the caches. A second APFS disk,
+`~/onicode-mac/cache.img`, is attached to every VM and holds them all: ccache, the pnpm store,
+CocoaPods, DerivedData, Electron, cargo and rustup, Vite+, the iOS dev client store, Metro's
+cache (TMPDIR is on it) and the runner's work folder, so checkouts and tool downloads persist.
+The workflows skip their Actions cache steps on the MacBook.
+
+While it can take jobs, the agent writes the `MAC_RUNNER_HEARTBEAT` repository variable every
+minute; [`route-runners.cjs`](../../.github/scripts/route-runners.cjs) sends a Mac job there only
+when that is under three minutes old, and only for main's scheduled or hand-started runs (the
+runner group and [`job-started.sh`](macbook/job-started.sh) admit nothing else). A MacBook that
+sleeps, goes offline or fails to start two VMs in a row stops the heartbeat, and the next jobs
+run hosted. A job already sent there waits for it.
+
+It uses the gh login in the MacBook user's keychain (scopes `repo` and `admin:org`). Logs are in
+`~/onicode-mac/`. Each VM gets 8 of the 10 cores and 20 GB; pf inside the VM blocks the LAN and
+the tailnet, which a job could undo with the image's passwordless sudo.
+
+Setup, on the MacBook (the cache disk is sparse and grows to at most 150 GB):
+
+```sh
+brew trust openai/tools && brew install openai/tools/tart gh jq
+gh auth login -h github.com -p https -w -s admin:org
+mkdir -p ~/onicode-mac && cp agent.sh job-started.sh provision-base.sh ~/onicode-mac/
+mkfile -n 150g ~/onicode-mac/cache.img
+tart clone zot.jmango360.dev/cirruslabs/macos-tahoe-xcode:26.5 onicode-mac-base
+tart set onicode-mac-base --cpu 8 --memory 20480
+tart run onicode-mac-base --no-graphics --disk="$HOME/onicode-mac/cache.img" &
+tart exec -i onicode-mac-base sh -c 'cat > /tmp/job-started.sh' < ~/onicode-mac/job-started.sh
+tart exec -i onicode-mac-base bash -l < ~/onicode-mac/provision-base.sh
+# Bake the iOS scenario simulator template (its first boot takes minutes), then shut the base down.
+tart exec -i onicode-mac-base env RUNNER_ENVIRONMENT=self-hosted bash -l < .github/scripts/create-ios-scenario-simulator.sh
+tart exec onicode-mac-base xcrun simctl delete "Scenario iPhone"
+tart stop onicode-mac-base
+cp dev.aislopware.onicode-mac-agent.plist ~/Library/LaunchAgents/
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.aislopware.onicode-mac-agent.plist
+```
+
+The `macbook` runner group admits only this repository and `release.yml`, `ios-dev-client.yml`,
+`scenarios.yml` and `ci.yml` on main; a workflow that starts using the MacBook needs an entry
+there, in `job-started.sh` and in the agent's routing. To refresh the image, for a new Xcode,
+clone the new Cirrus image to `onicode-mac-base` and provision it again; the cache disk stays.
+To stop using the MacBook, `launchctl bootout gui/$(id -u)/dev.aislopware.onicode-mac-agent`:
+the heartbeat goes stale and every Mac job runs hosted.

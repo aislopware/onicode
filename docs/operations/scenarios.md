@@ -297,8 +297,10 @@ dispatches execute every desktop scenario across six Linux runners. A scenario w
 `shard-weights.json` still runs; add one when a scenario takes more than about 15 seconds.
 
 The iOS job runs only on the nightly schedule and on manual `workflow_dispatch` (`target: ios` or
-`all`), never on pull requests or routine pushes, on a hosted macOS runner that restores the dev
-client, CocoaPods, and Metro's cache from the Actions cache.
+`all`), never on pull requests or routine pushes. It runs on a maintainer's MacBook, which keeps
+the dev client, CocoaPods and Metro's cache on its own cache disk, while that reports in, and on a
+hosted macOS runner that restores them from the Actions cache otherwise
+([CI runners](../../infra/ci-runners/README.md)).
 [`ios-dev-client.yml`](../../.github/workflows/ios-dev-client.yml) runs nightly (45 minutes before
 nightly Scenarios) and on manual dispatch, checking the native fingerprint on Linux first so it
 takes a macOS runner only when native code changed.

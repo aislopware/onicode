@@ -72,12 +72,13 @@ jobs:
         id: route
         env:
           OFFICE_RUNNERS_TOKEN: ${{ secrets.OFFICE_RUNNERS_TOKEN }}
+          MAC_RUNNER_HEARTBEAT: ${{ vars.MAC_RUNNER_HEARTBEAT }}
           OUTPUTS: ${{ toJSON(steps.detect.outputs) }}
         run: |
           gate() { [[ "$(jq -r --arg k "$1" '.[$k]' <<< "$OUTPUTS")" != false ]]; }
           jobs=()
           gate test_server && jobs+=(test_server-{1..6})
-          node .github/scripts/route-runners.cjs "${jobs[@]}"
+          node .github/scripts/route-runners.cjs "${jobs[@]}" --mac mobile_native_ios
 
   # Lint and the desktop build each get a runner so they run side by side.
   # Typecheck shares the build's install. Lint always runs: it formats every
@@ -727,7 +728,7 @@ jobs:
     name: Mobile Native iOS Tests
     needs: changes
     if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.mobile_native != 'false' }}
-    runs-on: macos-26
+    runs-on: ${{ fromJSON(needs.changes.outputs.runners).mobile_native_ios }}
     timeout-minutes: 10
     steps:
       - name: Checkout
