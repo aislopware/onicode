@@ -782,6 +782,15 @@ it.effect("refuses an open on a device another thread's agent-device session hol
       told,
       `${owner} (Acme iPhone, ${IPHONE}, on build-mac) belongs to another Onicode thread (acme-design-review)`,
     );
+    // Closing the owner's session on the device's host frees the device as well.
+    const overSsh = [
+      {
+        tool: "Bash",
+        input: { command: `ssh build-mac 'agent-device close --session ${owner}'` },
+        output: `Closed: ${owner}`,
+      },
+    ];
+    assert.equal(tools.sessionError(overSsh, line("open com.acme.app")) ?? "", "");
     // Closing the owner's session frees the device.
     history.push({ tool: "Bash", input: { command: line("close", owner) }, output: "Closed" });
     assert.equal(answer("open com.acme.app"), "");

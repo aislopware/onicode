@@ -334,6 +334,16 @@ const withAliases = (command: string, aliases: ReadonlyArray<readonly [string, s
     command,
   );
 
+/** The session an agent-device `close --session <s>` command line names. */
+const closedSession = (words: ReadonlyArray<string>) => {
+  if (!/(?:^|\/)agent-device(?:\.m?js)?$/.test(words[0] ?? "") || !words.includes("close"))
+    return undefined;
+  const at = words.findIndex((word) => word === "--session" || word.startsWith("--session="));
+  if (at < 0) return undefined;
+  const word = words[at]!;
+  return word === "--session" ? words[at + 1] : word.slice("--session=".length);
+};
+
 /** The sessions and variables after these calls. Aliases may span calls, as in grading. */
 const followSessions = (
   targets: ReadonlyArray<LauncherTarget>,
@@ -363,6 +373,12 @@ const followSessions = (
     // did not fail ran the ones the parser could not prove ran, such as `mkdir -p d && $L open; …`.
     if (actions.length === 1 && failed) continue;
     for (const action of actions) {
+      // `agent-device close --session <s>`, here or on the device's host, ends that session.
+      const closed = closedSession(action.words);
+      if (closed !== undefined && (action.executed || !failed) && sessions.has(closed)) {
+        sessions.set(closed, undefined);
+        continue;
+      }
       const call =
         (action.executed || !failed) && !action.remote
           ? launcherCall(targets, action.words)
