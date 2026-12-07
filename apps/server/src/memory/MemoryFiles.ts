@@ -205,10 +205,11 @@ export const fitIndex = (
       const first = chosen.size === 0;
       const cost = size(line) + (first ? size(`\n## ${section.heading}`) : 0);
       const costLines = first ? 3 : 1;
+      // Lines come in priority order: a shorter one further down must not take the place.
       if (bytes + cost + reserve > limits.maxBytes || lines + costLines + 1 > limits.maxLines) {
-        continue;
+        break;
       }
-      if (own.bytes + cost > cap.bytes || own.lines + costLines > cap.lines) continue;
+      if (own.bytes + cost > cap.bytes || own.lines + costLines > cap.lines) break;
       chosen.add(at);
       bytes += cost;
       lines += costLines;

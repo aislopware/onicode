@@ -76,6 +76,7 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import * as ProviderHost from "@onicode/provider-core/server/ProviderHost";
 import * as TestProviderHost from "@onicode/provider-testing/TestProviderHost";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
+import { APP_CONTEXT_DELTA_HEADER } from "@onicode/provider-core/server/appContextPrefix";
 import * as AcpSessionRuntime from "@onicode/provider-acp/server/AcpSessionRuntime";
 import {
   ACP_EMPTY_OPTION_VALUE,
@@ -1190,6 +1191,20 @@ const makeAdvertisedCompactionHarness = Effect.fnUntraced(function* (
           ),
         );
       }),
+    start: (messageText: string) =>
+      Effect.exit(
+        runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread: { ...providerThread, contextUsage: { usedTokens: 1234 } },
+            instanceId,
+            runtimePolicy,
+            now,
+            ordinal: ++ordinal,
+            messageText,
+          }),
+        ),
+      ),
     nextPromptTexts,
   };
 });
@@ -3691,17 +3706,24 @@ describe("AcpAdapterV2", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
-  it.live.each([false, true])(
-    "sends a bare /compact prompt with protocol compaction %s",
-    (structured) =>
+  it.live.each([
+    [false, "/compact"],
+    [true, "/compact"],
+    // Preservation instructions still compact, so the next turn re-sends the instructions.
+    [false, "/compact keep the plan"],
+  ] as const)(
+    "sends a %s protocol-compaction %s prompt and records the compaction",
+    ([structured, command]) =>
       Effect.gen(function* () {
         const harness = yield* makeAdvertisedCompactionHarness({
           ONICODE_ACP_AVAILABLE_COMMANDS: "compact,plan",
           ONICODE_ACP_COMPACTION_PROMPT_ORDINALS: structured ? "1" : "",
         });
-        const compacted = yield* harness.compact();
+        const compacted = yield* command === "/compact"
+          ? harness.compact()
+          : harness.start(command);
         assert.isTrue(Exit.isSuccess(compacted));
-        assert.deepEqual(yield* harness.nextPromptTexts(), [{ type: "text", text: "/compact" }]);
+        assert.deepEqual(yield* harness.nextPromptTexts(), [{ type: "text", text: command }]);
         const events = yield* harness.runtime.events.pipe(
           Stream.takeUntil((event) => event.type === "turn.terminal"),
           Stream.runCollect,
@@ -16363,7 +16385,13 @@ describe("AcpAdapterV2", () => {
             driver: ACP_TEST_DRIVER,
             nativeTurnId: acpScopedNativeId(instanceId, `${sessionId}:turn:${ordinal}`),
           });
-        const steer = (ordinal: number, text: string, note: string) =>
+        type Note = { readonly key: string; readonly text: string; readonly lineDelta?: true };
+        const steer = (
+          ordinal: number,
+          text: string,
+          note: string,
+          extra: ReadonlyArray<Note> = [],
+        ) =>
           runtime.steerTurn({
             threadId,
             runId: RunId.make(`run:${threadId}:${ordinal}`),
@@ -16376,7 +16404,7 @@ describe("AcpAdapterV2", () => {
               text,
               attachments: [],
             },
-            appContext: [{ key: "mcp_app_item-1", text: note }],
+            appContext: [{ key: "mcp_app_item-1", text: note }, ...extra],
           });
 
         const turn1Initial = yield* queueGate();
@@ -16487,6 +16515,64 @@ describe("AcpAdapterV2", () => {
           Stream.runDrain,
         );
         assert.match(prompts.at(-1) ?? "", tag("Note C"));
+
+        // A steer's index delta goes only against the delivered copy: an earlier steer still in
+        // flight may be refused, so a second change goes whole.
+        const memoryIndex = (revision: number): Note => ({
+          key: "onicode_memory",
+          lineDelta: true,
+          text: [
+            "Onicode's memory.",
+            "## This repository",
+            ...Array.from({ length: 30 }, (_, n) =>
+              [3, 7].slice(0, revision).includes(n)
+                ? `- [Note ${n}](note-${n}.md) (project): fact ${n}, revised`
+                : `- [Note ${n}](note-${n}.md) (project): fact ${n}`,
+            ),
+          ].join("\n"),
+        });
+        const startWithIndex = (ordinal: number) =>
+          Effect.gen(function* () {
+            yield* runtime.startTurn({
+              ...makeTurnInput({
+                threadId,
+                providerThread,
+                instanceId,
+                runtimePolicy,
+                now: yield* DateTime.now,
+                ordinal,
+                messageText: `Start turn ${ordinal}`,
+              }),
+              appContext: [{ key: "mcp_app_item-1", text: "Note C" }, memoryIndex(0)],
+            });
+          });
+        yield* startWithIndex(4);
+        yield* runtime.events.pipe(
+          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.runDrain,
+        );
+        assert.include(prompts.at(-1) ?? "", "fact 29");
+        const turn5Initial = yield* queueGate();
+        yield* startWithIndex(5);
+        yield* Deferred.await(turn5Initial.started);
+        assert.notInclude(prompts.at(-1) ?? "", "Onicode's memory");
+        const refusedSteer = yield* queueGate();
+        yield* steer(5, "Saved a note", "Note C", [memoryIndex(1)]);
+        yield* Deferred.await(refusedSteer.started);
+        assert.include(prompts.at(-1) ?? "", APP_CONTEXT_DELTA_HEADER);
+        assert.notInclude(prompts.at(-1) ?? "", "fact 29");
+        const wholeSteer = yield* queueGate();
+        yield* steer(5, "Saved another", "Note C", [memoryIndex(2)]);
+        yield* Deferred.await(wholeSteer.started);
+        assert.include(prompts.at(-1) ?? "", "fact 29");
+        assert.notInclude(prompts.at(-1) ?? "", APP_CONTEXT_DELTA_HEADER);
+        yield* Deferred.succeed(turn5Initial.gate, { stopReason: "end_turn" });
+        yield* Deferred.succeed(refusedSteer.gate, { stopReason: "refusal" });
+        yield* Deferred.succeed(wholeSteer.gate, { stopReason: "end_turn" });
+        yield* runtime.events.pipe(
+          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.runDrain,
+        );
       }).pipe(Effect.provide(layerTest)),
   );
 

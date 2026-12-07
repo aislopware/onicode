@@ -55,9 +55,10 @@ import type { OpOutcome } from "./browserScript.ts";
 import { mapStrings, type Sandbox, writeFiles } from "./cliSandbox.ts";
 import { describedImage, describedSize, renderPng } from "./screenRender.ts";
 
-/** What answers a script from the sample's world. Neither fails: a runner failure is a defect. */
-const MEMORY_WRITE_OPS = new Set(["oni.memory.save", "oni.memory.update", "oni.memory.delete"]);
+// As the app records them: a delete is no save.
+const MEMORY_WRITE_OPS = new Set(["oni.memory.save", "oni.memory.update"]);
 
+/** What answers a script from the sample's world. Neither fails: a runner failure is a defect. */
 export interface ScriptHost {
   /** One Onicode op (`oni.*`, a surface's, or `mcp.*`), by name, with its decoded arguments. */
   readonly op: (op: string, input: unknown) => Effect.Effect<OpOutcome>;

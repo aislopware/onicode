@@ -454,6 +454,7 @@ interface PiPromptSend {
   readonly notes?: {
     readonly key: string;
     readonly appContext: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
+    readonly delivered: ProviderAdapter.ProviderAdapterV2TurnInput["appContextDelivered"];
   };
 }
 
@@ -741,7 +742,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         const notes =
           prompt.notes === undefined
             ? undefined
-            : appNotes.take(prompt.notes.key, prompt.notes.appContext);
+            : appNotes.take(prompt.notes.key, prompt.notes.appContext, prompt.notes.delivered);
         const message = prompt.record["message"];
         yield* connection.send({
           ...prompt.record,
@@ -751,6 +752,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           id,
         });
         notes?.commit();
+        if (notes !== undefined) yield* notes.delivered;
         pendingPromptResponsesDrained ??= yield* Deferred.make<
           void,
           ProviderAdapter.ProviderAdapterProtocolError
@@ -3702,7 +3704,11 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                     ...(activeTurn.promptMayBeCommandOnly
                       ? {}
                       : {
-                          notes: { key: appNotesKey(state), appContext: turnInput.appContext },
+                          notes: {
+                            key: appNotesKey(state),
+                            appContext: turnInput.appContext,
+                            delivered: turnInput.appContextDelivered,
+                          },
                         }),
                   });
                 }

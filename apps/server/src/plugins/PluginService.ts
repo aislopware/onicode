@@ -18,6 +18,7 @@ import {
   pluginIdFromName,
 } from "@onicode/contracts";
 import type { SessionPlugin } from "@onicode/provider-core/server/mcpSession";
+import { graphemeFloor } from "@onicode/shared/String";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -1355,7 +1356,11 @@ const make = Effect.gen(function* () {
         if (text.trim() !== "") parts.push(text.trim());
       }
       if (parts.length === 0) continue;
-      result.push({ origin: record.name, text: parts.join("\n\n").slice(0, MAX_RULES_CHARS) });
+      const text = parts.join("\n\n");
+      result.push({
+        origin: record.name,
+        text: text.slice(0, graphemeFloor(text, MAX_RULES_CHARS)),
+      });
     }
     rulesCache = { records: current, rules: result };
     return result as ReadonlyArray<{ readonly origin: string; readonly text: string }>;

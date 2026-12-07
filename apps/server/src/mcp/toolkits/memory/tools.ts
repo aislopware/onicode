@@ -40,8 +40,13 @@ const NoteType = MemoryNoteType.annotate({
     "`user`: who the user is and how they like to work. `feedback`: a correction or confirmed approach, with why. `project`: a decision, constraint or state of work the code does not show. `reference`: where something lives outside the repository.",
 });
 
-/** A note name as the index links it (`name.md`) or bare; the service sees it bare. */
-const NoteNameInput = Schema.String.pipe(
+/**
+ * A note name as the index links it (`name.md`) or bare; the service sees it bare. The pattern sits
+ * on the input side, which the JSON Schema, `oni.memory.d.ts` and code mode's checks all read.
+ */
+const NoteNameInput = Schema.String.check(
+  Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,63}(\.md)?$/),
+).pipe(
   Schema.decodeTo(
     MemoryNoteName,
     SchemaTransformation.transform({ decode: bareNoteName, encode: (name) => name }),
@@ -78,10 +83,13 @@ const NoteFields = {
   updatedAt: Schema.optionalKey(Schema.String),
 };
 
+/** Names the propose call as the reader has it: a flat tool, or code mode's op. */
+export const memorySaveDescription = (propose: string) =>
+  `Save a note later threads will see in their memory index: a preference or correction the user gave, or a fact about this repository or its tools that the code, git history and instruction files do not record. Never save secrets, credentials or one-off task state. A rule the user states for every later thread is an instruction: propose it with ${propose} instead.`;
+
 const MemorySaveTool = Tool.make("oni_memory_save", {
   ...shared,
-  description:
-    "Save a note later threads will see in their memory index: a preference or correction the user gave, or a fact about this repository or its tools that the code, git history and instruction files do not record. Never save secrets, credentials or one-off task state. A rule the user states for every later thread is an instruction: propose it with oni_instructions_propose instead.",
+  description: memorySaveDescription("oni_instructions_propose"),
   parameters: Schema.Struct({
     type: NoteType,
     title: Title,

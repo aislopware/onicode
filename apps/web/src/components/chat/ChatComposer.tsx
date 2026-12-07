@@ -313,6 +313,7 @@ import { parseCodexFeedbackCommand } from "@onicode/client-runtime/state/threads
 import {
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
+  withoutDisabledSkills,
 } from "@onicode/client-runtime/providerSkills";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { Kbd } from "../ui/kbd";
@@ -1144,7 +1145,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const isSendDisabled = sendDisabledReason !== null;
   const selectedProviderStatus = selectedProviderEntry?.snapshot ?? null;
   const selectedProviderSkills = selectedProviderStatus
-    ? resolveProviderSkillsForCwd(selectedProviderStatus, gitCwd)
+    ? withoutDisabledSkills(resolveProviderSkillsForCwd(selectedProviderStatus, gitCwd), settings, {
+        projectId: activeProjectId,
+        toolOverrides: activeThread?.source.toolOverrides,
+      })
     : NO_PROVIDER_SKILLS;
   const selectedProviderSlashCommands = selectedProviderStatus
     ? resolveProviderSlashCommandsForCwd(selectedProviderStatus, gitCwd)

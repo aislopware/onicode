@@ -2305,7 +2305,15 @@ export const layer: Layer.Layer<
           message: input.message,
           modelSelection: input.modelSelection,
           runtimePolicy: input.runtimePolicy,
-          ...(appContext.length === 0 ? {} : { appContext }),
+          ...(appContext.length === 0
+            ? {}
+            : {
+                appContext,
+                // The adapter runs it, outside this fiber's services.
+                appContextDelivered: McpAppModelContext.contextDelivered(input.run.threadId).pipe(
+                  Effect.provide(yield* Effect.context<never>()),
+                ),
+              }),
         };
         // Check after the context read: ingestion can settle the run while
         // it awaits. A failed ownership read fails the start below.
@@ -2369,12 +2377,6 @@ export const layer: Layer.Layer<
                     ),
                   );
         yield* Effect.andThen(shouldStart, startTurn).pipe(
-          // Claude, ACP and Pi leave notes off a slash command, so nothing was delivered then.
-          Effect.tap(() =>
-            compact || ProviderAdapter.opensWithSlashCommand(input.message.text)
-              ? Effect.void
-              : McpAppModelContext.contextDelivered(input.run.threadId),
-          ),
           // Wait for acceptance so abandoned startup cannot leave a refresher
           // on the already-detached ingestion fiber.
           Effect.tap(() =>

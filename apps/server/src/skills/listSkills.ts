@@ -59,11 +59,17 @@ export interface McpSkill {
 
 function switchUnsupported(
   driver: ProviderDriverKind,
-  skill: { readonly displayName?: string | undefined },
+  skill: {
+    readonly name: string;
+    readonly path: string;
+    readonly displayName?: string | undefined;
+  },
 ) {
   if (!SWITCHABLE_DRIVERS.has(driver)) return true;
-  // agy turns a plugin on or off whole; its skills.json never reaches inside one.
-  return driver === "antigravity" && skill.displayName?.includes(":") === true;
+  if (driver !== "antigravity") return false;
+  // agy turns a plugin on or off whole, and its skills.json `exclude` matches folder names only.
+  const folder = skill.path.replaceAll("\\", "/").split("/").at(-2);
+  return skill.displayName?.includes(":") === true || folder !== skill.name;
 }
 
 /**

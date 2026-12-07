@@ -128,8 +128,11 @@ Traps that have broken multiple adapters:
   `userInstructions` from the turn input, as Claude's `SubagentStart` hook does. The projection
   only sees a compaction when the next turn is planned, so a turn that compacts while it runs keeps
   going on whatever the summary kept. Claude restates the block from its `SessionStart` hook with
-  `source: "compact"`; the other adapters have no hook that runs after an in-turn compaction, so
-  they get it back only with the next prompted turn.
+  `source: "compact"` and marks that compaction item `instructionsRestated`, which the projection
+  then does not count; a `/compact` turn's own compaction restates nothing, as its copy may be
+  stale. The other adapters have no hook that runs after an in-turn compaction, so they get it
+  back only with the next prompted turn. A native fork copies its source's history, so its first
+  turn plans against the source conversation's delivery, not its own empty row.
 
 ## Skills
 
@@ -145,6 +148,7 @@ copy instead: Claude's skill overrides are keyed by name, so they would hide the
   from its folder escapes it. The store rewrites an installed skill's frontmatter `name` to its
   folder name for this reason.
   Never write under `~/.gemini`.
-- **Codex** `skills/extraRoots/set` is global per app-server, so one thread's project skills cannot
-  be rooted for another; only machine-level roots are sent.
+- **Codex** gets a view of links as its extra skills root. `skills/extraRoots/set` is global per
+  app-server, so only machine-level skills go in it, never one thread's project skills. Codex scans
+  a root recursively, so a skill's parent folder would hand it every sibling, switched-off ones too.
 - **Other providers** get `$name` mentions expanded into the turn's text.

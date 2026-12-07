@@ -630,6 +630,11 @@ export interface ProviderAdapterV2TurnInput {
     /** A change goes as the lines that differ from the copy the thread holds (`appContextToSend`). */
     readonly lineDelta?: true;
   }>;
+  /**
+   * Run once the provider took a prompt that carried notes from `appContext`, so one-off notes
+   * (an interrupted script's journal) stop. A turn or steer that sent none leaves it unrun.
+   */
+  readonly appContextDelivered?: Effect.Effect<void>;
 }
 
 export type ProviderAdapterV2ResumeTurnInput = Omit<
@@ -660,6 +665,7 @@ export interface ProviderAdapterV2SteerInput {
   readonly modelSelection?: ModelSelection;
   /** The thread's MCP app notes; the adapter sends those the agent has not seen yet. */
   readonly appContext?: ProviderAdapterV2TurnInput["appContext"];
+  readonly appContextDelivered?: ProviderAdapterV2TurnInput["appContextDelivered"];
   /** The app steered this in itself: a task result, a task question or a goal notice. */
   readonly notice?: boolean;
 }

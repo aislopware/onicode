@@ -3713,6 +3713,32 @@ describe("CursorAdapterV2", () => {
         // Cursor hides `disable-model-invocation` skills from the model, so the SDK prompt must carry them.
         assert.include(steered.at(-1), "Ask one question at a time.");
 
+        // Switched off for the thread, it stays plain text: neither rewritten nor inlined.
+        yield* (yield* McpProviderSessions.McpProviderSessions).set({
+          environmentId: EnvironmentId.make("cursor-steer-environment"),
+          threadId,
+          providerSessionId: "cursor-steer-session",
+          providerInstanceId: instanceId,
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer synthetic-cursor-token",
+          browserToolsAvailable: true,
+          tools: { servers: [], disabledSkills: ["Grill-Me"], fingerprint: "a" },
+        });
+        yield* runtime.steerTurn({
+          threadId,
+          runId: turn.runId,
+          providerThread,
+          providerTurnId,
+          message: {
+            messageId: MessageId.make("cursor-steer-disabled-skill"),
+            createdBy: "user",
+            creationSource: "web",
+            text: "$grill-me My plan again.",
+            attachments: [],
+          },
+        });
+        assert.equal(steered.at(-1), "$grill-me My plan again.");
+
         // Cursor already holds a queued steer as a follow-up, so declining it would send the text twice.
         outcome = "queued";
         yield* runtime.steerTurn({

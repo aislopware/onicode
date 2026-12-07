@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderThreadId, RunId, ThreadId } from "@onicode/contracts";
+import { renderExternalContextBlocks } from "@onicode/provider-core/server/externalContext";
 
 import type { InstructionsDeliveryFacts } from "../persistence/AgentInstructions.ts";
 import {
@@ -118,6 +119,22 @@ describe("stripDeliveredInstructions", () => {
       stripDeliveredInstructions(`${block}\n\nEarlier context\n\nUser message:\nhi`),
       "Earlier context\n\nUser message:\nhi",
     );
+  });
+
+  it("also removes the app-context notes a prompt opens with", () => {
+    const block = renderInstructionsBlock("## Environment\nUse pnpm.", false);
+    const notes = renderExternalContextBlocks([
+      { key: "onicode_memory", text: "# Memory\n- [Use <pnpm>](pnpm.md)" },
+      { key: "code_mode_off", text: "Not in this thread: device.*" },
+    ]);
+    // ACP joins the prompt's blocks with one newline; prefixes join them with a blank line.
+    assert.strictEqual(
+      stripDeliveredInstructions(`${notes.join("\n")}\n${block}\n\nUser message:\nhi`),
+      "hi",
+    );
+    assert.strictEqual(stripDeliveredInstructions(`${notes.join("\n\n")}\n\nhi`), "hi");
+    const typed = "<external_note>mine</external_note> hi";
+    assert.strictEqual(stripDeliveredInstructions(typed), typed);
   });
 
   it("leaves text that does not start with the block", () => {

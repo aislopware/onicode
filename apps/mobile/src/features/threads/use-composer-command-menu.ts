@@ -5,8 +5,10 @@ import type {
   EnvironmentId,
   ProjectId,
   ServerProvider,
+  ServerSettings,
   ThreadId,
   ThreadPullRequestLink,
+  ThreadToolOverrides,
 } from "@onicode/contracts";
 import {
   type ComposerEnvironmentCandidate,
@@ -57,6 +59,7 @@ import {
   isProviderSkillUserInvocable,
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
+  withoutDisabledSkills,
 } from "@onicode/client-runtime/providerSkills";
 import {
   formatComposerModelMention,
@@ -339,6 +342,7 @@ export function useComposerCommandMenu({
   providerSessionViews = NO_PROVIDER_SESSION_VIEWS,
   onProviderSessionView,
   onOpenInstructions,
+  skillSwitches,
 }: {
   readonly draftMessage: string;
   readonly ownerKey: string | null;
@@ -372,6 +376,12 @@ export function useComposerCommandMenu({
   readonly onProviderSessionView?: (view: ProviderSessionView) => void;
   /** `/instructions` opens them; absent where this app cannot edit them. */
   readonly onOpenInstructions?: () => void;
+  /** The skill switches where the thread runs; a switched-off skill is not offered. */
+  readonly skillSwitches?: {
+    readonly settings: Pick<ServerSettings, "disabledSkills" | "projectSettingsOverrides">;
+    readonly projectId: ProjectId | null;
+    readonly toolOverrides?: ThreadToolOverrides | undefined;
+  };
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -391,9 +401,13 @@ export function useComposerCommandMenu({
   const setSelection = (next: ComposerEditorSelection) =>
     setLocalSelection({ ownerKey, start: next.start, end: next.end });
 
-  const skills = selectedProviderStatus
+  const providerSkills = selectedProviderStatus
     ? resolveProviderSkillsForCwd(selectedProviderStatus, projectCwd)
     : [];
+  const skills =
+    skillSwitches === undefined
+      ? providerSkills
+      : withoutDisabledSkills(providerSkills, skillSwitches.settings, skillSwitches);
   const selectedProviderInstanceId = selectedProviderStatus?.instanceId;
   const refreshWorkspaceSnapshot = useAtomRefresh(
     environmentId && projectCwd && selectedProviderInstanceId

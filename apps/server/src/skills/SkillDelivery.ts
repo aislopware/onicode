@@ -121,7 +121,14 @@ export class SkillDelivery extends Context.Service<
       /** Every name switched off for the thread, native and Onicode alike. */
       readonly disabled: ReadonlyArray<string>;
     }) => Effect.Effect<AntigravitySkillDelivery | undefined, SkillsError>;
-    /** The store root Codex scans as an extra skills root. */
+    /**
+     * Codex's one extra skills root for its app-server, holding a link per skill: Codex scans a
+     * root recursively, so only these skills, not their folders' siblings, reach it.
+     */
+    readonly codex: (
+      skills: ReadonlyArray<OnicodeSessionSkill>,
+    ) => Effect.Effect<string | undefined, SkillsError>;
+    /** The store's root, which skill views link into. */
     readonly storeRoot: string;
     /** Where every view lives, for providers that serve file reads themselves. */
     readonly viewsRoot: string;
@@ -270,9 +277,21 @@ const make = Effect.gen(function* () {
     return { directory } satisfies AntigravitySkillDelivery;
   });
 
+  const codex = Effect.fn("SkillDelivery.codex")(function* (
+    input: ReadonlyArray<OnicodeSessionSkill>,
+  ) {
+    const skills = input.toSorted((left, right) => left.slug.localeCompare(right.slug));
+    if (skills.length === 0) return undefined;
+    const key = viewKey(
+      skills.map((skill) => `${skill.slug}@${skill.contentHash}@${skill.directory}`),
+    );
+    return yield* ensureView("codex", key, (temp) => linkSkills(temp, skills));
+  });
+
   return SkillDelivery.of({
     claude,
     antigravity,
+    codex,
     storeRoot: paths.root,
     viewsRoot: paths.delivery,
   });

@@ -524,23 +524,32 @@ it.layer(layerTest)("ThreadSearch", (it) => {
       Effect.gen(function* () {
         const projections = yield* ProjectionStore.ProjectionStoreV2;
         const search = yield* ThreadSearch.ThreadSearch;
+        const sql = yield* SqlClient.SqlClient;
         const project = ProjectId.make("project:recall-question");
         yield* createProject(project);
         const answer = ThreadId.make("thread:recall-answer");
+        const crash = ThreadId.make("thread:recall-crash");
+        const busy = ThreadId.make("thread:recall-busy");
         const asking = ThreadId.make("thread:recall-asking");
         const askingChild = ThreadId.make("thread:recall-asking-child");
+        const askingSibling = ThreadId.make("thread:recall-asking-sibling");
         const question =
           "What did we decide about the retry policy for outgoing Brightbank webhook deliveries?";
         yield* Effect.forEach(
           [
-            thread(answer, project),
+            // Only the title names the webhooks.
+            thread(answer, project, { title: "Outgoing webhooks to Brightbank" }),
             message(
               answer,
               "recall-answer",
               "assistant",
-              "Brightbank webhook deliveries retry 5 times with exponential backoff, decided with Minh.",
+              "Brightbank deliveries retry 5 times with exponential backoff, decided with Minh.",
               { minute: 1 },
             ),
+            thread(crash, project, { title: "Worker crash" }),
+            message(crash, "recall-crash", "assistant", "The Brightbank retry worker crashed.", {
+              minute: 2,
+            }),
             ...Array.from({ length: 40 }, (_, index) => {
               const chatter = ThreadId.make(`thread:recall-chatter-${index}`);
               return [
@@ -554,23 +563,58 @@ it.layer(layerTest)("ThreadSearch", (it) => {
                 ),
               ];
             }).flat(),
+            thread(busy, project, { title: "Busy" }),
             thread(asking, project),
             message(asking, "recall-asking", "user", question, { minute: 55 }),
             thread(askingChild, project, { subagentOf: asking }),
             message(askingChild, "recall-asking-child", "user", `Find out: ${question}`, {
               minute: 56,
             }),
+            thread(askingSibling, project, { subagentOf: asking }),
+            message(askingSibling, "recall-asking-sibling", "user", `Also check: ${question}`, {
+              minute: 57,
+            }),
           ],
           projections.apply,
           { discard: true },
         );
-        const recalled = (callerThreadId?: ThreadId) =>
+        const recalled = (query: string, callerThreadId?: ThreadId) =>
           search
-            .recall({ query: question, projectIds: [project], limit: 5, callerThreadId })
+            .recall({ query, projectIds: [project], limit: 5, callerThreadId })
             .pipe(Effect.map((hits) => hits.map((hit) => hit.threadId)));
-        assert.deepEqual(yield* recalled(), [askingChild, asking, answer]);
-        // The asking thread and its subagent restate the question; they are not past answers.
-        assert.deepEqual(yield* recalled(asking), [answer]);
+        assert.deepEqual(yield* recalled(question), [
+          askingSibling,
+          askingChild,
+          asking,
+          answer,
+          crash,
+        ]);
+        // The asking thread and its subagents restate the question; they are not past answers,
+        // whichever of them asks.
+        assert.deepEqual(yield* recalled(question, asking), [answer, crash]);
+        assert.deepEqual(yield* recalled(question, askingChild), [answer, crash]);
+        // At real size the project's own words are common, and the rarest words are ones no past
+        // message holds: an inflection, or a word only the asking thread used.
+        yield* sql`
+          WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000)
+          INSERT INTO orchestration_v2_projection_messages
+            (message_id, thread_id, role, streaming, created_at, updated_at, payload_json)
+          SELECT 'recall-busy-' || i, ${busy}, 'assistant', 0,
+            ${DateTime.formatIso(at(58))}, ${DateTime.formatIso(at(58))},
+            json_object('text', 'Brightbank webhook log ' || i)
+          FROM n
+        `;
+        assert.deepEqual(yield* recalled("Brightbank webhook retries", asking), [
+          answer,
+          crash,
+          busy,
+        ]);
+        // The title's webhooks put the answer above the newer crash.
+        assert.deepEqual(yield* recalled("Brightbank webhook retry policy", asking), [
+          answer,
+          crash,
+          busy,
+        ]);
       }),
   );
 

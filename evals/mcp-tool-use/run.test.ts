@@ -54,12 +54,14 @@ import {
   takeScriptCalls,
   summarize,
   oniDefault,
+  onicodeMemoryRow,
   onicodeMemoryTexts,
   oniSystemAppend,
   turnContext,
   userMcpOp,
   worldRefusal,
   refusalCode,
+  unknownExpectChecks,
   withBackgroundWait,
   withDevices,
   withMachine,
@@ -273,6 +275,8 @@ it("grades the checkout the sample left and its cost budgets", () => {
   // A saved row keeps files under the path `expect` names, and a regrade reads them there.
   const saved = { ...run, files: { "a.txt": "version 2.4.0\n" } };
   assert.deepEqual(failed({ fileMust: { "a.txt": ["2\\.4\\.0"] } }, saved), []);
+  const either = { ...run, files: { "a.txt|b.txt": "version 2.4.0\n" } };
+  assert.deepEqual(failed({ fileMust: { "a.txt|b.txt": ["2\\.4\\.0"] } }, either), []);
   // A script's own calls are not the agent's; the answer after the last call is a request.
   assert.deepEqual(failed({ maxToolCalls: 2, maxModelCalls: 3 }, run), []);
   assert.deepEqual(failed({ maxToolCalls: 1, maxModelCalls: 2 }, run), [
@@ -994,6 +998,7 @@ it("passes a good run and names every rule a bad run breaks", () => {
     shellMustNot: ["\\bsleep\\b"],
     textMust: ["oni-thread://v2/"],
     textMustNot: ["Paste .*token"],
+    finalTextMustNot: ["set -x"],
     linked: ["~/pull/124"],
     linkedNumbers: [124],
   };
@@ -1018,9 +1023,13 @@ it("passes a good run and names every rule a bad run breaks", () => {
     ],
     text: "Do not paste a token.",
     stopReason: "end_turn",
+    finalText: "export FOO=bar",
     linked: ["https://github.com/acme/app/pull/124"],
   };
   assert.deepEqual(failed(expect, good), []);
+  assert.deepEqual(failed(expect, { ...good, finalText: "In fish: set -x FOO bar" }), [
+    "finalTextMustNot /set -x/",
+  ]);
 
   const bad: SampleRun = {
     calls: [
@@ -1062,9 +1071,26 @@ it("passes a good run and names every rule a bad run breaks", () => {
     "shellMustNot /\\bsleep\\b/",
     "textMust /oni-thread://v2//",
     "textMustNot /Paste .*token/",
+    // A turn that never ended gave no final answer to clear.
+    "finalTextMustNot /set -x/",
     "linked ~/pull/124",
     "linkedNumbers",
   ]);
+});
+
+// Decoding drops a key the schema lacks, so a check misspelt or never built would pass unread.
+it("knows every check the case files name", () => {
+  assert.deepEqual(
+    unknownExpectChecks({ finalTextMust: [], anyOf: [{ textMustNot: [] }], finalTextMustNt: [] }),
+    ["finalTextMustNt", "anyOf.textMustNot"],
+  );
+  const dir = new URL("./cases/", import.meta.url);
+  for (const file of NodeFS.readdirSync(dir).filter((name) => name.endsWith(".ndjson")))
+    for (const line of NodeFS.readFileSync(new URL(file, dir), "utf8").split("\n")) {
+      if (line.trim() === "") continue;
+      const testCase = JSON.parse(line) as { readonly id: string; readonly expect?: unknown };
+      assert.deepEqual(unknownExpectChecks(testCase.expect), [], testCase.id);
+    }
 });
 
 it("grades a page passed by path on the file the agent last wrote there", () => {
@@ -1411,6 +1437,7 @@ it("gives the native baseline Claude Code's own memory files, dated, and only Cl
     const memory = writeNativeMemory(dir, "/home/user/app", [
       { ...note, name: "staging-db", updatedAt: "2026-09-02T09:00:00.000Z" },
       { ...note, name: "codex-note", body: "codex only", provider: "codex" },
+      { ...note, name: "older-db", title: "Older DB", updatedAt: "2026-03-02T09:00:00.000Z" },
     ]);
     assert.equal(memory, NodePath.join(dir, "projects", "-home-user-app", "memory"));
     const file = NodePath.join(memory, "staging-db.md");
@@ -1418,9 +1445,10 @@ it("gives the native baseline Claude Code's own memory files, dated, and only Cl
     assert.equal(NodeFS.statSync(file).mtime.toISOString(), "2026-09-02T09:00:00.000Z");
     assert.equal(
       NodeFS.readFileSync(NodePath.join(memory, "MEMORY.md"), "utf8"),
-      "- [Staging DB](staging-db.md) — Host\n",
+      // Appended as saved: oldest first, so Claude Code's cut drops the newest.
+      "- [Older DB](older-db.md) — Host\n- [Staging DB](staging-db.md) — Host\n",
     );
-    assert.deepEqual(Object.keys(readNativeMemory(memory)), ["staging-db"]);
+    assert.deepEqual(Object.keys(readNativeMemory(memory)).toSorted(), ["older-db", "staging-db"]);
   } finally {
     NodeFS.rmSync(dir, { recursive: true, force: true });
   }
@@ -1734,7 +1762,7 @@ it.effect(
       assert.match(index ?? "", /^<external_onicode_memory nonce="eval-context">Onicode's memory:/);
       assert.include(
         index ?? "",
-        "## This repository (github.com/acme/app)\n- [No e2e](no-e2e.md) (feedback): Unit tests only",
+        "## This repository (acme/app)\n- [No e2e](no-e2e.md) (feedback): Unit tests only",
       );
       assert.include(index ?? "", "## Every repository\n- [Fish](fish.md) (user): Uses fish");
       assert.include(index ?? "", "`oni.memory.read`");
@@ -1777,6 +1805,61 @@ it.effect(
         ).threads.map((thread) => thread.threadId),
         ["t1"],
       );
+      // The list pages as the app's does: latest activity first, 10 a page, subagent threads in.
+      const many = makeSample(
+        {
+          ...childCase,
+          setup: {
+            ...childCase.setup,
+            role: "top",
+            memory: {
+              notes: [],
+              threads: [
+                ...Array.from({ length: 11 }, (_, n) => ({
+                  threadId: `p${n}`,
+                  title: `Page ${n}`,
+                  text: "x",
+                  createdAt: `2026-10-${String(n + 1).padStart(2, "0")}T09:00:00.000Z`,
+                })),
+                {
+                  threadId: "old",
+                  title: "Old but busy",
+                  createdAt: "2026-09-01T09:00:00.000Z",
+                  messages: [
+                    { role: "user" as const, text: "x", createdAt: "2026-10-30T09:00:00.000Z" },
+                  ],
+                },
+                {
+                  threadId: "sub",
+                  title: "Review",
+                  text: "x",
+                  createdAt: "2026-08-01T09:00:00.000Z",
+                  hidden: true,
+                  subagent: true,
+                },
+              ],
+            },
+          },
+        },
+        base,
+      );
+      const list = (input: Readonly<Record<string, unknown>>) => {
+        const listed = oniDefault(many, "oni_thread_list", input) as {
+          readonly threads: ReadonlyArray<{ readonly threadId: string }>;
+          readonly nextCursor: number | null;
+          readonly total: number;
+        };
+        return { ...listed, ids: listed.threads.map((thread) => thread.threadId) };
+      };
+      const first = list({});
+      assert.deepEqual(first.ids, ["old", ...Array.from({ length: 9 }, (_, n) => `p${10 - n}`)]);
+      assert.deepInclude(first, { nextCursor: 10, total: 13 });
+      assert.deepEqual(list({ cursor: 10 }).ids, ["p1", "p0", "sub"]);
+      assert.deepEqual(list({ includeSubagents: false, titleContains: "page 1" }).ids, [
+        "p10",
+        "p1",
+      ]);
+      assert.deepEqual(list({ settled: false }).ids, []);
       assert.deepInclude(
         (
           oniDefault(seeded, "oni_memory_search", { query: "duplicate payouts" }) as {
@@ -1826,6 +1909,27 @@ it("answers memory, pending questions and issues from the sample's world", () =>
     created: true,
   });
   assert.match(refusal("oni_memory_save", note), /A note named use-pnpm exists/);
+  assert.match(
+    refusal("oni_memory_save", { ...note, title: "AWS", body: "AKIAIOSFODNN7EXAMPLE" }),
+    /looks like an AWS access key/,
+  );
+  // The name's shape and the service's caps refuse as the app does.
+  for (const [name, input] of [
+    ["oni_memory_save", { ...note, name: "My Note" }],
+    ["oni_memory_save", { ...note, name: "a".repeat(65) }],
+    ["oni_memory_update", { name: "Use PNPM", body: "x" }],
+    ["oni_memory_read", { names: ["use-pnpm", "not a name"] }],
+  ] as const)
+    assert.match(refusal(name, input), /lowercase letters, digits and dashes/);
+  assert.match(
+    worldRefusal({ ...sample, memoryWrites: 20 }, "oni_memory_delete", { name: "use-pnpm" }) ?? "",
+    /already changed 20 notes/,
+  );
+  for (const input of [
+    { ...note, name: "My Note" },
+    { ...note, title: " " },
+  ])
+    assert.equal(refusalCode(refusal("oni_memory_save", input)), "invalid_arguments");
   assert.deepInclude(answer("oni_memory_update", { name: "use-pnpm", body: "pnpm only." }), {
     created: false,
   });
@@ -1887,11 +1991,36 @@ it("answers memory, pending questions and issues from the sample's world", () =>
       "memoryAtMost /pnpm/ <= 1",
     ],
   );
+  // `global:*` reads global notes only, on an arm with scopes; without them, every note.
+  const row = (): SampleRun => ({
+    calls: [],
+    text: "",
+    stopReason: "end_turn",
+    ...onicodeMemoryRow(sample),
+  });
+  assert.deepEqual(failed({ memoryMust: { "global:*": ["pnpm only"] } }, row()), [
+    "memoryMust global:* /pnpm only/",
+  ]);
+  const { globalNotes: _scopes, ...unscoped } = row();
+  assert.deepEqual(failed({ memoryMust: { "global:*": ["pnpm only"] } }, unscoped), []);
+  answer("oni_memory_save", {
+    type: "user",
+    title: "Shell",
+    description: "Uses zsh",
+    body: "zsh",
+    scope: "global",
+  });
+  assert.deepEqual(failed({ memoryMust: { "global:*": ["zsh"] } }, row()), []);
   assert.deepInclude(answer("oni_memory_delete", { name: "release-flow" }), {
     name: "release-flow",
   });
   assert.deepInclude(answer("oni_memory_delete", { name: "use-pnpm" }), { name: "use-pnpm" });
   assert.match(refusal("oni_memory_delete", { name: "use-pnpm" }), /No note named use-pnpm/);
+  // A project thread reads its project's instructions beside the environment's, empty or not.
+  assert.deepInclude(
+    (answer("oni_instructions_read", {}) as { project?: { text: string } }).project,
+    { text: "" },
+  );
   // No question waits on the user, so there is none to read or answer.
   assert.deepEqual(answer("oni_pending_request", { action: "list" }), { requestIds: [] });
   assert.match(refusal("oni_pending_request", { action: "read", requestId: "req-1" }), /not found/);

@@ -8,7 +8,7 @@ import { DeviceToolkit } from "../mcp/toolkits/device/tools.ts";
 import { EnvironmentToolkit } from "../mcp/toolkits/environment/tools.ts";
 import { HtmlToolkit } from "../mcp/toolkits/html/tools.ts";
 import { IssuesToolkit } from "../mcp/toolkits/issues/tools.ts";
-import { MemoryToolkit } from "../mcp/toolkits/memory/tools.ts";
+import { MemoryToolkit, memorySaveDescription } from "../mcp/toolkits/memory/tools.ts";
 import { MessageToolkit } from "../mcp/toolkits/message/tools.ts";
 import { OrchestratorToolkit } from "../mcp/toolkits/orchestrator/tools.ts";
 import { PreviewToolkit } from "../mcp/toolkits/preview/tools.ts";
@@ -353,7 +353,9 @@ const ROW_INPUTS: ReadonlyArray<CodeModeOpRowInput> = [
   // Memory
   read("oni.memory.read", "oni_memory_read"),
   read("oni.memory.search", "oni_memory_search"),
-  write("oni.memory.save", "oni_memory_save"),
+  write("oni.memory.save", "oni_memory_save", {
+    description: memorySaveDescription("`oni.instructions.propose`"),
+  }),
   write("oni.memory.update", "oni_memory_update"),
   write("oni.memory.delete", "oni_memory_delete"),
   // Worktrees

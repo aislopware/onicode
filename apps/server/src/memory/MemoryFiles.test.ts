@@ -66,6 +66,13 @@ describe("MemoryFiles", () => {
     );
     expect(new TextEncoder().encode(byBytes).byteLength).toBeLessThanOrEqual(200);
     expect(byBytes).toMatch(/\((\d+) more notes are not listed here/);
+    // A line that does not fit ends the cut; a shorter one below it is lower priority.
+    const ordered = fitIndex([{ heading: "Repo", lines: ["- a", `- ${"b".repeat(50)}`, "- c"] }], {
+      maxBytes: 182,
+      maxLines: 200,
+    });
+    expect(ordered).toContain("- a");
+    expect(ordered).not.toContain("- c");
     // A busy repository leaves global notes their share, and its old correction outranks new facts.
     const note = (name: string, type: MemoryNoteType, minute: number) => ({
       name,

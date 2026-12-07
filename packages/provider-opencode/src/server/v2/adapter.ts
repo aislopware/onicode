@@ -76,6 +76,7 @@ import {
   hasDeviceAccess,
   oniOrchestrationSystemPrompt,
 } from "@onicode/provider-core/server/orchestrationInstructions";
+import { isSkillDisabled } from "@onicode/shared/agentTools";
 import { splitsSurrogatePair } from "@onicode/shared/assistantCitations";
 import { SKILL_MENTION_PATTERN } from "@onicode/shared/composerInlineTokens";
 import { HTML_RENDER_TOOL_NAME } from "@onicode/shared/htmlRender";
@@ -5017,10 +5018,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     // A directory OpenCode is still scanning lists none or some of its skills.
     // OpenCode 2.2.5 answers its model list only once the scan has ended (observed, not documented).
     const skillsMentioned = Effect.fnUntraced(function* (
+      threadId: ThreadId,
       location: { readonly directory: string },
       text: string,
     ) {
-      const mentions = skillMentions(text);
+      // A switched-off skill's deny rule doesn't stop a prompt from attaching it.
+      const disabled = (yield* mcpSessions.read(threadId))?.tools?.disabledSkills ?? [];
+      const mentions = skillMentions(text).filter((name) => !isSkillDisabled(disabled, name));
       if (mentions.length === 0) return [];
       const known = yield* listSkills(location);
       if (mentions.some((name) => !known.has(name))) {
@@ -5162,13 +5166,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
       // Mentions in inline handoff context are history, not this turn's skill.
       const skills = yield* skillsMentioned(
+        turnInput.threadId,
         location,
         turnInput.message.text.slice(turnInput.inlineContextLength ?? 0),
       );
       const files = yield* promptFiles(turnInput.message.attachments);
       const messageText = turnInput.resume ? "" : yield* promptText(turnInput);
       const notes =
-        messageText.length === 0 ? undefined : appNotes.take(sessionId, turnInput.appContext);
+        messageText.length === 0
+          ? undefined
+          : appNotes.take(sessionId, turnInput.appContext, turnInput.appContextDelivered);
       if (!sending()) return;
       yield* client.session.prompt({
         sessionID,
@@ -5177,7 +5184,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ...(files.length === 0 ? {} : { files }),
         ...(skills.length === 0 ? {} : { skills: skills.map((id) => ({ id: Skill.ID.make(id) })) }),
       });
-      notes?.commit();
+      if (notes !== undefined) {
+        notes.commit();
+        yield* notes.delivered;
+      }
     });
 
     const runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
@@ -5528,6 +5538,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               resolveExtractedTextPath: host.resolveExtractedTextPath,
             })).trim();
             const skills = yield* skillsMentioned(
+              steerInput.threadId,
               { directory: directoryOf(turn.input.runtimePolicy.cwd) },
               steerInput.message.text,
             );
@@ -5864,6 +5875,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           );
           if (boundary !== null) {
             yield* rollBackTo(sessionId, SessionMessage.ID.make(boundary));
+            // The session rewinds in place, so the notes it was sent may be gone with the turns.
+            appNotes.forget(sessionId);
           }
           return yield* rolledBack(providerThread, sessionId, boundary !== null);
         },

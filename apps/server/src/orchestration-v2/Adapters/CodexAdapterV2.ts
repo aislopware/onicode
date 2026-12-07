@@ -124,8 +124,9 @@ import { FetchHttpClient, HttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
-import { codexDeliveredSkills, codexSkillRoots } from "../../skills/providerSkills.ts";
+import { codexDeliveredSkills, codexViewSkills } from "../../skills/providerSkills.ts";
 import { skillCatalogBytes } from "../../skills/skillTelemetry.ts";
+import * as SkillDelivery from "../../skills/SkillDelivery.ts";
 import * as SkillStore from "../../skills/SkillStore.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
@@ -183,6 +184,7 @@ import { buildWorkspaceInstructions } from "@onicode/provider-core/server/runtim
 import {
   CODEX_VIEW_DISABLED_SKILLS,
   codexSessionPluginConfig,
+  disabledPluginSkillNames,
   sessionPluginViews,
 } from "../../plugins/PluginViews.ts";
 
@@ -1934,6 +1936,10 @@ function codexThreadRuntimeParams(input: {
         };
   const tools = mcpSession?.tools ?? McpProviderSession.EMPTY_MCP_PROVIDER_SESSION_TOOLS;
   const nativeOff = new Set(codexNativeMcpServersOff(input.nativeMcpServers, mcpSession));
+  // Codex's copy keeps each plugin skill's declared name, which Settings may switch off by slug.
+  const disabledSkills = [
+    ...new Set([...tools.disabledSkills, ...disabledPluginSkillNames(tools)]),
+  ].toSorted();
   return {
     ...(input.runtimePolicy?.cwd == null ? {} : { cwd: input.runtimePolicy.cwd }),
     ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
@@ -1985,11 +1991,11 @@ function codexThreadRuntimeParams(input: {
       ...Object.fromEntries([...nativeOff].map((name) => [`mcp_servers.${name}.enabled`, false])),
       // Thread config is Codex's session-flags layer, which its skill rules
       // read alongside the user's config.toml; a later name rule wins.
-      ...(tools.disabledSkills.length === 0
+      ...(disabledSkills.length === 0
         ? {}
         : {
             skills: {
-              config: tools.disabledSkills.map((name) => ({ name, enabled: false })),
+              config: disabledSkills.map((name) => ({ name, enabled: false })),
             },
           }),
       ...(input.pluginPlatform === undefined
@@ -2382,6 +2388,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
 ) {
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const skillStore = Option.getOrUndefined(yield* Effect.serviceOption(SkillStore.SkillStore));
+  const skillDelivery = Option.getOrUndefined(
+    yield* Effect.serviceOption(SkillDelivery.SkillDelivery),
+  );
   // The elicitation handler shows Onicode's own requests and passes on the person's answer to each.
   yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId);
   const pluginFileSystem = yield* FileSystem.FileSystem;
@@ -2473,15 +2482,22 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         /** The roots last given to this app-server, which holds one list for every thread. */
         let sentSkillRoots: string | undefined;
         const skillRootsPermit = yield* Semaphore.make(1);
-        // Codex replaces the whole list on every call, so the store's folders and the plugin
-        // copies' always go together; a thread's switched-off names reach it through `skills.config`.
+        // Codex replaces the whole list on every call, so the store's view and the plugin copies'
+        // folders always go together; a thread's switched-off names reach it through `skills.config`.
         const sendSkillRoots = skillRootsPermit.withPermit(
           Effect.gen(function* () {
             const skills = skillStore === undefined ? [] : yield* skillStore.list;
             const copies = [...pluginCopiesByThread.values()];
             const pluginSkillRoots = [...new Set(copies.flatMap((copy) => copy.roots))].toSorted();
             const pluginCopyIds = new Set(copies.flatMap((copy) => copy.ids));
-            const roots = codexSkillRoots(skills, pluginsSupported ? pluginSkillRoots : undefined);
+            const view =
+              skillDelivery === undefined
+                ? undefined
+                : yield* skillDelivery.codex(codexViewSkills(skills, pluginsSupported));
+            const roots = [
+              ...(view === undefined ? [] : [view]),
+              ...(pluginsSupported ? pluginSkillRoots : []),
+            ];
             const key = roots.join("\n");
             if (key === sentSkillRoots) return;
             yield* client
@@ -2519,13 +2535,21 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           );
           pluginCopiesByThread.set(mcpSession.threadId, {
             ids: views.map((view) => view.plugin.id),
-            roots: views.flatMap((view) => [
-              ...view.plugin.skills.map((skill) =>
-                pathService.dirname(pathService.join(view.dir, ...skill.dir.split("/"))),
-              ),
-              // Commands become skills under the copy's `skills/`.
-              ...(view.plugin.commands.length > 0 ? [pathService.join(view.dir, "skills")] : []),
-            ]),
+            // Codex scans a root recursively: a skill at the plugin's root makes the copy itself the
+            // root, as its parent would hold every other copy of the plugin.
+            roots: views.flatMap((view) =>
+              view.plugin.skills.some((skill) => skill.dir === "")
+                ? [view.dir]
+                : [
+                    ...view.plugin.skills.map((skill) =>
+                      pathService.dirname(pathService.join(view.dir, ...skill.dir.split("/"))),
+                    ),
+                    // Commands become skills under the copy's `skills/`.
+                    ...(view.plugin.commands.length > 0
+                      ? [pathService.join(view.dir, "skills")]
+                      : []),
+                  ],
+            ),
           });
           yield* sendSkillRoots;
         });
@@ -4709,11 +4733,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             | ProviderAdapter.ProviderAdapterV2TurnInput
             | ProviderAdapter.ProviderAdapterV2SteerInput,
             "message"
-          >,
+          > & { readonly inlineContextLength?: number | undefined },
         ) {
           const inputItems: Array<CodexSchema.V2TurnStartParams__UserInput> = [];
+          // Mentions in inline handoff context are history, not this turn's skill.
+          const contextLength = turnInput.inlineContextLength ?? 0;
+          const raw = turnInput.message.text;
           const text = yield* providerMessageTextWithAttachmentPaths({
-            text: codexSkillMentionText(turnInput.message.text),
+            text: `${raw.slice(0, contextLength)}${codexSkillMentionText(raw.slice(contextLength))}`,
             attachments: turnInput.message.attachments,
             resolveExtractedTextPath,
             resolveAttachmentPath: (attachment) =>
@@ -8878,6 +8905,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   : Effect.void,
               ),
             );
+            // Codex took the keyed context with the turn.
+            if (
+              turnStartParams.additionalContext !== undefined &&
+              turnInput.appContextDelivered !== undefined
+            ) {
+              yield* turnInput.appContextDelivered;
+            }
             const previousTurn =
               previousTurns.get(started.turn.id) ??
               (yield* Ref.get(activeTurns)).get(started.turn.id);
@@ -9568,6 +9602,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     : Effect.void,
                 ),
               );
+              if (hasContext && turnInput.appContextDelivered !== undefined) {
+                yield* turnInput.appContextDelivered;
+              }
             },
             (effect, turnInput) =>
               effect.pipe(

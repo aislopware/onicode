@@ -29,8 +29,10 @@ import {
   MEMORY_NAME_PATTERN,
   memoryNameFromText,
   singleLine,
+  STOP_WORDS,
   stripInvisible,
 } from "@onicode/shared/memoryText";
+import { hasCjkWord } from "@onicode/shared/paletteSearch";
 import { resolveProjectSettings } from "@onicode/shared/projectSettings";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -90,6 +92,7 @@ export const memoryWriteRefusal = (
   agent: MemoryAgent,
   consolidationTaskId: ScheduledTaskId | undefined,
   consolidationTaskIds: ReadonlyArray<ScheduledTaskId> = [],
+  scope: MemoryScopeId = GLOBAL_SCOPE,
 ): string | undefined => {
   if (agent.threadId === undefined) {
     return "Only an agent in an Onicode thread can save memory; outside agents can read and search it.";
@@ -104,9 +107,12 @@ export const memoryWriteRefusal = (
     return "Workflow runs cannot change memory: nobody reviews what they would save.";
   }
   if (agent.scheduledTaskId !== undefined && agent.scheduledTaskId !== consolidationTaskId) {
-    return consolidationTaskIds.includes(agent.scheduledTaskId)
-      ? "A memory consolidation run changes only its own repository's notes; leave global notes as they are."
-      : "Scheduled runs cannot change memory: nobody reviews what they would save. Only the repository's memory consolidation task can.";
+    if (consolidationTaskIds.includes(agent.scheduledTaskId)) {
+      return scope === GLOBAL_SCOPE
+        ? "A memory consolidation run changes only its own repository's notes; leave global notes as they are."
+        : "This memory consolidation run is not this repository's task, so it cannot change these notes.";
+    }
+    return "Scheduled runs cannot change memory: nobody reviews what they would save. Only the repository's memory consolidation task can.";
   }
   return undefined;
 };
@@ -154,66 +160,27 @@ const unconfirmed = (note: MemoryNote): MemoryNote => {
   return rest;
 };
 
-// Function words a question carries; tokens under 3 characters are dropped anyway.
-const STOP_WORDS: ReadonlySet<string> = new Set([
-  "about",
-  "all",
-  "also",
-  "and",
-  "any",
-  "are",
-  "but",
-  "can",
-  "could",
-  "did",
-  "does",
-  "for",
-  "from",
-  "had",
-  "has",
-  "have",
-  "how",
-  "into",
-  "its",
-  "not",
-  "our",
-  "should",
-  "that",
-  "the",
-  "their",
-  "them",
-  "then",
-  "there",
-  "these",
-  "they",
-  "this",
-  "use",
-  "was",
-  "were",
-  "what",
-  "when",
-  "where",
-  "which",
-  "who",
-  "why",
-  "will",
-  "with",
-  "would",
-  "you",
-  "your",
-]);
-
+// NFC after dropping accents puts Hangul back together, so a syllable is one character.
 const foldedWords = (text: string) =>
   text
     .normalize("NFKD")
     .replace(/\p{M}/gu, "")
+    .normalize("NFC")
     .toLowerCase()
     .split(/[^\p{L}\p{N}]+/u)
     .filter((word) => word.length > 0);
 
-/** The words a note search looks for: 3 or more characters, function words left out. */
+/**
+ * The words a note search looks for: 3 or more characters, or 2 holding a Chinese, Japanese or
+ * Korean character, function words left out.
+ */
 export const noteSearchTokens = (query: string) => [
-  ...new Set(foldedWords(query).filter((word) => word.length >= 3 && !STOP_WORDS.has(word))),
+  ...new Set(
+    foldedWords(query).filter((word) => {
+      const length = Array.from(word).length;
+      return (length >= 3 || (length === 2 && hasCjkWord(word))) && !STOP_WORDS.has(word);
+    }),
+  ),
 ];
 
 const sharedPrefix = (left: string, right: string) => {
@@ -231,8 +198,21 @@ const wordMatches = (token: string, word: string) =>
     word.length >= 4 &&
     sharedPrefix(token, word) >= Math.max(4, Math.min(token.length, word.length) - 2));
 
-const holds = (words: ReadonlySet<string>, token: string) => {
-  for (const word of words) {
+interface NoteField {
+  readonly words: ReadonlySet<string>;
+  readonly text: string;
+}
+
+const noteField = (text: string): NoteField => {
+  const words = foldedWords(text);
+  return { words: new Set(words), text: words.join(" ") };
+};
+
+// Chinese and Japanese write no spaces and Korean attaches particles, so a CJK token is
+// looked for anywhere in the field.
+const holds = (field: NoteField, token: string) => {
+  if (hasCjkWord(token)) return field.text.includes(token);
+  for (const word of field.words) {
     if (wordMatches(token, word)) return true;
   }
   return false;
@@ -247,9 +227,9 @@ export const scoreNote = (
   tokens: ReadonlyArray<string>,
 ): number => {
   if (tokens.length === 0) return 0;
-  const head = new Set(foldedWords(`${note.name} ${note.title}`));
-  const description = new Set(foldedWords(note.description));
-  const body = new Set(foldedWords(note.body));
+  const head = noteField(`${note.name} ${note.title}`);
+  const description = noteField(note.description);
+  const body = noteField(note.body);
   let score = 0;
   let matched = 0;
   for (const token of tokens) {
@@ -258,6 +238,20 @@ export const scoreNote = (
     score += hit;
   }
   return matched === 0 ? 0 : score + matched * 4;
+};
+
+/**
+ * A file name for a note saved in Settings, which asks only for a title: its slug, or one made
+ * from a hash of the title when it has no Latin letters or digits.
+ */
+const settingsNoteName = (title: string): string => {
+  const slug = memoryNameFromText(title);
+  if (slug !== undefined) return isReservedNoteName(slug) ? `${slug}-note` : slug;
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < title.length; index += 1) {
+    hash = Math.imul(hash ^ title.charCodeAt(index), 0x01000193) >>> 0;
+  }
+  return `note-${hash.toString(16).padStart(8, "0")}`;
 };
 
 /** `text` cut to `max` UTF-16 units without splitting a surrogate pair. */
@@ -560,12 +554,19 @@ export const make = Effect.gen(function* () {
     if (root === undefined || key === undefined || found.scope === found.localScope) {
       return lastKnownScope(found, config);
     }
-    const known = config.roots?.[root];
-    if (known === undefined || known.key !== key || known.label !== found.label) {
+    // A root behind a symlink resolves to the link itself once its target is gone, as when a
+    // volume is unmounted; the repository is kept under both.
+    const roots = [...new Set([root, `local:${path.resolve(found.workspaceRoot)}`])];
+    const stale = roots.some((entry) => {
+      const known = config.roots?.[entry];
+      return known === undefined || known.key !== key || known.label !== found.label;
+    });
+    if (stale) {
+      const known = { key, label: found.label };
       yield* store
         .updateConfig((current) => ({
           ...current,
-          roots: { ...current.roots, [root]: { key, label: found.label } },
+          roots: { ...current.roots, ...Object.fromEntries(roots.map((alias) => [alias, known])) },
         }))
         .pipe(
           Effect.catch((error) =>
@@ -583,9 +584,19 @@ export const make = Effect.gen(function* () {
     // Its repository is unknown: create and import nothing into a scope that may not be its own.
     if (resolved.unresolved === true) return resolved;
     if (resolved.localScope !== resolved.scope) {
-      yield* store
+      const displaced = yield* store
         .rekey(resolved.localScope, { scope: resolved.scope, label: resolved.label })
         .pipe(Effect.mapError(storeFailure));
+      const tasks = yield* scheduledTaskService;
+      if (displaced !== undefined && Option.isSome(tasks)) {
+        yield* tasks.value
+          .delete({ id: displaced })
+          .pipe(
+            Effect.catch((error) =>
+              Effect.logError("memory could not delete a replaced consolidation task", { error }),
+            ),
+          );
+      }
     }
     yield* store
       .ensureScope({ scope: resolved.scope, label: resolved.label })
@@ -636,9 +647,11 @@ export const make = Effect.gen(function* () {
         Effect.map((note) => note !== undefined),
         Effect.mapError(storeFailure),
       );
-    if (resolved.unresolved !== true && (yield* has(resolved.scope))) return resolved.scope;
+    // Its project's notes come first, so with them unknown the name cannot be placed.
+    const scope = yield* writableScope(resolved);
+    if (yield* has(scope)) return scope;
     if (yield* has(GLOBAL_SCOPE)) return GLOBAL_SCOPE;
-    return yield* writableScope(resolved);
+    return scope;
   });
 
   /** A scope lookup that degrades to none, logging a store failure. */
@@ -719,7 +732,7 @@ export const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const tasks = yield* consolidationTasks(scope);
         const consolidation = tasks.own;
-        const refusal = memoryWriteRefusal(agent, consolidation, tasks.all);
+        const refusal = memoryWriteRefusal(agent, consolidation, tasks.all, scope);
         if (refusal !== undefined) return yield* refused(refusal);
         const turnKey = agent.turnKey;
         if (turnKey === undefined) return yield* change;
@@ -742,7 +755,20 @@ export const make = Effect.gen(function* () {
   const recordWrite = (agent: MemoryAgent, ref: MemoryWriteRef, saved = true) => {
     if (agent.execId === undefined || !saved) return;
     const writes = execWrites.get(agent.execId) ?? [];
-    writes.push(ref);
+    const index = writes.findIndex((write) => write.scope === ref.scope && write.name === ref.name);
+    const first = writes[index];
+    if (first === undefined) {
+      writes.push(ref);
+    } else {
+      // One Undo per note returns it to its state before the script: the first write's revision,
+      // checked against the last write's time.
+      const { revisionId: _later, ...latest } = ref;
+      writes[index] = {
+        ...latest,
+        created: first.created,
+        ...(first.revisionId === undefined ? {} : { revisionId: first.revisionId }),
+      };
+    }
     execWrites.set(agent.execId, writes);
     if (execWrites.size > 256) {
       const oldest = execWrites.keys().next().value;
@@ -1017,6 +1043,8 @@ export const make = Effect.gen(function* () {
     for (const entry of stored) byScope.set(entry.scope, { label: entry.label, projects: [] });
     for (const project of projectScopes) {
       const current = byScope.get(project.scope);
+      // A missing folder's guessed `local:` scope gets no empty section to save into.
+      if (current === undefined && project.unresolved === true) continue;
       if (current === undefined) {
         byScope.set(project.scope, { label: project.label, projects: [project] });
       } else {
@@ -1078,7 +1106,7 @@ export const make = Effect.gen(function* () {
       return yield* serialized(input.scope)(
         Effect.gen(function* () {
           const text = yield* screen(input);
-          const name = yield* validName(input.name ?? memoryNameFromText(text.title) ?? "");
+          const name = yield* validName(input.name ?? settingsNoteName(text.title));
           const current = yield* store.read(input.scope, name).pipe(Effect.mapError(storeFailure));
           if (input.name === undefined && current !== undefined) {
             return yield* new MemoryError({
@@ -1123,9 +1151,9 @@ export const make = Effect.gen(function* () {
 
   const remove = Effect.fn("MemoryService.remove")(
     function* (input: MemoryNoteRef) {
-      const revisionId = yield* store
-        .remove(input.scope, input.name)
-        .pipe(Effect.mapError(storeFailure));
+      const revisionId = yield* serialized(input.scope)(
+        store.remove(input.scope, input.name).pipe(Effect.mapError(storeFailure)),
+      );
       if (revisionId === undefined) return yield* notFound(input.name);
       return { ...input, revisionId } satisfies MemoryMutationResult;
     },
@@ -1188,7 +1216,9 @@ export const make = Effect.gen(function* () {
 
   const purge = Effect.fn("MemoryService.purge")(
     function* (input: MemoryNoteRef) {
-      yield* store.purge(input.scope, input.name).pipe(Effect.mapError(storeFailure));
+      yield* serialized(input.scope)(
+        store.purge(input.scope, input.name).pipe(Effect.mapError(storeFailure)),
+      );
       return { ...input } satisfies MemoryMutationResult;
     },
     measured("purge", "user"),
@@ -1248,7 +1278,9 @@ export const make = Effect.gen(function* () {
                         ? "not_found"
                         : error.reason === "conflict"
                           ? "conflict"
-                          : "unavailable",
+                          : error.reason === "too_large"
+                            ? "invalid"
+                            : "unavailable",
                     message: error.message,
                   }),
               ),
@@ -1290,52 +1322,63 @@ export const make = Effect.gen(function* () {
     const resolved = yield* projectScope(input.projectId);
     const key = repoKeyOf(resolved.scope);
     if (key === undefined) return yield* invalid("Consolidation runs per repository.");
-    const current = (yield* store.config.pipe(Effect.mapError(storeFailure))).consolidation?.[key];
-    if (!input.enabled) {
-      if (current !== undefined) {
-        yield* tasks.delete({ id: current }).pipe(Effect.catch(() => Effect.void));
-      }
-      yield* store
-        .updateConfig((config) => {
-          const { [key]: _removed, ...rest } = config.consolidation ?? {};
-          return { ...config, consolidation: rest };
-        })
-        .pipe(Effect.mapError(storeFailure));
-      return {
-        scope: resolved.scope,
-        scheduledTaskId: null,
-      } satisfies MemorySetConsolidationResult;
-    }
-    const modelSelection = input.modelSelection ?? (yield* defaultModelSelection(input.projectId));
-    if (modelSelection === null) {
-      return yield* invalid("Pick a default model in Settings first; consolidation runs on it.");
-    }
-    const saved = yield* tasks
-      .upsert({
-        ...(current === undefined ? {} : { id: current }),
-        title: MEMORY_CONSOLIDATION_TITLE,
-        prompt: MEMORY_CONSOLIDATION_PROMPT,
-        enabled: true,
-        schedule: { type: "fixed_time", timeOfDay: "04:00" },
-        projectId: input.projectId,
-        threadMode: "new_thread",
-        workspaceStrategy: { type: "root" },
-        modelSelection,
-        runtimeMode: "auto",
-        interactionMode: "default",
-        createdBy: "user",
-      })
-      .pipe(Effect.mapError((error) => unavailable(error.message)));
-    yield* store
-      .updateConfig((config) => ({
-        ...config,
-        consolidation: { ...config.consolidation, [key]: saved.task.id },
-      }))
-      .pipe(Effect.mapError(storeFailure));
-    return {
-      scope: resolved.scope,
-      scheduledTaskId: saved.task.id,
-    } satisfies MemorySetConsolidationResult;
+    if (input.enabled) yield* writableScope(resolved);
+    // Two clients turning it on at once must not schedule two tasks.
+    return yield* serialized(resolved.scope)(
+      Effect.gen(function* () {
+        const current = (yield* store.config.pipe(Effect.mapError(storeFailure))).consolidation?.[
+          key
+        ];
+        if (!input.enabled) {
+          if (current !== undefined) {
+            yield* tasks.delete({ id: current }).pipe(Effect.catch(() => Effect.void));
+          }
+          yield* store
+            .updateConfig((config) => {
+              const { [key]: _removed, ...rest } = config.consolidation ?? {};
+              return { ...config, consolidation: rest };
+            })
+            .pipe(Effect.mapError(storeFailure));
+          return {
+            scope: resolved.scope,
+            scheduledTaskId: null,
+          } satisfies MemorySetConsolidationResult;
+        }
+        const modelSelection =
+          input.modelSelection ?? (yield* defaultModelSelection(input.projectId));
+        if (modelSelection === null) {
+          return yield* invalid(
+            "Pick a default model in Settings first; consolidation runs on it.",
+          );
+        }
+        const saved = yield* tasks
+          .upsert({
+            ...(current === undefined ? {} : { id: current }),
+            title: MEMORY_CONSOLIDATION_TITLE,
+            prompt: MEMORY_CONSOLIDATION_PROMPT,
+            enabled: true,
+            schedule: { type: "fixed_time", timeOfDay: "04:00" },
+            projectId: input.projectId,
+            threadMode: "new_thread",
+            workspaceStrategy: { type: "root" },
+            modelSelection,
+            runtimeMode: "auto",
+            interactionMode: "default",
+            createdBy: "user",
+          })
+          .pipe(Effect.mapError((error) => unavailable(error.message)));
+        yield* store
+          .updateConfig((config) => ({
+            ...config,
+            consolidation: { ...config.consolidation, [key]: saved.task.id },
+          }))
+          .pipe(Effect.mapError(storeFailure));
+        return {
+          scope: resolved.scope,
+          scheduledTaskId: saved.task.id,
+        } satisfies MemorySetConsolidationResult;
+      }),
+    );
   });
 
   return MemoryService.of({

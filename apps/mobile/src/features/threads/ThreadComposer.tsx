@@ -510,6 +510,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     undefined,
     props.selectedThread.projectId,
   );
+  const serverSettings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
   const composerMenu = useComposerCommandMenu({
     projects,
     draftMessage: draftMessage,
@@ -543,6 +544,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     providerSessionViews: sessionViews,
     ...(onProviderSessionView === undefined ? {} : { onProviderSessionView }),
     ...(canManageInstructions ? { onOpenInstructions: openInstructions } : {}),
+    ...(serverSettings == null
+      ? {}
+      : {
+          skillSwitches: {
+            settings: serverSettings,
+            projectId: props.selectedThread.projectId,
+            toolOverrides: props.selectedThread.source.toolOverrides,
+          },
+        }),
   });
   const voiceInput = useVoiceInputController({
     ownerKey: composerDraftKey,

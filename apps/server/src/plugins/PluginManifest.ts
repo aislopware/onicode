@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
+import { parseSkillFrontmatter } from "../skills/skillTree.ts";
 import type { PluginTreeFile } from "./PluginTree.ts";
 
 export const AGENT_PLUGINS_SCHEMA_1_0 =
@@ -85,25 +86,6 @@ export function pluginRelativePath(value: string): string | undefined {
     parts.push(part);
   }
   return parts.join("/");
-}
-
-/** `name` and `description` from a Markdown file's leading YAML block. */
-export function markdownFrontmatter(markdown: string): {
-  readonly name?: string;
-  readonly description?: string;
-} {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(markdown);
-  if (match === null) return {};
-  const fields: Record<string, string> = {};
-  for (const line of match[1]!.split(/\r?\n/)) {
-    const field = /^([A-Za-z_-]+):\s*(.*)$/.exec(line);
-    if (field === null) continue;
-    fields[field[1]!] = field[2]!.trim().replace(/^(["'])(.*)\1$/, "$2");
-  }
-  return {
-    ...(fields.name ? { name: fields.name } : {}),
-    ...(fields.description ? { description: fields.description } : {}),
-  };
 }
 
 const parseJson = (text: string): unknown => {
@@ -348,7 +330,7 @@ export const analyzePlugin = Effect.fn("PluginManifest.analyze")(function* (inpu
     ];
     for (const dir of [...direct, ...children]) {
       const text = yield* read(inDir(dir, "SKILL.md"));
-      const front = markdownFrontmatter(text ?? "");
+      const front = parseSkillFrontmatter(text ?? "");
       const skillName = front.name ?? (dir === "" ? name : dir.split("/").at(-1)!);
       if (!skillDirs.some((entry) => entry.dir === dir)) skillDirs.push({ name: skillName, dir });
     }
@@ -386,7 +368,7 @@ export const analyzePlugin = Effect.fn("PluginManifest.analyze")(function* (inpu
         ? replaced(manifest.agents, defaults.agents, "agents")
         : [];
   for (const { file } of markdownUnder(agentRoots)) {
-    const front = markdownFrontmatter((yield* read(file)) ?? "");
+    const front = parseSkillFrontmatter((yield* read(file)) ?? "");
     agentNames.push(front.name ?? file.split("/").at(-1)!.replace(/\.md$/, ""));
   }
 

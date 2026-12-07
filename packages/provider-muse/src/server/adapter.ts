@@ -2233,7 +2233,11 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
               (root) => museCanonicalPath(root).pipe(Effect.flatMap(museWorkspaceRoot)),
             );
             const notesKey = nativeSessionId ?? turnInput.providerThread.id;
-            const notes = appNotes.take(notesKey, turnInput.appContext);
+            const notes = appNotes.take(
+              notesKey,
+              turnInput.appContext,
+              turnInput.appContextDelivered,
+            );
             const mcpSession = yield* mcpSessions.read(turnInput.threadId);
             const device = hasDeviceAccess(mcpSession?.capabilities);
             const delivered = orchestrationDelivered.get(notesKey);
@@ -2272,6 +2276,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
               nativeId,
             ).pipe(Effect.flatMap((value) => decode(MuseTurnStartResult, value)));
             notes.commit();
+            yield* notes.delivered;
             if (orchestration !== undefined) orchestrationDelivered.set(notesKey, device);
             if (result.turnId !== nativeId) {
               yield* eventPermit.withPermits(1)(

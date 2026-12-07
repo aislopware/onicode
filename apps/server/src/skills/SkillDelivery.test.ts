@@ -115,6 +115,26 @@ it.layer(NodeServices.layer)("SkillDelivery", (it) => {
     ),
   );
 
+  it.effect("gives Codex a root of the listed skills only, not their folders' siblings", () =>
+    withDelivery((delivery) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const home = path.dirname(delivery.storeRoot);
+        const deploy = yield* skillIn(home, "deploy");
+        // Switched off in its provider's settings: never linked, though it sits beside deploy.
+        yield* skillIn(home, "blocked");
+        const root = yield* delivery.codex([deploy]);
+        assert.deepStrictEqual(yield* fs.readDirectory(root!), ["deploy"]);
+        assert.include(
+          yield* fs.readFileString(path.join(root!, "deploy", "SKILL.md")),
+          "name: deploy",
+        );
+        assert.isUndefined(yield* delivery.codex([]));
+      }),
+    ),
+  );
+
   it.effect(
     "reads the user's listing budget from Claude's settings, highest precedence first",
     () =>

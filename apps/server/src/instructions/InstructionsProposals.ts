@@ -240,21 +240,26 @@ const make = Effect.gen(function* () {
         ),
       );
     // The card waited up to an hour: another approval or a Settings edit may have saved since.
-    const saved =
-      (yield* save(proposed, current.updatedAt)) ??
-      (yield* Effect.gen(function* () {
-        const entry = yield* readScope(input.scope);
-        if (entry === undefined) return undefined;
-        if (entry.text === proposed) {
-          return {
-            status: "approved" as const,
-            bytes: entry.bytes,
-            oversized: entry.bytes > INSTRUCTIONS_WARN_BYTES,
-          };
-        }
-        const text = rebasedText({ before: current.text, proposed, latest: entry.text });
-        return text === undefined ? undefined : yield* save(text, entry.updatedAt);
-      }));
+    const saved = yield* Effect.gen(function* () {
+      const first = yield* save(proposed, current.updatedAt);
+      if (first !== undefined) return first;
+      const entry = yield* readScope(input.scope);
+      if (entry === undefined) return undefined;
+      if (entry.text === proposed) {
+        return {
+          status: "approved" as const,
+          bytes: entry.bytes,
+          oversized: entry.bytes > INSTRUCTIONS_WARN_BYTES,
+        };
+      }
+      const text = rebasedText({ before: current.text, proposed, latest: entry.text });
+      return text === undefined ? undefined : yield* save(text, entry.updatedAt);
+    }).pipe(
+      // Too long to save: the card must not read as saved either.
+      Effect.tapError((error) =>
+        error.reason === "too_large" ? cards.withdrawApproval(confirmation) : Effect.void,
+      ),
+    );
     if (saved !== undefined) {
       yield* counted("approved");
       return saved;

@@ -32,7 +32,7 @@ export interface InstructionsDeliveryRecord {
 export interface InstructionsDeliveryFacts extends InstructionsDeliveryRecord {
   /** False when the delivering run is gone, was rolled back, or never reached its provider. */
   readonly runStands: boolean;
-  /** A compaction ran in the delivering run or a later one. */
+  /** A compaction that did not restate the block ran in the delivering run or a later one. */
   readonly compacted: boolean;
   /** A later fresh-context run (`/clear`) started. */
   readonly cleared: boolean;
@@ -165,6 +165,8 @@ const make = Effect.gen(function* () {
             WHERE later.thread_id = d.thread_id
               AND later.ordinal >= r.ordinal
               AND (item.provider_thread_id IS NULL OR item.provider_thread_id = d.provider_thread_id)
+              -- The provider put the block back into the compacted conversation itself.
+              AND COALESCE(json_extract(item.payload_json, '$.instructionsRestated'), 0) <> 1
           ) AS compacted,
           EXISTS (
             SELECT 1

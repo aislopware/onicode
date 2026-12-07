@@ -50,7 +50,7 @@ const Target = {
 const SkillsListTool = Tool.make("oni_skills_list", {
   ...shared,
   description:
-    "List the skills agents here get: `onicode` (installed in Onicode's store), `native` (in a provider's folder, delivered to the others) or `mcp`. `enabled`: the thread's switch; `settingsEnabled`: environment or project.",
+    "List the skills agents here get: `onicode` (installed in Onicode's store), `native` (in a provider's folder) or `mcp`. `providers`: who lists each, `delivered` when Onicode hands it over; providers other than Claude, Codex and Antigravity get a skill only inline, when the user types `$name`. `enabled`: the thread's switch; `settingsEnabled`: environment or project.",
   parameters: Schema.Struct(Target),
   success: SkillsList,
 })
@@ -89,7 +89,7 @@ const SkillSearchTool = Tool.make("oni_skill_search", {
 const SkillInstallTool = Tool.make("oni_skill_install", {
   ...shared,
   description:
-    "Install skills for every provider. First call with `source` (git URL, `owner/repo`, `owner/repo@skill` or an absolute folder) for a preview and `token`; show it to the user, then call with `confirm: <token>`, optionally `skills` to keep and `rename` (name → folder) for a taken name.",
+    "Install skills into Onicode's store, which hands them to providers as `oni_skills_list` shows. First call with `source` (git URL, `owner/repo`, `owner/repo@skill` or an absolute folder) for a preview and `token`; show it to the user, then call with `confirm: <token>`, optionally `skills` to keep and `rename` (name → folder) for a taken name.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     source: Schema.optional(TrimmedNonEmptyString),

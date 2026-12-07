@@ -622,21 +622,37 @@ export const layerWithOptions = (
         return withOnicodeSkills(tools, stored, linkedNativeSkills(providers, cwd));
       });
       /** A provider Onicode can't hand skill folders to gets a mentioned skill's instructions inline. */
-      const withSkillInstructions = Effect.fn("ProviderSessionManagerV2.withSkillInstructions")(
-        function* (driver: string, input: ProviderAdapter.ProviderAdapterV2TurnInput) {
+      const skillInstructionsText = Effect.fn("ProviderSessionManagerV2.withSkillInstructions")(
+        function* (
+          driver: string,
+          input: Pick<ProviderAdapter.ProviderAdapterV2TurnInput, "threadId" | "message"> & {
+            readonly inlineContextLength?: number | undefined;
+          },
+        ) {
           const skills = (yield* mcpSessions.read(input.threadId))?.tools?.onicodeSkills ?? [];
           // Mentions in inline handoff context are history, not this turn's skill.
           const contextLength = input.inlineContextLength ?? 0;
-          const text = `${input.message.text.slice(0, contextLength)}${yield* expandSkillMentions(
+          return `${input.message.text.slice(0, contextLength)}${yield* expandSkillMentions(
             input.message.text.slice(contextLength),
             skills,
             driver,
           ).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem))}`;
-          return text === input.message.text
-            ? input
-            : { ...input, message: { ...input.message, text } };
         },
       );
+      /** Turns and steers alike: a skill named in a steer must not arrive as a bare `$name`. */
+      const withSkillInstructions = <
+        I extends Pick<ProviderAdapter.ProviderAdapterV2TurnInput, "threadId" | "message"> & {
+          readonly inlineContextLength?: number | undefined;
+        },
+      >(
+        driver: string,
+        input: I,
+      ) =>
+        skillInstructionsText(driver, input).pipe(
+          Effect.map((text): I =>
+            text === input.message.text ? input : { ...input, message: { ...input.message, text } },
+          ),
+        );
       const withEnvironmentReferences = Effect.fn(
         "ProviderSessionManagerV2.withEnvironmentReferences",
       )(function* (threadId: ThreadId, tools: McpProviderSessionTools) {
@@ -3641,7 +3657,8 @@ export const layerWithOptions = (
               }),
           steerTurn: (input) =>
             observeActivity(providerSessionId, touchActivity(providerSessionId)).pipe(
-              Effect.andThen(runtime.steerTurn(input).pipe(turnMetrics("steer"))),
+              Effect.andThen(withSkillInstructions(runtime.driver, input)),
+              Effect.flatMap((steer) => runtime.steerTurn(steer).pipe(turnMetrics("steer"))),
             ),
           // A provider starved of memory can stop answering, so no caller may wait on it unbounded.
           interruptTurn: (input) =>

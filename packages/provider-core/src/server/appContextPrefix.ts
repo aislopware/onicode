@@ -1,3 +1,5 @@
+import * as Effect from "effect/Effect";
+
 import { type ExternalContextEntry, renderExternalContextBlocks } from "./externalContext.ts";
 import type { ProviderAdapterV2TurnInput } from "./ProviderAdapter.ts";
 
@@ -17,10 +19,20 @@ interface IndexLine {
 const indexLines = (text: string): ReadonlyArray<IndexLine> => {
   const lines: Array<IndexLine> = [];
   let heading = "";
+  let listed = false;
   for (const line of text.split("\n")) {
-    if (line.trim() === "") continue;
-    if (line.startsWith("#")) heading = line;
-    else lines.push({ heading, line });
+    if (line.trim() === "") {
+      // A blank line after a section's lines ends it: the index's closing count is in no section.
+      if (listed) heading = "";
+      continue;
+    }
+    if (line.startsWith("#")) {
+      heading = line;
+      listed = false;
+    } else {
+      lines.push({ heading, line });
+      listed = true;
+    }
   }
   return lines;
 };
@@ -92,12 +104,17 @@ export const appContextToSend = (
 /**
  * App notes for providers that take no keyed context: each native thread gets a note's text once,
  * and again when it changes (only the changed lines for notes that opt in), at the start of its next
- * prompt. `commit` records the notes as seen once the provider accepted that prompt.
+ * prompt. `commit` records the notes as seen once the provider accepted that prompt, and
+ * `delivered` is the turn's `appContextDelivered` when that prompt carried any.
  */
 export const makeAppContextPrefix = () => {
   const sent = new Map<string, Map<string, string>>();
   return {
-    take: (nativeThreadId: string, appContext: AppContext) => {
+    take: (
+      nativeThreadId: string,
+      appContext: AppContext,
+      appContextDelivered?: ProviderAdapterV2TurnInput["appContextDelivered"],
+    ) => {
       const seen = sent.get(nativeThreadId);
       const unsent = (appContext ?? []).flatMap((entry) => {
         const send = appContextToSend(entry, seen?.get(entry.key));
@@ -108,6 +125,10 @@ export const makeAppContextPrefix = () => {
           unsent.length === 0
             ? ""
             : `${renderExternalContextBlocks(unsent.map(({ send }) => send)).join("\n\n")}\n\n`,
+        delivered:
+          unsent.length === 0 || appContextDelivered === undefined
+            ? Effect.void
+            : appContextDelivered,
         commit: () => {
           if (unsent.length === 0) return;
           const next = new Map(seen);

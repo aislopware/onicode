@@ -315,6 +315,7 @@ import {
   subagentThreadTitle,
 } from "@onicode/provider-core/server/subagentProjection";
 import { sessionPluginViews } from "../../plugins/PluginViews.ts";
+import { isSkillDisabled } from "@onicode/shared/agentTools";
 
 export const CLAUDE_PROVIDER = ProviderDriverKind.make("claudeAgent");
 /** The query exited before the turn attached, so the prompt was never offered. */
@@ -6097,6 +6098,8 @@ interface ActiveClaudeTurnContext {
   appContextSentKeys?: ReadonlySet<string> | undefined;
   // The steer whose note stands for each key, if a steer sent it.
   appContextWriters?: ReadonlyMap<string, string> | undefined;
+  // Each offer's `appContextDelivered` by its prompt uuid, run if the turn completes with it.
+  appContextAcks?: Map<string, Effect.Effect<void>> | undefined;
   promptStarted: boolean;
   nativeWakeStarted: boolean;
   gatedFramesBeforeEcho: number;
@@ -6933,24 +6936,33 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
     listingFractionReads.set(cwd ?? "", { at: now, fraction });
     return fraction;
   });
-  const userInvocableSkills = (cwd: string | null, threadId?: ThreadId) =>
-    discoverClaudeSkillTargets(
-      adapterOptions.settings,
-      cwd ?? undefined,
-      adapterOptions.environment,
-      deliveredSkillRoots(threadId === undefined ? undefined : deliveredSkillDirs.get(threadId)),
-    ).pipe(
-      Effect.map(
-        (skills) =>
-          new Map(
-            skills
-              .filter((skill) => skill.enabled && skill.userInvocable !== false)
-              .map((skill) => [skill.name, skill]),
-          ),
-      ),
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(Path.Path, path),
-    );
+  /** The skills a `$name` may dispatch, plugin copies included; switched-off ones never. */
+  const userInvocableSkills = Effect.fn("ClaudeAdapterV2.userInvocableSkills")(
+    function* (cwd: string | null, threadId?: ThreadId) {
+      const tools = threadId === undefined ? undefined : (yield* mcpSessions.read(threadId))?.tools;
+      const pluginViews = (yield* sessionPluginViews(tools, "claude")).map((view) => view.dir);
+      const skills = yield* discoverClaudeSkillTargets(
+        adapterOptions.settings,
+        cwd ?? undefined,
+        adapterOptions.environment,
+        deliveredSkillRoots(threadId === undefined ? undefined : deliveredSkillDirs.get(threadId)),
+        pluginViews,
+      );
+      const disabled = tools?.disabledSkills ?? [];
+      return new Map(
+        skills
+          .filter(
+            (skill) =>
+              skill.enabled &&
+              skill.userInvocable !== false &&
+              !isSkillDisabled(disabled, skill.name),
+          )
+          .map((skill) => [skill.name, skill]),
+      );
+    },
+    Effect.provideService(FileSystem.FileSystem, fileSystem),
+    Effect.provideService(Path.Path, path),
+  );
   // The skills each running turn loaded at its start, so promotion can check a message without disk I/O.
   const runningTurnSkills = new Map<
     string,
@@ -7173,27 +7185,38 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
         };
         // What the prompt carries for `unseenClaudeAppContext`'s notes; the ledger records them whole.
+        // A delta goes only against the delivered copy: an offer still in flight may be dropped.
         const appContextToOffer = (
           unsent: ClaudeAppContext,
           seen: ReadonlyMap<string, string> | undefined,
+          delivered: ReadonlyMap<string, string> | undefined,
         ): ClaudeAppContext => {
           const digests = claudeAppContextDigests(unsent);
           return unsent.flatMap((entry) => {
             const digest = digests.get(entry.key);
             if (entry.lineDelta !== true || digest === undefined) return [entry];
-            const seenDigest = seen?.get(entry.key);
-            const lastSent = seenDigest === undefined ? undefined : appContextTexts.get(seenDigest);
-            if (seenDigest !== undefined && lastSent !== undefined) remember(seenDigest, lastSent);
             remember(digest, entry.text);
+            const deliveredDigest = delivered?.get(entry.key);
+            if (seen?.get(entry.key) !== deliveredDigest || deliveredDigest === undefined) {
+              return [entry];
+            }
+            const lastSent = appContextTexts.get(deliveredDigest);
+            if (lastSent !== undefined) remember(deliveredDigest, lastSent);
             const send = appContextToSend(entry, lastSent);
             return send === undefined ? [] : [send];
           });
         };
         // The latest turn's instructions block; a native subagent or a compaction later reads it.
         let standingUserInstructions: string | undefined;
+        // A `/compact` turn's own compaction gets no block: no work follows it in that turn, and the
+        // next turn's prompt carries the current block, not this possibly stale copy.
+        let compactingByCommand = false;
+        const restatedInstructions = () =>
+          compactingByCommand ? undefined : standingUserInstructions;
         // The history lost the notes pending steers sent, so a drop has none to take back.
         const forgetSteerNotes = (context: ActiveClaudeTurnContext) => {
           context.appContextWriters = undefined;
+          context.appContextAcks = undefined;
           for (const steer of context.pendingSteers.values()) {
             steer.appContextSent = undefined;
             steer.appContextBefore = undefined;
@@ -10965,6 +10988,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const dropped = context.pendingSteers.get(droppedUuid);
           if (dropped === undefined || dropped.resending) return;
           context.pendingSteers.delete(droppedUuid);
+          context.appContextAcks?.delete(droppedUuid);
           // The follow-up turn sends the same files and notes again. Only notes this steer still
           // holds go back, and a steer that replaced one now replaced what this steer did.
           const withNote = (
@@ -11096,9 +11120,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const offered = input.context.appContextOffered;
           const sentKeys = input.context.appContextSentKeys;
           const delivered = deliveredAppContext.get(input.context.nativeThreadId);
+          const acks = input.context.appContextAcks;
+          input.context.appContextAcks = undefined;
           if (input.status === "completed") {
             if (offered !== undefined)
               deliveredAppContext.set(input.context.nativeThreadId, offered);
+            yield* Effect.forEach(acks?.values() ?? [], (ack) => ack, { discard: true });
           } else if (sentKeys !== undefined && delivered !== undefined) {
             // A stopped turn's prompt or steers may or may not stay in Claude's history:
             // forget every note they sent so the next turn sends the current value.
@@ -13100,6 +13127,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 ordinal: yield* resolveItemOrdinal(context, nativeItemId),
                 type: "compaction",
                 driver: CLAUDE_PROVIDER,
+                // The SessionStart hook gives the compacted conversation the block back.
+                ...(restatedInstructions() === undefined ? {} : { instructionsRestated: true }),
                 status: "running",
                 title: "Compacting context",
                 startedAt: now,
@@ -15831,7 +15860,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             supportedDialogKinds: ["resume_return"],
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
-            standingUserInstructions: () => standingUserInstructions,
+            standingUserInstructions: restatedInstructions,
             ...(pluginViews.length === 0 ? {} : { pluginViews }),
           });
           yield* FeatureMetrics.sample(
@@ -16160,6 +16189,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             if (turnInput.userInstructions !== undefined) {
               standingUserInstructions = turnInput.userInstructions || undefined;
             }
+            compactingByCommand = claudeCompactsSession(turnInput.message);
             const nativeTurnId = `turn:${turnInput.attemptId}`;
             // Use fresh uuids: native sessions can outlive this database, and Claude skips previously recorded prompts.
             const promptUuid = isClaudeProviderContinuationTurn(turnInput)
@@ -16268,7 +16298,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               turnInput.appContext ?? [],
               seenAppContext,
             );
-            const offeredAppContext = appContextToOffer(unsentAppContext, seenAppContext);
+            const offeredAppContext = appContextToOffer(
+              unsentAppContext,
+              seenAppContext,
+              seenAppContext,
+            );
             let appContextSent = false;
             const userMessage =
               promptUuid === null
@@ -16492,6 +16526,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               pdfReservation.commit();
               if (appContextSent) {
                 recordAppContextOffer(context, unsentAppContext);
+                if (promptUuid !== null && turnInput.appContextDelivered !== undefined) {
+                  (context.appContextAcks ??= new Map()).set(
+                    promptUuid,
+                    turnInput.appContextDelivered,
+                  );
+                }
               }
             };
             const offerUserMessage =
@@ -16915,7 +16955,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             );
             const userMessage = withClaudeAppContext(
               steerMessage,
-              appContextToOffer(unsentAppContext, seenAppContext),
+              appContextToOffer(
+                unsentAppContext,
+                seenAppContext,
+                deliveredAppContext.get(currentTurn.nativeThreadId),
+              ),
               pdfReservation,
             );
             // `offer` may call this twice; a second call must not restore notes compaction cleared.
@@ -16941,6 +16985,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   ...unsentAppContext.map((entry) => [entry.key, steerUuid] as const),
                 ]);
                 recordAppContextOffer(currentTurn, unsentAppContext);
+                if (turnInput.appContextDelivered !== undefined) {
+                  (currentTurn.appContextAcks ??= new Map()).set(
+                    steerUuid,
+                    turnInput.appContextDelivered,
+                  );
+                }
               }
             };
             existing.emittedMessageUuids.add(steerUuid);
@@ -17052,6 +17102,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   currentTurn.appContextWriters = renamed(currentTurn.appContextWriters);
                   for (const other of currentTurn.pendingSteers.values()) {
                     other.appContextFrom = renamed(other.appContextFrom);
+                  }
+                  const ack = currentTurn.appContextAcks?.get(uuid);
+                  if (ack !== undefined) {
+                    currentTurn.appContextAcks?.delete(uuid);
+                    currentTurn.appContextAcks?.set(nowUuid, ack);
                   }
                   yield* Ref.update(steeredTurns, (current) =>
                     new Set(current).add(turnInput.providerTurnId),

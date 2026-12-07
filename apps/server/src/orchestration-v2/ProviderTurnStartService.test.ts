@@ -100,6 +100,7 @@ import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 const noInstructions: Partial<InstructionsService["Service"]> = {
   planDelivery: () => Effect.succeed({ plan: { type: "none" }, standing: "" }),
   prepareTurn: () => Effect.succeed({ resolved: null, mayDeliver: false }),
+  heldDelivery: () => Effect.succeed(undefined),
 };
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";

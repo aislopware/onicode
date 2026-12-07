@@ -534,7 +534,14 @@ export const layer: Layer.Layer<
               ...(input.modelSelection === undefined
                 ? {}
                 : { modelSelection: input.modelSelection }),
-              ...(appContext.length === 0 ? {} : { appContext }),
+              ...(appContext.length === 0
+                ? {}
+                : {
+                    appContext,
+                    appContextDelivered: McpAppModelContext.contextDelivered(input.threadId).pipe(
+                      Effect.provide(yield* Effect.context<never>()),
+                    ),
+                  }),
               ...(message.notification !== undefined || message.delegatedCompletion !== undefined
                 ? { notice: true }
                 : {}),
@@ -559,7 +566,6 @@ export const layer: Layer.Layer<
               },
             })
             .pipe(
-              Effect.tap(() => McpAppModelContext.contextDelivered(input.threadId)),
               Effect.catchTags({
                 ProviderAdapterSteerDeclinedError: (cause) =>
                   Effect.fail(

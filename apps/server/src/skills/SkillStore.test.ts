@@ -134,6 +134,15 @@ it.layer(NodeServices.layer)("SkillStore", (it) => {
           assert.strictEqual(stale.reason, "stale-token");
           yield* fs.remove(path.join(root, "deploy", "notes.md"));
 
+          // A manifest that can't be saved leaves the old copy in place.
+          const manifestPath = path.join(root, ".onicode-skills.json");
+          yield* fs.remove(manifestPath);
+          yield* fs.makeDirectory(path.join(manifestPath, "blocked"), { recursive: true });
+          const unsaved = yield* store.applyUpdate("deploy", check.token!).pipe(Effect.flip);
+          assert.strictEqual(unsaved.reason, "io");
+          assert.include((yield* store.read("deploy")).text, "Version one.");
+          yield* fs.remove(manifestPath, { recursive: true });
+
           yield* store.applyUpdate("deploy", check.token!);
           assert.include((yield* store.read("deploy")).text, "Version two.");
           assert.isTrue((yield* store.checkUpdate("deploy")).upToDate);
@@ -294,6 +303,27 @@ it.layer(NodeServices.layer)("SkillStore", (it) => {
               ["triage", nativeSkill],
             ],
           );
+
+          // A linked skill whose name slugs like a plugin's gets a slug of its own.
+          const banged = path.join(home, ".claude", "skills", "lint-bang");
+          yield* writeSkill(banged, "Lint!", "Native lint steps.");
+          yield* store.linkNative([
+            {
+              name: "Lint!",
+              directory: banged,
+              path: path.join(banged, "SKILL.md"),
+              driver: ProviderDriverKind.make("claudeAgent"),
+              nativeTo: [ProviderDriverKind.make("claudeAgent")],
+            },
+          ]);
+          assert.deepStrictEqual(
+            (yield* store.list).map((skill) => [skill.slug, skill.directory]),
+            [
+              ["lint", otherSkill],
+              ["lint-2", banged],
+            ],
+          );
+          assert.include((yield* store.read("lint-2")).text, "Native lint steps.");
         }),
       );
     }),
@@ -307,14 +337,23 @@ it.layer(NodeServices.layer)("SkillStore", (it) => {
           Effect.gen(function* () {
             const listed = yield* store.list;
             assert.deepStrictEqual(
-              listed.map((skill) => [skill.slug, skill.source._tag]),
-              [["handmade", "local"]],
+              listed.map((skill) => [skill.slug, skill.source._tag, skill.description]),
+              [
+                ["handmade", "local", "handmade helps."],
+                ["lower", "local", "Named in lowercase."],
+              ],
             );
+            assert.include((yield* store.read("lower")).text, "Lowercase body.");
           }),
         (root) =>
           Effect.gen(function* () {
             const fs = yield* FileSystem.FileSystem;
             yield* writeSkill(path.join(root, "handmade"), "handmade");
+            yield* fs.makeDirectory(path.join(root, "lower"));
+            yield* fs.writeFileString(
+              path.join(root, "lower", "skill.md"),
+              "---\nname: lower\ndescription: Named in lowercase.\n---\n\nLowercase body.\n",
+            );
             yield* fs.makeDirectory(path.join(root, "Not A Slug"), { recursive: true });
             yield* fs.writeFileString(path.join(root, ".onicode-skills.json"), "{ not json");
           }),

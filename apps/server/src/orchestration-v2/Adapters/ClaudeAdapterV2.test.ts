@@ -8006,14 +8006,28 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const homePath = yield* fs.makeTempDirectoryScoped({ prefix: "oni-claude-skill-steer-" });
-      const directory = path.join(homePath, "skills", "full-send");
-      yield* fs.makeDirectory(directory, { recursive: true });
-      yield* fs.writeFileString(
-        path.join(directory, "SKILL.md"),
-        "---\nname: full-send\n---\nShip it.\n",
-      );
+      for (const name of ["full-send", "held-back"]) {
+        const directory = path.join(homePath, "skills", name);
+        yield* fs.makeDirectory(directory, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(directory, "SKILL.md"),
+          `---\nname: ${name}\n---\nShip it.\n`,
+        );
+      }
       const harness = yield* makeWakeHarnessWithOptions({
         settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath },
+        mcp: { mcpServerStatus: Effect.succeed([]) },
+      });
+      // A skill the thread switched off is plain text, never dispatched or inlined.
+      yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        environmentId: EnvironmentId.make("environment-claude-skill-steer"),
+        threadId: harness.threadId,
+        providerSessionId: "mcp-session-claude-skill-steer",
+        providerInstanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer secret-claude-token",
+        browserToolsAvailable: false,
+        tools: { servers: [], disabledSkills: ["Held-Back"], fingerprint: "a" },
       });
       const input = makeClaudeTestTurnInput({
         threadId: harness.threadId,
@@ -8049,6 +8063,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         harness.adapter.needsOwnTurn!({ text, providerThreadId: harness.providerThread.id });
       assert.isTrue(yield* needsOwnTurn("then fix it with $full-send . Ask it"));
       assert.isFalse(yield* needsOwnTurn("also check $HOME/cache and $unknown-skill"));
+      assert.isFalse(yield* needsOwnTurn("then $held-back and $held-back again"));
 
       const declined = yield* steer("skill-steer", "then fix it with $full-send . Ask it").pipe(
         Effect.flip,
@@ -9675,7 +9690,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       yield* finishTurn(3);
       // The memory index goes whole once, then as the lines that changed since Claude's copy. A
       // dropped steer's delta is not marked seen; after a compaction the index goes whole again.
-      const memoryIndex = (revised = false): ReadonlyArray<Note> => [
+      const memoryIndex = (revision = 0): ReadonlyArray<Note> => [
         {
           key: "onicode_memory",
           lineDelta: true,
@@ -9683,8 +9698,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             "Onicode's memory.",
             "## This repository",
             ...Array.from({ length: 30 }, (_, n) =>
-              n === 3 && revised
-                ? "- [Note 3](note-3.md) (project): fact 3, revised"
+              [3, 7, 11].slice(0, revision).includes(n)
+                ? `- [Note ${n}](note-${n}.md) (project): fact ${n}, revised`
                 : `- [Note ${n}](note-${n}.md) (project): fact ${n}`,
             ),
           ].join("\n"),
@@ -9698,7 +9713,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         "Onicode's memory",
       );
       const deltaSteer = harness.offeredMessages.length;
-      const delta = yield* steer(201, "Created Jira issue PROJ-44", memoryIndex(true));
+      const delta = yield* steer(201, "Created Jira issue PROJ-44", memoryIndex(1));
       assert.include(delta, `${APP_CONTEXT_DELTA_HEADER}\n## This repository\n${revisedLine}<`);
       assert.notInclude(delta, "fact 29");
       yield* harness.offerAndWait(
@@ -9711,16 +9726,41 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         }),
       );
       yield* finishTurn(201);
-      const resentDelta = yield* runTurn(202, "Created Jira issue PROJ-44", memoryIndex(true));
+      const resentDelta = yield* runTurn(202, "Created Jira issue PROJ-44", memoryIndex(1));
       assert.include(resentDelta, revisedLine);
       assert.notInclude(resentDelta, "fact 29");
       yield* compact("00000000-0000-4000-8000-000000097002");
       yield* finishTurn(202);
-      assert.include(
-        yield* runTurn(203, "Created Jira issue PROJ-44", memoryIndex(true)),
-        "fact 29",
-      );
+      assert.include(yield* runTurn(203, "Created Jira issue PROJ-44", memoryIndex(1)), "fact 29");
       yield* finishTurn(203);
+      // A second steer cannot build on the first one's copy, which Claude may drop: it goes whole.
+      assert.notInclude(
+        yield* runTurn(204, "Created Jira issue PROJ-44", memoryIndex(1)),
+        "Onicode's memory",
+      );
+      const firstSteer = harness.offeredMessages.length;
+      assert.include(
+        yield* steer(204, "Created Jira issue PROJ-44", memoryIndex(2)),
+        APP_CONTEXT_DELTA_HEADER,
+      );
+      const wholeSteer = yield* steer(204, "Created Jira issue PROJ-44", memoryIndex(3));
+      assert.include(wholeSteer, "fact 29");
+      assert.notInclude(wholeSteer, APP_CONTEXT_DELTA_HEADER);
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
+          type: "command_lifecycle",
+          command_uuid: harness.promptUuid(firstSteer),
+          state: "cancelled",
+          uuid: "00000000-0000-4000-8000-000000097003",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+      );
+      yield* finishTurn(204);
+      assert.notInclude(
+        yield* runTurn(205, "Created Jira issue PROJ-44", memoryIndex(3)),
+        "Onicode's memory",
+      );
+      yield* finishTurn(205);
       assert.include(yield* runTurn(4, "Created Jira issue PROJ-43"), "PROJ-43");
       yield* compact("00000000-0000-4000-8000-000000038284");
       yield* finishTurn(4);
@@ -15607,8 +15647,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             : [],
         );
       });
-      yield* harness.runtime.startTurn(
-        makeClaudeTestTurnInput({
+      yield* harness.runtime.startTurn({
+        ...makeClaudeTestTurnInput({
           threadId: harness.threadId,
           providerThread: harness.providerThread,
           now: yield* DateTime.now,
@@ -15616,7 +15656,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           text: "Continue working.",
           attachments: [],
         }),
-      );
+        userInstructions: '<user_instructions source="onicode">\nUse pnpm.\n</user_instructions>',
+      });
       for (const index of [1, 2]) {
         yield* harness.offerAndWait(
           claudeSdkFrame({
@@ -15671,6 +15712,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       assert.deepEqual(completed.startedAt, running.startedAt);
       assert.equal(completed.beforeTokenCount, 1500);
       assert.equal(completed.afterTokenCount, 400);
+      // Its SessionStart hook restated the turn's instructions, so the next prompt need not.
+      assert.isTrue(completed.instructionsRestated);
       assert.deepEqual(completed.completedAt, reported[1]?.completedAt);
 
       yield* harness.offerAndWait(

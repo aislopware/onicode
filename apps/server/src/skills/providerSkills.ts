@@ -6,6 +6,11 @@ import type { StoredSkill } from "./SkillStore.ts";
 export const ONICODE_SKILL_SCOPE = "onicode";
 
 const normalize = (value: string) => value.replaceAll("\\", "/");
+/** Windows paths ignore case, and providers may report a drive letter in either. */
+const pathKey = (value: string) => {
+  const normalized = normalize(value);
+  return /^[a-z]:\//i.test(normalized) ? normalized.toLowerCase() : normalized;
+};
 const parentOf = (file: string) => file.replace(/[\\/][^\\/]+$/, "");
 
 /** A skill in a provider's own folder, which the store links read-only and delivers elsewhere. */
@@ -94,7 +99,7 @@ function withDelivered(
 ): ReadonlyArray<ServerProviderSkill> {
   // A provider that scans the store itself (Codex, through its extra roots) lists them as its own.
   const native = skills.filter(
-    (skill) => !storeDirectories.some((directory) => normalize(skill.path).startsWith(directory)),
+    (skill) => !storeDirectories.some((directory) => pathKey(skill.path).startsWith(directory)),
   );
   const names = new Set(native.map((skill) => skill.name.toLowerCase()));
   const added = delivered
@@ -121,7 +126,7 @@ export function withStoreSkills(
   const installed = stored
     .filter((skill) => skill.source._tag !== "native")
     .map((skill) => ({ ...skill, path: `${skill.directory}/SKILL.md` }));
-  const storeDirectories = installed.map((skill) => `${normalize(skill.directory)}/`);
+  const storeDirectories = installed.map((skill) => `${pathKey(skill.directory)}/`);
   const deliveredFor = (cwd: string | undefined): ReadonlyArray<DeliveredSkill> => {
     const names = new Set(installed.map((skill) => skill.name.toLowerCase()));
     return [
@@ -141,22 +146,21 @@ export function withStoreSkills(
       : {
           workspaceSnapshots: provider.workspaceSnapshots.map((snapshot) => ({
             ...snapshot,
-            skills: withDelivered(snapshot.skills, deliveredFor(snapshot.cwd), storeDirectories),
+            skills: withDelivered(
+              snapshot.skills,
+              // Codex's skill roots are global to its app-server, so it gets machine skills only.
+              provider.driver === "codex" ? machine : deliveredFor(snapshot.cwd),
+              storeDirectories,
+            ),
           })),
         }),
   }));
 }
 
 /**
- * The folders holding the skills Onicode delivers to Codex: the store and other providers' skill
- * folders (Codex's own it already scans), plus `pluginRoots`, the skill folders of Codex's plugin
- * copies. Without plugin copies (`undefined`, Codex before 0.172) the plugins' own skill folders.
- * Codex replaces the whole list on every call, so this is the one list every caller sends.
- */
-/**
- * The stored skills Codex lists from Onicode: the ones `codexSkillRoots` sends, with the plugin
- * skills of `copiedPluginIds`, the plugins Codex reads from its copies (`undefined`: all of them,
- * sent from the plugins' own folders).
+ * The stored skills Codex lists from Onicode: the ones its view links, with the plugin skills of
+ * `copiedPluginIds`, the plugins Codex reads from its copies (`undefined`: all of them, linked
+ * from the plugins' own folders).
  */
 export function codexDeliveredSkills<S extends Pick<StoredSkill, "nativeTo" | "source">>(
   skills: ReadonlyArray<S>,
@@ -169,21 +173,18 @@ export function codexDeliveredSkills<S extends Pick<StoredSkill, "nativeTo" | "s
   );
 }
 
-export function codexSkillRoots(
-  skills: ReadonlyArray<Pick<StoredSkill, "directory" | "nativeTo" | "source">>,
-  pluginRoots?: ReadonlyArray<string>,
+/**
+ * The stored skills linked into Codex's skill view: the store's, other providers' (not Codex's own),
+ * and plugin skills when Codex has no plugin copies (before 0.172). Codex scans a root recursively,
+ * so a skill's parent folder would hand it every sibling, switched-off and shadowed ones too.
+ */
+export function codexViewSkills<S extends Pick<StoredSkill, "nativeTo" | "source">>(
+  skills: ReadonlyArray<S>,
+  pluginCopies: boolean,
 ) {
-  const parent = (directory: string) => directory.replace(/[\\/][^\\/]+[\\/]?$/, "");
-  return [
-    ...new Set([
-      ...skills
-        .filter((skill) =>
-          skill.source._tag === "plugin"
-            ? pluginRoots === undefined
-            : !skill.nativeTo?.some((driver) => driver === "codex"),
-        )
-        .map((skill) => parent(skill.directory)),
-      ...(pluginRoots ?? []),
-    ]),
-  ].toSorted();
+  return skills.filter((skill) =>
+    skill.source._tag === "plugin"
+      ? !pluginCopies
+      : !skill.nativeTo?.some((driver) => driver === "codex"),
+  );
 }

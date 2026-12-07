@@ -11,7 +11,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { buildSkillsList } from "./listSkills.ts";
 import {
   codexDeliveredSkills,
-  codexSkillRoots,
+  codexViewSkills,
   linkedNativeSkills,
   withStoreSkills,
 } from "./providerSkills.ts";
@@ -134,7 +134,7 @@ describe("withStoreSkills", () => {
     const snapshot = (skills: ReadonlyArray<ServerProviderSkill>) => [
       { cwd, checkedAt: "2026-12-01T00:00:00.000Z", slashCommands: [], skills },
     ];
-    const [, decoratedCodex] = withStoreSkills(
+    const [, decoratedOpenCode, decoratedCodex] = withStoreSkills(
       [
         provider(
           "claudeAgent",
@@ -143,18 +143,29 @@ describe("withStoreSkills", () => {
             skill("release", `${cwd}/.claude/skills/release/SKILL.md`, { scope: "project" }),
           ]),
         ),
+        provider("opencode", [], snapshot([])),
         provider("codex", [], snapshot([])),
       ],
       [],
     );
-    expect(decoratedCodex?.skills).toEqual([]);
-    expect(decoratedCodex?.workspaceSnapshots?.[0]?.skills.map((entry) => entry.name)).toEqual([
+    expect(decoratedOpenCode?.skills).toEqual([]);
+    expect(decoratedOpenCode?.workspaceSnapshots?.[0]?.skills.map((entry) => entry.name)).toEqual([
       "release",
+    ]);
+    // Codex's skill roots serve every thread of its app-server, so no folder's skills reach it.
+    expect(decoratedCodex?.workspaceSnapshots?.[0]?.skills).toEqual([]);
+  });
+
+  it("knows a Windows store path whatever the case of its drive letter", () => {
+    const store = { ...installed, directory: "C:\\state\\skills\\deploy" };
+    const scanned = provider("codex", [skill("deploy", "c:/state/skills/deploy/SKILL.md")]);
+    expect(withStoreSkills([scanned], [store])[0]?.skills.map((entry) => entry.scope)).toEqual([
+      "onicode",
     ]);
   });
 });
 
-describe("codexSkillRoots", () => {
+describe("codexViewSkills", () => {
   const local = { _tag: "local", path: "/src" } as const;
   const native = {
     _tag: "native",
@@ -178,21 +189,19 @@ describe("codexSkillRoots", () => {
     },
   ];
 
-  it("lists each parent folder once and leaves out folders Codex scans itself", () => {
-    expect(codexSkillRoots(skills)).toEqual([
-      "/home/user/.claude/skills",
-      "/state/plugins/installed/acme/h1/skills",
-      "/state/skills",
+  it("links each skill's own folder, never a parent Codex would scan whole", () => {
+    expect(codexViewSkills(skills, false).map((entry) => entry.directory)).toEqual([
+      "/state/skills/deploy",
+      "/state/skills/notes",
+      "/home/user/.claude/skills/review",
+      "/state/plugins/installed/acme/h1/skills/lint",
     ]);
-  });
-
-  it("sends plugin skills from Codex's plugin copies, together with the store's", () => {
-    expect(codexSkillRoots(skills, ["/state/plugins/views/codex/acme/k1/skills"])).toEqual([
-      "/home/user/.claude/skills",
-      "/state/plugins/views/codex/acme/k1/skills",
-      "/state/skills",
+    // Plugin skills come from Codex's own plugin copies when it has them.
+    expect(codexViewSkills(skills, true).map((entry) => entry.directory)).toEqual([
+      "/state/skills/deploy",
+      "/state/skills/notes",
+      "/home/user/.claude/skills/review",
     ]);
-    expect(codexSkillRoots(skills, [])).toEqual(["/home/user/.claude/skills", "/state/skills"]);
   });
 
   it("counts the plugin skills Codex lists, from their folders or from its copies", () => {
@@ -260,6 +269,26 @@ describe("buildSkillsList", () => {
       { instanceId: "claudeAgent", scope: "plugin" },
     ]);
     expect(rows["mcp:style-guide"]).toMatchObject({ mcpServer: "docs", providers: [] });
+  });
+
+  it("says agy can't switch off a skill named unlike its folder, which its exclude matches", () => {
+    const agy = provider("antigravity", [
+      skill("Cool Skill", "/home/user/.gemini/antigravity/skills/my-folder/SKILL.md"),
+      skill("deploy", "/home/user/.gemini/antigravity/skills/deploy/SKILL.md"),
+    ]);
+    const list = buildSkillsList({
+      revision: 0,
+      stored: [],
+      providers: [agy],
+      settings: DEFAULT_SERVER_SETTINGS,
+      projectId: null,
+      overrides: undefined,
+      cwd: undefined,
+    });
+    expect(list.skills.map((row) => [row.name, row.providers[0]?.switchUnsupported])).toEqual([
+      ["Cool Skill", true],
+      ["deploy", undefined],
+    ]);
   });
 
   it("names the provider whose folder holds a project skill, whichever is listed first", () => {
@@ -340,10 +369,12 @@ describe("skill expansion", () => {
     const blocks = skillBlocks(
       [
         { skill: delivered[0]!, body: "---\nname: deploy\n---\nRun the release.\n" },
-        { skill: delivered[1]!, body: "x".repeat(70 * 1024) },
+        // The cut falls inside the first emoji: Codex never answers a lone surrogate.
+        { skill: delivered[1]!, body: `${"x".repeat(65_519)}${"🚀".repeat(4096)}` },
       ],
       file,
     );
+    expect(blocks.isWellFormed()).toBe(true);
     expect(blocks).toContain(
       '<skill name="deploy" folder="/state/skills/deploy">\nRun the release.\n</skill>',
     );

@@ -1032,6 +1032,8 @@ export const discoverClaudeSkillTargets = Effect.fn("discoverClaudeSkillTargets"
   environment?: NodeJS.ProcessEnv,
   /** Onicode's skill views the process gets as added folders, each holding `.claude/skills`. */
   onicodeDirectories: ReadonlyArray<string> = [],
+  /** Onicode's copies of its plugins, which the process loads as local plugins. */
+  pluginDirectories: ReadonlyArray<string> = [],
 ): Effect.fn.Return<
   ReadonlyArray<ClaudeDiscoveredSkill>,
   never,
@@ -1052,7 +1054,7 @@ export const discoverClaudeSkillTargets = Effect.fn("discoverClaudeSkillTargets"
     (yield* readClaudeSettingsEnv(config, cwd, env)).CLAUDE_CODE_PLUGIN_DIRS ??
     env.CLAUDE_CODE_PLUGIN_DIRS;
   const inlinePlugins = yield* discoverInlinePluginSkillRoots(
-    claudeLaunchArgPluginDirectories(config.launchArgs),
+    [...claudeLaunchArgPluginDirectories(config.launchArgs), ...pluginDirectories],
     inlinePluginDirectories,
     cwd,
     enabledPlugins,

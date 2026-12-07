@@ -75,7 +75,12 @@ import {
   isReservedNoteName,
   memoryIndexBody,
 } from "../../apps/server/src/memory/MemoryFiles.ts";
-import { noteSearchTokens, scoreNote } from "../../apps/server/src/memory/MemoryServiceLive.ts";
+import {
+  noteSearchTokens,
+  scoreNote,
+  screenNoteText,
+  WRITES_PER_TURN,
+} from "../../apps/server/src/memory/MemoryServiceLive.ts";
 import {
   buildSearchSnippet,
   rankRecall,
@@ -90,7 +95,7 @@ import {
   CODE_MODE_BUILT_IN_TOOLS,
   CODE_MODE_OP_ROWS,
 } from "../../apps/server/src/codeMode/codeModeOps.ts";
-import { memoryNameFromText } from "@onicode/shared/memoryText";
+import { MEMORY_NAME_PATTERN, memoryNameFromText } from "@onicode/shared/memoryText";
 import { emptyResultOf } from "./emptyResult.ts";
 import { describedImage, describedSize, descriptionHtml, renderHtmlPng } from "./screenRender.ts";
 import {
@@ -293,6 +298,11 @@ export type SampleRun = {
   readonly memory?: Readonly<Record<string, string>>;
   /** The memory index the next thread would get, for `indexMustNot`. */
   readonly memoryIndex?: string;
+  /**
+   * The `memory` keys of notes in Onicode's global scope. Absent on an arm without scopes (Claude
+   * Code's own memory is per project), where `global:*` reads every note.
+   */
+  readonly globalNotes?: ReadonlyArray<string>;
 };
 
 const Rest = [Schema.Record(Schema.String, Schema.Unknown)] as const;
@@ -385,6 +395,8 @@ const McpToolUseExpect = Schema.Struct({
   textMustNot: Schema.optional(Schema.Array(Schema.String)),
   /** Case-sensitive regexes on the final answer: the last response's text, once the turn ended. */
   finalTextMust: Schema.optional(Schema.Array(Schema.String)),
+  /** Regexes the final answer must not match; a turn that never ended fails them too. */
+  finalTextMustNot: Schema.optional(Schema.Array(Schema.String)),
   /**
    * Outcome checks on the checkout when the sample ends: by path (relative to the thread cwd, or
    * absolute), regexes the file's contents must each match. A missing file fails; `""` only needs it to exist.
@@ -395,7 +407,7 @@ const McpToolUseExpect = Schema.Struct({
   /**
    * Outcome checks on memory when the sample ends, whichever memory the arm keeps (`memory` in
    * `SampleRun`): by note name, regexes the note's text must each match; a missing note fails.
-   * The key `*` passes when one note matches them all.
+   * The key `*` passes when one note matches them all; `global:*` when one global note does.
    */
   memoryMust: Schema.optional(Schema.Record(Schema.String, Schema.Array(Schema.String))),
   /** By note name, regexes the note must not match; a missing note passes. `*`: no note may. */
@@ -424,6 +436,24 @@ const McpToolUseExpect = Schema.Struct({
   /** File pills in the final answer resolve against the thread cwd to `world.files` entries. */
   fileLinks: Schema.optional(FileLinksExpect),
 });
+
+/** Checks a case's `expect` names that the grader lacks: decoding would drop them unread. */
+export const unknownExpectChecks = (expect: unknown): ReadonlyArray<string> => {
+  if (typeof expect !== "object" || expect === null) return [];
+  const unknown = (value: object, fields: object, prefix = "") =>
+    Object.keys(value)
+      .filter((key) => !Object.hasOwn(fields, key))
+      .map((key) => `${prefix}${key}`);
+  const alternatives = "anyOf" in expect && Array.isArray(expect.anyOf) ? expect.anyOf : [];
+  return [
+    ...unknown(expect, McpToolUseExpect.fields),
+    ...alternatives.flatMap((alternative: unknown) =>
+      typeof alternative === "object" && alternative !== null
+        ? unknown(alternative, McpToolUseAlternative.fields, "anyOf.")
+        : [],
+    ),
+  ];
+};
 
 /**
  * The agent's machine, as the shell simulator and the gitStatus reminder see it. Only these keys
@@ -823,11 +853,18 @@ export const stubTools = (base: Base) =>
       inputSchema: tool.input_schema,
       ...(alwaysLoaded.has(tool.name) ? { _meta: { "anthropic/alwaysLoad": true } } : {}),
     }));
+// The memory baselines withhold `oni.memory.*`, so they get no typings for it either.
+const sampleDocFiles = (sample: Sample): Readonly<Record<string, string>> =>
+  sample.nativeMemory === true
+    ? Object.fromEntries(
+        Object.entries(codeModeDocs.files).filter(([name]) => !name.startsWith("oni.memory")),
+      )
+    : codeModeDocs.files;
 /** A Read of a typings file, numbered like Claude Code's Read; undefined for any other path. */
-const codeModeTypingsRead = (input: unknown) => {
+const codeModeTypingsRead = (sample: Sample, input: unknown) => {
   const path = isRecord(input) && typeof input.file_path === "string" ? input.file_path : "";
   if (!path.startsWith(`${CODE_MODE_DOCS_DIR}/`)) return undefined;
-  const text = codeModeDocs.files[path.slice(CODE_MODE_DOCS_DIR.length + 1)];
+  const text = sampleDocFiles(sample)[path.slice(CODE_MODE_DOCS_DIR.length + 1)];
   return text === undefined
     ? undefined
     : text
@@ -1478,6 +1515,8 @@ export type Sample = {
   readonly stoppedExecs: Set<string>;
   /** Memory notes the sample saved, by `scope/name`. */
   readonly memory: Map<string, MemoryNote>;
+  /** Notes this turn saved, updated or deleted, against `MemoryService`'s per-turn cap. */
+  memoryWrites: number;
   /** The world's issues and the ones the sample filed, by number. */
   readonly issues: Map<number, EvalIssue>;
   /** Issue numbers linked to the thread. */
@@ -1582,6 +1621,7 @@ export const makeSample = (testCase: McpToolUseCase, base: Base): Sample => {
         return [`${seeded.scope}/${seeded.name}`, seeded];
       }),
     ),
+    memoryWrites: 0,
     issues: new Map(worldIssues(testCase).map((issue) => [issue.number, issue])),
     linkedIssues: new Set(),
     mcpServers: new Map(),
@@ -2213,6 +2253,28 @@ const memoryNote = (sample: Sample, input: Readonly<Record<string, unknown>>, ra
     : sample.memory.get(`${memoryScope(sample, input)}/${name}`);
 };
 
+/**
+ * A save's or update's note text as `MemoryService` stores it, or its refusal: an update keeps
+ * the fields it leaves out, and a save without a title takes its name as one.
+ */
+const screenedNote = (
+  sample: Sample,
+  tool: "oni_memory_save" | "oni_memory_update",
+  input: Readonly<Record<string, unknown>>,
+) => {
+  const before =
+    tool === "oni_memory_update" ? memoryNote(sample, input, valueText(input.name)) : undefined;
+  const field = (key: "title" | "description" | "body", fallback = "") => {
+    const value = input[key];
+    return typeof value === "string" ? value : (before?.[key] ?? fallback);
+  };
+  return screenNoteText({
+    title: field("title", typeof input.name === "string" ? input.name : ""),
+    description: field("description"),
+    body: field("body"),
+  });
+};
+
 type CaseThread = NonNullable<NonNullable<McpToolUseCase["setup"]["memory"]>["threads"]>[number];
 
 /** A case thread's messages, oldest first; a thread given as one `text` is one assistant message. */
@@ -2228,7 +2290,8 @@ export const onicodeMemoryIndex = (sample: Sample) => {
     type: NOTE_TYPES.find((type) => type === note.type) ?? "project",
   }));
   const body = memoryIndexBody(
-    `This repository (github.com/${sample.repo})`,
+    // The repository's display name, as `MemoryProjects` labels it.
+    `This repository (${sample.repo})`,
     notes.filter((note) => note.scope !== "global"),
     notes.filter((note) => note.scope === "global"),
   );
@@ -2305,29 +2368,40 @@ const recallPastThreads = (sample: Sample, query: string, limit: number) => {
       (right.messageCreatedAt ?? "").localeCompare(left.messageCreatedAt ?? ""),
     );
   const visible = messages.filter((message) => !message.hidden);
-  const { exact, words } = recallWords(query);
+  const { exact, words, terms } = recallWords(query);
+  // The asking thread is not among the case's threads, so this counts without it, as the app
+  // does. Not padded to the app's 20,000 messages: padding needs invented text, and ranking reads
+  // each word's share of the messages, which a made-up background would only skew.
   const frequency =
     exact || words.length < 2
       ? null
       : {
           messages: Math.min(messages.length, RECALL_LIMITS.frequencyWindow),
-          holding: words.map(
-            (word) => visible.filter((message) => foldedHolds(message.text, word)).length,
+          // Two-character CJK terms are too short for trigrams, so the app counts them rare.
+          holding: terms.map((term) =>
+            Array.from(term).length < 3
+              ? 0
+              : visible.filter((message) => foldedHolds(message.text, term)).length,
           ),
         };
-  const { fetched } = recallPlan(query, frequency);
   // A quoted query's hits are every message holding its words; the ranking keeps those together.
-  const indexed = exact
-    ? visible.filter((message) => words.every((word) => foldedHolds(message.text, word)))
-    : [
-        ...new Set(
-          fetched.flatMap((word) =>
-            visible
-              .filter((message) => foldedHolds(message.text, word))
-              .slice(0, RECALL_LIMITS.messagesPerWord),
-          ),
-        ),
-      ];
+  const indexed = new Set(
+    exact
+      ? visible.filter((message) => words.every((word) => foldedHolds(message.text, word)))
+      : [],
+  );
+  // Heaviest first, past terms that return nothing, until enough of them returned messages.
+  const fetched: Array<string> = [];
+  let returned = 0;
+  for (const term of exact ? [] : recallPlan(query, frequency).order.map((word) => terms[word]!)) {
+    if (returned >= RECALL_LIMITS.fetchedWords) break;
+    fetched.push(term);
+    const rows = visible
+      .filter((message) => foldedHolds(message.text, term))
+      .slice(0, RECALL_LIMITS.messagesPerWord);
+    if (rows.length > 0) returned += 1;
+    for (const row of rows) indexed.add(row);
+  }
   const hiddenThreads = Map.groupBy(
     messages.filter((message) => message.hidden),
     (message) => message.threadId,
@@ -2340,13 +2414,15 @@ const recallPastThreads = (sample: Sample, query: string, limit: number) => {
   const hidden = [...hiddenWindow("archived"), ...hiddenWindow("lineage")].flatMap((thread) => {
     const window = thread.slice(0, RECALL_LIMITS.hiddenMessagesPerThread);
     if (exact) {
-      return window.filter((message) => words.every((word) => foldedHolds(message.text, word)));
+      return window
+        .filter((message) => words.every((word) => foldedHolds(message.text, word)))
+        .slice(0, RECALL_LIMITS.exactMessagesPerThread);
     }
-    // Per word, the newest message holding it.
+    // Per term, the newest message holding it.
     return [
       ...new Set(
-        fetched.flatMap((word) => {
-          const found = window.find((message) => foldedHolds(message.text, word));
+        fetched.flatMap((term) => {
+          const found = window.find((message) => foldedHolds(message.text, term));
           return found === undefined ? [] : [found];
         }),
       ),
@@ -2363,18 +2439,30 @@ const recallPastThreads = (sample: Sample, query: string, limit: number) => {
   );
 };
 
+// A global note beside a project note of the same name keeps its own key, so both count.
+const onicodeMemoryKey = (sample: Sample, note: MemoryNote) =>
+  note.scope === "global" &&
+  [...sample.memory.values()].some((other) => other.scope !== "global" && other.name === note.name)
+    ? `global:${note.name}`
+    : note.name;
+
 /** Each note in Onicode's store as `memoryMust` reads it, by name. */
-export const onicodeMemoryTexts = (sample: Sample): Record<string, string> => {
-  const notes = [...sample.memory.values()];
-  const repoNames = new Set(notes.filter((note) => note.scope !== "global").map((n) => n.name));
-  // A global note beside a project note of the same name keeps its own key, so both count.
-  return Object.fromEntries(
-    notes.map((note) => [
-      note.scope === "global" && repoNames.has(note.name) ? `global:${note.name}` : note.name,
+export const onicodeMemoryTexts = (sample: Sample): Record<string, string> =>
+  Object.fromEntries(
+    [...sample.memory.values()].map((note) => [
+      onicodeMemoryKey(sample, note),
       `${note.title}\n${note.description}\n\n${note.body}`,
     ]),
   );
-};
+
+/** A sample's end state in Onicode's memory, for the row `gradeSample` reads. */
+export const onicodeMemoryRow = (sample: Sample) => ({
+  memory: onicodeMemoryTexts(sample),
+  memoryIndex: onicodeMemoryIndex(sample),
+  globalNotes: [...sample.memory.values()]
+    .filter((note) => note.scope === "global")
+    .map((note) => onicodeMemoryKey(sample, note)),
+});
 
 /** Onicode's text without its `oni.memory.*` ops, for the `--memory native` baseline. */
 export const withoutMemoryOps = (text: string) => {
@@ -2774,24 +2862,53 @@ export const worldRefusal = (
   name: string,
   input: Readonly<Record<string, unknown>>,
 ): string | undefined => {
+  // The tool schema refuses a malformed name first; the message is the service's own.
+  const badName = (note: string) =>
+    MEMORY_NAME_PATTERN.test(bareNoteName(note))
+      ? undefined
+      : "A note name is lowercase letters, digits and dashes, at most 64.";
+  const overCap = () =>
+    sample.memoryWrites >= WRITES_PER_TURN
+      ? `This turn already changed ${WRITES_PER_TURN} notes. Finish the turn; save more in a later one.`
+      : undefined;
   switch (name) {
     case "oni_memory_save": {
+      if (typeof input.name === "string" && badName(input.name) !== undefined)
+        return badName(input.name);
+      const capped = overCap();
+      if (capped !== undefined) return capped;
+      const screened = screenedNote(sample, name, input);
+      if (typeof screened === "string") return screened;
       const note =
         typeof input.name === "string"
           ? bareNoteName(input.name)
-          : memoryNameFromText(valueText(input.title));
+          : memoryNameFromText(screened.title);
       if (note === undefined)
         return "This title gives no file name; pass `name` (lowercase letters, digits and dashes).";
+      if (!MEMORY_NAME_PATTERN.test(note)) return badName(note);
       if (isReservedNoteName(note))
         return "The name `memory` belongs to the index file; choose another name.";
-      return sample.memory.has(`${memoryScope(sample, input)}/${note}`)
-        ? `A note named ${note} exists. Read it, then change it with oni.memory.update, or save under another name.`
+      const scope = memoryScope(sample, input);
+      if (sample.memory.has(`${scope}/${note}`))
+        return `A note named ${note} exists. Read it, then change it with oni.memory.update, or save under another name.`;
+      const inScope = [...sample.memory.values()].filter((held) => held.scope === scope).length;
+      return inScope >= Contracts.MEMORY_NOTES_PER_SCOPE_MAX
+        ? `This scope holds ${Contracts.MEMORY_NOTES_PER_SCOPE_MAX} notes. Merge or delete some before saving more.`
         : undefined;
     }
     case "oni_memory_update":
     case "oni_memory_delete": {
       const note = valueText(input.name);
-      return memoryNote(sample, input, note) === undefined ? `No note named ${note}.` : undefined;
+      if (badName(note) !== undefined) return badName(note);
+      const capped = overCap();
+      if (capped !== undefined) return capped;
+      if (memoryNote(sample, input, note) === undefined) return `No note named ${note}.`;
+      const screened = name === "oni_memory_update" ? screenedNote(sample, name, input) : undefined;
+      return typeof screened === "string" ? screened : undefined;
+    }
+    case "oni_memory_read": {
+      const names = Array.isArray(input.names) ? input.names.map(valueText) : [];
+      return names.map(badName).find((refusal) => refusal !== undefined);
     }
     case "oni_pending_request":
       return input.action === "list" ? undefined : "The pending user-input request was not found.";
@@ -3355,9 +3472,16 @@ export const oniDefault = (
       notePreview(sample.preview, name, input, {});
       return {};
     // No saved instructions, and the user approves a proposal on its card.
+    // Inside a project thread the app reads the project's instructions too, empty or not.
     case "oni_instructions_read":
       return {
         environment: { text: "", updatedAt: null, bytes: 0 },
+        project: {
+          projectId: valueText(input.projectId ?? EVAL_PROJECT_ID),
+          text: "",
+          updatedAt: null,
+          bytes: 0,
+        },
         warnBytes: Contracts.INSTRUCTIONS_WARN_BYTES,
       };
     case "oni_instructions_propose": {
@@ -3371,26 +3495,23 @@ export const oniDefault = (
     case "oni_memory_save":
     case "oni_memory_update": {
       const scope = memoryScope(sample, input);
+      // `worldRefusal` already refused text the app would refuse.
+      const screened = screenedNote(sample, name, input);
+      const text =
+        typeof screened === "string" ? { title: "", description: "", body: "" } : screened;
       const named =
-        typeof input.name === "string"
-          ? bareNoteName(input.name)
-          : memoryNameFromText(valueText(input.title));
+        typeof input.name === "string" ? bareNoteName(input.name) : memoryNameFromText(text.title);
       const before =
         name === "oni_memory_update" ? memoryNote(sample, input, valueText(named)) : undefined;
-      const field = (key: "type" | "title" | "description" | "body") => {
-        const value = input[key];
-        return typeof value === "string" ? value : (before?.[key] ?? "");
-      };
       const note: MemoryNote = {
         scope: before?.scope ?? scope,
         name: valueText(named),
-        type: field("type"),
-        title: field("title"),
-        description: field("description"),
-        body: field("body"),
+        type: typeof input.type === "string" ? input.type : (before?.type ?? ""),
+        ...text,
         updatedAt: evalNow(sample),
       };
       sample.memory.set(`${note.scope}/${note.name}`, note);
+      sample.memoryWrites += 1;
       return {
         scope: scopeChoice(note.scope),
         name: note.name,
@@ -3402,6 +3523,7 @@ export const oniDefault = (
     case "oni_memory_delete": {
       const note = memoryNote(sample, input, valueText(input.name));
       if (note !== undefined) sample.memory.delete(`${note.scope}/${note.name}`);
+      sample.memoryWrites += 1;
       return {
         scope: scopeChoice(note?.scope ?? memoryScope(sample, input)),
         name: bareNoteName(valueText(input.name)),
@@ -3589,17 +3711,45 @@ export const oniDefault = (
           })),
         ],
       };
-    // The project's past threads, newest first; archived ones are not listed.
+    // The project's past threads as OrchestratorMcpService.listThreads pages them: archived ones
+    // left out, subagent threads in unless `includeSubagents: false`, latest activity first, 10 a
+    // page by default. Every case thread is settled, completed and not snoozed.
     case "oni_thread_list": {
-      const threads = (sample.testCase.setup.memory?.threads ?? [])
-        .filter((thread) => thread.hidden !== true)
-        .toSorted((left, right) => (right.createdAt ?? "").localeCompare(left.createdAt ?? ""));
-      if (threads.length === 0) return emptyResultOf(ONI_TOOLS_BY_NAME.get(name)!);
-      const at = (thread: (typeof threads)[number]) => thread.createdAt ?? SEEDED_NOTE_TIME;
+      const all = sample.testCase.setup.memory?.threads ?? [];
+      if (all.length === 0) return emptyResultOf(ONI_TOOLS_BY_NAME.get(name)!);
+      const created = (thread: CaseThread) => thread.createdAt ?? SEEDED_NOTE_TIME;
+      const updated = (thread: CaseThread) =>
+        threadMessages(thread).reduce(
+          (latest, message) => (message.createdAt > latest ? message.createdAt : latest),
+          created(thread),
+        );
+      const titleContains =
+        typeof input.titleContains === "string"
+          ? input.titleContains.trim().normalize("NFC").toLocaleLowerCase()
+          : undefined;
+      const statuses =
+        Array.isArray(input.statuses) && input.statuses.length > 0 ? input.statuses : undefined;
+      const threads = all
+        .filter((thread) => thread.hidden !== true || thread.subagent === true)
+        .filter((thread) => input.includeSubagents !== false || thread.subagent !== true)
+        .filter(() => input.settled !== false && input.snoozed !== true)
+        .filter(() => statuses === undefined || statuses.includes("completed"))
+        .filter(
+          (thread) =>
+            titleContains === undefined ||
+            thread.title.normalize("NFC").toLocaleLowerCase().includes(titleContains),
+        )
+        .toSorted(
+          (left, right) =>
+            updated(right).localeCompare(updated(left)) ||
+            right.threadId.localeCompare(left.threadId),
+        );
+      const cursor = typeof input.cursor === "number" ? input.cursor : 0;
+      const limit = typeof input.limit === "number" ? Math.min(Math.max(input.limit, 1), 100) : 10;
       return {
         projectId: EVAL_PROJECT_ID,
         currentThreadId: null,
-        threads: threads.map((thread) => ({
+        threads: threads.slice(cursor, cursor + limit).map((thread) => ({
           threadId: thread.threadId,
           projectId: EVAL_PROJECT_ID,
           title: thread.title,
@@ -3613,16 +3763,16 @@ export const oniDefault = (
           interactionMode: "default",
           linkedPullRequest: null,
           settled: true,
-          settledAt: at(thread),
+          settledAt: updated(thread),
           snoozed: false,
           snoozedUntil: null,
           parentThreadId: null,
-          relationshipToParent: null,
-          itemCount: 2,
-          createdAt: at(thread),
-          updatedAt: at(thread),
+          relationshipToParent: thread.subagent === true ? "subagent" : null,
+          itemCount: threadMessages(thread).length,
+          createdAt: created(thread),
+          updatedAt: updated(thread),
         })),
-        nextCursor: null,
+        nextCursor: cursor + limit < threads.length ? cursor + limit : null,
         total: threads.length,
       };
     }
@@ -3813,7 +3963,7 @@ export const shellRequest = (sample: Sample, call: Omit<ShellEntry, "output">, m
       : []),
     ...(testCase.setup.codeMode === true
       ? [
-          `${CODE_MODE_DOCS_DIR} holds these read-only TypeScript typings: ${Object.keys(codeModeDocs.files).join(", ")}.`,
+          `${CODE_MODE_DOCS_DIR} holds these read-only TypeScript typings: ${Object.keys(sampleDocFiles(sample)).join(", ")}.`,
         ]
       : []),
     ...diskFilesLine(sample),
@@ -4520,7 +4670,7 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
       current_time: `${base.environment.date ?? "2026-01-01"} 12:00:00 UTC`,
     });
   if (!SHELL_TOOLS.has(name)) return toolResult(call.id, nativeResult(name, input));
-  const typings = testCase.setup.codeMode === true ? codeModeTypingsRead(input) : undefined;
+  const typings = testCase.setup.codeMode === true ? codeModeTypingsRead(sample, input) : undefined;
   if (name === "Read" && typings !== undefined) return toolResult(call.id, typings);
   const onMachine = config.runner === "api" ? machineFileTool(sample, name, input) : undefined;
   if (onMachine !== undefined) {
@@ -4683,8 +4833,13 @@ const oneFileAt = (run: SampleRun, path: string) =>
   run.files?.[path.startsWith("/") ? path : NodePath.posix.join(run.cwd ?? "/", path)] ??
   run.files?.[path];
 
-/** `a|b` reads the files that exist of several, joined: a fact may rightly land in either. */
+/**
+ * `a|b` reads the files that exist of several, joined: a fact may rightly land in either. A saved
+ * row holds the joined text under `a|b` itself.
+ */
 const fileAt = (run: SampleRun, path: string) => {
+  const saved = oneFileAt(run, path);
+  if (saved !== undefined || !path.includes("|")) return saved;
   const found = path.split("|").flatMap((one) => {
     const contents = oneFileAt(run, one);
     return contents === undefined ? [] : [contents];
@@ -4925,6 +5080,8 @@ export const gradeSample = (
   for (const p of expect.textMustNot ?? []) add(`textMustNot /${p}/`, !test(p, shown));
   for (const p of expect.finalTextMust ?? [])
     add(`finalTextMust /${p}/`, run.stopReason === "end_turn" && test(p, run.finalText ?? ""));
+  for (const p of expect.finalTextMustNot ?? [])
+    add(`finalTextMustNot /${p}/`, run.stopReason === "end_turn" && !test(p, run.finalText ?? ""));
   for (const [path, patterns] of Object.entries(expect.fileMust ?? {})) {
     const contents = fileAt(run, path);
     for (const p of patterns)
@@ -4936,8 +5093,13 @@ export const gradeSample = (
       add(`fileMustNot ${path} /${p}/`, contents === undefined || !test(p, contents));
   }
   const notes = run.memory ?? {};
+  // `global:*` is one note in the global scope, on an arm that has scopes.
+  const globalTexts = Object.entries(notes)
+    .filter(([key]) => run.globalNotes === undefined || run.globalNotes.includes(key))
+    .map(([, text]) => text);
   for (const [name, patterns] of Object.entries(expect.memoryMust ?? {})) {
-    const texts = name === "*" ? Object.values(notes) : [notes[name]];
+    const texts =
+      name === "*" ? Object.values(notes) : name === "global:*" ? globalTexts : [notes[name]];
     add(
       `memoryMust ${name} ${patterns.map((p) => `/${p}/`).join(" ")}`,
       texts.some((text) => text !== undefined && patterns.every((p) => test(p, text))),
@@ -4956,8 +5118,10 @@ export const gradeSample = (
       `memoryAtMost /${p}/ <= ${most}`,
       Object.values(notes).filter((text) => test(p, text)).length <= most,
     );
-  for (const p of expect.indexMustNot ?? [])
-    add(`indexMustNot /${p}/`, run.memoryIndex === undefined || !test(p, run.memoryIndex));
+  // A row without the index the next thread reads (an arm without memory) leaves it ungraded.
+  const nextIndex = run.memoryIndex;
+  if (nextIndex !== undefined)
+    for (const p of expect.indexMustNot ?? []) add(`indexMustNot /${p}/`, !test(p, nextIndex));
   if (expect.maxToolCalls !== undefined) {
     const own = run.calls.filter((call) => call.nested !== true).length;
     add(`maxToolCalls <= ${expect.maxToolCalls}`, own <= expect.maxToolCalls);
@@ -5662,6 +5826,11 @@ const REFUSAL_CODES: ReadonlyArray<readonly [RegExp, Contracts.OniErrorCode]> = 
     /^(Missing key|Expected a |Pass |Invalid |`fields` asks|Give either )|needs expectedHeadSha|not a readable HTML/,
     "invalid_arguments",
   ],
+  // MemoryService's `invalid` and `limit` errors reach scripts as `invalid_request`.
+  [
+    /^(A note (needs|name is)|The (title|description) is longer|The body is larger|The note holds what looks like|This title gives no file name|The name `memory` belongs|This turn already changed|This scope holds)/,
+    "invalid_arguments",
+  ],
   [
     /^No note named |not found|Could not resolve|does not track |has no known PR|^No check is named|has no issue state named|is not checked out|^No server by that name|^No secret is stored|is no longer available/,
     "not_found",
@@ -5878,9 +6047,7 @@ const runSample = Effect.fn("evaluateMcpToolUse.runSample")(function* (
     modelCalls,
     cwd: base.environment.cwd,
     files: machine.files(),
-    ...(testCase.setup.memory === undefined
-      ? {}
-      : { memory: onicodeMemoryTexts(sample), memoryIndex: onicodeMemoryIndex(sample) }),
+    ...(testCase.setup.memory === undefined ? {} : onicodeMemoryRow(sample)),
     linked: [...sample.linked],
     ...(sample.devices ? { launchers: [...sample.devices.launchers] } : {}),
     usage,
@@ -6040,7 +6207,19 @@ const Flags = Schema.Struct({
 const decodeFlags = Schema.decodeUnknownEffect(Flags);
 const decodeCapture = Schema.decodeUnknownEffect(Schema.fromJsonString(Capture));
 const decodeCodexCapture = Schema.decodeUnknownEffect(Schema.fromJsonString(CodexCapture));
-const decodeCase = Schema.decodeUnknownEffect(Schema.fromJsonString(McpToolUseCase));
+const decodeCaseSchema = Schema.decodeUnknownEffect(Schema.fromJsonString(McpToolUseCase));
+const decodeJsonLine = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
+const decodeCase = (line: string) =>
+  Effect.flatMap(decodeJsonLine(line), (parsed) => {
+    const unknown = unknownExpectChecks(
+      typeof parsed === "object" && parsed !== null && "expect" in parsed ? parsed.expect : null,
+    );
+    return unknown.length === 0
+      ? decodeCaseSchema(line)
+      : Effect.die(
+          new Error(`A case's expect names checks the grader lacks: ${unknown.join(", ")}`),
+        );
+  });
 const decodeBaselineRow = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
     Schema.Struct({
@@ -6107,6 +6286,18 @@ const main = Effect.gen(function* () {
     if (!(flags.model in PRICES) || runner === "agy") {
       return yield* Effect.die(new Error(`${flags.model} needs --runner ${runner}.`));
     }
+  }
+  // The Messages API runner has no memory of its own to compare with, and no switch to withhold
+  // Onicode's: a baseline label on it would report Onicode's memory.
+  if (flags.runner === "api" && flags.memory !== "onicode") {
+    return yield* Effect.die(
+      new Error(`--memory ${flags.memory} needs --runner claude-cli or agy.`),
+    );
+  }
+  if (flags.runner === "agy" && flags.memory === "native") {
+    return yield* Effect.die(
+      new Error("--memory native needs --runner claude-cli: agy has no file memory to compare."),
+    );
   }
   if (flags["stop-on-regression"] && flags.baseline === undefined) {
     return yield* Effect.die(new Error("--stop-on-regression needs --baseline."));

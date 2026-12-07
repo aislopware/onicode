@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
+import { Tool } from "effect/ai";
 
 import { MemoryToolkit } from "./tools.ts";
 
@@ -44,4 +45,11 @@ it("a name copied from the index link (`name.md`) reaches the note as its bare n
   const deleted = decodeDeleteInput({ name: "checks.md" });
   assert.strictEqual(Exit.isSuccess(deleted) ? deleted.value.name : undefined, "checks");
   assert.isTrue(Exit.isFailure(decodeReadInput({ names: ["Not A Name.md"] })));
+  assert.isTrue(Exit.isFailure(decodeDeleteInput({ name: "a".repeat(65) })));
+  // The schema agents read carries the name's shape, not only the decoder.
+  const schema = Tool.getJsonSchema(update) as {
+    readonly properties: Readonly<Record<string, { readonly pattern?: string }>>;
+  };
+  assert.isTrue(new RegExp(schema.properties.name?.pattern ?? "").test("checks.md"));
+  assert.isFalse(new RegExp(schema.properties.name?.pattern ?? "^$").test("Not A Name"));
 });

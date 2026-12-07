@@ -1,10 +1,11 @@
 import { assert, it } from "@effect/vitest";
-import { ProjectId } from "@onicode/contracts";
+import { ProjectId, ProviderDriverKind } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as ServerSettingsService from "../serverSettings.ts";
 import { setSkillEnabled } from "./skillSwitches.ts";
+import * as SkillStore from "./SkillStore.ts";
 
 const projectId = ProjectId.make("project-a");
 
@@ -31,7 +32,30 @@ it.effect("keeps a project switch only while it differs from the environment's",
 
     yield* setSkillEnabled({ name: "review", enabled: true });
     assert.deepStrictEqual((yield* settings.getSettings).disabledSkills, ["triage"]);
-  }).pipe(Effect.provide(ServerSettingsService.layerTest({ disabledSkills: ["triage"] }))),
+
+    // Providers match names exactly, so a switch keeps the name as the skill spells it.
+    yield* setSkillEnabled({ name: "my-skill", enabled: false });
+    assert.deepStrictEqual((yield* settings.getSettings).disabledSkills, ["My-Skill", "triage"]);
+  }).pipe(
+    Effect.provide(
+      Layer.merge(
+        ServerSettingsService.layerTest({ disabledSkills: ["triage"] }),
+        Layer.mock(SkillStore.SkillStore)({
+          list: Effect.succeed([
+            {
+              slug: "my-skill",
+              name: "My-Skill",
+              directory: "/home/user/.claude/skills/My-Skill",
+              source: { _tag: "native", driver: ProviderDriverKind.make("claudeAgent"), path: "" },
+              installedAt: "2026-12-01T00:00:00.000Z",
+              updatedAt: "2026-12-01T00:00:00.000Z",
+              contentHash: "native:",
+            },
+          ]),
+        }),
+      ),
+    ),
+  ),
 );
 
 // Reads that yield let two switches interleave, as two clients' requests do.

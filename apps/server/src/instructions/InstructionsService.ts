@@ -1,6 +1,7 @@
 import {
   type AgentInstructionsEntry,
   type AgentInstructionsScope,
+  INSTRUCTIONS_MAX_BYTES,
   INSTRUCTIONS_WARN_BYTES,
   type InstructionsChange,
   InstructionsError,
@@ -32,11 +33,13 @@ import {
   projectScopeKey,
 } from "../persistence/AgentInstructions.ts";
 import {
+  deliveryInContext,
   type InstructionsDeliveryPlan,
   planInstructionsDelivery,
   renderInstructionsBlock,
   type ResolvedInstructions,
   resolveInstructions,
+  REVOKED_HASH,
 } from "./instructionsBlock.ts";
 
 export interface InstructionsTurnDelivery {
@@ -101,14 +104,23 @@ export class InstructionsService extends Context.Service<
     /**
      * What the next prompted turn of this provider conversation must carry. `resolved` reuses
      * `prepareTurn`'s resolution; `prompted: false` is a turn with no prompt to carry a block,
-     * which only gets the standing block for native subagents.
+     * which only gets the standing block for native subagents. `inherited`: `heldDelivery` of the
+     * conversation a native fork copied, for the fork's first turn.
      */
     readonly planDelivery: (input: {
       readonly projectId: ProjectId | null;
       readonly providerThread: OrchestrationV2ProviderThread;
       readonly resolved?: ResolvedInstructions | null;
       readonly prompted?: boolean;
+      readonly inherited?: string | undefined;
     }) => Effect.Effect<InstructionsTurnDelivery, InstructionsError>;
+    /** The hash of the block this provider conversation still holds, and the run that sent it. */
+    readonly heldDelivery: (
+      providerThread: OrchestrationV2ProviderThread,
+    ) => Effect.Effect<
+      { readonly hash: string; readonly runId: RunId } | undefined,
+      InstructionsError
+    >;
     /** Notes that the provider accepted a turn that carried `hash`. */
     readonly recordDelivery: (input: {
       readonly threadId: ThreadId;
@@ -123,6 +135,8 @@ export class InstructionsService extends Context.Service<
     readonly prepareTurn: (input: {
       readonly threadId: ThreadId;
       readonly projectId: ProjectId | null;
+      /** `planDelivery`'s `inherited`: a native fork's history may hold a block to revoke. */
+      readonly inherited?: string | undefined;
     }) => Effect.Effect<
       { readonly resolved: ResolvedInstructions | null; readonly mayDeliver: boolean },
       InstructionsError
@@ -174,6 +188,13 @@ const make = Effect.gen(function* () {
     if (input.scope.type === "project") yield* requireProject(input.scope.projectId);
     // Trailing blank lines carry nothing; an all-blank save removes the scope.
     const text = input.text.trim() === "" ? "" : input.text.replace(/\s+$/u, "");
+    // The wire caps a Settings save; appends and rebased proposals grow text past what it sent.
+    if (instructionsByteLength(text) > INSTRUCTIONS_MAX_BYTES) {
+      return yield* new InstructionsError({
+        reason: "too_large",
+        message: `Instructions are limited to ${INSTRUCTIONS_MAX_BYTES} bytes; this change would make them longer. Shorten them in Settings → Instructions first.`,
+      });
+    }
     const now = DateTime.formatIso(yield* DateTime.now);
     const written = yield* repository
       .set({
@@ -240,6 +261,7 @@ const make = Effect.gen(function* () {
       readonly providerThread: OrchestrationV2ProviderThread;
       readonly resolved?: ResolvedInstructions | null;
       readonly prompted?: boolean;
+      readonly inherited?: string | undefined;
     }) {
       const provider = FeatureMetrics.providerKind(input.providerThread.driver);
       const current =
@@ -257,6 +279,7 @@ const make = Effect.gen(function* () {
         current,
         delivery: Option.getOrUndefined(delivery),
         nativeThreadId: input.providerThread.nativeThreadRef?.nativeId ?? null,
+        inherited: input.inherited,
       });
       const sentBytes = plan.type === "send" ? FeatureMetrics.utf8Bytes(plan.block) : 0;
       const standingBytes = FeatureMetrics.utf8Bytes(standing);
@@ -290,6 +313,17 @@ const make = Effect.gen(function* () {
       ),
   );
 
+  const heldDelivery = Effect.fn("InstructionsService.heldDelivery")(function* (
+    providerThread: OrchestrationV2ProviderThread,
+  ) {
+    const delivery = Option.getOrUndefined(
+      yield* repository.getDelivery(providerThread.id).pipe(Effect.mapError(storeFailed)),
+    );
+    return deliveryInContext(delivery, providerThread.nativeThreadRef?.nativeId ?? null)
+      ? { hash: delivery.hash, runId: delivery.runId }
+      : undefined;
+  });
+
   const recordDelivery = Effect.fn("InstructionsService.recordDelivery")(function* (input: {
     readonly threadId: ThreadId;
     readonly runId: RunId;
@@ -311,10 +345,12 @@ const make = Effect.gen(function* () {
   const prepareTurn = Effect.fn("InstructionsService.prepareTurn")(function* (input: {
     readonly threadId: ThreadId;
     readonly projectId: ProjectId | null;
+    readonly inherited?: string | undefined;
   }) {
     const resolved = yield* resolve({ projectId: input.projectId });
     const mayDeliver =
       resolved !== null ||
+      (input.inherited !== undefined && input.inherited !== REVOKED_HASH) ||
       (yield* repository.hasDeliveries(input.threadId).pipe(Effect.mapError(storeFailed)));
     return { resolved, mayDeliver };
   });
@@ -332,6 +368,7 @@ const make = Effect.gen(function* () {
     append,
     resolve,
     planDelivery,
+    heldDelivery,
     recordDelivery,
     prepareTurn,
     deleteProject,

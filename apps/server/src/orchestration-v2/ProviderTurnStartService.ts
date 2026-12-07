@@ -1947,6 +1947,10 @@ export const layer: Layer.Layer<
       let resumedRetryHandoff: Effect.Success<ReturnType<typeof prepareRetryHandoff>> | undefined;
       let resumedHandoffContext: ReturnType<typeof handoffContextForThread> | undefined;
       let portableForkFallback: OrchestrationV2ContextHandoff | undefined;
+      // The instructions block a native fork's copied history holds, until its first turn records it.
+      let forkInheritedInstructions:
+        | { readonly hash: string; readonly nativeId: string }
+        | undefined;
       let recoveryTurnItem: OrchestrationV2TurnItem | undefined;
       // The summary handoff, its transfer and the item showing it, for a turn moved to a fresh session.
       const recoveryRecords = Effect.fn("ProviderTurnStartService.recoveryRecords")(function* () {
@@ -2110,7 +2114,25 @@ export const layer: Layer.Layer<
                 ...(sourceMessage === undefined ? {} : { message: sourceMessage }),
               }),
             );
-            if (forked._tag === "Success") return forked.success;
+            if (forked._tag === "Success") {
+              const held = yield* instructions
+                .heldDelivery(sourceProviderThread)
+                .pipe(Effect.orElseSucceed(() => undefined));
+              const heldOrdinal = sourceProjection.runs.find(
+                (candidate) => candidate.id === held?.runId,
+              )?.ordinal;
+              const nativeId = forked.success.nativeThreadRef?.nativeId;
+              // A block sent after the fork point is not in the copy.
+              if (
+                held !== undefined &&
+                heldOrdinal !== undefined &&
+                heldOrdinal <= sourceRun.ordinal &&
+                nativeId != null
+              ) {
+                forkInheritedInstructions = { hash: held.hash, nativeId };
+              }
+              return forked.success;
+            }
             if (outcomeUnknown(forked.failure) || appServerGone(forked.failure)) {
               return yield* loadFromProvider(Effect.fail(forked.failure));
             }
@@ -2805,6 +2827,11 @@ export const layer: Layer.Layer<
             sideChatContext === "" &&
             restartNote === "" &&
             missedAttachments.length === 0;
+          const inheritedInstructions =
+            forkInheritedInstructions !== undefined &&
+            targetThread.nativeThreadRef?.nativeId === forkInheritedInstructions.nativeId
+              ? forkInheritedInstructions.hash
+              : undefined;
           // A native command carries no prompt the block could go before.
           const instructionsDelivery: InstructionsTurnDelivery | undefined =
             compact || slashCommand
@@ -2817,6 +2844,7 @@ export const layer: Layer.Layer<
                       ? {}
                       : { resolved: instructionsTurn.resolved }),
                     ...(nativeResume ? { prompted: false } : {}),
+                    inherited: inheritedInstructions,
                   })
                   .pipe(
                     Effect.catchCause((cause) =>
@@ -2917,13 +2945,20 @@ export const layer: Layer.Layer<
                   ),
                 { discard: true },
               );
-              if (instructionsPlan.type === "send") {
+              // The fork's copy counts as delivered here, so the fork's own row tracks it from now.
+              const heldHash =
+                instructionsPlan.type === "send"
+                  ? instructionsPlan.hash
+                  : instructionsDelivery === undefined
+                    ? undefined
+                    : inheritedInstructions;
+              if (heldHash !== undefined) {
                 yield* instructions
                   .recordDelivery({
                     threadId: projection.thread.id,
                     runId: run.id,
                     providerThread: targetThread,
-                    hash: instructionsPlan.hash,
+                    hash: heldHash,
                   })
                   .pipe(
                     // Unrecorded, the next turn sends the block again; that costs tokens, not work.
@@ -3074,6 +3109,7 @@ export const layer: Layer.Layer<
                 .prepareTurn({
                   threadId: projection.thread.id,
                   projectId: projection.thread.projectId,
+                  inherited: forkInheritedInstructions?.hash,
                 })
                 // Unsure, take the path that can deliver; planning resolves again and logs.
                 .pipe(Effect.orElseSucceed(() => ({ mayDeliver: true })))

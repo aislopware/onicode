@@ -15,8 +15,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { randomUuidV4 } from "@onicode/provider-core/server/randomUuid";
 
-import { skillSlugFor } from "../skills/skillTree.ts";
-import { markdownFrontmatter } from "./PluginManifest.ts";
+import { parseSkillFrontmatter, skillSlugFor } from "../skills/skillTree.ts";
 
 /** Bump when the shape of a view changes, so old views are rebuilt. */
 const VIEW_VERSION = 2;
@@ -49,6 +48,21 @@ function disabledPluginSkills(
   ]
     .map((entry) => entry.name)
     .toSorted();
+}
+
+/**
+ * Every name a provider may list a thread's switched-off plugin skills and commands under, the
+ * declared one bare and as `<plugin>:<name>`, for providers that switch them off by name.
+ */
+export function disabledPluginSkillNames(
+  tools: Pick<McpProviderSessionTools, "plugins" | "disabledSkills">,
+): ReadonlyArray<string> {
+  return (tools.plugins ?? []).flatMap((plugin) =>
+    disabledPluginSkills(plugin, tools.disabledSkills).flatMap((name) => [
+      name,
+      `${plugin.name}:${name}`,
+    ]),
+  );
 }
 
 function pluginViewKey(
@@ -108,7 +122,7 @@ const commandSkillSlug = (name: string) =>
 
 /** A command as a skill, as `agy plugin install` and `codex plugin add` convert them. */
 function commandAsSkill(name: string, markdown: string): string {
-  const front = markdownFrontmatter(markdown);
+  const front = parseSkillFrontmatter(markdown);
   const body = markdown.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "");
   const description = (front.description ?? `The /${name} command.`).replaceAll("\n", " ");
   return `---\nname: ${JSON.stringify(name)}\ndescription: ${JSON.stringify(description)}\n---\n${body}`;

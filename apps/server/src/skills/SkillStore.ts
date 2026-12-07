@@ -132,6 +132,16 @@ export interface SkillFileRead {
   readonly files: ReadonlyArray<string>;
 }
 
+const isSkillEntry = (path: string) => path.toLowerCase() === "skill.md";
+
+/** `base`, or `base-2`, `base-3`… when `taken` has it; the result is added to `taken`. */
+function uniqueSlug(base: string, taken: Set<string>): string {
+  let slug = base;
+  for (let index = 2; taken.has(slug); index++) slug = `${base.slice(0, 60)}-${index}`;
+  taken.add(slug);
+  return slug;
+}
+
 const notFound = (slug: string) =>
   new SkillsError({ reason: "not-found", message: `No Onicode skill is called ${slug}.` });
 const io = (message: string) => (cause: unknown) =>
@@ -255,7 +265,7 @@ const make = Effect.gen(function* () {
       const directory = path.join(paths.root, folder);
       const tree = yield* readTree(directory).pipe(Effect.option);
       const skillFile = Option.flatMap(tree, (files) =>
-        Option.fromNullishOr(files.find((file) => file.path === "SKILL.md")),
+        Option.fromNullishOr(files.find((file) => isSkillEntry(file.path))),
       );
       if (Option.isNone(tree) || Option.isNone(skillFile)) continue;
       const front = parseSkillFrontmatter(new TextDecoder().decode(skillFile.value.bytes));
@@ -300,9 +310,14 @@ const make = Effect.gen(function* () {
       names.add(key);
       return true;
     });
-    const natives = (yield* Ref.get(linked)).filter(
-      (skill) => !names.has(skill.name.toLowerCase()),
-    );
+    // A linked skill's slug is unique only among linked ones; reads and removals go by slug.
+    const slugs = new Set([...installed, ...registered].map((skill) => skill.slug));
+    const natives = (yield* Ref.get(linked))
+      .filter((skill) => !names.has(skill.name.toLowerCase()))
+      .map((skill) => {
+        const slug = uniqueSlug(skill.slug, slugs);
+        return slug === skill.slug ? skill : { ...skill, slug };
+      });
     return [...installed, ...registered, ...natives].toSorted((left, right) =>
       left.name.localeCompare(right.name),
     );
@@ -598,7 +613,7 @@ const make = Effect.gen(function* () {
     if (files.length === 0) return { slug, upToDate: true, files: [] } satisfies SkillUpdateCheck;
     const token = yield* randomUuidV4;
     const expiresAt = (yield* Clock.currentTimeMillis) + PREVIEW_TTL_MS;
-    const skillFile = latest.files.find((file) => file.path === "SKILL.md");
+    const skillFile = latest.files.find((file) => isSkillEntry(file.path));
     const description =
       skillFile === undefined
         ? undefined
@@ -645,10 +660,12 @@ const make = Effect.gen(function* () {
           yield* fs
             .rename(directory, retired)
             .pipe(Effect.mapError(io(`Couldn't replace ${slug}.`)));
+          const restore = fs
+            .remove(directory, { recursive: true, force: true })
+            .pipe(Effect.andThen(fs.rename(retired, directory)), Effect.ignore);
           yield* adopt(slug, held.files).pipe(
             Effect.onError(() => fs.rename(retired, directory).pipe(Effect.ignore)),
           );
-          yield* dropStaging(retired);
           const { description: _previous, ...kept } = entry;
           entries.set(slug, {
             ...kept,
@@ -657,8 +674,13 @@ const make = Effect.gen(function* () {
             updatedAt: yield* nowIso,
             contentHash: held.contentHash,
           });
-          yield* writeManifest(entries).pipe(Effect.mapError(io("Couldn't save the skill store.")));
+          // The old copy stays until the manifest describes the new one, so a failed save restores it.
+          yield* writeManifest(entries).pipe(
+            Effect.mapError(io("Couldn't save the skill store.")),
+            Effect.onError(() => restore),
+          );
           yield* Ref.set(manifest, entries);
+          yield* dropStaging(retired);
         }),
       );
       yield* Ref.update(updates, (map) => {
@@ -685,7 +707,7 @@ const make = Effect.gen(function* () {
               message: `${slug} belongs to the plugin ${registered.source.pluginName}; remove the plugin.`,
             });
           }
-          const native = (yield* Ref.get(linked)).find((skill) => skill.slug === slug);
+          const native = Option.getOrUndefined(yield* get(slug));
           if (native?.source._tag === "native") {
             return yield* new SkillsError({
               reason: "read-only",
@@ -784,15 +806,17 @@ const make = Effect.gen(function* () {
   ) {
     const now = yield* nowIso;
     const previous = (yield* Ref.get(plugins)).get(plugin.id) ?? [];
+    const slugs = new Set<string>();
     const stored = yield* Effect.forEach(skills, (skill) =>
       Effect.gen(function* () {
         const files = yield* readTree(skill.directory);
-        const skillFile = files.find((file) => file.path === "SKILL.md");
+        const skillFile = files.find((file) => isSkillEntry(file.path));
         const front =
           skillFile === undefined
             ? {}
             : parseSkillFrontmatter(new TextDecoder().decode(skillFile.bytes));
-        const slug = skillSlugFor(skill.name);
+        // Two of one plugin's skills may share a slug, and views link each folder by its slug.
+        const slug = uniqueSlug(skillSlugFor(skill.name), slugs);
         const directory = path.resolve(skill.directory);
         const contentHash = skillTreeHash(files);
         const earlier = previous.find((entry) => entry.directory === directory);
@@ -836,10 +860,7 @@ const make = Effect.gen(function* () {
       const slugs = new Set<string>();
       const next = skills.map((skill): StoredSkill => {
         const previous = current.find((entry) => entry.directory === skill.directory);
-        const base = skillSlugFor(skill.name);
-        let slug = base;
-        for (let index = 2; slugs.has(slug); index++) slug = `${base.slice(0, 60)}-${index}`;
-        slugs.add(slug);
+        const slug = uniqueSlug(skillSlugFor(skill.name), slugs);
         return {
           slug,
           name: skill.name,

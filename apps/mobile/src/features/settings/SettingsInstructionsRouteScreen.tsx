@@ -219,18 +219,26 @@ function InstructionsEditor(props: {
   const read = scope.type === "project" ? query.data?.project : query.data?.environment;
   const saved = shownInstructionsEntry(read, written);
 
+  if (permitted && saved === undefined && query.error !== null) {
+    return (
+      <SettingsSection title={props.target.title}>
+        <View className="gap-3 px-4 py-3">
+          <Text accessibilityRole="alert" className="text-sm text-danger-foreground">
+            {query.error}
+          </Text>
+          <Button label={gt`Try again`} tone="secondary" size="compact" onPress={query.refresh} />
+        </View>
+      </SettingsSection>
+    );
+  }
+
   if (!permitted || saved === undefined) {
     return (
       <SettingsSection title={props.target.title}>
-        <Text
-          className={cn(
-            "px-4 py-3 text-sm",
-            permitted && query.error !== null ? "text-danger-foreground" : "text-foreground-muted",
-          )}
-        >
+        <Text className="px-4 py-3 text-sm text-foreground-muted">
           {!permitted
             ? gt`This connection cannot change instructions on this environment.`
-            : (query.error ?? gt`Loading…`)}
+            : gt`Loading…`}
         </Text>
       </SettingsSection>
     );

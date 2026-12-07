@@ -115,9 +115,13 @@ export class MemoryStore extends Context.Service<
     readonly ensureScope: (scope: StoredScope) => Effect.Effect<void, MemoryStoreError>;
     /**
      * Moves a scope's notes to another key, when a repository gains a remote. A name the target
-     * already holds keeps the target's note; the moved one becomes a revision of it.
+     * already holds keeps the target's note; the moved one becomes a revision of it. Returns the
+     * moved scope's consolidation task when the target has its own, for the caller to delete.
      */
-    readonly rekey: (from: MemoryScopeId, to: StoredScope) => Effect.Effect<void, MemoryStoreError>;
+    readonly rekey: (
+      from: MemoryScopeId,
+      to: StoredScope,
+    ) => Effect.Effect<ScheduledTaskId | undefined, MemoryStoreError>;
     readonly notes: (
       scope: MemoryScopeId,
     ) => Effect.Effect<ReadonlyArray<MemoryNote>, MemoryStoreError>;
@@ -574,20 +578,9 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
   ) {
     const source = scopeDir(from);
     const target = scopeDir(to);
-    // Before histories move: a name the target deleted or purged must not come back live.
+    // A name the target deleted or purged must not come back live. Live notes move before their
+    // histories: a retry after a failure in between would read a moved history as a deletion.
     const known = yield* knownNames(to);
-    for (const name of yield* listDir(path.join(source, HISTORY_DIR))) {
-      if (!MEMORY_NAME_PATTERN.test(name)) continue;
-      const into = historyDir(to, name);
-      for (const entry of yield* listDir(historyDir(from, name))) {
-        const free = yield* freeRevisionName(into, entry);
-        if (free === undefined) continue;
-        yield* fs
-          .makeDirectory(into, { recursive: true })
-          .pipe(Effect.mapError(fail("Could not create the memory directory.")));
-        yield* move(path.join(historyDir(from, name), entry), path.join(into, free));
-      }
-    }
     for (const entry of yield* listDir(source)) {
       if (entry === SCOPE_FILE || entry === INDEX_FILE || entry === HISTORY_DIR) continue;
       const file = path.join(source, entry);
@@ -602,6 +595,18 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
       const contents = yield* readText(file);
       if (Option.isSome(contents)) yield* snapshot(to, parseNamed(contents.value, name), "import");
       yield* fs.remove(file).pipe(Effect.mapError(fail(`Could not move the note ${name}.`)));
+    }
+    for (const name of yield* listDir(path.join(source, HISTORY_DIR))) {
+      if (!MEMORY_NAME_PATTERN.test(name)) continue;
+      const into = historyDir(to, name);
+      for (const entry of yield* listDir(historyDir(from, name))) {
+        const free = yield* freeRevisionName(into, entry);
+        if (free === undefined) continue;
+        yield* fs
+          .makeDirectory(into, { recursive: true })
+          .pipe(Effect.mapError(fail("Could not create the memory directory.")));
+        yield* move(path.join(historyDir(from, name), entry), path.join(into, free));
+      }
     }
     // Only files the target already had a same-named copy of stay behind; keep the user's own.
     const left = (yield* listDir(source)).filter(
@@ -620,16 +625,16 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
   });
 
   const rekey = Effect.fn("MemoryStore.rekey")(function* (from: MemoryScopeId, to: StoredScope) {
-    if (rekeyed.has(from)) return;
+    if (rekeyed.has(from)) return undefined;
     const source = scopeDir(from);
     const target = scopeDir(to.scope);
-    if (source === target) return;
+    if (source === target) return undefined;
     const [first, second] = from < to.scope ? [from, to.scope] : [to.scope, from];
     // Two turns, or a turn and Settings, can prepare the same project at once.
-    yield* lockFor(first).withPermits(1)(
+    return yield* lockFor(first).withPermits(1)(
       lockFor(second).withPermits(1)(
         Effect.gen(function* () {
-          if (rekeyed.has(from)) return;
+          if (rekeyed.has(from)) return undefined;
           if (yield* fs.exists(source).pipe(Effect.orElseSucceed(() => false))) {
             if (yield* fs.exists(target).pipe(Effect.orElseSucceed(() => true))) {
               yield* mergeInto(from, to.scope);
@@ -646,9 +651,11 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
             }
             yield* ensureScope(to);
           }
-          // The repository's consolidation task follows its notes, or could no longer write them.
+          // The repository's consolidation task follows its notes, or could no longer write them;
+          // when the target has its own, the moved one has nothing left to tidy.
           const fromKey = repoKeyOf(from);
           const toKey = repoKeyOf(to.scope);
+          let displaced: ScheduledTaskId | undefined;
           if (
             fromKey !== undefined &&
             toKey !== undefined &&
@@ -656,11 +663,14 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
           ) {
             yield* updateConfig((config) => {
               const { [fromKey]: task, ...rest } = config.consolidation ?? {};
-              if (task === undefined || rest[toKey] !== undefined) return config;
-              return { ...config, consolidation: { ...rest, [toKey]: task } };
+              if (task === undefined) return config;
+              const kept = rest[toKey];
+              displaced = kept === undefined || kept === task ? undefined : task;
+              return { ...config, consolidation: { ...rest, [toKey]: kept ?? task } };
             });
           }
           rekeyed.add(from);
+          return displaced;
         }),
       ),
     );

@@ -76,7 +76,7 @@ export type InstructionsDeliveryPlan =
   | { readonly type: "send"; readonly block: string; readonly hash: string };
 
 /** Whether the conversation still holds the block it was last sent. */
-const deliveryInContext = (
+export const deliveryInContext = (
   delivery: InstructionsDeliveryFacts | undefined,
   nativeThreadId: string | null,
 ): delivery is InstructionsDeliveryFacts =>
@@ -96,14 +96,18 @@ export const planInstructionsDelivery = (input: {
   readonly current: ResolvedInstructions | null;
   readonly delivery: InstructionsDeliveryFacts | undefined;
   readonly nativeThreadId: string | null;
+  /** What a native fork's first turn holds from the history it copied, whatever its own row says. */
+  readonly inherited?: string | undefined;
 }): InstructionsDeliveryPlan => {
   const { current } = input;
-  if (!deliveryInContext(input.delivery, input.nativeThreadId)) {
+  const delivered =
+    input.inherited ??
+    (deliveryInContext(input.delivery, input.nativeThreadId) ? input.delivery.hash : undefined);
+  if (delivered === undefined) {
     return current === null
       ? { type: "none" }
       : { type: "send", block: renderInstructionsBlock(current.body, false), hash: current.hash };
   }
-  const delivered = input.delivery.hash;
   if (current === null) {
     return delivered === REVOKED_HASH
       ? { type: "none" }
@@ -121,9 +125,19 @@ const LEADING_BLOCK = /^\s*<user_instructions source="onicode">[\s\S]*?\n<\/user
 
 const USER_MESSAGE_LABEL = "User message:\n";
 
-/** A provider's echo of a prompt without the block Onicode put before the user's text. */
+// An app-context note a prompt may open with: its fences carry a nonce and its text has no `<`.
+const LEADING_APP_CONTEXT =
+  /^\s*<(external_[\w.-]+) nonce="[^"<>]*"[^<>]*>[^<]*<\/\1 nonce="[^"<>]*">/u;
+
+/** A provider's echo of a prompt without the notes and block Onicode put before the user's text. */
 export const stripDeliveredInstructions = (text: string): string => {
-  if (!text.trimStart().startsWith(OPEN)) return text;
-  const rest = text.replace(LEADING_BLOCK, "");
+  let rest = text;
+  let note = LEADING_APP_CONTEXT.exec(rest);
+  while (note !== null) {
+    rest = rest.slice(note[0].length);
+    note = LEADING_APP_CONTEXT.exec(rest);
+  }
+  if (!rest.trimStart().startsWith(OPEN)) return rest === text ? text : rest.trimStart();
+  rest = rest.replace(LEADING_BLOCK, "");
   return rest.startsWith(USER_MESSAGE_LABEL) ? rest.slice(USER_MESSAGE_LABEL.length) : rest;
 };

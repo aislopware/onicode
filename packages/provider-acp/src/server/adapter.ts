@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off
+import * as NodeCrypto from "node:crypto";
 
 import {
   type ChatAttachment,
@@ -216,15 +217,30 @@ function unsentAcpAppContext(
   return appContext.filter((entry) => appContextToSend(entry, seen?.get(entry.key)) !== undefined);
 }
 
-/** The fenced blocks for `unsentAcpAppContext`'s entries, each whole or as its changed lines. */
+/**
+ * The fenced blocks for `unsentAcpAppContext`'s entries, each whole or as its changed lines. Lines
+ * change only against the delivered copy: an offer still in flight may be discarded.
+ */
 function renderAcpAppContext(
   entries: ReadonlyArray<AcpAppContextEntry>,
   seen: ReadonlyMap<string, string> | undefined,
+  delivered: ReadonlyMap<string, string> | undefined,
 ): ReadonlyArray<string> {
   return renderExternalContextBlocks(
-    entries.map((entry) => appContextToSend(entry, seen?.get(entry.key)) ?? entry),
+    entries.map((entry) => {
+      const committed = delivered?.get(entry.key);
+      if (seen?.get(entry.key) !== committed) return entry;
+      return appContextToSend(entry, committed) ?? entry;
+    }),
   );
 }
+
+// A reloaded session's record keeps digests: a note can be 25 KB, and the record crosses the wire.
+const acpDeliveryDigest = (text: string) =>
+  NodeCrypto.createHash("sha256").update(text).digest("base64url");
+
+const acpInstructionStateDigest = (state: OniAcpInstructionState) =>
+  acpDeliveryDigest(`${state.interactionMode}\n${state.hasOniMcp}\n${state.hasDeviceTools}`);
 
 function mergeAcpAppContext(
   base: ReadonlyMap<string, string> | undefined,
@@ -1297,7 +1313,7 @@ function forkFromTurnMetaFor(input: {
 }
 
 function isCompactionMessage(message: ProviderAdapter.ProviderAdapterV2TurnMessage): boolean {
-  return message.text.trim() === "/compact" && message.attachments.length === 0;
+  return message.text.trim().toLowerCase() === "/compact" && message.attachments.length === 0;
 }
 
 /** `/compact`, optionally followed by preservation instructions that some agents accept. */
@@ -1305,7 +1321,7 @@ function isCompactCommand(message: {
   readonly text: string;
   readonly attachments: ReadonlyArray<unknown>;
 }): boolean {
-  return /^\/compact(?:\s|$)/.test(message.text.trim()) && message.attachments.length === 0;
+  return /^\/compact(?:\s|$)/i.test(message.text.trim()) && message.attachments.length === 0;
 }
 
 /** A leading `/name` the session advertises; before it advertises any, every one may run. */
@@ -2209,6 +2225,7 @@ interface AcpPromptAppContext {
   readonly before: ReadonlyMap<string, string> | undefined;
   readonly compactionMarker: symbol | undefined;
   readonly sequence: number;
+  readonly delivered: Effect.Effect<void> | undefined;
 }
 
 export interface AcpPromptSteerBoundary {
@@ -3337,6 +3354,86 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (currentTurn !== null && currentTurn.nativeThreadId === sessionId) {
             currentTurn.appContextOffered = undefined;
             currentTurn.appContextCommittedSequence.clear();
+          }
+          // A reloaded session must not take the record for history the compaction removed.
+          const recorded = (yield* Ref.get(nativeMetadataBySessionId)).get(sessionId);
+          if (recorded?.acpDelivered !== undefined) {
+            const { acpDelivered: _compacted, ...rest } = recorded;
+            yield* Ref.update(nativeMetadataBySessionId, (current) =>
+              new Map(current).set(sessionId, rest),
+            );
+            if (currentTurn?.nativeThreadId === sessionId) currentTurn.nativeMetadata = rest;
+            else if (currentTurn === null) yield* publishProviderThreadState(sessionId, null);
+          }
+        });
+        // The history the session holds from Onicode, kept in its metadata at the end of a turn
+        // that completed; none while a compaction waits for its resend.
+        const withDeliveryRecord = Effect.fnUntraced(function* (
+          sessionId: string,
+          metadata: OrchestrationV2ProviderThreadNativeMetadata | null,
+          completed: boolean,
+        ) {
+          const { acpDelivered: _previous, ...rest } = metadata ?? {};
+          const notes = (yield* Ref.get(deliveredAppContext)).get(sessionId);
+          const instructions = (yield* Ref.get(promptInstructionStates)).get(sessionId);
+          const runtime = (yield* Ref.get(promptRuntimeInstructions)).get(sessionId);
+          if (
+            !completed ||
+            (yield* Ref.get(compactionMarkers)).has(sessionId) ||
+            (notes === undefined && instructions === undefined && runtime === undefined)
+          ) {
+            return metadata === null || _previous === undefined ? metadata : rest;
+          }
+          return {
+            ...rest,
+            acpDelivered: {
+              sessionId,
+              appContext: Object.fromEntries(
+                [...(notes ?? [])].map(([key, text]) => [key, acpDeliveryDigest(text)]),
+              ),
+              ...(instructions === undefined
+                ? {}
+                : { instructions: acpInstructionStateDigest(instructions) }),
+              ...(runtime === undefined ? {} : { runtime: acpDeliveryDigest(runtime) }),
+            },
+          };
+        });
+        // A session reloaded after a relaunch, an idle close or a restart keeps its history, so
+        // what its record says it holds, and still matches, is not sent again.
+        const seedDeliveryRecord = Effect.fnUntraced(function* (input: {
+          readonly sessionId: string;
+          readonly record: OrchestrationV2ProviderThreadNativeMetadata["acpDelivered"];
+          readonly appContext: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
+          readonly instructionState: OniAcpInstructionState;
+          readonly runtimeInstructions: string;
+        }) {
+          const { sessionId, record } = input;
+          if (
+            record?.sessionId !== sessionId ||
+            (yield* Ref.get(compactionMarkers)).has(sessionId) ||
+            (yield* Ref.get(deliveredAppContext)).has(sessionId) ||
+            (yield* Ref.get(promptInstructionStates)).has(sessionId) ||
+            (yield* Ref.get(promptRuntimeInstructions)).has(sessionId)
+          ) {
+            return;
+          }
+          const held = (input.appContext ?? []).filter(
+            (entry) => record.appContext[entry.key] === acpDeliveryDigest(entry.text),
+          );
+          if (held.length > 0) {
+            yield* Ref.update(deliveredAppContext, (current) =>
+              new Map(current).set(sessionId, mergeAcpAppContext(undefined, held)),
+            );
+          }
+          if (record.instructions === acpInstructionStateDigest(input.instructionState)) {
+            yield* Ref.update(promptInstructionStates, (current) =>
+              new Map(current).set(sessionId, input.instructionState),
+            );
+          }
+          if (record.runtime === acpDeliveryDigest(input.runtimeInstructions)) {
+            yield* Ref.update(promptRuntimeInstructions, (current) =>
+              new Map(current).set(sessionId, input.runtimeInstructions),
+            );
           }
         });
         const advertisedCommandNames = yield* SubscriptionRef.make(
@@ -11370,7 +11467,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const now = yield* DateTime.now;
           if (
             compactsContext &&
-            isCompactionMessage(context.input.message) &&
+            isCompactCommand(context.input.message) &&
             settledStatus === "completed" &&
             !context.tools.keys().some((id) => id.startsWith("acp-compaction:"))
           ) {
@@ -11424,6 +11521,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             context.input.providerThread.goal != null ||
             (yield* Ref.get(providerThreadByNativeSessionId)).get(context.nativeThreadId)?.goal !=
               null;
+          context.nativeMetadata = yield* withDeliveryRecord(
+            context.nativeThreadId,
+            context.nativeMetadata,
+            settledStatus === "completed",
+          );
+          const recordedMetadata = context.nativeMetadata;
+          if (recordedMetadata !== null) {
+            yield* Ref.update(nativeMetadataBySessionId, (current) =>
+              new Map(current).set(context.nativeThreadId, recordedMetadata),
+            );
+          }
           const updatedProviderThread: OrchestrationV2ProviderThread = {
             ...context.input.providerThread,
             providerSessionId: input.providerSessionId,
@@ -11871,6 +11979,22 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             messageText,
             turnInput.message.attachments,
           );
+          const sessionSetup = yield* Ref.get(activeSessionSetup);
+          const runtimeInstructions = buildRuntimeInstructions({
+            harness: flavor.runtimeHarness ?? driver,
+            model: turnInput.modelSelection.model,
+            runtimePolicy: turnInput.runtimePolicy,
+            pullRequestLinking:
+              sessionSetup === null ||
+              flavor.sessionCarriesPullRequestLinking?.(sessionSetup.initializeResult) !== true,
+          });
+          yield* seedDeliveryRecord({
+            sessionId,
+            record: turnInput.providerThread.nativeMetadata?.acpDelivered,
+            appContext: turnInput.appContext,
+            instructionState,
+            runtimeInstructions,
+          });
           // Read delivery state after the awaits above, so a compaction that lands
           // while the prompt is prepared still resends the notes in this prompt.
           const previousInstructionState = (yield* Ref.get(promptInstructionStates)).get(sessionId);
@@ -11887,15 +12011,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             ...(previousInstructionState === undefined || compactionMarker !== undefined
               ? {}
               : { previousState: previousInstructionState }),
-          });
-          const sessionSetup = yield* Ref.get(activeSessionSetup);
-          const runtimeInstructions = buildRuntimeInstructions({
-            harness: flavor.runtimeHarness ?? driver,
-            model: turnInput.modelSelection.model,
-            runtimePolicy: turnInput.runtimePolicy,
-            pullRequestLinking:
-              sessionSetup === null ||
-              flavor.sessionCarriesPullRequestLinking?.(sessionSetup.initializeResult) !== true,
           });
           // The agent keeps its own history, so resend only after compaction or when the text changes.
           const sendRuntimeInstructions =
@@ -11914,10 +12029,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
           if (appContextEntries.length > 0) {
             prompt.unshift(
-              ...renderAcpAppContext(appContextEntries, deliveredContext).map((block) => ({
-                type: "text" as const,
-                text: block,
-              })),
+              ...renderAcpAppContext(appContextEntries, deliveredContext, deliveredContext).map(
+                (block) => ({ type: "text" as const, text: block }),
+              ),
             );
           }
           if (sendRuntimeInstructions) {
@@ -12010,6 +12124,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           readonly entries: ReadonlyArray<AcpAppContextEntry>;
           readonly compactionMarker: symbol | undefined;
           readonly sequence: number;
+          readonly delivered: Effect.Effect<void> | undefined;
         }) {
           if (input.entries.length === 0) return;
           if (
@@ -12034,6 +12149,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             );
             return updated;
           });
+          if (input.delivered !== undefined) yield* input.delivered;
         });
 
         const rollbackOfferedAppContext = (
@@ -12077,6 +12193,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 entries: appContext.entries,
                 compactionMarker: appContext.compactionMarker,
                 sequence: appContext.sequence,
+                delivered: appContext.delivered,
               });
             }
           } else {
@@ -12839,6 +12956,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     before: undefined,
                     compactionMarker: promptParts.compactionMarker,
                     sequence: ++context.appContextSequence,
+                    delivered: turnInput.appContextDelivered,
                   }
                 : undefined;
             yield* followPrompt(
@@ -12943,9 +13061,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   const compactionMarker = (yield* Ref.get(compactionMarkers)).get(
                     context.nativeThreadId,
                   );
-                  const seenAppContext =
-                    context.appContextOffered ??
-                    (yield* Ref.get(deliveredAppContext)).get(context.nativeThreadId);
+                  const committedAppContext = (yield* Ref.get(deliveredAppContext)).get(
+                    context.nativeThreadId,
+                  );
+                  const seenAppContext = context.appContextOffered ?? committedAppContext;
                   const appContextEntries = unsentAcpAppContext(
                     turnInput.appContext,
                     seenAppContext,
@@ -12965,15 +13084,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           before: appContextBefore,
                           compactionMarker,
                           sequence: ++context.appContextSequence,
+                          delivered: turnInput.appContextDelivered,
                         };
                   if (appContextOffered !== undefined) {
                     context.appContextOffered = appContextOffered;
                   }
                   const steerPrompt: Array<EffectAcpSchema.ContentBlock> = [
-                    ...renderAcpAppContext(appContextEntries, seenAppContext).map((block) => ({
-                      type: "text" as const,
-                      text: block,
-                    })),
+                    ...renderAcpAppContext(
+                      appContextEntries,
+                      seenAppContext,
+                      committedAppContext,
+                    ).map((block) => ({ type: "text" as const, text: block })),
                     { type: "text", text },
                     ...attachmentBlocks,
                   ];
@@ -13561,17 +13682,20 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               const compactionMarker = (yield* Ref.get(compactionMarkers)).get(
                 context.nativeThreadId,
               );
-              const seenAppContext =
-                context.appContextOffered ??
-                (yield* Ref.get(deliveredAppContext)).get(context.nativeThreadId);
+              const committedAppContext = (yield* Ref.get(deliveredAppContext)).get(
+                context.nativeThreadId,
+              );
+              const seenAppContext = context.appContextOffered ?? committedAppContext;
               const appContextEntries = unsentAcpAppContext(
                 turnInput.appContext,
                 seenAppContext,
                 isNativeSlashCommand,
               );
-              const fencedContext = renderAcpAppContext(appContextEntries, seenAppContext).join(
-                "\n",
-              );
+              const fencedContext = renderAcpAppContext(
+                appContextEntries,
+                seenAppContext,
+                committedAppContext,
+              ).join("\n");
               const steerText =
                 appContextEntries.length === 0
                   ? text
@@ -13622,6 +13746,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   entries: appContextEntries,
                   compactionMarker,
                   sequence: appContextSequence,
+                  delivered: turnInput.appContextDelivered,
                 });
               }
             },

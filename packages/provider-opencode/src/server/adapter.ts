@@ -4147,7 +4147,9 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               }
               // A resumed turn sends no parts, so nothing would carry the notes.
               const notes =
-                parts.length === 0 ? undefined : appNotes.take(sessionId, turnInput.appContext);
+                parts.length === 0
+                  ? undefined
+                  : appNotes.take(sessionId, turnInput.appContext, turnInput.appContextDelivered);
               const delivered = yield* submitPrompt(
                 state,
                 turn,
@@ -4189,7 +4191,10 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 ),
               );
               if (turnIsLive(state, turn)) {
-                if (delivered === "prompt") notes?.commit();
+                if (delivered === "prompt" && notes !== undefined) {
+                  notes.commit();
+                  yield* notes.delivered;
+                }
                 const admissionAction = advanceOpenCodePromptAdmission(turn, "accepted");
                 if (admissionAction === "reconcile-idle") {
                   yield* reconcilePromptAdmission(state, turn);

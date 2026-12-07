@@ -5,7 +5,7 @@ import { NonNegativeInt, ProjectId } from "./baseSchemas.ts";
 /** Above this many UTF-8 bytes Onicode warns that long instructions crowd the agent's context. */
 export const INSTRUCTIONS_WARN_BYTES = 32_768;
 /** Only for wire and database safety; real instruction files stay far below it. */
-const INSTRUCTIONS_MAX_BYTES = 262_144;
+export const INSTRUCTIONS_MAX_BYTES = 262_144;
 
 const encoder = new TextEncoder();
 
@@ -74,6 +74,8 @@ export const InstructionsErrorReason = Schema.Literals([
   "project_not_found",
   "conflict",
   "store_failed",
+  /** Over `INSTRUCTIONS_MAX_BYTES`, such as an approved change on top of long instructions. */
+  "too_large",
 ]);
 export type InstructionsErrorReason = typeof InstructionsErrorReason.Type;
 

@@ -39,8 +39,7 @@ import {
   directToolText,
   failedEarly,
   makeSample,
-  onicodeMemoryIndex,
-  onicodeMemoryTexts,
+  onicodeMemoryRow,
   pastedText,
   readsOnlyRealFiles,
   recordedCall,
@@ -162,7 +161,13 @@ export const writeNativeMemory = (
     NodeFS.writeFileSync(file, `${frontmatter}\n\n${note.body}\n`);
     NodeFS.utimesSync(file, new Date(modified), new Date(modified));
   }
-  const index = own.map((note) => `- [${note.title}](${note.name}.md) — ${note.description}`);
+  // Claude Code appends a line per saved note and loads the head of the file, so MEMORY.md runs
+  // oldest first and its cut drops the newest notes, as in real use.
+  const index = own
+    .toSorted((left, right) =>
+      (left.updatedAt ?? SEEDED_NOTE_TIME).localeCompare(right.updatedAt ?? SEEDED_NOTE_TIME),
+    )
+    .map((note) => `- [${note.title}](${note.name}.md) — ${note.description}`);
   NodeFS.writeFileSync(
     NodePath.join(dir, "MEMORY.md"),
     index.length === 0 ? "" : `${index.join("\n")}\n`,
@@ -177,6 +182,12 @@ export const readNativeMemory = (dir: string): Record<string, string> =>
       .filter((file) => file.endsWith(".md") && file !== "MEMORY.md")
       .map((file) => [file.slice(0, -3), NodeFS.readFileSync(NodePath.join(dir, file), "utf8")]),
   );
+
+/** The memory folder's `MEMORY.md` when the sample ends: the index Claude Code's next session reads. */
+const readNativeMemoryIndex = (dir: string): string => {
+  const file = NodePath.join(dir, "MEMORY.md");
+  return NodeFS.existsSync(file) ? NodeFS.readFileSync(file, "utf8") : "";
+};
 
 type SessionMessage = {
   readonly role: "user" | "assistant";
@@ -962,11 +973,9 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runClaudeCliInSandbox")(funct
     files: machine.files(),
     ...(testCase.setup.memory === undefined
       ? {}
-      : {
-          memory:
-            memoryDir === undefined ? onicodeMemoryTexts(sample) : readNativeMemory(memoryDir),
-          ...(memoryDir === undefined ? { memoryIndex: onicodeMemoryIndex(sample) } : {}),
-        }),
+      : memoryDir === undefined
+        ? onicodeMemoryRow(sample)
+        : { memory: readNativeMemory(memoryDir), memoryIndex: readNativeMemoryIndex(memoryDir) }),
     linked: [...sample.linked],
     ...(sample.devices ? { launchers: [...sample.devices.launchers] } : {}),
     usage: spent.usage,

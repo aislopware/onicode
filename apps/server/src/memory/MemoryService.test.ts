@@ -19,6 +19,7 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
@@ -48,7 +49,13 @@ interface Fixture {
   readonly codexDir: string;
   /** What the project's repository key is now; a test flips it to simulate a new remote. */
   scope: MemoryScopeId;
+  /** The project root's `local:` scope: its real path, or the link itself once that is gone. */
+  localScope: MemoryScopeId;
+  /** The project's folder is missing. */
+  unresolved: boolean;
   readonly promoted: Array<{ readonly scope: AgentInstructionsScope; readonly text: string }>;
+  /** The store's next move of a file with this name fails, as an interrupted one would. */
+  failMove?: string | undefined;
   /** A new service over the same store, as after a server restart. */
   readonly restart: Effect.Effect<
     Effect.Success<typeof makeMemoryService>,
@@ -90,32 +97,42 @@ const withMemory = <A, E>(
       claudeDir: path.join(root, "claude", "memory"),
       codexDir: path.join(root, "codex", "memories"),
       scope: repo,
+      localScope: localRepo,
+      unresolved: false,
       promoted: [],
       restart: Effect.suspend(() => makeMemoryService.pipe(Effect.provide(services))),
     };
-    const store = yield* makeStore(path.join(root, "memory"));
+    const storeFs: FileSystem.FileSystem = {
+      ...fs,
+      rename: (from, to) => {
+        if (fixture.failMove === undefined || path.basename(from) !== fixture.failMove) {
+          return fs.rename(from, to);
+        }
+        fixture.failMove = undefined;
+        return Effect.fail(
+          PlatformError.systemError({
+            _tag: "Busy",
+            module: "FileSystem",
+            method: "rename",
+            pathOrDescriptor: from,
+          }),
+        );
+      },
+    };
+    const store = yield* makeStore(path.join(root, "memory")).pipe(
+      Effect.provideService(FileSystem.FileSystem, storeFs),
+    );
+    const project = () => ({
+      projectId,
+      scope: fixture.scope,
+      label: "acme/app",
+      workspaceRoot: "/work/app",
+      localScope: fixture.localScope,
+      ...(fixture.unresolved ? { unresolved: true } : {}),
+    });
     const projects = MemoryProjects.of({
-      scopeOf: (id) =>
-        Effect.succeed(
-          id === projectId
-            ? {
-                projectId,
-                scope: fixture.scope,
-                label: "acme/app",
-                workspaceRoot: "/work/app",
-                localScope: localRepo,
-              }
-            : undefined,
-        ),
-      all: Effect.sync(() => [
-        {
-          projectId,
-          scope: fixture.scope,
-          label: "acme/app",
-          workspaceRoot: "/work/app",
-          localScope: localRepo,
-        },
-      ]),
+      scopeOf: (id) => Effect.sync(() => (id === projectId ? project() : undefined)),
+      all: Effect.sync(() => [project()]),
       claudeMemoryDirectory: () => Effect.succeed(fixture.claudeDir),
       codexMemoryDirectory: Effect.succeed(fixture.codexDir),
     });
@@ -233,6 +250,11 @@ describe("scoreNote", () => {
       noteSearchTokens("where is the staging database and what port does it use?"),
       ["staging", "database", "port"],
     );
+    // Chinese and Japanese write no spaces and Korean attaches particles.
+    const cjk = { ...base, title: "x", body: "生产环境的部署说明。배포 설정을 바꿨다" };
+    assert.isAbove(scoreNote(cjk, noteSearchTokens("部署")), 0);
+    assert.isAbove(scoreNote(cjk, noteSearchTokens("部署说明")), 0);
+    assert.isAbove(scoreNote(cjk, noteSearchTokens("설정")), 0);
   });
 });
 
@@ -271,14 +293,25 @@ describe("MemoryService", () => {
         assert.match(file, /origin_thread: thread-1/);
         // A delete is no save: the script's row offers no Undo for it.
         const exec = agent({ execId: ExecId.make("exec-1") });
+        yield* TestClock.adjust("1 second");
+        // A script that writes one note twice undoes both writes at once.
+        yield* memory.agentUpdate(exec, {
+          name: "run-focused-checks",
+          body: "Edited in the script.",
+        });
         yield* memory.agentSave(exec, { ...note({ name: "scratch" }), scope: "global" });
         // With no scope, a name the project lacks is the global note, as `agentRead` finds it.
         const deleted = yield* memory.agentDelete(exec, { name: "scratch" });
         assert.strictEqual(deleted.scope, GLOBAL_SCOPE);
+        const writes = yield* memory.takeExecWrites(ExecId.make("exec-1"));
         assert.deepStrictEqual(
-          (yield* memory.takeExecWrites(ExecId.make("exec-1"))).map((write) => write.name),
+          writes.map((write) => write.name),
           ["run-focused-checks", "scratch"],
         );
+        const scripted = writes[0];
+        assert.isTrue(scripted?.created);
+        assert.isUndefined(scripted?.revisionId);
+        assert.notStrictEqual(scripted?.updatedAt, updatedAt);
         assert.deepStrictEqual(yield* memory.takeExecWrites(ExecId.make("exec-1")), []);
 
         const index = yield* memory.indexFor(projectId);
@@ -290,7 +323,7 @@ describe("MemoryService", () => {
         yield* memory.undo({
           scope: repo,
           name: "run-focused-checks",
-          ...(updatedAt === undefined ? {} : { updatedAt }),
+          ...(scripted?.updatedAt === undefined ? {} : { updatedAt: scripted.updatedAt }),
         });
         const list = yield* memory.list;
         const scope = list.scopes.find((entry) => entry.scope === repo);
@@ -301,6 +334,7 @@ describe("MemoryService", () => {
         );
         assert.deepStrictEqual(metrics.counts, [
           { action: "save", actor: "agent", outcome: "ok", value: "1" },
+          { action: "edit", actor: "agent", outcome: "ok", value: "1" },
           { action: "save", actor: "agent", outcome: "ok", value: "1" },
           { action: "delete", actor: "agent", outcome: "ok", value: "1" },
           { action: "undo", actor: "user", outcome: "ok", value: "1" },
@@ -410,6 +444,13 @@ describe("MemoryService", () => {
           yield* code(memory.agentSave(agent(), { ...note(), title: "Memory" })),
           "invalid",
         );
+        // Settings asks only for a title, so every title gets a file name.
+        const named = (title: string) =>
+          memory
+            .write({ scope: GLOBAL_SCOPE, ...note(), title })
+            .pipe(Effect.map((saved) => saved.name));
+        assert.strictEqual(yield* named("Memory"), "memory-note");
+        assert.match(yield* named("デプロイ手順"), /^note-[0-9a-f]{8}$/);
         yield* memory.agentSave(agent(), note({ name: "first" }));
         assert.strictEqual(
           yield* code(memory.agentSave(agent(), note({ name: "first" }))),
@@ -551,10 +592,14 @@ describe("MemoryService", () => {
         yield* memory.remove({ scope: repo, name: "removed" });
         fixture.scope = localRepo;
         yield* memory.agentSave(agent(), note({ name: "local-note" }));
+        yield* memory.agentUpdate(agent(), { name: "local-note", body: "Edited locally." });
         yield* memory.agentSave(agent(), note({ name: "removed" }));
         yield* memory.agentSave(agent(), { ...note({ name: "shared" }), title: "Local version" });
         yield* store.updateConfig(() => ({ consolidation: { "local:/work/app": task } }));
         fixture.scope = repo;
+        // A move that fails part way leaves nothing a retry would read as deleted.
+        fixture.failMove = "local-note.md";
+        yield* memory.list;
         // A turn and Settings prepare the project at once; the notes move once.
         const [read, listed] = yield* Effect.all(
           [
@@ -570,6 +615,12 @@ describe("MemoryService", () => {
             [repo, "clone-note", "Run focused checks"],
             [repo, "shared", "Clone's version"],
           ],
+        );
+        assert.deepStrictEqual(
+          (yield* memory.read({ scope: repo, name: "local-note" })).revisions.map(
+            (revision) => revision.op,
+          ),
+          ["update"],
         );
         // A name both held keeps the repository's note, with the local one in its history.
         const shared = yield* memory.read({ scope: repo, name: "shared" });
@@ -591,12 +642,49 @@ describe("MemoryService", () => {
         assert.deepStrictEqual((yield* store.config).consolidation, {
           "github.com/acme/app": task,
         });
+        // Another clone had its own nightly task: the repository keeps its one, the other goes.
+        yield* store.updateConfig((config) => ({
+          ...config,
+          consolidation: {
+            ...config.consolidation,
+            "local:/work/other": ScheduledTaskId.make("t2"),
+          },
+        }));
+        const displaced = yield* store.rekey(repoScope("local:/work/other"), {
+          scope: repo,
+          label: "acme/app",
+        });
+        assert.strictEqual(displaced, "t2");
+        assert.deepStrictEqual((yield* store.config).consolidation, {
+          "github.com/acme/app": task,
+        });
         // The nightly run can still write the moved notes.
         yield* memory.agentSave(agent({ scheduledTaskId: task }), note({ name: "tidied" }));
         // A failed lookup reads as no remote; the root keeps the repository it was last seen with.
         fixture.scope = localRepo;
         const saved = yield* memory.agentSave(agent(), note({ name: "after-failed-lookup" }));
         assert.strictEqual(saved.scope, repo);
+        // Behind a symlink the root is the link's target while mounted, and the link once not.
+        yield* store.updateConfig((config) => ({ ...config, roots: {} }));
+        fixture.scope = repo;
+        fixture.localScope = repoScope("local:/Volumes/ssd/app");
+        yield* memory.agentSave(agent(), note({ name: "on-the-volume" }));
+        fixture.scope = localRepo;
+        fixture.localScope = localRepo;
+        fixture.unresolved = true;
+        const unmounted = yield* memory.agentSave(agent(), note({ name: "volume-unmounted" }));
+        assert.strictEqual(unmounted.scope, repo);
+        // A missing folder of no known repository: no empty section, and no guessed scope.
+        yield* store.updateConfig((config) => ({ ...config, roots: {} }));
+        yield* memory.write({ scope: GLOBAL_SCOPE, ...note(), name: "global-only" });
+        const guessed = yield* memory
+          .agentUpdate(agent(), { name: "global-only", body: "Changed." })
+          .pipe(Effect.flip);
+        assert.strictEqual(guessed.code, "refused");
+        assert.deepStrictEqual(
+          (yield* memory.list).scopes.map((entry) => entry.scope),
+          [GLOBAL_SCOPE, repo],
+        );
       }),
     ),
   );

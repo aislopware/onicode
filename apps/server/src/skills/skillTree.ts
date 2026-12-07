@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import { SKILL_SLUG_PATTERN, SkillsError, type SkillFileChange } from "@onicode/contracts";
+import { graphemeFloor } from "@onicode/shared/String";
 import { createTwoFilesPatch } from "diff";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -79,6 +80,15 @@ export const readSkillTree = Effect.fn("SkillTree.read")(function* (directory: s
 
 const MAX_READ_CHARS = 128 * 1024;
 
+const isSkillEntry = (name: string) => name.toLowerCase() === "skill.md";
+
+/** The name a skill folder gives its SKILL.md: providers also accept `skill.md`. */
+export const skillEntryName = Effect.fn("SkillTree.entryName")(function* (directory: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const entries = yield* fs.readDirectory(directory);
+  return entries.includes("SKILL.md") ? "SKILL.md" : (entries.find(isSkillEntry) ?? "SKILL.md");
+});
+
 /**
  * One file of a skill folder, SKILL.md by default, with the folder's other files named. Only read,
  * never copied, so a provider's own skill may hold links: they are listed and followed.
@@ -90,8 +100,8 @@ export const readSkillFile = Effect.fn("SkillTree.readFile")(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const root = path.resolve(directory);
-  const target = path.resolve(root, file);
-  if (!target.startsWith(`${root}${path.sep}`)) {
+  const requested = path.resolve(root, file);
+  if (!requested.startsWith(`${root}${path.sep}`)) {
     return yield* new SkillsError({
       reason: "invalid-source",
       message: `${file} is outside the skill's folder.`,
@@ -118,12 +128,17 @@ export const readSkillFile = Effect.fn("SkillTree.readFile")(function* (
     }
   });
   yield* visit("");
-  if (!files.includes(path.relative(root, target).split(path.sep).join("/"))) {
+  const relative = path.relative(root, requested).split(path.sep).join("/");
+  const entry =
+    files.find((name) => name === relative) ??
+    (isSkillEntry(relative) ? files.find(isSkillEntry) : undefined);
+  if (entry === undefined) {
     return yield* new SkillsError({
       reason: "not-found",
       message: `The skill has no file ${file}.`,
     });
   }
+  const target = path.resolve(root, entry);
   const info = yield* fs.stat(target).pipe(Effect.mapError(ioError(`Couldn't read ${file}.`)));
   if (Number(info.size) > MAX_SKILL_BYTES) {
     return yield* new SkillsError({
@@ -135,7 +150,7 @@ export const readSkillFile = Effect.fn("SkillTree.readFile")(function* (
     yield* fs.readFile(target).pipe(Effect.mapError(ioError(`Couldn't read ${file}.`))),
   );
   return {
-    text: text.length > MAX_READ_CHARS ? text.slice(0, MAX_READ_CHARS) : text,
+    text: text.length > MAX_READ_CHARS ? text.slice(0, graphemeFloor(text, MAX_READ_CHARS)) : text,
     truncated: text.length > MAX_READ_CHARS,
     files,
   };

@@ -12,6 +12,7 @@ import {
   codexHookTrustHash,
   codexPluginHooksConfig,
   codexSessionPluginConfig,
+  disabledPluginSkillNames,
   syncAntigravityPlugins,
 } from "./PluginViews.ts";
 
@@ -25,7 +26,8 @@ const PLUGIN_FILES: Readonly<Record<string, string>> = {
   "rules/style.md": "Be brief.",
   "skills/review/SKILL.md": "review",
   "skills/lint/SKILL.md": "lint",
-  "commands/ship.md": "---\ndescription: Ship it\n---\nShip the change.",
+  // A folded block scalar, as YAML allows.
+  "commands/ship.md": "---\ndescription: >\n  Ship\n  it\n---\nShip the change.",
   "hooks/hooks.json": "{}",
 };
 
@@ -312,5 +314,13 @@ describe("Codex plugin hooks", () => {
       plugins: { "kit@curated": { enabled: false } },
     });
     assert.deepStrictEqual(codexSessionPluginConfig({}, "darwin"), {});
+    // Codex's copy keeps the declared name, so a switch made on the slug must name it too.
+    assert.deepStrictEqual(
+      disabledPluginSkillNames({
+        plugins: [{ ...plugin, skills: [{ name: "Code Review", dir: "skills/review" }] }],
+        disabledSkills: ["code-review"],
+      }),
+      ["Code Review", "kit:Code Review"],
+    );
   });
 });

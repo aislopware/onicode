@@ -1,9 +1,11 @@
 import type { OnicodeSessionSkill } from "@onicode/provider-core/server/mcpSession";
 import { SKILL_MENTION_PATTERN } from "@onicode/shared/composerInlineTokens";
+import { graphemeFloor } from "@onicode/shared/String";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
 import { FRONTMATTER_PATTERN } from "../provider/Drivers/ClaudeSkillDispatch.ts";
+import { skillEntryName } from "./skillTree.ts";
 
 /** Drivers Onicode hands skill folders to; every other provider gets a mentioned skill inline. */
 const FOLDER_DELIVERY_DRIVERS: ReadonlySet<string> = new Set([
@@ -47,7 +49,7 @@ export function skillBlocks(
       budget === 0
         ? `[It did not fit. Read ${skillFile(skill)}.]`
         : instructions.length > budget
-          ? `${instructions.slice(0, budget)}\n[Truncated. The rest is in ${skillFile(skill)}.]`
+          ? `${instructions.slice(0, graphemeFloor(instructions, budget))}\n[Truncated. The rest is in ${skillFile(skill)}.]`
           : instructions;
     budget = Math.max(0, budget - instructions.length);
     blocks.push(`<skill name="${skill.name}" folder="${skill.directory}">\n${kept}\n</skill>`);
@@ -69,12 +71,17 @@ export const expandSkillMentions = Effect.fn("Skills.expandMentions")(function* 
   const mentioned = mentionedSkills(text, skills, driver);
   if (mentioned.length === 0) return text;
   const fs = yield* FileSystem.FileSystem;
-  const skillFile = (skill: OnicodeSessionSkill) => `${skill.directory}/SKILL.md`;
+  const files = new Map<OnicodeSessionSkill, string>();
   const read = yield* Effect.forEach(mentioned, (skill) =>
-    fs.readFileString(skillFile(skill)).pipe(
+    skillEntryName(skill.directory).pipe(
+      Effect.flatMap((name) => {
+        const file = `${skill.directory}/${name}`;
+        files.set(skill, file);
+        return fs.readFileString(file);
+      }),
       Effect.map((body) => [{ skill, body }]),
       Effect.orElseSucceed(() => []),
     ),
   );
-  return `${text}${skillBlocks(read.flat(), skillFile)}`;
+  return `${text}${skillBlocks(read.flat(), (skill) => files.get(skill) ?? `${skill.directory}/SKILL.md`)}`;
 });

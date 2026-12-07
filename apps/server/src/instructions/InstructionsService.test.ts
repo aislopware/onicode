@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import {
+  INSTRUCTIONS_MAX_BYTES,
   INSTRUCTIONS_WARN_BYTES,
   type OrchestrationV2ProviderThread,
   ProjectId,
@@ -127,7 +128,7 @@ layer("InstructionsService", (it) => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("warns about oversized text but saves it", () =>
+  it.effect("warns about oversized text but saves it, up to the wire's limit", () =>
     Effect.gen(function* () {
       const service = yield* InstructionsService.InstructionsService;
       const saved = yield* service.write({
@@ -136,6 +137,16 @@ layer("InstructionsService", (it) => {
       });
       assert.isTrue(saved.oversized);
       assert.strictEqual(saved.entry.bytes, INSTRUCTIONS_WARN_BYTES + 1);
+      // An append past the limit would leave text that no Settings save could carry back.
+      yield* service.write({
+        scope: { type: "environment" },
+        text: "x".repeat(INSTRUCTIONS_MAX_BYTES - 4),
+      });
+      const appended = yield* service
+        .append({ scope: { type: "environment" }, text: "Use pnpm." })
+        .pipe(Effect.flip);
+      assert.strictEqual(appended.reason, "too_large");
+      assert.strictEqual((yield* service.read({})).environment.bytes, INSTRUCTIONS_MAX_BYTES - 4);
       yield* service.write({ scope: { type: "environment" }, text: "" });
     }),
   );
@@ -230,6 +241,9 @@ layer("InstructionsService", (it) => {
         ) VALUES ('item:compact', ${threadId}, 'run:2', 'provider-thread:main', 1, 'compaction', 'completed', '2026-12-01', '{}')
       `;
       assert.strictEqual((yield* plan()).plan.type, "send");
+      // One whose provider restated the block keeps it.
+      yield* sql`UPDATE orchestration_v2_projection_turn_items SET payload_json = '{"instructionsRestated":true}' WHERE turn_item_id = 'item:compact'`;
+      assert.strictEqual((yield* plan()).plan.type, "none");
       yield* sql`DELETE FROM orchestration_v2_projection_turn_items WHERE turn_item_id = 'item:compact'`;
       assert.strictEqual((yield* plan()).plan.type, "none");
 
@@ -284,6 +298,34 @@ layer("InstructionsService", (it) => {
         (yield* service.prepareTurn({ threadId: ThreadId.make("thread:other"), projectId: null }))
           .mayDeliver,
       );
+
+      // A native fork's first turn holds the source's block in the history it copied.
+      const held = yield* service.heldDelivery(providerThread);
+      assert.deepEqual(held, {
+        hash: first.plan.type === "send" ? first.plan.hash : "",
+        runId: RunId.make("run:1"),
+      });
+      const fork = {
+        ...providerThread,
+        id: ProviderThreadId.make("provider-thread:fork"),
+        nativeThreadRef: { nativeId: "native-fork" },
+      } as OrchestrationV2ProviderThread;
+      const inherited = held?.hash;
+      const planFork = () =>
+        service.planDelivery({ projectId: null, providerThread: fork, inherited });
+      const forkTurn = yield* service.prepareTurn({
+        threadId: ThreadId.make("thread:fork"),
+        projectId: null,
+        inherited,
+      });
+      assert.isTrue(forkTurn.mayDeliver);
+      assert.strictEqual((yield* planFork()).plan.type, "send");
+      yield* service.write({ scope: { type: "environment" }, text: "Use pnpm." });
+      assert.strictEqual((yield* planFork()).plan.type, "none");
+      yield* service.write({ scope: { type: "environment" }, text: "Use bun." });
+      const edited = (yield* planFork()).plan;
+      assert.include(edited.type === "send" ? edited.block : "", "These replace");
+      yield* service.write({ scope: { type: "environment" }, text: "" });
     }),
   );
 });
