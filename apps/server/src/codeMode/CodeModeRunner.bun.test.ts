@@ -92,7 +92,8 @@ it.layer(layer, { excludeTestServices: true })("CodeModeRunner with real Bun", (
         const echoed = await mcp.t.echo({ a: 1 });
         const bytes = await mcp.t.bytes();
         const fromModule = (await import("onicode")).mcp === mcp;
-        return { echoed, bytes: [...bytes], isBytes: bytes instanceof Uint8Array, fromModule };
+        const execs = [await oni.exec.status("exec-1"), await oni.exec.status({ execId: "exec-1" })];
+        return { echoed, bytes: [...bytes], isBytes: bytes instanceof Uint8Array, fromModule, execs };
         `,
         {
           gate: (message) =>
@@ -106,6 +107,11 @@ it.layer(layer, { excludeTestServices: true })("CodeModeRunner with real Bun", (
         bytes: [1, 2, 255],
         isBytes: true,
         fromModule: true,
+        // An exec op takes the id or, like every other op, one input object.
+        execs: [
+          { op: "oni.exec.status", args: { execId: "exec-1" } },
+          { op: "oni.exec.status", args: { execId: "exec-1" } },
+        ],
       });
       assert.deepEqual(outcome.exit, { code: 0, signal: null });
     }),
