@@ -126,7 +126,9 @@ function SettingsContentLayout() {
   const contentScopeKey =
     pathname === "/settings/diagnostics" ||
     pathname === "/settings/providers" ||
-    pathname === "/settings/tools"
+    pathname === "/settings/tools" ||
+    pathname === "/settings/skills" ||
+    pathname === "/settings/plugins"
       ? environment?.environmentId
       : JSON.stringify(search);
   const [restoreSignal, setRestoreSignal] = useState(0);
@@ -168,8 +170,12 @@ function SettingsRouteLayout() {
       search={rawSearch}
       singleEnvironment={
         pathname === "/settings/providers" ||
+        pathname === "/settings/instructions" ||
+        pathname === "/settings/memory" ||
         pathname === "/settings/secrets" ||
-        pathname === "/settings/tools"
+        pathname === "/settings/tools" ||
+        pathname === "/settings/skills" ||
+        pathname === "/settings/plugins"
       }
       deviceOnly={SETTINGS_DEVICE_ONLY_PATHS.has(pathname)}
       onChange={(next) => {

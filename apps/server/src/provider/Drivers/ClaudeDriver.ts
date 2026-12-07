@@ -38,7 +38,6 @@ import {
   type ClaudeCapabilitiesProbe,
 } from "../ClaudeProvider.ts";
 import { makeManagedServerProvider } from "@onicode/provider-core/server/managedProvider";
-import { claudeSupportsRunCode } from "../../orchestration-v2/Adapters/ClaudeCodeMode.ts";
 import * as ModelCatalog from "@onicode/provider-core/server/ModelCatalog";
 import {
   isClaudeFastModeBlocked,
@@ -188,6 +187,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     // Retain reports until the registry subscribes; end its listener on teardown.
     const workspaceRescans = yield* Queue.unbounded<string, Cause.Done>();
     yield* Effect.addFinalizer(() => Queue.end(workspaceRescans));
+    const usesApiCredentials = Effect.suspend(() => readCurrentSnapshot).pipe(
+      Effect.map((current) => current?.auth.type === "apiKey"),
+    );
     const orchestrationAdapter = yield* createClaudeAdapterV2(
       {
         instanceId,
@@ -203,9 +205,10 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         onSessionInit: (cwd) => Queue.offer(workspaceRescans, cwd).pipe(Effect.asVoid),
         modelCatalog: turnModelCatalog,
         routeModelCatalog: modelRoutes.route,
-        supportsCodeMode: Effect.suspend(() => readCurrentSnapshot).pipe(
-          Effect.map((current) => claudeSupportsRunCode(current?.version)),
+        cliVersion: Effect.suspend(() => readCurrentSnapshot).pipe(
+          Effect.map((current) => current?.version),
         ),
+        usesApiCredentials,
       },
     ).pipe(
       Effect.mapError(
@@ -223,6 +226,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       processEnv,
       turnModelCatalog,
       modelRoutes.route,
+      usesApiCredentials,
     );
 
     // Per-instance capabilities cache: keyed on binary + resolved HOME so

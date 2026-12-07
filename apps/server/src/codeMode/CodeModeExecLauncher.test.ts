@@ -12,15 +12,14 @@ import * as CodeExecRecorder from "./CodeExecRecorder.ts";
 import { cellReaders, makeCells } from "./CodeModeContext.ts";
 import * as CodeModeExecLauncher from "./CodeModeExecLauncher.ts";
 import * as CodeModeInterpreter from "./CodeModeInterpreter.ts";
+import * as CodeModeRunner from "./CodeModeRunner.ts";
 import * as CodeModeSpills from "./CodeModeSpills.ts";
 import { testExecContext } from "./codeModeTestkit.ts";
-import * as CodeModeVmRunner from "./CodeModeVmRunner.ts";
-import { BACKGROUND_WALL_MS } from "./CodeModeWorkers.ts";
 import * as HubExecControl from "./HubExecControl.ts";
 
 type Recorded =
   | readonly ["started", ExecId, boolean]
-  | readonly ["ended", ExecId, CodeExecRecorder.CodeExecEnd["status"], boolean]
+  | readonly ["ended", ExecId, CodeExecRecorder.CodeExecEnd["status"]]
   | readonly ["extend", ExecId, number]
   | readonly ["forget", ExecId]
   | readonly ["discard", ExecId]
@@ -63,13 +62,13 @@ const layerWith = (log: Queue.Queue<Recorded>, options: LayerOptions = {}) => {
               Effect.asVoid,
             ),
           ended: (execId, end) =>
-            Queue.offer(log, ["ended", execId, end.status, end.tainted]).pipe(Effect.asVoid),
+            Queue.offer(log, ["ended", execId, end.status]).pipe(Effect.asVoid),
           forget: (execId) => Queue.offer(log, ["forget", execId]).pipe(Effect.asVoid),
         }),
       ),
     ),
     Layer.provide(
-      Layer.mock(CodeModeVmRunner.CodeModeVmRunner)({
+      Layer.mock(CodeModeRunner.CodeModeRunner)({
         extendDeadline: (execId, endAt) =>
           Queue.offer(log, ["extend", execId, endAt]).pipe(Effect.asVoid),
       }),
@@ -85,6 +84,7 @@ const layerWith = (log: Queue.Queue<Recorded>, options: LayerOptions = {}) => {
       Layer.mock(CodeModeSpills.CodeModeSpills)({
         admit: CodeModeSpills.admitReply,
         spill: () => Effect.succeed({ path: "/spills/x.json", bytes: 1, format: "json" as const }),
+        writeText: () => Effect.succeed("/spills/x.txt"),
       }),
     ),
   );
@@ -93,7 +93,7 @@ const layerWith = (log: Queue.Queue<Recorded>, options: LayerOptions = {}) => {
 /** An exec the test ends: `finish` succeeds it with `value`. A discard goes to `log`. */
 const controlled = Effect.fnUntraced(function* (background: boolean, log?: Queue.Queue<Recorded>) {
   const cells = makeCells({ background, capabilities: new Set(["code-mode"]) });
-  const ctx = testExecContext("return 1;", cellReaders(cells));
+  const ctx = testExecContext(cellReaders(cells));
   const release = yield* Deferred.make<string, OniError>();
   return {
     ctx,
@@ -141,32 +141,29 @@ describe("CodeModeExecLauncher", () => {
     }),
   );
 
-  it.effect(
-    "a foreground exec detaches at deadline − 30 s, keeps its taint, and wakes when done",
-    () =>
-      Effect.gen(function* () {
-        const log = yield* Queue.unbounded<Recorded>();
-        yield* Effect.gen(function* () {
-          const launcher = yield* CodeModeExecLauncher.CodeModeExecLauncher;
-          const exec = yield* controlled(false);
-          exec.ctx.markTainted();
-          const fiber = yield* launcher.run(exec.input).pipe(Effect.forkChild);
-          yield* TestClock.adjust(
-            exec.input.foregroundDeadline - CodeModeExecLauncher.DETACH_BEFORE_DEADLINE_MS,
-          );
-          const outcome = yield* Fiber.join(fiber);
-          assert.strictEqual(outcome._tag === "Answered" && outcome.envelope.detached, true);
-          assert.isUndefined(outcome._tag === "Answered" ? outcome.envelope.waitingOn : "replied");
-          assert.isTrue(exec.ctx.isBackground());
-          // The item and the 6 h deadline exist before the reply.
-          assert.deepEqual(yield* Queue.takeAll(log), [
-            ["extend", exec.ctx.execId, exec.input.arrivedAt + BACKGROUND_WALL_MS],
-            ["started", exec.ctx.execId, false],
-          ]);
-          yield* Deferred.succeed(exec.release, "late");
-          assert.deepEqual(yield* Queue.take(log), ["ended", exec.ctx.execId, "completed", true]);
-        }).pipe(Effect.provide(layerWith(log)));
-      }),
+  it.effect("a foreground exec detaches at deadline − 30 s and wakes when done", () =>
+    Effect.gen(function* () {
+      const log = yield* Queue.unbounded<Recorded>();
+      yield* Effect.gen(function* () {
+        const launcher = yield* CodeModeExecLauncher.CodeModeExecLauncher;
+        const exec = yield* controlled(false);
+        const fiber = yield* launcher.run(exec.input).pipe(Effect.forkChild);
+        yield* TestClock.adjust(
+          exec.input.foregroundDeadline - CodeModeExecLauncher.DETACH_BEFORE_DEADLINE_MS,
+        );
+        const outcome = yield* Fiber.join(fiber);
+        assert.strictEqual(outcome._tag === "Answered" && outcome.envelope.detached, true);
+        assert.isUndefined(outcome._tag === "Answered" ? outcome.envelope.waitingOn : "replied");
+        assert.isTrue(exec.ctx.isBackground());
+        // The item and the 6 h deadline exist before the reply.
+        assert.deepEqual(yield* Queue.takeAll(log), [
+          ["extend", exec.ctx.execId, exec.input.arrivedAt + CodeModeRunner.BACKGROUND_WALL_MS],
+          ["started", exec.ctx.execId, false],
+        ]);
+        yield* Deferred.succeed(exec.release, "late");
+        assert.deepEqual(yield* Queue.take(log), ["ended", exec.ctx.execId, "completed"]);
+      }).pipe(Effect.provide(layerWith(log)));
+    }),
   );
 
   it.effect("an input-request detach answers detached with the call it waits on", () =>
@@ -191,11 +188,11 @@ describe("CodeModeExecLauncher", () => {
           [true, waitingOn],
         );
         assert.deepEqual(yield* Queue.takeAll(log), [
-          ["extend", exec.ctx.execId, exec.input.arrivedAt + BACKGROUND_WALL_MS],
+          ["extend", exec.ctx.execId, exec.input.arrivedAt + CodeModeRunner.BACKGROUND_WALL_MS],
           ["started", exec.ctx.execId, false],
         ]);
         yield* Deferred.succeed(exec.release, "answered");
-        assert.deepEqual(yield* Queue.take(log), ["ended", exec.ctx.execId, "completed", false]);
+        assert.deepEqual(yield* Queue.take(log), ["ended", exec.ctx.execId, "completed"]);
       }).pipe(Effect.provide(layerWith(log)));
     }),
   );
@@ -215,7 +212,7 @@ describe("CodeModeExecLauncher", () => {
         assert.deepEqual(yield* Queue.take(log), ["started", exec.ctx.execId, false]);
         yield* hub.stopThread(exec.ctx.threadId, "archive");
         assert.deepEqual(yield* Queue.take(log), ["discard", exec.ctx.execId]);
-        assert.deepEqual(yield* Queue.take(log), ["ended", exec.ctx.execId, "cancelled", false]);
+        assert.deepEqual(yield* Queue.take(log), ["ended", exec.ctx.execId, "cancelled"]);
       }).pipe(Effect.provide(layerWith(log)));
     }),
   );
@@ -246,7 +243,7 @@ describe("CodeModeExecLauncher", () => {
           yield* launcher.idle;
           assert.deepEqual(yield* Queue.clear(log), [
             ["started", exec.ctx.execId, false],
-            ["ended", exec.ctx.execId, "completed", false],
+            ["ended", exec.ctx.execId, "completed"],
           ]);
         }).pipe(Effect.provide(layer));
       }),
@@ -313,9 +310,9 @@ describe("CodeModeExecLauncher", () => {
         yield* Deferred.succeed(exec.release, "answered");
         yield* launcher.idle;
         assert.deepEqual(yield* Queue.clear(log), [
-          ["extend", exec.ctx.execId, exec.input.arrivedAt + BACKGROUND_WALL_MS],
+          ["extend", exec.ctx.execId, exec.input.arrivedAt + CodeModeRunner.BACKGROUND_WALL_MS],
           ["started", exec.ctx.execId, false],
-          ["ended", exec.ctx.execId, "completed", false],
+          ["ended", exec.ctx.execId, "completed"],
         ]);
       }).pipe(Effect.provide(layerWith(log)));
     }),
@@ -360,8 +357,13 @@ describe("CodeModeExecLauncher", () => {
       });
       yield* Effect.gen(function* () {
         const launcher = yield* CodeModeExecLauncher.CodeModeExecLauncher;
-        // Two background execs hold the background half of the memory pool.
-        const holders = [yield* controlled(true), yield* controlled(true)];
+        // Four background execs fill the thread's background slots.
+        const holders = [
+          yield* controlled(true),
+          yield* controlled(true),
+          yield* controlled(true),
+          yield* controlled(true),
+        ];
         for (const holder of holders) yield* launcher.run(holder.input);
         gated = true;
         const queued = yield* controlled(true);
@@ -383,7 +385,9 @@ describe("CodeModeExecLauncher", () => {
           ["started", queued.ctx.execId, true],
           ["progress", queued.ctx.execId, "running", 3],
         ]);
-        for (const exec of [holders[1]!, queued]) yield* Deferred.succeed(exec.release, "done");
+        for (const exec of [...holders.slice(1), queued]) {
+          yield* Deferred.succeed(exec.release, "done");
+        }
         yield* launcher.idle;
       }).pipe(Effect.provide(layer));
     }),
@@ -469,6 +473,33 @@ describe("CodeModeExecLauncher", () => {
         yield* Fiber.interrupt(call);
         assert.isFalse(yield* hub.hasActiveExec(exec.ctx.threadId));
         assert.deepEqual(yield* Queue.clear(log), [["discard", exec.ctx.execId]]);
+
+        // Closed once the exec ended: its reply is still built and its result recorded.
+        const ended = yield* controlled(false, log);
+        const replying = yield* Deferred.make<void>();
+        const gate = yield* Deferred.make<void>();
+        const replied = yield* Deferred.make<void>();
+        const late = yield* launcher
+          .run({
+            ...ended.input,
+            reply: (exit: Exit.Exit<string, OniError>) =>
+              Deferred.succeed(replying, undefined).pipe(
+                Effect.andThen(Deferred.await(gate)),
+                Effect.andThen(ended.input.reply(exit)),
+                Effect.tap(() => Deferred.succeed(replied, undefined)),
+              ),
+          })
+          .pipe(Effect.forkChild);
+        yield* Deferred.succeed(ended.release, "done");
+        yield* Deferred.await(replying);
+        const closing = yield* Fiber.interrupt(late).pipe(Effect.forkChild);
+        yield* Deferred.succeed(gate, undefined);
+        yield* Fiber.join(closing);
+        assert.isTrue(yield* Deferred.isDone(replied));
+        assert.strictEqual(
+          (yield* hub.wait(ended.ctx.threadId, ended.ctx.execId, 0)).status,
+          "completed",
+        );
       }).pipe(Effect.provide(layerWith(log)));
     }),
   );

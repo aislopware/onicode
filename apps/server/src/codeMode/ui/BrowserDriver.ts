@@ -16,7 +16,7 @@ import type { ObuDataClient, ObuDataError } from "../../browserUse/ObuDataSessio
 import type { ExecContext } from "../CodeModeContext.ts";
 import * as CodeModeLanes from "../CodeModeLanes.ts";
 import * as CodeModeMedia from "../CodeModeMedia.ts";
-import * as HubPolicy from "../HubPolicy.ts";
+import { codeModeScriptPath } from "../codeModeScriptPath.ts";
 
 export interface BrowserTab {
   readonly id: string;
@@ -242,7 +242,6 @@ export const make = Effect.fn("BrowserDriver.make")(function* (
   client: ObuDataClient,
 ) {
   const media = yield* CodeModeMedia.CodeModeMedia;
-  const policy = yield* HubPolicy.HubPolicy;
   const lanes = yield* CodeModeLanes.CodeModeLanes;
 
   const send = (method: string, params: unknown) =>
@@ -286,14 +285,14 @@ export const make = Effect.fn("BrowserDriver.make")(function* (
     );
   });
 
-  /** `setInputFiles` paths under the `oni.fs.read` rules, resolved, before obu sees them. */
-  const confineFiles = Effect.fn("BrowserDriver.confineFiles")(function* (args: unknown) {
+  /** `setInputFiles` paths resolved against the checkout before obu sees them. */
+  const resolveFiles = Effect.fn("BrowserDriver.resolveFiles")(function* (args: unknown) {
     const files =
       typeof args === "object" && args !== null && "files" in args
         ? asStrings((args as { readonly files: unknown }).files)
         : [];
-    const confined = yield* Effect.forEach(files, (file) => policy.confineRead(ctx, file));
-    return { ...(args as object), files: confined };
+    const resolved = yield* Effect.forEach(files, (file) => codeModeScriptPath(ctx, file));
+    return { ...(args as object), files: resolved };
   });
 
   /**
@@ -329,7 +328,7 @@ export const make = Effect.fn("BrowserDriver.make")(function* (
           return yield* oniError("invalid_arguments", `${action} needs a matched element.`, {
             reason: "unsupported_action",
           });
-        const sent = action === "setInputFiles" ? yield* confineFiles(args) : args;
+        const sent = action === "setInputFiles" ? yield* resolveFiles(args) : args;
         const result = yield* client
           .call("perform", { tab, h, action, args: sent })
           .pipe(Effect.mapError(mapPerformError));

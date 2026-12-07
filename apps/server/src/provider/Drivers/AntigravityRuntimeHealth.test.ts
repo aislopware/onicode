@@ -86,7 +86,7 @@ const makeHarness = Effect.fn("AntigravityRuntimeHealthTest.makeHarness")(functi
           "#!/bin/sh",
           ...(threadLauncher
             ? [
-                `if [ -n "$ONICODE_THREAD_ID" ]; then export ONICODE_ACP_AGENT_VERSION=1.5.12; exec ${shellQuote(node)} ${shellQuote(agent)} "$@"; fi`,
+                `if [ -n "$ONICODE_THREAD_ID" ]; then export ONICODE_ACP_AGENT_VERSION=1.5.25; exec ${shellQuote(node)} ${shellQuote(agent)} "$@"; fi`,
               ]
             : []),
           `export ONICODE_ACP_AGENT_VERSION=${version === "variable" ? `$(cat ${shellQuote(versionFile)})` : shellQuote(version)}`,
@@ -97,7 +97,7 @@ const makeHarness = Effect.fn("AntigravityRuntimeHealthTest.makeHarness")(functi
       .pipe(Effect.andThen(fs.chmod(file, 0o755)));
   const initialTarget = symlink ? path.join(root, "original-runtime") : executable;
   yield* writeRuntime(initialTarget, "variable");
-  yield* fs.writeFileString(versionFile, "1.5.12");
+  yield* fs.writeFileString(versionFile, "1.5.25");
   if (symlink) yield* fs.symlink(initialTarget, executable);
 
   const installation = yield* AntigravityInstallation.makeAntigravityInstallation({
@@ -152,16 +152,16 @@ it.layer(layerTest)("external Antigravity runtime health", (it) => {
           message: refused.detail,
         });
         if (upgrade === "in-place upgrade") {
-          yield* h.writeRuntime(h.executable, "1.5.12");
+          yield* h.writeRuntime(h.executable, "1.5.25");
         } else if (upgrade === "symlink retarget") {
           yield* h.writeRuntime(h.target, "variable");
           yield* h.fs.remove(h.executable);
           yield* h.fs.symlink(h.target, h.executable);
-          yield* h.fs.writeFileString(h.versionFile, "1.5.12");
+          yield* h.fs.writeFileString(h.versionFile, "1.5.25");
         } else {
           yield* h.fs.writeFileString(
             h.versionFile,
-            upgrade === "compatible handshake" ? "1.5.12" : "",
+            upgrade === "compatible handshake" ? "1.5.25" : "",
           );
           yield* h.refresh();
         }

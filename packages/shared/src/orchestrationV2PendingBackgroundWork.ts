@@ -112,6 +112,24 @@ export function hasPendingBackgroundSubagent(
   );
 }
 
+/**
+ * The settled latest run a background subagent of `providerInstanceId` still works under, so its
+ * tool calls and scripts are admitted as the active run's would be.
+ */
+export function backgroundSubagentLiveRunId(
+  shell: Pick<
+    OrchestrationV2ThreadShell,
+    "activeRunId" | "latestRunId" | "providerInstanceId" | "pendingBackgroundTasks"
+  >,
+  providerInstanceId: OrchestrationV2ProviderThread["providerInstanceId"] | undefined,
+) {
+  return shell.activeRunId === null &&
+    shell.providerInstanceId === providerInstanceId &&
+    hasPendingBackgroundSubagent(shell.pendingBackgroundTasks, providerInstanceId)
+    ? shell.latestRunId
+    : null;
+}
+
 export function backgroundWorkHoldsCompletion(
   tasks: ReadonlyArray<Pick<PendingBackgroundWorkTask, "kind" | "awaited">>,
 ): boolean {
@@ -472,7 +490,7 @@ export function codeExecIdOfTurnItem(
 
 export interface ActiveCodeExec {
   readonly execId: string;
-  /** Waiting for a background slot or memory. */
+  /** Waiting for a background slot. */
   readonly queued: boolean;
   /** Refreshed at most every 30 s while the script runs; absent when the client holds no output. */
   readonly callCount?: number;

@@ -6,25 +6,20 @@ import type { OpMeta } from "../CodeModeRegistry.ts";
 import type { UiHandleClass, UiSurfaceSpec } from "../UiSurfaceSpec.ts";
 import {
   CUA_TOOL_INPUT_SCHEMA,
-  CUA_WRITE_SINK_KEYS,
   type CuaOs,
   type CuaTool,
   cuaToolsTypings,
   desktopPlatformOf,
   RUN_STEPS_INPUT_SCHEMA,
-  runStepsCallCost,
 } from "./cuaTable.ts";
 import { CUA_TABLE } from "./cuaTable.generated.ts";
 import {
   builders,
   EXPECT_INPUTS,
   LOCATOR_ACTION_INPUTS,
-  LOCATOR_ACTION_SINK_ARGS,
-  LOCATOR_BUILDERS,
   LOCATOR_READ_INPUTS,
   locatorHandles,
   opMethods,
-  uiTaint,
 } from "./uiShared.ts";
 
 // The catalogue is static per process (canon 36), so the OS's cua table is chosen at module load.
@@ -49,35 +44,20 @@ export const DESKTOP_INPUTS = {
   windowScreenshot: rootInput(Schema.Tuple([])),
 };
 
-/**
- * The front window can be a browser or a mail client, so what a read returns is someone else's
- * text (§2.5); a write whose `sinkArgs` carry the script's data types it into that app.
- */
 const row = (
   op: string,
   access: OpMeta["access"],
   directEquivalent: string,
   inputSchema: Schema.Top,
-  taint: Pick<OpMeta, "taint" | "sinkArgs">,
-  extra: Pick<OpMeta, "callCost"> = {},
 ): OpMeta => ({
   op,
   tool: op,
   server: "computer",
   access,
-  ...taint,
   directOnly: false,
   directEquivalent,
   inputSchema,
-  ...extra,
 });
-
-const READS = uiTaint(true, []);
-const sinkKeys = (tool: string): ReadonlyArray<string | number> =>
-  tool in CUA_WRITE_SINK_KEYS
-    ? CUA_WRITE_SINK_KEYS[tool as keyof typeof CUA_WRITE_SINK_KEYS]
-    : // A write the table does not name yet: its whole argument is data.
-      [0];
 
 const entries = <T extends Record<string, unknown>>(table: T) =>
   Object.entries(table) as unknown as ReadonlyArray<
@@ -86,84 +66,43 @@ const entries = <T extends Record<string, unknown>>(table: T) =>
 
 const DESKTOP_OPS: ReadonlyArray<OpMeta> = [
   ...entries(LOCATOR_ACTION_INPUTS).map(([verb, schema]) =>
-    row(
-      `computer.locator.${verb}`,
-      "write",
-      "mcp__computer__click",
-      schema,
-      uiTaint(false, LOCATOR_ACTION_SINK_ARGS[verb]),
-    ),
+    row(`computer.locator.${verb}`, "write", "mcp__computer__click", schema),
   ),
   ...entries(LOCATOR_READ_INPUTS).map(([verb, schema]) =>
-    row(`computer.locator.${verb}`, "read", "mcp__computer__get_window_state", schema, READS),
+    row(`computer.locator.${verb}`, "read", "mcp__computer__get_window_state", schema),
   ),
   ...entries(EXPECT_INPUTS).map(([matcher, schema]) =>
-    row(`computer.expect.${matcher}`, "read", "mcp__computer__get_window_state", schema, READS),
+    row(`computer.expect.${matcher}`, "read", "mcp__computer__get_window_state", schema),
   ),
-  row(
-    "computer.app.launch",
-    "write",
-    "mcp__computer__launch_app",
-    DESKTOP_INPUTS.launch,
-    uiTaint(false, []),
-  ),
-  row(
-    "computer.app.press",
-    "write",
-    "mcp__computer__press_key",
-    DESKTOP_INPUTS.press,
-    uiTaint(false, [0]),
-  ),
-  row(
-    "computer.app.menu",
-    "write",
-    "mcp__computer__invoke_menu",
-    DESKTOP_INPUTS.menu,
-    uiTaint(false, [0]),
-  ),
-  row(
-    "computer.app.isRunning",
-    "read",
-    "mcp__computer__list_apps",
-    DESKTOP_INPUTS.isRunning,
-    uiTaint(false, []),
-  ),
+  row("computer.app.launch", "write", "mcp__computer__launch_app", DESKTOP_INPUTS.launch),
+  row("computer.app.press", "write", "mcp__computer__press_key", DESKTOP_INPUTS.press),
+  row("computer.app.menu", "write", "mcp__computer__invoke_menu", DESKTOP_INPUTS.menu),
+  row("computer.app.isRunning", "read", "mcp__computer__list_apps", DESKTOP_INPUTS.isRunning),
   row(
     "computer.app.screenshot",
     "read",
     "mcp__computer__get_window_state",
     DESKTOP_INPUTS.appScreenshot,
-    READS,
   ),
-  row("computer.window.title", "read", "mcp__computer__list_windows", DESKTOP_INPUTS.title, READS),
+  row("computer.window.title", "read", "mcp__computer__list_windows", DESKTOP_INPUTS.title),
   row(
     "computer.window.screenshot",
     "read",
     "mcp__computer__get_window_state",
     DESKTOP_INPUTS.windowScreenshot,
-    READS,
   ),
   ...DESKTOP_TOOLS.map((tool) =>
-    tool.name === "run_steps"
-      ? row(
-          `computer.tools.${tool.name}`,
-          "write",
-          `mcp__computer__${tool.name}`,
-          RUN_STEPS_INPUT_SCHEMA,
-          uiTaint(false, sinkKeys(tool.name)),
-          {
-            callCost: runStepsCallCost,
-          },
-        )
-      : row(
-          `computer.tools.${tool.name}`,
-          tool.access,
-          `mcp__computer__${tool.name}`,
-          CUA_TOOL_INPUT_SCHEMA,
-          tool.access === "read" ? READS : uiTaint(false, sinkKeys(tool.name)),
-        ),
+    row(
+      `computer.tools.${tool.name}`,
+      tool.access,
+      `mcp__computer__${tool.name}`,
+      tool.name === "run_steps" ? RUN_STEPS_INPUT_SCHEMA : CUA_TOOL_INPUT_SCHEMA,
+    ),
   ),
 ];
+
+/** The builders `ComputerScope` declares; the typings are what a script is written from. */
+const SCOPE_BUILDERS = ["getByRole", "getByText", "getByLabel", "getByPlaceholder"];
 
 const DESKTOP_HANDLES: ReadonlyArray<UiHandleClass> = [
   {
@@ -187,14 +126,14 @@ const DESKTOP_HANDLES: ReadonlyArray<UiHandleClass> = [
       ...opMethods("action", "computer.app", ["launch", "press", "menu"]),
       ...opMethods("read", "computer.app", ["isRunning", "screenshot"]),
       ...builders(["window", "modal", "menuBar"], "ComputerWindow"),
-      ...builders(LOCATOR_BUILDERS, "ComputerLocator"),
+      ...builders(SCOPE_BUILDERS, "ComputerLocator"),
     ],
   },
   {
     name: "ComputerWindow",
     methods: [
       ...opMethods("read", "computer.window", ["title", "screenshot"]),
-      ...builders(LOCATOR_BUILDERS, "ComputerLocator"),
+      ...builders(SCOPE_BUILDERS, "ComputerLocator"),
     ],
   },
   ...locatorHandles("computer", "Computer"),

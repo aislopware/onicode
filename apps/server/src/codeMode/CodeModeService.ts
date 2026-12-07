@@ -5,14 +5,19 @@ import {
   ExecId,
   oniError,
   type OniError,
+  OniErrorReason,
   type ProviderInstanceId,
   RunCodeEnvelope,
+  type RunCodeImage,
   type RunCodeInput,
   type RunId,
   type ThreadId,
 } from "@onicode/contracts";
-import { CodeModeGrants, type RunCodeGrant } from "@onicode/provider-core/server/CodeModeGrants";
+import { mergeProviderInstanceEnvironment } from "@onicode/provider-core/server/instanceEnvironment";
 import { McpProviderSessions } from "@onicode/provider-core/server/McpProviderSessions";
+import { childProcessEnv } from "@onicode/shared/childProcessEnv";
+import * as HostProcess from "@onicode/shared/HostProcess";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -21,24 +26,17 @@ import type * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { McpSchema } from "effect/ai";
+import type { McpSchema } from "effect/ai";
 
-import * as McpClientInput from "../mcp/McpClientInput.ts";
+import { MemoryService } from "../memory/MemoryService.ts";
 import type { McpThreadInvocationScope } from "../mcp/McpInvocationContext.ts";
-import { pushHooksQuestion } from "../mcp/toolkits/pullRequests/pushTarget.ts";
-import { ClaudeRuleCache } from "../orchestration-v2/Adapters/ClaudeRuleCache.ts";
-import { claudeRuntimeQueryPolicyForRuntimePolicy } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+import { backgroundSubagentRunId } from "../mcp/threadAccess.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import { RuntimePolicyV2 } from "../orchestration-v2/RuntimePolicy.ts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
+import { AGENT_THREAD_ENV } from "../preview/PortScanner.ts";
 import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
-import {
-  CODE_MODE_WRITES_ENABLED,
-  CodeModeBoundary,
-  expansionDigest,
-  scriptTaint,
-  scriptPushHooks,
-  type PreparedRun,
-} from "./CodeModeBoundary.ts";
+import { isReadOnlySandbox, scriptCard } from "./CodeModeBoundary.ts";
 import {
   type CodeModeProvider,
   cellReaders,
@@ -46,93 +44,103 @@ import {
   makeCells,
 } from "./CodeModeContext.ts";
 import * as CodeModeExecLauncher from "./CodeModeExecLauncher.ts";
-import { canonicalJson, runCodeSha256 } from "./codeModeHash.ts";
 import { CodeModeInterpreter } from "./CodeModeInterpreter.ts";
-import * as CodeModeManifestAnalyser from "./CodeModeManifestAnalyser.ts";
+import { CodeModeMcpApps } from "./CodeModeMcpApps.ts";
 import * as CodeModeMedia from "./CodeModeMedia.ts";
-import type { Manifest } from "./CodeModeManifestAnalyser.ts";
-import { CodeModePushHooks } from "./CodeModePushHooks.ts";
 import {
+  buildAnsweredResult,
   type BuiltResult,
   buildRunCodeResult,
   type ExecResult,
-  type ResultInput,
 } from "./codeModeResult.ts";
+import {
+  BACKGROUND_WALL_MS,
+  CodeModeRunner,
+  FOREGROUND_WALL_MS,
+  type RunOutcome,
+} from "./CodeModeRunner.ts";
 import * as CodeModeSpills from "./CodeModeSpills.ts";
-import { CodeModeStateStore, type CommitResult } from "./CodeModeStateStore.ts";
-import { preparedAnalysis, stateTypings, THREAD_MODULE } from "./CodeModeStateTransform.ts";
-import { UpstreamMcpTypings } from "./upstream/UpstreamMcpTypings.ts";
+import { CodeModeStateStore } from "./CodeModeStateStore.ts";
 import { isUpstreamName } from "./upstream/upstreamOps.ts";
-import { CodeModeTypeCheck } from "./CodeModeTypeCheck.ts";
-import type { VmCapture } from "./CodeModeVmRunner.ts";
-import { NpmModuleResolver } from "./npm/NpmModuleResolver.ts";
-import { CodeModeWithdrawals } from "./CodeModeWithdrawals.ts";
-import { BACKGROUND_WALL_MS, CodeModeWorkers, VM_WALL_MS } from "./CodeModeWorkers.ts";
-import { threadClosedFrom } from "./HubExecControl.ts";
+import { HubApprovalRegistry, type ScriptCardAnswer } from "./HubApprovalRegistry.ts";
+import { scriptCardAnswered, scriptCardAsked } from "./scriptCardMetrics.ts";
+import { HubExecControl, threadClosedFrom } from "./HubExecControl.ts";
+import { UI_SURFACES } from "./UiSurfaceSpec.ts";
 
-/** Design §3: queueing and the pre-VM questions count against this, the VM gets at most 60 min of it. */
-const HARD_END_MS = 64 * 60 * 1000;
+/**
+ * Tier 2: MCP clients Onicode does not configure time a call out at about 60 s (the TS MCP SDK's
+ * default), so a script still running here, card wait included, moves to the background and wakes
+ * the thread with its result. The card waits inside the exec so an answer after this still runs it.
+ */
+const GENERIC_FOREGROUND_MS = 45 * 1000;
+/** As long as Onicode's other cards wait; an unanswered tier-2 card then expires and nothing runs. */
+const SCRIPT_CARD_TIMEOUT = Duration.minutes(60);
 
 export interface CallMeta {
   /** Claude's `_meta["claudecode/toolUseId"]` from the `tools/call` request itself. */
   readonly toolUseId?: string | undefined;
 }
 
-const encodeEnvelope = Schema.encodeEffect(Schema.fromJsonString(RunCodeEnvelope));
-const textDecoder = new TextDecoder();
+const SCRIPT_CARD_OUTCOME = {
+  accept: "approved",
+  acceptForSession: "approved_session",
+  acceptAlways: "approved_session",
+  decline: "declined",
+  cancel: "cancelled",
+  expired: "expired",
+} as const satisfies Record<ScriptCardAnswer, string>;
 
-/** §2.2: the envelope's `state` and `packages` for an exec that read or saved anything. */
-const envelopeState = (
-  prepared: PreparedRun,
-  committed: CommitResult | undefined,
-  result: ExecResult,
-): Pick<ResultInput, "state" | "packages"> => {
-  const hydrated = Object.fromEntries([
-    ...prepared.hydration.values.map((value) => [value.name, value.execId] as const),
-    ...prepared.hydration.declarations.map((entry) => [entry.name, entry.execId] as const),
-  ]);
-  const failed = result._tag === "Failed" ? result.error : undefined;
-  const at =
-    failed?.reason === "script_threw"
-      ? (failed.data as { line?: unknown; column?: unknown } | undefined)
-      : undefined;
-  const failedAt =
-    typeof at?.line === "number"
-      ? { line: at.line, col: typeof at.column === "number" ? at.column : 0 }
-      : undefined;
-  const saved = committed?.saved ?? [];
-  const notPersisted = committed?.notPersisted ?? {};
-  const conflicts = committed?.conflicts ?? [];
-  const touched =
-    Object.keys(hydrated).length > 0 ||
-    saved.length > 0 ||
-    Object.keys(notPersisted).length > 0 ||
-    failedAt !== undefined;
-  const packages = prepared.resolution?.topLevel ?? [];
-  return {
-    ...(touched
-      ? {
-          state: {
-            hydrated,
-            saved: [...saved],
-            notPersisted: { ...notPersisted },
-            ...(conflicts.length === 0 ? {} : { conflicts: [...conflicts] }),
-            ...(failedAt === undefined ? {} : { failedAt }),
-          },
-        }
-      : {}),
-    ...(packages.length === 0
-      ? {}
-      : { packages: packages.map(({ name, version }) => ({ name, version })) }),
-  };
+const TIMEOUT_REASONS: ReadonlySet<string> = new Set(["exec_deadline"]);
+/** Outcomes a following run_code in the same turn counts as a retry of. */
+const RETRIED_OUTCOMES: ReadonlySet<FeatureMetrics.RunCodeOutcome> = new Set([
+  "script_error",
+  "compile_error",
+  "timeout",
+  "denied",
+  "failed",
+]);
+/** Runs remembered for retry counting; the oldest is forgotten past this. */
+const RETRY_RUNS_MAX = 256;
+
+/** `ran`: the error came from the script's own run, not from the checks before it. */
+const runCodeOutcome = (
+  error: Pick<OniError, "code" | "reason" | "tool"> | undefined,
+  ran: boolean,
+): FeatureMetrics.RunCodeOutcome => {
+  if (error === undefined) return "ok";
+  const reason = error.reason ?? "";
+  if (reason === "stopped") return "cancelled";
+  if (reason === "declined") return "declined";
+  if (reason === "approval_required") return "approval_required";
+  if (reason === "compile_error") return "compile_error";
+  if (TIMEOUT_REASONS.has(reason)) return "timeout";
+  if (error.code === "permission_denied") return "denied";
+  if (error.code === "internal" && reason !== "script_threw" && reason !== "script_exited")
+    return "failed";
+  // Onicode's side of the run: no Bun to run it, or no checkout to run it in.
+  if (reason === "runtime_unavailable") return "failed";
+  if (error.code === "not_found" && error.tool === "run_code") return "failed";
+  return ran ? "script_error" : "failed";
 };
 
-const codeModeProviderOf = (driverKind: string): CodeModeProvider | undefined =>
+const isOniErrorReason = Schema.is(OniErrorReason);
+
+const UI_ROOTS: ReadonlySet<string> = new Set(UI_SURFACES.map((surface) => surface.root));
+
+/** The `code_mode.op` namespace: `oni.<namespace>`, a UI surface's root, or `mcp`. */
+const opNamespace = (op: string): string | undefined => {
+  if (isUpstreamName(op)) return "mcp";
+  const [head, namespace] = op.split(".", 3);
+  if (head !== undefined && UI_ROOTS.has(head)) return head;
+  return head === "oni" && namespace !== undefined && namespace !== "" ? namespace : undefined;
+};
+
+const codeModeProviderOf = (driverKind: string): CodeModeProvider =>
   driverKind === "claudeAgent"
     ? "claude"
     : driverKind === "antigravity"
       ? "antigravity"
-      : undefined;
+      : "generic";
 
 export class CodeModeService extends Context.Service<
   CodeModeService,
@@ -147,51 +155,48 @@ export class CodeModeService extends Context.Service<
 
 interface Entry {
   readonly provider: CodeModeProvider;
+  readonly driverKind: FeatureMetrics.ProviderKind;
   readonly providerInstanceId: ProviderInstanceId;
-  readonly ctx: Omit<
-    ExecContext,
-    | "manifest"
-    | "admitted"
-    | "readsUntrusted"
-    | "sinks"
-    | "grant"
-    | "isBackground"
-    | "capabilities"
-    | "markTainted"
-  >;
+  readonly ctx: Omit<ExecContext, "isBackground" | "capabilities">;
   /** From the message that started the run: one live background exec per scheduled task. */
   readonly scheduledTaskId: string | undefined;
   readonly policy: ExecContext["policy"];
-  readonly version: string | undefined;
+  /** The run has settled; a background subagent of the provider still works under it. */
+  readonly afterTurn: boolean;
 }
 
 const make = Effect.gen(function* () {
   const projection = yield* ProjectionStoreV2;
   const registry = yield* ProviderInstanceRegistry;
   const runtimePolicy = yield* RuntimePolicyV2;
-  const grants = yield* CodeModeGrants;
-  const boundary = yield* CodeModeBoundary;
-  const analyser = yield* CodeModeManifestAnalyser.CodeModeManifestAnalyser;
-  const pushHooks = yield* CodeModePushHooks;
-  const rules = yield* ClaudeRuleCache;
   const sessions = yield* McpProviderSessions;
-  const withdrawals = yield* CodeModeWithdrawals;
-  const typeCheck = yield* CodeModeTypeCheck;
   const launcher = yield* CodeModeExecLauncher.CodeModeExecLauncher;
-  const workers = yield* CodeModeWorkers;
+  const runner = yield* CodeModeRunner;
   const interpreter = yield* CodeModeInterpreter;
   const resultServices = yield* Effect.context<
     CodeModeMedia.CodeModeMedia | CodeModeSpills.CodeModeSpills
   >();
   const media = yield* CodeModeMedia.CodeModeMedia;
-  const store = yield* CodeModeStateStore;
-  const npm = yield* NpmModuleResolver;
-  const upstreamTypings = yield* Effect.serviceOption(UpstreamMcpTypings);
+  const mcpApps = yield* CodeModeMcpApps;
+  const memory = yield* MemoryService;
+  const journal = yield* CodeModeStateStore;
+  const approvals = yield* Effect.serviceOption(HubApprovalRegistry);
+  const hub = yield* Effect.serviceOption(HubExecControl);
+
+  const memorySaved = (execId: ExecId) =>
+    memory.takeExecWrites(execId).pipe(
+      Effect.map((writes) =>
+        writes.map(({ scope, name, revisionId, updatedAt }) => ({
+          scope,
+          name,
+          ...(revisionId === undefined ? {} : { revisionId }),
+          ...(updatedAt === undefined ? {} : { updatedAt }),
+        })),
+      ),
+    );
 
   const off = (message: string) =>
     oniError("unavailable", message, { reason: "code_mode_off", tool: "run_code" });
-  const pushHooksUnapproved = (message: string) =>
-    oniError("permission_denied", message, { reason: "push_hooks_unapproved", tool: "run_code" });
 
   const scheduledTaskOf = Effect.fn("CodeMode.scheduledTaskOf")(
     function* (threadId: ThreadId, runId: RunId) {
@@ -213,16 +218,17 @@ const make = Effect.gen(function* () {
   const resolveEntry = Effect.fnUntraced(function* (
     scope: McpThreadInvocationScope,
     execId: ExecId,
+    onResolved?: (entry: Entry) => void,
   ) {
     const thread = scope.thread;
     if (!scope.capabilities.has("code-mode")) {
-      return yield* off("Code mode is off for this session. Turn it on in Labs.");
+      return yield* off(
+        "This session has no code mode: run_code runs only in an Onicode thread's agent session.",
+      );
     }
     const instance = yield* registry.getInstance(thread.providerInstanceId);
-    const provider = instance === undefined ? undefined : codeModeProviderOf(instance.driverKind);
-    if (instance === undefined || provider === undefined) {
-      return yield* off("This provider does not run code mode.");
-    }
+    if (instance === undefined) return yield* off("This thread's provider is not available.");
+    const provider = codeModeProviderOf(instance.driverKind);
     const stopped = oniError("unavailable", "The thread has no running turn.", {
       reason: "stopped",
       tool: "run_code",
@@ -230,7 +236,13 @@ const make = Effect.gen(function* () {
     const shell = yield* projection
       .getThreadShell(thread.threadId)
       .pipe(Effect.orElseSucceed(() => null));
-    if (shell === null || shell.activeRunId === null) return yield* stopped;
+    // A background subagent outlives its turn and works on under the settled run, as with
+    // Onicode's direct tools.
+    const runId =
+      shell === null
+        ? undefined
+        : (shell.activeRunId ?? backgroundSubagentRunId(shell, thread.providerInstanceId));
+    if (shell === null || runId === undefined) return yield* stopped;
     const appThread = yield* projection
       .getThread(thread.threadId)
       .pipe(Effect.mapError(() => stopped));
@@ -244,212 +256,143 @@ const make = Effect.gen(function* () {
           }),
         ),
       );
-    const snapshot = yield* instance.snapshot.getSnapshot;
-    const scheduledTaskId = yield* scheduledTaskOf(thread.threadId, shell.activeRunId);
+    const cwd = policy.cwd ?? "";
+    if (cwd === "") {
+      return yield* oniError("unavailable", "The thread has no working directory to run in.", {
+        tool: "run_code",
+      });
+    }
+    // §2.5: what the provider's own shell sees, minus Onicode's keys, plus the thread for previews.
+    const env = {
+      ...childProcessEnv(
+        yield* mergeProviderInstanceEnvironment(
+          instance.environment,
+          yield* HostProcess.Environment,
+        ),
+      ),
+      [AGENT_THREAD_ENV]: thread.threadId,
+      NO_COLOR: "1",
+      FORCE_COLOR: "0",
+    };
+    const scheduledTaskId = yield* scheduledTaskOf(thread.threadId, runId);
     const browserUse = (yield* sessions.read(thread.threadId))?.browserUse;
-    return {
+    const resolved = {
       provider,
+      driverKind: FeatureMetrics.providerKind(instance.driverKind),
       providerInstanceId: thread.providerInstanceId,
       scheduledTaskId,
       policy,
-      version: snapshot.version ?? undefined,
+      afterTurn: shell.activeRunId === null,
       ctx: {
         execId,
         threadId: thread.threadId,
-        runId: shell.activeRunId,
+        runId,
         provider,
-        cwd: policy.cwd ?? "",
+        cwd,
         extraRoots: policy.workspace?.extraRoots ?? [],
         policy,
+        env,
         scope,
         ...(browserUse === undefined ? {} : { browserUse }),
       },
     } satisfies Entry;
-  });
-
-  /** §3.8 step 3 without a grant: the boundary decides here, and only `Allow` in live agy auto runs. */
-  const decideWithoutGrant = Effect.fnUntraced(function* (
-    entry: Entry,
-    input: RunCodeInput,
-    prepared: PreparedRun,
-  ) {
-    const threadId = entry.ctx.threadId;
-    const liveMode =
-      entry.provider === "antigravity"
-        ? ((yield* sessions.liveSessionMode(threadId)) ?? "default")
-        : claudeRuntimeQueryPolicyForRuntimePolicy(entry.policy).permissionMode;
-    const decision = yield* boundary.decide({
-      threadId,
-      prepared,
-      provider: entry.provider,
-      input,
-      policy: entry.policy,
-      liveMode,
-      rules: entry.provider === "claude" ? rules.get(threadId) : "none",
-      managedOnly: entry.provider === "claude" && rules.managedOnly(threadId),
-      writesEnabled: CODE_MODE_WRITES_ENABLED,
-    });
-    const approvalRequired = (data?: Record<string, unknown>) =>
-      oniError("permission_denied", "The script needs approval before it runs.", {
-        reason: "approval_required",
-        tool: "run_code",
-        ...(data === undefined ? {} : { data }),
-      });
-    switch (decision._tag) {
-      case "Reject":
-        return yield* decision.error ?? oniError("invalid_arguments", "The script was rejected.");
-      case "Deny": {
-        const denied = decision.entries.find((row) => row.disposition === "deny");
-        return yield* oniError("permission_denied", "A call in the script is not allowed here.", {
-          tool: denied?.op ?? "run_code",
-        });
-      }
-      case "Allow":
-        if (entry.provider === "antigravity" && liveMode === "auto") {
-          yield* Effect.logWarning("agy stopped escalating run_code", { threadId });
-          return decision;
-        }
-        return yield* approvalRequired();
-      case "Ask": {
-        if (entry.provider === "claude") return yield* approvalRequired();
-        if (yield* grants.takeClaim({ threadId, codeSha256: decision.codeSha256 })) {
-          return yield* approvalRequired();
-        }
-        if (liveMode === "auto") {
-          // agy shows hooks only on its own card, and skipped it: never asked here.
-          if (decision.pushHooksByCwd !== undefined) {
-            return yield* pushHooksUnapproved(
-              "The script pushes with this repository's hooks, which nobody approved.",
-            );
-          }
-          return yield* approvalRequired({ unclaimed: true });
-        }
-        const version = entry.version ?? "unknown";
-        yield* withdrawals.withdraw({
-          driver: "antigravity",
-          version,
-          reason: "run_code arrived without a claimed request",
-        });
-        return yield* oniError(
-          "unavailable",
-          `Code mode is off for Antigravity ${version}: Onicode no longer recognises its approval requests. Turn code mode off and on in Labs to try again.`,
-          { reason: "code_mode_withdrawn", tool: "run_code" },
-        );
-      }
-    }
+    yield* Effect.sync(() => onResolved?.(resolved));
+    return resolved;
   });
 
   /**
-   * §3.8 step 6, before the VM: hooks the grant has no digest for are asked about through the
-   * thread's client (Claude); agy shows them only on its card. The grant is only peeked, so a
-   * sessionless client's reply call still finds it.
+   * Spec §3.3, tier 2: Onicode's runtime mode decides the whole script at entry. A script that
+   * asks gets Onicode's own card, which the exec shows first; `undefined` runs it at once.
    */
-  const approvePushHooks = Effect.fnUntraced(function* (
-    entry: Entry,
-    grant: RunCodeGrant,
-    manifest: Manifest,
-    hardEndAt: number,
-  ) {
-    const hooks = yield* scriptPushHooks(pushHooks, {
-      manifest,
-      threadId: entry.ctx.threadId,
-    });
-    const missing = Object.entries(hooks).filter(
-      ([cwd, cwdHooks]) => grant.approvedPushDigests[cwd] !== cwdHooks.digest,
-    );
-    if (missing.length === 0) return grant.approvedPushDigests;
-    const refuse = (message: string) =>
-      grants
-        .remove({ threadId: entry.ctx.threadId, grantId: grant.grantId })
-        .pipe(Effect.andThen(pushHooksUnapproved(message)));
-    if (entry.provider === "antigravity") {
-      return yield* refuse("The script's push hooks changed after they were approved.");
-    }
-    const digests = Object.fromEntries(missing.map(([cwd, cwdHooks]) => [cwd, cwdHooks.digest]));
-    const remaining = hardEndAt - (yield* Clock.currentTimeMillis);
-    const answer = yield* McpClientInput.askApproval({
-      key: "code-mode-push-hooks",
-      state: canonicalJson(digests),
-      message: [
-        "Run this script's pushes with these hooks?",
-        ...missing.map(
-          ([cwd, cwdHooks]) =>
-            `- ${cwd}: ${pushHooksQuestion(cwdHooks.named, { ...cwdHooks.named, cwd, digest: cwdHooks.digest })}`,
-        ),
-      ].join("\n"),
-      pushHooksByCwd: Object.fromEntries(missing.map(([cwd, cwdHooks]) => [cwd, cwdHooks.named])),
-    }).pipe(
-      Effect.timeoutOption(Duration.millis(Math.max(0, remaining))),
-      Effect.map(Option.getOrElse(() => "unconfirmed" as const)),
-    );
-    switch (answer) {
-      case "accepted": {
-        const approved = { ...grant.approvedPushDigests, ...digests };
-        yield* grants.setPushDigests(grant.grantId, approved);
-        return approved;
-      }
-      case "asked":
-        // Never read: the question is this call's answer.
-        return yield* oniError("permission_denied", "Waiting for approval.", {
-          reason: "approval_required",
-          tool: "run_code",
-        });
-      default:
-        return yield* refuse(
-          answer === "declined"
-            ? "The person declined to run this repository's push hooks. The script did not run."
-            : "Onicode has no approval from the person for this repository's push hooks. The script did not run.",
-        );
-    }
-  });
-
-  /** §3.8 step 4 with a grant: the script must expand to what the user approved. */
-  const expandGranted = Effect.fnUntraced(function* (
-    entry: Entry,
-    input: RunCodeInput,
-    grant: RunCodeGrant,
-    prepared: PreparedRun,
-  ) {
-    const analysed = yield* analyser.analyse(input.code, preparedAnalysis(prepared.built));
-    const expanded = yield* boundary.expand(entry.ctx.threadId, analysed);
-    if (expansionDigest(expanded.ops) !== grant.manifestDigest) {
-      // The grant matched the code and analysis is deterministic: only a tool list can have moved.
-      if (analysed.wild.some(isUpstreamName)) {
-        return yield* oniError(
-          "conflict",
-          "An MCP server's tools changed after the script was approved. Run it again.",
-          { reason: "state_changed", tool: "run_code" },
-        );
-      }
-      return yield* oniError("internal", "The script no longer matches what was approved.", {
-        reason: "manifest_mismatch",
+  const decideGeneric = Effect.fnUntraced(function* (entry: Entry, input: RunCodeInput) {
+    const { policy } = entry;
+    if (isReadOnlySandbox(policy.sandboxPolicy)) {
+      return yield* oniError("permission_denied", "Scripts can't run in a read-only sandbox.", {
         tool: "run_code",
       });
     }
-    return expanded;
+    const runs =
+      policy.interactionMode !== "plan" &&
+      (policy.runtimeMode === "full-access" || policy.runtimeMode === "auto");
+    if (runs) return undefined;
+    const approvalRequired = (message: string) =>
+      oniError("permission_denied", message, { reason: "approval_required", tool: "run_code" });
+    if (policy.approvalPolicy === "never" || Option.isNone(approvals)) {
+      return yield* approvalRequired(
+        "The script needs approval, and this thread runs without asking.",
+      );
+    }
+    const registry = approvals.value;
+    const threadId = entry.ctx.threadId;
+    const ask = Effect.gen(function* () {
+      const askedAt = yield* scriptCardAsked(entry.driverKind);
+      const answer = yield* registry
+        .askScript({
+          execId: entry.ctx.execId,
+          threadId,
+          runId: entry.ctx.runId,
+          card: scriptCard({ script: input.code, background: input.background }),
+          timeout: SCRIPT_CARD_TIMEOUT,
+        })
+        .pipe(
+          Effect.onExit((exit) => {
+            const outcome =
+              exit._tag === "Success"
+                ? SCRIPT_CARD_OUTCOME[exit.value]
+                : Cause.hasInterruptsOnly(exit.cause)
+                  ? "cancelled"
+                  : undefined;
+            return outcome === undefined
+              ? Effect.void
+              : scriptCardAnswered(entry.driverKind, askedAt, outcome);
+          }),
+        );
+      if (answer === "expired") {
+        return yield* approvalRequired(
+          "Nobody answered the script's approval card within an hour, so it expired. Nothing ran.",
+        );
+      }
+      if (answer !== "accept" && answer !== "acceptForSession") {
+        return yield* oniError(
+          "permission_denied",
+          "The person declined the script. Nothing ran.",
+          { reason: "declined", tool: "run_code" },
+        );
+      }
+    });
+    return Option.isSome(hub) ? hub.value.waitingOnUser(entry.ctx.execId, ask) : ask;
   });
 
-  /** §5: the reply for an exec's exit, with the images it attached and, after a stop, its journal. */
+  /** §5: the reply for an exec's exit, with the images it attached and, on a failure, its calls. */
   const replyFor = Effect.fnUntraced(function* (
     ctx: ExecContext,
     provider: CodeModeProvider,
-    exit: Exit.Exit<{ readonly value: unknown; readonly logs: string }, OniError>,
-    state?: { readonly prepared: PreparedRun; readonly committed: CommitResult | undefined },
+    exit: Exit.Exit<RunOutcome, OniError>,
+    startedAt: number | undefined,
+    metrics?: { readonly driverKind: FeatureMetrics.ProviderKind; readonly arrivedAt: number },
   ) {
     let result: ExecResult;
     let journal: ReturnType<typeof interpreter.journal> | undefined;
     if (exit._tag === "Success") {
-      result = { _tag: "Returned", value: exit.value.value, logs: exit.value.logs };
+      result = { _tag: "Returned", outcome: exit.value };
     } else {
       const failure = exit.cause.reasons.find((reason) => reason._tag === "Fail");
       const error =
         failure?._tag === "Fail"
           ? failure.error
           : oniError("internal", "The script ended unexpectedly.", { tool: "run_code" });
-      result = { _tag: "Failed", error };
-      // What the model reads before a steer: the calls the stopped script made.
-      if (error.reason === "stopped") journal = interpreter.journal(ctx);
+      result = {
+        _tag: "Failed",
+        error,
+        ...(startedAt === undefined
+          ? {}
+          : { durationMs: (yield* Clock.currentTimeMillis) - startedAt }),
+      };
+      // What the model reads of a failed or stopped script: the calls it made before it ended.
+      const calls = interpreter.journal(ctx);
+      if (calls.rows.length > 0) journal = calls;
     }
+    if (metrics !== undefined) yield* recordExec(ctx, result, metrics);
     const images = yield* media.finish(ctx.execId);
     return yield* buildRunCodeResult({
       threadId: ctx.threadId,
@@ -458,159 +401,217 @@ const make = Effect.gen(function* () {
       result,
       images,
       journal,
-      ...(state === undefined ? {} : envelopeState(state.prepared, state.committed, result)),
+      memory: yield* memorySaved(ctx.execId),
+      mcpApp: yield* mcpApps.finish(ctx.execId),
     }).pipe(Effect.provide(resultServices));
+  });
+
+  /** Keeps the exec's calls for `oni.exec.calls` and `oni.exec.callResult`, however it ended. */
+  const recordJournal = (ctx: ExecContext) =>
+    Effect.suspend(() => {
+      const calls = interpreter.calls(ctx);
+      if (calls.length === 0) return Effect.void;
+      return journal.record({
+        threadId: ctx.threadId,
+        execId: ctx.execId,
+        runId: ctx.runId,
+        calls,
+      });
+    });
+
+  /** Once per script that ran: its calls, and a background script's own end. */
+  const recordExec = Effect.fnUntraced(function* (
+    ctx: ExecContext,
+    result: ExecResult,
+    metrics: { readonly driverKind: FeatureMetrics.ProviderKind; readonly arrivedAt: number },
+  ) {
+    const calls = interpreter.calls(ctx);
+    const byNamespace = new Map<string, { ok: number; failed: number }>();
+    for (const call of calls) {
+      const namespace = opNamespace(call.op);
+      if (namespace === undefined) continue;
+      const counts = byNamespace.get(namespace) ?? { ok: 0, failed: 0 };
+      if (call.status === "ok") counts.ok += 1;
+      else counts.failed += 1;
+      byNamespace.set(namespace, counts);
+    }
+    yield* FeatureMetrics.sample(FeatureMetrics.codeModeRunOps, calls.length, {
+      provider: metrics.driverKind,
+    });
+    for (const [namespace, counts] of byNamespace) {
+      for (const outcome of ["ok", "failed"] as const) {
+        if (counts[outcome] > 0) {
+          yield* FeatureMetrics.count(
+            FeatureMetrics.codeModeOps,
+            { namespace, outcome },
+            counts[outcome],
+          );
+        }
+      }
+    }
+    // A foreground call samples its own duration when it replies; a background one ends here.
+    if (ctx.isBackground()) {
+      yield* FeatureMetrics.sample(
+        FeatureMetrics.codeModeRunDuration,
+        (yield* Clock.currentTimeMillis) - metrics.arrivedAt,
+        {
+          provider: metrics.driverKind,
+          outcome: runCodeOutcome(result._tag === "Failed" ? result.error : undefined, true),
+        },
+      );
+    }
   });
 
   const execute = Effect.fnUntraced(function* (
     input: RunCodeInput,
     scope: McpThreadInvocationScope,
-    meta: CallMeta,
     execId: ExecId,
+    arrivedAt: number,
+    onResolved: (entry: Entry) => void,
   ) {
-    const arrivedAt = yield* Clock.currentTimeMillis;
     const background = input.background === true;
-    const hardEndAt = arrivedAt + (background ? BACKGROUND_WALL_MS : HARD_END_MS);
-    const entry = yield* resolveEntry(scope, execId);
-    // §2.4 step 5: the digest is recomputed here, so state that moved since the card is a conflict.
-    const prepared = yield* boundary.prepare(entry.ctx.threadId, input);
-    const key = {
-      threadId: entry.ctx.threadId,
-      toolUseId: meta.toolUseId,
-      codeSha256: runCodeSha256(input),
-      inputDigest: prepared.inputDigest,
-    };
-    // A Claude grant binds to its call id; without one, only agy's code-keyed lookup would match.
-    const grant =
-      entry.provider === "claude" && meta.toolUseId === undefined
-        ? undefined
-        : yield* grants.peek(key);
-    const expanded =
-      grant === undefined
-        ? yield* decideWithoutGrant(entry, input, prepared).pipe(
-            Effect.flatMap((decision) =>
-              decision.manifest === undefined
-                ? Effect.fail(
-                    oniError("internal", "The script has no manifest.", { tool: "run_code" }),
-                  )
-                : Effect.succeed({
-                    manifest: decision.manifest,
-                    ops: decision.ops ?? [],
-                  }),
-            ),
-          )
-        : yield* expandGranted(entry, input, grant, prepared);
-    const approvedPushDigests =
-      grant === undefined
-        ? undefined
-        : yield* approvePushHooks(entry, grant, expanded.manifest, hardEndAt);
-    const loaded =
-      prepared.resolution === undefined ? undefined : yield* npm.load(prepared.resolution);
-    const { hydration, built } = prepared;
-    yield* typeCheck.check({
-      code: built.check,
-      wrapped: true,
-      sourceMap: built.checkLineMap,
-      extraDts: [
-        ...stateTypings({
-          hydratedNames: hydration.values.map((value) => value.name),
-          declarationNames: hydration.declarations.map((declaration) => declaration.name),
-          dtsFiles: loaded?.dtsFiles,
-          untyped: loaded?.untyped,
-        }),
-        // Canon 19, 35: inputs exact, every upstream return `any`, so only arguments can block.
-        ...(Option.isSome(upstreamTypings)
-          ? yield* upstreamTypings.value.hostCheckDts(entry.ctx.threadId)
-          : []),
-      ],
-    });
-    // Prepared calls run concurrently: one approval runs one script, and a withdrawn one none.
-    if (
-      grant !== undefined &&
-      (yield* grants.consume({ ...key, grantId: grant.grantId })) === undefined
-    ) {
+    const entry = yield* resolveEntry(scope, execId, onResolved);
+    // A background exec needs an item on an active run.
+    if (background && entry.afterTurn) {
       return yield* oniError(
-        "permission_denied",
-        "The script's approval was already used or withdrawn; nothing ran.",
-        { reason: "approval_required", tool: "run_code" },
+        "unavailable",
+        "The turn that started this subagent has ended, so its scripts run in the foreground only.",
+        { tool: "run_code" },
       );
     }
+    // Claude and agy judged the script as they judge a shell command before it reached here.
+    const ask = entry.provider === "generic" ? yield* decideGeneric(entry, input) : undefined;
     // The exec entry holds these same cells: HubExecControl flips `background` on a detach.
     const cells = makeCells({ background, capabilities: scope.capabilities });
-    const ctx: ExecContext = {
-      ...entry.ctx,
-      ...cellReaders(cells),
-      manifest: expanded.manifest,
-      admitted: new Set(expanded.ops.map((op) => op.op)),
-      ...scriptTaint(expanded.manifest, expanded.ops),
-      ...(grant === undefined || approvedPushDigests === undefined
-        ? {}
-        : {
-            grant: {
-              source: grant.source,
-              approvedPushDigests,
-              dispositions: grant.dispositions,
-            },
-          }),
-    };
-    let committed: CommitResult | undefined;
-    // Canon 49: nothing about taint is committed; the store reads values, declarations and calls.
-    const onCapture = (capture: VmCapture) =>
-      store
-        .commit({
-          threadId: ctx.threadId,
-          execId: ctx.execId,
-          runId: ctx.runId,
-          base: hydration.base,
-          values: capture.values,
-          declarations: prepared.scan.declarations,
-          calls: interpreter.calls(ctx),
-          packages: prepared.resolution?.packages ?? [],
-          notPersisted: { ...prepared.scan.notPersisted, ...capture.notPersisted },
-        })
-        .pipe(
-          Effect.tap((result) =>
-            Effect.sync(() => {
-              committed = result;
-            }),
-          ),
-          Effect.catch((error) =>
-            Effect.logWarning("code mode state commit failed", { error: error.message }),
-          ),
-          Effect.asVoid,
-        );
+    const ctx: ExecContext = { ...entry.ctx, ...cellReaders(cells) };
+    let startedAt: number | undefined;
     const outcome = yield* launcher.run({
       ctx,
       cells,
       code: input.code,
       arrivedAt,
-      // The VM's own wall deadline is at least this, so the detach comes first.
-      foregroundDeadline: Math.min(arrivedAt + VM_WALL_MS, hardEndAt),
+      // The runner's own wall deadline is at least this, so the detach comes first.
+      foregroundDeadline: arrivedAt + FOREGROUND_WALL_MS,
+      ...(entry.provider === "generic" ? { detachAt: arrivedAt + GENERIC_FOREGROUND_MS } : {}),
       scheduledTaskId: entry.scheduledTaskId,
-      threadClosed: threadClosedFrom(projection, ctx.threadId, ctx.runId),
-      exec: workers.exec({
-        ctx,
-        source: expanded.manifest.source,
-        hardEndAt,
-        state: {
-          modules: [
-            ...Object.entries(loaded?.modules ?? {}).map(([name, source]) => ({ name, source })),
-            ...(built.threadModule === undefined
-              ? []
-              : [{ name: THREAD_MODULE, source: built.threadModule }]),
-          ],
-          hydrated: hydration.values.map((value) => ({
-            name: value.name,
-            text: textDecoder.decode(value.bytes),
-          })),
-          onCapture,
-        },
+      threadClosed: threadClosedFrom(projection, ctx.threadId, ctx.runId, entry.providerInstanceId),
+      exec: Effect.gen(function* () {
+        if (ask !== undefined) yield* ask;
+        startedAt = yield* Clock.currentTimeMillis;
+        // The runner caps a foreground script at an hour from its start; this ends a detached one.
+        return yield* runner
+          .exec({ ctx, source: input.code, hardEndAt: arrivedAt + BACKGROUND_WALL_MS })
+          .pipe(Effect.ensuring(recordJournal(ctx)));
       }),
-      reply: (exit) => replyFor(ctx, entry.provider, exit, { prepared, committed }),
+      reply: (exit) =>
+        replyFor(ctx, entry.provider, exit, startedAt, {
+          driverKind: entry.driverKind,
+          arrivedAt,
+        }),
       envelopeOf: (built: BuiltResult) => built.envelope,
-      discard: media.finish(ctx.execId).pipe(Effect.asVoid),
+      discard: media
+        .finish(ctx.execId)
+        .pipe(Effect.andThen(mcpApps.discard(ctx.execId)), Effect.asVoid),
     });
+    // A tier-2 detach or background launch can answer while its card is unanswered: nothing
+    // has run yet.
+    if (outcome._tag === "Answered" && ask !== undefined && startedAt === undefined) {
+      return {
+        entry,
+        outcome: { ...outcome, envelope: { ...outcome.envelope, awaitingApproval: true as const } },
+      };
+    }
     return { entry, outcome };
+  });
+
+  /** Run ids whose last run_code failed, oldest first, to count the retries that follow. */
+  const failedRuns = new Map<RunId, FeatureMetrics.RunCodeOutcome>();
+
+  const recordRun = Effect.fnUntraced(function* (input: {
+    readonly entry: Entry | undefined;
+    readonly driverKind: FeatureMetrics.ProviderKind;
+    readonly outcome: FeatureMetrics.RunCodeOutcome;
+    readonly error?: OniError | undefined;
+    readonly arrivedAt: number;
+    /** False for a background launch or a detach: its script samples its duration when it ends. */
+    readonly ended: boolean;
+    readonly built?: BuiltResult | undefined;
+  }) {
+    const provider = input.driverKind;
+    const reason = input.error?.reason;
+    yield* FeatureMetrics.count(FeatureMetrics.codeModeRuns, {
+      provider,
+      runtimeMode: input.entry?.policy.runtimeMode,
+      outcome: input.outcome,
+      errorCode: input.error?.code,
+      reason: isOniErrorReason(reason) ? reason : undefined,
+    });
+    const annotations: Record<string, number | boolean> = { "code_mode.ended": input.ended };
+    if (input.ended) {
+      const durationMs = (yield* Clock.currentTimeMillis) - input.arrivedAt;
+      annotations["code_mode.duration_ms"] = durationMs;
+      yield* FeatureMetrics.sample(FeatureMetrics.codeModeRunDuration, durationMs, {
+        provider,
+        outcome: input.outcome,
+      });
+    }
+    if (input.built !== undefined) {
+      const bytes = input.built.callToolResult.content.reduce(
+        (total, part) =>
+          part.type === "text" ? total + FeatureMetrics.utf8Bytes(part.text) : total,
+        0,
+      );
+      const spilled = input.built.cut;
+      annotations["code_mode.result_bytes"] = bytes;
+      annotations["code_mode.spilled"] = spilled;
+      yield* FeatureMetrics.sample(FeatureMetrics.codeModeResultBytes, bytes, {
+        provider,
+        spilled,
+      });
+    }
+    const runId = input.entry?.ctx.runId;
+    if (runId !== undefined) {
+      const previous = failedRuns.get(runId);
+      annotations["code_mode.retry"] = previous !== undefined;
+      if (previous !== undefined) {
+        yield* FeatureMetrics.count(FeatureMetrics.codeModeRetries, { provider, previous });
+      }
+      failedRuns.delete(runId);
+      if (RETRIED_OUTCOMES.has(input.outcome)) {
+        failedRuns.set(runId, input.outcome);
+        if (failedRuns.size > RETRY_RUNS_MAX) {
+          const oldest = failedRuns.keys().next();
+          if (oldest.done !== true) failedRuns.delete(oldest.value);
+        }
+      }
+    }
+    yield* Effect.annotateCurrentSpan(annotations);
+  });
+
+  /**
+   * The envelope the adapter puts on the call's turn item, whatever the provider kept of the
+   * result: without the text its content holds, with every image, inline ones with their data.
+   */
+  const recordForItem = Effect.fnUntraced(function* (
+    thread: McpThreadInvocationScope["thread"],
+    meta: CallMeta,
+    provider: CodeModeProvider,
+    execId: ExecId,
+    encoded: typeof RunCodeEnvelope.Encoded,
+    images: ReadonlyArray<RunCodeImage>,
+  ) {
+    // Only Claude's adapter (by tool use) and the ACP adapter take these back out; for other
+    // providers a kept envelope, with its inline images, would only hold memory.
+    const byToolUse = provider === "claude" && meta.toolUseId !== undefined;
+    if (!byToolUse && !(yield* sessions.areToolResultImagesRecovered(thread.providerInstanceId))) {
+      return;
+    }
+    const { text: _text, images: _images, ...rest } = encoded;
+    yield* sessions.recordRunCodeResult(
+      thread.threadId,
+      byToolUse ? { toolUseId: meta.toolUseId! } : { execId },
+      images.length === 0 ? rest : { ...rest, images },
+    );
   });
 
   const run = Effect.fn("CodeMode.run")(function* (
@@ -618,13 +619,30 @@ const make = Effect.gen(function* () {
     scope: McpThreadInvocationScope,
     meta: CallMeta,
   ) {
+    const arrivedAt = yield* Clock.currentTimeMillis;
     const execId = ExecId.make(`exec-${NodeCrypto.randomUUID()}`);
-    const executed = yield* execute(input, scope, meta, execId).pipe(Effect.result);
+    let entry: Entry | undefined;
+    const executed = yield* execute(input, scope, execId, arrivedAt, (resolved) => {
+      entry = resolved;
+    }).pipe(
+      Effect.result,
+      Effect.onInterrupt(() =>
+        FeatureMetrics.count(FeatureMetrics.codeModeRuns, {
+          provider: entry?.driverKind ?? "other",
+          runtimeMode: entry?.policy.runtimeMode,
+          outcome: "cancelled",
+        }),
+      ),
+    );
     const instance = yield* registry.getInstance(scope.thread.providerInstanceId);
     const provider =
       executed._tag === "Success"
         ? executed.success.entry.provider
-        : (codeModeProviderOf(instance?.driverKind ?? "") ?? "claude");
+        : instance === undefined
+          ? "generic"
+          : codeModeProviderOf(instance.driverKind);
+    const driverKind = entry?.driverKind ?? FeatureMetrics.providerKind(instance?.driverKind);
+    yield* Effect.annotateCurrentSpan({ "code_mode.background": input.background === true });
 
     let built: BuiltResult;
     if (executed._tag === "Failure") {
@@ -634,25 +652,45 @@ const make = Effect.gen(function* () {
         provider,
         result: { _tag: "Failed", error: executed.failure },
         images: yield* media.finish(execId),
+        memory: yield* memorySaved(execId),
+        mcpApp: yield* mcpApps.finish(execId),
       }).pipe(Effect.provide(resultServices));
+      yield* recordRun({
+        entry,
+        driverKind,
+        outcome: runCodeOutcome(executed.failure, false),
+        error: executed.failure,
+        arrivedAt,
+        ended: true,
+        built,
+      });
     } else if (executed.success.outcome._tag === "Answered") {
       // A background launch or a detach: the result arrives later as the wake.
-      const text = yield* encodeEnvelope(executed.success.outcome.envelope).pipe(
-        Effect.orElseSucceed(() => `{"ok":true,"execId":"${execId}"}`),
-      );
-      return new McpSchema.CallToolResult({ isError: false, content: [{ type: "text", text }] });
+      const envelope = executed.success.outcome.envelope;
+      yield* recordRun({
+        entry,
+        driverKind,
+        outcome: envelope.detached === true ? "detached" : "background",
+        arrivedAt,
+        ended: false,
+      });
+      const answered = yield* buildAnsweredResult(envelope);
+      yield* recordForItem(scope.thread, meta, provider, execId, answered.encoded, []);
+      return answered.callToolResult;
     } else {
       built = executed.success.outcome.reply;
+      const error = built.envelope.ok ? undefined : built.envelope.error;
+      yield* recordRun({
+        entry,
+        driverKind,
+        outcome: runCodeOutcome(error, true),
+        error,
+        arrivedAt,
+        ended: true,
+        built,
+      });
     }
-    if (built.images.length > 0) {
-      yield* sessions.recordRunCodeImages(
-        scope.thread.threadId,
-        provider === "claude" && meta.toolUseId !== undefined
-          ? { toolUseId: meta.toolUseId }
-          : { execId },
-        built.images,
-      );
-    }
+    yield* recordForItem(scope.thread, meta, provider, execId, built.encoded, built.images);
     return built.callToolResult;
   });
 

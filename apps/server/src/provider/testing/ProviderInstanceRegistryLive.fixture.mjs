@@ -7,7 +7,7 @@ if (requiredCwd && process.cwd() !== NodeFS.realpathSync(requiredCwd)) {
   process.exit(1);
 }
 if (process.argv.includes("--version")) {
-  process.stdout.write("claude 2.1.219\n");
+  process.stdout.write("claude 2.1.317\n");
   process.exit(0);
 }
 if (process.env.ONICODE_CLAUDE_FAIL_STDERR) {

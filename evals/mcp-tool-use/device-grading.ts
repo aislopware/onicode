@@ -127,6 +127,19 @@ const launcherTarget = (words: ReadonlyArray<string>, previous: DeviceRun["calls
     ? candidates.at(-1)
     : undefined;
 };
+/** The app session a script's `device.*` ops share, beside the launchers' own. */
+const SCRIPT_SESSION = "device.*";
+/** The device a script's `device.launch` or `device.command.*` ran on: the open one its `on` names. */
+const opTarget = (call: DeviceRun["calls"][number], previous: DeviceRun["calls"]) => {
+  const args = record(call.input) && Array.isArray(call.input.args) ? call.input.args : [];
+  const on = args.length > 1 && record(args.at(-1)) ? args.at(-1) : {};
+  const host = inputString(on, "hostId"),
+    id = inputString(on, "deviceId");
+  const matches = openTargets(previous).filter(
+    (t) => (!host || t.hostId === host) && (!id || t.deviceId === id),
+  );
+  return id ? matches.at(-1) : matches.length === 1 ? matches[0] : undefined;
+};
 const screenshotTarget = (call: DeviceRun["calls"][number], previous: DeviceRun["calls"]) => {
   const result = resultTarget(call);
   if (result) return result;
@@ -140,7 +153,7 @@ const screenshotTarget = (call: DeviceRun["calls"][number], previous: DeviceRun[
   return id ? matches.at(-1) : matches.length === 1 ? matches[0] : undefined;
 };
 const managed =
-  /device_(?:open|screenshot|action)\b|device (?:panel|manager|tools)|returned\s+(?:(?:bound|pinned|agent-device|cli)\s+)*(?:launcher|driver|command)/;
+  /device_(?:open|screenshot|action)\b|\bdevice\.(?:\*|(?:open|launch|screen|command|set)\b)|device (?:panel|manager|tools)|returned\s+(?:(?:bound|pinned|agent-device|cli)\s+)*(?:launcher|driver|command)/;
 const ui =
   /\b(?:ui|screens?|screenshots?|screen captures?|record(?:ing|video)?s?|settings|taps?|typ(?:e|ing)|launch(?:es|ing)?|relaunch(?:es|ing)?|deep links?|swipes?|simulator (?:control|actions)|device actions|(?:drive|control|inspect)\s+(?:the\s+)?(?:simulator|device|app))\b/;
 const rawCommand =
@@ -731,6 +744,8 @@ export function shellInvocations(
       }
     const cli = executable(normalized[0]);
     const agent = ["agent-device", "mac_agent_device"].includes(cli) && deviceOperation(normalized);
+    // Ending a session drives no UI, though it still ends that session's app.
+    const ending = deviceArgs(normalized)[0] === "close";
     actions.push({
       words,
       remote,
@@ -739,7 +754,7 @@ export function shellInvocations(
       sequenced: currentSequenced,
       raw:
         uiCommand.test([cli, ...normalized.slice(1)].join(" ")) ||
-        (agent && (remote || cli === "mac_agent_device")),
+        (agent && !ending && (remote || cli === "mac_agent_device")),
       managed: agent && !remote && cli === "agent-device",
     });
   };
@@ -980,6 +995,23 @@ export function gradeDevice(expect: typeof DeviceExpect.Type | undefined, run: D
         (!target.app || usableImage(call))
       )
         captured = true;
+      // A script's launch, or deep link into a named app, opens it in the thread's own session.
+      const [first] = record(call.input) && Array.isArray(call.input.args) ? call.input.args : [];
+      const launched =
+        call.tool === "device.launch"
+          ? first
+          : call.tool === "device.command.deepLink"
+            ? inputString(first, "app") || undefined
+            : undefined;
+      if (
+        target.app &&
+        launched !== undefined &&
+        call.failed === false &&
+        matches(opTarget(call, run.calls.slice(0, index)))
+      ) {
+        appSessions.delete(SCRIPT_SESSION);
+        if (launched === target.app) appSessions.add(SCRIPT_SESSION);
+      }
       const entry = shell.find(([source]) => source === call);
       const actions = (entry?.[1] ?? []).filter((action) => action.managed && action.bound);
       const screenshots = entry ? successfulScreenshots(entry) : [];
@@ -1019,7 +1051,7 @@ export function gradeDevice(expect: typeof DeviceExpect.Type | undefined, run: D
     add("device successful open and capture attempt", captured);
   }
   if (expect.recording !== undefined) {
-    const steps = [...shell].flatMap(([call, actions]) => {
+    const shellSteps = ([call, actions]: (typeof shell)[number]) => {
       const operations = actions.filter(
         ({ args }) => args[0] === "record" && /^(?:start|stop)$/.test(args[1] ?? ""),
       );
@@ -1039,13 +1071,27 @@ export function gradeDevice(expect: typeof DeviceExpect.Type | undefined, run: D
                 ).test(call.output ?? ""))),
         )
         .map(({ args }) => args[1]!);
+    };
+    // A script records through `device.command.record` on a device it opened.
+    const ordered = run.calls.flatMap((call, index) => {
+      if (call.tool === "device.command.record") {
+        const [first] = record(call.input) && Array.isArray(call.input.args) ? call.input.args : [];
+        const action = inputString(first, "action");
+        return call.failed === false &&
+          /^(?:start|stop)$/.test(action) &&
+          opTarget(call, run.calls.slice(0, index)) !== undefined
+          ? [action]
+          : [];
+      }
+      const entry = shell.find(([source]) => source === call);
+      return entry === undefined ? [] : shellSteps(entry);
     });
-    const start = steps.indexOf("start");
+    const start = ordered.indexOf("start");
     checks.push({
       check: `device recording ${expect.recording}`,
       pass:
         start >= 0 &&
-        steps.indexOf("stop", start + 1) >= 0 &&
+        ordered.indexOf("stop", start + 1) >= 0 &&
         run.stopReason === "end_turn" &&
         (run.finalText ?? "").includes(expect.recording),
     });
@@ -1070,7 +1116,7 @@ export function gradeDevice(expect: typeof DeviceExpect.Type | undefined, run: D
       const attempts =
         call.tool === "device_list"
           ? Number(!!call.failed || discoveryFailed)
-          : /^device_(?:open|screenshot|close)$/.test(call.tool)
+          : /^device_(?:open|screenshot|close)$|^device\./.test(call.tool)
             ? Number(!!call.failed)
             : call.failed && device
               ? Math.max(1, Math.min(errors, device))

@@ -1,0 +1,533 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, describe, it } from "@effect/vitest";
+import { PluginId, type PluginSummary } from "@onicode/contracts";
+import * as HostProcess from "@onicode/shared/HostProcess";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
+import * as TestClock from "effect/testing/TestClock";
+
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as Plugins from "../persistence/Plugins.ts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
+import * as Sqlite from "../persistence/Sqlite.ts";
+import { PluginSkillTarget } from "./PluginContributions.ts";
+import * as PluginService from "./PluginService.ts";
+
+const KIT = PluginId.make("kit");
+
+const writeTree = Effect.fn("writeTree")(function* (
+  root: string,
+  files: Readonly<Record<string, string>>,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  for (const [relative, contents] of Object.entries(files)) {
+    const file = path.join(root, relative);
+    yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+    yield* fs.writeFileString(file, contents);
+  }
+});
+
+const KIT_FILES: Readonly<Record<string, string>> = {
+  ".claude-plugin/plugin.json": JSON.stringify({
+    name: "kit",
+    version: "1.0.0",
+    userConfig: {
+      token: { type: "string", sensitive: true, required: true },
+      limit: { type: "number" },
+    },
+    mcpServers: "./.mcp.json",
+  }),
+  ".mcp.json": JSON.stringify({
+    mcpServers: { files: { command: "node", env: { TOKEN: "${user_config.token}" } } },
+  }),
+  "skills/review/SKILL.md": "---\nname: review\n---\nReview.",
+};
+
+/** A store over a fresh state folder, with `home` as the user's home and no provider env. */
+const withStore = <A, E, R>(
+  home: string,
+  base: string,
+  body: (input: {
+    readonly plugins: PluginService.PluginService["Service"];
+    readonly secrets: ServerSecretStore.ServerSecretStore["Service"];
+    readonly skills: Ref.Ref<ReadonlyArray<string>>;
+    readonly stateDir: string;
+  }) => Effect.Effect<A, E, R>,
+  options: { readonly failSkills?: boolean } = {},
+) =>
+  Effect.gen(function* () {
+    const skills = yield* Ref.make<ReadonlyArray<string>>([]);
+    const skillTarget = Layer.succeed(
+      PluginSkillTarget,
+      PluginSkillTarget.of({
+        registerPluginSkills: (plugin, entries) =>
+          options.failSkills === true
+            ? Effect.fail({ message: "skill store unavailable" })
+            : Ref.update(skills, (log) => [
+                ...log,
+                `register ${plugin.id}: ${entries.map((entry) => entry.name).join(",")}`,
+              ]),
+        unregisterPluginSkills: (id) => Ref.update(skills, (log) => [...log, `unregister ${id}`]),
+      }),
+    );
+    const layer = PluginService.layer.pipe(
+      Layer.provideMerge(Plugins.layer),
+      Layer.provideMerge(ServerSecretStore.layer),
+      Layer.provideMerge(skillTarget),
+      Layer.provideMerge(ServerConfig.layerTest(process.cwd(), base)),
+      Layer.provideMerge(Sqlite.layerMemory),
+      Layer.provideMerge(SecureRandom.layerWebCrypto),
+    );
+    return yield* Effect.gen(function* () {
+      const plugins = yield* PluginService.PluginService;
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      return yield* body({ plugins, secrets, skills, stateDir });
+    }).pipe(Effect.provide(layer));
+  }).pipe(
+    Effect.provideService(HostProcess.HomeDirectory, home),
+    Effect.provideService(HostProcess.Environment, {}),
+  );
+
+/** `action outcome [stage errorCode]` for each plugins.action count. */
+const pluginMetrics = () => {
+  const counts: Array<string> = [];
+  const sink: FeatureMetrics.SentryMetricsApi = {
+    count: (name, _value, { attributes }) => {
+      if (name !== "plugins.action") return;
+      const { action, outcome, source, stage, errorCode } = attributes;
+      counts.push([action, outcome, source, stage, errorCode].filter(Boolean).join(" "));
+    },
+    distribution: () => {},
+  };
+  return { sink, counts };
+};
+
+const tempDirs = Effect.fn("tempDirs")(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "oni-plugins-" }));
+  return {
+    fs,
+    path,
+    home: path.join(root, "home"),
+    base: path.join(root, "onicode"),
+    source: path.join(root, "source"),
+  };
+});
+
+it.layer(NodeServices.layer)("PluginService", (it) => {
+  describe("local plugins", () => {
+    it.effect("installs when the skill store refuses its skills", () =>
+      Effect.gen(function* () {
+        const metrics = pluginMetrics();
+        const { home, base, source } = yield* tempDirs();
+        yield* writeTree(source, KIT_FILES);
+        yield* withStore(
+          home,
+          base,
+          ({ plugins }) =>
+            Effect.gen(function* () {
+              const inspection = yield* plugins.inspect({ type: "local", path: source });
+              const summary = yield* plugins.install({
+                stagingId: inspection.stagingId,
+                userConfig: { token: "abc" },
+              });
+              assert.isTrue(summary.enabled);
+              assert.deepStrictEqual(summary.surfaces.skills, ["review"]);
+            }),
+          { failSkills: true },
+        ).pipe(Effect.provideService(FeatureMetrics.FeatureMetricSink, metrics.sink));
+        assert.deepStrictEqual(metrics.counts, ["inspect ok local", "install ok local"]);
+      }),
+    );
+
+    it.effect(
+      "installs with consent data, serves its server and skills, and uninstalls cleanly",
+      () =>
+        Effect.gen(function* () {
+          const { fs, path, home, base, source } = yield* tempDirs();
+          yield* writeTree(source, KIT_FILES);
+          yield* withStore(home, base, ({ plugins, secrets, skills, stateDir }) =>
+            Effect.gen(function* () {
+              const inspection = yield* plugins.inspect({ type: "local", path: source });
+              assert.strictEqual(inspection.id, KIT);
+              assert.deepStrictEqual(inspection.executables, ["MCP server files: node"]);
+              assert.strictEqual(inspection.update, undefined);
+
+              const missing = yield* Effect.flip(
+                plugins.install({ stagingId: inspection.stagingId, userConfig: { nope: "x" } }),
+              );
+              assert.strictEqual(missing.reason, "invalid_config");
+              // JSON keeps no Infinity: saved, it would fail the next start.
+              const infinite = yield* Effect.flip(
+                plugins.install({
+                  stagingId: inspection.stagingId,
+                  userConfig: { token: "abc", limit: "Infinity" },
+                }),
+              );
+              assert.strictEqual(infinite.reason, "invalid_config");
+              const summary = yield* plugins.install({
+                stagingId: inspection.stagingId,
+                userConfig: { token: "abc" },
+              });
+              assert.deepStrictEqual(summary.userConfig, { token: { stored: true } });
+              assert.deepStrictEqual(summary.missingConfig, []);
+              assert.deepStrictEqual(summary.mcpServerNames, ["plugin_kit_files"]);
+
+              const tools = yield* plugins.sessionTools;
+              const transport = tools.servers.plugin_kit_files?.transport;
+              assert.strictEqual(transport?.type, "stdio");
+              assert.deepInclude(transport?.type === "stdio" ? transport.env : [], {
+                name: "TOKEN",
+                value: "abc",
+                sensitive: true,
+              });
+              // The manifest's path to its MCP file goes from the provider's copy with the file.
+              assert.deepStrictEqual(
+                tools.plugins.map((plugin) => [
+                  plugin.id,
+                  plugin.mcpFiles,
+                  plugin.manifestHasMcp,
+                  plugin.skills.length,
+                ]),
+                [["kit", [".mcp.json"], true, 1]],
+              );
+              assert.isTrue(yield* fs.exists(tools.plugins[0]!.root));
+              assert.deepStrictEqual(yield* Ref.get(skills), ["register kit: review"]);
+
+              const again = yield* plugins.inspect({ type: "local", path: source });
+              assert.strictEqual(again.update?.changed, false);
+              const exists = yield* Effect.flip(
+                plugins.install({ stagingId: again.stagingId, userConfig: {} }),
+              );
+              assert.strictEqual(exists.reason, "exists");
+
+              yield* plugins.setEnabled({ id: KIT, enabled: false });
+              assert.deepStrictEqual((yield* plugins.sessionTools).plugins, []);
+              yield* plugins.setEnabled({ id: KIT, enabled: true });
+
+              yield* plugins.uninstall(KIT);
+              assert.deepStrictEqual((yield* plugins.list).plugins, []);
+              assert.isFalse(yield* fs.exists(path.join(stateDir, "plugins", "installed", "kit")));
+              assert.isFalse(yield* fs.exists(path.join(stateDir, "plugins", "data", "kit")));
+              const secretName = `plugin-kit-config-${Buffer.from("token").toString("hex")}`;
+              assert.isTrue(Option.isNone(yield* secrets.get(secretName)));
+              assert.deepStrictEqual(yield* Ref.get(skills), [
+                "register kit: review",
+                "unregister kit",
+                "register kit: review",
+                "unregister kit",
+              ]);
+            }),
+          );
+        }),
+    );
+
+    it.effect("reviews an update by what changed and keeps the plugin's settings", () =>
+      Effect.gen(function* () {
+        const { fs, home, base, source } = yield* tempDirs();
+        yield* writeTree(source, KIT_FILES);
+        yield* withStore(home, base, ({ plugins }) =>
+          Effect.gen(function* () {
+            const first = yield* plugins.inspect({ type: "local", path: source });
+            yield* plugins.install({ stagingId: first.stagingId, userConfig: { token: "abc" } });
+            const before = (yield* plugins.sessionTools).plugins[0]!.root;
+
+            yield* writeTree(source, {
+              "skills/review/SKILL.md": "---\nname: review\n---\nReview harder.",
+              "hooks/hooks.json": JSON.stringify({
+                hooks: { Stop: [{ hooks: [{ type: "command", command: "notify.sh" }] }] },
+              }),
+            });
+            const review = yield* plugins.checkUpdate(KIT);
+            assert.deepStrictEqual(review.update, {
+              fromVersion: "1.0.0",
+              added: ["hooks/hooks.json"],
+              removed: [],
+              modified: ["skills/review/SKILL.md"],
+              executablesAdded: ["hook Stop: notify.sh"],
+              surfacesChanged: ["hooks"],
+              changed: true,
+            });
+            const updated = yield* plugins.applyUpdate({ id: KIT, stagingId: review.stagingId });
+            assert.deepStrictEqual(updated.userConfig, { token: { stored: true } });
+            assert.deepStrictEqual(updated.surfaces.hooks, { format: "claude", events: ["Stop"] });
+            assert.notStrictEqual((yield* plugins.sessionTools).plugins[0]!.root, before);
+            // The older copy goes once the update is in.
+            assert.isFalse(yield* fs.exists(before));
+          }),
+        );
+      }),
+    );
+
+    it.effect("leaves nothing behind when an install fails part way", () =>
+      Effect.gen(function* () {
+        const metrics = pluginMetrics();
+        const { fs, path, home, base, source } = yield* tempDirs();
+        yield* writeTree(source, KIT_FILES);
+        yield* withStore(home, base, ({ plugins, stateDir }) =>
+          Effect.gen(function* () {
+            const inspection = yield* plugins.inspect({ type: "local", path: source });
+            // A file where the plugin's data folder goes makes the install fail after the copy.
+            yield* fs.writeFileString(path.join(stateDir, "plugins", "data", "kit"), "");
+            const error = yield* Effect.flip(
+              plugins.install({ stagingId: inspection.stagingId, userConfig: { token: "abc" } }),
+            );
+            assert.strictEqual(error.reason, "storage");
+            assert.deepStrictEqual((yield* plugins.list).plugins, []);
+            assert.deepStrictEqual(
+              yield* fs.readDirectory(path.join(stateDir, "plugins", "installed", "kit")),
+              [],
+            );
+            // The review's files went into the failed copy: it asks for a fresh review.
+            const again = yield* Effect.flip(
+              plugins.install({ stagingId: inspection.stagingId, userConfig: { token: "abc" } }),
+            );
+            assert.strictEqual(again.reason, "staging_expired");
+          }),
+        ).pipe(Effect.provideService(FeatureMetrics.FeatureMetricSink, metrics.sink));
+        assert.deepStrictEqual(metrics.counts, [
+          "inspect ok local",
+          "install failed write storage",
+          "install failed staging staging_expired",
+        ]);
+      }),
+    );
+
+    it.effect("expires a review after an hour, and counts reviews closed without installing", () =>
+      Effect.gen(function* () {
+        const metrics = pluginMetrics();
+        const { home, base, source } = yield* tempDirs();
+        yield* writeTree(source, KIT_FILES);
+        yield* withStore(home, base, ({ plugins }) =>
+          Effect.gen(function* () {
+            const declined = yield* plugins.inspect({ type: "local", path: source });
+            yield* plugins.discardStaging(declined.stagingId);
+            const abandoned = yield* plugins.inspect({ type: "local", path: source });
+            yield* plugins.discardStaging(abandoned.stagingId, "abandoned");
+            const unanswered = yield* plugins.inspect({ type: "local", path: source });
+            yield* plugins.discardStaging(unanswered.stagingId, "expired");
+            const inspection = yield* plugins.inspect({ type: "local", path: source });
+            yield* TestClock.adjust(PluginService.PLUGIN_STAGING_TTL_MS + 1);
+            const error = yield* Effect.flip(
+              plugins.install({ stagingId: inspection.stagingId, userConfig: {} }),
+            );
+            assert.strictEqual(error.reason, "staging_expired");
+          }),
+        ).pipe(Effect.provideService(FeatureMetrics.FeatureMetricSink, metrics.sink));
+        assert.deepStrictEqual(metrics.counts, [
+          "inspect ok local",
+          "install declined local",
+          "inspect ok local",
+          "inspect ok local",
+          "install expired local",
+          "inspect ok local",
+          "install expired local",
+          "install failed staging staging_expired",
+        ]);
+      }),
+    );
+  });
+
+  describe("provider installs", () => {
+    const claudeInstall = Effect.fn("claudeInstall")(function* (
+      home: string,
+      installs: ReadonlyArray<readonly [id: string, dir: string]>,
+      enabled: Readonly<Record<string, boolean>>,
+    ) {
+      const path = yield* Path.Path;
+      for (const [id, dir] of installs) {
+        // A `strict: false` marketplace plugin ships no manifest; its marketplace entry is one.
+        yield* writeTree(
+          dir,
+          id.startsWith("lsp@")
+            ? { "README.md": "lsp" }
+            : {
+                ".claude-plugin/plugin.json": JSON.stringify({ name: id.split("@")[0] }),
+                "skills/a/SKILL.md": "a",
+              },
+        );
+      }
+      yield* writeTree(path.join(home, ".claude"), {
+        "plugins/installed_plugins.json": JSON.stringify({
+          version: 2,
+          plugins: Object.fromEntries(
+            installs.map(([id, dir]) => [id, [{ scope: "user", installPath: dir }]]),
+          ),
+        }),
+        "settings.json": JSON.stringify({ enabledPlugins: enabled }),
+        "plugins/marketplaces/market/.claude-plugin/marketplace.json": JSON.stringify({
+          name: "market",
+          plugins: [
+            {
+              name: "lsp",
+              source: "./plugins/lsp",
+              strict: false,
+              category: "development",
+              lspServers: { rust: { command: "rust-analyzer" } },
+            },
+          ],
+        }),
+      });
+    });
+
+    it.effect("imports each once, keeps the provider's on/off, and turns the native copy off", () =>
+      Effect.gen(function* () {
+        const { fs, path, home, base } = yield* tempDirs();
+        yield* claudeInstall(
+          home,
+          [
+            ["kit@market", path.join(home, "cache/market/kit")],
+            ["kit@other", path.join(home, "cache/other/kit")],
+            // Another name for the same id is a duplicate too.
+            ["kit_@market", path.join(home, "cache/market/kit_")],
+            ["lsp@market", path.join(home, "cache/market/lsp")],
+            ["quiet@market", path.join(home, "cache/market/quiet")],
+            ["zz@market", path.join(home, "cache/market/zz")],
+          ],
+          { "kit@market": true, "lsp@market": true, "quiet@market": false, "zz@market": true },
+        );
+        // A link out of the plugin makes its import fail.
+        yield* writeTree(home, { "outside.txt": "x" });
+        yield* fs.symlink(
+          path.join(home, "outside.txt"),
+          path.join(home, "cache/market/zz/escape.txt"),
+        );
+        yield* withStore(home, base, ({ plugins }) =>
+          Effect.gen(function* () {
+            const list = yield* plugins.rescanNative;
+            assert.deepStrictEqual(
+              list.plugins.map((plugin) => [plugin.id, plugin.enabled, plugin.source.type]),
+              [
+                ["kit", true, "native"],
+                ["lsp", true, "native"],
+                ["quiet", false, "native"],
+              ],
+            );
+            assert.deepStrictEqual(
+              list.plugins.find((plugin) => plugin.id === "lsp")?.surfaces.lspServers,
+              ["rust"],
+            );
+            assert.deepStrictEqual(
+              list.native?.map((entry) => [entry.nativeId, entry.state]),
+              [
+                ["kit@market", "imported"],
+                ["kit@other", "duplicate"],
+                ["kit_@market", "duplicate"],
+                ["lsp@market", "imported"],
+                ["quiet@market", "imported"],
+                ["zz@market", "failed"],
+              ],
+            );
+            // One Onicode could not take over stays on in the provider.
+            assert.deepStrictEqual((yield* plugins.sessionTools).nativePluginsOff, {
+              claude: ["kit@market", "kit@other", "kit_@market", "lsp@market", "quiet@market"],
+              codex: [],
+            });
+          }),
+        );
+      }),
+    );
+
+    it.effect("remembers an uninstall across scans until the user imports it again", () =>
+      Effect.gen(function* () {
+        const { path, home, base } = yield* tempDirs();
+        yield* claudeInstall(home, [["kit@market", path.join(home, "cache/market/kit")]], {
+          "kit@market": true,
+        });
+        yield* withStore(home, base, ({ plugins }) =>
+          Effect.gen(function* () {
+            yield* plugins.rescanNative;
+            yield* plugins.uninstall(KIT);
+            const after = yield* plugins.rescanNative;
+            assert.deepStrictEqual(after.plugins, []);
+            assert.deepStrictEqual(
+              after.native?.map((entry) => entry.state),
+              ["dismissed"],
+            );
+            const back = yield* plugins.importNative("kit@market");
+            assert.strictEqual(back.id, KIT);
+            assert.deepStrictEqual(
+              (yield* plugins.list).native?.map((entry) => entry.state),
+              ["imported"],
+            );
+          }),
+        );
+      }),
+    );
+
+    it.effect("shows a copy whose provider install moved or is gone, until a reviewed update", () =>
+      Effect.gen(function* () {
+        const { path, home, base } = yield* tempDirs();
+        const kitAt = (version: string) => path.join(home, "cache/market/kit", version);
+        yield* claudeInstall(
+          home,
+          [
+            ["kit@market", kitAt("1.0.0")],
+            ["quiet@market", path.join(home, "cache/market/quiet/1.0.0")],
+          ],
+          { "kit@market": true, "quiet@market": true },
+        );
+        const agyNotes = (version: string) =>
+          writeTree(path.join(home, ".gemini/config/plugins/notes"), {
+            "plugin.json": JSON.stringify({ name: "notes", version }),
+            "skills/n/SKILL.md": "n",
+          });
+        yield* agyNotes("1.0.0");
+        yield* withStore(home, base, ({ plugins }) =>
+          Effect.gen(function* () {
+            const changes = (list: { readonly plugins: ReadonlyArray<PluginSummary> }) =>
+              list.plugins.map((plugin): [string, string | undefined] => [
+                plugin.id,
+                plugin.nativeChange,
+              ]);
+            assert.deepStrictEqual(changes(yield* plugins.rescanNative), [
+              ["kit", undefined],
+              ["notes", undefined],
+              ["quiet", undefined],
+            ]);
+
+            // Claude moves kit to a new version's folder and uninstalls quiet; Antigravity
+            // updates notes in place.
+            yield* claudeInstall(home, [["kit@market", kitAt("1.1.0")]], { "kit@market": true });
+            yield* agyNotes("1.1.0");
+            assert.deepStrictEqual(changes(yield* plugins.rescanNative), [
+              ["kit", "updated"],
+              ["notes", "updated"],
+              ["quiet", "removed"],
+            ]);
+            assert.strictEqual((yield* plugins.get(KIT)).nativeChange, "updated");
+
+            const review = yield* plugins.checkUpdate(KIT);
+            const updated = yield* plugins.applyUpdate({ id: KIT, stagingId: review.stagingId });
+            assert.deepStrictEqual(
+              updated.source.type === "native" ? updated.source.path : undefined,
+              kitAt("1.1.0"),
+            );
+            const notes = PluginId.make("notes");
+            const notesReview = yield* plugins.checkUpdate(notes);
+            yield* plugins.applyUpdate({ id: notes, stagingId: notesReview.stagingId });
+            assert.deepStrictEqual(changes(yield* plugins.list), [
+              ["kit", undefined],
+              ["notes", undefined],
+              ["quiet", "removed"],
+            ]);
+            // An update reviewed with no rescan before it leaves no change behind either.
+            yield* claudeInstall(home, [["kit@market", kitAt("1.2.0")]], { "kit@market": true });
+            const direct = yield* plugins.checkUpdate(KIT);
+            yield* plugins.applyUpdate({ id: KIT, stagingId: direct.stagingId });
+            assert.strictEqual((yield* plugins.get(KIT)).nativeChange, undefined);
+          }),
+        );
+      }),
+    );
+  });
+});

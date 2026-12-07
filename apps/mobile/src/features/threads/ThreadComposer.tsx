@@ -75,6 +75,8 @@ import {
   useComposerPromptRecallActive,
 } from "../../state/composer-prompt-recall";
 import { useProject, useProjects, useVisibleThreadShells } from "../../state/entities";
+import { useCanManageInstructions } from "../../state/instructions";
+import { openSettings as openSettingsPage } from "../settings/settings-navigation";
 import { useMentionableEnvironments } from "../../state/environments";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { reportDraftActivity } from "../../state/providerSession";
@@ -495,6 +497,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   };
 
   const mentionableEnvironments = useMentionableEnvironments();
+  const canManageInstructions = useCanManageInstructions(props.environmentId);
+  const openInstructions = () =>
+    openSettingsPage(navigation, "SettingsInstructions", {
+      environmentId: props.environmentId,
+      projectId: props.selectedThread.projectId,
+    });
   // Mentions name any model for the agent, so they aren't limited to models this thread can switch to.
   const mentionModelOptions = buildModelOptions(
     props.serverConfig,
@@ -502,6 +510,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     undefined,
     props.selectedThread.projectId,
   );
+  const serverSettings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
   const composerMenu = useComposerCommandMenu({
     projects,
     draftMessage: draftMessage,
@@ -534,6 +543,16 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     offersSideChat: props.offersSideChat === true,
     providerSessionViews: sessionViews,
     ...(onProviderSessionView === undefined ? {} : { onProviderSessionView }),
+    ...(canManageInstructions ? { onOpenInstructions: openInstructions } : {}),
+    ...(serverSettings == null
+      ? {}
+      : {
+          skillSwitches: {
+            settings: serverSettings,
+            projectId: props.selectedThread.projectId,
+            toolOverrides: props.selectedThread.source.toolOverrides,
+          },
+        }),
   });
   const voiceInput = useVoiceInputController({
     ownerKey: composerDraftKey,

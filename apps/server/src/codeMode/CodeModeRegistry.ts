@@ -12,11 +12,8 @@ import type { ExecContext } from "./CodeModeContext.ts";
 import { CODE_MODE_OP_ROWS } from "./codeModeOps.ts";
 import * as MediaOps from "./mediaOps.ts";
 import * as OniAttachmentOps from "./oniAttachmentOps.ts";
-import * as OniFsOps from "./oniFsOps.ts";
 import * as ExecOpRuns from "./ops/execOpRuns.ts";
-import * as FetchOpRuns from "./ops/fetchOpRuns.ts";
 import * as StateOpRuns from "./ops/stateOpRuns.ts";
-import type { TaintClass } from "./taint.ts";
 import * as BrowserRuns from "./ui/browserRuns.ts";
 import * as DesktopDriver from "./ui/DesktopDriver.ts";
 import * as DesktopRuns from "./ui/desktopRuns.ts";
@@ -40,16 +37,6 @@ export interface OpSpec {
   readonly directEquivalent?: string | undefined;
   /** What the script passes, JSON-native; the interpreter decodes it before `run`. */
   readonly inputSchema: Schema.Top;
-  /** Call-cap charge for the decoded arguments; default 1. */
-  readonly callCost?: ((args: unknown) => number) | undefined;
-  /** Its part in the taint rule (§2.5); a source's success also sets the exec's taint latch. */
-  readonly taint: TaintClass;
-  /**
-   * UI writes only: the arguments that carry the script's data to the page, app or device, by
-   * position, or by key of an object first argument. A call whose every such argument is a
-   * constant publishes nothing the script read, so it is no sink (`Manifest.dataSinks`).
-   */
-  readonly sinkArgs?: ReadonlyArray<number | string> | undefined;
   readonly run: (ctx: ExecContext, args: unknown) => Effect.Effect<unknown, OniError>;
 }
 
@@ -115,6 +102,32 @@ export const make = Effect.fn("CodeModeRegistry.make")(function* <R>(
 const T = BUILT_IN_TOOLKITS;
 const rows = CODE_MODE_OP_ROWS;
 
+/** One handler adapter per built-in toolkit that has ops; device tools run through `device.*`. */
+const builtInRuns = {
+  attachment: BuiltInOpRun.makeRuns(T.attachment, rows),
+  environment: BuiltInOpRun.makeRuns(T.environment, rows),
+  htmlRender: BuiltInOpRun.makeRuns(T.htmlRender, rows),
+  htmlPreview: BuiltInOpRun.makeRuns(T.htmlPreview, rows),
+  issues: BuiltInOpRun.makeRuns(T.issues, rows),
+  memory: BuiltInOpRun.makeRuns(T.memory, rows),
+  message: BuiltInOpRun.makeRuns(T.message, rows),
+  orchestrator: BuiltInOpRun.makeRuns(T.orchestrator, rows),
+  previewStandard: BuiltInOpRun.makeRuns(T.previewStandard, rows),
+  previewSnapshot: BuiltInOpRun.makeRuns(T.previewSnapshot, rows),
+  previewControls: BuiltInOpRun.makeRuns(T.previewControls, rows),
+  project: BuiltInOpRun.makeRuns(T.project, rows),
+  pullRequests: BuiltInOpRun.makeRuns(T.pullRequests, rows),
+  skills: BuiltInOpRun.makeRuns(T.skills, rows),
+  theme: BuiltInOpRun.makeRuns(T.theme, rows),
+  thread: BuiltInOpRun.makeRuns(T.thread, rows),
+  worktree: BuiltInOpRun.makeRuns(T.worktree, rows),
+} satisfies Partial<Record<keyof typeof BUILT_IN_TOOLKITS, unknown>>;
+
+/** The built-in toolkits whose tools `layer` turns into op runs. */
+export const RUN_TOOLKITS = Object.keys(builtInRuns) as ReadonlyArray<
+  keyof typeof BUILT_IN_TOOLKITS
+>;
+
 /**
  * Sources: one handler adapter per built-in toolkit, then the non-MCP op modules. Handlers and
  * deps are the constants `McpHttpServer` provides, so one layer graph builds each once.
@@ -123,29 +136,13 @@ export const layer = Layer.effect(
   CodeModeRegistry,
   make(
     Effect.all([
-      BuiltInOpRun.makeRuns(T.attachment, rows),
-      BuiltInOpRun.makeRuns(T.environment, rows),
-      BuiltInOpRun.makeRuns(T.htmlRender, rows),
-      BuiltInOpRun.makeRuns(T.htmlPreview, rows),
-      BuiltInOpRun.makeRuns(T.issues, rows),
-      BuiltInOpRun.makeRuns(T.message, rows),
-      BuiltInOpRun.makeRuns(T.orchestrator, rows),
-      BuiltInOpRun.makeRuns(T.previewStandard, rows),
-      BuiltInOpRun.makeRuns(T.previewSnapshot, rows),
-      BuiltInOpRun.makeRuns(T.previewControls, rows),
-      BuiltInOpRun.makeRuns(T.project, rows),
-      BuiltInOpRun.makeRuns(T.pullRequests, rows),
-      BuiltInOpRun.makeRuns(T.theme, rows),
-      BuiltInOpRun.makeRuns(T.thread, rows),
-      BuiltInOpRun.makeRuns(T.worktree, rows),
-      OniFsOps.makeRuns,
+      ...Object.values(builtInRuns),
       OniAttachmentOps.makeRuns,
       MediaOps.makeRuns,
       BrowserRuns.makeRuns,
       DeviceRuns.makeRuns,
       DesktopRuns.makeRuns,
       ExecOpRuns.makeRuns,
-      FetchOpRuns.makeRuns,
       StateOpRuns.makeRuns,
     ]),
   ),

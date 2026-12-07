@@ -196,18 +196,55 @@ interface Lock extends Entry {
   readonly decodedValue: unknown;
 }
 
+interface LockTarget {
+  readonly segments: Segments;
+  /** Inside a project's overrides, whose shape for some keys differs from the top level's. */
+  readonly inProject: boolean;
+}
+
 /** Locked paths as stored in the top level and in each project's overrides of `encoded`. */
-const lockTargets = (encoded: unknown, entry: Entry): ReadonlyArray<Segments> => {
+const lockTargets = (encoded: unknown, entry: Entry): ReadonlyArray<LockTarget> => {
+  const top = { segments: entry.segments, inProject: false };
   const [head] = entry.segments;
-  if (head === undefined || !PROJECT_OVERRIDE_KEYS.has(head)) return [entry.segments];
+  if (head === undefined || !PROJECT_OVERRIDE_KEYS.has(head)) return [top];
   const projects = getPath(encoded, ["projectSettingsOverrides"]);
   const projectTargets = isRecord(projects)
     ? Object.entries(projects)
         .filter(([, overrides]) => isRecord(overrides) && overrides[head] !== undefined)
-        .map(([projectId]) => ["projectSettingsOverrides", projectId, ...entry.segments])
+        .map(([projectId]) => ({
+          segments: ["projectSettingsOverrides", projectId, ...entry.segments],
+          inProject: true,
+        }))
     : [];
-  return [entry.segments, ...projectTargets];
+  return [top, ...projectTargets];
 };
+
+const enabledOnly = (instance: unknown) =>
+  isRecord(instance) && instance.enabled !== undefined ? { enabled: instance.enabled } : {};
+
+/**
+ * A top-level lock as a project's overrides hold it. A project lists skill switches by name and
+ * provider instances by their `enabled` alone, so a lock agrees with exactly the project values
+ * that leave the locked value in force.
+ */
+const projectLockValue = (segments: Segments, value: unknown): unknown => {
+  const [head] = segments;
+  if (head === "disabledSkills" && segments.length === 1 && Array.isArray(value)) {
+    return Object.fromEntries(value.map((name) => [String(name), true]));
+  }
+  if (head === "providerInstances") {
+    if (segments.length === 2) return enabledOnly(value);
+    if (segments.length === 1 && isRecord(value)) {
+      return Object.fromEntries(
+        Object.entries(value).map(([instanceId, instance]) => [instanceId, enabledOnly(instance)]),
+      );
+    }
+  }
+  return value;
+};
+
+const lockValueAt = (target: LockTarget, segments: Segments, value: unknown): unknown =>
+  target.inProject ? projectLockValue(segments, value) : value;
 
 /**
  * A user's stored default runtime mode can sit above a ceiling deployed after it was chosen, and
@@ -326,6 +363,14 @@ export function makeManagedSettings(
     // An instance's fields override each other: a variable replaces launch arguments, a home
     // path rewrites a home variable, and a setup mode brings its own runtime.
     const [head, instanceId] = lock.segments;
+    // A server's secrets are kept under its name, so a lock on its address alone would send the
+    // user's stored headers to the policy's server.
+    if (head === "mcpServers" && instanceId !== undefined && lock.segments.length > 2) {
+      return {
+        _tag: "Invalid",
+        reason: `"${lock.path}" is one field of an MCP server whose fields override each other; lock "mcpServers.${instanceId}" as a whole`,
+      };
+    }
     if (head === "providerInstances" && instanceId !== undefined && lock.segments.length > 2) {
       return {
         _tag: "Invalid",
@@ -432,7 +477,12 @@ export function makeManagedSettings(
             locks.reduce<unknown>(
               (tree, entry) =>
                 lockTargets(tree, entry).reduce<unknown>(
-                  (next, target) => setPath(next, target, entry.value),
+                  (next, target) =>
+                    setPath(
+                      next,
+                      target.segments,
+                      lockValueAt(target, entry.segments, entry.value),
+                    ),
                   tree,
                 ),
               encodeSettings(current),
@@ -454,23 +504,26 @@ export function makeManagedSettings(
         // Re-sending a stored value the lock overrides changes nothing on disk, but it is still
         // an attempt to change what the user sees.
         lockTargets(patch, entry).some((target) => {
-          const value = getPath(patch, target);
-          return value !== undefined && !matchesLock(value, entry.decodedValue);
+          const value = getPath(patch, target.segments);
+          return (
+            value !== undefined &&
+            !matchesLock(value, lockValueAt(target, entry.segments, entry.decodedValue))
+          );
         }) ||
         lockTargets(after, entry).some((target) => {
-          const value = getPath(after, target);
+          const value = getPath(after, target.segments);
           // Removing a project's override of a locked key is harmless; the lock applies either way.
           return (
             value !== undefined &&
-            !jsonEqual(value, getPath(before, target)) &&
-            !matchesLock(value, entry.value)
+            !jsonEqual(value, getPath(before, target.segments)) &&
+            !matchesLock(value, lockValueAt(target, entry.segments, entry.value))
           );
         }),
     );
     if (changed !== undefined) return { _tag: "Locked", path: changed.path };
     const kept = locks.reduce<unknown>(
       (tree, entry) =>
-        lockTargets(tree, entry).reduce<unknown>((result, target) => {
+        lockTargets(tree, entry).reduce<unknown>((result, { segments: target }) => {
           // A parent the write adds holds the locked value already; removing only the locked key
           // inside it would leave a partial object.
           const added = target

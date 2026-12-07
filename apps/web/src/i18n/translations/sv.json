@@ -1447,6 +1447,106 @@
       }
     ]
   ],
+  "d22b0b6e4321403e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sparade ", ["count"], " minnesanteckning"],
+        "other": ["Sparade ", ["count"], " minnesanteckningar"]
+      }
+    ]
+  ],
+  "92ed46172789cd9b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte spara ", ["count"], " minnesanteckning"],
+        "other": ["Försökte spara ", ["count"], " minnesanteckningar"]
+      }
+    ]
+  ],
+  "6ccac1fcd0ed7cf5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Uppdaterade ", ["count"], " minnesanteckning"],
+        "other": ["Uppdaterade ", ["count"], " minnesanteckningar"]
+      }
+    ]
+  ],
+  "1ae8a09efe5f820e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte uppdatera ", ["count"], " minnesanteckning"],
+        "other": ["Försökte uppdatera ", ["count"], " minnesanteckningar"]
+      }
+    ]
+  ],
+  "eace6d35ef8335c8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tog bort ", ["count"], " minnesanteckning"],
+        "other": ["Tog bort ", ["count"], " minnesanteckningar"]
+      }
+    ]
+  ],
+  "0be3c7e7f5f63f9a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte ta bort ", ["count"], " minnesanteckning"],
+        "other": ["Försökte ta bort ", ["count"], " minnesanteckningar"]
+      }
+    ]
+  ],
+  "d3d5a3c04886d0ca": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Läste minnet ", ["count"], " gång"],
+        "other": ["Läste minnet ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "43236f227a736cd3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte läsa minnet ", ["count"], " gång"],
+        "other": ["Försökte läsa minnet ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "876cdcc98df3370a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sökte i minnet ", ["count"], " gång"],
+        "other": ["Sökte i minnet ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "580b4ed8d486fd77": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte söka i minnet ", ["count"], " gång"],
+        "other": ["Försökte söka i minnet ", ["count"], " gånger"]
+      }
+    ]
+  ],
   "dabd13e188044e64": [
     [
       "count",
@@ -1627,6 +1727,46 @@
       }
     ]
   ],
+  "ab927d4964296276": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Läste dina instruktioner ", ["count"], " gång"],
+        "other": ["Läste dina instruktioner ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "912825d108ae084a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte läsa dina instruktioner ", ["count"], " gång"],
+        "other": ["Försökte läsa dina instruktioner ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "2f0d77a0bab20a53": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Föreslog ", ["count"], " ändring av instruktionerna"],
+        "other": ["Föreslog ", ["count"], " ändringar av instruktionerna"]
+      }
+    ]
+  ],
+  "c38e4087b6d8c04b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte föreslå ", ["count"], " ändring av instruktionerna"],
+        "other": ["Försökte föreslå ", ["count"], " ändringar av instruktionerna"]
+      }
+    ]
+  ],
   "5c1b76d71d997bd9": [
     [
       "count",
@@ -1684,6 +1824,306 @@
       {
         "one": ["Försökte kontrollera MCP-servrar ", ["count"], " gång"],
         "other": ["Försökte kontrollera MCP-servrar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "e50d35fb222419a7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kontrollerade plugins ", ["count"], " gång"],
+        "other": ["Kontrollerade plugins ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "ef4654f3897f8faf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte kontrollera plugins ", ["count"], " gång"],
+        "other": ["Försökte kontrollera plugins ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "7e6e7bb75993ee3c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Installerade ", ["count"], " plugin"],
+        "other": ["Installerade ", ["count"], " plugins"]
+      }
+    ]
+  ],
+  "2d35c40a9867406d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte installera ", ["count"], " plugin"],
+        "other": ["Försökte installera ", ["count"], " plugins"]
+      }
+    ]
+  ],
+  "e17660de4bd72da3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Uppdaterade ", ["count"], " plugin"],
+        "other": ["Uppdaterade ", ["count"], " plugins"]
+      }
+    ]
+  ],
+  "9106518066644df7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte uppdatera ", ["count"], " plugin"],
+        "other": ["Försökte uppdatera ", ["count"], " plugins"]
+      }
+    ]
+  ],
+  "20aed6b84cdd2b6e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Avinstallerade ", ["count"], " plugin"],
+        "other": ["Avinstallerade ", ["count"], " plugins"]
+      }
+    ]
+  ],
+  "5b2b0d57a09ac7e1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte avinstallera ", ["count"], " plugin"],
+        "other": ["Försökte avinstallera ", ["count"], " plugins"]
+      }
+    ]
+  ],
+  "13a02e2135e5d4b2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kontrollerade skills ", ["count"], " gång"],
+        "other": ["Kontrollerade skills ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "32649c2f5276dc04": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte kontrollera skills ", ["count"], " gång"],
+        "other": ["Försökte kontrollera skills ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "f0da123dcfec9a07": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Läste ", ["count"], " skill"],
+        "other": ["Läste ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "114ab0548727a566": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte läsa ", ["count"], " skill"],
+        "other": ["Försökte läsa ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "d0a1afcc67bc57a3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sökte skills ", ["count"], " gång"],
+        "other": ["Sökte skills ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "3b4e93015b50b490": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte söka skills ", ["count"], " gång"],
+        "other": ["Försökte söka skills ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "b0462ab0123001a6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Installerade ", ["count"], " skill"],
+        "other": ["Installerade ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "7d93813ae665cc00": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Förhandsgranskade ", ["count"], " skill-källa"],
+        "other": ["Förhandsgranskade ", ["count"], " skill-källor"]
+      }
+    ]
+  ],
+  "6da35d6e72b3c43f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte installera skills ", ["count"], " gång"],
+        "other": ["Försökte installera skills ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "ab3b0444830adc50": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Uppdaterade ", ["count"], " skill"],
+        "other": ["Uppdaterade ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "5c92950e93e5007d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sökte efter uppdateringar för ", ["count"], " skill"],
+        "other": ["Sökte efter uppdateringar för ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "83b114cdc2781a4b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte uppdatera ", ["count"], " skill"],
+        "other": ["Försökte uppdatera ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "a7262f3a350f7858": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tog bort ", ["count"], " skill"],
+        "other": ["Tog bort ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "933c45ef6e7d9f21": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte ta bort ", ["count"], " skill"],
+        "other": ["Försökte ta bort ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "cf97377724afff48": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Importerade ", ["count"], " skill"],
+        "other": ["Importerade ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "9e66db011d1d8549": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte importera ", ["count"], " skill"],
+        "other": ["Försökte importera ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "8ffd23c3a089262e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Slog om ", ["count"], " skill"],
+        "other": ["Slog om ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "29d1e5e3ce6f70ff": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte slå om ", ["count"], " skill"],
+        "other": ["Försökte slå om ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "426314ac72717790": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Litade på ", ["count"], " MCP-server för projektet"],
+        "other": ["Litade på ", ["count"], " MCP-servrar för projektet"]
+      }
+    ]
+  ],
+  "bdce5b650f5b82dd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte lita på ", ["count"], " MCP-server för projektet"],
+        "other": ["Försökte lita på ", ["count"], " MCP-servrar för projektet"]
+      }
+    ]
+  ],
+  "8b502419c3b740c1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tog bort ", ["count"], " betrodd MCP-server för projektet"],
+        "other": ["Tog bort ", ["count"], " betrodda MCP-servrar för projektet"]
+      }
+    ]
+  ],
+  "4193a37044aef0dd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte ta bort ", ["count"], " betrodd MCP-server för projektet"],
+        "other": ["Försökte ta bort ", ["count"], " betrodda MCP-servrar för projektet"]
       }
     ]
   ],
@@ -2596,6 +3036,105 @@
       }
     ]
   ],
+  "854c0437cca7a6c7": [
+    ["provider"],
+    " har en nyare version. Använd ”Sök efter uppdatering” för att granska den."
+  ],
+  "0eb915f494df8a30": [
+    ["provider"],
+    " har inte längre det installerat. Onicode använder fortfarande den här kopian."
+  ],
+  "de7f446026fe37da": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " färdighet"],
+        "other": [["count"], " färdigheter"]
+      }
+    ]
+  ],
+  "3edf35ec15da6fc2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " kommando"],
+        "other": [["count"], " kommandon"]
+      }
+    ]
+  ],
+  "31dc3f2217048e35": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " subagent"],
+        "other": [["count"], " subagenter"]
+      }
+    ]
+  ],
+  "d83dc11e56879805": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " MCP-server"],
+        "other": [["count"], " MCP-servrar"]
+      }
+    ]
+  ],
+  "7f61c5bba14d425d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " regel"],
+        "other": [["count"], " regler"]
+      }
+    ]
+  ],
+  "87fac95f4095c980": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " språkserver"],
+        "other": [["count"], " språkservrar"]
+      }
+    ]
+  ],
+  "b3542d80f5b3b683": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " utdatastil"],
+        "other": [["count"], " utdatastilar"]
+      }
+    ]
+  ],
+  "f333bc44746a3a7f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " övervakare"],
+        "other": [["count"], " övervakare"]
+      }
+    ]
+  ],
+  "2c262dd19167eafb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " kommandoradsverktyg"],
+        "other": [["count"], " kommandoradsverktyg"]
+      }
+    ]
+  ],
+  "a495ba95bc2fe017": "hooks",
   "a4656c0da1840e7b": [
     ["names"],
     " kräver ",
@@ -2781,6 +3320,11 @@
     "”. Lås upp den och försök igen, eller ange värdet."
   ],
   "23420c58a977996a": "Det gick inte att läsa hemligheten från hemlighetsleverantören.",
+  "bfcb7c67650df822": "Agenter läser den via MCP-servern.",
+  "f1642d6daf9ca619": ["Läses in av ", ["providers"]],
+  "dacd97801a2d6395": ["Onicode ger den till ", ["providers"]],
+  "09f8dba209f5cad4": [["providers"], " använder sin egen skill med samma namn"],
+  "d4081e645779171e": ["Brytaren når inte ", ["providers"]],
   "5887433c45d03e78": "Tråden kopierades",
   "f8dd92a3549f906f": "Det gick inte att kopiera tråden",
   "86dc00963b0c0848": "PR-länken kopierades",
@@ -3325,6 +3869,25 @@
       }
     ]
   ],
+  "3fb44b05d60c58b0": "Om dig",
+  "29150f26a842d812": "Feedback",
+  "ade9e61c4ba82bd0": "Projekt",
+  "6e35f9ef9bf19209": "Referens",
+  "48ef7e3e2ce338d9": "Sparad av en agent",
+  "0d948f5e30d3ee93": "Skriven av dig",
+  "c999fb26bb4191ae": "Importerad från Claude Code",
+  "c293190e82375800": "Importerad från Codex",
+  "b80b9f86f2172c46": "Alla projekt",
+  "bcc95f937afe5ba0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Sparat i minnet",
+        "other": [["count"], " minnesanteckningar sparade"]
+      }
+    ]
+  ],
   "a338ec1b5745c745": [["count"], " s"],
   "416268289fa2ef0f": [["count"], " min"],
   "87bf9917a9349f91": [["hours"], " h ", ["minutes"], " min"],
@@ -3460,38 +4023,8 @@
   "4124c529476df32b": [["label"], " ", ["elapsed"]],
   "afb937fdab286709": [["label"], " på ", ["elapsed"]],
   "2e3539a242bc0579": "subagent",
-  "31dc3f2217048e35": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " subagent"],
-        "other": [["count"], " subagenter"]
-      }
-    ]
-  ],
   "9f2be60c5c4088af": "kommando",
-  "3edf35ec15da6fc2": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " kommando"],
-        "other": [["count"], " kommandon"]
-      }
-    ]
-  ],
   "4ef14ea53a1ee0ae": "övervakare",
-  "f333bc44746a3a7f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " övervakare"],
-        "other": [["count"], " övervakare"]
-      }
-    ]
-  ],
   "8961edb3139b2008": "bakgrundsuppgift",
   "6468f143714ade18": [
     [
@@ -3563,18 +4096,6 @@
   "8674a5a661f14263": "Utcheckning",
   "9266950e4a6cc54c": "Godkännande av skript",
   "fa01365a5054cb28": "Köra det här skriptet?",
-  "42d7e49094677979": "Fler anrop visas inte.",
-  "ebb7620d5be1052e": ["Tillåt ", ["servers"], " i den här tråden"],
-  "6002aad08203a189": "Läser",
-  "9abcf28cde896569": "Ändrar",
-  "348932aa7cbb0216": "Planerar",
-  "1629e29d244649dd": "Sparade värden",
-  "d02b63ef65ca79ac": ["från ", ["exec"]],
-  "9839af7c98778f74": ["från #", ["ordinal"]],
-  "657f2f28c5b9b9ae": "Sparade funktioner",
-  "198717d445e6cbf1": "npm-paket",
-  "c809d64f6ec58833": "Opålitligt innehåll",
-  "3a7db4b8920a8a11": ["Läser ", ["sources"], " och publicerar sedan med ", ["sinks"], "."],
   "7def8392bc9d90a3": "I bakgrunden",
   "0976c71cb6c8778d": "Fortsätter i upp till 6 timmar efter den här turen.",
   "983f531acc51c3c2": "Varför får jag den här frågan?",
@@ -5279,6 +5800,76 @@
       }
     ]
   ],
+  "5774c91e6599ae56": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Sparade en minnesanteckning",
+        "declined": "Avböjde att spara en minnesanteckning",
+        "failed": "Kunde inte spara en minnesanteckning",
+        "inProgress": "Sparar en minnesanteckning",
+        "other": "Sparar en minnesanteckning",
+        "stopped": "Slutade spara en minnesanteckning"
+      }
+    ]
+  ],
+  "f8be3385dde20e77": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Uppdaterade en minnesanteckning",
+        "declined": "Avböjde att uppdatera en minnesanteckning",
+        "failed": "Kunde inte uppdatera en minnesanteckning",
+        "inProgress": "Uppdaterar en minnesanteckning",
+        "other": "Uppdaterar en minnesanteckning",
+        "stopped": "Slutade uppdatera en minnesanteckning"
+      }
+    ]
+  ],
+  "fa822477cb6fbd65": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Tog bort en minnesanteckning",
+        "declined": "Avböjde att ta bort en minnesanteckning",
+        "failed": "Kunde inte ta bort en minnesanteckning",
+        "inProgress": "Tar bort en minnesanteckning",
+        "other": "Tar bort en minnesanteckning",
+        "stopped": "Slutade ta bort en minnesanteckning"
+      }
+    ]
+  ],
+  "15727613ea53c912": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Läste minnesanteckningar",
+        "declined": "Avböjde att läsa minnesanteckningar",
+        "failed": "Kunde inte läsa minnesanteckningar",
+        "inProgress": "Läser minnesanteckningar",
+        "other": "Läser minnesanteckningar",
+        "stopped": "Slutade läsa minnesanteckningar"
+      }
+    ]
+  ],
+  "8835ae588ec49ff0": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Sökte i minnet",
+        "declined": "Avböjde att söka i minnet",
+        "failed": "Kunde inte söka i minnet",
+        "inProgress": "Söker i minnet",
+        "other": "Söker i minnet",
+        "stopped": "Slutade söka i minnet"
+      }
+    ]
+  ],
   "35b40dd99a4a2512": [
     [
       "status",
@@ -5374,6 +5965,90 @@
         "inProgress": "Tar bort en MCP-server",
         "other": "Tar bort en MCP-server",
         "stopped": "Slutade ta bort en MCP-server"
+      }
+    ]
+  ],
+  "71dc6881d04ee8d7": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Läste dina instruktioner",
+        "declined": "Avböjde att läsa dina instruktioner",
+        "failed": "Kunde inte läsa dina instruktioner",
+        "inProgress": "Läser dina instruktioner",
+        "other": "Läser dina instruktioner",
+        "stopped": "Slutade läsa dina instruktioner"
+      }
+    ]
+  ],
+  "3163008110dd9e9d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Föreslog en ändring av instruktionerna",
+        "declined": "Avböjde att föreslå en ändring av instruktionerna",
+        "failed": "Kunde inte föreslå en ändring av instruktionerna",
+        "inProgress": "Föreslår en ändring av instruktionerna",
+        "other": "Föreslår en ändring av instruktionerna",
+        "stopped": "Slutade föreslå en ändring av instruktionerna"
+      }
+    ]
+  ],
+  "e468eb155e7d04c5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listade plugins",
+        "declined": "Avböjde att lista plugins",
+        "failed": "Kunde inte lista plugins",
+        "inProgress": "Listar plugins",
+        "other": "Listar plugins",
+        "stopped": "Slutade lista plugins"
+      }
+    ]
+  ],
+  "64ce11acbc332e8e": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Installerade ett plugin",
+        "declined": "Avböjde att installera ett plugin",
+        "failed": "Kunde inte installera ett plugin",
+        "inProgress": "Installerar ett plugin",
+        "other": "Installerar ett plugin",
+        "stopped": "Slutade installera ett plugin"
+      }
+    ]
+  ],
+  "0e19c9060ccfe0d8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Uppdaterade ett plugin",
+        "declined": "Avböjde att uppdatera ett plugin",
+        "failed": "Kunde inte uppdatera ett plugin",
+        "inProgress": "Uppdaterar ett plugin",
+        "other": "Uppdaterar ett plugin",
+        "stopped": "Slutade uppdatera ett plugin"
+      }
+    ]
+  ],
+  "14603a80aca6f105": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Avinstallerade ett plugin",
+        "declined": "Avböjde att avinstallera ett plugin",
+        "failed": "Kunde inte avinstallera ett plugin",
+        "inProgress": "Avinstallerar ett plugin",
+        "other": "Avinstallerar ett plugin",
+        "stopped": "Slutade avinstallera ett plugin"
       }
     ]
   ],
@@ -5570,6 +6245,146 @@
         "inProgress": "Kör ett skript",
         "other": "Kör ett skript",
         "stopped": "Slutade köra ett skript"
+      }
+    ]
+  ],
+  "bdcbdfc558fe00ed": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listade skills",
+        "declined": "Avböjde att lista skills",
+        "failed": "Kunde inte lista skills",
+        "inProgress": "Listar skills",
+        "other": "Listar skills",
+        "stopped": "Slutade lista skills"
+      }
+    ]
+  ],
+  "b3c99034b4459f6c": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Läste en skill",
+        "declined": "Avböjde att läsa en skill",
+        "failed": "Kunde inte läsa en skill",
+        "inProgress": "Läser en skill",
+        "other": "Läser en skill",
+        "stopped": "Slutade läsa en skill"
+      }
+    ]
+  ],
+  "a30a6f3baa9e02a1": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Sökte skills",
+        "declined": "Avböjde att söka skills",
+        "failed": "Kunde inte söka skills",
+        "inProgress": "Söker skills",
+        "other": "Söker skills",
+        "stopped": "Slutade söka skills"
+      }
+    ]
+  ],
+  "844636c0e95adb87": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Installerade skills",
+        "declined": "Avböjde att installera skills",
+        "failed": "Kunde inte installera skills",
+        "inProgress": "Installerar skills",
+        "other": "Installerar skills",
+        "stopped": "Slutade installera skills"
+      }
+    ]
+  ],
+  "f0ede5c87d0e76a4": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Uppdaterade en skill",
+        "declined": "Avböjde att uppdatera en skill",
+        "failed": "Kunde inte uppdatera en skill",
+        "inProgress": "Uppdaterar en skill",
+        "other": "Uppdaterar en skill",
+        "stopped": "Slutade uppdatera en skill"
+      }
+    ]
+  ],
+  "79192c4b54b21936": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Tog bort en skill",
+        "declined": "Avböjde att ta bort en skill",
+        "failed": "Kunde inte ta bort en skill",
+        "inProgress": "Tar bort en skill",
+        "other": "Tar bort en skill",
+        "stopped": "Slutade ta bort en skill"
+      }
+    ]
+  ],
+  "3af7ba44af004853": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Importerade en skill",
+        "declined": "Avböjde att importera en skill",
+        "failed": "Kunde inte importera en skill",
+        "inProgress": "Importerar en skill",
+        "other": "Importerar en skill",
+        "stopped": "Slutade importera en skill"
+      }
+    ]
+  ],
+  "445520ed0d26d487": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Slog om en skill",
+        "declined": "Avböjde att slå om en skill",
+        "failed": "Kunde inte slå om en skill",
+        "inProgress": "Slår om en skill",
+        "other": "Slår om en skill",
+        "stopped": "Slutade slå om en skill"
+      }
+    ]
+  ],
+  "d2d712cd42cd2f48": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Litade på en MCP-server för projektet",
+        "declined": "Avböjde att lita på en MCP-server för projektet",
+        "failed": "Kunde inte lita på en MCP-server för projektet",
+        "inProgress": "Litar på en MCP-server för projektet",
+        "other": "Litar på en MCP-server för projektet",
+        "stopped": "Slutade lita på en MCP-server för projektet"
+      }
+    ]
+  ],
+  "c7d89494f894a883": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Tog bort en betrodd MCP-server för projektet",
+        "declined": "Avböjde att ta bort en betrodd MCP-server för projektet",
+        "failed": "Kunde inte ta bort en betrodd MCP-server för projektet",
+        "inProgress": "Tar bort en betrodd MCP-server för projektet",
+        "other": "Tar bort en betrodd MCP-server för projektet",
+        "stopped": "Slutade ta bort en betrodd MCP-server för projektet"
       }
     ]
   ],
@@ -5847,6 +6662,11 @@
   "7f749da297b2a09d": "Forka den här tråden",
   "f1e708f4bc1674c2": "Slå ihop trådkontext",
   "b8f026420851a65e": "Sök i trådinnehåll",
+  "a69f80f44f598ba5": "Spara en minnesanteckning",
+  "cc6a7e99a6d47faa": "Uppdatera en minnesanteckning",
+  "e16de98947e66a35": "Ta bort en minnesanteckning",
+  "68901b749b37e906": "Läs minnesanteckningar",
+  "926cd2a9f18c0e54": "Sök i minnet",
   "5f92fd5ae0997594": "Läs trådöverföringar",
   "51dba0dc3fafe4af": "Organisera en tråd",
   "f2ba3dc4ffb13c1b": "Uppdatera Onicode-trådens metadata",
@@ -5876,13 +6696,33 @@
   "80aef62df7099103": "Förhandsvisa en HTML-sida",
   "adc1435d48c7bf60": "Rendera en HTML-sida",
   "badd5d18a9ce67c5": "Skicka ett meddelande",
+  "6b4becd2389614cc": "Använd arbetsflödeskörningar",
+  "47cee5015b2d38b3": "Skicka resultatet",
+  "c3497a0567a9983e": "Be om att flytta den här tråden till en annan miljö",
+  "e1186a631f1ef9a1": "Läs dina instruktioner",
+  "91239395e07b265c": "Föreslå en ändring av instruktionerna",
+  "506f13ee4cc6b619": "Lista plugins",
+  "ff4427a7ebaf9fe2": "Installera ett plugin",
+  "e0a3beec68d01d19": "Uppdatera ett plugin",
+  "b1ce90f2ffaea340": "Avinstallera ett plugin",
+  "187819f5c76a5d35": "Importera en tråd från en annan miljö",
+  "7820c77f1fedafc4": "Kör ett skript",
+  "ab21bda43feb62bf": "Lita på en MCP-server för projektet",
+  "29c2eb49c464feac": "Ta bort en betrodd MCP-server för projektet",
+  "ccddfb759a49e3ad": "Lista skills",
+  "391f14a7030355ba": "Läs en skill",
+  "56b74515b80d312a": "Sök skills",
+  "b2b24114e83b7551": "Installera skills",
+  "51c467b4b26baa1f": "Uppdatera en skill",
+  "4d5b9b7b0607e186": "Ta bort en skill",
+  "98bace0bf7a85364": "Importera en skill",
+  "5de22ee4da948a07": "Slå på eller av en skill",
   "a9fc75232c0c5868": [["ms"], " ms"],
   "e52d745db2bfc09c": [["minutes"], " min ", ["seconds"], " s"],
   "69643c4709fff61e": [["hours"], " h ", ["minutes"], " min ", ["seconds"], " s"],
   "49be54dbb30869ff": [["hours"], " h ", ["seconds"], " s"],
   "a0617ef433010e57": "PR",
   "419f0d628cf40808": "Gren",
-  "ade9e61c4ba82bd0": "Projekt",
   "bbb46141e6b2842e": "ID eller länk",
   "b6696b946a92478c": [["name"], " (installation, när klar)"],
   "28876a1af0f91aaf": [["name"], " (installation)"],
@@ -7316,6 +8156,33 @@
     },
     " inte hittas efter installationen lägger du till npm:s globala bin-mapp i din PATH."
   ],
+  "9df697d5f989cd8f": "Det här projektet",
+  "78500714446f375d": "Bara det här projektets trådar får dessa, efter instruktionerna för alla projekt.",
+  "207af5d8c4904224": "Varje agent i den här miljön får dessa.",
+  "d4b3fe97dd0501a8": "Instruktioner",
+  "39c570115eb5207a": "Varje agent läser dessa i början av varje konversation. Ett projekts instruktioner gäller bara dess trådar.",
+  "39e696dc33641184": "Öppna i Inställningar",
+  "65ab45fb2398cc8e": "Till exempel: Svara på svenska. Kör testerna innan du kallar en ändring klar.",
+  "25d403274b6e8ce8": [
+    "De är större än ",
+    ["limit"],
+    ". Varje konversation börjar med dem, så långa instruktioner lämnar mindre utrymme åt agenterna. De sparas ändå."
+  ],
+  "47bd511e04659938": "Det här projektet finns inte längre i den här miljön.",
+  "e16ab9bcf037d0a9": "Det gick inte att spara instruktionerna.",
+  "f9a95ee71ea88664": ["Det gick inte att spara instruktionerna: ", ["reason"]],
+  "6244ed3fc910c112": "Att spara tom text tar bort de här instruktionerna.",
+  "b45cc45ac8e82bfa": [["size"], " av ", ["limit"]],
+  "544a010097ad5c2e": "Anslut till den här miljön för att se dess instruktioner.",
+  "41a4266bb89b19d4": "Den här miljöns server sparar inga instruktioner. Uppdatera Onicode där för att använda dem.",
+  "b216bd06475d1aab": "Den här anslutningen saknar behörighet att hantera leverantörer i den här miljön, vilket instruktioner kräver.",
+  "5a0125dd9241cdec": "Läser in…",
+  "160021de94ea8b62": "Ändrade någon annanstans",
+  "7e3060b27cf30b35": "De här instruktionerna sparades från ett annat fönster eller av en agent efter att du öppnade dem.",
+  "fb4c6375ea9bde2a": "Läs in sparad version",
+  "96bc365df6a3a917": "Behåll min",
+  "6db9d84e612c31c1": "Återställ",
+  "9eb2dbf6073def42": "Spara",
   "ba27e7c4e7a7e907": "Det gick inte att öppna filen med kortkommandon",
   "36c667ef3056f8c7": "Okänt fel när filen öppnades.",
   "72a2da9567734e5e": [
@@ -7739,7 +8606,6 @@
   "a7e2554c47b04d38": "Ta bort vy",
   "5b0640ce2505c260": "Spara din sökning, dina filter och din sorteringsordning på den här enheten.",
   "4231c1d78f9753b8": "Vyns namn",
-  "9eb2dbf6073def42": "Spara",
   "bff2cac3aec08574": "Laddar ned…",
   "e0f68c2e11d6a0a1": "Startar om…",
   "b9a9dfcbe4b1749e": [["serverLabel"], " uppdaterades inte"],
@@ -7798,7 +8664,6 @@
   "feb74aaaa671c005": "Den snooze-tiden har passerat. Välj en annan tid.",
   "9fc9c45ad6a9bd17": "Trådåtgärden är inte tillgänglig",
   "c09ae2eda0c0bdb5": "Den här anslutningen kan inte ändra en eller flera av de valda trådarna.",
-  "b80b9f86f2172c46": "Alla projekt",
   "7f1ecb85ce32596b": "Det gick inte att kopiera grenen",
   "373e4ba119612e4e": "Det gick inte att kopiera tråd-ID",
   "98fc8937fe327596": "Trådens titel får inte vara tom",
@@ -8550,7 +9415,6 @@
   "c3f232dde5df8094": "Visa alla projekt",
   "67e4f470a455ad23": ["Filtrera efter ", ["project"]],
   "be9c6f9e4e9bd781": "Gör om till projekt",
-  "369efa3060356fc6": "Rensa skriptens tillstånd…",
   "662e3aee2fab6995": "Beteende för automatisk markering som klar",
   "b342eb56e62beedd": "Följ inställningarna",
   "8f769eaef1b7d7e8": "Aldrig",
@@ -9324,7 +10188,6 @@
   "1b1131295f62c44c": "Leverantörsprocessen finns inte längre. Avbryt eller starta om undertråden för att svara.",
   "e8d429770e168b94": "Stoppa bakgrundsskriptet",
   "0be6b2546df12f66": "Stoppa",
-  "9f7112bc45024f69": "Frågar",
   "d01a61c25f20ed3f": "Visa hela skriptet",
   "410ca2b79a82f31f": [
     "Kunde inte läsa in utdata: ",
@@ -9667,6 +10530,7 @@
   "39aaa5d9fd739713": "Sudda",
   "ad422c0ee1a91555": "Streckfärg",
   "e1f48e1e3fde408a": "Teckningen kunde inte sparas. Försök igen eller avbryt.",
+  "9725875d7621b5d0": "Ändringen är för lång för att visas i sin helhet. Godkänner du den sparas allt.",
   "a6acbdd310cb0a6e": "Länka en dator till den här miljön",
   "3b9e74970ae903b3": ["Länka ", ["target"], " till den här miljön"],
   "6f9afd26b0a99540": "Välj dator…",
@@ -9814,12 +10678,16 @@
   "03266c0790a8be16": ["Inloggad på ", ["server"]],
   "1433798d6416fb4a": [["server"], " behöver en inloggning i Onicode"],
   "40444c5493b45927": "Agenten behöver den här inloggningen för att använda servern. Du slutför den i webbläsaren.",
-  "8aecbd38f1facf71": "Godkänn åtkomsten i webbläsaren. Den öppnar sedan en sida som kanske inte laddas: kopiera sidans adress och klistra in den här.",
+  "7568aa6e0b614399": "Klistra in adressen som webbläsaren öppnade för att slutföra",
+  "27c95d9a78917017": "Godkänn åtkomsten i webbläsaren. Körs webbläsaren på den här datorn slutför Onicode själv; annars öppnar den en sida som kanske inte laddas: kopiera sidans adress och klistra in den här.",
   "2281dc87b05d4a4c": "Startar inloggningen…",
   "f91296e641fed934": "Öppna inloggningssidan",
   "2d951e0612bc14d6": "Kopiera länk",
   "880d3e6e7ff86899": "Adressen till sidan som webbläsaren öppnade",
   "e52585cdfcf317cf": "Slutför inloggningen",
+  "92f054f38fa2f11d": "Ångra sparning i minnet",
+  "eb2762ced90b31fa": "Ångrat",
+  "f510356291976f4f": "Ångra",
   "64e950d19d0040cd": "Diagrammet kunde inte renderas.",
   "d10c9348f818220f": "Diagramrenderaren kunde inte läsas in.",
   "a257fdaf5b8d5def": "Expandera diagram",
@@ -9934,7 +10802,6 @@
   "c2c58c0234355f79": "Subagent",
   "d567966a45ff32be": "Subagentarbete",
   "4740c38b2edd194d": "Endast läsning. De här subagenterna kan inte ta emot meddelanden.",
-  "5a0125dd9241cdec": "Läser in…",
   "292cccd1075abd6e": "Leverantören har ingen uppgift om vilka subagenter det här anropet startade.",
   "893bb44a7b9c9094": "Uppdatera",
   "9c1ae7fa9c9b2d0d": "Tidigare steg visas inte.",
@@ -10065,6 +10932,7 @@
   "d11beda88dc3fc1a": "MCP-servrar",
   "1f5fd4f9dcf5161f": "Servrar som trådens agent har läst in. Att stänga av en och logga ut sparas i Claude Codes inställningar, så det gäller även utanför Onicode.",
   "157e8180182ccbf1": "Inga MCP-servrar har konfigurerats.",
+  "de1bd3eccef0a075": "Den kör en fil i det här projektet, som kan ändras utan att posten ändras, så bara trådar med full åtkomst startar den.",
   "78a1a02732fc74e8": "Logga ut",
   "475b0e26e6a166e0": "Tillåten i den här tråden",
   "224e9839195b63b2": "Återkalla",
@@ -10663,12 +11531,7 @@
   "81b1680c7d256484": ["Lägger till en worktree av ", ["name"], "…"],
   "e89974d6fdbe5552": "Ta bort från den här tråden",
   "562eeedc0de805fe": "Inga andra repon",
-  "d553ec2f1eab7fcc": ["Skriptens tillstånd · ", ["size"]],
-  "21a1c280094144b5": "Rensa skriptens tillstånd",
   "5d951bbad16901a1": "Fäst",
-  "e264ef2bf2dde949": ["npm: ", ["packages"]],
-  "53950256708d4712": "Rensa skriptens tillstånd",
-  "d28e35bba0d23a5f": "deklaration",
   "261dc1d79b08bab9": ["Kunde inte vidarebefordra port ", ["port"]],
   "b59db11faa0ed7ac": "Det gick inte att öppna förhandsvisningen",
   "db2ab9179ba7afa9": "Kunde inte stoppa servern",
@@ -11097,10 +11960,6 @@
   "908cb49cd4195300": "Det kan ha tagits bort. Den markerade texten finns fortfarande sparad i ditt citat.",
   "93df0db4a795b0c2": "Citatet hänvisar inte till ett assistentsvar",
   "8b12cec191057d09": "Den markerade texten finns fortfarande sparad i ditt citat.",
-  "056c43c2cb2c46c6": "Rensa skriptens tillstånd i den här tråden?",
-  "78ad7b9b879112c6": "Senare skript i den här tråden startar utan de värden, funktioner och paket som tidigare skript sparade.",
-  "80d607b7d1551dbf": "Skriptens tillstånd rensat",
-  "af45ec83ba959d2e": "Det gick inte att rensa skriptens tillstånd",
   "0114626b2f60c7b9": ["Komprimeras automatiskt vid cirka ", ["tokens"], " token."],
   "6aa6204471bcf63b": "Kontexten komprimeras automatiskt vid behov.",
   "599230b637e5b1a8": "Väntar på servern innan filbilagor kan skickas",
@@ -11141,6 +12000,10 @@
   "65f3b974446a77d7": "Kopiera länk",
   "46f3ce2313cc1fbf": "Länka till tråd",
   "3891abbe6d922b98": "Ta bort länk från tråd",
+  "01f7169b86ed1667": "Godkännande av ändrade instruktioner",
+  "ea6a64217f2fb0bd": "Ändra dina instruktioner för alla projekt?",
+  "c9f15a6f9487ea85": "Ändra dina instruktioner för det här projektet?",
+  "96ad8d373d792abd": ["Ändra dina instruktioner för ", ["project"], "?"],
   "c1a07f59c7c5db2e": "Försök igen eller ta bort misslyckade uppladdningar innan du sparar.",
   "bd992b8d589981a8": "Övervakat",
   "112aa42155af0019": "Fråga före kommandon och filändringar.",
@@ -11155,7 +12018,6 @@
   "4a5b2fa42b4f00e5": "Gren och pull request",
   "aa3c0b142e86e0b7": "Ändringar",
   "89b47ad6c14843e3": "Servrar",
-  "9491b58daea8d982": "Skriptens tillstånd",
   "bc3eb65b3b8e1dd9": "Härkomst",
   "ae019410a77801db": "Agentuppgifter",
   "8adb8d5bf0dd8021": "Datorns belastning",
@@ -11261,6 +12123,7 @@
   "0eb20c05c6f7254f": "Gränsen för bilagor har nåtts.",
   "ee0fa654072fd5eb": "Utkastet avvisade den här bilagan (dubblett eller gränsen för bilagor nådd).",
   "9b9e4718603d7ee4": "Byt svarsmodell för den här tråden",
+  "83227f5c789f79cd": "Redigera instruktionerna som varje agent får",
   "7622fc5f36567f48": "Ställ en sidofråga i en ny sidochatt",
   "fc03ea4f0b8998b7": "Samma som /side",
   "cdba0f49a3696806": "Starta en ny session; tidigare meddelanden förblir synliga",
@@ -16581,7 +17444,7 @@
   "bfff22b0e9bec493": "Skicka felrapporter från den här appen",
   "370224c7d31d808c": "Beskriv ett problem och skicka det till utgivaren av den här Onicode-versionen med en kort skärmuppspelning.",
   "7347d6503eaa8178": "Rapportera en bugg …",
-  "43a84a8992c08f6c": "Skicka den här serverns krascher, fel och ett urval av prestandaspår till utgivaren av dess Onicode-version.",
+  "5a7585cf661d2f68": "Skicka den här serverns krascher, fel, ett urval av prestandaspår och anonyma räkningar av funktionsanvändning till utgivaren av dess Onicode-version.",
   "df109b0c0b06c0c6": "Den här serverns Onicode-version skickar inte felrapporter.",
   "16a02f1df86aba14": "Starta om servern för att tillämpa.",
   "a9689fc24312a847": "Skicka felrapporter från den här servern",
@@ -16622,6 +17485,11 @@
     },
     "-historik. Trådar som redan finns i Onicode importeras inte igen."
   ],
+  "1ddbcfc3e59c2adf": "Varje agent läser dessa i början av varje konversation. Ett projekts instruktioner gäller bara dess trådar.",
+  "f9198308ef879e9b": "Varje agent i den här miljön får dessa. Välj ett projekt ovan för att lägga till instruktioner bara för det.",
+  "ec5c1debfef9ea43": "Anslut en miljö för att redigera dess instruktioner.",
+  "37ff7903cc84529a": "Instruktionerna för alla projekt i den här miljön gäller också här.",
+  "15a8e8d183758970": "Redigera instruktioner för alla projekt",
   "552e844450a93349": "Det finns inga webbläsarprofildata att rensa.",
   "80015361e96c9fa9": "System",
   "a5e20701f9d2dcdd": "Ljust",
@@ -16904,13 +17772,9 @@
   "bb45f1f3e73b1a88": "Blandat",
   "1fdf38562bbcf86e": "Visa ett förutsagt nästa meddelande i det tomma inmatningsfältet efter en omgång med Claude eller Codex. Tab använder det. Varje förslag är en extra cachad begäran i ditt abonnemang. Kräver Codex 0.165+. Claude-trådar uppdateras vid omstart.",
   "ab8c13ed56c1c28b": "Föreslå nästa prompt",
-  "20cce8c8c233870a": "Agenter når HTTP MCP-servrar via Onicode, som loggar in på dem och håller inloggningen borta från agentens konfiguration. Servrar som är inloggade någon annanstans loggar in här igen. Öppna trådar byter när deras agent startar om.",
-  "889c35cc22f62748": "MCP-gateway",
   "a9a30551ce8c448f": "Simlock-enhetsvärdar",
   "830cf538cac08412": "På en Mac klonas nya worktrees från en utcheckning som cachas i Onicode-hemmappen i stället för att varje fil skrivs. Använder Gits vanliga utcheckning när det inte går. Om du stänger av det tas cachen bort.",
   "eaa192350a5a77de": "Snabb utcheckning av worktree",
-  "3a904b2cc3249b88": "Låter Claude- och Antigravity-agenter samla Onicodes verktygsanrop i ett skript. Varje anrop behåller det godkännande det skulle behöva på egen hand; PreToolUse-hookar ser bara hela skriptet. Gäller nya sessioner.",
-  "d8511017f9d132dc": "Kodläge",
   "bff0033ea41eb38e": [
     "Låt agenter här arbeta på dina andra datorer, och deras här. Aktivera det på varje dator och länka dem sedan under",
     " ",
@@ -17134,6 +17998,52 @@
   "25a4a012dd886310": "Det här namnet används redan ovan.",
   "00d8e3b4b0df9b81": "Ange ett värde eller ta bort det.",
   "5528dc2da8d80128": "Hemlig",
+  "d9c879efbd5f1fa0": "Innan en agent sparade över den",
+  "8acac05ee01f8915": "Före en ändring",
+  "08785b4c59814337": "Innan den togs bort",
+  "8c58981aef178b97": "Före en återställning",
+  "935d7f5eefbe0952": "Före en import",
+  "4d833dde8892fc5e": "Innan den bekräftades",
+  "3a3ae2f4f40d974f": "Kunde inte läsa in minnet",
+  "d3b85641a996d7ab": ["Öppna borttagen anteckning ", ["title"]],
+  "02af1840fb9dcf29": ["Öppna anteckning ", ["title"]],
+  "62f2db47f10293ca": "Städa minnet varje natt",
+  "8aee23987f89a680": "Ny anteckning",
+  "4885dce2603b73f5": [
+    "Den läggs till i instruktionerna för ",
+    ["project"],
+    ", som alla trådar där följer, och lämnar minnet."
+  ],
+  "75de69a1c43caf92": ["Ta bort ", ["title"], " för alltid?"],
+  "a9a2220a7676e90e": "Ingen miljö ansluten",
+  "2e22fea5e4c74f16": "Anslut en miljö för att se anteckningarna som dess agenter har sparat.",
+  "511b55e2fad87d1d": "Minnet kräver en nyare server",
+  "258eef79490398d5": "Den här miljöns server sparar inget minne. Uppdatera Onicode där för att använda det.",
+  "a363437c94a97dae": "Agenter sparar anteckningar här som senare trådar ser, hos alla leverantörer. Anteckningar från minnet i Claude Code och Codex kopieras in, och deras eget minne förblir avstängt i Onicode-trådar.",
+  "90567527ce7fbc9e": "Lagras i",
+  "e807fee27e5cd426": "Ny anteckning",
+  "9c8054771608b879": "Inga anteckningar än",
+  "efa663ebbd38bdfd": "Agenter lägger till anteckningar när de lär sig dina preferenser och den här koden.",
+  "d6c8fad26b565faa": "Borttagen",
+  "115c69de3202f664": "Öppna",
+  "9b0060a7582bddfe": "Bekräftad",
+  "15b1f19d9811729d": "Städa minnet varje natt",
+  "f5a8f0b8f2297b72": "En schemalagd uppgift kl. 4:00 slår ihop dubbla anteckningar och rättar eller tar bort inaktuella, med projektets standardmodell.",
+  "3ac8ed47fe50bd34": "Titel",
+  "35dfd187a3f73c68": "Sort",
+  "6c95f544aeab1b7c": "Den rad som varje tråd ser i sitt minnesindex.",
+  "16062ac4bcd9ab9e": "Anteckning",
+  "1634284963571239": "Historik",
+  "4fc630d6b2bf647f": "Återställ",
+  "aba29e77e52bca46": "Radera",
+  "9f339ffdddca80ac": "Ta bort bekräftelse",
+  "4e3fc0fd5484575f": "Lägg till anteckning",
+  "672e5e7b00d63e8d": "Flytta till instruktioner",
+  "17f2f29bd6264a1d": "Flytta till instruktioner?",
+  "1f3e43c9417b9fff": "Den läggs till i den här miljöns instruktioner, som alla trådar i alla projekt följer, och lämnar minnet.",
+  "80d58a3fd4e4212a": "Projekt",
+  "e6c1109fa39e2f8d": "Ta bort för alltid",
+  "1914cc84f43d91eb": "Anteckningen och alla dess tidigare versioner tas bort. Det går inte att ångra.",
   "cf6dd5eb5d624b4b": "Mikrofoner, föredragen först",
   "77ed3a8ee4c895f3": ["Flytta upp ", ["name"]],
   "efea9381e4240de0": ["Flytta ned ", ["name"]],
@@ -17199,6 +18109,105 @@
   "dfabc4c20ab78d41": "Inga licenser matchar sökningen.",
   "a6f0345697704afa": "Läser in meddelanden om öppen källkod…",
   "b52370a0dcac31a2": "Spela upp förhandsvisningen av panelanimeringen igen",
+  "dd3b83e636657ab8": ["Uppdatera ", ["name"]],
+  "985a1835b6029cd3": [["name"], " är redan installerat. Sök efter en uppdatering i stället."],
+  "ba0cd9dbaedd403e": "Lägg till ett plugin",
+  "35aeafc51ae40ad1": "Standardgren",
+  "83af7104b683b346": "Repots rot",
+  "558f3f297f08986b": ["Installerade ", ["name"]],
+  "625c0a722530bbc6": ["Uppdaterade ", ["name"]],
+  "d67979d953e1ea79": ["Installera ", ["name"], "?"],
+  "c9dc3595f65b60d4": ["Uppdatera ", ["name"], "?"],
+  "6bff49ce9750fccb": ["Uppdatera ", ["name"], " till ", ["version"], "?"],
+  "7d20e8ee3932825e": ["Tillagd: ", ["file"]],
+  "6f3e004f8c23c1f4": ["Ändrad: ", ["file"]],
+  "2372cfe8e71f2a16": ["Borttagen: ", ["file"]],
+  "d3e96d5011c63305": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fil, ", ["size"]],
+        "other": [["count"], " filer, ", ["size"]]
+      }
+    ]
+  ],
+  "65374fed05a022ab": "körs",
+  "d9df2280899265d0": "Sparat. Lämna tomt för att behålla det.",
+  "773d76bb83e6f84b": ["Sparade inställningarna för ", ["name"]],
+  "eab3518a87ea573f": ["Inställningar för ", ["name"]],
+  "a4fd2fac7a2e5f9b": "Hämtar källan…",
+  "a9f65535026fdf9e": "Det är uppdaterat: källan har inget nytt.",
+  "b17001f9f6c83e45": "Från en mapp i den här miljön eller ett Git-repo. Inget körs förrän du har granskat det.",
+  "d7273216fe3aae85": "Mapp eller Git-URL",
+  "4f0f7d7e2843c78a": "Gren, tagg eller commit",
+  "a3df1e422ca4825c": "Mapp i repot",
+  "e39a57514be028e9": "Granska",
+  "8a135e63b19b5636": "Inställningar",
+  "b848773fd942cc02": "Installera",
+  "6b1da89bf7daab6e": "Uppdatera",
+  "106cd6d0562cc7d8": "Ange en mapps fullständiga sökväg eller en Git-URL.",
+  "eec79f7b3f3c4819": "Skriv mappens fullständiga sökväg, utan ~.",
+  "81267fdd2d1724e0": "Ange mappens fullständiga sökväg, med / först.",
+  "771bf36f803991f3": "Det kör detta på den här datorn",
+  "0cc76da7926df01d": "Det kör nu även detta på den här datorn",
+  "0e69d5f40934023c": "Inget: det har inga hooks, servrar eller program.",
+  "e2fb20ffcf133b45": "Ändrade filer",
+  "40e6525b33e2921d": "Vad varje agent får",
+  "ccef644892149a28": "Del",
+  "5a0feb12d263e29c": "Andra agenter",
+  "4ebad3a0708124a9": "Färdigheter",
+  "5a5d9be1bd5e6980": "Kommandon",
+  "78fd6b4fbfd33603": "Underagenter",
+  "413838695184a020": "Hooks",
+  "48ac957ea04170bc": "Regler",
+  "b8e612e6835eada0": "Språkservrar",
+  "a6d8d7d3245af6a8": "Utdatastilar",
+  "5d4f39bb5fdbaaa6": "Övervakare",
+  "0e32b78a2f946845": "Program i PATH",
+  "6488a89429ce671f": "Ja",
+  "4139dce88eaa59e1": "Konverterat",
+  "6195ba7d8bb5329f": "Via Onicode",
+  "3e1c961b12afae84": "Nej",
+  "1a9acf7d03fd6cc8": "Ange ett värde.",
+  "f1aaf43e68c3cfa5": "Känsliga värden sparas i den här miljöns hemlighetslager.",
+  "60b330d6c0b5f65c": "Plugins",
+  "e8b93f4734968f39": ["Det gick inte att slå på ", ["name"]],
+  "000964e574211d39": ["Det gick inte att stänga av ", ["name"]],
+  "e0e83db04ff9498c": ["Det gick inte att avinstallera ", ["name"]],
+  "44b0816b9914e0a8": ["Avinstallerade ", ["name"]],
+  "8a1642d4321c4add": ["Använd ", ["name"]],
+  "fdcf26a33767bef3": ["Mer för ", ["name"]],
+  "99857a9215e7e0e7": ["Avinstallera ", ["name"], "?"],
+  "aa07a42dcd6d22f0": ["Importerat från ", ["provider"]],
+  "22a9b7a45ec96a17": "Det gick inte att söka efter dina agenters plugins",
+  "bcd686aaf7e5f5ee": "Installerade av dina agenter",
+  "2c4a73ce12d0913c": ["Det gick inte att importera ", ["name"]],
+  "d091099a0d9420a1": ["Importerade ", ["name"]],
+  "7ff01e4c69ed605d": ["Från ", ["provider"]],
+  "09a8d622e10913e3": "Det gick inte att läsa.",
+  "4d562e8c5d1ace66": "Den här miljöns server är äldre än plugins",
+  "38761e7192893a96": "Uppdatera den för att installera plugins här.",
+  "13cf707459294230": "Färdigheter, kommandon, underagenter, hooks, regler och MCP-servrar i ett paket. Varje agent i den här miljön får det som dess leverantör stöder.",
+  "607045576d4a95cb": "Lägg till plugin",
+  "582e155f909e9bc4": "Läser in plugins…",
+  "b5b0aa9b4a174875": "Det gick inte att läsa in plugins",
+  "de329c80bb5b1d0d": "Inga plugins än",
+  "834dca19d70a91ee": "Lägg till ett från en mapp eller ett Git-repo. Plugins som du installerat i Claude Code, Codex, Cursor eller Antigravity dyker upp här av sig själva.",
+  "6472da9c524f5c07": "Behöver inställningar innan dess servrar startar.",
+  "ab00765d82e973e8": "Inställningar…",
+  "366fa1b1e8edd6cc": "Sök efter uppdatering…",
+  "4b52efd61bcd2303": "Avinstallera…",
+  "d02d3885b7326a98": "På",
+  "8e73b883d41d4102": "Av",
+  "93ab97ca7f4e79bc": "Dess filer, data och sparade inställningar raderas här. Kopian som leverantören installerade förblir avstängd tills du importerar den igen.",
+  "923c717fe0fe509b": "Dess filer, data och sparade inställningar raderas.",
+  "cc0e82d6578ff61e": "Avinstallera",
+  "a6f17de142e80da5": "Sök igen",
+  "1c09f969044d7fd0": "Alla plugins som dina agenter installerat finns i Onicode",
+  "cb58482c3003ec69": "Du avinstallerade det här, så dess egen kopia förblir avstängd.",
+  "4e5a2b480c553e97": "Ett annat plugin med det här namnet är installerat, så dess egen kopia förblir avstängd.",
+  "e30b840393c5dc4c": "Importera",
   "1ecf552066a9867c": ["Skicka ", ["signal"]],
   "7048eb1a797cac72": [
     "Skicka ",
@@ -17391,7 +18400,6 @@
     },
     " förbereder worktree-trådar med egna kommandon. De körs på den här miljöns dator med dina behörigheter, och bara så som de godkänts här: ett kommando vars text ändras behöver godkännas igen."
   ],
-  "8e73b883d41d4102": "Av",
   "f6a91589456cca50": "Godkänt",
   "c92657bb7f2293ff": "Behöver godkännande",
   "f1e5c1be1ac92361": "Godkänn",
@@ -18871,6 +19879,64 @@
     },
     " är den här gatewayen."
   ],
+  "8dd675da1d7b9b38": ["Kunde inte växla ", ["skill"]],
+  "d6779d9dc800ccc9": ["Kunde inte öppna ", ["skill"]],
+  "22f11c2a0f205b87": ["Kunde inte söka efter uppdateringar för ", ["skill"]],
+  "3e463cbf2c4859ba": [["skill"], " är uppdaterad"],
+  "32312ca188367dcb": ["Kunde inte kopiera ", ["skill"]],
+  "d69e5091a8dd2cc3": ["Kopierade ", ["skill"], " till Onicode"],
+  "0c6db8900a4fb1b2": ["Använd ", ["skill"]],
+  "4febcc41111124bd": ["Mer för ", ["skill"]],
+  "0a4ece0fe481382c": ["Andra filer: ", ["files"]],
+  "9f2d0e30b17e6c68": ["Uppdaterade ", ["skill"]],
+  "8a3f73d91ae1fd8b": ["Uppdatera ", ["skill"]],
+  "2879faf2cbbce857": ["Kunde inte radera ", ["skill"]],
+  "9a9cf47c0158ba78": ["Raderade ", ["skill"]],
+  "b26f5560edf57210": ["Radera ", ["skill"], "?"],
+  "7831a0b296ee272a": ["Lade till ", ["skills"]],
+  "63db6cae8955141c": [
+    "Onicode har redan en skill som heter ",
+    ["skill"],
+    ". Lägg till den här som:"
+  ],
+  "180a160f89d51b43": "Källa",
+  "5d7ae7f0dd67667d": "Sök på skills.sh",
+  "640b6a2a65907cb6": ["MCP: ", ["server"]],
+  "cf175e1304b07369": ["Plugin: ", ["plugin"]],
+  "e15d037f0f727ff6": "Onicode · installerad",
+  "0c15e8e82196952a": "Onicode · kopierad",
+  "f869a783945c014a": "Onicode",
+  "cbe55120fb4a289d": "Den här miljöns server är äldre än skills",
+  "e412064c312c873e": "Uppdatera den för att hantera skills här.",
+  "ce502615776d4075": "Varje agent får varje skill en gång. Brytarna här gäller hela miljön.",
+  "43484bcfefb35bfd": "Brytarna här gäller det här projektet och ersätter miljöns.",
+  "8ec0442c1c7acd4b": "Lägg till skill",
+  "48c9f7a8987e8cc2": "Läser in skills…",
+  "2606b04de483eead": "Kunde inte läsa in skills",
+  "5b910356f4867425": "Inga skills ännu",
+  "e7018da0d05bbe0c": "Lägg till en från ett git-repo, skills.sh-registret eller en mapp.",
+  "16404f8cc944920b": "Visa SKILL.md",
+  "101db0f3cd98abd8": "Sök efter uppdatering",
+  "59208fb471d35a57": "Kopiera till Onicode",
+  "2c0ec330ab40ba9f": "Granska vad som ändras. Inget ändras förrän du tillämpar det.",
+  "19d4b890532a5103": "Tillagd",
+  "234071c48c049844": "Borttagen",
+  "d5b680b57724f530": "Ändrad",
+  "e999d9d81090993b": "Binärfil",
+  "61f6734eea17f2d3": "För stor för att visas",
+  "567ea35679b943cb": "Tillämpa uppdatering",
+  "a7726aa1b9f64594": "Onicode raderar sin kopia, och ingen agent får skillen från Onicode igen.",
+  "14b5fd4f9d45c18a": "Välj skills att lägga till",
+  "93cb5f754bf12adc": "Alla agenter i den här miljön får dem.",
+  "ce352abbf1200801": "Beskrivningen är längre än agenterna listar, så de ser den avkortad.",
+  "1e846a5f149d02b8": "Använd små bokstäver, siffror, - och _, med en bokstav eller siffra först.",
+  "751f4792fb286e58": "Lägg till skills",
+  "c5fabab7d55203a4": "Lägg till en skill",
+  "909dedb0e298ed7c": "Från ett git-repo, skills.sh-registret eller en mapp i den här miljön.",
+  "c317fa79a76d4963": "Källa",
+  "a5898eda29cd6161": "Sök på skills.sh",
+  "d05f56d2129e990b": "Sök",
+  "c2012eda0b042861": "Inga skills matchar.",
   "aea955d43377a7fc": "Kontrollerar ögonblicksbilder…",
   "47c140553625f808": "Stöds inte på den här plattformen.",
   "b86ef3ff81126e2d": "Slå på detta för att konfigurera ögonblicksbilder.",
@@ -19428,26 +20494,6 @@
   "643ce90b70e3e880": "Worktrees",
   "6b24800eb19dce6d": "Roterade loggar",
   "d2ec244eb75fd586": "Webbläsarartefakter",
-  "170a9d1934e4d285": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          ["environment"],
-          ": det skript har sparat i ",
-          ["count"],
-          " tråd. En arkiverad tråds tillstånd tas bort efter 7 dagar."
-        ],
-        "other": [
-          ["environment"],
-          ": det skript har sparat i ",
-          ["count"],
-          " trådar. En arkiverad tråds tillstånd tas bort efter 7 dagar."
-        ]
-      }
-    ]
-  ],
   "13e7faef464f6529": [
     [
       "omitted",
@@ -19533,7 +20579,6 @@
   "bd4222786f070821": "Ta bort sparade webbläsarfångster efter så här många dagar. Äldre länkar till fångster öppnas inte längre.",
   "2c7c50c2fa083703": "Ta bort gamla roterade loggar",
   "9b4cb2120752a649": "Ta bort inaktiva roterade loggfiler efter så här många dagar. Aktuella loggar behålls.",
-  "80d58a3fd4e4212a": "Projekt",
   "de770505be25f1ff": "Mapp",
   "ada7b9a4d96959d2": "Tråd",
   "3c0300c97b7abfeb": [
@@ -19878,7 +20923,6 @@
   "3d5a80b3632103bb": "Ett färgtema från communityn för din redigerare.",
   "f02a82691ebf5309": ["Visa källa för ", ["name"]],
   "7db56829d11fb697": ["Uppdaterar ", ["name"]],
-  "dd3b83e636657ab8": ["Uppdatera ", ["name"]],
   "1edeca56924fd717": ["Installerar ", ["name"]],
   "b262e505f1757e67": ["Installera ", ["name"]],
   "b2fa8f0ed78a0d2f": "Sök teman från communityn",
@@ -19988,6 +21032,17 @@
   "3ccd6bcf698580f8": ["Redan i Onicode. Från ", ["agents"], "."],
   "41c83aa01e06e452": ["Använder SSE, som Onicode inte stöder. Från ", ["agents"], "."],
   "79f1be4f3baf28e9": ["Från ", ["agents"], "."],
+  "e277a47042980e61": "Föreslagna av repot",
+  "bf150a2c85925c19": ["Kunde inte sluta lita på ", ["server"]],
+  "07b0922890c54f70": ["Kunde inte lita på ", ["server"]],
+  "6982ffd9055d1cfb": ["Granska ändringen av ", ["server"]],
+  "dd69de5086eb59eb": ["Lita på ", ["server"]],
+  "56823ab3c486d355": ["Sluta lita på ", ["server"]],
+  "23e8fe2dd2228867": ["Föreslagna av ", ["project"]],
+  "7257877d17539eae": ["Lita på nya ", ["server"], "?"],
+  "db79aef7cf6663cd": ["Lita på ", ["server"], "?"],
+  "c63367a3f37ae0e3": ["Betrodd hittills: ", ["command"]],
+  "df7e55da5034d4f9": ["Anger ", ["variables"], "."],
   "d7bf7c4fdd617190": "Kontrollerar dina MCP-servrar …",
   "0b5843cf39b250c2": "Kunde inte kontrollera dina MCP-servrar",
   "91024f68f8908901": "Inga MCP-servrar",
@@ -19999,10 +21054,10 @@
   "8c5c52778b03ca0e": "Agenterna slutar få den från Onicode.",
   "93f4645eb48bd182": "Avstängd i inställningarna. Onicode har kvar inloggningen.",
   "3c68f10b11e4853c": "Avstängd i inställningarna.",
-  "17362e8085667426": "Körs på den här datorn; agenter startar den själva.",
+  "a750d0e45ae04953": "Körs på den här datorn; Onicode startar den för skript.",
   "259290ed61a804d3": "Okrypterad HTTP till en annan dator; Onicode skickar ingen inloggning dit.",
-  "53a663e74e5b06db": "Inloggad. Slå på Labs → MCP-gateway eller Kodläge så att agenter kan använda den.",
-  "991d8599f518ded8": "Slå på Labs → MCP-gateway eller Kodläge för att logga in här.",
+  "a3185dc5609e375a": "Inloggad. Uppdatera Onicode på den datorn så att agenter kan använda den.",
+  "d0f10e6c26c3eb66": "Uppdatera Onicode på den datorn för att logga in här.",
   "5a2660440cf95f2f": "Inloggad. Alla agenter når den via Onicode.",
   "5a9d1b9636951ad3": "Inloggad.",
   "b693502ec1a40dde": "Loggar in med OAuth. Logga in en gång så kan alla agenter använda den.",
@@ -20010,13 +21065,30 @@
   "42c76af5160f47ba": "Kunde inte nå den för att kontrollera inloggning.",
   "eda816c2b93ad4bc": "Använder rubrikerna som anges här. Alla agenter får den.",
   "881e38e7ede78c94": "Behöver ingen inloggning. Alla agenter får den.",
-  "bfcc879945ed5d85": "Servrar som dina agenter läser in från sina egna konfigurationer. Lägg till en i Onicode så får alla agenter den, med en enda inloggning som Onicode håller. Agentens egen konfiguration förblir som den är.",
+  "df6a5361d1d78d30": "Servrar som dina agenters egna konfigurationer nämner. Onicode kopierar in dem när den hittar dem och stänger av dem i sessioner, så att varje agent når dem via Onicode med en inloggning. Agentens egen konfiguration förblir som den är.",
   "7d15dc75ec276b91": "Läser dina agenters konfigurationer …",
   "14f96c8b70800339": "Det gick inte att läsa dina agenters konfigurationer",
   "afa0931235ed3081": "Inga MCP-servrar hittades",
   "4002187b09b9de57": "Varken Claude, Codex, Grok Build, Kiro, Antigravity eller fx anger någon i sin konfiguration.",
   "3a47c1420ef44a91": "Alla agenter",
   "63d00012e6445e89": "Lägg till i Onicode",
+  "e65970975555d2f4": "Kunde inte läsa repots .mcp.json",
+  "7e9ae94b75182a2c": "Inga servrar",
+  "921a3802f5c33865": "Repots .mcp.json nämner ingen som Onicode kan läsa.",
+  "4e5c4baea573fd9c": "Granska…",
+  "5586586060397b81": "Lita på…",
+  "cca12782a68e8720": "Sluta lita på",
+  "c0b77fbdd5cd02f9": "Servrar som projektets .mcp.json nämner. Onicode startar ingen av dem förrän du litar på den, och frågar igen när filen ändras.",
+  "431c7f2974c10317": "Agenter i det här projektet kan starta den som filen beskriver den nu. Onicode behåller den här kopian och frågar igen om filen ändras.",
+  "14d3934688924ba5": "Den ersätter miljöns server med det namnet i det här projektet.",
+  "91af683be036c07a": "Den ersätter projektets egen server med det namnet.",
+  "d89b299fd9a32ecc": "Lita på",
+  "e50947b51873239a": "Använder SSE, som Onicode inte stöder.",
+  "c555755c73d2b974": "Onicode kan inte läsa den här posten.",
+  "a381ca87fdaa7a85": "Inte betrodd, så ingen agent får den.",
+  "e84a39f55426e2f9": "Ändrad i repot sedan du litade på den. Agenter behåller den betrodda kopian tills du granskar ändringen.",
+  "7ffe3783cba5421b": "Betrodd. Den kör en fil i det här projektet, så bara trådar med full åtkomst startar den.",
+  "f9de475d2dd72304": "Betrodd. Varje agent i det här projektet får den.",
   "885c3f0f158e54e3": "Systemets teckensnitt med fast bredd",
   "fcb3d30a4941a9ff": "Återställ gränssnittets typsnitt till standard",
   "cd06083d34011f56": "Allt utanför kodblock och terminalen.",
@@ -20432,11 +21504,9 @@
   "250a9fc4b7e8bbda": "beta arbetsflöde workflow beständiga körningar automatisering steg schema webhook mapp",
   "ad9c3407cab83d7a": "arbetsflöde historik lagring ta bort gamla överhoppade körningar webhook workflow history retention skipped runs",
   "7e4e0b984dd8e00d": "beta tabb autokomplettering förutsäg nästa meddelande claude codex spöktext",
-  "68cb5aca87d53d1d": "beta mcp server gateway logga in oauth token claude codex anslutning proxy",
   "6c09c8eca7fa5da8": "Simlock-enhetsvärdar (alfa)",
   "f64cfb78d6194173": "beta alpha simlock callstack simulator emulator ios android pool lån gateway",
   "53893f6abff70b43": "beta snabb worktree utcheckning klon apfs copy-on-write cache macos hastighet",
-  "b2800db0433ffcc8": "beta kodläge run_code skript verktygsanrop samla claude antigravity agy",
   "7980d0b2268783f3": "skicka mikrofonljud diktering mål tal röst stt transkribering miljö dator samtycke integritet moln OpenAI Grok OpenRouter",
   "3645943f4c91d7ff": "mikrofon indata ljud enhet ordning prioritet föredragen",
   "a2fbf8687257120c": "tal röst tangentbord snabbtangent håll växla auto",
@@ -20519,9 +21589,17 @@
   "4789486105d5b4aa": "modell api api-nyckel openai openrouter anthropic ollama lm studio anpassad slutpunkt bas-url trådtitlar commit-meddelanden",
   "ba742ef27be1950e": "Intervall för hälsokontroll",
   "17705d2a5c2f4986": "uppdatera tillgänglighet versioner autentiseringsstatus modeller bakgrundskontroller sekunder av",
+  "8a01d5665b359dab": "regler preferenser anpassade instruktioner riktlinjer varje agent projekt konversation",
   "b5d75a73f2c6d897": "automatiseringar schema intervall en gång webhook url leveranser signatur filter",
   "d0a704131bf21945": "verktyg tools mcp server lägg till redigera ta bort logga in logga ut oauth gateway koppling token återkalla",
   "152ac21fae301582": "importera mcp servrar claude codex grok cursor kiro antigravity konfiguration",
+  "d2847fa313d255f2": "mcp.json repo projekt mcp servrar lita granska sluta föreslagna",
+  "fff45771ca161794": "skill skills.sh agent instruktioner SKILL.md aktivera inaktivera brytare projekt claude codex",
+  "70dc1305bcaf3244": "importera kopiera inbyggda skills antigravity opencode radera uppdatera diff",
+  "d5f8ae0410c40d70": "Lägg till skill",
+  "89ba4d5d43964a84": "installera skill git url register mapp skills.sh sök",
+  "b2a66cb56f7b7182": "plugins installera uppdatera avinstallera ta bort inaktivera aktivera granska git repo mapp",
+  "7bab5af0ad34610c": "importera plugins claude code codex cursor antigravity marketplace färdigheter hooks kommandon",
   "9218dce2812c9f0d": "tillåt inaktivera aktivera öppna styr förhandsvisning verktyg sessioner projekt åsidosätt",
   "81aca3de1b2118ca": "enhetsvärdar ssh fjärr mac mini identitet nyckel anslutning eas expo moln simlock pool gateway lokala simulatorer",
   "13af20be1cca2a7e": "Agenter kan använda enheter",
@@ -20579,6 +21657,10 @@
   "59dec694d3e79544": "1password valv autentiseringsuppgifter api-nyckel",
   "1530004d22f67c92": "Lägg till hemlighetsleverantör",
   "f1d6eafab620f7a8": "nytt 1password valv op cli konto",
+  "32649709cb8bbe90": "anteckningar kom ihåg agenter sparade preferenser feedback claude code codex minne import",
+  "5a17fb9548c7e5bf": "Borttagna minnesanteckningar",
+  "915fb035d2bbc10b": "återställ version historik ångra ta bort för alltid rensa",
+  "9a4d81660c8f61be": "konsolidera slå ihop dubbletter inaktuella anteckningar schemalagd uppgift",
   "3ef2f40a87c9dfca": "Arkiverade trådar",
   "bdf0ae3b21ae39bf": "återställ öppna igen borttagen historik projekt",
   "848e3a957d60d93d": "Ge värden en etikett.",
@@ -21699,7 +22781,6 @@
   "e5f0a740f34abf81": "öppna körning",
   "b64bad46b0393fcc": "läs körningen",
   "8779da9f65deb1b4": "filtrera",
-  "115c69de3202f664": "Öppna",
   "a7cada74ffde72c4": [
     [
       "count",
@@ -22087,5 +23168,15 @@
   "8a7fde7c3ead39fc": "Granskningsguiden är klar",
   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
   "3c0251c48f1b09b1": "Öppna guiden",
-  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide"
+  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
+  "ee819c5cb1514dca": "Tas bort när du sparar.",
+  "f7667393004b6186": "Behåll sparat värde",
+  "4f113bb0bc732b3d": "Rensa",
+  "03f491b712fb39ed": "Kunde inte ångra sparningen i minnet",
+  "012a5a7b66463e2b": ["Färdigheter · ", ["checkout"]],
+  "c48c02c043578956": "Dess filer, data och sparade inställningar raderas här. Grok Build läser fortfarande in kopian som Cursor installerade.",
+  "d4dbe6f23e5c3171": "Onicode kopierar de plugins som Claude Code, Codex, Cursor och Antigravity installerat och stänger av deras egna kopior så att varje agent läser in ett plugin en gång. Grok Build läser fortfarande in Cursors egna kopior. Deras filer lämnas orörda.",
+  "29f54ba3c12d29fe": "Du avinstallerade det här. Grok Build läser fortfarande in dess egen kopia.",
+  "be384c59fbde19d3": "Ett annat plugin med det här namnet är installerat. Grok Build läser fortfarande in dess egen kopia.",
+  "4840e3c03b2e5103": "För att godkänna detta krävs behörighet att hantera leverantörer, vilket den här anslutningen saknar."
 }

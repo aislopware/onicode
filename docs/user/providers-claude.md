@@ -92,15 +92,17 @@ file to open it. On desktop, select the Context row in the thread details card t
 same breakdown under it.
 
 Send `/mcp` to see the MCP servers the thread's Claude session loaded, their status and
-tools. From there you can reconnect a server, turn it off or on, and sign in to or out of
-a remote server. Turning a server off and signing out are saved in Claude Code's own
-settings, so they also apply when you use Claude Code outside Onicode. When signing in from another device, the browser can end
-on a page that fails to load. Copy that page's address and paste it in Onicode to finish.
+tools. Claude gets MCP servers from Onicode only: the servers in Claude Code's own settings,
+its claude.ai connectors and a repository's `.mcp.json` stay out of the session. See
+[MCP servers](./tools.md) for how Onicode copies yours in.
 
 `/status`, `/agents`, `/skills`, `/memory`, `/output-style`, `/hooks`, `/permissions` and
 `/plugin` show what the session is using: its version and account, subagents, skills,
 memory files, output styles, hooks, permission rules, and installed plugins and
 marketplaces. These views are read-only. To change a setting, ask the agent to do it.
+
+Claude Code's auto memory is off in Onicode threads. Agents use Onicode's
+[memory](./memory.md) instead, which imports your existing Claude Code memory notes.
 
 All of these views read the thread's running Claude session, so send a message first if
 the thread has none. A command followed by arguments, such as `/mcp reconnect github`,
@@ -164,18 +166,11 @@ and a thread already set to it asks about each action. See [Permission modes](pe
 
 ## Code mode
 
-With **Settings → Labs → [Code mode](./code-mode.md)** on, Claude can batch Onicode and MCP tool
-calls into one script with `run_code`. Your `PreToolUse` hooks, and those of plugins, see the
-script, not each call inside it. Claude's permission rules still apply to each call.
-
-## Sign in to an MCP server
-
-When an MCP server you added to Claude needs you to sign in, the thread shows a notice with
-**Sign in**, once per session; on mobile, tap the notice. Approve access on the page it opens. Your
-browser then goes to a page that may not load, especially when Claude runs on another machine:
-copy that page's address, paste it into Onicode, and choose **Finish sign-in**. Claude keeps the
-sign-in and reconnects the server. Connectors you added on claude.ai are signed in on claude.ai,
-so Onicode doesn't ask about them. Signing in needs permission to manage providers.
+Claude batches Onicode and MCP tool calls into one script with `run_code`; see
+[Code mode](./code-mode.md). It needs Claude Code 2.1.98 or newer. Claude Code approves a script as
+it approves a Bash command: your permission rules, and those of plugins, apply to the script as a
+whole, and your `PreToolUse` hooks see the whole script, not each call inside it. Rules and hooks
+written for `Bash` don't cover a script or the commands it runs.
 
 ## Claude in Chrome
 

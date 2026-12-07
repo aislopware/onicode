@@ -63,7 +63,7 @@ settings when an update is available. Onicode checks Google's CLI release channe
 update checks are enabled. Installing or reinstalling also checks that channel. Updates keep
 your profile and existing runtime available if the new release fails validation.
 
-Onicode needs Antigravity 1.5.1 or newer and recommends 1.5.22 or newer. Sessions do not
+Onicode needs Antigravity 1.5.25 or newer. Sessions do not
 start on an older runtime: update the managed runtime here, or update the executable
 a custom binary path or `PATH` points at. You may need to sign in again after
 updating from a runtime older than 1.5. Threads already running finish with their
@@ -113,11 +113,18 @@ honoring `inherits`, `include_only`, and `exclude`. Use absolute paths there:
 Antigravity does not expand `~`, so `~/.agents/skills` points inside the config
 file's own folder.
 
-Global MCP servers in `~/.gemini/config/mcp_config.json` are available in
-Antigravity threads. A new session waits up to 5 seconds for them to start
-before the first turn, so a broken server delays it. While that file lists
-servers, Antigravity does not write titles or commit messages, so Onicode uses
-another provider for them when one is ready.
+Onicode also gives Antigravity the skills you added to Onicode and those in other agents' folders,
+without changing anything under `~/.gemini`, and hides the skills you switch off in
+[Settings → Skills](./skills.md). Antigravity matches a switched-off skill by its folder name.
+
+Antigravity threads get MCP servers from Onicode only. Onicode copies the
+servers in `~/.gemini/config/mcp_config.json` into its own list once and leaves
+that file out of the threads' Antigravity, without changing it; see
+[MCP servers](./tools.md#servers-from-your-agents-own-configs).
+
+Antigravity reads files in the thread's folders on its own. A file elsewhere
+follows the thread's permission mode: Full access and Auto read it, otherwise
+Onicode asks first.
 
 Antigravity receives images directly, and reads PDFs and text files as
 documents. Other attachments, including audio and videos, are passed as a saved

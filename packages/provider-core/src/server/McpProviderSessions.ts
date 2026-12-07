@@ -4,7 +4,7 @@ import type {
   ExecId,
   ProviderApprovalPushHooks,
   ProviderInstanceId,
-  RunCodeImage,
+  RunCodeEnvelope,
   ThreadId,
 } from "@onicode/contracts";
 import type { HtmlRenderReference } from "@onicode/shared/htmlRender";
@@ -29,8 +29,10 @@ const MAX_KEPT_APPROVAL_REQUESTS = 8;
 const MAX_KEPT_RUN_CODE_RESULTS = 64;
 
 /** Claude keys a `run_code` call by its tool use; agy's MCP call has no id, so by exec. */
-export type RunCodeImagesKey = { readonly toolUseId: string } | { readonly execId: ExecId };
-const runCodeKey = (key: RunCodeImagesKey) =>
+export type RunCodeResultKey = { readonly toolUseId: string } | { readonly execId: ExecId };
+/** A `run_code` envelope as the turn item keeps it: no `text`, inline images with their data. */
+export type RunCodeItemEnvelope = Omit<typeof RunCodeEnvelope.Encoded, "text">;
+const runCodeKey = (key: RunCodeResultKey) =>
   "toolUseId" in key ? `tool:${key.toolUseId}` : `exec:${key.execId}`;
 
 // Antigravity truncates long HTML arguments to a marked tail of at most 8,000 characters.
@@ -156,17 +158,17 @@ export class McpProviderSessions extends Context.Service<
       reported?: Record<string, unknown>,
     ) => Effect.Effect<Record<string, unknown> | undefined>;
     readonly clearToolResults: (threadId: ThreadId) => Effect.Effect<void>;
-    // Every image a `run_code` result attached, inline or not, so the adapter can put them on the
-    // turn item whatever the provider kept of the result.
-    readonly recordRunCodeImages: (
+    // A `run_code` result's envelope with every image it attached, inline or not, so the adapter
+    // can put them on the turn item whatever the provider kept of the result.
+    readonly recordRunCodeResult: (
       threadId: ThreadId,
-      key: RunCodeImagesKey,
-      images: ReadonlyArray<RunCodeImage>,
+      key: RunCodeResultKey,
+      envelope: RunCodeItemEnvelope,
     ) => Effect.Effect<void>;
-    readonly takeRunCodeImages: (
+    readonly takeRunCodeResult: (
       threadId: ThreadId,
-      key: RunCodeImagesKey,
-    ) => Effect.Effect<ReadonlyArray<RunCodeImage>>;
+      key: RunCodeResultKey,
+    ) => Effect.Effect<RunCodeItemEnvelope | undefined>;
     // agy's current session mode as the adapter last learned it; `auto` may degrade to `default`.
     readonly setLiveSessionMode: (
       threadId: ThreadId,
@@ -351,8 +353,8 @@ const make = Effect.gen(function* () {
   const approvalRequests = yield* Ref.make(new Map<ThreadId, ReadonlyArray<KeptApprovalRequest>>());
   const approvalRequestsShownBy = yield* Ref.make<ReadonlySet<ProviderInstanceId>>(new Set());
   const toolResultImagesRecoveredBy = yield* Ref.make<ReadonlySet<ProviderInstanceId>>(new Set());
-  const runCodeImages = yield* Ref.make<
-    ReadonlyMap<ThreadId, ReadonlyMap<string, ReadonlyArray<RunCodeImage>>>
+  const runCodeResults = yield* Ref.make<
+    ReadonlyMap<ThreadId, ReadonlyMap<string, RunCodeItemEnvelope>>
   >(new Map());
   const liveSessionModes = yield* Ref.make<ReadonlyMap<ThreadId, string>>(new Map());
   const pinnedCredentials = yield* Ref.make<ReadonlyMap<ThreadId, string>>(new Map());
@@ -383,6 +385,7 @@ const make = Effect.gen(function* () {
           return next;
         });
         yield* Ref.update(approvalRequests, (kept) => withoutThread(kept, config.threadId));
+        yield* Ref.update(runCodeResults, (kept) => withoutThread(kept, config.threadId));
       }
       yield* Ref.update(sessions, (current) => {
         const existing = current.get(config.threadId);
@@ -412,7 +415,7 @@ const make = Effect.gen(function* () {
           }),
         ),
         Effect.andThen(Ref.update(approvalRequests, (kept) => withoutThread(kept, threadId))),
-        Effect.andThen(Ref.update(runCodeImages, (kept) => withoutThread(kept, threadId))),
+        Effect.andThen(Ref.update(runCodeResults, (kept) => withoutThread(kept, threadId))),
         Effect.andThen(Ref.update(liveSessionModes, (kept) => withoutThread(kept, threadId))),
         Effect.andThen(Ref.update(pinnedCredentials, (kept) => withoutThread(kept, threadId))),
         Effect.andThen(Ref.update(rotations, (kept) => withoutThread(kept, threadId))),
@@ -526,28 +529,28 @@ const make = Effect.gen(function* () {
     clearToolResults: Effect.fn("McpProviderSessions.clearToolResults")(function (threadId) {
       return Ref.update(sessions, (current) =>
         updateToolResults(current, threadId, ({ epoch }) => ({ epoch: epoch + 1, kept: [] })),
-      ).pipe(Effect.andThen(Ref.update(runCodeImages, (kept) => withoutThread(kept, threadId))));
+      ).pipe(Effect.andThen(Ref.update(runCodeResults, (kept) => withoutThread(kept, threadId))));
     }),
-    recordRunCodeImages: Effect.fn("McpProviderSessions.recordRunCodeImages")(
-      function (threadId, key, images) {
-        return Ref.update(runCodeImages, (current) => {
+    recordRunCodeResult: Effect.fn("McpProviderSessions.recordRunCodeResult")(
+      function (threadId, key, envelope) {
+        return Ref.update(runCodeResults, (current) => {
           const kept = new Map(current.get(threadId));
           kept.delete(runCodeKey(key));
-          kept.set(runCodeKey(key), images);
+          kept.set(runCodeKey(key), envelope);
           while (kept.size > MAX_KEPT_RUN_CODE_RESULTS) kept.delete(kept.keys().next().value!);
           return new Map(current).set(threadId, kept);
         });
       },
     ),
-    takeRunCodeImages: Effect.fn("McpProviderSessions.takeRunCodeImages")(function (threadId, key) {
-      return Ref.modify(runCodeImages, (current) => {
+    takeRunCodeResult: Effect.fn("McpProviderSessions.takeRunCodeResult")(function (threadId, key) {
+      return Ref.modify(runCodeResults, (current) => {
         const kept = current.get(threadId);
-        const images = kept?.get(runCodeKey(key));
-        if (kept === undefined || images === undefined) return [[], current];
+        const envelope = kept?.get(runCodeKey(key));
+        if (kept === undefined || envelope === undefined) return [undefined, current];
         const rest = new Map(kept);
         rest.delete(runCodeKey(key));
         return [
-          images,
+          envelope,
           rest.size === 0 ? withoutThread(current, threadId) : new Map(current).set(threadId, rest),
         ];
       });

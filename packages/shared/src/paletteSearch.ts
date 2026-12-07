@@ -93,8 +93,8 @@ function isCjk(character: string): boolean {
   );
 }
 
-// Two Chinese, Japanese, or Korean characters already make a common word.
-function hasCjkWord(token: string): boolean {
+/** Two Chinese, Japanese, or Korean characters already make a common word. */
+export function hasCjkWord(token: string): boolean {
   return Array.from(token).some((character) => {
     const code = character.codePointAt(0)!;
     return isCjk(character) || (code >= 0xac00 && code <= 0xd7af);

@@ -230,6 +230,7 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
     readonly options?: ReadonlyArray<ProviderOptionSelection>;
     readonly interactionMode?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["interactionMode"];
     readonly attachments?: ProviderAdapter.ProviderAdapterV2TurnInput["message"]["attachments"];
+    readonly appContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
   } = {},
 ) {
   const instanceId = ProviderInstanceId.make(`opencode-${suffix}`);
@@ -327,6 +328,7 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
       },
       modelSelection: { ...modelSelection, model: continuation?.model ?? modelSelection.model },
       runtimePolicy: turnPolicy,
+      ...(turnSettings.appContext === undefined ? {} : { appContext: turnSettings.appContext }),
     });
   return {
     ...trackProviderTurns(runtime),
@@ -512,7 +514,6 @@ describe("OpenCodeAdapterV2", () => {
           authorizationHeader: "Bearer opencode-token",
           browserToolsAvailable: true,
           computerMcpServer: { command: "cua-driver", args: ["mcp"], env: { CUA: "1" } },
-          browserMcpServer: { command: "obu", args: ["mcp"], env: {} },
         });
         const added: Array<unknown> = [];
         const events = asyncEventStream();
@@ -573,10 +574,6 @@ describe("OpenCodeAdapterV2", () => {
                     command: ["cua-driver", "mcp"],
                     environment: { CUA: "1" },
                   },
-                },
-                {
-                  name: "browser",
-                  config: { type: "local", command: ["obu", "mcp"], environment: {} },
                 },
               ],
         );
@@ -1166,50 +1163,52 @@ describe("OpenCodeAdapterV2", () => {
     }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
   );
 
-  it.effect("adds the user's MCP servers only to an OpenCode server Onicode started", () =>
-    Effect.gen(function* () {
-      const register = Effect.fn("register")(function* (suffix: string, owned: boolean) {
-        const added: string[] = [];
-        yield* setUserTools(
-          ThreadId.make(`thread-opencode-${suffix}`),
-          {
-            servers: [
-              {
-                name: "reports",
-                transport: { type: "stdio", command: "reports-mcp", args: [], env: [] },
-              },
-              {
-                name: "computer",
-                transport: { type: "stdio", command: "my-computer-mcp", args: [], env: [] },
-              },
-            ],
-          },
-          { computerMcpServer: { command: "onicode-computer", args: [], env: {} } },
-        );
-        yield* makeOpenCodeRuntimeHarness(
-          suffix,
-          "root",
-          {
-            event: { subscribe: async () => ({ stream: asyncEventStream().stream }) },
-            session: {
-              create: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
+  it.effect(
+    "adds Onicode's MCP servers, never the user's, only to an OpenCode server Onicode started",
+    () =>
+      Effect.gen(function* () {
+        const register = Effect.fn("register")(function* (suffix: string, owned: boolean) {
+          const added: string[] = [];
+          yield* setUserTools(
+            ThreadId.make(`thread-opencode-${suffix}`),
+            {
+              servers: [
+                {
+                  name: "reports",
+                  transport: { type: "stdio", command: "reports-mcp", args: [], env: [] },
+                },
+                {
+                  name: "computer",
+                  transport: { type: "stdio", command: "my-computer-mcp", args: [], env: [] },
+                },
+              ],
             },
-            mcp: {
-              add: async ({ name }: { name: string }) => {
-                added.push(name);
-                return { data: { [name]: { status: "connected" } } };
+            { computerMcpServer: { command: "onicode-computer", args: [], env: {} } },
+          );
+          yield* makeOpenCodeRuntimeHarness(
+            suffix,
+            "root",
+            {
+              event: { subscribe: async () => ({ stream: asyncEventStream().stream }) },
+              session: {
+                create: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
+              },
+              mcp: {
+                add: async ({ name }: { name: string }) => {
+                  added.push(name);
+                  return { data: { [name]: { status: "connected" } } };
+                },
               },
             },
-          },
-          {},
-          owned ? { exitCode: Effect.never } : {},
-        );
-        return added;
-      });
-      assert.deepEqual(yield* register("user-mcp-owned", true), ["onicode", "computer", "reports"]);
-      // Another thread in the same directory would reach a server added to a shared one.
-      assert.deepEqual(yield* register("user-mcp-external", false), []);
-    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
+            {},
+            owned ? { exitCode: Effect.never } : {},
+          );
+          return added;
+        });
+        assert.deepEqual(yield* register("user-mcp-owned", true), ["onicode", "computer"]);
+        // Another thread in the same directory would reach a server added to a shared one.
+        assert.deepEqual(yield* register("user-mcp-external", false), []);
+      }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
   );
 
   it.effect.each(["completed", "failed", "unavailable", "malformed"] as const)(
@@ -4133,7 +4132,12 @@ describe("OpenCodeAdapterV2", () => {
   it.effect("steers with the turn's agent, reasoning variant and system instructions", () =>
     Effect.gen(function* () {
       const nativeEvents = asyncEventStream();
-      const promptInputs: Array<{ agent?: string; variant?: string; system?: string }> = [];
+      const promptInputs: Array<{
+        agent?: string;
+        variant?: string;
+        system?: string;
+        parts?: ReadonlyArray<{ type: string; text?: string; synthetic?: boolean }>;
+      }> = [];
       const harness = yield* makeOpenCodeRuntimeHarness(
         "steer-agent",
         "root",
@@ -4143,7 +4147,7 @@ describe("OpenCodeAdapterV2", () => {
             create: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
             get: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
             messages: async () => ({ data: [] }),
-            promptAsync: async (input: { agent?: string; variant?: string; system?: string }) => {
+            promptAsync: async (input: (typeof promptInputs)[number]) => {
               promptInputs.push(input);
               return { data: true };
             },
@@ -4152,7 +4156,11 @@ describe("OpenCodeAdapterV2", () => {
           },
         },
         {},
-        { options: [{ id: "variant", value: "high" }], interactionMode: "plan" },
+        {
+          options: [{ id: "variant", value: "high" }],
+          interactionMode: "plan",
+          appContext: [{ key: "onicode_memory", text: "Deploys go through staging." }],
+        },
       );
       yield* harness.startTurn();
       const turn = yield* harness.awaitLatestTurn();
@@ -4174,6 +4182,10 @@ describe("OpenCodeAdapterV2", () => {
       assert.equal(start?.agent, "plan");
       assert.equal(start?.variant, "high");
       assert.include(start?.system ?? "", "OpenCode");
+      // App notes ride the prompt, not the cached system prompt.
+      assert.notInclude(start?.system ?? "", "Deploys go through staging.");
+      assert.include(start?.parts?.[0]?.text ?? "", "Deploys go through staging.");
+      assert.equal(start?.parts?.[0]?.synthetic, true);
       assert.deepEqual(
         { agent: steer?.agent, variant: steer?.variant, system: steer?.system },
         { agent: start?.agent, variant: start?.variant, system: start?.system },
@@ -5479,6 +5491,8 @@ describe("OpenCodeAdapterV2", () => {
     assert.equal(permissionAction(approvalRequired, "doom_loop"), "ask");
     assert.equal(permissionAction(approvalRequired, "unknown_plugin_tool"), "ask");
     assert.equal(permissionAction(approvalRequired, "question"), "allow");
+    // Onicode judges a script at run_code entry and asks on its own card.
+    assert.equal(permissionAction(approvalRequired, "onicode_run_code"), "allow");
 
     const autoAcceptEdits = openCodePermissionRules(runtimePolicy("auto-accept-edits"));
     assert.equal(permissionAction(autoAcceptEdits, "edit"), "allow");
@@ -5557,6 +5571,7 @@ describe("OpenCodeAdapterV2", () => {
     assert.equal(permissionAction(readOnly, "webfetch"), "deny");
     assert.equal(permissionAction(readOnly, "doom_loop"), "deny");
     assert.equal(permissionAction(readOnly, "unknown_plugin_tool"), "deny");
+    assert.equal(permissionAction(readOnly, "onicode_run_code"), "allow");
     assert.equal(permissionAction(readOnly, "external_directory"), "allow");
 
     const workspaceWrite = openCodePermissionRules(

@@ -36,6 +36,7 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as CodeModeTestkit from "../codeMode/codeModeTestkit.ts";
 import * as ClaudeAdapterV2 from "./Adapters/ClaudeAdapterV2.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectWorker from "./EffectWorker.ts";
@@ -215,6 +216,7 @@ it.effect.each(deliveries)(
       const batchAbort = new AbortController();
       const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
         instanceId: modelSelection.instanceId,
+        codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
         settings,
         environment: {},
         attachmentsDir: cwd,
@@ -242,12 +244,9 @@ it.effect.each(deliveries)(
               renameSession: () => Effect.void,
               backgroundTasks: () => Effect.succeed(false),
               mcpServerStatus: Effect.succeed([]),
-              readMcpResource: () => Effect.die("unexpected MCP resource read"),
-              callMcpTool: () => Effect.die("unexpected MCP tool call"),
               mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
               mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
               reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-              listPermissionRules: Effect.die("unexpected permission rules read"),
               getContextUsage: Effect.die("unexpected context usage read"),
               sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
               initializationResult: Effect.die("unexpected initialization result read"),
@@ -552,6 +551,7 @@ it.effect("applies an effort change to the running Claude query without waiting 
     const flagSettings: unknown[] = [];
     const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
       instanceId: modelSelection.instanceId,
+      codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
       settings,
       environment: {},
       attachmentsDir: cwd,
@@ -574,12 +574,9 @@ it.effect("applies an effort change to the running Claude query without waiting 
             renameSession: () => Effect.void,
             backgroundTasks: () => Effect.succeed(false),
             mcpServerStatus: Effect.succeed([]),
-            readMcpResource: () => Effect.die("unexpected MCP resource read"),
-            callMcpTool: () => Effect.die("unexpected MCP tool call"),
             mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
             mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
             reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-            listPermissionRules: Effect.die("unexpected permission rules read"),
             getContextUsage: Effect.die("unexpected context usage read"),
             sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
             initializationResult: Effect.die("unexpected initialization result read"),
@@ -677,6 +674,7 @@ const renamedClaudeSessionTitles = (options: { readonly renameDuringStartup: boo
     const startupReleased = yield* Deferred.make<void>();
     const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
       instanceId: modelSelection.instanceId,
+      codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
       settings,
       environment: {},
       attachmentsDir: cwd,
@@ -699,12 +697,9 @@ const renamedClaudeSessionTitles = (options: { readonly renameDuringStartup: boo
               }),
             backgroundTasks: () => Effect.succeed(false),
             mcpServerStatus: Effect.succeed([]),
-            readMcpResource: () => Effect.die("unexpected MCP resource read"),
-            callMcpTool: () => Effect.die("unexpected MCP tool call"),
             mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
             mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
             reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-            listPermissionRules: Effect.die("unexpected permission rules read"),
             getContextUsage: Effect.die("unexpected context usage read"),
             sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
             initializationResult: Effect.die("unexpected initialization result read"),
@@ -893,6 +888,7 @@ it.effect("offers a continuation for a later wake after a queued continuation is
         const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
         const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
           instanceId: modelSelection.instanceId,
+          codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
           settings,
           environment: {},
           attachmentsDir: cwd,
@@ -934,12 +930,9 @@ it.effect("offers a continuation for a later wake after a queued continuation is
                 renameSession: () => Effect.void,
                 backgroundTasks: () => Effect.succeed(false),
                 mcpServerStatus: Effect.succeed([]),
-                readMcpResource: () => Effect.die("unexpected MCP resource read"),
-                callMcpTool: () => Effect.die("unexpected MCP tool call"),
                 mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
                 mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                 reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                listPermissionRules: Effect.die("unexpected permission rules read"),
                 getContextUsage: Effect.die("unexpected context usage read"),
                 sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
                 initializationResult: Effect.die("unexpected initialization result read"),
@@ -1179,6 +1172,7 @@ it.effect.each([
     const cancelAsked = yield* Deferred.make<void>();
     const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
       instanceId: modelSelection.instanceId,
+      codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
       settings,
       environment: {},
       attachmentsDir: cwd,
@@ -1212,12 +1206,9 @@ it.effect.each([
                       );
               }),
             mcpServerStatus: Effect.succeed([]),
-            readMcpResource: () => Effect.die("unexpected MCP resource read"),
-            callMcpTool: () => Effect.die("unexpected MCP tool call"),
             mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
             mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
             reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-            listPermissionRules: Effect.die("unexpected permission rules read"),
             getContextUsage: Effect.die("unexpected context usage read"),
             sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
             initializationResult: Effect.die("unexpected initialization result read"),
@@ -2173,6 +2164,7 @@ const exitWhileIdle = (options: {
         Effect.gen(function* () {
           const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
             instanceId: modelSelection.instanceId,
+            codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
             settings,
             environment: {},
             attachmentsDir: cwd,
@@ -2197,12 +2189,9 @@ const exitWhileIdle = (options: {
                     renameSession: () => Effect.void,
                     backgroundTasks: () => Effect.succeed(false),
                     mcpServerStatus: Effect.succeed([]),
-                    readMcpResource: () => Effect.die("unexpected MCP resource read"),
-                    callMcpTool: () => Effect.die("unexpected MCP tool call"),
                     mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
                     mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                     reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                    listPermissionRules: Effect.die("unexpected permission rules read"),
                     getContextUsage: Effect.die("unexpected context usage read"),
                     sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
                     initializationResult: Effect.die("unexpected initialization result read"),

@@ -24,6 +24,7 @@ import {
   type OrchestrationV2TurnItem,
   type ProviderThreadId,
   type ProviderTurnId,
+  type ProjectId,
 } from "@onicode/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -36,6 +37,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FiberSet from "effect/FiberSet";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -67,8 +69,21 @@ import {
   type McpProviderSessionTools,
 } from "@onicode/provider-core/server/mcpSession";
 import * as UpstreamMcpPool from "../codeMode/upstream/UpstreamMcpPool.ts";
-import * as McpGateway from "../mcp/McpGateway.ts";
-import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
+import { CodeModeWarmup } from "../codeMode/CodeModeWarmup.ts";
+import {
+  agentToolExtras,
+  agentTools,
+  resolveAgentTools,
+  withOnicodeSkills,
+} from "../mcp/resolveAgentTools.ts";
+import * as RepositoryMcpServers from "../mcp/RepositoryMcpServers.ts";
+import { runsWorkspaceFile } from "../mcp/RepositoryMcpServers.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { linkedNativeSkills } from "../skills/providerSkills.ts";
+import { expandSkillMentions } from "../skills/skillExpansion.ts";
+import * as SkillStore from "../skills/SkillStore.ts";
+import { PluginService, pluginSessionTools } from "../plugins/PluginService.ts";
+import { NativeMcpImport } from "../mcp/NativeMcpImport.ts";
 import { resolveEnvironmentReferences } from "../mcp/mcpEnvironmentReferences.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
@@ -179,6 +194,8 @@ const activeTurnItemStatuses: ReadonlyArray<OrchestrationV2TurnItem["status"]> =
   "running",
   "waiting",
 ];
+
+const skillInputsKeyOf = (parts: ReadonlyArray<unknown>): string => JSON.stringify(parts);
 
 export class ProviderSessionOpenError extends Schema.TaggedError<ProviderSessionOpenError>()(
   "ProviderSessionOpenError",
@@ -302,19 +319,6 @@ export interface ProviderSessionManagerV2Shape {
     readonly detail?: string;
   }) => Effect.Effect<void, ProviderSessionManagerV2Error>;
   /**
-   * Releases the session unless, at the moment of removal, a turn is busy on it other than one
-   * of `ownProviderThreadIds`. Checked atomically with turn starts. Succeeds with whether it was
-   * released.
-   */
-  readonly releaseUnlessBusy: (input: {
-    readonly providerSessionId: ProviderSessionId;
-    readonly ownProviderThreadIds: ReadonlyArray<ProviderThreadId>;
-    /** Keeps the session when it succeeds with true, checked atomically with the removal. */
-    readonly keepIf?: Effect.Effect<boolean>;
-    readonly reason: ProviderSessionReleaseReason;
-    readonly detail?: string;
-  }) => Effect.Effect<boolean, ProviderSessionManagerV2Error>;
-  /**
    * Other threads with a run or background work on this session's shared process; empty when
    * it serves one thread.
    */
@@ -358,6 +362,11 @@ export interface ProviderSessionManagerV2Shape {
     readonly modelSelection: ModelSelection;
     readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
   }) => Effect.Effect<void>;
+  /**
+   * Re-reads the thread's MCP servers into code mode's pool after its tool switches changed; false
+   * when the thread has no code-mode servers yet, so its next prepare reads them.
+   */
+  readonly refreshThreadMcpServers: (threadId: ThreadId) => Effect.Effect<boolean>;
   /** The thread's latest predicted next prompt, then each replacement. */
   readonly subscribePromptSuggestion: (
     threadId: ThreadId,
@@ -584,6 +593,66 @@ export const layerWithOptions = (
       const platform = yield* HostProcess.Platform;
       const browserUseService = yield* Effect.serviceOption(BrowserUseService.BrowserUseService);
       const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
+      const skillStore = yield* Effect.serviceOption(SkillStore.SkillStore);
+      const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
+      /**
+       * The skills Onicode delivers join the thread's tools, so a store change restarts idle
+       * sessions: the store's own, and those linked from providers' folders for the thread's folder.
+       */
+      const withStoreSkills = Effect.fn("ProviderSessionManagerV2.withStoreSkills")(function* (
+        tools: McpProviderSessionTools,
+        thread: { readonly worktreePath: string | null; readonly projectId: ProjectId },
+      ) {
+        if (Option.isNone(skillStore)) return tools;
+        const stored = yield* skillStore.value.list;
+        if (Option.isNone(providerRegistry)) return withOnicodeSkills(tools, stored);
+        const cwd =
+          thread.worktreePath ??
+          (Option.isSome(projectService)
+            ? Option.getOrUndefined(
+                Option.map(
+                  yield* projectService.value
+                    .getById(thread.projectId)
+                    .pipe(Effect.orElseSucceed(() => Option.none())),
+                  (project) => project.workspaceRoot,
+                ),
+              )
+            : undefined);
+        const providers = yield* providerRegistry.value.getProviders;
+        return withOnicodeSkills(tools, stored, linkedNativeSkills(providers, cwd));
+      });
+      /** A provider Onicode can't hand skill folders to gets a mentioned skill's instructions inline. */
+      const skillInstructionsText = Effect.fn("ProviderSessionManagerV2.withSkillInstructions")(
+        function* (
+          driver: string,
+          input: Pick<ProviderAdapter.ProviderAdapterV2TurnInput, "threadId" | "message"> & {
+            readonly inlineContextLength?: number | undefined;
+          },
+        ) {
+          const skills = (yield* mcpSessions.read(input.threadId))?.tools?.onicodeSkills ?? [];
+          // Mentions in inline handoff context are history, not this turn's skill.
+          const contextLength = input.inlineContextLength ?? 0;
+          return `${input.message.text.slice(0, contextLength)}${yield* expandSkillMentions(
+            input.message.text.slice(contextLength),
+            skills,
+            driver,
+          ).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem))}`;
+        },
+      );
+      /** Turns and steers alike: a skill named in a steer must not arrive as a bare `$name`. */
+      const withSkillInstructions = <
+        I extends Pick<ProviderAdapter.ProviderAdapterV2TurnInput, "threadId" | "message"> & {
+          readonly inlineContextLength?: number | undefined;
+        },
+      >(
+        driver: string,
+        input: I,
+      ) =>
+        skillInstructionsText(driver, input).pipe(
+          Effect.map((text): I =>
+            text === input.message.text ? input : { ...input, message: { ...input.message, text } },
+          ),
+        );
       const withEnvironmentReferences = Effect.fn(
         "ProviderSessionManagerV2.withEnvironmentReferences",
       )(function* (threadId: ThreadId, tools: McpProviderSessionTools) {
@@ -595,7 +664,13 @@ export const layerWithOptions = (
             leftOut: expanded.leftOut,
           });
         }
-        return agentTools(expanded.servers, tools.disabledSkills, expanded.leftOut);
+        return agentTools(
+          expanded.servers,
+          tools.disabledSkills,
+          expanded.leftOut,
+          agentToolExtras(tools),
+          tools.onicodeSkills,
+        );
       });
       const eventSink = yield* EventSink.EventSinkV2;
       const commandOutput = yield* CommandOutputHub.CommandOutputHub;
@@ -616,95 +691,200 @@ export const layerWithOptions = (
             Effect.map((settings) => settings.promptSuggestionsEnabled),
             Effect.orElseSucceed(() => false),
           );
-      // Labs code mode: unreadable settings keep it off.
-      const codeModeEnabled = Option.isNone(serverSettings)
-        ? Effect.succeed(false)
-        : serverSettings.value.getSettings.pipe(
-            Effect.map((settings) => settings.codeMode),
-            Effect.orElseSucceed(() => false),
+      const repositoryMcp = yield* Effect.serviceOption(RepositoryMcpServers.RepositoryMcpServers);
+      const path = yield* Effect.serviceOption(Path.Path);
+      /**
+       * The provider instance's native-server policy, the names in the session folder's
+       * `.mcp.json`, and trusted repository servers that run a workspace file held back outside
+       * Full access. Applied after everything else, so even withheld tools keep the file's
+       * servers out of Claude.
+       */
+      const readSessionToolPolicy = Effect.fn("ProviderSessionManagerV2.sessionToolPolicy")(
+        function* (
+          threadId: ThreadId,
+          providerInstanceId: ProviderInstanceId,
+          tools: McpProviderSessionTools,
+        ) {
+          if (Option.isNone(serverSettings)) return tools;
+          const settings = yield* serverSettings.value.getSettings;
+          const thread = yield* projectionStore.getThread(threadId);
+          const cwd =
+            thread.worktreePath ??
+            (Option.isSome(projectService)
+              ? Option.getOrUndefined(
+                  Option.map(
+                    yield* projectService.value
+                      .getById(thread.projectId)
+                      .pipe(Effect.orElseSucceed(() => Option.none())),
+                    (project) => project.workspaceRoot,
+                  ),
+                )
+              : undefined);
+          const repositoryMcpServerNames =
+            cwd === undefined || Option.isNone(repositoryMcp)
+              ? []
+              : yield* repositoryMcp.value.names(cwd);
+          const projectServers =
+            settings.projectSettingsOverrides[thread.projectId]?.mcpServers ?? {};
+          const fullAccessOnly =
+            cwd === undefined || thread.runtimeMode === "full-access"
+              ? []
+              : yield* Effect.filter(tools.servers, (server) =>
+                  Object.hasOwn(projectServers, server.name) &&
+                  projectServers[server.name]!.repository !== undefined
+                    ? Option.isNone(path)
+                      ? Effect.succeed(true)
+                      : runsWorkspaceFile(server.transport, cwd).pipe(
+                          Effect.provideService(FileSystem.FileSystem, fileSystem),
+                          Effect.provideService(Path.Path, path.value),
+                        )
+                    : Effect.succeed(false),
+                );
+          const heldBack = new Set(fullAccessOnly.map((server) => server.name));
+          return agentTools(
+            tools.servers.filter((server) => !heldBack.has(server.name)),
+            tools.disabledSkills,
+            tools.leftOut,
+            {
+              ...agentToolExtras(tools),
+              fullAccessOnly: [...heldBack],
+              repositoryMcpServerNames,
+            },
+            tools.onicodeSkills,
           );
-      const agentAccessSettings = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
-        function* (threadId: ThreadId, providerInstanceId: ProviderInstanceId) {
-          if (Option.isNone(serverSettings)) {
-            return {
-              browser: true,
-              device: false,
-              computer: false,
-              browserUse: undefined,
-              tools: EMPTY_MCP_PROVIDER_SESSION_TOOLS,
-            };
-          }
-          return yield* Effect.gen(function* () {
-            const settings = yield* serverSettings.value.getSettings;
-            const thread = yield* projectionStore.getThread(threadId);
-            const entries = Object.values(settings.projectSettingsOverrides);
-            const browserUseOverridden = entries.some(
-              (entry) => entry.enableAgentBrowserUse !== undefined,
-            );
-            /** A driver in the Browser panel needs the panel; without it there is nothing to drive. */
-            const browserUse = (enabled: boolean, browser: boolean) =>
-              enabled && (settings.agentBrowserUseTarget !== "panel" || browser)
-                ? { target: settings.agentBrowserUseTarget, port: settings.agentBrowserUsePort }
-                : undefined;
-            const browserOverridden = entries.some(
-              (entry) => entry.enableAgentBrowserAccess !== undefined,
-            );
-            const deviceOverridden = entries.some(
-              (entry) => entry.enableAgentDeviceAccess !== undefined,
-            );
-            const computerOverridden = entries.some(
-              (entry) => entry.enableAgentComputerAccess !== undefined,
-            );
-            const providerAllowsComputer =
-              settings.agentComputerAccessProviders[providerInstanceId] !== false;
-            if (
-              browserOverridden ||
-              deviceOverridden ||
-              computerOverridden ||
-              browserUseOverridden
-            ) {
-              const project = Option.isSome(projectService)
-                ? yield* projectService.value.getById(thread.projectId)
-                : Option.none();
-              if (Option.isNone(project)) {
-                const browser = browserOverridden ? false : settings.enableAgentBrowserAccess;
-                return {
-                  browser,
-                  device:
-                    settings.enableDeviceSupport &&
-                    !deviceOverridden &&
-                    settings.enableAgentDeviceAccess,
-                  computer:
-                    !computerOverridden &&
-                    settings.enableAgentComputerAccess &&
-                    providerAllowsComputer,
-                  browserUse: browserUse(
-                    !browserUseOverridden && settings.enableAgentBrowserUse,
-                    browser,
-                  ),
-                  // Project tool settings are keyed by id, so they apply without the project.
-                  tools: yield* withEnvironmentReferences(
-                    threadId,
-                    resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
-                  ),
-                };
-              }
-            }
-            const effective = resolveProjectSettings(settings, thread.projectId).settings;
-            return {
-              browser: effective.enableAgentBrowserAccess,
-              device: settings.enableDeviceSupport && effective.enableAgentDeviceAccess,
-              computer: effective.enableAgentComputerAccess && providerAllowsComputer,
-              browserUse: browserUse(
-                effective.enableAgentBrowserUse,
-                effective.enableAgentBrowserAccess,
+        },
+      );
+      // Unable to tell which servers run a workspace file, it holds back every stdio one.
+      const sessionToolPolicy = (
+        threadId: ThreadId,
+        providerInstanceId: ProviderInstanceId,
+        tools: McpProviderSessionTools,
+      ) =>
+        readSessionToolPolicy(threadId, providerInstanceId, tools).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Left the thread's stdio MCP servers out: its tool policy failed.", {
+              threadId,
+              cause,
+            }).pipe(
+              Effect.as(
+                agentTools(
+                  tools.servers.filter((server) => server.transport.type !== "stdio"),
+                  tools.disabledSkills,
+                  tools.leftOut,
+                  agentToolExtras(tools),
+                  tools.onicodeSkills,
+                ),
               ),
+            ),
+          ),
+        );
+      const agentAccessSettings = (threadId: ThreadId, providerInstanceId: ProviderInstanceId) =>
+        agentAccessSettingsBase(threadId, providerInstanceId).pipe(
+          Effect.flatMap((access) =>
+            sessionToolPolicy(threadId, providerInstanceId, access.tools).pipe(
+              Effect.map((tools) => ({ ...access, tools })),
+            ),
+          ),
+        );
+      /**
+       * `agentAccessSettings` without its withholding fallback: fails when a read fails. Untraced,
+       * since its callers' spans cover it.
+       */
+      const readAgentAccess = Effect.fnUntraced(function* (
+        threadId: ThreadId,
+        providerInstanceId: ProviderInstanceId,
+      ) {
+        if (Option.isNone(serverSettings)) {
+          return {
+            browser: true,
+            device: false,
+            computer: false,
+            browserUse: undefined,
+            tools: EMPTY_MCP_PROVIDER_SESSION_TOOLS,
+          };
+        }
+        const settings = yield* serverSettings.value.getSettings;
+        const thread = yield* projectionStore.getThread(threadId);
+        const entries = Object.values(settings.projectSettingsOverrides);
+        const browserUseOverridden = entries.some(
+          (entry) => entry.enableAgentBrowserUse !== undefined,
+        );
+        /** A driver in the Browser panel needs the panel; without it there is nothing to drive. */
+        const browserUse = (enabled: boolean, browser: boolean) =>
+          enabled && (settings.agentBrowserUseTarget !== "panel" || browser)
+            ? { target: settings.agentBrowserUseTarget, port: settings.agentBrowserUsePort }
+            : undefined;
+        const browserOverridden = entries.some(
+          (entry) => entry.enableAgentBrowserAccess !== undefined,
+        );
+        const deviceOverridden = entries.some(
+          (entry) => entry.enableAgentDeviceAccess !== undefined,
+        );
+        const computerOverridden = entries.some(
+          (entry) => entry.enableAgentComputerAccess !== undefined,
+        );
+        const providerAllowsComputer =
+          settings.agentComputerAccessProviders[providerInstanceId] !== false;
+        if (browserOverridden || deviceOverridden || computerOverridden || browserUseOverridden) {
+          const project = Option.isSome(projectService)
+            ? yield* projectService.value.getById(thread.projectId)
+            : Option.none();
+          if (Option.isNone(project)) {
+            const browser = browserOverridden ? false : settings.enableAgentBrowserAccess;
+            return {
+              browser,
+              device:
+                settings.enableDeviceSupport &&
+                !deviceOverridden &&
+                settings.enableAgentDeviceAccess,
+              computer:
+                !computerOverridden && settings.enableAgentComputerAccess && providerAllowsComputer,
+              browserUse: browserUse(
+                !browserUseOverridden && settings.enableAgentBrowserUse,
+                browser,
+              ),
+              // Project tool settings are keyed by id, so they apply without the project.
               tools: yield* withEnvironmentReferences(
                 threadId,
-                resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
+                yield* withStoreSkills(
+                  resolveAgentTools(
+                    settings,
+                    thread.projectId,
+                    thread.toolOverrides,
+                    yield* pluginSessionTools,
+                  ),
+                  thread,
+                ),
               ),
             };
-          }).pipe(
+          }
+        }
+        const effective = resolveProjectSettings(settings, thread.projectId).settings;
+        return {
+          browser: effective.enableAgentBrowserAccess,
+          device: settings.enableDeviceSupport && effective.enableAgentDeviceAccess,
+          computer: effective.enableAgentComputerAccess && providerAllowsComputer,
+          browserUse: browserUse(
+            effective.enableAgentBrowserUse,
+            effective.enableAgentBrowserAccess,
+          ),
+          tools: yield* withEnvironmentReferences(
+            threadId,
+            yield* withStoreSkills(
+              resolveAgentTools(
+                settings,
+                thread.projectId,
+                thread.toolOverrides,
+                yield* pluginSessionTools,
+              ),
+              thread,
+            ),
+          ),
+        };
+      });
+      const agentAccessSettingsBase = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
+        function* (threadId: ThreadId, providerInstanceId: ProviderInstanceId) {
+          return yield* readAgentAccess(threadId, providerInstanceId).pipe(
             Effect.catch((cause) =>
               Effect.gen(function* () {
                 yield* Effect.logWarning(
@@ -713,7 +893,8 @@ export const layerWithOptions = (
                 );
                 // Servers can be withheld, but skills belong to the provider: every skill still
                 // known to be off stays off.
-                const lastKnown = (yield* mcpSessions.read(threadId))?.tools?.disabledSkills ?? [];
+                const lastTools = (yield* mcpSessions.read(threadId))?.tools;
+                const lastKnown = lastTools?.disabledSkills ?? [];
                 const threadOff = yield* projectionStore.getThread(threadId).pipe(
                   Effect.map((thread) =>
                     Object.entries(thread.toolOverrides?.skills ?? {}).flatMap(([name, on]) =>
@@ -727,7 +908,16 @@ export const layerWithOptions = (
                   device: false,
                   computer: false,
                   browserUse: undefined,
-                  tools: agentTools([], [...lastKnown, ...threadOff]),
+                  tools: agentTools(
+                    [],
+                    [...lastKnown, ...threadOff],
+                    [],
+                    {},
+                    (lastTools?.onicodeSkills ?? []).filter(
+                      (skill) =>
+                        !threadOff.some((name) => name.toLowerCase() === skill.name.toLowerCase()),
+                    ),
+                  ),
                 };
               }),
             ),
@@ -808,81 +998,72 @@ export const layerWithOptions = (
       };
       const isMcpCredentialReserved = (threadId: ThreadId, mcpCredentialId: string) =>
         (mcpCredentialReservations.get(mcpReservationKey(threadId, mcpCredentialId)) ?? 0) > 0;
-      const mcpGateway = yield* Effect.serviceOption(McpGateway.McpGateway);
-      const mcpGatewayEnabled = Option.isNone(serverSettings)
-        ? Effect.succeed(false)
-        : serverSettings.value.getSettings.pipe(
-            Effect.map((settings) => settings.mcpGatewayEnabled),
-            Effect.orElseSucceed(() => false),
-          );
-      /** Labs: points servers Onicode signed in to at /mcp/up/<name>; anything else is unchanged. */
-      const routeThroughGateway = Effect.fn("ProviderSessionManagerV2.routeThroughGateway")(
-        function* (
-          threadId: ThreadId,
-          providerInstanceId: ProviderInstanceId,
-          credential: {
-            readonly providerSessionId: string;
-            readonly endpoint: string;
-            readonly authorizationHeader: string;
-          },
-          tools: McpProviderSessionTools,
-        ) {
-          if (Option.isNone(mcpGateway)) return tools;
-          return yield* mcpGateway.value.route({
-            enabled: yield* mcpGatewayEnabled,
-            providerInstanceId,
-            threadId,
-            credentialId: credential.providerSessionId,
-            endpoint: credential.endpoint,
-            authorizationHeader: credential.authorizationHeader,
-            tools,
-          });
-        },
-      );
-      // Provided below the runtime with the gateway; graphs without it give every thread its servers.
+      // Provided below the runtime; graphs without it route no servers.
       const upstreamPool = yield* Effect.serviceOption(UpstreamMcpPool.UpstreamMcpPool);
-      /** Threads whose last prepare gave the user's servers to code mode's hub. */
-      const hubRoutedThreads = new Set<ThreadId>();
-      /** One route per server: a code-mode thread's scripts reach them all, its provider none. */
-      const splitUserServers = (codeModeThread: boolean, tools: McpProviderSessionTools) =>
-        codeModeThread && Option.isSome(upstreamPool)
-          ? { direct: agentTools([], tools.disabledSkills, tools.leftOut), hub: tools.servers }
-          : { direct: tools, hub: undefined };
-      /** Primes the pool with a code-mode thread's servers; a thread that left code mode is forgotten. */
+      const codeModeWarmup = yield* Effect.serviceOption(CodeModeWarmup);
+      /** The user's servers reach agents only through code mode's hub, never the provider. */
+      const splitUserServers = (tools: McpProviderSessionTools) => ({
+        direct: agentTools(
+          [],
+          tools.disabledSkills,
+          tools.leftOut,
+          agentToolExtras(tools),
+          tools.onicodeSkills,
+        ),
+        hub: tools.servers,
+      });
       const routeToHub = Effect.fn("ProviderSessionManagerV2.routeToHub")(function* (
         threadId: ThreadId,
         providerInstanceId: ProviderInstanceId,
         cwd: string,
-        hub: McpProviderSessionTools["servers"] | undefined,
+        hub: McpProviderSessionTools["servers"],
+        /** The session's MCP credential; the pool keeps the thread while it lasts. */
+        session: string,
       ) {
         if (Option.isNone(upstreamPool)) return;
-        if (hub === undefined) {
-          if (hubRoutedThreads.delete(threadId)) yield* upstreamPool.value.forgetThread(threadId);
-          return;
-        }
-        hubRoutedThreads.add(threadId);
-        const current = agentAccessSettings(threadId, providerInstanceId).pipe(
-          Effect.map(({ tools }) => splitUserServers(true, tools).hub ?? []),
-        );
-        yield* upstreamPool.value.prime(threadId, hub, cwd, current);
-      });
-      const gatewaySignInRequiredFor = (threadId: ThreadId) =>
-        Option.isNone(mcpGateway)
-          ? {}
-          : {
-              gatewaySignInRequired: (server: string) =>
-                mcpGateway.value.signInRequired(threadId, server),
-            };
-      const revokeCredential = (providerSessionId: string) =>
-        mcpSessionRegistry
-          .revokeProviderSession(providerSessionId)
-          .pipe(
-            Effect.andThen(
-              Option.isSome(mcpGateway)
-                ? mcpGateway.value.revokeCredential(providerSessionId)
-                : Effect.void,
+        // Unlike a session being opened, a live set is kept when the read cannot tell.
+        const current = readAgentAccess(threadId, providerInstanceId).pipe(
+          Effect.flatMap((access) =>
+            readSessionToolPolicy(threadId, providerInstanceId, access.tools),
+          ),
+          // `/mcp` lists the servers the hub leaves out from the session, so both move together.
+          Effect.tap((tools) =>
+            mcpPrepareLock.withLock(
+              threadId,
+              Effect.gen(function* () {
+                const latest = yield* mcpSessions.read(threadId);
+                if (latest?.providerSessionId !== session || latest.tools === undefined) return;
+                const { fullAccessOnly: _fullAccessOnly, ...extras } = agentToolExtras(
+                  latest.tools,
+                );
+                yield* mcpSessions.set({
+                  ...latest,
+                  tools: agentTools(
+                    [],
+                    latest.tools.disabledSkills,
+                    tools.leftOut,
+                    {
+                      ...extras,
+                      ...(tools.fullAccessOnly === undefined
+                        ? {}
+                        : { fullAccessOnly: tools.fullAccessOnly }),
+                    },
+                    latest.tools.onicodeSkills,
+                  ),
+                });
+              }),
             ),
-          );
+          ),
+          Effect.map((tools) => tools.servers),
+        );
+        yield* upstreamPool.value.prime(threadId, hub, cwd, { current, session });
+      });
+      const endHubSession = (threadId: ThreadId, session?: string) =>
+        Option.isNone(upstreamPool)
+          ? Effect.void
+          : upstreamPool.value.sessionEnded(threadId, session);
+      const revokeCredential = (providerSessionId: string) =>
+        mcpSessionRegistry.revokeProviderSession(providerSessionId);
       /**
        * A pinned credential serves its live process until the process restarts and lists its
        * tools, or until the grace ends. An intermediate credential no process holds ends now. A
@@ -905,6 +1086,44 @@ export const layerWithOptions = (
         );
       });
       const mcpPrepareLock = yield* KeyedLock.make<ThreadId>();
+      const pluginService = yield* Effect.serviceOption(PluginService);
+      // Sessions run with the agents' own servers off: an edit of their config is copied first.
+      const nativeMcpImport = yield* Effect.serviceOption(NativeMcpImport);
+      const importChangedNativeMcp = Option.isSome(nativeMcpImport)
+        ? Effect.asVoid(nativeMcpImport.value.runIfChanged)
+        : Effect.void;
+      /**
+       * What a thread's skills and plugins are read from: the store, the plugins and the skill
+       * switches of the environment and its projects (a thread's own switches replace its session).
+       */
+      const skillInputsKey = Effect.gen(function* () {
+        const store = Option.isSome(skillStore) ? yield* skillStore.value.revision : 0;
+        const plugins = Option.isSome(pluginService) ? yield* pluginService.value.revision : 0;
+        const settings = Option.isNone(serverSettings)
+          ? undefined
+          : Option.getOrUndefined(yield* Effect.option(serverSettings.value.getSettings));
+        return skillInputsKeyOf([
+          store,
+          plugins,
+          settings?.disabledSkills ?? null,
+          Object.entries(settings?.projectSettingsOverrides ?? {}).map(([id, project]) => [
+            id,
+            project.disabledSkills ?? null,
+          ]),
+        ]);
+      });
+      /** Each thread's {@link skillInputsKey} when its tools were last read. */
+      const preparedSkillInputs = new Map<ThreadId, string>();
+      /** Exclusive runtimes still running skills or plugins their threads have since changed. */
+      const skillsRestartPending = new WeakSet<ProviderAdapter.ProviderAdapterV2SessionRuntime>();
+      /** The parts of a session's tools a provider only reads when its process or thread starts. */
+      const sessionSkillsKey = (tools: McpProviderSessionTools | undefined) =>
+        JSON.stringify([
+          tools?.disabledSkills ?? [],
+          (tools?.onicodeSkills ?? []).map((skill) => `${skill.slug}@${skill.contentHash}`),
+          (tools?.plugins ?? []).map((plugin) => `${plugin.id}@${plugin.contentHash}`),
+          tools?.nativePluginsOff ?? null,
+        ]);
       /** Serialize prepares per thread so concurrent rotations cannot revoke each other's credentials. */
       const prepareMcpSession = (
         threadId: ThreadId,
@@ -919,6 +1138,8 @@ export const layerWithOptions = (
           : mcpPrepareLock.withLock(
               threadId,
               Effect.gen(function* () {
+                yield* importChangedNativeMcp;
+                const skillInputs = yield* skillInputsKey;
                 // Live providers build MCP clients once; reuse credentials across workspace handoffs.
                 const {
                   browser: browserToolsAvailable,
@@ -939,67 +1160,41 @@ export const layerWithOptions = (
                     ? browserUseAllowed
                     : undefined;
                 const drivesPanel = browserUse?.target === "panel";
-                // An obu without data mode cannot run `browser.*`, so code mode keeps the direct
-                // `browser` server there.
+                // Code mode drives the browser through `browser.*`; there is no direct server.
                 const codeModeBrowserUse =
-                  browserUse !== undefined &&
-                  Option.isSome(browserUseService) &&
-                  browserUseService.value.dataMode;
-                const browserMcpServerFor = (
-                  scope: import("../mcp/McpInvocationContext.ts").McpThreadInvocationScope,
-                ) =>
-                  browserUse !== undefined &&
-                  !scope.capabilities.has("browser-use") &&
-                  Option.isSome(browserUseService)
-                    ? browserUseService.value
-                        .mcpServer({ scope, ...browserUse })
-                        .pipe(Effect.map(Option.getOrUndefined))
-                    : Effect.undefined;
+                  browserUse !== undefined && Option.isSome(browserUseService);
                 const capabilities = new Set<
                   import("../mcp/McpInvocationContext.ts").McpCapability
                 >(["orchestration", "worktree", "pull-requests", "issues"]);
                 if (browserToolsAvailable) capabilities.add("preview");
                 if (drivesPanel) capabilities.add("preview-driver");
                 if (deviceToolsAvailable) capabilities.add("device");
-                const toolCapabilities = yield* registry.get(providerInstanceId).pipe(
+                const backgroundWait = yield* registry.get(providerInstanceId).pipe(
                   Effect.flatMap((adapter) => adapter.getCapabilities()),
-                  Effect.map((adapter) => adapter.tools),
+                  Effect.map((adapter) => adapter.tools.supportsBackgroundWait === true),
                   Effect.option,
-                );
-                const backgroundWait = Option.map(
-                  toolCapabilities,
-                  (tools) => tools.supportsBackgroundWait === true,
                 );
                 if (Option.getOrElse(backgroundWait, () => false)) {
                   capabilities.add("background-wait");
                 }
-                const codeModeSetting = yield* codeModeEnabled;
-                const codeMode = Option.map(
-                  toolCapabilities,
-                  (tools) => codeModeSetting && tools.supportsCodeMode === true,
-                );
-                // A failed read takes code-mode from the credential it replaces (below), so a flaky
-                // read never drops it from a thread that had it.
-                let carriedCodeMode = false;
-                // Code mode drives the browser through `browser.*`, so the direct `browser` server
-                // stays out and a user's server by that name stays masked.
+                // Every provider runs code mode; tier 2 takes the generic path.
+                capabilities.add("code-mode");
+                // The script runtime installs while the agent starts, so its first script waits less.
+                if (Option.isSome(codeModeWarmup)) {
+                  yield* codeModeWarmup.value.warm.pipe(Effect.forkIn(layerScope));
+                }
+                if (codeModeBrowserUse) capabilities.add("browser-use");
                 // `computer.*` replaces the direct server only where the OS's role table is final.
                 const codeModeComputer =
                   computerAllowed && Option.isSome(computerService) && desktopRolesFinal(platform);
+                if (codeModeComputer) capabilities.add("computer");
                 const codeModeSession = (
                   granted: ReadonlySet<import("../mcp/McpInvocationContext.ts").McpCapability>,
                 ) => {
                   const browser = granted.has("browser-use") && codeModeBrowserUse;
                   const computer = granted.has("computer");
-                  const suppressedStdioServerNames = [
-                    ...(browser ? ["browser"] : []),
-                    ...(computer ? ["computer"] : []),
-                  ];
                   return {
                     ...(computerMcpServer && !computer ? { computerMcpServer } : {}),
-                    ...(suppressedStdioServerNames.length > 0
-                      ? { suppressedStdioServerNames }
-                      : {}),
                     ...(browser ? { browserUse } : {}),
                   };
                 };
@@ -1025,61 +1220,41 @@ export const layerWithOptions = (
                   if (
                     resolved !== undefined &&
                     resolved.thread.threadId === threadId &&
-                    resolved.thread.providerInstanceId === providerInstanceId
-                  ) {
-                    carriedCodeMode = codeModeSetting && resolved.capabilities.has("code-mode");
-                  }
-                  if (
-                    resolved !== undefined &&
-                    resolved.thread.threadId === threadId &&
                     resolved.thread.providerInstanceId === providerInstanceId &&
                     resolved.capabilities.has("preview") === browserToolsAvailable &&
                     resolved.capabilities.has("device") === deviceToolsAvailable &&
                     resolved.capabilities.has("preview-driver") === drivesPanel &&
-                    // Other threads swap browser use in place; a code-mode credential carries it.
-                    resolved.capabilities.has("browser-use") ===
-                      (Option.getOrElse(codeMode, () => carriedCodeMode) && codeModeBrowserUse) &&
-                    resolved.capabilities.has("computer") ===
-                      (Option.getOrElse(codeMode, () => carriedCodeMode) && codeModeComputer) &&
+                    resolved.capabilities.has("browser-use") === codeModeBrowserUse &&
+                    resolved.capabilities.has("computer") === codeModeComputer &&
                     // A failed capability read cannot tell that the live credential is wrong.
                     (Option.isNone(backgroundWait) ||
                       resolved.capabilities.has("background-wait") === backgroundWait.value) &&
-                    // Labs on or off re-issues, which is how run_code appears and goes away.
-                    (Option.isNone(codeMode) ||
-                      resolved.capabilities.has("code-mode") === codeMode.value) &&
+                    resolved.capabilities.has("code-mode") &&
                     // A credential issued while the lineage read failed is replaced once it works.
                     (resolved.thread.subagent === true) === subagent
                   ) {
                     // The drivers and the user's tools are no part of the credential, so they are
                     // re-read on every prepare and swap in place; a reopened process picks them up.
-                    // Routing reads the secret store, so an interruption before the caller gets the
+                    // Priming the hub can wait, so an interruption before the caller gets the
                     // credential releases the reservation, as during resolution.
                     yield* Effect.gen(function* () {
-                      const browserMcpServer = yield* browserMcpServerFor(resolved);
                       const {
                         computerMcpServer: _computer,
-                        browserMcpServer: _browser,
-                        suppressedStdioServerNames: _suppressed,
                         browserUse: _browserUse,
                         ...kept
                       } = existing;
-                      const { direct, hub } = splitUserServers(
-                        resolved.capabilities.has("code-mode"),
-                        tools,
-                      );
-                      const routedTools = yield* routeThroughGateway(
+                      const { direct, hub } = splitUserServers(tools);
+                      yield* routeToHub(
                         threadId,
                         providerInstanceId,
-                        existing,
-                        direct,
+                        cwd,
+                        hub,
+                        existing.providerSessionId,
                       );
-                      yield* routeToHub(threadId, providerInstanceId, cwd, hub);
                       yield* mcpSessions.set({
                         ...kept,
-                        ...(browserMcpServer ? { browserMcpServer } : {}),
                         ...codeModeSession(resolved.capabilities),
-                        ...gatewaySignInRequiredFor(threadId),
-                        tools: routedTools,
+                        tools: direct,
                       });
                     }).pipe(
                       Effect.onInterrupt(() =>
@@ -1088,25 +1263,14 @@ export const layerWithOptions = (
                         ),
                       ),
                     );
+                    preparedSkillInputs.set(threadId, skillInputs);
                     return { mcpCredentialId: existing.providerSessionId, issued: false };
                   }
                   dropMcpCredentialReservation(threadId, existing.providerSessionId);
                 }
-                // The old bearer's gateway routes end with it, before routing the new one can be
-                // interrupted, so its open relays don't outlive the revocation.
                 yield* revokeReplacedCredentials(threadId, existing?.providerSessionId).pipe(
-                  Effect.andThen(
-                    Option.isSome(mcpGateway)
-                      ? mcpGateway.value.forgetThread(threadId)
-                      : Effect.void,
-                  ),
                   Effect.uninterruptible,
                 );
-                if (Option.getOrElse(codeMode, () => carriedCodeMode)) {
-                  capabilities.add("code-mode");
-                  if (codeModeBrowserUse) capabilities.add("browser-use");
-                  if (codeModeComputer) capabilities.add("computer");
-                }
                 const credential = yield* mcpSessionRegistry.issue({
                   threadId,
                   providerInstanceId,
@@ -1114,26 +1278,18 @@ export const layerWithOptions = (
                   capabilities,
                   subagent,
                 });
-                // The panel's driver acts as this credential's session, so it is built from its scope.
-                const issuedScope = yield* mcpSessionRegistry.resolve(
-                  credential.config.authorizationHeader.replace(/^Bearer\s+/, ""),
-                );
-                const browserMcpServer =
-                  issuedScope === undefined ? undefined : yield* browserMcpServerFor(issuedScope);
-                const { direct, hub } = splitUserServers(capabilities.has("code-mode"), tools);
-                const routedTools = yield* routeThroughGateway(
+                const { direct, hub } = splitUserServers(tools);
+                yield* routeToHub(
                   threadId,
                   providerInstanceId,
-                  credential.config,
-                  direct,
+                  cwd,
+                  hub,
+                  credential.config.providerSessionId,
                 );
-                yield* routeToHub(threadId, providerInstanceId, cwd, hub);
                 yield* mcpSessions.set({
                   ...credential.config,
-                  ...(browserMcpServer ? { browserMcpServer } : {}),
                   ...codeModeSession(capabilities),
-                  ...gatewaySignInRequiredFor(threadId),
-                  tools: routedTools,
+                  tools: direct,
                   hasPendingWake: projectionStore
                     .getThreadRecords(threadId, ["runs", "subagents"])
                     .pipe(
@@ -1142,6 +1298,7 @@ export const layerWithOptions = (
                     ),
                 });
                 reserveMcpCredential(threadId, credential.config.providerSessionId);
+                preparedSkillInputs.set(threadId, skillInputs);
                 return { mcpCredentialId: credential.config.providerSessionId, issued: true };
               }),
             );
@@ -1149,16 +1306,10 @@ export const layerWithOptions = (
         mcpCredentialId === undefined
           ? mcpSessionRegistry.revokeThread(threadId).pipe(
               Effect.tap(() => mcpSessions.clear(threadId)),
-              Effect.tap(() =>
-                Option.isSome(mcpGateway) ? mcpGateway.value.forgetThread(threadId) : Effect.void,
-              ),
+              Effect.tap(() => Effect.sync(() => preparedSkillInputs.delete(threadId))),
+              Effect.tap(() => endHubSession(threadId)),
             )
           : mcpSessionRegistry.revokeProviderSession(mcpCredentialId).pipe(
-              Effect.tap(() =>
-                Option.isSome(mcpGateway)
-                  ? mcpGateway.value.revokeCredential(mcpCredentialId)
-                  : Effect.void,
-              ),
               Effect.tap(() =>
                 Effect.gen(function* () {
                   if ((yield* mcpSessions.read(threadId))?.providerSessionId !== mcpCredentialId) {
@@ -1170,9 +1321,11 @@ export const layerWithOptions = (
                     yield* mcpSessions.pendingRevocation(threadId),
                   ]);
                   yield* mcpSessions.clear(threadId);
+                  preparedSkillInputs.delete(threadId);
                   for (const id of held) {
                     if (id !== undefined && id !== mcpCredentialId) yield* revokeCredential(id);
                   }
+                  yield* endHubSession(threadId, mcpCredentialId);
                 }),
               ),
             );
@@ -2508,22 +2661,18 @@ export const layerWithOptions = (
               preparedForCleanup = prepared;
               if (prepared.mcpCredentialId !== undefined) {
                 const mcpCredentialId = prepared.mcpCredentialId;
-                const recorded = yield* Ref.modify(sessions, (current) => {
+                yield* Ref.update(sessions, (current) => {
                   const key = sessionKey(input.providerSessionId);
                   const entry = current.get(key);
                   if (entry === undefined || !entry.attachedThreadIds.has(input.threadId)) {
-                    return [false, current] as const;
+                    return current;
                   }
                   const mcpCredentialIdByThread = new Map(entry.mcpCredentialIdByThread);
                   mcpCredentialIdByThread.set(input.threadId, mcpCredentialId);
                   const updated = new Map(current);
                   updated.set(key, { ...entry, mcpCredentialIdByThread });
-                  return [true, updated] as const;
+                  return updated;
                 });
-                // Detached while preparing: its detach found no credential to end, so this does.
-                if (!recorded && Option.isSome(mcpGateway)) {
-                  yield* mcpGateway.value.revokeCredential(mcpCredentialId);
-                }
               }
               const entry = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
               if (entry !== undefined) {
@@ -2562,14 +2711,9 @@ export const layerWithOptions = (
                                       other.mcpCredentialIdByThread.get(input.threadId) ===
                                         mcpCredentialId)),
                               );
-                            if (heldElsewhere) return Effect.void;
-                            if (issued) return clearMcpSession(input.threadId, mcpCredentialId);
-                            // A reused credential stays for the processes holding it, but the
-                            // gateway route this attempt restored ends: the provider kept running
-                            // could otherwise reach upstream servers for a thread it no longer has.
-                            return mcpCredentialId !== undefined && Option.isSome(mcpGateway)
-                              ? mcpGateway.value.revokeCredential(mcpCredentialId)
-                              : Effect.void;
+                            if (heldElsewhere || !issued) return Effect.void;
+                            // A reused credential stays for the processes holding it.
+                            return clearMcpSession(input.threadId, mcpCredentialId);
                           }),
                         );
                       }),
@@ -3084,18 +3228,64 @@ export const layerWithOptions = (
         );
       });
 
-      /** An exclusive runtime configures MCP at open, so it reopens once nothing would be lost. */
+      /** Reopens an exclusive runtime once nothing would be lost; one that cannot resume stays. */
+      const releaseExclusiveWhenIdle = Effect.fn("ProviderSessionManager.releaseExclusiveWhenIdle")(
+        function* (entry: LiveSessionEntry, detail: string) {
+          if (
+            entry.supportsMultipleProviderThreads ||
+            entry.runtime.canResumeAfterRestart === false ||
+            entry.busyTurns.size > 0
+          ) {
+            return;
+          }
+          const providerSessionId = entry.runtime.providerSessionId;
+          // Any activity during these reads bumps the generation and keeps the runtime.
+          const generation = entry.idleGeneration;
+          const hasPendingWork =
+            entry.runtime.hasPendingBackgroundWork === undefined
+              ? false
+              : yield* entry.runtime.hasPendingBackgroundWork.pipe(
+                  Effect.catchCause(() => Effect.succeed(true)),
+                );
+          if (hasPendingWork) return;
+          // Checked under the request permit so a runless request mid-persist is not cancelled.
+          const hasUnfinishedRecords = Effect.forEach(entry.attachedThreadIds, (threadId) =>
+            projectionStore.getThreadRecords(threadId, ["runtimeRequests", "providerThreads"], {
+              runtimeRequestStatuses: ["pending"],
+            }),
+          ).pipe(
+            Effect.map((projections) =>
+              projections.some(
+                (projection) =>
+                  projection.runtimeRequests.some(
+                    (request) =>
+                      request.responseCapability.type === "live" &&
+                      request.responseCapability.providerSessionId === providerSessionId,
+                  ) ||
+                  projection.providerThreads.some(
+                    (providerThread) =>
+                      providerThread.providerSessionId === providerSessionId &&
+                      (providerThread.pendingBackgroundTasks ?? []).length > 0,
+                  ),
+              ),
+            ),
+            Effect.orElseSucceed(() => true),
+          );
+          yield* releaseEntry({
+            providerSessionId,
+            reason: "idle_timeout",
+            detail,
+            onlyIfIdleGeneration: generation,
+            keepIf: hasUnfinishedRecords,
+          }).pipe(logReleaseFailure(providerSessionId));
+        },
+      );
+
+      /** An exclusive runtime configures MCP at open, so linked environments reopen it. */
       const releaseForLinkedEnvironments = Effect.fn(
         "ProviderSessionManager.releaseForLinkedEnvironments",
       )(function* (entry: LiveSessionEntry) {
-        if (
-          entry.supportsMultipleProviderThreads ||
-          entry.runtime.canResumeAfterRestart === false ||
-          entry.openedWithLinkedEnvironments === undefined ||
-          entry.busyTurns.size > 0
-        ) {
-          return;
-        }
+        if (entry.openedWithLinkedEnvironments === undefined) return;
         const linkedEnvironments = yield* readLinkedEnvironments;
         if (
           typeof linkedEnvironments !== "boolean" ||
@@ -3103,46 +3293,57 @@ export const layerWithOptions = (
         ) {
           return;
         }
-        const providerSessionId = entry.runtime.providerSessionId;
-        // Any activity during these reads bumps the generation and keeps the runtime.
-        const generation = entry.idleGeneration;
-        const hasPendingWork =
-          entry.runtime.hasPendingBackgroundWork === undefined
-            ? false
-            : yield* entry.runtime.hasPendingBackgroundWork.pipe(
-                Effect.catchCause(() => Effect.succeed(true)),
-              );
-        if (hasPendingWork) return;
-        // Checked under the request permit so a runless request mid-persist is not cancelled.
-        const hasUnfinishedRecords = Effect.forEach(entry.attachedThreadIds, (threadId) =>
-          projectionStore.getThreadRecords(threadId, ["runtimeRequests", "providerThreads"], {
-            runtimeRequestStatuses: ["pending"],
-          }),
-        ).pipe(
-          Effect.map((projections) =>
-            projections.some(
-              (projection) =>
-                projection.runtimeRequests.some(
-                  (request) =>
-                    request.responseCapability.type === "live" &&
-                    request.responseCapability.providerSessionId === providerSessionId,
-                ) ||
-                projection.providerThreads.some(
-                  (providerThread) =>
-                    providerThread.providerSessionId === providerSessionId &&
-                    (providerThread.pendingBackgroundTasks ?? []).length > 0,
-                ),
-            ),
-          ),
-          Effect.orElseSucceed(() => true),
+        yield* releaseExclusiveWhenIdle(
+          entry,
+          "Linked environments changed; reopening the provider session.",
         );
-        yield* releaseEntry({
-          providerSessionId,
-          reason: "idle_timeout",
-          detail: "Linked environments changed; reopening the provider session.",
-          onlyIfIdleGeneration: generation,
-          keepIf: hasUnfinishedRecords,
-        }).pipe(logReleaseFailure(providerSessionId));
+      });
+
+      /**
+       * Re-reads an attached thread's tools after the skill store, plugins or skill switches
+       * changed. Codex and the inline-skill providers read them on every turn; an exclusive
+       * runtime, which reads skills and plugins when it starts, reopens once nothing would be lost.
+       */
+      const refreshSkillTools = Effect.fn("ProviderSessionManager.refreshSkillTools")(function* (
+        entry: LiveSessionEntry,
+        threadId: ThreadId,
+      ) {
+        if (options.configureMcp === false) return;
+        const known = preparedSkillInputs.get(threadId);
+        if (known !== undefined && known !== (yield* skillInputsKey)) {
+          const changed = yield* mcpPrepareLock.withLock(
+            threadId,
+            Effect.gen(function* () {
+              const existing = yield* mcpSessions.read(threadId);
+              if (existing === undefined) return false;
+              const skillInputs = yield* skillInputsKey;
+              const providerInstanceId = entry.runtime.instanceId;
+              const { tools } = yield* agentAccessSettings(threadId, providerInstanceId);
+              const { direct, hub } = splitUserServers(tools);
+              yield* routeToHub(
+                threadId,
+                providerInstanceId,
+                entry.runtime.providerSession.cwd,
+                hub,
+                existing.providerSessionId,
+              );
+              const latest = yield* mcpSessions.read(threadId);
+              if (latest?.providerSessionId !== existing.providerSessionId) return false;
+              yield* mcpSessions.set({ ...latest, tools: direct });
+              preparedSkillInputs.set(threadId, skillInputs);
+              return sessionSkillsKey(existing.tools) !== sessionSkillsKey(direct);
+            }),
+          );
+          if (changed && !entry.supportsMultipleProviderThreads) {
+            skillsRestartPending.add(entry.runtime);
+          }
+        }
+        // A restart skipped for pending work stays owed; each open retries it.
+        if (!skillsRestartPending.has(entry.runtime)) return;
+        yield* releaseExclusiveWhenIdle(
+          entry,
+          "Skills or plugins changed; reopening the provider session.",
+        );
       });
 
       const observeActivity = (
@@ -3429,7 +3630,10 @@ export const layerWithOptions = (
             ),
           startTurn: (input) =>
             busyTurn(input, () =>
-              runtime.startTurn(input).pipe(turnMetrics("send", input.modelSelection.model)),
+              withSkillInstructions(runtime.driver, input).pipe(
+                Effect.flatMap(runtime.startTurn),
+                turnMetrics("send", input.modelSelection.model),
+              ),
             ),
           ...(runtime.resumeTurn === undefined
             ? {}
@@ -3453,7 +3657,8 @@ export const layerWithOptions = (
               }),
           steerTurn: (input) =>
             observeActivity(providerSessionId, touchActivity(providerSessionId)).pipe(
-              Effect.andThen(runtime.steerTurn(input).pipe(turnMetrics("steer"))),
+              Effect.andThen(withSkillInstructions(runtime.driver, input)),
+              Effect.flatMap((steer) => runtime.steerTurn(steer).pipe(turnMetrics("steer"))),
             ),
           // A provider starved of memory can stop answering, so no caller may wait on it unbounded.
           interruptTurn: (input) =>
@@ -4159,15 +4364,6 @@ export const layerWithOptions = (
             updated,
           ] as const;
         }).pipe(
-          // Detaching ends the gateway routes this attachment's credential holds, even when a
-          // shared provider keeps it. It runs with the removal, uninterruptibly, because a retry
-          // finds no attachment left to revoke.
-          Effect.tap((dropped) => {
-            const credential = Option.getOrUndefined(dropped)?.mcpCredentialId;
-            return Option.isSome(mcpGateway) && credential !== undefined
-              ? mcpGateway.value.revokeCredential(credential)
-              : Effect.void;
-          }),
           Effect.uninterruptible,
           Effect.tap((dropped) =>
             Option.isSome(dropped)
@@ -4259,6 +4455,10 @@ export const layerWithOptions = (
               const key = sessionKey(input.providerSessionId);
               const live = (yield* Ref.get(sessions)).get(key);
               if (live !== undefined) yield* releaseForLinkedEnvironments(live);
+              const kept = (yield* Ref.get(sessions)).get(key);
+              if (kept?.attachedThreadIds.has(input.threadId) === true) {
+                yield* refreshSkillTools(kept, input.threadId);
+              }
               const existing = (yield* Ref.get(sessions)).get(key);
               const target = {
                 providerSessionId: input.providerSessionId,
@@ -4516,21 +4716,6 @@ export const layerWithOptions = (
             ),
         ),
         release: releaseEntry,
-        releaseUnlessBusy: Effect.fn("ProviderSessionManager.releaseUnlessBusy")(function* (input) {
-          const key = sessionKey(input.providerSessionId);
-          const before = (yield* Ref.get(sessions)).get(key);
-          yield* releaseEntry({
-            providerSessionId: input.providerSessionId,
-            reason: input.reason,
-            ...(input.detail === undefined ? {} : { detail: input.detail }),
-            keepIfBusyOtherThan: input.ownProviderThreadIds,
-            ...(input.keepIf === undefined ? {} : { keepIf: input.keepIf }),
-          });
-          const released =
-            before !== undefined && (yield* Ref.get(sessions)).get(key)?.scope !== before.scope;
-          if (!released) yield* scheduleIdleReleaseInternal(input.providerSessionId);
-          return released;
-        }),
         otherWorkingThreads,
         retireThread: Effect.fn("ProviderSessionManager.retireThread")(function* (input) {
           const attached = [...(yield* Ref.get(sessions)).values()].filter((entry) =>
@@ -4762,6 +4947,12 @@ export const layerWithOptions = (
                 ),
               ),
             ),
+        ),
+        refreshThreadMcpServers: Effect.fn("ProviderSessionManagerV2.refreshThreadMcpServers")(
+          function* (threadId) {
+            if (Option.isNone(upstreamPool)) return false;
+            return yield* upstreamPool.value.threadChanged(threadId);
+          },
         ),
         forgetLoadedProviderThread: (input) =>
           Ref.update(sessions, (current) => {

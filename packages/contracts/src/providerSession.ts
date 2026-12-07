@@ -80,6 +80,8 @@ export const ProviderMcpServer = Schema.Struct({
   missingVariables: Schema.optional(Schema.Array(Schema.String)),
   /** Scripts reach it through Onicode's code mode instead of the agent's own config. */
   usedThroughCodeMode: Schema.optional(Schema.Literal(true)),
+  /** A trusted repository server held back: it runs a workspace file, so only Full access starts it. */
+  fullAccessOnly: Schema.optional(Schema.Literal(true)),
   /** The user allowed scripts to call it in this thread without asking; `revoke-thread-allow` undoes it. */
   allowedInThread: Schema.optional(Schema.Literal(true)),
 });

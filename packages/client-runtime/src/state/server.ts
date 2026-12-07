@@ -1638,6 +1638,57 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:issue-agent-token",
       tag: WS_METHODS.agentTokensIssue,
     }),
+    /** Every skill agents get, with how each provider gets it; live as the store, settings or scans change. */
+    skillsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:skills:live",
+      tag: WS_METHODS.skillsSubscribe,
+    }),
+    skillsRead: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:skills:read",
+      tag: WS_METHODS.skillsRead,
+    }),
+    skillsSearch: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:skills:search",
+      tag: WS_METHODS.skillsSearch,
+    }),
+    skillsPreview: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:skills:preview",
+      tag: WS_METHODS.skillsPreview,
+    }),
+    skillsInstall: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:skills:install",
+      tag: WS_METHODS.skillsInstall,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    skillsCheckUpdate: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:skills:check-update",
+      tag: WS_METHODS.skillsCheckUpdate,
+    }),
+    skillsApplyUpdate: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:skills:apply-update",
+      tag: WS_METHODS.skillsApplyUpdate,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    skillsRemove: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:skills:remove",
+      tag: WS_METHODS.skillsRemove,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    skillsImport: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:skills:import",
+      tag: WS_METHODS.skillsImport,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    skillsSetEnabled: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:skills:set-enabled",
+      tag: WS_METHODS.skillsSetEnabled,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
     updateStateAtom,
     settingsValueAtom,
     hiddenThreadTagsAtom,
@@ -1668,6 +1719,16 @@ export function createServerEnvironmentAtoms<R, E>(
     agentMcpServers: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:agent-mcp-servers",
       tag: WS_METHODS.toolsAgentMcpServers,
+    }),
+    /** Servers a project's `.mcp.json` suggests; trusting saves settings, which re-reads them. */
+    repositoryMcpServers: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:repository-mcp-servers",
+      tag: WS_METHODS.toolsRepositoryMcpServers,
+      refreshTrigger: ({ environmentId }) => settingsValueAtom(environmentId),
+    }),
+    trustRepositoryMcpServer: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:trust-repository-mcp-server",
+      tag: WS_METHODS.toolsRepositoryMcpServerTrust,
     }),
     mcpGatewaySignInStart: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:mcp-gateway-sign-in-start",
@@ -1841,6 +1902,57 @@ export function createServerEnvironmentAtoms<R, E>(
     scheduledTasksLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:scheduled-tasks:live",
       tag: WS_METHODS.scheduledTasksSubscribe,
+    }),
+    /** Installed plugins and the providers' own installs, live. */
+    pluginsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:plugins:live",
+      tag: WS_METHODS.pluginsSubscribe,
+    }),
+    /** Fetches a plugin into review without installing it. */
+    inspectPlugin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:plugins:inspect",
+      tag: WS_METHODS.pluginsInspect,
+    }),
+    installPlugin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:plugins:install",
+      tag: WS_METHODS.pluginsInstall,
+    }),
+    checkPluginUpdate: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:plugins:check-update",
+      tag: WS_METHODS.pluginsCheckUpdate,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => `${environmentId}\n${input.id}`,
+      },
+    }),
+    applyPluginUpdate: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:plugins:apply-update",
+      tag: WS_METHODS.pluginsApplyUpdate,
+    }),
+    setPluginEnabled: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:plugins:set-enabled",
+      tag: WS_METHODS.pluginsSetEnabled,
+    }),
+    setPluginConfig: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:plugins:set-config",
+      tag: WS_METHODS.pluginsSetConfig,
+    }),
+    uninstallPlugin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:plugins:uninstall",
+      tag: WS_METHODS.pluginsUninstall,
+    }),
+    discardPluginReview: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:plugins:discard-staging",
+      tag: WS_METHODS.pluginsDiscardStaging,
+    }),
+    importNativePlugin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:plugins:import-native",
+      tag: WS_METHODS.pluginsImportNative,
+    }),
+    rescanNativePlugins: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:plugins:rescan-native",
+      tag: WS_METHODS.pluginsRescanNative,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
     }),
     // A cold transcript scan is measured in seconds, so persist settled daily summaries
     // locally and keep results warm across window switches and revisits. Automatic reads

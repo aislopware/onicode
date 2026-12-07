@@ -112,12 +112,15 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
       );
       const plugins = path.join(profileDirectory, "config", "plugins");
       const skill = (name: string) => `---\nname: ${name}\ndescription: From ${name}.\n---\n`;
-      for (const plugin of ["demo", "off", "solo"]) {
+      for (const plugin of ["demo", "off", "solo", "mine"]) {
         yield* writeSkill(
           path.join(plugins, plugin, "skills", `${plugin}-skill`),
           skill(`${plugin}-skill`),
         );
       }
+      // Onicode's copy of one of its plugins: the skill store lists those skills.
+      yield* fileSystem.writeFileString(path.join(plugins, "mine", "plugin.json"), "{}");
+      yield* fileSystem.writeFileString(path.join(plugins, "mine", ".onicode-plugin"), "key\n");
       // agy adds the manifest's skill paths to skills/: a collection, a skill folder at any
       // depth, or a SKILL.md file. The .antigravity-plugin manifest wins over plugin.json.
       yield* fileSystem.makeDirectory(path.join(plugins, "demo", ".antigravity-plugin"));

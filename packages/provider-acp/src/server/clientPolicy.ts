@@ -39,9 +39,10 @@ export function acpPathIsWithinRoot(path: string, root: string): boolean {
 }
 
 // Canonicalize existing ancestors for symlink-aware checks of new paths; fail closed on errors.
-export function acpCanonicalPathForContainment(path: string): string | undefined {
+// A relative path is read from `cwd` when given.
+export function acpCanonicalPathForContainment(path: string, cwd?: string): string | undefined {
   // realpath must resolve symlinks before ..; lexical normalization can hide traversal.
-  let candidate = path;
+  let candidate = cwd === undefined || NodePath.isAbsolute(path) ? path : NodePath.join(cwd, path);
   const missingSuffix: Array<string> = [];
 
   while (true) {

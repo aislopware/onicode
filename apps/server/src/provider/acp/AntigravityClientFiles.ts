@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off - Effect's realPath keeps the requested letter case.
+import * as NodeFSP from "node:fs/promises";
+
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -7,6 +10,15 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 const CLIENT_FILE_MAX_BYTES = 8 * 1024 * 1024;
+
+/** The on-disk spelling, so a differently cased path cannot pass a case-insensitive volume's roots. */
+const canonicalPath = (path: string) =>
+  Effect.promise(() =>
+    NodeFSP.realpath(path).then(
+      (real) => Option.some(real),
+      () => Option.none<string>(),
+    ),
+  );
 
 function isInsideRoot(path: Path.Path, root: string, candidate: string): boolean {
   const relative = path.relative(root, candidate);
@@ -24,6 +36,10 @@ const resolveClientFilePath = Effect.fn("AntigravityClientFiles.resolveClientFil
     readonly cwd?: string | null;
     readonly allowedRoots: ReadonlyArray<string>;
     readonly requestPath: string;
+    /** Outside `allowedRoots`: never these, then anywhere, or under one of `approved`. */
+    readonly deniedRoots?: ReadonlyArray<string>;
+    readonly readAnywhere?: boolean;
+    readonly approved?: ReadonlyArray<string>;
   }) {
     const { path } = input;
     const outside = EffectAcpErrors.AcpRequestError.invalidParams(
@@ -42,7 +58,7 @@ const resolveClientFilePath = Effect.fn("AntigravityClientFiles.resolveClientFil
     const missingSuffix: Array<string> = [];
     let real: string;
     while (true) {
-      const canonical = yield* input.fileSystem.realPath(candidate).pipe(Effect.option);
+      const canonical = yield* canonicalPath(candidate);
       if (Option.isSome(canonical)) {
         real = path.join(canonical.value, ...missingSuffix);
         break;
@@ -59,14 +75,19 @@ const resolveClientFilePath = Effect.fn("AntigravityClientFiles.resolveClientFil
       candidate = parent;
     }
     // An empty or relative root would resolve against the server's own cwd.
-    const roots = yield* Effect.forEach(
-      input.allowedRoots.filter((root) => path.isAbsolute(root)),
-      (root) => input.fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root)),
-    );
-    if (!roots.some((root) => isInsideRoot(path, root, real))) {
-      return yield* outside;
+    const canonicalRoots = (roots: ReadonlyArray<string>) =>
+      Effect.forEach(
+        roots.filter((root) => path.isAbsolute(root)),
+        (root) => canonicalPath(root).pipe(Effect.map(Option.getOrElse(() => root))),
+      );
+    const within = (roots: ReadonlyArray<string>) =>
+      roots.some((root) => isInsideRoot(path, root, real));
+    if (within(yield* canonicalRoots(input.allowedRoots))) return real;
+    if (within(yield* canonicalRoots(input.deniedRoots ?? []))) return yield* outside;
+    if (input.readAnywhere === true || within(yield* canonicalRoots(input.approved ?? []))) {
+      return real;
     }
-    return real;
+    return yield* outside;
   },
 );
 
@@ -113,6 +134,9 @@ export const readAntigravityClientTextFile = Effect.fn("AntigravityClientFiles.r
     /** Where a file too large to read whole may still be read a line slice at a time. */
     readonly lineSliceRoots?: ReadonlyArray<string>;
     readonly request: EffectAcpSchema.ReadTextFileRequest;
+    readonly deniedRoots?: ReadonlyArray<string>;
+    readonly readAnywhere?: boolean;
+    readonly approved?: ReadonlyArray<string>;
   }): Effect.fn.Return<EffectAcpSchema.ReadTextFileResponse, EffectAcpErrors.AcpError> {
     const filePath = yield* resolveClientFilePath({ ...input, requestPath: input.request.path });
     const info = yield* input.fileSystem
@@ -133,7 +157,7 @@ export const readAntigravityClientTextFile = Effect.fn("AntigravityClientFiles.r
     ) {
       const sliceRoots = yield* Effect.forEach(
         (input.lineSliceRoots ?? []).filter((root) => input.path.isAbsolute(root)),
-        (root) => input.fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root)),
+        (root) => canonicalPath(root).pipe(Effect.map(Option.getOrElse(() => root))),
       );
       if (sliceRoots.some((root) => isInsideRoot(input.path, root, filePath))) {
         return yield* readLineSlice({

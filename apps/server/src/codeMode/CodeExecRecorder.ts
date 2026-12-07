@@ -12,12 +12,12 @@ import {
   type ThreadId,
   TurnItemId,
 } from "@onicode/contracts";
+import { graphemeFloor } from "@onicode/shared/String";
 import { MAX_TOOL_OUTPUT_IMAGES } from "@onicode/shared/toolOutput";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Schema from "effect/Schema";
 
 import { resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -33,7 +33,7 @@ export interface CodeExecStart {
   readonly runId: RunId;
   readonly execId: ExecId;
   readonly code: string;
-  /** Waiting for a background slot or memory. */
+  /** Waiting for a background slot. */
   readonly queued: boolean;
 }
 
@@ -43,10 +43,8 @@ export interface CodeExecEnd {
   readonly status: "completed" | "failed" | "cancelled";
   readonly envelope?: RunCodeEnvelope | undefined;
   readonly callCount: number;
-  /** The exec read untrusted content: its wake names the spill and carries nothing else. */
-  readonly tainted: boolean;
-  /** Writes the final result to the exec's spill file. */
-  readonly spill: (value: unknown) => Effect.Effect<{ readonly path: string }, OniError>;
+  /** Writes the final result text to the exec's spill dir; returns its path. */
+  readonly saveText: (text: string) => Effect.Effect<string, OniError>;
 }
 
 interface Recorded {
@@ -89,7 +87,10 @@ export const codeExecTitle = (code: string): string => {
     /\s+/g,
     " ",
   );
-  const short = text.length > TITLE_MAX_CHARS ? `${text.slice(0, TITLE_MAX_CHARS - 1)}…` : text;
+  const short =
+    text.length > TITLE_MAX_CHARS
+      ? `${text.slice(0, graphemeFloor(text, TITLE_MAX_CHARS - 1))}…`
+      : text;
   return `Script: ${short.length > 0 ? short : "background script"}`;
 };
 
@@ -104,18 +105,13 @@ export const formatExecDuration = (ms: number): string => {
 };
 
 const encoder = new TextEncoder();
-const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const withoutInlineImages = (envelope: RunCodeEnvelope): RunCodeEnvelope =>
   envelope.images === undefined
     ? envelope
     : { ...envelope, images: envelope.images.map(({ data: _data, ...image }) => image) };
 
-/**
- * The wake text and attachments for an exec that completed or failed. A tainted exec's wake
- * carries only the status line and the spill path: it arrives with the user's authority, so
- * content the script read from an untrusted source reaches the model only through a tool call.
- */
+/** The wake text and attachments for an exec that completed or failed. */
 export const buildWake = Effect.fn("CodeExecRecorder.buildWake")(function* (input: {
   readonly execId: ExecId;
   readonly end: CodeExecEnd;
@@ -127,13 +123,6 @@ export const buildWake = Effect.fn("CodeExecRecorder.buildWake")(function* (inpu
   const statusLine = `Background script exec:${input.execId} ${finished} after ${formatExecDuration(input.elapsedMs)}, ${end.callCount} ${end.callCount === 1 ? "call" : "calls"}.`;
   const envelope = end.envelope;
   if (envelope === undefined) return { text: statusLine, attachments: [] };
-  if (end.tainted) {
-    const spilled = yield* end.spill(envelope);
-    return {
-      text: `${statusLine}\nIt read untrusted content, so its result is only in ${spilled.path}; read it with a tool call.`,
-      attachments: [],
-    };
-  }
   const images = envelope.images ?? [];
   const attachments: Array<ChatAttachment> = [];
   const imageNotes: Array<string> = [];
@@ -154,15 +143,16 @@ export const buildWake = Effect.fn("CodeExecRecorder.buildWake")(function* (inpu
       imageNotes.push(`Image ${image.name}: ${path ?? image.attachmentId}`);
     }
   }
-  const json = yield* encodeJson(withoutInlineImages(envelope)).pipe(
-    Effect.orElseSucceed(() => undefined),
-  );
+  // The same plain text a foreground call reads; its first line is the run_code header.
+  const text =
+    envelope.text ??
+    (envelope.error === undefined ? "" : `${envelope.error.code}: ${envelope.error.message}`);
   const body =
-    json !== undefined && encoder.encode(json).byteLength <= WAKE_RESULT_MAX_BYTES
-      ? json
-      : `The result is larger than 32 KB; it is in ${(yield* end.spill(envelope)).path}.`;
+    encoder.encode(text).byteLength <= WAKE_RESULT_MAX_BYTES
+      ? text
+      : `The result is larger than 32 KB; it is in ${yield* end.saveText(text)}.`;
   return {
-    text: [statusLine, body, ...imageNotes].join("\n"),
+    text: [statusLine, ...(body === "" ? [] : [body]), ...imageNotes].join("\n"),
     attachments,
   };
 });
@@ -225,9 +215,7 @@ const make = Effect.gen(function* () {
     (execId: ExecId) =>
     <E>(effect: Effect.Effect<void, E>) =>
       effect.pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("code exec record failed", { execId, cause }),
-        ),
+        Effect.catchCause((cause) => Effect.logError("code exec record failed", { execId, cause })),
       );
 
   const activeOutput = (recorded: Recorded) => ({
@@ -254,7 +242,7 @@ const make = Effect.gen(function* () {
     yield* dispatch(recorded, { status: recorded.status, output: activeOutput(recorded) }).pipe(
       Effect.catchCause((cause) =>
         Effect.sync(() => execs.delete(input.execId)).pipe(
-          Effect.andThen(Effect.logWarning("code exec item could not be created", { cause })),
+          Effect.andThen(Effect.logError("code exec item could not be created", { cause })),
           Effect.andThen(
             Effect.fail(
               oniError("internal", "The script's item could not be recorded, so it was stopped.", {
@@ -315,7 +303,7 @@ const make = Effect.gen(function* () {
         resolveAttachmentPathById({ attachmentsDir: config.attachmentsDir, attachmentId }),
     }).pipe(
       Effect.catchCause((cause) =>
-        Effect.logWarning("code exec wake could not be built", { execId, cause }).pipe(
+        Effect.logError("code exec wake could not be built", { execId, cause }).pipe(
           Effect.as({
             text: `Background script exec:${execId} ${end.status === "completed" ? "finished" : "failed"}; its result could not be saved.`,
             attachments: [],

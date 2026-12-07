@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ExecId, OniError, RunId, ThreadId } from "@onicode/contracts";
+import { ExecId, OniError, ProviderInstanceId, RunId, ThreadId } from "@onicode/contracts";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -12,10 +12,8 @@ import * as Scope from "effect/Scope";
 import { TestClock } from "effect/testing";
 
 import type { McpCapability } from "../mcp/McpInvocationContext.ts";
-import { cellReaders, type ExecCells, makeCells } from "./CodeModeContext.ts";
-import { testExecContext } from "./codeModeTestkit.ts";
+import { type ExecCells, makeCells } from "./CodeModeContext.ts";
 import * as HubExecControl from "./HubExecControl.ts";
-import * as ExecOpRuns from "./ops/execOpRuns.ts";
 
 const isOniError = Schema.is(OniError);
 const threadA = ThreadId.make("thread-a");
@@ -65,6 +63,7 @@ const launch = Effect.fnUntraced(function* (
       cells,
       scheduledTaskId: options.scheduledTaskId,
       journal: () => ({ execId, rows: [], text: `journal of ${execId}` }),
+      calls: () => [{ seq: 1, op: "oni.threads.read", status: "ok", startedAt: 0, completedAt: 1 }],
       onAdmitted: Deferred.succeed(admitted, undefined).pipe(Effect.asVoid),
       threadClosed: Effect.undefined,
       onWaiting: options.onWaiting,
@@ -97,63 +96,65 @@ const stoppedCause = (exit: Exit.Exit<unknown, unknown>) => {
 };
 
 describe("HubExecControl", () => {
-  it.effect(
-    "background memory: a third exec queues past 512 permits and starts when one ends",
-    () =>
-      Effect.gen(function* () {
-        const { hub, scope } = yield* setup;
-        const first = yield* launch(hub, { background: true });
-        const second = yield* launch(hub, { background: true, threadId: threadB });
-        const third = yield* launch(hub, { background: true });
-        assert.strictEqual(yield* hub.phase(first.execId), "running");
-        assert.strictEqual(yield* hub.phase(second.execId), "running");
-        assert.strictEqual(yield* hub.phase(third.execId), "queued");
-        assert.strictEqual((yield* hub.status(threadA, third.execId)).status, "queued");
-        // A foreground exec is never held by the background half.
-        const foreground = yield* launch(hub);
-        assert.strictEqual(yield* hub.phase(foreground.execId), "running");
-        yield* first.finish;
-        assert.strictEqual(yield* first.join, "done");
-        yield* Deferred.await(third.admitted);
-        assert.strictEqual(yield* hub.phase(third.execId), "running");
-        yield* Scope.close(scope, Exit.void);
-      }),
-  );
-
-  it.effect(
-    "a deadline detach is admitted past the background half; queued execs wait for it",
-    () =>
-      Effect.gen(function* () {
-        const { hub, scope } = yield* setup;
-        const first = yield* launch(hub, { background: true });
-        const second = yield* launch(hub, { background: true });
-        const foreground = yield* launch(hub);
-        const detaching = yield* hub.detach(foreground.execId, "deadline").pipe(Effect.forkChild);
-        yield* hub.detachRequested(foreground.execId);
-        assert.isTrue(foreground.cells.background.value);
-        assert.isFalse(yield* hub.hasForegroundExec(threadA));
-        // The caller resumes only once the run_code entry recorded the item.
-        assert.isUndefined(detaching.pollUnsafe());
-        yield* hub.completeDetach(foreground.execId);
-        yield* Fiber.join(detaching);
-        const queued = yield* launch(hub, { background: true, threadId: threadB });
-        yield* first.finish;
-        yield* first.join;
-        // 768 → 512 held: still no room for another 256.
-        assert.strictEqual(yield* hub.phase(queued.execId), "queued");
-        yield* second.finish;
-        yield* second.join;
-        yield* Deferred.await(queued.admitted);
-        assert.strictEqual(yield* hub.phase(queued.execId), "running");
-        yield* Scope.close(scope, Exit.void);
-      }),
-  );
-
-  it.effect("canon 50 R1: an input-request detach fails background_full while 512 are held", () =>
+  it.effect("background slots: a fifth exec in a thread queues and starts when one ends", () =>
     Effect.gen(function* () {
       const { hub, scope } = yield* setup;
-      const first = yield* launch(hub, { background: true });
-      const second = yield* launch(hub, { background: true });
+      const running: Array<Launched> = [];
+      for (let index = 0; index < 4; index += 1) {
+        running.push(yield* launch(hub, { background: true }));
+      }
+      const queued = yield* launch(hub, { background: true });
+      const elsewhere = yield* launch(hub, { background: true, threadId: threadB });
+      assert.strictEqual(yield* hub.phase(queued.execId), "queued");
+      assert.strictEqual((yield* hub.status(threadA, queued.execId)).status, "queued");
+      assert.strictEqual(yield* hub.phase(elsewhere.execId), "running");
+      // A foreground exec never takes a background slot.
+      const foreground = yield* launch(hub);
+      assert.strictEqual(yield* hub.phase(foreground.execId), "running");
+      yield* running[0]!.finish;
+      assert.strictEqual(yield* running[0]!.join, "done");
+      yield* Deferred.await(queued.admitted);
+      assert.strictEqual(yield* hub.phase(queued.execId), "running");
+      yield* Scope.close(scope, Exit.void);
+    }),
+  );
+
+  it.effect("a deadline detach takes a slot past the caps; queued execs wait for it", () =>
+    Effect.gen(function* () {
+      const { hub, scope } = yield* setup;
+      const running: Array<Launched> = [];
+      for (let index = 0; index < 4; index += 1) {
+        running.push(yield* launch(hub, { background: true }));
+      }
+      const foreground = yield* launch(hub);
+      const detaching = yield* hub.detach(foreground.execId, "deadline").pipe(Effect.forkChild);
+      yield* hub.detachRequested(foreground.execId);
+      assert.isTrue(foreground.cells.background.value);
+      assert.isFalse(yield* hub.hasForegroundExec(threadA));
+      // The caller resumes only once the run_code entry recorded the item.
+      assert.isUndefined(detaching.pollUnsafe());
+      yield* hub.completeDetach(foreground.execId);
+      yield* Fiber.join(detaching);
+      const queued = yield* launch(hub, { background: true });
+      yield* running[0]!.finish;
+      yield* running[0]!.join;
+      // Five held, four allowed: still no room.
+      assert.strictEqual(yield* hub.phase(queued.execId), "queued");
+      yield* running[1]!.finish;
+      yield* running[1]!.join;
+      yield* Deferred.await(queued.admitted);
+      assert.strictEqual(yield* hub.phase(queued.execId), "running");
+      yield* Scope.close(scope, Exit.void);
+    }),
+  );
+
+  it.effect("canon 50 R1: an input-request detach fails background_full on full slots", () =>
+    Effect.gen(function* () {
+      const { hub, scope } = yield* setup;
+      const running: Array<Launched> = [];
+      for (let index = 0; index < 4; index += 1) {
+        running.push(yield* launch(hub, { background: true }));
+      }
       const foreground = yield* launch(hub);
       const refused = errorOf(
         yield* hub.detach(foreground.execId, "input_request").pipe(Effect.exit),
@@ -162,9 +163,9 @@ describe("HubExecControl", () => {
       assert.strictEqual(refused.reason, "background_full");
       assert.isFalse(foreground.cells.background.value);
       assert.isTrue(yield* hub.hasForegroundExec(threadA));
-      // It took no permits: one ending leaves room for exactly one more.
-      yield* first.finish;
-      yield* first.join;
+      // It took no slot: one ending leaves room for exactly one more.
+      yield* running[0]!.finish;
+      yield* running[0]!.join;
       const fiber = yield* hub.detach(foreground.execId, "input_request").pipe(Effect.forkChild);
       yield* hub.detachRequested(foreground.execId);
       yield* hub.completeDetach(foreground.execId);
@@ -172,7 +173,6 @@ describe("HubExecControl", () => {
       assert.isTrue(foreground.cells.background.value);
       const queued = yield* launch(hub, { background: true });
       assert.strictEqual(yield* hub.phase(queued.execId), "queued");
-      yield* second.finish;
       yield* Scope.close(scope, Exit.void);
     }),
   );
@@ -217,12 +217,16 @@ describe("HubExecControl", () => {
     Effect.gen(function* () {
       const { hub, scope } = yield* setup;
       const background = yield* launch(hub, { background: true });
-      const queued = [
-        yield* launch(hub, { background: true }),
-        yield* launch(hub, { background: true }),
-      ];
+      for (let index = 0; index < 3; index += 1) yield* launch(hub, { background: true });
+      const queued = yield* launch(hub, { background: true });
+      assert.strictEqual(yield* hub.phase(queued.execId), "queued");
       const foreground = yield* launch(hub);
       const other = yield* launch(hub, { threadId: threadB });
+      // A run's interrupt stops only that run's foreground exec.
+      const otherRun = yield* launch(hub, { runId: runTwo });
+      yield* hub.stopForeground(threadA, "stop", runTwo);
+      assert.strictEqual(stoppedCause(yield* otherRun.join.pipe(Effect.exit)), "stop");
+      assert.strictEqual(yield* hub.phase(foreground.execId), "running");
       yield* hub.stopForeground(threadA, "steer_now");
       assert.strictEqual(stoppedCause(yield* foreground.join.pipe(Effect.exit)), "steer_now");
       assert.isFalse(yield* hub.hasForegroundExec(threadA));
@@ -230,7 +234,7 @@ describe("HubExecControl", () => {
       yield* hub.stopThread(threadA, "stop");
       assert.strictEqual(stoppedCause(yield* background.join.pipe(Effect.exit)), "stop");
       // A queued exec is removed too.
-      assert.strictEqual(stoppedCause(yield* queued[1]!.join.pipe(Effect.exit)), "stop");
+      assert.strictEqual(stoppedCause(yield* queued.join.pipe(Effect.exit)), "stop");
       assert.isFalse(yield* hub.hasActiveExec(threadA));
       assert.isTrue(yield* hub.hasActiveExec(threadB));
       yield* other.finish;
@@ -284,6 +288,12 @@ describe("HubExecControl", () => {
         const missing = errorOf(yield* hub.status(threadB, exec.execId).pipe(Effect.exit));
         assert.strictEqual(missing.code, "not_found");
         assert.strictEqual(missing.reason, "exec_not_found");
+        // A running exec's calls so far read back; another thread's do not.
+        assert.deepEqual(
+          (yield* hub.liveCalls(threadA, exec.execId))?.map((call) => call.seq),
+          [1],
+        );
+        assert.isUndefined(yield* hub.liveCalls(threadB, exec.execId));
         const timedOut = yield* hub.wait(threadA, exec.execId, 1_000).pipe(Effect.forkChild);
         yield* TestClock.adjust(1_000);
         assert.strictEqual((yield* Fiber.join(timedOut)).status, "running");
@@ -305,6 +315,19 @@ describe("HubExecControl", () => {
         const settled = yield* Fiber.join(waiting);
         assert.strictEqual(settled.status, "completed");
         assert.deepEqual(settled.result, { ok: true, execId: exec.execId, text: "1" });
+        assert.isUndefined(yield* hub.liveCalls(threadA, exec.execId));
+        // A foreground result already reached the model: its status keeps no copy.
+        const foreground = yield* launch(hub);
+        yield* foreground.finish;
+        yield* foreground.join;
+        yield* hub.recordResult(foreground.execId, {
+          ok: true,
+          execId: foreground.execId,
+          text: "2",
+        });
+        const delivered = yield* hub.status(threadA, foreground.execId);
+        assert.strictEqual(delivered.status, "completed");
+        assert.isUndefined(delivered.result);
         // An archived or deleted thread's ended execs are let go; another thread's are kept.
         yield* hub.stopThread(threadB, "delete");
         assert.strictEqual((yield* hub.status(threadA, exec.execId)).status, "completed");
@@ -313,55 +336,6 @@ describe("HubExecControl", () => {
         assert.strictEqual(gone.reason, "exec_not_found");
         yield* Scope.close(scope, Exit.void);
       }),
-  );
-
-  it.effect("reading a tainted exec's result taints the reader; its status alone does not", () =>
-    Effect.gen(function* () {
-      const { hub, scope } = yield* setup;
-      const runs = yield* ExecOpRuns.makeRuns.pipe(
-        Effect.provideService(HubExecControl.HubExecControl, hub),
-      );
-      const reader = () => {
-        const cells = makeCells({ background: false, capabilities: CODE_MODE });
-        return {
-          cells,
-          ctx: testExecContext("return 1;", { ...cellReaders(cells), threadId: threadA }),
-        };
-      };
-      const tainted = yield* launch(hub, { background: true });
-      const clean = yield* launch(hub, { background: true });
-      tainted.cells.tainted.value = true;
-
-      const early = reader();
-      yield* runs["oni.exec.status"](early.ctx, { execId: tainted.execId });
-      assert.isFalse(early.cells.tainted.value);
-      // A running exec may still read untrusted content, so only an ended one is ever clean.
-      const taints = () =>
-        Effect.all([
-          hub.taintOf(threadA, tainted.execId),
-          hub.taintOf(threadA, clean.execId),
-          hub.taintOf(ThreadId.make("thread-b"), clean.execId),
-          hub.taintOf(threadA, ExecId.make("exec-gone")),
-        ]);
-      assert.deepEqual(yield* taints(), ["tainted", "unknown", "unknown", "unknown"]);
-
-      for (const exec of [tainted, clean]) {
-        yield* exec.finish;
-        yield* exec.join;
-        yield* hub.recordResult(exec.execId, { ok: true, execId: exec.execId, text: "1" });
-      }
-      assert.deepEqual(yield* taints(), ["tainted", "clean", "unknown", "unknown"]);
-      const read = [];
-      for (const op of ["oni.exec.status", "oni.exec.wait", "oni.exec.stop"] as const) {
-        for (const exec of [tainted, clean]) {
-          const { cells, ctx } = reader();
-          yield* runs[op](ctx, { execId: exec.execId });
-          read.push(cells.tainted.value);
-        }
-      }
-      assert.deepEqual(read, [true, false, true, false, true, false]);
-      yield* Scope.close(scope, Exit.void);
-    }),
   );
 
   it.effect("a stop that the exec's first step wakes ends it", () =>
@@ -389,34 +363,87 @@ describe("HubExecControl", () => {
     }),
   );
 
-  it.effect("a thread stop waits out a launch still reading its thread, then stops it", () =>
+  it.effect("every stop waits out a launch still reading its thread, then stops it", () =>
     Effect.gen(function* () {
       const { hub, scope } = yield* setup;
-      const execId = ExecId.make("exec-reading-thread");
-      const read = yield* Deferred.make<void>();
-      // The launch read its thread open just before the archive committed.
-      const launching = yield* hub
-        .launch(
-          {
-            execId,
-            threadId: threadA,
-            runId: runOne,
-            cells: makeCells({ background: false, capabilities: CODE_MODE }),
-            threadClosed: Deferred.await(read).pipe(Effect.as(undefined)),
-          },
-          Effect.never,
-        )
-        .pipe(Effect.forkChild({ startImmediately: true }));
-      const stopping = yield* hub
-        .stopThread(threadA, "archive")
-        .pipe(Effect.forkChild({ startImmediately: true }));
-      yield* Deferred.succeed(read, undefined);
-      const join = yield* Fiber.join(launching);
-      yield* Fiber.join(stopping);
-      assert.isUndefined(yield* hub.phase(execId));
-      assert.strictEqual(stoppedCause(yield* join.pipe(Effect.exit)), "archive");
+      const stops = [
+        ["archive", hub.stopThread(threadA, "archive")],
+        ["stop", hub.stopForeground(threadA, "stop")],
+        ["rollback", hub.stopRuns(threadA, new Set([runOne]), "rollback")],
+        ["scheduled", hub.stopScheduled("task-reading")],
+      ] as const;
+      for (const [cause, stop] of stops) {
+        const execId = ExecId.make(`exec-reading-thread-${cause}`);
+        const read = yield* Deferred.make<void>();
+        // The launch read its thread open just before the stop.
+        const launching = yield* hub
+          .launch(
+            {
+              execId,
+              threadId: threadA,
+              runId: runOne,
+              cells: makeCells({ background: false, capabilities: CODE_MODE }),
+              scheduledTaskId: "task-reading",
+              threadClosed: Deferred.await(read).pipe(Effect.as(undefined)),
+            },
+            Effect.never,
+          )
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        const stopping = yield* stop.pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.succeed(read, undefined);
+        const join = yield* Fiber.join(launching);
+        yield* Fiber.join(stopping);
+        assert.isUndefined(yield* hub.phase(execId), cause);
+        assert.strictEqual(stoppedCause(yield* join.pipe(Effect.exit)), cause);
+      }
       yield* Scope.close(scope, Exit.void);
     }),
+  );
+
+  it.effect(
+    "threadClosedFrom: a run is open while active and unstopped, or settled under a background subagent",
+    () =>
+      Effect.gen(function* () {
+        const claude = ProviderInstanceId.make("claude");
+        const subagent = [{ kind: "subagent", taskId: "t-1", providerInstanceId: claude }];
+        const rows = [
+          { shell: { activeRunId: runOne }, stopRequested: false, expected: undefined },
+          { shell: { activeRunId: runOne }, stopRequested: true, expected: "stop" },
+          { shell: { activeRunId: runTwo }, stopRequested: false, expected: "stop" },
+          {
+            shell: { activeRunId: null, latestRunId: runOne, pendingBackgroundTasks: subagent },
+            stopRequested: false,
+            expected: undefined,
+          },
+          {
+            shell: { activeRunId: null, latestRunId: runOne, pendingBackgroundTasks: [] },
+            stopRequested: false,
+            expected: "stop",
+          },
+          {
+            shell: { activeRunId: runOne, archivedAt: "now" },
+            stopRequested: false,
+            expected: "archive",
+          },
+        ] as const;
+        for (const row of rows) {
+          const projections = {
+            getThreadShell: () =>
+              Effect.succeed({
+                archivedAt: null,
+                deletedAt: null,
+                providerInstanceId: claude,
+                ...row.shell,
+              } as never),
+            hasRunInterruptRequest: () => Effect.succeed(row.stopRequested),
+          };
+          assert.strictEqual(
+            yield* HubExecControl.threadClosedFrom(projections, threadA, runOne, claude),
+            row.expected,
+            JSON.stringify(row),
+          );
+        }
+      }),
   );
 
   it.effect(

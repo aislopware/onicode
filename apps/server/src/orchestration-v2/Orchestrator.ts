@@ -90,7 +90,7 @@ import {
   USER_INPUT_NONE_SELECTED_ANSWER,
 } from "@onicode/contracts";
 import * as KeyedLock from "@onicode/shared/KeyedLock";
-import { threadToolOverridesEqual } from "@onicode/shared/agentTools";
+import { threadSkillOverridesEqual, threadToolOverridesEqual } from "@onicode/shared/agentTools";
 import { modelSelectionsEqual } from "@onicode/shared/model";
 import { expandAssistantCitationsForProvider } from "@onicode/shared/assistantCitations";
 import { modelSwitchSince } from "./modelSwitch.ts";
@@ -112,11 +112,11 @@ import { withoutParentSpan } from "../serverActivation.ts";
 import { recordThreadOpen } from "@onicode/shared/paletteSearch";
 import { isSlashCommand } from "@onicode/shared/composerTrigger";
 import {
+  backgroundSubagentLiveRunId,
   backgroundWorkHoldsCompletion,
   CODE_EXEC_NATIVE_ID_PREFIX,
   codeExecIdOfTurnItem,
   derivePendingBackgroundWork,
-  hasPendingBackgroundSubagent,
   pendingBackgroundTurnItems,
 } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
 import * as Cause from "effect/Cause";
@@ -5659,8 +5659,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const toolOverridesChanged =
       command.type === "thread.tool-overrides.set" &&
       !threadToolOverridesEqual(command.toolOverrides, thread.toolOverrides);
+    // Code mode's pool serves the user's MCP servers, so only a skill switch replaces the session.
+    const skillOverridesChanged =
+      toolOverridesChanged &&
+      !threadSkillOverridesEqual(command.toolOverrides, thread.toolOverrides);
     const needsProviderState =
-      toolOverridesChanged ||
+      skillOverridesChanged ||
       command.type === "thread.runtime-mode.set" ||
       command.type === "thread.model-selection.set" ||
       command.type === "provider.switch" ||
@@ -5724,7 +5728,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   (session) => !session.capabilities.sessions.supportsRuntimeModeSwitchInSession,
                 )
                 .map((session) => session.id)
-            : toolOverridesChanged
+            : skillOverridesChanged
               ? (providerContext?.providerSessions ?? []).map((session) => session.id)
               : (providerSwitchPlan?.releaseProviderSessionIds ?? []),
     );
@@ -5775,7 +5779,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     const now = yield* DateTime.now;
-    if (toolOverridesChanged) {
+    if (skillOverridesChanged) {
       const projection = yield* loadProjectionForCommand(command, ["runs", "runtimeRequests"], {
         turnItemTypes: [],
       });
@@ -6875,6 +6879,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     if (command.type === "thread.archive" || command.type === "thread.settle") {
       yield* closePendingLinkRequests({ command, events, threadId: command.threadId, now });
+    }
+
+    // Leaving or entering Full access starts or stops repository servers that run a workspace file.
+    const runtimeModeChanged =
+      command.type === "thread.runtime-mode.set" && command.runtimeMode !== thread.runtimeMode;
+    if ((toolOverridesChanged && !skillOverridesChanged) || runtimeModeChanged) {
+      yield* Ref.update(effects, (existing) => [
+        ...existing,
+        {
+          id: `effect:${command.commandId}:provider-session.refresh-mcp-servers`,
+          commandId: command.commandId,
+          threadId: command.threadId,
+          request: { type: "provider-session.refresh-mcp-servers" },
+        } satisfies PendingOrchestrationEffectV2,
+      ]);
     }
 
     if (liveSessions.length > 0) {
@@ -11562,16 +11581,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     yield* Ref.update(effects, (existing) => [...existing, pendingEffect]);
   });
 
-  // A native background subagent keeps working, and delegating, after the latest run settles.
+  // A native background subagent keeps working, delegating and running scripts after the latest
+  // run settles; code mode admits its scripts by the same rule.
   const backgroundSubagentOutlivesRun = (run: OrchestrationV2Run) =>
     projectionStore.getThreadShell(run.threadId).pipe(
       Effect.map(
         (shell) =>
           shell !== null &&
           shell.archivedAt === null &&
-          shell.activeRunId === null &&
-          shell.latestRunId === run.id &&
-          hasPendingBackgroundSubagent(shell.pendingBackgroundTasks, run.providerInstanceId),
+          backgroundSubagentLiveRunId(shell, run.providerInstanceId) === run.id,
       ),
       Effect.mapError(
         (cause) => new OrchestratorProjectionError({ threadId: run.threadId, cause }),
@@ -13115,18 +13133,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             prompt: command.prompt,
             appName: command.appName,
             options: command.options,
+            ...(command.instructionsProposal === undefined
+              ? {}
+              : { instructionsProposal: command.instructionsProposal }),
+            ...(command.codeMode === undefined ? {} : { codeMode: command.codeMode }),
+            ...(command.pushHooksByCwd === undefined
+              ? {}
+              : { pushHooksByCwd: command.pushHooksByCwd }),
           },
         });
         return;
       }
+      if (request === undefined) return;
+      const withdrawn =
+        command.withdrawsApproval === true &&
+        command.status === "expired" &&
+        request.status === "resolved" &&
+        request.decision === "accept";
       // An answer already resolved it through runtime-request.respond; nothing is left to close.
-      if (request === undefined || request.status !== "pending") return;
+      if (request.status !== "pending" && !withdrawn) return;
       const closedStatus =
         command.status === "resolved" &&
         command.decision !== "decline" &&
         command.decision !== "cancel"
           ? ("completed" as const)
           : ("cancelled" as const);
+      const { decision: _approved, ...unanswered } = request;
       yield* emitEvent({
         type: "runtime-request.updated",
         threadId: command.threadId,
@@ -13135,7 +13167,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerInstanceId: run.providerInstanceId,
         occurredAt: now,
         payload: {
-          ...request,
+          ...(withdrawn ? unanswered : request),
           status: command.status,
           resolvedAt: now,
           ...(command.decision === undefined ? {} : { decision: command.decision }),
@@ -13498,7 +13530,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // launcher stops a script whose item fails.
     if (
       existing === undefined &&
-      (!isActiveRun(run) || (yield* stopReachedRun(command, command.threadId, run.id)))
+      (!(isActiveRun(run) || (yield* backgroundSubagentOutlivesRun(run))) ||
+        (yield* stopReachedRun(command, command.threadId, run.id)))
     ) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -15874,6 +15907,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .filter((subagent) => subagent.origin === "app_owned")
         .map((subagent) => subagent.id),
     );
+    // A background script outlives the run, with its `exec:` node and its own cards; it ends them.
+    const survivingExecItems = input.projection.turnItems.filter(
+      (item) =>
+        item.runId === run.id &&
+        isOrchestrationV2WorkActive(item.status) &&
+        codeExecIdOfTurnItem(item) !== undefined,
+    );
+    const survivingExecIds = new Set(
+      survivingExecItems.flatMap((item) => codeExecIdOfTurnItem(item) ?? []),
+    );
+    const survivingRequests = input.projection.runtimeRequests.filter((request) => {
+      if (request.responseCapability.type !== "live") return false;
+      const execId = hubExecIdOf(request.responseCapability.providerSessionId);
+      return execId !== undefined && survivingExecIds.has(execId);
+    });
+    const survivingRequestIds = new Set<string>(survivingRequests.map((request) => request.id));
+    const survivingNodeIds = new Set<string>([
+      ...survivingExecItems.flatMap((item) => (item.nodeId === null ? [] : [item.nodeId])),
+      ...survivingRequests.map((request) => request.nodeId),
+    ]);
     // Callers load only tool and message items; the request cards close with the requests below.
     const requestCards = yield* projectionStore
       .getThreadRecords(run.threadId, ["turnItems"], {
@@ -15899,7 +15952,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
         nodes: new Map(
           input.projection.nodes
-            .filter((node) => node.runId === run.id && !delegatedNodeIds.has(node.id))
+            .filter(
+              (node) =>
+                node.runId === run.id &&
+                !delegatedNodeIds.has(node.id) &&
+                !survivingNodeIds.has(node.id),
+            )
             .map((node) => [node.id, node]),
         ),
         turnItems: new Map(),
@@ -15910,7 +15968,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 item.runId === run.id &&
                 (item.type === "assistant_message" || item.type === "reasoning"),
             ),
-            ...requestCards.turnItems,
+            ...requestCards.turnItems.filter(
+              (item) =>
+                !(
+                  (item.type === "approval_request" || item.type === "user_input_request") &&
+                  survivingRequestIds.has(item.requestId)
+                ),
+            ),
           ].map((item) => [item.id, item]),
         ),
         linkedChildThreadIds: new Set([run.threadId]),
@@ -15920,6 +15984,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     for (const request of input.projection.runtimeRequests) {
       if (
         request.status !== "pending" ||
+        survivingRequestIds.has(request.id) ||
         !input.projection.nodes.some((node) => node.id === request.nodeId && node.runId === run.id)
       )
         continue;

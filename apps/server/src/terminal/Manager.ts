@@ -49,6 +49,7 @@ import { makeKeyedCoalescingWorker } from "@onicode/shared/KeyedCoalescingWorker
 import * as KeyedLock from "@onicode/shared/KeyedLock";
 import { AgentScope } from "@onicode/shared/AgentScope";
 import { stripAppImageRuntimeEnv } from "@onicode/shared/appImageRuntimeEnv";
+import { shouldExcludeChildProcessEnvKey } from "@onicode/shared/childProcessEnv";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { SpawnExecutableResolution, mergePathEntries } from "@onicode/shared/shell";
 
@@ -133,20 +134,6 @@ const DEFAULT_MAX_RETAINED_INACTIVE_SESSIONS = 128;
 const MAX_PENDING_TERMINAL_METADATA_CHANGES = 256;
 const DEFAULT_OPEN_COLS = 120;
 const DEFAULT_OPEN_ROWS = 30;
-// The tmux/screen/Zellij keys name the multiplexer pane that launched the server,
-// so inheriting them points multiplexer-aware tools at that unrelated pane.
-const TERMINAL_ENV_BLOCKLIST = new Set([
-  "PORT",
-  "ELECTRON_RENDERER_PORT",
-  "ELECTRON_RUN_AS_NODE",
-  "TMUX",
-  "TMUX_PANE",
-  "STY",
-  "WINDOW",
-  "ZELLIJ",
-  "ZELLIJ_SESSION_NAME",
-  "ZELLIJ_PANE_ID",
-]);
 const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
 const MAX_TERMINAL_LABEL_LENGTH = 128;
 const decodeClaudeSettings = Schema.decodeUnknownOption(ClaudeSettings);
@@ -1750,17 +1737,6 @@ function toSessionKey(threadId: string, terminalId: string): string {
   return `${threadId}\u0000${terminalId}`;
 }
 
-function shouldExcludeTerminalEnvKey(key: string): boolean {
-  const normalizedKey = key.toUpperCase();
-  if (normalizedKey.startsWith("ONICODE_")) {
-    return true;
-  }
-  if (normalizedKey.startsWith("VITE_")) {
-    return true;
-  }
-  return TERMINAL_ENV_BLOCKLIST.has(normalizedKey);
-}
-
 // Unset names are applied as a set (case-insensitively on Windows), so order and duplicates
 // must not count as a change to the shell environment.
 function normalizedRuntimeUnsetEnv(
@@ -1785,7 +1761,7 @@ function createTerminalSpawnEnv(
   const spawnEnv: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(baseEnv)) {
     if (value === undefined) continue;
-    if (shouldExcludeTerminalEnvKey(key)) continue;
+    if (shouldExcludeChildProcessEnvKey(key)) continue;
     if (unset.has(envName(key))) continue;
     if (platform === "win32") {
       const normalizedKey = key.toUpperCase();

@@ -7,6 +7,7 @@ import {
 } from "@onicode/contracts";
 import { hostPreviewMimeTypeFromExtension } from "@onicode/shared/filePreview";
 import { IMAGE_SIGNATURE_BYTES, imageMimeTypeFromBytes } from "@onicode/shared/image";
+import { graphemeCeil } from "@onicode/shared/String";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -19,7 +20,7 @@ import * as PendingUploadOwners from "../assets/PendingUploadOwners.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import type { McpAttachmentInput } from "../mcp/toolkits/attachment/input.ts";
 import type { ExecContext } from "./CodeModeContext.ts";
-import * as HubPolicy from "./HubPolicy.ts";
+import { codeModeScriptPath } from "./codeModeScriptPath.ts";
 
 const MEBIBYTE = 1024 * 1024;
 
@@ -47,7 +48,6 @@ const readFailure = (raw: string) => (error: PlatformError.PlatformError) =>
       });
 
 const make = Effect.gen(function* () {
-  const policy = yield* HubPolicy.HubPolicy;
   const owners = yield* PendingUploadOwners.PendingUploadOwners;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -58,7 +58,7 @@ const make = Effect.gen(function* () {
     ctx: ExecContext,
     input: { readonly path: string },
   ) {
-    const target = yield* policy.confineRead(ctx, input.path);
+    const target = yield* codeModeScriptPath(ctx, input.path);
     const failed = readFailure(input.path);
     const info = yield* fileSystem.stat(target).pipe(Effect.mapError(failed));
     if (info.type !== "File") {
@@ -87,7 +87,8 @@ const make = Effect.gen(function* () {
         { reason: "image_too_large" },
       );
     }
-    const name = path.basename(target).slice(-255);
+    const base = path.basename(target);
+    const name = base.slice(graphemeCeil(base, base.length - 255));
     const upload =
       imageMimeType === undefined
         ? {

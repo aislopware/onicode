@@ -1101,7 +1101,10 @@ export const ObservabilitySettings = Schema.Struct({
   otlpTracesUrl: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   otlpMetricsUrl: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   otlpLogsUrl: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
-  /** Sends crash reports, errors and performance traces to the build's Sentry project, if it has one. */
+  /**
+   * Sends crash reports, errors, performance traces and anonymous feature usage metrics to the
+   * build's Sentry project, if it has one.
+   */
   errorReporting: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
 });
 export type ObservabilitySettings = typeof ObservabilitySettings.Type;
@@ -1416,7 +1419,7 @@ export const StorageCleanupReport = Schema.Struct({
   codeModeSpills: Schema.optional(
     Schema.Struct({ bytes: Schema.Number, threads: Schema.Number, files: Schema.Number }),
   ),
-  /** Script state on disk after the sweep; a field, since entry kinds are closed for old clients. */
+  /** Code mode's call journal after the sweep; a field: entry kinds are closed for old clients. */
   codeModeState: Schema.optional(
     Schema.Struct({ bytes: Schema.Number, threads: Schema.Number, blobs: Schema.Number }),
   ),
@@ -1475,8 +1478,8 @@ export const ServerSettings = Schema.Struct({
   worktreesDirectory: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   /** macOS only, Labs beta: clone new worktrees from a cached checkout instead of writing every file. */
   fastWorktreeCheckout: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  /** Labs beta: Claude and Antigravity threads get `run_code`, which runs a script over Onicode's tools. */
-  codeMode: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Ignored: code mode is always on. Kept, and served as `true`, for clients with the old Labs switch. */
+  codeMode: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Server-maintained history keeps old worktrees eligible for cleanup and review diffs. */
   previousWorktreesDirectories: Schema.Array(TrimmedString).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
@@ -1616,8 +1619,8 @@ export const ServerSettings = Schema.Struct({
   ),
   /** Beta: Claude and Codex predict the next prompt after completed turns. Codex follows a change at once; open Claude threads after they restart. */
   promptSuggestionsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  /** Beta: agents reach HTTP MCP servers Onicode signed in to through Onicode, which adds the sign-in. */
-  mcpGatewayEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Ignored: MCP always goes through Onicode. Served as `true`: old clients gate MCP UI on it. */
+  mcpGatewayEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   sidebarAutoSettleKeepPullRequests: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),

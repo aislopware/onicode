@@ -446,6 +446,18 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                     </SettingsSection>
                   </>
                 ) : null}
+                {connected && capabilities?.plugins === true ? (
+                  <SettingsSection title={gt`Plugins`}>
+                    <SettingsActionRow
+                      icon="cube"
+                      label={gt`Plugins`}
+                      description={gt`Skills, commands, hooks, rules and MCP servers every agent here gets.`}
+                      onPress={() =>
+                        navigation.navigate("SettingsEnvironmentPlugins", { environmentId })
+                      }
+                    />
+                  </SettingsSection>
+                ) : null}
                 {connected && config.remoteDesktop === true ? (
                   <SettingsSection title={gt`Remote desktop`}>
                     <SettingsActionRow
@@ -453,6 +465,18 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                       label={gt`View screen`}
                       description={gt`Watch and control this machine while its desktop app shares it.`}
                       onPress={() => navigation.navigate("RemoteDesktop", { environmentId })}
+                    />
+                  </SettingsSection>
+                ) : null}
+                {connected && capabilities?.skills === true ? (
+                  <SettingsSection title={gt`Agents`}>
+                    <SettingsActionRow
+                      icon="doc.text"
+                      label={gt`Skills`}
+                      description={gt`Add, update and switch the skills every agent here gets.`}
+                      onPress={() =>
+                        navigation.navigate("SettingsEnvironmentSkills", { environmentId })
+                      }
                     />
                   </SettingsSection>
                 ) : null}

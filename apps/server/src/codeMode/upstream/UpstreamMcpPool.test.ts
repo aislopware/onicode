@@ -1,9 +1,11 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the real SafeHttpFetch reads bodies as Node streams.
-import * as NodeStream from "node:stream";
-
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { type McpHttpTransport, type ResolvedMcpServer, ThreadId } from "@onicode/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  type McpHttpTransport,
+  type ResolvedMcpServer,
+  ThreadId,
+} from "@onicode/contracts";
 import { McpProtocol, McpServer, Tool, Toolkit } from "effect/ai";
 import type * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -13,7 +15,6 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import * as HttpClient from "effect/http/HttpClient";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -28,7 +29,10 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../../config.ts";
 import * as McpClientOAuth from "../../mcp/McpClientOAuth.ts";
-import * as SafeHttpFetch from "../SafeHttpFetch.ts";
+import * as FeatureMetrics from "../../observability/FeatureMetrics.ts";
+import * as ServerSettings from "../../serverSettings.ts";
+import * as HubExecControl from "../HubExecControl.ts";
+import * as UpstreamMcpPolicyWatch from "./UpstreamMcpPolicyWatch.ts";
 import * as UpstreamMcpPool from "./UpstreamMcpPool.ts";
 import * as UpstreamMcpTypings from "./UpstreamMcpTypings.ts";
 
@@ -225,40 +229,6 @@ const makeHold = Effect.gen(function* () {
   } satisfies Hold;
 });
 
-/** The real `SafeHttpFetch` whose one connection per request goes to the fake upstreams. */
-const realSafeHttp = (
-  fetch: (input: string, init?: RequestInit) => Promise<Response>,
-  dns: Readonly<Record<string, ReadonlyArray<string>>>,
-) =>
-  SafeHttpFetch.make({
-    resolve: async (host) => dns[host] ?? [],
-    ownPorts: () => [],
-    ownAddresses: () => [],
-    transport: (request) =>
-      new Promise((done, fail) =>
-        request.lookup(request.url.hostname, { all: true }, (error) => {
-          if (error) return fail(error);
-          void fetch(request.url.href, {
-            method: request.method,
-            headers: request.headers,
-            ...(request.body === undefined ? {} : { body: Buffer.from(request.body) }),
-          }).then((response) =>
-            done({
-              status: response.status,
-              statusText: response.statusText,
-              headers: [...response.headers.entries()],
-              body:
-                response.body === null
-                  ? NodeStream.Readable.from([])
-                  : NodeStream.Readable.fromWeb(
-                      response.body as Parameters<typeof NodeStream.Readable.fromWeb>[0],
-                    ),
-            }),
-          );
-        }),
-      ),
-  });
-
 /** Onicode's sign-in as a scripted token sequence; `refused` is the token the server turned away. */
 const tokenOAuth = (next: (refused: string | undefined) => string | undefined) =>
   Layer.mock(McpClientOAuth.McpClientOAuth)({
@@ -269,8 +239,8 @@ const setup = Effect.fnUntraced(function* (options: {
   readonly http?: Record<string, ReadonlyArray<AnyProtocol>>;
   readonly stdioProtocols?: ReadonlyArray<AnyProtocol>;
   readonly oauth?: (refused: string | undefined) => string | undefined;
-  /** The production address and credential rules over the fake upstreams, names resolved here. */
-  readonly safeHttp?: { readonly dns: Readonly<Record<string, ReadonlyArray<string>>> };
+  /** Whether a thread has an exec running; without it the pool runs without code mode's execs. */
+  readonly activeExec?: (threadId: ThreadId) => boolean;
 }) {
   const gate = yield* Deferred.make<void>();
   const entered = yield* Deferred.make<void>();
@@ -284,27 +254,17 @@ const setup = Effect.fnUntraced(function* (options: {
     UpstreamMcpPool.layer.pipe(
       Layer.provideMerge(UpstreamMcpTypings.layer),
       Layer.provide(tokenOAuth(options.oauth ?? (() => undefined))),
-      // The fake upstreams answer in place of the network; SafeHttpFetch's own rules have their tests.
-      Layer.provide(
-        options.safeHttp === undefined
-          ? Layer.effect(
-              SafeHttpFetch.SafeHttpFetch,
-              Effect.map(HttpClient.HttpClient, (client) =>
-                SafeHttpFetch.SafeHttpFetch.of({
-                  fetch: () => Effect.die("unused"),
-                  httpClient: () => client,
-                }),
-              ),
-            ).pipe(
-              Layer.provide(FetchHttpClient.layer),
-              Layer.provide(Layer.succeed(FetchHttpClient.Fetch, upstreams.fetch)),
-            )
-          : Layer.succeed(
-              SafeHttpFetch.SafeHttpFetch,
-              realSafeHttp(upstreams.fetch, options.safeHttp.dns),
-            ),
-      ),
+      // The fake upstreams answer in place of the network.
+      Layer.provide(FetchHttpClient.layer),
+      Layer.provide(Layer.succeed(FetchHttpClient.Fetch, upstreams.fetch)),
       Layer.provide(Layer.succeed(Spawner.ChildProcessSpawner, stdio.spawner)),
+      Layer.provide(
+        options.activeExec === undefined
+          ? Layer.empty
+          : Layer.mock(HubExecControl.HubExecControl)({
+              hasActiveExec: (threadId) => Effect.sync(() => options.activeExec!(threadId)),
+            }),
+      ),
       Layer.provideMerge(
         ServerConfig.layerTest(process.cwd(), { prefix: "oni-upstream-pool-test-" }),
       ),
@@ -339,13 +299,26 @@ const stdioServer = (name: string): ResolvedMcpServer => ({
   transport: { type: "stdio", command: name, args: [], env: [] },
 });
 
+/** Feature metrics as `name attribute=value ...` lines, without durations' values. */
+const recordedMetrics = () => {
+  const lines: Array<string> = [];
+  const line = (name: string, attributes: Record<string, string | boolean>) =>
+    [name, ...Object.entries(attributes).map(([key, value]) => `${key}=${value}`)].join(" ");
+  const sink: FeatureMetrics.SentryMetricsApi = {
+    count: (name, _value, { attributes }) => lines.push(line(name, attributes)),
+    distribution: (name, _value, { attributes }) => lines.push(line(name, attributes)),
+  };
+  return { lines, sink };
+};
+
 const initializations = (hits: ReadonlyArray<Hit>, host: string) =>
   hits.filter(
     (hit) => hit.host === host && (hit.method === "initialize" || hit.method === "server/discover"),
   ).length;
 
-it.effect("lists, calls and reads through the newest version a server speaks", () =>
-  Effect.gen(function* () {
+it.effect("lists, calls and reads through the newest version a server speaks", () => {
+  const metrics = recordedMetrics();
+  return Effect.gen(function* () {
     const { pool, typings, hits, fs, path } = yield* setup({
       http: { "linear.localhost": [McpProtocol.v2026_07_28, McpProtocol.v2025_11_25] },
     });
@@ -388,6 +361,11 @@ it.effect("lists, calls and reads through the newest version a server speaks", (
       tools: [{ name: "echo", description: "Echoes the text." }, { name: "wait" }],
       usedThroughCodeMode: true,
     });
+    // Another thread on the same config is served the shared listing, and shows it connected.
+    yield* pool.prime(other, [http("linear", "linear.localhost")], "/work");
+    yield* pool.tools(other, "linear");
+    assert.equal((yield* pool.statusForThread(other))[0]?.status, "connected");
+    yield* pool.forgetThread(other);
     const file = path.join(typings.dir(thread), "mcp-linear.d.ts");
     assert.include(
       yield* fs.readFileString(file),
@@ -395,8 +373,21 @@ it.effect("lists, calls and reads through the newest version a server speaks", (
     );
     yield* pool.forgetThread(thread);
     assert.isFalse(yield* fs.exists(typings.dir(thread)));
-  }).pipe(Effect.scoped),
-);
+
+    // A server nobody answers for fails to connect; neither server's name is recorded.
+    yield* pool.prime(other, [http("down", "down.localhost")], "/work");
+    yield* pool.tools(other, "down").pipe(Effect.flip);
+    assert.deepEqual(metrics.lines, [
+      "mcp_upstream.connect transport=http outcome=ok",
+      "mcp_upstream.call transport=http outcome=ok",
+      "mcp_upstream.call.duration transport=http outcome=ok",
+      // The second thread's prime warms its own session.
+      "mcp_upstream.connect transport=http outcome=ok",
+      "mcp_upstream.connect transport=http outcome=failed errorTag=HttpError",
+    ]);
+    yield* pool.forgetThread(other);
+  }).pipe(Effect.provideService(FeatureMetrics.FeatureMetricSink, metrics.sink), Effect.scoped);
+});
 
 it.effect("falls back to an older version and remembers it for the next connection", () =>
   Effect.gen(function* () {
@@ -418,8 +409,9 @@ it.effect("falls back to an older version and remembers it for the next connecti
 
 it.effect(
   "sends Onicode's token, refreshes it once on a 401, and reports a final 401 as sign-in",
-  () =>
-    Effect.gen(function* () {
+  () => {
+    const metrics = recordedMetrics();
+    return Effect.gen(function* () {
       const { pool, hits, state } = yield* setup({
         http: { "auth.localhost": [McpProtocol.v2025_11_25] },
         oauth: (refused) =>
@@ -455,8 +447,16 @@ it.effect(
           ?.tools.map((tool) => tool.name),
         ["echo", "wait"],
       );
+      const refused = yield* pool
+        .call({ threadId: thread, server: "auth", tool: "echo", args: { text: "hi" } })
+        .pipe(Effect.flip);
+      assert.equal(refused.reason._tag, "HttpError");
+      assert.includeMembers(metrics.lines, [
+        "mcp_upstream.call transport=http outcome=needs_sign_in",
+      ]);
       yield* pool.forgetThread(thread);
-    }).pipe(Effect.scoped),
+    }).pipe(Effect.provideService(FeatureMetrics.FeatureMetricSink, metrics.sink), Effect.scoped);
+  },
 );
 
 it.effect(
@@ -466,7 +466,6 @@ it.effect(
       const { pool, hits } = yield* setup({
         http: { "ha.lan:8123": [McpProtocol.v2025_11_25] },
         oauth: () => "onicode-token",
-        safeHttp: { dns: { "ha.lan": ["192.168.1.5"] } },
       });
       yield* pool.prime(
         thread,
@@ -525,51 +524,56 @@ it.effect("keeps a stale list usable, re-lists after the TTL and closes idle con
   }).pipe(Effect.scoped),
 );
 
-it.effect("a new prime or a policy change closes only connections whose config moved", () =>
-  Effect.gen(function* () {
-    const { pool, hits } = yield* setup({
-      http: {
-        "a.localhost": [McpProtocol.v2026_07_28],
-        "b.localhost": [McpProtocol.v2026_07_28],
-        "c.localhost": [McpProtocol.v2026_07_28],
-      },
-    });
-    let current: ReadonlyArray<ResolvedMcpServer> = [
-      http("a", "a.localhost"),
-      http("b", "b.localhost"),
-    ];
-    yield* pool.prime(
-      thread,
-      current,
-      "/work",
-      Effect.sync(() => current),
-    );
-    yield* pool.tools(thread, "a");
-    yield* pool.tools(thread, "b");
-    assert.equal(initializations(hits, "a.localhost"), 1);
+it.effect(
+  "a new prime, a policy or a thread change closes only connections whose config moved",
+  () =>
+    Effect.gen(function* () {
+      const { pool, hits } = yield* setup({
+        http: {
+          "a.localhost": [McpProtocol.v2026_07_28],
+          "b.localhost": [McpProtocol.v2026_07_28],
+          "c.localhost": [McpProtocol.v2026_07_28],
+        },
+      });
+      let current: ReadonlyArray<ResolvedMcpServer> = [
+        http("a", "a.localhost"),
+        http("b", "b.localhost"),
+      ];
+      yield* pool.prime(thread, current, "/work", { current: Effect.sync(() => current) });
+      yield* pool.tools(thread, "a");
+      yield* pool.tools(thread, "b");
+      assert.equal(initializations(hits, "a.localhost"), 1);
 
-    // A settings change that moves nothing keeps every connection.
-    yield* pool.policyChanged;
-    yield* pool.call({ threadId: thread, server: "a", tool: "echo", args: { text: "x" } });
-    assert.equal(initializations(hits, "a.localhost"), 1);
+      // A settings change that moves nothing keeps every connection.
+      yield* pool.policyChanged;
+      yield* pool.call({ threadId: thread, server: "a", tool: "echo", args: { text: "x" } });
+      assert.equal(initializations(hits, "a.localhost"), 1);
 
-    // `b` moves to another address; `a` stays.
-    current = [http("a", "a.localhost"), http("b", "c.localhost")];
-    yield* pool.policyChanged;
-    yield* pool.call({ threadId: thread, server: "b", tool: "echo", args: { text: "x" } });
-    yield* pool.call({ threadId: thread, server: "a", tool: "echo", args: { text: "x" } });
-    assert.equal(initializations(hits, "a.localhost"), 1);
-    assert.equal(initializations(hits, "c.localhost"), 1);
+      // `b` moves to another address; `a` stays.
+      current = [http("a", "a.localhost"), http("b", "c.localhost")];
+      yield* pool.policyChanged;
+      yield* pool.call({ threadId: thread, server: "b", tool: "echo", args: { text: "x" } });
+      yield* pool.call({ threadId: thread, server: "a", tool: "echo", args: { text: "x" } });
+      assert.equal(initializations(hits, "a.localhost"), 1);
+      assert.equal(initializations(hits, "c.localhost"), 1);
 
-    // A prime without `a` drops it from the thread.
-    yield* pool.prime(thread, [http("b", "c.localhost")], "/work");
-    assert.deepEqual(yield* pool.serversForThread(thread), ["b"]);
-    const refused = yield* pool.tools(thread, "a").pipe(Effect.flip);
-    assert.equal(refused.reason._tag, "TransportError");
-    assert.isUndefined(yield* pool.signInTarget(thread, "a"));
-    assert.equal((yield* pool.signInTarget(thread, "b"))?.name, "b");
-    yield* pool.forgetThread(thread);
-  }).pipe(Effect.scoped),
+      // The thread switching `a` off re-reads only this thread; an unknown thread reports so.
+      current = [http("b", "c.localhost")];
+      assert.isTrue(yield* pool.threadChanged(thread));
+      assert.deepEqual(yield* pool.serversForThread(thread), ["b"]);
+      assert.isFalse(yield* pool.threadChanged(ThreadId.make("thread:never-primed")));
+      current = [http("a", "a.localhost"), http("b", "c.localhost")];
+      yield* pool.threadChanged(thread);
+
+      // A prime without `a` drops it from the thread.
+      yield* pool.prime(thread, [http("b", "c.localhost")], "/work");
+      assert.deepEqual(yield* pool.serversForThread(thread), ["b"]);
+      const refused = yield* pool.tools(thread, "a").pipe(Effect.flip);
+      assert.equal(refused.reason._tag, "TransportError");
+      assert.isUndefined(yield* pool.signInTarget(thread, "a"));
+      assert.equal((yield* pool.signInTarget(thread, "b"))?.name, "b");
+      yield* pool.forgetThread(thread);
+    }).pipe(Effect.scoped),
 );
 
 it.effect("starts stdio servers in the thread's worktree and keeps at most 16 running", () =>
@@ -649,6 +653,85 @@ it.effect("a connection whose caller gave up while it opened still closes when i
   }).pipe(Effect.scoped),
 );
 
+it.effect("a thread whose session ended stays only while one of its execs runs", () =>
+  Effect.gen(function* () {
+    let running = true;
+    const { pool, typings, fs } = yield* setup({
+      http: { "kept.localhost": [McpProtocol.v2025_11_25] },
+      activeExec: (threadId) => threadId === thread && running,
+    });
+    const kept = [http("kept", "kept.localhost")];
+    yield* pool.prime(thread, kept, "/work", { session: "credential-1" });
+    yield* pool.tools(thread, "kept");
+    // A replacement session primed it under its own credential; the old one's end leaves it.
+    yield* pool.prime(thread, kept, "/work", { session: "credential-2" });
+    yield* pool.sessionEnded(thread, "credential-1");
+    // An exec ending while its session lasts leaves it too.
+    yield* pool.execEnded(thread);
+    assert.deepEqual(yield* pool.serversForThread(thread), ["kept"]);
+    // The session ends while a background exec runs: the exec keeps the connections.
+    yield* pool.sessionEnded(thread, "credential-2");
+    yield* pool.call({ threadId: thread, server: "kept", tool: "echo", args: { text: "x" } });
+    running = false;
+    yield* pool.execEnded(thread);
+    assert.deepEqual(yield* pool.serversForThread(thread), []);
+    assert.isFalse(yield* fs.exists(typings.dir(thread)));
+
+    // A thread with no exec goes with its session, whichever credential ends it.
+    yield* pool.prime(other, kept, "/work", { session: "credential-3" });
+    yield* pool.sessionEnded(other);
+    assert.deepEqual(yield* pool.serversForThread(other), []);
+    // A later prime brings it back.
+    yield* pool.prime(other, kept, "/work", { session: "credential-4" });
+    assert.deepEqual(yield* pool.serversForThread(other), ["kept"]);
+    yield* pool.forgetThread(other);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("threads on one config share a listing that is still in flight", () =>
+  Effect.gen(function* () {
+    const { pool, spawned, hold } = yield* setup({});
+    const starting = yield* makeHold;
+    hold.current = starting;
+    yield* pool.prime(thread, [stdioServer("shared")], "/work");
+    yield* Deferred.await(starting.arrived);
+    yield* pool.prime(other, [stdioServer("shared")], "/work");
+    // Runs until it waits, so it asks while the first listing is still starting its server.
+    const joining = yield* pool
+      .tools(other, "shared")
+      .pipe(Effect.forkChild({ startImmediately: true }));
+    hold.current = undefined;
+    yield* Deferred.succeed(starting.release, undefined);
+    yield* Fiber.join(joining);
+    yield* pool.tools(thread, "shared");
+    assert.equal(spawned.length, 1);
+    assert.equal((yield* pool.statusForThread(other))[0]?.status, "connected");
+    yield* pool.forgetThread(thread);
+    yield* pool.forgetThread(other);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a thread that joined a listing lists again when the listing's thread leaves", () =>
+  Effect.gen(function* () {
+    const { pool, spawned, hold } = yield* setup({});
+    const starting = yield* makeHold;
+    hold.current = starting;
+    yield* pool.prime(thread, [stdioServer("shared")], "/work");
+    yield* Deferred.await(starting.arrived);
+    yield* pool.prime(other, [stdioServer("shared")], "/work");
+    const joining = yield* pool
+      .tools(other, "shared")
+      .pipe(Effect.forkChild({ startImmediately: true }));
+    hold.current = undefined;
+    yield* pool.forgetThread(thread);
+    yield* Deferred.succeed(starting.release, undefined);
+    yield* Fiber.join(joining);
+    assert.equal(spawned.length, 2);
+    assert.equal((yield* pool.statusForThread(other))[0]?.status, "connected");
+    yield* pool.forgetThread(other);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("a forgotten thread's listings go with it", () =>
   Effect.gen(function* () {
     const { pool, hits } = yield* setup({ http: { "gone.localhost": [McpProtocol.v2025_11_25] } });
@@ -673,23 +756,28 @@ it.effect("falls back across stdio versions starting from 2025-11-25", () =>
   }).pipe(Effect.scoped),
 );
 
-it.effect("a call that is in flight keeps its connection until it finishes", () =>
-  Effect.gen(function* () {
-    const { pool, gate, entered, killed } = yield* setup({});
-    yield* pool.prime(thread, [stdioServer("slow")], "/work");
-    yield* pool.tools(thread, "slow");
-    const call = yield* pool
-      .call({ threadId: thread, server: "slow", tool: "wait", args: {} })
-      .pipe(Effect.forkChild);
-    yield* Deferred.await(entered);
-    yield* pool.serverChanged("slow");
-    assert.deepEqual(killed, []);
-    yield* Deferred.succeed(gate, undefined);
-    const result = yield* Fiber.join(call);
-    assert.deepEqual(result.content, [{ type: "text", text: "done" }]);
-    assert.deepEqual(killed, ["slow"]);
-    yield* pool.forgetThread(thread);
-  }).pipe(Effect.scoped),
+it.effect(
+  "a call that is in flight keeps its connection until it finishes, and is counted though its thread left",
+  () => {
+    const metrics = recordedMetrics();
+    return Effect.gen(function* () {
+      const { pool, gate, entered, killed } = yield* setup({});
+      yield* pool.prime(thread, [stdioServer("slow")], "/work");
+      yield* pool.tools(thread, "slow");
+      const call = yield* pool
+        .call({ threadId: thread, server: "slow", tool: "wait", args: {} })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(entered);
+      yield* pool.serverChanged("slow");
+      assert.deepEqual(killed, []);
+      yield* pool.forgetThread(thread);
+      yield* Deferred.succeed(gate, undefined);
+      const result = yield* Fiber.join(call);
+      assert.deepEqual(result.content, [{ type: "text", text: "done" }]);
+      assert.deepEqual(killed, ["slow"]);
+      assert.include(metrics.lines, "mcp_upstream.call transport=stdio outcome=ok");
+    }).pipe(Effect.provideService(FeatureMetrics.FeatureMetricSink, metrics.sink), Effect.scoped);
+  },
 );
 
 it.effect("shuts down while a listing still waits for its server to connect", () =>
@@ -706,4 +794,48 @@ it.effect("shuts down while a listing still waits for its server to connect", ()
     const exit = yield* Fiber.await(listing);
     assert.isTrue(Exit.isFailure(exit));
   }),
+);
+
+it.effect("only a change to MCP servers re-reads code mode's servers", () =>
+  Effect.gen(function* () {
+    const changes = yield* Queue.unbounded<typeof DEFAULT_SERVER_SETTINGS>();
+    const reread = yield* Queue.unbounded<void>();
+    const withServer = {
+      ...DEFAULT_SERVER_SETTINGS,
+      mcpServers: {
+        docs: {
+          enabled: true,
+          transport: { type: "http" as const, url: "https://docs.example.test/mcp", headers: [] },
+        },
+      },
+    };
+    yield* Layer.build(
+      UpstreamMcpPolicyWatch.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(ServerSettings.ServerSettingsService)({
+              getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+              subscribeChanges: Effect.succeed(Stream.fromQueue(changes)),
+            }),
+            Layer.mock(UpstreamMcpPool.UpstreamMcpPool)({
+              listed: () => new Map(),
+              policyChanged: Queue.offer(reread, undefined).pipe(Effect.asVoid),
+            }),
+          ),
+        ),
+      ),
+    );
+    yield* Queue.offerAll(changes, [
+      { ...DEFAULT_SERVER_SETTINGS, fastWorktreeCheckout: true },
+      withServer,
+      { ...withServer, fastWorktreeCheckout: true },
+      // The old Labs switch no longer matters.
+      { ...withServer, fastWorktreeCheckout: true, codeMode: false },
+      DEFAULT_SERVER_SETTINGS,
+    ]);
+    yield* Queue.take(reread);
+    yield* Queue.take(reread);
+    // Changes are handled in order, so the last one is in by now and nothing else is.
+    assert.strictEqual(yield* Queue.size(reread), 0);
+  }).pipe(Effect.scoped),
 );

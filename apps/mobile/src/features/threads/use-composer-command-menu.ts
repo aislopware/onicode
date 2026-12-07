@@ -5,8 +5,10 @@ import type {
   EnvironmentId,
   ProjectId,
   ServerProvider,
+  ServerSettings,
   ThreadId,
   ThreadPullRequestLink,
+  ThreadToolOverrides,
 } from "@onicode/contracts";
 import {
   type ComposerEnvironmentCandidate,
@@ -57,6 +59,7 @@ import {
   isProviderSkillUserInvocable,
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
+  withoutDisabledSkills,
 } from "@onicode/client-runtime/providerSkills";
 import {
   formatComposerModelMention,
@@ -158,6 +161,8 @@ export function buildComposerSlashCommandItems(
     /** The server starts fresh sessions here, so the provider's `/clear` stays hidden even without Onicode's. */
     readonly freshSessionSupported?: boolean;
     readonly offersSideChat?: boolean;
+    /** `/instructions` opens the instructions page for the thread's project. */
+    readonly offersInstructions?: boolean;
     /** Onicode's `/context` and `/mcp` views replace the provider's text output. */
     readonly providerSessionViews?: ReadonlyArray<ProviderSessionView>;
     readonly selectedProviderStatus: Pick<ServerProvider, "driver" | "slashCommands"> | null;
@@ -202,6 +207,15 @@ export function buildComposerSlashCommandItems(
       command: "clear",
       label: "/clear",
       description: resolve(msg("Start a fresh session")),
+    });
+  }
+  if (input.offersInstructions && "instructions".includes(query)) {
+    items.push({
+      id: "cmd:instructions",
+      type: "slash-command",
+      command: "instructions",
+      label: "/instructions",
+      description: resolve(msg("Edit the instructions agents get")),
     });
   }
   const sessionViews = input.providerSessionViews ?? [];
@@ -327,6 +341,8 @@ export function useComposerCommandMenu({
   offersSideChat = false,
   providerSessionViews = NO_PROVIDER_SESSION_VIEWS,
   onProviderSessionView,
+  onOpenInstructions,
+  skillSwitches,
 }: {
   readonly draftMessage: string;
   readonly ownerKey: string | null;
@@ -358,6 +374,14 @@ export function useComposerCommandMenu({
   readonly offersSideChat?: boolean;
   readonly providerSessionViews?: ReadonlyArray<ProviderSessionView>;
   readonly onProviderSessionView?: (view: ProviderSessionView) => void;
+  /** `/instructions` opens them; absent where this app cannot edit them. */
+  readonly onOpenInstructions?: () => void;
+  /** The skill switches where the thread runs; a switched-off skill is not offered. */
+  readonly skillSwitches?: {
+    readonly settings: Pick<ServerSettings, "disabledSkills" | "projectSettingsOverrides">;
+    readonly projectId: ProjectId | null;
+    readonly toolOverrides?: ThreadToolOverrides | undefined;
+  };
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -377,9 +401,13 @@ export function useComposerCommandMenu({
   const setSelection = (next: ComposerEditorSelection) =>
     setLocalSelection({ ownerKey, start: next.start, end: next.end });
 
-  const skills = selectedProviderStatus
+  const providerSkills = selectedProviderStatus
     ? resolveProviderSkillsForCwd(selectedProviderStatus, projectCwd)
     : [];
+  const skills =
+    skillSwitches === undefined
+      ? providerSkills
+      : withoutDisabledSkills(providerSkills, skillSwitches.settings, skillSwitches);
   const selectedProviderInstanceId = selectedProviderStatus?.instanceId;
   const refreshWorkspaceSnapshot = useAtomRefresh(
     environmentId && projectCwd && selectedProviderInstanceId
@@ -497,6 +525,7 @@ export function useComposerCommandMenu({
           offersFreshSession: onFreshSession !== undefined,
           freshSessionSupported,
           offersSideChat,
+          offersInstructions: onOpenInstructions !== undefined,
           providerSessionViews: onProviderSessionView ? providerSessionViews : undefined,
           selectedProviderStatus: selectedProviderStatus
             ? {
@@ -789,6 +818,10 @@ export function useComposerCommandMenu({
     }
     if (item.type === "slash-command" && item.command === "clear" && onFreshSession) {
       clearTriggerThen(onFreshSession);
+      return;
+    }
+    if (item.type === "slash-command" && item.command === "instructions" && onOpenInstructions) {
+      clearTriggerThen(onOpenInstructions);
       return;
     }
     if (

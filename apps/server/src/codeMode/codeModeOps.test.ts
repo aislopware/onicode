@@ -1,16 +1,19 @@
 import { describe, expect, it } from "@effect/vitest";
 import { ONICODE_MCP_TOOL_NAMES } from "@onicode/shared/oniMcpToolPresentation";
+import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
+import { McpSchema } from "effect/ai";
 
-import { CODE_MODE_COVERED_TOOLS, CODE_MODE_OP_CATALOGUE } from "./codeModeCatalogue.ts";
+import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+
+import { CODE_MODE_COVERED_TOOLS } from "./codeModeCatalogue.ts";
+import { CODE_MODE_OP_SHIMS } from "./codeModeOpShims.ts";
 import {
   CODE_MODE_BUILT_IN_TOOLS,
   CODE_MODE_NOT_IN_CODE_MODE,
   CODE_MODE_OP_ROW_METAS,
   CODE_MODE_OP_ROWS,
 } from "./codeModeOps.ts";
-import type { TaintClass } from "./taint.ts";
-import { BROWSER_OPS } from "./ui/browserSurface.ts";
 
 const fieldsOf = (schema: Schema.Top) =>
   (schema as Schema.Top & { readonly fields?: Readonly<Record<string, Schema.Top>> }).fields ?? {};
@@ -54,6 +57,7 @@ const FIXED_ROW_ARGS: Readonly<Record<string, Record<string, unknown>>> = {
   "oni.mcpServers.remove": { name: "server-1" },
   "oni.preview.snapshot": {},
   "oni.preview.saveSnapshot": {},
+  "oni.plugins.rescan": {},
 };
 
 describe("code mode op rows", () => {
@@ -68,7 +72,16 @@ describe("code mode op rows", () => {
   it("names each op once and each tool from the built-in toolkits", () => {
     const names = CODE_MODE_OP_ROWS.map((row) => row.op);
     expect(new Set(names).size).toBe(names.length);
-    for (const row of CODE_MODE_OP_ROWS) expect(CODE_MODE_BUILT_IN_TOOLS[row.tool]).toBeDefined();
+    for (const row of CODE_MODE_OP_ROWS) {
+      expect(CODE_MODE_BUILT_IN_TOOLS[row.tool]).toBeDefined();
+      // Direct calls need presentation, result capture and permission rules too.
+      expect(ONICODE_MCP_TOOL_NAMES.has(row.tool), row.tool).toBe(true);
+      // No thread's script could ever call it.
+      const annotations = CODE_MODE_BUILT_IN_TOOLS[row.tool]!.annotations;
+      expect(Context.getOrUndefined(annotations, McpSchema.EnabledWhen), row.op).not.toBe(
+        McpInvocationContext.linkedCallersOnly,
+      );
+    }
   });
 
   it.each([
@@ -82,6 +95,8 @@ describe("code mode op rows", () => {
     ["oni.threads.send", "write"],
     ["oni.html.preview", "read"],
     ["oni.html.render", "write"],
+    ["oni.plugins.list", "read"],
+    ["oni.plugins.rescan", "write"],
   ])("%s is a %s", (op, access) => {
     expect(CODE_MODE_OP_ROWS.find((row) => row.op === op)?.access).toBe(access);
   });
@@ -108,17 +123,11 @@ describe("code mode op rows", () => {
     }
   });
 
-  it.each([["oni.theme.read", "guide"]])(
-    "%s types its result without %s, the direct call's guidance",
-    (op, key) => {
-      const row = CODE_MODE_OP_ROWS.find((entry) => entry.op === op)!;
-      expect(row.omitResult).toEqual([key]);
-      expect(jsonKeysOf(CODE_MODE_BUILT_IN_TOOLS[row.tool]!.successSchema as Schema.Top)).toContain(
-        key,
-      );
-      expect(jsonKeysOf(row.docsResultSchema)).not.toContain(key);
-    },
-  );
+  it("oni.theme.read returns the restyling guide, which no other path gives an agent", () => {
+    const row = CODE_MODE_OP_ROWS.find((entry) => entry.op === "oni.theme.read")!;
+    expect(row.omitResult).toBeUndefined();
+    expect(jsonKeysOf(row.docsResultSchema)).toContain("guide");
+  });
 
   it("keeps every field that writes out of the read side of oni_thread_configure", () => {
     const row = CODE_MODE_OP_ROWS.find((entry) => entry.op === "oni.threads.configuration")!;
@@ -140,114 +149,28 @@ describe("code mode op rows", () => {
       }
     }
   });
+});
 
-  it("every op states its taint, and the sources and sinks are exactly these", () => {
-    const classOf = (taint: TaintClass) =>
-      CODE_MODE_OP_CATALOGUE.filter((meta) => meta.taint === taint).map((meta) => meta.op);
-    // Closure: a new op cannot fall out of the rule by leaving its class out.
-    for (const meta of CODE_MODE_OP_CATALOGUE) {
-      expect(["source", "sink", "both", "none"], meta.op).toContain(meta.taint);
-    }
-    const rows = (taint: TaintClass) =>
-      CODE_MODE_OP_ROW_METAS.filter((meta) => meta.taint === taint)
-        .map((meta) => meta.op)
-        .toSorted();
-    expect(rows("source")).toEqual([
-      "oni.ci.logs",
-      "oni.issues.list",
-      "oni.issues.listLinked",
-      "oni.issues.read",
-      "oni.pendingRequests.list",
-      "oni.pendingRequests.read",
-      "oni.pullRequests.list",
-      "oni.pullRequests.listLinked",
-      "oni.pullRequests.read",
-      "oni.tasks.acknowledge",
-      "oni.tasks.status",
-      "oni.threads.read",
-      "oni.threads.readAndAcknowledge",
-      "oni.threads.search",
-      "oni.threads.wait",
+describe("code mode op shims", () => {
+  it("pass { signal } as call options, in the options or after them, never in the input", () => {
+    const sent: Array<readonly [string, unknown, unknown]> = [];
+    const call = (op: string, input: unknown, options: unknown) => sent.push([op, input, options]);
+    const shim = (op: string) =>
+      (
+        new Function(`return ${CODE_MODE_OP_SHIMS[op]}`)() as (
+          c: typeof call,
+        ) => (...args: Array<unknown>) => unknown
+      )(call);
+    const signal = new AbortController().signal;
+    shim("oni.exec.wait")("exec-1", { timeoutMs: 5_000, signal });
+    shim("oni.exec.calls")("exec-1", { limit: 2 }, { signal });
+    shim("oni.exec.status")("exec-1", { signal });
+    shim("oni.exec.callResult")("exec-1", 3, { signal });
+    expect(sent).toEqual([
+      ["oni.exec.wait", { timeoutMs: 5_000, execId: "exec-1" }, { signal }],
+      ["oni.exec.calls", { limit: 2, execId: "exec-1" }, { signal }],
+      ["oni.exec.status", { execId: "exec-1" }, { signal }],
+      ["oni.exec.callResult", { seq: 3, execId: "exec-1" }, { signal }],
     ]);
-    expect(rows("sink")).toEqual([
-      "oni.issues.comment",
-      "oni.issues.create",
-      "oni.issues.setState",
-      "oni.pendingRequests.respond",
-      "oni.pullRequests.create",
-      "oni.pullRequests.merge",
-      "oni.pullRequests.respond",
-      "oni.pullRequests.review",
-      "oni.pullRequests.update",
-      "oni.queue.edit",
-      "oni.schedules.create",
-      "oni.schedules.update",
-      "oni.tasks.delegate",
-      "oni.threads.createMany",
-      "oni.threads.launch",
-      "oni.threads.send",
-      "oni.threads.sendAttachments",
-      "oni.workflows.submitOutput",
-    ]);
-    expect(rows("both")).toEqual([]);
-    // A sink always writes, so the plan and approval rows already see it.
-    for (const meta of CODE_MODE_OP_ROW_METAS.filter((row) => row.taint === "sink")) {
-      expect(meta.access, meta.op).toBe("write");
-    }
-    // Preview shows the user's own dev servers; a device, the user's own app under test.
-    const sources = [...classOf("source"), ...classOf("both")];
-    for (const op of sources) {
-      expect(op.startsWith("oni.preview.") || op.startsWith("device."), op).toBe(false);
-    }
-    // Page content is third party's: every browser op that returns some is a source.
-    expect(
-      BROWSER_OPS.filter((op) => op.taint !== "source" && op.taint !== "both")
-        .map((op) => op.op)
-        .toSorted(),
-    ).toEqual([
-      "browser.newPage",
-      "browser.page.close",
-      "browser.page.keyboard.down",
-      "browser.page.keyboard.press",
-      "browser.page.keyboard.type",
-      "browser.page.keyboard.up",
-      "browser.page.setDialogPolicy",
-    ]);
-    // A UI write is a sink where its arguments carry the script's data into a page, app or device.
-    const uiSinks = CODE_MODE_OP_CATALOGUE.filter(
-      (meta) => (meta.taint === "sink" || meta.taint === "both") && !meta.op.startsWith("oni."),
-    );
-    for (const meta of uiSinks) expect(meta.sinkArgs, meta.op).toBeDefined();
-    const sinkNames = uiSinks.map((meta) => meta.op);
-    for (const op of [
-      "browser.newPage",
-      "browser.page.goto",
-      "browser.page.setDialogPolicy",
-      "browser.page.keyboard.type",
-      "browser.locator.fill",
-      "browser.locator.setInputFiles",
-      "browser.obu.evaluate",
-      "browser.obu.setState",
-      "device.locator.fill",
-      "device.command.clipboardWrite",
-      "device.command.deepLink",
-      "computer.locator.fill",
-      "computer.app.press",
-    ]) {
-      expect(sinkNames, op).toContain(op);
-    }
-    for (const op of [
-      "browser.locator.click",
-      "browser.page.reload",
-      "device.locator.click",
-      "computer.locator.click",
-      "computer.app.launch",
-    ]) {
-      expect(sinkNames, op).not.toContain(op);
-    }
-    // What the front window shows can be anyone's: desktop reads are sources.
-    for (const op of ["computer.locator.textContent", "computer.window.title"]) {
-      expect(sources, op).toContain(op);
-    }
   });
 });

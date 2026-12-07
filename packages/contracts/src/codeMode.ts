@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { NonNegativeInt, PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { MemorySavedRef } from "./memory.ts";
 
 export const ExecId = TrimmedNonEmptyString.pipe(Schema.brand("ExecId"));
 export type ExecId = typeof ExecId.Type;
@@ -21,13 +22,17 @@ export type OniErrorCode = typeof OniErrorCode.Type;
 
 /**
  * The reasons this server knows. Producers type against it; the wire field is a plain string,
- * so a newer server's reason never breaks an older client or peer.
+ * so a newer server's reason never breaks an older client or peer. Literals are never removed:
+ * old records and peers still carry the ones scripts on Bun no longer produce (manifest, grant,
+ * taint, fetch, package, memory and CPU caps, breakers, saved state).
  */
 export const OniErrorReason = Schema.Literals([
   // permission_denied
   "approval_required",
+  "declined",
   "direct_only",
   "op_not_in_manifest",
+  /** The op exists but this thread does not offer it. */
   "hidden_in_thread",
   "read_only_step",
   "plan_write_unapproved",
@@ -44,6 +49,7 @@ export const OniErrorReason = Schema.Literals([
   "fetch_scheme",
   "fetch_own_server",
   // invalid_arguments
+  /** The script does not parse; the line and column are in `data`. */
   "compile_error",
   "type_error",
   "manifest_rejected",
@@ -67,7 +73,9 @@ export const OniErrorReason = Schema.Literals([
   "app_not_launched",
   "scheduled_exec_running",
   // unavailable
+  /** The run outlived its deadline and its process tree was killed. */
   "exec_deadline",
+  /** The user or the agent stopped the run and its process tree was killed. */
   "stopped",
   "memory_queue_timeout",
   "peer_too_old",
@@ -83,8 +91,11 @@ export const OniErrorReason = Schema.Literals([
   "sign_in_required",
   "upstream_timeout",
   "upstream_unreachable",
+  /** Every background slot of the thread or environment is taken. */
   "background_full",
   "package_unavailable",
+  /** No script runtime: install failed (`data.detail`) or the platform has none (`data.platform`). */
+  "runtime_unavailable",
   // result_too_large
   "spilled",
   "image_too_large",
@@ -95,9 +106,13 @@ export const OniErrorReason = Schema.Literals([
   // upstream_error
   "unsupported_input_request",
   // internal
+  "io_failed",
   "manifest_mismatch",
+  /** The script's process exited without a result. */
   "worker_crashed",
   "script_threw",
+  /** The script ended its process with a nonzero code. */
+  "script_exited",
   // UI surfaces, browser (3.2): locator engine and obu data mode
   "LOCATOR_NOT_FOUND",
   "LOCATOR_AMBIGUOUS",
@@ -198,11 +213,12 @@ export type CodeModePackage = typeof CodeModePackage.Type;
 
 export const CodeModeCard = Schema.Struct({
   script: Schema.String,
-  manifest: Schema.Array(CodeModeCardEntry),
+  /** Not read any more; servers still send `[]` because released clients require it. */
+  manifest: Schema.optional(Schema.Array(CodeModeCardEntry)),
   manifestTruncated: Schema.optional(Schema.Boolean),
   /** Runs past this turn; the prompt says so for older clients. */
   background: Schema.optional(Schema.Literal(true)),
-  /** Saved values and declarations the script reads from earlier execs. */
+  /** Saved values and declarations the script read from earlier execs; no longer produced. */
   hydrated: Schema.optional(
     Schema.Struct({
       from: Schema.optional(ExecId),
@@ -222,7 +238,7 @@ export const CodeModeCard = Schema.Struct({
 });
 export type CodeModeCard = typeof CodeModeCard.Type;
 
-/** What a thread's scripts saved, for Thread details. */
+/** What a thread's scripts saved. Served empty now that scripts keep no state; old clients read it. */
 export const ThreadScriptState = Schema.Struct({
   values: Schema.Array(
     Schema.Struct({
@@ -251,17 +267,9 @@ export const RUN_CODE_TOOL_NAME = "run_code";
 /** Flat, so Gemini accepts the schema. */
 export const RunCodeInput = Schema.Struct({
   code: Schema.String.annotate({ description: "The TypeScript to run." }),
-  // On the optional wrapper: an annotation on the branded `ExecId` never reaches the JSON schema.
   background: Schema.optional(Schema.Boolean).annotate({
     description:
-      "Return at once and run on; the result arrives as a new message when the script ends.",
-  }),
-  from: Schema.optional(ExecId).annotate({
-    description:
-      "An exec id (`exec-…`) from an earlier result: start from the values that script saved. Leave it out to use the newest saved values.",
-  }),
-  fresh: Schema.optional(Schema.Boolean).annotate({
-    description: "Start with no saved values or declarations.",
+      "Answer `[running · <execId> · background]` at once and run on; the result arrives as a new message when the script ends.",
   }),
 });
 export type RunCodeInput = typeof RunCodeInput.Type;
@@ -322,6 +330,18 @@ export type RunCodeState = typeof RunCodeState.Type;
 export const RunCodeWaitingOn = Schema.Struct({ server: Schema.String, tool: Schema.String });
 export type RunCodeWaitingOn = typeof RunCodeWaitingOn.Type;
 
+/**
+ * The MCP App of the script's last call to an app tool, with that call's arguments and result for
+ * the app view. `oniMcpApp` is an `McpAppReference`, under the key a direct call's item output
+ * uses, which the projection's inline-output match finds.
+ */
+export const RunCodeMcpApp = Schema.Struct({
+  oniMcpApp: Schema.Unknown,
+  arguments: Schema.optional(Schema.Unknown),
+  result: Schema.optional(Schema.Unknown),
+});
+export type RunCodeMcpApp = typeof RunCodeMcpApp.Type;
+
 export const RunCodeEnvelope = Schema.Struct({
   ok: Schema.Boolean,
   execId: ExecId,
@@ -334,14 +354,113 @@ export const RunCodeEnvelope = Schema.Struct({
   detached: Schema.optional(Schema.Literal(true)),
   /** With `detached`: the script waits for the user's answer to this server's question. */
   waitingOn: Schema.optional(RunCodeWaitingOn),
+  /** With `detached`: the script has not started; its approval card is still unanswered. */
+  awaitingApproval: Schema.optional(Schema.Literal(true)),
   /** Set for a background launch. */
   status: Schema.optional(Schema.Literals(["running", "queued"])),
+  /** No longer produced: each script is a fresh process. Kept so old records decode. */
   state: Schema.optional(RunCodeState),
+  /** No longer produced. Kept so old records decode. */
   packages: Schema.optional(
     Schema.Array(Schema.Struct({ name: Schema.String, version: Schema.String })),
   ),
+  /** Memory notes the script saved or changed, for the transcript's Undo. */
+  memory: Schema.optional(Schema.Array(MemorySavedRef)),
+  /** The script returned a value: it ends the text before the note lines, raw if a string. */
+  returned: Schema.optional(Schema.Literal(true)),
+  mcpApp: Schema.optional(RunCodeMcpApp),
 });
 export type RunCodeEnvelope = typeof RunCodeEnvelope.Type;
+
+/**
+ * Where a `run_code` result carries its encoded envelope, beside the plain text the model reads.
+ * Turn items keep a copy without `text`, which their content blocks already hold.
+ */
+export const RUN_CODE_META_KEY = "io.onicode/runCode";
+
+/** Header statuses of a script that ran, or still runs, without failing. */
+const RUN_CODE_OK_STATUSES: ReadonlySet<string> = new Set(["ok", "running", "queued"]);
+const RUN_CODE_HEADER = /^\[([^\]\n]{1,512})\](?:\n|$)/;
+const RUN_CODE_DURATION = /^(\d+(?:\.\d+)?) s$/;
+const RUN_CODE_WAITING_ON = "waiting on ";
+/** The header flag of a detach whose script still waits for the user to approve it. */
+export const RUN_CODE_AWAITING_APPROVAL_FLAG = "waiting on approval";
+
+export interface RunCodeHeader {
+  /** `ok`, `running`, `queued`, or how it failed: `exit 1`, `timed out`, `stopped`, `error`… */
+  readonly status: string;
+  readonly durationMs?: number | undefined;
+  readonly execId: ExecId;
+  /** `background`, `detached`, `waiting on <server>.<tool>`, `waiting on approval`. */
+  readonly flags?: ReadonlyArray<string> | undefined;
+}
+
+/** The first line of a `run_code` result: `[ok · 0.14 s · exec-… · detached]`. */
+export const formatRunCodeHeader = (header: RunCodeHeader): string =>
+  `[${[
+    header.status,
+    ...(header.durationMs === undefined
+      ? []
+      : [`${(Math.max(0, header.durationMs) / 1000).toFixed(2)} s`]),
+    header.execId,
+    ...(header.flags ?? []),
+  ].join(" · ")}]`;
+
+/** The short lines after a result's value or error: `Images: …`, `Memory saved: …`, a spill. */
+export const RUN_CODE_NOTE_LINE = /^(?:Images|Memory saved|Spilled reply(?: \([^)\n]*\))?): /;
+
+export const waitingOnFlag = (waitingOn: RunCodeWaitingOn) =>
+  `${RUN_CODE_WAITING_ON}${waitingOn.server}.${waitingOn.tool}`;
+
+/** The header at the start of a `run_code` result's text, when it has one. */
+export const parseRunCodeHeader = (text: string): RunCodeHeader | undefined => {
+  const match = RUN_CODE_HEADER.exec(text);
+  if (match === null) return undefined;
+  const parts = match[1]!.split(" · ");
+  const at = parts.findIndex((part) => part.startsWith("exec-") && part.trim() === part);
+  if (at < 1 || at > 2) return undefined;
+  const duration = at === 2 ? RUN_CODE_DURATION.exec(parts[1]!) : undefined;
+  if (duration === null) return undefined;
+  const flags = parts.slice(at + 1);
+  return {
+    status: parts[0]!,
+    ...(duration === undefined ? {} : { durationMs: Math.round(Number(duration[1]) * 1000) }),
+    execId: ExecId.make(parts[at]!),
+    ...(flags.length === 0 ? {} : { flags }),
+  };
+};
+
+/**
+ * What a client can rebuild of the envelope from the text alone, where a provider kept no
+ * `_meta`: enough to show the result, whether it failed, and which exec it was.
+ */
+export const runCodeEnvelopeFromText = (text: string): RunCodeEnvelope | undefined => {
+  const header = parseRunCodeHeader(text);
+  if (header === undefined) return undefined;
+  const flags = header.flags ?? [];
+  const waiting = flags.find(
+    (flag) => flag.startsWith(RUN_CODE_WAITING_ON) && flag !== RUN_CODE_AWAITING_APPROVAL_FLAG,
+  );
+  const dot = waiting?.indexOf(".", RUN_CODE_WAITING_ON.length) ?? -1;
+  return {
+    ok: RUN_CODE_OK_STATUSES.has(header.status),
+    execId: header.execId,
+    text,
+    ...(flags.includes("background") && (header.status === "running" || header.status === "queued")
+      ? { status: header.status }
+      : {}),
+    ...(flags.includes("detached") ? { detached: true as const } : {}),
+    ...(flags.includes(RUN_CODE_AWAITING_APPROVAL_FLAG) ? { awaitingApproval: true as const } : {}),
+    ...(waiting === undefined || dot === -1
+      ? {}
+      : {
+          waitingOn: {
+            server: waiting.slice(RUN_CODE_WAITING_ON.length, dot),
+            tool: waiting.slice(dot + 1),
+          },
+        }),
+  };
+};
 
 export const ExecStatusKind = Schema.Literals([
   "queued",

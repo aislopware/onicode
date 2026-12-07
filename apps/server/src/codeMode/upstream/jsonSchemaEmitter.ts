@@ -9,17 +9,22 @@ const MAX_DESCRIPTION_CHARS = 512;
 const MAX_DEPTH = 12;
 /** Schema nodes one type may visit; a huge schema degrades to `unknown` rather than a huge file. */
 const NODE_BUDGET = 4_000;
+/** Characters one type may take: few nodes can still spell a huge type through shared `$ref`s. */
+const MAX_TYPE_CHARS = 8_000;
 const MAX_UNION_MEMBERS = 200;
 
-// Bidi controls, zero-width marks and Unicode tag characters can hide text from a reader while the
-// model still reads it; C0/C1 controls other than tab and newline break the comment.
+// Bidi controls, zero-width marks, fillers, variation selectors and Unicode tag characters can hide
+// text from a reader while the model still reads it; C0/C1 controls other than tab and newline
+// break the comment.
 const HIDDEN_CHARACTERS =
-  /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\u{e0000}-\u{e007f}]/gu;
+  /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\u3164\ufe00-\ufe0f\ufeff\uffa0\u{e0000}-\u{e007f}\u{e0100}-\u{e01ef}]/gu;
 
-// The hidden set (tag characters as their surrogate pairs) plus U+2028/U+2029, which end a
-// line inside a `//` comment.
+const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
+
+// The hidden set (tag characters and supplementary variation selectors as their surrogate pairs)
+// plus U+2028/U+2029, which end a line inside a `//` comment.
 const LITERAL_ESCAPES =
-  /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]|\udb40[\udc00-\udc7f]/g;
+  /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u180e\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\u2066-\u2069\u3164\ufe00-\ufe0f\ufeff\uffa0]|\udb40[\udc00-\udc7f\udd00-\uddef]/g;
 
 const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
@@ -40,11 +45,14 @@ export const quote = (text: string): string =>
 
 /** Text safe inside a `/** … *\/` comment: no hidden characters, no comment end, at most `max` characters. */
 export const sanitizeDescription = (text: string, max = MAX_DESCRIPTION_CHARS): string => {
-  const visible = text
-    .replace(/\r\n?|[\u2028\u2029]/g, "\n")
-    .replace(HIDDEN_CHARACTERS, "")
-    .replaceAll("*/", "* /")
-    .trim();
+  // Lone surrogates go first: removing a character between two halves would otherwise join
+  // them into a hidden one. Removal repeats until nothing changes, as it can join `*` and `/`.
+  let visible = text.replace(LONE_SURROGATE, "").replace(/\r\n?|[\u2028\u2029]/g, "\n");
+  for (let previous = ""; previous !== visible;) {
+    previous = visible;
+    visible = visible.replace(HIDDEN_CHARACTERS, "").replaceAll("*/", "* /");
+  }
+  visible = visible.trim();
   const characters = Array.from(visible);
   if (characters.length <= max) return visible;
   return `${characters
@@ -80,7 +88,7 @@ const decodePointerSegment = (segment: string) =>
   decodeURIComponent(segment).replaceAll("~1", "/").replaceAll("~0", "~");
 
 /** A local `$ref` (`#`, `#/$defs/X`, `#/definitions/X`, any JSON pointer into the root). */
-const resolveRef = (root: unknown, ref: string): unknown => {
+export const resolveRef = (root: unknown, ref: string): unknown => {
   if (ref === "#") return root;
   if (!ref.startsWith("#/")) return undefined;
   let node: unknown = root;
@@ -154,14 +162,22 @@ const hasTopLevelOperator = (type: string): boolean => {
   return false;
 };
 
-const TYPE_NAMES = new Set(["string", "number", "integer", "boolean", "null", "array", "object"]);
+export const JSON_TYPE_NAMES: ReadonlySet<unknown> = new Set([
+  "string",
+  "number",
+  "integer",
+  "boolean",
+  "null",
+  "array",
+  "object",
+]);
 
 const typesOf = (schema: JsonObject): ReadonlyArray<string> | undefined => {
   const declared = schema.type;
-  if (typeof declared === "string") return TYPE_NAMES.has(declared) ? [declared] : [];
+  if (typeof declared === "string") return JSON_TYPE_NAMES.has(declared) ? [declared] : [];
   if (Array.isArray(declared)) {
     return declared.filter(
-      (name): name is string => typeof name === "string" && TYPE_NAMES.has(name),
+      (name): name is string => typeof name === "string" && JSON_TYPE_NAMES.has(name),
     );
   }
   return undefined;
@@ -170,6 +186,11 @@ const typesOf = (schema: JsonObject): ReadonlyArray<string> | undefined => {
 const indentOf = (depth: number) => "  ".repeat(depth);
 
 const emitNode = (schema: unknown, context: Context, depth: number): string => {
+  const type = emitNodeUncapped(schema, context, depth);
+  return type.length > MAX_TYPE_CHARS ? "unknown" : type;
+};
+
+const emitNodeUncapped = (schema: unknown, context: Context, depth: number): string => {
   if (schema === true || schema === undefined) return "unknown";
   if (schema === false) return "never";
   if (!isObject(schema)) return "unknown";
@@ -212,6 +233,7 @@ const emitNode = (schema: unknown, context: Context, depth: number): string => {
 const emitBase = (schema: JsonObject, context: Context, depth: number): string | undefined => {
   if (Object.hasOwn(schema, "const")) return literal(schema.const) ?? "unknown";
   if (Array.isArray(schema.enum)) {
+    if (schema.enum.length > MAX_UNION_MEMBERS) return "unknown";
     const members = schema.enum.map(literal);
     if (members.some((member) => member === undefined)) return "unknown";
     const known = members as ReadonlyArray<string>;
@@ -288,18 +310,23 @@ const emitObject = (schema: JsonObject, context: Context, depth: number): string
     // A map (`additionalProperties: <schema>`) types its values; bare `type: "object"` is any object.
     if (isObject(extra))
       return `{ readonly [key: string]: ${emitNode(extra, context, depth + 1)} }`;
-    const free = !isObject(schema.properties) && extra !== false;
+    const free = extra === true || (!isObject(schema.properties) && extra !== false);
     // `{}` would accept any argument object; `never` values make every key an error.
     return `{ readonly [key: string]: ${free ? "unknown" : "never"} }`;
   }
   const inner = indentOf(depth + 1);
-  const lines = names.map((name) => {
+  const lines: Array<string> = [];
+  let size = 0;
+  for (const name of names) {
     const property = properties[name];
     const optional = required.has(name) ? "" : "?";
     const doc = isObject(property) ? docComment(property.description, inner) : "";
     const type = emitNode(property, context, depth + 1);
-    return `${doc}${inner}${prefix}${propertyKey(name)}${optional}: ${type};\n`;
-  });
+    const line = `${doc}${inner}${prefix}${propertyKey(name)}${optional}: ${type};\n`;
+    size += line.length;
+    if (size > MAX_TYPE_CHARS) return "unknown";
+    lines.push(line);
+  }
   const body = `{\n${lines.join("")}${indentOf(depth)}}`;
   return input ? body : `${body} & { [key: string]: any }`;
 };

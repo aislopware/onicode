@@ -172,6 +172,56 @@ const record = (
     }),
   );
 
+/** A Stop that reached the run before its provider stopped. */
+const requestStop = (
+  threadId: ThreadId,
+  run: { readonly id: RunId; readonly rootNodeId: NodeId | null },
+) =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    assert.isNotNull(run.rootNodeId);
+    yield* projections.apply({
+      id: EventId.make(`event:${threadId}:stop`),
+      type: "turn-item.updated",
+      threadId,
+      runId: run.id,
+      occurredAt: now,
+      payload: {
+        id: TurnItemId.make(`interrupt:${run.id}`),
+        threadId,
+        runId: run.id,
+        nodeId: run.rootNodeId,
+        providerThreadId: ProviderThreadId.make(`provider-thread:${threadId}`),
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 100,
+        status: "completed",
+        title: "Interrupt requested",
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+        type: "run_interrupt_request",
+        message: "Stopped",
+      },
+    });
+  });
+
+const endRun = (threadId: ThreadId, run: { readonly id: RunId }) =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const { runs } = yield* projections.getThreadRecords(threadId, ["runs"]);
+    yield* projections.apply({
+      id: EventId.make(`event:${threadId}:ended`),
+      type: "run.updated",
+      threadId,
+      runId: run.id,
+      occurredAt: yield* DateTime.now,
+      payload: { ...runs.find((candidate) => candidate.id === run.id)!, status: "completed" },
+    });
+  });
+
 const execItem = (threadId: ThreadId, execId: string) =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -282,48 +332,13 @@ it.effect.each([
   ["the run ended", "ended"],
 ] as const)("a new exec item is refused once %s; existing items still end", ([, closed]) =>
   Effect.gen(function* () {
-    const projections = yield* ProjectionStore.ProjectionStoreV2;
     const threadId = ThreadId.make(`thread:code-exec-late-${closed}`);
     const run = yield* threadWithRun(threadId);
     yield* record(threadId, run, "exec-13", 1, "running");
-    const now = yield* DateTime.now;
     if (closed === "stop") {
-      assert.isNotNull(run.rootNodeId);
-      yield* projections.apply({
-        id: EventId.make(`event:${threadId}:stop`),
-        type: "turn-item.updated",
-        threadId,
-        runId: run.id,
-        occurredAt: now,
-        payload: {
-          id: TurnItemId.make(`interrupt:${run.id}`),
-          threadId,
-          runId: run.id,
-          nodeId: run.rootNodeId,
-          providerThreadId: ProviderThreadId.make(`provider-thread:${threadId}`),
-          providerTurnId: null,
-          nativeItemRef: null,
-          parentItemId: null,
-          ordinal: 100,
-          status: "completed",
-          title: "Interrupt requested",
-          startedAt: now,
-          completedAt: now,
-          updatedAt: now,
-          type: "run_interrupt_request",
-          message: "Stopped",
-        },
-      });
+      yield* requestStop(threadId, run);
     } else {
-      const { runs } = yield* projections.getThreadRecords(threadId, ["runs"]);
-      yield* projections.apply({
-        id: EventId.make(`event:${threadId}:ended`),
-        type: "run.updated",
-        threadId,
-        runId: run.id,
-        occurredAt: now,
-        payload: { ...runs.find((candidate) => candidate.id === run.id)!, status: "completed" },
-      });
+      yield* endRun(threadId, run);
     }
     // A launch admitted before the Stop committed records its item after it.
     const refused = yield* record(threadId, run, "exec-14", 1, "running").pipe(Effect.flip);
@@ -332,6 +347,50 @@ it.effect.each([
     yield* record(threadId, run, "exec-13", 2, "completed");
     assert.strictEqual((yield* execItem(threadId, "exec-13")).item?.status, "completed");
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "a settled run takes new exec items while its background subagent works, until Stop reaches it",
+  () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("thread:code-exec-background-subagent");
+      const run = yield* threadWithRun(threadId);
+      const shell = yield* projections.getThreadShell(threadId);
+      const { providerThreads, runs } = yield* projections.getThreadRecords(threadId, [
+        "providerThreads",
+        "runs",
+      ]);
+      // A run that never started owns no background work, so this one started before it ended.
+      yield* projections.apply({
+        id: EventId.make(`event:${threadId}:ended`),
+        type: "run.updated",
+        threadId,
+        runId: run.id,
+        occurredAt: yield* DateTime.now,
+        payload: {
+          ...runs.find((candidate) => candidate.id === run.id)!,
+          status: "completed",
+          startedAt: yield* DateTime.now,
+        },
+      });
+      yield* projections.apply({
+        id: EventId.make(`event:${threadId}:background-subagent`),
+        type: "provider-thread.updated",
+        threadId,
+        occurredAt: yield* DateTime.now,
+        payload: {
+          ...providerThreads.find((thread) => thread.id === shell?.activeProviderThreadId)!,
+          pendingBackgroundTasks: [{ taskId: "subagent-1", kind: "subagent" }],
+        },
+      });
+      yield* record(threadId, run, "exec-15", 1, "running");
+      assert.strictEqual((yield* execItem(threadId, "exec-15")).item?.status, "running");
+      yield* requestStop(threadId, run);
+      const refused = yield* record(threadId, run, "exec-16", 1, "running").pipe(Effect.flip);
+      assert.strictEqual(refused._tag, "OrchestratorDispatchError");
+      assert.isUndefined((yield* execItem(threadId, "exec-16")).item);
+    }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("the item's Stop reaches the exec through the reactor; archive stops the rest", () =>

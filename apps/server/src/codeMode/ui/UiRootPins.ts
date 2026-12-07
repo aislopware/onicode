@@ -69,6 +69,8 @@ const rootsEqual = (a: RootRef, b: RootRef): boolean => {
   }
 };
 
+const ENDED_KEPT_PER_THREAD = 64;
+
 const otherRoot = (outer: RootRef) =>
   oniError(
     "invalid_arguments",
@@ -91,9 +93,11 @@ const make = Effect.gen(function* () {
           ended.delete(event.threadId);
           return;
         }
-        execs.delete(event.execId);
+        // Only an exec that pinned can still have a resolve in flight; the newest few suffice.
+        if (!execs.delete(event.execId)) return;
         const ids = ended.get(event.threadId) ?? new Set<ExecId>();
         ids.add(event.execId);
+        if (ids.size > ENDED_KEPT_PER_THREAD) ids.delete(ids.values().next().value!);
         ended.set(event.threadId, ids);
       }),
     ),

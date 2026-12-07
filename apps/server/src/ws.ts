@@ -2,6 +2,8 @@ import {
   AgentToolsListError,
   GitCommandError,
   OrchestrationDispatchCommandError,
+  type ProjectId,
+  RepositoryMcpServerError,
 } from "@onicode/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
@@ -12,7 +14,12 @@ import * as Context from "effect/Context";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
+import * as RepositoryMcpServers from "./mcp/RepositoryMcpServers.ts";
 import { listThreadAgentTools } from "./mcp/resolveAgentTools.ts";
+import { listSkills, readSkill, skillsTarget, watchSkills } from "./skills/listSkills.ts";
+import { SkillFetcher } from "./skills/SkillFetcher.ts";
+import { setSkillEnabled } from "./skills/skillSwitches.ts";
+import { SkillStore } from "./skills/SkillStore.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
@@ -20,7 +27,7 @@ import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as TailnetAccess from "./tailnet/TailnetAccess.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
-import { CodeModeStateStore } from "./codeMode/CodeModeStateStore.ts";
+import { InstructionsService } from "./instructions/InstructionsService.ts";
 
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -111,7 +118,6 @@ import {
   RpcClientId,
   EnvironmentAuthorizationError,
   ThreadId,
-  ThreadScriptStateError,
   type TerminalMetadataStreamEvent,
   type PullRequestRef,
   WS_METHODS,
@@ -138,11 +144,13 @@ import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as ProviderSessionRequests from "./orchestration-v2/ProviderSessionRequests.ts";
 import * as PushNotifications from "./push/PushNotifications.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
+import * as PluginService from "./plugins/PluginService.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
+import * as MemoryService from "./memory/MemoryService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
@@ -1505,14 +1513,38 @@ export const layerWsRpc = (
       const mcpAppRequests = yield* McpAppRequests.McpAppRequests;
       const providerSessionRequests = yield* ProviderSessionRequests.ProviderSessionRequests;
       const mcpSignIn = yield* McpSignIn.McpSignIn;
+      const plugins = yield* PluginService.PluginService;
       const publicAccess = yield* PublicAccess.PublicAccess;
       const mcpOAuth = yield* McpOAuth.McpOAuth;
       const agentMcpServers = yield* AgentMcpServers.AgentMcpServers;
+      const repositoryMcpServers = yield* Effect.serviceOption(
+        RepositoryMcpServers.RepositoryMcpServers,
+      );
+      /** The project's folder, whose `.mcp.json` the repository's suggestions come from. */
+      const repositoryMcp = Effect.fn("ws.repositoryMcp")(function* (projectId: ProjectId) {
+        if (Option.isNone(repositoryMcpServers)) {
+          return yield* new RepositoryMcpServerError({
+            message: "This environment can't read repository MCP servers.",
+          });
+        }
+        const project = yield* projectService
+          .getById(projectId)
+          .pipe(
+            Effect.mapError(
+              () => new RepositoryMcpServerError({ message: "Couldn't read the project." }),
+            ),
+          );
+        if (Option.isNone(project)) {
+          return yield* new RepositoryMcpServerError({ message: "The project was not found." });
+        }
+        return { service: repositoryMcpServers.value, root: project.value.workspaceRoot };
+      });
       const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
       const commandOutputHub = yield* CommandOutputHub.CommandOutputHub;
       const threadViewers = yield* ThreadViewers.ThreadViewers;
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
+      const memory = yield* MemoryService.MemoryService;
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
       // The service's messages are built from its own attributes, so they are safe to send.
@@ -1594,6 +1626,8 @@ export const layerWsRpc = (
       const storageCleanup = yield* StorageCleanup.StorageCleanup;
       const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
+      const skillStore = yield* SkillStore;
+      const skillFetcher = yield* SkillFetcher;
       const secretResolver = yield* SecretResolver.SecretResolver;
       const peerLinks = yield* PeerLinks.PeerLinks;
       const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
@@ -1601,7 +1635,7 @@ export const layerWsRpc = (
       const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
       const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
       const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
-      const scriptState = yield* CodeModeStateStore;
+      const instructions = yield* InstructionsService;
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
       const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
       const directorySearch = yield* DirectorySearch.DirectorySearch;
@@ -2482,6 +2516,16 @@ export const layerWsRpc = (
         [WS_METHODS.workflowsSaveDefinition]: (input) =>
           workflowDefinitions.save(input.name, input.source),
         [WS_METHODS.workflowsDeleteDefinition]: (input) => workflowDefinitions.remove(input.name),
+        [WS_METHODS.memoryList]: (_input) => memory.list,
+        [WS_METHODS.memoryRead]: (input) => memory.read(input),
+        [WS_METHODS.memoryWrite]: (input) => memory.write(input),
+        [WS_METHODS.memoryDelete]: (input) => memory.remove(input),
+        [WS_METHODS.memoryRestore]: (input) => memory.restore(input),
+        [WS_METHODS.memoryUndo]: (input) => memory.undo(input),
+        [WS_METHODS.memoryPurge]: (input) => memory.purge(input),
+        [WS_METHODS.memoryConfirm]: (input) => memory.confirm(input),
+        [WS_METHODS.memoryPromote]: (input) => memory.promote(input),
+        [WS_METHODS.memorySetConsolidation]: (input) => memory.setConsolidation(input),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
           scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
         // A save from a client is the user's, so it also takes back a task an agent last edited.
@@ -2790,6 +2834,18 @@ export const layerWsRpc = (
         [WS_METHODS.mcpGatewaySignInStart]: (input) => mcpSignIn.gatewaySignInStart(input),
         [WS_METHODS.mcpGatewaySignInComplete]: (input) => mcpSignIn.gatewaySignInComplete(input),
         [WS_METHODS.mcpGatewaySignOut]: (input) => mcpSignIn.gatewaySignOut(input),
+        [WS_METHODS.pluginsSubscribe]: () => plugins.changes,
+        [WS_METHODS.pluginsInspect]: (input) => plugins.inspect(input.source),
+        [WS_METHODS.pluginsInstall]: (input) => plugins.install(input),
+        [WS_METHODS.pluginsCheckUpdate]: (input) => plugins.checkUpdate(input.id),
+        [WS_METHODS.pluginsApplyUpdate]: (input) => plugins.applyUpdate(input),
+        [WS_METHODS.pluginsSetEnabled]: (input) => plugins.setEnabled(input),
+        [WS_METHODS.pluginsSetConfig]: (input) => plugins.setConfig(input),
+        [WS_METHODS.pluginsUninstall]: (input) => plugins.uninstall(input.id),
+        [WS_METHODS.pluginsDiscardStaging]: (input) => plugins.discardStaging(input.stagingId),
+        [WS_METHODS.pluginsImportNative]: (input) =>
+          plugins.importNative(input.nativeId, input.provider),
+        [WS_METHODS.pluginsRescanNative]: () => plugins.rescanNative,
         [WS_METHODS.providerUploadFeedback]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(
@@ -2938,6 +2994,19 @@ export const layerWsRpc = (
             Effect.andThen(peerLinkRequests.answer(input)),
           ),
         [WS_METHODS.toolsAgentMcpServers]: () => agentMcpServers.list,
+        [WS_METHODS.toolsRepositoryMcpServers]: (input) =>
+          repositoryMcp(input.projectId).pipe(
+            Effect.flatMap(({ service, root }) => service.list(input.projectId, root, "user")),
+          ),
+        [WS_METHODS.toolsRepositoryMcpServerTrust]: (input) =>
+          repositoryMcp(input.projectId).pipe(
+            Effect.flatMap(({ service, root }) =>
+              service.trust(input, root, (projectId, name, config) =>
+                mcpSignIn.saveServer({ threadId: undefined, projectId, name, config }),
+              ),
+            ),
+            Effect.asVoid,
+          ),
         [WS_METHODS.toolsList]: Effect.fnUntraced(function* (input) {
           const thread =
             input.threadId === undefined
@@ -2956,6 +3025,27 @@ export const layerWsRpc = (
             thread,
           });
         }),
+        [WS_METHODS.skillsList]: (input) =>
+          skillsTarget(input).pipe(Effect.flatMap((target) => listSkills(target, "user"))),
+        [WS_METHODS.skillsSubscribe]: (input) =>
+          skillsTarget(input).pipe(Effect.flatMap(watchSkills), Stream.unwrap),
+        [WS_METHODS.skillsRead]: ({ name, file, ...input }) =>
+          skillsTarget(input).pipe(
+            Effect.flatMap((target) => readSkill({ ...target, name, file })),
+          ),
+        [WS_METHODS.skillsSearch]: ({ query, limit }) =>
+          skillFetcher
+            .search(query, Math.min(Math.max(limit ?? 20, 1), 50))
+            .pipe(Effect.map((skills) => ({ skills }))),
+        [WS_METHODS.skillsPreview]: (input) => skillStore.preview(input),
+        [WS_METHODS.skillsInstall]: (input) => skillStore.install(input),
+        [WS_METHODS.skillsCheckUpdate]: ({ slug }) => skillStore.checkUpdate(slug),
+        [WS_METHODS.skillsApplyUpdate]: ({ slug, token }) =>
+          skillStore.applyUpdate(slug, token).pipe(Effect.as({})),
+        [WS_METHODS.skillsRemove]: ({ slug }) => skillStore.remove(slug).pipe(Effect.as({})),
+        [WS_METHODS.skillsImport]: ({ path, driver, slug }) =>
+          skillStore.importNative({ skillFile: path, driver, slug }),
+        [WS_METHODS.skillsSetEnabled]: (input) => setSkillEnabled(input).pipe(Effect.as({})),
         [WS_METHODS.threadHandoffOptions]: ({ threadId }) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": threadId }).pipe(
             Effect.andThen(threadHandoff.options(threadId)),
@@ -2975,21 +3065,19 @@ export const layerWsRpc = (
             Effect.andThen(threadHandoff.cancel(input)),
             Effect.as({}),
           ),
-        [WS_METHODS.threadScriptStateRead]: ({ threadId }) =>
-          Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": threadId }).pipe(
-            Effect.andThen(scriptState.summary(threadId)),
-            Effect.mapError(
-              (cause) => new ThreadScriptStateError({ message: cause.message, cause }),
-            ),
-          ),
-        [WS_METHODS.threadScriptStateClear]: ({ threadId }) =>
-          Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": threadId }).pipe(
-            Effect.andThen(scriptState.clear(threadId)),
-            Effect.mapError(
-              (cause) => new ThreadScriptStateError({ message: cause.message, cause }),
-            ),
-            Effect.as({}),
-          ),
+        // Kept for released clients: scripts save no state between runs any more.
+        [WS_METHODS.threadScriptStateRead]: () =>
+          Effect.succeed({
+            values: [],
+            declarations: [],
+            packages: [],
+            totalBytes: 0,
+            allowedServers: [],
+          }),
+        [WS_METHODS.threadScriptStateClear]: () => Effect.succeed({}),
+        [WS_METHODS.instructionsRead]: (input) => instructions.read(input),
+        [WS_METHODS.instructionsWrite]: (input) => instructions.write(input),
+        [WS_METHODS.instructionsSubscribe]: () => Stream.unwrap(instructions.subscribeChanges),
         [WS_METHODS.serverUpdateSettings]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* ({ patch, providerInstanceMutation }) {

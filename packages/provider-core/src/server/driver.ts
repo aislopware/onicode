@@ -50,6 +50,8 @@ export interface ProviderInstance {
   readonly displayName: string | undefined;
   readonly accentColor?: string | undefined;
   readonly enabled: boolean;
+  /** The configured variables with secrets resolved; the registry sets it on live instances. */
+  readonly environment?: ResolvedProviderInstanceEnvironment | undefined;
   /**
    * Snapshots must stamp `displayName` as configured: a rename keeps the instance live, and the
    * registry restamps them. An instance that uses the name elsewhere takes the new one here.

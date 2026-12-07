@@ -88,7 +88,11 @@ import {
   type ProviderSubagentStatus,
 } from "@onicode/client-runtime/state/thread-execution";
 import { formatModelSlugName, resolveSelectableModel } from "@onicode/shared/model";
-import { AuthOrchestrationOperateScope, isProviderNativeSubagentThread } from "@onicode/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  AuthProvidersManageScope,
+  isProviderNativeSubagentThread,
+} from "@onicode/contracts";
 import type { QueuedRunEdit } from "../../state/queued-run-edit";
 import type { FollowUpBehavior } from "../../lib/followUpBehavior";
 import {
@@ -188,7 +192,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { threadStreamHaptics } from "./threadStreamHaptics";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { orchestrationEnvironment } from "../../state/orchestration";
-import { useEnvironmentScopeDenied } from "../../state/session";
+import { useEnvironmentScope, useEnvironmentScopeDenied } from "../../state/session";
 import type { PendingUserInputDraftAnswer } from "@onicode/client-runtime/state/pending-user-input";
 import type { RunStopPresentation } from "@onicode/client-runtime/state/thread-execution";
 import type {
@@ -235,7 +239,6 @@ import { useThreadTurnSubagents } from "./ThreadAgentsSheet";
 import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
 import { useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
-import { ThreadScriptStateRow } from "./ThreadScriptStateRow";
 import { ThreadTasksRow } from "./ThreadTasksRow";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
@@ -630,6 +633,7 @@ function ThreadDetailBody(
     props.environmentId,
     AuthOrchestrationOperateScope,
   );
+  const canManageProviders = useEnvironmentScope(props.environmentId, AuthProvidersManageScope);
   const updateMetadata = useAtomCommand(threadEnvironment.updateMetadata, { reportFailure: false });
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const anyRunStop = useAtomValue(
@@ -1851,9 +1855,6 @@ function ThreadDetailBody(
                     {props.draftMode || props.selectedThreadDetailRef === null ? null : (
                       <ThreadTasksRow threadRef={props.selectedThreadDetailRef} />
                     )}
-                    {props.draftMode || props.selectedThreadDetailRef === null ? null : (
-                      <ThreadScriptStateRow threadRef={props.selectedThreadDetailRef} />
-                    )}
                     {props.feedbackSubmissions.map((submission) => (
                       <ComposerFeedback
                         key={submission.id}
@@ -1944,6 +1945,7 @@ function ThreadDetailBody(
                           >
                             <PendingApprovalCard
                               canOperateThread={props.canOperateThread}
+                              canManageProviders={canManageProviders}
                               approval={props.activePendingApproval}
                               respondingApprovalId={props.respondingApprovalId}
                               onRespond={props.onRespondToApproval}

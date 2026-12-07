@@ -48,10 +48,7 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import * as ProviderHost from "@onicode/provider-core/server/ProviderHost";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
-import {
-  CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS,
-  PULL_REQUEST_LINKING_INSTRUCTIONS,
-} from "@onicode/provider-core/server/runtimeInstructions";
+import { CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS } from "@onicode/provider-core/server/runtimeInstructions";
 import * as TestProviderHost from "@onicode/provider-testing/TestProviderHost";
 import type * as AcpSessionRuntime from "@onicode/provider-acp/server/AcpSessionRuntime";
 import { makeAcpAdapterV2 } from "@onicode/provider-acp/server/adapter";
@@ -65,9 +62,6 @@ import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as McpBridgeReadiness from "../../mcp/McpBridgeReadiness.ts";
-import * as CodeModeBoundary from "../../codeMode/CodeModeBoundary.ts";
-import { runCodeInputDigest, runCodeSha256 } from "../../codeMode/codeModeHash.ts";
-import { testBoundaryLayer } from "../../codeMode/codeModeTestkit.ts";
 import * as EventSink from "../EventSink.ts";
 import * as EventStore from "../EventStore.ts";
 import * as ProjectionStore from "../ProjectionStore.ts";
@@ -106,6 +100,12 @@ function permissionRequest(
 }
 
 describe("AntigravityAdapterV2 flavor", () => {
+  it.effect("loads Onicode as a profile plugin", () =>
+    Effect.gen(function* () {
+      assert.strictEqual(yield* flavor.onicodeDelivery!, "plugin");
+    }),
+  );
+
   it("keeps a successful subagent launch running until the parent turn becomes idle", () => {
     const batch = flavor.extractSubagentUpdate?.({
       toolCallId: "trajectory:4",
@@ -263,6 +263,88 @@ describe("AntigravityAdapterV2 flavor", () => {
   });
 });
 
+describe("AntigravityAdapterV2 reads outside the thread's folders", () => {
+  const threadId = ThreadId.make("thread-antigravity-reads");
+  const readOf = (path: string): EffectAcpSchema.RequestPermissionRequest => ({
+    sessionId: "session-1",
+    toolCall: { toolCallId: "call-read", title: "Read", kind: "read", locations: [{ path }] },
+    options: [
+      { optionId: "allow", name: "Allow", kind: "allow_once" },
+      { optionId: "always", name: "Allow always", kind: "allow_always" },
+      { optionId: "reject", name: "Reject", kind: "reject_once" },
+    ],
+  });
+
+  it.effect(
+    "follow the mode, ask in Plan, approve only the named paths and refuse one that can't resolve",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-agy-reads-state-" });
+        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "oni-agy-reads-cwd-" });
+        const elsewhere = yield* fs.makeTempDirectoryScoped({ prefix: "oni-agy-reads-other-" });
+        yield* fs.writeFileString(path.join(elsewhere, "notes.txt"), "notes");
+        const flavor = makeAntigravityAcpAdapterFlavor({
+          instanceId: ProviderInstanceId.make("antigravity-test"),
+          random: undefined as never,
+          fileSystem: undefined as never,
+          path: undefined as never,
+          host: {
+            paths: { stateDir, attachmentsDir: path.join(stateDir, "attachments") },
+          } as never,
+          selfInvocation: undefined as never,
+          makeRuntime: () => Effect.die("not spawned in this test"),
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+        });
+        const decide = (
+          request: EffectAcpSchema.RequestPermissionRequest,
+          policy: {
+            readonly runtimeMode: "auto" | "approval-required";
+            readonly interactionMode: "default" | "plan";
+            readonly cwd?: string;
+          },
+        ) =>
+          flavor.onicodePermission!({ threadId, policy: { cwd, ...policy }, request }).pipe(
+            Effect.map((decision) => decision?._tag),
+          );
+        const outside = readOf(path.join(elsewhere, "notes.txt"));
+
+        assert.isTrue(flavor.claimsPermission?.(outside));
+        // An approval covers the paths it names, not every later read.
+        assert.deepEqual(
+          flavor.answerablePermissionOptions?.(outside).map((option) => option.kind),
+          ["allow_once", "reject_once"],
+        );
+        assert.equal(
+          yield* decide(outside, { runtimeMode: "auto", interactionMode: "default" }),
+          "Allow",
+        );
+        assert.equal(
+          yield* decide(outside, { runtimeMode: "auto", interactionMode: "plan" }),
+          "Ask",
+        );
+        // A relative path is the session folder's.
+        assert.equal(
+          yield* decide(readOf("notes.txt"), {
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            cwd: elsewhere,
+          }),
+          "Allow",
+        );
+        assert.equal(
+          yield* decide(readOf(path.join(elsewhere, "notes.txt", "inside")), {
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+          }),
+          "Deny",
+        );
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+});
+
 describe("AntigravityAdapterV2 push hooks on a direct pull_request_create (#965)", () => {
   const threadId = ThreadId.make("thread-antigravity-push-hooks");
   const policy = {
@@ -344,10 +426,10 @@ describe("AntigravityAdapterV2 push hooks on a direct pull_request_create (#965)
           "Push tools and run this repository's hook file .husky/pre-push (contents digest-1)?",
         pushHooks: { branch: "tools", files: [".husky/pre-push"], commands: [] },
       });
-      yield* decision.onDecision(false);
+      yield* decision.onDecision("decline");
       const grant = { threadId, cwd: "/workspace/repo-tools", digest: "digest-1" };
       assert.isFalse(yield* grants.consumePushHooks(grant));
-      yield* decision.onDecision(true);
+      yield* decision.onDecision("accept");
       assert.isTrue(yield* grants.consumePushHooks(grant));
     }).pipe(Effect.provide(CodeModeGrants.layer)),
   );
@@ -388,9 +470,9 @@ describe("AntigravityAdapterV2 push hooks on a direct pull_request_create (#965)
 describe("AntigravityAdapterV2 run_code", () => {
   const threadId = ThreadId.make("thread-antigravity-run-code");
   const READ = "return await oni.threads.read({ threadId: 't' });";
-  const policyIn = (runtimeMode: "auto" | "approval-required") => ({
-    runtimeMode,
-    interactionMode: "default" as const,
+  const fullAccess = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+    runtimeMode: "full-access",
+    interactionMode: "default",
     cwd: "/workspace/repo",
   });
   const request = (
@@ -425,176 +507,163 @@ describe("AntigravityAdapterV2 run_code", () => {
         ] as const,
     ),
   ] as const;
-  const keyFor = (code: string) => ({
-    threadId,
-    codeSha256: runCodeSha256({ code }),
-    inputDigest: runCodeInputDigest({ code }),
-  });
-  const services = Layer.mergeAll(
-    CodeModeGrants.layer,
-    McpProviderSessions.layer,
-    testBoundaryLayer,
-  );
-  const codeModeFlavor = Effect.fnUntraced(function* (
-    decide?: (
-      decision: CodeModeBoundary.BoundaryDecision,
-      input: CodeModeBoundary.BoundaryInput,
-    ) => CodeModeBoundary.BoundaryDecision,
-  ) {
-    const boundary = yield* CodeModeBoundary.CodeModeBoundary;
-    const grants = yield* CodeModeGrants.CodeModeGrants;
-    const sessions = yield* McpProviderSessions.McpProviderSessions;
-    const allowed: Array<string> = [];
-    const flavor = makeAntigravityAcpAdapterFlavor({
-      instanceId: ProviderInstanceId.make("antigravity-test"),
-      random: undefined as never,
-      fileSystem: undefined as never,
-      path: undefined as never,
-      host: undefined as never,
-      selfInvocation: undefined as never,
-      makeRuntime: () => Effect.die("not spawned in this test"),
-      withProcess: (_stop, task) => task,
-      defaultModel: Effect.undefined,
-      codeModeGrants: grants,
-      mcpSessions: sessions,
-      codeModeBoundary: {
-        card: boundary.card,
-        allowServers: (_threadId, decision) =>
-          Effect.sync(() => void allowed.push(...(decision.offerServers ?? []))),
-        decide: (input) =>
-          boundary
-            .decide(input)
-            .pipe(Effect.map((decision) => decide?.(decision, input) ?? decision)),
-      },
-    });
-    return { flavor, grants, sessions, allowed };
+  const flavor = makeAntigravityAcpAdapterFlavor({
+    instanceId: ProviderInstanceId.make("antigravity-test"),
+    random: undefined as never,
+    fileSystem: undefined as never,
+    path: undefined as never,
+    host: undefined as never,
+    selfInvocation: undefined as never,
+    makeRuntime: () => Effect.die("not spawned in this test"),
+    withProcess: (_stop, task) => task,
+    defaultModel: Effect.undefined,
   });
 
   it.effect.each(shapes)(
     "claims %s, refuses allow_always, and decides on the whole input without toolSummary",
     ([, shape]) =>
       Effect.gen(function* () {
-        const { flavor, grants, sessions } = yield* codeModeFlavor();
         assert.isTrue(flavor.claimsPermission?.(shape));
         assert.deepEqual(
           flavor.answerablePermissionOptions?.(shape).map((option) => option.kind),
           ["allow_once", "reject_once"],
         );
-        yield* sessions.setLiveSessionMode(threadId, "auto");
-        const decision = yield* flavor.onicodePermission!({
-          threadId,
-          policy: policyIn("auto"),
-          request: shape,
-        });
-        assert.deepEqual(decision, { _tag: "Allow" });
-        const grant = yield* grants.peek(keyFor(READ));
-        assert.strictEqual(grant?.stage, "approved");
-        assert.strictEqual(grant?.source, "parity");
-        assert.isTrue(
-          yield* grants.takeClaim({ threadId, codeSha256: runCodeSha256({ code: READ }) }),
+        assert.deepEqual(
+          yield* flavor.onicodePermission!({ threadId, policy: fullAccess, request: shape }),
+          { _tag: "Allow" },
         );
-      }).pipe(Effect.provide(services)),
+      }),
   );
 
-  it.effect("claims neither run_code inside tool_call nor another Onicode tool", () =>
+  it("claims neither run_code inside tool_call nor another Onicode tool", () => {
+    assert.isFalse(
+      flavor.claimsPermission?.(
+        request({
+          kind: "other",
+          title: "Run mcp_onicode_tool_call?",
+          rawInput: { name: "run_code", arguments: { code: READ } },
+        }),
+      ),
+    );
+    assert.isFalse(
+      flavor.claimsPermission?.(
+        request({ kind: "other", title: "Run mcp_onicode_onicode_pull_request_create?" }),
+      ),
+    );
+  });
+
+  it.effect.each([
+    { name: "Full access runs it", expected: "Allow", policy: {} },
+    {
+      name: "Auto asks, as agy's Auto escalates it",
+      expected: "Ask",
+      policy: { runtimeMode: "auto" },
+    },
+    {
+      name: "Auto-accept edits asks",
+      expected: "Ask",
+      policy: { runtimeMode: "auto-accept-edits" },
+    },
+    {
+      name: "Approval required asks",
+      expected: "Ask",
+      policy: { runtimeMode: "approval-required" },
+    },
+    { name: "Plan asks", expected: "Ask", policy: { interactionMode: "plan" } },
+    {
+      name: "a read-only sandbox asks",
+      expected: "Ask",
+      policy: { sandboxPolicy: { type: "readOnly" } },
+    },
+    {
+      name: "approvals off deny what would ask",
+      expected: "Deny",
+      policy: { runtimeMode: "auto", approvalPolicy: "never" },
+    },
+    {
+      name: "approvals off deny in Approval required",
+      expected: "Deny",
+      policy: { runtimeMode: "approval-required", approvalPolicy: "never" },
+    },
+    {
+      name: "approvals off still run in Full access",
+      expected: "Allow",
+      policy: { approvalPolicy: "never" },
+    },
+  ] as const)("the execute disposition: $name", ({ expected, policy }) =>
     Effect.gen(function* () {
-      const { flavor } = yield* codeModeFlavor();
-      assert.isFalse(
-        flavor.claimsPermission?.(
-          request({
-            kind: "other",
-            title: "Run mcp_onicode_tool_call?",
-            rawInput: { name: "run_code", arguments: { code: READ } },
-          }),
-        ),
-      );
-      assert.isFalse(
-        flavor.claimsPermission?.(
-          request({ kind: "other", title: "Run mcp_onicode_onicode_pull_request_create?" }),
-        ),
-      );
-    }).pipe(Effect.provide(services)),
+      const decision = yield* flavor.onicodePermission!({
+        threadId,
+        policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({ ...fullAccess, ...policy }),
+        request: titled(READ),
+      });
+      assert.strictEqual(decision?._tag, expected);
+      if (decision?._tag !== "Ask") return;
+      // The script-only card: no calls listed, no thread-wide allow, no push hooks.
+      assert.deepEqual(decision.card.codeMode, { script: READ, manifest: [] });
+      assert.include(decision.card.prompt, READ);
+      assert.isUndefined(decision.card.extraOptions);
+      assert.isUndefined(decision.card.pushHooks);
+      assert.isUndefined(decision.card.pushHooksByCwd);
+    }),
   );
 
-  it.effect(
-    "asks on the code-mode card, deciding under the mode agy last reported, else default",
-    () =>
-      Effect.gen(function* () {
-        const liveModes: Array<string> = [];
-        const { flavor, grants, sessions, allowed } = yield* codeModeFlavor((decision, input) => {
-          liveModes.push(input.liveMode);
-          return { ...decision, offerServers: ["linear"] };
-        });
-        yield* flavor.onicodePermission!({
-          threadId,
-          policy: policyIn("approval-required"),
-          request: titled("return 1;"),
-        });
-        yield* sessions.setLiveSessionMode(threadId, "accept-edits");
-        const decision = yield* flavor.onicodePermission!({
-          threadId,
-          policy: policyIn("approval-required"),
-          request: titled(READ),
-        });
-        assert.deepEqual(liveModes, ["default", "accept-edits"]);
-        assert.strictEqual(decision?._tag, "Ask");
-        if (decision?._tag !== "Ask") return;
-        assert.strictEqual(decision.card.codeMode?.script, READ);
-        assert.isUndefined(decision.card.pushHooks);
-        assert.deepEqual(decision.card.extraOptions, [
-          { decision: "acceptForSession", label: "Allow linear in this thread" },
-        ]);
-        assert.isUndefined(yield* grants.peek(keyFor(READ)));
-        yield* decision.onDecision(false, true);
-        assert.isUndefined(yield* grants.peek(keyFor(READ)));
-        yield* decision.onDecision(true);
-        const grant = yield* grants.peek(keyFor(READ));
-        assert.strictEqual(grant?.stage, "approved");
-        assert.strictEqual(grant?.source, "user_card");
-        assert.deepEqual(allowed, []);
-        yield* decision.onDecision(true, true);
-        assert.deepEqual(allowed, ["linear"]);
-        assert.isTrue(
-          yield* grants.takeClaim({ threadId, codeSha256: runCodeSha256({ code: READ }) }),
-        );
-      }).pipe(Effect.provide(services)),
-  );
-
-  it.effect("a Reject or undecodable input answers allow; a deny entry answers reject", () =>
+  const unreadable = [
+    ["a script that is not a string", titled(42)],
+    [
+      "call_mcp_tool's arguments as a JSON string",
+      request({
+        kind: "execute",
+        title: "MCP Tool run_code",
+        rawInput: {
+          ServerName: "onicode",
+          ToolName: "run_code",
+          Arguments: JSON.stringify({ code: READ }),
+        },
+      }),
+    ],
+  ] as const;
+  it.effect.each(
+    unreadable.flatMap(([shape, unread]) =>
+      (
+        [
+          ["Approval required asks", { runtimeMode: "approval-required" }, "Ask"],
+          ["Full access runs it", {}, "Allow"],
+          [
+            "approvals off deny",
+            { runtimeMode: "approval-required", approvalPolicy: "never" },
+            "Deny",
+          ],
+        ] as const
+      ).map(([mode, policy, expected]) => ({
+        name: `${shape}, ${mode}`,
+        unread,
+        policy,
+        expected,
+      })),
+    ),
+  )("an unreadable script follows the execute disposition: $name", ({ unread, policy, expected }) =>
     Effect.gen(function* () {
-      const forced: { deny: boolean } = { deny: false };
-      const { flavor, grants } = yield* codeModeFlavor((decision) =>
-        forced.deny ? { ...decision, _tag: "Deny" } : decision,
-      );
-      const policy = policyIn("approval-required");
-      const rejected = "eval('x');";
-      // The call goes through with no grant, and the entry's own decide returns the error.
-      assert.deepEqual(
-        yield* flavor.onicodePermission!({ threadId, policy, request: titled(rejected) }),
-        { _tag: "Allow" },
-      );
-      assert.isUndefined(yield* grants.peek(keyFor(rejected)));
-      assert.isTrue(
-        yield* grants.takeClaim({ threadId, codeSha256: runCodeSha256({ code: rejected }) }),
-      );
-      assert.deepEqual(
-        yield* flavor.onicodePermission!({ threadId, policy, request: titled(42) }),
-        { _tag: "Allow" },
-      );
-      forced.deny = true;
-      assert.deepEqual(
-        yield* flavor.onicodePermission!({ threadId, policy, request: titled(READ) }),
-        { _tag: "Deny" },
-      );
-      assert.isUndefined(yield* grants.peek(keyFor(READ)));
-    }).pipe(Effect.provide(services)),
+      assert.isTrue(flavor.claimsPermission?.(unread));
+      const decision = yield* flavor.onicodePermission!({
+        threadId,
+        policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({ ...fullAccess, ...policy }),
+        request: unread,
+      });
+      assert.strictEqual(decision?._tag, expected);
+      if (decision?._tag !== "Ask") return;
+      // agy may still run what Onicode can't read, so the card shows exactly what it sent.
+      assert.isUndefined(decision.card.codeMode);
+      assert.include(decision.card.prompt, JSON.stringify(unread.toolCall.rawInput, null, 2));
+    }),
   );
 
-  it.effect("appends the docs index only for a credential that carries code mode", () =>
+  it.effect("appends the docs index only for a runtime with a thread credential", () =>
     Effect.gen(function* () {
       const events: Array<string> = [];
       const appended: Array<string | undefined> = [];
       const index = "Code mode docs: /state/code-mode-docs/b1/index.md";
+      const signatures = "# Onicode script functions";
       const flavor = makeAntigravityAcpAdapterFlavor({
         instanceId: ProviderInstanceId.make("antigravity-test"),
         random: undefined as never,
@@ -619,24 +688,25 @@ describe("AntigravityAdapterV2 run_code", () => {
               media: "/state/media",
               mcpDocs: "/state/mcp-docs",
               index,
+              signatures,
             };
           }),
       });
-      const start = (capabilities: ReadonlyArray<string>) =>
+      const start = (capabilities: ReadonlyArray<string> | undefined) =>
         flavor.makeRuntime({
           cwd: "/workspace/repo",
           mcpServers: [],
           threadId,
-          mcpCapabilities: new Set(capabilities),
+          mcpCapabilities: capabilities === undefined ? undefined : new Set(capabilities),
         } as unknown as Parameters<typeof flavor.makeRuntime>[0]);
-      yield* start([]);
+      yield* start(undefined);
       assert.deepEqual(events, ["spawn"]);
-      assert.deepEqual(appended, [PULL_REQUEST_LINKING_INSTRUCTIONS]);
+      assert.deepEqual(appended, [CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS]);
       yield* start(["code-mode"]);
       assert.deepEqual(events, ["spawn", "dirs", "spawn"]);
       assert.strictEqual(
         appended[1],
-        `${CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS}\n\n${index}\nRe-read paths from the exec journal after compaction.`,
+        `${CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS}\n\n${index}\n\n${signatures}`,
       );
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
@@ -835,7 +905,7 @@ describe("AntigravityAdapterV2 profile MCP wait", () => {
         fileSystem,
         path,
         host: undefined as never,
-        selfInvocation: undefined as never,
+        selfInvocation: { command: "/opt/onicode/node", entrypoint: undefined },
         makeRuntime: () => Effect.succeed(inner),
         withProcess: (_stop, task) => task,
         defaultModel: Effect.undefined,
@@ -869,7 +939,6 @@ describe("AntigravityAdapterV2 plugin route", () => {
       readonly mcpSessions: McpProviderSessions.McpProviderSessions["Service"];
       readonly revoked: Array<string>;
     },
-    onicodeDelivery: "plugin" | "session" = "plugin",
   ) {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -907,7 +976,6 @@ describe("AntigravityAdapterV2 plugin route", () => {
       cwd: profileDirectory,
       mcpServers: [],
       threadId,
-      onicodeDelivery,
       processEnvironment: { ONICODE_THREAD_ID: threadId },
       ...(credential === undefined
         ? {}
@@ -916,79 +984,56 @@ describe("AntigravityAdapterV2 plugin route", () => {
     return { runtime, spawned, prompts, readiness };
   });
 
-  it.effect(
-    "writes Onicode's plugin only when it changes, marks the process it spawns, and removes it for older agy",
-    () =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const profileDirectory = yield* fileSystem.makeTempDirectoryScoped();
-        const config = path.join(
-          profileDirectory,
-          "config",
-          "plugins",
-          "onicode",
-          "mcp_config.json",
-        );
-        const inode = fileSystem
-          .stat(config)
-          .pipe(Effect.map((info) => Option.getOrThrow(info.ino)));
+  it.effect("writes Onicode's plugin only when it changes and marks the process it spawns", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profileDirectory = yield* fileSystem.makeTempDirectoryScoped();
+      const config = path.join(profileDirectory, "config", "plugins", "onicode", "mcp_config.json");
+      const inode = fileSystem.stat(config).pipe(Effect.map((info) => Option.getOrThrow(info.ino)));
 
-        const first = yield* startPluginRuntime(profileDirectory, "/opt/onicode/node");
-        assert.deepEqual(
-          JSON.parse(
-            yield* fileSystem.readFileString(
-              path.join(profileDirectory, "config", "plugins", "onicode", "plugin.json"),
-            ),
+      const first = yield* startPluginRuntime(profileDirectory, "/opt/onicode/node");
+      assert.deepEqual(
+        JSON.parse(
+          yield* fileSystem.readFileString(
+            path.join(profileDirectory, "config", "plugins", "onicode", "plugin.json"),
           ),
-          { name: "onicode" },
-        );
-        assert.deepEqual(JSON.parse(yield* fileSystem.readFileString(config)), {
-          mcpServers: {
-            onicode: {
-              command: "/opt/onicode/node",
-              args: ["/opt/onicode/bin.mjs", "acp-mcp-bridge"],
-              env: { ELECTRON_RUN_AS_NODE: "1", ONICODE_ACP_MCP_ROUTE: "plugin" },
-              timeoutSeconds: 3900,
-            },
-          },
-        });
-        const environment = first.spawned[0]!;
-        assert.equal(environment.ONICODE_THREAD_ID, threadId);
-        assert.equal(environment.ONICODE_ACP_MCP_PLUGIN, "1");
-        assert.match(environment.ONICODE_ACP_MCP_GENERATION!, /^[0-9a-f-]{36}$/u);
-        const written = yield* inode;
-
-        const second = yield* startPluginRuntime(profileDirectory, "/opt/onicode/node");
-        assert.equal(yield* inode, written);
-        assert.notEqual(
-          second.spawned[0]!.ONICODE_ACP_MCP_GENERATION,
-          environment.ONICODE_ACP_MCP_GENERATION,
-        );
-
-        // An app update moves the executable.
-        yield* startPluginRuntime(profileDirectory, "/Applications/Onicode.app/node");
-        assert.notEqual(yield* inode, written);
-        assert.include(yield* fileSystem.readFileString(config), "/Applications/Onicode.app/node");
-
-        // An agy before 1.5.25 gets Onicode through the session, so the profile keeps no plugin.
-        const plugin = path.join(profileDirectory, "config", "plugins", "onicode");
-        const session = yield* startPluginRuntime(
-          profileDirectory,
-          "/Applications/Onicode.app/node",
-          undefined,
-          "session",
-        );
-        assert.isFalse(yield* fileSystem.exists(plugin));
-        assert.isUndefined(session.spawned[0]!.ONICODE_ACP_MCP_PLUGIN);
-        yield* startPluginRuntime(profileDirectory, "/Applications/Onicode.app/node");
-        assert.isTrue(yield* fileSystem.exists(config));
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(
-          Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, McpBridgeReadiness.layer),
         ),
+        { name: "onicode" },
+      );
+      assert.deepEqual(JSON.parse(yield* fileSystem.readFileString(config)), {
+        mcpServers: {
+          onicode: {
+            command: "/opt/onicode/node",
+            args: ["/opt/onicode/bin.mjs", "acp-mcp-bridge"],
+            env: { ELECTRON_RUN_AS_NODE: "1", ONICODE_ACP_MCP_ROUTE: "plugin" },
+            timeoutSeconds: 3900,
+          },
+        },
+      });
+      const environment = first.spawned[0]!;
+      assert.equal(environment.ONICODE_THREAD_ID, threadId);
+      assert.equal(environment.ONICODE_ACP_MCP_PLUGIN, "1");
+      assert.match(environment.ONICODE_ACP_MCP_GENERATION!, /^[0-9a-f-]{36}$/u);
+      const written = yield* inode;
+
+      const second = yield* startPluginRuntime(profileDirectory, "/opt/onicode/node");
+      assert.equal(yield* inode, written);
+      assert.notEqual(
+        second.spawned[0]!.ONICODE_ACP_MCP_GENERATION,
+        environment.ONICODE_ACP_MCP_GENERATION,
+      );
+
+      // An app update moves the executable.
+      yield* startPluginRuntime(profileDirectory, "/Applications/Onicode.app/node");
+      assert.notEqual(yield* inode, written);
+      assert.include(yield* fileSystem.readFileString(config), "/Applications/Onicode.app/node");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, McpBridgeReadiness.layer),
       ),
+    ),
   );
 
   it.effect(
@@ -1198,7 +1243,7 @@ describe("AntigravityAdapterV2 client file system", () => {
 
       const threadId = ThreadId.make("thread-antigravity-containment");
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-        runtimeMode: "full-access",
+        runtimeMode: "approval-required",
         interactionMode: "default",
         cwd: workspace,
       });
@@ -1382,7 +1427,7 @@ describe("AntigravityAdapterV2 workspace changes", () => {
       yield* fileSystem.writeFileString(path.join(workspaceB, "b.txt"), "from b");
       const policyFor = (cwd: string) =>
         ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-          runtimeMode: "full-access",
+          runtimeMode: "approval-required",
           interactionMode: "default",
           cwd,
         });
@@ -1410,7 +1455,7 @@ describe("AntigravityAdapterV2 workspace changes", () => {
             title: "Antigravity workspace change",
             providerInstanceId: instanceId,
             modelSelection,
-            runtimeMode: "full-access",
+            runtimeMode: "approval-required",
             interactionMode: "default",
             branch: null,
             worktreePath: workspaceB,
@@ -1648,25 +1693,10 @@ describe("AntigravityAdapterV2 html_render pages", () => {
         title: "Telemetry",
         height: 411,
       };
-      const proxied = {
-        html: "<p>Proxied chart</p>",
-        title: "Proxied",
-        height: 300,
-      };
-      let capturedMcpServers:
-        | {
-            readonly stdio: ReadonlyArray<EffectAcpSchema.McpServer>;
-            readonly http: ReadonlyArray<EffectAcpSchema.McpServer>;
-          }
-        | undefined;
       const adapter = yield* makeAntigravityAdapterV2({
         instanceId,
         selfInvocation: yield* resolveSelfInvocation(),
         makeRuntime: (input) => {
-          capturedMcpServers = {
-            stdio: input.mcpServers ?? [],
-            http: input.httpMcpServers ?? [],
-          };
           return makeAntigravityAcpRuntime({
             ...input,
             childProcessSpawner,
@@ -1792,25 +1822,6 @@ describe("AntigravityAdapterV2 html_render pages", () => {
                   yield* send({
                     sessionUpdate: "tool_call_update",
                     toolCallId: "agy-1.5.8",
-                    status: "completed",
-                  });
-                  // Deferred-proxy calls wrap html_render inside `tool_call`.
-                  yield* send({
-                    sessionUpdate: "tool_call",
-                    toolCallId: "tool-call-proxy",
-                    title: "Run mcp_onicode_tool_call",
-                    kind: "other",
-                    status: "in_progress",
-                    rawInput: {
-                      name: "html_render",
-                      arguments: proxied,
-                      toolSummary: "Render proxied",
-                    },
-                  });
-                  yield* mcpSessions.recordHtmlRender(threadId, proxied, page("tool-call-proxy"));
-                  yield* send({
-                    sessionUpdate: "tool_call_update",
-                    toolCallId: "tool-call-proxy",
                     status: "completed",
                   });
                   return { stopReason: "end_turn" as const };
@@ -1939,7 +1950,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
         ),
         [page("report"), page("report"), page("replacement"), page("replacement")],
       );
-      for (const name of ["failed-retry", "error-retry", "agy-1.5.8", "tool-call-proxy"]) {
+      for (const name of ["failed-retry", "error-retry", "agy-1.5.8"]) {
         assert.deepEqual(tool(name), {
           status: "completed",
           toolName: "onicode.html_render",
@@ -1951,36 +1962,6 @@ describe("AntigravityAdapterV2 html_render pages", () => {
       assert.strictEqual(yield* mcpSessions.takeHtmlRender(threadId, failed), undefined);
       assert.strictEqual(yield* mcpSessions.takeHtmlRender(threadId, errored), undefined);
       assert.strictEqual(yield* mcpSessions.takeHtmlRender(threadId, telemetry), undefined);
-      assert.strictEqual(yield* mcpSessions.takeHtmlRender(threadId, proxied), undefined);
-      assert.isDefined(capturedMcpServers);
-      const stdioServer = capturedMcpServers!.stdio[0];
-      const httpServer = capturedMcpServers!.http[0];
-      const stdioEnv =
-        stdioServer !== undefined && !("type" in stdioServer) ? (stdioServer.env ?? []) : [];
-      const httpHeaders =
-        httpServer !== undefined &&
-        "type" in httpServer &&
-        httpServer.type === "http" &&
-        Array.isArray(httpServer.headers)
-          ? httpServer.headers
-          : [];
-      assert.isTrue(
-        stdioEnv.some(
-          (entry) =>
-            entry.name === "ONICODE_ACP_MCP_TOOL_EXPOSURE" && entry.value === "deferred-proxy",
-        ),
-      );
-      assert.isTrue(
-        httpHeaders.some(
-          (entry) =>
-            typeof entry === "object" &&
-            entry !== null &&
-            "name" in entry &&
-            entry.name === "oni-tool-exposure" &&
-            "value" in entry &&
-            entry.value === "deferred-proxy",
-        ),
-      );
     }).pipe(Effect.provide(layerSession)),
   );
 
@@ -7055,7 +7036,7 @@ describe("AntigravityAdapterV2 subagent reads", () => {
         defaultModel: Effect.undefined,
       });
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-        runtimeMode: "full-access",
+        runtimeMode: "approval-required",
         interactionMode: "default",
         cwd: workspace,
       });
@@ -7081,7 +7062,7 @@ describe("AntigravityAdapterV2 subagent reads", () => {
           title: "Antigravity subagent reads",
           providerInstanceId: instanceId,
           modelSelection,
-          runtimeMode: "full-access",
+          runtimeMode: "approval-required",
           interactionMode: "default",
           branch: null,
           worktreePath: workspace,
@@ -7493,7 +7474,7 @@ describe("AntigravityAdapterV2 extra roots and context window", () => {
 
         const threadId = ThreadId.make("thread-antigravity-extra-roots");
         const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-          runtimeMode: "full-access",
+          runtimeMode: "approval-required",
           interactionMode: "default",
           cwd: workspace,
           workspace: { folders: [], extraRoots: [extraRoot] },
@@ -7541,7 +7522,7 @@ describe("AntigravityAdapterV2 extra roots and context window", () => {
 
         // Updating workspace extraRoots on a later turn takes effect without restarting the runtime.
         const updatedPolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-          runtimeMode: "full-access",
+          runtimeMode: "approval-required",
           interactionMode: "default",
           cwd: workspace,
           workspace: { folders: [], extraRoots: [secondExtraRoot] },

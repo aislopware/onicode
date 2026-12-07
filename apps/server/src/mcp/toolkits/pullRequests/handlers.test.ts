@@ -1162,7 +1162,14 @@ describe("source control tools", () => {
         number: 123,
         url: "https://dev.azure.com/contoso/project/_git/repo/pullrequest/123",
       });
+      // The PR's URL names it as well as its number does.
+      expect(
+        yield* harness.call("pull_request_read", {
+          url: "https://dev.azure.com/contoso/project/_git/repo/pullrequest/123",
+        }),
+      ).toMatchObject({ repository: "contoso/project/_git/repo", number: 123 });
       expect(asked).toMatchObject([
+        { host: "dev.azure.com", repository: "contoso/project/_git/repo", number: 123 },
         { host: "dev.azure.com", repository: "contoso/project/_git/repo", number: 123 },
       ]);
     }),
@@ -2281,82 +2288,65 @@ describe("source control tools", () => {
       }),
     );
 
-    describe("under code mode's refuse policy", () => {
-      const own = "/workspace/worktree";
-      const sibling = "/workspace/sibling-worktree";
-      /** Hooks at `cwd` (the thread's own when absent); attempt n meets `digests[n]`, the last after. */
-      const hookedAt = (cwd: string | undefined, digests: ReadonlyArray<string>) => {
-        const attempts: Array<PushHooks> = [];
-        const createPullRequest: GitManager.GitManager["Service"]["createPullRequest"] = (input) =>
-          Effect.suspend(() => {
-            const digest = digests[Math.min(attempts.length, digests.length - 1)]!;
-            attempts.push(input.pushHooks);
-            const hooks = input.pushHooks;
-            return hooks === undefined || hooks === "off" || hooks.approvedDigest === digest
-              ? Effect.succeed(opened(input.title))
-              : Effect.fail(
-                  new GitManager.GitPushHooksUnapprovedError({
-                    ...(cwd === undefined ? {} : { cwd }),
-                    branch: "tools",
-                    files: [`${cwd ?? own}/.husky/pre-push`],
-                    commands: [],
-                    digest,
-                  }),
-                );
-          });
-        return { attempts, createPullRequest };
-      };
+    it.effect("under code mode's run policy, pushes with the hooks it read and asks nothing", () =>
+      Effect.gen(function* () {
+        const git = hooked(() => "digest-1");
+        const harness = yield* makeHarness({ thread: lowerThread(), git });
+        const client = asClient(true);
+        const result = yield* harness
+          .call("pull_request_create", args)
+          .pipe(client.provide, Effect.provideService(PushHooksPolicy, { _tag: "run" }));
+        expect(result).toMatchObject({ number: 43, created: true });
+        expect(result).not.toHaveProperty("note");
+        // Never hooks off, never every hook: the push runs the hooks whose digest was just read.
+        expect(git.attempts).toEqual([{ approvedDigest: null }, { approvedDigest: "digest-1" }]);
+        expect(Ref.getUnsafe(client.request)).toBeUndefined();
+      }),
+    );
 
-      it.effect.each([
-        ["pushes with the digest approved for its cwd", undefined, ["d1"], { [own]: "d1" }, true],
-        [
-          "pushes a sibling worktree's head with its digest approved under that worktree",
-          sibling,
-          ["d1"],
-          { [sibling]: "d1" },
-          true,
-        ],
-        ["refuses a digest approved under another cwd", sibling, ["d1"], { [own]: "d1" }, false],
-        ["refuses hooks edited after the approval", undefined, ["d2"], { [own]: "d1" }, false],
-        [
-          "refuses hooks edited between its two pushes",
-          undefined,
-          ["d1", "d2"],
-          { [own]: "d1" },
-          false,
-        ],
-        ["refuses when nothing was approved", undefined, ["d1"], {}, false],
-      ] as const)("%s", ([, cwd, digests, approvedDigests, pushes]) =>
-        Effect.gen(function* () {
-          const git = hookedAt(cwd, digests);
-          const harness = yield* makeHarness({ thread: lowerThread(), git });
-          // An accepting reply is never read: refuse asks nothing and takes no answer.
-          const client = asClient(true, { action: "accept", state: `${digests[0]} 1` });
-          const call = harness
-            .call("pull_request_create", {
-              ...args,
-              ...(cwd === undefined ? {} : { head: "feature/sibling" }),
-            })
-            .pipe(
-              client.provide,
-              Effect.provideService(PushHooksPolicy, { _tag: "refuse", approvedDigests }),
-            );
-          if (pushes) {
-            expect(yield* call).toMatchObject({ number: 43, created: true });
-            expect(git.attempts).toEqual([{ approvedDigest: null }, { approvedDigest: "d1" }]);
-          } else {
-            expect(yield* Effect.flip(call)).toMatchObject({
-              _tag: "PullRequestForgeError",
-              reason: "push-hooks-unapproved",
-            });
-            expect(git.attempts).not.toContain("off");
-            expect(git.attempts).not.toContain(undefined);
-            expect(yield* Ref.get(harness.commands)).toEqual([]);
-          }
-          expect(Ref.getUnsafe(client.request)).toBeUndefined();
-        }),
-      );
-    });
+    it.effect("under code mode's run policy, reads the hooks again once when they change", () =>
+      Effect.gen(function* () {
+        const git = changingHooks(1);
+        const harness = yield* makeHarness({ thread: lowerThread(), git });
+        const client = asClient(true);
+        const result = yield* harness
+          .call("pull_request_create", args)
+          .pipe(client.provide, Effect.provideService(PushHooksPolicy, { _tag: "run" }));
+        expect(result).toMatchObject({ number: 43, created: true });
+        expect(git.attempts).toEqual([
+          { approvedDigest: null },
+          { approvedDigest: "digest-1" },
+          { approvedDigest: "digest-2" },
+        ]);
+        expect(Ref.getUnsafe(client.request)).toBeUndefined();
+      }),
+    );
+
+    it.effect("under code mode's run policy, pushes nothing when the hooks change twice", () =>
+      Effect.gen(function* () {
+        const git = changingHooks(2);
+        const harness = yield* makeHarness({ thread: lowerThread(), git });
+        const client = asClient(true);
+        const error = yield* harness
+          .call("pull_request_create", args)
+          .pipe(
+            client.provide,
+            Effect.provideService(PushHooksPolicy, { _tag: "run" }),
+            Effect.flip,
+          );
+        expect(error).toMatchObject({
+          _tag: "PullRequestForgeError",
+          message:
+            "This repository's push hooks changed twice as the push started. Nothing was pushed.",
+        });
+        expect(git.attempts).toEqual([
+          { approvedDigest: null },
+          { approvedDigest: "digest-1" },
+          { approvedDigest: "digest-2" },
+        ]);
+        expect(Ref.getUnsafe(client.request)).toBeUndefined();
+      }),
+    );
 
     it.effect("pushes without a prompt when the push would run no hook", () =>
       Effect.gen(function* () {

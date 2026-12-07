@@ -1,12 +1,16 @@
+import { RUN_CODE_META_KEY } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   compactDynamicToolOutput,
   compactOniMcpToolOutput,
   MAX_TOOL_OUTPUT_IMAGES,
+  memorySavedOfToolOutput,
   mcpToolResultOutput,
   omitToolOutputImageData,
   previewRecordingIdFromToolItem,
+  readRunCodeEnvelope,
+  runCodeItemOutput,
   SEND_TO_USER_MAX_LENGTH,
   sentMessageFromToolItem,
   toolOutputImages,
@@ -74,10 +78,249 @@ describe("compactDynamicToolOutput", () => {
     expect(
       sentMessageFromToolItem({ toolName: "mcp__onicode__run_code", output: failed }),
     ).toBeUndefined();
-    // Console output after the value is not JSON: nothing is read from it.
+    // Before Bun, console output followed the value and was not JSON: nothing is read from it.
     expect(
       compactDynamicToolOutput(envelope({ ok: true, text: '"x"\n\nConsole:\nlog' }), "run_code"),
     ).toBeUndefined();
+
+    // A Bun script's text: its status line, its output, then its value pretty-printed.
+    const value = JSON.stringify(
+      { sentMessage: "Sent", id: "thread-rec-2", nested: { a: [1] } },
+      null,
+      2,
+    );
+    const ran = envelope({
+      ok: true,
+      text: `[ok · 1.25 s]\n[info] start\n{"sentMessage":"From the log"}\ndone\n${value}`,
+    });
+    expect(sentMessageFromToolItem({ toolName: "mcp__onicode__run_code", output: ran })).toBe(
+      "Sent",
+    );
+    expect(previewRecordingIdFromToolItem({ toolName: "onicode.run_code", output: ran })).toBe(
+      "thread-rec-2",
+    );
+    for (const text of [
+      "[ok · 0.20 s]\nonly output",
+      "[ok · 0.20 s]",
+      '[ok · 0.20 s]\n{"sentMessage":"Logged"}\na string value',
+    ]) {
+      expect(compactDynamicToolOutput(envelope({ ok: true, text }), "run_code")).toBeUndefined();
+    }
+    expect(
+      compactDynamicToolOutput(
+        envelope({
+          ok: false,
+          text: `[exit 1 · 0.20 s]\n${value}\nError: boom\n    at script.ts:3:9`,
+          error: { code: "script_threw", message: "boom" },
+        }),
+        "run_code",
+      ),
+    ).toEqual({ isError: true });
+  });
+
+  it("reads a plain run_code result by its _meta envelope, else by its header", () => {
+    const value = JSON.stringify({ sentMessage: "Sent", id: "thread-rec-3" }, null, 2);
+    const text = `[ok · 0.14 s · exec-1]\n[info] start\n{"sentMessage":"From the log"}\n${value}\nImages: chart.png\nMemory saved: ci (global)`;
+    const memory = [{ scope: "global", name: "ci", revisionId: "r-3" }];
+    // The CallToolResult, as Onicode's MCP server captures it.
+    const result = {
+      content: [{ type: "text", text }],
+      _meta: { [RUN_CODE_META_KEY]: { ok: true, execId: "exec-1", text, memory, returned: true } },
+    };
+    expect(compactDynamicToolOutput(result, "run_code")).toEqual({
+      sentMessage: "Sent",
+      memory: [{ scope: "global", name: "ci", revisionId: "r-3" }],
+    });
+    // A script that returned nothing: its last printed JSON is only output.
+    const logged = {
+      ...result,
+      _meta: { [RUN_CODE_META_KEY]: { ok: true, execId: "exec-1", text, memory } },
+    };
+    expect(compactDynamicToolOutput(logged, "run_code")).toEqual({
+      memory: [{ scope: "global", name: "ci", revisionId: "r-3" }],
+    });
+    // The turn item: the envelope without its text, every image, and the failure flagged for
+    // readers that do not know the tool.
+    const image = {
+      type: "image" as const,
+      mimeType: "image/png",
+      attachmentId: "thread-1-shot",
+      name: "chart.png",
+      sizeBytes: 4,
+      data: "iVBORw0KGgo=",
+    };
+    const item = runCodeItemOutput(
+      [
+        { type: "text", text },
+        { type: "image", mimeType: "image/png", data: "AAAA" },
+      ],
+      { ok: true, execId: "exec-1", memory, images: [image], returned: true },
+    );
+    expect(toolOutputImages(item)).toEqual([
+      { mimeType: "image/png", data: "iVBORw0KGgo=", attachmentId: "thread-1-shot" },
+    ]);
+    expect(readRunCodeEnvelope(item)).toEqual({
+      ok: true,
+      execId: "exec-1",
+      memory,
+      returned: true,
+      images: [
+        {
+          type: "image",
+          mimeType: "image/png",
+          attachmentId: "thread-1-shot",
+          name: "chart.png",
+          sizeBytes: 4,
+        },
+      ],
+    });
+    expect(sentMessageFromToolItem({ toolName: "mcp__onicode__run_code", output: item })).toBe(
+      "Sent",
+    );
+    expect(memorySavedOfToolOutput(compactDynamicToolOutput(item, "run_code"))).toEqual(memory);
+    const failedText = "[exit 1 · 0.20 s · exec-2]\nError: boom\n    at script.ts:3:9";
+    const failedItem = runCodeItemOutput(failedText, { ok: false, execId: "exec-2" });
+    expect(compactDynamicToolOutput(failedItem)).toEqual({ isError: true });
+
+    // A provider that kept only the text: the header says whether it failed and which exec ran.
+    expect(sentMessageFromToolItem({ toolName: "onicode.run_code", output: text })).toBe("Sent");
+    expect(previewRecordingIdFromToolItem({ toolName: "onicode.run_code", output: text })).toBe(
+      "thread-rec-3",
+    );
+    expect(compactDynamicToolOutput([{ type: "text", text: failedText }], "run_code")).toEqual({
+      isError: true,
+    });
+    expect(readRunCodeEnvelope(failedText)).toEqual({
+      ok: false,
+      execId: "exec-2",
+      text: failedText,
+    });
+    const detached = "[running · exec-3 · detached · waiting on github.create_issue]";
+    expect(readRunCodeEnvelope([{ type: "text", text: detached }])).toEqual({
+      ok: true,
+      execId: "exec-3",
+      text: detached,
+      detached: true,
+      waitingOn: { server: "github", tool: "create_issue" },
+    });
+    const awaiting =
+      "[running · exec-6 · detached · waiting on approval]\nThe script has not started.";
+    expect(readRunCodeEnvelope(awaiting)).toEqual({
+      ok: true,
+      execId: "exec-6",
+      text: awaiting,
+      detached: true,
+      awaitingApproval: true,
+    });
+    expect(compactDynamicToolOutput(awaiting, "run_code")).toBeUndefined();
+    expect(readRunCodeEnvelope("[queued · exec-4 · background]")).toMatchObject({
+      ok: true,
+      status: "queued",
+    });
+    // A one-line value, and an empty object, end where they open.
+    expect(
+      compactDynamicToolOutput(`[ok · 0.10 s · exec-5]\n{}\nImages: a.png`, "run_code"),
+    ).toBeUndefined();
+    expect(readRunCodeEnvelope("[ok · 0.10 s]\nan older status line")).toBeUndefined();
+  });
+
+  it("keeps the memory notes a save, an update or a script wrote, and nothing else's", () => {
+    const result = (structuredContent: Record<string, unknown>, isError = false) => ({
+      structuredContent,
+      isError,
+    });
+    const created = { scope: "repo:github.com/acme/app", name: "terse", created: true };
+    const save = compactDynamicToolOutput(result(created), "mcp__onicode__oni_memory_save");
+    expect(save).toEqual({ created: true, memory: [{ scope: created.scope, name: "terse" }] });
+    expect(
+      compactDynamicToolOutput(
+        result({ ...created, created: false, revisionId: "r-1" }),
+        "onicode.oni_memory_update",
+      )?.memory,
+    ).toEqual([{ scope: created.scope, name: "terse", revisionId: "r-1" }]);
+    expect(compactDynamicToolOutput(result(created, true), "oni_memory_save")?.memory).toBe(
+      undefined,
+    );
+    // A delete and any other tool's scope and name are no save.
+    expect(compactDynamicToolOutput(result(created), "oni_memory_delete")?.memory).toBe(undefined);
+    expect(compactDynamicToolOutput(result(created), "oni_thread_read")?.memory).toBe(undefined);
+
+    // A script that saved and then failed still lists what it saved.
+    const script = compactDynamicToolOutput(
+      [
+        {
+          type: "text",
+          text: JSON.stringify({
+            ok: false,
+            execId: "exec-1",
+            error: { code: "internal", message: "Boom." },
+            memory: [{ scope: "global", name: "ci", revisionId: "r-2" }],
+          }),
+        },
+      ],
+      "mcp__onicode__run_code",
+    );
+    expect(script).toEqual({
+      isError: true,
+      memory: [{ scope: "global", name: "ci", revisionId: "r-2" }],
+    });
+    // Clients get the compacted output and read it again.
+    expect(compactDynamicToolOutput(save)).toEqual(save);
+    expect(memorySavedOfToolOutput(script)).toEqual(script?.memory);
+    expect(memorySavedOfToolOutput({ memory: [{ scope: "global" }] })).toEqual([]);
+
+    // A script that returns more text than the budget re-parses still lists what it saved.
+    const saved = { scope: "global", name: "ci", updatedAt: "2026-12-06T10:00:00.000Z" };
+    const large = compactDynamicToolOutput(
+      [
+        {
+          type: "text",
+          text: JSON.stringify({
+            ok: true,
+            execId: "exec-2",
+            text: JSON.stringify("a".repeat(40_000)),
+            memory: [saved],
+          }),
+        },
+      ],
+      "run_code",
+    );
+    expect(large?.memory).toEqual([saved]);
+    // Text past the budget still leaves the `_meta` envelope's notes and failure.
+    expect(
+      compactDynamicToolOutput(
+        {
+          content: [{ type: "text", text: `[error · 0.10 s · exec-5]\n${"界".repeat(30_000)}` }],
+          _meta: { [RUN_CODE_META_KEY]: { ok: false, execId: "exec-5", memory: [saved] } },
+        },
+        "run_code",
+      ),
+    ).toEqual({ isError: true, memory: [saved] });
+    // A value near the cap is not counted twice, once in the text that holds it.
+    const near = JSON.stringify({ threadId: "thread-near", body: "a".repeat(40_000) }, null, 2);
+    expect(
+      compactDynamicToolOutput(
+        {
+          content: [{ type: "text", text: `[ok · 0.10 s · exec-6]\n${near}` }],
+          _meta: { [RUN_CODE_META_KEY]: { ok: true, execId: "exec-6", returned: true } },
+        },
+        "run_code",
+      )?.threadId,
+    ).toBe("thread-near");
+
+    // A script that only read notes and returned them saved nothing.
+    const readText = JSON.stringify({ memory: [saved] });
+    expect(
+      compactDynamicToolOutput(
+        {
+          content: [{ type: "text", text: readText }],
+          _meta: {
+            [RUN_CODE_META_KEY]: { ok: true, execId: "exec-3", text: readText, returned: true },
+          },
+        },
+        "run_code",
+      )?.memory,
+    ).toBe(undefined);
   });
 
   it("keeps nested thread identity and scalar task IDs without result bodies", () => {
@@ -99,6 +342,17 @@ describe("compactDynamicToolOutput", () => {
       unlinkedCount: 1,
     });
     expect(output.thread.messages).toEqual(["Private message"]);
+    // What the plugin and skill work-log summaries read.
+    expect(
+      compactDynamicToolOutput({ status: "declined", plugin: { id: "acme", name: "Acme" } }),
+    ).toEqual({ status: "declined", plugin: { id: "acme" } });
+    expect(compactDynamicToolOutput({ status: "unchanged" })).toEqual({ status: "unchanged" });
+    expect(compactDynamicToolOutput({ installed: ["deploy", "review"] })).toEqual({
+      installed: ["deploy", "review"],
+    });
+    expect(compactDynamicToolOutput({ applied: true, files: ["SKILL.md"] })).toEqual({
+      applied: true,
+    });
   });
 
   it("keeps explicit envelope failure while dropping error text and arbitrary output", () => {

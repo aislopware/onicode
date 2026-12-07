@@ -2282,6 +2282,8 @@ export const layer: Layer.Layer<
           mcpAppModelContext,
           input.run.threadId,
           input.run.id,
+          input.appThread.projectId,
+          input.providerThread.driver,
         );
         const turnInput = {
           appThread: input.appThread,
@@ -2303,7 +2305,15 @@ export const layer: Layer.Layer<
           message: input.message,
           modelSelection: input.modelSelection,
           runtimePolicy: input.runtimePolicy,
-          ...(appContext.length === 0 ? {} : { appContext }),
+          ...(appContext.length === 0
+            ? {}
+            : {
+                appContext,
+                // The adapter runs it, outside this fiber's services.
+                appContextDelivered: McpAppModelContext.contextDelivered(input.run.threadId).pipe(
+                  Effect.provide(yield* Effect.context<never>()),
+                ),
+              }),
         };
         // Check after the context read: ingestion can settle the run while
         // it awaits. A failed ownership read fails the start below.

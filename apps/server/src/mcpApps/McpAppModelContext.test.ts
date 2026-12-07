@@ -1,6 +1,7 @@
 import {
   type AgentBrowserUseTarget,
   ExecId,
+  ProjectId,
   RunId,
   ThreadId,
   TurnItemId,
@@ -17,6 +18,7 @@ import { ISOLATED_NOTE, PANEL_NOTE } from "../browserUse/BrowserUseService.ts";
 import { makeCells } from "../codeMode/CodeModeContext.ts";
 import * as HubExecControl from "../codeMode/HubExecControl.ts";
 import * as UpstreamMcpTypings from "../codeMode/upstream/UpstreamMcpTypings.ts";
+import * as MemoryService from "../memory/MemoryService.ts";
 import { runMigrations } from "../persistence/Migrations.ts";
 import * as McpAppModelContext from "./McpAppModelContext.ts";
 
@@ -197,93 +199,175 @@ layer("McpAppModelContext", (it) => {
     }),
   );
 
-  it.effect("adds an interrupted script's journal and changed typings once, after the notes", () =>
-    Effect.gen(function* () {
-      yield* runMigrations();
-      const store = yield* McpAppModelContext.McpAppModelContext;
-      const execs = yield* HubExecControl.HubExecControl;
-      const runId = RunId.make("run-journal");
-      const execId = ExecId.make("exec-journal");
-      const changes: Array<string> = [];
-      const forProvider = McpAppModelContext.forProvider(store, threadId, runId).pipe(
-        Effect.provide(
-          Layer.mock(UpstreamMcpTypings.UpstreamMcpTypings)({
-            dir: () => "/state/code-mode-mcp-docs/thread-context",
-            takeChanges: () => Effect.sync(() => changes.splice(0)),
-          }),
-        ),
-      );
-      const keys = forProvider.pipe(Effect.map((entries) => entries.map((entry) => entry.key)));
-      const join = yield* execs.launch(
-        {
-          execId,
-          threadId,
-          runId,
-          cells: makeCells({ background: false, capabilities: new Set() }),
-          journal: () => ({ execId, rows: [], text: "1 oni.fs.read ok 3ms" }),
-          threadClosed: Effect.undefined,
-        },
-        Effect.never,
-      );
-      assert.deepEqual(yield* keys, []);
+  it.effect(
+    "adds an interrupted script's journal and changed typings until delivered, and names a thread's MCP typings folder while it has servers",
+    () =>
+      Effect.gen(function* () {
+        yield* runMigrations();
+        const store = yield* McpAppModelContext.McpAppModelContext;
+        const execs = yield* HubExecControl.HubExecControl;
+        const runId = RunId.make("run-journal");
+        const execId = ExecId.make("exec-journal");
+        const changes: Array<string> = [];
+        let served = false;
+        const typings = Layer.mock(UpstreamMcpTypings.UpstreamMcpTypings)({
+          dir: () => "/state/code-mode-mcp-docs/thread-context",
+          hasServers: () => Effect.sync(() => served),
+          note: () =>
+            Effect.succeed("mcp.* typings are in /state/code-mode-mcp-docs/thread-context."),
+          pendingChanges: () => Effect.sync(() => [...changes]),
+          changesDelivered: () =>
+            Effect.sync(() => {
+              changes.length = 0;
+            }),
+        });
+        const forProvider = McpAppModelContext.forProvider(store, threadId, runId, undefined).pipe(
+          Effect.provide(typings),
+        );
+        const delivered = McpAppModelContext.contextDelivered(threadId).pipe(
+          Effect.provide(typings),
+        );
+        const keys = forProvider.pipe(Effect.map((entries) => entries.map((entry) => entry.key)));
+        const join = yield* execs.launch(
+          {
+            execId,
+            threadId,
+            runId,
+            cells: makeCells({ background: false, capabilities: new Set() }),
+            journal: () => ({ execId, rows: [], text: "1 oni.threads.read ok 3ms" }),
+            threadClosed: Effect.undefined,
+          },
+          Effect.never,
+        );
+        assert.deepEqual(yield* keys, []);
 
-      yield* execs.stop(execId, "interrupted");
-      assert.equal((yield* Effect.flip(join)).reason, "stopped");
-      changes.push("linear", "sentry");
-      const [journal, changed] = yield* forProvider;
-      assert.equal(journal?.key, "code_mode_journal");
-      assert.include(journal?.text, "1 oni.fs.read ok 3ms");
-      assert.equal(changed?.key, "code_mode_mcp_typings");
-      assert.include(changed?.text, "linear, sentry");
-      assert.include(changed?.text, "/state/code-mode-mcp-docs/thread-context");
-      assert.deepEqual(yield* keys, []);
+        yield* execs.stop(execId, "interrupted");
+        assert.equal((yield* Effect.flip(join)).reason, "stopped");
+        changes.push("linear", "sentry");
+        const [journal, changed] = yield* forProvider;
+        assert.equal(journal?.key, "code_mode_journal");
+        assert.include(journal?.text, "1 oni.threads.read ok 3ms");
+        assert.equal(changed?.key, "code_mode_mcp_typings");
+        assert.include(changed?.text, "linear, sentry");
+        assert.include(changed?.text, "/state/code-mode-mcp-docs/thread-context");
+        // A turn that never started delivered nothing: both go with the next one.
+        assert.deepEqual(yield* keys, ["code_mode_journal", "code_mode_mcp_typings"]);
+        yield* delivered;
+        assert.deepEqual(yield* keys, []);
 
-      changes.push("linear");
-      assert.deepEqual(yield* keys, ["code_mode_mcp_typings"]);
-      assert.deepEqual(yield* keys, []);
-    }).pipe(Effect.provide(HubExecControl.layer)),
+        changes.push("linear");
+        assert.deepEqual(yield* keys, ["code_mode_mcp_typings"]);
+        yield* delivered;
+        assert.deepEqual(yield* keys, []);
+
+        served = true;
+        const [docs] = yield* forProvider;
+        assert.equal(docs?.key, "code_mode_mcp_docs");
+        assert.include(docs?.text, "/state/code-mode-mcp-docs/thread-context");
+        assert.deepEqual(yield* keys, ["code_mode_mcp_docs"]);
+      }).pipe(Effect.provide(HubExecControl.layer)),
   );
 });
 
-it.effect("tells a code-mode thread with browser use which browser browser.* drives", () =>
+it.effect(
+  "tells a code-mode thread which browser browser.* drives and which globals it lacks",
+  () =>
+    Effect.gen(function* () {
+      const store = McpAppModelContext.McpAppModelContext.of({
+        set: () => Effect.void,
+        forThread: () => Effect.succeed([]),
+      });
+      const entriesFor = (session: Partial<McpProviderSessionConfig> | undefined) =>
+        McpAppModelContext.forProvider(store, threadId, RunId.make("run-a"), undefined).pipe(
+          Effect.provide(
+            Layer.mock(McpProviderSessions.McpProviderSessions)({
+              read: () => Effect.succeed(session as McpProviderSessionConfig | undefined),
+            }),
+          ),
+        );
+      const codeMode = new Set(["code-mode", "browser-use", "device", "computer"]);
+      const cases: ReadonlyArray<readonly [AgentBrowserUseTarget, string | undefined]> = [
+        ["panel", PANEL_NOTE],
+        ["isolated", ISOLATED_NOTE],
+        ["personal", undefined],
+      ];
+      for (const [target, note] of cases) {
+        assert.deepStrictEqual(
+          yield* entriesFor({ capabilities: codeMode, browserUse: { target, port: null } }),
+          [
+            {
+              key: "code_mode_browser",
+              text: `browser.* drives the ${target} browser.${note === undefined ? "" : ` ${note}`}`,
+            },
+          ],
+        );
+      }
+      const browserUse = { target: "panel", port: null } as const;
+      for (const session of [
+        undefined,
+        { capabilities: new Set(["browser-use"]), browserUse },
+        { capabilities: codeMode },
+      ]) {
+        assert.deepStrictEqual(yield* entriesFor(session), []);
+      }
+      assert.deepStrictEqual(
+        yield* entriesFor({ capabilities: new Set(["code-mode", "device"]), browserUse }),
+        [
+          {
+            key: "code_mode_off",
+            text: "Not in this thread: browser.*, computer.*. Each needs a setting; a call names it.",
+          },
+        ],
+      );
+      // Without its own browser, a thread with the Browser panel's tools still has that route.
+      assert.deepStrictEqual(
+        yield* entriesFor({ capabilities: new Set(["code-mode", "device", "preview"]) }),
+        [
+          {
+            key: "code_mode_off",
+            text: "Not in this thread: browser.*, computer.*. Each needs a setting; a call names it. `oni.preview.*` works the Browser panel.",
+          },
+        ],
+      );
+      // Where `computer.*` isn't offered, the direct computer server drives the desktop instead.
+      assert.deepStrictEqual(
+        yield* entriesFor({
+          capabilities: new Set(["code-mode", "device", "browser-use"]),
+          computerMcpServer: { command: "cua-driver", args: [], env: {} },
+        }),
+        [],
+      );
+    }),
+);
+
+it.effect("sends the project's memory index under one key before the other notes", () =>
   Effect.gen(function* () {
     const store = McpAppModelContext.McpAppModelContext.of({
       set: () => Effect.void,
       forThread: () => Effect.succeed([]),
     });
-    const entriesFor = (session: Partial<McpProviderSessionConfig> | undefined) =>
-      McpAppModelContext.forProvider(store, threadId, RunId.make("run-a")).pipe(
-        Effect.provide(
-          Layer.mock(McpProviderSessions.McpProviderSessions)({
-            read: () => Effect.succeed(session as McpProviderSessionConfig | undefined),
-          }),
-        ),
-      );
-    const codeMode = new Set(["code-mode", "browser-use"]);
-    const cases: ReadonlyArray<readonly [AgentBrowserUseTarget, string | undefined]> = [
-      ["panel", PANEL_NOTE],
-      ["isolated", ISOLATED_NOTE],
-      ["personal", undefined],
-    ];
-    for (const [target, note] of cases) {
-      assert.deepStrictEqual(
-        yield* entriesFor({ capabilities: codeMode, browserUse: { target, port: null } }),
-        [
-          {
-            key: "code_mode_browser",
-            text: `browser.* drives the ${target} browser.${note === undefined ? "" : ` ${note}`}`,
-          },
-        ],
-      );
-    }
-    const browserUse = { target: "panel", port: null } as const;
-    for (const session of [
-      undefined,
-      { capabilities: new Set(["browser-use"]), browserUse },
-      { capabilities: new Set(["code-mode"]), browserUse },
-      { capabilities: codeMode },
-    ]) {
-      assert.deepStrictEqual(yield* entriesFor(session), []);
-    }
+    const indexed: Array<readonly [ProjectId, string | undefined]> = [];
+    const entries = yield* McpAppModelContext.forProvider(
+      store,
+      threadId,
+      RunId.make("run-a"),
+      ProjectId.make("project-a"),
+      "codex",
+    ).pipe(
+      Effect.provide(
+        Layer.mock(MemoryService.MemoryService)({
+          indexFor: (projectId, driver) =>
+            Effect.sync(() => {
+              indexed.push([projectId, driver]);
+              return "the index";
+            }),
+        }),
+      ),
+    );
+    assert.deepStrictEqual(entries, [
+      { key: "onicode_memory", text: "the index", lineDelta: true },
+    ]);
+    // The turn's provider goes along, so the index's size metric names it.
+    assert.deepStrictEqual(indexed, [[ProjectId.make("project-a"), "codex"]]);
   }),
 );

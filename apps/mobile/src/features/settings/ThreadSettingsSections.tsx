@@ -63,13 +63,6 @@ export function SettingsLabsRouteScreen() {
           setting="fastWorktreeCheckout"
           description={gt`On a Mac, clone new worktrees from a checkout cached in the Onicode home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.`}
         />
-        <MachineBetaSection
-          title={gt`Code mode`}
-          icon="chevron.left.forwardslash.chevron.right"
-          capability="codeMode"
-          setting="codeMode"
-          description={gt`Let Claude and Antigravity agents batch Onicode tool calls into one script. Each call keeps the approval it would need on its own; PreToolUse hooks see only the whole script. Turn it on for each machine. Takes effect in new sessions.`}
-        />
       </ScrollView>
     </SettingsScreen>
   );
@@ -284,7 +277,7 @@ export function ConfirmationSettingsSection() {
   );
 }
 
-type MachineBetaSetting = "linkedEnvironmentsEnabled" | "fastWorktreeCheckout" | "codeMode";
+type MachineBetaSetting = "linkedEnvironmentsEnabled" | "fastWorktreeCheckout";
 
 /** One switch per connected machine that offers the beta, since each machine's own setting decides. */
 function MachineBetaSection({
@@ -296,7 +289,7 @@ function MachineBetaSection({
 }: {
   readonly title: string;
   readonly icon: ComponentProps<typeof SettingsSwitchRow>["icon"];
-  readonly capability: "peerLinks" | "fastWorktreeCheckout" | "codeMode";
+  readonly capability: "peerLinks" | "fastWorktreeCheckout";
   readonly setting: MachineBetaSetting;
   readonly description: string;
 }) {
@@ -338,9 +331,7 @@ function MachineBetaSection({
                     patch:
                       setting === "linkedEnvironmentsEnabled"
                         ? { linkedEnvironmentsEnabled: value }
-                        : setting === "fastWorktreeCheckout"
-                          ? { fastWorktreeCheckout: value }
-                          : { codeMode: value },
+                        : { fastWorktreeCheckout: value },
                   },
                 })
               }

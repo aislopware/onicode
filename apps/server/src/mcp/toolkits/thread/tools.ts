@@ -166,27 +166,27 @@ const threadConfiguration = Schema.Struct({
       Schema.Struct({
         ...toolSwitch,
         missingVariables: AgentToolsMcpServer.fields.missingVariables,
-        replacedByOnicode: AgentToolsMcpServer.fields.replacedByOnicode,
+        fullAccessOnly: AgentToolsMcpServer.fields.fullAccessOnly,
       }),
     ),
     skills: Schema.Array(Schema.Struct(toolSwitch)),
   }),
-  // Code mode's, only once its scripts saved something or a server was allowed.
-  scriptState: Schema.optional(
-    Schema.Struct({ totalBytes: Schema.Number, allowedServers: Schema.Array(Schema.String) }),
-  ),
 });
 const ThreadConfigureTool = Tool.make("oni_thread_configure", {
   ...commandTool,
   description:
-    "Read a thread's provider, model, modes, MCP server and skill switches, and code mode's script state. Set its provider, model, and options with `modelSelection`. `toolOverrides` switches servers and skills by name from its next session; not while it works. `revokeServerAllows` takes back the user's \"Allow in this thread\" for those servers; `clearScriptState` deletes what its scripts saved. Omit `threadId` for this thread. Permission modes stay. Values from `orchestrator_capabilities`.",
+    "Read a thread's provider, model, modes, and MCP server and skill switches. Set its provider, model, and options with `modelSelection`. `toolOverrides` switches servers by name at once; skills from its next session, and not while it works. Omit `threadId` for this thread. Permission modes stay. Values from `orchestrator_capabilities`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
     modelSelection: Schema.optional(ModelSelection),
     toolOverrides: Schema.optional(ThreadToolOverrides),
-    revokeServerAllows: Schema.optional(Schema.Array(Schema.String)),
-    clearScriptState: Schema.optional(Schema.Boolean),
+    revokeServerAllows: Schema.optional(
+      Schema.Array(Schema.String).annotate({ description: "Ignored; kept for older callers." }),
+    ),
+    clearScriptState: Schema.optional(
+      Schema.Boolean.annotate({ description: "Ignored; kept for older callers." }),
+    ),
   }),
   success: Schema.Union([threadConfiguration, OrchestrationV2DispatchCommandResult]),
   dependencies: [
@@ -255,7 +255,7 @@ const ThreadSearchTool = Tool.make("oni_thread_search", {
 const ScheduledTaskRunTool = Tool.make("run_scheduled_task_now", {
   ...commandTool,
   description:
-    "Run one scheduled task now. Needs a full-access or default caller. Returns its thread, or null if not started. Success means started, not finished.",
+    "Run one scheduled task now. Needs a full-access caller outside plan mode. Returns its thread, or null if not started. Success means started, not finished.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     taskId: ScheduledTaskId,

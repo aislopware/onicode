@@ -11,12 +11,11 @@ Write or run an eval when a change affects what a model sees or does: agent inst
 | [pr-content](pr-content/)                 | Whether PR generation describes the diff when project instructions try to redirect it.                    |
 | [voice-cleanup](voice-cleanup/)           | Whether optional dictation cleanup edits only the spoken text and preserves its meaning.                  |
 | [workflow-authoring](workflow-authoring/) | Whether a model writes a working workflow file from the `oni-workflows` skill alone.                      |
-| [code-mode-state](code-mode-state/)       | Whether saved script state lets agents skip repeating run 1's reads and writes, against a fresh-only arm. |
 
 ## Run an eval
 
 1. Run `vp i` at the repo root.
-2. Put the API keys the eval needs in the repo root `.env`. It is gitignored, and the eval scripts load it. Never print or commit a key.
+2. Put the API keys the eval needs in the repo root `.env`. It is gitignored, and the eval scripts load it. Never print or commit a key. mcp-tool-use also runs without keys, on your logged-in `claude` and `agy` CLIs (`--runner claude-cli` or `--runner agy`); see its [CLI runners](mcp-tool-use/README.md#cli-runners).
 3. From `evals/`, run `pnpm <eval> --out runs/<name>`. `runs/` is gitignored.
 
 Each eval's README lists its models, flags, and cost. Start with one case and one sample to check the setup.

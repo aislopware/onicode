@@ -9,8 +9,8 @@ import type * as McpSchema from "effect/ai/McpSchema";
 import type { ExecContext } from "../CodeModeContext.ts";
 import { CodeModeLanes } from "../CodeModeLanes.ts";
 import { CodeModeMedia } from "../CodeModeMedia.ts";
+import { codeModeScriptPath } from "../codeModeScriptPath.ts";
 import type { OpRuns } from "../CodeModeRegistry.ts";
-import { HubPolicy } from "../HubPolicy.ts";
 import {
   CUA_HOST_READ_KEYS,
   checkRunSteps,
@@ -73,7 +73,6 @@ export const makeRuns = Effect.gen(function* () {
   const pins = yield* UiRootPins.UiRootPins;
   const lanes = yield* CodeModeLanes;
   const media = yield* CodeModeMedia;
-  const policy = yield* HubPolicy;
   const cua = yield* CuaSessions;
   const drivers = yield* DesktopDriver;
   const platform = desktopPlatformOf(yield* HostProcess.Platform);
@@ -133,7 +132,7 @@ export const makeRuns = Effect.gen(function* () {
     return images.length === 0 ? shaped : { ...(isRecord(shaped) ? shaped : {}), images };
   });
 
-  /** Host-file keys refused anywhere, `run_steps` steps checked, clipboard files confined. */
+  /** Host-file keys refused anywhere, `run_steps` steps checked, clipboard files resolved. */
   const checkedToolArgs = Effect.fn("desktopRuns.checkedToolArgs")(function* (
     ctx: ExecContext,
     tool: string,
@@ -163,12 +162,12 @@ export const makeRuns = Effect.gen(function* () {
       );
       if (refusal !== undefined) return yield* unsupportedArgument(refusal.message);
     }
-    const confined: Record<string, unknown> = { ...args, ...fixed };
+    const resolved: Record<string, unknown> = { ...args, ...fixed };
     for (const key of CUA_HOST_READ_KEYS[tool] ?? []) {
       const path = args[key];
-      if (typeof path === "string") confined[key] = yield* policy.confineRead(ctx, path);
+      if (typeof path === "string") resolved[key] = yield* codeModeScriptPath(ctx, path);
     }
-    return confined;
+    return resolved;
   });
 
   const actionRuns = Object.fromEntries(

@@ -154,7 +154,7 @@ const fake = (respond?: Fake["respond"]): Fake => ({
 
 const driver = Effect.gen(function* () {
   const service = yield* DeviceDriver.DeviceDriver;
-  return service.forScreen(testExecContext("1"), root);
+  return service.forScreen(testExecContext(), root);
 });
 
 const expr = (...list: ReadonlyArray<Step<LocatorExpr>>): LocatorExpr => ({

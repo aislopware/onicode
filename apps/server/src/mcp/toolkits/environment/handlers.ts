@@ -1,27 +1,50 @@
 import {
+  type AgentInstructionsEntry,
+  type InstructionsError,
   type McpServerConfig,
+  type PluginError,
+  type PluginId,
+  type PluginList,
+  type PluginSource,
+  type PluginUserConfigField,
+  type PluginUserConfigInput,
   type McpServerProjectOverride,
   type McpServerVariable,
   OrchestratorMcpFailure,
   type ProjectId,
+  type ProviderApprovalDecision,
+  type RepositoryMcpServerError,
   type SecretRef,
   type ServerSettings,
 } from "@onicode/contracts";
 import { secretDestination } from "@onicode/shared/secretDestination";
+import { randomUuidV4 } from "@onicode/provider-core/server/randomUuid";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as HubApprovalRegistry from "../../../codeMode/HubApprovalRegistry.ts";
 import * as Environment from "../../../environment/ServerEnvironment.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import {
+  pluginInstallConsentPrompt,
+  pluginUninstallConsentPrompt,
+} from "../../../plugins/pluginConsent.ts";
+import * as PluginService from "../../../plugins/PluginService.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
+import * as InstructionsProposals from "../../../instructions/InstructionsProposals.ts";
+import * as InstructionsService from "../../../instructions/InstructionsService.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
 import * as Project from "../../../project/ProjectService.ts";
+import * as RepositoryMcpServers from "../../RepositoryMcpServers.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { assertNotLinked } from "../../linkOrigin.ts";
 import { leftOutEnvironmentReferences } from "../../mcpEnvironmentReferences.ts";
-import { readCaller, unavailable } from "../../threadAccess.ts";
+import { backgroundSubagentRunId, readCaller, unavailable } from "../../threadAccess.ts";
 import { EnvironmentToolkit } from "./tools.ts";
 
 export function preferences(settings: ServerSettings) {
@@ -47,6 +70,10 @@ export function preferences(settings: ServerSettings) {
 }
 type McpServerEntry = McpServerConfig | McpServerProjectOverride;
 
+/** A server by name, never a member of `Object.prototype` such as `constructor`. */
+const ownServer = <A>(servers: { readonly [name: string]: A } | undefined, name: string) =>
+  servers !== undefined && Object.hasOwn(servers, name) ? servers[name] : undefined;
+
 /** MCP servers as `oni_mcp_servers_read` shows them: a secret only as `{ stored }`. */
 const mcpServersView = Effect.fn("EnvironmentToolkit.mcpServersView")(function* (servers: {
   readonly [name: string]: McpServerEntry;
@@ -70,41 +97,50 @@ const mcpServersView = Effect.fn("EnvironmentToolkit.mcpServersView")(function* 
         variable.sensitive ? { stored: variable.value !== "" } : variable.value,
       ]),
     );
+  const repository = (entry: McpServerEntry) =>
+    "repository" in entry && entry.repository !== undefined
+      ? { repository: entry.repository.name }
+      : {};
   return {
     servers: Object.fromEntries(
-      Object.entries(servers).map(([name, { enabled, transport }]) => [
-        name,
-        transport === undefined
-          ? { enabled }
-          : transport.type === "stdio"
-            ? {
-                enabled,
-                command: transport.command,
-                args: transport.args,
-                env: values(transport.env),
-                ...missing(name),
-              }
-            : {
-                enabled,
-                url: transport.url,
-                headers: values(transport.headers),
-                ...missing(name),
-                ...(transport.oauth === undefined
-                  ? {}
-                  : {
-                      oauth: {
-                        clientId: transport.oauth.clientId,
-                        ...(transport.oauth.clientSecret === undefined
-                          ? {}
-                          : {
-                              clientSecret: transport.oauth.clientSecret.sensitive
-                                ? { stored: transport.oauth.clientSecret.value !== "" }
-                                : transport.oauth.clientSecret.value,
-                            }),
-                      },
-                    }),
-              },
-      ]),
+      Object.entries(servers).map(([name, entry]) => {
+        const { enabled, transport } = entry;
+        return [
+          name,
+          transport === undefined
+            ? { enabled, ...repository(entry) }
+            : transport.type === "stdio"
+              ? {
+                  enabled,
+                  command: transport.command,
+                  args: transport.args,
+                  env: values(transport.env),
+                  ...missing(name),
+                  ...repository(entry),
+                }
+              : {
+                  enabled,
+                  url: transport.url,
+                  headers: values(transport.headers),
+                  ...missing(name),
+                  ...repository(entry),
+                  ...(transport.oauth === undefined
+                    ? {}
+                    : {
+                        oauth: {
+                          clientId: transport.oauth.clientId,
+                          ...(transport.oauth.clientSecret === undefined
+                            ? {}
+                            : {
+                                clientSecret: transport.oauth.clientSecret.sensitive
+                                  ? { stored: transport.oauth.clientSecret.value !== "" }
+                                  : transport.oauth.clientSecret.value,
+                              }),
+                        },
+                      }),
+                },
+        ];
+      }),
     ),
   };
 });
@@ -301,7 +337,11 @@ const projectServerEntry = Effect.fn("EnvironmentToolkit.projectServerEntry")(fu
     server.url !== undefined ||
     existing?.transport !== undefined
   ) {
-    return yield* mcpServerConfig(server, existing, projectId);
+    const config: McpServerProjectOverride = yield* mcpServerConfig(server, existing, projectId);
+    // A switch keeps a trusted repository copy's pin; a new transport makes the entry the caller's.
+    return existing?.repository !== undefined && config.transport === existing.transport
+      ? { ...config, repository: existing.repository }
+      : config;
   }
   if (
     server.args !== undefined ||
@@ -327,7 +367,14 @@ const requireProject = Effect.fn("EnvironmentToolkit.requireProject")(function* 
   const projects = yield* Project.ProjectService;
   const project = yield* projects.getById(projectId).pipe(Effect.mapError(unavailable));
   if (Option.isNone(project)) return yield* missing("The project was not found.");
+  return project.value;
 });
+
+const repositoryFailure = (error: RepositoryMcpServerError) =>
+  new OrchestratorMcpFailure({
+    code: error.changed === true ? "conflict" : "orchestration_error",
+    message: error.message,
+  });
 
 const GB = 1e9;
 const gigabytes = (bytes: number) => Math.round((bytes / GB) * 10) / 10;
@@ -367,6 +414,168 @@ const access = Effect.gen(function* () {
     });
   return { ...context, descriptor, settings: yield* Settings.ServerSettingsService };
 });
+const instructionsFailure = (error: InstructionsError) =>
+  new OrchestratorMcpFailure({
+    code:
+      error.reason === "project_not_found"
+        ? "not_found"
+        : error.reason === "conflict"
+          ? "conflict"
+          : error.reason === "too_large"
+            ? "invalid_request"
+            : "orchestration_error",
+    message: error.message,
+  });
+
+const pluginFailure = (error: PluginError) =>
+  new OrchestratorMcpFailure({
+    code:
+      error.reason === "not_found"
+        ? "not_found"
+        : error.reason === "exists"
+          ? "conflict"
+          : error.reason === "storage"
+            ? "orchestration_error"
+            : "invalid_request",
+    message: error.detail,
+  });
+
+/** The calling thread's live run, where the consent card shows; agents outside a turn cannot ask. */
+const consentRun = Effect.gen(function* () {
+  const scope = yield* McpInvocationContext.McpInvocationContext;
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const parent =
+    scope.thread === undefined
+      ? undefined
+      : yield* threads
+          .getLiveThreadRecords(scope.thread.threadId, ["runs"])
+          .pipe(Effect.mapError(unavailable));
+  const run = parent === undefined ? undefined : ThreadManagementService.latestActiveRun(parent);
+  if (scope.thread === undefined || run === undefined || run.rootNodeId === null) {
+    return yield* new OrchestratorMcpFailure({
+      code: "parent_not_active",
+      message:
+        "Plugins change what every agent here runs, so the user approves each one on a card in the calling thread. Call this during a turn of that thread.",
+    });
+  }
+  return { threadId: scope.thread.threadId, runId: run.id };
+});
+
+const CONSENT_PROMPT_LIMIT = 4_000;
+// Unanswered for this long, the card expires and the plugin change does not happen.
+const CONSENT_TIMEOUT = Duration.minutes(60);
+
+const askPluginConsent = Effect.fn("EnvironmentToolkit.askPluginConsent")(function* (
+  key: string,
+  prompt: string,
+) {
+  const where = yield* consentRun;
+  const cards = yield* HubApprovalRegistry.HubApprovalRegistry;
+  const decision = yield* cards
+    .confirm({
+      ...where,
+      key: `plugin:${key}`,
+      appName: "Plugins",
+      prompt:
+        prompt.length > CONSENT_PROMPT_LIMIT
+          ? `${prompt.slice(0, CONSENT_PROMPT_LIMIT - 1)}…`
+          : prompt,
+      timeout: CONSENT_TIMEOUT,
+    })
+    .pipe(
+      Effect.mapError(
+        (error) =>
+          new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
+      ),
+    );
+  return decision;
+});
+
+/** A consent card's answer as the review's end: a cancelled card expired or was stopped. */
+const reviewEnd = (decision: ProviderApprovalDecision) =>
+  decision === "cancel" ? ("expired" as const) : ("declined" as const);
+
+/** Settings values with each `secretRef` read once, from the calling thread's project. */
+const pluginConfigValues = Effect.fn("EnvironmentToolkit.pluginConfigValues")(function* (
+  values: Readonly<Record<string, string | number | boolean | { readonly secretRef: SecretRef }>>,
+  projectId: ProjectId | undefined,
+) {
+  const secretRequests = yield* SecretRequests.SecretRequests;
+  const result: Record<string, PluginUserConfigInput> = {};
+  for (const [key, value] of Object.entries(values)) {
+    if (typeof value !== "object") {
+      result[key] = value;
+      continue;
+    }
+    if (projectId === undefined) {
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: "A `secretRef` can only be used from the thread that asked for it.",
+      });
+    }
+    result[key] = yield* secretRequests.consume({ ref: value.secretRef, projectId }).pipe(
+      Effect.mapError(
+        () =>
+          new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: `The secret for ${key} is no longer available. Ask for it again with request_secret.`,
+          }),
+      ),
+    );
+  }
+  return result;
+});
+
+/** The settings `install` refuses, checked before the card so an approval is never spent on them. */
+const checkPluginConfig = Effect.fn("EnvironmentToolkit.checkPluginConfig")(function* (
+  fields: ReadonlyArray<PluginUserConfigField>,
+  values: Readonly<Record<string, PluginUserConfigInput>>,
+) {
+  for (const [key, value] of Object.entries(values)) {
+    const field = fields.find((entry) => entry.key === key);
+    const problem =
+      field === undefined
+        ? `The plugin has no setting ${key}.`
+        : field.type === "number" &&
+            typeof value === "string" &&
+            value.trim() !== "" &&
+            !Number.isFinite(Number(value))
+          ? `${field.title} must be a number.`
+          : undefined;
+    if (problem !== undefined) {
+      return yield* new OrchestratorMcpFailure({ code: "invalid_request", message: problem });
+    }
+  }
+});
+
+const listsOf = (list: PluginList) => ({ plugins: list.plugins, native: list.native ?? [] });
+
+const pluginLists = Effect.gen(function* () {
+  return listsOf(yield* (yield* PluginService.PluginService).list);
+});
+
+/** Provider installs found since the last look are imported, as the user's Look again does. */
+const rescannedPluginLists = Effect.gen(function* () {
+  const list = yield* (yield* PluginService.PluginService).rescanNative.pipe(
+    Effect.mapError(pluginFailure),
+  );
+  return listsOf(list);
+});
+
+const pluginsView = (lists: ReturnType<typeof listsOf>, id: PluginId | undefined) => {
+  if (id === undefined) return Effect.succeed(lists);
+  const plugin = lists.plugins.find((entry) => entry.id === id);
+  if (plugin === undefined) {
+    return Effect.fail(
+      new OrchestratorMcpFailure({ code: "not_found", message: `No plugin ${id} is installed.` }),
+    );
+  }
+  return Effect.succeed({
+    plugins: [plugin],
+    native: lists.native.filter((entry) => entry.pluginId === id),
+  });
+};
+
 export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
   oni_environment_read: McpToolAccess.reads(() =>
     Effect.gen(function* () {
@@ -399,13 +608,74 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         : executor.withLock(scope.thread.threadId, update);
     }),
   ),
+  oni_instructions_read: McpToolAccess.reads(({ projectId }) =>
+    Effect.gen(function* () {
+      const context = yield* access;
+      const instructions = yield* InstructionsService.InstructionsService;
+      const target = projectId ?? context.caller?.projectId;
+      const read = yield* instructions
+        .read(target === undefined ? {} : { projectId: target })
+        .pipe(Effect.mapError(instructionsFailure));
+      const view = (entry: AgentInstructionsEntry) => ({
+        text: entry.text,
+        updatedAt: entry.updatedAt,
+        bytes: entry.bytes,
+      });
+      return {
+        environment: view(read.environment),
+        ...(read.project === undefined || target === undefined
+          ? {}
+          : { project: { projectId: target, ...view(read.project) } }),
+        warnBytes: read.warnBytes,
+      };
+    }),
+  ),
+  oni_instructions_propose: McpToolAccess.actsAsCaller(({ scope, projectId, text, reason }) =>
+    Effect.gen(function* () {
+      const context = yield* access;
+      const caller = context.caller;
+      const runId =
+        caller?.activeRunId ??
+        backgroundSubagentRunId(
+          caller ?? null,
+          context.scope.thread?.providerInstanceId,
+          context.scope.codeExec,
+        );
+      if (caller === undefined || runId === undefined) {
+        return yield* new OrchestratorMcpFailure({
+          code: "parent_not_active",
+          message: "Proposing instructions needs an active run in the calling thread.",
+        });
+      }
+      yield* assertNotLinked(context, "propose changes to this environment's instructions");
+      const proposals = yield* InstructionsProposals.InstructionsProposals;
+      return yield* proposals
+        .propose({
+          threadId: caller.id,
+          runId,
+          scope:
+            scope === "environment"
+              ? { type: "environment" }
+              : { type: "project", projectId: projectId ?? caller.projectId },
+          text,
+          reason,
+        })
+        .pipe(Effect.mapError(instructionsFailure));
+    }),
+  ),
   oni_mcp_servers_read: McpToolAccess.reads(({ projectId }) =>
     Effect.gen(function* () {
       const { settings } = yield* access;
       const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
       if (projectId === undefined) return yield* mcpServersView(current.mcpServers);
-      yield* requireProject(projectId);
-      return yield* mcpServersView(current.projectSettingsOverrides[projectId]?.mcpServers ?? {});
+      const project = yield* requireProject(projectId);
+      const view = yield* mcpServersView(
+        current.projectSettingsOverrides[projectId]?.mcpServers ?? {},
+      );
+      const suggested = yield* (yield* RepositoryMcpServers.RepositoryMcpServers)
+        .list(projectId, project.workspaceRoot, "agent")
+        .pipe(Effect.mapError(repositoryFailure));
+      return suggested.servers.length === 0 ? view : { ...view, suggested: suggested.servers };
     }),
   ),
   oni_mcp_server_update: McpToolAccess.writesEnvironment(({ projectId, name, server }, check) =>
@@ -416,6 +686,16 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         const { caller } = yield* check;
         const { settings } = yield* access;
         const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
+        const save = (input: McpSignIn.McpServerSave) =>
+          McpSignIn.McpSignIn.pipe(
+            Effect.flatMap((signIn) => signIn.saveServer(input)),
+            Effect.mapError((error) =>
+              error._tag === "ProviderMcpSignInError"
+                ? new OrchestratorMcpFailure({ code: "orchestration_error", message: error.detail })
+                : unavailable(),
+            ),
+          );
+        const threadId = scope.thread?.threadId;
         if (projectId !== undefined) {
           yield* requireProject(projectId);
           const entry =
@@ -423,33 +703,226 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
               ? null
               : yield* projectServerEntry(
                   server,
-                  current.projectSettingsOverrides[projectId]?.mcpServers?.[name],
-                  current.mcpServers[name],
+                  ownServer(current.projectSettingsOverrides[projectId]?.mcpServers, name),
+                  ownServer(current.mcpServers, name),
                   caller?.projectId,
                 );
-          const saved = yield* settings
-            .updateProjectMcpServer(projectId, name, entry)
-            .pipe(Effect.mapError(unavailable));
+          const saved = yield* save({ threadId, projectId, name, config: entry });
           return yield* mcpServersView(saved.projectSettingsOverrides[projectId]?.mcpServers ?? {});
         }
         const config =
           server === null
             ? null
-            : yield* mcpServerConfig(server, current.mcpServers[name], caller?.projectId);
-        const saved = yield* (yield* McpSignIn.McpSignIn)
-          .saveServer({ threadId: scope.thread?.threadId, name, config })
-          .pipe(
-            Effect.mapError((error) =>
-              error._tag === "ProviderMcpSignInError"
-                ? new OrchestratorMcpFailure({ code: "orchestration_error", message: error.detail })
-                : unavailable(),
-            ),
-          );
+            : yield* mcpServerConfig(
+                server,
+                ownServer(current.mcpServers, name),
+                caller?.projectId,
+              );
+        const saved = yield* save({ threadId, name, config });
         return yield* mcpServersView(saved.mcpServers);
       });
       return yield* scope.thread === undefined
         ? update
         : executor.withLock(scope.thread.threadId, update);
+    }),
+  ),
+  oni_mcp_repository_server_trust: McpToolAccess.writesEnvironment(
+    ({ projectId, name, sha256 }, check) =>
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+        const repository = yield* RepositoryMcpServers.RepositoryMcpServers;
+        const update = Effect.gen(function* () {
+          yield* check;
+          const project = yield* requireProject(projectId);
+          const signIn = yield* McpSignIn.McpSignIn;
+          const saved = yield* repository
+            .trust(
+              { projectId, name, sha256 },
+              project.workspaceRoot,
+              (target, server, config) =>
+                signIn.saveServer({
+                  threadId: scope.thread?.threadId,
+                  projectId: target,
+                  name: server,
+                  config,
+                }),
+              "agent",
+            )
+            .pipe(Effect.mapError(repositoryFailure));
+          return yield* mcpServersView(saved.projectSettingsOverrides[projectId]?.mcpServers ?? {});
+        });
+        return yield* scope.thread === undefined
+          ? update
+          : executor.withLock(scope.thread.threadId, update);
+      }),
+  ),
+  oni_plugins_read: McpToolAccess.either(
+    (input) => input.rescan !== true,
+    McpToolAccess.reads(({ id }) =>
+      Effect.gen(function* () {
+        yield* access;
+        return yield* pluginsView(yield* pluginLists, id);
+      }),
+    ),
+    McpToolAccess.writesEnvironment(({ id }, check) =>
+      Effect.gen(function* () {
+        yield* check;
+        yield* access;
+        return yield* pluginsView(yield* rescannedPluginLists, id);
+      }),
+    ),
+  ),
+  oni_plugin_install: McpToolAccess.writesEnvironment(({ source, userConfig }, check) =>
+    Effect.gen(function* () {
+      const { caller } = yield* check;
+      yield* access;
+      // Before fetching anything: a caller no card can reach cannot install.
+      yield* consentRun;
+      const plugins = yield* PluginService.PluginService;
+      let resolved: PluginSource;
+      if ("nativeId" in source) {
+        const named = (lists: ReturnType<typeof listsOf>) =>
+          lists.native.filter(
+            (entry) =>
+              entry.nativeId === source.nativeId &&
+              (source.provider === undefined || entry.provider === source.provider),
+          );
+        const known = named(yield* pluginLists);
+        // One installed after the last look: look again, which imports it if nothing blocks it.
+        const rescanned = known.length === 0;
+        const candidates = rescanned ? named(yield* rescannedPluginLists) : known;
+        const native = candidates.find((entry) => entry.state !== "imported");
+        if (native === undefined) {
+          const pluginId = candidates.find((entry) => entry.pluginId !== undefined)?.pluginId;
+          if (pluginId === undefined) {
+            return yield* new OrchestratorMcpFailure({
+              code: "not_found",
+              message: `No provider install ${source.nativeId} is waiting to be imported. See oni.plugins.list.`,
+            });
+          }
+          if (!rescanned) {
+            return yield* new OrchestratorMcpFailure({
+              code: "conflict",
+              message: `${source.nativeId} is already imported as ${pluginId}.`,
+            });
+          }
+          // Looking again imported it, as Onicode imports every provider install it finds.
+          const plugin =
+            userConfig === undefined
+              ? yield* plugins.get(pluginId).pipe(Effect.mapError(pluginFailure))
+              : yield* plugins
+                  .setConfig({
+                    id: pluginId,
+                    userConfig: yield* pluginConfigValues(userConfig, caller?.projectId),
+                  })
+                  .pipe(Effect.mapError(pluginFailure));
+          return { status: "installed" as const, plugin };
+        }
+        resolved = {
+          type: "native",
+          provider: native.provider,
+          nativeId: native.nativeId,
+          path: native.path,
+        };
+      } else if ("url" in source) {
+        resolved = { type: "git", ...source };
+      } else {
+        resolved = { type: "local", path: source.path };
+      }
+      const inspection = yield* plugins.inspect(resolved).pipe(Effect.mapError(pluginFailure));
+      // An install or a declined card drops the staging itself; any other end drops it here.
+      return yield* Effect.gen(function* () {
+        if (inspection.update !== undefined) {
+          return yield* new OrchestratorMcpFailure({
+            code: "conflict",
+            message: `${inspection.name} is already installed as ${inspection.id}. Use oni.plugins.update with update: true.`,
+          });
+        }
+        // Read and checked before the card, so an approval is never spent on settings that fail.
+        const values = yield* pluginConfigValues(userConfig ?? {}, caller?.projectId);
+        yield* checkPluginConfig(inspection.userConfigFields, values);
+        const answer = yield* askPluginConsent(
+          inspection.stagingId,
+          pluginInstallConsentPrompt(inspection),
+        );
+        if (answer !== "accept") {
+          yield* plugins.discardStaging(inspection.stagingId, reviewEnd(answer));
+          return { status: "declined" as const };
+        }
+        // The card can wait an hour; the caller may no longer be allowed to install.
+        yield* check;
+        const plugin = yield* plugins
+          .install({ stagingId: inspection.stagingId, userConfig: values })
+          .pipe(Effect.mapError(pluginFailure));
+        return { status: "installed" as const, plugin };
+      }).pipe(Effect.onError(() => plugins.discardStaging(inspection.stagingId, "abandoned")));
+    }),
+  ),
+  oni_plugin_update: McpToolAccess.writesEnvironment(({ id, enabled, userConfig, update }, check) =>
+    Effect.gen(function* () {
+      const { caller } = yield* check;
+      yield* access;
+      const plugins = yield* PluginService.PluginService;
+      let plugin = yield* plugins.get(id).pipe(Effect.mapError(pluginFailure));
+      let status: "updated" | "unchanged" | "declined" = "unchanged";
+      // Read before any card, so an approved update is never left half applied by a spent ref.
+      const values =
+        userConfig === undefined
+          ? undefined
+          : yield* pluginConfigValues(userConfig, caller?.projectId);
+      if (update === true) {
+        const inspection = yield* plugins.checkUpdate(id).pipe(Effect.mapError(pluginFailure));
+        if (inspection.update?.changed !== true) {
+          yield* plugins.discardStaging(inspection.stagingId, "abandoned");
+        } else {
+          const updated = yield* Effect.gen(function* () {
+            const answer = yield* askPluginConsent(
+              inspection.stagingId,
+              pluginInstallConsentPrompt(inspection),
+            );
+            if (answer !== "accept") {
+              yield* plugins.discardStaging(inspection.stagingId, reviewEnd(answer));
+              return undefined;
+            }
+            yield* check;
+            return yield* plugins
+              .applyUpdate({ id, stagingId: inspection.stagingId })
+              .pipe(Effect.mapError(pluginFailure));
+          }).pipe(Effect.onError(() => plugins.discardStaging(inspection.stagingId, "abandoned")));
+          if (updated === undefined) return { status: "declined" as const, plugin };
+          plugin = updated;
+          status = "updated";
+        }
+      }
+      if (values !== undefined) {
+        plugin = yield* plugins
+          .setConfig({ id, userConfig: values })
+          .pipe(Effect.mapError(pluginFailure));
+        status = "updated";
+      }
+      if (enabled !== undefined && enabled !== plugin.enabled) {
+        plugin = yield* plugins.setEnabled({ id, enabled }).pipe(Effect.mapError(pluginFailure));
+        status = "updated";
+      }
+      return { status, plugin };
+    }),
+  ),
+  oni_plugin_uninstall: McpToolAccess.writesEnvironment(({ id }, check) =>
+    Effect.gen(function* () {
+      yield* check;
+      yield* access;
+      const plugins = yield* PluginService.PluginService;
+      const plugin = yield* plugins.get(id).pipe(Effect.mapError(pluginFailure));
+      // A fresh key per call: a declined card's key would never show a card again.
+      const answer = yield* askPluginConsent(
+        `uninstall:${id}:${yield* randomUuidV4}`,
+        pluginUninstallConsentPrompt(plugin),
+      );
+      if (answer !== "accept") return { status: "declined" as const };
+      yield* check;
+      yield* plugins.uninstall(id).pipe(Effect.mapError(pluginFailure));
+      return { status: "uninstalled" as const };
     }),
   ),
 });

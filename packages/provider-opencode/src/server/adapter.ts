@@ -34,7 +34,6 @@ import {
   type ProviderInstanceId,
   type ProviderRequestKind,
   type ProviderSessionId,
-  mcpServerVariableRecord,
   type RuntimeRequestId,
   type ThreadId,
   settingsSecretLiteral,
@@ -68,8 +67,12 @@ import {
   summarizeNativeProtocolPayload,
 } from "@onicode/provider-core/server/nativeProtocolLogging";
 import { mergeProviderInstanceEnvironment } from "@onicode/provider-core/server/instanceEnvironment";
-import { oniOrchestrationSystemPrompt } from "@onicode/provider-core/server/orchestrationInstructions";
+import {
+  hasDeviceAccess,
+  oniOrchestrationSystemPrompt,
+} from "@onicode/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@onicode/provider-core/server/runtimeInstructions";
+import { makeAppContextPrefix } from "@onicode/provider-core/server/appContextPrefix";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import { readableProviderErrorMessage } from "./providerErrorMessage.ts";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
@@ -682,8 +685,19 @@ export function openCodePermissionRules(
     pattern: name,
     action: "deny" as const,
   }));
-  return [...openCodeRuntimePermissionRules(runtimePolicy), ...skillRules];
+  return [
+    ...openCodeRuntimePermissionRules(runtimePolicy),
+    RUN_CODE_PERMISSION_RULE,
+    ...skillRules,
+  ];
 }
+
+/** Onicode decides a script at `run_code` entry and asks on its own card, so OpenCode never asks. */
+const RUN_CODE_PERMISSION_RULE = {
+  permission: "onicode_run_code",
+  pattern: "*",
+  action: "allow",
+} as const;
 
 function openCodeRuntimePermissionRules(
   runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
@@ -1180,7 +1194,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
         const hasOniMcp = mcpSession !== undefined && !connection.external;
         const orchestrationSystemPrompt = oniOrchestrationSystemPrompt(
           hasOniMcp,
-          mcpSession?.capabilities?.has("device") === true,
+          hasDeviceAccess(mcpSession?.capabilities),
         );
         if (hasOniMcp) {
           yield* OpenCodeRuntime.runOpenCodeSdk("mcp.add", () =>
@@ -1211,50 +1225,6 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             );
           }
         }
-        // A server Onicode starts serves this session alone. An external one shares
-        // added servers with every client in the directory, including threads
-        // that switched them off, so it gets none, like Onicode's own. One that fails
-        // to register must not stop the session. Onicode's own server wins a name clash.
-        const ownNames = new Set(
-          hasOniMcp ? McpProviderSession.stdioMcpServers(mcpSession).map(([name]) => name) : [],
-        );
-        for (const server of connection.external ? [] : (mcpSession?.tools?.servers ?? [])) {
-          if (ownNames.has(server.name)) continue;
-          yield* OpenCodeRuntime.runOpenCodeSdk("mcp.add", () =>
-            client.mcp.add({
-              name: server.name,
-              config:
-                server.transport.type === "stdio"
-                  ? {
-                      type: "local",
-                      command: [server.transport.command, ...server.transport.args],
-                      environment: mcpServerVariableRecord(server.transport.env),
-                    }
-                  : {
-                      type: "remote",
-                      url: server.transport.url,
-                      headers: mcpServerVariableRecord(server.transport.headers),
-                    },
-            }),
-          ).pipe(
-            Effect.flatMap((response) => {
-              const status = response.data?.[server.name]?.status;
-              return status === undefined || status === "connected"
-                ? Effect.void
-                : Effect.logWarning("OpenCode did not connect an MCP server.", {
-                    server: server.name,
-                    status,
-                  });
-            }),
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Could not add an MCP server to OpenCode.", {
-                server: server.name,
-                errorTag: causeErrorTag(cause),
-                reasonCount: cause.reasons.length,
-              }),
-            ),
-          );
-        }
 
         const now = yield* DateTime.now;
         let sessionEntity: OrchestrationV2ProviderSession = {
@@ -1272,6 +1242,8 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
         const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event, Cause.Done>();
         let nativeStreamFailure: OrchestrationV2ProviderFailure | null = null;
         const threads = new Map<string, OpenCodeThreadState>();
+        // App notes ride the prompt, keyed by session, so a changed note keeps the cached prefix.
+        const appNotes = makeAppContextPrefix();
         const variantCache: OpenCodeRuntime.OpenCodeVariantCache = new Map();
         // The last command list read; none yet means any leading `/name` may be listed.
         let listedCommands: ReadonlySet<string> | undefined;
@@ -3207,6 +3179,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               yield* handleAssistantCompleted(event, !historicalRoot);
               return;
             case "session.compacted": {
+              appNotes.forget(event.properties.sessionID);
               const state = threads.get(event.properties.sessionID);
               if (state?.activeTurn !== undefined && state.activeTurn !== null) {
                 state.activeTurn.contextOverflow = null;
@@ -3747,7 +3720,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               "session.promptAsync",
               payload,
               sendIfLive((signal) => client.session.promptAsync(payload, { signal })),
-            ).pipe(Effect.asVoid);
+            ).pipe(Effect.as("prompt" as const));
           }
           const receipt = Deferred.makeUnsafe<void>();
           commandReceipts.set(payload.messageID, receipt);
@@ -3810,6 +3783,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               },
             }),
           );
+          return "command" as const;
         });
 
         const runtimeSession: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
@@ -4150,6 +4124,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                       { signal: AbortSignal.any([signal, admissionAbortController!.signal]) },
                     ),
                 ).pipe(
+                  Effect.tap(() => Effect.sync(() => appNotes.forget(sessionId))),
                   Effect.tap(() =>
                     turn.interrupted ||
                     turn.finalized ||
@@ -4170,7 +4145,12 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 );
                 return;
               }
-              yield* submitPrompt(
+              // A resumed turn sends no parts, so nothing would carry the notes.
+              const notes =
+                parts.length === 0
+                  ? undefined
+                  : appNotes.take(sessionId, turnInput.appContext, turnInput.appContextDelivered);
+              const delivered = yield* submitPrompt(
                 state,
                 turn,
                 {
@@ -4178,7 +4158,13 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                   messageID: turn.admissionMessageId!,
                   model: parsedModel,
                   ...turnPromptOptions(turn),
-                  parts,
+                  parts: [
+                    // Synthetic: the model reads it, the transcript does not show it.
+                    ...(notes === undefined || notes.prefix.length === 0
+                      ? []
+                      : [{ type: "text" as const, text: notes.prefix.trimEnd(), synthetic: true }]),
+                    ...parts,
+                  ],
                 },
                 admissionAbortController!,
                 turnInput.message.text,
@@ -4205,6 +4191,10 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 ),
               );
               if (turnIsLive(state, turn)) {
+                if (delivered === "prompt" && notes !== undefined) {
+                  notes.commit();
+                  yield* notes.delivered;
+                }
                 const admissionAction = advanceOpenCodePromptAdmission(turn, "accepted");
                 if (admissionAction === "reconcile-idle") {
                   yield* reconcilePromptAdmission(state, turn);

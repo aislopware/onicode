@@ -40,8 +40,8 @@ This request is for that tool only. An agent that runs `git push` or a command s
 `gh pr create` itself, in its own shell, goes through its provider's approval for commands as the
 table above describes, and the repository's hooks run with that command.
 
-With [code mode](./code-mode.md) on, a Claude or Antigravity script asks once for all of its calls,
-and each call keeps the approval this mode would give it on its own.
+A [code mode](./code-mode.md) script is approved as a whole, the way this mode approves a shell
+command; see [Approve a script](./code-mode.md#approve-a-script).
 
 Approve or reject requests in the conversation to let the agent continue. Permission modes do
 not prevent the agent from asking questions about the task. Subagent approval requests appear in

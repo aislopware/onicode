@@ -46,6 +46,7 @@ import {
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import { planThreadDeletion } from "../orchestration-v2/ThreadDeletion.ts";
+import * as AgentInstructions from "../persistence/AgentInstructions.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { deletedProjectOverridePatch } from "../provider/ProjectSettingsOverrideSweep.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
@@ -136,6 +137,7 @@ export class ProjectOperationError extends Schema.TaggedError<ProjectOperationEr
       "delete-thread",
       "dispatch-project-command",
       "write-project-settings",
+      "delete-project-instructions",
     ]),
     projectId: Schema.optional(ProjectId),
     workspaceRoot: Schema.optional(Schema.String),
@@ -214,6 +216,7 @@ export const make = Effect.gen(function* () {
   const legacyImporter = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
   const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const instructions = yield* AgentInstructions.AgentInstructionsRepository;
   // Terminals live in the server process; the CLI builds this service without them.
   const terminals = yield* Effect.serviceOption(TerminalManager.TerminalManager);
   const fileSystem = yield* FileSystem.FileSystem;
@@ -1047,6 +1050,17 @@ export const make = Effect.gen(function* () {
       if (isFirstDelete) {
         yield* clearProjectSettingsOverrides(projectId);
       }
+      // Every delete, so a retry removes what a failed first attempt left.
+      yield* instructions.deleteScope(AgentInstructions.projectScopeKey(projectId)).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProjectOperationError({
+              operation: "delete-project-instructions",
+              projectId,
+              cause,
+            }),
+        ),
+      );
       yield* closeDraftThreadTerminals(projectId, existing.value.workspaceRoot);
       yield* projectEnrichment.invalidate([existing.value.workspaceRoot]);
       return yield* readCommitted(projectId);
@@ -1140,5 +1154,5 @@ export const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(ProjectService, make).pipe(
-  Layer.provide(ThreadCommandExecutor.layer),
+  Layer.provide(Layer.merge(ThreadCommandExecutor.layer, AgentInstructions.layer)),
 );

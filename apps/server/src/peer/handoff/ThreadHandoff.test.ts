@@ -4,7 +4,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
   EnvironmentId,
-  type ExecId,
   linkOriginIsFenced,
   MessageId,
   OrchestratorMcpFailure,
@@ -31,7 +30,6 @@ import { FetchHttpClient } from "effect/http";
 
 import * as AssetSigner from "../../assets/AssetSigner.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
-import { CodeModeStateStore } from "../../codeMode/CodeModeStateStore.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ServerHttp from "../../http.ts";
@@ -380,15 +378,6 @@ const makeLaptop = (
       ),
       Layer.provide(Layer.succeedContext(linking)),
       Layer.provide(Layer.succeedContext(core)),
-      // Script state stays on the laptop; the box only hears the saved names.
-      Layer.provide(
-        Layer.mock(CodeModeStateStore)({
-          list: () =>
-            Effect.succeed([
-              { name: "report", type: "Object", size: 12, exec: "exec-1" as ExecId, pinned: false },
-            ]),
-        }),
-      ),
       Layer.provide(VcsProcess.layer),
       Layer.provide(NodeCrypto.layer),
       // Uploads go to the box's own address, not the test server's.
@@ -588,9 +577,6 @@ it.live.each([0, 2])(
         const [firstTurn] = yield* Ref.get(boxTurns);
         expect(firstTurn?.text).toContain("LAPTOP_QUESTION");
         expect(firstTurn?.text).toContain("Continue where it left off.");
-        expect(firstTurn?.text).toContain(
-          "Saved script values stayed on the previous machine and are not here: report.",
-        );
         // ...in a new worktree on the branch, with the commit and the edits.
         const worktree = there.thread.worktreePath!;
         expect(there.thread.branch).toBe("fix/login");
@@ -635,30 +621,40 @@ it.live.each([0, 2])(
     ).pipe(Effect.provide(layerTestHost)),
 );
 
-it.live("a thread on a branch ending in a nonbreaking space lands on that branch", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const path = yield* Path.Path;
-      const { root, laptopRepo, boxRepo } = yield* makeRepos;
-      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
-      const a = yield* makeLaptop(laptopRepo, turns);
-      yield* linkTo(a.links, b, "full-access");
-      yield* seedThread(a, laptopRepo);
-      const branch = "topic\u00a0";
-      yield* git(laptopRepo, ["checkout", "--quiet", "-b", branch]);
+it.live(
+  "a moved thread lands on its branch, one ending in a nonbreaking space too, with its tool switches",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const { root, laptopRepo, boxRepo } = yield* makeRepos;
+        const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+        const a = yield* makeLaptop(laptopRepo, turns);
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedThread(a, laptopRepo);
+        const branch = "topic\u00a0";
+        yield* git(laptopRepo, ["checkout", "--quiet", "-b", branch]);
+        const toolOverrides = { mcpServers: { docs: false }, skills: { deploy: true } };
+        yield* a.orchestrator.dispatch({
+          type: "thread.tool-overrides.set",
+          commandId: CommandId.make("command:tool-overrides:laptop-login"),
+          threadId,
+          toolOverrides,
+        });
 
-      yield* a.handoff.start({ threadId, environmentId: box.environmentId });
-      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
-      if (moved?.state !== "departed") return expect.fail(`not departed: ${moved?.state}`);
+        yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+        const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+        if (moved?.state !== "departed") return expect.fail(`not departed: ${moved?.state}`);
 
-      const there = yield* idle(b.orchestrator, moved.threadId);
-      expect(there.thread.branch).toBe(branch);
-      expect(yield* git(there.thread.worktreePath!, ["symbolic-ref", "--short", "HEAD"])).toBe(
-        `${branch}\n`,
-      );
-    }),
-  ).pipe(Effect.provide(layerTestHost)),
+        const there = yield* idle(b.orchestrator, moved.threadId);
+        expect(there.thread.branch).toBe(branch);
+        expect(there.thread.toolOverrides).toEqual(toolOverrides);
+        expect(yield* git(there.thread.worktreePath!, ["symbolic-ref", "--short", "HEAD"])).toBe(
+          `${branch}\n`,
+        );
+      }),
+    ).pipe(Effect.provide(layerTestHost)),
 );
 
 it.live("a move offers every checkout there that has the thread's repository", () =>

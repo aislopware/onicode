@@ -2,11 +2,13 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 
+import { BUILT_IN_TOOLKITS } from "../mcp/builtInToolkits.ts";
 import {
   CODE_MODE_COVERED_TOOLS,
   CODE_MODE_OP_CATALOGUE,
   coveredTools,
 } from "./codeModeCatalogue.ts";
+import { CODE_MODE_OP_ROWS } from "./codeModeOps.ts";
 import * as CodeModeRegistry from "./CodeModeRegistry.ts";
 import { testExecContext, testThreadId } from "./codeModeTestkit.ts";
 
@@ -31,7 +33,7 @@ describe("CodeModeRegistry", () => {
       );
       const read = registry.op("oni.threads.read", testThreadId);
       assert.strictEqual(read?.access, "read");
-      assert.strictEqual(yield* read!.run(testExecContext("return 1;"), {}), "oni.threads.read");
+      assert.strictEqual(yield* read!.run(testExecContext(), {}), "oni.threads.read");
     }),
   );
 
@@ -54,13 +56,29 @@ describe("CodeModeRegistry", () => {
       }),
   );
 
+  it("the layer runs every row's tool through exactly one of its toolkits", () => {
+    const homes = (tool: string) =>
+      CodeModeRegistry.RUN_TOOLKITS.filter((key) => tool in BUILT_IN_TOOLKITS[key].toolkit.tools);
+    const unrun = CODE_MODE_OP_ROWS.filter((row) => homes(row.tool).length !== 1).map(
+      (row) => `${row.op} (${row.tool}): ${homes(row.tool).join(", ") || "none"}`,
+    );
+    assert.deepEqual(unrun, []);
+  });
+
   it("CODE_MODE_COVERED_TOOLS is what the catalogue's ops cover", () => {
     assert.deepEqual(
       [...CODE_MODE_COVERED_TOOLS].toSorted(),
       [...coveredTools(CODE_MODE_OP_CATALOGUE)].toSorted(),
     );
     assert.isTrue(CODE_MODE_COVERED_TOOLS.has("preview_snapshot"));
-    assert.isTrue(CODE_MODE_COVERED_TOOLS.has("oni.fs.read"));
+    assert.isTrue(CODE_MODE_COVERED_TOOLS.has("oni.exec.calls"));
     assert.isFalse(CODE_MODE_COVERED_TOOLS.has("run_code"));
+    // Bun's own fs and fetch, and fresh processes, replaced these families.
+    assert.deepEqual(
+      CODE_MODE_OP_CATALOGUE.filter((op) => /^oni\.(fs|fetch|vars)\./.test(op.op)).map(
+        (op) => op.op,
+      ),
+      [],
+    );
   });
 });

@@ -118,3 +118,37 @@ Traps that have broken multiple adapters:
   available) rather than generic failures.
 - **Symlinked workspaces.** Test symlinked paths (such as macOS `/tmp`); providers that compare
   canonical paths break if cwd handling disagrees.
+- **User instructions ride the prompt, not the system prompt.** The user's saved instructions go
+  in front of the user's text through the same inline-context path as handoffs, because only a user
+  message survives compaction, `/clear`, rollback and provider switches the same way on every
+  adapter. Whether a conversation still holds them is decided when the next turn starts, from the
+  projection (`agent_instruction_deliveries` joined to runs and compaction items), not tracked by
+  each adapter. An adapter that echoes the prompt back as a user message shows the block unless
+  `ProviderEventIngestor` strips it; one with native subagents that never see the prompt needs
+  `userInstructions` from the turn input, as Claude's `SubagentStart` hook does. The projection
+  only sees a compaction when the next turn is planned, so a turn that compacts while it runs keeps
+  going on whatever the summary kept. Claude restates the block from its `SessionStart` hook with
+  `source: "compact"` and marks that compaction item `instructionsRestated`, which the projection
+  then does not count; a `/compact` turn's own compaction restates nothing, as its copy may be
+  stale. The other adapters have no hook that runs after an in-turn compaction, so they get it
+  back only with the next prompted turn. A native fork copies its source's history, so its first
+  turn plans against the source conversation's delivery, not its own empty row.
+
+## Skills
+
+The skill store ([`skills/`](../../apps/server/src/skills)) is the one managed list: installed skills
+plus provider folders linked read-only. A provider loads its own folders; Onicode delivers the rest,
+leaving out of each provider's delivery what its own scan lists (`nativeTo`). Never hide a native
+copy instead: Claude's skill overrides are keyed by name, so they would hide the delivered copy too.
+
+- **Claude** gets a read-only `--add-dir` view, not a plugin: Claude cuts plugin skills from its
+  listing before add-dir ones when the listing overflows.
+- **Antigravity** gets a per-process `--add-dir` view whose `.agents/skills.json` `exclude` hides
+  switched-off skills. `exclude` matches folder names, so a skill whose frontmatter name differs
+  from its folder escapes it. The store rewrites an installed skill's frontmatter `name` to its
+  folder name for this reason.
+  Never write under `~/.gemini`.
+- **Codex** gets a view of links as its extra skills root. `skills/extraRoots/set` is global per
+  app-server, so only machine-level skills go in it, never one thread's project skills. Codex scans
+  a root recursively, so a skill's parent folder would hand it every sibling, switched-off ones too.
+- **Other providers** get `$name` mentions expanded into the turn's text.

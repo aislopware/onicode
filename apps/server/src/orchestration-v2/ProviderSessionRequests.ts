@@ -20,7 +20,6 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
-import * as CodeModeServerAllows from "../codeMode/upstream/CodeModeServerAllows.ts";
 import * as UpstreamMcpPool from "../codeMode/upstream/UpstreamMcpPool.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
@@ -59,9 +58,6 @@ const make = Effect.gen(function* () {
   // Code mode's pieces live outside the runtime; without them no server runs through code mode.
   const upstream = Option.getOrUndefined(
     yield* Effect.serviceOption(UpstreamMcpPool.UpstreamMcpPool),
-  );
-  const serverAllows = Option.getOrUndefined(
-    yield* Effect.serviceOption(CodeModeServerAllows.CodeModeServerAllows),
   );
 
   const fail = (
@@ -141,9 +137,15 @@ const make = Effect.gen(function* () {
     const servers = yield* mcpServers
       .list({ providerThread })
       .pipe(Effect.mapError(adapterFailure(input.threadId)));
+    const tools = (yield* mcpSessions.read(input.threadId))?.tools;
     // The provider never heard of a server Onicode left out, so it is listed here.
-    const leftOut = ((yield* mcpSessions.read(input.threadId))?.tools?.leftOut ?? []).filter(
+    const leftOut = (tools?.leftOut ?? []).filter(
       (left) => !servers.some((server) => server.name === left.name),
+    );
+    const fullAccessOnly = (tools?.fullAccessOnly ?? []).filter(
+      (name) =>
+        !servers.some((server) => server.name === name) &&
+        !leftOut.some((left) => left.name === name),
     );
     // Servers code mode routes left the provider's config, so the pool reports them instead.
     const hub = (
@@ -151,10 +153,8 @@ const make = Effect.gen(function* () {
     ).filter(
       (routed) =>
         !servers.some((server) => server.name === routed.name) &&
-        !leftOut.some((left) => left.name === routed.name),
-    );
-    const allowed = new Set(
-      serverAllows === undefined ? [] : yield* serverAllows.list(input.threadId),
+        !leftOut.some((left) => left.name === routed.name) &&
+        !fullAccessOnly.includes(routed.name),
     );
     return {
       servers: [
@@ -166,10 +166,16 @@ const make = Effect.gen(function* () {
           tools: [],
           missingVariables: left.missingVariables,
         })),
+        ...fullAccessOnly.map((name): ProviderMcpServer => ({
+          name,
+          status: "disabled",
+          error:
+            "It runs a file in this project, which can change without the entry changing, so only Full access threads start it.",
+          tools: [],
+          fullAccessOnly: true,
+        })),
         ...hub,
-      ].map((server): ProviderMcpServer =>
-        allowed.has(server.name) ? { ...server, allowedInThread: true as const } : server,
-      ),
+      ],
     };
   });
 
@@ -177,14 +183,8 @@ const make = Effect.gen(function* () {
     input: ProviderMcpServerActionInput,
   ) {
     const action = input.action;
-    // Onicode's own consent, so it needs no live provider session.
-    if (action === "revoke-thread-allow") {
-      if (serverAllows === undefined) return yield* fail(input.threadId, "provider-unsupported");
-      yield* serverAllows
-        .revoke(input.threadId, input.server)
-        .pipe(Effect.mapError((cause) => fail(input.threadId, "request-failed", cause)));
-      return {};
-    }
+    // Released clients still send it; scripts are approved whole, so no thread allow exists.
+    if (action === "revoke-thread-allow") return {};
     if (
       upstream !== undefined &&
       (yield* upstream.serversForThread(input.threadId)).includes(input.server)

@@ -79,7 +79,6 @@ import { LinkedThreadSheet } from "./features/threads/LinkedThreadSheet";
 import { ThreadWorkspaceSheet } from "./features/threads/ThreadWorkspaceSheet";
 import { ThreadHandoffSheet } from "./features/threads/ThreadHandoffSheet";
 import { ThreadBackgroundWorkSheet } from "./features/threads/ThreadBackgroundWorkSheet";
-import { ThreadScriptStateSheet } from "./features/threads/ThreadScriptStateSheet";
 import { ThreadQueueSheet } from "./features/threads/ThreadQueueControl";
 import {
   FullscreenThreadRouteScreen,
@@ -117,13 +116,24 @@ import { BugReportSheet } from "./features/diagnostics/BugReportSheet";
 import { SettingsProviderAccountsRouteScreen } from "./features/settings/SettingsProviderAccountsRouteScreen";
 import { SettingsEnvironmentDetailRouteScreen } from "./features/settings/SettingsEnvironmentDetailRouteScreen";
 import { SettingsEnvironmentMcpRouteScreen } from "./features/settings/SettingsEnvironmentMcpRouteScreen";
+import { SettingsEnvironmentSkillsRouteScreen } from "./features/settings/SettingsEnvironmentSkillsRouteScreen";
+import {
+  SettingsEnvironmentPluginAddRouteScreen,
+  SettingsEnvironmentPluginRouteScreen,
+  SettingsEnvironmentPluginsRouteScreen,
+} from "./features/settings/SettingsEnvironmentPluginsRouteScreen";
 import {
   SettingsIssueTrackerRouteScreen,
   SettingsSourceControlProviderRouteScreen,
 } from "./features/settings/SettingsSourceControlDetailRouteScreens";
 import { SettingsEnvironmentsRouteScreen } from "./features/settings/SettingsEnvironmentsRouteScreen";
 import { SettingsFollowUpRouteScreen } from "./features/settings/SettingsFollowUpRouteScreen";
+import { SettingsInstructionsRouteScreen } from "./features/settings/SettingsInstructionsRouteScreen";
 import { SettingsLanguageRouteScreen } from "./features/settings/SettingsLanguageRouteScreen";
+import {
+  SettingsMemoryNoteRouteScreen,
+  SettingsMemoryRouteScreen,
+} from "./features/settings/SettingsMemoryRouteScreens";
 import {
   SettingsEnvironmentMaintenanceRouteScreen,
   SettingsThreadsRouteScreen,
@@ -186,6 +196,10 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsEnvironments: msg("Environments"),
   SettingsEnvironmentDetail: msg("Environment"),
   SettingsEnvironmentMcp: msg("Use in another app"),
+  SettingsEnvironmentSkills: msg("Skills"),
+  SettingsEnvironmentPlugins: msg("Plugins"),
+  SettingsEnvironmentPlugin: msg("Plugin"),
+  SettingsEnvironmentPluginAdd: msg("Add plugin"),
   SettingsEnvironmentNewThreads: msg("Threads"),
   SettingsEnvironmentSourceControl: msg("Source control & issues"),
   SettingsSourceControlProvider: msg({
@@ -196,6 +210,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsWorktrees: msg("Worktrees"),
   SettingsLabs: msg("Labs"),
   SettingsProviderAccounts: msg("Providers"),
+  SettingsInstructions: msg("Instructions"),
   SettingsEnvironmentMaintenance: msg("Maintenance"),
   SettingsNotifications: msg("Notifications"),
   SettingsThreads: msg("Threads"),
@@ -213,6 +228,8 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsVoice: msg("Voice"),
   SettingsFollowUp: msg({ context: "noun, settings page title" })`Chat`,
   SettingsScheduledTasks: msg("Scheduled tasks"),
+  SettingsMemory: msg("Memory"),
+  SettingsMemoryNote: msg({ context: "settings page title" })`Memory note`,
   SettingsScheduledTaskNew: msg("New scheduled task"),
   SettingsScheduledTaskEdit: msg("Edit scheduled task"),
   SettingsScheduledTaskBranch: msg("Base branch"),
@@ -275,6 +292,26 @@ const SETTINGS_SCREENS = {
     linking: "settings/environments/:environmentId/mcp",
     options: settingsPage(),
   }),
+  SettingsEnvironmentSkills: createNativeStackScreen({
+    screen: SettingsEnvironmentSkillsRouteScreen,
+    linking: "settings/environments/:environmentId/skills",
+    options: settingsPage(),
+  }),
+  SettingsEnvironmentPlugins: createNativeStackScreen({
+    screen: SettingsEnvironmentPluginsRouteScreen,
+    linking: "settings/environments/:environmentId/plugins",
+    options: settingsPage(),
+  }),
+  SettingsEnvironmentPluginAdd: createNativeStackScreen({
+    screen: SettingsEnvironmentPluginAddRouteScreen,
+    linking: "settings/environments/:environmentId/plugins/add",
+    options: settingsPage(),
+  }),
+  SettingsEnvironmentPlugin: createNativeStackScreen({
+    screen: SettingsEnvironmentPluginRouteScreen,
+    linking: "settings/environments/:environmentId/plugins/:pluginId",
+    options: settingsPage(),
+  }),
   // Old links to New threads and Agent behavior open Threads, which absorbed them.
   SettingsEnvironmentNewThreads: createNativeStackScreen({
     screen: SettingsThreadsRouteScreen,
@@ -312,6 +349,11 @@ const SETTINGS_SCREENS = {
   SettingsProviderAccounts: createNativeStackScreen({
     screen: SettingsProviderAccountsRouteScreen,
     linking: "settings/provider-accounts",
+    options: settingsPage(),
+  }),
+  SettingsInstructions: createNativeStackScreen({
+    screen: SettingsInstructionsRouteScreen,
+    linking: "settings/instructions",
     options: settingsPage(),
   }),
   SettingsEnvironmentMaintenance: createNativeStackScreen({
@@ -405,6 +447,15 @@ const SETTINGS_SCREENS = {
       ...settingsPage(),
       headerTitleStyle: { fontSize: 16, fontWeight: "800" },
     },
+  }),
+  SettingsMemory: createNativeStackScreen({
+    screen: SettingsMemoryRouteScreen,
+    linking: "settings/memory",
+    options: settingsPage(),
+  }),
+  SettingsMemoryNote: createNativeStackScreen({
+    screen: SettingsMemoryNoteRouteScreen,
+    options: settingsPage(),
   }),
   SettingsScheduledTaskNew: createNativeStackScreen({
     screen: SettingsScheduledTaskNewRouteScreen,
@@ -843,10 +894,6 @@ const RootStackConfig = createWorkspaceStackNavigator({
     ThreadMcpServers: createNativeStackScreen({
       screen: ThreadMcpServersSheet,
       options: sheetRoute({ detent: 0.65, androidMaxDetent: 0.95 }),
-    }),
-    ThreadScriptState: createNativeStackScreen({
-      screen: ThreadScriptStateSheet,
-      options: sheetRoute({ detent: 0.5, androidMaxDetent: 0.9 }),
     }),
     ThreadSessionSettings: createNativeStackScreen({
       screen: ThreadSessionSettingsSheet,

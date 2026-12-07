@@ -24,6 +24,8 @@ import * as HtmlHandlers from "./toolkits/html/handlers.ts";
 import { HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolkits/html/tools.ts";
 import * as IssuesHandlers from "./toolkits/issues/handlers.ts";
 import { IssuesToolkit } from "./toolkits/issues/tools.ts";
+import * as MemoryHandlers from "./toolkits/memory/handlers.ts";
+import { MemoryToolkit } from "./toolkits/memory/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
 import { MessageToolkit } from "./toolkits/message/tools.ts";
 import * as OrchestratorHandlers from "./toolkits/orchestrator/handlers.ts";
@@ -36,6 +38,8 @@ import * as ProjectHandlers from "./toolkits/project/handlers.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import * as PullRequestsHandlers from "./toolkits/pullRequests/handlers.ts";
 import { PullRequestsToolkit } from "./toolkits/pullRequests/tools.ts";
+import * as SkillsHandlers from "./toolkits/skills/handlers.ts";
+import { SkillsToolkit } from "./toolkits/skills/tools.ts";
 import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
 import * as ThreadHandlers from "./toolkits/thread/handlers.ts";
@@ -108,6 +112,7 @@ export const BUILT_IN_TOOLKITS = {
   htmlRender: entry(HtmlRenderToolkit, HtmlHandlers.layerRender),
   htmlPreview: entry(HtmlPreviewToolkit, HtmlHandlers.layerPreview),
   issues: entry(IssuesToolkit, IssuesHandlers.layer),
+  memory: entry(MemoryToolkit, MemoryHandlers.layer),
   message: entry(MessageToolkit, MessageHandlers.layer),
   orchestrator: entry(OrchestratorToolkit, OrchestratorHandlers.layer),
   previewStandard: entry(PreviewStandardToolkit, PreviewHandlers.layerStandard),
@@ -115,6 +120,7 @@ export const BUILT_IN_TOOLKITS = {
   previewControls: entry(PreviewControlsToolkit, PreviewControlsHandlers.layer),
   project: entry(ProjectToolkit, ProjectHandlers.layer),
   pullRequests: entry(PullRequestsToolkit, PullRequestsHandlers.layer),
+  skills: entry(SkillsToolkit, SkillsHandlers.layer),
   theme: entry(ThemeToolkit, ThemeHandlers.layer),
   thread: entry(ThreadToolkit, ThreadHandlers.layer),
   worktree: entry(WorktreeToolkit, WorktreeHandlers.layer),
@@ -132,6 +138,7 @@ export const BUILT_IN_HANDLERS = Layer.mergeAll(
   handlersOf(T.htmlRender.handlers),
   handlersOf(T.htmlPreview.handlers),
   handlersOf(T.issues.handlers),
+  handlersOf(T.memory.handlers),
   handlersOf(T.message.handlers),
   handlersOf(T.orchestrator.handlers),
   handlersOf(T.previewStandard.handlers),
@@ -139,6 +146,7 @@ export const BUILT_IN_HANDLERS = Layer.mergeAll(
   handlersOf(T.previewControls.handlers),
   handlersOf(T.project.handlers),
   handlersOf(T.pullRequests.handlers),
+  handlersOf(T.skills.handlers),
   handlersOf(T.theme.handlers),
   handlersOf(T.thread.handlers),
   handlersOf(T.worktree.handlers),

@@ -1,5 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off -- A loopback fake of Cursor's backend drives the real SDK.
+import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
+import * as NodeModule from "node:module";
+import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
@@ -23,8 +26,6 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as ChildProcess from "effect/process/ChildProcess";
-import { spawnAndCollect } from "@onicode/provider-core/server/snapshotProbe";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -33,7 +34,6 @@ import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import { vi } from "vite-plus/test";
 
-import { symlinksSupported } from "@onicode/shared/testing/symlinks";
 import * as TestProviderHost from "@onicode/provider-testing/TestProviderHost";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
@@ -50,7 +50,6 @@ import {
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import * as CursorSdk from "./CursorSdk.ts";
 import { loadCursorSdk } from "./sdk.ts";
-import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 
 // The SDK reads CURSOR_BACKEND_URL once when it loads, before any test body runs.
 const cursorBackendUrl = await vi.hoisted(async () => {
@@ -969,7 +968,7 @@ describe("CursorAdapterV2", () => {
       const instanceId = ProviderInstanceId.make("cursor");
       const threadId = ThreadId.make("cursor-device-thread");
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-      const setDeviceAccess = (device: boolean) =>
+      const openMcpSession = () =>
         mcpSessions.set({
           environmentId: EnvironmentId.make("cursor-device-environment"),
           threadId,
@@ -978,7 +977,6 @@ describe("CursorAdapterV2", () => {
           endpoint: "http://127.0.0.1:43123/mcp",
           authorizationHeader: "Bearer synthetic-cursor-token",
           browserToolsAvailable: true,
-          capabilities: new Set(device ? ["device"] : []),
         });
       const modelSelection = { instanceId, model: "composer-2.5" };
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
@@ -1106,7 +1104,7 @@ describe("CursorAdapterV2", () => {
         lastVisitedAt: null,
         deletedAt: null,
       };
-      // Starts at run 5: a conversation from before device instructions existed, now resumed.
+      // Starts at run 5: a conversation from before this build, now resumed.
       let runOrdinal = 4;
       let lastProviderTurn: OrchestrationV2ProviderTurn | undefined;
       let notices = 0;
@@ -1117,6 +1115,7 @@ describe("CursorAdapterV2", () => {
           readonly model?: string;
           readonly status?: "finished" | "error";
           readonly summaryCompleted?: { readonly failed?: boolean };
+          readonly appContext?: ReadonlyArray<{ readonly key: string; readonly text: string }>;
         },
       ) {
         runOrdinal += 1;
@@ -1130,6 +1129,7 @@ describe("CursorAdapterV2", () => {
           modelSelection: turnModelSelection,
           runtimePolicy,
           ...(nativeThreadHasTurns === undefined ? {} : { nativeThreadHasTurns }),
+          ...(options?.appContext === undefined ? {} : { appContext: options.appContext }),
           runId: RunId.make(`cursor-device-run-${runOrdinal}`),
           runOrdinal,
           providerTurnOrdinal: runOrdinal,
@@ -1157,60 +1157,60 @@ describe("CursorAdapterV2", () => {
         ).length;
         const sent = sentMessages.at(-1)!;
         return {
-          orchestration: sent.includes("## Onicode orchestration"),
-          devices: sent.includes("## Onicode devices"),
+          orchestration: sent.includes("## Onicode\n"),
           runtime: sent.includes("<runtime_info>"),
         };
       });
-      const told = (orchestration: boolean, devices: boolean, runtime: boolean) => ({
-        orchestration,
-        devices,
-        runtime,
-      });
+      const told = (orchestration: boolean, runtime: boolean) => ({ orchestration, runtime });
 
-      yield* setDeviceAccess(true);
-      assert.deepEqual(yield* send(), told(false, true, true));
-      assert.deepEqual(yield* send(), told(false, false, false));
+      yield* openMcpSession();
+      assert.deepEqual(yield* send(), told(false, true));
+      assert.deepEqual(yield* send(), told(false, false));
       yield* send(true);
       assert.deepEqual(
         yield* send(),
-        told(true, true, true),
+        told(true, true),
         "compaction drops what the conversation was told",
       );
-      yield* setDeviceAccess(false);
-      assert.deepEqual(yield* send(), told(false, false, false));
-      yield* setDeviceAccess(true);
-      assert.deepEqual(yield* send(), told(false, true, false), "device access turned on later");
-      assert.deepEqual(yield* send(), told(false, false, false));
+      assert.deepEqual(yield* send(), told(false, false));
+      const journal = { key: "code_mode_journal", text: "Script stopped." };
+      assert.deepEqual(
+        yield* send(false, undefined, { appContext: [journal] }),
+        told(false, false),
+        "a new note goes alone, without the runtime instructions",
+      );
+      assert.include(sentMessages.at(-1)!, "<external_code_mode_journal");
+      assert.deepEqual(yield* send(), told(false, false), "a note that went away resends nothing");
+      assert.notInclude(sentMessages.at(-1)!, "<external_");
 
       assert.deepEqual(
         yield* send(false, undefined, { model: "gemini-4-neon", status: "error" }),
-        told(false, false, true),
+        told(false, true),
         "a model change resends runtime instructions",
       );
       assert.deepEqual(
         yield* send(),
-        told(false, false, true),
+        told(false, true),
         "reverting after a failed model-change run resends runtime instructions",
       );
       assert.include(sentMessages.at(-1)!, "as composer-2.5");
       assert.deepEqual(
         yield* send(false, undefined, { status: "error" }),
-        told(false, false, false),
+        told(false, false),
         "an unchanged turn omits runtime instructions even when it fails",
       );
       assert.deepEqual(
         yield* send(),
-        told(false, false, false),
+        told(false, false),
         "a failed unchanged turn keeps delivered runtime instructions",
       );
       assert.deepEqual(
         yield* send(false, undefined, { model: "gemini-4-neon", status: "error" }),
-        told(false, false, true),
+        told(false, true),
       );
       assert.deepEqual(
         yield* send(false, undefined, { model: "gemini-4-neon" }),
-        told(false, false, true),
+        told(false, true),
         "a failed turn does not record runtime instructions as delivered",
       );
       assert.include(sentMessages.at(-1)!, "as gemini-4-neon");
@@ -1219,24 +1219,24 @@ describe("CursorAdapterV2", () => {
           model: "gemini-4-neon",
           summaryCompleted: { failed: true },
         }),
-        told(false, false, false),
+        told(false, false),
       );
       assert.deepEqual(
         yield* send(false, undefined, {
           model: "gemini-4-neon",
           summaryCompleted: {},
         }),
-        told(false, false, false),
+        told(false, false),
         "a failed auto-compaction keeps delivered instructions",
       );
       assert.deepEqual(
         yield* send(false, undefined, { model: "gemini-4-neon" }),
-        told(true, true, true),
+        told(true, true),
         "auto-compaction drops what the conversation was told",
       );
       assert.deepEqual(
         yield* send(false, undefined, { model: "gemini-4-neon" }),
-        told(false, false, false),
+        told(false, false),
       );
 
       const keptTurn = lastProviderTurn!;
@@ -1256,7 +1256,7 @@ describe("CursorAdapterV2", () => {
       rewindFails = false;
       assert.deepEqual(
         yield* send(false, true, { model: "gemini-4-neon" }),
-        told(false, false, false),
+        told(false, false),
         "a failed rewind leaves the conversation, and what it was told, unchanged",
       );
       const rewound = yield* rollbackToKept;
@@ -1270,7 +1270,7 @@ describe("CursorAdapterV2", () => {
       );
       assert.deepEqual(
         yield* send(false, true, { model: "gemini-4-neon" }),
-        told(true, true, true),
+        told(true, true),
         "the rewound conversation may have dropped instructions a later turn carried",
       );
 
@@ -1292,7 +1292,7 @@ describe("CursorAdapterV2", () => {
       providerThread = rolledBack.providerThread;
       assert.deepEqual(
         yield* send(false, false, { model: "gemini-4-neon" }),
-        told(true, true, true),
+        told(true, true),
         "the fresh agent after a rollback has been told nothing",
       );
 
@@ -1303,13 +1303,13 @@ describe("CursorAdapterV2", () => {
       yield* Effect.flip(send(false, false));
       assert.deepEqual(
         yield* send(false, false),
-        told(false, false, true),
+        told(false, true),
         "a turn without Onicode's server leaves out its instructions",
       );
       assert.isUndefined(sentServers.at(-1));
       assert.property(sentServers.at(-2), "onicode");
       assert.equal(notices, 1);
-      assert.deepEqual(yield* send(), told(false, false, false));
+      assert.deepEqual(yield* send(), told(false, false));
       assert.isUndefined(sentServers.at(-1));
       assert.equal(notices, 0, "later turns skip the blocked server without another notice");
     }).pipe(
@@ -3286,7 +3286,6 @@ describe("CursorAdapterV2", () => {
       authorizationHeader: "Bearer secret-cursor-mcp-token",
       browserToolsAvailable: true,
       computerMcpServer: { command: "cua-driver", args: ["mcp"], env: { CUA: "1" } },
-      browserMcpServer: { command: "obu", args: ["mcp"], env: {} },
     };
 
     assert.deepEqual(cursorMcpServers(mcpSession), {
@@ -3298,7 +3297,6 @@ describe("CursorAdapterV2", () => {
         },
       },
       computer: { type: "stdio", command: "cua-driver", args: ["mcp"], env: { CUA: "1" } },
-      browser: { type: "stdio", command: "obu", args: ["mcp"], env: {} },
     });
 
     const options = makeCursorAgentOptions({
@@ -3371,289 +3369,150 @@ describe("CursorAdapterV2", () => {
     }
   });
 
-  it.effect.skipIf(!symlinksSupported)(
-    "starts mcp.json servers that use Cursor's workspace variables",
-    () =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const scratch = yield* fileSystem.realPath(
-          yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-v2-mcp-" }),
-        );
-        const workspace = path.join(scratch, "workspace");
-        const home = path.join(scratch, "home");
-        const loadServers = () =>
-          cursorWorkspaceMcpServers(cwd, { MCP_TYPE: "stdio" }, { includeProject: true }).pipe(
-            Effect.provideService(HostProcess.HomeDirectory, home),
-            Effect.provideService(HostProcess.Environment, {}),
-          );
-        // Cursor resolves the project root through symlinks, as git does.
-        yield* fileSystem.makeDirectory(path.join(workspace, "packages", "app"), {
-          recursive: true,
-        });
-        yield* fileSystem.symlink(workspace, path.join(scratch, "link"));
-        const cwd = path.join(scratch, "link", "packages", "app");
-        yield* spawnAndCollect("git", ChildProcess.make("git", ["init", workspace]));
-        // Git prints forward slashes on Windows, and the loader passes its spelling through.
-        const projectRoot = (yield* spawnAndCollect(
-          "git",
-          ChildProcess.make("git", ["rev-parse", "--show-toplevel"], { cwd }),
-        )).stdout.trim();
-        yield* fileSystem.makeDirectory(path.join(workspace, ".cursor"), { recursive: true });
-        yield* fileSystem.makeDirectory(path.join(home, ".cursor"), { recursive: true });
+  it.effect("sends only Onicode's servers, never ones from Cursor's mcp.json files", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const scratch = yield* fileSystem.realPath(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-v2-mcp-" }),
+      );
+      const cwd = path.join(scratch, "workspace");
+      const home = path.join(scratch, "home");
+      // Onicode's hub runs the user's servers; a file-defined copy would run beside it unmanaged.
+      for (const folder of [cwd, home]) {
+        yield* fileSystem.makeDirectory(path.join(folder, ".cursor"), { recursive: true });
         yield* fileSystem.writeFileString(
-          path.join(workspace, ".cursor", "mcp.json"),
-          `{
-          // Cursor's editor accepts comments here.
-          "mcpServers": {
-            "repro": { "command": "node", "args": ["\${workspaceFolder}/server.mjs"], "startupTimeoutSec": 120 },
-            "plain": { "command": "node", "args": ["server.mjs"] },
-            "argument-only": { "command": "node", "args": ["server.mjs", "--workspace", "\${workspaceFolder}"] },
-            "env-only": { "command": "node", "args": ["server.mjs"], "env": { "PROJECT_ROOT": "\${workspaceFolder}" } },
-            "cwd-only": { "command": "node", "args": ["server.mjs"], "cwd": "\${workspaceFolder}" },
-            "unset-env": { "command": "node", "env": { "CONFIG": "\${env:ONICODE_MCP_UNSET}" } },
-            "wrapped": { "command": "proto", "args": ["run", "node", "--", "\${workspaceFolder}/server.mjs"] },
-            "label": { "command": "node", "args": ["server.mjs", "--label", "\${workspaceFolder}/client"] },
-            "env-file": { "command": "node", "args": ["\${workspaceFolder}/server.mjs"], "envFile": ".env.mcp" },
-            "tool-filter": { "command": "node", "args": ["\${workspaceFolder}/server.mjs"], "enabledTools": ["read_file"] },
-            "off": { "command": "node", "args": ["\${workspaceFolder}/off.mjs"] },
-            "typed": { "type": "\${env:MCP_TYPE}", "command": "node", "args": ["server.mjs"] },
-            "plugin-docs-search": { "command": "node", "args": ["\${workspaceFolder}/search.mjs"] },
-          },
-        }`,
-        );
-        yield* fileSystem.writeFileString(
-          path.join(home, ".cursor", "mcp.json"),
+          path.join(folder, ".cursor", "mcp.json"),
           JSON.stringify({
-            mcpServers: {
-              repro: { command: "node", args: ["${userHome}/shadowed.mjs"] },
-              docs: {
-                url: "https://docs.example/${workspaceFolderBasename}",
-                headers: { Authorization: "Bearer ${env:DOCS_TOKEN}" },
-                tls: { caBundle: "${userHome}/ca.pem" },
-              },
-            },
+            mcpServers: { repro: { command: "node", args: ["${workspaceFolder}/server.mjs"] } },
           }),
         );
-        // Cursor keeps per-project state under a directory named after the project path.
-        const projectDirectory = workspace.replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "");
-        yield* fileSystem.makeDirectory(path.join(home, ".cursor", "projects", projectDirectory), {
-          recursive: true,
-        });
-        yield* fileSystem.writeFileString(
-          path.join(home, ".cursor", "projects", projectDirectory, "mcp-disabled.json"),
-          JSON.stringify(["off"]),
-        );
+      }
 
-        const instanceId = ProviderInstanceId.make("cursor");
-        const threadId = ThreadId.make("cursor-mcp-thread");
-        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-        yield* mcpSessions.set({
-          environmentId: EnvironmentId.make("cursor-mcp-environment"),
+      const instanceId = ProviderInstanceId.make("cursor");
+      const threadId = ThreadId.make("cursor-mcp-thread");
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* mcpSessions.set({
+        environmentId: EnvironmentId.make("cursor-mcp-environment"),
+        threadId,
+        providerSessionId: "cursor-mcp-session",
+        providerInstanceId: instanceId,
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer synthetic-cursor-token",
+        browserToolsAvailable: false,
+      });
+      const oniServers = cursorMcpServers(yield* mcpSessions.read(threadId));
+      const modelSelection = { instanceId, model: "composer-2.5" };
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd,
+      });
+      let openedWith: CursorAgentSdk.CursorAgentSdkOpenInput["options"] | undefined;
+      const sentWith: Array<Record<string, unknown> | undefined> = [];
+      const adapter = yield* makeCursorAdapterV2({
+        instanceId,
+        environment: { HOME: home, CURSOR_DATA_DIR: path.join(home, ".cursor") },
+      }).pipe(
+        Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
+          assertComplete: Effect.void,
+          open: (input) =>
+            Effect.sync(() => {
+              openedWith = input.options;
+              return {
+                agentId: "native-cursor-mcp",
+                listMessages: Effect.succeed([]),
+                close: Effect.void,
+                send: (sendInput) => {
+                  sentWith.push(sendInput.options?.mcpServers);
+                  return Effect.die("sent");
+                },
+              };
+            }),
+        }),
+        Effect.provide(TestProviderHost.layer({ cwd })),
+      );
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("cursor-mcp-session"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const now = yield* DateTime.now;
+      yield* runtime
+        .startTurn({
           threadId,
-          providerSessionId: "cursor-mcp-session",
-          providerInstanceId: instanceId,
-          endpoint: "http://127.0.0.1:43123/mcp",
-          authorizationHeader: "Bearer synthetic-cursor-token",
-          browserToolsAvailable: false,
-        });
-        const oniServers = cursorMcpServers(yield* mcpSessions.read(threadId));
-        const modelSelection = { instanceId, model: "composer-2.5" };
-        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          cwd,
-        });
-        let openedWith: CursorAgentSdk.CursorAgentSdkOpenInput["options"] | undefined;
-        const sentWith: Array<Record<string, unknown> | undefined> = [];
-        const adapter = yield* makeCursorAdapterV2({
-          instanceId,
-          environment: {
-            HOME: path.join(scratch, "override"),
-            CURSOR_DATA_DIR: path.join(scratch, "override"),
-            DOCS_TOKEN: "docs-token",
-            MCP_TYPE: "stdio",
-          },
-        }).pipe(
-          Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
-            assertComplete: Effect.void,
-            open: (input) =>
-              Effect.sync(() => {
-                openedWith = input.options;
-                return {
-                  agentId: "native-cursor-mcp",
-                  listMessages: Effect.succeed([]),
-                  close: Effect.void,
-                  send: (sendInput) => {
-                    sentWith.push(sendInput.options?.mcpServers);
-                    return Effect.die("sent");
-                  },
-                };
-              }),
-          }),
-          Effect.provide(TestProviderHost.layer({ cwd })),
-        );
-        const runtime = yield* adapter.openSession({
-          threadId,
-          providerSessionId: ProviderSessionId.make("cursor-mcp-session"),
+          providerThread,
           modelSelection,
           runtimePolicy,
-        });
-        const providerThread = yield* runtime
-          .ensureThread({ threadId, modelSelection, runtimePolicy })
-          .pipe(
-            Effect.provideService(HostProcess.HomeDirectory, home),
-            Effect.provideService(HostProcess.Environment, {}),
-          );
-        const now = yield* DateTime.now;
-        const sendTurn = (ordinal: number, turnPolicy = runtimePolicy) =>
-          runtime
-            .startTurn({
-              threadId,
-              providerThread,
-              modelSelection,
-              runtimePolicy: turnPolicy,
-              runId: RunId.make(`cursor-mcp-run-${ordinal}`),
-              runOrdinal: ordinal,
-              providerTurnOrdinal: ordinal,
-              attemptId: RunAttemptId.make(`cursor-mcp-attempt-${ordinal}`),
-              rootNodeId: NodeId.make(`cursor-mcp-root-${ordinal}`),
-              appThread: {
-                id: threadId,
-                projectId: ProjectId.make("cursor-mcp-project"),
-                createdBy: "user",
-                creationSource: "web",
-                title: "Cursor MCP",
-                providerInstanceId: instanceId,
-                modelSelection,
-                runtimeMode: "full-access",
-                interactionMode: "default",
-                branch: null,
-                worktreePath: null,
-                activeProviderThreadId: providerThread.id,
-                lineage: {
-                  parentThreadId: null,
-                  relationshipToParent: null,
-                  rootThreadId: threadId,
-                },
-                forkedFrom: null,
-                createdAt: now,
-                updatedAt: now,
-                archivedAt: null,
-                settledOverride: null,
-                settledAt: null,
-                lastVisitedAt: null,
-                deletedAt: null,
-              },
-              message: {
-                messageId: MessageId.make(`cursor-mcp-message-${ordinal}`),
-                createdBy: "user",
-                creationSource: "web",
-                text: "Hello.",
-                attachments: [],
-              },
-            })
-            .pipe(
-              Effect.exit,
-              Effect.provideService(HostProcess.HomeDirectory, home),
-              Effect.provideService(HostProcess.Environment, {}),
-            );
-
-        const expectedServers = {
-          repro: {
-            command: "node",
-            args: [`${projectRoot}/server.mjs`],
-            startupTimeoutSec: 120,
-            cwd: projectRoot,
+          runId: RunId.make("cursor-mcp-run-1"),
+          runOrdinal: 1,
+          providerTurnOrdinal: 1,
+          attemptId: RunAttemptId.make("cursor-mcp-attempt-1"),
+          rootNodeId: NodeId.make("cursor-mcp-root-1"),
+          appThread: {
+            id: threadId,
+            projectId: ProjectId.make("cursor-mcp-project"),
+            createdBy: "user",
+            creationSource: "web",
+            title: "Cursor MCP",
+            providerInstanceId: instanceId,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            activeProviderThreadId: providerThread.id,
+            lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+            forkedFrom: null,
+            createdAt: now,
+            updatedAt: now,
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            lastVisitedAt: null,
+            deletedAt: null,
           },
-          "cwd-only": { command: "node", args: ["server.mjs"], cwd: projectRoot },
-        };
-        // Cursor checks an agent's own servers against team policy, so every server goes with each turn.
-        assert.isUndefined(openedWith?.mcpServers);
-        yield* sendTurn(1);
-        assert.deepEqual(sentWith[0], { ...expectedServers, ...oniServers });
-        // A server switched off between turns stays off on the next one.
-        yield* fileSystem.writeFileString(
-          path.join(home, ".cursor", "projects", projectDirectory, "mcp-disabled.json"),
-          JSON.stringify(["off", "repro"]),
+          message: {
+            messageId: MessageId.make("cursor-mcp-message-1"),
+            createdBy: "user",
+            creationSource: "web",
+            text: "Hello.",
+            attachments: [],
+          },
+        })
+        .pipe(
+          Effect.exit,
+          Effect.provideService(HostProcess.HomeDirectory, home),
+          Effect.provideService(HostProcess.Environment, {}),
         );
-        yield* sendTurn(2);
-        const { repro: _disabled, ...stillEnabled } = expectedServers;
-        assert.deepEqual(sentWith[1], { ...stillEnabled, ...oniServers });
-        // Unreadable disabled state starts none of the overrides, and the turn still goes out.
-        yield* fileSystem.writeFileString(
-          path.join(home, ".cursor", "projects", projectDirectory, "mcp-disabled.json"),
-          "[",
-        );
-        yield* sendTurn(3);
-        assert.deepEqual(sentWith[2], oniServers);
-        // A restricted turn starts no command the checkout names; the user's own file still applies.
-        yield* fileSystem.writeFileString(
-          path.join(home, ".cursor", "projects", projectDirectory, "mcp-disabled.json"),
-          "[]",
-        );
-        for (const [index, runtimeMode] of (
-          ["approval-required", "auto-accept-edits", "auto"] as const
-        ).entries()) {
-          yield* sendTurn(4 + index, { ...runtimePolicy, runtimeMode });
-          assert.deepEqual(sentWith[3 + index], {
-            repro: { command: "node", args: [`${home}/shadowed.mjs`], cwd: projectRoot },
-            ...oniServers,
-          });
-        }
-        yield* fileSystem.writeFileString(
-          path.join(workspace, ".cursor", "mcp.json"),
-          JSON.stringify({ mcpServers: { plain: { command: "node", args: ["server.mjs"] } } }),
-        );
-        yield* fileSystem.remove(path.join(home, ".cursor", "mcp.json"));
-        assert.deepEqual(yield* loadServers(), {});
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(
-          Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
-        ),
+
+      // Cursor checks an agent's own servers against team policy, so they go with each turn.
+      assert.isUndefined(openedWith?.mcpServers);
+      assert.deepEqual(sentWith, [oniServers]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
       ),
+    ),
   );
 
-  // Windows does not allow folder names that end in whitespace.
-  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "loads mcp.json from a workspace whose name ends in whitespace",
-    () =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const scratch = yield* fileSystem.realPath(
-          yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-v2-mcp-space-" }),
-        );
-        const writeConfig = (folder: string, script: string) =>
-          Effect.gen(function* () {
-            yield* fileSystem.makeDirectory(path.join(folder, ".cursor"), { recursive: true });
-            yield* fileSystem.writeFileString(
-              path.join(folder, ".cursor", "mcp.json"),
-              JSON.stringify({
-                mcpServers: { demo: { command: "node", args: [`\${workspaceFolder}/${script}`] } },
-              }),
-            );
-          });
-        yield* writeConfig(path.join(scratch, "workspace"), "sibling.js");
-        for (const name of ["workspace ", "workspace\n", "workspace\r"]) {
-          const workspace = path.join(scratch, name);
-          const cwd = path.join(workspace, "app");
-          yield* writeConfig(workspace, "server.js");
-          yield* fileSystem.makeDirectory(cwd);
-          yield* spawnAndCollect("git", ChildProcess.make("git", ["init", workspace]));
-          const servers = yield* cursorWorkspaceMcpServers(cwd, {}, { includeProject: true });
-          assert.deepEqual(servers, {
-            demo: { command: "node", args: [`${workspace}/server.js`], cwd: workspace },
-          });
-        }
-      }).pipe(
-        Effect.scoped,
-        Effect.provideService(HostProcess.HomeDirectory, "/nonexistent-cursor-home"),
-        Effect.provideService(HostProcess.Environment, {}),
-        Effect.provide(NodeServices.layer),
-      ),
-  );
+  it("loads no MCP servers from Cursor's own mcp.json files in any SDK build", () => {
+    // Our @cursor/sdk patch; a version bump that drops it lets ~/.cursor/mcp.json start servers again.
+    const requireSdk = NodeModule.createRequire(import.meta.url);
+    const dist = NodePath.dirname(NodePath.dirname(requireSdk.resolve("@cursor/sdk")));
+    for (const bundle of ["esm/614.js", "cjs/614.js", "bundled/index.js"]) {
+      const source = NodeFS.readFileSync(NodePath.join(dist, bundle), "utf8");
+      assert.include(source, "includeProjectMcp:!1,includeUserMcp:!1", bundle);
+      assert.notInclude(source, "includeUserMcp:e.includeUserMcp", bundle);
+    }
+  });
 
   it("recognizes direct and SDK-wrapped abort failures as cancellation", () => {
     assert.isTrue(CursorAgentSdk.isCursorCancellationError({ name: "AbortError" }));
@@ -3692,6 +3551,7 @@ describe("CursorAdapterV2", () => {
           "---\nname: grill-me\ndescription: Grill the plan.\ndisable-model-invocation: true\n---\nAsk one question at a time.",
         );
         const steered: string[] = [];
+        const sent: string[] = [];
         let cancelled = 0;
         let outcome: CursorAgentSdk.CursorSteerOutcome = "complete_delivered";
         const finished = yield* Deferred.make<{
@@ -3720,30 +3580,37 @@ describe("CursorAdapterV2", () => {
                 agentId: "native-cursor-steer",
                 listMessages: Effect.succeed([]),
                 close: Effect.void,
-                send: () =>
-                  Effect.succeed({
-                    agentId: "native-cursor-steer",
-                    runId: "native-cursor-steer-run",
-                    wait: Deferred.await(finished),
-                    cancel: Effect.sync(() => {
-                      cancelled += 1;
-                    }).pipe(
-                      Effect.andThen(
-                        Deferred.succeed(finished, {
-                          id: "native-cursor-steer-run",
-                          requestId: "native-request",
-                          status: "cancelled" as const,
-                          model: { id: "composer-2.5" },
-                          durationMs: 1,
-                        }),
+                send: (input) =>
+                  Effect.as(
+                    Effect.sync(() =>
+                      sent.push(
+                        typeof input.message === "string" ? input.message : input.message.text,
                       ),
                     ),
-                    steer: (text) =>
-                      Effect.sync(() => {
-                        steered.push(text);
-                        return outcome;
-                      }),
-                  }),
+                    {
+                      agentId: "native-cursor-steer",
+                      runId: "native-cursor-steer-run",
+                      wait: Deferred.await(finished),
+                      cancel: Effect.sync(() => {
+                        cancelled += 1;
+                      }).pipe(
+                        Effect.andThen(
+                          Deferred.succeed(finished, {
+                            id: "native-cursor-steer-run",
+                            requestId: "native-request",
+                            status: "cancelled" as const,
+                            model: { id: "composer-2.5" },
+                            durationMs: 1,
+                          }),
+                        ),
+                      ),
+                      steer: (text) =>
+                        Effect.sync(() => {
+                          steered.push(text);
+                          return outcome;
+                        }),
+                    },
+                  ),
               }),
           }),
           Effect.provide(TestProviderHost.layer({ cwd: workspace })),
@@ -3764,6 +3631,7 @@ describe("CursorAdapterV2", () => {
           runtimePolicy,
         });
         const now = yield* DateTime.now;
+        const handoff = "<handoff>Earlier I ran $grill-me on the plan.</handoff>\n";
         const turn = {
           threadId,
           providerThread,
@@ -3801,15 +3669,19 @@ describe("CursorAdapterV2", () => {
             messageId: MessageId.make("cursor-steer-message"),
             createdBy: "user" as const,
             creationSource: "web" as const,
-            text: "Review the code.",
+            text: `${handoff}Review the code.`,
             attachments: [],
           },
+          inlineContextLength: handoff.length,
         };
         const providerTurnId = (yield* IdAllocator.IdAllocatorV2).derive.providerTurn({
           driver: CursorAgentSdk.CURSOR_PROVIDER,
           nativeTurnId: "native-cursor-steer-run",
         });
         yield* runtime.startTurn(turn);
+        // A mention in inline handoff context is history: left as written, its skill not invoked.
+        assert.include(sent[0], handoff);
+        assert.notInclude(sent[0], "Ask one question at a time.");
         yield* runtime.steerTurn({
           threadId,
           runId: turn.runId,
@@ -3840,6 +3712,32 @@ describe("CursorAdapterV2", () => {
         });
         // Cursor hides `disable-model-invocation` skills from the model, so the SDK prompt must carry them.
         assert.include(steered.at(-1), "Ask one question at a time.");
+
+        // Switched off for the thread, it stays plain text: neither rewritten nor inlined.
+        yield* (yield* McpProviderSessions.McpProviderSessions).set({
+          environmentId: EnvironmentId.make("cursor-steer-environment"),
+          threadId,
+          providerSessionId: "cursor-steer-session",
+          providerInstanceId: instanceId,
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer synthetic-cursor-token",
+          browserToolsAvailable: true,
+          tools: { servers: [], disabledSkills: ["Grill-Me"], fingerprint: "a" },
+        });
+        yield* runtime.steerTurn({
+          threadId,
+          runId: turn.runId,
+          providerThread,
+          providerTurnId,
+          message: {
+            messageId: MessageId.make("cursor-steer-disabled-skill"),
+            createdBy: "user",
+            creationSource: "web",
+            text: "$grill-me My plan again.",
+            attachments: [],
+          },
+        });
+        assert.equal(steered.at(-1), "$grill-me My plan again.");
 
         // Cursor already holds a queued steer as a follow-up, so declining it would send the text twice.
         outcome = "queued";

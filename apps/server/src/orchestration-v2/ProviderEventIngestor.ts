@@ -1,3 +1,4 @@
+import { stripDeliveredInstructions } from "../instructions/instructionsBlock.ts";
 import {
   NodeId,
   CommandId,
@@ -620,7 +621,13 @@ export const layer: Layer.Layer<
                 yield* makeDomainEvent(input, {
                   type: "message.updated",
                   threadId: input.event.message.threadId,
-                  payload: input.event.message,
+                  payload:
+                    input.event.message.role === "user"
+                      ? {
+                          ...input.event.message,
+                          text: stripDeliveredInstructions(input.event.message.text),
+                        }
+                      : input.event.message,
                   runId: input.event.message.runId,
                   nodeId: input.event.message.nodeId,
                 }),
@@ -631,7 +638,14 @@ export const layer: Layer.Layer<
                   type: "turn-item.updated",
                   threadId: input.event.turnItem.threadId,
                   payload: boundFileChangeForStorage(
-                    stripUnservedToolOutputImageBytes(input.event.turnItem),
+                    stripUnservedToolOutputImageBytes(
+                      input.event.turnItem.type === "user_message"
+                        ? {
+                            ...input.event.turnItem,
+                            text: stripDeliveredInstructions(input.event.turnItem.text),
+                          }
+                        : input.event.turnItem,
+                    ),
                   ),
                   runId: input.event.turnItem.runId,
                   nodeId: input.event.turnItem.nodeId,

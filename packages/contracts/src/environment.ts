@@ -120,8 +120,12 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   worktreesDirectory: Schema.optionalKey(Schema.Boolean),
   /** Sent by macOS servers, which honor the fastWorktreeCheckout setting. */
   fastWorktreeCheckout: Schema.optionalKey(Schema.Boolean),
-  /** Serves the Labs code mode setting; older servers have no switch for it. */
+  /** Serves code mode; older servers do not. Released clients read it as "keeps script state". */
   codeMode: Schema.optionalKey(Schema.Boolean),
+  /** Serves `instructions.read` and `instructions.write`; hide Instructions where it is absent. */
+  instructions: Schema.optionalKey(Schema.Boolean),
+  /** Serves the `memory.*` methods; show an update notice in place of Memory where it is absent. */
+  memory: Schema.optionalKey(Schema.Boolean),
   threadAutoSettlementScope: Schema.optionalKey(Schema.Boolean),
   threadRestartContinuation: Schema.optionalKey(Schema.Boolean),
   projectSettingsOverrides: Schema.optionalKey(Schema.Boolean),
@@ -219,6 +223,12 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   oneTimeSchedules: Schema.optionalKey(Schema.Boolean),
   /** Server accepts `{ type: "webhook" }` scheduled tasks; older Onicode servers reject them on save. */
   webhookSchedules: Schema.optionalKey(Schema.Boolean),
+  /** Server answers the plugins RPCs (Settings → Plugins). */
+  plugins: Schema.optionalKey(Schema.Boolean),
+  /** Server answers `tools.repositoryMcpServers`: a project's `.mcp.json` servers to trust. */
+  repositoryMcpServers: Schema.optionalKey(Schema.Boolean),
+  /** Server answers the skills RPCs (Settings → Skills). */
+  skills: Schema.optionalKey(Schema.Boolean),
   /** Server honors `freshContext` on sends; older servers ignore it and keep the old context. */
   freshContext: Schema.optionalKey(Schema.Boolean),
   /** Server holds a steer sent into an automatic compaction until it ends; older servers send it at once. */

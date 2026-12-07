@@ -127,6 +127,10 @@
       "types": "./src/appImageRuntimeEnv.ts",
       "import": "./src/appImageRuntimeEnv.ts"
     },
+    "./childProcessEnv": {
+      "types": "./src/childProcessEnv.ts",
+      "import": "./src/childProcessEnv.ts"
+    },
     "./windowsSystem": {
       "types": "./src/windowsSystem.ts",
       "import": "./src/windowsSystem.ts"
@@ -535,6 +539,14 @@
       "types": "./src/codexAuthRequest.ts",
       "import": "./src/codexAuthRequest.ts"
     },
+    "./loopbackAuthCallback": {
+      "types": "./src/loopbackAuthCallback.ts",
+      "import": "./src/loopbackAuthCallback.ts"
+    },
+    "./mcpAuthorizationRequest": {
+      "types": "./src/mcpAuthorizationRequest.ts",
+      "import": "./src/mcpAuthorizationRequest.ts"
+    },
     "./oauthCallback": {
       "types": "./src/oauthCallback.ts",
       "import": "./src/oauthCallback.ts"
@@ -562,6 +574,10 @@
     "./markdownHast": {
       "types": "./src/markdownHast.ts",
       "import": "./src/markdownHast.ts"
+    },
+    "./memoryText": {
+      "types": "./src/memoryText.ts",
+      "import": "./src/memoryText.ts"
     },
     "./markdownFrontmatter": {
       "types": "./src/markdownFrontmatter.ts",

@@ -609,7 +609,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       expect(claudeSnapshot).toMatchObject({
         status: "ready",
         installed: true,
-        version: "2.1.219",
+        version: "2.1.317",
       });
     }).pipe(withRegistryLayer),
   );
@@ -643,7 +643,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
 
       expect(yield* claude!.snapshot.refresh).toMatchObject({
         status: "ready",
-        version: "2.1.219",
+        version: "2.1.317",
         auth: { status: "authenticated" },
       });
     }).pipe(withRegistryLayer),

@@ -45,6 +45,7 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
+import { ProjectMcpServersSection } from "./ProjectMcpServersSection";
 import { ProjectRepositoriesSection } from "./ProjectRepositoriesSection";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
@@ -149,6 +150,7 @@ function ProjectOverviewContent(props: {
   readonly onProjectRemoved: (projectKey: string | null) => void;
 }) {
   const gt = useGT();
+  const navigation = useNavigation();
   const { isRemoving, setIsRemoving, startRemoval, finishRemoval } = props;
   const representative = props.members[0]!;
   const displayName = deriveProjectGroupLabel({
@@ -183,6 +185,9 @@ function ProjectOverviewContent(props: {
     props.connectedTargets.find((entry) => entry.environmentId === member.environmentId),
   );
   const offline = memberTargets.some((target) => target === undefined);
+  const skillTargets = props.connectedTargets.filter(
+    (target) => target.serverConfig.environment.capabilities.skills === true,
+  );
   // Older servers drop pin and archive, so their projects do not offer them.
   // Offline members are checked when the write runs, so their reason can show.
   const canOrganize =
@@ -473,6 +478,53 @@ function ProjectOverviewContent(props: {
           />
         );
       })}
+      {props.members.map((member) => {
+        const environment = props.environments.find(
+          (entry) => entry.environmentId === member.environmentId,
+        )?.label;
+        return (
+          <ProjectMcpServersSection
+            key={`${member.environmentId}:${member.id}`}
+            member={member}
+            title={
+              props.members.length === 1
+                ? gt`Suggested by repository`
+                : gt`Suggested by repository · ${{ environment: environment ?? gt`Environment` }}`
+            }
+          />
+        );
+      })}
+      {skillTargets.length > 0 ? (
+        <SettingsSection title={gt`Skills`}>
+          {props.members
+            .filter((member) =>
+              skillTargets.some((entry) => entry.environmentId === member.environmentId),
+            )
+            .map((member) => {
+              const environment = props.environments.find(
+                (entry) => entry.environmentId === member.environmentId,
+              )?.label;
+              return (
+                <SettingsActionRow
+                  key={`${member.environmentId}:${member.id}`}
+                  icon="doc.text"
+                  label={
+                    props.members.length === 1
+                      ? gt`Skills for this project`
+                      : gt`Skills · ${{ environment: environment ?? gt`Environment` }}`
+                  }
+                  description={gt`Switch skills on or off for this project.`}
+                  onPress={() =>
+                    navigation.navigate("SettingsEnvironmentSkills", {
+                      environmentId: member.environmentId,
+                      projectId: member.id,
+                    })
+                  }
+                />
+              );
+            })}
+        </SettingsSection>
+      ) : null}
       <SettingsSection title={gt({ context: "section heading for destructive actions" })`Danger`}>
         <SettingsActionRow
           icon="trash"

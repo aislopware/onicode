@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState, type ComponentType, type KeyboardEvent } from "react";
 import {
+  BookOpenIcon,
   ArchiveIcon,
   FlaskConicalIcon,
   BotIcon,
+  BrainIcon,
   createIcon,
   PlugIcon,
+  PackageIcon,
   CalendarClockIcon,
   FileDiffIcon,
   FolderTreeIcon,
@@ -19,6 +22,7 @@ import {
   MicIcon,
   PaletteIcon,
   SearchIcon,
+  ScrollTextIcon,
   ServerIcon,
   Settings2Icon,
   ShieldCheckIcon,
@@ -56,7 +60,6 @@ import {
 } from "./settingsSearch";
 import {
   useAvailableSettingsSearchItems,
-  useHasMcpGatewayEnvironment,
   useHasSecretProvidersEnvironment,
 } from "./useAvailableSettingsSearchItems";
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
@@ -88,8 +91,12 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/keybindings": KeyboardIcon,
   "/settings/snap-shot": SnapShotIcon,
   "/settings/providers": BotIcon,
+  "/settings/instructions": ScrollTextIcon,
   "/settings/tools": PlugIcon,
+  "/settings/skills": BookOpenIcon,
+  "/settings/plugins": PackageIcon,
   "/settings/threads": MessagesSquareIcon,
+  "/settings/memory": BrainIcon,
   "/settings/browser": GlobeIcon,
   "/settings/devices": SmartphoneIcon,
   "/settings/scheduled-tasks": CalendarClockIcon,
@@ -129,10 +136,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const [compactSearchOpen, setCompactSearchOpen] = useState(false);
   const [activeResultIndex, setActiveResultIndex] = useState(0);
   const searchableItems = useAvailableSettingsSearchItems();
-  const navGroups = settingsNavGroups(
-    useHasSecretProvidersEnvironment(),
-    useHasMcpGatewayEnvironment(),
-  );
+  const navGroups = settingsNavGroups(useHasSecretProvidersEnvironment());
   const results = searchSettings(query, searchableItems, m);
   const isSearching = query.trim().length > 0;
   const hasResults = results.length > 0;

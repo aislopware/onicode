@@ -13,9 +13,8 @@ import * as Scope from "effect/Scope";
 import * as CodeExecRecorder from "./CodeExecRecorder.ts";
 import type { ExecCells, ExecContext } from "./CodeModeContext.ts";
 import * as CodeModeInterpreter from "./CodeModeInterpreter.ts";
+import * as CodeModeRunner from "./CodeModeRunner.ts";
 import * as CodeModeSpills from "./CodeModeSpills.ts";
-import * as CodeModeVmRunner from "./CodeModeVmRunner.ts";
-import { BACKGROUND_WALL_MS } from "./CodeModeWorkers.ts";
 import * as HubExecControl from "./HubExecControl.ts";
 
 /** A foreground exec still running this long before its deadline detaches instead of failing. */
@@ -32,6 +31,8 @@ export interface LaunchExecInput<A, R> {
   readonly arrivedAt: number;
   /** A foreground exec's wall deadline: the watchdog detaches it 30 s before. */
   readonly foregroundDeadline: number;
+  /** When the watchdog detaches a foreground exec sooner than its deadline allows. */
+  readonly detachAt?: number | undefined;
   readonly scheduledTaskId?: string | undefined;
   readonly threadClosed: HubExecControl.LaunchInput["threadClosed"];
   /** The VM run, admission included; the worker lives in its scope. */
@@ -93,7 +94,7 @@ export class CodeModeExecLauncher extends Context.Service<
 const make = Effect.gen(function* () {
   const hub = yield* HubExecControl.HubExecControl;
   const recorder = yield* CodeExecRecorder.CodeExecRecorder;
-  const runner = yield* CodeModeVmRunner.CodeModeVmRunner;
+  const runner = yield* CodeModeRunner.CodeModeRunner;
   const interpreter = yield* CodeModeInterpreter.CodeModeInterpreter;
   const spills = yield* CodeModeSpills.CodeModeSpills;
   const watchers = yield* FiberSet.make<void>();
@@ -120,8 +121,8 @@ const make = Effect.gen(function* () {
         yield* recorder.ended(ctx.execId, {
           status: "cancelled",
           callCount,
-          tainted: input.cells.tainted.value,
-          spill: (value) => spills.spill({ threadId: ctx.threadId, execId: ctx.execId }, value),
+          saveText: (text) =>
+            spills.writeText({ threadId: ctx.threadId, execId: ctx.execId }, text),
         });
         return;
       }
@@ -131,8 +132,7 @@ const make = Effect.gen(function* () {
         status: envelope.ok ? "completed" : "failed",
         envelope,
         callCount,
-        tainted: input.cells.tainted.value,
-        spill: (value) => spills.spill({ threadId: ctx.threadId, execId: ctx.execId }, value),
+        saveText: (text) => spills.writeText({ threadId: ctx.threadId, execId: ctx.execId }, text),
       });
     });
   };
@@ -147,6 +147,7 @@ const make = Effect.gen(function* () {
     cells: input.cells,
     journal: () => interpreter.journal(input.ctx),
     callCount: () => interpreter.callCount(input.ctx),
+    calls: () => interpreter.calls(input.ctx),
     scheduledTaskId: input.scheduledTaskId,
     threadClosed: input.threadClosed,
     onAdmitted: admittedProgress(input.ctx),
@@ -218,7 +219,10 @@ const make = Effect.gen(function* () {
     const { ctx } = input;
     const watchdog = Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
-      const at = input.foregroundDeadline - DETACH_BEFORE_DEADLINE_MS;
+      const at = Math.min(
+        input.detachAt ?? Number.POSITIVE_INFINITY,
+        input.foregroundDeadline - DETACH_BEFORE_DEADLINE_MS,
+      );
       if (at > now) yield* Effect.sleep(at - now);
       yield* hub.detach(ctx.execId, "deadline");
       return yield* Effect.never;
@@ -235,7 +239,7 @@ const make = Effect.gen(function* () {
         );
         // Once detached the exec belongs to no request: its item and watcher must exist either way.
         const finishDetach = runner
-          .extendDeadline(ctx.execId, input.arrivedAt + BACKGROUND_WALL_MS)
+          .extendDeadline(ctx.execId, input.arrivedAt + CodeModeRunner.BACKGROUND_WALL_MS)
           .pipe(
             Effect.andThen(adopt(input, join, false)),
             Effect.ensuring(hub.completeDetach(ctx.execId)),
@@ -256,9 +260,15 @@ const make = Effect.gen(function* () {
       }),
     );
     if (first._tag === "Joined") {
-      const reply = yield* input.reply(first.exit);
-      yield* hub.recordResult(ctx.execId, input.envelopeOf(reply));
-      return { _tag: "Replied", reply } satisfies LaunchOutcome<R>;
+      // The exec has ended: its result is recorded, and what it held let go, even if the request
+      // closes meanwhile, or `oni.exec.wait` would wait on it in vain.
+      return yield* Effect.uninterruptible(
+        Effect.gen(function* () {
+          const reply = yield* input.reply(first.exit);
+          yield* hub.recordResult(ctx.execId, input.envelopeOf(reply));
+          return { _tag: "Replied", reply } satisfies LaunchOutcome<R>;
+        }),
+      );
     }
     return answered<R>({
       ok: true,

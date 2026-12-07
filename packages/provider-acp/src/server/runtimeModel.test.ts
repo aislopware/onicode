@@ -8,6 +8,7 @@ import {
   acpContentBlockDisplayText,
   embeddedTerminalIdsFromSessionUpdate,
   extractMcpToolCallIdentity,
+  isOnicodeRunCodeRequest,
   makeAcpUnreadToolCalls,
   MAX_UNREAD_TOOL_CALLS,
   mergeToolCallState,
@@ -1801,6 +1802,127 @@ describe("AcpRuntimeModel", () => {
   });
 });
 
+describe("isOnicodeRunCodeRequest", () => {
+  const request = (
+    toolCall: Omit<EffectAcpSchema.RequestPermissionRequest["toolCall"], "toolCallId">,
+  ): EffectAcpSchema.RequestPermissionRequest => ({
+    sessionId: "session-1",
+    toolCall: { toolCallId: "call-1", ...toolCall },
+    options: [],
+  });
+  const metaCall = (server: string, tool: string) =>
+    request({
+      kind: "execute",
+      title: `mcp.${server}.${tool}`,
+      rawInput: { server, tool, arguments: {} },
+      _meta: { is_mcp_tool_call: true },
+    });
+  const proxied = { ServerName: "onicode", ToolName: "run_code", Arguments: { code: "1" } };
+
+  it.each([
+    { name: "onicode/run_code in metadata", call: metaCall("onicode", "run_code"), expected: true },
+    { name: "another server's run_code", call: metaCall("other", "run_code"), expected: false },
+    { name: "another Onicode tool", call: metaCall("onicode", "oni_thread_send"), expected: false },
+    {
+      name: "agy's call_mcp_tool",
+      call: request({ kind: "execute", title: "MCP Tool run_code", rawInput: proxied }),
+      expected: true,
+    },
+    // A directly called tool's rawInput is its own arguments, whatever their names.
+    {
+      name: "another tool whose arguments name run_code",
+      call: request({ kind: "execute", title: "Run mcp_github_create_issue?", rawInput: proxied }),
+      expected: false,
+    },
+    {
+      name: "call_mcp_tool's fields under no title",
+      call: request({ kind: "execute", rawInput: proxied }),
+      expected: false,
+    },
+    {
+      name: "call_mcp_tool's fields under another tool's title",
+      call: request({ kind: "execute", title: "MCP Tool create_issue", rawInput: proxied }),
+      expected: false,
+    },
+    {
+      name: "Kiro's tool id",
+      call: request({
+        kind: "other",
+        title: "@onicode/run_code",
+        rawInput: { tool_id: "onicode::run_code", arguments: { code: "1" } },
+        _meta: { kiro: { serverName: "onicode" } },
+      }),
+      expected: true,
+    },
+    {
+      name: "a title naming Onicode's server",
+      call: request({ kind: "other", title: "run_code (onicode MCP Server)", rawInput: {} }),
+      expected: true,
+    },
+    // Another MCP server may serve a tool named run_code.
+    {
+      name: "a bare title",
+      call: request({ kind: "other", title: "run_code", rawInput: { code: "1" } }),
+      expected: false,
+    },
+    {
+      name: "a bare title with streamed arguments",
+      call: request({ kind: "other", title: 'run_code: {"code":"1"}', rawInput: {} }),
+      expected: false,
+    },
+    {
+      name: "agy's title before 1.5.8",
+      call: request({ kind: "other", title: "Running run_code", rawInput: { code: "1" } }),
+      expected: false,
+    },
+  ])("is $expected for $name", ({ call, expected }) => {
+    expect(isOnicodeRunCodeRequest(call, undefined)).toBe(expected);
+  });
+
+  it("reads the request's own identity over a sparse tracked tool call, and keeps a full one", () => {
+    const full = metaCall("onicode", "run_code");
+    const sparse = {
+      sessionId: "session-1",
+      toolCall: { toolCallId: "call-1", kind: "other" as const, title: "Tool call" },
+      options: [],
+    };
+    // `tracked` is what the turn kept from the `tool_call` notice, as the adapter passes it.
+    const tracked = (toolCall: (typeof full)["toolCall"] | (typeof sparse)["toolCall"]) => {
+      const event = parseSessionUpdateEvent({
+        sessionId: "session-1",
+        update: { sessionUpdate: "tool_call", ...toolCall },
+      } as EffectAcpSchema.SessionNotification).events[0];
+      return event?._tag === "ToolCallUpdated" ? event.toolCall : undefined;
+    };
+    expect(isOnicodeRunCodeRequest(full, tracked(sparse.toolCall))).toBe(true);
+    expect(isOnicodeRunCodeRequest(sparse, tracked(full.toolCall))).toBe(true);
+  });
+
+  it.each([
+    { title: "Run command", command: "rm -rf build && acp-mcp-call run_code '{}'" },
+    { title: "Run command", command: "mcp__onicode_run_code '{}'; rm -rf build" },
+    // pi-acp reports a shell call's command line only as its title.
+    { title: "onicode run_code: x; rm -rf build", command: undefined },
+  ])("is false for the shell call $title / $command", ({ title, command }) => {
+    const shell = {
+      sessionId: "session-1",
+      toolCall: {
+        toolCallId: "call-1",
+        kind: "execute" as const,
+        title,
+        rawInput: command === undefined ? {} : { command },
+      },
+      options: [],
+    };
+    // Still shown as Onicode's run_code; only the auto-allow ignores shell commands.
+    const shown = parsePermissionRequest(shell).toolCall;
+    expect(shown === undefined ? undefined : extractMcpToolCallIdentity(shown)?.tool).toBe(
+      "run_code",
+    );
+    expect(isOnicodeRunCodeRequest(shell, undefined)).toBe(false);
+  });
+});
+
 describe("extractMcpToolCallIdentity", () => {
   function toolCallFromUpdate(
     update: EffectAcpSchema.SessionNotification["update"],
@@ -1958,62 +2080,6 @@ describe("extractMcpToolCallIdentity", () => {
         tool: "delegate_task",
       });
     }
-  });
-
-  it("unwraps Onicode tool_call proxy invocations to the target tool and arguments", () => {
-    const htmlArgs = { title: "Chart", html: "<p>hi</p>", height: 320 };
-    expect(
-      extractMcpToolCallIdentity(
-        toolCallFromUpdate({
-          sessionUpdate: "tool_call",
-          toolCallId: "proxy-1",
-          kind: "other",
-          title: "Run mcp_onicode_tool_call",
-          status: "pending",
-          rawInput: { name: "html_render", arguments: htmlArgs },
-        }),
-      ),
-    ).toEqual({
-      server: "onicode",
-      tool: "html_render",
-      input: htmlArgs,
-    });
-
-    expect(
-      extractMcpToolCallIdentity(
-        toolCallFromUpdate({
-          sessionUpdate: "tool_call",
-          toolCallId: "proxy-2",
-          kind: "other",
-          title: "Running tool_call",
-          status: "pending",
-          rawInput: {
-            server: "onicode",
-            tool: "tool_call",
-            arguments: { name: "oni_thread_read", arguments: { threadId: "thread-1" } },
-          },
-          _meta: { is_mcp_tool_call: true },
-        }),
-      ),
-    ).toEqual({
-      server: "onicode",
-      tool: "oni_thread_read",
-      input: { threadId: "thread-1" },
-    });
-
-    // A bare non-Onicode `tool_call` title must not be misclassified as an Onicode proxy call.
-    expect(
-      extractMcpToolCallIdentity(
-        toolCallFromUpdate({
-          sessionUpdate: "tool_call",
-          toolCallId: "proxy-3",
-          kind: "other",
-          title: "tool_call",
-          status: "pending",
-          rawInput: { name: "html_render", arguments: htmlArgs },
-        }),
-      ),
-    ).toBeUndefined();
   });
 
   it("recovers Onicode identity from Hermes editor-renamed MCP tool titles", () => {
@@ -2309,46 +2375,6 @@ describe("extractMcpToolCallIdentity", () => {
     });
 
     expect(extractMcpToolCallIdentity(toolCall)).toBeUndefined();
-  });
-
-  it("unwraps Onicode tool_call when Antigravity routes it through call_mcp_tool", () => {
-    const toolCall = toolCallFromUpdate({
-      sessionUpdate: "tool_call",
-      toolCallId: "call-mcp-proxy-1",
-      kind: "execute",
-      title: "MCP Tool tool_call",
-      status: "completed",
-      rawInput: {
-        ServerName: "onicode",
-        ToolName: "tool_call",
-        Arguments: {
-          name: "html_render",
-          arguments: { title: "Chart", html: "<p>hi</p>", height: 240 },
-        },
-      },
-    });
-
-    expect(extractMcpToolCallIdentity(toolCall)).toEqual({
-      server: "onicode",
-      tool: "html_render",
-      input: { title: "Chart", html: "<p>hi</p>", height: 240 },
-    });
-    expect(
-      extractMcpToolCallIdentity(
-        toolCallFromUpdate({
-          sessionUpdate: "tool_call",
-          toolCallId: "call-mcp-proxy-2",
-          kind: "execute",
-          title: "MCP Tool tool_call",
-          status: "completed",
-          rawInput: {
-            ServerName: "onicode_onicode",
-            ToolName: "tool_call",
-            Arguments: { name: "oni_thread_read", arguments: { threadId: "thread-1" } },
-          },
-        }),
-      ),
-    ).toEqual({ server: "onicode", tool: "oni_thread_read", input: { threadId: "thread-1" } });
   });
 });
 

@@ -1,4 +1,10 @@
+import {
+  InstructionsService,
+  type InstructionsTurnDelivery,
+} from "../instructions/InstructionsService.ts";
+import type { ResolvedInstructions } from "../instructions/instructionsBlock.ts";
 import { WORKSPACE_MISSING_ERROR_CODE, missingWorkspaceMessage } from "@onicode/contracts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@onicode/shared/model";
 import { projectComposerContextForProvider } from "@onicode/shared/composerContextReferences";
@@ -273,6 +279,7 @@ const isProviderAdapterOpenSessionError = Schema.is(
  */
 const PROMPT_REFUSAL_TAGS = [
   "ClaudeBackgroundWorkBlocksQueryReplacementError",
+  "ClaudeCodeTooOldError",
   "ClaudeAppendSystemPromptFileError",
   "ClaudeAppendSystemPromptMissingValueError",
   "ClaudeSettingsLaunchArgError",
@@ -493,6 +500,7 @@ export class ProviderTurnStartServiceV2 extends Context.Service<
 export const layer: Layer.Layer<
   ProviderTurnStartServiceV2,
   never,
+  | InstructionsService
   | EventSink.EventSinkV2
   | ContextHandoffService.ContextHandoffServiceV2
   | IdAllocator.IdAllocatorV2
@@ -529,6 +537,7 @@ export const layer: Layer.Layer<
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree;
     const worktreeRestore = yield* ThreadWorktreeRestore;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
+    const instructions = yield* InstructionsService;
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -1938,6 +1947,10 @@ export const layer: Layer.Layer<
       let resumedRetryHandoff: Effect.Success<ReturnType<typeof prepareRetryHandoff>> | undefined;
       let resumedHandoffContext: ReturnType<typeof handoffContextForThread> | undefined;
       let portableForkFallback: OrchestrationV2ContextHandoff | undefined;
+      // The instructions block a native fork's copied history holds, until its first turn records it.
+      let forkInheritedInstructions:
+        | { readonly hash: string; readonly nativeId: string }
+        | undefined;
       let recoveryTurnItem: OrchestrationV2TurnItem | undefined;
       // The summary handoff, its transfer and the item showing it, for a turn moved to a fresh session.
       const recoveryRecords = Effect.fn("ProviderTurnStartService.recoveryRecords")(function* () {
@@ -2101,7 +2114,25 @@ export const layer: Layer.Layer<
                 ...(sourceMessage === undefined ? {} : { message: sourceMessage }),
               }),
             );
-            if (forked._tag === "Success") return forked.success;
+            if (forked._tag === "Success") {
+              const held = yield* instructions
+                .heldDelivery(sourceProviderThread)
+                .pipe(Effect.orElseSucceed(() => undefined));
+              const heldOrdinal = sourceProjection.runs.find(
+                (candidate) => candidate.id === held?.runId,
+              )?.ordinal;
+              const nativeId = forked.success.nativeThreadRef?.nativeId;
+              // A block sent after the fork point is not in the copy.
+              if (
+                held !== undefined &&
+                heldOrdinal !== undefined &&
+                heldOrdinal <= sourceRun.ordinal &&
+                nativeId != null
+              ) {
+                forkInheritedInstructions = { hash: held.hash, nativeId };
+              }
+              return forked.success;
+            }
             if (outcomeUnknown(forked.failure) || appServerGone(forked.failure)) {
               return yield* loadFromProvider(Effect.fail(forked.failure));
             }
@@ -2781,13 +2812,6 @@ export const layer: Layer.Layer<
             ),
             ...(sideChatContext === "" || sideChatHandoff === undefined ? [] : [sideChatHandoff]),
           ];
-          const context = [delivery.context, sideChatContext, restartNote]
-            .filter((part) => part !== "")
-            .join("\n\n");
-          const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
-          const startInput = noteContinuation ? promptedInput : turnInput;
-          const { resume: _resume, ...contextInput } = startInput;
-          const { message: resumeMessage, resume: _resumeIntent, ...resumeInput } = startInput;
           const missedAttachments =
             compact || notesWait(providerMessage)
               ? []
@@ -2795,6 +2819,57 @@ export const layer: Layer.Layer<
                   (missed) =>
                     !turnInput.message.attachments.some((current) => current.id === missed.id),
                 );
+          // A resume is prompted when something else must reach the agent; only then can the
+          // block go before it. A native resume still hands its subagents the standing block.
+          const nativeResume =
+            turnInput.resume === true &&
+            delivery.context === "" &&
+            sideChatContext === "" &&
+            restartNote === "" &&
+            missedAttachments.length === 0;
+          const inheritedInstructions =
+            forkInheritedInstructions !== undefined &&
+            targetThread.nativeThreadRef?.nativeId === forkInheritedInstructions.nativeId
+              ? forkInheritedInstructions.hash
+              : undefined;
+          // A native command carries no prompt the block could go before.
+          const instructionsDelivery: InstructionsTurnDelivery | undefined =
+            compact || slashCommand
+              ? undefined
+              : yield* instructions
+                  .planDelivery({
+                    projectId: projection.thread.projectId,
+                    providerThread: targetThread,
+                    ...(instructionsTurn.resolved === undefined
+                      ? {}
+                      : { resolved: instructionsTurn.resolved }),
+                    ...(nativeResume ? { prompted: false } : {}),
+                    inherited: inheritedInstructions,
+                  })
+                  .pipe(
+                    Effect.catchCause((cause) =>
+                      (Cause.hasInterruptsOnly(cause)
+                        ? Effect.void
+                        : Effect.logError(
+                            `${FeatureMetrics.causeTagOf(cause)}: instructions for a turn failed`,
+                            { runId: run.id, cause },
+                          )
+                      ).pipe(Effect.as(undefined)),
+                    ),
+                  );
+          const instructionsPlan = instructionsDelivery?.plan ?? { type: "none" as const };
+          const instructionsBlock = instructionsPlan.type === "send" ? instructionsPlan.block : "";
+          const context = [instructionsBlock, delivery.context, sideChatContext, restartNote]
+            .filter((part) => part !== "")
+            .join("\n\n");
+          const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
+          const startInput = noteContinuation ? promptedInput : turnInput;
+          const { resume: _resume, ...contextInput } = startInput;
+          const { message: resumeMessage, resume: _resumeIntent, ...resumeInput } = startInput;
+          const userInstructions =
+            instructionsDelivery === undefined
+              ? {}
+              : { userInstructions: instructionsDelivery.standing };
           // Like pending history, pending images need a prompt; native resume carries none.
           const prompted = context !== "" || missedAttachments.length > 0;
           // A resume that must be prompted still needs a request, or the agent has nothing to do.
@@ -2805,7 +2880,11 @@ export const layer: Layer.Layer<
           const text = slashCommand ? userText : withInlineContext(context, requestText);
           const operation =
             turnInput.resume && !prompted && session.resumeTurn !== undefined
-              ? session.resumeTurn({ ...resumeInput, messageId: resumeMessage.messageId })
+              ? session.resumeTurn({
+                  ...resumeInput,
+                  ...userInstructions,
+                  messageId: resumeMessage.messageId,
+                })
               : start({
                   ...(prompted ? contextInput : startInput),
                   message: {
@@ -2818,6 +2897,7 @@ export const layer: Layer.Layer<
                   ...(text === userText
                     ? {}
                     : { inlineContextLength: text.length - userText.length }),
+                  ...userInstructions,
                 });
           yield* operation.pipe(
             // Clear pending handoff markers for refused prompts so the next turn retains the native session.
@@ -2865,6 +2945,30 @@ export const layer: Layer.Layer<
                   ),
                 { discard: true },
               );
+              // The fork's copy counts as delivered here, so the fork's own row tracks it from now.
+              const heldHash =
+                instructionsPlan.type === "send"
+                  ? instructionsPlan.hash
+                  : instructionsDelivery === undefined
+                    ? undefined
+                    : inheritedInstructions;
+              if (heldHash !== undefined) {
+                yield* instructions
+                  .recordDelivery({
+                    threadId: projection.thread.id,
+                    runId: run.id,
+                    providerThread: targetThread,
+                    hash: heldHash,
+                  })
+                  .pipe(
+                    // Unrecorded, the next turn sends the block again; that costs tokens, not work.
+                    Effect.catchCause(() =>
+                      Effect.logWarning("Failed to record delivered instructions", {
+                        runId: run.id,
+                      }),
+                    ),
+                  );
+              }
             }),
           );
         },
@@ -2993,15 +3097,42 @@ export const layer: Layer.Layer<
               }),
         ),
       );
+      // Instructions ride the same prompt-building path as handoffs, so they need its session.
+      // Resolved once here; the turn's delivery plan reuses it.
+      const instructionsTurn: {
+        readonly resolved?: ResolvedInstructions | null;
+        readonly mayDeliver: boolean;
+      } =
+        !compaction && !slashCommand
+          ? yield* (
+              instructions
+                .prepareTurn({
+                  threadId: projection.thread.id,
+                  projectId: projection.thread.projectId,
+                  inherited: forkInheritedInstructions?.hash,
+                })
+                // Unsure, take the path that can deliver; planning resolves again and logs.
+                .pipe(Effect.orElseSucceed(() => ({ mayDeliver: true })))
+            )
+          : { mayDeliver: false };
       const deliverySession =
         effectiveHandoffs.length === 0 &&
         retryHandoff.handoffs.length === 0 &&
         retryHandoff.attachments.length === 0 &&
         sideChatHandoff === undefined &&
         restartNote === "" &&
-        !noteContinuation
+        !noteContinuation &&
+        !instructionsTurn.mayDeliver
           ? session
           : makeDeliverySession(session, startWithHandoffs);
+      // Delivery planning, which counts each prompted turn, never runs when nothing could go out.
+      if (deliverySession === session && !compaction && !slashCommand) {
+        yield* FeatureMetrics.count(FeatureMetrics.instructionsDeliveries, {
+          provider: FeatureMetrics.providerKind(runningProviderThread.driver),
+          outcome: "none",
+          oversize: false,
+        });
+      }
       return runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,

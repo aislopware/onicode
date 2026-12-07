@@ -12,8 +12,8 @@ import {
   RuntimeRequestId,
   TurnItemId,
   type OrchestrationV2ThreadProjection,
+  hubCardRequestId,
 } from "@onicode/contracts";
-import { type M, mFallback } from "gt-i18n";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import * as Cause from "effect/Cause";
@@ -28,10 +28,9 @@ import {
   approvalTextParts,
   declinePendingApprovals,
   sendApprovalFeedback,
+  approvalDecisionBlocked,
   approvalPushHooksRows,
   pushHooksApprovalRows,
-  approvalOptions,
-  codeModeApprovalRows,
   codeModeCardNotes,
   codeModeScriptPreview,
   makeThreadRequestsResolvedAnnouncer,
@@ -143,6 +142,24 @@ describe("declining approvals before sending", () => {
   });
 });
 
+describe("approving a card that needs providers:manage", () => {
+  it("blocks approving instructions and plugin cards without it, and nothing else", () => {
+    const cards = ["instructions:environment", "plugin:install:acme"].map((key) =>
+      RuntimeRequestId.make(hubCardRequestId(key)),
+    );
+    const other = RuntimeRequestId.make(hubCardRequestId("browser:open"));
+    for (const card of cards) {
+      expect(approvalDecisionBlocked(card, "accept", false)).toBe(true);
+      expect(approvalDecisionBlocked(card, "acceptForSession", false)).toBe(true);
+      expect(approvalDecisionBlocked(card, "decline", false)).toBe(false);
+      expect(approvalDecisionBlocked(card, "cancel", false)).toBe(false);
+      expect(approvalDecisionBlocked(card, "accept", true)).toBe(false);
+    }
+    expect(approvalDecisionBlocked(other, "accept", false)).toBe(false);
+    expect(approvalDecisionBlocked(requestId, "accept", false)).toBe(false);
+  });
+});
+
 describe("a push hooks approval", () => {
   const pushHooks = {
     branch: "feature/greeting",
@@ -151,21 +168,13 @@ describe("a push hooks approval", () => {
   };
   const codeMode = {
     script: "const t = await oni.threads.read({ threadId });",
-    manifest: [
-      {
-        op: "oni.threads.read",
-        tool: "oni_thread_read",
-        access: "read" as const,
-        disposition: "allow" as const,
-      },
-      {
-        op: "oni.git.push",
-        tool: "oni_git_push",
-        access: "write" as const,
-        disposition: "ask" as const,
-        cwd: "/work/app",
-      },
-    ],
+    manifest: [],
+  };
+  const proposal = {
+    scope: "environment" as const,
+    patch: "@@ -1,1 +1,1 @@\n-Use npm.\n+Use pnpm.",
+    addedLines: 1,
+    removedLines: 1,
   };
   const pending = (
     item:
@@ -174,7 +183,8 @@ describe("a push hooks approval", () => {
       | {
           readonly codeMode: typeof codeMode;
           readonly pushHooksByCwd: Record<string, typeof pushHooks>;
-        },
+        }
+      | { readonly appName: string; readonly instructionsProposal: typeof proposal },
   ) =>
     derivePendingThreadRequests({
       runtimeRequests: [{ ...projection.runtimeRequests[0]!, kind: "mcp-elicitation" }],
@@ -219,43 +229,13 @@ describe("a push hooks approval", () => {
     const script = pending({ codeMode, pushHooksByCwd: { "/work/app": pushHooks } });
     expect(script.codeMode).toEqual(codeMode);
     expect(script.pushHooksByCwd).toEqual({ "/work/app": pushHooks });
+
+    const instructions = pending({ appName: "Onicode", instructionsProposal: proposal });
+    expect(instructions.instructionsProposal).toEqual(proposal);
+    expect(other).not.toHaveProperty("instructionsProposal");
   });
 
-  it("names a script card's thread allow in the client's language", () => {
-    const options = [
-      { decision: "accept" as const, label: "Approve" },
-      { decision: "acceptForSession" as const, label: "Allow linear, sentry in this thread" },
-    ];
-    expect(approvalOptions({ options, codeMode })).toBe(options);
-    const resolve = ((message, options) => `[${mFallback(message, options)}]`) as M;
-    expect(
-      approvalOptions(
-        { options, codeMode: { ...codeMode, offerServers: ["linear", "sentry"] } },
-        resolve,
-      ),
-    ).toEqual([
-      { decision: "accept", label: "Approve" },
-      { decision: "acceptForSession", label: "[Allow linear, sentry in this thread]" },
-    ]);
-  });
-
-  it("lists a script's calls with what each does and where", () => {
-    expect(codeModeApprovalRows(codeMode)).toEqual([
-      { op: "oni.threads.read", access: "Reads", asks: false },
-      { op: "oni.git.push", access: "Changes", target: "/work/app", asks: true },
-    ]);
-    const newer = {
-      op: "oni.net.scan",
-      tool: "oni_net_scan",
-      access: "network",
-      disposition: "review",
-    };
-    expect(codeModeApprovalRows({ ...codeMode, manifest: [newer] })).toEqual([
-      { op: "oni.net.scan", access: "network", asks: false },
-    ]);
-  });
-
-  it("notes a script's saved state, packages, untrusted reads and background run", () => {
+  it("notes only a script's background run, whatever else an older server's card carries", () => {
     expect(codeModeCardNotes(codeMode)).toEqual([]);
     expect(
       codeModeCardNotes({
@@ -268,25 +248,9 @@ describe("a push hooks approval", () => {
         },
         packages: [{ name: "yaml", version: "2.9.1", integrity: "sha512-x" }],
         taint: { sources: ["oni.fetch"], sinks: ["oni.git.push"] },
+        offerServers: ["linear"],
       }),
-    ).toEqual([
-      { label: "Saved values", items: ["rows", "cfg"], detail: "from exec-7" },
-      { label: "Saved functions", items: ["parseRow"] },
-      { label: "npm packages", items: ["yaml@2.9.1"] },
-      {
-        label: "Untrusted content",
-        items: [],
-        detail: "Reads oni.fetch, then publishes with oni.git.push.",
-      },
-      { label: "Background", items: [], detail: "Runs for up to 6 hours after this turn." },
-    ]);
-  });
-
-  it("names the exec saved values come from by its place in the thread when the server knows it", () => {
-    const hydrated = { from: ExecId.make("exec-7"), names: ["rows"], declarations: [] };
-    expect(
-      codeModeCardNotes({ ...codeMode, hydrated: { ...hydrated, fromOrdinal: 3 } })[0]?.detail,
-    ).toBe("from #3");
+    ).toEqual([{ label: "Background", detail: "Runs for up to 6 hours after this turn." }]);
   });
 
   it("collapses a script past twenty lines until expanded", () => {

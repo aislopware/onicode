@@ -128,11 +128,11 @@ function layerExecutorFor(input: {
         close: () => Effect.void,
         closeInstance: () => Effect.void,
         release: () => record("release"),
-        releaseUnlessBusy: () => record("release").pipe(Effect.as(true)),
         otherWorkingThreads: () => Effect.succeed([]),
         detach: () => record("detach"),
         retireThread: () => Effect.die("unused retireThread"),
         forgetLoadedProviderThread: () => Effect.void,
+        refreshThreadMcpServers: () => Effect.succeed(false),
         subscribePromptSuggestion: () => Stream.empty,
       }),
     ),
@@ -724,7 +724,7 @@ it.effect("settles a delegated child once its restart continuation fails for goo
 );
 
 it.effect.each([true, false])(
-  "thread delete clears script state before the purge (clear succeeds: %s)",
+  "thread delete clears the call journal before the purge (clear succeeds: %s)",
   (cleared) =>
     Effect.gen(function* () {
       const timestamp = DateTime.formatIso(yield* DateTime.now);

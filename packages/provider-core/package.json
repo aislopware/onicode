@@ -31,6 +31,10 @@
       "types": "./src/server/CodeModeGrants.ts",
       "import": "./src/server/CodeModeGrants.ts"
     },
+    "./server/appContextPrefix": {
+      "types": "./src/server/appContextPrefix.ts",
+      "import": "./src/server/appContextPrefix.ts"
+    },
     "./server/collectStreamText": {
       "types": "./src/server/collectStreamText.ts",
       "import": "./src/server/collectStreamText.ts"
@@ -42,6 +46,10 @@
     "./server/errors": {
       "types": "./src/server/errors.ts",
       "import": "./src/server/errors.ts"
+    },
+    "./server/externalContext": {
+      "types": "./src/server/externalContext.ts",
+      "import": "./src/server/externalContext.ts"
     },
     "./server/failure": {
       "types": "./src/server/failure.ts",

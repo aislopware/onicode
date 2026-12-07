@@ -15,7 +15,6 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
-import * as CodeModeServerAllows from "../codeMode/upstream/CodeModeServerAllows.ts";
 import * as UpstreamMcpPool from "../codeMode/upstream/UpstreamMcpPool.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderSessionRequests from "./ProviderSessionRequests.ts";
@@ -32,7 +31,6 @@ function makeLayer(input: {
   readonly mcpSession?: Partial<McpProviderSession.McpProviderSessionConfig>;
   readonly codeMode?: {
     readonly hub: ReadonlyArray<ProviderMcpServer>;
-    readonly allowed: Array<string>;
   };
 }) {
   const codeMode = input.codeMode;
@@ -41,20 +39,11 @@ function makeLayer(input: {
       Layer.mergeAll(
         codeMode === undefined
           ? Layer.empty
-          : Layer.mergeAll(
-              Layer.mock(UpstreamMcpPool.UpstreamMcpPool)({
-                statusForThread: () => Effect.succeed(codeMode.hub),
-                serversForThread: () => Effect.succeed(codeMode.hub.map((server) => server.name)),
-                listed: () => new Map(),
-              }),
-              Layer.mock(CodeModeServerAllows.CodeModeServerAllows)({
-                list: () => Effect.succeed([...codeMode.allowed]),
-                revoke: (_threadId, server) =>
-                  Effect.sync(() => {
-                    codeMode.allowed.splice(codeMode.allowed.indexOf(server), 1);
-                  }),
-              }),
-            ),
+          : Layer.mock(UpstreamMcpPool.UpstreamMcpPool)({
+              statusForThread: () => Effect.succeed(codeMode.hub),
+              serversForThread: () => Effect.succeed(codeMode.hub.map((server) => server.name)),
+              listed: () => new Map(),
+            }),
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           getThreadRecords: () =>
             Effect.succeed({
@@ -169,7 +158,7 @@ describe("ProviderSessionRequests", () => {
     }),
   );
 
-  it.effect("lists a server Onicode left out of the session, with the variables it needs", () =>
+  it.effect("lists servers Onicode left out of the session, and why", () =>
     Effect.gen(function* () {
       const connected = { name: "docs", status: "connected" as const, tools: [] };
       const { servers } = yield* Effect.flatMap(
@@ -191,6 +180,7 @@ describe("ProviderSessionRequests", () => {
                 disabledSkills: [],
                 fingerprint: "",
                 leftOut: [{ name: "linear", missingVariables: ["LINEAR_TOKEN"] }],
+                fullAccessOnly: ["repo-tools"],
               },
             },
           }),
@@ -204,6 +194,14 @@ describe("ProviderSessionRequests", () => {
           error: "Not started: set LINEAR_TOKEN where Onicode runs.",
           tools: [],
           missingVariables: ["LINEAR_TOKEN"],
+        },
+        {
+          name: "repo-tools",
+          status: "disabled",
+          error:
+            "It runs a file in this project, which can change without the entry changing, so only Full access threads start it.",
+          tools: [],
+          fullAccessOnly: true,
         },
       ]);
     }),
@@ -219,7 +217,7 @@ describe("ProviderSessionRequests", () => {
         tools: [{ name: "list_issues", description: "Lists issues." }],
         usedThroughCodeMode: true,
       };
-      const codeMode = { hub: [hubServer], allowed: ["linear"] };
+      const codeMode = { hub: [hubServer] };
       let providerActs = 0;
       const layer = makeLayer({
         session: {
@@ -240,7 +238,7 @@ describe("ProviderSessionRequests", () => {
       const { servers } = yield* Effect.flatMap(requests, (r) => r.mcpServers({ threadId })).pipe(
         Effect.provide(layer),
       );
-      assert.deepStrictEqual(servers, [direct, { ...hubServer, allowedInThread: true }]);
+      assert.deepStrictEqual(servers, [direct, hubServer]);
 
       const refused = yield* Effect.flatMap(requests, (r) =>
         r.mcpServerAction({ threadId, server: "linear", action: "reconnect" }),
@@ -255,15 +253,14 @@ describe("ProviderSessionRequests", () => {
       ).pipe(Effect.provide(layer));
       assert.strictEqual(providerActs, 1);
 
-      // Revoking is Onicode's own consent: it works with no provider session at all.
-      yield* Effect.flatMap(requests, (r) =>
-        r.mcpServerAction({ threadId, server: "linear", action: "revoke-thread-allow" }),
-      ).pipe(Effect.provide(makeLayer({ session: null, codeMode })));
-      assert.deepStrictEqual(codeMode.allowed, []);
-      const after = yield* Effect.flatMap(requests, (r) => r.mcpServers({ threadId })).pipe(
-        Effect.provide(layer),
+      // Released clients still revoke a thread allow: it succeeds with nothing to take back.
+      assert.deepStrictEqual(
+        yield* Effect.flatMap(requests, (r) =>
+          r.mcpServerAction({ threadId, server: "linear", action: "revoke-thread-allow" }),
+        ).pipe(Effect.provide(makeLayer({ session: null, codeMode }))),
+        {},
       );
-      assert.deepStrictEqual(after.servers, [direct, hubServer]);
+      assert.strictEqual(providerActs, 1);
     }),
   );
 

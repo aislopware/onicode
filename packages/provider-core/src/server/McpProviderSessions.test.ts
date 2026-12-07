@@ -381,33 +381,50 @@ describe("McpProviderSessions approval requests", () => {
   );
 });
 
-describe("McpProviderSessions run_code images and live mode", () => {
+describe("McpProviderSessions run_code results and live mode", () => {
   const threadId = ThreadId.make("thread-run-code");
-  const image = {
-    type: "image" as const,
-    mimeType: "image/png",
-    attachmentId: "thread-run-code-a",
-    name: "a.png",
-    sizeBytes: 10,
+  const envelope = {
+    ok: true,
+    execId: "exec-1",
+    images: [
+      {
+        type: "image" as const,
+        mimeType: "image/png",
+        attachmentId: "thread-run-code-a",
+        name: "a.png",
+        sizeBytes: 10,
+      },
+    ],
   };
 
-  it.effect("takes recorded images once per key, and clearToolResults drops them", () =>
+  it.effect("takes a recorded result once per key, and clearToolResults drops it", () =>
     Effect.gen(function* () {
       const sessions = yield* McpProviderSessions.McpProviderSessions;
-      yield* sessions.recordRunCodeImages(threadId, { toolUseId: "tool-1" }, [image]);
-      yield* sessions.recordRunCodeImages(threadId, { execId: ExecId.make("exec-1") }, [image]);
-      assert.deepStrictEqual(yield* sessions.takeRunCodeImages(threadId, { toolUseId: "tool-1" }), [
-        image,
-      ]);
+      yield* sessions.recordRunCodeResult(threadId, { toolUseId: "tool-1" }, envelope);
+      yield* sessions.recordRunCodeResult(threadId, { execId: ExecId.make("exec-1") }, envelope);
       assert.deepStrictEqual(
-        yield* sessions.takeRunCodeImages(threadId, { toolUseId: "tool-1" }),
-        [],
+        yield* sessions.takeRunCodeResult(threadId, { toolUseId: "tool-1" }),
+        envelope,
       );
+      assert.isUndefined(yield* sessions.takeRunCodeResult(threadId, { toolUseId: "tool-1" }));
       yield* sessions.clearToolResults(threadId);
-      assert.deepStrictEqual(
-        yield* sessions.takeRunCodeImages(threadId, { execId: ExecId.make("exec-1") }),
-        [],
+      assert.isUndefined(
+        yield* sessions.takeRunCodeResult(threadId, { execId: ExecId.make("exec-1") }),
       );
+      // A new provider session on the thread does not inherit the last one's results.
+      const session = {
+        environmentId: EnvironmentId.make("env-run-code"),
+        threadId,
+        providerSessionId: "session-1",
+        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+        endpoint: "http://127.0.0.1/mcp",
+        authorizationHeader: "Bearer token",
+        browserToolsAvailable: false,
+      };
+      yield* sessions.set(session);
+      yield* sessions.recordRunCodeResult(threadId, { toolUseId: "tool-2" }, envelope);
+      yield* sessions.set({ ...session, providerSessionId: "session-2" });
+      assert.isUndefined(yield* sessions.takeRunCodeResult(threadId, { toolUseId: "tool-2" }));
     }).pipe(Effect.provide(McpProviderSessions.layer)),
   );
 

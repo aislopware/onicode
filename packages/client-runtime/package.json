@@ -387,13 +387,13 @@
       "types": "./src/state/previewTunnel.ts",
       "default": "./src/state/previewTunnel.ts"
     },
+    "./state/instructions": {
+      "types": "./src/state/instructions.ts",
+      "default": "./src/state/instructions.ts"
+    },
     "./state/peerLinks": {
       "types": "./src/state/peerLinks.ts",
       "default": "./src/state/peerLinks.ts"
-    },
-    "./state/scriptState": {
-      "types": "./src/state/scriptState.ts",
-      "default": "./src/state/scriptState.ts"
     },
     "./state/tailnet": {
       "types": "./src/state/tailnet.ts",
@@ -474,6 +474,10 @@
     "./state/shell": {
       "types": "./src/state/shell.ts",
       "default": "./src/state/shell.ts"
+    },
+    "./state/memory": {
+      "types": "./src/state/memory.ts",
+      "default": "./src/state/memory.ts"
     },
     "./state/issue-trackers": {
       "types": "./src/state/issueTrackers.ts",
@@ -738,6 +742,14 @@
     "./issue-presentation": {
       "types": "./src/issuePresentation.ts",
       "default": "./src/issuePresentation.ts"
+    },
+    "./plugins": {
+      "types": "./src/plugins.ts",
+      "default": "./src/plugins.ts"
+    },
+    "./skills": {
+      "types": "./src/skills.ts",
+      "default": "./src/skills.ts"
     },
     "./issue-list": {
       "types": "./src/issueList.ts",

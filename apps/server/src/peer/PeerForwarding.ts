@@ -106,6 +106,7 @@ export const refusesBeforePosition = refusesArgument("oni_thread_read", "beforeP
 const refusesGenerateTitle = refusesArgument("oni_thread_launch", "generateTitle");
 const refusesCancelQueued = refusesArgument("oni_thread_interrupt", "cancelQueued");
 const refusesAcknowledge = refusesArgument("oni_thread_read", "acknowledge");
+const refusesToolOverrides = refusesArgument("oni_thread_import", "toolOverrides");
 
 const peerTooOld = new OrchestratorMcpFailure({
   code: "peer_too_old",
@@ -160,6 +161,22 @@ export const interruptOrRetryWithoutCancelQueued = Effect.fn(
   }
   const { cancelQueued: _cancelQueued, ...holdingQueue } = params;
   return yield* read(params).pipe(Effect.catchIf(refusesCancelQueued, () => read(holdingQueue)));
+});
+
+/** A moved thread's tool switches, dropped on a peer that cannot take them, as it always did. */
+export const importOrRetryWithoutToolOverrides = Effect.fn(
+  "PeerForwarding.importOrRetryWithoutToolOverrides",
+)(function* <A>(
+  read: (args: unknown) => Effect.Effect<A, OrchestratorMcpFailure>,
+  params: unknown,
+) {
+  if (typeof params !== "object" || params === null || !("toolOverrides" in params)) {
+    return yield* read(params);
+  }
+  const { toolOverrides: _toolOverrides, ...withoutSwitches } = params;
+  return yield* read(params).pipe(
+    Effect.catchIf(refusesToolOverrides, () => read(withoutSwitches)),
+  );
 });
 
 /** A newest-page read, retried as the peer always served it when the peer refuses the cursor. */
@@ -376,7 +393,9 @@ const make = Effect.gen(function* () {
             ? launchOrRetryWithoutGeneratedTitle(forwardTool, params)
             : tool.name === "oni_thread_interrupt"
               ? interruptOrRetryWithoutCancelQueued(forwardTool, params)
-              : forwardTool(params);
+              : tool.name === "oni_thread_import"
+                ? importOrRetryWithoutToolOverrides(forwardTool, params)
+                : forwardTool(params);
     return Effect.andThen(requireEnabled, forwarded);
   };
 

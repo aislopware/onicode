@@ -40,7 +40,14 @@ const deviceId = DeviceId.make("U1");
 const session = (id = deviceId) =>
   ({ threadId: testThreadId, hostId, deviceId: id, platform: "ios" }) as unknown as DeviceSession;
 
-const GROUPS = ["apps", "command", "interactions", "observability", "settings"] as const;
+const GROUPS = [
+  "apps",
+  "command",
+  "interactions",
+  "observability",
+  "recording",
+  "settings",
+] as const;
 
 interface Harness {
   readonly requests: Array<DaemonRequest>;
@@ -190,7 +197,7 @@ const withRuns = <A, E>(
 };
 
 const run = (runs: OpRuns, op: string, args: ReadonlyArray<unknown>) =>
-  runs[op]!(testExecContext("1"), { args });
+  runs[op]!(testExecContext(), { args });
 
 const failure = <A>(exit: Exit.Exit<A, OniError>) => {
   if (!Exit.isFailure(exit)) throw new Error("expected a failure");
@@ -214,6 +221,7 @@ const COMMAND_ARGS: { readonly [K in keyof typeof DEVICE_COMMANDS]: ReadonlyArra
   swipe: [{ from: { x: 1, y: 2 }, to: { x: 1, y: 200 } }],
   pinch: [{ scale: 2 }],
   longPress: [{ x: 1, y: 2 }],
+  record: [{ action: "start", path: "/tmp/demo.mp4" }],
   back: [],
   home: [],
   rotate: [{ orientation: "landscape-left" }],
@@ -233,6 +241,7 @@ const COMMAND_METHODS: { readonly [K in keyof typeof DEVICE_COMMANDS]: string } 
   swipe: "interactions.swipe",
   pinch: "interactions.pinch",
   longPress: "interactions.longPress",
+  record: "recording.record",
   back: "command.back",
   home: "command.home",
   rotate: "command.orientation",
@@ -343,6 +352,12 @@ describe("deviceRuns", () => {
     const decode = Schema.decodeUnknownExit(logs.inputSchema as Schema.Codec<unknown>);
     expect(Exit.isFailure(decode({ args: [{ action: "start" }] }))).toBe(true);
     expect(Exit.isSuccess(decode({ args: [{ action: "doctor" }] }))).toBe(true);
+  });
+
+  it("apps takes a null first argument, which a script skipping it to pass `on` sends", () => {
+    const apps = DEVICE_SURFACE.ops.find((op) => op.op === "device.command.apps")!;
+    const decode = Schema.decodeUnknownExit(apps.inputSchema as Schema.Codec<unknown>);
+    expect(Exit.isSuccess(decode({ args: [null, { deviceId: "sim-1" }] }))).toBe(true);
   });
 
   it.effect.each([

@@ -1,107 +1,59 @@
-import { ExecId, type ThreadId } from "@onicode/contracts";
+import { ExecId, oniError } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
-import { CODE_MODE_OP_CATALOGUE } from "../codeModeCatalogue.ts";
 import type { OpRuns } from "../CodeModeRegistry.ts";
-import { CodeModeStateStore } from "../CodeModeStateStore.ts";
-import { readsUntrustedClass } from "../taint.ts";
-import { UpstreamMcpAdapter } from "../upstream/UpstreamMcpAdapter.ts";
-import { CodecValue } from "../ValueCodec.ts";
-import {
-  EXEC_CALLS_MAX,
-  type ExecCallResultInput,
-  type ExecCallsInput,
-  VARS_HISTORY_MAX,
-  type VarsGetInput,
-  type VarsHistoryInput,
-  type VarsNameInput,
-} from "./stateOps.ts";
+import { callResultIn, CodeModeStateStore, pageCalls } from "../CodeModeStateStore.ts";
+import { HubExecControl } from "../HubExecControl.ts";
+import { EXEC_CALLS_MAX, type ExecCallResultInput, type ExecCallsInput } from "./stateOps.ts";
 
 const textDecoder = new TextDecoder();
+const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 
-/** A recorded call result as the interpreter tagged it: 0 JSON text, 1 bytes, 2 a codec value. */
-const fromRecorded = (bytes: Uint8Array) => {
+/**
+ * A recorded call result as the interpreter tags it: 0 JSON text, 1 raw bytes. Undefined for a
+ * tag older builds wrote (2, a saved-state value) or text that does not parse.
+ */
+export const fromRecorded = (bytes: Uint8Array): unknown => {
   const body = bytes.subarray(1);
-  switch (bytes[0]) {
-    case 1:
-      return new Uint8Array(body);
-    case 2:
-      return new CodecValue(textDecoder.decode(body));
-    default:
-      return JSON.parse(textDecoder.decode(body)) as unknown;
-  }
+  if (bytes[0] === 1) return new Uint8Array(body);
+  return bytes[0] === 0 ? Option.getOrUndefined(decodeJson(textDecoder.decode(body))) : undefined;
 };
 
-const CATALOGUE = new Map(CODE_MODE_OP_CATALOGUE.map((meta) => [meta.op, meta]));
-
 export const makeRuns = Effect.gen(function* () {
-  const upstream = yield* Effect.serviceOption(UpstreamMcpAdapter);
-  /**
-   * Whether a recorded call's result may hold untrusted content: its op is a source (a fetch, an
-   * exec read, whatever its URL or exec) or is no longer known.
-   */
-  const untrustedResult = (threadId: ThreadId, op: string) => {
-    const meta = op.startsWith("mcp.")
-      ? Option.isSome(upstream)
-        ? upstream.value.op(threadId, op)
-        : undefined
-      : CATALOGUE.get(op);
-    return meta === undefined || readsUntrustedClass(meta.taint);
-  };
   const store = yield* CodeModeStateStore;
+  const hub = yield* HubExecControl;
   return {
-    "oni.vars.list": (ctx) =>
-      store.list(ctx.threadId).pipe(
-        Effect.map((values) =>
-          values.map(({ name, type, size, exec, pinned }) => ({
-            name,
-            type,
-            size,
-            exec,
-            pinned,
-          })),
-        ),
-      ),
-    "oni.vars.history": (ctx, args) => {
-      const input = args as VarsHistoryInput;
-      return store.history(ctx.threadId, input.name, input.limit ?? VARS_HISTORY_MAX);
-    },
-    "oni.vars.get": (ctx, args) => {
-      const input = args as VarsGetInput;
-      return store
-        .get(ctx.threadId, input.name, {
-          execId: input.exec === undefined ? undefined : ExecId.make(input.exec),
-          seq: input.seq,
-        })
-        .pipe(Effect.map((value) => new CodecValue(textDecoder.decode(value.bytes))));
-    },
-    "oni.vars.delete": (ctx, args) =>
-      store
-        .remove({
-          threadId: ctx.threadId,
-          execId: ctx.execId,
-          runId: ctx.runId,
-          name: (args as VarsNameInput).name,
-        })
-        .pipe(Effect.as(null)),
-    "oni.vars.pin": (ctx, args) =>
-      store.pin(ctx.threadId, (args as VarsNameInput).name).pipe(Effect.as(null)),
-    "oni.exec.calls": (ctx, args) => {
+    "oni.exec.calls": Effect.fnUntraced(function* (ctx, args) {
       const input = args as ExecCallsInput;
-      return store.calls(ctx.threadId, ExecId.make(input.execId), {
-        cursor: input.cursor,
-        limit: input.limit ?? EXEC_CALLS_MAX,
-      });
-    },
-    "oni.exec.callResult": (ctx, args) => {
+      const execId = ExecId.make(input.execId);
+      const page = { cursor: input.cursor, limit: input.limit ?? EXEC_CALLS_MAX };
+      const live = yield* hub.liveCalls(ctx.threadId, execId);
+      if (live === undefined) return yield* store.calls(ctx.threadId, execId, page);
+      return { ...pageCalls(live, page), running: true };
+    }),
+    "oni.exec.callResult": Effect.fnUntraced(function* (ctx, args) {
       const input = args as ExecCallResultInput;
-      return store.callResult(ctx.threadId, ExecId.make(input.execId), input.seq).pipe(
-        Effect.map((recorded) => {
-          if (untrustedResult(ctx.threadId, recorded.op)) ctx.markTainted();
-          return fromRecorded(recorded.bytes);
-        }),
-      );
-    },
+      const execId = ExecId.make(input.execId);
+      const live = yield* hub.liveCalls(ctx.threadId, execId);
+      if (live !== undefined && !live.some((call) => call.seq === input.seq)) {
+        return yield* oniError(
+          "not_found",
+          `Call ${input.seq} of exec ${execId} has not finished; the exec is still running.`,
+          { reason: "not_recorded", data: { execId, seq: input.seq, running: true } },
+        );
+      }
+      const recorded = yield* live === undefined
+        ? store.callResult(ctx.threadId, execId, input.seq)
+        : callResultIn(live, execId, input.seq);
+      const value = fromRecorded(recorded.bytes);
+      if (value === undefined) {
+        return yield* oniError("not_found", "That call's result was recorded in an older format.", {
+          reason: "not_recorded",
+        });
+      }
+      return value;
+    }),
   } satisfies OpRuns;
 });

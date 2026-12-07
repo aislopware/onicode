@@ -60,7 +60,6 @@ import {
   WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT,
   WINDOWS_SERVER_ASAR_IGNORE_GLOBS,
   WINDOWS_SERVER_ASAR_RESOURCE,
-  WINDOWS_SERVER_ASAR_UNPACK_GLOBS,
   WSL_RUNTIME_ARCHIVE_EXTRA_RESOURCE,
   WSL_RUNTIME_ARCHIVE_HASH_EXTRA_RESOURCE,
   WSL_RUNTIME_ARCHIVE_HASH_NAME,
@@ -567,16 +566,11 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     }),
   );
 
-  it.effect("unpacks code mode's wasm, native bindings and tsrs files", () =>
+  it.effect("unpacks code mode's parser binding", () =>
     Effect.gen(function* () {
       const files = [
-        "node_modules/quickjs-wasi/quickjs.wasm",
-        "node_modules/quickjs-wasi/extensions/url/url.so",
         "node_modules/@oxc-parser/binding-darwin-arm64/parser.darwin-arm64.node",
-        "node_modules/@oxc-transform/binding-linux-x64-gnu/transform.linux-x64-gnu.node",
-        "node_modules/@rolldown/binding-darwin-arm64/rolldown-binding.darwin-arm64.node",
-        "node_modules/@tsrs/darwin-arm64/tsrs",
-        "node_modules/@tsrs/linux-x64-gnu/lib.es5.d.ts",
+        "node_modules/@oxc-parser/binding-linux-x64-gnu/parser.linux-x64-gnu.node",
       ];
       for (const platform of ["mac", "linux"] as const) {
         const config = yield* createBuildConfig(
@@ -593,10 +587,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         for (const file of files) assert.isTrue(unpacked(file), `${platform}: ${file}`);
         assert.isFalse(unpacked("node_modules/@oxc-parser/binding-darwin-arm64/package.json"));
       }
-      const sidecarUnpacked = (file: string) =>
-        WINDOWS_SERVER_ASAR_UNPACK_GLOBS.some((glob) => NodePath.matchesGlob(file, glob));
-      assert.isTrue(sidecarUnpacked("node_modules/quickjs-wasi/quickjs.wasm"));
-      assert.isTrue(sidecarUnpacked("node_modules/@tsrs/win32-x64/lib.es5.d.ts"));
     }),
   );
 
@@ -690,13 +680,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
   );
 
   it("stages only the externals of both bundles in merged packages", () => {
-    // Distinct versions show each binding takes its own parent's pin.
-    const codeModeVersions = {
-      "oxc-parser": "0.161.0",
-      "oxc-transform": "0.161.1",
-      tsrs: "7.1.0-beta.tsrs7",
-      rolldown: "1.4.0",
-    };
+    const codeModeVersions = { "oxc-parser": "0.161.0" };
     assert.deepStrictEqual(
       resolveMergedStageDependencies({
         platform: "mac",
@@ -724,9 +708,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         "playwright-core": "1.60.0",
         "@ff-labs/fff-bin-darwin-arm64": "0.9.4",
         "@oxc-parser/binding-darwin-arm64": "0.161.0",
-        "@oxc-transform/binding-darwin-arm64": "0.161.1",
-        "@tsrs/darwin-arm64": "7.1.0-beta.tsrs7",
-        "@rolldown/binding-darwin-arm64": "1.4.0",
       },
     );
 
@@ -737,7 +718,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           "@ff-labs/fff-node": "0.9.4",
           "node-pty": "1.1.0",
           effect: "4.0.0",
-          rolldown: "1.4.0",
         },
         desktopDependencies: { "@crowecawcaw/xa11y": "0.13.0" },
         arch: "x64",
@@ -747,30 +727,23 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       {
         "@ff-labs/fff-node": "0.9.4",
         "node-pty": "1.1.0",
-        rolldown: "1.4.0",
         "@crowecawcaw/xa11y": "0.13.0",
         "@ff-labs/fff-bin-linux-x64-gnu": "0.9.4",
         "@oxc-parser/binding-linux-x64-gnu": "0.161.0",
-        "@oxc-transform/binding-linux-x64-gnu": "0.161.1",
-        "@tsrs/linux-x64-gnu": "7.1.0-beta.tsrs7",
-        "@rolldown/binding-linux-x64-gnu": "1.4.0",
       },
     );
 
     assert.deepStrictEqual(
       resolveWindowsServerSidecarDependencies({
-        runtimeExternalDependencies: { "quickjs-wasi": "3.7.1" },
+        runtimeExternalDependencies: { "oxc-parser": "0.161.0" },
         arch: "x64",
         fffNodeVersion: "0.9.4",
         codeModeVersions,
       }),
       {
-        "quickjs-wasi": "3.7.1",
+        "oxc-parser": "0.161.0",
         "@ff-labs/fff-bin-win32-x64": "0.9.4",
         "@oxc-parser/binding-win32-x64-msvc": "0.161.0",
-        "@oxc-transform/binding-win32-x64-msvc": "0.161.1",
-        "@tsrs/win32-x64": "7.1.0-beta.tsrs7",
-        "@rolldown/binding-win32-x64-msvc": "1.4.0",
       },
     );
   });

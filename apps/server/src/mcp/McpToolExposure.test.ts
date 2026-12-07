@@ -1,12 +1,17 @@
 import { assert, describe, expect, it } from "@effect/vitest";
 import {
-  ONICODE_CODE_MODE_ORCHESTRATION_INSTRUCTIONS,
   oniAcpPromptWithInstructions,
+  onicodeOrchestrationInstructions,
 } from "@onicode/provider-core/server/orchestrationInstructions";
 import { CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS } from "@onicode/provider-core/server/runtimeInstructions";
 
 import { CODE_MODE_COVERED_TOOLS, CODE_MODE_OP_CATALOGUE } from "../codeMode/codeModeCatalogue.ts";
-import { isOpWithheld, isWithheld, isWithheldForCodeMode } from "./McpToolExposure.ts";
+import {
+  hiddenOpHint,
+  isOpWithheld,
+  isWithheld,
+  isWithheldForCodeMode,
+} from "./McpToolExposure.ts";
 
 const CODE_MODE = new Set(["orchestration", "code-mode"]);
 
@@ -58,24 +63,18 @@ describe("code mode withholding", () => {
     );
     const ops = CODE_MODE_OP_CATALOGUE.map((op) => op.op);
     const texts = {
-      orchestration: ONICODE_CODE_MODE_ORCHESTRATION_INSTRUCTIONS,
+      orchestration: onicodeOrchestrationInstructions(true),
       pullRequestLinking: CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS,
       acpPrompt: oniAcpPromptWithInstructions({
         prompt: "Delegate a review.",
-        state: {
-          interactionMode: "default",
-          hasOniMcp: true,
-          hasDeviceTools: true,
-          codeMode: true,
-        },
+        state: { interactionMode: "default", hasOniMcp: true, hasDeviceTools: true },
       }),
     };
     for (const [name, text] of Object.entries(texts)) {
-      // Only the rule that maps a direct name met elsewhere to its op names one.
       expect(
         covered.filter((tool) => new RegExp(`\\b${tool}\\b`).test(text)),
         name,
-      ).toEqual(name === "pullRequestLinking" ? [] : ["task_status"]);
+      ).toEqual([]);
       for (const [, prefix] of text.matchAll(/\b([a-z]+_)\*/g)) {
         expect(
           covered.some((tool) => tool.startsWith(prefix!)),
@@ -121,6 +120,12 @@ describe("isOpWithheld", () => {
         isOpWithheld(new Set(capabilities), { op, server, tool: op }),
         withheld,
         `${server} ${op} with ${capabilities.join(",")}`,
+      );
+      // A browser, device or computer op hidden for its capability names the setting that grants it.
+      assert.strictEqual(
+        hiddenOpHint(new Set(capabilities), { op, server }) !== undefined,
+        withheld && (server === "browser" || server === "computer" || op.startsWith("device.")),
+        `hint for ${server} ${op} with ${capabilities.join(",")}`,
       );
     }
   });

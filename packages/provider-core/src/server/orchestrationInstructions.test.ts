@@ -1,83 +1,82 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import {
-  ONICODE_CODE_BROWSER_TOOL_INSTRUCTIONS,
-  hasDirectDeviceTools,
-  ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS,
-  ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
-  ONICODE_CODE_MODE_ORCHESTRATION_INSTRUCTIONS,
-  ONICODE_CODE_ORCHESTRATION_INSTRUCTIONS,
+  hasDeviceAccess,
   oniAcpPromptWithInstructions,
+  onicodeOrchestrationInstructions,
+  onicodeOrchestrationSections,
   oniOrchestrationPrompt,
   oniOrchestrationSystemPrompt,
 } from "./orchestrationInstructions.ts";
 
-describe("Onicode device instructions", () => {
-  it("route device work through device_open and give Claude the line that loads the tools", () => {
-    for (const intent of [
-      "`device_list`",
-      "`device_open`",
-      "`agent-device`",
-      "ssh",
-      "`hostId`",
-      "`deviceId`",
-    ]) {
-      assert.include(ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS, intent);
+const DEVICE_LINE = "- Simulators and emulators: `device.*`";
+const TEXT = onicodeOrchestrationInstructions(false);
+
+describe("Onicode harness instructions", () => {
+  it("open with the precedence clause and fit Codex's per-entry cap", () => {
+    for (const device of [false, true]) {
+      assert.match(
+        onicodeOrchestrationInstructions(device).trim(),
+        /^## Onicode\n\nThe user's current message and project instruction files override[\s\S]*\nOrdinary coding needs no Onicode tools\./,
+      );
+      for (const section of onicodeOrchestrationSections(true, device)) {
+        assert.isBelow(new TextEncoder().encode(section).length, 4_000);
+      }
     }
-    // device_open rejects `id`, which is only device_list's field for the device.
-    assert.notInclude(ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS, "`id`");
-    assert.notInclude(ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS, "ToolSearch");
-    const loadLine =
-      " Load them with ToolSearch `select:mcp__onicode__device_list,mcp__onicode__device_open,mcp__onicode__device_screenshot,mcp__onicode__device_close`.";
-    assert.include(ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH, loadLine);
-    assert.equal(
-      ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH.replace(loadLine, ""),
-      ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS,
-    );
   });
 
-  it("open the app before the returned command's snapshots, screenshots and input", () => {
-    assert.include(
-      ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS,
-      "its snapshots, screenshots and input need `open <app>` first,",
-    );
+  it("let children delegate and the agent check its own visual edit", () => {
+    assert.notInclude(TEXT, "do the work yourself");
+    // Restored after evals: agents backgrounded `Agent`, interrupted children and offered secrets in chat.
+    assert.include(TEXT, "never a background `Agent`");
+    assert.include(TEXT, "never `oni.threads.interrupt` a `childThreadId`");
+    assert.include(TEXT, "open `request_secret`'s private card at once");
+    assert.notInclude(TEXT, "Never use your browser unasked");
+    assert.include(TEXT, "a cheap look at your own visual change");
   });
 
-  it("keep the failure rule from taking over or closing a session another thread holds", () => {
-    // agent-device's DEVICE_IN_USE advice is to rerun with the owner's --session or close it first.
-    assert.include(
-      ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS,
-      "follow its advice once, but never reuse or close another session unless the user explicitly asked; if it still fails,",
-    );
+  it("read device access from the session's capabilities", () => {
+    assert.isTrue(hasDeviceAccess(new Set(["device", "code-mode"])));
+    assert.isFalse(hasDeviceAccess(new Set(["code-mode"])));
+    assert.isFalse(hasDeviceAccess(undefined));
+    assert.include(onicodeOrchestrationInstructions(true), DEVICE_LINE);
+    assert.notInclude(TEXT, DEVICE_LINE);
+    assert.include(onicodeOrchestrationSections(false, true)[0], DEVICE_LINE);
   });
 
-  it("reach OpenCode and Cursor only when the session holds device access", () => {
-    assert.include(oniOrchestrationSystemPrompt(true, true), ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS);
-    assert.notInclude(oniOrchestrationSystemPrompt(true, false), "## Onicode devices");
+  it("reach OpenCode and Cursor only with Onicode's MCP, once per conversation", () => {
+    assert.equal(oniOrchestrationSystemPrompt(true, false), TEXT);
+    assert.include(oniOrchestrationSystemPrompt(true, true), DEVICE_LINE);
     assert.isUndefined(oniOrchestrationSystemPrompt(false, true));
 
-    const firstRun = (hasDeviceTools: boolean) =>
+    const run = (input: {
+      readonly orchestrationDelivered: boolean;
+      readonly hasDeviceTools?: boolean;
+      readonly deviceInstructionsDelivered?: boolean;
+    }) =>
       oniOrchestrationPrompt({
         prompt: "Check the login screen.",
         hasOniMcp: true,
-        hasDeviceTools,
-        orchestrationDelivered: false,
-        deviceInstructionsDelivered: false,
+        hasDeviceTools: input.hasDeviceTools ?? false,
+        orchestrationDelivered: input.orchestrationDelivered,
+        deviceInstructionsDelivered: input.deviceInstructionsDelivered ?? false,
       });
-    assert.include(firstRun(true), ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS);
-    assert.notInclude(firstRun(false), "## Onicode devices");
-
-    const laterRun = (deviceInstructionsDelivered: boolean) =>
-      oniOrchestrationPrompt({
-        prompt: "Check the login screen.",
-        hasOniMcp: true,
-        hasDeviceTools: true,
+    assert.include(run({ orchestrationDelivered: false }), TEXT.trim());
+    assert.notInclude(run({ orchestrationDelivered: false }), DEVICE_LINE);
+    assert.include(run({ orchestrationDelivered: false, hasDeviceTools: true }), DEVICE_LINE);
+    assert.equal(run({ orchestrationDelivered: true }), "Check the login screen.");
+    // Device access granted after the rest was delivered sends only its line, once.
+    const later = run({ orchestrationDelivered: true, hasDeviceTools: true });
+    assert.include(later, DEVICE_LINE);
+    assert.notInclude(later, "## Onicode");
+    assert.equal(
+      run({
         orchestrationDelivered: true,
-        deviceInstructionsDelivered,
-      });
-    assert.include(laterRun(false), ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS);
-    assert.notInclude(laterRun(false), ONICODE_CODE_ORCHESTRATION_INSTRUCTIONS.trim());
-    assert.equal(laterRun(true), "Check the login screen.");
+        hasDeviceTools: true,
+        deviceInstructionsDelivered: true,
+      }),
+      "Check the login screen.",
+    );
 
     // A provider's own guidance reaches a conversation that already had the rest.
     const providerRun = (providerInstructionsDelivered: boolean) =>
@@ -91,50 +90,46 @@ describe("Onicode device instructions", () => {
         providerInstructionsDelivered,
       });
     assert.include(providerRun(false), "Mark awaited shells.");
-    assert.notInclude(providerRun(false), ONICODE_CODE_ORCHESTRATION_INSTRUCTIONS.trim());
+    assert.notInclude(providerRun(false), "## Onicode");
     assert.equal(providerRun(true), "Check the login screen.");
   });
 
-  it("reach ACP agents again when device access or code mode changes mid-thread", () => {
-    const state = { interactionMode: "default", hasOniMcp: true, hasDeviceTools: false } as const;
-    const withDevices = oniAcpPromptWithInstructions({
-      prompt: "Check the login screen.",
-      state: { ...state, hasDeviceTools: true },
+  it("reach ACP agents again when the interaction mode, Onicode's MCP or device access changes mid-thread", () => {
+    const state = { interactionMode: "default", hasOniMcp: false, hasDeviceTools: false } as const;
+    const withMcp = oniAcpPromptWithInstructions({
+      prompt: "Delegate a review.",
+      state: { ...state, hasOniMcp: true },
       previousState: state,
     });
-    assert.include(withDevices, ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS);
+    assert.include(withMcp, TEXT.trim());
+    assert.notInclude(withMcp, DEVICE_LINE);
+    assert.notInclude(withMcp, "acp-mcp-call");
+    assert.match(
+      withMcp,
+      /^<oni_code_instructions>\n## Onicode interaction mode: Default\n[\s\S]*\n## Onicode\n/,
+    );
+    const withDevices = oniAcpPromptWithInstructions({
+      prompt: "Open the app on the simulator.",
+      state: { ...state, hasOniMcp: true, hasDeviceTools: true },
+      previousState: { ...state, hasOniMcp: true },
+    });
+    assert.include(withDevices, DEVICE_LINE);
+    assert.include(
+      oniAcpPromptWithInstructions({
+        prompt: "Plan it.",
+        state: { ...state, interactionMode: "plan" },
+        previousState: state,
+      }),
+      "## Onicode interaction mode: Plan",
+    );
     assert.equal(
       oniAcpPromptWithInstructions({ prompt: "Again.", state, previousState: state }),
       "Again.",
     );
-    assert.notInclude(oniAcpPromptWithInstructions({ prompt: "Hi.", state }), "## Onicode devices");
-    const withProxy = oniAcpPromptWithInstructions({
-      prompt: "Render a chart.",
-      state: { ...state, toolExposure: "deferred-proxy" },
-    });
-    assert.include(withProxy, "including `delegate_task`");
-    assert.include(withProxy, "tool_call({ name, arguments })");
-    assert.notInclude(oniAcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
-    // The terminal fallback reaches only direct tools, which code mode withholds.
-    const inCodeMode = oniAcpPromptWithInstructions({
-      prompt: "Delegate a review.",
-      state: { ...state, codeMode: true },
-      previousState: state,
-    });
-    assert.include(inCodeMode, ONICODE_CODE_MODE_ORCHESTRATION_INSTRUCTIONS.trim());
-    assert.notInclude(inCodeMode, ONICODE_CODE_ORCHESTRATION_INSTRUCTIONS.trim());
-    assert.notInclude(inCodeMode, "acp-mcp-call");
-    // Code mode drives the browser through run_code: the direct browser tool text is left out.
-    const browserText = ONICODE_CODE_BROWSER_TOOL_INSTRUCTIONS.trim();
-    assert.include(oniAcpPromptWithInstructions({ prompt: "Hi.", state }), browserText);
-    assert.notInclude(inCodeMode, browserText);
-  });
-
-  it("leave the direct-tool guidance out of code-mode sessions, which withhold device_*", () => {
-    assert.isTrue(hasDirectDeviceTools(new Set(["device"])));
-    assert.isFalse(hasDirectDeviceTools(new Set(["device", "code-mode"])));
-    assert.isFalse(hasDirectDeviceTools(new Set(["code-mode"])));
-    assert.isFalse(hasDirectDeviceTools(undefined));
+    const withoutMcp = oniAcpPromptWithInstructions({ prompt: "Hi.", state });
+    assert.notInclude(withoutMcp, "## Onicode\n");
+    assert.notInclude(withoutMcp, "tool_call(");
+    assert.include(withoutMcp, "## Onicode interaction mode: Default");
   });
 
   it("send ACP commands verbatim but instruct a prompt that opens with a path", () => {

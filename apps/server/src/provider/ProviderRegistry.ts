@@ -34,6 +34,8 @@ import * as ProviderLatestVersions from "@onicode/provider-core/server/ProviderL
 import * as ModelManifest from "./ModelManifest.ts";
 import { applyProviderCompatibility } from "./providerCompatibility.ts";
 import * as ServerConfig from "../config.ts";
+import { linkedNativeSkills, withStoreSkills } from "../skills/providerSkills.ts";
+import * as SkillStore from "../skills/SkillStore.ts";
 import { refreshPathFromLoginShell, refreshWindowsPath } from "../os-jank.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
@@ -494,6 +496,12 @@ export const layer = Layer.effect(
       PubSub.unbounded<ReadonlyArray<ServerProvider>>(),
       PubSub.shutdown,
     );
+    const skillStore = Option.getOrUndefined(yield* Effect.serviceOption(SkillStore.SkillStore));
+    // Onicode's skills join the snapshots on the way out, so a store change never rescans providers.
+    const withSkills = (providers: ReadonlyArray<ServerProvider>) =>
+      skillStore === undefined
+        ? Effect.succeed(providers)
+        : Effect.map(skillStore.list, (stored) => withStoreSkills(providers, stored));
 
     const bootInstances = yield* instanceRegistry.listInstances;
     const bootSources = bootInstances.map(buildSnapshotSource);
@@ -575,6 +583,16 @@ export const layer = Layer.effect(
     const providersRef = yield* Ref.make<ReadonlyArray<ServerProvider>>(
       bootProviders.map((provider) => classifyCompatibility(provider, initialManifest)),
     );
+    if (skillStore !== undefined) {
+      // The store manages the skills in providers' own folders, linked read-only from their scans.
+      const providerUpdates = yield* PubSub.subscribe(changesPubSub);
+      const linkNative = (providers: ReadonlyArray<ServerProvider>) =>
+        skillStore.linkNative(linkedNativeSkills(providers));
+      yield* linkNative(yield* Ref.get(providersRef));
+      yield* Effect.forever(PubSub.take(providerUpdates).pipe(Effect.flatMap(linkNative))).pipe(
+        Effect.forkIn(serviceScope),
+      );
+    }
     const workspaceRefreshesRef = yield* Ref.make<
       ReadonlyMap<ProviderInstance, ReadonlyMap<string, Deferred.Deferred<void>>>
     >(new Map());
@@ -1608,18 +1626,34 @@ export const layer = Layer.effect(
     });
 
     return {
-      getProviders: Ref.get(providersRef),
+      getProviders: Ref.get(providersRef).pipe(Effect.flatMap(withSkills)),
       refresh: (provider?: ProviderDriverKind) =>
-        refresh(provider).pipe(Effect.catchCause(recoverRefreshFailure)),
+        refresh(provider).pipe(
+          Effect.catchCause(recoverRefreshFailure),
+          Effect.flatMap(withSkills),
+        ),
       refreshInstance: (instanceId: ProviderInstanceId) =>
-        refreshInstance(instanceId).pipe(Effect.catchCause(recoverRefreshFailure)),
+        refreshInstance(instanceId).pipe(
+          Effect.catchCause(recoverRefreshFailure),
+          Effect.flatMap(withSkills),
+        ),
       reloadSecretsAndRefresh: (instanceId?: ProviderInstanceId) =>
-        reloadSecretsAndRefresh(instanceId).pipe(Effect.catchCause(recoverRefreshFailure)),
+        reloadSecretsAndRefresh(instanceId).pipe(
+          Effect.catchCause(recoverRefreshFailure),
+          Effect.flatMap(withSkills),
+        ),
       applySecretAndRefresh: (reference: SecretReference, value: string) =>
-        applySecretAndRefresh(reference, value).pipe(Effect.catchCause(recoverRefreshFailure)),
+        applySecretAndRefresh(reference, value).pipe(
+          Effect.catchCause(recoverRefreshFailure),
+          Effect.flatMap(withSkills),
+        ),
       refreshWorkspaceSnapshot: (input) =>
-        refreshWorkspaceSnapshot(input).pipe(Effect.catchCause(recoverRefreshFailure)),
-      refreshAfterUpdate,
+        refreshWorkspaceSnapshot(input).pipe(
+          Effect.catchCause(recoverRefreshFailure),
+          Effect.flatMap(withSkills),
+        ),
+      refreshAfterUpdate: (provider, selectedInstanceId) =>
+        refreshAfterUpdate(provider, selectedInstanceId).pipe(Effect.flatMap(withSkills)),
       runtimeModeLimits,
       invalidateModelCaches,
       refreshModelCatalog: refreshModelCatalog().pipe(
@@ -1632,9 +1666,21 @@ export const layer = Layer.effect(
           Effect.asVoid,
         ),
       getProviderMaintenanceCapabilitiesForInstance,
-      setProviderMaintenanceActionState,
+      setProviderMaintenanceActionState: (input) =>
+        setProviderMaintenanceActionState(input).pipe(Effect.flatMap(withSkills)),
       get streamChanges() {
-        return Stream.fromPubSub(changesPubSub);
+        const providerChanges = Stream.fromPubSub(changesPubSub);
+        return (
+          skillStore === undefined
+            ? providerChanges
+            : Stream.merge(
+                providerChanges,
+                skillStore.changes.pipe(
+                  Stream.drop(1),
+                  Stream.mapEffect(() => Ref.get(providersRef)),
+                ),
+              )
+        ).pipe(Stream.mapEffect(withSkills));
       },
     } satisfies ProviderRegistry["Service"];
   }),

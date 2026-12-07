@@ -19,9 +19,9 @@ import {
 } from "./clientPolicy.ts";
 import {
   type OrchestrationV2ProviderThreadNativeMetadata,
-  RUN_CODE_TOOL_NAME,
   type ThreadTokenUsageSnapshot,
   type ToolLifecycleItemType,
+  RUN_CODE_TOOL_NAME,
 } from "@onicode/contracts";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -1179,37 +1179,34 @@ const ONICODE_MCP_BARE_TITLE_CALL = /^(?<tool>[A-Za-z0-9_]+)(?::\s*\{|$)/;
 // Antigravity titles calls "Running <tool>" or, from agy 1.5.8, "Run mcp_<server>_<tool>"; prompts end in "?".
 const ANTIGRAVITY_TOOL_TITLE = /^Run(?:ning)? (?<name>[^\s?]+)\??$/;
 
-const ONICODE_MCP_TOOL_CALL_PROXY = "tool_call";
+// Antigravity's call_mcp_tool; a directly called tool's arguments may carry the same field names.
+const ANTIGRAVITY_PROXIED_MCP_TITLE = /^MCP Tool (?<tool>[A-Za-z0-9_]+)\??$/;
 
-function unwrapOniToolCallProxy(
-  identity: AcpMcpToolCallIdentity,
-  rawInput: Record<string, unknown> | undefined,
-): AcpMcpToolCallIdentity {
-  if (!ONICODE_SERVER_NAME.test(identity.server) || identity.tool !== ONICODE_MCP_TOOL_CALL_PROXY) {
-    return identity;
-  }
-  // Native MCP wrappers pass `{ name, arguments }` directly; `is_mcp_tool_call` nests them under `arguments`.
-  const innerRaw =
-    typeof rawInput?.name === "string"
-      ? rawInput
-      : isRecord(rawInput?.arguments)
-        ? rawInput.arguments
-        : undefined;
-  const delegated = typeof innerRaw?.name === "string" ? innerRaw.name.trim() : "";
-  if (
-    delegated.length === 0 ||
-    delegated === ONICODE_MCP_TOOL_CALL_PROXY ||
-    delegated === "tool_search" ||
-    delegated === RUN_CODE_TOOL_NAME
-  ) {
-    return identity;
-  }
-  const delegatedInput = isRecord(innerRaw?.arguments) ? innerRaw.arguments : {};
-  return {
-    server: "onicode",
-    tool: delegated,
-    input: delegatedInput,
-  };
+/**
+ * A permission request for Onicode's own `run_code`, read from the tracked call when the agent sent
+ * one: Onicode judges the script at entry and asks on its own card.
+ */
+export function isOnicodeRunCodeRequest(
+  params: EffectAcpSchema.RequestPermissionRequest,
+  tracked: AcpToolCallState | undefined,
+): boolean {
+  // A sparse `tool_call` notice can leave the MCP identity to the permission request itself.
+  const incoming = makeToolCallState({
+    toolCallId: params.toolCall.toolCallId,
+    title: params.toolCall.title,
+    kind: params.toolCall.kind,
+    rawInput: params.toolCall.rawInput,
+    _meta: params.toolCall._meta,
+  });
+  const toolCall = incoming === undefined ? tracked : mergeToolCallState(tracked, incoming);
+  // Auto-allowed, so only what the agent states counts: never a tool's arguments or a command.
+  const identity =
+    toolCall === undefined ? undefined : extractMcpToolCallIdentity(toolCall, { strict: true });
+  return (
+    identity !== undefined &&
+    ONICODE_SERVER_NAME.test(identity.server) &&
+    identity.tool === RUN_CODE_TOOL_NAME
+  );
 }
 
 /** ACP lacks typed MCP calls; recognize provider metadata and terminal fallback commands. */
@@ -1217,25 +1214,34 @@ export function extractMcpToolCallIdentity(
   toolCall: AcpToolCallState,
   options?: {
     readonly embeddedTerminalCommands?: ReadonlyArray<string>;
+    /**
+     * Reads only metadata and titles that name the server: never a shell command or a shell
+     * call's title, a bare tool name, or call_mcp_tool's fields under another title.
+     */
+    readonly strict?: boolean;
   },
 ): AcpMcpToolCallIdentity | undefined {
+  const strict = options?.strict === true;
+  const commandFallbacks = !strict;
   const rawInput = isRecord(toolCall.data.rawInput) ? toolCall.data.rawInput : undefined;
   const meta = isRecord(toolCall.data.meta) ? toolCall.data.meta : undefined;
   const server = typeof rawInput?.server === "string" ? rawInput.server.trim() : "";
   const tool = typeof rawInput?.tool === "string" ? rawInput.tool.trim() : "";
   if (meta?.is_mcp_tool_call === true && server.length > 0 && tool.length > 0) {
-    return unwrapOniToolCallProxy({ server, tool }, rawInput);
+    return { server, tool };
   }
   // Antigravity reaches MCP tools its context budget left out through call_mcp_tool, an execute
   // call titled "MCP Tool <tool>" whose rawInput names the server, tool, and arguments.
   const proxiedServer = typeof rawInput?.ServerName === "string" ? rawInput.ServerName.trim() : "";
   const proxiedTool = typeof rawInput?.ToolName === "string" ? rawInput.ToolName.trim() : "";
-  if (proxiedServer.length > 0 && proxiedTool.length > 0) {
+  const title = typeof toolCall.data.title === "string" ? toolCall.data.title : "";
+  if (
+    proxiedServer.length > 0 &&
+    proxiedTool.length > 0 &&
+    (!strict || ANTIGRAVITY_PROXIED_MCP_TITLE.exec(title)?.groups?.tool === proxiedTool)
+  ) {
     const input = isRecord(rawInput?.Arguments) ? rawInput.Arguments : undefined;
-    return unwrapOniToolCallProxy(
-      { server: proxiedServer, tool: proxiedTool, ...(input === undefined ? {} : { input }) },
-      input,
-    );
+    return { server: proxiedServer, tool: proxiedTool, ...(input === undefined ? {} : { input }) };
   }
   // Kiro names the server in `_meta.kiro.serverName` and the call in `rawInput.tool_id`
   // ("<server>::<tool>"), with the tool's own input under `rawInput.arguments`.
@@ -1258,16 +1264,6 @@ export function extractMcpToolCallIdentity(
   const metaServerId = typeof meta?.serverId === "string" ? meta.serverId.trim() : "";
   const metaToolName = typeof meta?.toolName === "string" ? meta.toolName.trim() : "";
   if (ONICODE_SERVER_NAME.test(metaServerId) && metaToolName.length > 0) {
-    if (
-      metaToolName === ONICODE_MCP_TOOL_CALL_PROXY ||
-      metaToolName.endsWith(`_${ONICODE_MCP_TOOL_CALL_PROXY}`) ||
-      metaToolName.endsWith(`.${ONICODE_MCP_TOOL_CALL_PROXY}`)
-    ) {
-      return unwrapOniToolCallProxy(
-        { server: "onicode", tool: ONICODE_MCP_TOOL_CALL_PROXY },
-        rawInput,
-      );
-    }
     for (const knownTool of ONICODE_MCP_TOOL_NAMES) {
       const boundary = metaToolName.length - knownTool.length - 1;
       if (
@@ -1306,18 +1302,22 @@ export function extractMcpToolCallIdentity(
   }
   // Agents may expose MCP tools as shell commands named after the tool (`mcp__onicode_<tool> args`);
   // checked before titles so a `__` inside an argument cannot pass for a foreign server name.
-  const commandCall = ONICODE_MCP_COMMAND_CALL.exec(toolCall.command ?? "")?.groups;
+  const commandCall = commandFallbacks
+    ? ONICODE_MCP_COMMAND_CALL.exec(toolCall.command ?? "")?.groups
+    : undefined;
   if (commandCall?.program !== undefined && !/^\s*(?:--help|-h)\s*$/.test(commandCall.args ?? "")) {
     const commandTool = ONICODE_MCP_TITLE_CALL.exec(commandCall.program)?.groups?.tool;
     if (commandTool !== undefined && ONICODE_MCP_TOOL_NAMES.has(commandTool)) {
       return { server: "onicode", tool: commandTool };
     }
   }
+  // pi-acp titles a shell call with its command line.
+  const shellCall = toolCall.command !== undefined || toolCall.kind === "execute";
   const candidates = [
     meta?.toolName,
     claudeCode?.toolName,
     gooseToolCall?.toolName,
-    toolCall.data.title,
+    ...(commandFallbacks || !shellCall ? [toolCall.data.title] : []),
   ].filter((value): value is string => typeof value === "string");
   for (const candidate of candidates) {
     const trimmed = candidate.trim();
@@ -1336,18 +1336,14 @@ export function extractMcpToolCallIdentity(
     const name = ANTIGRAVITY_TOOL_TITLE.exec(trimmed)?.groups?.name ?? trimmed;
     const qualifiedMatch =
       ONICODE_MCP_TITLE_CALL.exec(name) ?? ONICODE_MCP_TITLE_SUFFIX_CALL.exec(name);
-    if (qualifiedMatch?.groups?.tool === ONICODE_MCP_TOOL_CALL_PROXY) {
-      return unwrapOniToolCallProxy(
-        { server: "onicode", tool: ONICODE_MCP_TOOL_CALL_PROXY },
-        rawInput,
-      );
-    }
-    const match = qualifiedMatch ?? ONICODE_MCP_BARE_TITLE_CALL.exec(name);
+    // A bare name may be another server's tool of the same name.
+    const match = qualifiedMatch ?? (strict ? null : ONICODE_MCP_BARE_TITLE_CALL.exec(name));
     const candidateTool = match?.groups?.tool;
     if (candidateTool !== undefined && ONICODE_MCP_TOOL_NAMES.has(candidateTool)) {
       return { server: "onicode", tool: candidateTool };
     }
   }
+  if (!commandFallbacks) return undefined;
   const commands = [
     ...(toolCall.command === undefined ? [] : [toolCall.command]),
     // pi-acp reports the exec command line only as the verbatim title.
@@ -1358,10 +1354,7 @@ export function extractMcpToolCallIdentity(
     const match = ACP_MCP_FALLBACK_CALL.exec(command);
     if (match?.[1] !== undefined) {
       const input = acpMcpFallbackInput(match[2]);
-      return unwrapOniToolCallProxy(
-        { server: "onicode", tool: match[1], ...(input === undefined ? {} : { input }) },
-        input,
-      );
+      return { server: "onicode", tool: match[1], ...(input === undefined ? {} : { input }) };
     }
   }
   return undefined;

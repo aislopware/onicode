@@ -99,8 +99,8 @@ const noManagedRuntime: ProviderInstallState = {
 
 const outdatedManagedRuntime: ProviderInstallState = {
   ...noManagedRuntime,
-  version: "1.5.18",
-  installedVersion: "1.5.17",
+  version: "1.5.26",
+  installedVersion: "1.5.25",
   canRemove: true,
 };
 
@@ -172,7 +172,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
         ...(options.initialMode === undefined
           ? []
           : [`export ONICODE_ACP_INITIAL_MODE=${shellQuote(options.initialMode)}`]),
-        `export ONICODE_ACP_AGENT_VERSION=${shellQuote(options.agentVersion ?? "1.5.12")}`,
+        `export ONICODE_ACP_AGENT_VERSION=${shellQuote(options.agentVersion ?? "1.5.25")}`,
         `exec ${shellQuote(nodePath)} ${shellQuote(mockAgentPath)} "$@"`,
         "",
       ].join("\n"),
@@ -421,7 +421,14 @@ const layerDeps = ServerConfig.layerTest(process.cwd(), {
   Layer.provideMerge(IdAllocator.layer),
   Layer.provideMerge(McpProviderSessions.layer),
   Layer.provideMerge(CodeModeTestkit.driverServicesLayer),
-  Layer.provideMerge(McpBridgeReadiness.layer),
+  // The fake agent never starts the plugin's bridge, so its listing is taken as done.
+  Layer.provideMerge(
+    Layer.mock(McpBridgeReadiness.McpBridgeReadiness)({
+      markListed: () => Effect.void,
+      awaitListed: () => Effect.succeed(true),
+      forget: () => Effect.void,
+    }),
+  ),
   Layer.provideMerge(
     Layer.mock(McpSessionRegistry.McpSessionRegistry)({
       revokeProviderSession: () => Effect.void,
@@ -737,8 +744,8 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
 
   for (const [agentVersion, expected] of [
     ["1.4.5", "does not work with this Onicode release"],
-    // 1.5.0 offers Claude and GPT only to allowlisted editors such as Zed.
-    ["1.5.0", "only serves allowlisted editors, not Onicode"],
+    // Onicode loads only as a profile plugin, which agy reads from 1.5.25.
+    ["1.5.24", "cannot load Onicode's tools"],
   ] as const) {
     it.effect.skipIf(windowsHost)(
       `refuses to open a session on a PATH executable at ${agentVersion}`,
@@ -770,7 +777,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
               yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
             }),
           ).pipe(Effect.flip);
-          const target = agentVersion === "1.4.5" ? ">=1.5.22 <2" : "1.5.1 or newer";
+          const target = agentVersion === "1.4.5" ? ">=1.5.22 <2" : "1.5.25 or newer";
           const message = `Antigravity ${agentVersion} ${expected}. Update the Antigravity executable at ${old.executablePath} to ${target}, then retry.`;
           expect(knownProviderFailureMessage(error)).toBe(message);
           expect((yield* h.refresh().pipe(Effect.flip)).detail).toBe(message);
@@ -807,16 +814,16 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
     () =>
       Effect.gen(function* () {
         const h = yield* makeHarness({ installState: outdatedManagedRuntime });
-        h.controls.selected = yield* h.makeExecutable("1.5.17", { agentVersion: "1.5.17" });
+        h.controls.selected = yield* h.makeExecutable("1.5.25", { agentVersion: "1.5.25" });
         yield* h.refresh();
         const snapshot = yield* h.instance.snapshot.getSnapshot;
         expect(snapshot.versionAdvisory?.status).toBe("behind_latest");
-        expect(snapshot.versionAdvisory?.latestVersion).toBe("1.5.18");
+        expect(snapshot.versionAdvisory?.latestVersion).toBe("1.5.26");
         expect(snapshot.versionAdvisory?.canUpdate).toBe(true);
         // An install replaces the runtime before the next probe reads its version.
         yield* SubscriptionRef.set(h.installState, {
           ...outdatedManagedRuntime,
-          installedVersion: "1.5.18",
+          installedVersion: "1.5.26",
         });
         expect((yield* h.instance.snapshot.getSnapshot).versionAdvisory?.status).toBe("current");
         yield* h.instance.invalidateCaches ?? Effect.void;
@@ -842,7 +849,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
             },
           }),
         );
-        h.controls.selected = yield* h.makeExecutable("1.5.17", { agentVersion: "1.5.17" });
+        h.controls.selected = yield* h.makeExecutable("1.5.25", { agentVersion: "1.5.25" });
         yield* h.instance.snapshot.refresh;
         expect((yield* h.instance.snapshot.getSnapshot).versionAdvisory?.status).toBe(
           "behind_latest",
@@ -893,7 +900,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         expect((yield* h.instance.snapshot.getSnapshot).versionAdvisory).toMatchObject({
           status: "behind_latest",
           currentVersion: "1.4.5",
-          latestVersion: "1.5.18",
+          latestVersion: "1.5.26",
           canUpdate: true,
         });
       }),
@@ -1409,7 +1416,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
                 return {
                   executablePath: "/fake/agy",
                   source: "managed",
-                  version: "1.5.15",
+                  version: "1.5.25",
                   managedVersionDirectory: null,
                 } satisfies AntigravityInstallation.AntigravityExecutable;
               }),

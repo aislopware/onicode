@@ -67,4 +67,50 @@ it.layer(NodeServices.layer)("readAntigravityClientTextFile", (it) => {
       assert.isTrue(Exit.isFailure(outside));
     }).pipe(Effect.scoped),
   );
+
+  it.effect(
+    "reads outside the thread's folders follow the mode, approvals, and never another thread's",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fileSystem.realPath(yield* fileSystem.makeTempDirectoryScoped());
+        const workspace = path.join(root, "workspace");
+        const elsewhere = path.join(root, "elsewhere");
+        const otherThread = path.join(root, "code-mode-spills", "thread-2");
+        for (const dir of [workspace, elsewhere, otherThread]) {
+          yield* fileSystem.makeDirectory(dir, { recursive: true });
+        }
+        yield* fileSystem.writeFileString(path.join(elsewhere, "notes.md"), "notes");
+        yield* fileSystem.writeFileString(path.join(otherThread, "spill.json"), "{}");
+        const read = (
+          file: string,
+          options: { readonly readAnywhere?: boolean; readonly approved?: ReadonlyArray<string> },
+        ) =>
+          readAntigravityClientTextFile({
+            fileSystem,
+            path,
+            cwd: workspace,
+            allowedRoots: [workspace],
+            deniedRoots: [path.join(root, "code-mode-spills")],
+            ...options,
+            request: { sessionId: "session-1", path: file },
+          }).pipe(Effect.exit);
+        const notes = path.join(elsewhere, "notes.md");
+        const spill = path.join(otherThread, "spill.json");
+
+        assert.isTrue(
+          Exit.isFailure(yield* read(notes, {})),
+          "an ask mode refuses unapproved reads",
+        );
+        assert.isTrue(Exit.isSuccess(yield* read(notes, { approved: [notes] })));
+        assert.isTrue(Exit.isSuccess(yield* read(notes, { readAnywhere: true })));
+        assert.isTrue(
+          Exit.isFailure(yield* read(spill, { readAnywhere: true, approved: [spill] })),
+        );
+        // On a case-insensitive volume this names the same file; it is still another thread's.
+        const recased = path.join(root, "CODE-MODE-SPILLS", "thread-2", "spill.json");
+        assert.isTrue(Exit.isFailure(yield* read(recased, { readAnywhere: true })));
+      }).pipe(Effect.scoped),
+  );
 });

@@ -122,7 +122,7 @@ const mapBuiltInFailure = Effect.fnUntraced(function* (
     }
     return oniError("upstream_error", error.message, { tool });
   }
-  yield* Effect.logError("code mode built-in tool failed", { tool, error: String(error) });
+  yield* Effect.logError("code mode built-in tool failed", { tool, error });
   return oniError("internal", `${tool} failed.`, { tool });
 });
 
@@ -240,7 +240,8 @@ export const makeRuns = Effect.fnUntraced(function* <Tools extends AnyTools, EX,
           : undefined;
       return {
         ...pixels.metadata,
-        ...(image === undefined ? {} : { image }),
+        // The screenshot itself is the image reference, so `image(result.screenshot)` shows it.
+        ...(image === undefined ? {} : { screenshot: image }),
         ...(screenshotPath === undefined ? {} : { screenshotPath }),
       };
     });

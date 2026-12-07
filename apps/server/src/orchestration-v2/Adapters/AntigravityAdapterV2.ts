@@ -4,6 +4,7 @@ import {
   ProviderInstanceId,
   type OniError,
   type OrchestrationV2ProviderCapabilities,
+  type ProviderApprovalDecision,
   type ProviderSetupError,
   type ThreadId,
 } from "@onicode/contracts";
@@ -27,8 +28,9 @@ import type * as McpProviderSessions from "@onicode/provider-core/server/McpProv
 import { randomUuidV4 } from "@onicode/provider-core/server/randomUuid";
 import * as ProviderHost from "@onicode/provider-core/server/ProviderHost";
 import { makeProviderFailure } from "@onicode/provider-core/server/failure";
-import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@onicode/provider-core/server/runtimeInstructions";
+import { CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS } from "@onicode/provider-core/server/runtimeInstructions";
 import type { AntigravityAuth } from "../../provider/AntigravityAuth.ts";
+import * as FeatureMetrics from "../../observability/FeatureMetrics.ts";
 import type * as AcpSessionRuntime from "@onicode/provider-acp/server/AcpSessionRuntime";
 import {
   pushHooksNamed,
@@ -36,30 +38,26 @@ import {
   type PullRequestPushTargetShape,
 } from "../../mcp/toolkits/pullRequests/pushTarget.ts";
 import type * as McpBridgeReadiness from "../../mcp/McpBridgeReadiness.ts";
-import type { CodeModeBoundary } from "../../codeMode/CodeModeBoundary.ts";
 import type { CodeModeThreadDirs } from "../../codeMode/CodeModeDirs.ts";
 import { codeModeRoots, codeModeThreadDirs } from "../../codeMode/codeModePaths.ts";
 import type { HubExecControl } from "../../codeMode/HubExecControl.ts";
+import type * as SkillDelivery from "../../skills/SkillDelivery.ts";
 import {
   antigravityCodeModeSystemPrompt,
   antigravityRunCodePermission,
   claimsRunCode,
-  type AntigravityCodeMode,
 } from "./AntigravityCodeMode.ts";
 import type * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
-import {
-  ensureOnicodePlugin,
-  lazySchemasDir,
-  removeOnicodePlugin,
-} from "../../provider/acp/AntigravityPluginMcp.ts";
+import { ensureOnicodePlugin, lazySchemasDir } from "../../provider/acp/AntigravityPluginMcp.ts";
 import {
   antigravityAppendsSystemPrompt,
   antigravityOniMcpCall,
   antigravityModelOptions,
   antigravityPermissionDisposition,
+  antigravityReadDisposition,
+  antigravityReadPaths,
   antigravitySessionModeForPolicy,
   antigravityRuntimeModeForSessionMode,
-  antigravitySteersWithPrompt,
   applyAntigravityAcpModelSelection,
   buildAntigravityPrompt,
   type AntigravityAcpRuntimeInput,
@@ -95,14 +93,21 @@ import {
   normalizeAntigravityToolCall,
 } from "../../provider/acp/AntigravityProtocol.ts";
 import { isAntigravitySignInRequiredError } from "../../provider/antigravityAuthSupport.ts";
+import type * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import {
   AcpProviderCapabilitiesV2,
   acpDefaultPromptFailureClass,
+  isAcceptedDecision,
   makeAcpAdapterV2,
   type AcpAdapterV2Flavor,
   type AcpAdapterV2RuntimeInput,
-  type AcpOnicodeDelivery,
+  type OnicodePermissionDecision,
 } from "@onicode/provider-acp/server/adapter";
+import {
+  antigravityCommandSkills,
+  sessionPluginViews,
+  syncAntigravityPlugins,
+} from "../../plugins/PluginViews.ts";
 
 const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 const ANTIGRAVITY_PROVIDER = ProviderDriverKind.make("antigravity");
@@ -129,7 +134,11 @@ const AntigravityProviderCapabilitiesV2 = {
 export type AntigravityAdapterV2RuntimeInput = Omit<
   AntigravityAcpRuntimeInput,
   "spawn" | "childProcessSpawner"
-> & { readonly processEnvironment?: NodeJS.ProcessEnv };
+> & {
+  readonly processEnvironment?: NodeJS.ProcessEnv;
+  /** Onicode's skill view for the thread, passed to agy as `--add-dir`. */
+  readonly addDirs?: ReadonlyArray<string>;
+};
 
 export interface AntigravityAdapterV2Options {
   readonly instanceId: ProviderInstanceId;
@@ -164,20 +173,16 @@ export interface AntigravityAdapterV2Options {
   readonly pushTarget?: Pick<PullRequestPushTargetShape, "resolve">;
   readonly gitCore?: Pick<GitVcsDriver.GitVcsDriver["Service"], "pushHooks">;
   readonly codeModeGrants?: CodeModeGrants.CodeModeGrants["Service"];
-  /** `"plugin"`: agy loads Onicode's server from the profile, as a plugin with a long call limit. */
-  readonly onicodeDelivery?: Effect.Effect<AcpOnicodeDelivery>;
   /** Where the plugin process reports that it listed Onicode's tools. */
   readonly bridgeReadiness?: McpBridgeReadiness.McpBridgeReadiness["Service"];
   /** The credential a plugin-route process was spawned with outlives a re-issue until it restarts. */
   readonly mcpSessions?: McpProviderSessions.McpProviderSessions["Service"];
   readonly revokeProviderSession?: (providerSessionId: string) => Effect.Effect<void>;
-  /** Labs code mode decides a claimed `run_code` request; without it agy decides as for any tool. */
-  readonly codeModeBoundary?: Pick<CodeModeBoundary["Service"], "decide" | "card" | "allowServers">;
   readonly hubExecControl?: Pick<HubExecControl["Service"], "hasForegroundExec" | "stopForeground">;
-  /** Whether agy can be given `run_code` now: the plugin route on a version code mode still trusts. */
-  readonly supportsCodeMode?: Effect.Effect<boolean>;
   /** `CodeModeDirs.forThread`: makes the docs, spill and media dirs before agy is told of them. */
   readonly codeModeThread?: (threadId: ThreadId) => Effect.Effect<CodeModeThreadDirs, OniError>;
+  /** Hands Onicode's skills to each agy process and hides the thread's switched-off ones. */
+  readonly skillDelivery?: SkillDelivery.SkillDelivery["Service"];
 }
 
 /** agy reads profile plugins after the session starts; without Onicode's tools a turn is useless. */
@@ -216,8 +221,10 @@ const pushHooksPermission = Effect.fn("AntigravityAdapterV2.pushHooksPermission"
   return {
     _tag: "Ask" as const,
     card: { prompt: pushHooksQuestion(named, unapproved), pushHooks: named },
-    onDecision: (accepted: boolean) =>
-      accepted ? services.codeModeGrants.putPushHooks({ threadId, cwd, digest }) : Effect.void,
+    onDecision: (decision: ProviderApprovalDecision) =>
+      isAcceptedDecision(decision)
+        ? services.codeModeGrants.putPushHooks({ threadId, cwd, digest })
+        : Effect.void,
   };
 });
 
@@ -292,25 +299,63 @@ export function makeAntigravityAcpAdapterFlavor(
     pushTarget,
     gitCore,
     codeModeGrants,
-    codeModeBoundary,
     mcpSessions,
     hubExecControl,
+    skillDelivery,
   } = options;
   const pushHookServices =
     pushTarget === undefined || gitCore === undefined || codeModeGrants === undefined
       ? undefined
       : { pushTarget, gitCore, codeModeGrants };
-  const codeMode: AntigravityCodeMode | undefined =
-    codeModeBoundary === undefined || codeModeGrants === undefined || mcpSessions === undefined
-      ? undefined
-      : {
-          boundary: codeModeBoundary,
-          grants: codeModeGrants,
-          liveSessionMode: mcpSessions.liveSessionMode,
-        };
   const claimsOnicodePermission = (request: EffectAcpSchema.RequestPermissionRequest) =>
-    (pushHookServices !== undefined && claimsPullRequestCreate(request)) ||
-    (codeMode !== undefined && claimsRunCode(request));
+    claimsRunCode(request) || (pushHookServices !== undefined && claimsPullRequestCreate(request));
+  const claimsRead = (request: EffectAcpSchema.RequestPermissionRequest) =>
+    request.toolCall.kind === "read" && antigravityReadPaths(request).length > 0;
+  /** Paths outside a thread's folders the person let agy read; they stay readable for the session. */
+  const approvedReads = new Map<ThreadId, Set<string>>();
+  /** Reads outside the thread's folders follow the runtime mode (deep2 decision 12); Plan asks. */
+  const readsAnywhere = (policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy) =>
+    policy.interactionMode !== "plan" &&
+    (policy.runtimeMode === "full-access" || policy.runtimeMode === "auto");
+  const otherThreadsDirs = () => {
+    const roots = codeModeRoots(options.host.paths.stateDir);
+    return [roots.spills, roots.media, roots.mcpDocs];
+  };
+  const readPermission = (input: {
+    readonly threadId: ThreadId;
+    readonly policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+    readonly request: EffectAcpSchema.RequestPermissionRequest;
+  }): Effect.Effect<OnicodePermissionDecision> => {
+    const { threadId, policy, request } = input;
+    const inside = antigravityReadDisposition(request, {
+      cwd: policy.cwd,
+      threadId,
+      readRoots: [
+        ...antigravityClientFileRoots(policy.cwd, policy.workspace?.extraRoots ?? [], threadId),
+        ...(approvedReads.get(threadId) ?? []),
+      ],
+      stateDir: options.host.paths.stateDir,
+    });
+    if (inside === "deny") return Effect.succeed({ _tag: "Deny" });
+    if (inside === "allow" || readsAnywhere(policy)) return Effect.succeed({ _tag: "Allow" });
+    const named = antigravityReadPaths(request, policy.cwd);
+    const paths = named.filter((path): path is string => path !== undefined);
+    // A path Onicode can't resolve could be approved only by a name that isn't the file's.
+    if (paths.length < named.length) return Effect.succeed({ _tag: "Deny" });
+    return Effect.succeed({
+      _tag: "Ask",
+      card: {
+        prompt: `Let Antigravity read ${paths.length === 1 ? paths[0] : `${paths.length} files`} outside this thread's folders?`,
+      },
+      onDecision: (decision: ProviderApprovalDecision) =>
+        Effect.sync(() => {
+          if (!isAcceptedDecision(decision)) return;
+          const approved = approvedReads.get(threadId) ?? new Set<string>();
+          for (const path of paths) approved.add(path);
+          approvedReads.set(threadId, approved);
+        }),
+    });
+  };
   const rawRuntimes = new WeakMap<
     AcpSessionRuntime.AcpSessionRuntime["Service"],
     AcpSessionRuntime.AcpSessionRuntime["Service"]
@@ -344,40 +389,125 @@ export function makeAntigravityAcpAdapterFlavor(
       threadDirs.spills,
       threadDirs.media,
       threadDirs.mcpDocs,
+      // Onicode's skills: agy follows the view's links into the store, plugins and other
+      // providers' folders, and reads the rest of each plugin from Onicode's copy in its profile.
+      ...(skillDelivery === undefined ? [] : [skillDelivery.storeRoot, skillDelivery.viewsRoot]),
+      ...(deliveredSkillDirs.get(threadId) ?? []),
+      ...(profileDirectory === undefined
+        ? []
+        : [options.path.join(profileDirectory, "config", "plugins")]),
     ];
   };
-  // Only a credential that carries code mode gets the index; otherwise the text stays as it was.
+  /** The folders of the skills each thread's view links to, which agy reads through it. */
+  const deliveredSkillDirs = new Map<ThreadId, ReadonlyArray<string>>();
+  /** The thread's skill view; agy reads it once, at spawn, and a change restarts the session. */
+  const skillAddDirs = Effect.fn("AntigravityAdapterV2.skillAddDirs")(function* (
+    threadId: ThreadId,
+  ) {
+    if (skillDelivery === undefined || mcpSessions === undefined) return [];
+    const tools = (yield* mcpSessions.read(threadId))?.tools;
+    if (tools === undefined) return [];
+    // Plugin skills and commands come through the view too, so the thread's switches reach them.
+    const commands = yield* antigravityCommandSkills(tools).pipe(
+      Effect.provideService(FileSystem.FileSystem, options.fileSystem),
+      Effect.provideService(Path.Path, options.path),
+    );
+    const skills = [
+      ...(tools.onicodeSkills ?? []).filter(
+        (skill) => skill.nativeTo?.includes("antigravity") !== true,
+      ),
+      ...commands,
+    ];
+    deliveredSkillDirs.set(
+      threadId,
+      skills.map((skill) => skill.directory),
+    );
+    const view = yield* skillDelivery.antigravity({ skills, disabled: tools.disabledSkills }).pipe(
+      Effect.catch((error) =>
+        Effect.logError(`${error._tag}: Onicode's skills could not be prepared for Antigravity`, {
+          threadId,
+          error,
+        }).pipe(Effect.as(undefined)),
+      ),
+    );
+    return view === undefined ? [] : [view.directory];
+  });
+  // A runtime without a thread credential (a helper or probe) gets no code-mode index.
+  const buildSessionSystemPromptAppend = Effect.fnUntraced(function* (
+    input: AcpAdapterV2RuntimeInput,
+  ) {
+    const codeModeThread = options.codeModeThread;
+    if (codeModeThread === undefined || input.mcpCapabilities === undefined) {
+      return CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS;
+    }
+    const dirs = yield* codeModeThread(input.threadId).pipe(
+      Effect.tapError((error) =>
+        Effect.logError(
+          `OniError ${error.code}: code mode's directories could not be made for Antigravity`,
+          {
+            threadId: input.threadId,
+            error,
+          },
+        ),
+      ),
+      Effect.option,
+    );
+    return Option.isNone(dirs)
+      ? CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS
+      : antigravityCodeModeSystemPrompt(dirs.value.index, dirs.value.signatures);
+  });
   const sessionSystemPromptAppend = Effect.fn("AntigravityAdapterV2.sessionSystemPromptAppend")(
     function* (input: AcpAdapterV2RuntimeInput) {
-      const codeModeThread = options.codeModeThread;
-      if (codeModeThread === undefined || input.mcpCapabilities?.has("code-mode") !== true) {
-        return PULL_REQUEST_LINKING_INSTRUCTIONS;
-      }
-      const dirs = yield* codeModeThread(input.threadId).pipe(
-        Effect.tapError((error) =>
-          Effect.logWarning("Code mode's directories could not be made for Antigravity", {
-            threadId: input.threadId,
-            message: error.message,
-          }),
-        ),
-        Effect.option,
-      );
-      return Option.isNone(dirs)
-        ? PULL_REQUEST_LINKING_INSTRUCTIONS
-        : antigravityCodeModeSystemPrompt(dirs.value.index);
+      const append = yield* buildSessionSystemPromptAppend(input);
+      yield* FeatureMetrics.sample(FeatureMetrics.contextBytes, FeatureMetrics.utf8Bytes(append), {
+        provider: "antigravity",
+        part: "system_append",
+      });
+      return append;
     },
   );
   const makeRuntime = Effect.fn("AntigravityAdapterV2.makeRuntime")(
     function* (input: AcpAdapterV2RuntimeInput) {
       const scope = yield* Scope.fork(yield* Effect.scope);
       const spawnedAt = yield* Clock.currentTimeMillis;
+      // Approved reads last as long as this session.
+      const approved = new Set<string>();
+      approvedReads.set(input.threadId, approved);
+      yield* Scope.addFinalizer(
+        scope,
+        Effect.sync(() => {
+          if (approvedReads.get(input.threadId) === approved) approvedReads.delete(input.threadId);
+        }),
+      );
       let profileMcpChecked = profileDirectory === undefined;
       let stopProfileMcpWait: Deferred.Deferred<void> | undefined;
       const pluginRoute =
-        input.onicodeDelivery === "plugin" && profileDirectory !== undefined
-          ? { profileDirectory, generation: yield* randomUuidV4 }
-          : undefined;
+        profileDirectory === undefined
+          ? undefined
+          : { profileDirectory, generation: yield* randomUuidV4 };
       let pluginListed = pluginRoute === undefined || options.bridgeReadiness === undefined;
+      // agy reads plugins when it starts: put this thread's copies in Onicode's profile first.
+      if (profileDirectory !== undefined && options.mcpSessions !== undefined) {
+        const session = yield* options.mcpSessions.read(input.threadId);
+        // Every agy session of the instance shares the profile, so its copies carry no skills and
+        // are the same for every thread; skills come through the thread's own view.
+        yield* sessionPluginViews(session?.tools, "antigravity").pipe(
+          Effect.flatMap((views) =>
+            syncAntigravityPlugins({
+              profileDirectory,
+              views: views.map((view) => ({ id: view.plugin.id, view: view.dir, key: view.key })),
+            }),
+          ),
+          Effect.provideService(FileSystem.FileSystem, options.fileSystem),
+          Effect.provideService(Path.Path, options.path),
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not put plugins in the Antigravity profile.", {
+              threadId: input.threadId,
+              cause,
+            }),
+          ),
+        );
+      }
       if (pluginRoute !== undefined) {
         yield* ensureOnicodePlugin({
           profileDirectory: pluginRoute.profileDirectory,
@@ -400,18 +530,6 @@ export function makeAntigravityAcpAdapterFlavor(
             readiness.forget(input.threadId, pluginRoute.generation),
           );
         }
-      } else if (profileDirectory !== undefined) {
-        // The bridge already refuses this process, so a plugin left behind only costs a failed start.
-        yield* removeOnicodePlugin({ profileDirectory }).pipe(
-          Effect.provideService(FileSystem.FileSystem, options.fileSystem),
-          Effect.provideService(Path.Path, options.path),
-          Effect.catch((error) =>
-            Effect.logWarning("Could not remove Onicode's plugin from the Antigravity profile", {
-              threadId: input.threadId,
-              message: error.message,
-            }),
-          ),
-        );
       }
       const runtime = yield* options
         .withProcess(
@@ -431,6 +549,7 @@ export function makeAntigravityAcpAdapterFlavor(
                 }),
             clientFileReads: true,
             sessionSystemPromptAppend: yield* sessionSystemPromptAppend(input),
+            addDirs: yield* skillAddDirs(input.threadId),
           }),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));
@@ -645,10 +764,8 @@ export function makeAntigravityAcpAdapterFlavor(
     supportsNativeGoals: options.supportsNativeGoals ?? Effect.succeed(false),
     // Agents that advertise HTTP MCP skip the stdio bridge process; others keep stdio.
     mcpOverHttp: true,
-    // Antigravity freezes its toolbox per turn, so optional Onicode tools run through `tool_call`.
-    // The plugin route lists every tool instead (the adapter skips this there).
-    deferMcpTools: "proxy",
-    ...(options.onicodeDelivery === undefined ? {} : { onicodeDelivery: options.onicodeDelivery }),
+    // Onicode's tools come from the profile plugin, never the session: the route code mode needs.
+    onicodeDelivery: Effect.succeed("plugin"),
     sessionCarriesPullRequestLinking: antigravityAppendsSystemPrompt,
     makeRuntime,
     buildAttachmentPrompt: ({ text, attachments, resolveAttachmentPath, promptCapabilities }) =>
@@ -702,7 +819,8 @@ export function makeAntigravityAcpAdapterFlavor(
     // has ended. A message sent while a command runs leaves the command alone.
     preserveRuntimeOnSettledInterrupt: true,
     // `agy acp` reads a prompt sent mid-turn as a steer; cancel-and-restart killed its subagents.
-    steersWithPrompt: antigravitySteersWithPrompt,
+    // agy steers a running turn with the next prompt from 1.5.0, below the oldest it serves.
+    steersWithPrompt: () => true,
     promptSteerBoundary: createAntigravityPromptSteerBoundary,
     ...(options.onSessionEvent === undefined ? {} : { onSessionEvent: options.onSessionEvent }),
     getModelContextWindow: (selection, session) => {
@@ -748,12 +866,19 @@ export function makeAntigravityAcpAdapterFlavor(
     sessionModeForPolicy: antigravitySessionModeForPolicy,
     runtimeModeForSessionMode: antigravityRuntimeModeForSessionMode,
     clientFileSystem: {
-      readTextFile: (request, cwd, extraRoots, threadId) =>
+      readTextFile: (request, policy, threadId) =>
         readAntigravityClientTextFile({
           fileSystem: options.fileSystem,
           path: options.path,
-          cwd,
-          allowedRoots: antigravityClientFileRoots(cwd, extraRoots, threadId),
+          cwd: policy.cwd,
+          allowedRoots: antigravityClientFileRoots(
+            policy.cwd,
+            policy.workspace?.extraRoots ?? [],
+            threadId,
+          ),
+          deniedRoots: otherThreadsDirs(),
+          readAnywhere: readsAnywhere(policy),
+          approved: [...(approvedReads.get(threadId) ?? [])],
           // A spill is one long JSON line; a line window would hand agy all of it.
           lineSliceRoots: [codeModeThreadDirs(options.host.paths.stateDir, threadId).spills],
           request,
@@ -771,6 +896,7 @@ export function makeAntigravityAcpAdapterFlavor(
       }),
     permissionDisposition: (policy, request, { threadId }) =>
       antigravityPermissionDisposition(policy, request, {
+        cwd: policy.cwd,
         threadId,
         readRoots: antigravityClientFileRoots(
           policy.cwd,
@@ -780,25 +906,23 @@ export function makeAntigravityAcpAdapterFlavor(
         stateDir: options.host.paths.stateDir,
       }),
     approvalOptions: antigravityApprovalOptions,
-    ...(pushHookServices === undefined && codeMode === undefined
-      ? {}
-      : {
-          claimsPermission: claimsOnicodePermission,
-          // "Allow for this thread" would let every later push or script through unasked.
-          answerablePermissionOptions: (request: EffectAcpSchema.RequestPermissionRequest) =>
-            claimsOnicodePermission(request)
-              ? request.options.filter((option) => option.kind !== "allow_always")
-              : request.options,
-          onicodePermission: (input) =>
-            codeMode !== undefined && claimsRunCode(input.request)
-              ? antigravityRunCodePermission(codeMode, input)
-              : pushHookServices === undefined
-                ? Effect.undefined
-                : pushHooksPermission(input, pushHookServices),
-        }),
-    ...(options.supportsCodeMode === undefined
-      ? {}
-      : { supportsCodeMode: options.supportsCodeMode }),
+    ownsRunCodeApproval: true,
+    claimsPermission: (request: EffectAcpSchema.RequestPermissionRequest) =>
+      claimsRead(request) || claimsOnicodePermission(request),
+    // "Allow for this thread" would let every later push or script through unasked, and an
+    // approved read covers only the paths it named.
+    answerablePermissionOptions: (request: EffectAcpSchema.RequestPermissionRequest) =>
+      claimsRead(request) || claimsOnicodePermission(request)
+        ? request.options.filter((option) => option.kind !== "allow_always")
+        : request.options,
+    onicodePermission: (input) =>
+      claimsRead(input.request)
+        ? readPermission(input)
+        : claimsRunCode(input.request)
+          ? antigravityRunCodePermission(input)
+          : pushHookServices === undefined
+            ? Effect.undefined
+            : pushHooksPermission(input, pushHookServices),
     ...(hubExecControl === undefined
       ? {}
       : {

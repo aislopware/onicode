@@ -113,8 +113,6 @@ const makeHarness = Effect.fn("test.makeBrowserUseService")(function* (
       service
         .dataSession({ scope, target, port })
         .pipe(Effect.andThen(Effect.sync(() => acquired.at(-1)!)), Effect.scoped),
-    server: (target: "panel" | "isolated" | "personal", port: number | null = null) =>
-      service.mcpServer({ scope, target, port }).pipe(Effect.map(Option.getOrThrow)),
     calls: fs.readFileString(`${executable}.calls`).pipe(Effect.orElseSucceed(() => "")),
   };
 });
@@ -125,49 +123,21 @@ const layer = Layer.mergeAll(
 ).pipe(Layer.provideMerge(NodeServices.layer));
 
 describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("BrowserUseService", () => {
-  it.effect("starts obu for one thread against the browser the setting names", () =>
+  it.effect("keeps the personal browser's port in obu's own config, beside the user's", () =>
     Effect.gen(function* () {
-      const { server, fs, path, executable, home } = yield* makeHarness();
-      const shared = { OBU_HOME: home, OBU_SESSION: session, OBU_NO_UPDATE_CHECK: "1" };
-
-      expect(yield* server("panel")).toEqual({
-        command: executable,
-        args: ["mcp", "--host", "127.0.0.1", "--port", "4567"],
-        env: {
-          ...shared,
-          OBU_LANE: "real",
-          OBU_ENDPOINT_PATH: "/k/secret",
-          OBU_HOST_NOTE: expect.stringContaining("Onicode's Browser panel"),
-        },
-      });
-      expect(yield* server("isolated")).toEqual({
-        command: executable,
-        args: ["mcp"],
-        env: {
-          ...shared,
-          CHROME_PATH: BRAVE,
-          OBU_LANE: "agent",
-          OBU_HOST_NOTE: expect.stringContaining("your own"),
-        },
-      });
-
-      // The personal browser's port lives in obu's own config, beside what the user set there.
+      const { data, fs, path, home } = yield* makeHarness();
       const realBrowser = path.join(home, "realbrowser.json");
-      expect(yield* server("personal")).toEqual({
-        command: executable,
-        args: ["mcp"],
-        env: { ...shared, OBU_LANE: "real" },
-      });
+      yield* data("personal");
       expect(yield* fs.exists(realBrowser)).toBe(false);
-      yield* server("personal", 9555);
+      yield* data("personal", 9555);
       expect(JSON.parse(yield* fs.readFileString(realBrowser))).toEqual({ port: 9555 });
       yield* fs.writeFileString(realBrowser, `{"mode":"attach","port":9555}`);
-      yield* server("personal", 9556);
+      yield* data("personal", 9556);
       expect(JSON.parse(yield* fs.readFileString(realBrowser))).toEqual({
         mode: "attach",
         port: 9556,
       });
-      yield* server("personal");
+      yield* data("personal");
       expect(JSON.parse(yield* fs.readFileString(realBrowser))).toEqual({ mode: "attach" });
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
@@ -225,8 +195,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("BrowserUseServ
     },
   ])("leaves obu's own browser choice alone with $name", ({ host }) =>
     Effect.gen(function* () {
-      const { server } = yield* makeHarness(undefined, host);
-      expect((yield* server("isolated")).env).not.toHaveProperty("CHROME_PATH");
+      const { data } = yield* makeHarness(undefined, host);
+      expect((yield* data("isolated")).spec.env).not.toHaveProperty("CHROME_PATH");
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 

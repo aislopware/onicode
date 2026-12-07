@@ -38,6 +38,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as TestProviderHost from "@onicode/provider-testing/TestProviderHost";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
+import { CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS } from "@onicode/provider-core/server/runtimeInstructions";
 import type { MuseItem, MuseSubscriptionUsage } from "./protocol.ts";
 import type { MuseSdkHost, MuseSdkHostOptions } from "./sdk.ts";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
@@ -398,7 +399,6 @@ describe("MuseAdapterV2", () => {
         authorizationHeader: "Bearer thread-scoped-test-token",
         browserToolsAvailable: true,
         computerMcpServer: { command: "cua-driver", args: ["mcp"], env: { CUA: "1" } },
-        browserMcpServer: { command: "obu", args: ["mcp"], env: {} },
       });
       for (const nativeId of [undefined, "saved-native-session"]) {
         const fake = yield* makeFakeMuse();
@@ -420,16 +420,32 @@ describe("MuseAdapterV2", () => {
               args: ["mcp"],
               env: { CUA: "1" },
             },
-            browser: {
-              transport: "stdio",
-              mode: "optional",
-              command: "obu",
-              args: ["mcp"],
-              env: {},
-            },
           },
         });
       }
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect("gives a thread its linking instructions as run_code ops", () =>
+    Effect.gen(function* () {
+      yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        environmentId: EnvironmentId.make("test-environment"),
+        threadId: THREAD_ID,
+        providerSessionId: "test-session",
+        providerInstanceId: INSTANCE_ID,
+        endpoint: "http://127.0.0.1:43210/mcp",
+        authorizationHeader: "Bearer thread-scoped-test-token",
+        browserToolsAvailable: true,
+      });
+      const fake = yield* makeFakeMuse();
+      fake.host.initializeResult.grantedCapabilities.push("sessionMcp");
+      const harness = yield* makeHarness(fake, INSTANCE_ID);
+      yield* startConversation(harness, fake);
+      const turnStart = fake.calls.find((call) => call.method === "turn/start");
+      assert.include(
+        JSON.stringify(turnStart?.params.input),
+        JSON.stringify(CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS).slice(1, -1),
+      );
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
@@ -1748,6 +1764,59 @@ describe("MuseAdapterV2", () => {
         .pipe(Effect.exit);
       assert.strictEqual(stopped._tag, "Failure");
       assert.isTrue(yield* harness.runtime.hasPendingBackgroundWork!);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect("sends memory notes and Onicode's instructions again after a compaction", () =>
+    Effect.gen(function* () {
+      yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        environmentId: EnvironmentId.make("test-environment"),
+        threadId: THREAD_ID,
+        providerSessionId: "test-session",
+        providerInstanceId: INSTANCE_ID,
+        endpoint: "http://127.0.0.1:43210/mcp",
+        authorizationHeader: "Bearer thread-scoped-test-token",
+        browserToolsAvailable: true,
+      });
+      const fake = yield* makeFakeMuse();
+      fake.host.initializeResult.grantedCapabilities.push("sessionMcp");
+      const harness = yield* makeHarness(fake);
+      const notes = [{ key: "memory:release-day", text: "Releases ship on Tuesdays" }];
+      const turn = Effect.fnUntraced(function* (ordinal: number, compacts = false) {
+        yield* harness.runtime.startTurn({
+          ...(yield* turnInput(harness.providerThread, ordinal)),
+          appContext: notes,
+        });
+        const call = yield* fake.takeCall("turn/start");
+        if (compacts) {
+          yield* fake.emit("item/completed", {
+            item: {
+              itemId: `auto-compact-${ordinal}`,
+              kind: "compaction",
+              revision: 1,
+              status: "completed",
+              turnId: call.commandId,
+              outcome: "compacted",
+            },
+          });
+        }
+        yield* fake.emit("turn/completed", { turnId: call.commandId, terminal: "completed" });
+        yield* harness.takeEvent("turn.terminal");
+        const input = JSON.stringify(call.params.input);
+        return [
+          input.includes("Releases ship on Tuesdays"),
+          input.includes("Ordinary coding needs no Onicode tools"),
+        ];
+      });
+
+      assert.deepStrictEqual(
+        [yield* turn(1), yield* turn(2, true), yield* turn(3)],
+        [
+          [true, true],
+          [false, false],
+          [true, true],
+        ],
+      );
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 

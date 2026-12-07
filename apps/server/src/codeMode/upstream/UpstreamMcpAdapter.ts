@@ -1,4 +1,6 @@
 import { type ImageRef, oniError, type OniError, type ThreadId } from "@onicode/contracts";
+import { mcpAppToolResourceUri } from "@onicode/shared/mcpApp";
+import { graphemeFloor } from "@onicode/shared/String";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -10,17 +12,18 @@ import type { McpClientError, McpSchema } from "effect/ai";
 
 import { McpSignInNotices } from "../../mcp/McpSignInNotices.ts";
 import type { ExecContext } from "../CodeModeContext.ts";
+import { CodeModeMcpApps } from "../CodeModeMcpApps.ts";
 import { CodeModeMedia } from "../CodeModeMedia.ts";
 import type { OpMeta, OpSpec } from "../CodeModeRegistry.ts";
 import { HubApprovalRegistry, unsupportedInputRequest } from "../HubApprovalRegistry.ts";
 import { HubExecControl } from "../HubExecControl.ts";
-import { HubPolicy } from "../HubPolicy.ts";
 import { UpstreamMcpPool } from "./UpstreamMcpPool.ts";
 import {
   parseUpstreamOp,
   RESOURCES_LIST,
   RESOURCES_READ,
   type ReadArgs,
+  upstreamListingError,
   upstreamOpMeta,
   upstreamOpMetas,
 } from "./upstreamOps.ts";
@@ -28,16 +31,17 @@ import {
 const ERROR_TEXT_MAX = 4_096;
 /** A server that answers every retry with another input request is broken, not slow. */
 const INPUT_ROUNDS_MAX = 16;
+/** Bounds the `ui://` read an app call adds to the script's call. */
+const MCP_APP_CAPTURE_TIMEOUT = "20 seconds";
 const decodeJsonText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 
-const textOf = (content: ReadonlyArray<McpSchema.ContentBlock>) =>
-  content
-    .flatMap((block) => (block.type === "text" ? [block.text] : []))
-    .join("\n")
-    .slice(0, ERROR_TEXT_MAX);
+const textOf = (content: ReadonlyArray<McpSchema.ContentBlock>) => {
+  const text = content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n");
+  return text.slice(0, graphemeFloor(text, ERROR_TEXT_MAX));
+};
 
 /** Scripts get JSON: bytes the schema decoded go back as the base64 the server sent. */
-const jsonNative = (value: unknown): unknown => {
+export const jsonNative = (value: unknown): unknown => {
   if (value instanceof Uint8Array) return Base64.encode(value);
   if (Array.isArray(value)) return value.map(jsonNative);
   if (typeof value === "object" && value !== null) {
@@ -60,6 +64,14 @@ export class UpstreamMcpAdapter extends Context.Service<
   {
     /** Synchronous: a long script keeps resolving its ops after the thread's list expires. */
     readonly op: (threadId: ThreadId, name: string) => OpSpec | undefined;
+    /**
+     * `op`, listing the server's tools first when its list lacks the name: servers connect on a
+     * script's first call, and a tool added since the last listing is found by one re-list.
+     */
+    readonly resolve: (
+      threadId: ThreadId,
+      name: string,
+    ) => Effect.Effect<OpSpec | undefined, OniError>;
     /** The thread's upstream ops, or one server's, from the last listings. */
     readonly ops: (threadId: ThreadId, server?: string) => ReadonlyArray<OpMeta>;
   }
@@ -70,10 +82,8 @@ const make = Effect.gen(function* () {
   const approvals = yield* Effect.serviceOption(HubApprovalRegistry);
   const hub = yield* Effect.serviceOption(HubExecControl);
   const notices = yield* Effect.serviceOption(McpSignInNotices);
-  const policy = yield* HubPolicy;
   const media = yield* CodeModeMedia;
-  // Best-effort cancels outlive the call that sent them, never the adapter.
-  const scope = yield* Effect.scope;
+  const mcpApps = yield* CodeModeMcpApps;
 
   const failure = (
     code: OniError["code"],
@@ -189,9 +199,44 @@ const make = Effect.gen(function* () {
     return { content };
   });
 
+  /** A tool that declares an MCP App (`_meta.ui.resourceUri`) puts its app on the script's item. */
+  const captureApp = (
+    ctx: ExecContext,
+    server: string,
+    tool: string,
+    args: unknown,
+    result: McpSchema.CallToolResult,
+  ): Effect.Effect<void> => {
+    if (Option.isNone(pool) || result.isError === true) return Effect.void;
+    const listed = pool.value.listed(ctx.threadId).get(server);
+    const resourceUri = mcpAppToolResourceUri(
+      listed?.tools.find((candidate) => candidate.name === tool)?._meta,
+    );
+    if (resourceUri === undefined) return Effect.void;
+    return pool.value.readResource(ctx.threadId, server, resourceUri).pipe(
+      Effect.timeout(MCP_APP_CAPTURE_TIMEOUT),
+      Effect.flatMap(({ contents }) =>
+        mcpApps.capture(ctx, {
+          server,
+          tool,
+          resourceUri,
+          contents: contents.map(jsonNative),
+          arguments: args,
+          result: jsonNative(result),
+        }),
+      ),
+      Effect.catch((cause) =>
+        Effect.logWarning("Failed to read an MCP app; the call keeps its plain result.", {
+          server,
+          resourceUri,
+          cause,
+        }),
+      ),
+    );
+  };
+
   const call = Effect.fnUntraced(function* (
     ctx: ExecContext,
-    spec: OpMeta,
     server: string,
     tool: string,
     args: unknown,
@@ -214,7 +259,11 @@ const make = Effect.gen(function* () {
           ...(requestState === undefined ? {} : { requestState }),
         })
         .pipe(Effect.result);
-      if (attempt._tag === "Success") return yield* mapResult(ctx, server, tool, attempt.success);
+      if (attempt._tag === "Success") {
+        const value = yield* mapResult(ctx, server, tool, attempt.success);
+        yield* captureApp(ctx, server, tool, args, attempt.success);
+        return value;
+      }
       const reason = attempt.failure.reason;
       if (reason._tag !== "InputRequiredError" || Option.isNone(approvals)) {
         return yield* failWith(ctx, server, tool, attempt.failure);
@@ -274,26 +323,6 @@ const make = Effect.gen(function* () {
         { discard: true },
       );
       yield* Option.isSome(hub) ? hub.value.waitingOnUser(ctx.execId, askAll) : askAll;
-      // §3.6 step 6: the user answered, but the op must still be allowed when it resumes.
-      const allowed = yield* policy.check(ctx, spec, args).pipe(Effect.result);
-      if (allowed._tag === "Failure") {
-        // The script gets the refusal now; the upstream hears the cancel when it answers.
-        yield* pool.value
-          .call({
-            threadId: ctx.threadId,
-            server,
-            tool,
-            args,
-            inputResponses: Object.fromEntries(
-              requests.map(([key]) => [key, { action: "cancel" }]),
-            ),
-            ...(reason.result.requestState === undefined
-              ? {}
-              : { requestState: reason.result.requestState }),
-          })
-          .pipe(Effect.ignore, Effect.forkIn(scope));
-        return yield* allowed.failure;
-      }
       inputResponses = answers;
       requestState = reason.result.requestState;
     }
@@ -348,11 +377,39 @@ const make = Effect.gen(function* () {
         run: (ctx, args) => readResource(ctx, server, (args as typeof ReadArgs.Type).uri),
       };
     }
-    return { ...meta, run: (ctx, args) => call(ctx, meta, server, tool, args) };
+    return { ...meta, run: (ctx, args) => call(ctx, server, tool, args) };
   };
+
+  const resolve = Effect.fn("UpstreamMcpAdapter.resolve")(function* (
+    threadId: ThreadId,
+    name: string,
+  ) {
+    const known = op(threadId, name);
+    const parsed = parseUpstreamOp(name);
+    if (known !== undefined || parsed === undefined || Option.isNone(pool)) return known;
+    const { server } = parsed;
+    if (!(yield* pool.value.serversForThread(threadId)).includes(server)) return undefined;
+    const list = (options?: { readonly refresh: true }) =>
+      pool.value.tools(threadId, server, options).pipe(
+        Effect.tapError((error) =>
+          error.reason._tag === "HttpError" && error.reason.status === 401 && Option.isSome(notices)
+            ? notices.value.announce(threadId, server)
+            : Effect.void,
+        ),
+        Effect.mapError((error) => upstreamListingError(server, error)),
+      );
+    const before = pool.value.listed(threadId).get(server)?.tools;
+    const tools = yield* list();
+    const listed = op(threadId, name);
+    // A cached list may predate the tool; a list fetched just now is current.
+    if (listed !== undefined || tools !== before) return listed;
+    yield* list({ refresh: true });
+    return op(threadId, name);
+  });
 
   return UpstreamMcpAdapter.of({
     op,
+    resolve,
     ops: (threadId, server) =>
       Option.isNone(pool) ? [] : upstreamOpMetas(pool.value.listed(threadId), server),
   });

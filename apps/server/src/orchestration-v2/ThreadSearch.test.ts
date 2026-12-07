@@ -413,6 +413,257 @@ it.layer(layerTest)("ThreadSearch", (it) => {
     }),
   );
 
+  it.effect("recalls archived and subagent threads beside indexed ones, never deleted ones", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const project = ProjectId.make("project:recall");
+      const other = ProjectId.make("project:recall-other");
+      yield* createProject(project);
+      yield* createProject(other);
+      const live = ThreadId.make("thread:recall-live");
+      const archived = ThreadId.make("thread:recall-archived");
+      const subagent = ThreadId.make("thread:recall-subagent");
+      const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
+        thread(live, project, { title: "Live" }),
+        message(live, "recall-live", "user", "Release cadence is weekly"),
+        thread(archived, project, { title: "Archived", archivedAt: at(5) }),
+        message(archived, "recall-archived-old", "user", "release notes", { minute: 1 }),
+        message(archived, "recall-archived", "assistant", "The release cadence moved to Tuesday", {
+          minute: 2,
+        }),
+        message(archived, "recall-archived-system", "system", "release cadence system"),
+        thread(subagent, project, { title: "Child", subagentOf: live }),
+        message(subagent, "recall-subagent", "assistant", "Checked the RELEASE cadence doc"),
+        thread(ThreadId.make("thread:recall-deleted"), project, { deletedAt: at(5) }),
+        message(
+          ThreadId.make("thread:recall-deleted"),
+          "recall-deleted",
+          "user",
+          "release cadence",
+        ),
+        thread(ThreadId.make("thread:recall-other"), other, { archivedAt: at(5) }),
+        message(ThreadId.make("thread:recall-other"), "recall-other", "user", "release cadence"),
+      ];
+      yield* Effect.forEach(events, projections.apply, { discard: true });
+
+      const hits = yield* search.recall({
+        query: "release cadence",
+        projectIds: [project],
+        limit: 10,
+      });
+      assert.deepEqual(
+        hits
+          .map((hit) => [hit.threadId, hit.title, hit.hidden, hit.snippet])
+          .toSorted(([left], [right]) => String(left).localeCompare(String(right))),
+        [
+          [archived, "Archived", true, "The release cadence moved to Tuesday"],
+          [live, "Live", false, "Release cadence is weekly"],
+          [subagent, "Child", true, "Checked the RELEASE cadence doc"],
+        ],
+      );
+      assert.deepEqual(yield* search.recall({ query: "x", projectIds: [project], limit: 10 }), []);
+      // An agent's descriptive query: no message holds every word, so threads holding the most
+      // of them come back, and one holding a single word does not.
+      assert.deepEqual(
+        (yield* search.recall({
+          query: "weekly release cadence policy decision",
+          projectIds: [project],
+          limit: 10,
+        })).map((hit) => hit.threadId),
+        [live, archived, subagent],
+      );
+      assert.deepEqual(
+        yield* search.recall({
+          query: '"release cadence policy"',
+          projectIds: [project],
+          limit: 10,
+        }),
+        [],
+      );
+      // Hidden threads fold case outside ASCII and accents as the index does.
+      const accented = ThreadId.make("thread:recall-accented");
+      yield* Effect.forEach(
+        [
+          thread(accented, project, { title: "Accented", archivedAt: at(5) }),
+          message(accented, "recall-accented", "user", "Überweisung im Café fehlgeschlagen"),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+      assert.deepEqual(
+        (yield* search.recall({ query: "überweisung cafe", projectIds: [project], limit: 10 })).map(
+          (hit) => [hit.threadId, hit.hidden],
+        ),
+        [[accented, true]],
+      );
+
+      const sql = yield* SqlClient.SqlClient;
+      const recalled = () =>
+        search
+          .recall({ query: "release cadence", projectIds: [project], limit: 10 })
+          .pipe(Effect.map((found) => found.some((hit) => hit.threadId === subagent)));
+      const addNewer = (from: number, to: number) => sql`
+        WITH RECURSIVE n(i) AS (SELECT ${from} UNION ALL SELECT i + 1 FROM n WHERE i < ${to})
+        INSERT INTO orchestration_v2_projection_messages
+          (message_id, thread_id, role, streaming, created_at, updated_at, payload_json)
+        SELECT 'recall-subagent-newer-' || i, ${subagent}, 'assistant', 0,
+          ${DateTime.formatIso(at(9))}, ${DateTime.formatIso(at(9))}, json_object('text', 'unrelated')
+        FROM n
+      `;
+      yield* addNewer(1, 49);
+      assert.isTrue(yield* recalled());
+      yield* addNewer(50, 50);
+      assert.isFalse(yield* recalled());
+    }),
+  );
+
+  it.effect(
+    "recalls the old answer to a question that recent threads share common words with",
+    () =>
+      Effect.gen(function* () {
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const search = yield* ThreadSearch.ThreadSearch;
+        const sql = yield* SqlClient.SqlClient;
+        const project = ProjectId.make("project:recall-question");
+        yield* createProject(project);
+        const answer = ThreadId.make("thread:recall-answer");
+        const crash = ThreadId.make("thread:recall-crash");
+        const busy = ThreadId.make("thread:recall-busy");
+        const asking = ThreadId.make("thread:recall-asking");
+        const askingChild = ThreadId.make("thread:recall-asking-child");
+        const askingSibling = ThreadId.make("thread:recall-asking-sibling");
+        const question =
+          "What did we decide about the retry policy for outgoing Brightbank webhook deliveries?";
+        yield* Effect.forEach(
+          [
+            // Only the title names the webhooks.
+            thread(answer, project, { title: "Outgoing webhooks to Brightbank" }),
+            message(
+              answer,
+              "recall-answer",
+              "assistant",
+              "Brightbank deliveries retry 5 times with exponential backoff, decided with Minh.",
+              { minute: 1 },
+            ),
+            thread(crash, project, { title: "Worker crash" }),
+            message(crash, "recall-crash", "assistant", "The Brightbank retry worker crashed.", {
+              minute: 2,
+            }),
+            ...Array.from({ length: 40 }, (_, index) => {
+              const chatter = ThreadId.make(`thread:recall-chatter-${index}`);
+              return [
+                thread(chatter, project),
+                message(
+                  chatter,
+                  `recall-chatter-${index}`,
+                  "user",
+                  "What did we decide about the release notes for the dashboard?",
+                  { minute: 10 + index },
+                ),
+              ];
+            }).flat(),
+            thread(busy, project, { title: "Busy" }),
+            thread(asking, project),
+            message(asking, "recall-asking", "user", question, { minute: 55 }),
+            thread(askingChild, project, { subagentOf: asking }),
+            message(askingChild, "recall-asking-child", "user", `Find out: ${question}`, {
+              minute: 56,
+            }),
+            thread(askingSibling, project, { subagentOf: asking }),
+            message(askingSibling, "recall-asking-sibling", "user", `Also check: ${question}`, {
+              minute: 57,
+            }),
+          ],
+          projections.apply,
+          { discard: true },
+        );
+        const recalled = (query: string, callerThreadId?: ThreadId) =>
+          search
+            .recall({ query, projectIds: [project], limit: 5, callerThreadId })
+            .pipe(Effect.map((hits) => hits.map((hit) => hit.threadId)));
+        assert.deepEqual(yield* recalled(question), [
+          askingSibling,
+          askingChild,
+          asking,
+          answer,
+          crash,
+        ]);
+        // The asking thread and its subagents restate the question; they are not past answers,
+        // whichever of them asks.
+        assert.deepEqual(yield* recalled(question, asking), [answer, crash]);
+        assert.deepEqual(yield* recalled(question, askingChild), [answer, crash]);
+        // At real size the project's own words are common, and the rarest words are ones no past
+        // message holds: an inflection, or a word only the asking thread used.
+        yield* sql`
+          WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000)
+          INSERT INTO orchestration_v2_projection_messages
+            (message_id, thread_id, role, streaming, created_at, updated_at, payload_json)
+          SELECT 'recall-busy-' || i, ${busy}, 'assistant', 0,
+            ${DateTime.formatIso(at(58))}, ${DateTime.formatIso(at(58))},
+            json_object('text', 'Brightbank webhook log ' || i)
+          FROM n
+        `;
+        assert.deepEqual(yield* recalled("Brightbank webhook retries", asking), [
+          answer,
+          crash,
+          busy,
+        ]);
+        // The title's webhooks put the answer above the newer crash.
+        assert.deepEqual(yield* recalled("Brightbank webhook retry policy", asking), [
+          answer,
+          crash,
+          busy,
+        ]);
+      }),
+  );
+
+  it.effect("recalls an archived thread past a chatty subagent, webhook tokens withheld", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const sql = yield* SqlClient.SqlClient;
+      const project = ProjectId.make("project:recall-hidden");
+      yield* createProject(project);
+      const parent = ThreadId.make("thread:recall-hidden-parent");
+      const chatty = ThreadId.make("thread:recall-chatty");
+      const archived = ThreadId.make("thread:recall-payouts");
+      yield* Effect.forEach(
+        [
+          thread(parent, project),
+          thread(chatty, project, { subagentOf: parent }),
+          thread(archived, project, { archivedAt: at(5) }),
+          message(
+            archived,
+            "recall-payouts",
+            "assistant",
+            `Duplicate payouts came from the retry worker: https://oni.example/api/hooks/task-1/${"a".repeat(43)}`,
+          ),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+      yield* sql`
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 45)
+        INSERT INTO orchestration_v2_projection_messages
+          (message_id, thread_id, role, streaming, created_at, updated_at, payload_json)
+        SELECT 'recall-chatty-' || i, ${chatty}, 'assistant', 0,
+          ${DateTime.formatIso(at(9))}, ${DateTime.formatIso(at(9))},
+          json_object('text', 'Checked payouts batch ' || i)
+        FROM n
+      `;
+      const hits = yield* search.recall({ query: "payouts", projectIds: [project], limit: 10 });
+      assert.deepEqual(
+        hits.map((hit) => hit.threadId),
+        [chatty, archived],
+      );
+      assert.equal(
+        hits[1]?.snippet,
+        "Duplicate payouts came from the retry worker: https://oni.example/api/hooks/task-1/[withheld]",
+      );
+    }),
+  );
+
   it.effect("matches the readable text of quotes and their comments", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;

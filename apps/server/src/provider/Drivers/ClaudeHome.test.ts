@@ -125,6 +125,8 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
           yield* mergeClaudeProcessEnvironment({ homePath, enabled: true }, undefined, host),
         ).toEqual({
           CLAUDE_CODE_ENTRYPOINT: "onicode",
+          CLAUDE_CODE_AUTO_COMPACT_WINDOW: "400000",
+          CLAUDE_CODE_DISABLE_ARTIFACT: "1",
           KEEP: "1",
         });
         expect(
@@ -165,8 +167,52 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
         PATH: "/opt/bin:/bin",
         SSL_CERT_FILE: "/etc/ca.pem",
         CLAUDE_CODE_ENTRYPOINT: "onicode",
+        CLAUDE_CODE_AUTO_COMPACT_WINDOW: "400000",
+        CLAUDE_CODE_DISABLE_ARTIFACT: "1",
         CLAUDE_CONFIG_DIR: yield* resolveClaudeHomePath(config),
       });
     }),
+  );
+
+  it.effect(
+    "keeps the SDK's entrypoint for API credentials, and Onicode's defaults yield to the user's",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const homePath = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-claude-home-" });
+        const settingsPath = path.join(homePath, "settings.json");
+        const merged = (host: NodeJS.ProcessEnv, settings: unknown = {}) =>
+          fileSystem.writeFileString(settingsPath, JSON.stringify(settings)).pipe(
+            Effect.andThen(
+              mergeClaudeProcessEnvironment({ homePath, enabled: true }, undefined, host),
+            ),
+            Effect.map((environment) => ({ ...environment })),
+          );
+        const sdkDefault = (host: NodeJS.ProcessEnv, settings?: unknown) =>
+          merged(host, settings).pipe(
+            Effect.map((environment) => environment.CLAUDE_CODE_ENTRYPOINT),
+          );
+
+        expect(yield* sdkDefault({ ANTHROPIC_API_KEY: "sk-test" })).toBeUndefined();
+        expect(yield* sdkDefault({ ANTHROPIC_AUTH_TOKEN: "token" })).toBeUndefined();
+        expect(yield* sdkDefault({}, { apiKeyHelper: "~/bin/key" })).toBeUndefined();
+        expect(
+          yield* sdkDefault({}, { env: { ANTHROPIC_BASE_URL: "https://proxy.example/v1" } }),
+        ).toBeUndefined();
+        expect(yield* sdkDefault({ ANTHROPIC_BASE_URL: "https://api.anthropic.com" })).toBe(
+          "onicode",
+        );
+        expect(yield* merged({ ANTHROPIC_API_KEY: "sk-test" })).toEqual({
+          ANTHROPIC_API_KEY: "sk-test",
+        });
+
+        expect(
+          yield* merged({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: "300000" }, { enableArtifact: true }),
+        ).toEqual({ CLAUDE_CODE_ENTRYPOINT: "onicode", CLAUDE_CODE_AUTO_COMPACT_WINDOW: "300000" });
+        expect(
+          yield* merged({}, { autoCompactWindow: 250000, env: { CLAUDE_CODE_ARTIFACT: "1" } }),
+        ).toEqual({ CLAUDE_CODE_ENTRYPOINT: "onicode" });
+      }),
   );
 });

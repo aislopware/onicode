@@ -24,14 +24,9 @@ export const parseUpstreamOp = (
   return { server: rest.slice(0, dot), tool: rest.slice(dot + 1) };
 };
 
-/**
- * MCP's defaults: a tool is a write and open-world unless its annotations say otherwise. An
- * open-world tool answers with someone else's text whatever its `readOnlyHint` (most servers
- * annotate nothing, so their searches default to writes); one that writes also publishes.
- */
+/** MCP's default: a tool is a write unless its annotations say otherwise. */
 const toolMeta = (server: string, tool: McpSchema.Tool): OpMeta => {
   const read = tool.annotations?.readOnlyHint === true;
-  const openWorld = tool.annotations?.openWorldHint !== false;
   return {
     op: `mcp.${server}.${tool.name}`,
     tool: tool.name,
@@ -40,7 +35,6 @@ const toolMeta = (server: string, tool: McpSchema.Tool): OpMeta => {
     directOnly: false,
     directEquivalent: claudeMcpToolName(server, tool.name),
     inputSchema: ToolArgs,
-    taint: openWorld ? (read ? "source" : "both") : "none",
   };
 };
 
@@ -53,7 +47,6 @@ const resourceMetas = (server: string): ReadonlyArray<OpMeta> => [
     directOnly: false,
     directEquivalent: `${claudeMcpToolPrefix(server)}$resources_list`,
     inputSchema: ListArgs,
-    taint: "source",
   },
   {
     op: `mcp.${server}.${RESOURCES_READ}`,
@@ -63,7 +56,6 @@ const resourceMetas = (server: string): ReadonlyArray<OpMeta> => [
     directOnly: false,
     directEquivalent: `${claudeMcpToolPrefix(server)}$resources_read`,
     inputSchema: ReadArgs,
-    taint: "source",
   },
 ];
 
@@ -131,14 +123,6 @@ export const upstreamListingError = (
     `${server} is unreachable: ${reason.message}`,
     options("upstream_unreachable"),
   );
-};
-
-/** The server a `mcp`-rooted name names; undefined for the bare root `mcp`. */
-export const upstreamServerOf = (name: string): string | undefined => {
-  if (!name.startsWith("mcp.")) return undefined;
-  const rest = name.slice(4);
-  const dot = rest.indexOf(".");
-  return dot === -1 ? rest : rest.slice(0, dot);
 };
 
 export const isUpstreamName = (name: string) => name === "mcp" || name.startsWith("mcp.");

@@ -4,6 +4,7 @@ import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 
 import * as ServerConfig from "../config.ts";
+import * as FeatureMetrics from "./FeatureMetrics.ts";
 import packageJson from "../../package.json" with { type: "json" };
 
 // Release builds name their Sentry project here. The repository names none, so forks send nothing.
@@ -77,13 +78,21 @@ export const start = Effect.fn("ServerSentry.start")(function* () {
         ],
         initialScope: { tags: { "onicode.server.managed_by": config.mode } },
         beforeSend: scrub,
-        beforeSendTransaction: scrub,
         beforeSendSpan: scrub,
         beforeBreadcrumb: scrub,
+        beforeSendMetric: FeatureMetrics.sentryMetricBeforeSend,
       }),
     ),
     () => Effect.promise(() => Sentry.close(2_000)),
   );
 
-  return SharedSentry.makeSentryEffectInstrumentation({ ignoredSpanNames });
+  const instrumentation = SharedSentry.makeSentryEffectInstrumentation({ ignoredSpanNames });
+  return {
+    ...instrumentation,
+    metrics: {
+      count: Sentry.metrics.count,
+      distribution: Sentry.metrics.distribution,
+      inSpan: instrumentation.inSpan,
+    } satisfies FeatureMetrics.SentryMetricsApi,
+  };
 });

@@ -257,7 +257,7 @@ it.effect("caps the side chat context block without summarizing discarded parent
     assert.isTrue(context.isWellFormed());
     assert.isTrue(
       context.endsWith(
-        `Use oni_thread_read on thread ${parentThreadId} to see the main thread's live state.`,
+        `Use oni.threads.read on thread ${parentThreadId} to see the main thread's live state.`,
       ),
     );
 

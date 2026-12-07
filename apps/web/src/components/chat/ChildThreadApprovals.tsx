@@ -1,8 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@onicode/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  AuthProvidersManageScope,
+  type ScopedThreadRef,
+} from "@onicode/contracts";
 import type { ChildThreadApproval } from "@onicode/client-runtime/state/thread-requests";
 import {
-  approvalOptions,
   CODE_MODE_APPROVAL_QUESTION,
   fullAccessOverrideExplanation,
   PUSH_HOOKS_APPROVAL_QUESTION,
@@ -19,10 +22,16 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { ApprovalText } from "./ApprovalText";
 import { CodeModeApprovalDetails } from "./CodeModeApprovalDetails";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
+import { InstructionsProposalDetails } from "./InstructionsProposalDetails";
+import { instructionsProposalQuestion } from "./instructionsProposalCopy";
 import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
 
 function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
   const canRespond = useEnvironmentScope(entry.thread.environmentId, AuthOrchestrationOperateScope);
+  const canManageProviders = useEnvironmentScope(
+    entry.thread.environmentId,
+    AuthProvidersManageScope,
+  );
   const respond = useAtomCommand(threadEnvironment.respondToApproval, { reportFailure: false });
   const gt = useGT();
   const messages = useMessages();
@@ -39,11 +48,17 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
           Approval needed from <Var>{entry.title}</Var>
         </T>
       </p>
-      {approval.codeMode ? (
+      {approval.instructionsProposal ? (
+        <>
+          <p className="mb-1">
+            {messages(instructionsProposalQuestion(approval.instructionsProposal))}
+          </p>
+          <InstructionsProposalDetails card={approval.instructionsProposal} />
+        </>
+      ) : approval.codeMode ? (
         <>
           <p className="mb-1">{messages(CODE_MODE_APPROVAL_QUESTION)}</p>
           <CodeModeApprovalDetails card={approval.codeMode} />
-          {approval.pushHooksByCwd ? <PushHooksApprovalDetails approval={approval} /> : null}
         </>
       ) : approval.pushHooks || approval.pushHooksByCwd ? (
         <>
@@ -71,7 +86,8 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
           isResponding={responding}
           canRespond={approval.responseCapability === "live"}
           disabled={!canRespond}
-          options={approvalOptions(approval, messages)}
+          canManageProviders={canManageProviders}
+          options={approval.options}
           onRespondToApproval={async (requestId, decision) => {
             if (!canRespond || responding) return;
             setResponding(true);

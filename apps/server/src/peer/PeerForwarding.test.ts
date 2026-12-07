@@ -884,6 +884,12 @@ it.effect.each([
     retry: PeerForwarding.readOrRetryWithoutAcknowledge,
     without: { threadId: "thread:box", limit: 20 },
   },
+  {
+    tool: "oni_thread_import",
+    argument: "toolOverrides",
+    retry: PeerForwarding.importOrRetryWithoutToolOverrides,
+    without: { projectId: "project:box", title: "Flaky login test", messages: [] },
+  },
 ])("$tool goes without $argument when the peer refuses it", ({ tool, argument, retry, without }) =>
   Effect.gen(function* () {
     const sent: Array<unknown> = [];

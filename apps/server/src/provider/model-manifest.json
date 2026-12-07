@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-02T21:00:00Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "compatibility": [
     {
       "driver": "codex",
@@ -196,12 +196,12 @@
                   },
                   {
                     "id": "medium",
-                    "label": "Medium",
-                    "isDefault": true
+                    "label": "Medium"
                   },
                   {
                     "id": "high",
-                    "label": "High"
+                    "label": "High",
+                    "isDefault": true
                   },
                   {
                     "id": "xhigh",
@@ -302,8 +302,8 @@
                 "type": "select",
                 "options": [
                   { "id": "low", "label": "Low" },
-                  { "id": "medium", "label": "Medium", "isDefault": true },
-                  { "id": "high", "label": "High" },
+                  { "id": "medium", "label": "Medium" },
+                  { "id": "high", "label": "High", "isDefault": true },
                   { "id": "xhigh", "label": "Extra High" },
                   { "id": "max", "label": "Max" },
                   {

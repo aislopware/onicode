@@ -20,7 +20,7 @@ import { TestClock } from "effect/testing";
 
 import type * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import { makeCells } from "./CodeModeContext.ts";
+import { makeCells, ScriptCallAbort } from "./CodeModeContext.ts";
 import * as HubApprovalRegistry from "./HubApprovalRegistry.ts";
 import {
   HubExecControl,
@@ -135,6 +135,61 @@ describe("HubApprovalRegistry", () => {
     ),
   );
 
+  it.effect(
+    "a tier-2 script card carries the script, answers once, closes on interrupt and expires",
+    () =>
+      withRegistry(
+        (cards) =>
+          Effect.gen(function* () {
+            const execId = ExecId.make("exec:script");
+            const card = {
+              prompt: "Run a script that may call 1 Onicode tool:\n- oni.threads.send (write, ask)",
+              codeMode: { script: "await oni.threads.send({})", manifest: [] },
+              pushHooksByCwd: {
+                "/repo": { branch: "main", files: [".husky/pre-push"], commands: [] },
+              },
+              extraOptions: [
+                { decision: "acceptForSession" as const, label: "Allow linear in this thread" },
+              ],
+            };
+            const askScript = HubApprovalRegistry.HubApprovalRegistry.use((registry) =>
+              registry.askScript({ execId, threadId, runId, card, timeout: "60 minutes" }),
+            );
+            const answered = yield* askScript.pipe(Effect.forkChild);
+            const shown = yield* Queue.take(cards);
+            assert.strictEqual(shown.requestId, `runtime-request:hub-exec:${execId}:script`);
+            assert.deepEqual(
+              [shown.prompt, shown.codeMode, shown.pushHooksByCwd],
+              [card.prompt, card.codeMode, card.pushHooksByCwd],
+            );
+            assert.deepEqual(
+              shown.options.map((option) => option.decision),
+              ["cancel", "decline", "accept", "acceptForSession"],
+            );
+            assert.isTrue(yield* respond(shown.requestId, "accept"));
+            assert.strictEqual(yield* Fiber.join(answered), "accept");
+
+            // No exec runs yet, so the call's own interruption closes its card.
+            const abandoned = yield* askScript.pipe(Effect.forkChild);
+            const open = yield* Queue.take(cards);
+            yield* Fiber.interrupt(abandoned);
+            const closed = yield* Queue.take(cards);
+            assert.deepEqual([closed.requestId, closed.status], [open.requestId, "cancelled"]);
+            assert.isFalse(yield* respond(open.requestId, "accept"));
+
+            // Nobody answers: the card expires like Onicode's other cards, and nothing runs.
+            const unanswered = yield* askScript.pipe(Effect.forkChild);
+            const waiting = yield* Queue.take(cards);
+            yield* TestClock.adjust("60 minutes");
+            assert.strictEqual(yield* Fiber.join(unanswered), "expired");
+            const expired = yield* Queue.take(cards);
+            assert.deepEqual([expired.requestId, expired.status], [waiting.requestId, "expired"]);
+            assert.isFalse(yield* respond(waiting.requestId, "accept"));
+          }),
+        { hub: true },
+      ),
+  );
+
   it.effect("approving a form answers the consent it can fill; cancel cancels", () =>
     withRegistry((cards) =>
       Effect.gen(function* () {
@@ -243,6 +298,109 @@ describe("HubApprovalRegistry", () => {
           const closed = yield* Queue.take(cards);
           assert.deepEqual([closed.requestId, closed.status], [card.requestId, "cancelled"]);
         }),
+      { hub: false },
+    ),
+  );
+
+  it.effect("a call the script aborted closes its own card; the script runs on", () =>
+    withRegistry((cards) =>
+      Effect.gen(function* () {
+        const abort = { aborted: false };
+        const asking = yield* ask(ExecId.make("exec:aborted")).pipe(
+          Effect.provideService(ScriptCallAbort, abort),
+          Effect.forkChild,
+        );
+        const card = yield* Queue.take(cards);
+        abort.aborted = true;
+        yield* Fiber.interrupt(asking);
+        const closed = yield* Queue.take(cards);
+        assert.deepEqual([closed.requestId, closed.status], [card.requestId, "cancelled"]);
+        assert.isFalse(yield* respond(card.requestId, "accept"));
+      }),
+    ),
+  );
+
+  it.effect.each([
+    { case: "an approval", answer: "accept", expected: "accept", status: "pending" },
+    { case: "a decline", answer: "decline", expected: "decline", status: "pending" },
+    { case: "no answer in time", answer: undefined, expected: "cancel", status: "expired" },
+  ] as const)("a confirmation card resolves on $case", (testCase) =>
+    withRegistry(
+      (cards) =>
+        Effect.gen(function* () {
+          const registry = yield* HubApprovalRegistry.HubApprovalRegistry;
+          const question = {
+            threadId,
+            runId,
+            key: "instructions:one",
+            appName: "Onicode",
+            prompt: "Change your instructions?",
+            instructionsProposal: {
+              scope: "environment",
+              patch: "@@ -0,0 +1,1 @@\n+Use pnpm.",
+              addedLines: 1,
+              removedLines: 0,
+            },
+            timeout: "1 hour",
+          } as const;
+          const asking = yield* registry.confirm(question).pipe(Effect.forkChild);
+          const card = yield* Queue.take(cards);
+          // A retry of the same question waits on the open card instead of replacing it.
+          const retry = yield* registry
+            .confirm(question)
+            .pipe(Effect.forkChild({ startImmediately: true }));
+          assert.strictEqual(card.execId, "onicode-card:instructions:one");
+          assert.strictEqual(card.instructionsProposal?.patch, "@@ -0,0 +1,1 @@\n+Use pnpm.");
+          assert.deepEqual(
+            card.options.map((option) => option.decision),
+            ["decline", "accept"],
+          );
+          if (testCase.answer === undefined) yield* TestClock.adjust("1 hour");
+          else assert.isTrue(yield* respond(card.requestId, testCase.answer));
+          assert.strictEqual(yield* Fiber.join(asking), testCase.expected);
+          assert.strictEqual(yield* Fiber.join(retry), testCase.expected);
+          if (testCase.answer === undefined) {
+            const closed = yield* Queue.take(cards);
+            assert.deepEqual([closed.requestId, closed.status], [card.requestId, "expired"]);
+          }
+          assert.isFalse(yield* respond(card.requestId, "accept"));
+          if (testCase.answer === "accept") {
+            // An approval its asker could not apply closes the same card as expired.
+            yield* registry.withdrawApproval(question);
+            assert.deepInclude(yield* Queue.take(cards), {
+              requestId: card.requestId,
+              nodeId: card.nodeId,
+              turnItemId: card.turnItemId,
+              status: "expired",
+              withdrawsApproval: true,
+            });
+          }
+        }),
+      { hub: false },
+    ),
+  );
+
+  it.effect("an interrupted confirmation closes its card", () =>
+    withRegistry(
+      (cards) =>
+        HubApprovalRegistry.HubApprovalRegistry.use((registry) =>
+          Effect.gen(function* () {
+            const asking = yield* registry
+              .confirm({
+                threadId,
+                runId,
+                key: "instructions:gone",
+                appName: "Onicode",
+                prompt: "Change your instructions?",
+                timeout: "1 hour",
+              })
+              .pipe(Effect.forkChild);
+            const card = yield* Queue.take(cards);
+            yield* Fiber.interrupt(asking);
+            const closed = yield* Queue.take(cards);
+            assert.deepEqual([closed.requestId, closed.status], [card.requestId, "cancelled"]);
+          }),
+        ),
       { hub: false },
     ),
   );

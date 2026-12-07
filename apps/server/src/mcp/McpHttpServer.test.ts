@@ -15,6 +15,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   ProviderInteractionMode,
+  RUN_CODE_META_KEY,
   RuntimeMode,
   ThreadId,
 } from "@onicode/contracts";
@@ -71,9 +72,10 @@ import * as CodeModeDocs from "../codeMode/CodeModeDocs.ts";
 import * as HubExecControl from "../codeMode/HubExecControl.ts";
 import * as CodeModeService from "../codeMode/CodeModeService.ts";
 import * as CodeModeLayer from "../codeMode/codeModeLayer.ts";
-import { permissiveHubPolicyLayer, testExecContext } from "../codeMode/codeModeTestkit.ts";
+import { testExecContext } from "../codeMode/codeModeTestkit.ts";
 import * as OniAttachments from "../codeMode/OniAttachments.ts";
 import { resolveAttachmentPathById } from "../attachmentStore.ts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
@@ -1766,11 +1768,7 @@ it.effect("a file oni.attachments.stage staged is the calling thread's own pendi
       // One build, as server.ts builds McpHttpServer.layer beside code mode's layers.
       const serverLayer = Layer.mergeAll(
         McpHttpServer.layerMcpTransport(McpHttpServer.layerAttachmentToolkit),
-        capture.pipe(
-          Layer.provide(
-            CodeModeLayer.layerOniAttachments.pipe(Layer.provide(permissiveHubPolicyLayer)),
-          ),
-        ),
+        capture.pipe(Layer.provide(CodeModeLayer.layerOniAttachments)),
       ).pipe(
         Layer.provide(ServerSettings.layerTest()),
         Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
@@ -1793,7 +1791,7 @@ it.effect("a file oni.attachments.stage staged is the calling thread's own pendi
       );
       const { stage, attachmentsDir } = yield* Deferred.await(captured);
       const staged = yield* stage(
-        { ...testExecContext("return 1;", { cwd: root }), threadId, scope },
+        { ...testExecContext({ cwd: root }), threadId, scope },
         // The permissive policy takes paths as given.
         { path: `${root}/notes.md` },
       );
@@ -2268,7 +2266,7 @@ it.effect(
         const reads = McpToolAccess.reads(() => Effect.succeed({ ok: true }));
         const marks: Array<readonly [string, string]> = [];
         const serverLayer = McpHttpServer.layerMcpTransport(
-          // Built after layerToolSearch, so these register after the call gate exists.
+          // Built after the scope gate, so these register behind it.
           McpHttpServer.toolkitRegistration(
             ThreadRulesToolkit,
             McpToolAccess.toLayer(ThreadRulesToolkit, {
@@ -2282,7 +2280,7 @@ it.effect(
               task_status: reads,
               oni_background_wait: reads,
             }),
-          ).pipe(Layer.provideMerge(McpHttpServer.layerToolSearch)),
+          ).pipe(Layer.provideMerge(McpHttpServer.layerToolVisibility)),
         ).pipe(
           Layer.provide(ServerSettings.layerTest()),
           Layer.provide(
@@ -2429,8 +2427,18 @@ it.effect(
         );
         expect(yield* codeMode.call("device_open")).toMatchObject(refused("device_open"));
         // A session-route client never lists a withheld tool, and naming it anyway is refused.
+        // Nothing is deferred behind a search tool either: the list is the thread's tools.
         const claude = yield* session("claudeDriver", false);
-        expect(yield* claude.listed).not.toContain("preview_snapshot");
+        expect(namesOf(yield* claude.listed)).toEqual([
+          "device_open",
+          "forge_tool",
+          "oni_background_wait",
+          "oni_thread_organize",
+          "plain_tool",
+          "task_status",
+          "wait_tool",
+          "watch_tool",
+        ]);
         expect(yield* claude.call("preview_snapshot")).toMatchObject(refused("preview_snapshot"));
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
@@ -2680,351 +2688,13 @@ it.effect(
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect("lists optional tools to a deferring client only after tool_search loads them", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const scopeFor = (token: string): McpInvocationContext.McpThreadInvocationScope => ({
-        environmentId,
-        requestNamespace: token,
-        thread: {
-          threadId: ThreadId.make(`thread-${token}`),
-          providerSessionId: token,
-          providerInstanceId: ProviderInstanceId.make("copilot"),
-        },
-        client: undefined,
-        capabilities: new Set(["orchestration", "device"]),
-        issuedAt: 1,
-      });
-      const scopes = new Map([
-        ["deferringToken", scopeFor("deferringToken")],
-        ["proxyToken", scopeFor("proxyToken")],
-        ["otherToken", scopeFor("otherToken")],
-        [
-          "drivingToken",
-          {
-            ...scopeFor("drivingToken"),
-            capabilities: new Set(["orchestration", "preview", "preview-driver"] as const),
-          },
-        ],
-      ]);
-      const tool = (name: string, description: string) =>
-        Tool.make(name, {
-          description,
-          parameters: Schema.Struct({ url: Schema.optional(Schema.String) }),
-          success: Schema.Struct({ ok: Schema.Boolean }),
-          failure: OrchestratorMcpFailure,
-          failureMode: "return",
-        });
-      const disabledTool = Tool.make("disabled_secret", {
-        description: "Hidden browser tool.",
-        success: Schema.Struct({ ok: Schema.Boolean }),
-        failure: OrchestratorMcpFailure,
-        failureMode: "return",
-      }).annotate(McpSchema.EnabledWhen, () => false);
-      const oversizedTool = Tool.make("oversized_budget_tool", {
-        description: "Budget boundary test tool with a giant schema.",
-        parameters: Schema.Struct({
-          payload: Schema.String.annotate({ description: "x".repeat(8_500) }),
-        }),
-        success: Schema.Struct({ ok: Schema.Boolean }),
-        failure: OrchestratorMcpFailure,
-        failureMode: "return",
-      });
-      const smallBudgetTool = Tool.make("small_budget_tool", {
-        description: "Budget boundary test tool with a small schema.",
-        parameters: Schema.Struct({ flag: Schema.optional(Schema.Boolean) }),
-        success: Schema.Struct({ ok: Schema.Boolean }),
-        failure: OrchestratorMcpFailure,
-        failureMode: "return",
-      });
-      const OptionalToolkit = Toolkit.make(
-        tool("delegate_task", "Delegates a task."),
-        tool("preview_open", "Opens a browser preview."),
-        tool("preview_snapshot", "Reads a page."),
-        tool("schedule_task", "Schedules a task."),
-        tool("environment_links", "Lists linked environments.").annotate(
-          McpSchema.EnabledWhen,
-          McpInvocationContext.hiddenWhileLinksOff,
-        ),
-        oversizedTool,
-        smallBudgetTool,
-        disabledTool,
-      );
-      const reads = McpToolAccess.reads(() => Effect.succeed({ ok: true }));
-      const pngBytes = new Uint8Array([
-        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1,
-      ]);
-      const serverLayer = McpHttpServer.layerMcpTransport(
-        Layer.mergeAll(
-          McpHttpServer.toolkitRegistration(
-            OptionalToolkit,
-            McpToolAccess.toLayer(OptionalToolkit, {
-              delegate_task: reads,
-              preview_open: reads,
-              preview_snapshot: reads,
-              schedule_task: reads,
-              environment_links: reads,
-              oversized_budget_tool: reads,
-              small_budget_tool: reads,
-              disabled_secret: reads,
-            }),
-          ),
-          McpHttpServer.layerDeviceToolkit,
-          McpHttpServer.layerToolSearch,
-        ),
-      ).pipe(
-        Layer.provide(ServerSettings.layerTest()),
-        Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
-        Layer.provide(HubExecControl.layer),
-        Layer.provide(
-          Layer.mock(DeviceService.DeviceService)({
-            locateSession: () => Effect.succeedNone,
-            sessionsForThread: (tid) =>
-              Effect.succeed([
-                {
-                  threadId: tid,
-                  hostId: "local",
-                  deviceId: DeviceId.make("phone"),
-                  platform: "ios",
-                  openedAt: "2026-10-23T00:00:00Z",
-                },
-              ]),
-            screenshot: () =>
-              Effect.succeed({
-                device: {
-                  hostId: "local",
-                  id: DeviceId.make("phone"),
-                  platform: "ios" as const,
-                  name: "iPhone",
-                  version: "18.0",
-                  booted: true,
-                  physical: false,
-                },
-                png: pngBytes,
-              }),
-          }),
-        ),
-        Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
-        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "oni-mcp-proxy-test-" })),
-        Layer.provide(
-          Layer.mock(McpSessionRegistry.McpSessionRegistry)({
-            resolve: (token) => Effect.succeed(scopes.get(token)),
-          }),
-        ),
-      );
-      yield* HttpRouter.serve(serverLayer, { disableListenLog: true, disableLogger: true }).pipe(
-        Layer.build,
-      );
-      const httpClient = yield* HttpClient.HttpClient;
-      const session = (token: string, exposure?: "deferred" | "deferred-proxy") =>
-        Effect.gen(function* () {
-          const headers = {
-            accept: "application/json, text/event-stream",
-            authorization: `Bearer ${token}`,
-            ...(exposure === undefined ? {} : { "oni-tool-exposure": exposure }),
-          };
-          const initialize = yield* httpClient.post("/mcp", {
-            headers,
-            body: HttpBody.text(
-              `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"1.0.0"}}}`,
-              "application/json",
-            ),
-          });
-          const rpcRaw = (method: string, params: object) =>
-            httpClient
-              .post("/mcp", {
-                headers: {
-                  ...headers,
-                  "mcp-session-id": initialize.headers["mcp-session-id"]!,
-                  "mcp-protocol-version": "2025-06-18",
-                },
-                body: HttpBody.text(
-                  JSON.stringify({ jsonrpc: "2.0", id: 2, method, params }),
-                  "application/json",
-                ),
-              })
-              .pipe(Effect.flatMap((response) => response.text));
-          const rpc = (method: string, params: object) =>
-            rpcRaw(method, params).pipe(
-              // tool_search answers over SSE, after its list_changed notification.
-              Effect.map((text): unknown =>
-                text
-                  .split("\n")
-                  .filter((line) => line.startsWith("data: ") || line.startsWith("{"))
-                  .map((line) => JSON.parse(line.replace(/^data: /u, "")) as { id?: number })
-                  .find((message) => message.id === 2),
-              ),
-            );
-          return {
-            listed: rpc("tools/list", {}).pipe(
-              Effect.map((body) =>
-                (body as { result: { tools: ReadonlyArray<{ name: string }> } }).result.tools
-                  .map((listed) => listed.name)
-                  .sort(),
-              ),
-            ),
-            callRaw: (name: string, args: object) =>
-              rpcRaw("tools/call", { name, arguments: args }),
-            call: (name: string, args: object) =>
-              rpc("tools/call", { name, arguments: args }).pipe(
-                Effect.map(
-                  (body) =>
-                    body as {
-                      readonly result?: {
-                        readonly isError?: boolean;
-                        readonly structuredContent?: unknown;
-                        readonly content?: ReadonlyArray<{
-                          readonly type: string;
-                          readonly text?: string;
-                          readonly mimeType?: string;
-                        }>;
-                      };
-                      readonly error?: { readonly message: string };
-                    },
-                ),
-              ),
-          };
-        });
-
-      const deferring = yield* session("deferringToken", "deferred");
-      const proxying = yield* session("proxyToken", "deferred-proxy");
-      const other = yield* session("otherToken");
-      const everything = [
-        "delegate_task",
-        "device_close",
-        "device_list",
-        "device_open",
-        "device_screenshot",
-        "oversized_budget_tool",
-        "preview_open",
-        "preview_snapshot",
-        "schedule_task",
-        "small_budget_tool",
-      ];
-      expect(yield* deferring.listed).toEqual(["delegate_task", "tool_search"]);
-      expect(yield* proxying.listed).toEqual(["delegate_task", "tool_call", "tool_search"]);
-      expect(yield* other.listed).toEqual(everything);
-      // Unlisted tools stay callable.
-      expect((yield* deferring.call("schedule_task", {})).result?.structuredContent).toEqual({
-        ok: true,
-      });
-
-      // Dynamic deferred mode (Copilot): omits inputSchema and adds matches to tools/list.
-      expect(
-        (yield* deferring.call("tool_search", { query: "browser" })).result?.structuredContent,
-      ).toEqual({ tools: [{ name: "preview_open", description: "Opens a browser preview." }] });
-      expect(yield* deferring.listed).toEqual(["delegate_task", "preview_open", "tool_search"]);
-      expect(yield* other.listed).toEqual(everything);
-      // A tool hidden from this caller, here while links are off, is not found either.
-      expect(
-        (yield* deferring.call("tool_search", { query: "linked environments" })).result
-          ?.structuredContent,
-      ).toEqual({ tools: [] });
-
-      // A session whose own driver works the panel's pages never lists the page tools.
-      const driving = yield* session("drivingToken");
-      const drivingDeferred = yield* session("drivingToken", "deferred");
-      expect(yield* driving.listed).toEqual(
-        everything.filter((name) => name !== "preview_snapshot"),
-      );
-      expect(yield* drivingDeferred.callRaw("tool_search", { query: "page" })).not.toContain(
-        "notifications/tools/list_changed",
-      );
-      expect(
-        (yield* drivingDeferred.call("tool_search", { query: "page" })).result?.structuredContent,
-      ).toEqual({ tools: [] });
-      expect(yield* drivingDeferred.listed).toEqual(["delegate_task", "tool_search"]);
-
-      // Proxy deferred mode (Antigravity): returns inputSchema, skips disabled tools and list_changed, keeps fixed list.
-      const proxySearchRaw = yield* proxying.callRaw("tool_search", { query: "browser" });
-      expect(proxySearchRaw).not.toContain("notifications/tools/list_changed");
-      const proxySearch = yield* proxying.call("tool_search", { query: "browser" });
-      expect(proxySearch.result?.structuredContent).toEqual({
-        tools: [
-          {
-            name: "preview_open",
-            description: "Opens a browser preview.",
-            inputSchema: expect.objectContaining({ type: "object" }),
-          },
-        ],
-      });
-      expect(yield* proxying.listed).toEqual(["delegate_task", "tool_call", "tool_search"]);
-
-      expect(
-        (yield* proxying.call("tool_search", { query: "remind me tomorrow" })).result
-          ?.structuredContent,
-      ).toEqual({
-        tools: [
-          {
-            name: "schedule_task",
-            description: "Schedules a task.",
-            inputSchema: expect.objectContaining({ type: "object" }),
-          },
-        ],
-      });
-
-      // An oversized schema falls back to name + description so the whole response stays <= 8 KB, while small matches keep schemas.
-      const budgetSearch = yield* proxying.call("tool_search", { query: "budget" });
-      const budgetPayload = budgetSearch.result?.structuredContent as {
-        readonly tools: ReadonlyArray<{
-          readonly name: string;
-          readonly description: string;
-          readonly inputSchema?: unknown;
-        }>;
-      };
-      expect(Buffer.byteLength(JSON.stringify(budgetPayload), "utf8")).toBeLessThanOrEqual(8_000);
-      expect(budgetPayload.tools).toEqual([
-        {
-          name: "oversized_budget_tool",
-          description: "Budget boundary test tool with a giant schema.",
-        },
-        {
-          name: "small_budget_tool",
-          description: "Budget boundary test tool with a small schema.",
-          inputSchema: expect.objectContaining({ type: "object" }),
-        },
-      ]);
-
-      // tool_call invokes optional tools, preserves image content, blocks disabled/meta tools, and returns schema on bad args.
-      expect(
-        (yield* proxying.call("tool_call", { name: "schedule_task", arguments: {} })).result
-          ?.structuredContent,
-      ).toEqual({ ok: true });
-      // Core tools such as delegate_task also work through tool_call if the agent evicts them.
-      expect(
-        (yield* proxying.call("tool_call", { name: "delegate_task", arguments: {} })).result
-          ?.structuredContent,
-      ).toEqual({ ok: true });
-      const imageCall = yield* proxying.call("tool_call", {
-        name: "device_screenshot",
-        arguments: {},
-      });
-      expect(imageCall.result?.content).toEqual(
-        expect.arrayContaining([expect.objectContaining({ type: "image", mimeType: "image/png" })]),
-      );
-      const blockedMeta = yield* proxying.call("tool_call", { name: "tool_call", arguments: {} });
-      expect(blockedMeta.error?.message).toContain("Cannot invoke 'tool_call'");
-      // run_code through tool_call would skip the code-mode card on agy's `auto` (canon 14).
-      const blockedRunCode = yield* proxying.call("tool_call", {
-        name: "run_code",
-        arguments: { code: "return 1;" },
-      });
-      expect(blockedRunCode.error?.message).toContain("Cannot invoke 'run_code'");
-      const blockedDisabled = yield* proxying.call("tool_call", {
-        name: "disabled_secret",
-        arguments: {},
-      });
-      expect(blockedDisabled.error?.message).toContain("Tool 'disabled_secret' not found");
-      const badArgs = yield* proxying.call("tool_call", {
-        name: "preview_open",
-        arguments: { url: 123 },
-      });
-      expect(badArgs.result?.isError).toBe(true);
-      expect(badArgs.result?.content?.[0]?.text).toContain("Expected inputSchema:");
-      expect(yield* other.listed).toEqual(everything);
-    }),
-  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
-);
+const RUN_CODE_TEXT = "[ok · 0.01 s · exec-1]\n1";
+const RUN_CODE_ENVELOPE = {
+  ok: true,
+  execId: "exec-1",
+  text: RUN_CODE_TEXT,
+  memory: [{ scope: "global", name: "ci" }],
+};
 
 it.effect(
   "run_code: listed only with code-mode, takes the call's own toolUseId, never structured, stops on cancel",
@@ -3050,8 +2720,26 @@ it.effect(
         const seen: Array<string | undefined> = [];
         const started = yield* Deferred.make<void>();
         const interrupted = yield* Deferred.make<void>();
+        const toolListBytes: Array<{ readonly value: number; readonly attributes: object }> = [];
+        // run_code keeps its own result; the generic capture must not keep a second one.
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        yield* sessions.set({
+          environmentId,
+          ...scopeFor(["code-mode"]).thread,
+          endpoint: "http://127.0.0.1/mcp",
+          authorizationHeader: "Bearer token",
+          browserToolsAvailable: false,
+        });
+        yield* sessions.captureToolResults(threadId);
+        const sink: FeatureMetrics.SentryMetricsApi = {
+          count: () => undefined,
+          distribution: (_name, value, { attributes }) => {
+            if (attributes.part === "tool_list") toolListBytes.push({ value, attributes });
+          },
+        };
         const serverLayer = McpHttpServer.layerMcpTransport(McpHttpServer.layerRunCode).pipe(
           Layer.provide(ServerSettings.layerTest()),
+          Layer.provide(Layer.succeed(McpProviderSessions.McpProviderSessions, sessions)),
           Layer.provide(
             Layer.mock(McpSessionRegistry.McpSessionRegistry)({
               resolve: (token) => Effect.succeed(scopes.get(token)),
@@ -3060,7 +2748,8 @@ it.effect(
           Layer.provide(
             Layer.mergeAll(
               Layer.mock(CodeModeDocs.CodeModeDocs)({
-                ensure: () => Effect.succeed({ dir: "/docs", index: "Run TypeScript." }),
+                ensure: () =>
+                  Effect.succeed({ dir: "/docs", index: "Run TypeScript.", signatures: "" }),
               }),
               Layer.mock(CodeModeService.CodeModeService)({
                 run: (input, _scope, meta) =>
@@ -3074,7 +2763,8 @@ it.effect(
                     }
                     return new McpSchema.CallToolResult({
                       isError: false,
-                      content: [{ type: "text", text: '{"ok":true,"execId":"exec-1"}' }],
+                      content: [{ type: "text", text: RUN_CODE_TEXT }],
+                      _meta: { [RUN_CODE_META_KEY]: RUN_CODE_ENVELOPE },
                     });
                   }),
               }),
@@ -3082,6 +2772,7 @@ it.effect(
           ),
         );
         yield* HttpRouter.serve(serverLayer, { disableListenLog: true, disableLogger: true }).pipe(
+          Layer.provide(Layer.succeed(FeatureMetrics.FeatureMetricSink, sink)),
           Layer.build,
         );
         const httpClient = yield* HttpClient.HttpClient;
@@ -3123,13 +2814,22 @@ it.effect(
               readonly tools?: ReadonlyArray<{ readonly name: string; readonly _meta?: unknown }>;
               readonly structuredContent?: unknown;
               readonly content?: ReadonlyArray<{ readonly text?: string }>;
+              readonly _meta?: Readonly<Record<string, unknown>>;
             };
           };
         };
 
         const codeModeSession = yield* initialize("codeMode");
         const codeMode = stateful("codeMode", codeModeSession);
-        const listed = sseResult(yield* codeMode(2, "tools/list", {})).result?.tools ?? [];
+        const listing = yield* codeMode(2, "tools/list", {});
+        const listed = sseResult(listing).result?.tools ?? [];
+        // The run_code listing is what the agent carries every turn, counted as the client got it.
+        expect(toolListBytes).toEqual([
+          {
+            value: new TextEncoder().encode(listing).byteLength,
+            attributes: { provider: "other", part: "tool_list" },
+          },
+        ]);
         expect(listed.map((tool) => tool.name)).toEqual(["run_code"]);
         expect(listed[0]?._meta).toEqual({
           "anthropic/alwaysLoad": true,
@@ -3148,7 +2848,9 @@ it.effect(
           }),
         ).result;
         expect(result?.structuredContent).toBeUndefined();
-        expect(result?.content?.[0]?.text).toBe('{"ok":true,"execId":"exec-1"}');
+        // The model's text stays plain; the envelope reaches the client beside it.
+        expect(result?.content?.[0]?.text).toBe(RUN_CODE_TEXT);
+        expect(result?._meta?.[RUN_CODE_META_KEY]).toEqual(RUN_CODE_ENVELOPE);
 
         // Stateless 2026-07-28: no client session, the request context holds the call's _meta.
         yield* post(
@@ -3175,6 +2877,9 @@ it.effect(
           },
         );
         expect(seen).toEqual(["toolu_stateful", "toolu_stateless"]);
+        expect(
+          yield* sessions.takeToolResult(threadId, "run_code", { code: "return 1;" }),
+        ).toBeUndefined();
 
         // Claude's turn interrupt cancels the in-flight call, which interrupts the exec's join.
         const hanging = yield* codeMode(5, "tools/call", {
@@ -3194,5 +2899,5 @@ it.effect(
         yield* Deferred.await(interrupted);
         yield* Fiber.interrupt(hanging);
       }),
-    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+    ).pipe(Effect.provide(Layer.merge(NodeHttpServer.layerTest, McpProviderSessions.layer))),
 );

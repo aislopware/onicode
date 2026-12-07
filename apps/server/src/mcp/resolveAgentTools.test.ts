@@ -7,7 +7,14 @@ import {
 } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { listAgentTools, resolveAgentTools, withThreadToolSwitches } from "./resolveAgentTools.ts";
+import { EMPTY_PLUGIN_TOOLS } from "../plugins/PluginMcpServers.ts";
+import { PLUGIN_SKILL_NATIVE_DRIVERS, type StoredSkill } from "../skills/SkillStore.ts";
+import {
+  listAgentTools,
+  resolveAgentTools,
+  withOnicodeSkills,
+  withThreadToolSwitches,
+} from "./resolveAgentTools.ts";
 
 const projectId = ProjectId.make("project-a");
 const claude = ProviderInstanceId.make("claudeAgent");
@@ -91,7 +98,7 @@ describe("listAgentTools", () => {
     ).toEqual(["github", "tracker"]);
   });
 
-  it("says which servers sessions leave out and which Onicode's own servers replace", () => {
+  it("says which servers sessions leave out and which only Full access starts", () => {
     const stdio = (command: string) => ({
       enabled: true,
       transport: { type: "stdio" as const, command, args: [], env: [] },
@@ -99,48 +106,76 @@ describe("listAgentTools", () => {
     const listed = listAgentTools({
       settings: {
         ...DEFAULT_SERVER_SETTINGS,
-        enableAgentBrowserAccess: true,
-        enableAgentBrowserUse: true,
-        enableAgentComputerAccess: false,
-        mcpServers: {
-          browser: stdio("my-browser-mcp"),
-          computer: stdio("my-computer-mcp"),
-          tracker: stdio("tracker-mcp"),
-        },
+        mcpServers: { browser: stdio("my-browser-mcp"), tracker: stdio("tracker-mcp") },
       },
       projectId: null,
       overrides: undefined,
       providers: [],
       leftOut: [{ name: "tracker", missingVariables: ["TRACKER_TOKEN"] }],
+      fullAccessOnly: new Set(["tracker"]),
     });
     expect(
-      listed.mcpServers.map(({ name, missingVariables, replacedByOnicode }) => ({
+      listed.mcpServers.map(({ name, missingVariables, fullAccessOnly }) => ({
         name,
         missingVariables,
-        replacedByOnicode,
+        fullAccessOnly,
       })),
     ).toEqual([
-      { name: "browser", missingVariables: undefined, replacedByOnicode: true },
-      // Computer use is off, so the user's own `computer` server runs.
-      { name: "computer", missingVariables: undefined, replacedByOnicode: undefined },
-      { name: "tracker", missingVariables: ["TRACKER_TOKEN"], replacedByOnicode: undefined },
+      { name: "browser", missingVariables: undefined },
+      { name: "tracker", missingVariables: ["TRACKER_TOKEN"], fullAccessOnly: true },
     ]);
-    const computerFor = (providerInstanceId: typeof claude | undefined) =>
-      listAgentTools({
-        settings: {
-          ...DEFAULT_SERVER_SETTINGS,
-          enableAgentComputerAccess: true,
-          agentComputerAccessProviders: { [codex]: false },
-          mcpServers: { computer: stdio("my-computer-mcp") },
+  });
+
+  it("lists plugins' servers by plugin; the user's server wins a name, and switches apply", () => {
+    const pluginServer = {
+      enabled: true,
+      transport: { type: "stdio" as const, command: "kit-mcp", args: [], env: [] },
+    };
+    const plugins = {
+      ...EMPTY_PLUGIN_TOOLS,
+      servers: { plugin_kit_files: pluginServer, docs: pluginServer },
+      plugins: [
+        {
+          id: "kit",
+          name: "kit",
+          format: "claude" as const,
+          root: "/plugins/kit",
+          viewsRoot: "/plugins/views",
+          dataDir: "/plugins/data/kit",
+          contentHash: "0".repeat(64),
+          files: [],
+          mcpFiles: [],
+          ruleFiles: [],
+          mcpServerNames: ["plugin_kit_files", "docs"],
+          manifestHasMcp: false,
+          skills: [],
+          commands: [],
+          hookFormat: null,
+          claudeHooks: {},
         },
-        projectId: null,
-        overrides: undefined,
-        providers: [],
-        providerInstanceId,
-      }).mcpServers[0]?.replacedByOnicode;
-    expect(computerFor(claude)).toBe(true);
-    // Computer use is off for Codex, so its sessions keep the user's server.
-    expect(computerFor(codex)).toBeUndefined();
+      ],
+    };
+    const overrides = { mcpServers: { plugin_kit_files: false } };
+    const listed = listAgentTools({
+      settings,
+      projectId: null,
+      overrides: undefined,
+      providers: [],
+      plugins,
+    });
+    expect(
+      listed.mcpServers.map(({ name, summary, plugin }) => ({ name, summary, plugin })),
+    ).toEqual([
+      { name: "docs", summary: "node docs.mjs", plugin: undefined },
+      { name: "github", summary: "https://api.example.com/mcp", plugin: undefined },
+      { name: "plugin_kit_files", summary: "kit-mcp", plugin: "kit" },
+    ]);
+    const names = (threadOverrides?: typeof overrides) =>
+      resolveAgentTools(settings, null, threadOverrides, plugins).servers.map(
+        (server) => server.name,
+      );
+    expect(names()).toEqual(["docs", "plugin_kit_files"]);
+    expect(names(overrides)).toEqual(["docs"]);
   });
 
   it("sets an agent's switches by name over the thread's own", () => {
@@ -180,5 +215,29 @@ describe("listAgentTools", () => {
       }).skills.map((row) => row.name);
     expect(listed("/work")).toEqual(["lint"]);
     expect(listed("/elsewhere")).toEqual(["machine-only"]);
+  });
+
+  it("delivers plugin skills only where no plugin copy loads them, honouring plugin:skill switches", () => {
+    const stored = (name: string, pluginName?: string): StoredSkill => ({
+      slug: name,
+      name,
+      directory: `/state/${name}`,
+      source:
+        pluginName === undefined
+          ? { _tag: "local", path: `/src/${name}` }
+          : { _tag: "plugin", pluginId: pluginName.toLowerCase(), pluginName },
+      installedAt: "2026-12-01T00:00:00.000Z",
+      updatedAt: "2026-12-01T00:00:00.000Z",
+      contentHash: name,
+      ...(pluginName === undefined ? {} : { nativeTo: PLUGIN_SKILL_NATIVE_DRIVERS }),
+    });
+    const tools = withOnicodeSkills(
+      { servers: [], disabledSkills: ["Acme:off"], fingerprint: "" },
+      [stored("deploy"), stored("lint", "Acme"), stored("off", "Acme")],
+    );
+    expect(tools.onicodeSkills?.map((entry) => [entry.name, entry.nativeTo])).toEqual([
+      ["deploy", undefined],
+      ["lint", PLUGIN_SKILL_NATIVE_DRIVERS],
+    ]);
   });
 });

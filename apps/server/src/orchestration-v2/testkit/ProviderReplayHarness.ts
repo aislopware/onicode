@@ -19,7 +19,9 @@ import type { SqlError } from "effect/sql/SqlError";
 
 import { checkpointWorkspace } from "@onicode/provider-testing/replayWorkspace";
 import * as CheckpointStore from "../../checkpointing/CheckpointStore.ts";
+import * as InstructionsService from "../../instructions/InstructionsService.ts";
 import * as ServerConfig from "../../config.ts";
+import * as AgentInstructions from "../../persistence/AgentInstructions.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
@@ -478,6 +480,10 @@ export function layerWithRegistry<Error>(
   const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        InstructionsService.layer.pipe(
+          Layer.provide(Layer.merge(AgentInstructions.layer, layerStores)),
+          Layer.provide(layerDatabase),
+        ),
         layerContextHandoffServiceProvided,
         layerEventSinkProvided,
         IdAllocator.layer,

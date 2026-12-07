@@ -1,4 +1,5 @@
 import {
+  approvesProvidersManageCard,
   CLIENT_GUARDED_RPC_SCOPES,
   type DeviceListInput,
   clientRpcRequiredScopes,
@@ -80,6 +81,18 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.mcpGatewaySignOut]: AuthProvidersManageScope,
   [WS_METHODS.mcpGatewayServers]: AuthOrchestrationReadScope,
   [WS_METHODS.mcpServerIcons]: AuthOrchestrationReadScope,
+  [WS_METHODS.pluginsSubscribe]: AuthOrchestrationReadScope,
+  // A plugin runs code in every agent session, as an MCP server does.
+  [WS_METHODS.pluginsInspect]: AuthProvidersManageScope,
+  [WS_METHODS.pluginsInstall]: AuthProvidersManageScope,
+  [WS_METHODS.pluginsCheckUpdate]: AuthProvidersManageScope,
+  [WS_METHODS.pluginsApplyUpdate]: AuthProvidersManageScope,
+  [WS_METHODS.pluginsSetEnabled]: AuthProvidersManageScope,
+  [WS_METHODS.pluginsSetConfig]: AuthProvidersManageScope,
+  [WS_METHODS.pluginsUninstall]: AuthProvidersManageScope,
+  [WS_METHODS.pluginsDiscardStaging]: AuthProvidersManageScope,
+  [WS_METHODS.pluginsImportNative]: AuthProvidersManageScope,
+  [WS_METHODS.pluginsRescanNative]: AuthProvidersManageScope,
   [WS_METHODS.providerMcpSignInComplete]: AuthProvidersManageScope,
   [WS_METHODS.chatGptReconnectProfile]: AuthProvidersManageScope,
   [WS_METHODS.chatGptImportProfile]: AuthProvidersManageScope,
@@ -101,8 +114,18 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.serverGetStorageCleanupReport]: AuthOrchestrationReadScope,
   [WS_METHODS.serverGetDatabaseStorage]: AuthOrchestrationReadScope,
   [WS_METHODS.toolsList]: AuthOrchestrationReadScope,
+  [WS_METHODS.skillsList]: AuthOrchestrationReadScope,
+  [WS_METHODS.skillsSubscribe]: AuthOrchestrationReadScope,
+  [WS_METHODS.skillsRead]: AuthOrchestrationReadScope,
+  // Fetching a source runs git or downloads, so it takes the grant that installs.
+  [WS_METHODS.skillsSearch]: AuthSettingsWriteScope,
+  [WS_METHODS.skillsPreview]: AuthSettingsWriteScope,
+  [WS_METHODS.skillsCheckUpdate]: AuthSettingsWriteScope,
   // Other agents' configs can name private URLs and commands; only someone who manages agents sees them.
   [WS_METHODS.toolsAgentMcpServers]: AuthProvidersManageScope,
+  // The repository's file names commands and URLs; trusting one saves it for every agent.
+  [WS_METHODS.toolsRepositoryMcpServers]: AuthProvidersManageScope,
+  [WS_METHODS.toolsRepositoryMcpServerTrust]: AuthProvidersManageScope,
   [WS_METHODS.peerLinksList]: AuthAccessReadScope,
   [WS_METHODS.tailnetListDevices]: AuthAccessReadScope,
   // Names only, so a client that reads threads can open a linked environment's.
@@ -114,6 +137,9 @@ export const RPC_REQUIRED_SCOPES = {
   // Moving a thread drives the linked environment through this one's link.
   [WS_METHODS.threadHandoffOptions]: AuthOrchestrationReadScope,
   [WS_METHODS.threadScriptStateRead]: AuthOrchestrationReadScope,
+  // Reading them takes what saving them takes: they are the user's, not a thread's.
+  [WS_METHODS.instructionsRead]: AuthProvidersManageScope,
+  [WS_METHODS.instructionsSubscribe]: AuthProvidersManageScope,
   [WS_METHODS.threadHandoffStart]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadHandoffCancel]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadHandoffAdopt]: AuthOrchestrationOperateScope,
@@ -144,6 +170,8 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.serverSignalProcess]: AuthEnvironmentMaintainScope,
   [WS_METHODS.serverReportClientActivity]: AuthOrchestrationReadScope,
   [WS_METHODS.scheduledTasksSubscribe]: AuthOrchestrationReadScope,
+  [WS_METHODS.memoryList]: AuthOrchestrationReadScope,
+  [WS_METHODS.memoryRead]: AuthOrchestrationReadScope,
   [WS_METHODS.workflowsSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.workflowsCounts]: AuthOrchestrationReadScope,
   [WS_METHODS.workflowsGet]: AuthOrchestrationReadScope,
@@ -382,7 +410,10 @@ const requiredScopesForRpcCall = (
   }
   const guarded = clientRpcRequiredScopes(method, payload);
   const scopes = guarded.length > 0 ? guarded : [requiredScopeForRpcMethod(method)];
-  return sendsProviderSignOutPrompt(method, payload)
+  // Here, not in clientRpcRequiredScopes: clients answer cards without the permission guard.
+  const approvesCard =
+    method === ORCHESTRATION_V2_WS_METHODS.dispatchCommand && approvesProvidersManageCard(payload);
+  return approvesCard || sendsProviderSignOutPrompt(method, payload)
     ? [...scopes, AuthProvidersManageScope]
     : scopes;
 };

@@ -1,9 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- workflow fixtures use files and the fake Claude CLI uses Node streams
-import * as CodeModeBoundary from "../../codeMode/CodeModeBoundary.ts";
-import { runCodeInputDigest, runCodeSha256 } from "../../codeMode/codeModeHash.ts";
 import * as HubExecControl from "../../codeMode/HubExecControl.ts";
-import * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
-import * as ClaudeRuleCache from "./ClaudeRuleCache.ts";
 import * as ClaudeCodeMode from "./ClaudeCodeMode.ts";
 import * as CodeModeTestkit from "../../codeMode/codeModeTestkit.ts";
 import * as NodeEvents from "node:events";
@@ -17,6 +13,7 @@ import { beforeEach, vi } from "vite-plus/test";
 import type {
   ElicitationRequest,
   ElicitationResult,
+  HookInput,
   Query as ClaudeQuery,
   SDKMessage,
   SDKResultMessage,
@@ -34,7 +31,7 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk/sdk-tools";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { toolOutputImages } from "@onicode/shared/toolOutput";
+import { readRunCodeEnvelope, toolOutputImages } from "@onicode/shared/toolOutput";
 import {
   ChatAttachmentId,
   type ChatAttachment,
@@ -75,6 +72,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as PlatformError from "effect/PlatformError";
 import * as Exit from "effect/Exit";
+import * as Predicate from "effect/Predicate";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -98,11 +96,13 @@ import * as PortScanner from "../../preview/PortScanner.ts";
 import { attachmentRelativePath } from "../../attachmentStore.ts";
 import { WorkflowAgentTranscriptReadObserver } from "../workflowAgentTranscript.ts";
 import * as ServerConfig from "../../config.ts";
+import { APP_CONTEXT_DELTA_HEADER } from "@onicode/provider-core/server/appContextPrefix";
 import * as McpProviderSession from "@onicode/provider-core/server/mcpSession";
-import { ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH } from "@onicode/provider-core/server/orchestrationInstructions";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import { PreviewControlsToolkit } from "../../mcp/toolkits/previewControls/tools.ts";
 import { HtmlToolkit } from "../../mcp/toolkits/html/tools.ts";
+import { MemoryToolkit } from "../../mcp/toolkits/memory/tools.ts";
+import { SkillsToolkit } from "../../mcp/toolkits/skills/tools.ts";
 import { MessageToolkit } from "../../mcp/toolkits/message/tools.ts";
 import { EnvironmentToolkit } from "../../mcp/toolkits/environment/tools.ts";
 import { ThemeToolkit } from "../../mcp/toolkits/theme/tools.ts";
@@ -146,6 +146,8 @@ import {
   materializeFixtureInput,
   projectionFor,
 } from "../testkit/fixtures/shared.ts";
+
+const isClaudeCodeTooOld = Schema.is(ClaudeAdapterV2.ClaudeCodeTooOldError);
 
 vi.mock("@anthropic-ai/claude-agent-sdk", async (importOriginal) => ({
   ...(await importOriginal<typeof ClaudeSdk>()),
@@ -209,6 +211,11 @@ const ULTRACODE_CUSTOM_MODEL_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)
     },
   ],
 });
+/** Onicode is the only MCP path, so every session keeps Claude's own servers out. */
+const ONICODE_ONLY_MCP = {
+  strictMcpConfig: true,
+  sdkSettings: { env: { ENABLE_CLAUDEAI_MCP_SERVERS: "false" } },
+} as const;
 const CLAUDE_TEST_MODEL_SELECTION = {
   instanceId: ProviderInstanceId.make(ClaudeAdapterV2.CLAUDE_PROVIDER),
   model: "claude-sonnet-4-6",
@@ -414,7 +421,7 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     assert.isUndefined(options.extraArgs?.["dangerously-skip-permissions"]);
   });
 
-  it("passes the thread's other folders and every --add-dir and --plugin-dir launch directory to Claude", () => {
+  it("passes the thread's other folders, every --add-dir and --plugin-dir launch directory, and installed plugins to Claude, but no --mcp-config", () => {
     const options = ClaudeAdapterV2.makeClaudeQueryOptions({
       modelSelection: CLAUDE_TEST_MODEL_SELECTION,
       nativeThreadId: "native-add-dir",
@@ -428,8 +435,9 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
       settings: {
         ...AUTO_COMPACT_CLAUDE_SETTINGS,
         launchArgs:
-          '--add-dir ../apps ../lib --verbose --add-dir=/shared --plugin-dir ./a --plugin-dir=./b.zip --append-system-prompt "--plugin-dir=./prompt"',
+          '--add-dir ../apps ../lib --verbose --add-dir=/shared --plugin-dir ./a --plugin-dir=./b.zip --mcp-config ./servers.json --append-system-prompt "--plugin-dir=./prompt"',
       },
+      pluginViews: ["/plugins/views/claude/kit/abc"],
     });
     assert.deepEqual(options.additionalDirectories, [
       "/workspace",
@@ -451,8 +459,11 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     assert.deepEqual(options.plugins, [
       { type: "local", path: "./a" },
       { type: "local", path: "./b.zip" },
+      // Onicode serves an installed plugin's MCP servers itself.
+      { type: "local", path: "/plugins/views/claude/kit/abc", skipMcpDiscovery: true },
     ]);
     assert.isUndefined(options.extraArgs?.["plugin-dir"]);
+    assert.isUndefined(options.extraArgs?.["mcp-config"]);
     const bare = ClaudeAdapterV2.makeClaudeQueryOptions({
       modelSelection: CLAUDE_TEST_MODEL_SELECTION,
       nativeThreadId: "native-bare-plugin-dir",
@@ -533,7 +544,10 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     assert.deepEqual((options.settings as { env?: Record<string, string> }).env, {
       OTHER: "kept",
       ENABLE_TOOL_SEARCH: "true",
+      CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
     });
+    // Onicode's memory replaces Claude's own in its threads.
+    assert.deepInclude(options.settings, { autoMemoryEnabled: false, autoDreamEnabled: false });
   });
 
   it("sends the auto-compact window as the env var Claude Code prefers", () => {
@@ -770,7 +784,6 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
     const mcpSession = {
       ...mcpSessionFor(threadId),
       computerMcpServer: { command: "cua-driver", args: ["mcp"], env: { CUA: "1" } },
-      browserMcpServer: { command: "obu", args: ["mcp"], env: {} },
     };
     const overrides = ClaudeAdapterV2.claudeMcpQueryOverrides({
       mcpSession,
@@ -780,7 +793,6 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
 
     const mcpServers = {
       computer: { type: "stdio" as const, command: "cua-driver", args: ["mcp"], env: { CUA: "1" } },
-      browser: { type: "stdio" as const, command: "obu", args: ["mcp"], env: {} },
       ...ONICODE_MCP_SERVERS,
     };
     assert.deepEqual(overrides, {
@@ -789,23 +801,22 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
         ...ClaudeAdapterV2.CLAUDE_READ_ONLY_ONI_MCP_ALLOWED_TOOLS,
       ],
       mcpServers,
+      ...ONICODE_ONLY_MCP,
     });
     assert.deepEqual(
       ClaudeAdapterV2.claudeMcpQueryOverrides({ mcpSession, readOnlySandbox: false }),
       {
-        allowedTools: [
-          ClaudeAdapterV2.CLAUDE_ONI_MCP_TOOL_WILDCARD,
-          "mcp__computer__*",
-          "mcp__browser__*",
-        ],
+        // Every Onicode tool but run_code, which its hook and canUseTool decide.
+        allowedTools: [...ClaudeCodeMode.CLAUDE_CODE_MODE_ALLOWED_TOOLS, "mcp__computer__*"],
         mcpServers,
+        ...ONICODE_ONLY_MCP,
       },
     );
-    // Code mode leaves Onicode's browser server out; a user server by that name stays masked.
+    assert.notInclude(ClaudeCodeMode.CLAUDE_CODE_MODE_ALLOWED_TOOLS, "mcp__onicode__run_code");
+    // A user's server never reaches Claude, even one named like an Onicode driver.
     const codeMode = ClaudeAdapterV2.claudeMcpQueryOverrides({
       mcpSession: {
         ...mcpSessionFor(threadId),
-        suppressedStdioServerNames: ["browser"],
         tools: {
           servers: [
             {
@@ -820,8 +831,9 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
       readOnlySandbox: false,
     });
     assert.deepEqual(codeMode, {
-      allowedTools: [ClaudeAdapterV2.CLAUDE_ONI_MCP_TOOL_WILDCARD],
+      allowedTools: ClaudeCodeMode.CLAUDE_CODE_MODE_ALLOWED_TOOLS,
       mcpServers: ONICODE_MCP_SERVERS,
+      ...ONICODE_ONLY_MCP,
     });
   });
 
@@ -869,7 +881,7 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
     assert.equal(keyFor("/repos/api"), keyFor("/repos/api"));
   });
 
-  it("adds the user's servers and skill switches next to onicode, and reopens when they change", () => {
+  it("leaves the user's servers to code mode's hub, applies skill switches, and reopens when they change", () => {
     const threadId = ThreadId.make("thread-claude-user-tools");
     const mcpSession: McpProviderSession.McpProviderSessionConfig = {
       ...mcpSessionFor(threadId),
@@ -912,28 +924,14 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
       mcpSession,
       readOnlySandbox: false,
     });
-    // A client the user registered with Google, which offers no self-registration. The SDK's
-    // config type has no `oauth` yet, so the expected server is not checked against it.
-    const gmail = {
-      type: "http" as const,
-      url: "https://gmailmcp.googleapis.com/mcp/v1",
-      headers: {},
-      oauth: { clientId: "client-id", clientSecret: "client-secret" },
-    };
     assert.deepEqual(overrides, {
-      // Its tools go through the session's approval like any other tool.
-      allowedTools: [ClaudeAdapterV2.CLAUDE_ONI_MCP_TOOL_WILDCARD],
-      mcpServers: {
-        supabase: {
-          type: "stdio",
-          command: "npx",
-          args: ["-y", "@supabase/mcp-server-supabase"],
-          env: { SUPABASE_ACCESS_TOKEN: "token" },
-        },
-        gmail,
-        ...ONICODE_MCP_SERVERS,
+      allowedTools: ClaudeCodeMode.CLAUDE_CODE_MODE_ALLOWED_TOOLS,
+      mcpServers: ONICODE_MCP_SERVERS,
+      strictMcpConfig: true,
+      sdkSettings: {
+        skillOverrides: { "grill-me": "off" },
+        env: { ENABLE_CLAUDEAI_MCP_SERVERS: "false" },
       },
-      sdkSettings: { skillOverrides: { "grill-me": "off" } },
     });
 
     const initialKey = ClaudeAdapterV2.claudeEffectiveQueryPolicyKey(queryPolicy, overrides);
@@ -945,6 +943,72 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
       }),
     );
     assert.notEqual(clearedKey, initialKey);
+
+    // Onicode is the only MCP path: Claude's own and claude.ai's servers stay out, and a
+    // repository's never auto-start.
+    const onicodeOnlySession = {
+      ...mcpSession,
+      tools: {
+        servers: [],
+        disabledSkills: [],
+        fingerprint: "b",
+        repositoryMcpServerNames: ["docs"],
+      },
+    };
+    const onicodeOnly = ClaudeAdapterV2.claudeMcpQueryOverrides({
+      mcpSession: onicodeOnlySession,
+      readOnlySandbox: false,
+    });
+    assert.equal(onicodeOnly.strictMcpConfig, true);
+    assert.deepEqual(onicodeOnly.sdkSettings, {
+      disabledMcpjsonServers: ["docs"],
+      env: { ENABLE_CLAUDEAI_MCP_SERVERS: "false" },
+    });
+    assert.notEqual(
+      ClaudeAdapterV2.claudeEffectiveQueryPolicyKey(queryPolicy, onicodeOnly),
+      clearedKey,
+    );
+    // managed-mcp.json forbids the strict flag and already keeps other config out.
+    const managed = ClaudeAdapterV2.claudeMcpQueryOverrides({
+      mcpSession: onicodeOnlySession,
+      readOnlySandbox: false,
+      managedMcpConfig: true,
+    });
+    assert.isUndefined(managed.strictMcpConfig);
+    assert.deepEqual(managed.sdkSettings, onicodeOnly.sdkSettings);
+    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      nativeThreadId: "native",
+      resume: false,
+      cwd: "/workspace",
+      environment: { PATH: "/bin" },
+      strictMcpConfig: true,
+      claudeAiMcpServers: false,
+    });
+    assert.equal(options.strictMcpConfig, true);
+    assert.equal(options.env?.ENABLE_CLAUDEAI_MCP_SERVERS, "false");
+    assert.equal(options.env?.PATH, "/bin");
+    // Provider installs Onicode imported are off natively; its copies load at process start.
+    const nativeOff = ClaudeAdapterV2.claudeMcpQueryOverrides({
+      mcpSession: {
+        ...mcpSession,
+        tools: {
+          servers: [],
+          disabledSkills: [],
+          fingerprint: "native-off",
+          nativePluginsOff: { claude: ["kit@market"], codex: ["docs@curated"] },
+        },
+      },
+      readOnlySandbox: false,
+    });
+    assert.deepEqual(nativeOff.sdkSettings, {
+      enabledPlugins: { "kit@market": false },
+      env: { ENABLE_CLAUDEAI_MCP_SERVERS: "false" },
+    });
+    assert.notEqual(
+      ClaudeAdapterV2.claudeEffectiveQueryPolicyKey(queryPolicy, overrides, undefined, ["/v/kit"]),
+      initialKey,
+    );
   });
 
   it("matches the read-only allowlist to the orchestrator toolkit annotations", () => {
@@ -958,6 +1022,8 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
       ...Object.values(PreviewControlsToolkit.tools),
       ...Object.values(HtmlToolkit.tools),
       ...Object.values(MessageToolkit.tools),
+      ...Object.values(MemoryToolkit.tools),
+      ...Object.values(SkillsToolkit.tools),
     ]
       .filter((tool) => Context.get(tool.annotations, Tool.Readonly))
       .map((tool) => `mcp__onicode__${tool.name}`)
@@ -976,7 +1042,10 @@ describe("ClaudeAdapterV2 SDK warnings", () => {
   it("drops only the SDK's canUseTool shadowing warning while opening a query", async () => {
     using emitWarning = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
     for (const options of [
-      { permissionMode: "default", allowedTools: [ClaudeAdapterV2.CLAUDE_ONI_MCP_TOOL_WILDCARD] },
+      {
+        permissionMode: "default",
+        allowedTools: [...ClaudeCodeMode.CLAUDE_CODE_MODE_ALLOWED_TOOLS],
+      },
       { permissionMode: "bypassPermissions", allowDangerouslySkipPermissions: true },
     ] satisfies ReadonlyArray<ClaudeSdk.Options>) {
       const query = ClaudeAdapterV2.withoutClaudeCanUseToolShadowedWarning(() =>
@@ -1024,7 +1093,7 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
       allowedTools: ["Read"],
     });
     assert.deepEqual(overrides, {
-      allowedTools: ["Read", "mcp__onicode__*"],
+      allowedTools: ["Read", ...ClaudeCodeMode.CLAUDE_CODE_MODE_ALLOWED_TOOLS],
       mcpServers: {
         onicode: {
           type: "http",
@@ -1035,6 +1104,7 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
           timeout: ClaudeAdapterV2.CLAUDE_ONI_MCP_TOOL_TIMEOUT_MS,
         },
       },
+      ...ONICODE_ONLY_MCP,
     });
 
     const queryInput = {
@@ -1059,25 +1129,23 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
     };
     assert.equal(systemPrompt.type, "preset");
     assert.equal(systemPrompt.preset, "claude_code");
-    assert.include(systemPrompt.append ?? "", "Use `delegate_task`");
-    assert.include(
-      systemPrompt.append ?? "",
-      "Link each PR you create, take over, or push to: link_pull_request",
-    );
-    assert.include(systemPrompt.append ?? "", "call `oni_background_wait`");
-    assert.notInclude(systemPrompt.append ?? "", "## Onicode devices");
-    // Code mode withholds the direct orchestration and PR tools, so the text names their ops.
-    const codeModeAppend =
+    // Every session runs code mode, so the text names ops, never the tools code mode withholds,
+    // and names them before the run_code launch is known.
+    const append = systemPrompt.append ?? "";
+    assert.equal(
       (
         ClaudeAdapterV2.makeClaudeQueryOptions({
           ...queryInput,
           codeMode: { hooks: {}, directories: [] },
         }).systemPrompt as { readonly append?: string }
-      ).append ?? "";
-    assert.include(codeModeAppend, "Use `oni.tasks.delegate`");
-    assert.include(codeModeAppend, "push to: oni.pullRequests.link");
-    assert.include(codeModeAppend, "call `oni_background_wait`");
-    assert.notMatch(codeModeAppend, /\b(delegate_task|link_pull_request|watch_pull_request)\b/);
+      ).append,
+      append,
+    );
+    assert.isUndefined(options.hooks?.SubagentStart);
+    assert.include(append, "`oni.tasks.delegate`");
+    assert.include(append, "`oni.pullRequests.link`");
+    assert.include(append, "`oni_background_wait`");
+    assert.notMatch(append, /\b(delegate_task|link_pull_request|watch_pull_request)\b/);
     assert.deepEqual(options.disallowedTools, [
       "ListAgents",
       "ReportFindings",
@@ -1086,7 +1154,10 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
       "CronDelete",
       "CronList",
     ]);
-    assert.deepEqual(options.env, { CLAUDE_CODE_DISABLE_CRON: "1" });
+    assert.deepEqual(options.env, {
+      CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+      CLAUDE_CODE_DISABLE_CRON: "1",
+    });
     const withoutOnicodeTools = ClaudeAdapterV2.makeClaudeQueryOptions({
       modelSelection: CLAUDE_TEST_MODEL_SELECTION,
       nativeThreadId: "native-thread-claude-no-mcp",
@@ -1095,7 +1166,7 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
       environment: {},
     });
     assert.isUndefined(withoutOnicodeTools.disallowedTools);
-    assert.deepEqual(withoutOnicodeTools.env, {});
+    assert.deepEqual(withoutOnicodeTools.env, { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" });
     const logged = ClaudeAdapterV2.loggedClaudeQueryOptions(options);
     assert.equal(logged.hasMcpServers, true);
     assert.notInclude(JSON.stringify(logged), "secret-claude-token");
@@ -1110,75 +1181,126 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
       sdkSettings: { env: { ANTHROPIC_API_KEY: "secret-settings-key" } },
     });
     const logged = ClaudeAdapterV2.loggedClaudeQueryOptions(options);
-    assert.deepEqual(logged.settingKeys, ["env", "showThinkingSummaries"]);
+    assert.deepEqual(logged.settingKeys, [
+      "env",
+      "autoMemoryEnabled",
+      "autoDreamEnabled",
+      "showThinkingSummaries",
+    ]);
     assert.notInclude(JSON.stringify(logged), "secret-settings-key");
   });
 });
 
-describe("ClaudeAdapterV2 device instructions", () => {
-  const options = (input: { readonly mcp: boolean; readonly deviceToolsAvailable: boolean }) =>
-    ClaudeAdapterV2.makeClaudeQueryOptions({
-      modelSelection: {
-        instanceId: ProviderInstanceId.make("claudeAgent"),
-        model: "claude-opus-5-5",
-      },
-      nativeThreadId: "native-thread-claude-devices",
-      resume: false,
-      cwd: "/workspace",
-      ...(input.mcp
-        ? { mcpServers: { onicode: { type: "http" as const, url: "http://127.0.0.1/mcp" } } }
-        : {}),
-      deviceToolsAvailable: input.deviceToolsAvailable,
-      environment: {},
-    });
-  const append = (input: { readonly mcp: boolean; readonly deviceToolsAvailable: boolean }) =>
-    (options(input).systemPrompt as { readonly append?: string }).append ?? "";
-
-  it("gives a session with device access the device block and the ToolSearch line to load it", () => {
-    const text = append({ mcp: true, deviceToolsAvailable: true });
-    assert.include(text, ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH);
-    assert.include(text, "Use `delegate_task`");
-  });
-
-  it("leaves the device block out without device access or without Onicode tools", () => {
-    assert.notInclude(append({ mcp: true, deviceToolsAvailable: false }), "## Onicode devices");
-    assert.notInclude(append({ mcp: false, deviceToolsAvailable: true }), "## Onicode devices");
-  });
-
-  it("gives native subagents the device block only in a session with device access", async () => {
-    // Subagents start from their task prompt, not the parent's system prompt.
-    const subagentContext = (input: {
-      readonly mcp: boolean;
-      readonly deviceToolsAvailable: boolean;
-    }) =>
-      Promise.all(
-        (options(input).hooks?.SubagentStart ?? []).flatMap((matcher) =>
-          matcher.hooks.map((hook) =>
-            hook(
-              {
-                hook_event_name: "SubagentStart",
-                agent_id: "agent-1",
-                agent_type: "general-purpose",
-                session_id: "native-thread-claude-devices",
-                transcript_path: "/transcript.jsonl",
-                cwd: "/workspace",
-              },
-              undefined,
-              { signal: new AbortController().signal },
-            ),
-          ),
+describe("ClaudeAdapterV2 standing instructions", () => {
+  const hookContexts = (
+    input: HookInput,
+    options: {
+      readonly standing?: () => string | undefined;
+      readonly codeModeHooks?: ReturnType<typeof ClaudeCodeMode.claudeCodeModeCompactionHooks>;
+    } = {},
+  ) =>
+    Promise.all(
+      (
+        ClaudeAdapterV2.makeClaudeQueryOptions({
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("claudeAgent"),
+            model: "claude-opus-5-5",
+          },
+          nativeThreadId: "native-thread-claude-instructions",
+          resume: false,
+          cwd: "/workspace",
+          mcpServers: { onicode: { type: "http" as const, url: "http://127.0.0.1/mcp" } },
+          ...(options.standing === undefined ? {} : { standingUserInstructions: options.standing }),
+          ...(options.codeModeHooks === undefined
+            ? {}
+            : { codeMode: { hooks: options.codeModeHooks, directories: [] } }),
+          environment: {},
+        }).hooks?.[input.hook_event_name] ?? []
+      ).flatMap((matcher) =>
+        matcher.hooks.map((hook) =>
+          hook(input, undefined, { signal: new AbortController().signal }),
         ),
-      );
-    assert.deepEqual(await subagentContext({ mcp: true, deviceToolsAvailable: true }), [
-      {
-        hookSpecificOutput: {
-          hookEventName: "SubagentStart",
-          additionalContext: ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
-        },
-      },
+      ),
+    );
+  const base = {
+    session_id: "native-thread-claude-instructions",
+    transcript_path: "/transcript.jsonl",
+    cwd: "/workspace",
+  };
+  const subagentStart: HookInput = {
+    ...base,
+    hook_event_name: "SubagentStart",
+    agent_id: "agent-1",
+    agent_type: "general-purpose",
+  };
+  const sessionStart = (source: "startup" | "resume" | "clear" | "compact"): HookInput => ({
+    ...base,
+    hook_event_name: "SessionStart",
+    source,
+  });
+  const standing = "<user_instructions>Use pnpm.</user_instructions>";
+
+  it("gives native subagents the user's latest instructions", async () => {
+    // Subagents start from their task prompt, not the parent's system prompt.
+    assert.deepEqual(await hookContexts(subagentStart), []);
+
+    // The user's instructions follow the latest turn, and an empty block adds nothing.
+    let latest: string | undefined = standing;
+    assert.deepEqual(await hookContexts(subagentStart, { standing: () => latest }), [
+      { hookSpecificOutput: { hookEventName: "SubagentStart", additionalContext: standing } },
     ]);
-    assert.deepEqual(await subagentContext({ mcp: true, deviceToolsAvailable: false }), []);
-    assert.deepEqual(await subagentContext({ mcp: false, deviceToolsAvailable: true }), []);
+    latest = undefined;
+    assert.deepEqual(await hookContexts(subagentStart, { standing: () => latest }), [{}]);
+  });
+
+  it("restates the user's instructions after a compaction, beside code mode's paths", async () => {
+    // A turn that compacts keeps running on a summary of the prompt that carried the block.
+    const codeModeHooks = ClaudeCodeMode.claudeCodeModeCompactionHooks({
+      docs: "/cm/docs",
+      mcpDocs: "/cm/mcp",
+      spills: "/cm/spills",
+      media: "/cm/media",
+    });
+    const compacted = await hookContexts(sessionStart("compact"), {
+      standing: () => standing,
+      codeModeHooks,
+    });
+    assert.deepEqual(compacted[0], {
+      hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: standing },
+    });
+    assert.include(JSON.stringify(compacted[1]), "/cm/docs");
+    // A fresh or resumed session gets the block in its next prompt instead.
+    assert.deepEqual(
+      await hookContexts(sessionStart("startup"), { standing: () => standing, codeModeHooks }),
+      [{}, {}],
+    );
+  });
+});
+
+describe("ClaudeAdapterV2 system append", () => {
+  const append = (mcp: boolean) =>
+    (
+      ClaudeAdapterV2.makeClaudeQueryOptions({
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          model: "claude-opus-5-5",
+        },
+        nativeThreadId: "native-thread-claude-append",
+        resume: false,
+        cwd: "/workspace",
+        ...(mcp
+          ? { mcpServers: { onicode: { type: "http" as const, url: "http://127.0.0.1/mcp" } } }
+          : {}),
+        environment: {},
+      }).systemPrompt as { readonly append?: string }
+    ).append ?? "";
+
+  it("opens with Onicode's harness, then runtime info and Claude Code's own lines", () => {
+    const text = append(true);
+    assert.match(text, /^## Onicode\n\nThe user's current message/);
+    assert.include(text, "<runtime_info>");
+    assert.include(text, "`send_to_user`");
+    assert.notInclude(append(false), "## Onicode");
   });
 });
 
@@ -1695,6 +1817,7 @@ describe("ClaudeAdapterV2 asks Claude Code forwards", () => {
       let openedOptions: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions | undefined;
       const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
         instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+        codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
         settings: DEFAULT_CLAUDE_SETTINGS,
         environment: {},
         attachmentsDir,
@@ -1716,12 +1839,9 @@ describe("ClaudeAdapterV2 asks Claude Code forwards", () => {
                 renameSession: () => Effect.void,
                 backgroundTasks: () => Effect.succeed(false),
                 mcpServerStatus: Effect.succeed([]),
-                readMcpResource: () => Effect.die("unexpected MCP resource read"),
-                callMcpTool: () => Effect.die("unexpected MCP tool call"),
                 mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
                 mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                 reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                listPermissionRules: Effect.die("unexpected permission rules read"),
                 getContextUsage: Effect.die("unexpected context usage read"),
                 sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
                 initializationResult: Effect.die("unexpected initialization result read"),
@@ -1830,6 +1950,7 @@ describe("ClaudeAdapterV2 asks Claude Code forwards", () => {
       let openedOptions: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions | undefined;
       const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
         instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+        codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
         settings: DEFAULT_CLAUDE_SETTINGS,
         environment: {},
         attachmentsDir,
@@ -1851,12 +1972,9 @@ describe("ClaudeAdapterV2 asks Claude Code forwards", () => {
                 renameSession: () => Effect.void,
                 backgroundTasks: () => Effect.succeed(false),
                 mcpServerStatus: Effect.succeed([]),
-                readMcpResource: () => Effect.die("unexpected MCP resource read"),
-                callMcpTool: () => Effect.die("unexpected MCP tool call"),
                 mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
                 mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                 reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                listPermissionRules: Effect.die("unexpected permission rules read"),
                 getContextUsage: Effect.die("unexpected context usage read"),
                 sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
                 initializationResult: Effect.die("unexpected initialization result read"),
@@ -1970,6 +2088,7 @@ describe("ClaudeAdapterV2 append-system-prompt-file launch argument", () => {
     const opened: Array<ClaudeAdapterV2.ClaudeAgentSdkQueryOptions> = [];
     const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
       instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+      codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
       settings: { ...DEFAULT_CLAUDE_SETTINGS, launchArgs },
       environment: {},
       attachmentsDir: yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-claude-append-" }),
@@ -1991,12 +2110,9 @@ describe("ClaudeAdapterV2 append-system-prompt-file launch argument", () => {
               renameSession: () => Effect.void,
               backgroundTasks: () => Effect.succeed(false),
               mcpServerStatus: Effect.succeed([]),
-              readMcpResource: () => Effect.die("unexpected MCP resource read"),
-              callMcpTool: () => Effect.die("unexpected MCP tool call"),
               mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
               mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
               reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-              listPermissionRules: Effect.die("unexpected permission rules read"),
               getContextUsage: Effect.die("unexpected context usage read"),
               sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
               initializationResult: Effect.die("unexpected initialization result read"),
@@ -2273,6 +2389,7 @@ describe("ClaudeAdapterV2 provider installation gate", () => {
       const instanceId = ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID;
       const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
         instanceId,
+        codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
         settings: DEFAULT_CLAUDE_SETTINGS,
         environment: {},
         attachmentsDir: yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-claude-gate-" }),
@@ -2303,12 +2420,9 @@ describe("ClaudeAdapterV2 provider installation gate", () => {
                 renameSession: () => Effect.void,
                 backgroundTasks: () => Effect.succeed(false),
                 mcpServerStatus: Effect.succeed([]),
-                readMcpResource: () => Effect.die("unexpected MCP resource read"),
-                callMcpTool: () => Effect.die("unexpected MCP tool call"),
                 mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
                 mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                 reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                listPermissionRules: Effect.die("unexpected permission rules read"),
                 getContextUsage: Effect.die("unexpected context usage read"),
                 sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
                 initializationResult: Effect.die("unexpected initialization result read"),
@@ -2393,7 +2507,7 @@ describe("ClaudeAdapterV2 provider installation gate", () => {
 });
 
 describe("ClaudeAdapterV2 user tools", () => {
-  it.effect("opens the turn's query with the user's servers and skill switches", () =>
+  it.effect("opens the turn's query with skill switches and without the user's servers", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -2405,6 +2519,7 @@ describe("ClaudeAdapterV2 user tools", () => {
         let openedOptions: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions | undefined;
         const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
           instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+          codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
           settings: DEFAULT_CLAUDE_SETTINGS,
           environment: {},
           attachmentsDir,
@@ -2426,12 +2541,9 @@ describe("ClaudeAdapterV2 user tools", () => {
                   renameSession: () => Effect.void,
                   backgroundTasks: () => Effect.succeed(false),
                   mcpServerStatus: Effect.succeed([]),
-                  readMcpResource: () => Effect.die("unexpected MCP resource read"),
-                  callMcpTool: () => Effect.die("unexpected MCP tool call"),
                   mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
                   mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                   reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                  listPermissionRules: Effect.die("unexpected permission rules read"),
                   getContextUsage: Effect.die("unexpected context usage read"),
                   sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
                   initializationResult: Effect.die("unexpected initialization result read"),
@@ -2458,17 +2570,11 @@ describe("ClaudeAdapterV2 user tools", () => {
           endpoint: "http://127.0.0.1:43123/mcp",
           authorizationHeader: "Bearer secret-claude-token",
           browserToolsAvailable: true,
-          browserMcpServer: { command: "obu", args: ["mcp"], env: {} },
           tools: {
             servers: [
               {
                 name: "docs",
                 transport: { type: "stdio", command: "npx", args: ["docs-mcp"], env: [] },
-              },
-              // Onicode's own browser server replaces a user server of that name.
-              {
-                name: "browser",
-                transport: { type: "stdio", command: "my-browser-mcp", args: [], env: [] },
               },
             ],
             disabledSkills: ["grill-me"],
@@ -2498,12 +2604,8 @@ describe("ClaudeAdapterV2 user tools", () => {
           }),
         );
 
-        assert.deepInclude(openedOptions?.mcpServers ?? {}, {
-          docs: { type: "stdio", command: "npx", args: ["docs-mcp"], env: {} },
-          browser: { type: "stdio", command: "obu", args: ["mcp"], env: {} },
-        });
-        // Only Onicode's own servers are pre-approved; the user's follow the permission mode.
-        assert.include(openedOptions?.allowedTools ?? [], "mcp__browser__*");
+        // The user's servers reach scripts through code mode's hub, never Claude's own config.
+        assert.deepEqual(Object.keys(openedOptions?.mcpServers ?? {}).sort(), ["onicode"]);
         assert.notInclude(openedOptions?.allowedTools ?? [], "mcp__docs__*");
         const settings = openedOptions?.settings;
         assert.deepEqual(typeof settings === "object" ? settings.skillOverrides : undefined, {
@@ -2577,12 +2679,9 @@ const captureSdkExecutablePaths = Effect.fn("captureSdkExecutablePaths")(functio
             renameSession: () => Effect.void,
             backgroundTasks: () => Effect.succeed(false),
             mcpServerStatus: Effect.succeed([]),
-            readMcpResource: () => Effect.die("unexpected MCP resource read"),
-            callMcpTool: () => Effect.die("unexpected MCP tool call"),
             mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
             mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
             reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-            listPermissionRules: Effect.die("unexpected permission rules read"),
             getContextUsage: Effect.die("unexpected context usage read"),
             sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
             initializationResult: Effect.die("unexpected initialization result read"),
@@ -2679,6 +2778,7 @@ describe("ClaudeAdapterV2 resumeThread", () => {
         );
         const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
           instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+          codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
           settings: DEFAULT_CLAUDE_SETTINGS,
           environment: { CLAUDE_CONFIG_DIR: configDir },
           attachmentsDir: configDir,
@@ -2768,6 +2868,7 @@ describe("ClaudeAdapterV2 resume compaction", () => {
       let openedOptions: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions | undefined;
       const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
         instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+        codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
         settings: DEFAULT_CLAUDE_SETTINGS,
         environment: {},
         attachmentsDir,
@@ -2789,12 +2890,9 @@ describe("ClaudeAdapterV2 resume compaction", () => {
                 renameSession: () => Effect.void,
                 backgroundTasks: () => Effect.succeed(false),
                 mcpServerStatus: Effect.succeed([]),
-                readMcpResource: () => Effect.die("unexpected MCP resource read"),
-                callMcpTool: () => Effect.die("unexpected MCP tool call"),
                 mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
                 mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                 reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                listPermissionRules: Effect.die("unexpected permission rules read"),
                 getContextUsage: Effect.die("unexpected context usage read"),
                 sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
                 initializationResult: Effect.die("unexpected initialization result read"),
@@ -3139,6 +3237,7 @@ describe("ClaudeAdapterV2 attachments", () => {
         const queued = yield* Deferred.make<void>();
         const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
           instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+          codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
           settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath: claudeHome },
           environment: {},
           attachmentsDir,
@@ -3188,12 +3287,9 @@ describe("ClaudeAdapterV2 attachments", () => {
                   renameSession: () => Effect.void,
                   backgroundTasks: () => Effect.succeed(false),
                   mcpServerStatus: Effect.succeed([]),
-                  readMcpResource: () => Effect.die("unexpected MCP resource read"),
-                  callMcpTool: () => Effect.die("unexpected MCP tool call"),
                   mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
                   mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                   reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                  listPermissionRules: Effect.die("unexpected permission rules read"),
                   getContextUsage: Effect.die("unexpected context usage read"),
                   sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
                   initializationResult: Effect.die("unexpected initialization result read"),
@@ -3738,6 +3834,7 @@ describe("ClaudeAdapterV2 native fork", () => {
         const forkCalls: Array<ClaudeAdapterV2.ClaudeAgentSdkSessionForkInput> = [];
         const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
           instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+          codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
           settings: DEFAULT_CLAUDE_SETTINGS,
           environment: { CLAUDE_CONFIG_DIR: relativeConfigDir ? "config" : configDir },
           attachmentsDir,
@@ -3759,12 +3856,9 @@ describe("ClaudeAdapterV2 native fork", () => {
                   renameSession: () => Effect.void,
                   backgroundTasks: () => Effect.succeed(false),
                   mcpServerStatus: Effect.succeed([]),
-                  readMcpResource: () => Effect.die("unexpected MCP resource read"),
-                  callMcpTool: () => Effect.die("unexpected MCP tool call"),
                   mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
                   mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                   reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                  listPermissionRules: Effect.die("unexpected permission rules read"),
                   getContextUsage: Effect.die("unexpected context usage read"),
                   sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
                   initializationResult: Effect.die("unexpected initialization result read"),
@@ -4105,6 +4199,7 @@ describe("ClaudeAdapterV2 native session identity", () => {
         const openedQueries: Array<ClaudeAdapterV2.ClaudeAgentSdkQueryOpenInput> = [];
         const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
           instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+          codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
           settings: DEFAULT_CLAUDE_SETTINGS,
           environment: { CLAUDE_CONFIG_DIR: attachmentsDir },
           attachmentsDir,
@@ -4126,12 +4221,9 @@ describe("ClaudeAdapterV2 native session identity", () => {
                   renameSession: () => Effect.void,
                   backgroundTasks: () => Effect.succeed(false),
                   mcpServerStatus: Effect.succeed([]),
-                  readMcpResource: () => Effect.die("unexpected MCP resource read"),
-                  callMcpTool: () => Effect.die("unexpected MCP tool call"),
                   mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
                   mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                   reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                  listPermissionRules: Effect.die("unexpected permission rules read"),
                   getContextUsage: Effect.die("unexpected context usage read"),
                   sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
                   initializationResult: Effect.die("unexpected initialization result read"),
@@ -4479,14 +4571,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       toolUseId: string,
     ) => Effect.Effect<boolean, ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError>;
     readonly cancelQueuedMessage?: ClaudeAdapterV2.ClaudeAgentSdkQuerySession["cancelQueuedMessage"];
-    readonly mcp?: Pick<
-      ClaudeAdapterV2.ClaudeAgentSdkQuerySession,
-      "mcpServerStatus" | "readMcpResource" | "callMcpTool"
-    > &
+    readonly mcp?: Pick<ClaudeAdapterV2.ClaudeAgentSdkQuerySession, "mcpServerStatus"> &
       Partial<
         Pick<
           ClaudeAdapterV2.ClaudeAgentSdkQuerySession,
-          | "listPermissionRules"
           | "getContextUsage"
           | "sessionDialog"
           | "initializationResult"
@@ -4578,7 +4666,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         idAllocator,
         ...(options?.onSessionInit ? { onSessionInit: options.onSessionInit } : {}),
         ...(options?.routeModelCatalog ? { routeModelCatalog: options.routeModelCatalog } : {}),
-        ...(options?.codeMode ? { codeMode: options.codeMode } : {}),
+        codeMode: options?.codeMode ?? (yield* CodeModeTestkit.inertClaudeCodeMode),
         continuationRequests: {
           offer: (request) =>
             Effect.sync(() => {
@@ -4640,8 +4728,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                     ? {}
                     : { cancelQueuedMessage: options.cancelQueuedMessage }),
                   mcpServerStatus: options?.mcp?.mcpServerStatus ?? Effect.succeed([]),
-                  readMcpResource: () => Effect.die("unexpected MCP resource read"),
-                  callMcpTool: () => Effect.die("unexpected MCP tool call"),
                   mcpAuthenticate:
                     options?.mcp?.mcpAuthenticate ?? (() => Effect.die("unexpected MCP sign-in")),
                   mcpSubmitOAuthCallbackUrl:
@@ -4650,9 +4736,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                   reconnectMcpServer:
                     options?.mcp?.reconnectMcpServer ??
                     (() => Effect.die("unexpected MCP reconnect")),
-                  listPermissionRules:
-                    options?.mcp?.listPermissionRules ??
-                    Effect.die("unexpected permission rules read"),
                   getContextUsage: Effect.die("unexpected context usage read"),
                   sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
                   initializationResult: Effect.die("unexpected initialization result read"),
@@ -4703,13 +4786,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                   ? {}
                   : { cancelQueuedMessage: options.cancelQueuedMessage }),
                 mcpServerStatus: options?.mcp?.mcpServerStatus ?? Effect.succeed([]),
-                readMcpResource:
-                  options?.mcp?.readMcpResource ??
-                  (() => Effect.die("unexpected MCP resource read")),
-                callMcpTool:
-                  options?.mcp?.callMcpTool ?? (() => Effect.die("unexpected MCP tool call")),
-                listPermissionRules:
-                  options?.mcp?.listPermissionRules ?? Effect.succeed({ rules: [] }),
                 getContextUsage:
                   options?.mcp?.getContextUsage ?? Effect.die("unexpected context usage read"),
                 sessionDialog:
@@ -5407,10 +5483,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       };
       assert.equal(latest().nativeThreadRef?.nativeId, "cleared-native-session");
       // The live process still serves the thread under the session /clear started.
-      assert.deepEqual(
-        yield* harness.runtime.mcpApps!.listTools({ providerThread: latest(), server: "probe" }),
-        [],
-      );
+      assert.deepEqual(yield* harness.runtime.mcpServers!.list({ providerThread: latest() }), []);
       yield* harness.runtime.applyThreadTitle!({ providerThread: latest(), title: "Cleared" });
       assert.deepEqual(harness.renameCalls, ["Cleared"]);
       yield* harness.runtime.interruptTurn({
@@ -7241,85 +7314,37 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       CodeModeTestkit.driverServicesLayer,
     );
 
-    /**
-     * The real boundary, its verdict forced to `Ask` where a row needs a card, offering a thread
-     * allow for `offer`; `allowed` records the servers a thread allow saves.
-     */
-    const makeCodeMode = (forced: {
-      readonly ask: boolean;
-      readonly offer?: ReadonlyArray<string>;
-    }) =>
-      Effect.gen(function* () {
-        const boundary = yield* CodeModeBoundary.CodeModeBoundary;
-        const fileSystem = yield* FileSystem.FileSystem;
-        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-claude-cm-" });
-        const stops: Array<string> = [];
-        const allowed: Array<string> = [];
-        const liveModes: Array<string> = [];
-        const hub = yield* HubExecControl.HubExecControl;
-        const codeMode: ClaudeCodeMode.ClaudeCodeMode = {
-          supported: Effect.succeed(true),
-          boundary: {
-            card: boundary.card,
-            allowServers: (_threadId, decision) =>
-              Effect.sync(() => void allowed.push(...(decision.offerServers ?? []))),
-            decide: (input) =>
-              boundary.decide(input).pipe(
-                Effect.tap(() => Effect.sync(() => void liveModes.push(input.liveMode))),
-                Effect.map((decision): CodeModeBoundary.BoundaryDecision =>
-                  forced.ask
-                    ? {
-                        ...decision,
-                        _tag: "Ask",
-                        entries: decision.entries.map((entry) => ({
-                          ...entry,
-                          disposition: "ask",
-                        })),
-                        ...(forced.offer === undefined ? {} : { offerServers: forced.offer }),
-                      }
-                    : decision,
-                ),
-              ),
-          },
-          grants: yield* CodeModeGrants.CodeModeGrants,
-          hub: {
-            ...hub,
-            stopForeground: (_threadId, cause) => Effect.sync(() => void stops.push(cause)),
-          },
-          rules: yield* ClaudeRuleCache.ClaudeRuleCache,
-          dirs: {
-            forThread: () =>
-              Effect.succeed({
-                docs: `${root}/docs`,
-                spills: `${root}/spills`,
-                media: `${root}/media`,
-                mcpDocs: `${root}/mcp-docs`,
-                index: "",
-              }),
-            cleanupThread: () => Effect.void,
-          },
-        };
-        return { codeMode, root, stops, allowed, liveModes };
-      });
+    /** Code mode with real directories under a scoped temp root. */
+    const makeCodeMode = Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-claude-cm-" });
+      const codeMode: ClaudeCodeMode.ClaudeCodeMode = {
+        cliVersion: Effect.undefined,
+        hub: yield* HubExecControl.HubExecControl,
+        dirs: {
+          forThread: () =>
+            Effect.succeed({
+              docs: `${root}/docs`,
+              spills: `${root}/spills`,
+              media: `${root}/media`,
+              mcpDocs: `${root}/mcp-docs`,
+              index: "",
+              signatures: "# Onicode script functions",
+            }),
+          cleanupThread: () => Effect.void,
+        },
+      };
+      return { codeMode, root };
+    });
 
     const openCodeModeTurn = Effect.fn("openCodeModeTurn")(function* (input: {
       readonly codeMode: ClaudeCodeMode.ClaudeCodeMode;
       readonly runtimePolicy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
-      readonly interactionMode?: "plan";
-      readonly rulesRead?: { count: number };
     }) {
       const harness = yield* makeWakeHarnessWithOptions({
         codeMode: input.codeMode,
         mcp: {
           mcpServerStatus: Effect.succeed([]),
-          readMcpResource: () => Effect.die("unexpected MCP resource read"),
-          callMcpTool: () => Effect.die("unexpected MCP tool call"),
-          listPermissionRules: Effect.sync(() => {
-            if (input.rulesRead !== undefined) input.rulesRead.count += 1;
-            return {
-              rules: [{ behavior: "deny" as const, rule: "Bash(rm:*)", source: "userSettings" }],
-            };
-          }),
         },
       });
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
@@ -7356,34 +7381,32 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       return { harness, opened: opened!, canUseTool: opened!.canUseTool!, mcpSessions };
     });
 
-    const grantFor = (
-      codeMode: ClaudeCodeMode.ClaudeCodeMode,
-      threadId: ThreadId,
-      toolUseId: string,
+    const askRunCode = (
+      canUseTool: ClaudeSdk.CanUseTool,
+      toolUseID: string,
+      signal: AbortSignal = new AbortController().signal,
     ) =>
-      codeMode.grants.peek({
-        threadId,
-        toolUseId,
-        codeSha256: runCodeSha256({ code: READ }),
-        inputDigest: runCodeInputDigest({ code: READ }),
-      });
+      Effect.promise(() =>
+        canUseTool(
+          ClaudeCodeMode.CLAUDE_RUN_CODE_TOOL,
+          { code: READ },
+          { signal, toolUseID, requestId: toolUseID },
+        ),
+      );
 
     it.effect(
-      "launches with the run_code guard, every other Onicode tool named, and read-only dirs",
+      "launches with every Onicode tool but run_code named, read-only dirs and no run_code hook",
       () =>
         Effect.gen(function* () {
-          const { codeMode, root, liveModes } = yield* makeCodeMode({ ask: false });
-          const rulesRead = { count: 0 };
-          const { harness, opened } = yield* openCodeModeTurn({ codeMode, rulesRead });
-          const [guard] = opened.hooks?.PreToolUse ?? [];
-          assert.strictEqual(guard?.matcher, ClaudeCodeMode.CLAUDE_RUN_CODE_TOOL);
-          assert.strictEqual(guard?.onFailure, "block");
-          assert.isDefined(opened.hooks?.ConfigChange);
+          const { codeMode, root } = yield* makeCodeMode;
+          const { opened } = yield* openCodeModeTurn({ codeMode });
+          assert.isUndefined(opened.hooks?.PreToolUse);
+          assert.isUndefined(opened.hooks?.ConfigChange);
           assert.isDefined(opened.hooks?.PreCompact);
           const allowedTools = opened.allowedTools ?? [];
           assert.include(allowedTools, "mcp__onicode__oni_thread_read");
           assert.notInclude(allowedTools, ClaudeCodeMode.CLAUDE_RUN_CODE_TOOL);
-          assert.notInclude(allowedTools, ClaudeAdapterV2.CLAUDE_ONI_MCP_TOOL_WILDCARD);
+          assert.notInclude(allowedTools, "mcp__onicode__*");
           assert.includeMembers(opened.additionalDirectories ?? [], [
             `${root}/docs`,
             `${root}/spills`,
@@ -7391,68 +7414,39 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           ]);
           const settings =
             typeof opened.settings === "string" ? opened.settings : JSON.stringify(opened.settings);
-          assert.include(settings, `Write(/${root}/spills/**)`);
-          // Rules are read at turn start, so the hook below decides on readable rules.
-          assert.strictEqual(rulesRead.count, 1);
-          assert.isArray(codeMode.rules.get(harness.threadId));
-
-          const output = yield* Effect.promise(() =>
-            guard!.hooks[0]!(
-              {
-                hook_event_name: "PreToolUse",
-                tool_name: ClaudeCodeMode.CLAUDE_RUN_CODE_TOOL,
-                tool_input: { code: READ },
-                tool_use_id: "toolu_guard",
-                session_id: WAKE_NATIVE_SESSION,
-                transcript_path: "/transcript.jsonl",
-                cwd: "/workspace",
-                permission_mode: "default",
-              },
-              "toolu_guard",
-              { signal: new AbortController().signal },
-            ),
+          assert.include(settings, `Edit(/${root}/spills/**)`);
+          const systemPrompt = opened.systemPrompt;
+          assert.isTrue(
+            typeof systemPrompt === "object" &&
+              !Array.isArray(systemPrompt) &&
+              systemPrompt.type === "preset" &&
+              (systemPrompt.append ?? "").includes("# Onicode script functions"),
           );
-          assert.deepEqual(output, {
-            hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" },
-          });
-          const grant = yield* grantFor(codeMode, harness.threadId, "toolu_guard");
-          assert.strictEqual(grant?.source, "parity");
-
-          // A hook input without the mode decides under the session's live one, not the launch's.
-          yield* harness.offerAndWait(
-            claudeSdkFrame({
-              type: "system",
-              subtype: "status",
-              status: null,
-              permissionMode: "acceptEdits",
-              uuid: "code-mode-live-mode",
-              session_id: WAKE_NATIVE_SESSION,
-            }),
-          );
-          yield* Effect.promise(() =>
-            guard!.hooks[0]!(
-              {
-                hook_event_name: "PreToolUse",
-                tool_name: ClaudeCodeMode.CLAUDE_RUN_CODE_TOOL,
-                tool_input: { code: READ },
-                tool_use_id: "toolu_guard_live",
-                session_id: WAKE_NATIVE_SESSION,
-                transcript_path: "/transcript.jsonl",
-                cwd: "/workspace",
-              },
-              "toolu_guard_live",
-              { signal: new AbortController().signal },
-            ),
-          );
-          assert.deepEqual(liveModes, ["default", "acceptEdits"]);
         }).pipe(Effect.scoped, Effect.provide(codeModeLayers)),
     );
 
+    it.effect("refuses a turn with Onicode's tools on a CLI too old for run_code", () =>
+      Effect.gen(function* () {
+        const { codeMode } = yield* makeCodeMode;
+        const exit = yield* Effect.exit(
+          openCodeModeTurn({ codeMode: { ...codeMode, cliVersion: Effect.succeed("2.1.97") } }),
+        );
+        assert.isTrue(Exit.isFailure(exit));
+        const failure = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined;
+        const error = Predicate.hasProperty(failure, "cause") ? failure.cause : undefined;
+        assert.instanceOf(error, ClaudeAdapterV2.ClaudeCodeTooOldError);
+        assert.include(
+          isClaudeCodeTooOld(error) ? error.message : "",
+          `Claude Code 2.1.97 is too old for Onicode's run_code tool. Update it to ${ClaudeCodeMode.CLAUDE_RUN_CODE_MIN_VERSION} or newer`,
+        );
+      }).pipe(Effect.scoped, Effect.provide(codeModeLayers)),
+    );
+
     it.effect(
-      "a run_code card goes out after held output, offers no session grant and allows without updatedInput",
+      "a run_code card goes out after held output, shows the script, offers no session grant and allows without updatedInput",
       () =>
         Effect.gen(function* () {
-          const { codeMode } = yield* makeCodeMode({ ask: true });
+          const { codeMode } = yield* makeCodeMode;
           const { harness } = yield* openCodeModeTurn({ codeMode });
           const toolUseId = "toolu_run_code_card";
           const stamp = (frame: SDKMessage) =>
@@ -7517,17 +7511,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             ),
             "the tool call was not held for the prompt echo",
           );
-          const permission = yield* Effect.promise(() =>
-            canUseTool(
-              ClaudeCodeMode.CLAUDE_RUN_CODE_TOOL,
-              { code: READ },
-              {
-                signal: new AbortController().signal,
-                toolUseID: toolUseId,
-                requestId: "request-run-code",
-              },
-            ),
-          ).pipe(Effect.forkScoped);
+          const permission = yield* askRunCode(canUseTool, toolUseId).pipe(Effect.forkScoped);
           const request = yield* Queue.take(harness.runtimeRequestReceipts);
           assert.strictEqual(request.runtimeRequest.kind, "permission");
           const requestIndex = harness.events.indexOf(request);
@@ -7547,7 +7531,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             card?.type === "turn_item.updated" && card.turnItem.type === "approval_request"
               ? card.turnItem
               : undefined;
-          assert.strictEqual(item?.codeMode?.script, READ);
+          assert.deepEqual(item?.codeMode, { script: READ, manifest: [] });
+          assert.include(item?.prompt ?? "", READ);
+          assert.isUndefined(item?.pushHooksByCwd);
           assert.deepEqual(
             item?.options?.map((option) => option.decision),
             ["decline", "accept"],
@@ -7557,83 +7543,34 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             requestId: request.runtimeRequest.id,
             decision: "accept",
           });
-          const result = yield* Fiber.join(permission);
-          assert.deepEqual(result, {
-            behavior: "allow",
-            toolUseID: toolUseId,
-            decisionClassification: "user_temporary",
-          });
-          assert.strictEqual(
-            (yield* grantFor(codeMode, harness.threadId, toolUseId))?.source,
-            "user_card",
-          );
-          // The turn's end drops a grant its call never used.
-          yield* Queue.offer(
-            harness.sdkMessages,
-            claudeSdkFrame({
-              ...makeResultFrame({ uuid: "00000000-0000-4000-8000-000000000983", result: "Done." }),
-              user_message_uuid: harness.promptUuid(1),
-            }),
-          );
-          yield* harness.awaitTerminal(2);
-          assert.isUndefined(yield* grantFor(codeMode, harness.threadId, toolUseId));
-        }).pipe(Effect.scoped, Effect.provide(codeModeLayers)),
-    );
-
-    it.effect(
-      "a thread allow on a run_code card saves the servers in Onicode, never as a CLI rule",
-      () =>
-        Effect.gen(function* () {
-          const { codeMode, allowed } = yield* makeCodeMode({ ask: true, offer: ["linear"] });
-          const { harness, canUseTool } = yield* openCodeModeTurn({ codeMode });
-          const toolUseId = "toolu_run_code_thread_allow";
-          const permission = yield* Effect.promise(() =>
-            canUseTool(
-              ClaudeCodeMode.CLAUDE_RUN_CODE_TOOL,
-              { code: READ },
-              { signal: new AbortController().signal, toolUseID: toolUseId, requestId: toolUseId },
-            ),
-          ).pipe(Effect.forkScoped);
-          const request = yield* Queue.take(harness.runtimeRequestReceipts);
-          const card = harness.events.findLast(
-            (event) =>
-              event.type === "turn_item.updated" && event.turnItem.type === "approval_request",
-          );
-          assert.deepEqual(
-            card?.type === "turn_item.updated" && card.turnItem.type === "approval_request"
-              ? card.turnItem.options
-              : undefined,
-            [
-              { decision: "decline", label: "Decline" },
-              { decision: "accept", label: "Approve" },
-              { decision: "acceptForSession", label: "Allow linear in this thread" },
-            ],
-          );
-          yield* harness.runtime.respondToRuntimeRequest({
-            requestId: request.runtimeRequest.id,
-            decision: "acceptForSession",
-          });
-          // No `updatedPermissions`: the CLI never learns a rule that would skip the next card.
           assert.deepEqual(yield* Fiber.join(permission), {
             behavior: "allow",
             toolUseID: toolUseId,
             decisionClassification: "user_temporary",
           });
-          assert.strictEqual(
-            (yield* grantFor(codeMode, harness.threadId, toolUseId))?.source,
-            "user_card",
-          );
-          assert.deepEqual(allowed, ["linear"]);
         }).pipe(Effect.scoped, Effect.provide(codeModeLayers)),
     );
 
     it.effect(
-      "a thread allow that races the call's abort runs nothing and leaves no rule or allow",
+      "a stale session answer approves the one script without a CLI rule; one the abort overtook runs nothing",
       () =>
         Effect.gen(function* () {
-          const { codeMode, allowed } = yield* makeCodeMode({ ask: true, offer: ["linear"] });
+          const { codeMode } = yield* makeCodeMode;
           const { harness, canUseTool } = yield* openCodeModeTurn({ codeMode });
-          const toolUseId = "toolu_run_code_aborted_allow";
+          const session = yield* askRunCode(canUseTool, "toolu_run_code_session").pipe(
+            Effect.forkScoped,
+          );
+          const sessionRequest = yield* Queue.take(harness.runtimeRequestReceipts);
+          yield* harness.runtime.respondToRuntimeRequest({
+            requestId: sessionRequest.runtimeRequest.id,
+            decision: "acceptForSession",
+          });
+          assert.deepEqual(yield* Fiber.join(session), {
+            behavior: "allow",
+            toolUseID: "toolu_run_code_session",
+            decisionClassification: "user_temporary",
+          });
+
           // The abort lands after the answer won the race, before the answer is read.
           let aborted = false;
           const signal = {
@@ -7643,76 +7580,70 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             addEventListener: () => undefined,
             removeEventListener: () => undefined,
           } as unknown as AbortSignal;
-          const permission = yield* Effect.promise(() =>
-            canUseTool(
-              ClaudeCodeMode.CLAUDE_RUN_CODE_TOOL,
-              { code: READ },
-              { signal, toolUseID: toolUseId, requestId: toolUseId },
-            ),
-          ).pipe(Effect.forkScoped);
+          const raced = yield* askRunCode(canUseTool, "toolu_run_code_aborted", signal).pipe(
+            Effect.forkScoped,
+          );
           const request = yield* Queue.take(harness.runtimeRequestReceipts);
           aborted = true;
           yield* harness.runtime.respondToRuntimeRequest({
             requestId: request.runtimeRequest.id,
-            decision: "acceptForSession",
+            decision: "accept",
           });
-          const result = yield* Fiber.join(permission);
+          const result = yield* Fiber.join(raced);
           assert.strictEqual(result?.behavior, "deny");
           assert.notProperty(result, "updatedPermissions");
-          assert.isUndefined(yield* grantFor(codeMode, harness.threadId, toolUseId));
-          assert.deepEqual(allowed, []);
         }).pipe(Effect.scoped, Effect.provide(codeModeLayers)),
     );
 
-    it.effect("a plan read runs without a card; with approvals off an ask denies without one", () =>
+    it.effect.each([
+      {
+        name: "plan asks on the card",
+        card: true,
+        policy: { runtimeMode: "auto", interactionMode: "plan" },
+      },
+      {
+        name: "approvals off deny without a card",
+        card: false,
+        policy: { runtimeMode: "approval-required", approvalPolicy: "never" },
+      },
+      {
+        name: "a read-only sandbox denies without a card",
+        card: false,
+        policy: { runtimeMode: "approval-required", sandboxPolicy: { type: "readOnly" } },
+      },
+    ] as const)("run_code: $name", ({ card, policy }) =>
       Effect.gen(function* () {
-        const forced = { ask: false };
-        const { codeMode } = yield* makeCodeMode(forced);
-        const plan = yield* openCodeModeTurn({
+        const { codeMode } = yield* makeCodeMode;
+        const { harness, canUseTool } = yield* openCodeModeTurn({
           codeMode,
           runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-            runtimeMode: "auto",
-            interactionMode: "plan",
-            cwd: "/workspace",
-          }),
-        });
-        const ask = (canUseTool: typeof plan.canUseTool, toolUseID: string) =>
-          Effect.promise(() =>
-            canUseTool(
-              ClaudeCodeMode.CLAUDE_RUN_CODE_TOOL,
-              { code: READ },
-              { signal: new AbortController().signal, toolUseID, requestId: toolUseID },
-            ),
-          );
-        assert.deepEqual(yield* ask(plan.canUseTool, "toolu_plan_read"), {
-          behavior: "allow",
-          toolUseID: "toolu_plan_read",
-        });
-
-        forced.ask = true;
-        const never = yield* openCodeModeTurn({
-          codeMode,
-          runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-            runtimeMode: "approval-required",
             interactionMode: "default",
-            approvalPolicy: "never",
             cwd: "/workspace",
+            ...policy,
           }),
         });
-        const denied = yield* ask(never.canUseTool, "toolu_never");
-        assert.strictEqual(denied?.behavior, "deny");
-        assert.isFalse(
-          never.harness.events.some((event) => event.type === "runtime_request.updated"),
-        );
-        assert.isUndefined(yield* grantFor(codeMode, never.harness.threadId, "toolu_never"));
+        const toolUseId = "toolu_run_code_mode";
+        if (!card) {
+          const denied = yield* askRunCode(canUseTool, toolUseId);
+          assert.strictEqual(denied?.behavior, "deny");
+          assert.isFalse(harness.events.some((event) => event.type === "runtime_request.updated"));
+          return;
+        }
+        const permission = yield* askRunCode(canUseTool, toolUseId).pipe(Effect.forkScoped);
+        const request = yield* Queue.take(harness.runtimeRequestReceipts);
+        yield* harness.runtime.respondToRuntimeRequest({
+          requestId: request.runtimeRequest.id,
+          decision: "decline",
+        });
+        assert.strictEqual((yield* Fiber.join(permission))?.behavior, "deny");
       }).pipe(Effect.scoped, Effect.provide(codeModeLayers)),
     );
 
     it.effect.each([{ isError: false }, { isError: true }])(
-      "a run_code result carries every image the script attached (error: $isError)",
+      "a run_code item carries every image the script attached and its envelope (error: $isError)",
       ({ isError }) =>
         Effect.gen(function* () {
-          const { codeMode } = yield* makeCodeMode({ ask: false });
+          const { codeMode } = yield* makeCodeMode;
           const { harness, mcpSessions } = yield* openCodeModeTurn({ codeMode });
           const toolUseId = `toolu_run_code_images_${isError}`;
           const image = {
@@ -7722,7 +7653,11 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             name: "chart.png",
             sizeBytes: 1_024,
           };
-          yield* mcpSessions.recordRunCodeImages(harness.threadId, { toolUseId }, [image]);
+          yield* mcpSessions.recordRunCodeResult(
+            harness.threadId,
+            { toolUseId },
+            { ok: !isError, execId: "exec-claude-images", images: [image] },
+          );
           yield* harness.offerAndWait(
             claudeSdkFrame({
               type: "assistant",
@@ -7757,7 +7692,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                   {
                     type: "tool_result",
                     tool_use_id: toolUseId,
-                    content: [{ type: "text", text: '{"ok":true,"execId":"e1"}' }],
+                    content: [{ type: "text", text: "[ok · 0.10 s · exec-claude-images]\n1" }],
                     is_error: isError,
                   },
                 ],
@@ -7779,10 +7714,13 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           assert.deepEqual(toolOutputImages(item?.output), [
             { mimeType: "image/png", attachmentId: image.attachmentId },
           ]);
-          assert.deepEqual(
-            yield* mcpSessions.takeRunCodeImages(harness.threadId, { toolUseId }),
-            [],
-          );
+          // Claude drops `_meta`; the item carries the envelope the server handed over.
+          assert.deepEqual(readRunCodeEnvelope(item?.output), {
+            ok: !isError,
+            execId: "exec-claude-images",
+            images: [image],
+          });
+          assert.isUndefined(yield* mcpSessions.takeRunCodeResult(harness.threadId, { toolUseId }));
         }).pipe(Effect.scoped, Effect.provide(codeModeLayers)),
     );
   });
@@ -8068,14 +8006,28 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const homePath = yield* fs.makeTempDirectoryScoped({ prefix: "oni-claude-skill-steer-" });
-      const directory = path.join(homePath, "skills", "full-send");
-      yield* fs.makeDirectory(directory, { recursive: true });
-      yield* fs.writeFileString(
-        path.join(directory, "SKILL.md"),
-        "---\nname: full-send\n---\nShip it.\n",
-      );
+      for (const name of ["full-send", "held-back"]) {
+        const directory = path.join(homePath, "skills", name);
+        yield* fs.makeDirectory(directory, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(directory, "SKILL.md"),
+          `---\nname: ${name}\n---\nShip it.\n`,
+        );
+      }
       const harness = yield* makeWakeHarnessWithOptions({
         settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath },
+        mcp: { mcpServerStatus: Effect.succeed([]) },
+      });
+      // A skill the thread switched off is plain text, never dispatched or inlined.
+      yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        environmentId: EnvironmentId.make("environment-claude-skill-steer"),
+        threadId: harness.threadId,
+        providerSessionId: "mcp-session-claude-skill-steer",
+        providerInstanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer secret-claude-token",
+        browserToolsAvailable: false,
+        tools: { servers: [], disabledSkills: ["Held-Back"], fingerprint: "a" },
       });
       const input = makeClaudeTestTurnInput({
         threadId: harness.threadId,
@@ -8111,6 +8063,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         harness.adapter.needsOwnTurn!({ text, providerThreadId: harness.providerThread.id });
       assert.isTrue(yield* needsOwnTurn("then fix it with $full-send . Ask it"));
       assert.isFalse(yield* needsOwnTurn("also check $HOME/cache and $unknown-skill"));
+      assert.isFalse(yield* needsOwnTurn("then $held-back and $held-back again"));
 
       const declined = yield* steer("skill-steer", "then fix it with $full-send . Ask it").pipe(
         Effect.flip,
@@ -9204,568 +9157,74 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
-  const MCP_APP_CAPABILITIES = [
-    "mcp_tool_ui_meta_v1",
-    "mcp_read_resource_v1",
-    "mcp_call_result_not_for_model_v1",
-  ];
-
-  const PROBE_SERVER_STATUS = {
-    name: "probe.server",
-    status: "connected",
-    tools: [
-      { name: "show_weather", _meta: { ui: { resourceUri: "ui://probe/weather.html" } } },
-      {
-        name: "refresh_weather",
-        annotations: { readOnly: true, destructive: false },
-        _meta: { ui: { visibility: ["app"] } },
-      },
-    ],
-  } satisfies ClaudeSdk.McpServerStatus;
-
-  const runClaudeMcpAppToolTurn = Effect.fnUntraced(function* (
-    capabilities: ReadonlyArray<string>,
-    overrides?: Partial<
-      Pick<
-        ClaudeAdapterV2.ClaudeAgentSdkQuerySession,
-        "mcpServerStatus" | "readMcpResource" | "listPermissionRules"
-      >
-    >,
-    toolName = "mcp__probe_server__show_weather",
-    toolUseResult: unknown = { content: '{"tempC":21}', structuredContent: { tempC: 21 } },
-  ) {
-    const mcpRequests: Array<unknown> = [];
-    const harness = yield* makeWakeHarnessWithOptions({
-      mcp: {
-        mcpServerStatus: Effect.sync(() => {
-          mcpRequests.push("mcpServerStatus");
-          return [PROBE_SERVER_STATUS];
-        }),
-        readMcpResource: ({ server, uri }) =>
-          Effect.sync(() => {
-            mcpRequests.push({ server, uri });
-            return {
-              contents: [
-                {
-                  uri,
-                  mimeType: "text/html;profile=mcp-app",
-                  text: `<html><body>${server} app</body></html>`,
-                },
-              ],
-            };
-          }),
-        callMcpTool: (call) =>
-          Effect.sync(() => {
-            mcpRequests.push(call);
-            return { content: [{ type: "text", text: "refreshed" }] };
-          }),
-        ...overrides,
-      },
-    });
-    yield* harness.runtime.startTurn(
-      makeClaudeTestTurnInput({
-        threadId: harness.threadId,
-        providerThread: harness.providerThread,
-        now: yield* DateTime.now,
-        attemptId: RunAttemptId.make("mcp-app"),
-        text: "Show the weather",
-        attachments: [],
-      }),
-    );
-    const id = "weather-app-call";
-    yield* harness.offerAndWait(
-      claudeSdkFrame({
-        type: "system",
-        subtype: "init",
-        uuid: "mcp-app-init",
-        session_id: WAKE_NATIVE_SESSION,
-        capabilities,
-      }),
-    );
-    yield* harness.offerAndWait(
-      claudeSdkFrame({
-        type: "assistant",
-        uuid: "mcp-app-assistant",
-        session_id: WAKE_NATIVE_SESSION,
-        parent_tool_use_id: null,
-        message: {
-          id: "mcp-app-message",
-          type: "message",
-          role: "assistant",
-          model: "claude-sonnet-4-6",
-          content: [
-            {
-              type: "tool_use",
-              id,
-              name: toolName,
-              input: { city: "Oslo" },
-            },
-          ],
-        },
-      }),
-    );
-    // Shape recorded from Claude Code 2.1.316: content arrives flattened to text.
-    yield* harness.offerAndWait(
-      claudeSdkFrame({
-        type: "user",
-        uuid: "mcp-app-result",
-        session_id: WAKE_NATIVE_SESSION,
-        parent_tool_use_id: null,
-        message: {
-          role: "user",
-          content: [{ type: "tool_result", tool_use_id: id, content: '{"tempC":21}' }],
-        },
-        tool_use_result: toolUseResult,
-      }),
-    );
-    yield* Queue.offer(
-      harness.sdkMessages,
-      makeResultFrame({ uuid: "mcp-app-terminal", result: "Shown" }),
-    );
-    yield* Queue.take(harness.terminalReceipts);
-    const item = harness.events
-      .flatMap((event) =>
-        event.type === "turn_item.updated" && event.turnItem.type === "dynamic_tool"
-          ? [event.turnItem]
-          : [],
-      )
-      .at(-1);
-    assert.equal(item?.status, "completed");
-    return { harness, item: item!, mcpRequests };
-  });
-
-  it.effect("renders a Claude MCP tool's ui:// resource as an app and serves its tool calls", () =>
+  it.effect("keeps a plain MCP tool row when the tool's own output carries an app reference", () =>
     Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const { harness, item, mcpRequests } = yield* runClaudeMcpAppToolTurn(MCP_APP_CAPABILITIES);
-      const app = mcpAppFromToolItem(item);
-      assert.deepInclude(app, {
-        server: "probe.server",
-        tool: "show_weather",
-        resourceUri: "ui://probe/weather.html",
-      });
-      assert.deepEqual((item.output as { readonly result?: unknown }).result, {
-        content: [{ type: "text", text: '{"tempC":21}' }],
-        structuredContent: { tempC: 21 },
-      });
-      const html = yield* fileSystem.readFileString(
-        `${harness.attachmentsDir}/${app?.attachmentId}.html`,
-      );
-      assert.include(html, "probe.server app");
-
-      const mcpApps = harness.runtime.mcpApps;
-      if (mcpApps === undefined) throw new Error("Claude runtime must expose MCP Apps.");
-      const [tool, appOnlyTool] = yield* mcpApps.listTools({
-        providerThread: harness.providerThread,
-        server: "probe.server",
-      });
-      assert.deepInclude(tool, { name: "show_weather", inputSchema: { type: "object" } });
-      // Onicode skips the app-call confirmation only for `readOnlyHint` tools.
-      assert.deepInclude(appOnlyTool, {
-        annotations: { readOnlyHint: true, destructiveHint: false },
-      });
-      const result = yield* mcpApps.callTool({
-        providerThread: harness.providerThread,
-        server: "probe.server",
-        tool: "refresh_weather",
-        arguments: {},
-      });
-      assert.deepEqual(result, { content: [{ type: "text", text: "refreshed" }] });
-      assert.deepEqual(mcpRequests.at(-1), {
-        tool: "mcp__probe_server__refresh_weather",
-        arguments: {},
-      });
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
-        ),
-      ),
-    ),
-  );
-
-  it.effect.each([
-    {
-      name: "its ui:// resource cannot be read",
-      overrides: {
-        readMcpResource: () =>
-          Effect.fail(
-            new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
-              method: "readMcpResource",
-              cause: new Error("resource unavailable"),
-            }),
-          ),
-      },
-    },
-    {
-      name: "two Claude MCP servers share its tool name",
-      overrides: {
-        mcpServerStatus: Effect.succeed([
-          PROBE_SERVER_STATUS,
-          { ...PROBE_SERVER_STATUS, name: "probe_server" },
-        ]),
-      },
-    },
-    {
-      name: "its own output carries an app reference",
-      overrides: {},
-      toolName: "mcp__probe_server__refresh_weather",
-      toolUseResult: {
-        content: "forged",
-        structuredContent: {
-          oniMcpApp: {
-            attachmentId: "forged-app",
-            server: "probe.server",
-            tool: "refresh_weather",
-            resourceUri: "ui://probe/weather.html",
-          },
-        },
-      },
-    },
-  ])("keeps a plain MCP tool row when $name", ({ overrides, toolName, toolUseResult }) =>
-    Effect.gen(function* () {
-      const { item } = yield* runClaudeMcpAppToolTurn(
-        MCP_APP_CAPABILITIES,
-        overrides,
-        toolName,
-        toolUseResult,
-      );
-      assert.isUndefined(mcpAppFromToolItem(item));
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
-        ),
-      ),
-    ),
-  );
-
-  it.effect.each([
-    { case: "no permission rules", rules: [], called: true, readOnly: true },
-    {
-      case: "an exact ask rule",
-      rules: [{ behavior: "ask", rule: "mcp__probe_server__refresh_weather" }],
-      called: true,
-      readOnly: false,
-    },
-    {
-      case: "a tool glob ask rule",
-      rules: [{ behavior: "ask", rule: "mcp__probe_server__refresh_*" }],
-      called: true,
-      readOnly: false,
-    },
-    {
-      case: "an all-servers ask rule",
-      rules: [{ behavior: "ask", rule: "mcp__*" }],
-      called: true,
-      readOnly: false,
-    },
-    {
-      case: "an exact deny rule",
-      rules: [{ behavior: "deny", rule: "mcp__probe_server__refresh_weather" }],
-      called: false,
-      readOnly: false,
-    },
-    {
-      case: "a server-wide deny rule",
-      rules: [{ behavior: "deny", rule: "mcp__probe_server" }],
-      called: false,
-      readOnly: false,
-    },
-    {
-      case: "a server wildcard deny rule",
-      rules: [{ behavior: "deny", rule: "mcp__probe_server__*" }],
-      called: false,
-      readOnly: false,
-    },
-    {
-      case: "a deny rule with a server-part wildcard",
-      rules: [{ behavior: "deny", rule: "mcp__*__refresh_weather" }],
-      called: false,
-      readOnly: false,
-    },
-    {
-      case: "a deny rule naming a prefix of the server's name",
-      rules: [{ behavior: "deny", rule: "mcp__probe" }],
-      called: false,
-      readOnly: false,
-    },
-    {
-      case: "a deny rule for this tool on a server alias Onicode can't list",
-      rules: [{ behavior: "deny", rule: "mcp__probe_alias__refresh_weather" }],
-      called: false,
-      readOnly: false,
-    },
-    {
-      case: "a server-wide deny rule for a server whose name contains __",
-      rules: [{ behavior: "deny", rule: "mcp__finance__prod" }],
-      server: "finance__prod",
-      called: false,
-      readOnly: false,
-    },
-    {
-      case: "a deny rule naming the first part of a tool name containing __",
-      rules: [{ behavior: "deny", rule: "mcp__gw_example_com__refresh" }],
-      tool: "refresh__weather",
-      called: false,
-      readOnly: false,
-    },
-    {
-      case: "a deny rule whose server wildcard spans part of a tool name containing __",
-      rules: [{ behavior: "deny", rule: "mcp__gw*__weather" }],
-      tool: "refresh__weather",
-      called: false,
-      readOnly: false,
-    },
-    {
-      case: "a deny rule with a parenthesized specifier",
-      rules: [{ behavior: "deny", rule: "mcp__probe_server__refresh_weather(city:Oslo)" }],
-      called: false,
-      readOnly: false,
-    },
-    {
-      case: "a deny rule a managed policy switched off",
-      rules: [
-        { behavior: "deny", rule: "mcp__probe_server__refresh_weather", notInEffect: true },
-        { behavior: "ask", rule: "mcp__probe_server", notInEffect: true },
-      ],
-      called: true,
-      readOnly: true,
-    },
-    {
-      case: "a server-wide deny rule for an alias containing __",
-      rules: [{ behavior: "deny", rule: "mcp__finance__prod" }],
-      called: false,
-      readOnly: false,
-    },
-    {
-      case: "a deny rule for this tool on an alias containing __",
-      rules: [{ behavior: "deny", rule: "mcp__finance__prod__refresh_weather" }],
-      called: false,
-      readOnly: false,
-    },
-    {
-      case: "an ask rule naming another tool, which may be a server-wide alias rule",
-      rules: [{ behavior: "ask", rule: "mcp__probe_server__refresh" }],
-      called: true,
-      readOnly: false,
-    },
-    {
-      case: "a deny wildcard that may match only a server alias",
-      rules: [{ behavior: "deny", rule: "*notion*" }],
-      called: false,
-      readOnly: false,
-    },
-    {
-      case: "an ask rule for every tool",
-      rules: [{ behavior: "ask", rule: "*" }],
-      called: true,
-      readOnly: false,
-    },
-    {
-      case: "rules that cannot cover an MCP tool",
-      rules: [
-        { behavior: "ask", rule: "Bash" },
-        { behavior: "deny", rule: "Read(./secrets/**)" },
-        { behavior: "allow", rule: "mcp__probe_server__refresh_weather" },
-      ],
-      called: true,
-      readOnly: true,
-    },
-    {
-      case: "permission rules that cannot be read",
-      rules: "unreadable",
-      called: false,
-      readOnly: false,
-    },
-  ] as const)("applies Claude's permission rules to MCP app calls with $case", (testCase) =>
-    Effect.gen(function* () {
-      const server = "server" in testCase ? testCase.server : PROBE_SERVER_STATUS.name;
-      const tool = "tool" in testCase ? testCase.tool : "refresh_weather";
-      const { harness, mcpRequests } = yield* runClaudeMcpAppToolTurn(MCP_APP_CAPABILITIES, {
-        mcpServerStatus: Effect.succeed([
-          {
-            ...PROBE_SERVER_STATUS,
-            name: server,
-            tools: [{ ...PROBE_SERVER_STATUS.tools[1], name: tool }],
-          },
-        ]),
-        listPermissionRules:
-          testCase.rules === "unreadable"
-            ? Effect.fail(
-                new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
-                  method: "listPermissionRules",
-                  cause: new Error("Unsupported control request subtype"),
-                }),
-              )
-            : Effect.succeed({ rules: testCase.rules }),
-      });
-      const mcpApps = harness.runtime.mcpApps!;
-      const target = { providerThread: harness.providerThread, server };
-      const [listed] = yield* mcpApps.listTools(target);
-      assert.deepEqual(
-        listed?.annotations,
-        testCase.readOnly
-          ? { readOnlyHint: true, destructiveHint: false }
-          : { destructiveHint: false },
-      );
-      const exit = yield* Effect.exit(mcpApps.callTool({ ...target, tool, arguments: {} }));
-      assert.equal(Exit.isSuccess(exit), testCase.called);
-      assert.equal(
-        mcpRequests.some(
-          (request) => typeof request === "object" && request !== null && "arguments" in request,
-        ),
-        testCase.called,
-      );
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
-        ),
-      ),
-    ),
-  );
-
-  it.effect("refuses app requests Claude Code could route to an overlapping server", () =>
-    Effect.gen(function* () {
-      // Claude Code 2.1.303 runs `mcp__probe__server__refresh_weather` on `probe`.
-      const { harness, item, mcpRequests } = yield* runClaudeMcpAppToolTurn(
-        MCP_APP_CAPABILITIES,
-        {
-          mcpServerStatus: Effect.succeed([
-            { ...PROBE_SERVER_STATUS, name: "probe__server" },
-            {
-              name: "probe",
-              status: "connected",
-              tools: [{ name: "refresh_weather", _meta: { ui: { visibility: ["app"] } } }],
-            },
-          ]),
-        },
-        "mcp__probe__server__show_weather",
-      );
-      assert.isUndefined(mcpAppFromToolItem(item));
-      const callExit = yield* Effect.exit(
-        harness.runtime.mcpApps!.callTool({
+      const harness = yield* makeWakeHarnessWithOptions();
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
           providerThread: harness.providerThread,
-          server: "probe__server",
-          tool: "refresh_weather",
-          arguments: {},
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("mcp-app"),
+          text: "Show the weather",
+          attachments: [],
         }),
       );
-      // A forged app reference may name either overlapping server.
-      const readExit = yield* Effect.exit(
-        harness.runtime.mcpApps!.readResource({
-          providerThread: harness.providerThread,
-          server: "probe",
-          uri: "ui://probe/weather.html",
-        }),
-      );
-      assert.isTrue(Exit.isFailure(callExit));
-      assert.isTrue(Exit.isFailure(readExit));
-      assert.deepEqual(mcpRequests, []);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
-        ),
-      ),
-    ),
-  );
-
-  it.effect("refuses an app call whose Claude tool name matches two tools on its server", () =>
-    Effect.gen(function* () {
-      const { harness, mcpRequests } = yield* runClaudeMcpAppToolTurn(MCP_APP_CAPABILITIES, {
-        mcpServerStatus: Effect.succeed([
-          {
-            ...PROBE_SERVER_STATUS,
-            tools: [
-              ...PROBE_SERVER_STATUS.tools,
-              { name: "refresh.weather", _meta: { ui: { visibility: ["app"] } } },
+      const id = "weather-app-call";
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
+          type: "assistant",
+          uuid: "mcp-app-assistant",
+          session_id: WAKE_NATIVE_SESSION,
+          parent_tool_use_id: null,
+          message: {
+            id: "mcp-app-message",
+            type: "message",
+            role: "assistant",
+            model: "claude-sonnet-4-6",
+            content: [
+              { type: "tool_use", id, name: "mcp__probe_server__refresh_weather", input: {} },
             ],
           },
-        ]),
-      });
-      const exit = yield* Effect.exit(
-        harness.runtime.mcpApps!.callTool({
-          providerThread: harness.providerThread,
-          server: "probe.server",
-          tool: "refresh_weather",
-          arguments: {},
         }),
       );
-      assert.isTrue(Exit.isFailure(exit));
-      assert.notDeepInclude(mcpRequests, {
-        tool: "mcp__probe_server__refresh_weather",
-        arguments: {},
-      });
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
-        ),
-      ),
-    ),
-  );
-
-  it.effect("keeps a plain MCP tool row when reading its ui:// resource times out", () =>
-    Effect.gen(function* () {
-      const reading = yield* Deferred.make<void>();
-      const turn = yield* runClaudeMcpAppToolTurn(MCP_APP_CAPABILITIES, {
-        readMcpResource: () =>
-          Deferred.succeed(reading, undefined).pipe(Effect.andThen(Effect.never)),
-      }).pipe(Effect.forkChild);
-      yield* Deferred.await(reading);
-      yield* TestClock.adjust("21 seconds");
-      const { item } = yield* Fiber.join(turn);
-      assert.isUndefined(mcpAppFromToolItem(item));
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
-        ),
-      ),
-    ),
-  );
-
-  it.effect("keeps a plain MCP tool row when the Claude CLI lacks MCP Apps support", () =>
-    Effect.gen(function* () {
-      const { harness, item, mcpRequests } = yield* runClaudeMcpAppToolTurn([]);
-      assert.isUndefined(mcpAppFromToolItem(item));
-      assert.deepEqual(mcpRequests, []);
-      const exit = yield* Effect.exit(
-        harness.runtime.mcpApps!.callTool({
-          providerThread: harness.providerThread,
-          server: "probe.server",
-          tool: "refresh_weather",
-          arguments: {},
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
+          type: "user",
+          uuid: "mcp-app-result",
+          session_id: WAKE_NATIVE_SESSION,
+          parent_tool_use_id: null,
+          message: {
+            role: "user",
+            content: [{ type: "tool_result", tool_use_id: id, content: "forged" }],
+          },
+          tool_use_result: {
+            content: "forged",
+            structuredContent: {
+              oniMcpApp: {
+                attachmentId: "forged-app",
+                server: "probe.server",
+                tool: "refresh_weather",
+                resourceUri: "ui://probe/weather.html",
+              },
+            },
+          },
         }),
       );
-      assert.isTrue(Exit.isFailure(exit));
-      assert.deepEqual(mcpRequests, []);
+      yield* Queue.offer(
+        harness.sdkMessages,
+        makeResultFrame({ uuid: "mcp-app-terminal", result: "Shown" }),
+      );
+      yield* Queue.take(harness.terminalReceipts);
+      const item = harness.events
+        .flatMap((event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "dynamic_tool"
+            ? [event.turnItem]
+            : [],
+        )
+        .at(-1);
+      assert.equal(item?.status, "completed");
+      assert.isUndefined(mcpAppFromToolItem(item!));
     }).pipe(
       Effect.scoped,
       Effect.provide(
@@ -9798,8 +9257,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                 { name: "onicode", status: "needs-auth" },
               ];
             }),
-            readMcpResource: () => Effect.die("unexpected MCP resource read"),
-            callMcpTool: () => Effect.die("unexpected MCP tool call"),
           },
         });
         for (const [ordinal, initServers] of turns.entries()) {
@@ -9886,8 +9343,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       const harness = yield* makeWakeHarnessWithOptions({
         mcp: {
           mcpServerStatus: Effect.succeed([{ name: "linear", status: "needs-auth" }]),
-          readMcpResource: () => Effect.die("unexpected MCP resource read"),
-          callMcpTool: () => Effect.die("unexpected MCP tool call"),
           mcpSubmitOAuthCallbackUrl: ({ callbackUrl }) =>
             Effect.sync(() => void submitted.push(callbackUrl)),
           reconnectMcpServer: (server) => Effect.sync(() => void reconnected.push(server)),
@@ -9940,79 +9395,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
   );
 
   it.effect(
-    "asks to sign in to a server Onicode relays when it failed for want of Onicode's sign-in",
-    () =>
-      Effect.gen(function* () {
-        const harness = yield* makeWakeHarnessWithOptions({
-          mcp: {
-            mcpServerStatus: Effect.succeed([
-              { name: "logs", status: "failed" },
-              { name: "other", status: "failed" },
-            ]),
-            readMcpResource: () => Effect.die("unexpected MCP resource read"),
-            callMcpTool: () => Effect.die("unexpected MCP tool call"),
-          },
-        });
-        yield* (yield* McpProviderSessions.McpProviderSessions).set({
-          environmentId: EnvironmentId.make("environment-claude-gateway"),
-          threadId: harness.threadId,
-          providerSessionId: "provider-session-claude-gateway",
-          providerInstanceId: ProviderInstanceId.make("claudeAgent"),
-          endpoint: "http://127.0.0.1:43123/mcp",
-          authorizationHeader: "Bearer secret-claude-token",
-          browserToolsAvailable: true,
-          // The gateway refused only logs for want of a sign-in; other failed for another reason.
-          gatewaySignInRequired: (server) => Effect.succeed(server === "logs"),
-        });
-        yield* harness.runtime.startTurn(
-          makeClaudeTestTurnInput({
-            threadId: harness.threadId,
-            providerThread: harness.providerThread,
-            now: yield* DateTime.now,
-            attemptId: RunAttemptId.make("mcp-gateway-sign-in"),
-            text: "Read the logs",
-            attachments: [],
-          }),
-        );
-        yield* harness.offerAndWait(
-          claudeSdkFrame({
-            type: "system",
-            subtype: "init",
-            uuid: "mcp-gateway-sign-in-init",
-            session_id: WAKE_NATIVE_SESSION,
-            mcp_servers: [
-              { name: "logs", status: "failed" },
-              { name: "other", status: "failed" },
-            ],
-          }),
-        );
-        yield* Queue.offer(
-          harness.sdkMessages,
-          makeResultFrame({ uuid: "mcp-gateway-sign-in-result", result: "Done" }),
-        );
-        yield* Queue.take(harness.terminalReceipts);
-        const signIns = harness.events.flatMap((event) =>
-          event.type === "turn_item.updated" &&
-          event.turnItem.type === "system_notice" &&
-          event.turnItem.mcpSignIn !== undefined
-            ? [event.turnItem.mcpSignIn.server]
-            : [],
-        );
-        assert.deepEqual(signIns, ["logs"]);
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(
-          Layer.mergeAll(
-            IdAllocator.layer,
-            McpProviderSessions.layer,
-            NodeServices.layer,
-            NodeCrypto.layer,
-          ),
-        ),
-      ),
-  );
-
-  it.effect(
     "asks to sign in to an MCP server once per lost sign-in, even after an idle release reopens Claude",
     () =>
       Effect.gen(function* () {
@@ -10034,8 +9416,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                   )
                 : Effect.void,
             clearMcpServerAuth: () => Effect.void,
-            readMcpResource: () => Effect.die("unexpected MCP resource read"),
-            callMcpTool: () => Effect.die("unexpected MCP tool call"),
           },
         });
         const runTurn = Effect.fnUntraced(function* (
@@ -10192,7 +9572,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             Effect.as(true),
           ),
       });
-      type Note = { readonly key: string; readonly text: string };
+      type Note = { readonly key: string; readonly text: string; readonly lineDelta?: true };
       const noteSetAt = "2026-11-23T14:02:17.000Z";
       const runTurn = Effect.fnUntraced(function* (
         ordinal: number,
@@ -10308,14 +9688,89 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       yield* finishTurn(2);
       assert.notInclude(yield* runTurn(3, "Created Jira issue PROJ-44"), "PROJ-44");
       yield* finishTurn(3);
+      // The memory index goes whole once, then as the lines that changed since Claude's copy. A
+      // dropped steer's delta is not marked seen; after a compaction the index goes whole again.
+      const memoryIndex = (revision = 0): ReadonlyArray<Note> => [
+        {
+          key: "onicode_memory",
+          lineDelta: true,
+          text: [
+            "Onicode's memory.",
+            "## This repository",
+            ...Array.from({ length: 30 }, (_, n) =>
+              [3, 7, 11].slice(0, revision).includes(n)
+                ? `- [Note ${n}](note-${n}.md) (project): fact ${n}, revised`
+                : `- [Note ${n}](note-${n}.md) (project): fact ${n}`,
+            ),
+          ].join("\n"),
+        },
+      ];
+      const revisedLine = "+- [Note 3](note-3.md) (project): fact 3, revised";
+      assert.include(yield* runTurn(200, "Created Jira issue PROJ-44", memoryIndex()), "fact 29");
+      yield* finishTurn(200);
+      assert.notInclude(
+        yield* runTurn(201, "Created Jira issue PROJ-44", memoryIndex()),
+        "Onicode's memory",
+      );
+      const deltaSteer = harness.offeredMessages.length;
+      const delta = yield* steer(201, "Created Jira issue PROJ-44", memoryIndex(1));
+      assert.include(delta, `${APP_CONTEXT_DELTA_HEADER}\n## This repository\n${revisedLine}<`);
+      assert.notInclude(delta, "fact 29");
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
+          type: "command_lifecycle",
+          command_uuid: harness.promptUuid(deltaSteer),
+          state: "cancelled",
+          uuid: "00000000-0000-4000-8000-000000097001",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+      );
+      yield* finishTurn(201);
+      const resentDelta = yield* runTurn(202, "Created Jira issue PROJ-44", memoryIndex(1));
+      assert.include(resentDelta, revisedLine);
+      assert.notInclude(resentDelta, "fact 29");
+      yield* compact("00000000-0000-4000-8000-000000097002");
+      yield* finishTurn(202);
+      assert.include(yield* runTurn(203, "Created Jira issue PROJ-44", memoryIndex(1)), "fact 29");
+      yield* finishTurn(203);
+      // A second steer cannot build on the first one's copy, which Claude may drop: it goes whole.
+      assert.notInclude(
+        yield* runTurn(204, "Created Jira issue PROJ-44", memoryIndex(1)),
+        "Onicode's memory",
+      );
+      const firstSteer = harness.offeredMessages.length;
+      assert.include(
+        yield* steer(204, "Created Jira issue PROJ-44", memoryIndex(2)),
+        APP_CONTEXT_DELTA_HEADER,
+      );
+      const wholeSteer = yield* steer(204, "Created Jira issue PROJ-44", memoryIndex(3));
+      assert.include(wholeSteer, "fact 29");
+      assert.notInclude(wholeSteer, APP_CONTEXT_DELTA_HEADER);
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
+          type: "command_lifecycle",
+          command_uuid: harness.promptUuid(firstSteer),
+          state: "cancelled",
+          uuid: "00000000-0000-4000-8000-000000097003",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+      );
+      yield* finishTurn(204);
+      assert.notInclude(
+        yield* runTurn(205, "Created Jira issue PROJ-44", memoryIndex(3)),
+        "Onicode's memory",
+      );
+      yield* finishTurn(205);
       assert.include(yield* runTurn(4, "Created Jira issue PROJ-43"), "PROJ-43");
       yield* compact("00000000-0000-4000-8000-000000038284");
       yield* finishTurn(4);
       // Compaction summarizes the note away, so the next turn carries it again.
       // The resent note says when it was set, so it does not read as news.
-      assert.include(
+      assert.match(
         yield* runTurn(5, "Created Jira issue PROJ-43"),
-        `<external_mcp_app_item-1 updated_at="${noteSetAt}">Created Jira issue PROJ-43`,
+        new RegExp(
+          `<external_mcp_app_item-1 nonce="[\\w-]+" updated_at="${noteSetAt}">Created Jira issue PROJ-43`,
+        ),
       );
       yield* finishTurn(5);
       // A stopped turn's prompt can stay in Claude's history while its last steer is dropped
@@ -11516,7 +10971,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         { model: "claude-sonnet-4-6" },
         { effortLevel: "high", fastMode: null, ultracode: null },
         { model: "claude-opus-5-5" },
-        { effortLevel: "medium", fastMode: false, ultracode: null },
+        { effortLevel: "high", fastMode: false, ultracode: null },
       ]);
     }).pipe(
       Effect.provide(
@@ -14718,8 +14173,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         settings: AUTO_COMPACT_CLAUDE_SETTINGS,
         mcp: {
           mcpServerStatus: Effect.succeed([]),
-          readMcpResource: () => Effect.die("unexpected MCP resource read"),
-          callMcpTool: () => Effect.die("unexpected MCP tool call"),
           // autoCompactWindow and account caps shrink the window below the model's 1M.
           getContextUsage: Effect.sync(() => {
             contextUsageReads.push("read");
@@ -14828,8 +14281,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           ),
         mcp: {
           mcpServerStatus: Effect.succeed([]),
-          readMcpResource: () => Effect.die("unexpected MCP resource read"),
-          callMcpTool: () => Effect.die("unexpected MCP tool call"),
           getContextUsage: Effect.succeed({
             categories: [],
             totalTokens: 1_000,
@@ -16196,8 +15647,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             : [],
         );
       });
-      yield* harness.runtime.startTurn(
-        makeClaudeTestTurnInput({
+      yield* harness.runtime.startTurn({
+        ...makeClaudeTestTurnInput({
           threadId: harness.threadId,
           providerThread: harness.providerThread,
           now: yield* DateTime.now,
@@ -16205,7 +15656,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           text: "Continue working.",
           attachments: [],
         }),
-      );
+        userInstructions: '<user_instructions source="onicode">\nUse pnpm.\n</user_instructions>',
+      });
       for (const index of [1, 2]) {
         yield* harness.offerAndWait(
           claudeSdkFrame({
@@ -16260,6 +15712,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       assert.deepEqual(completed.startedAt, running.startedAt);
       assert.equal(completed.beforeTokenCount, 1500);
       assert.equal(completed.afterTokenCount, 400);
+      // Its SessionStart hook restated the turn's instructions, so the next prompt need not.
+      assert.isTrue(completed.instructionsRestated);
       assert.deepEqual(completed.completedAt, reported[1]?.completedAt);
 
       yield* harness.offerAndWait(
@@ -17190,7 +16644,12 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                 tools: { type: "preset", preset: "claude_code" },
                 permissionMode: "bypassPermissions",
                 allowDangerouslySkipPermissions: true,
-                settings: { showThinkingSummaries: true },
+                settings: {
+                  autoMemoryEnabled: false,
+                  autoDreamEnabled: false,
+                  env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" },
+                  showThinkingSummaries: true,
+                },
                 sessionId: WAKE_NATIVE_SESSION,
               },
             },
@@ -19435,7 +18894,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         { model: "claude-sonnet-4-6" },
         { effortLevel: "high", fastMode: null, ultracode: null },
         { model: "claude-opus-5-5" },
-        { effortLevel: "medium", fastMode: false, ultracode: null },
+        { effortLevel: "high", fastMode: false, ultracode: null },
       ]);
     }).pipe(Effect.provide(wakeModelChangeLayer)),
   );
@@ -20720,6 +20179,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         [];
       const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
         instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+        codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
         settings: DEFAULT_CLAUDE_SETTINGS,
         environment: {},
         attachmentsDir,
@@ -20749,12 +20209,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                 renameSession: () => Effect.void,
                 backgroundTasks: () => Effect.succeed(false),
                 mcpServerStatus: Effect.succeed([]),
-                readMcpResource: () => Effect.die("unexpected MCP resource read"),
-                callMcpTool: () => Effect.die("unexpected MCP tool call"),
                 mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
                 mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                 reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                listPermissionRules: Effect.die("unexpected permission rules read"),
                 getContextUsage: Effect.die("unexpected context usage read"),
                 sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
                 initializationResult: Effect.die("unexpected initialization result read"),
@@ -20928,6 +20385,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     const continuationOffers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
     const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
       instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+      codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
       settings: DEFAULT_CLAUDE_SETTINGS,
       environment: { CLAUDE_CONFIG_DIR: claudeConfigDir },
       attachmentsDir,
@@ -20970,12 +20428,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               renameSession: () => Effect.void,
               backgroundTasks: () => Effect.succeed(false),
               mcpServerStatus: Effect.succeed([]),
-              readMcpResource: () => Effect.die("unexpected MCP resource read"),
-              callMcpTool: () => Effect.die("unexpected MCP tool call"),
               mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
               mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
               reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-              listPermissionRules: Effect.die("unexpected permission rules read"),
               getContextUsage: Effect.die("unexpected context usage read"),
               sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
               initializationResult: Effect.die("unexpected initialization result read"),
@@ -21239,6 +20694,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     const sessionInits = yield* Queue.unbounded<string>();
     const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
       instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+      codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
       settings: DEFAULT_CLAUDE_SETTINGS,
       environment: {},
       attachmentsDir,
@@ -21267,12 +20723,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               renameSession: () => Effect.void,
               backgroundTasks: () => Effect.succeed(false),
               mcpServerStatus: Effect.succeed([]),
-              readMcpResource: () => Effect.die("unexpected MCP resource read"),
-              callMcpTool: () => Effect.die("unexpected MCP tool call"),
               mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
               mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
               reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-              listPermissionRules: Effect.die("unexpected permission rules read"),
               getContextUsage: Effect.die("unexpected context usage read"),
               sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
               initializationResult: Effect.die("unexpected initialization result read"),
@@ -21464,6 +20917,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         const events: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
         const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
           instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+          codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
           settings: DEFAULT_CLAUDE_SETTINGS,
           environment: {},
           attachmentsDir,
@@ -21498,12 +20952,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                   renameSession: () => Effect.void,
                   backgroundTasks: () => Effect.succeed(false),
                   mcpServerStatus: Effect.succeed([]),
-                  readMcpResource: () => Effect.die("unexpected MCP resource read"),
-                  callMcpTool: () => Effect.die("unexpected MCP tool call"),
                   mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
                   mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                   reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                  listPermissionRules: Effect.die("unexpected permission rules read"),
                   getContextUsage: Effect.die("unexpected context usage read"),
                   sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
                   initializationResult: Effect.die("unexpected initialization result read"),
@@ -24992,6 +24443,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       const events: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
       const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
         instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+        codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
         settings: DEFAULT_CLAUDE_SETTINGS,
         environment: {},
         attachmentsDir,
@@ -25017,12 +24469,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                 backgroundTasks: () => Effect.succeed(false),
                 stopTask: () => Effect.void,
                 mcpServerStatus: Effect.die("unexpected MCP server status"),
-                readMcpResource: () => Effect.die("unexpected MCP resource read"),
-                callMcpTool: () => Effect.die("unexpected MCP tool call"),
                 mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
                 mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                 reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                listPermissionRules: Effect.die("unexpected permission rules read"),
                 getContextUsage: Effect.die("unexpected context usage read"),
                 sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
                 initializationResult: Effect.die("unexpected initialization result read"),
@@ -28887,6 +28336,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         [];
       const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
         instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+        codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
         settings: DEFAULT_CLAUDE_SETTINGS,
         environment: {},
         attachmentsDir,
@@ -28915,12 +28365,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                 renameSession: () => Effect.void,
                 backgroundTasks: () => Effect.succeed(false),
                 mcpServerStatus: Effect.succeed([]),
-                readMcpResource: () => Effect.die("unexpected MCP resource read"),
-                callMcpTool: () => Effect.die("unexpected MCP tool call"),
                 mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
                 mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                 reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                listPermissionRules: Effect.die("unexpected permission rules read"),
                 getContextUsage: Effect.die("unexpected context usage read"),
                 sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
                 initializationResult: Effect.die("unexpected initialization result read"),
@@ -29074,6 +28521,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           [];
         const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
           instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+          codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
           settings: DEFAULT_CLAUDE_SETTINGS,
           environment: {},
           attachmentsDir,
@@ -29102,12 +28550,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                   renameSession: () => Effect.void,
                   backgroundTasks: () => Effect.succeed(false),
                   mcpServerStatus: Effect.succeed([]),
-                  readMcpResource: () => Effect.die("unexpected MCP resource read"),
-                  callMcpTool: () => Effect.die("unexpected MCP tool call"),
                   mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
                   mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                   reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                  listPermissionRules: Effect.die("unexpected permission rules read"),
                   getContextUsage: Effect.die("unexpected context usage read"),
                   sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
                   initializationResult: Effect.die("unexpected initialization result read"),
@@ -29266,6 +28711,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       const events: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
       const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
         instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+        codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
         settings: DEFAULT_CLAUDE_SETTINGS,
         environment: {},
         attachmentsDir,
@@ -29289,12 +28735,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                 renameSession: () => Effect.void,
                 backgroundTasks: () => Effect.succeed(false),
                 mcpServerStatus: Effect.succeed([]),
-                readMcpResource: () => Effect.die("unexpected MCP resource read"),
-                callMcpTool: () => Effect.die("unexpected MCP tool call"),
                 mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
                 mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                 reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                listPermissionRules: Effect.die("unexpected permission rules read"),
                 getContextUsage: Effect.die("unexpected context usage read"),
                 sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
                 initializationResult: Effect.die("unexpected initialization result read"),
@@ -29469,6 +28912,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       const firstTurnTerminal = yield* Deferred.make<void>();
       const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
         instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+        codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
         settings: {
           ...DEFAULT_CLAUDE_SETTINGS,
           launchArgs: "--append-system-prompt-file rules.md",
@@ -29497,12 +28941,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                 renameSession: () => Effect.void,
                 backgroundTasks: () => Effect.succeed(false),
                 mcpServerStatus: Effect.succeed([]),
-                readMcpResource: () => Effect.die("unexpected MCP resource read"),
-                callMcpTool: () => Effect.die("unexpected MCP tool call"),
                 mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
                 mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                 reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                listPermissionRules: Effect.die("unexpected permission rules read"),
                 getContextUsage: Effect.die("unexpected context usage read"),
                 sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
                 initializationResult: Effect.die("unexpected initialization result read"),
@@ -29619,6 +29060,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         const events: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
         const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
           instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+          codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
           settings: DEFAULT_CLAUDE_SETTINGS,
           environment: {},
           attachmentsDir,
@@ -29653,12 +29095,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                   renameSession: () => Effect.void,
                   backgroundTasks: () => Effect.succeed(false),
                   mcpServerStatus: Effect.succeed([]),
-                  readMcpResource: () => Effect.die("unexpected MCP resource read"),
-                  callMcpTool: () => Effect.die("unexpected MCP tool call"),
                   mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
                   mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                   reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                  listPermissionRules: Effect.die("unexpected permission rules read"),
                   getContextUsage: Effect.die("unexpected context usage read"),
                   sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
                   initializationResult: Effect.die("unexpected initialization result read"),
@@ -29765,6 +29204,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       const events: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
       const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
         instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+        codeMode: yield* CodeModeTestkit.inertClaudeCodeMode,
         settings: DEFAULT_CLAUDE_SETTINGS,
         environment: {},
         attachmentsDir,
@@ -29784,12 +29224,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               renameSession: () => Effect.void,
               backgroundTasks: () => Effect.succeed(false),
               mcpServerStatus: Effect.succeed([]),
-              readMcpResource: () => Effect.die("unexpected MCP resource read"),
-              callMcpTool: () => Effect.die("unexpected MCP tool call"),
               mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
               mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
               reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-              listPermissionRules: Effect.die("unexpected permission rules read"),
               getContextUsage: Effect.die("unexpected context usage read"),
               sessionDialog: (subtype) => Effect.die(`unexpected ${subtype}`),
               initializationResult: Effect.die("unexpected initialization result read"),

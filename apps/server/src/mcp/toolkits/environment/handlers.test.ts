@@ -6,10 +6,18 @@ import {
   type Project,
   ProjectId,
   ProviderInstanceId,
+  RepositoryMcpServerError,
   SecretRef,
   type ServerSettingsPatch,
   ThreadId,
+  type OrchestrationV2Run,
+  type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
+  PluginId,
+  type PluginInspection,
+  PluginStagingId,
+  type PluginSummary,
+  RunId,
 } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
@@ -19,12 +27,17 @@ import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
+import * as HubApprovalRegistry from "../../../codeMode/HubApprovalRegistry.ts";
 import * as Environment from "../../../environment/ServerEnvironment.ts";
+import * as InstructionsProposals from "../../../instructions/InstructionsProposals.ts";
+import * as InstructionsService from "../../../instructions/InstructionsService.ts";
+import * as PluginService from "../../../plugins/PluginService.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
 import * as Projects from "../../../project/ProjectService.ts";
+import * as RepositoryMcpServers from "../../RepositoryMcpServers.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -43,15 +56,21 @@ const layerEnvironment = (overrides: {
   readonly updateProjectMcpServer?: Settings.ServerSettingsService["Service"]["updateProjectMcpServer"];
   readonly consumeSecret?: SecretRequests.SecretRequests["Service"]["consume"];
   readonly settings?: typeof DEFAULT_SERVER_SETTINGS;
+  readonly repository?: Partial<RepositoryMcpServers.RepositoryMcpServers["Service"]>;
+  readonly getLiveThreadRecords?: ThreadManagement.ThreadManagementService["Service"]["getLiveThreadRecords"];
 }) =>
   Layer.mergeAll(
     ThreadCommandExecutor.layer,
     Layer.mock(McpSignIn.McpSignIn)({
       // Saves as settings would; sign-in cleanup is McpSignIn's own concern, tested there.
-      saveServer: ({ name, config }) =>
-        overrides.updateSettings === undefined
-          ? Effect.die("updateSettings not mocked")
-          : overrides.updateSettings({ mcpServers: { [name]: config } }),
+      saveServer: (input) =>
+        input.projectId !== undefined
+          ? overrides.updateProjectMcpServer === undefined
+            ? Effect.die("updateProjectMcpServer not mocked")
+            : overrides.updateProjectMcpServer(input.projectId, input.name, input.config)
+          : overrides.updateSettings === undefined
+            ? Effect.die("updateSettings not mocked")
+            : overrides.updateSettings({ mcpServers: { [input.name]: input.config } }),
     }),
     Layer.succeed(McpInvocationContext.McpInvocationContext, {
       environmentId,
@@ -67,6 +86,9 @@ const layerEnvironment = (overrides: {
     }),
     Layer.mock(ThreadManagement.ThreadManagementService)({
       getThreadShell: overrides.getThreadShell,
+      ...(overrides.getLiveThreadRecords === undefined
+        ? {}
+        : { getLiveThreadRecords: overrides.getLiveThreadRecords }),
     }),
     Layer.mock(Environment.ServerEnvironment)({
       getDescriptor: Effect.succeed({
@@ -89,9 +111,10 @@ const layerEnvironment = (overrides: {
     Layer.mock(Projects.ProjectService)({
       getById: (id) =>
         id === projectId
-          ? Effect.succeedSome({ id: projectId } as unknown as Project)
+          ? Effect.succeedSome({ id: projectId, workspaceRoot: "/repo" } as unknown as Project)
           : Effect.succeedNone,
     }),
+    Layer.mock(RepositoryMcpServers.RepositoryMcpServers)(overrides.repository ?? {}),
     Layer.mock(SecretRequests.SecretRequests)(
       overrides.consumeSecret === undefined ? {} : { consume: overrides.consumeSecret },
     ),
@@ -405,6 +428,7 @@ it.effect(
         url: "https://mcp.linear.app/mcp",
         headers: [{ name: "Authorization", value: "Bearer lin-secret", sensitive: true }],
       },
+      repository: { name: "linear", sha256: "abc" },
     };
     const docs = {
       enabled: false,
@@ -430,6 +454,14 @@ it.effect(
         .pipe(Stream.unwrap, Stream.runCollect);
       const missing = yield* toolkit
         .handle("oni_mcp_server_update", { name: "missing", server: { enabled: false } })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      // A name `Object.prototype` holds is no server either.
+      const inherited = yield* toolkit
+        .handle("oni_mcp_server_update", {
+          projectId,
+          name: "constructor",
+          server: { enabled: false },
+        })
         .pipe(Stream.unwrap, Stream.runCollect);
       const oauthOnly = yield* toolkit
         .handle("oni_mcp_server_update", {
@@ -460,6 +492,7 @@ it.effect(
         code: "not_found",
         message: "No server by that name; give `command` or `url` to add one.",
       });
+      expect(inherited.at(-1)?.result).toMatchObject({ code: "not_found" });
       expect(oauthOnly.at(-1)?.result).toMatchObject({ code: "invalid_request" });
       expect(projectOauthOnly.at(-1)?.result).toMatchObject({ code: "invalid_request" });
       expect(result.at(-1)?.result).toEqual({
@@ -468,6 +501,7 @@ it.effect(
             enabled: true,
             url: "https://mcp.linear.app/mcp",
             headers: { Authorization: { stored: true } },
+            repository: "linear",
           },
           docs: { enabled: false },
         },
@@ -516,4 +550,362 @@ it.effect(
       ),
     );
   },
+);
+
+const layerInstructions = (
+  propose: InstructionsProposals.InstructionsProposals["Service"]["propose"],
+  read: InstructionsService.InstructionsService["Service"]["read"] = () =>
+    Effect.die("read not mocked"),
+) =>
+  McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        layerEnvironment({ getThreadShell: () => Effect.succeed(liveThreadShell(threadId)) }),
+        Layer.mock(InstructionsService.InstructionsService)({ read }),
+        Layer.mock(InstructionsProposals.InstructionsProposals)({ propose }),
+      ),
+    ),
+  );
+
+it.effect("oni_instructions_read defaults to the calling thread's project", () => {
+  const reads: Array<unknown> = [];
+  return Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const result = yield* toolkit
+      .handle("oni_instructions_read", {})
+      .pipe(Stream.unwrap, Stream.runCollect);
+    expect(reads).toEqual([{ projectId: "project:mcp-test" }]);
+    expect(result.at(-1)?.result).toEqual({
+      environment: { text: "Use pnpm.", updatedAt: "2026-12-01", bytes: 9 },
+      project: { projectId: "project:mcp-test", text: "", updatedAt: null, bytes: 0 },
+      warnBytes: 32_768,
+    });
+  }).pipe(
+    Effect.provide(
+      layerInstructions(
+        () => Effect.die("propose not expected"),
+        (input) =>
+          Effect.sync(() => {
+            reads.push(input);
+            return {
+              environment: {
+                scope: { type: "environment" as const },
+                text: "Use pnpm.",
+                updatedAt: "2026-12-01",
+                bytes: 9,
+              },
+              project: {
+                scope: { type: "project" as const, projectId: ProjectId.make("project:mcp-test") },
+                text: "",
+                updatedAt: null,
+                bytes: 0,
+              },
+              warnBytes: 32_768,
+            };
+          }),
+      ),
+    ),
+  );
+});
+
+it.effect("oni_instructions_propose asks on the calling thread's live run", () => {
+  const proposals: Array<unknown> = [];
+  return Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const result = yield* toolkit
+      .handle("oni_instructions_propose", { scope: "project", text: "Use pnpm." })
+      .pipe(Stream.unwrap, Stream.runCollect);
+    expect(proposals).toEqual([
+      {
+        threadId,
+        runId: "run:mcp-test",
+        scope: { type: "project", projectId: "project:mcp-test" },
+        text: "Use pnpm.",
+        reason: undefined,
+      },
+    ]);
+    expect(result.at(-1)?.result).toEqual({ status: "declined", bytes: 0, oversized: false });
+  }).pipe(
+    Effect.provide(
+      layerInstructions((input) =>
+        Effect.sync(() => {
+          proposals.push(input);
+          return { status: "declined" as const, bytes: 0, oversized: false };
+        }),
+      ),
+    ),
+  );
+});
+it.effect("oni_instructions_propose refuses a thread a link started below full access", () =>
+  Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const result = yield* toolkit
+      .handle("oni_instructions_propose", { scope: "environment", text: "Use pnpm." })
+      .pipe(Stream.unwrap, Stream.runCollect);
+    expect(result.at(-1)?.result).toMatchObject({ code: "capability_denied" });
+  }).pipe(
+    Effect.provide(
+      McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            layerEnvironment({
+              getThreadShell: () =>
+                Effect.succeed({
+                  ...liveThreadShell(threadId),
+                  linkOrigin: { sessionId: "peer-session", label: "Laptop", access: "auto" },
+                }),
+            }),
+            Layer.mock(InstructionsService.InstructionsService)({}),
+            Layer.mock(InstructionsProposals.InstructionsProposals)({
+              propose: () => Effect.die("a linked thread must not raise a card"),
+            }),
+          ),
+        ),
+      ),
+    ),
+  ),
+);
+
+it.effect(
+  "oni_mcp_servers_read lists a project's repository suggestions, which oni_mcp_repository_server_trust trusts",
+  () => {
+    const trusted: unknown[] = [];
+    const suggestion = {
+      name: "db",
+      savedAs: "db",
+      summary: "node ./scripts/db.js",
+      variables: [],
+      sha256: "f00",
+      state: "suggested" as const,
+      runsWorkspaceFile: true,
+    };
+    const docs = {
+      enabled: true,
+      transport: { type: "stdio" as const, command: "node", args: ["./scripts/db.js"], env: [] },
+      repository: { name: "db", sha256: "f00" },
+    };
+    return Effect.gen(function* () {
+      const toolkit = yield* EnvironmentToolkit;
+      const read = yield* toolkit
+        .handle("oni_mcp_servers_read", { projectId })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      const trust = yield* toolkit
+        .handle("oni_mcp_repository_server_trust", { projectId, name: "db", sha256: "f00" })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      const stale = yield* toolkit
+        .handle("oni_mcp_repository_server_trust", { projectId, name: "db", sha256: "old" })
+        .pipe(Stream.unwrap, Stream.runCollect);
+
+      expect(read.at(-1)?.result).toEqual({ servers: {}, suggested: [suggestion] });
+      expect(trust.at(-1)?.result).toEqual({
+        servers: {
+          db: {
+            enabled: true,
+            command: "node",
+            args: ["./scripts/db.js"],
+            env: {},
+            repository: "db",
+          },
+        },
+      });
+      expect(stale.at(-1)?.result).toMatchObject({ code: "conflict" });
+      expect(trusted).toEqual([
+        [{ projectId, name: "db", sha256: "f00" }, "/repo"],
+        [{ projectId, name: "db", sha256: "old" }, "/repo"],
+      ]);
+    }).pipe(
+      Effect.provideService(HostProcess.Environment, {}),
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+          Layer.provideMerge(
+            layerEnvironment({
+              getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+              repository: {
+                list: () => Effect.succeed({ found: true, servers: [suggestion] }),
+                trust: (input, root) =>
+                  Effect.suspend(() => {
+                    trusted.push([input, root]);
+                    return input.sha256 === "f00"
+                      ? Effect.succeed({
+                          ...DEFAULT_SERVER_SETTINGS,
+                          projectSettingsOverrides: { [projectId]: { mcpServers: { db: docs } } },
+                        })
+                      : Effect.fail(
+                          new RepositoryMcpServerError({ message: "db changed.", changed: true }),
+                        );
+                  }),
+              },
+            }),
+          ),
+        ),
+      ),
+    );
+  },
+);
+
+const surfaces = {
+  skills: [],
+  commands: [],
+  agents: [],
+  hooks: { format: "claude" as const, events: ["Stop"] },
+  mcpServers: [],
+  rules: [],
+  lspServers: [],
+  outputStyles: [],
+  monitors: [],
+  bin: [],
+};
+const kitInspection: PluginInspection = {
+  stagingId: PluginStagingId.make("staging:kit"),
+  id: PluginId.make("kit"),
+  name: "kit",
+  format: "claude",
+  source: { type: "local", path: "/plugins/kit" },
+  surfaces,
+  executables: ["hook Stop: notify.sh"],
+  files: [{ path: "hooks/hooks.json", size: 10, executable: false }],
+  fileCount: 1,
+  totalBytes: 10,
+  warnings: [],
+  userConfigFields: [],
+};
+const kitSummary: PluginSummary = {
+  id: PluginId.make("kit"),
+  name: "kit",
+  format: "claude",
+  source: kitInspection.source,
+  enabled: true,
+  surfaces,
+  mcpServerNames: [],
+  executables: kitInspection.executables,
+  userConfigFields: [],
+  userConfig: {},
+  missingConfig: [],
+  warnings: [],
+  installedAt: "2026-12-06T00:00:00.000Z",
+  updatedAt: "2026-12-06T00:00:00.000Z",
+};
+
+it.effect(
+  "oni_plugin_install shows what the plugin runs on a card, installs only on approval, and looks again for a provider install it has not seen",
+  () =>
+    Effect.gen(function* () {
+      const answers = yield* Ref.make<ReadonlyArray<"decline" | "accept">>([
+        "decline",
+        "accept",
+        "accept",
+      ]);
+      const prompts = yield* Ref.make<ReadonlyArray<string>>([]);
+      const calls = yield* Ref.make<ReadonlyArray<string>>([]);
+      const log = (entry: string) => Ref.update(calls, (all) => [...all, entry]);
+      const run = {
+        id: RunId.make("run:plugins"),
+        ordinal: 1,
+        status: "running",
+        rootNodeId: "node:1",
+      };
+      const runs = yield* Ref.make([run as unknown as OrchestrationV2Run]);
+      const layer = McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            layerEnvironment({
+              getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+              getLiveThreadRecords: () =>
+                Ref.get(runs).pipe(
+                  Effect.map(
+                    (live) => ({ runs: live }) as unknown as OrchestrationV2ThreadProjection,
+                  ),
+                ),
+            }),
+            Layer.mock(PluginService.PluginService)({
+              list: Effect.succeed({ plugins: [], native: [] }),
+              get: () => Effect.succeed(kitSummary),
+              rescanNative: log("rescan").pipe(
+                Effect.as({
+                  plugins: [],
+                  native: [
+                    {
+                      provider: "claude" as const,
+                      nativeId: "kit@market",
+                      name: "kit",
+                      path: "/native/kit",
+                      state: "duplicate" as const,
+                    },
+                    // Found by this look, which imported it.
+                    {
+                      provider: "codex" as const,
+                      nativeId: "fresh@market",
+                      name: "fresh",
+                      path: "/native/fresh",
+                      state: "imported" as const,
+                      pluginId: PluginId.make("kit"),
+                    },
+                  ],
+                }),
+              ),
+              inspect: (source) =>
+                (source.type === "native" ? log(`inspect ${source.nativeId}`) : Effect.void).pipe(
+                  Effect.as(kitInspection),
+                ),
+              install: ({ stagingId }) => log(`install ${stagingId}`).pipe(Effect.as(kitSummary)),
+              discardStaging: (stagingId) => log(`discard ${stagingId}`),
+            }),
+            Layer.mock(HubApprovalRegistry.HubApprovalRegistry)({
+              confirm: ({ prompt, runId }) =>
+                Effect.gen(function* () {
+                  expect(runId).toBe(run.id);
+                  yield* Ref.update(prompts, (all) => [...all, prompt]);
+                  const [answer, ...rest] = yield* Ref.get(answers);
+                  yield* Ref.set(answers, rest);
+                  return answer!;
+                }),
+            }),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const toolkit = yield* EnvironmentToolkit;
+        const install = toolkit
+          .handle("oni_plugin_install", { source: { path: "/plugins/kit" } })
+          .pipe(Stream.unwrap, Stream.runCollect);
+        expect((yield* install).at(-1)?.result).toEqual({ status: "declined" });
+        expect((yield* install).at(-1)?.result).toEqual({
+          status: "installed",
+          plugin: kitSummary,
+        });
+        const native = yield* toolkit
+          .handle("oni_plugin_install", { source: { nativeId: "kit@market" } })
+          .pipe(Stream.unwrap, Stream.runCollect);
+        expect(native.at(-1)?.result).toEqual({ status: "installed", plugin: kitSummary });
+        const fresh = yield* toolkit
+          .handle("oni_plugin_install", { source: { nativeId: "fresh@market" } })
+          .pipe(Stream.unwrap, Stream.runCollect);
+        expect(fresh.at(-1)?.result).toEqual({ status: "installed", plugin: kitSummary });
+        // A setting the plugin lacks fails before the card, and the review is dropped.
+        const unknownSetting = yield* toolkit
+          .handle("oni_plugin_install", {
+            source: { path: "/plugins/kit" },
+            userConfig: { region: "eu" },
+          })
+          .pipe(Stream.unwrap, Stream.runCollect);
+        expect(unknownSetting.at(-1)?.result).toMatchObject({ code: "invalid_request" });
+        // Without a live run no card can show, so nothing is fetched.
+        yield* Ref.set(runs, []);
+        const outsideTurn = yield* toolkit
+          .handle("oni_plugin_install", { source: { nativeId: "kit@market" } })
+          .pipe(Stream.unwrap, Stream.runCollect);
+        expect(outsideTurn.at(-1)?.result).toMatchObject({ code: "parent_not_active" });
+      }).pipe(Effect.provide(layer));
+      expect(yield* Ref.get(calls)).toEqual([
+        "discard staging:kit",
+        "install staging:kit",
+        "rescan",
+        "inspect kit@market",
+        "install staging:kit",
+        "rescan",
+        "discard staging:kit",
+      ]);
+      expect(yield* Ref.get(prompts)).toHaveLength(3);
+      expect((yield* Ref.get(prompts))[0]).toContain("- hook Stop: notify.sh");
+    }),
 );

@@ -61,8 +61,6 @@ import {
 } from "../../state/project-icon-fallbacks";
 import { requestThreadMessageJump } from "../threads/threadMessageJump";
 import { useCanMoveThreads } from "../../state/threadHandoff";
-import { useCanClearScriptState, useOffersScriptState } from "../../state/scriptState";
-import { clearThreadScriptState } from "../threads/clearThreadScriptState";
 import { useCanMoveThreadWorkspace } from "../threads/useThreadWorkspace";
 import { threadCanStartHandoff } from "@onicode/client-runtime/state/peerLinks";
 import { threadRuntimeCanArchive } from "@onicode/client-runtime/state/models";
@@ -318,8 +316,6 @@ export function CommandPalette(props: {
     serverConfigs.get(triageEnvironmentId)?.environment.capabilities.triage === true;
   const canMoveThreads = useCanMoveThreads(activeThreadRef?.environmentId ?? null);
   const canMoveWorkspace = useCanMoveThreadWorkspace(activeThreadRef?.environmentId ?? null);
-  const canClearScriptState = useCanClearScriptState(activeThreadRef?.environmentId ?? null);
-  const offersScriptState = useOffersScriptState(activeThreadRef?.environmentId ?? null);
   const contentMatchByKey = new Map(
     search.matches
       .filter((match) => match.source === "user" || match.source === "assistant")
@@ -384,6 +380,20 @@ export function CommandPalette(props: {
         title: gt`Scheduled tasks`,
         searchTerms: ["schedule", "automations", "recurring"],
         run: () => openSettings(navigation, "SettingsScheduledTasks"),
+      },
+      {
+        key: "instructions",
+        kind: "action",
+        title: gt`Instructions`,
+        searchTerms: ["custom instructions", "rules", "system prompt", "AGENTS.md"],
+        run: () => openSettings(navigation, "SettingsInstructions"),
+      },
+      {
+        key: "memory",
+        kind: "action",
+        title: gt({ context: "command, opens memory settings" })`Memory`,
+        searchTerms: ["notes", "remember", "claude memory", "codex memory"],
+        run: () => openSettings(navigation, "SettingsMemory"),
       },
       {
         key: "usage",
@@ -487,24 +497,6 @@ export function CommandPalette(props: {
           run: () => navigation.navigate("ThreadHandoff", activeThreadRef),
         });
       }
-      if (offersScriptState) {
-        actions.push({
-          key: "scriptState",
-          kind: "action",
-          title: gt`Script state`,
-          searchTerms: ["script", "state", "saved values", "code mode", "allowed", "mcp", "revoke"],
-          run: () => navigation.navigate("ThreadScriptState", activeThreadRef),
-        });
-      }
-      if (canClearScriptState) {
-        actions.push({
-          key: "clearScriptState",
-          kind: "action",
-          title: gt`Clear script state…`,
-          searchTerms: ["script", "state", "saved values", "code mode", "reset"],
-          run: () => clearThreadScriptState(activeThreadRef),
-        });
-      }
     }
     const projectItems: CommandPaletteItem[] = sidebarOrderedProjects
       .filter((project) => project.archivedAt == null)
@@ -574,8 +566,6 @@ export function CommandPalette(props: {
     activeThreadRef,
     environments.length,
     canTriage,
-    canClearScriptState,
-    offersScriptState,
     canMoveThreads,
     canMoveWorkspace,
     navigation,

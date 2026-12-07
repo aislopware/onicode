@@ -16,7 +16,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { parse as parseJsonc } from "jsonc-parser";
+import { type ParseError, parse as parseJsonc } from "jsonc-parser";
 import { parse as parseToml } from "smol-toml";
 
 import * as McpServerIcons from "./McpServerIcons.ts";
@@ -31,6 +31,8 @@ export interface FoundMcpServer {
   readonly disabled: boolean;
   /** The folder of the one project the server applies to. */
   readonly project?: string;
+  /** A user server's project folders that switch it off. */
+  readonly disabledIn?: ReadonlyArray<string>;
 }
 
 const decodeTransport = Schema.decodeUnknownOption(McpServerTransport);
@@ -42,14 +44,22 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const stringOf = (value: unknown) => (typeof value === "string" ? value : undefined);
 
-/** Written values stay behind for the user to enter again; a plain reference comes along. */
-function variables(record: unknown, valuesToEnter: Array<string>, label = (name: string) => name) {
+/**
+ * A plain reference comes along. A written value is sensitive: the listing leaves it behind for the
+ * user to enter again, while the startup import (`keep`) carries it into the secret store.
+ */
+function variables(
+  record: unknown,
+  valuesToEnter: Array<string>,
+  keep: boolean,
+  label = (name: string) => name,
+) {
   if (!isRecord(record)) return [];
   return Object.entries(record).flatMap(([name, value]) => {
     if (typeof value !== "string") return [];
     if (REFERENCE.test(value)) return [{ name, value, sensitive: false }];
     valuesToEnter.push(label(name));
-    return [{ name, value: "", sensitive: true }];
+    return [{ name, value: keep ? value : "", sensitive: true }];
   });
 }
 
@@ -77,7 +87,12 @@ const JSON_ENTRY_KEYS = new Set([
   "enabled",
 ]);
 
-function jsonEntry(name: string, entry: unknown, project?: string): FoundMcpServer | undefined {
+function jsonEntry(
+  name: string,
+  entry: unknown,
+  keep: boolean,
+  project?: string,
+): FoundMcpServer | undefined {
   if (!isRecord(entry)) return undefined;
   const valuesToEnter: Array<string> = [];
   const dropped = Object.keys(entry).filter((key) => !JSON_ENTRY_KEYS.has(key));
@@ -95,37 +110,70 @@ function jsonEntry(name: string, entry: unknown, project?: string): FoundMcpServ
       : [];
     return found(
       name,
-      { type: "stdio", command, args, env: variables(entry.env, valuesToEnter) },
+      { type: "stdio", command, args, env: variables(entry.env, valuesToEnter, keep) },
       common,
     );
   }
   const url = stringOf(entry.url) ?? stringOf(entry.serverUrl) ?? stringOf(entry.httpUrl);
   if (url === undefined) return undefined;
   if (entry.type === "sse") return found(name, undefined, { ...common, unsupported: "sse" });
-  const headers = variables(entry.headers, valuesToEnter, (header) => `${header} header`);
+  const headers = variables(entry.headers, valuesToEnter, keep, (header) => `${header} header`);
   return found(name, { type: "http", url, headers }, common);
 }
 
-function jsonServers(servers: unknown, project?: string): ReadonlyArray<FoundMcpServer> {
+function jsonServers(
+  servers: unknown,
+  keep: boolean,
+  project?: string,
+): ReadonlyArray<FoundMcpServer> {
   if (!isRecord(servers)) return [];
-  return Object.entries(servers).flatMap(([name, entry]) => jsonEntry(name, entry, project) ?? []);
+  return Object.entries(servers).flatMap(
+    ([name, entry]) => jsonEntry(name, entry, keep, project) ?? [],
+  );
+}
+
+/** JSONC as the agents read it. The parser recovers from errors, but a broken file is unreadable. */
+function parseJsonFile(text: string): unknown {
+  const errors: ParseError[] = [];
+  const file: unknown = parseJsonc(text, errors, {
+    allowTrailingComma: true,
+    allowEmptyContent: true,
+  });
+  if (errors.length > 0) throw new SyntaxError(`Invalid JSON at offset ${errors[0]!.offset}.`);
+  return file;
 }
 
 /** A JSON (or JSONC) file with a top-level `mcpServers`. */
-function parseMcpServersJson(text: string): ReadonlyArray<FoundMcpServer> {
-  const file: unknown = parseJsonc(text);
-  return isRecord(file) ? jsonServers(file.mcpServers) : [];
+function parseMcpServersJson(text: string, keep = false): ReadonlyArray<FoundMcpServer> {
+  const file: unknown = parseJsonFile(text);
+  return isRecord(file) ? jsonServers(file.mcpServers, keep) : [];
 }
 
 /** Claude's `.claude.json`: user servers, then each project's own. */
-export function parseClaudeJson(text: string): ReadonlyArray<FoundMcpServer> {
-  const file: unknown = parseJsonc(text);
+export function parseClaudeJson(text: string, keep = false): ReadonlyArray<FoundMcpServer> {
+  const file: unknown = parseJsonFile(text);
   if (!isRecord(file)) return [];
-  const projects = isRecord(file.projects) ? Object.entries(file.projects) : [];
+  const projects = (isRecord(file.projects) ? Object.entries(file.projects) : []).flatMap(
+    ([folder, project]) => (isRecord(project) ? [{ folder, project }] : []),
+  );
+  // Claude switches a server off in one project by name, in that project's entry.
+  const off = (project: Record<string, unknown>) =>
+    new Set(
+      Array.isArray(project.disabledMcpServers)
+        ? project.disabledMcpServers.filter((name) => typeof name === "string")
+        : [],
+    );
   return [
-    ...jsonServers(file.mcpServers),
-    ...projects.flatMap(([folder, project]) =>
-      isRecord(project) ? jsonServers(project.mcpServers, folder) : [],
+    ...jsonServers(file.mcpServers, keep).map((server) => {
+      const disabledIn = projects
+        .filter(({ project }) => off(project).has(server.name))
+        .map(({ folder }) => folder);
+      return disabledIn.length === 0 ? server : { ...server, disabledIn };
+    }),
+    ...projects.flatMap(({ folder, project }) =>
+      jsonServers(project.mcpServers, keep, folder).map((server) =>
+        off(project).has(server.name) ? { ...server, disabled: true } : server,
+      ),
     ),
   ];
 }
@@ -157,7 +205,7 @@ function firstByName<A extends { readonly name: string }>(
 }
 
 /** Codex's `config.toml` `[mcp_servers.<name>]` tables. */
-export function parseCodexToml(text: string): ReadonlyArray<FoundMcpServer> {
+export function parseCodexToml(text: string, keep = false): ReadonlyArray<FoundMcpServer> {
   const file: unknown = parseToml(text);
   if (!isRecord(file) || !isRecord(file.mcp_servers)) return [];
   return Object.entries(file.mcp_servers).flatMap(([name, entry]) => {
@@ -179,7 +227,7 @@ export function parseCodexToml(text: string): ReadonlyArray<FoundMcpServer> {
       const args = Array.isArray(entry.args)
         ? entry.args.filter((arg) => typeof arg === "string")
         : [];
-      const env = firstByName([...variables(entry.env, valuesToEnter), ...passedThrough]);
+      const env = firstByName([...variables(entry.env, valuesToEnter, keep), ...passedThrough]);
       return found(name, { type: "stdio", command, args, env }, common) ?? [];
     }
     const url = stringOf(entry.url);
@@ -187,7 +235,7 @@ export function parseCodexToml(text: string): ReadonlyArray<FoundMcpServer> {
     const bearer = stringOf(entry.bearer_token_env_var);
     const headers = firstByName(
       [
-        ...variables(entry.http_headers, valuesToEnter, (header) => `${header} header`),
+        ...variables(entry.http_headers, valuesToEnter, keep, (header) => `${header} header`),
         ...(bearer === undefined ? [] : [{ name: "Authorization", value: `Bearer \${${bearer}}` }]),
         ...(isRecord(entry.env_http_headers)
           ? Object.entries(entry.env_http_headers).flatMap(([header, variable]) =>
@@ -205,10 +253,10 @@ interface ConfigFile {
   readonly agent: string;
   readonly driver: ProviderDriverKind;
   readonly path: string;
-  readonly parse: (text: string) => ReadonlyArray<FoundMcpServer>;
+  readonly parse: (text: string, keep?: boolean) => ReadonlyArray<FoundMcpServer>;
 }
 
-const configFiles = Effect.gen(function* () {
+export const configFiles = Effect.gen(function* () {
   const path = yield* Path.Path;
   const home = yield* HostProcess.HomeDirectory;
   const env = yield* HostProcess.Environment;
@@ -239,6 +287,12 @@ const configFiles = Effect.gen(function* () {
       agent: "Kiro",
       driver: ProviderDriverKind.make("kiro"),
       path: path.join(home, ".kiro", "settings", "mcp.json"),
+      parse: parseMcpServersJson,
+    },
+    {
+      agent: "Antigravity",
+      driver: ProviderDriverKind.make("antigravity"),
+      path: path.join(home, ".gemini", "config", "mcp_config.json"),
       parse: parseMcpServersJson,
     },
     {
@@ -318,7 +372,7 @@ const listFrom = Effect.fn("AgentMcpServers.listFrom")(function* (
       try: () => config.parse(text.value),
       catch: () => "unreadable" as const,
     }).pipe(Effect.orElseSucceed(() => []));
-    for (const { project, disabled, ...server } of servers) {
+    for (const { project, disabled, disabledIn: _disabledIn, ...server } of servers) {
       const source: AgentMcpServerSource = {
         agent: config.agent,
         driver: config.driver,

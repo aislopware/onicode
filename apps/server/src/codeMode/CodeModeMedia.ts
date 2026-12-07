@@ -3,7 +3,7 @@ import * as NodeCrypto from "node:crypto";
 
 import {
   type ExecId,
-  type ImageRef,
+  ImageRef,
   oniError,
   type OniError,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -18,6 +18,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 
 import { createAttachmentId } from "../attachmentStore.ts";
@@ -58,6 +59,24 @@ export interface MediaSlot {
 
 const REF_ID = /^img-[0-9a-f-]{36}$/;
 
+/** What `image()` sends: a ref, an absolute path the preload resolved, or bytes. */
+export const ImageSource = Schema.Union([
+  ImageRef,
+  Schema.Struct({ path: Schema.String }),
+  Schema.Struct({ base64: Schema.String }),
+]);
+export type ImageSource = typeof ImageSource.Type;
+
+const imageMimeOf = (bytes: Uint8Array): MediaMimeType | undefined => {
+  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+    return "image/png";
+  }
+  if (bytes[0] === 0xff && bytes[1] === 0xd8) return "image/jpeg";
+  const ascii = (start: number, end: number) => String.fromCharCode(...bytes.subarray(start, end));
+  if (bytes.length >= 12 && ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP") return "image/webp";
+  return undefined;
+};
+
 /** Width and height from a PNG, JPEG or WebP header. */
 export const imageDimensions = (
   bytes: Uint8Array,
@@ -68,10 +87,22 @@ export const imageDimensions = (
   }
   if (bytes.length >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8) {
     let offset = 2;
-    while (offset + 9 < bytes.length) {
+    while (offset + 1 < bytes.length) {
       if (bytes[offset] !== 0xff) return undefined;
       const marker = bytes[offset + 1]!;
+      // T.81 B.1.1.2: fill bytes may pad any marker, and standalone markers carry no length.
+      if (marker === 0xff) {
+        offset += 1;
+        continue;
+      }
+      if (marker === 0xd9) return undefined;
+      if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) {
+        offset += 2;
+        continue;
+      }
+      if (offset + 9 >= bytes.length) return undefined;
       const length = view.getUint16(offset + 2);
+      if (length < 2) return undefined;
       const isFrame = marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker);
       if (isFrame) return { height: view.getUint16(offset + 5), width: view.getUint16(offset + 7) };
       offset += 2 + length;
@@ -119,6 +150,8 @@ export class CodeModeMedia extends Context.Service<
       bytes: Uint8Array,
       mimeType: string,
     ) => Effect.Effect<ImageRef, OniError>;
+    /** A path or bytes become a stored image; a ref passes through. */
+    readonly refOf: (ctx: ExecContext, source: ImageSource) => Effect.Effect<ImageRef, OniError>;
     readonly bytes: (ctx: ExecContext, ref: ImageRef) => Effect.Effect<Uint8Array, OniError>;
     /** `image(ref)`: makes the image a thread attachment, under the per-message limits. */
     readonly attach: (ctx: ExecContext, ref: ImageRef) => Effect.Effect<RunCodeImage, OniError>;
@@ -240,6 +273,24 @@ const make = Effect.gen(function* () {
     return ref;
   });
 
+  const ingestBytes = Effect.fn("CodeModeMedia.ingestBytes")(function* (
+    ctx: ExecContext,
+    bytes: Uint8Array,
+    mimeType: string,
+  ) {
+    const ext = MIME_EXT[mimeType];
+    if (ext === undefined) {
+      return yield* oniError("invalid_arguments", `${mimeType} is not a supported image type.`);
+    }
+    const dir = dirOf(ctx.threadId);
+    const id = `img-${NodeCrypto.randomUUID()}`;
+    const file = path.join(dir, `${id}.${ext}`);
+    yield* fs
+      .makeDirectory(dir, { recursive: true })
+      .pipe(Effect.andThen(fs.writeFile(file, bytes)), Effect.mapError(ioFailed));
+    return yield* ingest(ctx, file, id, bytes, EXT_MIME[ext]);
+  });
+
   return CodeModeMedia.of({
     allocateSlot: Effect.fn("CodeModeMedia.allocateSlot")(function* (ctx, ext) {
       const dir = dirOf(ctx.threadId);
@@ -263,18 +314,31 @@ const make = Effect.gen(function* () {
       const bytes = yield* fs.readFile(slot.path).pipe(Effect.mapError(ioFailed));
       return yield* ingest(slot, slot.path, slot.slotId, bytes, slot.mimeType);
     }),
-    ingestBytes: Effect.fn("CodeModeMedia.ingestBytes")(function* (ctx, bytes, mimeType) {
-      const ext = MIME_EXT[mimeType];
-      if (ext === undefined) {
-        return yield* oniError("invalid_arguments", `${mimeType} is not a supported image type.`);
+    ingestBytes,
+    refOf: Effect.fn("CodeModeMedia.refOf")(function* (ctx, source) {
+      if ("id" in source) return source;
+      const bytes =
+        "base64" in source
+          ? Buffer.from(source.base64, "base64")
+          : yield* fs.stat(source.path).pipe(
+              Effect.mapError(() =>
+                oniError("not_found", `No image at ${source.path}.`, { reason: "not_found" }),
+              ),
+              Effect.flatMap((info) =>
+                Number(info.size) > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
+                  ? tooLarge("The image is larger than a message may carry.", {
+                      bytes: Number(info.size),
+                    })
+                  : fs.readFile(source.path).pipe(Effect.mapError(ioFailed)),
+              ),
+            );
+      const mimeType = imageMimeOf(bytes);
+      if (mimeType === undefined) {
+        return yield* oniError("invalid_arguments", "image() shows a PNG, JPEG or WebP.", {
+          reason: "decode_failed",
+        });
       }
-      const dir = dirOf(ctx.threadId);
-      const id = `img-${NodeCrypto.randomUUID()}`;
-      const file = path.join(dir, `${id}.${ext}`);
-      yield* fs
-        .makeDirectory(dir, { recursive: true })
-        .pipe(Effect.andThen(fs.writeFile(file, bytes)), Effect.mapError(ioFailed));
-      return yield* ingest(ctx, file, id, bytes, EXT_MIME[ext]);
+      return yield* ingestBytes(ctx, bytes, mimeType);
     }),
     bytes: Effect.fn("CodeModeMedia.bytes")(function* (ctx, ref) {
       if (ref.bytes > IMAGE_BYTES_MAX) {

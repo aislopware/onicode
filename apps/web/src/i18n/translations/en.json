@@ -1429,6 +1429,106 @@
       }
     ]
   ],
+  "d22b0b6e4321403e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Saved ", ["count"], " memory note"],
+        "other": ["Saved ", ["count"], " memory notes"]
+      }
+    ]
+  ],
+  "92ed46172789cd9b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to save ", ["count"], " memory note"],
+        "other": ["Tried to save ", ["count"], " memory notes"]
+      }
+    ]
+  ],
+  "6ccac1fcd0ed7cf5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Updated ", ["count"], " memory note"],
+        "other": ["Updated ", ["count"], " memory notes"]
+      }
+    ]
+  ],
+  "1ae8a09efe5f820e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to update ", ["count"], " memory note"],
+        "other": ["Tried to update ", ["count"], " memory notes"]
+      }
+    ]
+  ],
+  "eace6d35ef8335c8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Deleted ", ["count"], " memory note"],
+        "other": ["Deleted ", ["count"], " memory notes"]
+      }
+    ]
+  ],
+  "0be3c7e7f5f63f9a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to delete ", ["count"], " memory note"],
+        "other": ["Tried to delete ", ["count"], " memory notes"]
+      }
+    ]
+  ],
+  "d3d5a3c04886d0ca": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Read memory ", ["count"], " time"],
+        "other": ["Read memory ", ["count"], " times"]
+      }
+    ]
+  ],
+  "43236f227a736cd3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to read memory ", ["count"], " time"],
+        "other": ["Tried to read memory ", ["count"], " times"]
+      }
+    ]
+  ],
+  "876cdcc98df3370a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Searched memory ", ["count"], " time"],
+        "other": ["Searched memory ", ["count"], " times"]
+      }
+    ]
+  ],
+  "580b4ed8d486fd77": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to search memory ", ["count"], " time"],
+        "other": ["Tried to search memory ", ["count"], " times"]
+      }
+    ]
+  ],
   "dabd13e188044e64": [
     [
       "count",
@@ -1609,6 +1709,46 @@
       }
     ]
   ],
+  "ab927d4964296276": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Read your instructions ", ["count"], " time"],
+        "other": ["Read your instructions ", ["count"], " times"]
+      }
+    ]
+  ],
+  "912825d108ae084a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to read your instructions ", ["count"], " time"],
+        "other": ["Tried to read your instructions ", ["count"], " times"]
+      }
+    ]
+  ],
+  "2f0d77a0bab20a53": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Proposed ", ["count"], " instructions change"],
+        "other": ["Proposed ", ["count"], " instructions changes"]
+      }
+    ]
+  ],
+  "c38e4087b6d8c04b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to propose ", ["count"], " instructions change"],
+        "other": ["Tried to propose ", ["count"], " instructions changes"]
+      }
+    ]
+  ],
   "5c1b76d71d997bd9": [
     [
       "count",
@@ -1666,6 +1806,306 @@
       {
         "one": ["Tried to check MCP servers ", ["count"], " time"],
         "other": ["Tried to check MCP servers ", ["count"], " times"]
+      }
+    ]
+  ],
+  "e50d35fb222419a7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Checked plugins ", ["count"], " time"],
+        "other": ["Checked plugins ", ["count"], " times"]
+      }
+    ]
+  ],
+  "ef4654f3897f8faf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to check plugins ", ["count"], " time"],
+        "other": ["Tried to check plugins ", ["count"], " times"]
+      }
+    ]
+  ],
+  "7e6e7bb75993ee3c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Installed ", ["count"], " plugin"],
+        "other": ["Installed ", ["count"], " plugins"]
+      }
+    ]
+  ],
+  "2d35c40a9867406d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to install ", ["count"], " plugin"],
+        "other": ["Tried to install ", ["count"], " plugins"]
+      }
+    ]
+  ],
+  "e17660de4bd72da3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Updated ", ["count"], " plugin"],
+        "other": ["Updated ", ["count"], " plugins"]
+      }
+    ]
+  ],
+  "9106518066644df7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to update ", ["count"], " plugin"],
+        "other": ["Tried to update ", ["count"], " plugins"]
+      }
+    ]
+  ],
+  "20aed6b84cdd2b6e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Uninstalled ", ["count"], " plugin"],
+        "other": ["Uninstalled ", ["count"], " plugins"]
+      }
+    ]
+  ],
+  "5b2b0d57a09ac7e1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to uninstall ", ["count"], " plugin"],
+        "other": ["Tried to uninstall ", ["count"], " plugins"]
+      }
+    ]
+  ],
+  "13a02e2135e5d4b2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Checked skills ", ["count"], " time"],
+        "other": ["Checked skills ", ["count"], " times"]
+      }
+    ]
+  ],
+  "32649c2f5276dc04": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to check skills ", ["count"], " time"],
+        "other": ["Tried to check skills ", ["count"], " times"]
+      }
+    ]
+  ],
+  "f0da123dcfec9a07": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Read ", ["count"], " skill"],
+        "other": ["Read ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "114ab0548727a566": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to read ", ["count"], " skill"],
+        "other": ["Tried to read ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "d0a1afcc67bc57a3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Searched skills ", ["count"], " time"],
+        "other": ["Searched skills ", ["count"], " times"]
+      }
+    ]
+  ],
+  "3b4e93015b50b490": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to search skills ", ["count"], " time"],
+        "other": ["Tried to search skills ", ["count"], " times"]
+      }
+    ]
+  ],
+  "b0462ab0123001a6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Installed ", ["count"], " skill"],
+        "other": ["Installed ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "7d93813ae665cc00": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Previewed ", ["count"], " skill source"],
+        "other": ["Previewed ", ["count"], " skill sources"]
+      }
+    ]
+  ],
+  "6da35d6e72b3c43f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to install skills ", ["count"], " time"],
+        "other": ["Tried to install skills ", ["count"], " times"]
+      }
+    ]
+  ],
+  "ab3b0444830adc50": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Updated ", ["count"], " skill"],
+        "other": ["Updated ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "5c92950e93e5007d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Checked ", ["count"], " skill for updates"],
+        "other": ["Checked ", ["count"], " skills for updates"]
+      }
+    ]
+  ],
+  "83b114cdc2781a4b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to update ", ["count"], " skill"],
+        "other": ["Tried to update ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "a7262f3a350f7858": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Deleted ", ["count"], " skill"],
+        "other": ["Deleted ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "933c45ef6e7d9f21": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to delete ", ["count"], " skill"],
+        "other": ["Tried to delete ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "cf97377724afff48": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Imported ", ["count"], " skill"],
+        "other": ["Imported ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "9e66db011d1d8549": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to import ", ["count"], " skill"],
+        "other": ["Tried to import ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "8ffd23c3a089262e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Switched ", ["count"], " skill"],
+        "other": ["Switched ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "29d1e5e3ce6f70ff": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to switch ", ["count"], " skill"],
+        "other": ["Tried to switch ", ["count"], " skills"]
+      }
+    ]
+  ],
+  "426314ac72717790": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Trusted ", ["count"], " project MCP server"],
+        "other": ["Trusted ", ["count"], " project MCP servers"]
+      }
+    ]
+  ],
+  "bdce5b650f5b82dd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to trust ", ["count"], " project MCP server"],
+        "other": ["Tried to trust ", ["count"], " project MCP servers"]
+      }
+    ]
+  ],
+  "8b502419c3b740c1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Removed ", ["count"], " trusted project MCP server"],
+        "other": ["Removed ", ["count"], " trusted project MCP servers"]
+      }
+    ]
+  ],
+  "4193a37044aef0dd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to remove ", ["count"], " trusted project MCP server"],
+        "other": ["Tried to remove ", ["count"], " trusted project MCP servers"]
       }
     ]
   ],
@@ -2566,6 +3006,99 @@
       }
     ]
   ],
+  "854c0437cca7a6c7": [["provider"], " has a newer version. Check for update to review it."],
+  "0eb915f494df8a30": [["provider"], " no longer has it installed. Onicode still uses this copy."],
+  "de7f446026fe37da": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " skill"],
+        "other": [["count"], " skills"]
+      }
+    ]
+  ],
+  "3edf35ec15da6fc2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " command"],
+        "other": [["count"], " commands"]
+      }
+    ]
+  ],
+  "31dc3f2217048e35": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " subagent"],
+        "other": [["count"], " subagents"]
+      }
+    ]
+  ],
+  "d83dc11e56879805": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " MCP server"],
+        "other": [["count"], " MCP servers"]
+      }
+    ]
+  ],
+  "7f61c5bba14d425d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " rule"],
+        "other": [["count"], " rules"]
+      }
+    ]
+  ],
+  "87fac95f4095c980": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " language server"],
+        "other": [["count"], " language servers"]
+      }
+    ]
+  ],
+  "b3542d80f5b3b683": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " output style"],
+        "other": [["count"], " output styles"]
+      }
+    ]
+  ],
+  "f333bc44746a3a7f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " monitor"],
+        "other": [["count"], " monitors"]
+      }
+    ]
+  ],
+  "2c262dd19167eafb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " command-line tool"],
+        "other": [["count"], " command-line tools"]
+      }
+    ]
+  ],
+  "a495ba95bc2fe017": "hooks",
   "a4656c0da1840e7b": [
     "Using ",
     ["names"],
@@ -2744,6 +3277,11 @@
     "\". Unlock it and try again, or enter the value."
   ],
   "23420c58a977996a": "Could not read the secret from the secret provider.",
+  "bfcb7c67650df822": "Agents read it through the MCP server.",
+  "f1642d6daf9ca619": ["Loaded by ", ["providers"]],
+  "dacd97801a2d6395": ["Onicode gives it to ", ["providers"]],
+  "09f8dba209f5cad4": [["providers"], " use their own skill of this name"],
+  "d4081e645779171e": ["The switch doesn't reach ", ["providers"]],
   "5887433c45d03e78": "Thread copied",
   "f8dd92a3549f906f": "Failed to copy thread",
   "86dc00963b0c0848": "PR link copied",
@@ -3279,6 +3817,25 @@
       }
     ]
   ],
+  "3fb44b05d60c58b0": "About you",
+  "29150f26a842d812": "Feedback",
+  "ade9e61c4ba82bd0": "Project",
+  "6e35f9ef9bf19209": "Reference",
+  "48ef7e3e2ce338d9": "Saved by an agent",
+  "0d948f5e30d3ee93": "Written by you",
+  "c999fb26bb4191ae": "Imported from Claude Code",
+  "c293190e82375800": "Imported from Codex",
+  "b80b9f86f2172c46": "All projects",
+  "bcc95f937afe5ba0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Memory saved",
+        "other": [["count"], " memory notes saved"]
+      }
+    ]
+  ],
   "a338ec1b5745c745": [["count"], "s"],
   "416268289fa2ef0f": [["count"], "m"],
   "87bf9917a9349f91": [["hours"], "h ", ["minutes"], "m"],
@@ -3414,38 +3971,8 @@
   "4124c529476df32b": [["label"], " ", ["elapsed"]],
   "afb937fdab286709": [["label"], " in ", ["elapsed"]],
   "2e3539a242bc0579": "subagent",
-  "31dc3f2217048e35": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " subagent"],
-        "other": [["count"], " subagents"]
-      }
-    ]
-  ],
   "9f2be60c5c4088af": "command",
-  "3edf35ec15da6fc2": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " command"],
-        "other": [["count"], " commands"]
-      }
-    ]
-  ],
   "4ef14ea53a1ee0ae": "monitor",
-  "f333bc44746a3a7f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " monitor"],
-        "other": [["count"], " monitors"]
-      }
-    ]
-  ],
   "8961edb3139b2008": "background task",
   "6468f143714ade18": [
     [
@@ -3517,18 +4044,6 @@
   "8674a5a661f14263": "Checkout",
   "9266950e4a6cc54c": "Script approval",
   "fa01365a5054cb28": "Run this script?",
-  "42d7e49094677979": "More calls are not shown.",
-  "ebb7620d5be1052e": ["Allow ", ["servers"], " in this thread"],
-  "6002aad08203a189": "Reads",
-  "9abcf28cde896569": "Changes",
-  "348932aa7cbb0216": "Plans",
-  "1629e29d244649dd": "Saved values",
-  "d02b63ef65ca79ac": ["from ", ["exec"]],
-  "9839af7c98778f74": ["from #", ["ordinal"]],
-  "657f2f28c5b9b9ae": "Saved functions",
-  "198717d445e6cbf1": "npm packages",
-  "c809d64f6ec58833": "Untrusted content",
-  "3a7db4b8920a8a11": ["Reads ", ["sources"], ", then publishes with ", ["sinks"], "."],
   "7def8392bc9d90a3": "Background",
   "0976c71cb6c8778d": "Runs for up to 6 hours after this turn.",
   "983f531acc51c3c2": "Why am I being asked this?",
@@ -5219,6 +5734,76 @@
       }
     ]
   ],
+  "5774c91e6599ae56": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Saved a memory note",
+        "declined": "Declined to save a memory note",
+        "failed": "Failed to save a memory note",
+        "inProgress": "Saving a memory note",
+        "other": "Saving a memory note",
+        "stopped": "Stopped saving a memory note"
+      }
+    ]
+  ],
+  "f8be3385dde20e77": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Updated a memory note",
+        "declined": "Declined to update a memory note",
+        "failed": "Failed to update a memory note",
+        "inProgress": "Updating a memory note",
+        "other": "Updating a memory note",
+        "stopped": "Stopped updating a memory note"
+      }
+    ]
+  ],
+  "fa822477cb6fbd65": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Deleted a memory note",
+        "declined": "Declined to delete a memory note",
+        "failed": "Failed to delete a memory note",
+        "inProgress": "Deleting a memory note",
+        "other": "Deleting a memory note",
+        "stopped": "Stopped deleting a memory note"
+      }
+    ]
+  ],
+  "15727613ea53c912": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Read memory notes",
+        "declined": "Declined to read memory notes",
+        "failed": "Failed to read memory notes",
+        "inProgress": "Reading memory notes",
+        "other": "Reading memory notes",
+        "stopped": "Stopped reading memory notes"
+      }
+    ]
+  ],
+  "8835ae588ec49ff0": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Searched memory",
+        "declined": "Declined to search memory",
+        "failed": "Failed to search memory",
+        "inProgress": "Searching memory",
+        "other": "Searching memory",
+        "stopped": "Stopped searching memory"
+      }
+    ]
+  ],
   "35b40dd99a4a2512": [
     [
       "status",
@@ -5314,6 +5899,90 @@
         "inProgress": "Removing an MCP server",
         "other": "Removing an MCP server",
         "stopped": "Stopped removing an MCP server"
+      }
+    ]
+  ],
+  "71dc6881d04ee8d7": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Read your instructions",
+        "declined": "Declined to read your instructions",
+        "failed": "Failed to read your instructions",
+        "inProgress": "Reading your instructions",
+        "other": "Reading your instructions",
+        "stopped": "Stopped reading your instructions"
+      }
+    ]
+  ],
+  "3163008110dd9e9d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Proposed an instructions change",
+        "declined": "Declined to propose an instructions change",
+        "failed": "Failed to propose an instructions change",
+        "inProgress": "Proposing an instructions change",
+        "other": "Proposing an instructions change",
+        "stopped": "Stopped proposing an instructions change"
+      }
+    ]
+  ],
+  "e468eb155e7d04c5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listed plugins",
+        "declined": "Declined to list plugins",
+        "failed": "Failed to list plugins",
+        "inProgress": "Listing plugins",
+        "other": "Listing plugins",
+        "stopped": "Stopped listing plugins"
+      }
+    ]
+  ],
+  "64ce11acbc332e8e": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Installed a plugin",
+        "declined": "Declined to install a plugin",
+        "failed": "Failed to install a plugin",
+        "inProgress": "Installing a plugin",
+        "other": "Installing a plugin",
+        "stopped": "Stopped installing a plugin"
+      }
+    ]
+  ],
+  "0e19c9060ccfe0d8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Updated a plugin",
+        "declined": "Declined to update a plugin",
+        "failed": "Failed to update a plugin",
+        "inProgress": "Updating a plugin",
+        "other": "Updating a plugin",
+        "stopped": "Stopped updating a plugin"
+      }
+    ]
+  ],
+  "14603a80aca6f105": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Uninstalled a plugin",
+        "declined": "Declined to uninstall a plugin",
+        "failed": "Failed to uninstall a plugin",
+        "inProgress": "Uninstalling a plugin",
+        "other": "Uninstalling a plugin",
+        "stopped": "Stopped uninstalling a plugin"
       }
     ]
   ],
@@ -5510,6 +6179,146 @@
         "inProgress": "Running a script",
         "other": "Running a script",
         "stopped": "Stopped running a script"
+      }
+    ]
+  ],
+  "bdcbdfc558fe00ed": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listed skills",
+        "declined": "Declined to list skills",
+        "failed": "Failed to list skills",
+        "inProgress": "Listing skills",
+        "other": "Listing skills",
+        "stopped": "Stopped listing skills"
+      }
+    ]
+  ],
+  "b3c99034b4459f6c": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Read a skill",
+        "declined": "Declined to read a skill",
+        "failed": "Failed to read a skill",
+        "inProgress": "Reading a skill",
+        "other": "Reading a skill",
+        "stopped": "Stopped reading a skill"
+      }
+    ]
+  ],
+  "a30a6f3baa9e02a1": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Searched skills",
+        "declined": "Declined to search skills",
+        "failed": "Failed to search skills",
+        "inProgress": "Searching skills",
+        "other": "Searching skills",
+        "stopped": "Stopped searching skills"
+      }
+    ]
+  ],
+  "844636c0e95adb87": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Installed skills",
+        "declined": "Declined to install skills",
+        "failed": "Failed to install skills",
+        "inProgress": "Installing skills",
+        "other": "Installing skills",
+        "stopped": "Stopped installing skills"
+      }
+    ]
+  ],
+  "f0ede5c87d0e76a4": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Updated a skill",
+        "declined": "Declined to update a skill",
+        "failed": "Failed to update a skill",
+        "inProgress": "Updating a skill",
+        "other": "Updating a skill",
+        "stopped": "Stopped updating a skill"
+      }
+    ]
+  ],
+  "79192c4b54b21936": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Deleted a skill",
+        "declined": "Declined to delete a skill",
+        "failed": "Failed to delete a skill",
+        "inProgress": "Deleting a skill",
+        "other": "Deleting a skill",
+        "stopped": "Stopped deleting a skill"
+      }
+    ]
+  ],
+  "3af7ba44af004853": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Imported a skill",
+        "declined": "Declined to import a skill",
+        "failed": "Failed to import a skill",
+        "inProgress": "Importing a skill",
+        "other": "Importing a skill",
+        "stopped": "Stopped importing a skill"
+      }
+    ]
+  ],
+  "445520ed0d26d487": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Switched a skill",
+        "declined": "Declined to switch a skill",
+        "failed": "Failed to switch a skill",
+        "inProgress": "Switching a skill",
+        "other": "Switching a skill",
+        "stopped": "Stopped switching a skill"
+      }
+    ]
+  ],
+  "d2d712cd42cd2f48": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Trusted a project MCP server",
+        "declined": "Declined to trust a project MCP server",
+        "failed": "Failed to trust a project MCP server",
+        "inProgress": "Trusting a project MCP server",
+        "other": "Trusting a project MCP server",
+        "stopped": "Stopped trusting a project MCP server"
+      }
+    ]
+  ],
+  "c7d89494f894a883": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Removed a trusted project MCP server",
+        "declined": "Declined to remove a trusted project MCP server",
+        "failed": "Failed to remove a trusted project MCP server",
+        "inProgress": "Removing a trusted project MCP server",
+        "other": "Removing a trusted project MCP server",
+        "stopped": "Stopped removing a trusted project MCP server"
       }
     ]
   ],
@@ -5787,6 +6596,11 @@
   "7f749da297b2a09d": "Fork this thread",
   "f1e708f4bc1674c2": "Merge thread context",
   "b8f026420851a65e": "Search thread content",
+  "a69f80f44f598ba5": "Save a memory note",
+  "cc6a7e99a6d47faa": "Update a memory note",
+  "e16de98947e66a35": "Delete a memory note",
+  "68901b749b37e906": "Read memory notes",
+  "926cd2a9f18c0e54": "Search memory",
   "5f92fd5ae0997594": "Read thread transfers",
   "51dba0dc3fafe4af": "Organize a thread",
   "f2ba3dc4ffb13c1b": "Update Onicode thread metadata",
@@ -5816,13 +6630,33 @@
   "80aef62df7099103": "Preview an HTML page",
   "adc1435d48c7bf60": "Render an HTML page",
   "badd5d18a9ce67c5": "Send a message",
+  "6b4becd2389614cc": "Use workflow runs",
+  "47cee5015b2d38b3": "Submit the result",
+  "c3497a0567a9983e": "Ask to move this thread to another environment",
+  "e1186a631f1ef9a1": "Read your instructions",
+  "91239395e07b265c": "Propose an instructions change",
+  "506f13ee4cc6b619": "List plugins",
+  "ff4427a7ebaf9fe2": "Install a plugin",
+  "e0a3beec68d01d19": "Update a plugin",
+  "b1ce90f2ffaea340": "Uninstall a plugin",
+  "187819f5c76a5d35": "Import a thread from another environment",
+  "7820c77f1fedafc4": "Run a script",
+  "ab21bda43feb62bf": "Trust a project MCP server",
+  "29c2eb49c464feac": "Remove a trusted project MCP server",
+  "ccddfb759a49e3ad": "List skills",
+  "391f14a7030355ba": "Read a skill",
+  "56b74515b80d312a": "Search skills",
+  "b2b24114e83b7551": "Install skills",
+  "51c467b4b26baa1f": "Update a skill",
+  "4d5b9b7b0607e186": "Delete a skill",
+  "98bace0bf7a85364": "Import a skill",
+  "5de22ee4da948a07": "Switch a skill",
   "a9fc75232c0c5868": [["ms"], "ms"],
   "e52d745db2bfc09c": [["minutes"], "m ", ["seconds"], "s"],
   "69643c4709fff61e": [["hours"], "h ", ["minutes"], "m ", ["seconds"], "s"],
   "49be54dbb30869ff": [["hours"], "h ", ["seconds"], "s"],
   "a0617ef433010e57": "PR",
   "419f0d628cf40808": "Branch",
-  "ade9e61c4ba82bd0": "Project",
   "bbb46141e6b2842e": "ID or link",
   "b6696b946a92478c": [["name"], " (setup, on settle)"],
   "28876a1af0f91aaf": [["name"], " (setup)"],
@@ -7253,6 +8087,33 @@
     },
     " is not found after installing, add npm's global bin folder to your PATH."
   ],
+  "9df697d5f989cd8f": "This project",
+  "78500714446f375d": "Only this project's threads get these, after the instructions for all projects.",
+  "207af5d8c4904224": "Every agent on this environment gets these.",
+  "d4b3fe97dd0501a8": "Instructions",
+  "39c570115eb5207a": "Every agent reads these at the start of each conversation. A project's instructions apply to its threads only.",
+  "39e696dc33641184": "Open in Settings",
+  "65ab45fb2398cc8e": "For example: Reply in British English. Run the tests before calling a change done.",
+  "25d403274b6e8ce8": [
+    "These are over ",
+    ["limit"],
+    ". Every conversation starts with them, so long instructions leave agents less room. They still save."
+  ],
+  "47bd511e04659938": "This project no longer exists on this environment.",
+  "e16ab9bcf037d0a9": "Could not save the instructions.",
+  "f9a95ee71ea88664": ["Could not save the instructions: ", ["reason"]],
+  "6244ed3fc910c112": "Saving empty text removes these instructions.",
+  "b45cc45ac8e82bfa": [["size"], " of ", ["limit"]],
+  "544a010097ad5c2e": "Connect to this environment to see its instructions.",
+  "41a4266bb89b19d4": "This environment's server does not keep instructions. Update Onicode on it to use them.",
+  "b216bd06475d1aab": "This connection lacks permission to manage providers on this environment, which instructions need.",
+  "5a0125dd9241cdec": "Loading…",
+  "160021de94ea8b62": "Changed somewhere else",
+  "7e3060b27cf30b35": "These instructions were saved from another window or by an agent after you opened them.",
+  "fb4c6375ea9bde2a": "Load saved version",
+  "96bc365df6a3a917": "Keep mine",
+  "6db9d84e612c31c1": "Revert",
+  "9eb2dbf6073def42": "Save",
   "ba27e7c4e7a7e907": "Unable to open keybindings file",
   "36c667ef3056f8c7": "Unknown error opening file.",
   "72a2da9567734e5e": [
@@ -7672,7 +8533,6 @@
   "a7e2554c47b04d38": "Delete view",
   "5b0640ce2505c260": "Save your search, filters, and sort order on this device.",
   "4231c1d78f9753b8": "View name",
-  "9eb2dbf6073def42": "Save",
   "bff2cac3aec08574": "Downloading…",
   "e0f68c2e11d6a0a1": "Restarting…",
   "b9a9dfcbe4b1749e": [["serverLabel"], " not updated"],
@@ -7731,7 +8591,6 @@
   "feb74aaaa671c005": "That snooze time has passed. Choose another time.",
   "9fc9c45ad6a9bd17": "Thread action unavailable",
   "c09ae2eda0c0bdb5": "This connection cannot change one or more selected threads.",
-  "b80b9f86f2172c46": "All projects",
   "7f1ecb85ce32596b": "Failed to copy branch",
   "373e4ba119612e4e": "Failed to copy thread ID",
   "98fc8937fe327596": "Thread title cannot be empty",
@@ -8464,7 +9323,6 @@
   "c3f232dde5df8094": "Show all projects",
   "67e4f470a455ad23": ["Filter by ", ["project"]],
   "be9c6f9e4e9bd781": "Turn into project",
-  "369efa3060356fc6": "Clear script state…",
   "662e3aee2fab6995": "Auto-settle behavior",
   "b342eb56e62beedd": "Follow settings",
   "8f769eaef1b7d7e8": "Never",
@@ -9235,7 +10093,6 @@
   "1b1131295f62c44c": "Provider process is gone. Interrupt or restart the child thread to respond.",
   "e8d429770e168b94": "Stop background script",
   "0be6b2546df12f66": "Stop",
-  "9f7112bc45024f69": "Asks",
   "d01a61c25f20ed3f": "Show the whole script",
   "410ca2b79a82f31f": [
     "Couldn't load output: ",
@@ -9337,6 +10194,7 @@
   "bf587ec07350b1ba": "Always allow this session",
   "a33947f17a81a235": "Approve",
   "a8175464e9a87042": "More approval options",
+  "4840e3c03b2e5103": "Approving this needs permission to manage providers, which this connection lacks.",
   "6c11f1262e9345cf": "Show the question and its options",
   "8d81f55316b149aa": "Hide the question and its options",
   "2b5e43938bc6c7cf": "Dismiss question without answering",
@@ -9566,6 +10424,7 @@
   "39aaa5d9fd739713": "Erase",
   "ad422c0ee1a91555": "Stroke color",
   "e1f48e1e3fde408a": "The drawing could not be saved. Try again or cancel.",
+  "9725875d7621b5d0": "The change is too long to show in full. Approving saves all of it.",
   "a6acbdd310cb0a6e": "Link a machine to this environment",
   "3b9e74970ae903b3": ["Link ", ["target"], " to this environment"],
   "6f9afd26b0a99540": "Choose machine…",
@@ -9710,12 +10569,17 @@
   "03266c0790a8be16": ["Signed in to ", ["server"]],
   "1433798d6416fb4a": [["server"], " needs a sign-in in Onicode"],
   "40444c5493b45927": "The agent needs this sign-in to use the server. You'll finish it in your browser.",
-  "8aecbd38f1facf71": "Approve access in your browser. It then opens a page that may not load: copy that page's address and paste it here.",
+  "7568aa6e0b614399": "Paste the address your browser opened to finish",
+  "27c95d9a78917017": "Approve access in your browser. Onicode finishes on its own when the browser is on this computer; otherwise the browser opens a page that may not load: copy that page's address and paste it here.",
   "2281dc87b05d4a4c": "Starting the sign-in…",
   "f91296e641fed934": "Open sign-in page",
   "2d951e0612bc14d6": "Copy link",
   "880d3e6e7ff86899": "Address of the page your browser opened",
   "e52585cdfcf317cf": "Finish sign-in",
+  "03f491b712fb39ed": "Could not undo the memory save",
+  "92f054f38fa2f11d": "Undo memory save",
+  "eb2762ced90b31fa": "Undone",
+  "f510356291976f4f": "Undo",
   "64e950d19d0040cd": "The diagram could not be rendered.",
   "d10c9348f818220f": "The diagram renderer failed to load.",
   "a257fdaf5b8d5def": "Expand diagram",
@@ -9830,7 +10694,6 @@
   "c2c58c0234355f79": "Subagent",
   "d567966a45ff32be": "Subagent work",
   "4740c38b2edd194d": "Read only. These subagents cannot take messages.",
-  "5a0125dd9241cdec": "Loading…",
   "292cccd1075abd6e": "The provider has no record of which subagents this call started.",
   "893bb44a7b9c9094": "Refresh",
   "9c1ae7fa9c9b2d0d": "Earlier steps are not shown.",
@@ -9961,6 +10824,7 @@
   "d11beda88dc3fc1a": "MCP servers",
   "1f5fd4f9dcf5161f": "Servers this thread's agent loaded. Turning one off and signing out are saved in Claude Code's settings, so they also apply outside Onicode.",
   "157e8180182ccbf1": "No MCP servers are configured.",
+  "de1bd3eccef0a075": "It runs a file in this project, which can change without the entry changing, so only Full access threads start it.",
   "78a1a02732fc74e8": "Sign out",
   "475b0e26e6a166e0": "Allowed in this thread",
   "224e9839195b63b2": "Revoke",
@@ -10547,12 +11411,6 @@
   "81b1680c7d256484": ["Adding a worktree of ", ["name"], "…"],
   "e89974d6fdbe5552": "Remove from this thread",
   "562eeedc0de805fe": "No other repositories",
-  "d553ec2f1eab7fcc": ["Script state · ", ["size"]],
-  "21a1c280094144b5": "Clear script state",
-  "5d951bbad16901a1": "Pinned",
-  "e264ef2bf2dde949": ["npm: ", ["packages"]],
-  "53950256708d4712": "Clear script state",
-  "d28e35bba0d23a5f": "declaration",
   "261dc1d79b08bab9": ["Could not forward port ", ["port"]],
   "b59db11faa0ed7ac": "Unable to open preview",
   "db2ab9179ba7afa9": "Could not stop server",
@@ -10981,10 +11839,6 @@
   "908cb49cd4195300": "It may have been removed. The selected text is still saved in your citation.",
   "93df0db4a795b0c2": "The citation does not refer to an assistant response",
   "8b12cec191057d09": "The selected text is still saved in your citation.",
-  "056c43c2cb2c46c6": "Clear this thread's script state?",
-  "78ad7b9b879112c6": "Later scripts in this thread start without the values, functions and packages earlier ones saved.",
-  "80d607b7d1551dbf": "Script state cleared",
-  "af45ec83ba959d2e": "Could not clear script state",
   "0114626b2f60c7b9": ["Compacts automatically at about ", ["tokens"], " tokens."],
   "6aa6204471bcf63b": "Context compacts automatically when needed.",
   "599230b637e5b1a8": "Waiting for the server before file attachments can send",
@@ -11025,6 +11879,10 @@
   "65f3b974446a77d7": "Copy Link",
   "46f3ce2313cc1fbf": "Link to thread",
   "3891abbe6d922b98": "Unlink from thread",
+  "01f7169b86ed1667": "Instructions change approval",
+  "ea6a64217f2fb0bd": "Change your instructions for every project?",
+  "c9f15a6f9487ea85": "Change your instructions for this project?",
+  "96ad8d373d792abd": ["Change your instructions for ", ["project"], "?"],
   "c1a07f59c7c5db2e": "Retry or remove failed uploads before saving.",
   "bd992b8d589981a8": "Supervised",
   "112aa42155af0019": "Ask before commands and file changes.",
@@ -11039,7 +11897,6 @@
   "4a5b2fa42b4f00e5": "Branch and pull request",
   "aa3c0b142e86e0b7": "Changes",
   "89b47ad6c14843e3": "Servers",
-  "9491b58daea8d982": "Script state",
   "bc3eb65b3b8e1dd9": "Lineage",
   "ae019410a77801db": "Agent tasks",
   "8adb8d5bf0dd8021": "Machine load",
@@ -11140,6 +11997,7 @@
   "0eb20c05c6f7254f": "The attachment limit has been reached.",
   "ee0fa654072fd5eb": "The draft rejected this attachment (duplicate or attachment limit reached).",
   "9b9e4718603d7ee4": "Switch response model for this thread",
+  "83227f5c789f79cd": "Edit the instructions every agent gets",
   "7622fc5f36567f48": "Ask a side question in a new side chat",
   "fc03ea4f0b8998b7": "Same as /side",
   "cdba0f49a3696806": "Start a fresh session; earlier messages stay visible",
@@ -16475,7 +17333,7 @@
   "bfff22b0e9bec493": "Send error reports from this app",
   "370224c7d31d808c": "Describe a problem and send it to the publisher of this Onicode build with a short screen replay.",
   "7347d6503eaa8178": "Report a bug…",
-  "43a84a8992c08f6c": "Send this server's crashes, errors, and sampled performance traces to the publisher of its Onicode build.",
+  "5a7585cf661d2f68": "Send this server's crashes, errors, sampled performance traces, and anonymous feature usage counts to the publisher of its Onicode build.",
   "df109b0c0b06c0c6": "This server's build of Onicode does not send error reports.",
   "16a02f1df86aba14": "Restart the server to apply.",
   "a9689fc24312a847": "Send error reports from this server",
@@ -16516,6 +17374,11 @@
     },
     " history. Threads already in Onicode are not imported again."
   ],
+  "1ddbcfc3e59c2adf": "Every agent reads these at the start of each conversation. A project's instructions apply to its threads only.",
+  "f9198308ef879e9b": "Every agent on this environment gets these. To add some for one project, choose it above.",
+  "ec5c1debfef9ea43": "Connect an environment to edit its instructions.",
+  "37ff7903cc84529a": "Instructions for all projects on this environment apply here too.",
+  "15a8e8d183758970": "Edit instructions for all projects",
   "552e844450a93349": "Browser profile data is not available to clear.",
   "80015361e96c9fa9": "System",
   "a5e20701f9d2dcdd": "Light",
@@ -16798,13 +17661,9 @@
   "bb45f1f3e73b1a88": "Mixed",
   "1fdf38562bbcf86e": "Show a predicted next message in the empty composer after a Claude or Codex turn. Tab uses it. Each is an extra cached request on your plan. Needs Codex 0.165+. Claude threads update on restart.",
   "ab8c13ed56c1c28b": "Suggest next prompt",
-  "20cce8c8c233870a": "Agents reach HTTP MCP servers through Onicode, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open threads switch over when their agent restarts.",
-  "889c35cc22f62748": "MCP gateway",
   "a9a30551ce8c448f": "Simlock device hosts",
   "830cf538cac08412": "On a Mac, clone new worktrees from a checkout cached in the Onicode home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
   "eaa192350a5a77de": "Fast worktree checkout",
-  "3a904b2cc3249b88": "Let Claude and Antigravity agents batch Onicode tool calls into one script. Each call keeps the approval it would need on its own; PreToolUse hooks see only the whole script. Takes effect in new sessions.",
-  "d8511017f9d132dc": "Code mode",
   "bff0033ea41eb38e": [
     "Let agents here work on your other machines, and theirs here. Turn it on for each machine, then link them in",
     " ",
@@ -17028,6 +17887,52 @@
   "25a4a012dd886310": "This name is already used above.",
   "00d8e3b4b0df9b81": "Enter a value, or remove it.",
   "5528dc2da8d80128": "Secret",
+  "d9c879efbd5f1fa0": "Before an agent saved over it",
+  "8acac05ee01f8915": "Before an edit",
+  "08785b4c59814337": "Before it was deleted",
+  "8c58981aef178b97": "Before a restore",
+  "935d7f5eefbe0952": "Before an import",
+  "4d833dde8892fc5e": "Before it was confirmed",
+  "3a3ae2f4f40d974f": "Could not load memory",
+  "d3b85641a996d7ab": ["Open deleted note ", ["title"]],
+  "02af1840fb9dcf29": ["Open note ", ["title"]],
+  "62f2db47f10293ca": "Tidy memory nightly",
+  "8aee23987f89a680": "New note",
+  "4885dce2603b73f5": [
+    "It joins the instructions of ",
+    ["project"],
+    ", which every thread there follows, and leaves memory."
+  ],
+  "75de69a1c43caf92": ["Delete ", ["title"], " forever?"],
+  "a9a2220a7676e90e": "No environment connected",
+  "2e22fea5e4c74f16": "Connect an environment to see the notes its agents saved.",
+  "511b55e2fad87d1d": "Memory needs a newer server",
+  "258eef79490398d5": "This environment's server does not keep memory. Update Onicode on it to use it.",
+  "a363437c94a97dae": "Agents save notes here that later threads see, in every provider. Notes from Claude Code and Codex memory are copied in, and their own memory stays off in Onicode threads.",
+  "90567527ce7fbc9e": "Stored in",
+  "e807fee27e5cd426": "New note",
+  "9c8054771608b879": "No notes yet",
+  "efa663ebbd38bdfd": "Agents add notes as they learn your preferences and this code.",
+  "d6c8fad26b565faa": "Deleted",
+  "115c69de3202f664": "Open",
+  "9b0060a7582bddfe": "Confirmed",
+  "15b1f19d9811729d": "Tidy memory nightly",
+  "f5a8f0b8f2297b72": "A scheduled task at 4:00 merges duplicate notes and fixes or drops stale ones, on the project's default model.",
+  "3ac8ed47fe50bd34": "Title",
+  "35dfd187a3f73c68": "Kind",
+  "6c95f544aeab1b7c": "The one line every thread sees in its memory index.",
+  "16062ac4bcd9ab9e": "Note",
+  "1634284963571239": "History",
+  "4fc630d6b2bf647f": "Restore",
+  "aba29e77e52bca46": "Delete",
+  "9f339ffdddca80ac": "Unconfirm",
+  "4e3fc0fd5484575f": "Add note",
+  "672e5e7b00d63e8d": "Move to instructions",
+  "17f2f29bd6264a1d": "Move to instructions?",
+  "1f3e43c9417b9fff": "It joins this environment's instructions, which every thread in every project follows, and leaves memory.",
+  "80d58a3fd4e4212a": "Project",
+  "e6c1109fa39e2f8d": "Delete forever",
+  "1914cc84f43d91eb": "The note and every earlier version of it are removed. This cannot be undone.",
   "cf6dd5eb5d624b4b": "Microphones, preferred first",
   "77ed3a8ee4c895f3": ["Move ", ["name"], " up"],
   "efea9381e4240de0": ["Move ", ["name"], " down"],
@@ -17093,6 +17998,112 @@
   "dfabc4c20ab78d41": "No licenses match that search.",
   "a6f0345697704afa": "Loading open-source notices…",
   "b52370a0dcac31a2": "Replay panel animation preview",
+  "dd3b83e636657ab8": ["Update ", ["name"]],
+  "985a1835b6029cd3": [["name"], " is already installed. Check it for an update instead."],
+  "ba0cd9dbaedd403e": "Add a plugin",
+  "35aeafc51ae40ad1": "Default branch",
+  "83af7104b683b346": "Repository root",
+  "558f3f297f08986b": ["Installed ", ["name"]],
+  "625c0a722530bbc6": ["Updated ", ["name"]],
+  "d67979d953e1ea79": ["Install ", ["name"], "?"],
+  "c9dc3595f65b60d4": ["Update ", ["name"], "?"],
+  "6bff49ce9750fccb": ["Update ", ["name"], " to ", ["version"], "?"],
+  "7d20e8ee3932825e": ["Added ", ["file"]],
+  "6f3e004f8c23c1f4": ["Changed ", ["file"]],
+  "2372cfe8e71f2a16": ["Removed ", ["file"]],
+  "d3e96d5011c63305": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " file, ", ["size"]],
+        "other": [["count"], " files, ", ["size"]]
+      }
+    ]
+  ],
+  "65374fed05a022ab": "runs",
+  "ee819c5cb1514dca": "Removed when you save.",
+  "d9df2280899265d0": "Stored. Leave empty to keep it.",
+  "773d76bb83e6f84b": ["Saved ", ["name"], "'s settings"],
+  "eab3518a87ea573f": [["name"], " settings"],
+  "a4fd2fac7a2e5f9b": "Fetching its source…",
+  "a9f65535026fdf9e": "It's up to date: its source has nothing new.",
+  "b17001f9f6c83e45": "From a folder on this environment or a Git repository. Nothing runs until you review it.",
+  "d7273216fe3aae85": "Folder or Git URL",
+  "4f0f7d7e2843c78a": "Branch, tag or commit",
+  "a3df1e422ca4825c": "Folder in the repository",
+  "e39a57514be028e9": "Review",
+  "8a135e63b19b5636": "Settings",
+  "b848773fd942cc02": "Install",
+  "6b1da89bf7daab6e": "Update",
+  "106cd6d0562cc7d8": "Enter a folder's full path or a Git URL.",
+  "eec79f7b3f3c4819": "Write the folder's full path, without ~.",
+  "81267fdd2d1724e0": "Enter the folder's full path, starting with /.",
+  "771bf36f803991f3": "It runs these on this machine",
+  "0cc76da7926df01d": "It newly runs these on this machine",
+  "0e69d5f40934023c": "Nothing: it has no hooks, servers or programs.",
+  "e2fb20ffcf133b45": "Changed files",
+  "40e6525b33e2921d": "What each agent gets",
+  "ccef644892149a28": "Part",
+  "5a0feb12d263e29c": "Other agents",
+  "4ebad3a0708124a9": "Skills",
+  "5a5d9be1bd5e6980": "Commands",
+  "78fd6b4fbfd33603": "Subagents",
+  "413838695184a020": "Hooks",
+  "48ac957ea04170bc": "Rules",
+  "b8e612e6835eada0": "Language servers",
+  "a6d8d7d3245af6a8": "Output styles",
+  "5d4f39bb5fdbaaa6": "Monitors",
+  "0e32b78a2f946845": "Programs on PATH",
+  "6488a89429ce671f": "Yes",
+  "4139dce88eaa59e1": "Converted",
+  "6195ba7d8bb5329f": "Through Onicode",
+  "3e1c961b12afae84": "No",
+  "1a9acf7d03fd6cc8": "Enter a value.",
+  "f7667393004b6186": "Keep stored value",
+  "4f113bb0bc732b3d": "Clear",
+  "f1aaf43e68c3cfa5": "Sensitive values are kept in this environment's secret store.",
+  "60b330d6c0b5f65c": "Plugins",
+  "e8b93f4734968f39": ["Couldn't turn on ", ["name"]],
+  "000964e574211d39": ["Couldn't turn off ", ["name"]],
+  "e0e83db04ff9498c": ["Couldn't uninstall ", ["name"]],
+  "44b0816b9914e0a8": ["Uninstalled ", ["name"]],
+  "8a1642d4321c4add": ["Use ", ["name"]],
+  "fdcf26a33767bef3": ["More for ", ["name"]],
+  "99857a9215e7e0e7": ["Uninstall ", ["name"], "?"],
+  "aa07a42dcd6d22f0": ["Imported from ", ["provider"]],
+  "22a9b7a45ec96a17": "Couldn't look for your agents' plugins",
+  "bcd686aaf7e5f5ee": "Installed by your agents",
+  "2c4a73ce12d0913c": ["Couldn't import ", ["name"]],
+  "d091099a0d9420a1": ["Imported ", ["name"]],
+  "7ff01e4c69ed605d": ["From ", ["provider"]],
+  "09a8d622e10913e3": "Couldn't read it.",
+  "4d562e8c5d1ace66": "This environment's server is older than plugins",
+  "38761e7192893a96": "Update it to install plugins here.",
+  "13cf707459294230": "Skills, commands, subagents, hooks, rules and MCP servers in one package. Every agent on this environment gets what its provider supports.",
+  "607045576d4a95cb": "Add plugin",
+  "582e155f909e9bc4": "Loading plugins…",
+  "b5b0aa9b4a174875": "Couldn't load plugins",
+  "de329c80bb5b1d0d": "No plugins yet",
+  "834dca19d70a91ee": "Add one from a folder or a Git repository. Plugins you installed in Claude Code, Codex, Cursor or Antigravity show up here on their own.",
+  "6472da9c524f5c07": "Needs settings before its servers start.",
+  "ab00765d82e973e8": "Settings…",
+  "366fa1b1e8edd6cc": "Check for update…",
+  "4b52efd61bcd2303": "Uninstall…",
+  "d02d3885b7326a98": "On",
+  "8e73b883d41d4102": "Off",
+  "c48c02c043578956": "Its files, its data and its stored settings are deleted here. Grok Build still loads the copy Cursor installed.",
+  "93ab97ca7f4e79bc": "Its files, its data and its stored settings are deleted here. The copy its provider installed stays off until you import it again.",
+  "923c717fe0fe509b": "Its files, its data and its stored settings are deleted.",
+  "cc0e82d6578ff61e": "Uninstall",
+  "d4dbe6f23e5c3171": "Onicode copies the plugins Claude Code, Codex, Cursor and Antigravity installed, and turns their own copies off so each agent loads a plugin once. Grok Build still loads Cursor's own copies. Their files stay as they are.",
+  "a6f17de142e80da5": "Look again",
+  "1c09f969044d7fd0": "Every plugin your agents installed is in Onicode",
+  "29f54ba3c12d29fe": "You uninstalled it here. Grok Build still loads its own copy.",
+  "cb58482c3003ec69": "You uninstalled it here, so its own copy stays off.",
+  "be384c59fbde19d3": "Another plugin with this name is installed. Grok Build still loads its own copy.",
+  "4e5a2b480c553e97": "Another plugin with this name is installed, so its own copy stays off.",
+  "e30b840393c5dc4c": "Import",
   "1ecf552066a9867c": ["Send ", ["signal"]],
   "7048eb1a797cac72": [
     "Send ",
@@ -17280,7 +18291,6 @@
     },
     " sets up worktree threads with its own commands. They run on this environment's machine with your permissions, and only as approved here: a command whose text changes needs approval again."
   ],
-  "8e73b883d41d4102": "Off",
   "f6a91589456cca50": "Approved",
   "c92657bb7f2293ff": "Needs approval",
   "f1e5c1be1ac92361": "Approve",
@@ -18765,6 +19775,61 @@
     },
     " is this gateway."
   ],
+  "012a5a7b66463e2b": ["Skills · ", ["checkout"]],
+  "8dd675da1d7b9b38": ["Couldn't switch ", ["skill"]],
+  "d6779d9dc800ccc9": ["Couldn't open ", ["skill"]],
+  "22f11c2a0f205b87": ["Couldn't check ", ["skill"], " for updates"],
+  "3e463cbf2c4859ba": [["skill"], " is up to date"],
+  "32312ca188367dcb": ["Couldn't copy ", ["skill"]],
+  "d69e5091a8dd2cc3": ["Copied ", ["skill"], " to Onicode"],
+  "0c6db8900a4fb1b2": ["Use ", ["skill"]],
+  "4febcc41111124bd": ["More for ", ["skill"]],
+  "0a4ece0fe481382c": ["Other files: ", ["files"]],
+  "9f2d0e30b17e6c68": ["Updated ", ["skill"]],
+  "8a3f73d91ae1fd8b": ["Update ", ["skill"]],
+  "2879faf2cbbce857": ["Couldn't delete ", ["skill"]],
+  "9a9cf47c0158ba78": ["Deleted ", ["skill"]],
+  "b26f5560edf57210": ["Delete ", ["skill"], "?"],
+  "7831a0b296ee272a": ["Added ", ["skills"]],
+  "63db6cae8955141c": ["Onicode already has a skill named ", ["skill"], ". Add this one as:"],
+  "180a160f89d51b43": "Source",
+  "5d7ae7f0dd67667d": "Search skills.sh",
+  "640b6a2a65907cb6": ["MCP: ", ["server"]],
+  "cf175e1304b07369": ["Plugin: ", ["plugin"]],
+  "e15d037f0f727ff6": "Onicode · installed",
+  "0c15e8e82196952a": "Onicode · copied",
+  "f869a783945c014a": "Onicode",
+  "cbe55120fb4a289d": "This environment's server is older than skills",
+  "e412064c312c873e": "Update it to manage skills here.",
+  "ce502615776d4075": "Every agent gets each skill once. Switches here apply to the whole environment.",
+  "43484bcfefb35bfd": "Switches here apply to this project and override the environment's.",
+  "8ec0442c1c7acd4b": "Add skill",
+  "48c9f7a8987e8cc2": "Loading skills…",
+  "2606b04de483eead": "Couldn't load skills",
+  "5b910356f4867425": "No skills yet",
+  "e7018da0d05bbe0c": "Add one from a git repository, the skills.sh registry or a folder.",
+  "16404f8cc944920b": "View SKILL.md",
+  "101db0f3cd98abd8": "Check for update",
+  "59208fb471d35a57": "Copy to Onicode",
+  "2c0ec330ab40ba9f": "Review what changes. Nothing changes until you apply it.",
+  "19d4b890532a5103": "Added",
+  "234071c48c049844": "Removed",
+  "d5b680b57724f530": "Changed",
+  "e999d9d81090993b": "Binary file",
+  "61f6734eea17f2d3": "Too large to show",
+  "567ea35679b943cb": "Apply update",
+  "a7726aa1b9f64594": "Onicode deletes its copy, and no agent gets the skill from Onicode again.",
+  "14b5fd4f9d45c18a": "Choose skills to add",
+  "93cb5f754bf12adc": "Every agent in this environment gets them.",
+  "ce352abbf1200801": "Its description is longer than agents list, so they see it cut.",
+  "1e846a5f149d02b8": "Use lowercase letters, digits, - and _, starting with a letter or digit.",
+  "751f4792fb286e58": "Add skills",
+  "c5fabab7d55203a4": "Add a skill",
+  "909dedb0e298ed7c": "From a git repository, the skills.sh registry, or a folder on this environment.",
+  "c317fa79a76d4963": "Source",
+  "a5898eda29cd6161": "Search skills.sh",
+  "d05f56d2129e990b": "Search",
+  "c2012eda0b042861": "No skills match.",
   "aea955d43377a7fc": "Checking snapshots…",
   "47c140553625f808": "Not supported on this platform.",
   "b86ef3ff81126e2d": "Turn this on to set up snapshots.",
@@ -19322,26 +20387,6 @@
   "643ce90b70e3e880": "Worktrees",
   "6b24800eb19dce6d": "Rotated logs",
   "d2ec244eb75fd586": "Browser artifacts",
-  "170a9d1934e4d285": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          ["environment"],
-          ": what scripts saved in ",
-          ["count"],
-          " thread. An archived thread's goes after 7 days."
-        ],
-        "other": [
-          ["environment"],
-          ": what scripts saved in ",
-          ["count"],
-          " threads. An archived thread's goes after 7 days."
-        ]
-      }
-    ]
-  ],
   "13e7faef464f6529": [
     [
       "omitted",
@@ -19420,7 +20465,6 @@
   "bd4222786f070821": "Delete saved browser captures after this many days. Older capture links will no longer open.",
   "2c7c50c2fa083703": "Delete old rotated logs",
   "9b4cb2120752a649": "Delete inactive rotated log files after this many days. Current logs are kept.",
-  "80d58a3fd4e4212a": "Project",
   "de770505be25f1ff": "Folder",
   "ada7b9a4d96959d2": "Thread",
   "3c0300c97b7abfeb": [
@@ -19758,7 +20802,6 @@
   "3d5a80b3632103bb": "A community color theme for your editor.",
   "f02a82691ebf5309": ["View source for ", ["name"]],
   "7db56829d11fb697": ["Updating ", ["name"]],
-  "dd3b83e636657ab8": ["Update ", ["name"]],
   "1edeca56924fd717": ["Installing ", ["name"]],
   "b262e505f1757e67": ["Install ", ["name"]],
   "b2fa8f0ed78a0d2f": "Search community themes",
@@ -19858,6 +20901,17 @@
   "3ccd6bcf698580f8": ["Already in Onicode. From ", ["agents"], "."],
   "41c83aa01e06e452": ["Uses SSE, which Onicode doesn't support. From ", ["agents"], "."],
   "79f1be4f3baf28e9": ["From ", ["agents"], "."],
+  "e277a47042980e61": "Suggested by repository",
+  "23e8fe2dd2228867": ["Suggested by ", ["project"]],
+  "bf150a2c85925c19": ["Couldn't stop trusting ", ["server"]],
+  "07b0922890c54f70": ["Couldn't trust ", ["server"]],
+  "6982ffd9055d1cfb": ["Review the change to ", ["server"]],
+  "dd69de5086eb59eb": ["Trust ", ["server"]],
+  "56823ab3c486d355": ["Stop trusting ", ["server"]],
+  "7257877d17539eae": ["Trust the new ", ["server"], "?"],
+  "db79aef7cf6663cd": ["Trust ", ["server"], "?"],
+  "c63367a3f37ae0e3": ["Trusted until now: ", ["command"]],
+  "df7e55da5034d4f9": ["Sets ", ["variables"], "."],
   "d7bf7c4fdd617190": "Checking your MCP servers…",
   "0b5843cf39b250c2": "Couldn't check your MCP servers",
   "91024f68f8908901": "No MCP servers",
@@ -19869,10 +20923,10 @@
   "8c5c52778b03ca0e": "Agents stop getting it from Onicode.",
   "93f4645eb48bd182": "Turned off in settings. Onicode still holds its sign-in.",
   "3c68f10b11e4853c": "Turned off in settings.",
-  "17362e8085667426": "Runs on this machine; agents start it themselves.",
+  "a750d0e45ae04953": "Runs on this machine; Onicode starts it for scripts.",
   "259290ed61a804d3": "Plain HTTP to another machine; Onicode won't send it a sign-in.",
-  "53a663e74e5b06db": "Signed in. Turn on Labs → MCP gateway or Code mode for agents to use it.",
-  "991d8599f518ded8": "Turn on Labs → MCP gateway or Code mode to sign in here.",
+  "a3185dc5609e375a": "Signed in. Update Onicode on that machine for agents to use it.",
+  "d0f10e6c26c3eb66": "Update Onicode on that machine to sign in here.",
   "5a2660440cf95f2f": "Signed in. Every agent reaches it through Onicode.",
   "5a9d1b9636951ad3": "Signed in.",
   "b693502ec1a40dde": "Signs in with OAuth. Sign in once and every agent can use it.",
@@ -19880,13 +20934,30 @@
   "42c76af5160f47ba": "Couldn't reach it to check for a sign-in.",
   "eda816c2b93ad4bc": "Uses the headers set here. Every agent gets it.",
   "881e38e7ede78c94": "Needs no sign-in. Every agent gets it.",
-  "bfcc879945ed5d85": "Servers your agents load from their own configs. Add one to Onicode and every agent gets it, with one sign-in kept by Onicode. The agent's own config stays as it is.",
+  "df6a5361d1d78d30": "Servers your agents' own configs name. Onicode copies them in when it finds them and turns them off in sessions, so every agent reaches them through Onicode with one sign-in. The agent's own config stays as it is.",
   "7d15dc75ec276b91": "Reading your agents' configs…",
   "14f96c8b70800339": "Couldn't read your agents' configs",
   "afa0931235ed3081": "No MCP servers found",
   "4002187b09b9de57": "None of Claude, Codex, Grok Build, Kiro, Antigravity or fx names one in its config.",
   "3a47c1420ef44a91": "All agents",
   "63d00012e6445e89": "Add to Onicode",
+  "e65970975555d2f4": "Couldn't read the repository's .mcp.json",
+  "7e9ae94b75182a2c": "No servers",
+  "921a3802f5c33865": "The repository's .mcp.json names none Onicode can read.",
+  "4e5c4baea573fd9c": "Review…",
+  "5586586060397b81": "Trust…",
+  "cca12782a68e8720": "Stop trusting",
+  "c0b77fbdd5cd02f9": "Servers this project's .mcp.json names. Onicode starts none of them until you trust it, and asks again when the file changes.",
+  "431c7f2974c10317": "Agents in this project can start it as the file has it now. Onicode keeps this copy and asks again if the file changes.",
+  "14d3934688924ba5": "It replaces the environment's server of that name in this project.",
+  "91af683be036c07a": "It replaces this project's own server of that name.",
+  "d89b299fd9a32ecc": "Trust",
+  "e50947b51873239a": "Uses SSE, which Onicode doesn't support.",
+  "c555755c73d2b974": "Onicode can't read this entry.",
+  "a381ca87fdaa7a85": "Not trusted, so no agent gets it.",
+  "e84a39f55426e2f9": "Changed in the repository since you trusted it. Agents keep the trusted copy until you review the change.",
+  "7ffe3783cba5421b": "Trusted. It runs a file in this project, so only Full access threads start it.",
+  "f9de475d2dd72304": "Trusted. Every agent in this project gets it.",
   "885c3f0f158e54e3": "System monospace",
   "fcb3d30a4941a9ff": "Reset interface font to default",
   "cd06083d34011f56": "Everything outside code blocks and the terminal.",
@@ -20296,11 +21367,9 @@
   "250a9fc4b7e8bbda": "beta workflow durable runs automation steps schedule webhook folder",
   "ad9c3407cab83d7a": "workflow history retention delete old skipped runs webhook",
   "7e4e0b984dd8e00d": "beta tab autocomplete predict next message claude codex ghost text",
-  "68cb5aca87d53d1d": "beta mcp server gateway sign in oauth token claude codex connector proxy",
   "6c09c8eca7fa5da8": "Simlock device hosts (alpha)",
   "f64cfb78d6194173": "beta alpha simlock callstack simulator emulator ios android pool lease gateway",
   "53893f6abff70b43": "beta fast worktree checkout clone apfs copy-on-write cache macos speed",
-  "b2800db0433ffcc8": "beta code mode run_code script tool calls batch claude antigravity agy",
   "7980d0b2268783f3": "send microphone audio dictation destination speech voice stt transcription environment machine consent privacy cloud OpenAI Grok OpenRouter",
   "3645943f4c91d7ff": "mic input audio device order priority preferred",
   "a2fbf8687257120c": "speech voice keyboard hotkey hold toggle auto",
@@ -20383,9 +21452,17 @@
   "4789486105d5b4aa": "model api api key openai openrouter anthropic ollama lm studio custom endpoint base url thread titles commit messages",
   "ba742ef27be1950e": "Health check interval",
   "17705d2a5c2f4986": "refresh availability versions auth state models background probes seconds off",
+  "8a01d5665b359dab": "rules preferences custom instructions guidelines every agent project conversation",
   "b5d75a73f2c6d897": "automations schedule interval once webhook url deliveries signature filters",
   "d0a704131bf21945": "tools mcp server add edit remove sign in sign out oauth gateway connector token revoke",
   "152ac21fae301582": "import mcp servers claude codex grok cursor kiro antigravity config",
+  "d2847fa313d255f2": "mcp.json repository project mcp servers trust review untrust suggested",
+  "fff45771ca161794": "skill skills.sh agent instructions SKILL.md enable disable switch project claude codex",
+  "70dc1305bcaf3244": "import copy native skills antigravity opencode delete update diff",
+  "d5f8ae0410c40d70": "Add skill",
+  "89ba4d5d43964a84": "install skill git url registry folder skills.sh search",
+  "b2a66cb56f7b7182": "plugins install update uninstall remove disable enable review git repository folder",
+  "7bab5af0ad34610c": "import plugins claude code codex cursor antigravity marketplace skills hooks commands",
   "9218dce2812c9f0d": "allow disable enable open drive preview tools sessions project override",
   "81aca3de1b2118ca": "device hosts ssh remote mac mini identity key connection eas expo cloud simlock pool gateway local simulators",
   "13af20be1cca2a7e": "Agents can use devices",
@@ -20443,6 +21520,10 @@
   "59dec694d3e79544": "1password vault credentials api key",
   "1530004d22f67c92": "Add secret provider",
   "f1d6eafab620f7a8": "new 1password vault op cli account",
+  "32649709cb8bbe90": "notes remember agents saved preferences feedback claude code codex memory import",
+  "5a17fb9548c7e5bf": "Deleted memory notes",
+  "915fb035d2bbc10b": "restore revision history undo delete forever purge",
+  "9a4d81660c8f61be": "consolidate merge duplicate stale notes scheduled task",
   "3ef2f40a87c9dfca": "Archived threads",
   "bdf0ae3b21ae39bf": "restore reopen deleted history projects",
   "848e3a957d60d93d": "Give the host a label.",
@@ -20614,6 +21695,7 @@
       }
     ]
   ],
+  "5d951bbad16901a1": "Pinned",
   "3c63a2b469ed60dc": [
     [
       "count",
@@ -21581,7 +22663,6 @@
   "e5f0a740f34abf81": "open run",
   "b64bad46b0393fcc": "read the run",
   "8779da9f65deb1b4": "filter",
-  "115c69de3202f664": "Open",
   "a7cada74ffde72c4": [
     [
       "count",

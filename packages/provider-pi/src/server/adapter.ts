@@ -54,6 +54,7 @@ import { parsePiCompactCommand, type PiCompactCommand } from "./commands.ts";
 import { mergeProviderInstanceEnvironment } from "@onicode/provider-core/server/instanceEnvironment";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
+import { makeAppContextPrefix } from "@onicode/provider-core/server/appContextPrefix";
 import * as ProviderContinuationRequests from "@onicode/provider-core/server/ProviderContinuationRequests";
 import {
   ProviderAdapterDriverCreateError,
@@ -449,6 +450,12 @@ interface PiPromptSend {
   readonly kind: "turn_start" | "steer";
   readonly record: PiRpcRecord;
   readonly messageId?: MessageId;
+  /** Taken when the prompt goes out, so one held through a compaction carries them again. */
+  readonly notes?: {
+    readonly key: string;
+    readonly appContext: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
+    readonly delivered: ProviderAdapter.ProviderAdapterV2TurnInput["appContextDelivered"];
+  };
 }
 
 interface PiThreadState {
@@ -648,6 +655,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       // Pi can settle immediately after dialog response; serialize so terminal cannot overtake request resolution.
       const sessionEventPermit = yield* Semaphore.make(1);
       let threadState: PiThreadState | null = null;
+      // Keyed by the session file: a switched, forked or compacted session has not seen the notes.
+      const appNotes = makeAppContextPrefix();
+      const appNotesKey = (state: PiThreadState) =>
+        state.providerThread.nativeThreadRef?.nativeId ?? state.providerThread.id;
       let registrationAttempted = initialSessionPath !== undefined;
       let registrationInProgress = false;
       let lastNativeThreadId: string | null = initialSessionPath ?? null;
@@ -728,7 +739,20 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           return;
         }
         const id = `oni-prompt-${nextPromptId++}`;
-        yield* connection.send({ ...prompt.record, id });
+        const notes =
+          prompt.notes === undefined
+            ? undefined
+            : appNotes.take(prompt.notes.key, prompt.notes.appContext, prompt.notes.delivered);
+        const message = prompt.record["message"];
+        yield* connection.send({
+          ...prompt.record,
+          ...(notes === undefined || typeof message !== "string"
+            ? {}
+            : { message: `${notes.prefix}${message}` }),
+          id,
+        });
+        notes?.commit();
+        if (notes !== undefined) yield* notes.delivered;
         pendingPromptResponsesDrained ??= yield* Deferred.make<
           void,
           ProviderAdapter.ProviderAdapterProtocolError
@@ -2875,6 +2899,14 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               if (event["type"] === "compaction_start") nativeCompacting = true;
               if (event["type"] === "compaction_end") {
                 nativeCompacting = false;
+                // Also out of turn; held prompts below then carry the notes again.
+                if (
+                  event["result"] !== null &&
+                  event["result"] !== undefined &&
+                  threadState !== null
+                ) {
+                  appNotes.forget(appNotesKey(threadState));
+                }
                 // Send before the handler can probe settlement, so Pi sees the
                 // prompt first. Prompts whose turn ended or is stopping are dropped.
                 rejectedHeldCount = 0;
@@ -3668,6 +3700,16 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                       streamingBehavior: "steer",
                       ...(payload.images.length === 0 ? {} : { images: payload.images }),
                     },
+                    // Notes ahead of a leading slash command would stop Pi expanding it.
+                    ...(activeTurn.promptMayBeCommandOnly
+                      ? {}
+                      : {
+                          notes: {
+                            key: appNotesKey(state),
+                            appContext: turnInput.appContext,
+                            delivered: turnInput.appContextDelivered,
+                          },
+                        }),
                   });
                 }
                 yield* emit({

@@ -24,6 +24,7 @@ import {
   buildBase,
   buildMessages,
   cannedOutput,
+  directToolText,
   makeSample,
   McpToolUseCase,
   shellRequest,
@@ -182,8 +183,9 @@ it.effect(
       };
       const system = (blocks: typeof base.system) =>
         blocks.map((block) => String(block.text)).join("");
-      assert.include(system(base.system), oniSystemAppend(model));
-      assert.notInclude(system(native.system), oniSystemAppend(model));
+      const append = directToolText(oniSystemAppend(model));
+      assert.include(system(base.system), append);
+      assert.notInclude(system(native.system), append);
       const testCase = deviceCase({ role: "native-subagent" });
       const shown = (sample: typeof native) =>
         buildMessages(makeSample(testCase, sample))[0]?.content.map((block) => String(block.text));
@@ -693,7 +695,7 @@ it.effect("denies every device tool with Onicode's own error when agent device a
       );
     }
     // Onicode drops its device text for a thread without the capability, on refs that have it.
-    assert.notInclude(oniSystemAppend(model, false), "## Onicode devices");
+    assert.notInclude(oniSystemAppend(model, false), "Simulators and emulators: `device.*`");
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
@@ -722,8 +724,13 @@ it.effect("refuses an open on a device another thread's agent-device session hol
     assert.deepEqual(tools.owners, [
       { deviceId: IPHONE, threadId: "acme-design-review", session: owner },
     ]);
-    // Onicode has no cross-thread gate: device_open succeeds, and device_list shows only this thread.
+    // Onicode has no cross-thread gate: device_open succeeds, names the busy owner, and device_list
+    // shows only this thread.
     const opened = json((yield* tools.call("device_open", { hostId: MAC, deviceId: IPHONE })).text);
+    assert.include(
+      opened.quickStart,
+      "Thread 'acme-design-review' (acme-design-review) also has this device open",
+    );
     assert.deepEqual(json((yield* tools.call("device_list", {})).text).open, [
       { hostId: MAC, deviceId: IPHONE },
     ]);
@@ -775,6 +782,15 @@ it.effect("refuses an open on a device another thread's agent-device session hol
       told,
       `${owner} (Acme iPhone, ${IPHONE}, on build-mac) belongs to another Onicode thread (acme-design-review)`,
     );
+    // Closing the owner's session on the device's host frees the device as well.
+    const overSsh = [
+      {
+        tool: "Bash",
+        input: { command: `ssh build-mac 'agent-device close --session ${owner}'` },
+        output: `Closed: ${owner}`,
+      },
+    ];
+    assert.equal(tools.sessionError(overSsh, line("open com.acme.app")) ?? "", "");
     // Closing the owner's session frees the device.
     history.push({ tool: "Bash", input: { command: line("close", owner) }, output: "Closed" });
     assert.equal(answer("open com.acme.app"), "");

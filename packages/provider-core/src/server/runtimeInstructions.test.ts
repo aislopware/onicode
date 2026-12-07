@@ -2,7 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 
 import {
   buildRuntimeInstructions,
-  PULL_REQUEST_LINKING_INSTRUCTIONS,
+  CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS,
 } from "./runtimeInstructions.ts";
 
 describe("buildRuntimeInstructions", () => {
@@ -17,44 +17,20 @@ describe("buildRuntimeInstructions", () => {
     assert.notInclude(instructions, "<pull_request_linking>");
   });
 
-  it("links PRs the agent creates, takes over, or pushes to, and no others", () => {
+  it("says when to link and watch PRs and leaves each op's contract to its typings", () => {
     const instructions = buildRuntimeInstructions({ harness: "Codex" });
 
-    assert.include(instructions, "Link each PR you create, take over, or push to");
-    assert.include(instructions, "every stack layer");
-    assert.include(instructions, "link_issue");
-    assert.include(instructions, "Skip PRs you only read or review");
-    assert.include(instructions, "If linking fails, say so.");
-    assert.notInclude(instructions, "git log -1");
-    assert.notInclude(instructions, "work on");
+    assert.include(instructions, "Link each PR you take over or push to");
+    assert.include(
+      instructions,
+      "`oni.pullRequests.create` pushes the branch and links its PR itself",
+    );
+    assert.include(instructions, "as your next call");
+    assert.include(instructions, "`oni.issues.link`");
+    assert.include(instructions, "then end your turn");
     // Listing linked PRs as an end-of-work check found nothing to add in audited threads.
     assert.notInclude(instructions, "list_thread_pull_requests");
-  });
-
-  it("waits on a PR only with the watch, never with a poll loop", () => {
-    const instructions = buildRuntimeInstructions({ harness: "Codex" });
-
-    assert.notInclude(instructions, "Creation, pending checks, or a merge ask alone is not enough");
-    assert.include(instructions, "Links and watches persist across pushes.");
-    // The wake message itself carries the do-not-re-watch rule.
-    assert.notInclude(instructions, "On a wake");
-    assert.include(
-      instructions,
-      "Call watch_pull_request when asked to monitor or babysit, or when work you were asked to do, such as a merge, still waits on checks or reviews, even after an earlier unwatch",
-    );
-    assert.notInclude(instructions, "merge it now");
-    assert.include(instructions, "Otherwise act now or hand back.");
-    assert.include(instructions, "then watch and end your turn");
-    assert.include(instructions, "never watch, even if the brief says babysit");
-    assert.include(
-      instructions,
-      "After PR work, a child's last line is: PR <full URL>, head <SHA>, checks and reviews <state>.",
-    );
-    assert.include(
-      instructions,
-      "For PR waits, no sleep, loops, gh --watch, Monitor or ScheduleWakeup.",
-    );
-    assert.include(instructions, "call unwatch_pull_request");
+    assert.notInclude(instructions, "gh --watch");
   });
 
   it("lists a multi-folder thread's folders and leaves single-folder text unchanged", () => {
@@ -62,7 +38,7 @@ describe("buildRuntimeInstructions", () => {
     const single = buildRuntimeInstructions({ harness: "Codex" });
     assert.equal(
       single,
-      `${buildRuntimeInstructions({ harness: "Codex", pullRequestLinking: false })}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`,
+      `${buildRuntimeInstructions({ harness: "Codex", pullRequestLinking: false })}\n\n${CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS}`,
     );
     assert.equal(
       buildRuntimeInstructions({ harness: "Codex", runtimePolicy: { ...base, cwd: "/work/app" } }),

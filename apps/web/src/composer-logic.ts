@@ -28,7 +28,13 @@ import type { ProviderSessionView } from "@onicode/client-runtime/provider-sessi
 import { isImeKeyDown } from "./lib/imeKeyDown";
 
 export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill";
-export type ComposerSlashCommand = "model" | "side" | "btw" | "clear" | ProviderSessionView;
+export type ComposerSlashCommand =
+  | "model"
+  | "side"
+  | "btw"
+  | "clear"
+  | "instructions"
+  | ProviderSessionView;
 export type ComposerSubmissionIntent = "foreground" | "background" | "alternate";
 
 export interface ComposerTrigger {

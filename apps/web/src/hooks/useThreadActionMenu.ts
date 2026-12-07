@@ -34,8 +34,6 @@ import { threadChipCopyTarget } from "@onicode/client-runtime/thread-reference";
 import { threadCanStartHandoff } from "@onicode/client-runtime/state/peerLinks";
 import { openThreadWorkspaceDialog, readCanMoveThreadWorkspace } from "../state/threadWorkspace";
 import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHandoff";
-import { readCanClearScriptState } from "../state/scriptState";
-import { clearThreadScriptState } from "../components/chat/clearThreadScriptState";
 import { threadEnvironment } from "../state/threads";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import { readEnvironmentScope } from "../state/session";
@@ -82,7 +80,6 @@ export interface ThreadActionMenuSnapshot {
   readonly canTriage: boolean;
   readonly canMoveThreads: boolean;
   readonly canTurnIntoProject: boolean;
-  readonly canClearScriptState?: boolean;
 }
 
 export function useThreadActionMenu(input: {
@@ -193,8 +190,6 @@ export function useThreadActionMenu(input: {
         threadCanStartHandoff(thread.handoff) &&
         (snapshot?.canMoveThreads ?? readCanMoveThreads(threadRef.environmentId)),
       canTurnIntoProject: snapshot?.canTurnIntoProject ?? canTurnThreadIntoProject(threadRef),
-      canClearScriptState:
-        snapshot?.canClearScriptState ?? readCanClearScriptState(threadRef.environmentId),
     });
     const run = async (action: ThreadActionMenuId) => {
       const api = readLocalApi();
@@ -318,9 +313,6 @@ export function useThreadActionMenu(input: {
           return;
         case "continue-elsewhere":
           openThreadHandoffDialog(threadRef);
-          return;
-        case "clear-script-state":
-          await clearThreadScriptState(threadRef);
           return;
         case "turn-into-project": {
           const result = await turnThreadIntoProject(threadRef);

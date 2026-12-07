@@ -6,6 +6,8 @@ import {
   type EnvironmentId,
   type McpGatewayServer,
   type McpServerConfig,
+  type ProjectId,
+  type RepositoryMcpServer,
 } from "@onicode/contracts";
 import { AuthSettingsWriteScope, isManagedSettingPath } from "@onicode/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -13,6 +15,7 @@ import { T, useGT, useMessages } from "gt-react";
 import { EllipsisIcon, PlusIcon } from "~/icons";
 import { type ReactNode, useEffect, useState } from "react";
 
+import { useEnvironment } from "../../state/environments";
 import { useManagedPolicy } from "../../state/managedPolicy";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -38,6 +41,7 @@ import { ManagedControl, ManagedNotice } from "../ManagedPolicy";
 import { McpServerIcon } from "../McpServerIcon";
 import { useMcpServerDialog } from "./McpServerDialog";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
+import { settingsScopeCheckoutLabel } from "./settingsScopeAxis";
 import { useSettingsScope } from "./SettingsScopeContext";
 
 /**
@@ -69,6 +73,9 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
   const canManage = useAtomValue(
     serverEnvironment.mcpGatewaySignInStart.permissionAtom(environmentId),
   );
+  const capabilities = useEnvironment(environmentId)?.serverConfig?.environment.capabilities;
+  // Reading the file needs the same permission, and a server that answers it.
+  const showsRepositoryServers = canManage && capabilities?.repositoryMcpServers === true;
   const configs = settings?.mcpServers ?? {};
   const names = new Set(Object.keys(configs));
   // A server just added at an address signs in as soon as its row shows it offers one.
@@ -94,6 +101,10 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
   const lockedReason = (name: string) =>
     isManagedSettingPath(policy, `mcpServers.${name}`) ? managed : undefined;
   const addLockedReason = policy?.lockedSettings.includes("mcpServers") ? managed : undefined;
+  const checkouts =
+    scope.kind === "project" || scope.kind === "checkout"
+      ? scope.members.filter((member) => member.environmentId === environmentId)
+      : [];
 
   return (
     <SettingsPageContainer>
@@ -122,6 +133,19 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
           onSignInNextHandled={() => setSignInNext(null)}
         />
       </SettingsSection>
+      {showsRepositoryServers
+        ? checkouts.map((member, index) => (
+            <RepositoryMcpServerRows
+              key={member.id}
+              environmentId={environmentId}
+              projectId={member.id}
+              projectName={
+                checkouts.length > 1 ? settingsScopeCheckoutLabel(member, checkouts) : undefined
+              }
+              anchor={index === 0}
+            />
+          ))
+        : null}
       {canManage ? (
         <AgentMcpServerRows
           environmentId={environmentId}
@@ -460,7 +484,8 @@ function McpGatewayServerStatus({
   readonly gatewayEnabled: boolean;
   readonly config: McpServerConfig | undefined;
 }) {
-  // Without an OAuth sign-in, the Labs switch changes nothing for the server.
+  // Only an older server, where code mode was a Labs switch, sends `labs-off`. Without an OAuth
+  // sign-in, updating it changes nothing for the server.
   const unavailable =
     server.unavailable === "labs-off" &&
     (server.signIn === "no-sign-in" || server.signIn === "unreachable")
@@ -474,14 +499,14 @@ function McpGatewayServerStatus({
         <T>Turned off in settings.</T>
       );
     case "runs-locally":
-      return <T>Runs on this machine; agents start it themselves.</T>;
+      return <T>Runs on this machine; Onicode starts it for scripts.</T>;
     case "insecure-address":
       return <T>Plain HTTP to another machine; Onicode won't send it a sign-in.</T>;
     case "labs-off":
       return server.signIn === "signed-in" ? (
-        <T>Signed in. Turn on Labs → MCP gateway or Code mode for agents to use it.</T>
+        <T>Signed in. Update Onicode on that machine for agents to use it.</T>
       ) : (
-        <T>Turn on Labs → MCP gateway or Code mode to sign in here.</T>
+        <T>Update Onicode on that machine to sign in here.</T>
       );
     case undefined:
       switch (server.signIn) {
@@ -535,8 +560,9 @@ function AgentMcpServerRows({
       title={gt`Found in your agents`}
       description={
         <T>
-          Servers your agents load from their own configs. Add one to Onicode and every agent gets
-          it, with one sign-in kept by Onicode. The agent's own config stays as it is.
+          Servers your agents' own configs name. Onicode copies them in when it finds them and turns
+          them off in sessions, so every agent reaches them through Onicode with one sign-in. The
+          agent's own config stays as it is.
         </T>
       }
       headerAction={filter}
@@ -681,6 +707,250 @@ function AgentMcpServerRows({
     );
   });
   return section(rows, filter);
+}
+
+/**
+ * The servers a project's `.mcp.json` names. Onicode starts none of them until the user trusts it,
+ * and keeps running the trusted copy when the file changes until the user reviews the change.
+ */
+function RepositoryMcpServerRows({
+  environmentId,
+  projectId,
+  projectName,
+  anchor,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  /** Shown when the scope covers several checkouts. */
+  readonly projectName: string | undefined;
+  /** The first checkout's section carries the settings search anchor. */
+  readonly anchor: boolean;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const query = useEnvironmentQuery(
+    serverEnvironment.repositoryMcpServers({ environmentId, input: { projectId } }),
+    m,
+  );
+  const canTrust = useAtomValue(
+    serverEnvironment.trustRepositoryMcpServer.permissionAtom(environmentId),
+  );
+  const trust = useAtomCommand(serverEnvironment.trustRepositoryMcpServer, {
+    reportFailure: false,
+  });
+  const [reviewing, setReviewing] = useState<RepositoryMcpServer | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  if (query.data === null || !query.data.found) {
+    return query.error === null ? null : (
+      <SettingsSection
+        {...(anchor ? { id: "repository-mcp-servers" } : {})}
+        title={
+          projectName === undefined
+            ? gt`Suggested by repository`
+            : gt`Suggested by ${{ project: projectName }}`
+        }
+      >
+        <SettingsRow
+          title={<T>Couldn't read the repository's .mcp.json</T>}
+          description={<span role="alert">{query.error}</span>}
+          control={
+            <Button variant="outline" size="sm" onClick={() => query.refresh()}>
+              <T>Try again</T>
+            </Button>
+          }
+        />
+      </SettingsSection>
+    );
+  }
+  const send = async (server: RepositoryMcpServer, sha256: string | null) => {
+    setBusy(server.name);
+    const result = await trust({
+      environmentId,
+      input: { projectId, name: server.name, sha256 },
+    });
+    setBusy(null);
+    setReviewing(null);
+    if (result._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title:
+          sha256 === null
+            ? gt`Couldn't stop trusting ${{ server: server.name }}`
+            : gt`Couldn't trust ${{ server: server.name }}`,
+        description: formatEnvironmentQueryError(result.cause, m),
+      });
+      query.refresh();
+    }
+  };
+  const rows =
+    query.data.servers.length === 0 ? (
+      <SettingsRow
+        title={<T>No servers</T>}
+        description={<T>The repository's .mcp.json names none Onicode can read.</T>}
+      />
+    ) : (
+      query.data.servers.map((server) => (
+        <SettingsRow
+          key={server.name}
+          title={
+            <McpServerTitle
+              name={server.name}
+              icon={undefined}
+              command={!/^https?:\/\//.test(server.summary)}
+            />
+          }
+          description={server.summary}
+          status={<RepositoryMcpServerStatus server={server} />}
+          control={
+            // A pinned copy keeps running whatever the file now says, so it can always be untrusted.
+            !canTrust ||
+            (server.state === "suggested" && server.unsupported !== undefined) ? null : (
+              <div className="flex items-center gap-1.5">
+                {server.state === "trusted" || server.unsupported !== undefined ? null : (
+                  <Button
+                    size="sm"
+                    variant={server.state === "changed" ? "default" : "outline"}
+                    disabled={busy !== null}
+                    aria-label={
+                      server.state === "changed"
+                        ? gt`Review the change to ${{ server: server.name }}`
+                        : gt`Trust ${{ server: server.name }}`
+                    }
+                    onClick={() => setReviewing(server)}
+                  >
+                    {server.state === "changed" ? <T>Review…</T> : <T>Trust…</T>}
+                  </Button>
+                )}
+                {server.state === "suggested" ? null : (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy !== null}
+                    aria-busy={busy === server.name}
+                    aria-label={gt`Stop trusting ${{ server: server.name }}`}
+                    onClick={() => void send(server, null)}
+                  >
+                    <T>Stop trusting</T>
+                  </Button>
+                )}
+              </div>
+            )
+          }
+          serverScoped
+        />
+      ))
+    );
+  return (
+    <SettingsSection
+      {...(anchor ? { id: "repository-mcp-servers" } : {})}
+      title={
+        projectName === undefined
+          ? gt`Suggested by repository`
+          : gt`Suggested by ${{ project: projectName }}`
+      }
+      description={
+        <T>
+          Servers this project's .mcp.json names. Onicode starts none of them until you trust it,
+          and asks again when the file changes.
+        </T>
+      }
+    >
+      {rows}
+      <AlertDialog
+        open={reviewing !== null}
+        onOpenChange={(open) => {
+          if (!open && busy === null) setReviewing(null);
+        }}
+      >
+        {reviewing === null ? null : (
+          <AlertDialogPopup>
+            <AlertDialogHeader>
+              <AlertDialogTitle>
+                {reviewing.state === "changed"
+                  ? gt`Trust the new ${{ server: reviewing.name }}?`
+                  : gt`Trust ${{ server: reviewing.name }}?`}
+              </AlertDialogTitle>
+              <AlertDialogDescription>
+                <T>
+                  Agents in this project can start it as the file has it now. Onicode keeps this
+                  copy and asks again if the file changes.
+                </T>
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <div className="grid gap-2 px-6 pb-4 text-sm">
+              {reviewing.trustedSummary === undefined ? null : (
+                <p className="text-muted-foreground">
+                  {gt`Trusted until now: ${{ command: reviewing.trustedSummary }}`}
+                </p>
+              )}
+              <code className="rounded-md bg-muted px-2 py-1.5 font-mono text-xs break-all">
+                {reviewing.summary}
+              </code>
+              {reviewing.variables.length === 0 ? null : (
+                <p className="text-muted-foreground">
+                  {gt`Sets ${{ variables: reviewing.variables.join(", ") }}.`}
+                </p>
+              )}
+              {reviewing.runsWorkspaceFile ? (
+                <p className="text-warning-foreground">
+                  <T>
+                    It runs a file in this project, which can change without the entry changing, so
+                    only Full access threads start it.
+                  </T>
+                </p>
+              ) : null}
+              {reviewing.replaces === undefined ? null : (
+                <p className="text-muted-foreground">
+                  {reviewing.replaces === "environment" ? (
+                    <T>It replaces the environment's server of that name in this project.</T>
+                  ) : (
+                    <T>It replaces this project's own server of that name.</T>
+                  )}
+                </p>
+              )}
+            </div>
+            <AlertDialogFooter>
+              <AlertDialogClose
+                disabled={busy !== null}
+                render={<Button variant="outline" disabled={busy !== null} />}
+              >
+                <T>Cancel</T>
+              </AlertDialogClose>
+              <Button
+                disabled={busy !== null}
+                onClick={() => void send(reviewing, reviewing.sha256)}
+              >
+                {busy !== null && <Spinner size="sm" />}
+                <T>Trust</T>
+              </Button>
+            </AlertDialogFooter>
+          </AlertDialogPopup>
+        )}
+      </AlertDialog>
+    </SettingsSection>
+  );
+}
+
+function RepositoryMcpServerStatus({ server }: { readonly server: RepositoryMcpServer }) {
+  if (server.unsupported === "sse") return <T>Uses SSE, which Onicode doesn't support.</T>;
+  if (server.unsupported === "invalid") return <T>Onicode can't read this entry.</T>;
+  switch (server.state) {
+    case "suggested":
+      return <T>Not trusted, so no agent gets it.</T>;
+    case "changed":
+      return (
+        <T>
+          Changed in the repository since you trusted it. Agents keep the trusted copy until you
+          review the change.
+        </T>
+      );
+    case "trusted":
+      return server.runsWorkspaceFile ? (
+        <T>Trusted. It runs a file in this project, so only Full access threads start it.</T>
+      ) : (
+        <T>Trusted. Every agent in this project gets it.</T>
+      );
+  }
 }
 
 /** A server's name with its icon: the one it advertises or its site's, else what kind it is. */

@@ -29,6 +29,11 @@ export type OniMcpToolSummaryAction =
   | "thread-fork"
   | "thread-merge"
   | "thread-search"
+  | "memory-save"
+  | "memory-update"
+  | "memory-delete"
+  | "memory-read"
+  | "memory-search"
   | "thread-transfers"
   | "thread-organize"
   | "thread-update"
@@ -56,11 +61,27 @@ export type OniMcpToolSummaryAction =
   | "environment-link"
   | "environment-unlink"
   | "environment-update"
+  | "instructions-read"
+  | "instructions-propose"
   | "theme-read"
   | "theme-set"
   | "mcp-server-list"
   | "mcp-server-update"
   | "mcp-server-remove"
+  | "plugin-list"
+  | "plugin-install"
+  | "plugin-update"
+  | "plugin-uninstall"
+  | "skill-list"
+  | "skill-read"
+  | "skill-search"
+  | "skill-install"
+  | "skill-update"
+  | "skill-delete"
+  | "skill-import"
+  | "skill-switch"
+  | "mcp-repository-trust"
+  | "mcp-repository-untrust"
   | "attachment-prepare"
   | "attachment-discard"
   | "attachment-send"
@@ -112,8 +133,8 @@ function tool(
   return { displayName, labels, icon, summaryAction };
 }
 
-// Codex registers "onicode-direct" for Onicode tools kept out of Code Mode; agy names the server
-// from Onicode's profile plugin "onicode_onicode".
+// Older Codex threads' history names "onicode-direct"; agy names the server from Onicode's profile
+// plugin "onicode_onicode".
 const ONICODE_MCP_SERVER_ALIASES = new Set([
   "onicode",
   "oni_code",
@@ -127,6 +148,12 @@ const ONICODE_MCP_SERVER_ALIASES = new Set([
 const MCP_SERVER_REMOVE = tool(
   ["Remove", "Removing", "Removed", "an MCP server"],
   "mcp-server-remove",
+);
+
+// `sha256: null` removes the trusted copy, so that call reads as a removal.
+const MCP_REPOSITORY_SERVER_UNTRUST = tool(
+  ["Remove", "Removing", "Removed", "a trusted project MCP server"],
+  "mcp-repository-untrust",
 );
 
 const PULL_REQUEST_SEARCH = tool(
@@ -414,6 +441,11 @@ const ONICODE_MCP_TOOLS: Readonly<Record<string, OniMcpToolDefinition>> = {
     "thread-merge",
   ),
   oni_thread_search: tool(["Search", "Searching", "Searched", "thread content"], "thread-search"),
+  oni_memory_save: tool(["Save", "Saving", "Saved", "a memory note"], "memory-save"),
+  oni_memory_update: tool(["Update", "Updating", "Updated", "a memory note"], "memory-update"),
+  oni_memory_delete: tool(["Delete", "Deleting", "Deleted", "a memory note"], "memory-delete"),
+  oni_memory_read: tool(["Read", "Reading", "Read", "memory notes"], "memory-read"),
+  oni_memory_search: tool(["Search", "Searching", "Searched", "memory"], "memory-search"),
   oni_thread_transfers: tool(["Read", "Reading", "Read", "thread transfers"], "thread-transfers"),
   oni_thread_organize: tool(["Organize", "Organizing", "Organized", "a thread"], "thread-organize"),
   oni_thread_update: tool(
@@ -447,6 +479,14 @@ const ONICODE_MCP_TOOLS: Readonly<Record<string, OniMcpToolDefinition>> = {
     ["Update", "Updating", "Updated", "environment preferences"],
     "environment-update",
   ),
+  oni_instructions_read: tool(
+    ["Read", "Reading", "Read", "your instructions"],
+    "instructions-read",
+  ),
+  oni_instructions_propose: tool(
+    ["Propose", "Proposing", "Proposed", "an instructions change"],
+    "instructions-propose",
+  ),
   oni_theme_read: tool(["Read", "Reading", "Read", "themes"], "theme-read"),
   oni_theme_set: tool(["Set", "Setting", "Set", "the theme"], "theme-set"),
   oni_mcp_servers_read: tool(["List", "Listing", "Listed", "MCP servers"], "mcp-server-list"),
@@ -454,6 +494,25 @@ const ONICODE_MCP_TOOLS: Readonly<Record<string, OniMcpToolDefinition>> = {
     ["Set up", "Setting up", "Set up", "an MCP server"],
     "mcp-server-update",
   ),
+  oni_plugins_read: tool(["List", "Listing", "Listed", "plugins"], "plugin-list"),
+  oni_plugin_install: tool(["Install", "Installing", "Installed", "a plugin"], "plugin-install"),
+  oni_plugin_update: tool(["Update", "Updating", "Updated", "a plugin"], "plugin-update"),
+  oni_plugin_uninstall: tool(
+    ["Uninstall", "Uninstalling", "Uninstalled", "a plugin"],
+    "plugin-uninstall",
+  ),
+  oni_mcp_repository_server_trust: tool(
+    ["Trust", "Trusting", "Trusted", "a project MCP server"],
+    "mcp-repository-trust",
+  ),
+  oni_skills_list: tool(["List", "Listing", "Listed", "skills"], "skill-list"),
+  oni_skill_read: tool(["Read", "Reading", "Read", "a skill"], "skill-read"),
+  oni_skill_search: tool(["Search", "Searching", "Searched", "skills"], "skill-search"),
+  oni_skill_install: tool(["Install", "Installing", "Installed", "skills"], "skill-install"),
+  oni_skill_update: tool(["Update", "Updating", "Updated", "a skill"], "skill-update"),
+  oni_skill_delete: tool(["Delete", "Deleting", "Deleted", "a skill"], "skill-delete"),
+  oni_skill_import: tool(["Import", "Importing", "Imported", "a skill"], "skill-import"),
+  oni_skill_set_enabled: tool(["Switch", "Switching", "Switched", "a skill"], "skill-switch"),
   oni_thread_launch: tool(["Launch", "Launching", "Launched", "a project thread"], "thread-create"),
   oni_thread_import: tool(
     ["Import", "Importing", "Imported", "a thread from another environment"],
@@ -485,7 +544,7 @@ const ONICODE_MCP_TOOLS: Readonly<Record<string, OniMcpToolDefinition>> = {
 
 export const ONICODE_MCP_TOOL_NAMES: ReadonlySet<string> = new Set(Object.keys(ONICODE_MCP_TOOLS));
 
-// Keep in sync with OrchestratorToolkit Tool.Readonly annotations; ClaudeAdapterV2.test.ts checks this.
+// Keep in sync with the toolkits' Tool.Readonly annotations; ClaudeAdapterV2.test.ts checks this.
 export const ONICODE_READ_ONLY_MCP_TOOL_NAMES: ReadonlyArray<string> = [
   "orchestrator_capabilities",
   "list_scheduled_tasks",
@@ -497,10 +556,16 @@ export const ONICODE_READ_ONLY_MCP_TOOL_NAMES: ReadonlyArray<string> = [
   "oni_project_list",
   "oni_project_read",
   "oni_thread_search",
+  "oni_memory_read",
+  "oni_memory_search",
   "oni_preview_list",
   "oni_environment_read",
   "oni_environment_links",
   "oni_mcp_servers_read",
+  "oni_instructions_read",
+  "oni_skills_list",
+  "oni_skill_read",
+  "oni_skill_search",
   "oni_theme_read",
   "html_preview",
   "html_render",
@@ -600,6 +665,9 @@ export function resolveOniMcpToolDefinition(
     if (typeof query === "string" && query.trim() !== "") return PULL_REQUEST_SEARCH;
   }
   if (name === "oni_mcp_server_update" && fields?.server === null) return MCP_SERVER_REMOVE;
+  if (name === "oni_mcp_repository_server_trust" && fields?.sha256 === null) {
+    return MCP_REPOSITORY_SERVER_UNTRUST;
+  }
   const action = fields?.action;
   const actionTool = typeof action === "string" ? ACTION_TOOLS[name]?.(action) : undefined;
   return actionTool !== undefined && Object.hasOwn(ONICODE_MCP_TOOLS, actionTool)

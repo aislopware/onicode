@@ -162,6 +162,19 @@ export function summarizeOniToolCalls(
       ? undefined
       : `${id(call.input?.environmentId) ?? ""}\n${id(call.input?.projectId) ?? ""}\n${name}`;
   });
+  const applied = done
+    ? selected.filter(
+        (call) => call.output?.status !== "declined" && call.output?.status !== "unchanged",
+      )
+    : [];
+  const pluginIdOf = (call: (typeof selected)[number]) =>
+    id(asRecord(call.output?.plugin)?.id) ?? id(call.input?.id);
+  const skillOf = (call: (typeof selected)[number]) =>
+    id(call.output?.deleted) ??
+    id(call.output?.name) ??
+    id(asRecord(call.output?.check)?.slug) ??
+    id(call.input?.slug) ??
+    id(call.input?.name);
   let label: string;
   switch (action) {
     case "delegate": {
@@ -1354,6 +1367,121 @@ export function summarizeOniToolCalls(
           );
       break;
     }
+    case "memory-save": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Saved ${{ count }} memory note`,
+                other: part`Saved ${{ count }} memory notes`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to save ${{ count }} memory note`,
+                other: part`Tried to save ${{ count }} memory notes`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "memory-update": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Updated ${{ count }} memory note`,
+                other: part`Updated ${{ count }} memory notes`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to update ${{ count }} memory note`,
+                other: part`Tried to update ${{ count }} memory notes`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "memory-delete": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Deleted ${{ count }} memory note`,
+                other: part`Deleted ${{ count }} memory notes`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to delete ${{ count }} memory note`,
+                other: part`Tried to delete ${{ count }} memory notes`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "memory-read": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Read memory ${{ count }} time`,
+                other: part`Read memory ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to read memory ${{ count }} time`,
+                other: part`Tried to read memory ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "memory-search": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Searched memory ${{ count }} time`,
+                other: part`Searched memory ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to search memory ${{ count }} time`,
+                other: part`Tried to search memory ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "thread-transfers": {
       const count = selected.length;
       label = done
@@ -1561,6 +1689,52 @@ export function summarizeOniToolCalls(
           );
       break;
     }
+    case "instructions-read": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Read your instructions ${{ count }} time`,
+                other: part`Read your instructions ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to read your instructions ${{ count }} time`,
+                other: part`Tried to read your instructions ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "instructions-propose": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Proposed ${{ count }} instructions change`,
+                other: part`Proposed ${{ count }} instructions changes`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to propose ${{ count }} instructions change`,
+                other: part`Tried to propose ${{ count }} instructions changes`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "theme-read": {
       const count = selected.length;
       label = done
@@ -1625,6 +1799,360 @@ export function summarizeOniToolCalls(
               {
                 one: part`Tried to check MCP servers ${{ count }} time`,
                 other: part`Tried to check MCP servers ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "plugin-list": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Checked plugins ${{ count }} time`,
+                other: part`Checked plugins ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to check plugins ${{ count }} time`,
+                other: part`Tried to check plugins ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "plugin-install": {
+      // A declined card completes the call without installing anything.
+      const count = applied.length > 0 ? applied.length : selected.length;
+      label =
+        applied.length > 0
+          ? resolve(
+              msg`${plural(
+                { count },
+                {
+                  one: part`Installed ${{ count }} plugin`,
+                  other: part`Installed ${{ count }} plugins`,
+                },
+              )}`,
+            )
+          : resolve(
+              msg`${plural(
+                { count },
+                {
+                  one: part`Tried to install ${{ count }} plugin`,
+                  other: part`Tried to install ${{ count }} plugins`,
+                },
+              )}`,
+            );
+      break;
+    }
+    case "plugin-update": {
+      const count = countEntities((applied.length > 0 ? applied : selected).map(pluginIdOf));
+      label =
+        applied.length > 0
+          ? resolve(
+              msg`${plural(
+                { count },
+                {
+                  one: part`Updated ${{ count }} plugin`,
+                  other: part`Updated ${{ count }} plugins`,
+                },
+              )}`,
+            )
+          : resolve(
+              msg`${plural(
+                { count },
+                {
+                  one: part`Tried to update ${{ count }} plugin`,
+                  other: part`Tried to update ${{ count }} plugins`,
+                },
+              )}`,
+            );
+      break;
+    }
+    case "plugin-uninstall": {
+      const count = countEntities((applied.length > 0 ? applied : selected).map(pluginIdOf));
+      label =
+        applied.length > 0
+          ? resolve(
+              msg`${plural(
+                { count },
+                {
+                  one: part`Uninstalled ${{ count }} plugin`,
+                  other: part`Uninstalled ${{ count }} plugins`,
+                },
+              )}`,
+            )
+          : resolve(
+              msg`${plural(
+                { count },
+                {
+                  one: part`Tried to uninstall ${{ count }} plugin`,
+                  other: part`Tried to uninstall ${{ count }} plugins`,
+                },
+              )}`,
+            );
+      break;
+    }
+    case "skill-list": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Checked skills ${{ count }} time`,
+                other: part`Checked skills ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to check skills ${{ count }} time`,
+                other: part`Tried to check skills ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "skill-read": {
+      const count = countEntities(selected.map(skillOf));
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Read ${{ count }} skill`,
+                other: part`Read ${{ count }} skills`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to read ${{ count }} skill`,
+                other: part`Tried to read ${{ count }} skills`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "skill-search": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Searched skills ${{ count }} time`,
+                other: part`Searched skills ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to search skills ${{ count }} time`,
+                other: part`Tried to search skills ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "skill-install": {
+      // The first call previews; only the confirming call installs.
+      const installed = selected.reduce((total, call) => {
+        const slugs = call.output?.installed;
+        return total + (Array.isArray(slugs) ? slugs.length : 0);
+      }, 0);
+      const count = installed > 0 ? installed : selected.length;
+      label =
+        done && installed > 0
+          ? resolve(
+              msg`${plural(
+                { count },
+                {
+                  one: part`Installed ${{ count }} skill`,
+                  other: part`Installed ${{ count }} skills`,
+                },
+              )}`,
+            )
+          : done
+            ? resolve(
+                msg`${plural(
+                  { count },
+                  {
+                    one: part`Previewed ${{ count }} skill source`,
+                    other: part`Previewed ${{ count }} skill sources`,
+                  },
+                )}`,
+              )
+            : resolve(
+                msg`${plural(
+                  { count },
+                  {
+                    one: part`Tried to install skills ${{ count }} time`,
+                    other: part`Tried to install skills ${{ count }} times`,
+                  },
+                )}`,
+              );
+      break;
+    }
+    case "skill-update": {
+      const updated = selected.filter((call) => call.output?.applied === true);
+      const count = countEntities((updated.length > 0 ? updated : selected).map(skillOf));
+      label =
+        updated.length > 0
+          ? resolve(
+              msg`${plural(
+                { count },
+                {
+                  one: part`Updated ${{ count }} skill`,
+                  other: part`Updated ${{ count }} skills`,
+                },
+              )}`,
+            )
+          : done
+            ? resolve(
+                msg`${plural(
+                  { count },
+                  {
+                    one: part`Checked ${{ count }} skill for updates`,
+                    other: part`Checked ${{ count }} skills for updates`,
+                  },
+                )}`,
+              )
+            : resolve(
+                msg`${plural(
+                  { count },
+                  {
+                    one: part`Tried to update ${{ count }} skill`,
+                    other: part`Tried to update ${{ count }} skills`,
+                  },
+                )}`,
+              );
+      break;
+    }
+    case "skill-delete": {
+      const count = countEntities(selected.map(skillOf));
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Deleted ${{ count }} skill`,
+                other: part`Deleted ${{ count }} skills`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to delete ${{ count }} skill`,
+                other: part`Tried to delete ${{ count }} skills`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "skill-import": {
+      const count = countEntities(selected.map(skillOf));
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Imported ${{ count }} skill`,
+                other: part`Imported ${{ count }} skills`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to import ${{ count }} skill`,
+                other: part`Tried to import ${{ count }} skills`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "skill-switch": {
+      const count = countEntities(selected.map(skillOf));
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Switched ${{ count }} skill`,
+                other: part`Switched ${{ count }} skills`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to switch ${{ count }} skill`,
+                other: part`Tried to switch ${{ count }} skills`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "mcp-repository-trust": {
+      const count = countEntities(mcpServerIds);
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Trusted ${{ count }} project MCP server`,
+                other: part`Trusted ${{ count }} project MCP servers`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to trust ${{ count }} project MCP server`,
+                other: part`Tried to trust ${{ count }} project MCP servers`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "mcp-repository-untrust": {
+      const count = countEntities(mcpServerIds);
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Removed ${{ count }} trusted project MCP server`,
+                other: part`Removed ${{ count }} trusted project MCP servers`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to remove ${{ count }} trusted project MCP server`,
+                other: part`Tried to remove ${{ count }} trusted project MCP servers`,
               },
             )}`,
           );

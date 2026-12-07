@@ -346,6 +346,29 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect(
+    "reads the old Labs code-mode and MCP gateway switches as on, saved off or set off",
+    () =>
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        yield* fs.writeFileString(
+          config.settingsPath,
+          `{ "codeMode": false, "mcpGatewayEnabled": false }`,
+        );
+        const saved = yield* service.getSettings;
+        assert.isTrue(saved.codeMode);
+        assert.isTrue(saved.mcpGatewayEnabled);
+        const updated = yield* service.updateSettings({
+          codeMode: false,
+          mcpGatewayEnabled: false,
+        });
+        assert.isTrue(updated.codeMode);
+        assert.isTrue(updated.mcpGatewayEnabled);
+      }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("tells clients it reads idle compaction modes before any settings are saved", () =>
     Effect.gen(function* () {
       const service = yield* ServerSettingsModule.ServerSettingsService;
@@ -3761,6 +3784,52 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
             schemaVersion: 1,
             organization: "Example Corp",
             settings: { mcpServers: { value: {}, locked: true } },
+          }),
+        ),
+      ),
+    );
+    it.effect("holds a skills lock inside a project's per-skill switches", () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const projectId = ProjectId.make("project-locked-skills");
+        yield* fs.writeFileString(
+          config.settingsPath,
+          JSON.stringify({
+            projectSettingsOverrides: { [projectId]: { disabledSkills: { audit: false } } },
+          }),
+        );
+
+        assert.deepEqual(
+          (yield* service.getSettings).projectSettingsOverrides[projectId]?.disabledSkills,
+          { audit: true },
+        );
+        // A switch that agrees with the lock changes nothing and is accepted.
+        yield* service.updateProjectSettingsOverride(projectId, {
+          disabledSkills: { audit: true },
+        });
+        const another = yield* service
+          .updateProjectSettingsOverride(projectId, { disabledSkills: { deploy: true } })
+          .pipe(Effect.flip);
+        assert.equal(another.managedSetting, "disabledSkills");
+        const reEnable = yield* service
+          .updateProjectSettingsOverride(ProjectId.make("project-other"), {
+            disabledSkills: { audit: false },
+          })
+          .pipe(Effect.flip);
+        assert.equal(reEnable.managedSetting, "disabledSkills");
+        // The user's own switch stays on disk for when the policy is gone.
+        const stored = JSON.parse(yield* fs.readFileString(config.settingsPath));
+        assert.deepEqual(stored.projectSettingsOverrides[projectId].disabledSkills, {
+          audit: false,
+        });
+      }).pipe(
+        Effect.provide(
+          layerServerSettings({
+            schemaVersion: 1,
+            organization: "Example Corp",
+            settings: { disabledSkills: { value: ["audit"], locked: true } },
           }),
         ),
       ),

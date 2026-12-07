@@ -65,6 +65,8 @@ import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
 import * as IssueTrackerBindings from "./persistence/IssueTrackerBindings.ts";
 import * as IssueTrackerRegistry from "./issue/IssueTrackerRegistry.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
+import * as PluginRepository from "./persistence/Plugins.ts";
+import * as PluginService from "./plugins/PluginService.ts";
 import * as PullRequestFilesViewed from "./persistence/PullRequestFilesViewed.ts";
 import * as PullRequestReviewGuides from "./persistence/PullRequestReviewGuides.ts";
 import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
@@ -109,29 +111,22 @@ import * as PeerMcpClient from "./peer/PeerMcpClient.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as McpBridgeReadiness from "./mcp/McpBridgeReadiness.ts";
 import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
-import * as CodeModeBoundary from "./codeMode/CodeModeBoundary.ts";
 import * as CodeModeDirs from "./codeMode/CodeModeDirs.ts";
 import * as CodeModeDocs from "./codeMode/CodeModeDocs.ts";
 import * as CodeModeLayer from "./codeMode/codeModeLayer.ts";
-import * as CodeModeManifestAnalyser from "./codeMode/CodeModeManifestAnalyser.ts";
-import * as CodeModePushHooks from "./codeMode/CodeModePushHooks.ts";
 import * as CodeModeThreadReactor from "./codeMode/CodeModeThreadReactor.ts";
 import * as CodeModeStateStore from "./codeMode/CodeModeStateStore.ts";
-import * as NpmModuleResolver from "./codeMode/npm/NpmModuleResolver.ts";
-import * as SafeHttpFetch from "./codeMode/SafeHttpFetch.ts";
-import * as CodeModeServerAllows from "./codeMode/upstream/CodeModeServerAllows.ts";
+import * as CodeModeWarmup from "./codeMode/CodeModeWarmup.ts";
+import * as UpstreamMcpPolicyWatch from "./codeMode/upstream/UpstreamMcpPolicyWatch.ts";
 import * as UpstreamMcpPool from "./codeMode/upstream/UpstreamMcpPool.ts";
 import * as UpstreamMcpTypings from "./codeMode/upstream/UpstreamMcpTypings.ts";
-import * as CodeModeWithdrawals from "./codeMode/CodeModeWithdrawals.ts";
 import * as HubExecControl from "./codeMode/HubExecControl.ts";
-import * as ClaudeRuleCache from "./orchestration-v2/Adapters/ClaudeRuleCache.ts";
 import * as PullRequestPushTarget from "./mcp/toolkits/pullRequests/pushTarget.ts";
 import * as McpClientOAuth from "./mcp/McpClientOAuth.ts";
-import * as McpGateway from "./mcp/McpGateway.ts";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
+import * as RepositoryMcpServers from "./mcp/RepositoryMcpServers.ts";
 import * as McpServerIcons from "./mcp/McpServerIcons.ts";
 import * as McpSignInNotices from "./mcp/McpSignInNotices.ts";
-import * as McpGatewayHttp from "./mcp/McpGatewayHttp.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as BrowserUseDriver from "./browserUse/BrowserUseDriver.ts";
 import * as BrowserUseService from "./browserUse/BrowserUseService.ts";
@@ -164,6 +159,9 @@ import * as ServerSettings from "./serverSettings.ts";
 import * as ManagedLimits from "./policy/managedLimits.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
+import * as MemoryProjects from "./memory/MemoryProjects.ts";
+import * as MemoryServiceLive from "./memory/MemoryServiceLive.ts";
+import * as MemoryStore from "./memory/MemoryStore.ts";
 import * as NativeAppIconResolver from "./assets/NativeAppIconResolver.ts";
 import * as AntigravityInstallation from "./provider/AntigravityInstallation.ts";
 import * as ProviderInstallation from "./provider/providerInstallation.ts";
@@ -171,6 +169,9 @@ import * as CodexInstallation from "./provider/CodexInstallation.ts";
 import * as ProviderInstallationGate from "./provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegistry.ts";
+import * as SkillDelivery from "./skills/SkillDelivery.ts";
+import * as SkillFetcher from "./skills/SkillFetcher.ts";
+import * as SkillStore from "./skills/SkillStore.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as ProviderUsageLimitsIngestion from "./provider/ProviderUsageLimitsIngestion.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
@@ -440,6 +441,12 @@ const layerPlatformServices = DocumentText.layer.pipe(
 );
 
 const layerPersistence = Layer.empty.pipe(Layer.provideMerge(SqlitePersistence.layerConfig));
+
+const layerPlugins = PluginService.layerInstructionRuleSource.pipe(
+  Layer.provideMerge(PluginService.layer),
+  Layer.provide(PluginRepository.layer),
+  Layer.provide(ServerSecretStore.layer),
+);
 
 const layerVcsDriverRegistry = VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer));
 
@@ -856,7 +863,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(SecretResolver.layer),
   // Above the settings it writes when a theme is applied.
   Layer.provideMerge(EnvironmentTheme.layer),
-  Layer.provideMerge(layerServerSettings),
+  // Installed plugins (their servers and copies for sessions, their rules for instructions).
+  Layer.provideMerge(layerPlugins.pipe(Layer.provideMerge(layerServerSettings))),
   Layer.provideMerge(layerSourceControlProviderRegistry),
   Layer.provideMerge(layerGit),
   Layer.provideMerge(layerVcs),
@@ -906,36 +914,20 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
       ResetCreditCoordinator.layer,
       ProviderLatestVersions.layer,
       McpProviderSessions.layer,
+      // Drivers deliver Onicode's skills, and the provider registry lists them.
+      SkillDelivery.layer,
+      SkillStore.layer.pipe(Layer.provideMerge(SkillFetcher.layer)),
+      // agy's direct pull_request_create asks about push hooks on its own card.
       CodeModeGrants.layer,
-      // Drivers ask the boundary at the provider's permission request; one grant store for both sides.
-      CodeModeManifestAnalyser.layer,
       // Drivers wait on it and the /mcp auth middleware above hydration marks it.
       McpBridgeReadiness.layer,
-      // Drivers read push targets and hooks below hydration; GitManager is built above it. The
-      // boundary also hydrates saved state and resolves npm imports before the card.
-      CodeModeBoundary.layer.pipe(
-        Layer.provideMerge(
-          Layer.mergeAll(
-            CodeModeStateStore.layer.pipe(
-              Layer.provide(RuntimeLayer.layerEventSink),
-              Layer.provide(SqlitePersistence.layerConfig),
-              // "Allow <server> in this thread": the boundary, drivers and the runtime read it, and
-              // script state lists it.
-              Layer.provideMerge(
-                CodeModeServerAllows.layer.pipe(Layer.provide(SqlitePersistence.layerConfig)),
-              ),
-            ),
-            NpmModuleResolver.layer.pipe(Layer.provide(SafeHttpFetch.layer)),
-          ),
-        ),
-        Layer.provideMerge(CodeModePushHooks.layer),
-        Layer.provideMerge(
-          PullRequestPushTarget.layer.pipe(
-            Layer.provide(Layer.mergeAll(ProjectionStoreV2.layer, ProjectStore.layer)),
-            Layer.provide(layerServerSettings),
-            Layer.provideMerge(GitVcsDriver.layer),
-          ),
-        ),
+      // The call journal behind `oni.exec.calls`; rollback and cleanup read it below hydration.
+      CodeModeStateStore.layer.pipe(Layer.provide(SqlitePersistence.layerConfig)),
+      // Drivers read push targets and hooks below hydration; GitManager is built above it.
+      PullRequestPushTarget.layer.pipe(
+        Layer.provide(Layer.mergeAll(ProjectionStoreV2.layer, ProjectStore.layer)),
+        Layer.provide(layerServerSettings),
+        Layer.provideMerge(GitVcsDriver.layer),
       ),
     ),
   ),
@@ -949,6 +941,16 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
           }),
         ),
       ),
+    ),
+  ),
+  // Turn starts, steers, the /mcp tools and Settings share one store and its caches.
+  Layer.provideMerge(
+    MemoryServiceLive.layer.pipe(
+      Layer.provideMerge(MemoryStore.layer),
+      Layer.provide(MemoryProjects.layer.pipe(Layer.provide(RuntimeLayer.layerProjectService))),
+      // The same instance turn start reads, so a promoted note reaches the next turn.
+      Layer.provide(RuntimeLayer.layerInstructionsService),
+      Layer.provide(GitVcsDriver.layer),
     ),
   ),
   Layer.provideMerge(layerWorkspace),
@@ -1026,12 +1028,10 @@ const layerMakeRoutes = Layer.mergeAll(
     Ws.layer.pipe(Layer.provide(ProviderMaintenanceRunner.layer)),
     speechStreamRouteLayer,
   ),
-  McpGatewayHttp.layer.pipe(
-    Layer.provide(Layer.mergeAll(ProjectionStoreV2.layer, layerMcpSignInNotices)),
-  ),
+  UpstreamMcpPolicyWatch.layer,
   McpHttpServer.layer.pipe(
     Layer.provide(CodeModeLayer.layerMcpSide),
-    // A script's 401 from the user's server shows the same Sign in notice the gateway does.
+    // A script's 401 from the user's server shows a Sign in notice in its thread.
     Layer.provide(layerMcpSignInNotices),
     Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
     Layer.provide(McpOAuth.layerMcpClientAuthenticator),
@@ -1399,20 +1399,11 @@ const layerMakeServer = Layer.unwrap(
       Layer.provide(layerTailscaleFunnel),
       Layer.provideMerge(layerRuntimeServices),
       // Code mode's connections to the user's MCP servers: the runtime above primes them, and they
-      // sign in with the gateway's OAuth below.
-      Layer.provideMerge(
-        UpstreamMcpPool.layer.pipe(
-          Layer.provideMerge(UpstreamMcpTypings.layer),
-          Layer.provide(SafeHttpFetch.layer.pipe(Layer.provide(layerPublicAccessState))),
-        ),
-      ),
-      // One gateway for the sessions that route through it and the /mcp/up route that serves them.
-      Layer.provideMerge(
-        McpGateway.layer.pipe(
-          Layer.provideMerge(McpClientOAuth.layer.pipe(Layer.provide(ServerSecretStore.layer))),
-        ),
-      ),
+      // sign in with Onicode's OAuth client below.
+      Layer.provideMerge(UpstreamMcpPool.layer.pipe(Layer.provideMerge(UpstreamMcpTypings.layer))),
+      Layer.provideMerge(McpClientOAuth.layer.pipe(Layer.provide(ServerSecretStore.layer))),
       Layer.provideMerge(AgentMcpServers.layer),
+      Layer.provideMerge(RepositoryMcpServers.layer.pipe(Layer.provide(layerServerSettings))),
       Layer.provideMerge(McpServerIcons.layer),
       Layer.provideMerge(
         McpSessionRegistry.layer.pipe(
@@ -1424,8 +1415,8 @@ const layerMakeServer = Layer.unwrap(
         Layer.mergeAll(
           CodeModeDirs.layer.pipe(Layer.provideMerge(CodeModeDocs.layer)),
           HubExecControl.layer,
-          CodeModeWithdrawals.layer.pipe(Layer.provide(layerServerSettings)),
-          ClaudeRuleCache.layer,
+          // Provider session start warms the script runtime the MCP side registers here.
+          CodeModeWarmup.layer,
         ),
       ),
       Layer.provide(layerActivation),

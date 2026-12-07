@@ -8,18 +8,27 @@ import * as Semaphore from "effect/Semaphore";
 import { Tool } from "effect/ai";
 
 import * as ServerConfig from "../config.ts";
+import { BUN_VERSION } from "./bunBinary.ts";
 import { CODE_MODE_OP_CATALOGUE } from "./codeModeCatalogue.ts";
 import { sha256Hex } from "./codeModeHash.ts";
 import { codeModeRoots } from "./codeModePaths.ts";
 import { CODE_MODE_BUILT_IN_TOOLS, CODE_MODE_OP_ROWS } from "./codeModeOps.ts";
-import { docRewriter, emitNamespaceFile, type TypingOp } from "./codeModeTypings.ts";
+import {
+  docRewriter,
+  emitNamespaceFile,
+  emitSplitNamespaceFiles,
+  compactInput,
+  compactResult,
+  SPLIT_TYPINGS_CHARS,
+  type TypingOp,
+} from "./codeModeTypings.ts";
 import { UI_SHARED_TYPINGS } from "./ui/uiShared.ts";
 import { UI_SURFACES } from "./UiSurfaceSpec.ts";
 
 export const CODE_MODE_INDEX_MAX_CHARS = 4_000;
 
-/** The VM's globals and the shapes every op shares. Kept in step with `codeModePrelude.ts`. */
-const CORE_DTS = `// Errors, call options, images and the script's globals.
+/** The shapes every op shares and the globals Bun lacks. Kept in step with `codeModePreload.ts`. */
+const CORE_DTS = `// OniError, CallOptions, ImageRef, image() and mcp. Bun's own globals are Bun's.
 /** What kind of failure. \`reason\` names the exact one. */
 type OniErrorCode =
   | "not_found"
@@ -29,11 +38,10 @@ type OniErrorCode =
   | "rate_limited"
   | "unavailable"
   | "result_too_large"
-  | "call_limit"
   | "upstream_error"
   | "internal";
 
-/** Every host call rejects with an OniError, except when its \`signal\` aborts it. */
+/** Every Onicode call rejects with an OniError, except when its \`signal\` aborts it. */
 declare class OniError extends Error {
   readonly name: "OniError";
   readonly code: OniErrorCode;
@@ -44,7 +52,8 @@ declare class OniError extends Error {
   readonly hint?: string;
   /**
    * The failure's own fields. \`rate_limited\`: \`{ retryAfterMs }\`. \`result_too_large\` with reason \`spilled\`:
-   * \`{ spilled, bytes, format }\`, a path \`oni.fs.read\` and \`oni.fs.lines\` read.
+   * \`{ spilled, bytes, format }\`, the file the result was saved to: \`await Bun.file(spilled).json()\`, or for
+   * \`format: "jsonl"\` \`.text()\` with one JSON value per line.
    */
   readonly data?: Record<string, unknown>;
 }
@@ -65,63 +74,21 @@ interface ImageRef {
   readonly sha256: string;
 }
 
-/** Attaches the image to this result so you see it. A statement: call it, don't await or return it. */
-declare function image(ref: ImageRef): void;
+/**
+ * Attaches an image to this result so you see it: an ImageRef, a PNG, JPEG or WebP file's path (relative to the
+ * working directory), or its bytes. Awaiting it is optional; a failure fails the script unless you catch it.
+ */
+declare function image(source: ImageRef | string | Uint8Array | ArrayBuffer): Promise<void>;
 
-declare const console: {
-  log(...data: unknown[]): void;
-  info(...data: unknown[]): void;
-  warn(...data: unknown[]): void;
-  error(...data: unknown[]): void;
-  debug(...data: unknown[]): void;
-};
-declare function setTimeout(handler: (...args: unknown[]) => void, ms?: number, ...args: unknown[]): number;
-declare function clearTimeout(id: number | undefined): void;
-declare function setInterval(handler: (...args: unknown[]) => void, ms?: number, ...args: unknown[]): number;
-declare function clearInterval(id: number | undefined): void;
-declare class AbortSignal {
-  readonly aborted: boolean;
-  readonly reason: unknown;
-  throwIfAborted(): void;
-  static timeout(ms: number): AbortSignal;
-  static any(signals: Iterable<AbortSignal>): AbortSignal;
-}
-declare class AbortController {
-  readonly signal: AbortSignal;
-  abort(reason?: unknown): void;
-}
+/** The user's MCP servers, one property per server, typed in the folder your turn context names. */
+interface McpServers {}
+declare const mcp: McpServers;
 `;
 
 /** Ops with no MCP tool: their descriptions and results, written by hand. */
 const NON_TOOL_DOCS: Readonly<
   Record<string, { readonly description: string; readonly output: string }>
 > = {
-  "oni.fs.read": {
-    description:
-      "Reads a file's text, up to 256 KiB from `offset`; read on from `nextOffset` until `eof`. Reads a spill path too.",
-    output:
-      "{ readonly text: string; readonly bytes: number; readonly nextOffset: number; readonly eof: boolean }",
-  },
-  "oni.fs.lines": {
-    description:
-      "Reads lines of a file, 1-based from `startLine` (default 1), `limit` lines (default 200, at most 2,000). `totalLines` is set once the end was read.",
-    output: "{ readonly lines: string[]; readonly totalLines?: number; readonly eof: boolean }",
-  },
-  "oni.fs.write": {
-    description:
-      "Writes a file's whole text, replacing it. `createDirs` makes missing parent directories. Refused where Claude's own Edit would be, and in protected paths such as `.git`, `.claude/settings*` and hooks.",
-    output: "{ readonly bytes: number }",
-  },
-  "oni.fs.edit": {
-    description:
-      'Replaces `oldString` with `newString` in a file. It must occur exactly once unless `replaceAll`; otherwise it throws `conflict` with `reason: "edit_mismatch"` and `data.matches`.',
-    output: "{ readonly replacements: number }",
-  },
-  "oni.fs.remove": {
-    description:
-      "Deletes a file, a link (never its target) or an empty directory; `recursive` deletes a directory's tree, after checking every entry, so one refused entry deletes nothing.",
-    output: "{ readonly removed: number }",
-  },
   "oni.attachments.stage": {
     description:
       "Stages a workspace file as a pending upload: an image (PNG, JPEG, GIF, WebP by its bytes, at most 10 MiB) or any other file (at most 50 MiB). Pass the result in `attachments` of a send.",
@@ -129,7 +96,7 @@ const NON_TOOL_DOCS: Readonly<
       '{ readonly type: "image" | "file"; readonly id: string; readonly name: string; readonly mimeType: string; readonly sizeBytes: number }',
   },
   "oni.images.bytes": {
-    description: "The bytes of an image, at most 4 MiB. The only way image bytes enter the script.",
+    description: "The bytes of an `ImageRef`, at most 4 MiB.",
     output: "Uint8Array",
   },
 };
@@ -140,44 +107,12 @@ const EXEC_STATUS_DTS = `interface ExecStatus {
   readonly callCount: number;
   readonly startedAt: number;
   readonly endedAt?: number;
-  /** The exec's result once it ended; \`text\` is what the script returned, as JSON text. */
+  /** The exec's result once it ended; \`text\` is the result text \`run_code\` gave for it. */
   readonly result?: { readonly ok: boolean; readonly execId: string; readonly text?: string; readonly error?: OniError };
 }`;
 
-const FETCH_DTS = `interface FetchInit {
-  /** GET (the default) and HEAD read; any other method writes. */
-  method?: string;
-  headers?: Record<string, string> | ReadonlyArray<readonly [string, string]>;
-  body?: string | Uint8Array | ArrayBuffer;
-}
-interface FetchHeaders {
-  get(name: string): string | null;
-  has(name: string): boolean;
-  forEach(callback: (value: string, name: string) => void): void;
-}
-interface FetchResponse {
-  readonly ok: boolean;
-  readonly status: number;
-  readonly statusText: string;
-  readonly url: string;
-  readonly redirected: boolean;
-  readonly headers: FetchHeaders;
-  readonly bodyUsed: boolean;
-  text(): Promise<string>;
-  json(): Promise<any>;
-  bytes(): Promise<Uint8Array>;
-  arrayBuffer(): Promise<ArrayBuffer>;
-}
 /**
- * HTTP from the sandbox: https anywhere, http only to this machine, the LAN or the tailnet. A GET
- * or HEAD to a host other than localhost, 127.x or [::1], and every other method, may need the
- * user's approval. Redirects are followed for GET and HEAD only, never off localhost, and only
- * to origins the script fetches by literal URL when it names any; otherwise the 3xx is returned.
- */
-function fetch(url: string, init?: FetchInit): Promise<FetchResponse>;`;
-
-/**
- * Ops the prelude shims (`codeModeOpShims.ts`) take positional arguments, so their typings are
+ * Ops the preload shims (`codeModeOpShims.ts`) take positional arguments, so their typings are
  * written by hand; each entry replaces the generated functions of the ops it names.
  */
 const SHIM_DOCS: ReadonlyArray<{
@@ -190,63 +125,31 @@ const SHIM_DOCS: ReadonlyArray<{
     replaces: ["oni.exec.status"],
     declaration: `${EXEC_STATUS_DTS}
 /** The status of an exec this thread started. */
-function status(execId: string): Promise<ExecStatus>;`,
+function status(execId: string, opts?: CallOptions): Promise<ExecStatus>;`,
   },
   {
     op: "oni.exec.wait",
     replaces: ["oni.exec.wait"],
-    declaration: `/** The status once the exec has ended or \`timeoutMs\` (default and at most 120000) passed. */
-function wait(execId: string, options?: { timeoutMs?: number }): Promise<ExecStatus>;`,
+    declaration: `/** The status once the exec has ended or \`timeoutMs\` (default and at most 120000) passed. A background or detached exec's result arrives as a new message on its own: rather than waiting on one, end your turn. */
+function wait(execId: string, options?: { timeoutMs?: number }, opts?: CallOptions): Promise<ExecStatus>;`,
   },
   {
     op: "oni.exec.stop",
     replaces: ["oni.exec.stop"],
     declaration: `/** Stops another exec of this thread, then returns its status. */
-function stop(execId: string): Promise<ExecStatus>;`,
-  },
-  { op: "oni.fetch", replaces: ["oni.fetch.read", "oni.fetch.write"], declaration: FETCH_DTS },
-  {
-    op: "oni.vars.list",
-    replaces: ["oni.vars.list"],
-    declaration: `/** The thread's saved values, newest version of each. A script's top-level bindings are saved when it ends. */
-function list(): Promise<Array<{ name: string; type: string; size: number; exec: string; pinned: boolean }>>;`,
-  },
-  {
-    op: "oni.vars.history",
-    replaces: ["oni.vars.history"],
-    declaration: `/** Earlier versions of a saved value, newest first; \`limit\` defaults to and is at most 100. */
-function history(name: string, options?: { limit?: number }): Promise<Array<{ exec: string; seq: number; kind: "final" | "overwritten"; line: number | null; col: number | null; type: string; size: number; preview: string }>>;`,
-  },
-  {
-    op: "oni.vars.get",
-    replaces: ["oni.vars.get"],
-    declaration: `/** A saved value, or the version an exec saved (\`exec\`, \`seq\` from \`history\`). A free name in a script already reads the newest one. */
-function get(name: string, options?: { exec?: string; seq?: number }): Promise<any>;`,
-  },
-  {
-    op: "oni.vars.delete",
-    replaces: ["oni.vars.delete"],
-    declaration: `/** Forgets a saved value; later scripts no longer see it. */
-function _delete(name: string): Promise<void>;
-export { _delete as delete };`,
-  },
-  {
-    op: "oni.vars.pin",
-    replaces: ["oni.vars.pin"],
-    declaration: `/** Keeps a saved value when the thread's state is over its limit and older values are evicted. */
-function pin(name: string): Promise<void>;`,
+function stop(execId: string, opts?: CallOptions): Promise<ExecStatus>;`,
   },
   {
     op: "oni.exec.calls",
     replaces: ["oni.exec.calls"],
-    declaration: `/** The calls an exec of this thread made, in order; page with \`cursor\`. \`limit\` defaults to and is at most 500. */
-function calls(execId: string, options?: { cursor?: number; limit?: number }): Promise<{ rows: Array<{ seq: number; op: string; status: string; bytes: number; recorded: boolean }>; nextCursor?: number }>;`,
+    declaration: `/** The Onicode calls an exec of this thread made, in order; page with \`cursor\`. \`limit\` defaults to and is at most 500. */
+function calls(execId: string, options?: { cursor?: number; limit?: number }, opts?: CallOptions): Promise<{ rows: Array<{ seq: number; op: string; status: string; bytes: number; recorded: boolean }>; nextCursor?: number }>;`,
   },
   {
     op: "oni.exec.callResult",
     replaces: ["oni.exec.callResult"],
-    declaration: `/** What a recorded call of an exec returned, without calling again. Results over 2 MiB are not recorded. */
-function callResult(execId: string, seq: number): Promise<any>;`,
+    declaration: `/** What a recorded call of an exec returned, without calling again: the call's own result type. Results over 2 MiB are not recorded. */
+function callResult(execId: string, seq: number, opts?: CallOptions): Promise<unknown>;`,
   },
 ];
 const SHIM_REPLACED: ReadonlySet<string> = new Set(SHIM_DOCS.flatMap((shim) => shim.replaces));
@@ -257,8 +160,12 @@ type JsonObject = { readonly [key: string]: unknown };
 const isObject = (value: unknown): value is JsonObject =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** Image ops return an `ImageRef` in place of base64 `data`, never the pixels themselves. */
-const imageResultSchema = (schema: JsonObject, save: boolean): JsonObject => {
+/** Image ops return their screenshot as an `ImageRef` in place of base64 `data`, never the pixels. */
+const imageResultSchema = (
+  schema: JsonObject,
+  save: boolean,
+  pixelsAlways: boolean,
+): JsonObject => {
   const SCREENSHOT_KEYS = new Set(["screenshot", "fullScreenshot"]);
   const withoutData = (node: unknown): unknown => {
     if (Array.isArray(node)) return node.map(withoutData);
@@ -295,15 +202,23 @@ const imageResultSchema = (schema: JsonObject, save: boolean): JsonObject => {
         anyOf: node.anyOf.map((branch) => (isObject(branch) ? withImage(branch) : branch)),
       };
     }
-    if (!isObject(node.properties)) return node;
+    if (!isObject(node.properties) || !("screenshot" in node.properties)) return node;
+    // First, so the one-line signature, which shows only the first keys, names them.
+    const { screenshot: _screenshot, ...rest } = node.properties;
     return {
       ...node,
       properties: {
-        ...node.properties,
-        image: { ts: "ImageRef", description: "The screenshot; pass it to `image()` to see it." },
+        screenshot: pixelsAlways
+          ? { ts: "ImageRef", description: "Pass it to `image()` to see it." }
+          : {
+              ts: "ImageRef | { mimeType: string; width: number; height: number }",
+              description:
+                "With `includeImage`, an `ImageRef` to pass to `image()`; otherwise only its size.",
+            },
         ...(save
           ? { screenshotPath: { type: "string", description: "Where the PNG was saved." } }
           : {}),
+        ...rest,
       },
     };
   };
@@ -313,9 +228,19 @@ const imageResultSchema = (schema: JsonObject, save: boolean): JsonObject => {
 const jsonSchemaOf = (schema: Parameters<typeof Tool.getJsonSchemaFromSchema>[0]) =>
   Tool.getJsonSchemaFromSchema(schema) as JsonObject;
 
-const isEmptySchema = (schema: JsonObject) =>
-  Object.keys(schema).filter((key) => key !== "$defs" && key !== "description").length === 0 ||
-  schema.type === "null";
+/**
+ * A tool's success schema as the typings return it. `Schema.Void` encodes as `null`, `Schema.Unknown`
+ * as `{}`, and an empty `Schema.Struct` as "not null", which is the `{}` the tool answers.
+ */
+const toolOutput = (success: JsonObject): JsonObject | { readonly ts: string } => {
+  const keys = Object.keys(success).filter((key) => key !== "$defs" && key !== "description");
+  if (success.type === "null") return { ts: "void" };
+  if (keys.length === 0) return { ts: "unknown" };
+  if (keys.length === 1 && isObject(success.not) && success.not.type === "null") {
+    return { ts: "Record<string, never>" };
+  }
+  return success;
+};
 
 /** Every op as the emitter takes it, grouped into one file per `oni` namespace. */
 const typingOps = (): ReadonlyMap<string, ReadonlyArray<TypingOp>> => {
@@ -333,15 +258,18 @@ const typingOps = (): ReadonlyMap<string, ReadonlyArray<TypingOp>> => {
     let op: TypingOp;
     if (row !== undefined) {
       const tool = CODE_MODE_BUILT_IN_TOOLS[row.tool]!;
-      const success = jsonSchemaOf(row.docsResultSchema);
+      const success = toolOutput(jsonSchemaOf(row.docsResultSchema));
       op = {
         op: meta.op,
-        description: tool.description,
+        description: row.description ?? tool.description,
         input: jsonSchemaOf(row.docsSchema),
-        output: isEmptySchema(success)
-          ? undefined
-          : IMAGE_RESULT_TOOLS.has(row.tool)
-            ? imageResultSchema(success, meta.op === "oni.preview.saveSnapshot")
+        output:
+          IMAGE_RESULT_TOOLS.has(row.tool) && typeof success.ts !== "string"
+            ? imageResultSchema(
+                success,
+                meta.op === "oni.preview.saveSnapshot",
+                meta.op !== "oni.preview.snapshot",
+              )
             : success,
       };
     } else {
@@ -358,22 +286,183 @@ const typingOps = (): ReadonlyMap<string, ReadonlyArray<TypingOp>> => {
   return files;
 };
 
+/**
+ * Optional inputs left out of the signatures: another environment, named once in the header, and
+ * the retry key, which the typings document.
+ */
+const CONTEXT_KEYS: ReadonlySet<string> = new Set(["environmentId", "clientRequestId"]);
+
+/**
+ * Every script op, one line each under its namespace: `fn(input) → result`, by top-level keys.
+ * Enough to write most calls without opening the typings, which hold docs, limits and nested types.
+ */
+export const buildSignatures = (): string => {
+  const lines: Array<string> = [];
+  for (const ops of typingOps().values()) {
+    const namespace = ops[0]!.op.split(".").slice(0, 2).join(".");
+    lines.push(`${namespace}:`);
+    for (const op of ops) {
+      const name = op.op.slice(namespace.length + 1);
+      if (op.declaration !== undefined) {
+        const fn = /function \w+(\([^)]*\)): Promise<(.*)>;/.exec(op.declaration);
+        lines.push(fn === null ? `  ${name}(…)` : `  ${name}${fn[1]} → ${fn[2]}`);
+        continue;
+      }
+      const output =
+        op.output === undefined
+          ? "unknown"
+          : typeof op.output.ts === "string"
+            ? op.output.ts
+            : compactResult(op.output as JsonObject);
+      lines.push(`  ${name}(${compactInput(op.input, CONTEXT_KEYS)}) → ${output}`);
+    }
+  }
+  for (const surface of UI_SURFACES) lines.push(...surfaceSignatures(surface));
+  const methodsOf = (surface: (typeof UI_SURFACES)[number], suffix: string) =>
+    new Set(
+      surface.handles
+        .filter((handle) => handle.name.endsWith(suffix))
+        .flatMap((handle) => handle.methods.map((method) => method.name)),
+    );
+  // Only what every surface has; a surface's extras are named with it.
+  const shared = (suffix: string) => {
+    const [first, ...rest] = UI_SURFACES.map((surface) => methodsOf(surface, suffix));
+    return [...(first ?? [])].filter((name) => rest.every((methods) => methods.has(name)));
+  };
+  const extras = (suffix: string) => {
+    const common = new Set(shared(suffix));
+    return UI_SURFACES.flatMap((surface) => {
+      const own = [...methodsOf(surface, suffix)].filter((name) => !common.has(name));
+      return own.length === 0 ? [] : [`; ${surface.root} also ${own.join(", ")}`];
+    }).join("");
+  };
+  if (UI_SURFACES.length > 0) {
+    lines.push(
+      `Locator (every surface, as in Playwright): ${shared("Locator").join(", ")}${extras("Locator")}`,
+      `expect(locator): ${shared("Expect").join(", ")}${extras("Expect")}`,
+    );
+  }
+  return lines.join("\n");
+};
+
+/**
+ * What a surface stands in for. Code mode drops the browser and device servers' own instructions,
+ * which say this, so a script would otherwise launch Playwright or drive simctl itself.
+ */
+const SURFACE_NOTES: Readonly<Record<string, string>> = {
+  browser:
+    "for browser work, in place of starting a browser of your own (Playwright, Puppeteer, Chromium); `browser.info()` says which browser it drives.",
+  device:
+    "the user's iOS simulators and Android emulators, in place of simctl, adb or agent-device UI commands.",
+  computer:
+    "apps on the user's desktop, by their accessibility tree; a CSS `locator()` is refused.",
+};
+
+/** Handles a surface's root block already spells out, or the shared Locator lines cover. */
+const SHARED_HANDLE = /(?:Root|Locator|Expect|Command)$/;
+
+/**
+ * A UI surface: its root object from the typings, one line per method without docs, then each
+ * other handle by its method names.
+ */
+const surfaceSignatures = (surface: (typeof UI_SURFACES)[number]) => {
+  const { root, typings } = surface;
+  const head = `declare const ${root}: {`;
+  const start = typings.indexOf(head);
+  const end = typings.indexOf("\n};", start);
+  if (start < 0 || end < 0) return [];
+  const body = typings
+    .slice(start + head.length, end)
+    .replace(/\/\*\*[\s\S]*?\*\/\s*/g, "")
+    .replace(/\n\s+(?=[^\s\w}])/g, " ");
+  const prefix = surface.rootClass.replace(/Root$/, "");
+  return [
+    `${root}: ${SURFACE_NOTES[root] ?? ""}`.trimEnd(),
+    ...body
+      .split("\n")
+      .map((line) => line.trimEnd().replace(/;$/, ""))
+      .filter((line) => line.trim().length > 0),
+    ...surface.handles
+      .filter((handle) => !SHARED_HANDLE.test(handle.name))
+      .map(
+        (handle) =>
+          `  ${handle.name.replace(prefix, "")}: ${handle.methods.map((method) => method.name).join(", ")}`,
+      ),
+  ];
+};
+
+/**
+ * The system-prompt section listing every script function: a model writes most calls from it
+ * without opening the typings. `dir` is where the typings are.
+ */
+export const buildSignatureSection = (dir: string) =>
+  [
+    "# Onicode script functions",
+    `For \`run_code\` scripts. One line per function, \`fn(input) → result\`. An input key shows its type unless it is a string; results list every top-level key and a list's first item keys; \`?\` marks optional, \`…\` more. Most \`oni\` functions also take \`environmentId?\` for another environment. Docs, limits and nested types are in \`${dir}\`: \`oni.memory.d.ts\` per namespace, and for a namespace with a folder one file per function, such as \`oni.threads/list.d.ts\`. Write scripts straight from these lines: a wrong input throws an OniError naming the field, which costs less than reading typings first. Open a file only for a nested shape or a limit the line leaves out. A screenshot is an \`ImageRef\`: \`image(ref)\` shows it to you, \`Bun.write(path, await oni.images.bytes(ref))\` saves it.`,
+    "",
+    buildSignatures(),
+  ].join("\n");
+
 export interface CodeModeDocFiles {
   readonly files: Readonly<Record<string, string>>;
   readonly buildHash: string;
 }
 
-/** The typings, one file per namespace and surface; the hash names their directory. */
+/** A split tool named in another tool's text means the op that does what that text says. */
+const SPLIT_TOOL_PROSE_OPS: Readonly<Record<string, string>> = {
+  schedule_task: "oni.schedules.update",
+  oni_thread_configure: "oni.threads.configure",
+  oni_pending_request: "oni.pendingRequests.respond",
+};
+
+/** The globals the preload defines, which the module `onicode` also exports. */
+const GLOBALS = [
+  "oni",
+  ...UI_SURFACES.map((surface) => surface.root),
+  ...(UI_SURFACES.length > 0 ? ["expect"] : []),
+  "mcp",
+  "image",
+  "OniError",
+];
+
+/** References every file and declares the module `onicode` over the globals they declare. */
+const indexDts = (files: ReadonlyArray<string>) =>
+  [
+    '// Onicode\'s script typings. Each name is a global, and `import { oni, image } from "onicode"` gives the same values.',
+    ...files.map((file) => `/// <reference path="./${file}" />`),
+    "",
+    "type OnicodeGlobals = {",
+    ...GLOBALS.map((name) => `  ${name}: typeof ${name};`),
+    "};",
+    "type OnicodeOniError = OniError;",
+    'declare module "onicode" {',
+    ...GLOBALS.map((name) => `  export const ${name}: OnicodeGlobals["${name}"];`),
+    "  export type OniError = OnicodeOniError;",
+    "}",
+    "",
+  ].join("\n");
+
+/**
+ * The typings, one file per namespace and surface, a large namespace's split one per function;
+ * the hash names their directory.
+ */
 export const buildDocFiles = (): CodeModeDocFiles => {
-  const paths = new Map<string, string>();
-  for (const row of CODE_MODE_OP_ROWS) if (!paths.has(row.tool)) paths.set(row.tool, row.op);
+  const paths = new Map<string, string>(Object.entries(SPLIT_TOOL_PROSE_OPS));
+  // A direct-only tool keeps its name: a script can't call it, so it has no op to point at.
+  for (const row of CODE_MODE_OP_ROWS) {
+    if (!row.directOnly && !paths.has(row.tool)) paths.set(row.tool, row.op);
+  }
   const escapeDoc = docRewriter(paths);
   const files: Record<string, string> = { "core.d.ts": CORE_DTS };
   for (const [file, ops] of typingOps()) {
-    files[file] = emitNamespaceFile(file.replace(/\.d\.ts$/, ""), ops, escapeDoc);
+    const title = file.replace(/\.d\.ts$/, "");
+    const whole = emitNamespaceFile(title, ops, escapeDoc);
+    if (whole.length <= SPLIT_TYPINGS_CHARS) files[file] = whole;
+    else Object.assign(files, emitSplitNamespaceFiles(title, ops, escapeDoc));
   }
   for (const surface of UI_SURFACES) files[`${surface.root}.d.ts`] = surface.typings;
   if (UI_SURFACES.length > 0) files["ui.d.ts"] = UI_SHARED_TYPINGS;
+  files["index.d.ts"] = indexDts(Object.keys(files));
   const buildHash = sha256Hex(
     JSON.stringify(Object.entries(files).toSorted(([a], [b]) => a.localeCompare(b))),
   ).slice(0, 16);
@@ -384,15 +473,21 @@ const NAMESPACE_LINE_MAX = 220;
 
 const namespaceLines = (files: Readonly<Record<string, string>>) =>
   Object.keys(files)
-    .filter((file) => file.startsWith("oni."))
+    .filter((file) => file.startsWith("oni.") && !file.includes("/"))
     .toSorted()
     .map((file) => {
       const namespace = file.replace(/\.d\.ts$/, "");
-      if (SHIM_DOCS.some((shim) => shim.op === namespace)) return `- \`${namespace}(…)\``;
-      const methods = CODE_MODE_OP_CATALOGUE.filter(
-        (op) => !op.directOnly && op.op.startsWith(`${namespace}.`),
-      ).map((op) => op.op.slice(namespace.length + 1));
-      const line = `- \`${namespace}\`: ${methods.join(", ")}`;
+      // A nested namespace is one `name.*` entry; its methods are in the file.
+      const methods = new Set(
+        CODE_MODE_OP_CATALOGUE.filter(
+          (op) => !op.directOnly && op.op.startsWith(`${namespace}.`),
+        ).map((op) => {
+          const method = op.op.slice(namespace.length + 1);
+          const dot = method.indexOf(".");
+          return dot < 0 ? method : `${method.slice(0, dot)}.*`;
+        }),
+      );
+      const line = `- \`${namespace}\`: ${[...methods].join(", ")}`;
       return line.length <= NAMESPACE_LINE_MAX ? line : `${line.slice(0, NAMESPACE_LINE_MAX - 1)}…`;
     });
 
@@ -401,39 +496,35 @@ const surfaceLines = () =>
   UI_SURFACES.map((surface) => {
     const root = surface.handles.find((handle) => handle.name === surface.rootClass);
     const methods = (root?.methods ?? []).map((method) => method.name).join(", ");
-    return `- \`${surface.root}\`: ${methods}; locators and \`expect\` (\`${surface.root}.d.ts\`, \`ui.d.ts\`)`;
+    return `- \`${surface.root}\`: ${methods}`;
   });
 
 /**
- * Design §5's rules, one line per namespace, and where the exact typings are. Byte-stable across
- * threads: each thread's `mcp` typings sit in its own folder under `mcpDocsRoot`.
+ * The run_code fact sheet: the runtime, the result, background and approval, then one line per
+ * namespace. Byte-stable across threads: each thread's `mcp` typings folder comes in its turn
+ * context instead.
  */
-export const buildIndex = (
-  dir: string,
-  files: Readonly<Record<string, string>>,
-  mcpDocsRoot: string,
-) => {
+export const buildIndex = (dir: string, files: Readonly<Record<string, string>>) => {
   const index = [
-    "Run a TypeScript script against Onicode. It is how you reach `oni.*`. Calls are async and return typed data.",
+    `Runs a TypeScript script with Bun ${BUN_VERSION} in a new process whose working directory is the thread's checkout: Bun and Node APIs, files, \`fetch\`, \`Bun.$\`, subprocesses, and npm imports (a missing package installs on first use; \`pkg@1.2.3\` pins a version). The process, and every process it started, ends when the script's top level settles. Nothing in memory carries over to the next call; files do.`,
     "",
-    "The sandbox has no files, network, shell or `process`. `setTimeout`, `setInterval` and `AbortController` work as on the web.",
+    `Globals: \`oni\` (Onicode), \`browser\`, \`device\`, \`computer\`, \`mcp\` (the user's MCP servers, \`mcp.<server>.<tool>(args)\`, typed in the folder your turn context names), \`image\`, \`OniError\`; also \`import { oni, image } from "onicode"\`. \`Object.keys(oni.ci)\` lists a namespace's functions. Typings with every return type: \`${dir}\`, one file per namespace below plus \`core.d.ts\` and \`index.d.ts\`.`,
     "",
-    "Put work that needs no judgment between steps into one script: loops, chained calls, filtering large results. Keep scripts short. Return only what you need next. The trailing expression or `return` is the result; `console.log` output comes back with it. A large result is cut and the rest saved to a file the result names; read it with `oni.fs.read` or `oni.fs.lines`.",
+    "The result is plain text: `[<status> · <seconds> s · <execId>]`, stdout and stderr interleaved, then a top-level `return` or trailing expression (a string as is, else JSON), or the error with Bun's stack trace at script line numbers; failed Onicode calls throw `OniError { code, reason?, tool?, hint?, data? }`. Then `Images:`, `Memory saved:` and, after a failure, the last Onicode calls. Long output is cut to head and tail, with a path to the full text.",
     "",
-    "Failed calls throw `OniError { code, message, reason?, tool?, hint?, data? }`. Branch on `code` (`not_found`, `conflict`, `rate_limited`, …), not on `message`; on `rate_limited` wait `data.retryAfterMs`. Let unexpected errors throw: the failure comes back to you.",
+    "`image(pathOrBytesOrImageRef)` shows you a PNG, JPEG or WebP; screenshots arrive as `ImageRef`.",
     "",
-    "Images arrive as `ImageRef { id, mimeType, width, height, bytes, sha256 }`. `image(ref)` is a statement that attaches the image to the result so you see it. End the script when the next step depends on what you see.",
+    "`background: true` answers `[running · <execId> · background]` at once; the result arrives as a new message when the script ends, within 6 hours. A foreground script still running at 59.5 minutes (45 seconds on providers other than Claude and Antigravity), or waiting on an MCP server's question to the user, moves there the same way: `[running · <execId> · detached]`, with its calls so far.",
     "",
-    "A script that may write can need the user's approval before it starts; Onicode asks nothing while it runs.",
+    "The user approves a script as a whole, like a shell command; inside it, only ops whose typings mention a card, and MCP servers asking for input, ask the user.",
     "",
-    `Exact typings: one \`.d.ts\` per namespace in \`${dir}\` (\`core.d.ts\` has OniError, ImageRef, image() and the globals). Read the files you need in one parallel batch before writing the script.`,
-    "",
-    `\`mcp.<server>.<tool>(args)\` calls the user's own MCP servers; their typings are \`index.d.ts\` in this thread's folder under \`${mcpDocsRoot}\`.`,
-    "",
-    "A result with `detached: true` means the script moved to the background: it ran long, or a server asked the user for input. Its result arrives later as a new message. End your turn; do not poll the script or run it again.",
+    "A tool name in a note or result means its op (`task_status` for a result: `oni.tasks.acknowledge`); a direct tool such as `request_secret` has no op.",
     "",
     ...namespaceLines(files),
     ...surfaceLines(),
+    ...(UI_SURFACES.length > 0
+      ? ["UI surfaces also have locators and `expect`, typed in `<surface>.d.ts` and `ui.d.ts`."]
+      : []),
   ].join("\n");
   return index.length <= CODE_MODE_INDEX_MAX_CHARS
     ? index
@@ -445,12 +536,7 @@ export class CodeModeDocs extends Context.Service<
   {
     /** Writes the typings once per build, read-only; idempotent. */
     readonly ensure: () => Effect.Effect<
-      { readonly dir: string; readonly index: string },
-      OniError
-    >;
-    /** The host's private copy for the type-check, never the directory the model reads. */
-    readonly ensureTypeCheckCopy: () => Effect.Effect<
-      { readonly dir: string; readonly files: ReadonlyArray<string> },
+      { readonly dir: string; readonly index: string; readonly signatures: string },
       OniError
     >;
   }
@@ -463,11 +549,10 @@ const make = Effect.gen(function* () {
   const { files, buildHash } = buildDocFiles();
   const roots = codeModeRoots(config.stateDir);
   const dir = path.join(roots.docs, buildHash);
-  const typeCheckDir = path.join(roots.typecheck, buildHash);
-  const index = buildIndex(dir, files, roots.mcpDocs);
+  const index = buildIndex(dir, files);
+  const signatures = buildSignatureSection(dir);
   const lock = yield* Semaphore.make(1);
   let docsReady = false;
-  let typeCheckReady = false;
 
   const ioFailed = (error: unknown) =>
     oniError("internal", "The code mode typings could not be written.", {
@@ -500,6 +585,7 @@ const make = Effect.gen(function* () {
     yield* fs.makeDirectory(staging, { recursive: true });
     for (const [file, text] of Object.entries(files)) {
       const filePath = path.join(staging, file);
+      yield* fs.makeDirectory(path.dirname(filePath), { recursive: true });
       yield* fs.writeFileString(filePath, text);
       yield* fs.chmod(filePath, 0o444);
     }
@@ -523,19 +609,7 @@ const make = Effect.gen(function* () {
             : writeTree(dir).pipe(Effect.tap(() => Effect.sync(() => (docsReady = true)))),
         );
       }
-      return { dir, index };
-    }),
-    ensureTypeCheckCopy: Effect.fn("CodeMode.ensureTypeCheckCopy")(function* () {
-      if (!typeCheckReady) {
-        yield* lock.withPermits(1)(
-          typeCheckReady
-            ? Effect.void
-            : writeTree(typeCheckDir).pipe(
-                Effect.tap(() => Effect.sync(() => (typeCheckReady = true))),
-              ),
-        );
-      }
-      return { dir: typeCheckDir, files: Object.keys(files).toSorted() };
+      return { dir, index, signatures };
     }),
   });
 });

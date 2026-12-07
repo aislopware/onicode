@@ -5,7 +5,6 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   type ProviderInteractionMode,
   type ProviderSendTurnInput,
-  RUN_CODE_TOOL_NAME,
   type RuntimeMode,
   type ThreadId,
 } from "@onicode/contracts";
@@ -47,7 +46,6 @@ import {
 } from "@onicode/shared/oniMcpToolPresentation";
 import packageJson from "../../../package.json" with { type: "json" };
 import { codeModeRoots, codeModeThreadDirs } from "../../codeMode/codeModePaths.ts";
-import { TOOL_CALL, TOOL_SEARCH } from "../../mcp/McpToolExposure.ts";
 import { normalizeAntigravitySessionUpdate } from "./AntigravityProtocol.ts";
 import { PLUGIN_MCP_RELEASE } from "./AntigravityPluginMcp.ts";
 
@@ -87,37 +85,13 @@ function compareVersions(left: ReadonlyArray<number>, right: ReadonlyArray<numbe
   return 0;
 }
 
-// `agy acp` 1.5.1 offers every model to every ACP client; older runtimes allowlist editors.
-export const OPEN_MODEL_ACCESS_RELEASE = [1, 5, 1] as const;
-// `agy acp` 1.5.0 steers a running turn with the next prompt; the 1.4 harness queues it.
-const PROMPT_STEERING_RELEASE = [1, 5, 0] as const;
-// `agy acp` 1.5.22 accepts HTTP MCP servers even though it does not advertise mcpCapabilities.http.
-const UNADVERTISED_HTTP_MCP_RELEASE = [1, 5, 22] as const;
-
-export const antigravitySteersWithPrompt = (
-  initializeResult: EffectAcpSchema.InitializeResponse,
-) => {
-  const parsed = parseAntigravityVersion(initializeResult.agentInfo?.version);
-  return parsed !== undefined && compareVersions(parsed, PROMPT_STEERING_RELEASE) >= 0;
-};
-
-export const antigravityAcceptsUnadvertisedHttpMcp = (
-  initializeResult: EffectAcpSchema.InitializeResponse,
-) => {
-  const parsed = parseAntigravityVersion(initializeResult.agentInfo?.version);
-  return parsed !== undefined && compareVersions(parsed, UNADVERTISED_HTTP_MCP_RELEASE) >= 0;
-};
-
-/** Whether this release serves Onicode's tools from a profile plugin; an unknown version does not. */
-export const antigravityServesPluginMcp = (version: string | null) => {
-  const parsed = parseAntigravityVersion(version);
-  return parsed !== undefined && compareVersions(parsed, PLUGIN_MCP_RELEASE) >= 0;
-};
-
-/** Whether a runtime that reported its version serves Onicode, not only allowlisted editors. */
+/**
+ * Whether a runtime that reported its version can run Onicode's threads: from `PLUGIN_MCP_RELEASE`
+ * it loads Onicode's tools from the profile plugin, the only route code mode has.
+ */
 export const antigravityServesOnicode = (version: string) => {
   const parsed = parseAntigravityVersion(version);
-  return parsed === undefined || compareVersions(parsed, OPEN_MODEL_ACCESS_RELEASE) >= 0;
+  return parsed === undefined || compareVersions(parsed, PLUGIN_MCP_RELEASE) >= 0;
 };
 
 export const antigravityAppendsSystemPrompt = (
@@ -169,8 +143,6 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
       authenticateEagerly: true,
       resumeMethod: "resume",
       cancelBehavior: "wait-for-prompt",
-      // agy 1.5.22+ advertises no mcpCapabilities but accepts the user's HTTP MCP servers.
-      acceptsUnadvertisedHttpMcp: antigravityAcceptsUnadvertisedHttpMcp,
       clientInfo: { name: "onicode", title: "Onicode", version: packageJson.version },
       sessionMeta: (initializeResult) =>
         antigravitySessionMeta(initializeResult, input.sessionSystemPromptAppend),
@@ -248,30 +220,7 @@ const ONICODE_AGY_SERVER_NAMES: ReadonlySet<string> = new Set([
 // rawInput is the tool's own arguments.
 const ANTIGRAVITY_PROXIED_MCP_TITLE = /^MCP Tool (?<tool>[A-Za-z0-9_]+)\??$/;
 
-// The Onicode tool a call runs: tool_call runs the tool it names.
-function antigravityOniTool(
-  tool: string,
-  toolArgs: Record<string, unknown> | undefined,
-): string | undefined {
-  if (ONICODE_MCP_TOOL_NAMES.has(tool) || tool === TOOL_SEARCH) return tool;
-  if (tool !== TOOL_CALL) return undefined;
-  const target = typeof toolArgs?.name === "string" ? toolArgs.name.trim() : "";
-  // run_code is never a tool_call target: agy's `auto` would allow it as an Onicode call unasked.
-  return target !== TOOL_CALL &&
-    target !== TOOL_SEARCH &&
-    target !== RUN_CODE_TOOL_NAME &&
-    ONICODE_MCP_TOOL_NAMES.has(target)
-    ? target
-    : undefined;
-}
-
-// The arguments the Onicode tool itself gets: tool_call passes on its `arguments`.
-function antigravityOniToolArguments(
-  tool: string,
-  toolArgs: Record<string, unknown> | undefined,
-): Record<string, unknown> | undefined {
-  return tool === TOOL_CALL ? unknownRecord(toolArgs?.arguments) : toolArgs;
-}
+const antigravityOniTool = (tool: string) => (ONICODE_MCP_TOOL_NAMES.has(tool) ? tool : undefined);
 
 /** The Onicode tool a permission request would run, and the arguments that tool gets. */
 export function antigravityOniMcpCall(
@@ -289,18 +238,14 @@ export function antigravityOniMcpCall(
       return undefined;
     }
     const toolArgs = unknownRecord(rawInput.Arguments);
-    const tool = antigravityOniTool(proxiedTool, toolArgs);
-    return tool === undefined
-      ? undefined
-      : { tool, args: antigravityOniToolArguments(proxiedTool, toolArgs) };
+    const tool = antigravityOniTool(proxiedTool);
+    return tool === undefined ? undefined : { tool, args: toolArgs };
   }
   if (typeof rawInput?.CommandLine === "string") return undefined;
   const named = ANTIGRAVITY_ONI_MCP_TITLE.exec(title)?.groups?.tool;
   if (named === undefined) return undefined;
-  const tool = antigravityOniTool(named, rawInput);
-  return tool === undefined
-    ? undefined
-    : { tool, args: antigravityOniToolArguments(named, rawInput) };
+  const tool = antigravityOniTool(named);
+  return tool === undefined ? undefined : { tool, args: rawInput };
 }
 
 function antigravityOniMcpTool(
@@ -311,25 +256,33 @@ function antigravityOniMcpTool(
 
 /** Where an agy read request may reach without asking, and whose code-mode files are its own. */
 export interface AntigravityReadScope {
+  /** The session's folder, which a relative path is read from. */
+  readonly cwd?: string | null;
   readonly threadId: ThreadId;
   readonly readRoots: ReadonlyArray<string>;
   readonly stateDir: string;
 }
 
-/** Every path a read request names: its locations and agy's `rawInput.Path`, canonical. */
-function antigravityReadPaths(request: EffectAcpSchema.RequestPermissionRequest) {
+/**
+ * Every path a read request names: its locations and agy's `rawInput.Path`, canonical, a relative
+ * one from `cwd`. Undefined for one that can't be resolved.
+ */
+export function antigravityReadPaths(
+  request: EffectAcpSchema.RequestPermissionRequest,
+  cwd?: string | null,
+) {
   const named = [
     ...(request.toolCall.locations ?? []).map((location) => location.path),
     unknownRecord(request.toolCall.rawInput)?.Path,
   ].filter((path): path is string => typeof path === "string" && path.length > 0);
-  return named.map((path) => acpCanonicalPathForContainment(path));
+  return named.map((path) => acpCanonicalPathForContainment(path, cwd ?? undefined));
 }
 
-function antigravityReadDisposition(
+export function antigravityReadDisposition(
   request: EffectAcpSchema.RequestPermissionRequest,
   scope: AntigravityReadScope,
 ): AcpPermissionDisposition | undefined {
-  const paths = antigravityReadPaths(request);
+  const paths = antigravityReadPaths(request, scope.cwd);
   if (paths.length === 0) return undefined;
   // Canonicalizing also normalizes the separators these joins use.
   const canonical = (paths: ReadonlyArray<string>) =>
@@ -363,11 +316,10 @@ export function antigravityPermissionDisposition(
       : undefined;
   if (read !== undefined) return read;
   const oniTool = antigravityOniMcpTool(request);
-  // Read-only sandboxes such as Plan mode still run Onicode's read-only tools, as Claude does, and
-  // tool_search, which deferred ones need to be found.
+  // Read-only sandboxes such as Plan mode still run Onicode's read-only tools, as Claude does.
   if (
     oniTool !== undefined &&
-    (oniTool === TOOL_SEARCH || ONICODE_READ_ONLY_MCP_TOOL_NAMES.includes(oniTool)) &&
+    ONICODE_READ_ONLY_MCP_TOOL_NAMES.includes(oniTool) &&
     unknownRecord(policy.sandboxPolicy)?.type === "readOnly"
   ) {
     return "allow";

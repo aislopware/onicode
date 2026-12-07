@@ -18,7 +18,7 @@ import { parseGitfileTarget } from "../../project/worktreeContainer.ts";
 import { openZipArchive } from "../../zipArchive.ts";
 import { FRONTMATTER_PATTERN } from "./ClaudeSkillDispatch.ts";
 
-type ClaudeSkillScope = "user" | "project";
+type ClaudeSkillScope = "user" | "project" | "onicode";
 
 type ClaudeSkillRoot = {
   readonly directory: string;
@@ -853,6 +853,55 @@ export const readClaudeSettingsEnv = Effect.fn("readClaudeSettingsEnv")(function
   return settingsEnv;
 });
 
+const decodeProcessSettings = Schema.decodeUnknownEffect(
+  fromLenientJson(
+    Schema.Struct({
+      env: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+      apiKeyHelper: Schema.optional(Schema.Unknown),
+      autoCompactWindow: Schema.optional(Schema.Unknown),
+      enableArtifact: Schema.optional(Schema.Unknown),
+      disableArtifact: Schema.optional(Schema.Unknown),
+    }),
+  ),
+);
+
+/**
+ * The `env` names Claude's user and managed settings set, and which of the top-level keys Onicode
+ * decides a Claude process's defaults by they set. Values are not kept: some are credentials.
+ */
+export const readClaudeProcessSettingKeys = Effect.fn("readClaudeProcessSettingKeys")(function* (
+  config: Pick<ClaudeSettings, "homePath">,
+  environment: NodeJS.ProcessEnv,
+): Effect.fn.Return<ReadonlySet<string>, never, FileSystem.FileSystem | Path.Path> {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const platform = yield* HostProcess.Platform;
+  const configDirPath = yield* resolveClaudeConfigDirPath(config, environment);
+  const set = new Set<string>();
+  const isSet = (value: unknown) => value !== undefined && value !== null && value !== "";
+  for (const settingsPath of claudeSettingsPaths(
+    path,
+    configDirPath,
+    undefined,
+    platform,
+    environment,
+  )) {
+    const contents = yield* fileSystem
+      .readFileString(settingsPath)
+      .pipe(Effect.orElseSucceed(() => undefined));
+    if (contents === undefined) continue;
+    const parsed = yield* decodeProcessSettings(contents).pipe(
+      Effect.orElseSucceed(() => undefined),
+    );
+    if (parsed === undefined) continue;
+    const { env, ...keys } = parsed;
+    for (const [name, value] of [...Object.entries(env ?? {}), ...Object.entries(keys)]) {
+      if (isSet(value)) set.add(name);
+    }
+  }
+  return set;
+});
+
 const decodePermissionSettings = Schema.decodeUnknownEffect(
   fromLenientJson(
     Schema.Struct({
@@ -972,10 +1021,19 @@ export type ClaudeDiscoveredSkill = ServerProviderSkill & {
 };
 
 /** First name wins: managed skills, then user skills, then project skills. */
+/** The folders a thread's process gets Onicode's skills from, as `deliveredSkillRoots` names them. */
+export function deliveredSkillRoots(directory: string | undefined): ReadonlyArray<string> {
+  return directory === undefined ? [] : [directory];
+}
+
 export const discoverClaudeSkillTargets = Effect.fn("discoverClaudeSkillTargets")(function* (
   config: Pick<ClaudeSettings, "homePath"> & Partial<Pick<ClaudeSettings, "launchArgs">>,
   cwd?: string,
   environment?: NodeJS.ProcessEnv,
+  /** Onicode's skill views the process gets as added folders, each holding `.claude/skills`. */
+  onicodeDirectories: ReadonlyArray<string> = [],
+  /** Onicode's copies of its plugins, which the process loads as local plugins. */
+  pluginDirectories: ReadonlyArray<string> = [],
 ): Effect.fn.Return<
   ReadonlyArray<ClaudeDiscoveredSkill>,
   never,
@@ -996,7 +1054,7 @@ export const discoverClaudeSkillTargets = Effect.fn("discoverClaudeSkillTargets"
     (yield* readClaudeSettingsEnv(config, cwd, env)).CLAUDE_CODE_PLUGIN_DIRS ??
     env.CLAUDE_CODE_PLUGIN_DIRS;
   const inlinePlugins = yield* discoverInlinePluginSkillRoots(
-    claudeLaunchArgPluginDirectories(config.launchArgs),
+    [...claudeLaunchArgPluginDirectories(config.launchArgs), ...pluginDirectories],
     inlinePluginDirectories,
     cwd,
     enabledPlugins,
@@ -1015,6 +1073,10 @@ export const discoverClaudeSkillTargets = Effect.fn("discoverClaudeSkillTargets"
         directory: path.join(path.resolve(cwd ?? ".", directory), ".claude", "skills"),
         scope: "project" as const,
       })),
+    ...onicodeDirectories.map((directory) => ({
+      directory: path.join(directory, ".claude", "skills"),
+      scope: "onicode" as const,
+    })),
     ...inlinePlugins.roots,
     ...(yield* discoverPluginSkillRoots(
       configDirPath,

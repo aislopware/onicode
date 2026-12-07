@@ -1586,8 +1586,7 @@ describe("AcpRegistryAdapterV2", () => {
           endpoint,
           browserToolsAvailable: false,
           computerMcpServer: { command: "cua-driver", args: ["mcp"], env: { CUA: "1" } },
-          browserMcpServer: { command: "obu", args: ["mcp"], env: {} },
-          // A user server named like Onicode's own gives way to it while browser use is on.
+          // The user's servers reach scripts through code mode's hub, never the agent.
           tools: {
             servers: ["linear", "browser"].map((name) => ({
               name,
@@ -1671,32 +1670,14 @@ describe("AcpRegistryAdapterV2", () => {
         args: ["mcp"],
         env: [{ name: "CUA", value: "1" }],
       };
-      const browser = { name: "browser", command: "obu", args: ["mcp"], env: [] };
-      const linear = { name: "linear", command: "linear-mcp-not-installed", args: [], env: [] };
-      const plainHttp = (authorization: string) => [
+      const http = (authorization: string) => [
         {
           type: "http",
           name: "onicode",
           url: endpoint,
           headers: [{ name: "Authorization", value: authorization }],
         },
-        linear,
         computer,
-        browser,
-      ];
-      const http = (authorization: string) => [
-        {
-          type: "http",
-          name: "onicode",
-          url: endpoint,
-          headers: [
-            { name: "Authorization", value: authorization },
-            { name: "oni-tool-exposure", value: "deferred" },
-          ],
-        },
-        linear,
-        computer,
-        browser,
       ];
       const stdio = (authorization: string) => [
         {
@@ -1709,21 +1690,14 @@ describe("AcpRegistryAdapterV2", () => {
             { name: "ONICODE_ACP_MCP_AUTHORIZATION", value: authorization },
           ],
         },
-        linear,
         computer,
-        browser,
       ];
 
       assert.deepEqual(
         yield* sessionMcpServers({ agentId: "github-copilot-cli" }, { ONICODE_ACP_MCP_HTTP: "1" }),
         { new: http("Bearer opened-token"), load: http("Bearer rotated-token") },
       );
-      const acp = [
-        { type: "acp", name: "onicode", serverId: "onicode" },
-        linear,
-        computer,
-        browser,
-      ];
+      const acp = [{ type: "acp", name: "onicode", serverId: "onicode" }, computer];
       assert.deepEqual(
         yield* sessionMcpServers(
           { agentId: "github-copilot-cli" },
@@ -1742,18 +1716,8 @@ describe("AcpRegistryAdapterV2", () => {
           load: stdio("Bearer rotated-token"),
         },
       );
-      // Local agy / antigravity commands defer optional tools through tool_call, as the Antigravity provider does.
-      const agyStdio = stdio("Bearer opened-token");
-      const expectedAgyStdio = [
-        {
-          ...agyStdio[0],
-          env: [
-            ...agyStdio[0]!.env,
-            { name: "ONICODE_ACP_MCP_TOOL_EXPOSURE", value: "deferred-proxy" },
-          ],
-        },
-        ...agyStdio.slice(1),
-      ];
+      // Local agy / antigravity commands list every tool too: nothing is deferred behind tool_call.
+      const expectedAgyStdio = stdio("Bearer opened-token");
       assert.deepEqual(
         (yield* sessionMcpServers({ source: "local", commandPath: "agy", commandArgs: ["acp"] }))
           .new,
@@ -1774,10 +1738,9 @@ describe("AcpRegistryAdapterV2", () => {
         commandPath: "C:\\tools\\cmdc.exe",
         commandArgs: ["acp"],
       };
-      // Command Code is not Copilot: no deferred tool-exposure header.
       assert.deepEqual(yield* sessionMcpServers(commandCode, { ONICODE_ACP_MCP_HTTP: "1" }), {
-        new: plainHttp("Bearer opened-token"),
-        load: plainHttp("Bearer rotated-token"),
+        new: http("Bearer opened-token"),
+        load: http("Bearer rotated-token"),
       });
       assert.deepEqual(yield* sessionMcpServers(commandCode), {
         new: stdio("Bearer opened-token"),

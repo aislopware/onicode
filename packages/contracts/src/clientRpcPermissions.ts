@@ -21,16 +21,40 @@ import { requiredScopesForServerSettingsUpdate } from "./settings.ts";
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,
+  // Instructions steer every agent here, as the provider setup those who manage agents own.
+  [WS_METHODS.instructionsWrite]: AuthProvidersManageScope,
   // An MCP sign-in stores a credential for the agent, as an account sign-in does.
   [WS_METHODS.providerMcpSignInStart]: AuthProvidersManageScope,
   [WS_METHODS.mcpGatewaySignInStart]: AuthProvidersManageScope,
   [WS_METHODS.mcpGatewaySignInComplete]: AuthProvidersManageScope,
   [WS_METHODS.mcpGatewaySignOut]: AuthProvidersManageScope,
+  // Trusting a repository's server saves a command for every agent in the project to run.
+  [WS_METHODS.toolsRepositoryMcpServerTrust]: AuthProvidersManageScope,
+  // A plugin runs code in every agent session, as an MCP server does.
+  [WS_METHODS.pluginsInspect]: AuthProvidersManageScope,
+  [WS_METHODS.pluginsInstall]: AuthProvidersManageScope,
+  [WS_METHODS.pluginsCheckUpdate]: AuthProvidersManageScope,
+  [WS_METHODS.pluginsApplyUpdate]: AuthProvidersManageScope,
+  [WS_METHODS.pluginsSetEnabled]: AuthProvidersManageScope,
+  [WS_METHODS.pluginsSetConfig]: AuthProvidersManageScope,
+  [WS_METHODS.pluginsUninstall]: AuthProvidersManageScope,
+  [WS_METHODS.pluginsDiscardStaging]: AuthProvidersManageScope,
+  [WS_METHODS.pluginsImportNative]: AuthProvidersManageScope,
+  [WS_METHODS.pluginsRescanNative]: AuthProvidersManageScope,
   [WS_METHODS.providerMcpSignInComplete]: AuthProvidersManageScope,
   [WS_METHODS.previewClose]: AuthPreviewOperateScope,
   // Stopping a server signals its processes, as closing a terminal does.
   [WS_METHODS.previewStopLocalServer]: AuthTerminalOperateScope,
   [WS_METHODS.serverUpdateSettings]: AuthSettingsWriteScope,
+  // Installing a skill changes what every agent on the environment runs, as settings do.
+  [WS_METHODS.skillsSearch]: AuthSettingsWriteScope,
+  [WS_METHODS.skillsPreview]: AuthSettingsWriteScope,
+  [WS_METHODS.skillsInstall]: AuthSettingsWriteScope,
+  [WS_METHODS.skillsCheckUpdate]: AuthSettingsWriteScope,
+  [WS_METHODS.skillsApplyUpdate]: AuthSettingsWriteScope,
+  [WS_METHODS.skillsRemove]: AuthSettingsWriteScope,
+  [WS_METHODS.skillsImport]: AuthSettingsWriteScope,
+  [WS_METHODS.skillsSetEnabled]: AuthSettingsWriteScope,
   [WS_METHODS.serverRunStorageCleanup]: AuthSettingsWriteScope,
   // Restarts the server, as an update does.
   [WS_METHODS.serverReclaimDatabaseSpace]: AuthEnvironmentMaintainScope,
@@ -93,6 +117,15 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.scheduledTasksDelete]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksRunNow]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksRotateWebhookToken]: AuthOrchestrationOperateScope,
+  // Notes steer every later agent, as provider settings do; and consolidation schedules a run.
+  [WS_METHODS.memoryWrite]: AuthProvidersManageScope,
+  [WS_METHODS.memoryDelete]: AuthProvidersManageScope,
+  [WS_METHODS.memoryRestore]: AuthProvidersManageScope,
+  [WS_METHODS.memoryUndo]: AuthProvidersManageScope,
+  [WS_METHODS.memoryPurge]: AuthProvidersManageScope,
+  [WS_METHODS.memoryConfirm]: AuthProvidersManageScope,
+  [WS_METHODS.memoryPromote]: AuthProvidersManageScope,
+  [WS_METHODS.memorySetConsolidation]: AuthProvidersManageScope,
   [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: AuthOrchestrationOperateScope,
   // An answer, a resume and a cancel each decide what a run's agents do next.
   [WS_METHODS.workflowsAnswer]: AuthOrchestrationOperateScope,
@@ -125,6 +158,32 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.threadHandoffAdopt]: AuthOrchestrationOperateScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
+
+const HUB_CARD_REQUEST_PREFIX = "runtime-request:hub-exec:onicode-card:";
+
+/** The runtime request of an Onicode confirmation card, by the card's key. */
+export const hubCardRequestId = (key: string) => `${HUB_CARD_REQUEST_PREFIX}${key}:1`;
+
+// Approving these writes what `providers:manage` guards: instructions and plugins.
+const PROVIDERS_MANAGE_CARD_PREFIXES = ["instructions:", "plugin:"].map(
+  (key) => `${HUB_CARD_REQUEST_PREFIX}${key}`,
+);
+
+/**
+ * A `runtime-request.respond` that approves an instructions or plugin card. The server requires
+ * `providers:manage` for it, as for `instructions.write` and `plugins.install`; declining is free.
+ */
+export function approvesProvidersManageCard(command: unknown): boolean {
+  if (typeof command !== "object" || command === null) return false;
+  const { type, requestId, decision } = command as Readonly<Record<string, unknown>>;
+  return (
+    type === "runtime-request.respond" &&
+    typeof requestId === "string" &&
+    decision !== "decline" &&
+    decision !== "cancel" &&
+    PROVIDERS_MANAGE_CARD_PREFIXES.some((prefix) => requestId.startsWith(prefix))
+  );
+}
 
 const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThreadInput);
 const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);

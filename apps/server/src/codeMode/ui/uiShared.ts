@@ -3,7 +3,6 @@ import { ScriptLocatorExpr, TextMatch } from "@onicode/locator-engine/expression
 import { compileRegex } from "@onicode/locator-engine/text";
 import * as Schema from "effect/Schema";
 
-import type { OpMeta } from "../CodeModeRegistry.ts";
 import type { UiHandleClass, UiHandleMethod } from "../UiSurfaceSpec.ts";
 
 /** A script's text argument: a string, or a RegExp the prelude sent as `{ re, flags }`. */
@@ -73,34 +72,6 @@ export const LOCATOR_ACTION_INPUTS = {
   scrollIntoView: locatorInput(Schema.Tuple([Opt(WaitOptions)])),
   scrollUntilVisible: locatorInput(Schema.Tuple([Opt(ScrollUntilVisibleOptions)])),
 } as const;
-
-/**
- * Each locator action's arguments that carry the script's data into the target (§2.5 sinks): a
- * fill's text, a key, an option's value, a file. Every verb names its own, `[]` for none.
- */
-export const LOCATOR_ACTION_SINK_ARGS = {
-  click: [],
-  dblclick: [],
-  hover: [],
-  fill: [0],
-  pressSequentially: [0],
-  press: [0],
-  check: [],
-  uncheck: [],
-  selectOption: [0],
-  setInputFiles: [0],
-  scrollIntoView: [],
-  scrollUntilVisible: [],
-} as const satisfies Record<keyof typeof LOCATOR_ACTION_INPUTS, ReadonlyArray<number>>;
-
-/** A UI op's taint: a source when its result shows content, a sink when `sinkArgs` carry data. */
-export const uiTaint = (
-  source: boolean,
-  sinkArgs: ReadonlyArray<number | string>,
-): Pick<OpMeta, "taint" | "sinkArgs"> =>
-  sinkArgs.length === 0
-    ? { taint: source ? "source" : "none" }
-    : { taint: source ? "both" : "sink", sinkArgs };
 
 /** Reads look once (spec-ui §1.5): they take no timeout. */
 export const LOCATOR_READ_INPUTS = {
@@ -449,7 +420,7 @@ interface Locator {
   uncheck(options?: { timeout?: number }): Promise<void>;
   /** By value or label. Returns the selected values. */
   selectOption(values: string | RegExp | ReadonlyArray<string | RegExp>, options?: { timeout?: number }): Promise<string[]>;
-  /** Absolute paths, or paths relative to the working directory, readable under this thread's rules. A label targets its input. */
+  /** Absolute paths, or paths relative to the working directory. A label targets its input. */
   setInputFiles(files: string | ReadonlyArray<string>, options?: { timeout?: number }): Promise<void>;
   scrollIntoView(options?: { timeout?: number }): Promise<void>;
   /**

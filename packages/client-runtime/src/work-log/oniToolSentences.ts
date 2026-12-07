@@ -797,6 +797,41 @@ const ONICODE_TOOL_SENTENCES: ReadonlyMap<string, OniToolSentence> = new Map<
     },
   ],
   [
+    "Save\nSaving\nSaved\na memory note",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select({ status }, { inProgress: "Saving a memory note", completed: "Saved a memory note", failed: "Failed to save a memory note", declined: "Declined to save a memory note", stopped: "Stopped saving a memory note", other: "Saving a memory note" })}`,
+    },
+  ],
+  [
+    "Update\nUpdating\nUpdated\na memory note",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select({ status }, { inProgress: "Updating a memory note", completed: "Updated a memory note", failed: "Failed to update a memory note", declined: "Declined to update a memory note", stopped: "Stopped updating a memory note", other: "Updating a memory note" })}`,
+    },
+  ],
+  [
+    "Delete\nDeleting\nDeleted\na memory note",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select({ status }, { inProgress: "Deleting a memory note", completed: "Deleted a memory note", failed: "Failed to delete a memory note", declined: "Declined to delete a memory note", stopped: "Stopped deleting a memory note", other: "Deleting a memory note" })}`,
+    },
+  ],
+  [
+    "Read\nReading\nRead\nmemory notes",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select({ status }, { inProgress: "Reading memory notes", completed: "Read memory notes", failed: "Failed to read memory notes", declined: "Declined to read memory notes", stopped: "Stopped reading memory notes", other: "Reading memory notes" })}`,
+    },
+  ],
+  [
+    "Search\nSearching\nSearched\nmemory",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select({ status }, { inProgress: "Searching memory", completed: "Searched memory", failed: "Failed to search memory", declined: "Declined to search memory", stopped: "Stopped searching memory", other: "Searching memory" })}`,
+    },
+  ],
+  [
     "Read\nReading\nRead\nthemes",
     {
       detail: ({ status }: { status: string }) =>
@@ -871,6 +906,108 @@ const ONICODE_TOOL_SENTENCES: ReadonlyMap<string, OniToolSentence> = new Map<
             declined: "Declined to remove an MCP server",
             stopped: "Stopped removing an MCP server",
             other: "Removing an MCP server",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Read\nReading\nRead\nyour instructions",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Reading your instructions",
+            completed: "Read your instructions",
+            failed: "Failed to read your instructions",
+            declined: "Declined to read your instructions",
+            stopped: "Stopped reading your instructions",
+            other: "Reading your instructions",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Propose\nProposing\nProposed\nan instructions change",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Proposing an instructions change",
+            completed: "Proposed an instructions change",
+            failed: "Failed to propose an instructions change",
+            declined: "Declined to propose an instructions change",
+            stopped: "Stopped proposing an instructions change",
+            other: "Proposing an instructions change",
+          },
+        )}`,
+    },
+  ],
+  [
+    "List\nListing\nListed\nplugins",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Listing plugins",
+            completed: "Listed plugins",
+            failed: "Failed to list plugins",
+            declined: "Declined to list plugins",
+            stopped: "Stopped listing plugins",
+            other: "Listing plugins",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Install\nInstalling\nInstalled\na plugin",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Installing a plugin",
+            completed: "Installed a plugin",
+            failed: "Failed to install a plugin",
+            declined: "Declined to install a plugin",
+            stopped: "Stopped installing a plugin",
+            other: "Installing a plugin",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Update\nUpdating\nUpdated\na plugin",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Updating a plugin",
+            completed: "Updated a plugin",
+            failed: "Failed to update a plugin",
+            declined: "Declined to update a plugin",
+            stopped: "Stopped updating a plugin",
+            other: "Updating a plugin",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Uninstall\nUninstalling\nUninstalled\na plugin",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Uninstalling a plugin",
+            completed: "Uninstalled a plugin",
+            failed: "Failed to uninstall a plugin",
+            declined: "Declined to uninstall a plugin",
+            stopped: "Stopped uninstalling a plugin",
+            other: "Uninstalling a plugin",
           },
         )}`,
     },
@@ -971,6 +1108,176 @@ const ONICODE_TOOL_SENTENCES: ReadonlyMap<string, OniToolSentence> = new Map<
     {
       detail: ({ status }: { status: string }) =>
         msg`${select({ status }, { inProgress: "Running a script", completed: "Ran a script", failed: "Failed to run a script", declined: "Declined to run a script", stopped: "Stopped running a script", other: "Running a script" })}`,
+    },
+  ],
+  [
+    "List\nListing\nListed\nskills",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Listing skills",
+            completed: "Listed skills",
+            failed: "Failed to list skills",
+            declined: "Declined to list skills",
+            stopped: "Stopped listing skills",
+            other: "Listing skills",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Read\nReading\nRead\na skill",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Reading a skill",
+            completed: "Read a skill",
+            failed: "Failed to read a skill",
+            declined: "Declined to read a skill",
+            stopped: "Stopped reading a skill",
+            other: "Reading a skill",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Search\nSearching\nSearched\nskills",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Searching skills",
+            completed: "Searched skills",
+            failed: "Failed to search skills",
+            declined: "Declined to search skills",
+            stopped: "Stopped searching skills",
+            other: "Searching skills",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Install\nInstalling\nInstalled\nskills",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Installing skills",
+            completed: "Installed skills",
+            failed: "Failed to install skills",
+            declined: "Declined to install skills",
+            stopped: "Stopped installing skills",
+            other: "Installing skills",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Update\nUpdating\nUpdated\na skill",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Updating a skill",
+            completed: "Updated a skill",
+            failed: "Failed to update a skill",
+            declined: "Declined to update a skill",
+            stopped: "Stopped updating a skill",
+            other: "Updating a skill",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Delete\nDeleting\nDeleted\na skill",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Deleting a skill",
+            completed: "Deleted a skill",
+            failed: "Failed to delete a skill",
+            declined: "Declined to delete a skill",
+            stopped: "Stopped deleting a skill",
+            other: "Deleting a skill",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Import\nImporting\nImported\na skill",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Importing a skill",
+            completed: "Imported a skill",
+            failed: "Failed to import a skill",
+            declined: "Declined to import a skill",
+            stopped: "Stopped importing a skill",
+            other: "Importing a skill",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Switch\nSwitching\nSwitched\na skill",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Switching a skill",
+            completed: "Switched a skill",
+            failed: "Failed to switch a skill",
+            declined: "Declined to switch a skill",
+            stopped: "Stopped switching a skill",
+            other: "Switching a skill",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Trust\nTrusting\nTrusted\na project MCP server",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Trusting a project MCP server",
+            completed: "Trusted a project MCP server",
+            failed: "Failed to trust a project MCP server",
+            declined: "Declined to trust a project MCP server",
+            stopped: "Stopped trusting a project MCP server",
+            other: "Trusting a project MCP server",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Remove\nRemoving\nRemoved\na trusted project MCP server",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Removing a trusted project MCP server",
+            completed: "Removed a trusted project MCP server",
+            failed: "Failed to remove a trusted project MCP server",
+            declined: "Declined to remove a trusted project MCP server",
+            stopped: "Stopped removing a trusted project MCP server",
+            other: "Removing a trusted project MCP server",
+          },
+        )}`,
     },
   ],
 ]);

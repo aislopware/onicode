@@ -617,12 +617,24 @@ export interface ProviderAdapterV2TurnInput {
   readonly inlineContextLength?: number;
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapterV2RuntimePolicy;
+  /**
+   * The user's standing instructions as one whole block, for native subagents that never see the
+   * prompt it went in. Empty: the user has none. Absent: unchanged since the last turn.
+   */
+  readonly userInstructions?: string;
   readonly appContext?: ReadonlyArray<{
     readonly key: string;
     readonly text: string;
     /** ISO time the note was last set, so a resent note reads as earlier state, not news. */
     readonly updatedAt?: string;
+    /** A change goes as the lines that differ from the copy the thread holds (`appContextToSend`). */
+    readonly lineDelta?: true;
   }>;
+  /**
+   * Run once the provider took a prompt that carried notes from `appContext`, so one-off notes
+   * (an interrupted script's journal) stop. A turn or steer that sent none leaves it unrun.
+   */
+  readonly appContextDelivered?: Effect.Effect<void>;
 }
 
 export type ProviderAdapterV2ResumeTurnInput = Omit<
@@ -653,6 +665,7 @@ export interface ProviderAdapterV2SteerInput {
   readonly modelSelection?: ModelSelection;
   /** The thread's MCP app notes; the adapter sends those the agent has not seen yet. */
   readonly appContext?: ProviderAdapterV2TurnInput["appContext"];
+  readonly appContextDelivered?: ProviderAdapterV2TurnInput["appContextDelivered"];
   /** The app steered this in itself: a task result, a task question or a goal notice. */
   readonly notice?: boolean;
 }
@@ -723,39 +736,6 @@ export interface ProviderAdapterV2EventSubscription {
 export interface ProviderAdapterV2HistoricalContext {
   readonly messages: ReadonlyArray<OrchestrationV2HistoricalMessage>;
   readonly context: string;
-}
-
-export interface ProviderAdapterV2McpTool {
-  readonly name: string;
-  // Apps reject a `hostContext.toolInfo.tool` without one.
-  readonly inputSchema: unknown;
-  readonly _meta?: unknown;
-  readonly annotations?: unknown;
-}
-
-export interface ProviderAdapterV2McpCallToolResult {
-  readonly content: ReadonlyArray<unknown>;
-  readonly structuredContent?: unknown;
-  readonly isError?: boolean;
-  readonly _meta?: unknown;
-}
-
-export interface ProviderAdapterV2McpApps {
-  readonly listTools: (input: {
-    readonly providerThread: OrchestrationV2ProviderThread;
-    readonly server: string;
-  }) => Effect.Effect<ReadonlyArray<ProviderAdapterV2McpTool>, ProviderAdapterV2Error>;
-  readonly callTool: (input: {
-    readonly providerThread: OrchestrationV2ProviderThread;
-    readonly server: string;
-    readonly tool: string;
-    readonly arguments: Record<string, unknown>;
-  }) => Effect.Effect<ProviderAdapterV2McpCallToolResult, ProviderAdapterV2Error>;
-  readonly readResource: (input: {
-    readonly providerThread: OrchestrationV2ProviderThread;
-    readonly server: string;
-    readonly uri: string;
-  }) => Effect.Effect<{ readonly contents: ReadonlyArray<unknown> }, ProviderAdapterV2Error>;
 }
 
 /** Native views over the live session; absent means the provider cannot report them. */
@@ -971,7 +951,6 @@ export interface ProviderAdapterV2SessionRuntime {
     readonly reason?: string;
   }) => Effect.Effect<{ readonly feedbackId: string }, ProviderAdapterV2Error>;
   /** Absent means non-interactive apps with plain tool rows. */
-  readonly mcpApps?: ProviderAdapterV2McpApps;
   readonly contextUsage?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
   }) => Effect.Effect<ProviderContextUsage, ProviderAdapterV2Error>;

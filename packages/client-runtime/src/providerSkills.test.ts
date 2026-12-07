@@ -1,8 +1,10 @@
 import {
   EnvironmentId,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
+  type ThreadToolOverrides,
 } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 import { Atom, AtomRegistry } from "effect/reactivity";
@@ -18,6 +20,7 @@ import {
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
   resolveProvidersForCwd,
+  withoutDisabledSkills,
 } from "./providerSkills.ts";
 
 const provider = {
@@ -84,6 +87,33 @@ describe("getProviderSkillsForSlashMenu", () => {
     ];
 
     expect(getProviderSkillsForSlashMenu(skills, true)).toEqual([enabledSkill]);
+  });
+});
+
+describe("withoutDisabledSkills", () => {
+  it("leaves out skills switched off for the environment, project or thread", () => {
+    const projectId = ProjectId.make("project-a");
+    const skills = ["deploy", "Review", "lint", "triage"].map((name) => ({
+      name,
+      path: `/skills/${name}/SKILL.md`,
+      enabled: true,
+    }));
+    const settings = {
+      disabledSkills: ["review", "lint"],
+      projectSettingsOverrides: { [projectId]: { disabledSkills: { lint: false, triage: true } } },
+    };
+    const names = (toolOverrides?: ThreadToolOverrides) =>
+      withoutDisabledSkills(skills, settings, { projectId, toolOverrides }).map(
+        (skill) => skill.name,
+      );
+    expect(names()).toEqual(["deploy", "lint"]);
+    expect(names({ skills: { triage: true, deploy: false } })).toEqual(["lint", "triage"]);
+    const untouched = withoutDisabledSkills(
+      skills,
+      { disabledSkills: [], projectSettingsOverrides: {} },
+      { projectId: null },
+    );
+    expect(untouched).toBe(skills);
   });
 });
 

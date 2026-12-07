@@ -12,6 +12,9 @@ packages:
 allowBuilds:
   # Platform binaries come from optional dependencies; the script only re-downloads them.
   "@sentry/cli": false
+  # Links the platform binary over bin/bun.exe, an error stub that apps/server's `bun` scripts would
+  # otherwise run. Code mode's tests find the binary in @oven/bun-* either way.
+  bun: true
   # No install script since Electron 44; ensure:electron runs install.js.
   # Keep the key: pnpm fails installs that still record a removed `true`.
   electron: false

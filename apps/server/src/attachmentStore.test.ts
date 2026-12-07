@@ -225,23 +225,43 @@ describe("threadHtmlRenderAttachmentIds", () => {
     ).toEqual([own, kept]);
   });
 
-  it("includes captured MCP App documents from any tool", () => {
+  it("includes captured MCP App documents from any tool, and a script's beside its page", () => {
     const app = createAttachmentId("thread-a", "html")!;
+    const page = createAttachmentId("thread-a", "html")!;
+    const scriptApp = createAttachmentId("thread-a", "html")!;
+    const reference = (attachmentId: string) => ({
+      attachmentId,
+      server: "weather",
+      tool: "get_weather",
+      resourceUri: "ui://weather/dashboard",
+    });
+    const returned = { htmlRender: { attachmentId: page, title: "x", height: 300 } };
     expect(
       threadHtmlRenderAttachmentIds("thread-a", [
         {
           toolName: "weather.get_weather",
+          output: { oniMcpApp: reference(app), result: { content: [] } },
+        },
+        {
+          toolName: "mcp__onicode__run_code",
           output: {
-            oniMcpApp: {
-              attachmentId: app,
-              server: "weather",
-              tool: "get_weather",
-              resourceUri: "ui://weather/dashboard",
+            content: [
+              {
+                type: "text",
+                text: `[ok · 0.10 s · exec-1]\n${JSON.stringify(returned, null, 2)}`,
+              },
+            ],
+            _meta: {
+              "io.onicode/runCode": {
+                ok: true,
+                execId: "exec-1",
+                returned: true,
+                mcpApp: { oniMcpApp: reference(scriptApp) },
+              },
             },
-            result: { content: [] },
           },
         },
       ]),
-    ).toEqual([app]);
+    ).toEqual([app, page, scriptApp]);
   });
 });

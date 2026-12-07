@@ -74,11 +74,13 @@ function withFakeClaudeEnv<A, E, R>(
     imageRejection?: string;
     imageAttemptLog?: string;
     configDirMustBe?: string;
+    entrypointMustBe?: string;
     cwdMustNotBe?: string;
     settingsLog?: string;
     claudeConfig?: Partial<ClaudeSettings>;
     environment?: NodeJS.ProcessEnv;
     routeModelCatalog?: Parameters<typeof makeClaudeTextGeneration>[3];
+    usesApiCredentials?: boolean;
   },
   effectFn: (textGeneration: TextGeneration.TextGeneration["Service"]) => Effect.Effect<A, E, R>,
 ) {
@@ -109,6 +111,7 @@ function withFakeClaudeEnv<A, E, R>(
       ONICODE_FAKE_CLAUDE_CWD_MUST_NOT_BE: input.cwdMustNotBe,
       ONICODE_FAKE_CLAUDE_SETTINGS_LOG: input.settingsLog,
       ONICODE_FAKE_CLAUDE_CONFIG_DIR_MUST_BE: input.configDirMustBe,
+      ONICODE_FAKE_CLAUDE_ENTRYPOINT_MUST_BE: input.entrypointMustBe,
     };
     const environment: NodeJS.ProcessEnv = {
       ...Object.fromEntries(
@@ -127,6 +130,7 @@ function withFakeClaudeEnv<A, E, R>(
       environment,
       Effect.succeed(SYNTHETIC_CLAUDE_MODEL_CATALOG),
       input.routeModelCatalog,
+      Effect.succeed(input.usesApiCredentials === true),
     );
     return yield* effectFn(textGeneration);
   }).pipe(Effect.scoped);
@@ -692,6 +696,26 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
           }),
       );
     }),
+  );
+
+  it.effect("keeps the SDK's entrypoint for a Console login, as turns do", () =>
+    withFakeClaudeEnv(
+      {
+        output: JSON.stringify({ structured_output: { title: "Console login" } }),
+        environment: { CLAUDE_CODE_ENTRYPOINT: "onicode" },
+        usesApiCredentials: true,
+        entrypointMustBe: "",
+      },
+      (textGeneration) =>
+        textGeneration.generateThreadTitle({
+          cwd: process.cwd(),
+          message: "thread title",
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("claudeAgent"),
+            model: SYNTHETIC_CLAUDE_STANDARD_MODEL,
+          },
+        }),
+    ),
   );
 
   it.effect("passes --settings from the instance launch args to Claude text generation", () =>

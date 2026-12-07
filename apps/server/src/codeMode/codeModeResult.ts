@@ -1,11 +1,17 @@
 import {
   type ExecId,
   type ExecJournal,
+  formatRunCodeHeader,
+  oniError,
   type OniError,
+  RUN_CODE_AWAITING_APPROVAL_FLAG,
+  RUN_CODE_META_KEY,
   RunCodeEnvelope,
   type RunCodeImage,
   type ThreadId,
+  waitingOnFlag,
 } from "@onicode/contracts";
+import { graphemeCeil, graphemeFloor } from "@onicode/shared/String";
 import { MAX_TOOL_OUTPUT_IMAGES } from "@onicode/shared/toolOutput";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -13,12 +19,14 @@ import { McpSchema } from "effect/ai";
 
 import type { CodeModeProvider } from "./CodeModeContext.ts";
 import * as CodeModeMedia from "./CodeModeMedia.ts";
+import { RESULT_TEXT_CHARS, type RunOutcome } from "./CodeModeRunner.ts";
 import * as CodeModeSpills from "./CodeModeSpills.ts";
 
-/** Design §5: a larger final text is spilled and the call still succeeds. */
+/** Design §5: a larger final text is cut, its whole kept in a file, and the call still succeeds. */
 const RESULT_TEXT_MAX_BYTES: Readonly<Record<CodeModeProvider, number>> = {
   claude: 32 * 1024,
   antigravity: 8 * 1024,
+  generic: 16 * 1024,
 };
 /** Design §7: agy shows an image inline only up to this size; larger ones are read from disk. */
 const AGY_INLINE_IMAGE_MAX_BYTES = 10_240;
@@ -27,10 +35,21 @@ const CLAUDE_BASE64_MAX_BYTES = 12 * 1024 * 1024;
 const CLAUDE_IMAGE_MAX_EDGE = 2_000;
 const CLAUDE_IMAGE_MAX_TILES = 4_784;
 const CLAUDE_IMAGE_NOTE_TOKENS = 160;
+/** Tier 2: images inline while their raw bytes fit this, the rest by path. */
+const GENERIC_INLINE_IMAGES_MAX_BYTES = 4 * 1024 * 1024;
+/** The newest calls a failed or detached script's text lists. */
+const JOURNAL_ROWS_SHOWN = 5;
+/** What the log, value and error keep of a provider's cap however long the lines after them. */
+const BODY_MIN_BYTES = 2 * 1024;
 
 export type ExecResult =
-  | { readonly _tag: "Returned"; readonly value: unknown; readonly logs: string }
-  | { readonly _tag: "Failed"; readonly error: OniError };
+  | { readonly _tag: "Returned"; readonly outcome: RunOutcome }
+  | {
+      readonly _tag: "Failed";
+      readonly error: OniError;
+      /** Set when the script's process ran: its error then reads with its output and stack. */
+      readonly durationMs?: number | undefined;
+    };
 
 export interface ResultInput {
   readonly threadId: ThreadId;
@@ -39,74 +58,254 @@ export interface ResultInput {
   readonly result: ExecResult;
   readonly images: ReadonlyArray<RunCodeImage>;
   readonly journal?: ExecJournal | undefined;
-  /** 3b: what the exec read and saved, at most 1 KB on the wire. */
-  readonly state?: RunCodeEnvelope["state"] | undefined;
-  readonly packages?: RunCodeEnvelope["packages"] | undefined;
+  readonly memory?: RunCodeEnvelope["memory"] | undefined;
+  readonly mcpApp?: RunCodeEnvelope["mcpApp"] | undefined;
 }
 
 export interface BuiltResult {
   readonly envelope: RunCodeEnvelope;
+  /** The envelope as it goes on the wire, under the result's `_meta`. */
+  readonly encoded: typeof RunCodeEnvelope.Encoded;
   readonly callToolResult: McpSchema.CallToolResult;
   /** Every attached image, `data` set on those sent inline: what the turn item records. */
   readonly images: ReadonlyArray<RunCodeImage>;
+  /** The text was cut to fit; its whole is in the file the cut line names. */
+  readonly cut: boolean;
 }
 
-const encodeEnvelope = Schema.encodeEffect(Schema.fromJsonString(RunCodeEnvelope));
+const encodeEnvelope = Schema.encodeEffect(RunCodeEnvelope);
 const encoder = new TextEncoder();
 const byteLength = (text: string) => encoder.encode(text).byteLength;
 
-const STATE_MAX_BYTES = 1024;
+const valueText = (value: unknown) =>
+  typeof value === "string" ? value : (JSON.stringify(value, null, 2) ?? String(value));
 
-/** Drops names from the end of the longest list until the state fits its 1 KB (§2.2). */
-const boundedState = (
-  state: NonNullable<RunCodeEnvelope["state"]>,
-): NonNullable<RunCodeEnvelope["state"]> => {
-  let hydrated = Object.entries(state.hydrated);
-  let saved = [...state.saved];
-  let notPersisted = Object.entries(state.notPersisted);
-  let conflicts = [...(state.conflicts ?? [])];
-  const assemble = () => ({
-    hydrated: Object.fromEntries(hydrated),
-    saved,
-    notPersisted: Object.fromEntries(notPersisted),
-    ...(conflicts.length === 0 ? {} : { conflicts }),
-    ...(state.failedAt === undefined ? {} : { failedAt: state.failedAt }),
-  });
-  let out = assemble();
-  while (byteLength(JSON.stringify(out)) > STATE_MAX_BYTES) {
-    const longest = Math.max(hydrated.length, saved.length, notPersisted.length, conflicts.length);
-    if (longest === 0) break;
-    if (saved.length === longest) saved = saved.slice(0, -1);
-    else if (hydrated.length === longest) hydrated = hydrated.slice(0, -1);
-    else if (notPersisted.length === longest) notPersisted = notPersisted.slice(0, -1);
-    else conflicts = conflicts.slice(0, -1);
-    out = assemble();
-  }
-  return out;
+const withoutTrailingNewline = (text: string) => (text.endsWith("\n") ? text.slice(0, -1) : text);
+
+const recordOf = (data: unknown): Readonly<Record<string, unknown>> =>
+  typeof data === "object" && data !== null ? (data as Record<string, unknown>) : {};
+
+/** Error data the result text already shows: the log and stack, or the header's exit. */
+const SHOWN_IN_TEXT: ReadonlySet<string> = new Set(["log", "stack", "logTail"]);
+const SHOWN_IN_HEADER: ReadonlySet<string> = new Set(["exitCode", "signal"]);
+const STACK_FRAME = /^\s*at /;
+
+/** How a script ended, for its header. */
+const failedStatus = (error: OniError) => {
+  const data = recordOf(error.data);
+  if (error.reason === "exec_deadline") return "timed out";
+  if (error.reason === "stopped") return "stopped";
+  if (typeof data.exitCode === "number" && data.exitCode !== 0) return `exit ${data.exitCode}`;
+  if (typeof data.signal === "string") return data.signal;
+  return "error";
 };
 
-const resultText = (value: unknown, logs: string) => {
-  const body =
-    value === undefined
-      ? ""
-      : typeof value === "string"
-        ? value
-        : (JSON.stringify(value, null, 2) ?? String(value));
-  if (logs.length === 0) return body;
-  return body.length === 0 ? `Console:\n${logs}` : `${body}\n\nConsole:\n${logs}`;
+/**
+ * A thrown error as Bun printed it; an `OniError` as its code, reason, message, hint and the
+ * data it carries, then the frames of its stack at the script's lines.
+ */
+const errorText = (error: OniError) => {
+  const data = recordOf(error.data);
+  const stack = typeof data.stack === "string" ? withoutTrailingNewline(data.stack) : "";
+  if (error.reason === "script_threw") {
+    if (stack.length > 0) return stack;
+    return `${typeof data.name === "string" ? data.name : "Error"}: ${error.message}`;
+  }
+  const lines = [
+    `OniError ${error.code}${error.reason === undefined ? "" : ` (${error.reason})`}: ${error.message}`,
+  ];
+  if (error.hint !== undefined) lines.push(`hint: ${error.hint}`);
+  const rest = Object.fromEntries(
+    Object.entries(data).filter(
+      ([key, value]) =>
+        !SHOWN_IN_TEXT.has(key) &&
+        !SHOWN_IN_HEADER.has(key) &&
+        !(key === "message" && value === error.message),
+    ),
+  );
+  if (Object.keys(rest).length > 0) {
+    const json = JSON.stringify(rest);
+    if (json !== undefined) lines.push(`data: ${json}`);
+  }
+  lines.push(...stack.split("\n").filter((line) => STACK_FRAME.test(line)));
+  return lines.join("\n");
 };
 
-/** The longest prefix of `text` within `maxBytes` that does not split a UTF-16 pair. */
-const headWithin = (text: string, maxBytes: number) => {
-  let low = 0;
-  let high = text.length;
-  while (low < high) {
-    const mid = Math.ceil((low + high) / 2);
-    if (byteLength(text.slice(0, mid)) <= maxBytes) low = mid;
-    else high = mid - 1;
+/** The runner's cut line in a result text: where it is, and what it stands for in its log. */
+interface LogCut {
+  readonly start: number;
+  readonly end: number;
+  readonly chars: number;
+  readonly lines: number;
+  readonly path: string;
+}
+
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Header, then log, then the rest, with where the log's cut line and the rest start. */
+const assemble = (
+  header: string,
+  log: { readonly text: string; readonly path?: unknown; readonly cut: boolean },
+  rest: string | undefined,
+) => {
+  const logText = withoutTrailingNewline(log.text);
+  let text = header;
+  let logCut: LogCut | undefined;
+  if (logText.length > 0) {
+    const logStart = text.length + 1;
+    text += `\n${logText}`;
+    const path = log.cut && typeof log.path === "string" ? log.path : undefined;
+    const line =
+      path === undefined
+        ? null
+        : new RegExp(
+            `\\n… (\\d+) characters \\((\\d+) lines\\) cut; full output: ${escapeRegExp(path)}(?:\\n|$)`,
+          ).exec(logText);
+    if (path !== undefined && line !== null) {
+      logCut = {
+        start: logStart + line.index,
+        end: logStart + line.index + line[0].length,
+        chars: Number(line[1]),
+        lines: Number(line[2]),
+        path,
+      };
+    }
   }
-  const code = text.charCodeAt(low - 1);
-  return code >= 0xd800 && code <= 0xdbff ? text.slice(0, low - 1) : text.slice(0, low);
+  const restStart = rest === undefined ? text.length : text.length + 1;
+  if (rest !== undefined) text += `\n${rest}`;
+  return { text, cut: log.cut, logCut, restStart };
+};
+
+const CUT_LINE =
+  "The script's top level ended while work it started was still running; that work was stopped. Await it.";
+
+/**
+ * Spec v2 §7: the header, then the script's interleaved stdout and stderr, then its value, or
+ * its error with the stack at the script's own lines. The envelope's error keeps neither the
+ * log nor the stack, which the text already carries.
+ */
+const scriptText = (execId: ExecId, result: ExecResult) => {
+  if (result._tag === "Returned") {
+    const { outcome } = result;
+    const value = outcome.value === undefined ? undefined : valueText(outcome.value);
+    // Before the value: readers find the value at the end, above the note lines.
+    const rest =
+      outcome.cut === true ? [CUT_LINE, ...(value === undefined ? [] : [value])].join("\n") : value;
+    return {
+      ...assemble(
+        formatRunCodeHeader({ status: "ok", durationMs: outcome.durationMs, execId }),
+        outcome.log,
+        rest,
+      ),
+      error: undefined,
+    };
+  }
+  const { error } = result;
+  const data = recordOf(error.data);
+  // The runner adds the run's log (a `RunLog`) to a script error; `logTail` repeats its end.
+  const log = recordOf(data.log);
+  const rest = Object.fromEntries(Object.entries(data).filter(([key]) => !SHOWN_IN_TEXT.has(key)));
+  return {
+    ...assemble(
+      formatRunCodeHeader({ status: failedStatus(error), durationMs: result.durationMs, execId }),
+      {
+        text: typeof log.text === "string" ? log.text : "",
+        path: log.path,
+        cut: log.cut === true,
+      },
+      errorText(error),
+    ),
+    error: oniError(error.code, error.message, {
+      ...(error.reason === undefined ? {} : { reason: error.reason }),
+      ...(error.tool === undefined ? {} : { tool: error.tool }),
+      ...(error.hint === undefined ? {} : { hint: error.hint }),
+      ...(Object.keys(rest).length === 0 ? {} : { data: rest }),
+    }),
+  };
+};
+
+const journalLines = (journal: ExecJournal | undefined, label: string) => {
+  const rows = journal?.rows.slice(-JOURNAL_ROWS_SHOWN) ?? [];
+  return rows.length === 0
+    ? []
+    : [
+        `${label} (seq op outcome time):`,
+        ...rows.map((row) => `${row.seq} ${row.op} ${row.outcome} ${row.ms}ms`),
+      ];
+};
+
+/** Short lines after the result, each only when it has something to say. */
+const trailerLines = (input: ResultInput, failure: OniError | undefined) => {
+  const lines: Array<string> = [];
+  const data = recordOf(failure?.data);
+  if (typeof data.spilled === "string" && failure?.message.includes(data.spilled) !== true) {
+    const format = typeof data.format === "string" ? ` (${data.format})` : "";
+    lines.push(`Spilled reply${format}: ${data.spilled}`);
+  }
+  if (input.images.length > 0) {
+    lines.push(`Images: ${input.images.map((image) => image.name).join(", ")}`);
+  }
+  const memory = input.memory ?? [];
+  if (memory.length > 0) {
+    // The scope as the memory ops take it back, not the internal id Undo needs.
+    const scope = (id: string) => (id === "global" ? "global" : "project");
+    lines.push(
+      `Memory saved: ${memory.map((note) => `${note.name} (${scope(note.scope)})`).join(", ")}`,
+    );
+  }
+  if (failure !== undefined) lines.push(...journalLines(input.journal, "Last Onicode calls"));
+  return lines;
+};
+
+const newlines = (text: string) => text.split("\n").length - 1;
+
+/**
+ * Head and tail on line boundaries within `maxChars` and `maxBytes`, joined by the line that
+ * says what was cut and where the whole is. `inner`, an earlier cut line, always falls in what is
+ * cut, so the text shows one; with its counts, the new line counts what it stood for too.
+ */
+export const cutText = (
+  text: string,
+  maxChars: number,
+  maxBytes: number,
+  fullPath: string,
+  inner?: {
+    readonly start: number;
+    readonly end: number;
+    readonly chars?: number | undefined;
+    readonly lines?: number | undefined;
+  },
+) => {
+  const headMax = inner?.start ?? text.length;
+  const tailMin = inner?.end ?? 0;
+  let budget = maxChars;
+  for (;;) {
+    const half = Math.floor(budget / 2);
+    const headEnd = text.lastIndexOf("\n", Math.min(half, headMax));
+    const tailStart = text.indexOf("\n", Math.max(text.length - half, tailMin - 1));
+    const head = text.slice(
+      0,
+      headEnd > 0 ? headEnd : graphemeFloor(text, Math.min(half, headMax)),
+    );
+    const tail = text.slice(
+      tailStart > 0
+        ? tailStart + 1
+        : graphemeCeil(text, Math.max(text.length - half, tailMin, head.length)),
+    );
+    const middle = text.slice(head.length, text.length - tail.length);
+    let chars = middle.length;
+    let lines = newlines(middle);
+    if (inner?.chars !== undefined && inner.lines !== undefined) {
+      const replaced = text.slice(inner.start, inner.end);
+      chars += inner.chars - replaced.length;
+      lines += inner.lines - newlines(replaced);
+    }
+    const cut = `${head}\n… ${chars} characters (${lines} lines) cut; full output: ${fullPath}\n${tail}`;
+    if (byteLength(cut) <= maxBytes || budget < 64) {
+      return { text: cut, tailStart: text.length - tail.length };
+    }
+    budget = Math.floor(budget * 0.75);
+  }
 };
 
 /** Claude Code's cost for one image after its own resize, plus its note. */
@@ -118,78 +317,172 @@ const claudeImageTokens = (width: number, height: number) => {
 
 const base64Length = (bytes: number) => Math.ceil(bytes / 3) * 4;
 
-/** §3.11: text then images, never `structuredContent`, always `isError: false`. */
+/**
+ * §3.11: the model reads the text blocks and images; the envelope rides in `_meta`, never in
+ * `structuredContent`, and the result is always `isError: false`.
+ */
+const toolResult = Effect.fnUntraced(function* (
+  envelope: RunCodeEnvelope,
+  content: ReadonlyArray<McpSchema.ContentBlock>,
+) {
+  const encoded: typeof RunCodeEnvelope.Encoded = yield* encodeEnvelope(envelope).pipe(
+    Effect.orElseSucceed(() => ({
+      ok: envelope.ok,
+      execId: envelope.execId,
+      ...(envelope.text === undefined ? {} : { text: envelope.text }),
+    })),
+  );
+  return {
+    encoded,
+    callToolResult: new McpSchema.CallToolResult({
+      isError: false,
+      content,
+      _meta: { [RUN_CODE_META_KEY]: encoded },
+    }),
+  };
+});
+
+const AWAITING_APPROVAL_LINE =
+  "The script has not started: it is waiting for the user to approve it. Its result, or the decline, arrives as a new message.";
+const DETACHED_LINE =
+  "The script runs on in the background. Its result arrives as a new message when it ends: end your turn now rather than waiting on it.";
+
+/**
+ * The answer to a call whose script runs on: launched in the background, or detached from the
+ * call. A detach lists the calls so far, as the log is not read until the script ends.
+ */
+export const buildAnsweredResult = Effect.fn("CodeMode.buildAnsweredResult")(function* (
+  answered: RunCodeEnvelope,
+) {
+  const header = formatRunCodeHeader({
+    status: answered.status ?? "running",
+    execId: answered.execId,
+    flags:
+      answered.status === undefined
+        ? [
+            "detached",
+            ...(answered.waitingOn === undefined ? [] : [waitingOnFlag(answered.waitingOn)]),
+            ...(answered.awaitingApproval === true ? [RUN_CODE_AWAITING_APPROVAL_FLAG] : []),
+          ]
+        : [
+            "background",
+            ...(answered.awaitingApproval === true ? [RUN_CODE_AWAITING_APPROVAL_FLAG] : []),
+          ],
+  });
+  const text = [
+    header,
+    ...(answered.awaitingApproval === true
+      ? [AWAITING_APPROVAL_LINE]
+      : answered.status === undefined
+        ? [DETACHED_LINE]
+        : []),
+    ...journalLines(answered.journal, "Onicode calls so far"),
+  ].join("\n");
+  const envelope: RunCodeEnvelope = { ...answered, text };
+  return { envelope, ...(yield* toolResult(envelope, [{ type: "text", text }])) };
+});
+
 export const buildRunCodeResult = Effect.fn("CodeMode.buildResult")(function* (input: ResultInput) {
   const spills = yield* CodeModeSpills.CodeModeSpills;
   const media = yield* CodeModeMedia.CodeModeMedia;
-  const maxBytes = RESULT_TEXT_MAX_BYTES[input.provider];
 
-  let envelope: RunCodeEnvelope;
-  if (input.result._tag === "Returned") {
-    const { value, logs } = input.result;
-    const text = resultText(value, logs);
-    const bytes = byteLength(text);
-    if (bytes <= maxBytes) {
-      envelope = {
-        ok: true,
-        execId: input.execId,
-        ...(text.length === 0 ? {} : { text }),
-      };
+  const script = scriptText(input.execId, input.result);
+  const failure = script.error;
+  const trailer = trailerLines(input, failure).join("\n");
+  const maxBytes = Math.max(
+    BODY_MIN_BYTES,
+    RESULT_TEXT_MAX_BYTES[input.provider] - (trailer.length === 0 ? 0 : byteLength(trailer) + 1),
+  );
+  let body = script.text;
+  // The runner already cuts a long log to its head and tail.
+  let cut = script.cut;
+  if (body.length > RESULT_TEXT_CHARS || byteLength(body) > maxBytes) {
+    // Cut once more around the runner's cut, which then names the whole log; while the value or
+    // stack after the log stays whole, that log is the full output.
+    const { logCut, restStart } = script;
+    const merged =
+      logCut === undefined
+        ? undefined
+        : cutText(body, RESULT_TEXT_CHARS, maxBytes, logCut.path, logCut);
+    if (merged !== undefined && merged.tailStart <= restStart) {
+      body = merged.text;
+      cut = true;
     } else {
-      const spilled = yield* spills
-        .spill(
-          { threadId: input.threadId, execId: input.execId },
-          value === undefined ? text : logs.length === 0 ? value : { value, console: logs },
-        )
-        .pipe(Effect.result);
-      if (spilled._tag === "Failure") {
-        envelope = { ok: false, execId: input.execId, error: spilled.failure };
-      } else {
-        const note = `\n… ${bytes} bytes in all; the whole result is in ${spilled.success.path}`;
-        envelope = {
-          ok: true,
-          execId: input.execId,
-          text: `${headWithin(text, Math.max(0, maxBytes - byteLength(note)))}${note}`,
-          spilled: spilled.success,
-        };
-      }
+      const fullPath = yield* spills
+        .writeText({ threadId: input.threadId, execId: input.execId }, body)
+        .pipe(Effect.option);
+      body = cutText(
+        body,
+        RESULT_TEXT_CHARS,
+        maxBytes,
+        fullPath._tag === "Some" ? fullPath.value : "(not saved)",
+        logCut === undefined ? undefined : { start: logCut.start, end: logCut.end },
+      ).text;
+      cut ||= fullPath._tag === "Some";
     }
-  } else {
-    envelope = { ok: false, execId: input.execId, error: input.result.error };
+  }
+  const text = trailer.length === 0 ? body : `${body}\n${trailer}`;
+  let envelope: RunCodeEnvelope = {
+    ok: failure === undefined,
+    execId: input.execId,
+    text,
+    ...(failure === undefined ? {} : { error: failure }),
+  };
+  if (input.result._tag === "Returned" && input.result.outcome.value !== undefined) {
+    envelope = { ...envelope, returned: true };
   }
   if (input.journal !== undefined) envelope = { ...envelope, journal: input.journal };
-  if (input.state !== undefined) envelope = { ...envelope, state: boundedState(input.state) };
-  if (input.packages !== undefined && input.packages.length > 0) {
-    envelope = { ...envelope, packages: input.packages };
+  if (input.memory !== undefined && input.memory.length > 0) {
+    envelope = { ...envelope, memory: input.memory };
   }
   if (input.images.length > 0) envelope = { ...envelope, images: input.images };
+  if (input.mcpApp !== undefined) envelope = { ...envelope, mcpApp: input.mcpApp };
 
-  const envelopeText = yield* encodeEnvelope(envelope).pipe(
-    Effect.orElseSucceed(() => `{"ok":${envelope.ok},"execId":"${envelope.execId}"}`),
-  );
   const inline: Array<{ readonly image: RunCodeImage; readonly bytes: Uint8Array }> = [];
   const offWire: Array<{ readonly image: RunCodeImage; readonly path: string }> = [];
   if (input.provider === "claude") {
-    let tokens = Math.ceil(envelopeText.length / 3.5);
+    let tokens = Math.ceil(text.length / 3.5);
     let base64 = 0;
+    // An image past a cap goes by path, and a smaller one after it may still fit.
     for (const image of input.images) {
-      if (inline.length >= MAX_TOOL_OUTPUT_IMAGES) break;
-      const bytes = yield* media.attachedBytes(image).pipe(Effect.option);
-      if (bytes._tag === "None") continue;
-      const size = CodeModeMedia.imageDimensions(bytes.value);
+      const bytes =
+        inline.length < MAX_TOOL_OUTPUT_IMAGES
+          ? yield* media.attachedBytes(image).pipe(Effect.option)
+          : undefined;
+      const size = bytes?._tag === "Some" ? CodeModeMedia.imageDimensions(bytes.value) : undefined;
       const cost =
         size === undefined ? CLAUDE_IMAGE_MAX_TILES : claudeImageTokens(size.width, size.height);
-      const encoded = base64Length(bytes.value.byteLength);
-      if (tokens + cost > CLAUDE_RESULT_TOKENS || base64 + encoded >= CLAUDE_BASE64_MAX_BYTES)
-        break;
+      const encoded = bytes?._tag === "Some" ? base64Length(bytes.value.byteLength) : 0;
+      if (
+        bytes?._tag !== "Some" ||
+        tokens + cost > CLAUDE_RESULT_TOKENS ||
+        base64 + encoded >= CLAUDE_BASE64_MAX_BYTES
+      ) {
+        offWire.push({ image, path: media.attachedPath(image) });
+        continue;
+      }
       tokens += cost;
       base64 += encoded;
       inline.push({ image, bytes: bytes.value });
     }
+  } else if (input.provider === "generic") {
+    let total = 0;
+    for (const image of input.images) {
+      const fits =
+        inline.length < MAX_TOOL_OUTPUT_IMAGES &&
+        total + image.sizeBytes <= GENERIC_INLINE_IMAGES_MAX_BYTES;
+      const bytes = fits ? yield* media.attachedBytes(image).pipe(Effect.option) : undefined;
+      if (bytes !== undefined && bytes._tag === "Some") {
+        total += bytes.value.byteLength;
+        inline.push({ image, bytes: bytes.value });
+      } else {
+        offWire.push({ image, path: media.attachedPath(image) });
+      }
+    }
   } else {
     for (const image of input.images) {
       const bytes =
-        image.sizeBytes <= AGY_INLINE_IMAGE_MAX_BYTES
+        inline.length < MAX_TOOL_OUTPUT_IMAGES && image.sizeBytes <= AGY_INLINE_IMAGE_MAX_BYTES
           ? yield* media.attachedBytes(image).pipe(Effect.option)
           : undefined;
       if (bytes !== undefined && bytes._tag === "Some") inline.push({ image, bytes: bytes.value });
@@ -197,12 +490,14 @@ export const buildRunCodeResult = Effect.fn("CodeMode.buildResult")(function* (i
     }
   }
 
-  const content: Array<McpSchema.ContentBlock> = [{ type: "text", text: envelopeText }];
+  const content: Array<McpSchema.ContentBlock> = [{ type: "text", text }];
   if (offWire.length > 0) {
     content.push({
       type: "text",
       text: [
-        "Images too large to show here; read each with read_file:",
+        input.provider === "antigravity"
+          ? "Images too large to show here; read each with read_file:"
+          : "Images too large to show here; open each file:",
         ...offWire.map((entry) => `- ${entry.path}`),
       ].join("\n"),
     });
@@ -213,7 +508,8 @@ export const buildRunCodeResult = Effect.fn("CodeMode.buildResult")(function* (i
   const inlined = new Map(inline.map((entry) => [entry.image.attachmentId, entry.bytes]));
   return {
     envelope,
-    callToolResult: new McpSchema.CallToolResult({ isError: false, content }),
+    cut,
+    ...(yield* toolResult(envelope, content)),
     images: input.images.map((image) => {
       const bytes = inlined.get(image.attachmentId);
       return bytes === undefined

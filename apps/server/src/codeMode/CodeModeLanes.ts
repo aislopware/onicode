@@ -9,17 +9,12 @@ import type { ExecContext } from "./CodeModeContext.ts";
 export type LaneKey =
   | "builtins"
   | "waits"
-  | "fds"
-  | "fetches"
   | `browser:${ThreadId}:${string}`
   | `device:${string}:${string}`
   | "desktop-focus";
 
-/**
- * Per exec: `Promise.all` over waits never serialises behind another exec's permits. Fetches
- * hold up to 12 MiB of body each on the host, so few run at once.
- */
-const EXEC_LANE_PERMITS = { builtins: 12, waits: 32, fds: 32, fetches: 4 } as const;
+/** Per exec: `Promise.all` over waits never serialises behind another exec's permits. */
+const EXEC_LANE_PERMITS = { builtins: 12, waits: 32 } as const;
 
 const isExecLane = (key: LaneKey): key is keyof typeof EXEC_LANE_PERMITS =>
   key in EXEC_LANE_PERMITS;
@@ -38,17 +33,28 @@ export class CodeModeLanes extends Context.Service<
 const make = Effect.sync(() => {
   // Keyed by the exec's context object, so an ended exec's lanes go with it.
   const execLanes = new WeakMap<ExecContext, Map<string, Semaphore.Semaphore>>();
-  // Surface lanes are server-wide, one permit each, owned by the UI adapter that takes them.
-  const surfaceLanes = new Map<string, Semaphore.Semaphore>();
-  const laneFor = (ctx: ExecContext, key: LaneKey) => {
-    if (!isExecLane(key)) {
-      let lane = surfaceLanes.get(key);
-      if (lane === undefined) {
-        lane = Semaphore.makeUnsafe(1);
-        surfaceLanes.set(key, lane);
-      }
-      return lane;
-    }
+  // Surface lanes are server-wide, one permit each, owned by the UI adapter that takes them. A
+  // lane lives while a call holds or waits on it, so closed tabs and gone devices leave none.
+  const surfaceLanes = new Map<string, { readonly lane: Semaphore.Semaphore; users: number }>();
+  const withSurfaceLane = <A, E, R>(key: string, effect: Effect.Effect<A, E, R>) =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        let held = surfaceLanes.get(key);
+        if (held === undefined) {
+          held = { lane: Semaphore.makeUnsafe(1), users: 0 };
+          surfaceLanes.set(key, held);
+        }
+        held.users += 1;
+        return held;
+      }),
+      (held) => held.lane.withPermits(1)(effect),
+      (held) =>
+        Effect.sync(() => {
+          held.users -= 1;
+          if (held.users === 0) surfaceLanes.delete(key);
+        }),
+    );
+  const execLaneFor = (ctx: ExecContext, key: keyof typeof EXEC_LANE_PERMITS) => {
     let lanes = execLanes.get(ctx);
     if (lanes === undefined) {
       lanes = new Map();
@@ -67,7 +73,9 @@ const make = Effect.sync(() => {
       key: LaneKey,
       effect: Effect.Effect<A, E, R>,
     ) {
-      return yield* laneFor(ctx, key).withPermits(1)(effect);
+      return yield* isExecLane(key)
+        ? execLaneFor(ctx, key).withPermits(1)(effect)
+        : withSurfaceLane(key, effect);
     }),
   });
 });

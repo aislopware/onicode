@@ -5,7 +5,7 @@ import * as NodeOS from "node:os";
 import * as NodeModule from "node:module";
 import * as NodeVM from "node:vm";
 import { assert, describe, it } from "@effect/vitest";
-import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@onicode/provider-core/server/runtimeInstructions";
+import { CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS } from "@onicode/provider-core/server/runtimeInstructions";
 
 import { PI_ONI_MCP_EXTENSION_SOURCE, PI_ONI_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
@@ -100,8 +100,8 @@ describe("Pi orchestration prompt section", () => {
       const result = await hook(event, { ui: { notify: assert.fail } });
       assert.isDefined(result);
       assert.isTrue(result!.systemPrompt.startsWith(`${event.systemPrompt}\n\n`));
-      assert.include(result!.systemPrompt, "orchestrator_capabilities");
-      assert.include(result!.systemPrompt, PULL_REQUEST_LINKING_INSTRUCTIONS);
+      assert.include(result!.systemPrompt, "run_code");
+      assert.include(result!.systemPrompt, CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS);
     }
   });
 
@@ -113,8 +113,8 @@ describe("Pi orchestration prompt section", () => {
       { ui: { notify: assert.fail } },
     );
     assert.isUndefined(result);
-    assert.include(sections.oni_code_orchestration, "orchestrator_capabilities");
-    assert.include(sections.oni_code_orchestration, PULL_REQUEST_LINKING_INSTRUCTIONS);
+    assert.include(sections.oni_code_orchestration, "run_code");
+    assert.include(sections.oni_code_orchestration, CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS);
   });
 });
 
@@ -244,32 +244,29 @@ describe("Pi MCP tool exposure", () => {
     ui: { notify: () => undefined },
   };
 
-  it("keeps orchestration direct and optional bridge tools discoverable on modern Pi", async () => {
+  it("keeps run_code direct and optional bridge tools discoverable on modern Pi", async () => {
     const computer = { command: "cua-driver", args: ["mcp"], env: { CUA: "1" } };
-    const browser = { command: "obu", args: ["mcp"], env: {} };
     const bridge = await loadMcpBridge({
       modern: true,
       toolSearchAvailable: true,
-      stdioServers: { computer, browser },
+      stdioServers: { computer },
     });
     await bridge.handlers.get("session_start")!({ systemPrompt: "" }, discoveryContext);
     const start = bridge.handlers.get("before_agent_start");
     assert.isDefined(start);
     const prompt = await start!({ systemPrompt: "Pi system prompt" }, discoveryContext);
-    assert.include(prompt?.systemPrompt ?? "", "orchestrator_capabilities");
-    assert.deepEqual(bridge.servers, [
-      { name: "computer", config: computer },
-      { name: "browser", config: browser },
-    ]);
-    assert.equal(bridge.tools.length, 4);
+    assert.include(prompt?.systemPrompt ?? "", "run_code");
+    assert.deepEqual(bridge.servers, [{ name: "computer", config: computer }]);
+    assert.equal(bridge.tools.length, 5);
     assert.deepEqual(bridge.getActiveTools(), ["read", "tool_search"]);
     assert.deepEqual(
       bridge.tools.map((tool) => [tool.name, tool.exposure]),
       [
-        ["mcp__onicode__orchestrator_capabilities", "direct"],
-        ["mcp__onicode__delegate_task", "direct"],
-        ["mcp__onicode__task_status", "direct"],
+        ["mcp__onicode__orchestrator_capabilities", "deferred"],
+        ["mcp__onicode__delegate_task", "deferred"],
+        ["mcp__onicode__task_status", "deferred"],
         ["mcp__onicode__preview_snapshot", "deferred"],
+        ["mcp__onicode__run_code", "direct"],
       ],
     );
     const result = await bridge.tools
@@ -297,6 +294,7 @@ describe("Pi MCP tool exposure", () => {
       "tool_search",
       "mcp__onicode__orchestrator_capabilities",
       "mcp__onicode__preview_snapshot",
+      "mcp__onicode__run_code",
     ]);
     await bridge.handlers.get("model_select")!(event, discoveryContext);
     assert.equal(
@@ -318,7 +316,7 @@ describe("Pi MCP tool exposure", () => {
         const start = bridge.handlers.get("session_start");
         await start!({ systemPrompt: "Pi system prompt" }, discoveryContext);
       }
-      assert.equal(bridge.tools.length, 4);
+      assert.equal(bridge.tools.length, 5);
       assert.isTrue(
         bridge.tools.every((tool) => tool.exposure === undefined || tool.exposure === "direct"),
       );
@@ -432,10 +430,7 @@ describe("Pi tool discovery permissions", () => {
       const bridge = await loadMcpBridge({
         modern: true,
         runtimeMode,
-        stdioServers: {
-          computer: { command: "cua-driver", args: ["mcp"], env: {} },
-          browser: { command: "obu", args: ["mcp"], env: {} },
-        },
+        stdioServers: { computer: { command: "cua-driver", args: ["mcp"], env: {} } },
       });
       const hook = bridge.handlers.get("tool_call") as unknown as (
         event: { toolName: string; input: unknown },
@@ -453,8 +448,9 @@ describe("Pi tool discovery permissions", () => {
       assert.isUndefined(
         await hook({ toolName: "mcp__onicode__orchestrator_capabilities", input: {} }, ctx),
       );
+      // Onicode asks on its own card for a script that needs it.
+      assert.isUndefined(await hook({ toolName: "mcp__onicode__run_code", input: {} }, ctx));
       assert.isUndefined(await hook({ toolName: "mcp__computer__click", input: {} }, ctx));
-      assert.isUndefined(await hook({ toolName: "mcp__browser__navigate", input: {} }, ctx));
       assert.equal(
         (await hook({ toolName: "mcp__onicode__delegate_task", input: {} }, ctx))?.block,
         true,
@@ -474,7 +470,11 @@ describe("Pi tool discovery permissions", () => {
         (await hook({ toolName: "mcp__other__orchestrator_capabilities", input: {} }, ctx))?.block,
         true,
       );
-      assert.equal(confirmations.length, 4);
+      assert.equal(
+        (await hook({ toolName: "mcp__onicode__run_code", input: {} }, ctx))?.block,
+        true,
+      );
+      assert.equal(confirmations.length, 5);
     },
   );
 

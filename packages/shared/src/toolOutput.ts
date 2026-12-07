@@ -1,7 +1,12 @@
 import {
   isProviderSendTurnSupportedImageMimeType,
+  parseRunCodeHeader,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+  RUN_CODE_META_KEY,
+  RUN_CODE_NOTE_LINE,
   RUN_CODE_TOOL_NAME,
+  runCodeEnvelopeFromText,
+  type RunCodeImage,
 } from "@onicode/contracts";
 import * as Predicate from "effect/Predicate";
 
@@ -23,7 +28,7 @@ export const SEND_TO_USER_TOOL_NAME = "send_to_user";
 export const SEND_TO_USER_MAX_LENGTH = 4_000;
 
 const MAX_PARSED_BYTES = 16_384;
-// A run_code envelope carries up to 32 KB of result text, escaped once more inside the envelope.
+// A run_code result carries up to 32 KB of text; an older one escaped it in a JSON envelope.
 const RUN_CODE_PARSED_BYTES = 64 * 1024;
 const MAX_METADATA_BYTES = 8_192;
 const MAX_ID_LENGTH = 256;
@@ -54,7 +59,11 @@ interface CompactToolOutput {
   messageId?: string;
   taskId?: string;
   scheduledTaskId?: string;
-  status?: "rolled_back";
+  status?: "rolled_back" | "declined" | "unchanged";
+  /** A plugin tool's plugin, a confirmed skill install's slugs, an applied skill update. */
+  plugin?: { id: string };
+  installed?: string[];
+  applied?: true;
   htmlRender?: HtmlRenderReference;
   [MCP_APP_OUTPUT_KEY]?: McpAppReference;
   thread?: { threadId: string; title?: string; link?: string };
@@ -66,7 +75,19 @@ interface CompactToolOutput {
   guides?: Array<{ outcome: "started" | "running" | "failed" }>;
   checks?: Array<{ rerun: boolean }>;
   sentMessage?: string;
+  memory?: MemorySaved[];
 }
+
+/** A memory note a save or update wrote, which its transcript row can undo. */
+export interface MemorySaved {
+  readonly scope: string;
+  readonly name: string;
+  readonly revisionId?: string;
+  /** The note as the save left it; Undo refuses once it changed. */
+  readonly updatedAt?: string;
+}
+
+const MEMORY_SAVE_TOOLS = new Set(["oni_memory_save", "oni_memory_update"]);
 
 // The marker follows a short timestamp and exit-status header; a longer remainder fails the
 // string budget by length before it is encoded.
@@ -132,9 +153,95 @@ function readResult(value: unknown, budget: ResultReadBudget, depth = 0): Result
   return { data: value, failed };
 }
 
+// `[ok · 1.25 s]`: the first line of a script's result text in the first Bun builds, which still
+// wrapped it in a JSON envelope; the header since then also names the exec.
+const RUN_CODE_STATUS_LINE = /^\[[^\]\n]{1,64} · \d+(?:\.\d+)? s\](?:\n|$)/;
+
 /**
- * A `run_code` envelope carries the script's return value as JSON in `text`, so the readers find a
- * returned tool result's fields there; `ok: false` is the script's failure.
+ * The JSON a script returned, out of its result text. That text is a header, the script's
+ * output, its value pretty-printed, then only note lines such as `Images: …`. Pretty-printed,
+ * an object or array opens alone on an unindented line and closes on one, or is `{}` or `[]`.
+ * Older results held only the value's JSON.
+ */
+function runCodeValueText(text: string): string {
+  if (parseRunCodeHeader(text) === undefined && !RUN_CODE_STATUS_LINE.test(text)) return text;
+  const lineEnd = text.indexOf("\n");
+  const lines = lineEnd === -1 ? [] : text.slice(lineEnd + 1).split("\n");
+  let last = lines.length - 1;
+  while (last >= 0 && RUN_CODE_NOTE_LINE.test(lines[last]!)) last--;
+  const close = lines[last];
+  if (close === "{}" || close === "[]") return close;
+  const open = close === "}" ? "{" : close === "]" ? "[" : undefined;
+  const start = open === undefined ? -1 : lines.lastIndexOf(open, last);
+  return start === -1 ? "" : lines.slice(start, last + 1).join("\n");
+}
+
+const isRunCodeEnvelope = (
+  value: unknown,
+): value is Record<PropertyKey, unknown> & { readonly ok: boolean; readonly execId: string } =>
+  Predicate.isObject(value) && typeof value.ok === "boolean" && typeof value.execId === "string";
+
+/** The first text a result shows: itself, its first text block, or its content's. */
+function firstText(value: unknown, depth = 0): string | undefined {
+  if (depth > MAX_ENVELOPE_DEPTH) return undefined;
+  if (typeof value === "string") return value;
+  if (Array.isArray(value)) {
+    for (const block of value.slice(0, MAX_CONTENT_BLOCKS)) {
+      const text = firstText(block, depth + 1);
+      if (text !== undefined) return text;
+    }
+    return undefined;
+  }
+  if (!Predicate.isObject(value)) return undefined;
+  if (value.type === "text") return typeof value.text === "string" ? value.text : undefined;
+  return value.type === "content" || (value.type === undefined && "content" in value)
+    ? firstText(value.content, depth + 1)
+    : undefined;
+}
+
+/**
+ * A `run_code` result's envelope and text: the envelope under `_meta`, an older result's JSON
+ * envelope (`parsed`), or, where a provider kept neither, what the text's header says.
+ */
+function runCodeResultOf(value: unknown, parsed?: Record<PropertyKey, unknown>) {
+  const meta =
+    Predicate.isObject(value) && Predicate.isObject(value._meta)
+      ? value._meta[RUN_CODE_META_KEY]
+      : undefined;
+  if (isRunCodeEnvelope(meta)) {
+    return {
+      envelope: meta,
+      text: typeof meta.text === "string" ? meta.text : firstText(value),
+      returned: meta.returned === true,
+    };
+  }
+  if (isRunCodeEnvelope(parsed)) {
+    return {
+      envelope: parsed,
+      text: typeof parsed.text === "string" ? parsed.text : undefined,
+      returned: undefined,
+    };
+  }
+  const text = firstText(value);
+  const envelope = text === undefined ? undefined : runCodeEnvelopeFromText(text);
+  return envelope === undefined
+    ? undefined
+    : { envelope: { ...envelope }, text, returned: undefined };
+}
+
+const runCodeMcpAppOf = (envelope: Record<PropertyKey, unknown> | undefined) => {
+  const call = envelope?.mcpApp;
+  return Predicate.isObject(call) ? call : undefined;
+};
+
+/** The envelope of a `run_code` result or turn item, by `_meta` or by its text's header. */
+export function readRunCodeEnvelope(value: unknown): Record<PropertyKey, unknown> | undefined {
+  return runCodeResultOf(value)?.envelope;
+}
+
+/**
+ * A `run_code` result's envelope carries the script's return value in its text, so the readers
+ * find a returned tool result's fields there; `ok: false` is the script's failure.
  */
 function readToolResult(value: unknown, toolName: string | null | undefined, maxBytes: number) {
   const runsCode = resolveOniMcpToolId(toolName) === RUN_CODE_TOOL_NAME;
@@ -144,12 +251,117 @@ function readToolResult(value: unknown, toolName: string | null | undefined, max
     exceeded: false,
   };
   const result = readResult(value, budget);
-  if (!runsCode || budget.exceeded || result.data === undefined) return { result, budget };
-  const failed = result.failed || result.data.ok === false;
-  const text = result.data.text;
-  const returned =
-    typeof text === "string" && !failed ? readResult(text, budget, 1).data : undefined;
-  return { result: { ...(returned === undefined ? {} : { data: returned }), failed }, budget };
+  if (!runsCode) return { result, budget };
+  // An oversized text still leaves the `_meta` envelope, which says what the script saved.
+  const found = runCodeResultOf(value, budget.exceeded ? undefined : result.data);
+  if (found === undefined) return { result, budget };
+  const failed = result.failed || found.envelope.ok === false;
+  const { text } = found;
+  // The value is a slice of the text the read above already counted.
+  const valueBudget: ResultReadBudget = {
+    remainingBytes: RUN_CODE_PARSED_BYTES,
+    remainingNodes: MAX_ENVELOPE_NODES,
+    exceeded: budget.exceeded || (text !== undefined && text.length > RUN_CODE_PARSED_BYTES),
+  };
+  // `_meta` says whether the script returned; a text-only result's last JSON block is a guess.
+  const valueText =
+    text !== undefined && !failed && !valueBudget.exceeded && found.returned !== false
+      ? runCodeValueText(text)
+      : "";
+  const returned = valueText === "" ? undefined : readResult(valueText, valueBudget, 1).data;
+  return {
+    result: { ...(returned === undefined ? {} : { data: returned }), failed },
+    budget: valueBudget,
+    envelope: found.envelope,
+  };
+}
+
+/**
+ * A `run_code` turn item's output: the provider's report with its image blocks replaced by
+ * every image the script attached, and the envelope under `_meta` for the readers above.
+ */
+export function runCodeItemOutput(
+  output: unknown,
+  envelope: {
+    readonly ok: boolean;
+    readonly images?: ReadonlyArray<RunCodeImage> | undefined;
+    readonly [key: string]: unknown;
+  },
+): unknown {
+  const images = envelope.images ?? [];
+  const reported = Array.isArray(output)
+    ? output
+    : Predicate.isObject(output)
+      ? Array.isArray(output.content)
+        ? output.content
+        : typeof output.content === "string"
+          ? [{ type: "text", text: output.content }]
+          : []
+      : typeof output === "string"
+        ? [{ type: "text", text: output }]
+        : [];
+  return {
+    ...(Predicate.isObject(output) ? output : {}),
+    ...(envelope.ok ? {} : { isError: true }),
+    content: [
+      ...reported.filter((block) => readToolOutputImage(block) === null),
+      ...images.map((image) => ({
+        type: "image",
+        mimeType: image.mimeType,
+        attachmentId: image.attachmentId,
+        ...(image.data === undefined ? {} : { data: image.data }),
+      })),
+    ],
+    _meta: {
+      ...(Predicate.isObject(output) && Predicate.isObject(output._meta) ? output._meta : {}),
+      [RUN_CODE_META_KEY]: {
+        ...envelope,
+        ...(images.length === 0
+          ? {}
+          : { images: images.map(({ data: _data, ...image }) => image) }),
+      },
+    },
+  };
+}
+
+function readMemorySaved(entry: { readonly [key: string]: unknown }): MemorySaved | undefined {
+  const scope = boundedId(entry.scope);
+  const name = boundedId(entry.name);
+  if (scope === undefined || name === undefined) return undefined;
+  const revisionId = boundedId(entry.revisionId);
+  const updatedAt = boundedId(entry.updatedAt);
+  return {
+    scope,
+    name,
+    ...(revisionId === undefined ? {} : { revisionId }),
+    ...(updatedAt === undefined ? {} : { updatedAt }),
+  };
+}
+
+/**
+ * The notes a direct save or update wrote, or those a script lists in its envelope; an
+ * already-compacted output keeps them under `memory`. A script's `data` is the value it
+ * returned, which may list notes it only read.
+ */
+function memorySavedOf(
+  data: Record<PropertyKey, unknown> | undefined,
+  envelope: Record<PropertyKey, unknown> | undefined,
+  toolName: string | null | undefined,
+  failed: boolean,
+): MemorySaved[] | undefined {
+  const listed = envelope === undefined ? data?.memory : envelope.memory;
+  if (listed !== undefined) return readEntries(listed, readMemorySaved);
+  if (failed || data === undefined || !MEMORY_SAVE_TOOLS.has(resolveOniMcpToolId(toolName) ?? "")) {
+    return undefined;
+  }
+  const saved = readMemorySaved(data);
+  return saved === undefined ? undefined : [saved];
+}
+
+/** What the "Memory saved · Undo" chip of a transcript row undoes; empty when it has none. */
+export function memorySavedOfToolOutput(output: unknown): ReadonlyArray<MemorySaved> {
+  if (!Predicate.isObject(output)) return [];
+  return readEntries(output.memory, readMemorySaved) ?? [];
 }
 
 function boundedId(value: unknown): string | undefined {
@@ -157,6 +369,12 @@ function boundedId(value: unknown): string | undefined {
     return undefined;
   }
   return Array.from(value).join("");
+}
+
+function readIds(value: unknown): string[] | undefined {
+  if (!Array.isArray(value) || value.length > MAX_PULL_REQUEST_ITEMS) return undefined;
+  const ids = value.map(boundedId);
+  return ids.every((id): id is string => id !== undefined) ? ids : undefined;
 }
 
 // All or nothing: a partial list would make the summary report wrong counts.
@@ -180,19 +398,36 @@ export function compactDynamicToolOutput(
 ): CompactToolOutput | undefined {
   const readsThread = resolveOniMcpToolId(toolName) === "oni_thread_read";
   // Thread-read pages can exceed the generic envelope budget before JSON escaping.
-  const { result, budget } = readToolResult(
-    value,
-    toolName,
-    readsThread ? 128 * 1024 : MAX_PARSED_BYTES,
-  );
+  const read = readToolResult(value, toolName, readsThread ? 128 * 1024 : MAX_PARSED_BYTES);
+  const { result, budget } = read;
   const output: CompactToolOutput = result.failed ? { isError: true } : {};
   const data = budget.exceeded ? undefined : result.data;
+  // A script's envelope parsed within budget even when the text it returned did not.
+  const envelope = "envelope" in read ? read.envelope : undefined;
+  const memory =
+    budget.exceeded && envelope === undefined
+      ? undefined
+      : memorySavedOf(data, envelope, toolName, result.failed);
+  if (memory !== undefined && memory.length > 0) output.memory = memory;
+  // A script's app comes from its envelope, never from the value it returned.
+  const mcpApp = readMcpAppReference(
+    (envelope === undefined ? data : runCodeMcpAppOf(envelope))?.[MCP_APP_OUTPUT_KEY],
+  );
+  if (mcpApp !== undefined) output[MCP_APP_OUTPUT_KEY] = mcpApp;
   if (data !== undefined) {
     for (const key of ["threadId", "messageId", "taskId", "scheduledTaskId"] as const) {
       const id = boundedId(data[key]);
       if (id !== undefined) output[key] = id;
     }
-    if (data.status === "rolled_back") output.status = "rolled_back";
+    const status = data.status;
+    if (status === "rolled_back" || status === "declined" || status === "unchanged") {
+      output.status = status;
+    }
+    const pluginId = boundedId(Predicate.isObject(data.plugin) ? data.plugin.id : undefined);
+    if (pluginId !== undefined) output.plugin = { id: pluginId };
+    const installed = readIds(data.installed);
+    if (installed !== undefined) output.installed = installed;
+    if (data.applied === true) output.applied = true;
     for (const key of ["linkedCount", "unlinkedCount"] as const) {
       const count = data[key];
       if (typeof count === "number" && Number.isSafeInteger(count)) output[key] = count;
@@ -220,8 +455,6 @@ export function compactDynamicToolOutput(
     }
     const htmlRender = readHtmlRenderReference(data.htmlRender);
     if (htmlRender !== undefined) output.htmlRender = htmlRender;
-    const mcpApp = readMcpAppReference(data[MCP_APP_OUTPUT_KEY]);
-    if (mcpApp !== undefined) output[MCP_APP_OUTPUT_KEY] = mcpApp;
     const thread = Predicate.isObject(data.thread) ? data.thread : undefined;
     const nestedThreadId = boundedId(thread?.threadId);
     if (nestedThreadId !== undefined) {
@@ -269,6 +502,7 @@ export function compactDynamicToolOutput(
     delete output.threads;
     delete output.threadId;
     delete output.status;
+    delete output.installed;
     delete output.guides;
     delete output.checks;
   }
@@ -278,6 +512,7 @@ export function compactDynamicToolOutput(
     output[MCP_APP_OUTPUT_KEY] = rest;
   }
   if (oversized()) delete output[MCP_APP_OUTPUT_KEY];
+  if (oversized()) delete output.memory;
   if (readsThread && output.thread && oversized()) {
     output.thread = { threadId: output.thread.threadId };
   }
@@ -344,17 +579,44 @@ export function compactOniMcpToolOutput(
   return compact === undefined ? undefined : { ...compact };
 }
 
-/** Accept app references only when server and tool match the item, so tools cannot impersonate another app source. */
+/**
+ * A script's app from its envelope, which only Onicode writes; a direct tool call's only when
+ * server and tool match the item, so tools cannot impersonate another app source.
+ */
 export function mcpAppFromToolItem(item: {
   readonly toolName: string | null | undefined;
   readonly output?: unknown;
 }): McpAppReference | undefined {
-  const app = compactDynamicToolOutput(item.output)?.[MCP_APP_OUTPUT_KEY];
+  const runsCode = resolveOniMcpToolId(item.toolName) === RUN_CODE_TOOL_NAME;
+  const app = compactDynamicToolOutput(item.output, runsCode ? item.toolName : undefined)?.[
+    MCP_APP_OUTPUT_KEY
+  ];
   return app !== undefined &&
-    (item.toolName === `${app.server}.${app.tool}` ||
+    (runsCode ||
+      item.toolName === `${app.server}.${app.tool}` ||
       item.toolName === claudeMcpToolName(app.server, app.tool))
     ? app
     : undefined;
+}
+
+/** The call an app view hands its app: the script's app call, or the item's own input and result. */
+export function mcpAppToolCallFromItem(item: {
+  readonly toolName: string | null | undefined;
+  readonly input?: unknown;
+  readonly output?: unknown;
+}): { readonly arguments: unknown; readonly result: unknown } {
+  if (resolveOniMcpToolId(item.toolName) === RUN_CODE_TOOL_NAME) {
+    // A background script's item holds its envelope as the output itself.
+    const { output } = item;
+    const call = runCodeMcpAppOf(
+      runCodeResultOf(output, isRunCodeEnvelope(output) ? output : undefined)?.envelope,
+    );
+    return { arguments: call?.arguments, result: call?.result };
+  }
+  return {
+    arguments: item.input,
+    result: Predicate.isObject(item.output) ? item.output.result : undefined,
+  };
 }
 
 // A superset of every needle below, so most outputs are rejected by this single scan.

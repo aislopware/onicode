@@ -856,6 +856,20 @@ function summaryActionPriority(action: ToolGroupAction | OniMcpToolSummaryAction
     case "theme-set":
     case "mcp-server-update":
     case "mcp-server-remove":
+    case "plugin-install":
+    case "plugin-update":
+    case "plugin-uninstall":
+    case "skill-install":
+    case "skill-update":
+    case "skill-delete":
+    case "skill-import":
+    case "skill-switch":
+    case "mcp-repository-trust":
+    case "mcp-repository-untrust":
+    case "memory-save":
+    case "memory-update":
+    case "memory-delete":
+    case "instructions-propose":
     case "attachment-prepare":
     case "attachment-discard":
     case "attachment-send":

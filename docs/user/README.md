@@ -70,12 +70,16 @@ Onicode is an open-source control plane for coding agents. It gives the coding a
 ### Projects, automation, and customization
 
 - [Settings and project overrides](./project-settings.md): how settings inherit, pinning and archiving projects, worktrees, scheduled tasks, and webhooks.
+- [Instructions](./instructions.md): standing rules every agent gets, for the whole environment or one project, and agent-suggested changes you approve.
 - [Project file (`onicode.json`)](./onicode-json.md): checked-in project actions and worktree defaults.
 - [Projects with several repositories](./multi-repo-projects.md): folders with several repositories, outside folders, submodules, and custom worktree layouts.
 - [Workflows](./workflows.md): durable multi-stage workflows (Labs) with schedules, webhooks, and approvals.
-- [Code mode](./code-mode.md): Claude and Antigravity agents batch tool calls into scripts (Labs), with script approvals and saved script state.
+- [Code mode](./code-mode.md): agents of every provider batch tool calls into scripts that run with Bun, approved like shell commands.
+- [Memory](./memory.md): notes agents save for later threads, imported Claude Code and Codex memory, Undo, and nightly tidying.
 - [Text generation models](./text-generation.md): fast, cheap models for titles, commit messages, and pull request descriptions.
 - [MCP servers and skills](./tools.md): adding MCP servers to agent sessions and hiding skills, in `settings.json`.
+- [Skills](./skills.md): one skill list for every agent: adding, updating, copying and switching skills.
+- [Plugins](./plugins.md): installing skills, commands, hooks, rules and MCP servers for every agent from a folder or Git, reviewing updates, and plugins your agents already installed.
 - [Appearance and themes](./appearance.md): themes, custom CSS, math, and environment themes.
 - [Keybindings](./keybindings.md): shortcuts, `keybindings.json`, `when` conditions, and hardware keyboards.
 - [Keyboard focus](./keyboard-focus.md): moving around the app from the keyboard.

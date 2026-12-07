@@ -19,7 +19,7 @@ import * as CodeModeLanes from "../CodeModeLanes.ts";
 import * as CodeModeMedia from "../CodeModeMedia.ts";
 import * as McpSessionRegistry from "../../mcp/McpSessionRegistry.ts";
 import type { McpThreadInvocationScope } from "../../mcp/McpInvocationContext.ts";
-import { permissiveHubPolicyLayer, testExecContext, testScope } from "../codeModeTestkit.ts";
+import { testExecContext, testScope } from "../codeModeTestkit.ts";
 import * as HubExecControl from "../HubExecControl.ts";
 import * as BrowserRuns from "./browserRuns.ts";
 import { BROWSER_OPS } from "./browserSurface.ts";
@@ -122,7 +122,6 @@ const withRuns = <A, E>(
     resolve: (token) => Effect.succeed(options.credentials?.[token]),
   });
   const browserUse = Layer.mock(BrowserUseService.BrowserUseService)({
-    dataMode: true,
     dataSession: ({ scope }) =>
       Effect.sync(() => {
         opened.push(scope);
@@ -134,7 +133,6 @@ const withRuns = <A, E>(
     UiRootPins.layer.pipe(Layer.provide(hub)),
     CodeModeLanes.layer,
     CodeModeMedia.layer,
-    permissiveHubPolicyLayer,
     sessions,
     registry,
     browserUse,
@@ -197,7 +195,7 @@ describe("browserRuns", () => {
         { browserUse: panel, perform: { dialog: { type: "alert", message: "Hi" } } },
         ({ runs, obu }) =>
           Effect.gen(function* () {
-            const ctx = testExecContext("return 1;");
+            const ctx = testExecContext();
             const clicked = yield* run(runs, "browser.locator.click", ctx, {
               expr: saveButton(1),
               args: [{ button: "right", modifiers: ["ControlOrMeta", "Shift"] }],
@@ -238,7 +236,7 @@ describe("browserRuns", () => {
   it.effect("selectOption sends text matches and returns the selected values", () =>
     withRuns({ browserUse: panel, perform: { readback: ["red", "blue"] } }, ({ runs, obu }) =>
       Effect.gen(function* () {
-        const ctx = testExecContext("return 1;");
+        const ctx = testExecContext();
         const selected = yield* run(runs, "browser.locator.selectOption", ctx, {
           expr: saveButton(1),
           args: [["red", { re: "^bl", flags: "i" }]],
@@ -254,7 +252,7 @@ describe("browserRuns", () => {
   it.effect("scrollUntilVisible scrolls the node in and leaves the device's options out", () =>
     withRuns({ browserUse: panel }, ({ runs, obu }) =>
       Effect.gen(function* () {
-        yield* run(runs, "browser.locator.scrollUntilVisible", testExecContext("return 1;"), {
+        yield* run(runs, "browser.locator.scrollUntilVisible", testExecContext(), {
           expr: saveButton(1),
           args: [{ direction: "up", maxPasses: 3, timeout: 2000 }],
         });
@@ -271,7 +269,7 @@ describe("browserRuns", () => {
   it.effect("expect runs the engine's predicate, .not included", () =>
     withRuns({ browserUse: panel }, ({ runs, obu }) =>
       Effect.gen(function* () {
-        const ctx = testExecContext("return 1;");
+        const ctx = testExecContext();
         assert.isNull(
           yield* run(runs, "browser.expect.toHaveText", ctx, {
             expr: saveButton(1),
@@ -311,12 +309,12 @@ describe("browserRuns", () => {
       ];
       for (const [target, note] of cases) {
         const info = yield* withRuns({ browserUse: { target, port: null } }, ({ runs }) =>
-          run(runs, "browser.info", testExecContext("return 1;"), { args: [] }),
+          run(runs, "browser.info", testExecContext(), { args: [] }),
         );
         assert.deepStrictEqual(info, { target, note });
       }
       const off = yield* withRuns({}, ({ runs }) =>
-        Effect.exit(run(runs, "browser.tabs", testExecContext("return 1;"), { args: [] })),
+        Effect.exit(run(runs, "browser.tabs", testExecContext(), { args: [] })),
       );
       const failure = Exit.isFailure(off)
         ? off.cause.reasons.find((reason) => reason._tag === "Fail")
@@ -331,7 +329,7 @@ describe("browserRuns", () => {
   it.effect("a background exec keeps its launch browser after its provider session ends", () =>
     withRuns({ live: null }, ({ runs, opened }) =>
       Effect.gen(function* () {
-        const ctx = testExecContext("return 1;", {
+        const ctx = testExecContext({
           browserUse: { target: "isolated", port: null },
         });
         const info = yield* run(runs, "browser.info", ctx, { args: [] });
@@ -352,7 +350,7 @@ describe("browserRuns", () => {
       },
       ({ runs, opened }) =>
         Effect.gen(function* () {
-          yield* run(runs, "browser.tabs", testExecContext("return 1;"), { args: [] });
+          yield* run(runs, "browser.tabs", testExecContext(), { args: [] });
           assert.deepStrictEqual(opened, [current]);
         }),
     );
@@ -361,7 +359,7 @@ describe("browserRuns", () => {
   it.effect("obu's tools run on their page's tab, not on obu's working tab", () =>
     withRuns({ browserUse: panel }, ({ runs, obu }) =>
       Effect.gen(function* () {
-        const ctx = testExecContext("return 1;");
+        const ctx = testExecContext();
         // A page from newPage(): its tab is never the active one.
         yield* run(runs, "browser.obu.see", ctx, {
           root: { kind: "page", pin: 1, tab: "tab-3" },
@@ -389,7 +387,7 @@ describe("browserRuns", () => {
   it.effect("newPage opens a tab and goto navigates the pinned one", () =>
     withRuns({ browserUse: panel }, ({ runs, obu }) =>
       Effect.gen(function* () {
-        const ctx = testExecContext("return 1;");
+        const ctx = testExecContext();
         assert.deepStrictEqual(
           yield* run(runs, "browser.newPage", ctx, { args: ["https://n.test/"] }),
           {

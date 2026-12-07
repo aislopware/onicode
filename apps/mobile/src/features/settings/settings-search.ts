@@ -23,6 +23,10 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`outside agents`,
     msg({ context: "settings search keyword" })`agent sign-in`,
     msg({ context: "settings search keyword" })`agent token`,
+    msg({ context: "settings search keyword" })`plugins`,
+    msg({ context: "settings search keyword" })`install plugin`,
+    msg({ context: "settings search keyword" })`skills`,
+    msg({ context: "settings search keyword" })`hooks`,
   ],
   SettingsNotifications: [
     msg({ context: "settings search keyword" })`push`,
@@ -103,6 +107,14 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`recurring`,
     msg({ context: "settings search keyword" })`webhook`,
   ],
+  SettingsMemory: [
+    msg({ context: "settings search keyword" })`memory`,
+    msg({ context: "settings search keyword" })`notes`,
+    msg({ context: "settings search keyword" })`remember`,
+    msg({ context: "settings search keyword" })`Claude memory`,
+    msg({ context: "settings search keyword" })`Codex memory`,
+    msg({ context: "settings search keyword" })`tidy memory`,
+  ],
   SettingsProjectOverview: [
     msg({ context: "settings search keyword" })`project`,
     msg({ context: "settings search keyword" })`overview`,
@@ -110,6 +122,10 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`delete project`,
     msg({ context: "settings search keyword" })`pin`,
     msg({ context: "settings search keyword" })`pinned projects`,
+    ".mcp.json",
+    msg({ context: "settings search keyword" })`mcp servers`,
+    msg({ context: "settings search keyword" })`suggested by repository`,
+    msg({ context: "settings search keyword" })`trust`,
   ],
   SettingsOrganization: [
     msg({ context: "settings search keyword" })`language`,
@@ -162,6 +178,16 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`login`,
     msg({ context: "settings search keyword" })`auth`,
   ],
+  SettingsInstructions: [
+    msg({ context: "settings search keyword" })`custom instructions`,
+    msg({ context: "settings search keyword" })`system prompt`,
+    msg({ context: "settings search keyword" })`rules`,
+    msg({ context: "settings search keyword" })`memory`,
+    msg({ context: "settings search keyword" })`guidelines`,
+    msg({ context: "settings search keyword" })`project instructions`,
+    "AGENTS.md",
+    "CLAUDE.md",
+  ],
   SettingsEnvironmentSourceControl: [
     "git",
     msg({ context: "settings search keyword" })`pull requests`,
@@ -185,9 +211,6 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`link machine`,
     msg({ context: "settings search keyword" })`fast worktree checkout`,
     msg({ context: "settings search keyword" })`clone cache`,
-    msg({ context: "settings search keyword" })`code mode`,
-    msg({ context: "settings search keyword" })`script`,
-    "run_code",
   ],
   SettingsEnvironmentMaintenance: [
     msg({ context: "settings search keyword" })`updates`,

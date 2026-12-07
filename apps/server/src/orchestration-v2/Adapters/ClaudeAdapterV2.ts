@@ -1,8 +1,9 @@
+import * as FeatureMetrics from "../../observability/FeatureMetrics.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import {
   compactDynamicToolOutput,
   mcpToolResultOutput,
-  readToolOutputImage,
+  runCodeItemOutput,
   toolOutputImages,
 } from "@onicode/shared/toolOutput";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
@@ -89,13 +90,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeUtil from "node:util";
 import { parseCliArgs } from "@onicode/shared/cliArgs";
 import { fromLenientJson } from "@onicode/shared/schemaJson";
-import {
-  claudeMcpToolName,
-  claudeMcpToolNamePart,
-  claudeMcpToolPrefix,
-  MCP_APP_OUTPUT_KEY,
-  mcpAppToolResourceUri,
-} from "@onicode/shared/mcpApp";
+import { MCP_APP_OUTPUT_KEY } from "@onicode/shared/mcpApp";
 import { AgentScope } from "@onicode/shared/AgentScope";
 import * as LaunchedChild from "../../process/launchedChild.ts";
 import * as ProviderProcesses from "../../process/providerProcesses.ts";
@@ -117,7 +112,6 @@ import {
   isCompactionCommandMessage,
   parseGoalCommand,
   type MessageId,
-  mcpServerVariableRecord,
   type ModelSelection,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
@@ -146,7 +140,6 @@ import {
   type ProviderContextUsage,
   type ProviderApprovalPushHooks,
   type CodeModeCard,
-  type RunCodeImage,
   ProviderDriverKind,
   type ProviderMcpServer,
   type ProviderInstanceId,
@@ -155,7 +148,6 @@ import {
   type ProviderUserInputAnswers,
   type ProviderThreadId,
   type RunId,
-  type ResolvedMcpServer,
   type ThreadId,
   resolveIdleCompaction,
   isDelegatedAppThread,
@@ -191,7 +183,6 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
-import { snapshotMcpApp } from "../../mcpApps/McpAppSnapshot.ts";
 import { resolveClaudeSdkExecutablePath } from "../../provider/Drivers/ClaudeExecutable.ts";
 import {
   claudeOutdatedBuild,
@@ -200,27 +191,29 @@ import {
 } from "../../provider/Drivers/ClaudeInstalledBuild.ts";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
 import * as ClaudeSessionSettings from "./ClaudeSessionSettings.ts";
-import * as ClaudeRuleCache from "./ClaudeRuleCache.ts";
 import {
   permissionModeForClaudeRuntimePolicy,
   sandboxPolicyKindForClaudeRuntimePolicy,
 } from "./claudePermissionMode.ts";
-import * as CodeModeBoundary from "../../codeMode/CodeModeBoundary.ts";
 import * as CodeModeDirs from "../../codeMode/CodeModeDirs.ts";
+import * as SkillDelivery from "../../skills/SkillDelivery.ts";
+import {
+  claudeConfiguredListingFraction,
+  claudeSkillListingFraction,
+} from "../../skills/SkillDelivery.ts";
 import * as HubExecControl from "../../codeMode/HubExecControl.ts";
-import * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
+import { scriptCardAnswered, scriptCardAsked } from "../../codeMode/scriptCardMetrics.ts";
 import {
   CLAUDE_CODE_MODE_ALLOWED_TOOLS,
+  CLAUDE_RUN_CODE_MIN_VERSION,
   CLAUDE_RUN_CODE_TOOL,
   type ClaudeCodeMode,
-  type ClaudeRunCodeCall,
+  claudeCliTooOld,
   claudeCodeModeCompactionHooks,
   claudeCodeModeDirectories,
   claudeCodeModeDirectoryRules,
-  claudeRunCodeAnswer,
-  claudeRunCodeCanUseTool,
-  claudeRunCodeHookOutput,
-  claudeRunCodePreToolUse,
+  claudeEditDenyRules,
+  claudeRunCodeVerdict,
 } from "./ClaudeCodeMode.ts";
 import {
   planClaudeSkillDispatch,
@@ -231,6 +224,7 @@ import {
   claudeLaunchArgParseOptions,
   claudeLaunchArgPluginDirectories,
   customClaudeApiEndpointHost,
+  deliveredSkillRoots,
   discoverClaudeSkillTargets,
   readClaudeSettingsEnv,
 } from "../../provider/Drivers/ClaudeSkills.ts";
@@ -259,6 +253,8 @@ import {
   claudeSignedOutMessage,
   makeClaudeEnvironment,
   mergeClaudeProcessEnvironment,
+  withoutOnicodeEntrypoint,
+  hasClaudeManagedMcpConfig,
   resolveClaudeHomePath,
 } from "../../provider/Drivers/ClaudeHome.ts";
 import {
@@ -282,10 +278,8 @@ import {
 } from "../../provider/claudeUsageLimits.ts";
 import type { ManagedServerProvider } from "@onicode/provider-core/server/snapshot";
 import {
-  hasDirectDeviceTools,
-  ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
-  ONICODE_CODE_MODE_ORCHESTRATION_INSTRUCTIONS,
-  ONICODE_CODE_ORCHESTRATION_INSTRUCTIONS,
+  hasDeviceAccess,
+  onicodeOrchestrationInstructions,
 } from "@onicode/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@onicode/provider-core/server/runtimeInstructions";
 import {
@@ -303,6 +297,8 @@ import {
 } from "@onicode/provider-core/server/failure";
 import { turnScopedSelectionTransition } from "@onicode/provider-core/server/selectionTransition";
 import { providerMessageTextWithAttachmentPaths } from "@onicode/provider-core/server/attachmentPrompt";
+import { appContextToSend } from "@onicode/provider-core/server/appContextPrefix";
+import { renderExternalContextBlocks } from "@onicode/provider-core/server/externalContext";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import {
   ProviderAdapterDriverCreateError,
@@ -318,6 +314,8 @@ import {
   makeSubagentConversationArtifacts,
   subagentThreadTitle,
 } from "@onicode/provider-core/server/subagentProjection";
+import { sessionPluginViews } from "../../plugins/PluginViews.ts";
+import { isSkillDisabled } from "@onicode/shared/agentTools";
 
 export const CLAUDE_PROVIDER = ProviderDriverKind.make("claudeAgent");
 /** The query exited before the turn attached, so the prompt was never offered. */
@@ -551,6 +549,7 @@ const WORKFLOW_MEMBER_TRANSCRIPT_FLUSH_MS = 500;
 const BACKGROUND_MOVE_TIMEOUT_MS = 5_000;
 // How long a Stop waits for the CLI to exit before the user is offered Force stop.
 const CLAUDE_STOP_CONFIRM_TIMEOUT_MS = 10_000;
+const CLAUDE_NATIVE_SKILL_SCAN_TTL_MS = 60_000;
 const CLAUDE_CANCEL_QUEUED_NOTICE_TIMEOUT_MS = 2_000;
 const CLAUDE_QUEUED_NOTICE_START_TIMEOUT_MS = 10_000;
 // A wake turn waits at most this long for the CLI to apply a changed model selection.
@@ -751,6 +750,8 @@ export const ClaudeProviderCapabilitiesV2 = {
   },
 } satisfies OrchestrationV2ProviderCapabilities;
 
+const CLAUDE_NATIVE_MEMORY_OFF_ENV = { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } as const;
+
 const CLAUDE_CODE_PRESET_TOOLS = {
   type: "preset",
   preset: "claude_code",
@@ -837,13 +838,6 @@ export interface ClaudeAgentSdkQuerySession {
     ReadonlyArray<ClaudeMcpServerStatus>,
     ClaudeAgentSdkQueryRunnerError
   >;
-  readonly readMcpResource: (input: {
-    readonly server: string;
-    readonly uri: string;
-  }) => Effect.Effect<
-    { readonly contents: ReadonlyArray<unknown> },
-    ClaudeAgentSdkQueryRunnerError
-  >;
   /** Starts an MCP server's sign-in. The CLI never opens a browser; null means none is needed. */
   readonly mcpAuthenticate: (
     server: string,
@@ -856,18 +850,6 @@ export interface ClaudeAgentSdkQuerySession {
   readonly reconnectMcpServer: (
     server: string,
   ) => Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
-  /** Runs an MCP tool without a model turn and returns the server's raw `CallToolResult`. */
-  readonly callMcpTool: (input: {
-    readonly tool: string;
-    readonly arguments: Record<string, unknown>;
-  }) => Effect.Effect<unknown, ClaudeAgentSdkQueryRunnerError>;
-  readonly listPermissionRules: Effect.Effect<
-    {
-      readonly rules: ReadonlyArray<ClaudePermissionRule>;
-      readonly managedOnly?: boolean | undefined;
-    },
-    ClaudeAgentSdkQueryRunnerError
-  >;
   readonly getContextUsage: Effect.Effect<
     SDKControlGetContextUsageResponse,
     ClaudeAgentSdkQueryRunnerError
@@ -961,6 +943,15 @@ class ClaudeSessionForkTimeoutError extends Schema.TaggedError<ClaudeSessionFork
 ) {
   override get message(): string {
     return `Claude did not finish copying the conversation within ${CLAUDE_SESSION_FORK_DEADLINE}.`;
+  }
+}
+
+export class ClaudeCodeTooOldError extends Schema.TaggedError<ClaudeCodeTooOldError>()(
+  "ClaudeCodeTooOldError",
+  { version: Schema.NullOr(Schema.String) },
+) {
+  override get message(): string {
+    return `Claude Code ${this.version ?? "of an unknown version"} is too old for Onicode's run_code tool. Update it to ${CLAUDE_RUN_CODE_MIN_VERSION} or newer, then send the message again.`;
   }
 }
 
@@ -1104,13 +1095,11 @@ function closeClaudeQuery(queryRuntime: ClaudeQuery) {
   });
 }
 
-// SDK 0.3.316 types `mcp_call` and `list_permission_rules` but has no Query method for them; its own readMcpResource sends control requests this way.
+// The SDK has no Query method for these control requests; its own readMcpResource sends them this way.
 async function sendClaudeControlRequest(
   queryRuntime: ClaudeQuery,
   request: {
     readonly subtype:
-      | "mcp_call"
-      | "list_permission_rules"
       | "mcp_authenticate"
       | "mcp_clear_auth"
       | "mcp_oauth_callback_url"
@@ -1136,110 +1125,26 @@ const decodeClaudeMcpAuthenticateReply = Schema.decodeUnknownEffect(
   }),
 );
 
-const ClaudePermissionRules = Schema.Struct({
-  state: Schema.Struct({
-    rules: Schema.Array(
-      Schema.Struct({
-        behavior: Schema.Literals(["allow", "deny", "ask"]),
-        rule: Schema.String,
-        notInEffect: Schema.optional(Schema.Boolean),
-        source: Schema.optional(Schema.String),
-      }),
-    ),
-    errors: Schema.optional(Schema.Array(Schema.Unknown)),
-    managedOnly: Schema.optional(Schema.Boolean),
-  }),
-});
-export type ClaudePermissionRule = (typeof ClaudePermissionRules.Type)["state"]["rules"][number];
-const decodeClaudePermissionRules = Schema.decodeUnknownEffect(ClaudePermissionRules);
-
-// Without these, tools carry no `_meta.ui` and a model-shaped result would reach the app.
-const CLAUDE_MCP_APP_CAPABILITIES = [
-  "mcp_tool_ui_meta_v1",
-  "mcp_read_resource_v1",
-  "mcp_call_result_not_for_model_v1",
-] as const;
-// Captured inline, unlike Codex's shared app-server: a slow read delays only this session's stream, and only this long.
-const CLAUDE_MCP_APP_CAPTURE_TIMEOUT = "20 seconds";
-
 // Older clients answer prompt_draft_activity with an unknown-subtype error, and no capability
 // advertises it.
 const CLAUDE_DRAFT_ACTIVITY_MIN_VERSION = "2.1.326";
 
-function claudeSupportsMcpApps(capabilities: ReadonlySet<string>): boolean {
-  return CLAUDE_MCP_APP_CAPABILITIES.every((capability) => capabilities.has(capability));
-}
-
-// Claude Code routes `mcp__a__b__tool` to server `a` even when `a__b` is connected, so either prefix is ambiguous.
-function claudeMcpServerPrefixOverlaps(
-  statuses: ReadonlyArray<ClaudeMcpServerStatus>,
-  server: string,
-): boolean {
-  const prefix = claudeMcpToolPrefix(server);
-  return statuses.some((status) => {
-    if (status.name === server) return false;
-    const other = claudeMcpToolPrefix(status.name);
-    return other.startsWith(prefix) || prefix.startsWith(other);
-  });
-}
-
-function findClaudeMcpTool(
-  statuses: ReadonlyArray<ClaudeMcpServerStatus>,
-  toolName: string,
-):
-  | { readonly server: string; readonly tool: NonNullable<ClaudeMcpServerStatus["tools"]>[number] }
-  | undefined {
-  const matches = statuses.flatMap((status) => {
-    if (status.status !== "connected") return [];
-    const prefix = claudeMcpToolPrefix(status.name);
-    if (!toolName.startsWith(prefix)) return [];
-    return (status.tools ?? [])
-      .filter((tool) => `${prefix}${claudeMcpToolNamePart(tool.name)}` === toolName)
-      .map((tool) => ({ server: status.name, tool }));
-  });
-  const [match, ...others] = matches;
-  return match === undefined ||
-    others.length > 0 ||
-    claudeMcpServerPrefixOverlaps(statuses, match.server)
-    ? undefined
-    : match;
-}
-
-// Only this adapter writes app references. Claude's normalised tool names cannot tie one in raw MCP output to its server.
 /**
  * §3.11: a `run_code` item shows every image the script attached, inline or not, in place of the
- * image blocks Claude kept, error result or not.
+ * image blocks Claude kept, error result or not, and carries the envelope Claude drops.
  */
-function claudeRunCodeOutputWithImages(
+function claudeRunCodeOutput(
   output: ClaudeNativeToolOutput,
-  images: ReadonlyArray<RunCodeImage>,
+  envelope: McpProviderSessions.RunCodeItemEnvelope | undefined,
 ): ClaudeNativeToolOutput {
-  if (images.length === 0) return output;
-  const value = claudeNativeToolOutputValue(output);
-  const blocks: ReadonlyArray<unknown> =
-    value === undefined
-      ? []
-      : typeof value === "string"
-        ? [{ type: "text", text: value }]
-        : Array.isArray(value)
-          ? value
-          : Predicate.isObject(value) && Array.isArray(value.content)
-            ? value.content
-            : [value];
+  if (envelope === undefined) return output;
   return {
     type: "structured_tool_use_result",
-    value: [
-      ...blocks.filter((block) => readToolOutputImage(block) === null),
-      ...images.map((image) => ({
-        type: "image",
-        mimeType: image.mimeType,
-        attachmentId: image.attachmentId,
-        ...(image.data === undefined ? {} : { data: image.data }),
-      })),
-    ],
+    value: runCodeItemOutput(claudeNativeToolOutputValue(output), envelope),
   };
 }
 
+/** Onicode writes app references only into a script's envelope; a tool's own stays plain output. */
 function withoutForgedMcpApp(output: ClaudeNativeToolOutput): ClaudeNativeToolOutput {
   const value = claudeNativeToolOutputValue(output);
   return compactDynamicToolOutput(value)?.[MCP_APP_OUTPUT_KEY] === undefined
@@ -1247,30 +1152,6 @@ function withoutForgedMcpApp(output: ClaudeNativeToolOutput): ClaudeNativeToolOu
     : { type: "structured_tool_use_result", value: { result: value } };
 }
 
-/**
- * Deliberately broader than Claude's matcher: Claude also matches rules against server aliases Onicode
- * can't list, and an alias may contain `__`, so any `mcp__` rule or wildcard may cover any MCP tool.
- * A false match only refuses a card's call, or asks first.
- */
-function claudeRulesMayCoverMcpTools(
-  rules: ReadonlyArray<ClaudePermissionRule>,
-  behaviors: ReadonlyArray<ClaudePermissionRule["behavior"]>,
-): boolean {
-  return rules.some((entry) => {
-    const name = entry.rule.split("(", 1)[0] ?? entry.rule;
-    return (
-      behaviors.includes(entry.behavior) &&
-      entry.notInEffect !== true &&
-      (name.startsWith("mcp__") || name.includes("*"))
-    );
-  });
-}
-
-/**
- * Claude reports `annotations` as `readOnly`/`destructive`/`openWorld`; apps expect MCP's `*Hint` names.
- * Card calls skip Claude's permission check, so `readOnlyHint`, which skips Onicode's prompt, needs readable
- * rules (null when not) with no ask or deny rule that may cover the tool.
- */
 /** Claude's `/context` breakdown in the provider-neutral shape; the visual grid is dropped. */
 export function claudeContextUsage(usage: SDKControlGetContextUsageResponse): ProviderContextUsage {
   return {
@@ -1337,53 +1218,6 @@ export function claudeMcpServers(
         })),
       };
     });
-}
-
-function claudeMcpToolForApps(
-  tool: NonNullable<ClaudeMcpServerStatus["tools"]>[number],
-  rules: ReadonlyArray<ClaudePermissionRule> | null,
-) {
-  const annotations = tool.annotations ?? {};
-  const readOnlyHint =
-    annotations.readOnly !== true ||
-    (rules !== null && !claudeRulesMayCoverMcpTools(rules, ["ask", "deny"]))
-      ? annotations.readOnly
-      : undefined;
-  return {
-    name: tool.name,
-    ...(tool.description === undefined ? {} : { description: tool.description }),
-    // The CLI reports no input schemas; apps require one in `hostContext.toolInfo.tool`.
-    inputSchema: { type: "object" },
-    ...(tool._meta === undefined ? {} : { _meta: tool._meta }),
-    annotations: {
-      ...(readOnlyHint === undefined ? {} : { readOnlyHint }),
-      ...(annotations.destructive === undefined
-        ? {}
-        : { destructiveHint: annotations.destructive }),
-      ...(annotations.openWorld === undefined ? {} : { openWorldHint: annotations.openWorld }),
-    },
-  };
-}
-
-/** A model-turn MCP `tool_use_result` flattens text `content` to a string; app calls return MCP's raw `CallToolResult`. */
-function claudeMcpCallToolResult(
-  value: unknown,
-): ProviderAdapter.ProviderAdapterV2McpCallToolResult {
-  const record = Predicate.isObject(value) && !Array.isArray(value) ? value : undefined;
-  const content = record === undefined ? value : record.content;
-  return {
-    content:
-      typeof content === "string"
-        ? [{ type: "text", text: content }]
-        : Array.isArray(content)
-          ? content
-          : [],
-    ...(record?.structuredContent === undefined
-      ? {}
-      : { structuredContent: record.structuredContent }),
-    ...(record?.isError === true ? { isError: true } : {}),
-    ...(record?._meta === undefined ? {} : { _meta: record._meta }),
-  };
 }
 
 // Iterate Query itself: the raw generator's return() queues behind a pending CLI read and deadlocks interruption.
@@ -2417,11 +2251,6 @@ export const layerQueryRunner: Layer.Layer<
           try: () => queryRuntime.mcpServerStatus(),
           catch: (cause) => queryRunnerError(cause, "mcpServerStatus"),
         }),
-        readMcpResource: ({ server, uri }) =>
-          Effect.tryPromise({
-            try: () => queryRuntime.readMcpResource(server, uri),
-            catch: (cause) => queryRunnerError(cause, "readMcpResource"),
-          }),
         mcpAuthenticate: (server) =>
           Effect.tryPromise({
             try: () =>
@@ -2454,30 +2283,6 @@ export const layerQueryRunner: Layer.Layer<
             try: () => queryRuntime.reconnectMcpServer(server),
             catch: (cause) => queryRunnerError(cause, "reconnectMcpServer"),
           }),
-        callMcpTool: (call) =>
-          Effect.tryPromise({
-            try: () =>
-              sendClaudeControlRequest(queryRuntime, {
-                subtype: "mcp_call",
-                tool: call.tool,
-                arguments: call.arguments,
-                result_not_for_model: true,
-              }),
-            catch: (cause) => queryRunnerError(cause, "callMcpTool"),
-          }),
-        listPermissionRules: Effect.tryPromise({
-          try: () => sendClaudeControlRequest(queryRuntime, { subtype: "list_permission_rules" }),
-          catch: (cause) => queryRunnerError(cause, "listPermissionRules"),
-        }).pipe(
-          Effect.flatMap(decodeClaudePermissionRules),
-          // A settings file Claude couldn't parse was skipped, so its rules are missing from the list.
-          Effect.filterOrFail(
-            ({ state }) => (state.errors ?? []).length === 0,
-            ({ state }) => new Error(`Claude skipped ${state.errors?.length} settings file(s)`),
-          ),
-          Effect.map(({ state }) => ({ rules: state.rules, managedOnly: state.managedOnly })),
-          Effect.mapError((cause) => queryRunnerError(cause, "listPermissionRules")),
-        ),
         getContextUsage: Effect.tryPromise({
           try: () => queryRuntime.getContextUsage({ detail: "full" }),
           catch: (cause) => queryRunnerError(cause, "getContextUsage"),
@@ -2883,31 +2688,68 @@ function splitClaudeSleepTimerSteps(tail: string): string[] | undefined {
   return steps;
 }
 
-// Claude Code defers most MCP tools behind ToolSearch, and the system prompt tells it when
-// to reach for oni_background_wait.
-const CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS = `
+// Claude Code's background shells and Monitor end with the turn unless Onicode keeps it working.
+const CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS = `### Claude Code
 
-### Background work you wait on
-
-To wait for a background command or Monitor you started (tests, a build), call \`oni_background_wait\` with \`taskIds: ["<id>"]\` before ending your turn. Do not mark work you leave running, or PRs. Load deferred tools with ToolSearch first.
-`;
+- Before ending your turn on a background command or Monitor whose result you need, pass its id to \`oni_background_wait\` (\`taskIds\`) so the thread stays working.`;
 
 // Claude 5.1+ returns text written before a tool call as a progress update, which the API
 // returns only as a summary.
-const CLAUDE_SEND_TO_USER_INSTRUCTIONS = `
-### Text the user must read mid-turn
+const CLAUDE_SEND_TO_USER_INSTRUCTIONS = `- Text before a tool call may reach the user only as a one-line summary: send what they must read in full mid-turn (a draft, code, what your question refers to) with \`send_to_user\`.`;
 
-Text you write before a tool call may reach the user only as a one-line summary. When the user must read something in full before your turn ends, such as a draft, a code block, or what a question you're about to ask refers to, send it with \`send_to_user\`. Put everything else in your final reply.
-`;
+// Native subagents start from their task, not this session's system prompt or its first prompt,
+// and a compaction inside a turn summarizes the prompt that carried the block, so both get the
+// user's instructions again through these hooks.
+const standingInstructionsContext =
+  (
+    hookEventName: "SubagentStart" | "SessionStart",
+    userInstructions: () => string | undefined,
+  ): HookCallback =>
+  (input) => {
+    const applies =
+      hookEventName === "SubagentStart" ||
+      (input.hook_event_name === "SessionStart" && input.source === "compact");
+    const additionalContext = applies ? (userInstructions() ?? "") : "";
+    return Promise.resolve(
+      additionalContext === "" ? {} : { hookSpecificOutput: { hookEventName, additionalContext } },
+    );
+  };
 
-// Native subagents start from their task, not this session's system prompt.
-const subagentDeviceInstructions: HookCallback = () =>
-  Promise.resolve({
-    hookSpecificOutput: {
-      hookEventName: "SubagentStart",
-      additionalContext: ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
-    },
+type ClaudeHooks = Readonly<Partial<Record<HookEvent, ReadonlyArray<HookCallbackMatcher>>>>;
+
+/** Several sources may hook one event; Claude Code runs every matcher. */
+const mergeHooks = (sets: ReadonlyArray<ClaudeHooks>) => {
+  const merged = new Map<string, Array<HookCallbackMatcher>>();
+  for (const set of sets) {
+    for (const [event, matchers] of Object.entries(set)) {
+      merged.set(event, [...(merged.get(event) ?? []), ...(matchers ?? [])]);
+    }
+  }
+  return Object.fromEntries(merged);
+};
+
+/** What Onicode appends to Claude Code's system prompt, before the user's own append text. */
+const claudeOnicodeSystemAppend = (input: {
+  readonly cwd: string | null;
+  readonly workspace?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["workspace"];
+  readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
+  /** The session may drive simulators and emulators (`device.*`). */
+  readonly deviceToolsAvailable?: boolean;
+  readonly codeMode?: { readonly systemAppend?: string };
+}): string => {
+  const runtime = buildRuntimeInstructions({
+    harness: "Claude Code",
+    runtimePolicy: { cwd: input.cwd, workspace: input.workspace },
   });
+  return input.mcpServers?.[CLAUDE_ONI_MCP_SERVER] === undefined
+    ? runtime
+    : [
+        onicodeOrchestrationInstructions(input.deviceToolsAvailable === true).trim(),
+        runtime,
+        `${CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS}\n${CLAUDE_SEND_TO_USER_INSTRUCTIONS}`,
+        ...(input.codeMode?.systemAppend === undefined ? [] : [input.codeMode.systemAppend]),
+      ].join("\n\n");
+};
 
 export function makeClaudeQueryOptions(input: {
   readonly modelSelection: ModelSelection;
@@ -2925,8 +2767,11 @@ export function makeClaudeQueryOptions(input: {
   readonly sdkSettings?: string | ClaudeSdkSettings;
   readonly environment?: NodeJS.ProcessEnv;
   readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
-  /** The thread's Onicode MCP session holds the `device` capability. */
+  /** The session may drive simulators and emulators (`device.*`). */
   readonly deviceToolsAvailable?: boolean;
+  readonly strictMcpConfig?: true;
+  /** The user turned the servers of their claude.ai account off. */
+  readonly claudeAiMcpServers?: false;
   readonly tools?: ClaudeAgentSdkQueryTools;
   readonly allowedTools?: ReadonlyArray<string>;
   readonly disallowedTools?: ReadonlyArray<string>;
@@ -2935,16 +2780,24 @@ export function makeClaudeQueryOptions(input: {
   readonly onUserDialog?: ClaudeQueryOptions["onUserDialog"];
   readonly onElicitation?: ClaudeQueryOptions["onElicitation"];
   readonly onStop?: HookCallback;
-  /** Labs code mode: its hooks and the thread's code-mode directories. */
+  /** Onicode's skill views, each holding `.claude/skills`. */
+  readonly skillDirectories?: ReadonlyArray<string>;
+  /** Code mode's hooks and the thread's code-mode directories; set with Onicode's server. */
   readonly codeMode?: {
-    readonly hooks: Readonly<Partial<Record<HookEvent, ReadonlyArray<HookCallbackMatcher>>>>;
+    readonly hooks: ClaudeHooks;
     readonly directories: ReadonlyArray<string>;
+    /** The script functions' signatures, appended to the system prompt. */
+    readonly systemAppend?: string;
   };
   readonly supportedDialogKinds?: ClaudeQueryOptions["supportedDialogKinds"];
   readonly allowDangerouslySkipPermissions?: boolean;
   readonly appendSystemPromptFileText?: string;
   // Flag settings, because a user's settings.json env beats the process env in Claude Code.
   readonly toolSearchOverride?: "true";
+  /** The latest turn's instructions block, read when a native subagent starts or Claude compacts. */
+  readonly standingUserInstructions?: () => string | undefined;
+  /** Copies of installed plugins, without their MCP servers, which Onicode serves. */
+  readonly pluginViews?: ReadonlyArray<string>;
 }): ClaudeAgentSdkQueryOptions {
   const compiledSelection = compileClaudeModelSelection(input.modelSelection, input.modelCatalog);
   const {
@@ -2958,6 +2811,8 @@ export function makeClaudeQueryOptions(input: {
     "append-system-prompt-file": _launchArgAppendSystemPromptFile,
     // The SDK replaces this flag with options.settings, so it arrives read as sdkSettings.
     settings: _launchArgSettings,
+    // Onicode serves the user's MCP servers; --strict-mcp-config would still start these too.
+    "mcp-config": _launchArgMcpConfig,
     ...extraArgs
   } = input.settings === undefined
     ? {}
@@ -3034,7 +2889,17 @@ export function makeClaudeQueryOptions(input: {
               : { ENABLE_TOOL_SEARCH: input.toolSearchOverride }),
           },
         } as ClaudeSdkSettings);
-  const deviceInstructions = input.mcpServers !== undefined && input.deviceToolsAvailable === true;
+  // Onicode's memory is the one memory in its threads; Claude's notes are imported into it. A
+  // settings file path takes no extra keys, so the env var alone turns it off there.
+  const memoryOffSettings: ClaudeSdkSettings | string =
+    typeof effectiveQuerySettings === "string"
+      ? effectiveQuerySettings
+      : ({
+          ...effectiveQuerySettings,
+          autoMemoryEnabled: false,
+          autoDreamEnabled: false,
+          env: { ...effectiveQuerySettings?.env, ...CLAUDE_NATIVE_MEMORY_OFF_ENV },
+        } as ClaudeSdkSettings);
   const disallowedTools = [
     ...new Set([
       ...(input.disallowedTools ?? []),
@@ -3070,16 +2935,14 @@ export function makeClaudeQueryOptions(input: {
       ? {
           thinking: { type: "adaptive" as const, display: "summarized" as const },
           settings:
-            typeof effectiveQuerySettings === "string"
-              ? effectiveQuerySettings
+            typeof memoryOffSettings === "string"
+              ? memoryOffSettings
               : {
-                  ...effectiveQuerySettings,
+                  ...memoryOffSettings,
                   showThinkingSummaries: true,
                 },
         }
-      : effectiveQuerySettings === undefined
-        ? {}
-        : { settings: effectiveQuerySettings }),
+      : { settings: memoryOffSettings }),
     ...(input.onUserDialog === undefined ? {} : { onUserDialog: input.onUserDialog }),
     ...(input.onElicitation === undefined ? {} : { onElicitation: input.onElicitation }),
     ...(input.supportedDialogKinds === undefined
@@ -3091,54 +2954,64 @@ export function makeClaudeQueryOptions(input: {
     ...(input.environment === undefined
       ? {}
       : {
-          env:
-            input.mcpServers === undefined
-              ? input.environment
-              : // Drops the /loop skill, which drives the scheduling tools disallowed above.
-                { ...input.environment, CLAUDE_CODE_DISABLE_CRON: "1" },
+          env: {
+            ...input.environment,
+            ...CLAUDE_NATIVE_MEMORY_OFF_ENV,
+            // Drops the /loop skill, which drives the scheduling tools disallowed above.
+            ...(input.mcpServers === undefined ? {} : { CLAUDE_CODE_DISABLE_CRON: "1" }),
+            ...(input.claudeAiMcpServers === false ? { ENABLE_CLAUDEAI_MCP_SERVERS: "false" } : {}),
+          },
         }),
     ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
+    ...(input.strictMcpConfig === true ? { strictMcpConfig: true } : {}),
     systemPrompt: {
       type: "preset" as const,
       preset: "claude_code" as const,
-      append: [
-        buildRuntimeInstructions({
-          harness: "Claude Code",
-          runtimePolicy: { cwd: input.cwd, workspace: input.workspace },
-          codeMode: input.codeMode !== undefined,
-        }) +
-          (input.mcpServers?.[CLAUDE_ONI_MCP_SERVER] === undefined
-            ? ""
-            : (input.codeMode === undefined
-                ? ONICODE_CODE_ORCHESTRATION_INSTRUCTIONS
-                : ONICODE_CODE_MODE_ORCHESTRATION_INSTRUCTIONS) +
-              CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
-              CLAUDE_SEND_TO_USER_INSTRUCTIONS +
-              (deviceInstructions
-                ? `\n${ONICODE_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
-                : "")),
-        ...launchAppendSystemPrompt,
-      ].join("\n\n"),
+      append: [claudeOnicodeSystemAppend(input), ...launchAppendSystemPrompt].join("\n\n"),
     },
-    ...(deviceInstructions || input.onStop !== undefined || input.codeMode !== undefined
+    ...(input.standingUserInstructions !== undefined ||
+    input.onStop !== undefined ||
+    input.codeMode !== undefined
       ? {
-          hooks: {
-            ...(deviceInstructions
-              ? { SubagentStart: [{ hooks: [subagentDeviceInstructions] }] }
-              : {}),
-            ...(input.onStop === undefined ? {} : { Stop: [{ hooks: [input.onStop] }] }),
-            ...Object.fromEntries(
-              Object.entries(input.codeMode?.hooks ?? {}).map(([event, matchers]) => [
-                event,
-                [...(matchers ?? [])],
-              ]),
-            ),
-          },
+          hooks: mergeHooks([
+            input.standingUserInstructions === undefined
+              ? {}
+              : {
+                  SubagentStart: [
+                    {
+                      hooks: [
+                        standingInstructionsContext(
+                          "SubagentStart",
+                          input.standingUserInstructions,
+                        ),
+                      ],
+                    },
+                  ],
+                  SessionStart: [
+                    {
+                      hooks: [
+                        standingInstructionsContext("SessionStart", input.standingUserInstructions),
+                      ],
+                    },
+                  ],
+                },
+            input.onStop === undefined ? {} : { Stop: [{ hooks: [input.onStop] }] },
+            input.codeMode?.hooks ?? {},
+          ]),
         }
       : {}),
-    ...(pluginDirectories.length === 0
+    ...(pluginDirectories.length === 0 && (input.pluginViews ?? []).length === 0
       ? {}
-      : { plugins: pluginDirectories.map((path) => ({ type: "local" as const, path })) }),
+      : {
+          plugins: [
+            ...pluginDirectories.map((path) => ({ type: "local" as const, path })),
+            ...(input.pluginViews ?? []).map((path) => ({
+              type: "local" as const,
+              path,
+              skipMcpDiscovery: true,
+            })),
+          ],
+        }),
     ...(Object.keys(extraArgs).length === 0 ? {} : { extraArgs }),
   };
   const additionalDirectories = [
@@ -3146,6 +3019,7 @@ export function makeClaudeQueryOptions(input: {
     ...(input.workspace?.extraRoots ?? []),
     ...(input.attachmentsDir === undefined ? [] : [input.attachmentsDir]),
     ...(input.codeMode?.directories ?? []),
+    ...(input.skillDirectories ?? []),
     ...claudeLaunchArgDirectories(input.settings?.launchArgs),
   ];
   const withDirectories =
@@ -3234,8 +3108,6 @@ export const readClaudeLaunchArgSettings = Effect.fn("ClaudeAdapterV2.readLaunch
   },
 );
 
-export const CLAUDE_ONI_MCP_TOOL_WILDCARD = "mcp__onicode__*";
-
 // Native tools that Onicode's MCP server replaces, or that only another host can use.
 const CLAUDE_TOOLS_UNUSED_UNDER_ONICODE: ReadonlyArray<string> = [
   // oni_thread_list and oni_thread_send reach other sessions.
@@ -3265,35 +3137,35 @@ export function claudeMcpQueryOverrides(input: {
   readonly mcpSession: McpProviderSession.McpProviderSessionConfig | undefined;
   readonly readOnlySandbox: boolean;
   readonly allowedTools?: ReadonlyArray<string>;
+  /** managed-mcp.json is present: it already excludes other config and forbids the strict flag. */
+  readonly managedMcpConfig?: boolean;
 }): {
   readonly allowedTools?: ReadonlyArray<string>;
   readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
   readonly sdkSettings?: ClaudeSdkSettings;
+  /** Onicode is the only MCP path: Claude's own config and claude.ai's stay out. */
+  readonly strictMcpConfig?: true;
 } {
   const session = input.mcpSession;
   if (session === undefined) {
     return input.allowedTools === undefined ? {} : { allowedTools: input.allowedTools };
   }
   const tools = session.tools ?? McpProviderSession.EMPTY_MCP_PROVIDER_SESSION_TOOLS;
+  // The user's servers reach Claude only through run_code's hub, never its own config.
+  const repositoryServers = tools.repositoryMcpServerNames ?? [];
+  const nativePluginsOff = tools.nativePluginsOff?.claude ?? [];
   const stdioServers = McpProviderSession.stdioMcpServers(session);
-  // A user server never takes the name of Onicode's own, even one code mode leaves out.
-  const owned = new Set(McpProviderSession.ownedStdioServerNames(session));
-  // The user's servers are not pre-approved: full access already skips the
-  // prompt, so an allow rule would only bypass the modes that ask to approve.
   const mcpAllowedTools = input.readOnlySandbox
     ? CLAUDE_READ_ONLY_ONI_MCP_ALLOWED_TOOLS
     : [
-        // Code mode names every tool but run_code, which the hook and canUseTool decide.
-        ...(session.capabilities?.has("code-mode") === true
-          ? CLAUDE_CODE_MODE_ALLOWED_TOOLS
-          : [CLAUDE_ONI_MCP_TOOL_WILDCARD]),
+        // Every Onicode tool but run_code, which the CLI judges as it judges Bash.
+        ...CLAUDE_CODE_MODE_ALLOWED_TOOLS,
         // Turning a stdio server on is the consent; a prompt per call would make it unusable.
         ...stdioServers.map(([name]) => `mcp__${name}__*`),
       ];
   return {
     allowedTools: Array.from(new Set([...(input.allowedTools ?? []), ...mcpAllowedTools])),
     mcpServers: {
-      ...claudeUserMcpServers(tools.servers.filter((server) => !owned.has(server.name))),
       ...Object.fromEntries(
         stdioServers.map(([name, server]) => [
           name,
@@ -3314,63 +3186,29 @@ export function claudeMcpQueryOverrides(input: {
         timeout: CLAUDE_ONI_MCP_TOOL_TIMEOUT_MS,
       },
     },
-    ...(tools.disabledSkills.length === 0
-      ? {}
-      : {
-          // The flag-settings layer outranks the user's and project's
-          // settings files, so an "off" here hides the skill from both the
-          // model and the slash menu whatever those files say.
-          sdkSettings: {
+    ...(input.managedMcpConfig === true ? {} : { strictMcpConfig: true as const }),
+    sdkSettings: {
+      // The flag-settings layer outranks the user's and project's settings files.
+      // An "off" hides the skill from both the model and the slash menu.
+      ...(tools.disabledSkills.length === 0
+        ? {}
+        : {
             skillOverrides: Object.fromEntries(
               tools.disabledSkills.map((name) => [name, "off" as const]),
             ),
-          },
-        }),
+          }),
+      // A repository's .mcp.json reaches the agent only once the user trusts it in Onicode.
+      ...(repositoryServers.length === 0 ? {} : { disabledMcpjsonServers: [...repositoryServers] }),
+      // Installed plugins Onicode imported reach the session as its own copies instead.
+      ...(nativePluginsOff.length === 0
+        ? {}
+        : {
+            enabledPlugins: Object.fromEntries(nativePluginsOff.map((id) => [id, false] as const)),
+          }),
+      // A user's settings.json env outranks the process env, so this rides in both.
+      env: { ENABLE_CLAUDEAI_MCP_SERVERS: "false" },
+    },
   };
-}
-
-function claudeUserMcpServers(
-  servers: ReadonlyArray<ResolvedMcpServer>,
-): NonNullable<ClaudeQueryOptions["mcpServers"]> {
-  return Object.fromEntries(
-    servers.map((server) => [
-      server.name,
-      server.transport.type === "stdio"
-        ? {
-            type: "stdio" as const,
-            command: server.transport.command,
-            args: [...server.transport.args],
-            env: mcpServerVariableRecord(server.transport.env),
-          }
-        : claudeHttpMcpServer(server.transport),
-    ]),
-  );
-}
-
-type ClaudeHttpMcpServer = Extract<
-  NonNullable<ClaudeQueryOptions["mcpServers"]>[string],
-  { type: "http" }
->;
-
-/**
- * The CLI reads a pre-registered OAuth client from `oauth` (`claude mcp add --client-id` writes
- * the same shape), though the SDK's config type does not list it yet.
- */
-function claudeHttpMcpServer(transport: Extract<ResolvedMcpServer["transport"], { type: "http" }>) {
-  const { oauth } = transport;
-  return {
-    type: "http" as const,
-    url: transport.url,
-    headers: mcpServerVariableRecord(transport.headers),
-    ...(oauth === undefined
-      ? {}
-      : {
-          oauth: {
-            clientId: oauth.clientId,
-            ...(oauth.clientSecret?.value ? { clientSecret: oauth.clientSecret.value } : {}),
-          },
-        }),
-  } as ClaudeHttpMcpServer;
 }
 
 function providerSession(input: {
@@ -3964,6 +3802,8 @@ const unseenClaudeAppContext = (
   return appContext.filter((entry) => seen?.get(entry.key) !== digests.get(entry.key));
 };
 
+const CLAUDE_APP_CONTEXT_TEXTS_MAX = 128;
+
 // MCP app notes are app-written, so they go as quoted user input like Codex's untrusted context.
 // A slash command runs only when it opens a plain-text prompt; its note waits for the next turn.
 // Returns `message` itself when it adds nothing.
@@ -3980,13 +3820,10 @@ const withClaudeAppContext = (
   ) {
     return message;
   }
-  const contextBlocks = appContext.map((entry) => {
-    const updatedAt = entry.updatedAt === undefined ? "" : ` updated_at="${entry.updatedAt}"`;
-    return {
-      type: "text" as const,
-      text: `<external_${entry.key}${updatedAt}>${entry.text}</external_${entry.key}>`,
-    };
-  });
+  const contextBlocks = renderExternalContextBlocks(appContext).map((text) => ({
+    type: "text" as const,
+    text,
+  }));
   const bytes = Buffer.byteLength(encodeClaudeJson(contextBlocks));
   reservation.budget.pending.bytes += bytes;
   reservation.bytes += bytes;
@@ -4383,11 +4220,34 @@ function withThreadSkillSettings(
           deny: [...(launch.permissions.deny ?? []), ...(thread.permissions.deny ?? [])],
           ask: [...(launch.permissions.ask ?? []), ...(thread.permissions.ask ?? [])],
         };
+  const disabledMcpjsonServers = [
+    ...new Set([
+      ...(launch.disabledMcpjsonServers ?? []),
+      ...(thread.disabledMcpjsonServers ?? []),
+    ]),
+  ];
   return {
     ...launch,
     ...thread,
     skillOverrides: { ...launch.skillOverrides, ...thread.skillOverrides },
+    // Onicode only raises the listing budget; the user's higher one stays.
+    ...(typeof launch.skillListingBudgetFraction === "number" &&
+    typeof thread.skillListingBudgetFraction === "number"
+      ? {
+          skillListingBudgetFraction: Math.max(
+            launch.skillListingBudgetFraction,
+            thread.skillListingBudgetFraction,
+          ),
+        }
+      : {}),
+    ...(launch.enabledPlugins === undefined || thread.enabledPlugins === undefined
+      ? {}
+      : { enabledPlugins: { ...launch.enabledPlugins, ...thread.enabledPlugins } }),
     ...(permissions === undefined ? {} : { permissions }),
+    ...(launch.env === undefined || thread.env === undefined
+      ? {}
+      : { env: { ...launch.env, ...thread.env } }),
+    ...(disabledMcpjsonServers.length === 0 ? {} : { disabledMcpjsonServers }),
   };
 }
 
@@ -4552,12 +4412,16 @@ export function claudeEffectiveQueryPolicyKey(
     readonly allowedTools?: ReadonlyArray<string>;
     readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
     readonly sdkSettings?: ClaudeSdkSettings;
+    readonly strictMcpConfig?: true;
   },
   // Folders are fixed when a query starts, so a changed list needs a new one.
   workspace?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["workspace"],
+  // Plugins load at process start too.
+  pluginViews: ReadonlyArray<string> = [],
 ): string {
   return JSON.stringify({
     workspace,
+    ...(pluginViews.length === 0 ? {} : { pluginViews }),
     runtimePolicy: claudeRuntimeQueryPolicyKey({
       ...queryPolicy,
       ...(mcpOverrides.allowedTools === undefined
@@ -4567,6 +4431,7 @@ export function claudeEffectiveQueryPolicyKey(
     mcpServers: mcpOverrides.mcpServers,
     // Skill switches load at process start, so a change reopens the query.
     sdkSettings: mcpOverrides.sdkSettings,
+    strictMcpConfig: mcpOverrides.strictMcpConfig,
   });
 }
 
@@ -6233,6 +6098,8 @@ interface ActiveClaudeTurnContext {
   appContextSentKeys?: ReadonlySet<string> | undefined;
   // The steer whose note stands for each key, if a steer sent it.
   appContextWriters?: ReadonlyMap<string, string> | undefined;
+  // Each offer's `appContextDelivered` by its prompt uuid, run if the turn completes with it.
+  appContextAcks?: Map<string, Effect.Effect<void>> | undefined;
   promptStarted: boolean;
   nativeWakeStarted: boolean;
   gatedFramesBeforeEcho: number;
@@ -6780,30 +6647,23 @@ export interface ClaudeAdapterV2Options {
     cwd: string | null,
     launchSettings?: ClaudeSdkSettings,
   ) => Effect.Effect<ClaudeModelCatalog>;
+  /** Whether the instance's login bills like an API key, which no env or setting shows. */
+  readonly usesApiCredentials?: Effect.Effect<boolean>;
   readonly continuationRequests?: {
     readonly offer: (
       request: ProviderContinuationRequests.ProviderContinuationRequest,
     ) => Effect.Effect<void>;
   };
   readonly installationGate?: ProviderInstallationGate.ProviderInstallationGate["Service"];
-  /** Labs code mode; absent, the adapter never declares it. */
-  readonly codeMode?: ClaudeCodeMode;
+  readonly codeMode: ClaudeCodeMode;
+  /** Hands Onicode's own skills to Claude; absent, sessions get only Claude's. */
+  readonly skillDelivery?: SkillDelivery.SkillDelivery["Service"];
 }
 
 export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   adapterOptions: ClaudeAdapterV2Options,
 ) {
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-  const gatewaySignInRequired = (threadId: ThreadId, server: string) =>
-    mcpSessions
-      .read(threadId)
-      .pipe(
-        Effect.flatMap((session) =>
-          session?.gatewaySignInRequired === undefined
-            ? Effect.succeed(false)
-            : session.gatewaySignInRequired(server),
-        ),
-      );
   // `onElicitation` shows Onicode's own requests and passes on the person's answer to each.
   yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId);
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -7050,23 +6910,59 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
     return "";
   });
 
-  const userInvocableSkills = (cwd: string | null) =>
-    discoverClaudeSkillTargets(
-      adapterOptions.settings,
-      cwd ?? undefined,
-      adapterOptions.environment,
-    ).pipe(
-      Effect.map(
-        (skills) =>
-          new Map(
-            skills
-              .filter((skill) => skill.enabled && skill.userInvocable !== false)
-              .map((skill) => [skill.name, skill]),
-          ),
-      ),
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(Path.Path, path),
-    );
+  // The Onicode skill view each thread's process got, which Claude lists as its own.
+  const deliveredSkillDirs = new Map<ThreadId, string>();
+  const nativeSkillScans = new Map<
+    string,
+    {
+      readonly at: number;
+      readonly skills: Effect.Success<ReturnType<typeof discoverClaudeSkillTargets>>;
+    }
+  >();
+  const listingFractionReads = new Map<
+    string,
+    { readonly at: number; readonly fraction: number | undefined }
+  >();
+  /** The skill listing budget the user's Claude settings set for a folder, read again each minute. */
+  const configuredListingFraction = Effect.fnUntraced(function* (cwd: string | null) {
+    const now = yield* Clock.currentTimeMillis;
+    const cached = listingFractionReads.get(cwd ?? "");
+    if (cached !== undefined && now - cached.at < CLAUDE_NATIVE_SKILL_SCAN_TTL_MS) {
+      return cached.fraction;
+    }
+    const fraction = yield* claudeConfiguredListingFraction(
+      yield* settingsFilesByPrecedence(cwd),
+    ).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
+    listingFractionReads.set(cwd ?? "", { at: now, fraction });
+    return fraction;
+  });
+  /** The skills a `$name` may dispatch, plugin copies included; switched-off ones never. */
+  const userInvocableSkills = Effect.fn("ClaudeAdapterV2.userInvocableSkills")(
+    function* (cwd: string | null, threadId?: ThreadId) {
+      const tools = threadId === undefined ? undefined : (yield* mcpSessions.read(threadId))?.tools;
+      const pluginViews = (yield* sessionPluginViews(tools, "claude")).map((view) => view.dir);
+      const skills = yield* discoverClaudeSkillTargets(
+        adapterOptions.settings,
+        cwd ?? undefined,
+        adapterOptions.environment,
+        deliveredSkillRoots(threadId === undefined ? undefined : deliveredSkillDirs.get(threadId)),
+        pluginViews,
+      );
+      const disabled = tools?.disabledSkills ?? [];
+      return new Map(
+        skills
+          .filter(
+            (skill) =>
+              skill.enabled &&
+              skill.userInvocable !== false &&
+              !isSkillDisabled(disabled, skill.name),
+          )
+          .map((skill) => [skill.name, skill]),
+      );
+    },
+    Effect.provideService(FileSystem.FileSystem, fileSystem),
+    Effect.provideService(Path.Path, path),
+  );
   // The skills each running turn loaded at its start, so promotion can check a message without disk I/O.
   const runningTurnSkills = new Map<
     string,
@@ -7090,15 +6986,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: adapterOptions.instanceId,
     driver: CLAUDE_PROVIDER,
-    getCapabilities: Effect.fn("ClaudeAdapterV2.getCapabilities")(function* () {
-      const codeMode = adapterOptions.codeMode;
-      if (codeMode === undefined || !(yield* codeMode.supported)) {
-        return ClaudeProviderCapabilitiesV2;
-      }
-      return {
-        ...ClaudeProviderCapabilitiesV2,
-        tools: { ...ClaudeProviderCapabilitiesV2.tools, supportsCodeMode: true },
-      };
+    getCapabilities: Effect.fn("ClaudeAdapterV2.getCapabilities")(function () {
+      return Effect.succeed(ClaudeProviderCapabilitiesV2);
     }),
     planSelectionTransition: Effect.fn("ClaudeAdapterV2.planSelectionTransition")(function () {
       return Effect.succeed(turnScopedSelectionTransition());
@@ -7284,9 +7173,50 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         // Digests of MCP app notes already in each native session's history, by key. Cleared when it
         // compacts; persisted in native metadata so a restarted server does not resend them.
         const deliveredAppContext = new Map<string, ReadonlyMap<string, string>>();
+        // Texts of line-delta notes by digest, so a change goes as the lines that differ from the
+        // copy the session holds; a digest with no text here (after a restart) sends it whole.
+        const appContextTexts = new Map<string, string>();
+        const remember = (digest: string, text: string) => {
+          appContextTexts.delete(digest);
+          appContextTexts.set(digest, text);
+          if (appContextTexts.size > CLAUDE_APP_CONTEXT_TEXTS_MAX) {
+            const oldest = appContextTexts.keys().next().value;
+            if (oldest !== undefined) appContextTexts.delete(oldest);
+          }
+        };
+        // What the prompt carries for `unseenClaudeAppContext`'s notes; the ledger records them whole.
+        // A delta goes only against the delivered copy: an offer still in flight may be dropped.
+        const appContextToOffer = (
+          unsent: ClaudeAppContext,
+          seen: ReadonlyMap<string, string> | undefined,
+          delivered: ReadonlyMap<string, string> | undefined,
+        ): ClaudeAppContext => {
+          const digests = claudeAppContextDigests(unsent);
+          return unsent.flatMap((entry) => {
+            const digest = digests.get(entry.key);
+            if (entry.lineDelta !== true || digest === undefined) return [entry];
+            remember(digest, entry.text);
+            const deliveredDigest = delivered?.get(entry.key);
+            if (seen?.get(entry.key) !== deliveredDigest || deliveredDigest === undefined) {
+              return [entry];
+            }
+            const lastSent = appContextTexts.get(deliveredDigest);
+            if (lastSent !== undefined) remember(deliveredDigest, lastSent);
+            const send = appContextToSend(entry, lastSent);
+            return send === undefined ? [] : [send];
+          });
+        };
+        // The latest turn's instructions block; a native subagent or a compaction later reads it.
+        let standingUserInstructions: string | undefined;
+        // A `/compact` turn's own compaction gets no block: no work follows it in that turn, and the
+        // next turn's prompt carries the current block, not this possibly stale copy.
+        let compactingByCommand = false;
+        const restatedInstructions = () =>
+          compactingByCommand ? undefined : standingUserInstructions;
         // The history lost the notes pending steers sent, so a drop has none to take back.
         const forgetSteerNotes = (context: ActiveClaudeTurnContext) => {
           context.appContextWriters = undefined;
+          context.appContextAcks = undefined;
           for (const steer of context.pendingSteers.values()) {
             steer.appContextSent = undefined;
             steer.appContextBefore = undefined;
@@ -10250,11 +10180,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             if (status.status === "connected") announcedMcpSignIns.delete(key);
             // Every claude.ai connector the user never connected reports this too.
             if (status.scope === "claudeai") continue;
-            const needsSignIn =
-              status.status === "needs-auth" ||
-              (status.status === "failed" &&
-                (yield* gatewaySignInRequired(context.input.threadId, status.name)));
-            if (!needsSignIn) continue;
+            if (status.status !== "needs-auth") continue;
             if (announcedMcpSignIns.has(key)) continue;
             rememberAnnouncedMcpSignIn(key);
             const nativeItemId = `mcp-sign-in:${context.providerTurnId}:${status.name}`;
@@ -10307,25 +10233,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               clearedNativeSessions.get(liveQuery.nativeThreadId) === nativeId)
           );
         };
-
-        // App requests never start a CLI; they reuse the live process that ran the tool.
-        const mcpAppQuery = Effect.fn("ClaudeAdapterV2.mcpAppQuery")(function* (
-          providerThread: OrchestrationV2ProviderThread,
-        ) {
-          const liveQuery = yield* Ref.get(queryContext);
-          if (!liveQueryServes(liveQuery, providerThread)) {
-            return yield* new ProviderAdapter.ProviderAdapterSessionStoppedError({
-              driver: CLAUDE_PROVIDER,
-            });
-          }
-          if (!claudeSupportsMcpApps(liveQuery.capabilities)) {
-            return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-              driver: CLAUDE_PROVIDER,
-              detail: "This Claude process does not support MCP Apps.",
-            });
-          }
-          return liveQuery;
-        });
 
         // Session views never start a CLI; a thread whose process is gone reports no session.
         const liveSessionContext = Effect.fn("ClaudeAdapterV2.liveSessionContext")(function* (
@@ -10389,84 +10296,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             detail,
             cause,
           });
-
-        // Servers can connect after capture, and a forged app reference can name a colliding server.
-        const mcpAppServerStatuses = Effect.fn("ClaudeAdapterV2.mcpAppServerStatuses")(function* (
-          providerThread: OrchestrationV2ProviderThread,
-          server: string,
-        ) {
-          const liveQuery = yield* mcpAppQuery(providerThread);
-          const statuses = yield* liveQuery.query.mcpServerStatus.pipe(
-            Effect.mapError(
-              (cause) =>
-                new ProviderAdapter.ProviderAdapterProtocolError({
-                  driver: CLAUDE_PROVIDER,
-                  detail: "Failed to list Claude MCP tools.",
-                  cause,
-                }),
-            ),
-          );
-          if (claudeMcpServerPrefixOverlaps(statuses, server)) {
-            return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-              driver: CLAUDE_PROVIDER,
-              detail: "Another MCP server's tool names overlap this app's server.",
-            });
-          }
-          return { liveQuery, statuses };
-        });
-
-        /** Reads an app tool's `ui://` document into an attachment; a plain tool row is the fallback. */
-        const captureClaudeMcpApp = Effect.fn("ClaudeAdapterV2.captureMcpApp")(
-          function* (input: {
-            readonly liveQuery: ClaudeLiveQueryContext;
-            readonly toolCall: ActiveClaudeToolCall;
-            readonly output: ClaudeNativeToolOutput;
-          }) {
-            const { liveQuery, toolCall } = input;
-            if (
-              !toolCall.toolName.startsWith("mcp__") ||
-              toolCall.toolName.startsWith("mcp__onicode__") ||
-              !claudeSupportsMcpApps(liveQuery.capabilities)
-            ) {
-              return undefined;
-            }
-            const match = findClaudeMcpTool(
-              yield* liveQuery.query.mcpServerStatus,
-              toolCall.toolName,
-            );
-            const resourceUri = mcpAppToolResourceUri(match?.tool._meta);
-            if (match === undefined || resourceUri === undefined) return undefined;
-            const { contents } = yield* liveQuery.query.readMcpResource({
-              server: match.server,
-              uri: resourceUri,
-            });
-            const reference = yield* snapshotMcpApp({
-              attachmentsDir,
-              threadId: toolCall.threadId,
-              server: match.server,
-              tool: match.tool.name,
-              resourceUri,
-              contents,
-            }).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
-            if (reference === undefined) return undefined;
-            return {
-              type: "structured_tool_use_result",
-              value: {
-                [MCP_APP_OUTPUT_KEY]: reference,
-                result: claudeMcpCallToolResult(claudeNativeToolOutputValue(input.output)),
-              },
-            } satisfies ClaudeNativeToolOutput;
-          },
-          Effect.timeout(CLAUDE_MCP_APP_CAPTURE_TIMEOUT),
-          Effect.catchCauseIf(
-            (cause) => !Cause.hasInterruptsOnly(cause),
-            (cause) =>
-              Effect.logWarning("Failed to capture an MCP app; showing a plain tool row.", {
-                cause,
-              }).pipe(Effect.as(undefined)),
-          ),
-          Effect.orDie,
-        );
 
         const settleToolCall = Effect.fnUntraced(function* (input: {
           readonly context: ActiveClaudeTurnContext | null;
@@ -11159,6 +10988,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const dropped = context.pendingSteers.get(droppedUuid);
           if (dropped === undefined || dropped.resending) return;
           context.pendingSteers.delete(droppedUuid);
+          context.appContextAcks?.delete(droppedUuid);
           // The follow-up turn sends the same files and notes again. Only notes this steer still
           // holds go back, and a steer that replaced one now replaced what this steer did.
           const withNote = (
@@ -11281,9 +11111,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           if ((yield* Ref.get(activeTurn))?.providerTurnId === input.context.providerTurnId) {
             yield* reportStartupPhase(undefined);
           }
-          if (adapterOptions.codeMode !== undefined) {
-            yield* adapterOptions.codeMode.grants.endTurn(input.context.input.threadId);
-          }
           if (input.status === "completed") {
             yield* reasoningDeltas.flushTurn(input.context.nativeTurnId);
             yield* assistantDeltas.flushTurn(input.context.nativeTurnId);
@@ -11293,9 +11120,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const offered = input.context.appContextOffered;
           const sentKeys = input.context.appContextSentKeys;
           const delivered = deliveredAppContext.get(input.context.nativeThreadId);
+          const acks = input.context.appContextAcks;
+          input.context.appContextAcks = undefined;
           if (input.status === "completed") {
             if (offered !== undefined)
               deliveredAppContext.set(input.context.nativeThreadId, offered);
+            yield* Effect.forEach(acks?.values() ?? [], (ack) => ack, { discard: true });
           } else if (sentKeys !== undefined && delivered !== undefined) {
             // A stopped turn's prompt or steers may or may not stay in Claude's history:
             // forget every note they sent so the next turn sends the current value.
@@ -13297,6 +13127,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 ordinal: yield* resolveItemOrdinal(context, nativeItemId),
                 type: "compaction",
                 driver: CLAUDE_PROVIDER,
+                // The SessionStart hook gives the compacted conversation the block back.
+                ...(restatedInstructions() === undefined ? {} : { instructionsRestated: true }),
                 status: "running",
                 title: "Compacting context",
                 startedAt: now,
@@ -14013,28 +13845,22 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 toolInput: EMPTY_CLAUDE_NATIVE_TOOL_INPUT,
                 parentToolUseId,
               }));
-            const appOutput =
-              parentToolUseId === null &&
-              toolCall.runId !== null &&
-              !isClaudeToolResultError(toolResult)
-                ? yield* captureClaudeMcpApp({ liveQuery, toolCall, output })
-                : undefined;
-            const runCodeImages =
+            const runCodeEnvelope =
               toolCall.toolName === CLAUDE_RUN_CODE_TOOL
-                ? yield* mcpSessions.takeRunCodeImages(context.input.threadId, {
+                ? yield* mcpSessions.takeRunCodeResult(context.input.threadId, {
                     toolUseId: toolResult.tool_use_id,
                   })
-                : [];
-            const settledOutput =
-              appOutput ??
-              (toolCall.toolName.startsWith("mcp__") ? withoutForgedMcpApp(output) : output);
+                : undefined;
+            const settledOutput = toolCall.toolName.startsWith("mcp__")
+              ? withoutForgedMcpApp(output)
+              : output;
             yield* settleToolCall({
               context,
               toolCall,
               registry: toolCallsFor(context, toolCall),
               message,
               toolResult,
-              output: claudeRunCodeOutputWithImages(settledOutput, runCodeImages),
+              output: claudeRunCodeOutput(settledOutput, runCodeEnvelope),
               completedAt: yield* DateTime.now,
             });
             // Subagents write to the session's shared task store, so their
@@ -14745,51 +14571,40 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         });
 
         /**
-         * §3.5: `run_code` is recomputed here, never sent through `claudeForwardedAskDisposition`,
-         * which never allows and would turn every plan read into a card.
+         * §3.1: the CLI sends `run_code` here only where it would prompt for Bash, so one card
+         * shows the whole script; approvals off or a read-only sandbox deny without one.
          */
-        const canUseRunCode = Effect.fnUntraced(function* (
-          codeMode: ClaudeCodeMode,
-          input: {
-            readonly context: ActiveClaudeTurnContext;
-            readonly toolName: string;
-            readonly toolInput: Record<string, unknown>;
-            readonly nativeToolInput: ReturnType<typeof claudeNativeToolInputFromRecord>;
-            readonly callbackOptions: Parameters<CanUseTool>[2];
-            readonly heldForEcho: boolean;
-            readonly startToolCall: boolean;
-          },
-        ) {
+        const canUseRunCode = Effect.fnUntraced(function* (input: {
+          readonly context: ActiveClaudeTurnContext;
+          readonly toolName: string;
+          readonly toolInput: Record<string, unknown>;
+          readonly nativeToolInput: ReturnType<typeof claudeNativeToolInputFromRecord>;
+          readonly callbackOptions: Parameters<CanUseTool>[2];
+          readonly heldForEcho: boolean;
+          readonly startToolCall: boolean;
+        }) {
           const { context, callbackOptions } = input;
           const toolUseID = callbackOptions.toolUseID;
-          const call: ClaudeRunCodeCall = {
-            threadId: context.input.threadId,
-            policy: context.input.runtimePolicy,
-            liveMode:
+          const forwarded = claudeForwardedAskDisposition({
+            toolName: input.toolName,
+            runtimePolicy: context.input.runtimePolicy,
+            permissionMode:
               (yield* Ref.get(queryContext))?.permissionMode ?? context.queryPolicy.permissionMode,
-            toolInput: input.toolInput,
-            toolUseId: toolUseID,
-            agentId: callbackOptions.agentID,
-          };
-          const verdict = yield* claudeRunCodeCanUseTool(codeMode, call);
-          switch (verdict._tag) {
-            case "Allow":
-              return { behavior: "allow", toolUseID } satisfies PermissionResult;
-            case "Deny":
-              return {
-                behavior: "deny",
-                message: verdict.reason,
-                toolUseID,
-              } satisfies PermissionResult;
-            case "Ask":
-              break;
-          }
-          if (context.input.runtimePolicy.approvalPolicy === "never") {
-            yield* codeMode.grants.remove({ threadId: call.threadId, toolUseId: toolUseID });
+            callbackOptions,
+          });
+          const verdict =
+            forwarded.type === "deny"
+              ? ({ _tag: "Deny", reason: forwarded.message } as const)
+              : yield* claudeRunCodeVerdict({
+                  toolInput: input.toolInput,
+                  readOnlySandbox:
+                    sandboxPolicyKindForClaudeRuntimePolicy(context.input.runtimePolicy) ===
+                    "readOnly",
+                });
+          if (verdict._tag === "Deny") {
             return {
               behavior: "deny",
-              message:
-                "The script needs a person's approval, but approvals are disabled for this thread; the user did not reject it. It did not run. Continue the task without it and tell the user what needed approval.",
+              message: verdict.reason,
               toolUseID,
             } satisfies PermissionResult;
           }
@@ -14806,32 +14621,34 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               });
             }
           }
-          const card = codeMode.boundary.card(verdict.decision);
+          const card = verdict.card;
+          const cardAskedAt = yield* scriptCardAsked("claudeAgent");
           const artifacts = yield* buildApprovalRequestArtifacts({
             context,
             nativeItemId: toolUseID,
             nativeRequestId: toolUseID,
             requestKind: "permission",
             prompt: card.prompt,
-            options: [...CLAUDE_NO_STANDING_GRANT_OPTIONS, ...(card.extraOptions ?? [])],
+            options: CLAUDE_NO_STANDING_GRANT_OPTIONS,
             ...(card.codeMode === undefined ? {} : { codeMode: card.codeMode }),
-            ...(card.pushHooksByCwd === undefined ? {} : { pushHooksByCwd: card.pushHooksByCwd }),
           });
           const resolved = yield* awaitApprovalCard(
             artifacts,
             "permission",
             callbackOptions.signal,
           );
-          // run_code never gets a session rule; "this thread" is honoured only where the card offered it.
-          const approved =
-            !callbackOptions.signal.aborted &&
-            (resolved.decision === "accept" || resolved.decision === "acceptForSession");
-          yield* claudeRunCodeAnswer(
-            codeMode,
-            call,
-            verdict.decision,
-            approved,
-            resolved.decision === "acceptForSession" && card.extraOptions !== undefined,
+          // A stale client may still answer "this session"; it approves this script only.
+          const accepted =
+            resolved.decision === "accept" || resolved.decision === "acceptForSession";
+          const approved = accepted && !callbackOptions.signal.aborted;
+          yield* scriptCardAnswered(
+            "claudeAgent",
+            cardAskedAt,
+            callbackOptions.signal.aborted || resolved.decision === "cancel"
+              ? "cancelled"
+              : approved
+                ? "approved"
+                : "declined",
           );
           if (approved) {
             return {
@@ -14841,8 +14658,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             } satisfies PermissionResult;
           }
           // An acceptance the call's abort overtook runs nothing and never becomes a session rule.
-          const accepted =
-            resolved.decision === "accept" || resolved.decision === "acceptForSession";
           return permissionResultFromDecision({
             toolName: input.toolName,
             decision: accepted ? "cancel" : resolved.decision,
@@ -14890,8 +14705,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             });
           }
 
-          if (adapterOptions.codeMode !== undefined && toolName === CLAUDE_RUN_CODE_TOOL) {
-            return yield* canUseRunCode(adapterOptions.codeMode, {
+          if (toolName === CLAUDE_RUN_CODE_TOOL) {
+            return yield* canUseRunCode({
               context,
               toolName,
               toolInput,
@@ -15571,69 +15386,112 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ),
           );
 
-        const refreshCodeModeRules = Effect.fn("ClaudeAdapterV2.refreshCodeModeRules")(function* (
+        /** §3.1: the directories, deny rules and compaction hooks of a code-mode process. */
+        const claudeCodeModeLaunch = Effect.fnUntraced(function* (
           codeMode: ClaudeCodeMode,
           threadId: ThreadId,
         ) {
-          const live = yield* Ref.get(queryContext);
-          if (live === null) return;
-          yield* codeMode.rules.refresh(threadId, live.query.listPermissionRules);
-        });
-
-        /** §3.6: the hooks, directories and deny rules of a code-mode process. */
-        const claudeCodeModeLaunch = Effect.fnUntraced(function* (
-          codeMode: ClaudeCodeMode,
-          turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
-          queryPolicy: Effect.Success<ReturnType<typeof queryPolicyForTurn>>,
-        ) {
-          const threadId = turnInput.threadId;
-          // Without its dirs the process still gets the guard; only reads of spills need them.
           const dirs = yield* codeMode.dirs.forThread(threadId).pipe(
             Effect.tapError((error) =>
               Effect.logWarning("Code mode could not create its directories.", { threadId, error }),
             ),
             Effect.option,
           );
-          const realPaths = Option.isNone(dirs)
-            ? []
-            : yield* Effect.forEach(claudeCodeModeDirectories(dirs.value), (dir) =>
-                fileSystem.realPath(dir).pipe(Effect.orElseSucceed(() => dir)),
-              );
-          const preToolUse: HookCallback = (hookInput, toolUseID) =>
-            runPromise(
-              Effect.gen(function* () {
-                if (hookInput.hook_event_name !== "PreToolUse") return {};
-                const verdict = yield* claudeRunCodePreToolUse(codeMode, {
-                  threadId,
-                  policy:
-                    (yield* Ref.get(activeTurn))?.input.runtimePolicy ?? turnInput.runtimePolicy,
-                  liveMode:
-                    hookInput.permission_mode ??
-                    (yield* Ref.get(queryContext))?.permissionMode ??
-                    queryPolicy.permissionMode,
-                  toolInput: hookInput.tool_input,
-                  toolUseId: hookInput.tool_use_id ?? toolUseID ?? "",
-                  agentId: hookInput.agent_id,
-                });
-                return claudeRunCodeHookOutput(verdict);
-              }),
-            );
-          const configChange: HookCallback = () =>
-            runPromise(refreshCodeModeRules(codeMode, threadId).pipe(Effect.as({})));
-          const { directories, deny } = Option.isNone(dirs)
-            ? { directories: [], deny: [] }
-            : claudeCodeModeDirectoryRules(dirs.value, realPaths);
+          if (Option.isNone(dirs)) {
+            return { directories: [], deny: [], hooks: {}, systemAppend: undefined };
+          }
+          const realPaths = yield* Effect.forEach(claudeCodeModeDirectories(dirs.value), (dir) =>
+            fileSystem.realPath(dir).pipe(Effect.orElseSucceed(() => dir)),
+          );
           return {
-            directories,
-            deny,
-            hooks: {
-              // A failed callback must stop the call: run_code must never run undecided.
-              PreToolUse: [
-                { matcher: CLAUDE_RUN_CODE_TOOL, hooks: [preToolUse], onFailure: "block" as const },
-              ],
-              ConfigChange: [{ hooks: [configChange] }],
-              ...(Option.isNone(dirs) ? {} : claudeCodeModeCompactionHooks(dirs.value)),
-            },
+            ...claudeCodeModeDirectoryRules(dirs.value, realPaths),
+            hooks: claudeCodeModeCompactionHooks(dirs.value),
+            systemAppend: dirs.value.signatures,
+          };
+        });
+
+        /**
+         * Claude's own skills for a folder. Every turn asks, so a scan is reused for a minute; a
+         * skill added meanwhile only risks a name Onicode then delivers beside it.
+         */
+        const claudeNativeSkills = Effect.fnUntraced(function* (cwd: string | undefined) {
+          const now = yield* Clock.currentTimeMillis;
+          const cached = nativeSkillScans.get(cwd ?? "");
+          if (cached !== undefined && now - cached.at < CLAUDE_NATIVE_SKILL_SCAN_TTL_MS) {
+            return cached.skills;
+          }
+          const skills = yield* discoverClaudeSkillTargets(
+            adapterOptions.settings,
+            cwd,
+            adapterOptions.environment,
+          ).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+          );
+          nativeSkillScans.set(cwd ?? "", { at: now, skills });
+          return skills;
+        });
+
+        /**
+         * Onicode's skills as an added folder of `.claude/skills`, minus names Claude already lists
+         * for the folder, and the listing budget raised when every description would not fit.
+         */
+        const claudeSkillsLaunch = Effect.fnUntraced(function* (
+          turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
+          mcpSession: McpProviderSession.McpProviderSessionConfig | undefined,
+        ) {
+          const delivery = adapterOptions.skillDelivery;
+          const skills = (mcpSession?.tools?.onicodeSkills ?? []).filter(
+            (skill) => skill.nativeTo?.includes("claudeAgent") !== true,
+          );
+          // Claude's own listing budget already covers its own skills.
+          if (delivery === undefined || skills.length === 0) {
+            deliveredSkillDirs.delete(turnInput.threadId);
+            return undefined;
+          }
+          const native = yield* claudeNativeSkills(turnInput.runtimePolicy.cwd ?? undefined);
+          const disabled = new Set(
+            (mcpSession?.tools?.disabledSkills ?? []).map((name) => name.toLowerCase()),
+          );
+          const view = yield* delivery
+            .claude({ skills, nativeNames: native.map((skill) => skill.name) })
+            .pipe(
+              Effect.tapError((error) =>
+                Effect.logError(
+                  `${error._tag}: Onicode's skills could not be prepared for Claude`,
+                  {
+                    threadId: turnInput.threadId,
+                    error,
+                  },
+                ),
+              ),
+              Effect.orElseSucceed(() => undefined),
+            );
+          if (view === undefined) deliveredSkillDirs.delete(turnInput.threadId);
+          else deliveredSkillDirs.set(turnInput.threadId, view.directory);
+          const listed = [
+            ...native.filter((skill) => skill.enabled && !disabled.has(skill.name.toLowerCase())),
+            ...skills.filter((skill) => view?.names.includes(skill.name) === true),
+          ];
+          const listingFraction = claudeSkillListingFraction(
+            listed,
+            yield* configuredListingFraction(turnInput.runtimePolicy.cwd ?? null),
+          );
+          if (view === undefined && listingFraction === undefined) return undefined;
+          const realPaths =
+            view === undefined
+              ? []
+              : yield* Effect.forEach(view.readOnly, (dir) =>
+                  fileSystem.realPath(dir).pipe(Effect.orElseSucceed(() => dir)),
+                );
+          return {
+            ...(view === undefined
+              ? {}
+              : {
+                  directory: view.directory,
+                  deny: claudeEditDenyRules([...view.readOnly, ...realPaths]),
+                }),
+            ...(listingFraction === undefined ? {} : { listingFraction }),
           };
         });
 
@@ -15641,8 +15499,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
           nativeThreadId: string,
           queryPolicy: Effect.Success<ReturnType<typeof queryPolicyForTurn>>,
+          skillsLaunch: Effect.Success<ReturnType<typeof claudeSkillsLaunch>>,
         ) {
           const mcpSession = yield* mcpSessions.read(turnInput.threadId);
+          const cliVersion = yield* adapterOptions.codeMode.cliVersion;
+          if (mcpSession !== undefined && claudeCliTooOld(cliVersion)) {
+            return yield* new ClaudeCodeTooOldError({ version: cliVersion ?? null });
+          }
           // Claude Code defers its goal Stop hook only for its own background tasks, so a goal
           // re-prompts in a loop while Onicode work that will wake this thread is still running.
           const onStop: HookCallback = () =>
@@ -15653,8 +15516,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 return pendingWake !== undefined && (yield* pendingWake) ? { continue: false } : {};
               }),
             );
+          const managedMcpConfig =
+            mcpSession !== undefined &&
+            (yield* hasClaudeManagedMcpConfig().pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(HostProcess.Platform, hostPlatform),
+            ));
           const baseMcpOverrides = claudeMcpQueryOverrides({
             mcpSession,
+            managedMcpConfig,
             readOnlySandbox:
               sandboxPolicyKindForClaudeRuntimePolicy(turnInput.runtimePolicy) === "readOnly",
             ...(queryPolicy.allowedTools === undefined
@@ -15662,31 +15532,39 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               : { allowedTools: queryPolicy.allowedTools }),
           });
           const codeModeLaunch =
-            adapterOptions.codeMode !== undefined &&
-            mcpSession?.capabilities?.has("code-mode") === true
-              ? yield* claudeCodeModeLaunch(adapterOptions.codeMode, turnInput, queryPolicy)
-              : undefined;
+            mcpSession === undefined
+              ? undefined
+              : yield* claudeCodeModeLaunch(adapterOptions.codeMode, turnInput.threadId);
           // The deny rules ride in the thread's settings, so they also feed the policy key.
+          const extraDeny = [...(codeModeLaunch?.deny ?? []), ...(skillsLaunch?.deny ?? [])];
           const mcpOverrides =
-            codeModeLaunch === undefined
+            extraDeny.length === 0 && skillsLaunch?.listingFraction === undefined
               ? baseMcpOverrides
               : {
                   ...baseMcpOverrides,
                   sdkSettings: {
                     ...baseMcpOverrides.sdkSettings,
+                    ...(skillsLaunch?.listingFraction === undefined
+                      ? {}
+                      : { skillListingBudgetFraction: skillsLaunch.listingFraction }),
                     permissions: {
                       ...baseMcpOverrides.sdkSettings?.permissions,
                       deny: [
                         ...(baseMcpOverrides.sdkSettings?.permissions?.deny ?? []),
-                        ...codeModeLaunch.deny,
+                        ...extraDeny,
                       ],
                     },
                   },
                 };
+          const pluginViews = (yield* sessionPluginViews(mcpSession?.tools, "claude").pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+          )).map((view) => view.dir);
           const queryPolicyKey = claudeEffectiveQueryPolicyKey(
             queryPolicy,
             mcpOverrides,
             turnInput.runtimePolicy.workspace,
+            pluginViews,
           );
           const resumeSessionAt = yield* getNativeConversationHeadId(turnInput.providerThread);
           const existing = yield* Ref.get(queryContext);
@@ -15915,6 +15793,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               : claudeSdkLaunchArgSettings(launchArgSettings),
             mcpOverrides.sdkSettings,
           );
+          const queryEnvironment = claudeQueryEnvironment(
+            adapterOptions.environment,
+            turnInput.appThread,
+            turnInput.appThread.lineage.relationshipToParent === "subagent"
+              ? yield* resolveSubagentPromptCacheTtl(turnInput.runtimePolicy.cwd)
+              : undefined,
+            shouldResume,
+          );
           const queryOptions = makeClaudeQueryOptions({
             modelSelection: turnInput.modelSelection,
             modelCatalog: catalog,
@@ -15932,14 +15818,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             promptSuggestions:
               !isDelegatedAppThread(turnInput.appThread) && (yield* promptSuggestionsEnabled),
             ...(sdkSettings === undefined ? {} : { sdkSettings }),
-            environment: claudeQueryEnvironment(
-              adapterOptions.environment,
-              turnInput.appThread,
-              turnInput.appThread.lineage.relationshipToParent === "subagent"
-                ? yield* resolveSubagentPromptCacheTtl(turnInput.runtimePolicy.cwd)
-                : undefined,
-              shouldResume,
-            ),
+            environment: (yield* adapterOptions.usesApiCredentials ?? Effect.succeed(false))
+              ? withoutOnicodeEntrypoint(queryEnvironment)
+              : queryEnvironment,
             tools: queryPolicy.tools ?? CLAUDE_CODE_PRESET_TOOLS,
             ...(mcpOverrides.allowedTools === undefined
               ? {}
@@ -15947,7 +15828,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...(mcpOverrides.mcpServers === undefined
               ? {}
               : { mcpServers: mcpOverrides.mcpServers }),
-            deviceToolsAvailable: hasDirectDeviceTools(mcpSession?.capabilities),
+            deviceToolsAvailable: hasDeviceAccess(mcpSession?.capabilities),
+            ...(mcpOverrides.strictMcpConfig === undefined
+              ? {}
+              : { strictMcpConfig: mcpOverrides.strictMcpConfig }),
+            ...(mcpSession === undefined ? {} : { claudeAiMcpServers: false as const }),
             permissionMode: queryPolicy.permissionMode,
             ...(queryPolicy.allowDangerouslySkipPermissions === undefined
               ? {}
@@ -15964,12 +15849,35 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   codeMode: {
                     hooks: codeModeLaunch.hooks,
                     directories: codeModeLaunch.directories,
+                    ...(codeModeLaunch.systemAppend === undefined
+                      ? {}
+                      : { systemAppend: codeModeLaunch.systemAppend }),
                   },
                 }),
+            ...(skillsLaunch?.directory === undefined
+              ? {}
+              : { skillDirectories: [skillsLaunch.directory] }),
             supportedDialogKinds: ["resume_return"],
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
+            standingUserInstructions: restatedInstructions,
+            ...(pluginViews.length === 0 ? {} : { pluginViews }),
           });
+          yield* FeatureMetrics.sample(
+            FeatureMetrics.contextBytes,
+            FeatureMetrics.utf8Bytes(
+              claudeOnicodeSystemAppend({
+                cwd: turnInput.runtimePolicy.cwd,
+                workspace: turnInput.runtimePolicy.workspace,
+                mcpServers: mcpOverrides.mcpServers,
+                deviceToolsAvailable: hasDeviceAccess(mcpSession?.capabilities),
+                ...(codeModeLaunch?.systemAppend === undefined
+                  ? {}
+                  : { codeMode: { systemAppend: codeModeLaunch.systemAppend } }),
+              }),
+            ),
+            { provider: "claudeAgent", part: "system_append" },
+          );
           const resolvedTurnCwd = yield* fileSystem
             .realPath(turnInput.runtimePolicy.cwd ?? ".")
             .pipe(Effect.orElseSucceed(() => turnInput.runtimePolicy.cwd));
@@ -16278,6 +16186,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             modelCatalog = yield* loadModelCatalog;
             const startedAt = yield* DateTime.now;
             const nativeThreadId = yield* getNativeThreadId(turnInput.providerThread);
+            if (turnInput.userInstructions !== undefined) {
+              standingUserInstructions = turnInput.userInstructions || undefined;
+            }
+            compactingByCommand = claudeCompactsSession(turnInput.message);
             const nativeTurnId = `turn:${turnInput.attemptId}`;
             // Use fresh uuids: native sessions can outlive this database, and Claude skips previously recorded prompts.
             const promptUuid = isClaudeProviderContinuationTurn(turnInput)
@@ -16353,11 +16265,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 appliedSessionTitles.set(nativeThreadId, recordedTitle);
               }
             }
+            // Before the skills are read: `$name` dispatch must see this turn's Onicode skills.
+            const skillsLaunch = yield* claudeSkillsLaunch(
+              turnInput,
+              yield* mcpSessions.read(turnInput.threadId),
+            );
             const [skills, queryPolicy] = yield* Effect.all(
               [
                 promptUuid === null
                   ? Effect.undefined
-                  : userInvocableSkills(turnInput.runtimePolicy.cwd),
+                  : userInvocableSkills(turnInput.runtimePolicy.cwd, turnInput.threadId),
                 queryPolicyForTurn(turnInput),
               ],
               { concurrency: "unbounded" },
@@ -16376,9 +16293,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               turnInput.message.text,
               compileClaudeModelSelection(turnInput.modelSelection, modelCatalog).promptEffort,
             );
+            const seenAppContext = deliveredAppContext.get(nativeThreadId);
             const unsentAppContext = unseenClaudeAppContext(
               turnInput.appContext ?? [],
-              deliveredAppContext.get(nativeThreadId),
+              seenAppContext,
+            );
+            const offeredAppContext = appContextToOffer(
+              unsentAppContext,
+              seenAppContext,
+              seenAppContext,
             );
             let appContextSent = false;
             const userMessage =
@@ -16413,7 +16336,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       Effect.map((message) => {
                         const withContext = withClaudeAppContext(
                           message,
-                          unsentAppContext,
+                          offeredAppContext,
                           pdfReservation,
                         );
                         appContextSent = withContext !== message;
@@ -16422,14 +16345,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
                       Effect.provideService(Path.Path, path),
                     );
-            const querySession = yield* openQuery(turnInput, nativeThreadId, queryPolicy);
-            if (
-              adapterOptions.codeMode !== undefined &&
-              (yield* mcpSessions.read(turnInput.threadId))?.capabilities?.has("code-mode") === true
-            ) {
-              // The boundary reads the rules the CLI reports, refreshed each turn and on ConfigChange.
-              yield* refreshCodeModeRules(adapterOptions.codeMode, turnInput.threadId);
-            }
+            const querySession = yield* openQuery(
+              turnInput,
+              nativeThreadId,
+              queryPolicy,
+              skillsLaunch,
+            );
             yield* applySessionTitle(querySession.query, nativeThreadId, turnInput.appThread.title);
             const autoCompactWindow = yield* resolveAutoCompactWindow(
               querySession.settingsCwd,
@@ -16605,6 +16526,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               pdfReservation.commit();
               if (appContextSent) {
                 recordAppContextOffer(context, unsentAppContext);
+                if (promptUuid !== null && turnInput.appContextDelivered !== undefined) {
+                  (context.appContextAcks ??= new Map()).set(
+                    promptUuid,
+                    turnInput.appContextDelivered,
+                  );
+                }
               }
             };
             const offerUserMessage =
@@ -16904,7 +16831,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
             // A skill expands only from a `/name` block, which Claude Code holds for a turn of its own,
             // so a steer naming one would sit unread until this turn ends. Declining runs it next.
-            const skills = yield* userInvocableSkills(currentTurn.input.runtimePolicy.cwd);
+            const skills = yield* userInvocableSkills(
+              currentTurn.input.runtimePolicy.cwd,
+              currentTurn.input.threadId,
+            );
             if (planClaudeSkillDispatch(turnInput.message.text, skills) !== undefined) {
               return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
                 driver: CLAUDE_PROVIDER,
@@ -17025,7 +16955,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             );
             const userMessage = withClaudeAppContext(
               steerMessage,
-              unsentAppContext,
+              appContextToOffer(
+                unsentAppContext,
+                seenAppContext,
+                deliveredAppContext.get(currentTurn.nativeThreadId),
+              ),
               pdfReservation,
             );
             // `offer` may call this twice; a second call must not restore notes compaction cleared.
@@ -17051,6 +16985,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   ...unsentAppContext.map((entry) => [entry.key, steerUuid] as const),
                 ]);
                 recordAppContextOffer(currentTurn, unsentAppContext);
+                if (turnInput.appContextDelivered !== undefined) {
+                  (currentTurn.appContextAcks ??= new Map()).set(
+                    steerUuid,
+                    turnInput.appContextDelivered,
+                  );
+                }
               }
             };
             existing.emittedMessageUuids.add(steerUuid);
@@ -17120,13 +17060,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             if (waiting === undefined || offered === undefined || offered.priority === "now") {
               return;
             }
-            if (adapterOptions.codeMode !== undefined) {
-              // Claude reads the steer when the stopped run_code returns, its journal in the result.
-              yield* adapterOptions.codeMode.hub.stopForeground(
-                currentTurn.input.threadId,
-                "steer_now",
-              );
-            }
+            // Claude reads the steer when the stopped run_code returns, its journal in the result.
+            yield* adapterOptions.codeMode.hub.stopForeground(
+              currentTurn.input.threadId,
+              "steer_now",
+            );
             const [uuid, steer] = waiting;
             const nowUuid = yield* random.uuidV4().pipe(Effect.filterOrFail(isClaudePromptUuid));
             // Between the cancel and the offer the prompt exists nowhere but here.
@@ -17164,6 +17102,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   currentTurn.appContextWriters = renamed(currentTurn.appContextWriters);
                   for (const other of currentTurn.pendingSteers.values()) {
                     other.appContextFrom = renamed(other.appContextFrom);
+                  }
+                  const ack = currentTurn.appContextAcks?.get(uuid);
+                  if (ack !== undefined) {
+                    currentTurn.appContextAcks?.delete(uuid);
+                    currentTurn.appContextAcks?.set(nowUuid, ack);
                   }
                   yield* Ref.update(steeredTurns, (current) =>
                     new Set(current).add(turnInput.providerTurnId),
@@ -17474,87 +17417,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }),
           steerTurn,
           sendSteerNow,
-          mcpApps: {
-            listTools: Effect.fn("ClaudeAdapterV2.listMcpTools")(function* ({
-              providerThread,
-              server,
-            }) {
-              const { liveQuery, statuses } = yield* mcpAppServerStatuses(providerThread, server);
-              const status = statuses.find((candidate) => candidate.name === server);
-              const rules = yield* liveQuery.query.listPermissionRules.pipe(
-                Effect.map((state) => state.rules),
-                Effect.orElseSucceed(() => null),
-              );
-              return (status?.tools ?? []).map((tool) => claudeMcpToolForApps(tool, rules));
-            }),
-            callTool: Effect.fn("ClaudeAdapterV2.callMcpTool")(function* (call) {
-              const { liveQuery, statuses } = yield* mcpAppServerStatuses(
-                call.providerThread,
-                call.server,
-              );
-              const tool = claudeMcpToolName(call.server, call.tool);
-              const sameName = (
-                statuses.find((status) => status.name === call.server)?.tools ?? []
-              ).filter((candidate) => claudeMcpToolName(call.server, candidate.name) === tool);
-              // `refresh.weather` and `refresh_weather` reach Claude as one name, so the checked tool may not be the one run.
-              if (sameName.length > 1) {
-                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                  driver: CLAUDE_PROVIDER,
-                  detail: "Another tool on this MCP server has the same Claude tool name.",
-                });
-              }
-              // mcp_call skips Claude's permission check, so its deny rules are applied here.
-              const rules = yield* liveQuery.query.listPermissionRules.pipe(
-                Effect.map((state) => state.rules),
-                Effect.mapError(
-                  (cause) =>
-                    new ProviderAdapter.ProviderAdapterProtocolError({
-                      driver: CLAUDE_PROVIDER,
-                      detail: `Claude's permission rules could not be read, so ${tool} was not called.`,
-                      cause,
-                    }),
-                ),
-              );
-              if (claudeRulesMayCoverMcpTools(rules, ["deny"])) {
-                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                  driver: CLAUDE_PROVIDER,
-                  detail: `A Claude deny rule may cover ${tool}, so it was not called.`,
-                });
-              }
-              return claudeMcpCallToolResult(
-                yield* liveQuery.query
-                  .callMcpTool({
-                    tool,
-                    arguments: call.arguments,
-                  })
-                  .pipe(
-                    Effect.mapError(
-                      (cause) =>
-                        new ProviderAdapter.ProviderAdapterProtocolError({
-                          driver: CLAUDE_PROVIDER,
-                          detail: "Claude MCP tool call failed.",
-                          cause,
-                        }),
-                    ),
-                  ),
-              );
-            }),
-            readResource: Effect.fn("ClaudeAdapterV2.readMcpResource")(function* (read) {
-              const { liveQuery } = yield* mcpAppServerStatuses(read.providerThread, read.server);
-              return yield* liveQuery.query
-                .readMcpResource({ server: read.server, uri: read.uri })
-                .pipe(
-                  Effect.mapError(
-                    (cause) =>
-                      new ProviderAdapter.ProviderAdapterProtocolError({
-                        driver: CLAUDE_PROVIDER,
-                        detail: "Claude MCP resource read failed.",
-                        cause,
-                      }),
-                  ),
-                );
-            }),
-          },
           contextUsage: Effect.fn("ClaudeAdapterV2.contextUsage")(function* ({ providerThread }) {
             const liveQuery = yield* liveSessionContext(providerThread);
             const usage = yield* liveQuery.query.getContextUsage.pipe(
@@ -18296,21 +18158,23 @@ export type ClaudeAdapterV2DriverEnv =
   | Path.Path
   | ProviderInstallationGate.ProviderInstallationGate
   | ServerConfig.ServerConfig
-  | CodeModeBoundary.CodeModeBoundary
-  | CodeModeGrants.CodeModeGrants
   | HubExecControl.HubExecControl
-  | CodeModeDirs.CodeModeDirs
-  | ClaudeRuleCache.ClaudeRuleCache;
+  | CodeModeDirs.CodeModeDirs;
 
 export const createClaudeAdapterV2 = Effect.fn("ClaudeAdapterV2Driver.create")(
   function* (
     input: ProviderAdapterDriverCreateInput<ClaudeSettings>,
     hooks: Pick<
       ClaudeAdapterV2Options,
-      "scopedLimitNames" | "onUsageLimits" | "onSessionInit" | "modelCatalog" | "routeModelCatalog"
+      | "scopedLimitNames"
+      | "onUsageLimits"
+      | "onSessionInit"
+      | "modelCatalog"
+      | "routeModelCatalog"
+      | "usesApiCredentials"
     > & {
-      /** Whether the installed CLI can guard `run_code`; unset means it cannot. */
-      readonly supportsCodeMode?: Effect.Effect<boolean>;
+      /** The installed CLI's version; unset means unknown. */
+      readonly cliVersion?: Effect.Effect<string | null | undefined>;
     } = {},
   ) {
     const { instanceId, environment, enabled, config } = input;
@@ -18330,16 +18194,15 @@ export const createClaudeAdapterV2 = Effect.fn("ClaudeAdapterV2Driver.create")(
     const path = yield* Path.Path;
     const random = yield* SecureRandom.SecureRandom;
     const binaryPath = expandHomePath(config.binaryPath, yield* HostProcess.HomeDirectory);
-    const { supportsCodeMode, ...adapterHooks } = hooks;
+    const { cliVersion, ...adapterHooks } = hooks;
     const codeMode: ClaudeCodeMode = {
-      supported: supportsCodeMode ?? Effect.succeed(false),
-      boundary: yield* CodeModeBoundary.CodeModeBoundary,
-      grants: yield* CodeModeGrants.CodeModeGrants,
+      cliVersion: cliVersion ?? Effect.undefined,
       hub: yield* HubExecControl.HubExecControl,
-      rules: yield* ClaudeRuleCache.ClaudeRuleCache,
       dirs: yield* CodeModeDirs.CodeModeDirs,
     };
+    const skillDelivery = yield* Effect.serviceOption(SkillDelivery.SkillDelivery);
     return yield* makeClaudeAdapterV2({
+      ...(Option.isSome(skillDelivery) ? { skillDelivery: skillDelivery.value } : {}),
       instanceId,
       settings: { ...config, enabled, binaryPath },
       environment: claudeEnvironment,

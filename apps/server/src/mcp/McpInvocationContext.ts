@@ -15,7 +15,6 @@ import * as Context from "effect/Context";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import type { McpToolExposureMode } from "@onicode/provider-core/server/mcpSession";
 import { formatThreadLink } from "@onicode/shared/threadLinks";
 
 const ALL_MCP_CAPABILITIES = [
@@ -28,7 +27,7 @@ const ALL_MCP_CAPABILITIES = [
   "pull-requests",
   "issues",
   "background-wait",
-  // Labs code mode: the session lists `run_code` and withholds the tools it covers.
+  // Every thread session: it lists `run_code` and withholds the tools it covers.
   "code-mode",
   // Code mode drives the thread's browser through `browser.*`.
   "browser-use",
@@ -175,8 +174,6 @@ export interface McpInvocationScope {
   readonly origin?: string | undefined;
   /** False when the calling thread's project is on no forge Onicode reads; `/mcp` reads it per request. */
   readonly forge?: boolean;
-  /** Set from `oni-tool-exposure` when an ACP client defers optional Onicode MCP tools. */
-  readonly toolExposure?: McpToolExposureMode | undefined;
   /**
    * agy's plugin server: one process lists tools for every thread of the profile, so the list is
    * the same for all of them and the thread's own rules apply when a tool is called.

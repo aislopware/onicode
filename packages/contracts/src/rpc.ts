@@ -8,10 +8,32 @@ import {
 import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
 import {
   AgentMcpServers,
+  RepositoryMcpServerError,
+  RepositoryMcpServers,
+  RepositoryMcpServersInput,
+  RepositoryMcpServerTrustInput,
   AgentToolsList,
   AgentToolsListError,
   AgentToolsListInput,
 } from "./agentTools.ts";
+import {
+  SkillApplyUpdateInput,
+  SkillFileRead,
+  SkillImportInput,
+  SkillInstallInput,
+  SkillInstallResult,
+  SkillPreview,
+  SkillReadInput,
+  SkillSearchInput,
+  SkillSetEnabledInput,
+  SkillSearchResult,
+  SkillSlugInput,
+  SkillSourceInput,
+  SkillsError,
+  SkillsList,
+  SkillsListInput,
+  SkillUpdateCheck,
+} from "./skills.ts";
 import {
   McpAppCallToolInput,
   McpAppCallToolResult,
@@ -62,7 +84,29 @@ import {
   TurnItemId,
 } from "./baseSchemas.ts";
 import { TailnetDevicesResult } from "./tailnet.ts";
+import {
+  PluginApplyUpdateInput,
+  PluginError,
+  PluginIdInput,
+  PluginImportNativeInput,
+  PluginInspectInput,
+  PluginInspection,
+  PluginInstallInput,
+  PluginList,
+  PluginSetConfigInput,
+  PluginSetEnabledInput,
+  PluginStagingInput,
+  PluginSummary,
+} from "./plugins.ts";
 import { ThreadScriptState, ThreadScriptStateError } from "./codeMode.ts";
+import {
+  InstructionsChange,
+  InstructionsError,
+  InstructionsReadInput,
+  InstructionsReadResult,
+  InstructionsWriteInput,
+  InstructionsWriteResult,
+} from "./instructions.ts";
 import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
 import { SecretReference } from "./secretReference.ts";
 import {
@@ -503,6 +547,22 @@ import {
   ScheduledTaskUpsertInput,
   ScheduledTaskMutationResult,
 } from "./scheduledTask.ts";
+import {
+  MemoryConfirmInput,
+  MemoryError,
+  MemoryListInput,
+  MemoryListResult,
+  MemoryMutationResult,
+  MemoryNoteRef,
+  MemoryPromoteInput,
+  MemoryReadInput,
+  MemoryReadResult,
+  MemoryRestoreInput,
+  MemorySetConsolidationInput,
+  MemorySetConsolidationResult,
+  MemoryUndoInput,
+  MemoryWriteInput,
+} from "./memory.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import {
   AgentSignInAnswerInput,
@@ -589,6 +649,17 @@ export const WS_METHODS = {
   mcpGatewaySignInStart: "mcpGateway.signIn.start",
   mcpGatewaySignInComplete: "mcpGateway.signIn.complete",
   mcpGatewaySignOut: "mcpGateway.signOut",
+  pluginsSubscribe: "plugins.subscribe",
+  pluginsInspect: "plugins.inspect",
+  pluginsInstall: "plugins.install",
+  pluginsCheckUpdate: "plugins.checkUpdate",
+  pluginsApplyUpdate: "plugins.applyUpdate",
+  pluginsSetEnabled: "plugins.setEnabled",
+  pluginsSetConfig: "plugins.setConfig",
+  pluginsUninstall: "plugins.uninstall",
+  pluginsDiscardStaging: "plugins.discardStaging",
+  pluginsImportNative: "plugins.importNative",
+  pluginsRescanNative: "plugins.rescanNative",
   providerMcpSignInComplete: "provider.mcpSignIn.complete",
   providerAuthStart: "provider.auth.start",
   providerConsumeResetCredit: "provider.consumeResetCredit",
@@ -660,6 +731,19 @@ export const WS_METHODS = {
   serverRefreshProviders: "server.refreshProviders",
   toolsList: "tools.list",
   toolsAgentMcpServers: "tools.agentMcpServers",
+  toolsRepositoryMcpServers: "tools.repositoryMcpServers",
+  toolsRepositoryMcpServerTrust: "tools.repositoryMcpServerTrust",
+  skillsList: "skills.list",
+  skillsSubscribe: "skills.subscribe",
+  skillsRead: "skills.read",
+  skillsSearch: "skills.search",
+  skillsPreview: "skills.preview",
+  skillsInstall: "skills.install",
+  skillsCheckUpdate: "skills.checkUpdate",
+  skillsApplyUpdate: "skills.applyUpdate",
+  skillsRemove: "skills.remove",
+  skillsImport: "skills.import",
+  skillsSetEnabled: "skills.setEnabled",
   serverGetProviderRuntimeModeLimits: "server.getProviderRuntimeModeLimits",
   serverUpdateProvider: "server.updateProvider",
   serverCancelProviderUpdate: "server.cancelProviderUpdate",
@@ -680,6 +764,9 @@ export const WS_METHODS = {
   threadHandoffAdopt: "threadHandoff.adopt",
   threadScriptStateRead: "threadScriptState.read",
   threadScriptStateClear: "threadScriptState.clear",
+  instructionsRead: "instructions.read",
+  instructionsWrite: "instructions.write",
+  instructionsSubscribe: "instructions.subscribe",
   peerLinksLink: "peerLinks.link",
   peerLinksUnlink: "peerLinks.unlink",
   peerLinksAnswerRequest: "peerLinks.answerRequest",
@@ -742,6 +829,17 @@ export const WS_METHODS = {
   agentTokensIssue: "agentTokens.issue",
   scheduledTasksListWebhookDeliveries: "scheduledTasks.listWebhookDeliveries",
   scheduledTasksGetWebhookDelivery: "scheduledTasks.getWebhookDelivery",
+
+  memoryList: "memory.list",
+  memoryRead: "memory.read",
+  memoryWrite: "memory.write",
+  memoryDelete: "memory.delete",
+  memoryRestore: "memory.restore",
+  memoryUndo: "memory.undo",
+  memoryPurge: "memory.purge",
+  memoryConfirm: "memory.confirm",
+  memoryPromote: "memory.promote",
+  memorySetConsolidation: "memory.setConsolidation",
 
   pullRequestsList: "pullRequests.list",
   pullRequestsListStats: "pullRequests.listStats",
@@ -1047,6 +1145,78 @@ const WsToolsAgentMcpServersRpc = Rpc.make(WS_METHODS.toolsAgentMcpServers, {
   error: EnvironmentAuthorizationError,
 });
 
+/** Servers the project's `.mcp.json` suggests, which Onicode starts only once trusted. */
+const WsToolsRepositoryMcpServersRpc = Rpc.make(WS_METHODS.toolsRepositoryMcpServers, {
+  payload: RepositoryMcpServersInput,
+  success: RepositoryMcpServers,
+  error: Schema.Union([RepositoryMcpServerError, EnvironmentAuthorizationError]),
+});
+
+const WsToolsRepositoryMcpServerTrustRpc = Rpc.make(WS_METHODS.toolsRepositoryMcpServerTrust, {
+  payload: RepositoryMcpServerTrustInput,
+  success: Schema.Void,
+  error: Schema.Union([RepositoryMcpServerError, EnvironmentAuthorizationError]),
+});
+
+const skillsErrors = Schema.Union([SkillsError, EnvironmentAuthorizationError]);
+const WsSkillsListRpc = Rpc.make(WS_METHODS.skillsList, {
+  payload: SkillsListInput,
+  success: SkillsList,
+  error: skillsErrors,
+});
+/** The list again whenever the store, the skill switches or a provider's skills change. */
+const WsSkillsSubscribeRpc = Rpc.make(WS_METHODS.skillsSubscribe, {
+  payload: SkillsListInput,
+  success: SkillsList,
+  stream: true,
+  error: skillsErrors,
+});
+const WsSkillsReadRpc = Rpc.make(WS_METHODS.skillsRead, {
+  payload: SkillReadInput,
+  success: SkillFileRead,
+  error: skillsErrors,
+});
+const WsSkillsSearchRpc = Rpc.make(WS_METHODS.skillsSearch, {
+  payload: SkillSearchInput,
+  success: SkillSearchResult,
+  error: skillsErrors,
+});
+const WsSkillsPreviewRpc = Rpc.make(WS_METHODS.skillsPreview, {
+  payload: SkillSourceInput,
+  success: SkillPreview,
+  error: skillsErrors,
+});
+const WsSkillsInstallRpc = Rpc.make(WS_METHODS.skillsInstall, {
+  payload: SkillInstallInput,
+  success: SkillInstallResult,
+  error: skillsErrors,
+});
+const WsSkillsCheckUpdateRpc = Rpc.make(WS_METHODS.skillsCheckUpdate, {
+  payload: SkillSlugInput,
+  success: SkillUpdateCheck,
+  error: skillsErrors,
+});
+const WsSkillsApplyUpdateRpc = Rpc.make(WS_METHODS.skillsApplyUpdate, {
+  payload: SkillApplyUpdateInput,
+  success: Schema.Struct({}),
+  error: skillsErrors,
+});
+const WsSkillsRemoveRpc = Rpc.make(WS_METHODS.skillsRemove, {
+  payload: SkillSlugInput,
+  success: Schema.Struct({}),
+  error: skillsErrors,
+});
+const WsSkillsImportRpc = Rpc.make(WS_METHODS.skillsImport, {
+  payload: SkillImportInput,
+  success: SkillInstallResult,
+  error: skillsErrors,
+});
+const WsSkillsSetEnabledRpc = Rpc.make(WS_METHODS.skillsSetEnabled, {
+  payload: SkillSetEnabledInput,
+  success: Schema.Struct({}),
+  error: skillsErrors,
+});
+
 const WsServerRunStorageCleanupRpc = Rpc.make(WS_METHODS.serverRunStorageCleanup, {
   payload: Schema.Struct({}),
   success: StorageCleanupReport,
@@ -1089,6 +1259,7 @@ const WsThreadHandoffOptionsRpc = Rpc.make(WS_METHODS.threadHandoffOptions, {
   error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
 });
 
+// Scripts keep no state any more; released clients still call these, so the server serves them empty.
 const WsThreadScriptStateReadRpc = Rpc.make(WS_METHODS.threadScriptStateRead, {
   payload: Schema.Struct({ threadId: ThreadId }),
   success: ThreadScriptState,
@@ -1099,6 +1270,26 @@ const WsThreadScriptStateClearRpc = Rpc.make(WS_METHODS.threadScriptStateClear, 
   payload: Schema.Struct({ threadId: ThreadId }),
   success: Schema.Struct({}),
   error: Schema.Union([ThreadScriptStateError, EnvironmentAuthorizationError]),
+});
+
+const WsInstructionsReadRpc = Rpc.make(WS_METHODS.instructionsRead, {
+  payload: InstructionsReadInput,
+  success: InstructionsReadResult,
+  error: Schema.Union([InstructionsError, EnvironmentAuthorizationError]),
+});
+
+const WsInstructionsWriteRpc = Rpc.make(WS_METHODS.instructionsWrite, {
+  payload: InstructionsWriteInput,
+  success: InstructionsWriteResult,
+  error: Schema.Union([InstructionsError, EnvironmentAuthorizationError]),
+});
+
+/** A scope each time its instructions are saved, from Settings, an approved proposal or a promote. */
+const WsInstructionsSubscribeRpc = Rpc.make(WS_METHODS.instructionsSubscribe, {
+  payload: Schema.Struct({}),
+  success: InstructionsChange,
+  error: Schema.Union([InstructionsError, EnvironmentAuthorizationError]),
+  stream: true,
 });
 
 const WsThreadHandoffStartRpc = Rpc.make(WS_METHODS.threadHandoffStart, {
@@ -2092,6 +2283,75 @@ const WsMcpGatewaySignOutRpc = Rpc.make(WS_METHODS.mcpGatewaySignOut, {
   error: Schema.Union([ProviderMcpSignInError, EnvironmentAuthorizationError]),
 });
 
+const PluginRpcError = Schema.Union([PluginError, EnvironmentAuthorizationError]);
+
+const WsPluginsSubscribeRpc = Rpc.make(WS_METHODS.pluginsSubscribe, {
+  payload: Schema.Struct({}),
+  success: PluginList,
+  error: PluginRpcError,
+  stream: true,
+});
+
+const WsPluginsInspectRpc = Rpc.make(WS_METHODS.pluginsInspect, {
+  payload: PluginInspectInput,
+  success: PluginInspection,
+  error: PluginRpcError,
+});
+
+const WsPluginsInstallRpc = Rpc.make(WS_METHODS.pluginsInstall, {
+  payload: PluginInstallInput,
+  success: PluginSummary,
+  error: PluginRpcError,
+});
+
+const WsPluginsCheckUpdateRpc = Rpc.make(WS_METHODS.pluginsCheckUpdate, {
+  payload: PluginIdInput,
+  success: PluginInspection,
+  error: PluginRpcError,
+});
+
+const WsPluginsApplyUpdateRpc = Rpc.make(WS_METHODS.pluginsApplyUpdate, {
+  payload: PluginApplyUpdateInput,
+  success: PluginSummary,
+  error: PluginRpcError,
+});
+
+const WsPluginsSetEnabledRpc = Rpc.make(WS_METHODS.pluginsSetEnabled, {
+  payload: PluginSetEnabledInput,
+  success: PluginSummary,
+  error: PluginRpcError,
+});
+
+const WsPluginsSetConfigRpc = Rpc.make(WS_METHODS.pluginsSetConfig, {
+  payload: PluginSetConfigInput,
+  success: PluginSummary,
+  error: PluginRpcError,
+});
+
+const WsPluginsUninstallRpc = Rpc.make(WS_METHODS.pluginsUninstall, {
+  payload: PluginIdInput,
+  success: Schema.Void,
+  error: PluginRpcError,
+});
+
+const WsPluginsDiscardStagingRpc = Rpc.make(WS_METHODS.pluginsDiscardStaging, {
+  payload: PluginStagingInput,
+  success: Schema.Void,
+  error: PluginRpcError,
+});
+
+const WsPluginsImportNativeRpc = Rpc.make(WS_METHODS.pluginsImportNative, {
+  payload: PluginImportNativeInput,
+  success: PluginSummary,
+  error: PluginRpcError,
+});
+
+const WsPluginsRescanNativeRpc = Rpc.make(WS_METHODS.pluginsRescanNative, {
+  payload: Schema.Struct({}),
+  success: PluginList,
+  error: PluginRpcError,
+});
+
 const WsSubscribeVcsBranchRpc = Rpc.make(WS_METHODS.subscribeVcsBranch, {
   payload: VcsStatusInput,
   success: VcsBranchStatus,
@@ -2755,6 +3015,44 @@ const WsScheduledTasksRotateWebhookTokenRpc = Rpc.make(
   },
 );
 
+const memoryRpc = <const Tag extends string, P extends Schema.Top, S extends Schema.Top>(
+  tag: Tag,
+  payload: P,
+  success: S,
+) =>
+  Rpc.make(tag, {
+    payload,
+    success,
+    error: Schema.Union([MemoryError, EnvironmentAuthorizationError]),
+  });
+
+const WsMemoryListRpc = memoryRpc(WS_METHODS.memoryList, MemoryListInput, MemoryListResult);
+const WsMemoryReadRpc = memoryRpc(WS_METHODS.memoryRead, MemoryReadInput, MemoryReadResult);
+const WsMemoryWriteRpc = memoryRpc(WS_METHODS.memoryWrite, MemoryWriteInput, MemoryMutationResult);
+const WsMemoryDeleteRpc = memoryRpc(WS_METHODS.memoryDelete, MemoryNoteRef, MemoryMutationResult);
+const WsMemoryRestoreRpc = memoryRpc(
+  WS_METHODS.memoryRestore,
+  MemoryRestoreInput,
+  MemoryMutationResult,
+);
+const WsMemoryUndoRpc = memoryRpc(WS_METHODS.memoryUndo, MemoryUndoInput, MemoryMutationResult);
+const WsMemoryPurgeRpc = memoryRpc(WS_METHODS.memoryPurge, MemoryNoteRef, MemoryMutationResult);
+const WsMemoryConfirmRpc = memoryRpc(
+  WS_METHODS.memoryConfirm,
+  MemoryConfirmInput,
+  MemoryMutationResult,
+);
+const WsMemoryPromoteRpc = memoryRpc(
+  WS_METHODS.memoryPromote,
+  MemoryPromoteInput,
+  MemoryMutationResult,
+);
+const WsMemorySetConsolidationRpc = memoryRpc(
+  WS_METHODS.memorySetConsolidation,
+  MemorySetConsolidationInput,
+  MemorySetConsolidationResult,
+);
+
 const WsPublicAccessSubscribeStatusRpc = Rpc.make(WS_METHODS.publicAccessSubscribeStatus, {
   payload: Schema.Struct({}),
   success: PublicAccessStatus,
@@ -2848,6 +3146,19 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerRefreshProvidersRpc,
   WsToolsListRpc,
   WsToolsAgentMcpServersRpc,
+  WsToolsRepositoryMcpServersRpc,
+  WsToolsRepositoryMcpServerTrustRpc,
+  WsSkillsListRpc,
+  WsSkillsSubscribeRpc,
+  WsSkillsReadRpc,
+  WsSkillsSearchRpc,
+  WsSkillsPreviewRpc,
+  WsSkillsInstallRpc,
+  WsSkillsCheckUpdateRpc,
+  WsSkillsApplyUpdateRpc,
+  WsSkillsRemoveRpc,
+  WsSkillsImportRpc,
+  WsSkillsSetEnabledRpc,
   WsServerUpdateProviderRpc,
   WsServerCancelProviderUpdateRpc,
   WsProviderConsumeResetCreditRpc,
@@ -2884,6 +3195,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadHandoffAdoptRpc,
   WsThreadScriptStateReadRpc,
   WsThreadScriptStateClearRpc,
+  WsInstructionsReadRpc,
+  WsInstructionsWriteRpc,
+  WsInstructionsSubscribeRpc,
   WsPeerLinksLinkRpc,
   WsPeerLinksUnlinkRpc,
   WsPeerLinksAnswerRequestRpc,
@@ -2938,6 +3252,16 @@ export const WsRpcGroup = RpcGroup.make(
   WsSecretsAnswerRequestRpc,
   WsScheduledTasksListWebhookDeliveriesRpc,
   WsScheduledTasksGetWebhookDeliveryRpc,
+  WsMemoryListRpc,
+  WsMemoryReadRpc,
+  WsMemoryWriteRpc,
+  WsMemoryDeleteRpc,
+  WsMemoryRestoreRpc,
+  WsMemoryUndoRpc,
+  WsMemoryPurgeRpc,
+  WsMemoryConfirmRpc,
+  WsMemoryPromoteRpc,
+  WsMemorySetConsolidationRpc,
   WsServerReportClientActivityRpc,
   WsPullRequestsListRpc,
   WsPullRequestsListStatsRpc,
@@ -3033,6 +3357,17 @@ export const WsRpcGroup = RpcGroup.make(
   WsMcpGatewaySignInStartRpc,
   WsMcpGatewaySignInCompleteRpc,
   WsMcpGatewaySignOutRpc,
+  WsPluginsSubscribeRpc,
+  WsPluginsInspectRpc,
+  WsPluginsInstallRpc,
+  WsPluginsCheckUpdateRpc,
+  WsPluginsApplyUpdateRpc,
+  WsPluginsSetEnabledRpc,
+  WsPluginsSetConfigRpc,
+  WsPluginsUninstallRpc,
+  WsPluginsDiscardStagingRpc,
+  WsPluginsImportNativeRpc,
+  WsPluginsRescanNativeRpc,
   WsSubscribeVcsStatusRpc,
   WsSubscribeVcsBranchRpc,
   WsVcsRefreshBranchRpc,

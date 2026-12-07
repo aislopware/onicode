@@ -1,11 +1,15 @@
 import {
+  type CodeModeCard,
+  hubCardRequestId,
   CommandId,
-  type ExecId,
+  ExecId,
+  type InstructionsProposalCard,
   type NodeId,
   oniError,
   type OniError,
   type ProviderApprovalDecision,
   type ProviderApprovalOption,
+  type ProviderApprovalPushHooks,
   type RunId,
   RuntimeRequestId,
   type ThreadId,
@@ -14,6 +18,7 @@ import {
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -26,6 +31,7 @@ import { McpSchema } from "effect/ai";
 
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { mcpElicitationConsent } from "../provider/CodexMcpElicitation.ts";
+import { ScriptCallAbort } from "./CodeModeContext.ts";
 import { HubExecControl } from "./HubExecControl.ts";
 
 export interface HubInputAsk {
@@ -37,6 +43,24 @@ export interface HubInputAsk {
   readonly request: McpSchema.McpInputRequest;
 }
 
+/** A tier-2 script's card before it runs (`CodeModeBoundary.card`): Onicode decides, not the provider. */
+export interface HubScriptAsk {
+  readonly execId: ExecId;
+  readonly threadId: ThreadId;
+  readonly runId: RunId;
+  readonly card: {
+    readonly prompt: string;
+    readonly codeMode?: CodeModeCard | undefined;
+    readonly pushHooksByCwd?: Readonly<Record<string, ProviderApprovalPushHooks>> | undefined;
+    readonly extraOptions?: ReadonlyArray<ProviderApprovalOption> | undefined;
+  };
+  /** Unanswered by then, the card expires and the answer is `expired`. */
+  readonly timeout: Duration.Input;
+}
+
+/** A script card's answer, or `expired` when nobody answered in time. */
+export type ScriptCardAnswer = ProviderApprovalDecision | "expired";
+
 /** No "Always allow": the card answers one request of one script. */
 const OPTIONS: ReadonlyArray<ProviderApprovalOption> = [
   { decision: "cancel", label: "Cancel" },
@@ -45,6 +69,31 @@ const OPTIONS: ReadonlyArray<ProviderApprovalOption> = [
 ];
 
 const decodeElicitationOption = Schema.decodeUnknownOption(McpSchema.ElicitRequestParams);
+
+/** Onicode's own yes/no question to the user, answered on a card in the asking thread. */
+export interface HubConfirmation {
+  readonly threadId: ThreadId;
+  readonly runId: RunId;
+  /**
+   * Unique per question; a retry with the same key while the card is open waits on that card. A
+   * key never comes back once its card closed: the card would not show again.
+   */
+  readonly key: string;
+  readonly appName: string;
+  /** What old clients show: the question and its subject as plain text. */
+  readonly prompt: string;
+  readonly instructionsProposal?: InstructionsProposalCard;
+  /** Unanswered by then, the card expires and the answer is `cancel`. */
+  readonly timeout: Duration.Input;
+}
+
+const CONFIRM_OPTIONS: ReadonlyArray<ProviderApprovalOption> = [
+  { decision: "decline", label: "Decline" },
+  { decision: "accept", label: "Approve" },
+];
+
+// Not a script: the card borrows the exec route only for its `hub-exec:` answer path.
+const CONFIRMATION_EXEC_PREFIX = "onicode-card:";
 
 interface PendingCard {
   readonly execId: ExecId;
@@ -55,10 +104,15 @@ interface PendingCard {
   readonly turnItemId: TurnItemId;
   readonly appName: string;
   readonly prompt: string;
+  readonly options?: ReadonlyArray<ProviderApprovalOption>;
+  readonly instructionsProposal?: InstructionsProposalCard;
+  readonly script?: Pick<HubScriptAsk["card"], "codeMode" | "pushHooksByCwd"> | undefined;
   readonly answer: Deferred.Deferred<ProviderApprovalDecision>;
   /** Whether the card was recorded; its close waits for this so it never lands first. */
   readonly shown: Deferred.Deferred<boolean>;
 }
+
+type CardRecord = Omit<PendingCard, "answer" | "shown">;
 
 const unsupported = (input: Pick<HubInputAsk, "server" | "tool">, what: string) =>
   oniError(
@@ -137,6 +191,8 @@ export class HubApprovalRegistry extends Context.Service<
   {
     /** One card at a time per exec; resolves to what the upstream gets back. */
     readonly ask: (input: HubInputAsk) => Effect.Effect<McpSchema.McpInputResponse, OniError>;
+    /** Shows a tier-2 script's card before it runs and waits for the person's decision. */
+    readonly askScript: (input: HubScriptAsk) => Effect.Effect<ScriptCardAnswer, OniError>;
     /** False when no script waits on the request, as after a restart. */
     readonly respond: (input: {
       readonly requestId: RuntimeRequestId;
@@ -144,6 +200,13 @@ export class HubApprovalRegistry extends Context.Service<
     }) => Effect.Effect<boolean>;
     /** Closes the exec's open cards; its script is already ending. */
     readonly cancelExec: (execId: ExecId, status: "cancelled" | "expired") => Effect.Effect<void>;
+    /**
+     * Shows a Decline/Approve card and waits for it. Interrupting the wait closes the card as
+     * cancelled; running out of `timeout` closes it as expired and answers `cancel`.
+     */
+    readonly confirm: (input: HubConfirmation) => Effect.Effect<ProviderApprovalDecision, OniError>;
+    /** Closes an approved `confirm` card as expired: what it approved could not be applied. */
+    readonly withdrawApproval: (input: Omit<HubConfirmation, "timeout">) => Effect.Effect<void>;
   }
 >()("onicode/codeMode/HubApprovalRegistry") {}
 
@@ -166,10 +229,16 @@ const make = Effect.gen(function* () {
       return lane;
     });
 
-  const record = (card: PendingCard, status: "pending" | "expired" | "cancelled") =>
+  const record = (
+    card: CardRecord,
+    status: "pending" | "expired" | "cancelled",
+    withdrawsApproval?: true,
+  ) =>
     threads.dispatch({
       type: "code_exec_request.record",
-      commandId: CommandId.make(`hub-exec-request:${card.requestId}:${status}`),
+      commandId: CommandId.make(
+        `hub-exec-request:${card.requestId}:${withdrawsApproval ? "withdrawn" : status}`,
+      ),
       threadId: card.threadId,
       runId: card.runId,
       nodeId: card.nodeId,
@@ -177,9 +246,17 @@ const make = Effect.gen(function* () {
       execId: card.execId,
       requestId: card.requestId,
       status,
+      ...(withdrawsApproval ? { withdrawsApproval } : {}),
       appName: card.appName,
       prompt: card.prompt,
-      options: OPTIONS,
+      options: card.options ?? OPTIONS,
+      ...(card.instructionsProposal === undefined
+        ? {}
+        : { instructionsProposal: card.instructionsProposal }),
+      ...(card.script?.codeMode === undefined ? {} : { codeMode: card.script.codeMode }),
+      ...(card.script?.pushHooksByCwd === undefined
+        ? {}
+        : { pushHooksByCwd: card.script.pushHooksByCwd }),
     });
 
   const close = (card: PendingCard, status: "expired" | "cancelled") =>
@@ -188,7 +265,7 @@ const make = Effect.gen(function* () {
         shown
           ? record(card, status).pipe(
               Effect.catchCause((cause) =>
-                Effect.logWarning("Could not close a code-mode input card", {
+                Effect.logError("Could not close a code-mode input card", {
                   requestId: card.requestId,
                   cause,
                 }),
@@ -226,6 +303,7 @@ const make = Effect.gen(function* () {
       turnItemId: ids.derive.approvalTurnItem({ requestId }),
       appName: input.server,
       prompt: promptOf(input, params),
+      options: OPTIONS,
       answer: yield* Deferred.make<ProviderApprovalDecision>(),
       shown: yield* Deferred.make<boolean>(),
     };
@@ -240,10 +318,14 @@ const make = Effect.gen(function* () {
       ),
       Effect.uninterruptible,
     );
+    const abort = yield* ScriptCallAbort;
     return yield* Deferred.await(card.answer).pipe(
-      // Without the exec follower nothing else closes the card of an interrupted script.
+      // The exec's end closes the card, as expired past its deadline; an abort of only this call
+      // and a registry without the exec follower leave that to the card itself.
       Effect.onInterrupt(() =>
-        Option.isNone(hub) && pending.delete(requestId) ? close(card, "cancelled") : Effect.void,
+        (Option.isNone(hub) || abort?.aborted === true) && pending.delete(requestId)
+          ? close(card, "cancelled")
+          : Effect.void,
       ),
     );
   });
@@ -257,6 +339,49 @@ const make = Effect.gen(function* () {
     return responseOf(decision, params);
   });
 
+  const askScript = Effect.fn("HubApprovalRegistry.askScript")(function* (input: HubScriptAsk) {
+    const requestId = RuntimeRequestId.make(`runtime-request:hub-exec:${input.execId}:script`);
+    const card: PendingCard = {
+      execId: input.execId,
+      threadId: input.threadId,
+      runId: input.runId,
+      requestId,
+      nodeId: ids.derive.approvalNode({ requestId }),
+      turnItemId: ids.derive.approvalTurnItem({ requestId }),
+      appName: "onicode",
+      prompt: input.card.prompt,
+      options: [...OPTIONS, ...(input.card.extraOptions ?? [])],
+      script: { codeMode: input.card.codeMode, pushHooksByCwd: input.card.pushHooksByCwd },
+      answer: yield* Deferred.make<ProviderApprovalDecision>(),
+      shown: yield* Deferred.make<boolean>(),
+    };
+    pending.set(requestId, card);
+    yield* record(card, "pending").pipe(
+      Effect.onExit((exit) => Deferred.succeed(card.shown, Exit.isSuccess(exit))),
+      Effect.tapCause(() => Effect.sync(() => pending.delete(requestId))),
+      Effect.mapError(() =>
+        oniError("internal", "Onicode could not ask for approval of the script.", {
+          tool: "run_code",
+        }),
+      ),
+      Effect.uninterruptible,
+    );
+    // The exec waiting on it closes it when interrupted, whether or not its end does too.
+    const answer = yield* Deferred.await(card.answer).pipe(
+      Effect.timeoutOption(input.timeout),
+      Effect.onInterrupt(() =>
+        pending.delete(requestId) ? close(card, "cancelled") : Effect.void,
+      ),
+    );
+    if (Option.isSome(answer)) return answer.value;
+    if (pending.delete(requestId)) {
+      yield* close(card, "expired");
+      return "expired" as const;
+    }
+    // Answered as the time ran out: the answer stands.
+    return yield* Deferred.await(card.answer);
+  });
+
   const respond = Effect.fn("HubApprovalRegistry.respond")(function* (input: {
     readonly requestId: RuntimeRequestId;
     readonly decision: ProviderApprovalDecision;
@@ -265,6 +390,73 @@ const make = Effect.gen(function* () {
     if (card === undefined) return false;
     pending.delete(input.requestId);
     return yield* Deferred.succeed(card.answer, input.decision);
+  });
+
+  const confirmationCard = (input: Omit<HubConfirmation, "timeout">): CardRecord => {
+    const execId = ExecId.make(`${CONFIRMATION_EXEC_PREFIX}${input.key}`);
+    const requestId = RuntimeRequestId.make(hubCardRequestId(input.key));
+    return {
+      execId,
+      threadId: input.threadId,
+      runId: input.runId,
+      requestId,
+      nodeId: ids.derive.approvalNode({ requestId }),
+      turnItemId: ids.derive.approvalTurnItem({ requestId }),
+      appName: input.appName,
+      prompt: input.prompt,
+      options: CONFIRM_OPTIONS,
+      ...(input.instructionsProposal === undefined
+        ? {}
+        : { instructionsProposal: input.instructionsProposal }),
+    };
+  };
+
+  const confirm = Effect.fn("HubApprovalRegistry.confirm")(function* (input: HubConfirmation) {
+    const shape = confirmationCard(input);
+    const { requestId } = shape;
+    const open = pending.get(requestId);
+    if (open !== undefined) {
+      // A retry waits on the card already shown; its asker owns closing it.
+      const exit = yield* Effect.exit(
+        Deferred.await(open.answer).pipe(Effect.timeoutOption(input.timeout)),
+      );
+      return Exit.isSuccess(exit) && Option.isSome(exit.value) ? exit.value.value : "cancel";
+    }
+    const card: PendingCard = {
+      ...shape,
+      answer: yield* Deferred.make<ProviderApprovalDecision>(),
+      shown: yield* Deferred.make<boolean>(),
+    };
+    pending.set(requestId, card);
+    yield* record(card, "pending").pipe(
+      Effect.onExit((exit) => Deferred.succeed(card.shown, Exit.isSuccess(exit))),
+      Effect.tapCause(() => Effect.sync(() => pending.delete(requestId))),
+      Effect.mapError(() => oniError("internal", "Onicode could not show the question.")),
+      Effect.uninterruptible,
+    );
+    const answer = yield* Deferred.await(card.answer).pipe(
+      Effect.timeoutOption(input.timeout),
+      Effect.onInterrupt(() =>
+        pending.delete(requestId) ? close(card, "cancelled") : Effect.void,
+      ),
+    );
+    if (Option.isSome(answer)) return answer.value;
+    if (pending.delete(requestId)) {
+      yield* close(card, "expired");
+      return "cancel" as const;
+    }
+    // Answered as the time ran out: the answer stands.
+    return yield* Deferred.await(card.answer);
+  });
+
+  const withdrawApproval = Effect.fn("HubApprovalRegistry.withdrawApproval")(function* (
+    input: Omit<HubConfirmation, "timeout">,
+  ) {
+    yield* record(confirmationCard(input), "expired", true).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logError("Could not close an approved card as expired", { key: input.key, cause }),
+      ),
+    );
   });
 
   if (Option.isSome(hub)) {
@@ -279,7 +471,14 @@ const make = Effect.gen(function* () {
     );
   }
 
-  return HubApprovalRegistry.of({ ask, respond, cancelExec });
+  return HubApprovalRegistry.of({
+    ask,
+    askScript,
+    respond,
+    cancelExec,
+    confirm,
+    withdrawApproval,
+  });
 });
 
 export const layer = Layer.effect(HubApprovalRegistry, make).pipe(Layer.provide(IdAllocator.layer));

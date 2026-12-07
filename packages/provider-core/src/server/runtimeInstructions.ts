@@ -1,18 +1,10 @@
 import type { ProviderAdapterV2RuntimePolicy } from "./ProviderAdapter.ts";
 
-const pullRequestLinking = (codeMode: boolean) => {
-  const t = (tool: string, op: string) => (codeMode ? op : tool);
-  return `<pull_request_linking>
-Link each PR you create, take over, or push to: ${t("link_pull_request", "oni.pullRequests.link")}, or ${t("link_pull_requests", "oni.pullRequests.linkMany")} for several, full URL, every stack layer, as your next call. Host tools don't link for you. If linking fails, say so. Skip PRs you only read or review and PRs named only as background. Call ${t("watch_pull_request", "oni.pullRequests.watch")} when asked to monitor or babysit, or when work you were asked to do, such as a merge, still waits on checks or reviews, even after an earlier unwatch. Finish any needed branch update and push first, then watch and end your turn unless \`next\` says otherwise. Otherwise act now or hand back. Delegated children never watch, even if the brief says babysit. After PR work, a child's last line is: PR <full URL>, head <SHA>, checks and reviews <state>. Links and watches persist across pushes. For PR waits, no sleep, loops, gh --watch, Monitor or ScheduleWakeup. Before handback, call ${t("unwatch_pull_request", "oni.pullRequests.unwatch")} on any PR you watch. For PRs and their checks, prefer ${t("pull_request_* tools, ci_logs and ci_rerun", "oni.pullRequests.*, oni.ci.logs and oni.ci.rerun")} over forge CLIs; if the user asks for a CLI, use it. ${t("pull_request_create", "oni.pullRequests.create")} links for you.
-If available, call ${t("link_issue", "oni.issues.link")} for each issue you take on or file, even via CLI; skip issues you only read.
+/** PR, CI and issue tools are `oni.*` ops in `run_code`. Session-invariant, so a harness with a
+ * native system-prompt append can carry it once per session. */
+export const CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS = `<pull_request_linking>
+Link each PR you take over or push to with \`oni.pullRequests.link\` as your next call, every layer of a stack (\`linkMany\`); \`oni.pullRequests.create\` pushes the branch and links its PR itself. Skip PRs you only read and PRs named only as background. Link issues you take on or file with \`oni.issues.link\`. To monitor a PR, or when work you were asked for, such as a merge, waits on checks or reviews (even after an earlier unwatch): push first, \`oni.pullRequests.watch\`, then end your turn; no sleep or polling loops. A delegated child never watches; its last line is: PR <full URL>, head <SHA>, checks and reviews <state>. Before handing back, \`oni.pullRequests.unwatch\` what you watch. Use \`oni.pullRequests.*\` and \`oni.ci.*\` for PRs and checks, so Onicode shows them; a forge CLI only when the user asks.
 </pull_request_linking>`;
-};
-
-/** Session-invariant; harnesses with a native system-prompt append can carry it once per session. */
-export const PULL_REQUEST_LINKING_INSTRUCTIONS = pullRequestLinking(false);
-
-/** For a code-mode session, whose PR, CI and issue tools are `oni.*` ops in `run_code`. */
-export const CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS = pullRequestLinking(true);
 
 /** Omit model and effort when the harness manages them dynamically. */
 export function buildRuntimeInstructions(runtime: {
@@ -22,8 +14,6 @@ export function buildRuntimeInstructions(runtime: {
   readonly reasoningEffort?: string | undefined;
   /** False when the session's system prompt already carries the linking instructions. */
   readonly pullRequestLinking?: boolean;
-  /** A code-mode session gets the linking instructions in `oni.*` ops. */
-  readonly codeMode?: boolean;
   /** Adds the folder list of a multi-folder thread. */
   readonly runtimePolicy?: Pick<ProviderAdapterV2RuntimePolicy, "cwd" | "workspace"> | undefined;
 }): string {
@@ -40,13 +30,7 @@ export function buildRuntimeInstructions(runtime: {
     runtime.runtimePolicy === undefined ? "" : buildWorkspaceInstructions(runtime.runtimePolicy);
   return [
     runtimeInfo,
-    ...(runtime.pullRequestLinking === false
-      ? []
-      : [
-          runtime.codeMode === true
-            ? CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS
-            : PULL_REQUEST_LINKING_INSTRUCTIONS,
-        ]),
+    ...(runtime.pullRequestLinking === false ? [] : [CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS]),
     ...(workspace === "" ? [] : [workspace]),
   ].join("\n\n");
 }

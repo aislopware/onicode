@@ -26,14 +26,6 @@ Threads from the retired Grok Build ACP integration remain readable in Onicode. 
 
 ## MCP servers and plugins
 
-The SDK loads MCP servers and plugins from `~/.cursor/mcp.json`, `~/.cursor/plugins`, and (in **Full access** only) the project's `.cursor/mcp.json`.
+Grok Build gets MCP servers from Onicode only, like every agent: see [MCP servers and skills](./tools.md). Onicode copies the servers in `~/.cursor/mcp.json` into its own list and turns off the SDK's own copy, so each server runs once. The SDK still loads plugins from `~/.cursor/plugins`.
 
-Grok Build sign-in in Onicode does not need a CLI. Only an OAuth MCP server needs one extra step: install the [Cursor Agent CLI](https://cursor.com/install), add the server to an `mcp.json` above, then log in from the project root before starting a session. `<server>` is the server's name in `mcp.json`:
-
-```bash
-agent mcp login <server>
-```
-
-The Grok CLI also installs a command named `agent`, which has no `mcp login`. If both are installed, run `which -a agent` and call the Cursor Agent CLI by its full path (the installer puts it in `~/.local/bin`), for example `~/.local/bin/agent mcp login <server>`.
-
-After adding or changing skills, plugins, or MCP logins, run **Restart agent session** from the command palette.
+After adding or changing skills or plugins, run **Restart agent session** from the command palette.

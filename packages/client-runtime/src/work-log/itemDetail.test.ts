@@ -56,6 +56,12 @@ it("highlights the code argument of OpenCode's execute tool", () => {
   expect(toolArgumentLanguage(codeArgument, tool)).toBe("typescript");
   expect(toolArgumentLanguage(codeArgument, { ...tool, nativeItemRef: null })).toBeNull();
   expect(toolArgumentLanguage({ ...codeArgument, key: "description" }, tool)).toBeNull();
+  // Onicode's run_code runs TypeScript under every provider's name for it.
+  for (const toolName of ["run_code", "mcp__onicode__run_code"]) {
+    expect(toolArgumentLanguage(codeArgument, { toolName, nativeItemRef: null })).toBe(
+      "typescript",
+    );
+  }
 });
 
 it("highlights JSON scalars inline and keeps structured JSON in blocks", () => {
@@ -330,6 +336,95 @@ describe("ACP tool call content output", () => {
     expect(turnItemOutputText(toolItem(output))).toBe(
       "Cloud config is up to date.\n2 profiles loaded.",
     );
+  });
+});
+
+describe("run_code output", () => {
+  const scriptItem = (output: unknown, toolName = "mcp__onicode__run_code") => ({
+    ...(toolItem(output) as Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>),
+    toolName,
+  });
+  const envelope = (fields: Record<string, unknown>) =>
+    JSON.stringify({ ok: true, execId: "exec-1", ...fields });
+
+  it("shows a script's result text and its images, not the envelope around them", () => {
+    const text = '[ok · 1.25 s]\nfetching\n{\n  "count": 2\n}';
+    expect(
+      turnItemOutputText(
+        scriptItem([
+          { type: "text", text: envelope({ text }) },
+          { type: "image", mimeType: "image/png" },
+        ]),
+      ),
+    ).toBe(text);
+    // agy reports ACP content entries; a background script's item holds the envelope itself.
+    expect(
+      turnItemOutputText(
+        scriptItem([{ type: "content", content: { type: "text", text: envelope({ text }) } }]),
+      ),
+    ).toBe(text);
+    expect(
+      turnItemOutputText(
+        scriptItem({ ok: true, execId: "exec-1", text, callCount: 3 }, "run_code"),
+      ),
+    ).toBe(text);
+    // Since results are plain text: the text a provider kept, and the item with the envelope
+    // under `_meta`, which never shows.
+    const plain = '[ok · 1.25 s · exec-1]\nfetching\n{\n  "count": 2\n}\nImages: chart.png';
+    expect(turnItemOutputText(scriptItem(plain))).toBe(plain);
+    expect(
+      turnItemOutputText(
+        scriptItem({
+          isError: true,
+          content: [
+            { type: "text", text: plain },
+            { type: "image", mimeType: "image/png", attachmentId: "chart" },
+          ],
+          _meta: { "io.onicode/runCode": { ok: false, execId: "exec-1" } },
+        }),
+      ),
+    ).toBe(plain);
+  });
+
+  it("shows a failure's text, or its error when it has none, and an older result's JSON", () => {
+    const failure = "[exit 1 · 0.20 s]\nError: boom\n    at script.ts:3:9";
+    expect(
+      turnItemOutputText(
+        scriptItem({
+          content: [
+            {
+              type: "text",
+              text: envelope({
+                ok: false,
+                text: failure,
+                error: { code: "script_threw", message: "boom" },
+              }),
+            },
+          ],
+        }),
+      ),
+    ).toBe(failure);
+    expect(
+      turnItemOutputText(
+        scriptItem([
+          {
+            type: "text",
+            text: envelope({ ok: false, error: { code: "unavailable", message: "Stopped." } }),
+          },
+        ]),
+      ),
+    ).toBe("unavailable: Stopped.");
+    expect(
+      turnItemOutputText(
+        scriptItem([{ type: "text", text: envelope({ text: JSON.stringify({ count: 2 }) }) }]),
+      ),
+    ).toBe('{\n  "count": 2\n}');
+    // Another tool's envelope-shaped text stays as it was returned.
+    expect(
+      turnItemOutputText(
+        scriptItem([{ type: "text", text: envelope({ text: "[ok · 1.00 s]" }) }], "screenshots"),
+      ),
+    ).toBe(JSON.stringify({ ok: true, execId: "exec-1", text: "[ok · 1.00 s]" }, null, 2));
   });
 });
 

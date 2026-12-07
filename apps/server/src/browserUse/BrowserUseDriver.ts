@@ -12,7 +12,7 @@ import PINNED_TOOLS from "../tools/pinnedTools.json" with { type: "json" };
 // https://github.com/aislopware/oni-browser-use/releases (tag v<version>).
 export const { version: VERSION } = PINNED_TOOLS.obu;
 const BINARIES = PINNED_TOOLS.obu.assets;
-/** The first obu with `obu data`, which code mode's `browser.*` runs on. */
+/** The first obu with `obu data`, which code mode's `browser.*` runs on; the pin must not go below it. */
 export const DATA_MODE_SINCE = "4.15.0";
 
 const driverPlatform = (

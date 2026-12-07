@@ -7,13 +7,10 @@ import {
   builders,
   EXPECT_INPUTS,
   LOCATOR_ACTION_INPUTS,
-  LOCATOR_ACTION_SINK_ARGS,
-  LOCATOR_BUILDERS,
   LOCATOR_READ_INPUTS,
   locatorHandles,
   Opt,
   opMethods,
-  uiTaint,
 } from "./uiShared.ts";
 
 /** Picks one of the thread's open devices; both may be left out when exactly one is open. */
@@ -110,21 +107,22 @@ const LongPressArgs = Schema.Union([
 
 /** The `device.command` table (spec-ui §3.4): an explicit list, never `client.command[name]`. */
 export const DEVICE_COMMANDS = {
-  apps: { sinkArgs: [], access: "read", input: rootInput(Schema.Tuple([Opt(AppsArgs), Opt(On)])) },
-  appState: { sinkArgs: [], access: "read", input: noArgs },
-  clipboardRead: { sinkArgs: [], access: "read", input: noArgs },
+  // A script passing only `on` sends `null` first: JSON has no `undefined` in an array.
+  apps: {
+    access: "read",
+    input: rootInput(Schema.Tuple([Opt(Schema.NullOr(AppsArgs)), Opt(On)])),
+  },
+  appState: { access: "read", input: noArgs },
+  clipboardRead: { access: "read", input: noArgs },
   logs: {
-    sinkArgs: [],
     access: "read",
     input: withArgs(Schema.Struct({ action: Schema.Literals(["path", "doctor"]) })),
   },
   clipboardWrite: {
-    sinkArgs: ["text"],
     access: "write",
     input: withArgs(Schema.Struct({ text: Schema.String })),
   },
   logsControl: {
-    sinkArgs: [],
     access: "write",
     input: withArgs(
       Schema.Struct({
@@ -133,21 +131,30 @@ export const DEVICE_COMMANDS = {
       }),
     ),
   },
-  alert: { sinkArgs: [], access: "write", input: withArgs(AlertArgs) },
+  alert: { access: "write", input: withArgs(AlertArgs) },
   deepLink: {
-    sinkArgs: ["url"],
     access: "write",
     input: withArgs(Schema.Struct({ url: Schema.String, app: Opt(Schema.String) })),
   },
-  settings: { sinkArgs: [], access: "write", input: withArgs(SettingsArgs) },
-  permission: { sinkArgs: [], access: "write", input: withArgs(PermissionArgs) },
-  swipe: { sinkArgs: [], access: "write", input: withArgs(SwipeArgs) },
-  pinch: { sinkArgs: [], access: "write", input: withArgs(PinchArgs) },
-  longPress: { sinkArgs: [], access: "write", input: withArgs(LongPressArgs) },
-  back: { sinkArgs: [], access: "write", input: noArgs },
-  home: { sinkArgs: [], access: "write", input: noArgs },
+  settings: { access: "write", input: withArgs(SettingsArgs) },
+  permission: { access: "write", input: withArgs(PermissionArgs) },
+  swipe: { access: "write", input: withArgs(SwipeArgs) },
+  pinch: { access: "write", input: withArgs(PinchArgs) },
+  longPress: { access: "write", input: withArgs(LongPressArgs) },
+  record: {
+    access: "write",
+    input: withArgs(
+      Schema.Struct({
+        action: Schema.Literals(["start", "stop"]),
+        path: Opt(Schema.String),
+        fps: Opt(Schema.Int),
+        hideTouches: Opt(Schema.Boolean),
+      }),
+    ),
+  },
+  back: { access: "write", input: noArgs },
+  home: { access: "write", input: noArgs },
   rotate: {
-    sinkArgs: [],
     access: "write",
     input: withArgs(
       Schema.Struct({
@@ -166,31 +173,23 @@ export const DEVICE_COMMANDS = {
   {
     readonly access: OpMeta["access"];
     readonly input: Schema.Top;
-    /** The keys of its first argument that carry the script's data to the device (§2.5 sinks). */
-    readonly sinkArgs: ReadonlyArray<string>;
   }
 >;
 
 const OPEN = "mcp__onicode__device_open";
 const SCREENSHOT = "mcp__onicode__device_screenshot";
 
-/**
- * Device reads are no taint sources: a device shows the user's own app under test (§2.5). A write
- * whose `sinkArgs` carry the script's data, typed text or a URL, is a sink.
- */
 const row = (
   op: string,
   access: OpMeta["access"],
   directEquivalent: string,
   inputSchema: Schema.Top,
-  sinkArgs: ReadonlyArray<number | string>,
   tool: string = op,
 ): OpMeta => ({
   op,
   tool,
   server: "onicode",
   access,
-  ...uiTaint(false, sinkArgs),
   directOnly: false,
   directEquivalent,
   inputSchema,
@@ -203,43 +202,33 @@ const entries = <T extends Record<string, unknown>>(table: T) =>
 
 const DEVICE_OPS: ReadonlyArray<OpMeta> = [
   ...entries(LOCATOR_ACTION_INPUTS).map(([verb, schema]) =>
-    row(`device.locator.${verb}`, "write", OPEN, schema, LOCATOR_ACTION_SINK_ARGS[verb]),
+    row(`device.locator.${verb}`, "write", OPEN, schema),
   ),
   ...entries(LOCATOR_READ_INPUTS).map(([verb, schema]) =>
-    row(`device.locator.${verb}`, "read", SCREENSHOT, schema, []),
+    row(`device.locator.${verb}`, "read", SCREENSHOT, schema),
   ),
   ...entries(EXPECT_INPUTS).map(([matcher, schema]) =>
-    row(`device.expect.${matcher}`, "read", SCREENSHOT, schema, []),
+    row(`device.expect.${matcher}`, "read", SCREENSHOT, schema),
   ),
   // The four rows that cover the direct tools (canon 31) carry their tool names.
-  row("device.list", "read", "mcp__onicode__device_list", DEVICE_INPUTS.list, [], "device_list"),
-  row("device.open", "write", OPEN, DEVICE_INPUTS.open, [], "device_open"),
-  row(
-    "device.close",
-    "write",
-    "mcp__onicode__device_close",
-    DEVICE_INPUTS.close,
-    [],
-    "device_close",
-  ),
+  row("device.list", "read", "mcp__onicode__device_list", DEVICE_INPUTS.list, "device_list"),
+  row("device.open", "write", OPEN, DEVICE_INPUTS.open, "device_open"),
+  row("device.close", "write", "mcp__onicode__device_close", DEVICE_INPUTS.close, "device_close"),
   row(
     "device.screen.screenshot",
     "read",
     SCREENSHOT,
     DEVICE_INPUTS.screenshot,
-    [],
     "device_screenshot",
   ),
-  row("device.launch", "write", OPEN, DEVICE_INPUTS.launch, []),
-  // An action's free fields (a value, text) are the script's.
-  row("device.set", "write", OPEN, DEVICE_INPUTS.set, [0]),
+  row("device.launch", "write", OPEN, DEVICE_INPUTS.launch),
+  row("device.set", "write", OPEN, DEVICE_INPUTS.set),
   ...entries(DEVICE_COMMANDS).map(([name, command]) =>
     row(
       `device.command.${name}`,
       command.access,
       command.access === "read" ? "mcp__onicode__device_list" : OPEN,
       command.input,
-      command.sinkArgs,
     ),
   ),
 ];
@@ -266,7 +255,11 @@ const DEVICE_HANDLES: ReadonlyArray<UiHandleClass> = [
     name: "DeviceScreen",
     methods: [
       { name: "screenshot", kind: "read", op: "device.screen.screenshot" },
-      ...builders(LOCATOR_BUILDERS, "DeviceLocator"),
+      // The builders `Screen` declares; the typings are what a script is written from.
+      ...builders(
+        ["getByRole", "getByText", "getByLabel", "getByPlaceholder", "getByTestId"],
+        "DeviceLocator",
+      ),
     ],
   },
   ...locatorHandles("device", "Device"),
@@ -332,38 +325,53 @@ declare const device: {
   launch(appId: string, on?: DeviceOn): Promise<void>;
   /** Closes the device for this thread; \`shutdown\` also stops the simulator or emulator. */
   close(options?: { shutdown?: boolean } & DeviceOn): Promise<void>;
-  /** A Device panel action without its target, such as { type: "setAppearance", appearance: "dark" }. */
-  set(action: { type: string } & Record<string, unknown>, on?: DeviceOn): Promise<unknown>;
+  /** A Device panel action without its target, such as { type: "setAppearance", appearance: "dark" }; returns the device's state after it. */
+  set(action: { type: string } & Record<string, unknown>, on?: DeviceOn): Promise<DeviceDetail>;
   /** The device's screen; bound to one device at its first call for the whole script. */
   screen(on?: DeviceOn): Screen;
   /** agent-device commands locators do not cover. */
   command: {
-    apps(args?: { appsFilter?: "user-installed" | "all" }, on?: DeviceOn): Promise<unknown>;
-    appState(on?: DeviceOn): Promise<unknown>;
-    clipboardRead(on?: DeviceOn): Promise<unknown>;
-    clipboardWrite(args: { text: string }, on?: DeviceOn): Promise<unknown>;
-    logs(args: { action: "path" | "doctor" }, on?: DeviceOn): Promise<unknown>;
-    logsControl(args: { action: "start" | "stop" | "mark" | "clear"; message?: string }, on?: DeviceOn): Promise<unknown>;
-    alert(args: { action?: "get" | "accept" | "dismiss" | "wait"; timeoutMs?: number }, on?: DeviceOn): Promise<unknown>;
+    /** Installed app ids. */
+    apps(args?: { appsFilter?: "user-installed" | "all" }, on?: DeviceOn): Promise<string[]>;
+    appState(on?: DeviceOn): Promise<AgentDeviceResult>;
+    clipboardRead(on?: DeviceOn): Promise<{ action: "read"; text: string }>;
+    clipboardWrite(args: { text: string }, on?: DeviceOn): Promise<{ action: "write"; textLength: number; message: string }>;
+    logs(args: { action: "path" | "doctor" }, on?: DeviceOn): Promise<AgentDeviceResult>;
+    logsControl(args: { action: "start" | "stop" | "mark" | "clear"; message?: string }, on?: DeviceOn): Promise<AgentDeviceResult>;
+    alert(args: { action?: "get" | "accept" | "dismiss" | "wait"; timeoutMs?: number }, on?: DeviceOn): Promise<AgentDeviceResult>;
     /** Opens a URL; with \`app\`, in that app. */
-    deepLink(args: { url: string; app?: string }, on?: DeviceOn): Promise<unknown>;
+    deepLink(args: { url: string; app?: string }, on?: DeviceOn): Promise<AgentDeviceResult>;
     /** An agent-device setting such as { setting: "wifi", state: "off" }; a readable one without \`state\` reads it. */
-    settings(args: { setting: string; state?: string; app?: string; latitude?: number; longitude?: number }, on?: DeviceOn): Promise<unknown>;
+    settings(args: { setting: string; state?: string; app?: string; latitude?: number; longitude?: number }, on?: DeviceOn): Promise<AgentDeviceResult>;
     /** \`permission\` such as "camera", "photos" or "location"; \`mode\` only for moded targets. */
-    permission(args: { state: "grant" | "deny" | "reset"; permission: string; mode?: "full" | "limited"; app?: string }, on?: DeviceOn): Promise<unknown>;
-    swipe(args: { from: { x: number; y: number }; to: { x: number; y: number }; count?: number; pauseMs?: number; pattern?: "one-way" | "ping-pong" } & Settle, on?: DeviceOn): Promise<unknown>;
-    pinch(args: { scale: number; x?: number; y?: number } & Settle, on?: DeviceOn): Promise<unknown>;
-    longPress(args: ({ x: number; y: number } | { selector: string }) & { durationMs?: number } & Settle, on?: DeviceOn): Promise<unknown>;
-    back(on?: DeviceOn): Promise<unknown>;
-    home(on?: DeviceOn): Promise<unknown>;
-    rotate(args: { orientation: "portrait" | "portrait-upside-down" | "landscape-left" | "landscape-right" | "auto" }, on?: DeviceOn): Promise<unknown>;
+    permission(args: { state: "grant" | "deny" | "reset"; permission: string; mode?: "full" | "limited"; app?: string }, on?: DeviceOn): Promise<AgentDeviceResult>;
+    swipe(args: { from: { x: number; y: number }; to: { x: number; y: number }; count?: number; pauseMs?: number; pattern?: "one-way" | "ping-pong" } & Settle, on?: DeviceOn): Promise<AgentDeviceResult>;
+    pinch(args: { scale: number; x?: number; y?: number } & Settle, on?: DeviceOn): Promise<AgentDeviceResult>;
+    longPress(args: ({ x: number; y: number } | { selector: string }) & { durationMs?: number } & Settle, on?: DeviceOn): Promise<AgentDeviceResult>;
+    /** A screen recording: \`start\` (to \`path\`, a .mp4 on the device's host), then \`stop\`, which answers its \`outPath\`. */
+    record(args: { action: "start" | "stop"; path?: string; fps?: number; hideTouches?: boolean }, on?: DeviceOn): Promise<AgentDeviceResult>;
+    back(on?: DeviceOn): Promise<AgentDeviceResult>;
+    home(on?: DeviceOn): Promise<AgentDeviceResult>;
+    rotate(args: { orientation: "portrait" | "portrait-upside-down" | "landscape-left" | "landscape-right" | "auto" }, on?: DeviceOn): Promise<AgentDeviceResult>;
   };
 };
+
+/** agent-device's own response for the command; its fields differ per command and platform. */
+type AgentDeviceResult = Record<string, unknown>;
+interface DeviceDetail {
+  hostId: string;
+  deviceId: string;
+  /** Appearance, text size, accessibility switches, network and location, as the Device panel shows them. */
+  settings: Record<string, unknown>;
+  foregroundApp: { id: string; name?: string; version?: string } | null;
+  /** ISO 8601. */
+  readAt: string;
+}
 
 interface DeviceOn { deviceId?: string; hostId?: string }
 /** Opt-in: wait for the UI to go quiet after the gesture. */
 interface Settle { settle?: boolean; settleQuietMs?: number; timeoutMs?: number }
-interface DeviceSummary { id: string; hostId: string; platform: "ios" | "android"; name: string; booted: boolean }
+interface DeviceSummary { id: string; hostId: string; platform: "ios" | "android"; name: string; version: string; booted: boolean; physical: boolean }
 
 interface Screen {
   screenshot(): Promise<ImageRef>;

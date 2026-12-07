@@ -46,6 +46,7 @@ import {
 import { AuthMcpClientAccess } from "./auth.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
 import { CodeModeCard, ExecId } from "./codeMode.ts";
+import { InstructionsProposalCard } from "./instructions.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
 import { ThreadToolOverrides } from "./agentTools.ts";
@@ -410,7 +411,7 @@ export const OrchestrationV2ToolCapabilities = Schema.Struct({
   supportsDynamicToolCallbacks: Schema.Boolean,
   /** The agent can mark background work it resumes from, so the thread holds as waiting. */
   supportsBackgroundWait: Schema.optional(Schema.Boolean),
-  /** The adapter can serve `run_code`: Claude from its CLI version, Antigravity from its plugin route. */
+  /** Ignored: every provider session runs code mode. Kept for stored events and released clients. */
   supportsCodeMode: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationV2ToolCapabilities = typeof OrchestrationV2ToolCapabilities.Type;
@@ -1344,6 +1345,15 @@ export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
   ),
   /** MCP app notes already in the Claude session's history: note key to a digest of its text. */
   claudeDeliveredAppContext: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  /** What an ACP session's history holds from Onicode, as digests, for a reloaded session. */
+  acpDelivered: Schema.optional(
+    Schema.Struct({
+      sessionId: Schema.String,
+      appContext: Schema.Record(Schema.String, Schema.String),
+      instructions: Schema.optional(Schema.String),
+      runtime: Schema.optional(Schema.String),
+    }),
+  ),
 });
 export type OrchestrationV2ProviderThreadNativeMetadata =
   typeof OrchestrationV2ProviderThreadNativeMetadata.Type;
@@ -2184,9 +2194,11 @@ export const OrchestrationV2TurnItem = Schema.Union([
     appName: Schema.optional(Schema.String),
     pushHooks: Schema.optional(ProviderApprovalPushHooks),
     options: Schema.optional(Schema.Array(ProviderApprovalOption)),
-    /** A `run_code` script and its manifest. Never set with `pushHooks`: old clients hide `prompt` then. */
+    /** A `run_code` script. Never set with `pushHooks`: old clients hide `prompt` then. */
     codeMode: Schema.optional(CodeModeCard),
     pushHooksByCwd: Schema.optional(Schema.Record(Schema.String, ProviderApprovalPushHooks)),
+    /** An agent's proposed change to the user's instructions; `prompt` holds a shorter copy. */
+    instructionsProposal: Schema.optional(InstructionsProposalCard),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
@@ -2230,6 +2242,8 @@ export const OrchestrationV2TurnItem = Schema.Union([
     summary: Schema.optional(Schema.String),
     beforeTokenCount: Schema.optional(NonNegativeInt),
     afterTokenCount: Schema.optional(NonNegativeInt),
+    /** The provider gave the compacted conversation its standing instructions back. */
+    instructionsRestated: Schema.optional(Schema.Literal(true)),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
@@ -3163,9 +3177,11 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     appName: Schema.optional(Schema.String),
     pushHooks: Schema.optional(ProviderApprovalPushHooks),
     options: Schema.optional(Schema.Array(ProviderApprovalOption)),
-    /** A `run_code` script and its manifest. Never set with `pushHooks`: old clients hide `prompt` then. */
+    /** A `run_code` script. Never set with `pushHooks`: old clients hide `prompt` then. */
     codeMode: Schema.optional(CodeModeCard),
     pushHooksByCwd: Schema.optional(Schema.Record(Schema.String, ProviderApprovalPushHooks)),
+    /** An agent's proposed change to the user's instructions; `prompt` holds a shorter copy. */
+    instructionsProposal: Schema.optional(InstructionsProposalCard),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
@@ -3205,6 +3221,8 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     summary: Schema.optional(Schema.String),
     beforeTokenCount: Schema.optional(NonNegativeInt),
     afterTokenCount: Schema.optional(NonNegativeInt),
+    /** The provider gave the compacted conversation its standing instructions back. */
+    instructionsRestated: Schema.optional(Schema.Literal(true)),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
@@ -4439,9 +4457,10 @@ const OrchestrationV2InternalCommand = Schema.Union([
     ),
   }),
   /**
-   * Records or updates the card for an input request an upstream MCP server sent a background
-   * script. The request answers through `hub-exec:<execId>`, never a provider session, so the
-   * script waits on Onicode, not on a turn.
+   * Records or updates Onicode's own card for a script: an upstream MCP server's input request in a
+   * background script, or a tier-2 script that needs approval before it runs (`codeMode` set). The
+   * request answers through `hub-exec:<execId>`, never a provider session, so the script waits on
+   * Onicode, not on a turn.
    */
   Schema.Struct({
     type: Schema.Literal("code_exec_request.record"),
@@ -4458,6 +4477,14 @@ const OrchestrationV2InternalCommand = Schema.Union([
     prompt: Schema.String,
     options: Schema.Array(ProviderApprovalOption),
     decision: Schema.optional(ProviderApprovalDecision),
+    /**
+     * With `expired`: what the user approved could not be applied, so an approved card closes as
+     * expired instead of reading as done.
+     */
+    withdrawsApproval: Schema.optional(Schema.Literal(true)),
+    instructionsProposal: Schema.optional(InstructionsProposalCard),
+    codeMode: Schema.optional(CodeModeCard),
+    pushHooksByCwd: Schema.optional(Schema.Record(Schema.String, ProviderApprovalPushHooks)),
   }),
 ]);
 export type OrchestrationV2InternalCommand = typeof OrchestrationV2InternalCommand.Type;

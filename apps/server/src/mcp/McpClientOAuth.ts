@@ -1,5 +1,5 @@
 // Onicode signs agents' MCP servers in itself and keeps the tokens in its secret store.
-// Only the MCP gateway reads them, to add them to the upstream request; they never reach
+// Only code mode's connections read them, to add them to the upstream request; they never reach
 // provider config, logs, transcripts or tool output.
 import type { ResolvedMcpServer } from "@onicode/contracts";
 import * as Clock from "effect/Clock";
@@ -17,6 +17,7 @@ import * as Stream from "effect/Stream";
 import * as KeyedLock from "@onicode/shared/KeyedLock";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import {
   parseCredentialDestination,
   parseDiscoveredDestination,
@@ -318,6 +319,18 @@ const make = Effect.gen(function* () {
       .pipe(Effect.map((hex) => `mcp-client-oauth-${hex.slice(0, 32)}`));
   const urlOf = (server: ResolvedMcpServer) =>
     server.transport.type === "http" ? server.transport.url : undefined;
+  const signInStage =
+    (stage: "started" | "completed") =>
+    <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      effect.pipe(
+        Effect.tap(() => FeatureMetrics.count(FeatureMetrics.mcpSignIns, { stage })),
+        Effect.tapError((error) =>
+          FeatureMetrics.count(FeatureMetrics.mcpSignIns, {
+            stage: "failed",
+            errorTag: FeatureMetrics.errorTagOf(error),
+          }),
+        ),
+      );
   const fail = (server: ResolvedMcpServer, detail: string) =>
     new McpClientOAuthError({ server: server.name, detail });
   const refuseTrust = (server: ResolvedMcpServer) =>
@@ -600,7 +613,7 @@ const make = Effect.gen(function* () {
       url,
     });
     return { authorizationUrl: authorization.toString() };
-  });
+  }, signInStage("started"));
 
   const complete = Effect.fn("McpClientOAuth.complete")(function* (
     server: ResolvedMcpServer,
@@ -703,6 +716,12 @@ const make = Effect.gen(function* () {
           return yield* fail(server, `Start the sign-in to ${server.name} again.`);
         }
         yield* writeStored(server, grant).pipe(
+          Effect.tapError((error) =>
+            Effect.logError(
+              `An MCP sign-in could not be saved: ${FeatureMetrics.errorTagOf(error)}`,
+              { cause: error },
+            ),
+          ),
           Effect.mapError(() => fail(server, `Couldn't save the sign-in to ${server.name}.`)),
         );
         unsaved.delete(key);
@@ -710,7 +729,7 @@ const make = Effect.gen(function* () {
         if (pending.get(key) === attempt) pending.delete(key);
       }),
     );
-  });
+  }, signInStage("completed"));
 
   /**
    * A token good for a few more minutes, refreshed when it isn't or when the upstream just
@@ -780,10 +799,13 @@ const make = Effect.gen(function* () {
             // saved, it stays the one this process uses.
             yield* writeStored(server, next).pipe(
               Effect.tap(() => Effect.sync(() => unsaved.delete(key))),
-              Effect.catch(() =>
+              Effect.catch((error) =>
                 Effect.sync(() => unsaved.set(key, next)).pipe(
                   Effect.andThen(
-                    Effect.logWarning("mcp-client-oauth.save-failed", { server: server.name }),
+                    Effect.logError(
+                      `A refreshed MCP sign-in could not be saved: ${FeatureMetrics.errorTagOf(error)}`,
+                      { server: server.name, cause: error },
+                    ),
                   ),
                 ),
               ),

@@ -40,5 +40,30 @@
         "sha256": "d4064d14546b85a43a27cc1b26894cdb391e5cc0b200f6daad7b773b76e55309"
       }
     }
+  },
+  "bun": {
+    "version": "1.4.5",
+    "assets": {
+      "darwin-aarch64": {
+        "bytes": 41036588,
+        "sha256": "88c398ee13212e8b189119a2bddc7d240ae4f1252c1d0ae2ac1fd44c921fdcb1"
+      },
+      "linux-x64": {
+        "bytes": 51946454,
+        "sha256": "0c72edca57b0cbf0a07a242daf0ea8ea96711827f042b80a1c383ce1cc51c771"
+      },
+      "windows-x64": {
+        "bytes": 55298018,
+        "sha256": "24bd048cece1cebc183c422aaf81aef78cc904ed76f7810d7c1bed2ef85446f0"
+      },
+      "linux-aarch64": {
+        "bytes": 52595012,
+        "sha256": "c3cd56594c9d5d025df87f77c68ad4699a49b52551f0f3232be6f727533fe08c"
+      },
+      "windows-aarch64": {
+        "bytes": 50487214,
+        "sha256": "716455e0c0b14f499f32a433175a8e0cc931312d51033621f60ed95e0ade3d6b"
+      }
+    }
   }
 }

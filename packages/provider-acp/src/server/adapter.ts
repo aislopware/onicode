@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off
+import * as NodeCrypto from "node:crypto";
 
 import {
   type ChatAttachment,
@@ -26,9 +27,8 @@ import {
   type ProviderApprovalOption,
   type ProviderApprovalPushHooks,
   type CodeModeCard,
+  ExecId,
   RUN_CODE_TOOL_NAME,
-  RunCodeEnvelope,
-  type RunCodeImage,
   type ProviderInstanceId,
   type ProviderInteractionMode,
   type ProviderDriverKind,
@@ -36,8 +36,6 @@ import {
   type ProviderThreadId,
   type ProviderUserInputAnswers,
   type RuntimeMode,
-  mcpServerVariableRecord,
-  type ResolvedMcpServer,
   type RuntimeRequestId,
   type ThreadTokenUsageSnapshot,
   type ThreadId,
@@ -61,10 +59,10 @@ import {
   htmlRenderFromToolItem,
   mcpToolResultOutput,
   omitToolOutputImageData,
-  readToolOutputImage,
+  readRunCodeEnvelope,
+  runCodeItemOutput,
   toolOutputImages,
 } from "@onicode/shared/toolOutput";
-import { SpawnExecutableResolution } from "@onicode/shared/shell";
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -110,6 +108,7 @@ import {
   acpContentBlockDisplayText,
   embeddedTerminalIdsFromSessionUpdate,
   extractMcpToolCallIdentity,
+  isOnicodeRunCodeRequest,
   findModelConfigOption,
   makeAcpUnreadToolCalls,
   mergeToolCallState,
@@ -155,7 +154,7 @@ import {
 } from "./sessionConfig.ts";
 import * as AcpSessionRuntime from "./AcpSessionRuntime.ts";
 import {
-  hasDirectDeviceTools,
+  hasDeviceAccess,
   oniAcpPromptWithInstructions,
   type OniAcpInstructionState,
 } from "@onicode/provider-core/server/orchestrationInstructions";
@@ -181,6 +180,8 @@ import {
   makeSubagentConversationArtifacts,
   subagentThreadTitle,
 } from "@onicode/provider-core/server/subagentProjection";
+import { appContextToSend } from "@onicode/provider-core/server/appContextPrefix";
+import { renderExternalContextBlocks } from "@onicode/provider-core/server/externalContext";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 
 export const ACP_PROTOCOL = "acp.ndjson-jsonrpc" as const;
@@ -207,19 +208,40 @@ type AcpAppContextEntry = NonNullable<
   ProviderAdapter.ProviderAdapterV2TurnInput["appContext"]
 >[number];
 
-function formatAcpAppContextEntry(entry: AcpAppContextEntry): string {
-  const updatedAt = entry.updatedAt === undefined ? "" : ` updated_at="${entry.updatedAt}"`;
-  return `<external_${entry.key}${updatedAt}>${entry.text}</external_${entry.key}>`;
-}
-
 function unsentAcpAppContext(
   appContext: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"],
   seen: ReadonlyMap<string, string> | undefined,
   isNativeSlashCommand: boolean,
 ): ReadonlyArray<AcpAppContextEntry> {
   if (isNativeSlashCommand || appContext === undefined || appContext.length === 0) return [];
-  return appContext.filter((entry) => seen?.get(entry.key) !== entry.text);
+  return appContext.filter((entry) => appContextToSend(entry, seen?.get(entry.key)) !== undefined);
 }
+
+/**
+ * The fenced blocks for `unsentAcpAppContext`'s entries, each whole or as its changed lines. Lines
+ * change only against the delivered copy: an offer still in flight may be discarded.
+ */
+function renderAcpAppContext(
+  entries: ReadonlyArray<AcpAppContextEntry>,
+  seen: ReadonlyMap<string, string> | undefined,
+  delivered: ReadonlyMap<string, string> | undefined,
+): ReadonlyArray<string> {
+  return renderExternalContextBlocks(
+    entries.map((entry) => {
+      const committed = delivered?.get(entry.key);
+      if (seen?.get(entry.key) !== committed) return entry;
+      return appContextToSend(entry, committed) ?? entry;
+    }),
+  );
+}
+
+// A reloaded session's record keeps digests: a note can be 25 KB, and the record crosses the wire.
+const acpDeliveryDigest = (text: string) =>
+  NodeCrypto.createHash("sha256").update(text).digest("base64url");
+
+// The rendered text, not just the state: a new Onicode version's instructions must go again.
+const acpInstructionStateDigest = (state: OniAcpInstructionState) =>
+  acpDeliveryDigest(oniAcpPromptWithInstructions({ prompt: "", state }));
 
 function mergeAcpAppContext(
   base: ReadonlyMap<string, string> | undefined,
@@ -517,8 +539,6 @@ interface AcpPromptOutcomeFailure {
   readonly resumeWith?: string;
   /** Maximum automatic resumes on this turn before failing (defaults to 1). */
   readonly maxResumes?: number;
-  /** The model refused the session's tool declarations, as Gemini does for one bad schema. */
-  readonly rejectedToolSchemas?: boolean;
 }
 
 type AcpPromptOutcomeCheck = (
@@ -537,6 +557,10 @@ export interface OnicodeApprovalCard {
   readonly extraOptions?: ReadonlyArray<ProviderApprovalOption>;
 }
 
+/** Whether `onDecision`'s answer lets the call run. */
+export const isAcceptedDecision = (decision: ProviderApprovalDecision) =>
+  decision === "accept" || decision === "acceptForSession";
+
 export type OnicodePermissionDecision =
   | undefined
   | { readonly _tag: "Allow" }
@@ -544,8 +568,11 @@ export type OnicodePermissionDecision =
   | {
       readonly _tag: "Ask";
       readonly card: OnicodeApprovalCard;
-      /** `forThread`: the person chose the card's `acceptForSession` option. */
-      readonly onDecision: (accepted: boolean, forThread?: boolean) => Effect.Effect<void>;
+      /**
+       * The person's answer; `acceptForSession` is the card's thread-wide option, and `cancel`
+       * also reports a wait that ended unanswered.
+       */
+      readonly onDecision: (decision: ProviderApprovalDecision) => Effect.Effect<void>;
     };
 
 export interface AcpAdapterV2Flavor {
@@ -597,13 +624,8 @@ export interface AcpAdapterV2Flavor {
   >["_meta"];
   readonly mcpOverHttp?: boolean;
   /**
-   * The agent has no tool search of its own, so Onicode lists optional tools on demand.
-   * `"proxy"` keeps a fixed core set plus `tool_search` and `tool_call` for agents that freeze tools per turn.
-   */
-  readonly deferMcpTools?: boolean | "proxy";
-  /**
    * Read once per runtime spawn. `"plugin"`: the agent loads Onicode's server from its own profile,
-   * so the session lists no `onicode` and `deferMcpTools` does not apply.
+   * so the session lists no `onicode`.
    */
   readonly onicodeDelivery?: Effect.Effect<AcpOnicodeDelivery>;
   readonly normalizeSessionUpdate?: (
@@ -693,10 +715,10 @@ export interface AcpAdapterV2Flavor {
    */
   readonly runtimeModeForSessionMode?: (modeId: string) => RuntimeMode | undefined;
   readonly clientFileSystem?: {
+    /** `policy`: the turn's, or the session's between turns; reads may follow its runtime mode. */
     readonly readTextFile: (
       request: EffectAcpSchema.ReadTextFileRequest,
-      cwd: string | null,
-      extraRoots: ReadonlyArray<string>,
+      policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
       threadId: ThreadId,
     ) => Effect.Effect<EffectAcpSchema.ReadTextFileResponse, EffectAcpErrors.AcpError>;
     readonly writeTextFile?: (
@@ -732,6 +754,11 @@ export interface AcpAdapterV2Flavor {
    */
   readonly claimsPermission?: (request: EffectAcpSchema.RequestPermissionRequest) => boolean;
   /**
+   * Onicode's `run_code` entry does not ask for this agent, so its own permission request is the
+   * script's only approval and is never let through as Onicode's.
+   */
+  readonly ownsRunCodeApproval?: boolean;
+  /**
    * Onicode's decision for a claimed request, run once when it is handled. Undefined leaves it to
    * `permissionDisposition`; `Ask` shows `card` and reports the person's answer to `onDecision`.
    */
@@ -740,8 +767,6 @@ export interface AcpAdapterV2Flavor {
     readonly policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
     readonly request: EffectAcpSchema.RequestPermissionRequest;
   }) => Effect.Effect<OnicodePermissionDecision>;
-  /** Labs code mode: whether this agent can be given `run_code` now, read at each credential issue. */
-  readonly supportsCodeMode?: Effect.Effect<boolean>;
   /**
    * "Send now" for a steer that already went out with the prompt: stops what keeps the agent from
    * reading it. Never `session/cancel`, and the steer is never sent again.
@@ -1289,7 +1314,7 @@ function forkFromTurnMetaFor(input: {
 }
 
 function isCompactionMessage(message: ProviderAdapter.ProviderAdapterV2TurnMessage): boolean {
-  return message.text.trim() === "/compact" && message.attachments.length === 0;
+  return message.text.trim().toLowerCase() === "/compact" && message.attachments.length === 0;
 }
 
 /** `/compact`, optionally followed by preservation instructions that some agents accept. */
@@ -1297,7 +1322,7 @@ function isCompactCommand(message: {
   readonly text: string;
   readonly attachments: ReadonlyArray<unknown>;
 }): boolean {
-  return /^\/compact(?:\s|$)/.test(message.text.trim()) && message.attachments.length === 0;
+  return /^\/compact(?:\s|$)/i.test(message.text.trim()) && message.attachments.length === 0;
 }
 
 /** A leading `/name` the session advertises; before it advertises any, every one may run. */
@@ -1358,18 +1383,9 @@ interface AcpMcpContext {
   readonly processEnvironment?: NodeJS.ProcessEnv;
   readonly endpoint?: string;
   readonly authorization?: string;
-  /** Only proxy mode reaches the stdio and MCP-over-ACP bridges; Copilot lists every tool there. */
-  readonly bridgeToolExposure?: McpProviderSession.McpToolExposureMode;
   readonly onicodeDelivery: AcpOnicodeDelivery;
   readonly mcpProviderSessionId?: string;
   readonly mcpCapabilities?: ReadonlySet<string>;
-}
-
-function mcpToolExposureMode(
-  deferMcpTools: boolean | "proxy" | undefined,
-): McpProviderSession.McpToolExposureMode | undefined {
-  if (deferMcpTools === "proxy") return "deferred-proxy";
-  return deferMcpTools === true ? "deferred" : undefined;
 }
 
 // A GUI-subsystem executable (packaged Windows desktop) does not hold the console, so PowerShell
@@ -1404,44 +1420,11 @@ const writeAcpMcpCallLauncher = Effect.fn("AcpAdapterV2.writeAcpMcpCallLauncher"
     ),
   );
 });
-/**
- * The user's MCP servers as ACP entries. ACP wants an absolute command, so a bare name
- * like `npx` is looked up on the agent's PATH (sent as typed if not found). Http entries
- * are dropped later for agents that don't advertise http.
- */
-function acpUserMcpServers(
-  servers: ReadonlyArray<ResolvedMcpServer>,
-  resolveCommand: (server: string, command: string) => string,
-): ReadonlyArray<EffectAcpSchema.McpServer> {
-  return servers.map((server) =>
-    server.transport.type === "stdio"
-      ? {
-          // Untyped like Onicode's own entry: the shape every ACP version accepts.
-          name: server.name,
-          command: resolveCommand(server.name, server.transport.command),
-          args: [...server.transport.args],
-          env: Object.entries(mcpServerVariableRecord(server.transport.env)).map(
-            ([name, value]) => ({ name, value }),
-          ),
-        }
-      : {
-          type: "http" as const,
-          name: server.name,
-          url: server.transport.url,
-          headers: Object.entries(mcpServerVariableRecord(server.transport.headers)).map(
-            ([name, value]) => ({ name, value }),
-          ),
-        },
-  );
-}
-
 export function acpMcpContext(
   session: McpProviderSession.McpProviderSessionConfig | undefined,
   self: SelfInvocation,
   mcpOverHttp: boolean | undefined,
-  deferMcpTools: boolean | "proxy" | undefined,
   callLauncher: string | undefined,
-  resolveCommand: (server: string, command: string) => string = (_server, command) => command,
   onicodeDelivery: AcpOnicodeDelivery = "session",
 ): AcpMcpContext {
   if (session === undefined) {
@@ -1457,40 +1440,7 @@ export function acpMcpContext(
     env: Object.entries(server.env).map(([name, value]) => ({ name, value })),
   }));
   const plugin = onicodeDelivery === "plugin";
-  // The plugin route lists every tool to every thread and enforces scope at call time.
-  const exposure = plugin ? undefined : mcpToolExposureMode(deferMcpTools);
-  const bridgeToolExposure = exposure === "deferred-proxy" ? exposure : undefined;
-  // Both lists carry them: an agent that takes Onicode's server over ACP or HTTP
-  // gets only that list, so the user's servers would otherwise be lost.
-  // Onicode's own computer and browser servers replace a user server of the same name, also
-  // when code mode leaves one out.
-  const owned = new Set(McpProviderSession.ownedStdioServerNames(session));
-  const sourceServers = (session.tools?.servers ?? []).filter((server) => !owned.has(server.name));
-  const userServers = acpUserMcpServers(sourceServers, resolveCommand);
-  // The MCP gateway serves servers Onicode signed in to at `<endpoint>/up/<name>`, with the session's
-  // own bearer. Agents without HTTP MCP drop those, so they reach them through the stdio bridge.
-  const gatewayPrefix = `${session.endpoint}/up/`;
-  const isRouted = (server: ResolvedMcpServer) =>
-    server.transport.type === "http" && server.transport.url.startsWith(gatewayPrefix);
-  const bridgedUserServers: ReadonlyArray<EffectAcpSchema.McpServer> = [
-    ...acpUserMcpServers(
-      sourceServers.filter((server) => !isRouted(server)),
-      resolveCommand,
-    ),
-    ...sourceServers.filter(isRouted).map((server) => ({
-      name: server.name,
-      command: self.command,
-      args: [...selfInvocationArgs(self, ["acp-mcp-bridge"])],
-      env: [
-        { name: "ELECTRON_RUN_AS_NODE", value: "1" },
-        {
-          name: "ONICODE_ACP_MCP_ENDPOINT",
-          value: server.transport.type === "http" ? server.transport.url : "",
-        },
-        { name: "ONICODE_ACP_MCP_AUTHORIZATION", value: session.authorizationHeader },
-      ],
-    })),
-  ];
+  // The user's servers never go in: code mode's hub serves them to scripts.
   // codex-acp 1.2.0 and pi-acp drop injected HTTP servers, so HTTP is opt-in per flavor.
   // On the plugin route the agent starts Onicode's server from its profile, never from the session.
   const onicodeStdio: ReadonlyArray<EffectAcpSchema.McpServer> = plugin
@@ -1504,9 +1454,6 @@ export function acpMcpContext(
             { name: "ELECTRON_RUN_AS_NODE", value: "1" },
             { name: "ONICODE_ACP_MCP_ENDPOINT", value: session.endpoint },
             { name: "ONICODE_ACP_MCP_AUTHORIZATION", value: session.authorizationHeader },
-            ...(bridgeToolExposure === undefined
-              ? []
-              : [{ name: "ONICODE_ACP_MCP_TOOL_EXPOSURE", value: bridgeToolExposure }]),
           ],
         },
       ];
@@ -1520,24 +1467,18 @@ export function acpMcpContext(
           type: "http",
           name: "onicode",
           url: session.endpoint,
-          headers: [
-            { name: "Authorization", value: session.authorizationHeader },
-            ...(exposure === undefined
-              ? []
-              : [{ name: McpProviderSession.MCP_TOOL_EXPOSURE_HEADER, value: exposure }]),
-          ],
+          headers: [{ name: "Authorization", value: session.authorizationHeader }],
         },
       ];
   return {
-    servers: [...onicodeStdio, ...bridgedUserServers, ...stdioServers],
-    acpServers: [...onicodeAcp, ...bridgedUserServers, ...stdioServers],
-    httpServers: mcpOverHttp === true ? [...onicodeHttp, ...userServers, ...stdioServers] : [],
+    servers: [...onicodeStdio, ...stdioServers],
+    acpServers: [...onicodeAcp, ...stdioServers],
+    httpServers: mcpOverHttp === true ? [...onicodeHttp, ...stdioServers] : [],
     onicodeDelivery,
     mcpProviderSessionId: session.providerSessionId,
     ...(session.capabilities === undefined ? {} : { mcpCapabilities: session.capabilities }),
     endpoint: session.endpoint,
     authorization: session.authorizationHeader,
-    ...(bridgeToolExposure === undefined ? {} : { bridgeToolExposure }),
     processEnvironment: {
       // The thread id every process the agent starts inherits, so a tool run
       // from its shell can find its Onicode thread. Claude and Codex sessions set
@@ -2285,6 +2226,7 @@ interface AcpPromptAppContext {
   readonly before: ReadonlyMap<string, string> | undefined;
   readonly compactionMarker: symbol | undefined;
   readonly sequence: number;
+  readonly delivered: Effect.Effect<void> | undefined;
 }
 
 export interface AcpPromptSteerBoundary {
@@ -2319,55 +2261,6 @@ export interface AcpPromptSteerBoundary {
   }) => "release_deferred" | "none";
   /** Called when the adapter learns another provider reply is pending or resuming. */
   readonly onReplyResumed?: () => void;
-}
-
-const decodeRunCodeEnvelope = Schema.decodeUnknownOption(Schema.fromJsonString(RunCodeEnvelope));
-// agy appends this to a long tool result it moved out of the model's context.
-const RESOURCE_OFFLOADED_SUFFIX = /\s*\[Resource offloaded[^\]]*\]\s*$/;
-
-/** The run_code envelope in a reported result: the first text block that decodes as one. */
-function runCodeEnvelopeFromOutput(output: unknown): RunCodeEnvelope | undefined {
-  const blocks = Array.isArray(output)
-    ? output
-    : Predicate.isObject(output) && Array.isArray(output.content)
-      ? output.content
-      : [output];
-  for (const block of blocks) {
-    const text =
-      typeof block === "string"
-        ? block
-        : Predicate.isObject(block) && typeof block.text === "string"
-          ? block.text
-          : undefined;
-    if (text === undefined) continue;
-    const decoded = decodeRunCodeEnvelope(text.replace(RESOURCE_OFFLOADED_SUFFIX, ""));
-    if (Option.isSome(decoded)) return decoded.value;
-  }
-  return undefined;
-}
-
-/** The reported result with its image blocks replaced by every image the script attached. */
-function withRunCodeImages(output: unknown, images: ReadonlyArray<RunCodeImage>): unknown {
-  if (images.length === 0) return output;
-  const imageBlocks = images.map((image) => ({
-    type: "image",
-    mimeType: image.mimeType,
-    attachmentId: image.attachmentId,
-    ...(image.data === undefined ? {} : { data: image.data }),
-  }));
-  const withoutImages = (blocks: ReadonlyArray<unknown>) =>
-    blocks.filter((block) => readToolOutputImage(block) === null);
-  if (Array.isArray(output)) return [...withoutImages(output), ...imageBlocks];
-  if (Predicate.isObject(output)) {
-    return {
-      ...output,
-      content: [
-        ...(Array.isArray(output.content) ? withoutImages(output.content) : []),
-        ...imageBlocks,
-      ],
-    };
-  }
-  return [...(typeof output === "string" ? [{ type: "text", text: output }] : []), ...imageBlocks];
 }
 
 interface PendingPromptSteer {
@@ -2504,7 +2397,7 @@ interface ActiveAcpTurn {
   /** Assistant reply anchored by `steerBoundary` while deferred steers are pending. */
   completedPreSteerReply: ActiveTextSegment | null;
   /** The images each run_code call's script attached, by tool call, taken once from the server. */
-  readonly runCodeImages: Map<string, ReadonlyArray<RunCodeImage>>;
+  readonly runCodeResults: Map<string, McpProviderSessions.RunCodeItemEnvelope>;
 }
 
 const PROMPT_OUTCOME_CHECK_TIMEOUT = Duration.seconds(5);
@@ -3055,122 +2948,35 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
     ]);
   const { flavor, selfInvocation: self } = options;
   const callLauncher = yield* writeAcpMcpCallLauncher(host.paths.stateDir);
-  const resolveExecutable = yield* SpawnExecutableResolution;
-  const hostPlatform = yield* HostProcess.Platform;
-  const hostEnvironment = yield* HostProcess.Environment;
-  // Absolute paths for the user's stdio servers; one not found is sent as typed.
-  // Each server's own env (a PATH of its own, say) applies to finding its command.
-  const resolveCommands = (session: McpProviderSession.McpProviderSessionConfig | undefined) =>
-    Effect.forEach(
-      (session?.tools?.servers ?? []).flatMap((server) =>
-        server.transport.type === "stdio" ? [{ name: server.name, ...server.transport }] : [],
-      ),
-      ({ name, command, env }) =>
-        Effect.promise(async () => {
-          try {
-            const environment = { ...hostEnvironment, ...mcpServerVariableRecord(env) };
-            return [
-              name,
-              (await resolveExecutable(command, hostPlatform, environment)) ?? command,
-            ] as const;
-          } catch {
-            return [name, command] as const;
-          }
-        }),
-    ).pipe(Effect.map((pairs) => new Map(pairs)));
-  // Tools fingerprints whose user servers the model refused; they stay out until the tools change.
-  const withheldUserMcpServers = new Map<ThreadId, string>();
   const readMcpContext = (threadId: ThreadId | null) =>
     threadId === null
-      ? Effect.succeed(
-          acpMcpContext(undefined, self, flavor.mcpOverHttp, flavor.deferMcpTools, callLauncher),
-        )
+      ? Effect.succeed(acpMcpContext(undefined, self, flavor.mcpOverHttp, callLauncher))
       : Effect.gen(function* () {
           const onicodeDelivery =
             flavor.onicodeDelivery === undefined ? "session" : yield* flavor.onicodeDelivery;
           yield* mcpSessions.captureToolResults(threadId);
-          const read = yield* mcpSessions.read(threadId);
-          const session =
-            read?.tools !== undefined &&
-            withheldUserMcpServers.get(threadId) === read.tools.fingerprint
-              ? { ...read, tools: { ...read.tools, servers: [] } }
-              : read;
-          const commands = yield* resolveCommands(session);
           return acpMcpContext(
-            session,
+            yield* mcpSessions.read(threadId),
             self,
             flavor.mcpOverHttp,
-            flavor.deferMcpTools,
             callLauncher,
-            (server, command) => commands.get(server) ?? command,
             onicodeDelivery,
           );
         });
   const driver = flavor.driver;
   const continuationRequests = options.continuationRequests;
-  const flavorPromptOutcome = flavor.watchPromptOutcome;
-  // A flavor keys its turn baseline on its own check, so a steer hands back the unwrapped one.
-  const flavorChecks = new WeakMap<AcpPromptOutcomeCheck, AcpPromptOutcomeCheck>();
-  const watchPromptOutcome =
-    flavorPromptOutcome === undefined
-      ? undefined
-      : Effect.fn("AcpAdapterV2.watchPromptOutcome")(function* (
-          threadId: ThreadId,
-          sessionId: string,
-          turnStart?: AcpPromptOutcomeCheck,
-        ) {
-          const check = yield* flavorPromptOutcome(
-            sessionId,
-            turnStart === undefined ? undefined : flavorChecks.get(turnStart),
-          );
-          const wrapped: AcpPromptOutcomeCheck = (result, checkOptions) =>
-            check(result, checkOptions).pipe(
-              Effect.flatMap((outcome) =>
-                Effect.gen(function* () {
-                  if (typeof outcome !== "object" || outcome.rejectedToolSchemas !== true) {
-                    return outcome;
-                  }
-                  const tools = (yield* mcpSessions.read(threadId))?.tools;
-                  // Already without user servers, so they aren't what the model refused.
-                  if (
-                    tools === undefined ||
-                    tools.servers.length === 0 ||
-                    withheldUserMcpServers.get(threadId) === tools.fingerprint
-                  ) {
-                    return outcome;
-                  }
-                  withheldUserMcpServers.set(threadId, tools.fingerprint);
-                  return {
-                    ...outcome,
-                    failure: {
-                      ...outcome.failure,
-                      message: `${outcome.failure.message} Your MCP servers are left out of this thread until its tools change; set "enabled": false on the server with the bad tool in settings.json to bring the others back.`,
-                      retryable: true,
-                    },
-                  };
-                }),
-              ),
-            );
-          flavorChecks.set(wrapped, check);
-          return wrapped;
-        });
+  const watchPromptOutcome = flavor.watchPromptOutcome;
 
   const readCapabilities = Effect.gen(function* () {
-    const capabilities =
-      flavor.supportsNativeGoals === undefined
-        ? flavor.capabilities
-        : {
-            ...flavor.capabilities,
-            turns: {
-              ...flavor.capabilities.turns,
-              supportsNativeGoals: yield* flavor.supportsNativeGoals,
-            },
-          };
-    if (flavor.supportsCodeMode === undefined) return capabilities;
-    return {
-      ...capabilities,
-      tools: { ...capabilities.tools, supportsCodeMode: yield* flavor.supportsCodeMode },
-    };
+    return flavor.supportsNativeGoals === undefined
+      ? flavor.capabilities
+      : {
+          ...flavor.capabilities,
+          turns: {
+            ...flavor.capabilities.turns,
+            supportsNativeGoals: yield* flavor.supportsNativeGoals,
+          },
+        };
   });
 
   return ProviderAdapter.ProviderAdapterV2.of({
@@ -3367,8 +3173,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           return created;
         };
         let pendingStopCloseTurn: ActiveAcpTurn | null = null;
-        // What the live runtime was spawned with; prompts follow it, not a later read.
-        let runtimeOnicodeDelivery: AcpOnicodeDelivery = "session";
         let followsAgentWorkState = false;
         let postSettleContinuationEnabled = false;
         let defersFinalizeForBackgroundWork = false;
@@ -3523,6 +3327,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const compactionMarkers = yield* Ref.make(new Map<string, symbol>());
         // ACP may patch a completed compaction again; each compaction id marks its session once.
         const completedCompactionIds = yield* Ref.make(new Set<string>());
+        // Sessions compacted since their saved delivery record. Unlike compactionMarkers, runtime
+        // restarts keep it, so a record the compaction outdated is never seeded again.
+        const compactedSinceRecord = yield* Ref.make(new Set<string>());
         // The next prompt in a compacted session resends Onicode's instructions and runtime notes.
         // Only root sessions get prompts, so a marker on a child session is never read.
         const markSessionCompacted = Effect.fn("AcpAdapterV2.markSessionCompacted")(function* (
@@ -3541,6 +3348,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           yield* Ref.update(compactionMarkers, (current) =>
             new Map(current).set(sessionId, Symbol()),
           );
+          yield* Ref.update(compactedSinceRecord, (current) => new Set(current).add(sessionId));
           yield* Ref.update(deliveredAppContext, (current) => {
             if (!current.has(sessionId)) return current;
             const updated = new Map(current);
@@ -3551,6 +3359,92 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (currentTurn !== null && currentTurn.nativeThreadId === sessionId) {
             currentTurn.appContextOffered = undefined;
             currentTurn.appContextCommittedSequence.clear();
+          }
+          // A reloaded session must not take the record for history the compaction removed.
+          const recorded = (yield* Ref.get(nativeMetadataBySessionId)).get(sessionId);
+          if (recorded?.acpDelivered !== undefined) {
+            const { acpDelivered: _compacted, ...rest } = recorded;
+            yield* Ref.update(nativeMetadataBySessionId, (current) =>
+              new Map(current).set(sessionId, rest),
+            );
+            if (currentTurn?.nativeThreadId === sessionId) currentTurn.nativeMetadata = rest;
+            else yield* publishProviderThreadState(sessionId, null);
+          }
+        });
+        // The history the session holds from Onicode, kept in its metadata at the end of a turn
+        // that completed; none while a compaction waits for its resend.
+        const withDeliveryRecord = Effect.fnUntraced(function* (
+          sessionId: string,
+          metadata: OrchestrationV2ProviderThreadNativeMetadata | null,
+          completed: boolean,
+        ) {
+          const { acpDelivered: _previous, ...rest } = metadata ?? {};
+          const notes = (yield* Ref.get(deliveredAppContext)).get(sessionId);
+          const instructions = (yield* Ref.get(promptInstructionStates)).get(sessionId);
+          const runtime = (yield* Ref.get(promptRuntimeInstructions)).get(sessionId);
+          if (
+            !completed ||
+            (yield* Ref.get(compactionMarkers)).has(sessionId) ||
+            (notes === undefined && instructions === undefined && runtime === undefined)
+          ) {
+            return metadata === null || _previous === undefined ? metadata : rest;
+          }
+          yield* Ref.update(compactedSinceRecord, (current) => {
+            if (!current.has(sessionId)) return current;
+            const updated = new Set(current);
+            updated.delete(sessionId);
+            return updated;
+          });
+          return {
+            ...rest,
+            acpDelivered: {
+              sessionId,
+              appContext: Object.fromEntries(
+                [...(notes ?? [])].map(([key, text]) => [key, acpDeliveryDigest(text)]),
+              ),
+              ...(instructions === undefined
+                ? {}
+                : { instructions: acpInstructionStateDigest(instructions) }),
+              ...(runtime === undefined ? {} : { runtime: acpDeliveryDigest(runtime) }),
+            },
+          };
+        });
+        // A session reloaded after a relaunch, an idle close or a restart keeps its history, so
+        // what its record says it holds, and still matches, is not sent again.
+        const seedDeliveryRecord = Effect.fnUntraced(function* (input: {
+          readonly sessionId: string;
+          readonly record: OrchestrationV2ProviderThreadNativeMetadata["acpDelivered"];
+          readonly appContext: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
+          readonly instructionState: OniAcpInstructionState;
+          readonly runtimeInstructions: string;
+        }) {
+          const { sessionId, record } = input;
+          if (
+            record?.sessionId !== sessionId ||
+            (yield* Ref.get(compactedSinceRecord)).has(sessionId) ||
+            (yield* Ref.get(deliveredAppContext)).has(sessionId) ||
+            (yield* Ref.get(promptInstructionStates)).has(sessionId) ||
+            (yield* Ref.get(promptRuntimeInstructions)).has(sessionId)
+          ) {
+            return;
+          }
+          const held = (input.appContext ?? []).filter(
+            (entry) => record.appContext[entry.key] === acpDeliveryDigest(entry.text),
+          );
+          if (held.length > 0) {
+            yield* Ref.update(deliveredAppContext, (current) =>
+              new Map(current).set(sessionId, mergeAcpAppContext(undefined, held)),
+            );
+          }
+          if (record.instructions === acpInstructionStateDigest(input.instructionState)) {
+            yield* Ref.update(promptInstructionStates, (current) =>
+              new Map(current).set(sessionId, input.instructionState),
+            );
+          }
+          if (record.runtime === acpDeliveryDigest(input.runtimeInstructions)) {
+            yield* Ref.update(promptRuntimeInstructions, (current) =>
+              new Map(current).set(sessionId, input.runtimeInstructions),
+            );
           }
         });
         const advertisedCommandNames = yield* SubscriptionRef.make(
@@ -4305,7 +4199,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           onTermination: AcpAdapterV2RuntimeInput["onTermination"] = () =>
             handleRuntimeTerminationAtGeneration(runtimeGeneration),
         ): AcpAdapterV2RuntimeInput => {
-          runtimeOnicodeDelivery = mcpContext.onicodeDelivery;
           return {
             threadId: input.threadId,
             cwd: input.runtimePolicy.cwd ?? process.cwd(),
@@ -7318,8 +7211,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const isError =
               compactDynamicToolOutput(output)?.isError === true ||
               compactDynamicToolOutput(rawOutputRecord?.result)?.isError === true;
+            // run_code keeps its own result; the server captures no copy of it.
             const callInputKey =
-              resolvedOniTool !== null && !isHtmlRender
+              resolvedOniTool !== null && !isHtmlRender && resolvedOniTool !== RUN_CODE_TOOL_NAME
                 ? `${toolCall.toolCallId}\0${resolvedOniTool}\0${McpProviderSessions.hashToolInput(input)}`
                 : undefined;
             if (
@@ -7505,41 +7399,25 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           yield* rearmDeferredFinalize(context);
         });
 
-        let unclaimedRunCodeNoticeShown = false;
         /**
          * §3.11: a run_code item shows every image its script attached, which the agent drops from
-         * the result it reports, and a script the agent ran unasked or a withdrawal is a notice.
+         * the result it reports, and the envelope its text's header names.
          */
         const withRunCodeResult = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           toolCallId: string,
           output: unknown,
         ) {
-          const taken = context.runCodeImages.get(toolCallId);
-          if (taken !== undefined) return withRunCodeImages(output, taken);
-          const envelope = runCodeEnvelopeFromOutput(output);
-          if (envelope === undefined) return output;
-          const images = yield* mcpSessions.takeRunCodeImages(context.input.threadId, {
-            execId: envelope.execId,
+          const taken = context.runCodeResults.get(toolCallId);
+          if (taken !== undefined) return runCodeItemOutput(output, taken);
+          const execId = readRunCodeEnvelope(output)?.execId;
+          if (typeof execId !== "string") return output;
+          const envelope = yield* mcpSessions.takeRunCodeResult(context.input.threadId, {
+            execId: ExecId.make(execId),
           });
-          context.runCodeImages.set(toolCallId, images);
-          const error = envelope.ok ? undefined : envelope.error;
-          if (error?.code === "unavailable" && error.reason === "code_mode_withdrawn") {
-            yield* emitNotice(context, { severity: "error", title: error.message });
-          } else if (
-            error?.reason === "approval_required" &&
-            Predicate.isObject(error.data) &&
-            error.data["unclaimed"] === true &&
-            !unclaimedRunCodeNoticeShown
-          ) {
-            unclaimedRunCodeNoticeShown = true;
-            yield* emitNotice(context, {
-              severity: "warning",
-              title:
-                "Antigravity ran a script that needs approval without asking. Scripts that need approval run in a mode other than auto.",
-            });
-          }
-          return withRunCodeImages(output, images);
+          if (envelope === undefined) return output;
+          context.runCodeResults.set(toolCallId, envelope);
+          return runCodeItemOutput(output, envelope);
         });
 
         /**
@@ -9940,12 +9818,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* targetRuntime.handleReadTextFile((request) =>
               clientPolicyContext.pipe(
                 Effect.flatMap(({ policy }) =>
-                  clientFileSystem.readTextFile(
-                    request,
-                    policy.cwd,
-                    policy.workspace?.extraRoots ?? [],
-                    input.threadId,
-                  ),
+                  clientFileSystem.readTextFile(request, policy, input.threadId),
                 ),
               ),
             );
@@ -10041,10 +9914,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   ? trackedTurn.tools.get(params.toolCall.toolCallId)
                   : undefined;
               const claimed = flavor.claimsPermission?.(params) === true;
+              // The provider's own ask would come before Onicode's card for the same script.
+              const onicodeRunCode =
+                !claimed &&
+                flavor.ownsRunCodeApproval !== true &&
+                isOnicodeRunCodeRequest(params, arrivalTool);
               if (
                 (followsAgentWorkState &&
                   (claimed ||
-                    dispositionFor(latestRuntimePolicy, policyRequest(arrivalTool)) === "ask")) ||
+                    (!onicodeRunCode &&
+                      dispositionFor(latestRuntimePolicy, policyRequest(arrivalTool)) ===
+                        "ask"))) ||
                 (postSettleContinuationEnabled && flavor.wakeOnDetachedRequest)
               ) {
                 if (!(yield* awaitRequestTurn(handlerGeneration)))
@@ -10065,8 +9945,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           request: params,
                         })
                       : undefined;
-                  const disposition =
-                    onicode === undefined
+                  const disposition = onicodeRunCode
+                    ? "allow"
+                    : onicode === undefined
                       ? dispositionFor(
                           policy,
                           policyRequest(
@@ -10154,6 +10035,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               const onDecision = admitted.value.onDecision;
               const parsedPermission = parsePermissionRequest(params);
               const answered = yield* Deferred.await(pendingDecision).pipe(
+                Effect.onInterrupt(() => onDecision?.("cancel") ?? Effect.void),
                 Effect.ensuring(
                   runRuntimeCallbackAtGeneration(
                     handlerGeneration,
@@ -10195,12 +10077,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   ? ({ outcome: { outcome: "cancelled" } } as const)
                   : ({ outcome: { outcome: "selected", optionId } } as const);
               })();
-              if (onDecision !== undefined) {
-                yield* onDecision(
-                  decision === "accept" || decision === "acceptForSession",
-                  decision === "acceptForSession",
-                );
-              }
+              if (onDecision !== undefined) yield* onDecision(decision);
               const checked = yield* runRuntimeCallbackAtGeneration(
                 handlerGeneration,
                 Effect.succeed(response),
@@ -10460,7 +10337,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const mcpBridge = yield* makeAcpMcpOverAcpBridge({
             endpoint: mcpContext.endpoint,
             authorization: mcpContext.authorization,
-            toolExposure: mcpContext.bridgeToolExposure,
             allocateConnectionId: random.uuidV4(),
           });
           yield* Scope.addFinalizer(scope, mcpBridge.dispose);
@@ -11602,7 +11478,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const now = yield* DateTime.now;
           if (
             compactsContext &&
-            isCompactionMessage(context.input.message) &&
+            isCompactCommand(context.input.message) &&
             settledStatus === "completed" &&
             !context.tools.keys().some((id) => id.startsWith("acp-compaction:"))
           ) {
@@ -11656,6 +11532,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             context.input.providerThread.goal != null ||
             (yield* Ref.get(providerThreadByNativeSessionId)).get(context.nativeThreadId)?.goal !=
               null;
+          context.nativeMetadata = yield* withDeliveryRecord(
+            context.nativeThreadId,
+            context.nativeMetadata,
+            settledStatus === "completed",
+          );
+          const recordedMetadata = context.nativeMetadata;
+          if (recordedMetadata !== null) {
+            yield* Ref.update(nativeMetadataBySessionId, (current) =>
+              new Map(current).set(context.nativeThreadId, recordedMetadata),
+            );
+          }
           const updatedProviderThread: OrchestrationV2ProviderThread = {
             ...context.input.providerThread,
             providerSessionId: input.providerSessionId,
@@ -12076,16 +11963,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           sessionId: string,
         ) {
           const mcpSession = yield* mcpSessions.read(turnInput.threadId);
-          const toolExposure =
-            runtimeOnicodeDelivery === "plugin"
-              ? undefined
-              : mcpToolExposureMode(flavor.deferMcpTools);
           const instructionState = {
             interactionMode: turnInput.runtimePolicy.interactionMode,
             hasOniMcp: mcpSession !== undefined,
-            hasDeviceTools: hasDirectDeviceTools(mcpSession?.capabilities),
-            ...(toolExposure === undefined ? {} : { toolExposure }),
-            codeMode: mcpSession?.capabilities?.has("code-mode") === true,
+            hasDeviceTools: hasDeviceAccess(mcpSession?.capabilities),
           } satisfies OniAcpInstructionState;
           const userText =
             flavor.rewriteUserText === undefined
@@ -12109,6 +11990,22 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             messageText,
             turnInput.message.attachments,
           );
+          const sessionSetup = yield* Ref.get(activeSessionSetup);
+          const runtimeInstructions = buildRuntimeInstructions({
+            harness: flavor.runtimeHarness ?? driver,
+            model: turnInput.modelSelection.model,
+            runtimePolicy: turnInput.runtimePolicy,
+            pullRequestLinking:
+              sessionSetup === null ||
+              flavor.sessionCarriesPullRequestLinking?.(sessionSetup.initializeResult) !== true,
+          });
+          yield* seedDeliveryRecord({
+            sessionId,
+            record: turnInput.providerThread.nativeMetadata?.acpDelivered,
+            appContext: turnInput.appContext,
+            instructionState,
+            runtimeInstructions,
+          });
           // Read delivery state after the awaits above, so a compaction that lands
           // while the prompt is prepared still resends the notes in this prompt.
           const previousInstructionState = (yield* Ref.get(promptInstructionStates)).get(sessionId);
@@ -12125,16 +12022,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             ...(previousInstructionState === undefined || compactionMarker !== undefined
               ? {}
               : { previousState: previousInstructionState }),
-          });
-          const sessionSetup = yield* Ref.get(activeSessionSetup);
-          const runtimeInstructions = buildRuntimeInstructions({
-            harness: flavor.runtimeHarness ?? driver,
-            model: turnInput.modelSelection.model,
-            runtimePolicy: turnInput.runtimePolicy,
-            pullRequestLinking:
-              sessionSetup === null ||
-              flavor.sessionCarriesPullRequestLinking?.(sessionSetup.initializeResult) !== true,
-            codeMode: instructionState.codeMode,
           });
           // The agent keeps its own history, so resend only after compaction or when the text changes.
           const sendRuntimeInstructions =
@@ -12153,10 +12040,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
           if (appContextEntries.length > 0) {
             prompt.unshift(
-              ...appContextEntries.map((entry) => ({
-                type: "text" as const,
-                text: formatAcpAppContextEntry(entry),
-              })),
+              ...renderAcpAppContext(appContextEntries, deliveredContext, deliveredContext).map(
+                (block) => ({ type: "text" as const, text: block }),
+              ),
             );
           }
           if (sendRuntimeInstructions) {
@@ -12249,6 +12135,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           readonly entries: ReadonlyArray<AcpAppContextEntry>;
           readonly compactionMarker: symbol | undefined;
           readonly sequence: number;
+          readonly delivered: Effect.Effect<void> | undefined;
         }) {
           if (input.entries.length === 0) return;
           if (
@@ -12273,6 +12160,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             );
             return updated;
           });
+          if (input.delivered !== undefined) yield* input.delivered;
         });
 
         const rollbackOfferedAppContext = (
@@ -12316,6 +12204,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 entries: appContext.entries,
                 compactionMarker: appContext.compactionMarker,
                 sequence: appContext.sequence,
+                delivered: appContext.delivered,
               });
             }
           } else {
@@ -12874,7 +12763,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               steerBoundary: flavor.promptSteerBoundary?.(),
               pendingPromptSteers: [],
               completedPreSteerReply: null,
-              runCodeImages: new Map(),
+              runCodeResults: new Map(),
             };
             const publishActiveTurn = Effect.gen(function* () {
               const carryover = yield* Ref.getAndSet(carryoverSubagents, null);
@@ -13050,7 +12939,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const checkPromptOutcome =
               watchPromptOutcome === undefined
                 ? undefined
-                : yield* watchPromptOutcome(context.input.threadId, requestedSessionId);
+                : yield* watchPromptOutcome(requestedSessionId);
             context.turnOutcomeCheck = checkPromptOutcome;
             const promptGeneration = yield* Ref.get(runtimeCallbackGeneration);
             const promptOptions = {
@@ -13078,6 +12967,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     before: undefined,
                     compactionMarker: promptParts.compactionMarker,
                     sequence: ++context.appContextSequence,
+                    delivered: turnInput.appContextDelivered,
                   }
                 : undefined;
             yield* followPrompt(
@@ -13169,11 +13059,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               const checkPromptOutcome =
                 watchPromptOutcome === undefined
                   ? undefined
-                  : yield* watchPromptOutcome(
-                      context.input.threadId,
-                      context.nativeThreadId,
-                      context.turnOutcomeCheck,
-                    );
+                  : yield* watchPromptOutcome(context.nativeThreadId, context.turnOutcomeCheck);
               const dispatched = yield* Deferred.make<void, never>();
               let pendingSteer: PendingPromptSteer | undefined;
               const steered = yield* runRuntimeCallbackAtGeneration(
@@ -13186,9 +13072,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   const compactionMarker = (yield* Ref.get(compactionMarkers)).get(
                     context.nativeThreadId,
                   );
-                  const seenAppContext =
-                    context.appContextOffered ??
-                    (yield* Ref.get(deliveredAppContext)).get(context.nativeThreadId);
+                  const committedAppContext = (yield* Ref.get(deliveredAppContext)).get(
+                    context.nativeThreadId,
+                  );
+                  const seenAppContext = context.appContextOffered ?? committedAppContext;
                   const appContextEntries = unsentAcpAppContext(
                     turnInput.appContext,
                     seenAppContext,
@@ -13208,15 +13095,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           before: appContextBefore,
                           compactionMarker,
                           sequence: ++context.appContextSequence,
+                          delivered: turnInput.appContextDelivered,
                         };
                   if (appContextOffered !== undefined) {
                     context.appContextOffered = appContextOffered;
                   }
                   const steerPrompt: Array<EffectAcpSchema.ContentBlock> = [
-                    ...appContextEntries.map((entry) => ({
-                      type: "text" as const,
-                      text: formatAcpAppContextEntry(entry),
-                    })),
+                    ...renderAcpAppContext(
+                      appContextEntries,
+                      seenAppContext,
+                      committedAppContext,
+                    ).map((block) => ({ type: "text" as const, text: block })),
                     { type: "text", text },
                     ...attachmentBlocks,
                   ];
@@ -13804,20 +13693,26 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               const compactionMarker = (yield* Ref.get(compactionMarkers)).get(
                 context.nativeThreadId,
               );
-              const seenAppContext =
-                context.appContextOffered ??
-                (yield* Ref.get(deliveredAppContext)).get(context.nativeThreadId);
+              const committedAppContext = (yield* Ref.get(deliveredAppContext)).get(
+                context.nativeThreadId,
+              );
+              const seenAppContext = context.appContextOffered ?? committedAppContext;
               const appContextEntries = unsentAcpAppContext(
                 turnInput.appContext,
                 seenAppContext,
                 isNativeSlashCommand,
               );
+              const fencedContext = renderAcpAppContext(
+                appContextEntries,
+                seenAppContext,
+                committedAppContext,
+              ).join("\n");
               const steerText =
                 appContextEntries.length === 0
                   ? text
                   : text.length > 0
-                    ? `${appContextEntries.map(formatAcpAppContextEntry).join("\n")}\n\n${text}`
-                    : appContextEntries.map(formatAcpAppContextEntry).join("\n");
+                    ? `${fencedContext}\n\n${text}`
+                    : fencedContext;
               const appContextSequence =
                 appContextEntries.length === 0 ? 0 : ++context.appContextSequence;
               const steerId = yield* steering.send(
@@ -13862,6 +13757,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   entries: appContextEntries,
                   compactionMarker,
                   sequence: appContextSequence,
+                  delivered: turnInput.appContextDelivered,
                 });
               }
             },

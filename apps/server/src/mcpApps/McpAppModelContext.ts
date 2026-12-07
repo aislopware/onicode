@@ -1,4 +1,4 @@
-import type { RunId, ThreadId, TurnItemId } from "@onicode/contracts";
+import type { ProjectId, RunId, ThreadId, TurnItemId } from "@onicode/contracts";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import * as Context from "effect/Context";
 import * as NodeSqliteClient from "@onicode/shared/nodeSqliteClient";
@@ -12,6 +12,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { ISOLATED_NOTE, PANEL_NOTE } from "../browserUse/BrowserUseService.ts";
 import * as HubExecControl from "../codeMode/HubExecControl.ts";
 import * as UpstreamMcpTypings from "../codeMode/upstream/UpstreamMcpTypings.ts";
+import * as MemoryService from "../memory/MemoryService.ts";
 
 export const MCP_APP_MODEL_CONTEXT_MAX_BYTES = 16 * 1024;
 
@@ -49,23 +50,44 @@ export class McpAppModelContext extends Context.Service<
 >()("onicode/mcpApps/McpAppModelContext") {}
 
 /**
- * Which browser a code-mode thread's `browser.*` drives. It goes per turn, so the static code-mode
- * index stays byte-stable; it has no update time, since only a target change changes it.
+ * The script globals a code-mode thread can't call, for its turn context, so a script never tries
+ * one; undefined when it has them all.
  */
-const codeModeBrowserEntry = Effect.fn("McpAppModelContext.codeModeBrowser")(function* (
+export const codeModeOffNote = (
+  capabilities: ReadonlySet<string>,
+  /** The session drives the desktop through the direct computer server, where `computer.*` isn't offered. */
+  directComputer = false,
+) => {
+  const off = [
+    ...(capabilities.has("browser-use") ? [] : ["browser.*"]),
+    ...(capabilities.has("device") ? [] : ["device.*"]),
+    ...(capabilities.has("computer") || directComputer ? [] : ["computer.*"]),
+  ];
+  if (off.length === 0) return undefined;
+  const panel =
+    !capabilities.has("browser-use") && capabilities.has("preview")
+      ? " `oni.preview.*` works the Browser panel."
+      : "";
+  return `Not in this thread: ${off.join(", ")}. Each needs a setting; a call names it.${panel}`;
+};
+
+/**
+ * Which browser a code-mode thread's `browser.*` drives, and the globals it can't call. They go per
+ * turn, so the static code-mode index stays byte-stable; no update time, since only a setting
+ * change changes them.
+ */
+const codeModeSurfaceEntries = Effect.fn("McpAppModelContext.codeModeSurfaces")(function* (
   threadId: ThreadId,
 ) {
   const sessions = yield* Effect.serviceOption(McpProviderSessions.McpProviderSessions);
   if (Option.isNone(sessions)) return [];
   const session = yield* sessions.value.read(threadId);
+  const capabilities = session?.capabilities;
+  if (capabilities?.has("code-mode") !== true) return [];
+  const offNote = codeModeOffNote(capabilities, session?.computerMcpServer !== undefined);
+  const off = offNote === undefined ? [] : [{ key: "code_mode_off", text: offNote }];
   const browserUse = session?.browserUse;
-  if (
-    browserUse === undefined ||
-    session?.capabilities?.has("code-mode") !== true ||
-    !session.capabilities.has("browser-use")
-  ) {
-    return [];
-  }
+  if (browserUse === undefined || !capabilities.has("browser-use")) return off;
   const note =
     browserUse.target === "panel"
       ? PANEL_NOTE
@@ -73,6 +95,7 @@ const codeModeBrowserEntry = Effect.fn("McpAppModelContext.codeModeBrowser")(fun
         ? ISOLATED_NOTE
         : undefined;
   return [
+    ...off,
     {
       key: "code_mode_browser",
       text: `browser.* drives the ${browserUse.target} browser.${note === undefined ? "" : ` ${note}`}`,
@@ -80,11 +103,35 @@ const codeModeBrowserEntry = Effect.fn("McpAppModelContext.codeModeBrowser")(fun
   ];
 });
 
+/**
+ * The project's memory index under one fixed key. Adapters send it whole once, then on a change
+ * only the lines that changed while they still hold the copy they sent, else whole again.
+ */
+const memoryEntry = Effect.fn("McpAppModelContext.memory")(function* (
+  projectId: ProjectId,
+  driver: string | undefined,
+) {
+  const memory = yield* Effect.serviceOption(MemoryService.MemoryService);
+  if (Option.isNone(memory)) return [];
+  return [
+    {
+      key: MEMORY_APP_CONTEXT_KEY,
+      text: yield* memory.value.indexFor(projectId, driver),
+      lineDelta: true as const,
+    },
+  ];
+});
+
+const MEMORY_APP_CONTEXT_KEY = "onicode_memory";
+
 /** The run's notes as a provider turn or steer sends them; a failed read sends none. */
 export const forProvider = Effect.fn("McpAppModelContext.forProvider")(function* (
   modelContext: McpAppModelContext["Service"],
   threadId: ThreadId,
   runId: RunId,
+  projectId: ProjectId | undefined,
+  /** The turn's provider driver, for the memory index's size metric. */
+  driver?: string,
 ) {
   const entries = yield* modelContext
     .forThread(threadId, runId)
@@ -105,11 +152,19 @@ export const forProvider = Effect.fn("McpAppModelContext.forProvider")(function*
       updatedAt: entry.updatedAt,
     }),
   );
-  const browser = yield* codeModeBrowserEntry(threadId);
-  const execs = yield* Effect.serviceOption(HubExecControl.HubExecControl);
-  const journal = Option.isSome(execs) ? yield* execs.value.journal(threadId) : undefined;
   const typings = yield* Effect.serviceOption(UpstreamMcpTypings.UpstreamMcpTypings);
-  const changed = Option.isSome(typings) ? yield* typings.value.takeChanges(threadId) : [];
+  const browser: ReadonlyArray<{ key: string; text: string; lineDelta?: true }> = [
+    ...(projectId === undefined ? [] : yield* memoryEntry(projectId, driver)),
+    ...(yield* codeModeSurfaceEntries(threadId)),
+    // One key whose text changes only with the servers' tools, so adapters resend it only then.
+    ...(Option.isSome(typings) && (yield* typings.value.hasServers(threadId))
+      ? [{ key: "code_mode_mcp_docs", text: yield* typings.value.note(threadId) }]
+      : []),
+  ];
+  const execs = yield* Effect.serviceOption(HubExecControl.HubExecControl);
+  // Both pending until `contextDelivered`: a turn that never starts must not lose them.
+  const journal = Option.isSome(execs) ? yield* execs.value.pendingJournal(threadId) : undefined;
+  const changed = Option.isSome(typings) ? yield* typings.value.pendingChanges(threadId) : [];
   if (journal === undefined && changed.length === 0) return [...notes, ...browser];
   const updatedAt = DateTime.formatIso(yield* DateTime.now);
   return [
@@ -134,6 +189,16 @@ export const forProvider = Effect.fn("McpAppModelContext.forProvider")(function*
           },
         ]),
   ];
+});
+
+/** The provider took the turn or steer `forProvider` built its notes for. */
+export const contextDelivered = Effect.fn("McpAppModelContext.contextDelivered")(function* (
+  threadId: ThreadId,
+) {
+  const typings = yield* Effect.serviceOption(UpstreamMcpTypings.UpstreamMcpTypings);
+  if (Option.isSome(typings)) yield* typings.value.changesDelivered(threadId);
+  const execs = yield* Effect.serviceOption(HubExecControl.HubExecControl);
+  if (Option.isSome(execs)) yield* execs.value.journalDelivered(threadId);
 });
 
 export const layer = Layer.effect(

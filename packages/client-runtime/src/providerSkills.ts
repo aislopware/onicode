@@ -3,11 +3,16 @@ import {
   isProviderWorkspaceSnapshotCurrent,
   isProviderWorkspaceSnapshotPending,
   PROVIDER_WORKSPACE_SNAPSHOT_TTL_MS,
+  type ProjectId,
   type ProviderInstanceId,
   type ServerProvider,
   type ServerProviderSkill,
   type ServerProviderSlashCommand,
+  type ServerSettings,
+  type ThreadToolOverrides,
 } from "@onicode/contracts";
+import { isSkillDisabled } from "@onicode/shared/agentTools";
+import { mergeProjectDisabledSkills } from "@onicode/shared/projectSettings";
 import { Atom } from "effect/reactivity";
 
 import { deadlineStore } from "./clock.ts";
@@ -141,6 +146,33 @@ export function resolveProviderSkillsForCwd(
   cwd: string | null | undefined,
 ): ServerProvider["skills"] {
   return resolveProviderWorkspaceSnapshot(provider, cwd)?.skills ?? provider.skills;
+}
+
+/** The skills a composer offers: one switched off where the thread runs never reaches its agent. */
+export function withoutDisabledSkills(
+  skills: ServerProvider["skills"],
+  settings: Pick<ServerSettings, "disabledSkills" | "projectSettingsOverrides">,
+  thread: {
+    readonly projectId: ProjectId | null;
+    readonly toolOverrides?: ThreadToolOverrides | undefined;
+  },
+): ServerProvider["skills"] {
+  if (skills.length === 0) return skills;
+  const project = mergeProjectDisabledSkills(
+    settings.disabledSkills,
+    thread.projectId === null
+      ? undefined
+      : settings.projectSettingsOverrides[thread.projectId]?.disabledSkills,
+  );
+  const disabledSkills = mergeProjectDisabledSkills(
+    project,
+    Object.fromEntries(
+      Object.entries(thread.toolOverrides?.skills ?? {}).map(([name, on]) => [name, !on]),
+    ),
+  );
+  if (disabledSkills.length === 0) return skills;
+  const kept = skills.filter((skill) => !isSkillDisabled(disabledSkills, skill.name));
+  return kept.length === skills.length ? skills : kept;
 }
 
 export function resolveProviderSlashCommandsForCwd(

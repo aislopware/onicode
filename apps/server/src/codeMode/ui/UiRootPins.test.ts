@@ -57,7 +57,7 @@ describe("UiRootPins", () => {
       Effect.gen(function* () {
         const { pins } = yield* harness;
         const { active, calls, resolveRoot } = yield* activeTabResolver;
-        const ctx = testExecContext("1");
+        const ctx = testExecContext();
         assert.deepStrictEqual(yield* pins.resolve(ctx, page(1), resolveRoot), pageRef("tab-a"));
         yield* Ref.set(active, "tab-b");
         assert.deepStrictEqual(yield* pins.resolve(ctx, page(1), resolveRoot), pageRef("tab-a"));
@@ -78,7 +78,7 @@ describe("UiRootPins", () => {
             Effect.andThen(Deferred.await(gate)),
             Effect.as(pageRef("tab-a")),
           );
-        const ctx = testExecContext("1");
+        const ctx = testExecContext();
         const first = yield* Effect.forkChild(pins.resolve(ctx, page(1), resolveRoot));
         const second = yield* Effect.forkChild(pins.resolve(ctx, page(1), resolveRoot));
         yield* Deferred.succeed(gate, undefined);
@@ -104,7 +104,7 @@ describe("UiRootPins", () => {
                 : Effect.succeed(pageRef("tab-a")),
             ),
           );
-        const ctx = testExecContext("1");
+        const ctx = testExecContext();
         const failed = yield* Effect.exit(pins.resolve(ctx, page(1), resolveRoot));
         assert.isTrue(Exit.isFailure(failed));
         assert.deepStrictEqual(yield* pins.resolve(ctx, page(1), resolveRoot), pageRef("tab-a"));
@@ -117,7 +117,7 @@ describe("UiRootPins", () => {
       Effect.gen(function* () {
         const { pins, emit } = yield* harness;
         const { calls, resolveRoot } = yield* activeTabResolver;
-        const ctx = testExecContext("1");
+        const ctx = testExecContext();
         yield* pins.resolve(ctx, page(1), resolveRoot);
         yield* emit({
           _tag: "ExecEnded",
@@ -143,7 +143,7 @@ describe("UiRootPins", () => {
             Effect.andThen(Deferred.await(gate)),
             Effect.as(pageRef("tab-a")),
           );
-        const ctx = testExecContext("1");
+        const ctx = testExecContext();
         const late = yield* Effect.forkChild(pins.resolve(ctx, page(1), resolveRoot));
         yield* emit({
           _tag: "ExecEnded",
@@ -164,7 +164,7 @@ describe("UiRootPins", () => {
       Effect.gen(function* () {
         const { pins, emit } = yield* harness;
         const { calls, resolveRoot } = yield* activeTabResolver;
-        const ctx = testExecContext("1");
+        const ctx = testExecContext();
         yield* emit({
           _tag: "ExecEnded",
           threadId: ctx.threadId,
@@ -185,8 +185,8 @@ describe("UiRootPins", () => {
       Effect.gen(function* () {
         const { pins } = yield* harness;
         const { active, resolveRoot } = yield* activeTabResolver;
-        const one = testExecContext("1");
-        const two = testExecContext("1", { execId: ExecId.make("exec-other") });
+        const one = testExecContext();
+        const two = testExecContext({ execId: ExecId.make("exec-other") });
         yield* pins.resolve(one, page(1), resolveRoot);
         yield* Ref.set(active, "tab-b");
         assert.deepStrictEqual(yield* pins.resolve(two, page(1), resolveRoot), pageRef("tab-b"));
@@ -207,7 +207,7 @@ describe("UiRootPins.resolveLocator", () => {
       const { pins } = yield* harness;
       const resolveRoot: UiRootPins.ResolveRoot = (root) =>
         Effect.succeed(pageRef((root.kind === "page" ? root.tab : undefined) ?? "tab-a"));
-      return yield* UiRootPins.resolveLocator(testExecContext("1"), expr, resolveRoot).pipe(
+      return yield* UiRootPins.resolveLocator(testExecContext(), expr, resolveRoot).pipe(
         Effect.provideService(UiRootPins.UiRootPins, pins),
         Effect.exit,
       );

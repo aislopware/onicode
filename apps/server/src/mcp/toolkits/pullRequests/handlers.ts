@@ -306,6 +306,8 @@ const PUSH_HOOKS_UNCONFIRMED =
   "Onicode has no approval from the person for this repository's push hooks. Nothing was pushed and no PR was opened. Call again to ask.";
 const PUSH_HOOKS_KEPT_CHANGING =
   "This repository's push hooks kept changing while approval was asked. Nothing was pushed.";
+const PUSH_HOOKS_CHANGED_WHILE_PUSHING =
+  "This repository's push hooks changed twice as the push started. Nothing was pushed.";
 const LABELS_NOT_ADDED =
   "Its labels could not be added. Add them with pull_request_update, which says why if it fails.";
 const PUSH_HOOKS_SKIPPED =
@@ -624,11 +626,13 @@ const make = Effect.gen(function* () {
         ? undefined
         : (sourceControlDefinitions.repositorySelector(project.repositoryIdentity) ?? undefined);
     const named =
-      input.number !== undefined
-        ? { number: input.number, repository: input.repository ?? branchRepository }
-        : branchPullRequest === null
-          ? null
-          : { number: branchPullRequest.number, repository: branchPullRequest.repository };
+      input.url !== undefined
+        ? { url: input.url }
+        : input.number !== undefined
+          ? { number: input.number, repository: input.repository ?? branchRepository }
+          : branchPullRequest === null
+            ? null
+            : { number: branchPullRequest.number, repository: branchPullRequest.repository };
     if (named === null) return yield* new PullRequestBranchHasNoneError();
     const target = yield* resolveTarget(named, project);
     const ref: PullRequestRef = {
@@ -637,7 +641,12 @@ const make = Effect.gen(function* () {
       repository: target.repository,
       number: target.number,
     };
-    if (input.number === undefined && opened !== undefined && opened.snapshot === null) {
+    if (
+      input.url === undefined &&
+      input.number === undefined &&
+      opened !== undefined &&
+      opened.snapshot === null
+    ) {
       // Not synced yet, so only the host knows which branch it was opened from.
       const summary = yield* pullRequests.summary(ref).pipe(Effect.mapError(forgeFailure));
       if (summary.headBranch !== thread.branch) return yield* new PullRequestBranchHasNoneError();
@@ -1199,31 +1208,7 @@ const make = Effect.gen(function* () {
           // commands wait for a person, so these do too: by the rule a worktree's commands follow.
           const fullAccess = pushHooksRunUnasked(thread, maxRuntimeMode);
           let hooksSkipped = false;
-          // Code mode: only hooks approved on the script's card run, and nothing is asked.
-          const createIfPreApproved = Effect.fnUntraced(function* (
-            approvedDigests: Readonly<Record<string, string>>,
-          ) {
-            const unapproved = (hooks: GitManager.GitPushHooksUnapprovedError) =>
-              new PullRequestForgeError({
-                detail: `This repository's push hooks (contents ${hooks.digest.slice(0, 8)}) were not approved for ${hooks.cwd ?? cwd}. Nothing was pushed and no PR was opened.`,
-                reason: "push-hooks-unapproved",
-              });
-            const outcome = yield* create({ approvedDigest: null }).pipe(
-              Effect.catchTags({
-                GitPushHooksUnapprovedError: (hooks) => Effect.succeed(hooks),
-              }),
-            );
-            if (!isPushHooksUnapproved(outcome)) return outcome;
-            if (approvedDigests[outcome.cwd ?? cwd] !== outcome.digest) {
-              return yield* unapproved(outcome);
-            }
-            return yield* create({ approvedDigest: outcome.digest }).pipe(
-              Effect.catchTags({ GitPushHooksUnapprovedError: (hooks) => unapproved(hooks) }),
-            );
-          });
           const createOnceApproved = Effect.gen(function* () {
-            const policy = yield* PushHooksPolicy;
-            if (policy._tag === "refuse") return yield* createIfPreApproved(policy.approvedDigests);
             // A client asked by the last call's answer is back with the reply. It is read before
             // any push: a decline pushes nothing, whatever the hooks are by now.
             const reply = yield* McpClientInput.answered("push-hooks");
@@ -1287,9 +1272,32 @@ const make = Effect.gen(function* () {
               });
             }
           });
+          // A script was approved whole, as a Bash `git push` is: its push runs the hooks it finds,
+          // unasked. The first attempt reads their digest and pushes nothing when there are any.
+          const createRunningHooks = Effect.gen(function* () {
+            let approvedDigest: string | null = null;
+            for (let changes = 0; ; changes++) {
+              const outcome:
+                | GitManager.GitCreatePullRequestResult
+                | GitManager.GitPushHooksUnapprovedError = yield* create({ approvedDigest }).pipe(
+                Effect.catchTags({
+                  GitPushHooksUnapprovedError: (unapproved) => Effect.succeed(unapproved),
+                }),
+              );
+              if (!isPushHooksUnapproved(outcome)) return outcome;
+              if (changes >= 2) {
+                return yield* new PullRequestForgeError({
+                  detail: PUSH_HOOKS_CHANGED_WHILE_PUSHING,
+                });
+              }
+              approvedDigest = outcome.digest;
+            }
+          });
           const created = yield* fullAccess
             ? create().pipe(Effect.catchTags({ GitPushHooksUnapprovedError: forgeFailure }))
-            : createOnceApproved;
+            : (yield* PushHooksPolicy)._tag === "run"
+              ? createRunningHooks
+              : createOnceApproved;
           if (created.url === undefined) {
             return yield* new PullRequestForgeError({
               detail: `The host accepted the PR but does not list it yet. Find it with pull_request_list.${created.notDrafted === undefined ? "" : " It was not made a draft."}`,

@@ -6,6 +6,7 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadShell,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -25,7 +26,9 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import * as HubExecControl from "../codeMode/HubExecControl.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
+import * as MemoryService from "../memory/MemoryService.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import type * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
@@ -130,6 +133,8 @@ function layerProjectionStore(
   getProviderControlContext: ProjectionStore.ProjectionStoreV2["Service"]["getProviderControlContext"],
   getThreadRecords: ProjectionStore.ProjectionStoreV2["Service"]["getThreadRecords"] = () =>
     Effect.die("unused record read"),
+  getThreadShell: ProjectionStore.ProjectionStoreV2["Service"]["getThreadShell"] = () =>
+    Effect.die("unused getThreadShell"),
 ) {
   return Layer.succeed(
     ProjectionStore.ProjectionStoreV2,
@@ -147,7 +152,7 @@ function layerProjectionStore(
       listActiveThreads: () => Effect.die("unused listActiveThreads"),
       listOlderSettledThreads: () => Effect.die("unused listOlderSettledThreads"),
       readShellSnapshot: () => Effect.die("unused readShellSnapshot"),
-      getThreadShell: () => Effect.die("unused getThreadShell"),
+      getThreadShell,
       hasProviderThread: () => Effect.die("unused hasProviderThread"),
       getForkSourceRunIds: () => Effect.die("unused getForkSourceRunIds"),
       getThreadTitles: () => Effect.die("unused getThreadTitles"),
@@ -225,11 +230,11 @@ function layerSessions(
       close: () => Effect.void,
       closeInstance: () => Effect.void,
       release: () => Effect.void,
-      releaseUnlessBusy: () => Effect.succeed(true),
       otherWorkingThreads: () => Effect.succeed([]),
       detach: () => Effect.void,
       retireThread: () => Effect.die("unused retireThread"),
       forgetLoadedProviderThread: () => Effect.void,
+      refreshThreadMcpServers: () => Effect.succeed(false),
       subscribePromptSuggestion: () => Stream.empty,
     }),
   );
@@ -276,6 +281,7 @@ it.effect(
         makeProjection({ now, threadId, providerThread, providerTurnId, attemptId }),
       );
       const interruptedThread = yield* Ref.make<OrchestrationV2ProviderThread | null>(null);
+      const calls = yield* Ref.make<ReadonlyArray<string>>([]);
       const providerSession = {
         id: oldSessionId,
         driver,
@@ -302,6 +308,7 @@ it.effect(
           Effect.all(
             [
               Ref.set(interruptedThread, target),
+              Ref.update(calls, (current) => [...current, "interruptTurn"]),
               Ref.update(projection, (current) => ({
                 ...current,
                 providerTurns: current.providerTurns.map((turn) =>
@@ -339,6 +346,10 @@ it.effect(
             layerSessionManager,
             Layer.mock(EventSink.EventSinkV2)({}),
             McpAppModelContext.layerEmpty,
+            Layer.mock(HubExecControl.HubExecControl)({
+              stopForeground: (thread, cause) =>
+                Ref.update(calls, (current) => [...current, `stopForeground ${thread} ${cause}`]),
+            }),
           ),
         ),
       );
@@ -387,6 +398,11 @@ it.effect(
       assert.equal(interrupted?.providerSessionId, oldSessionId);
       assert.equal(interrupted?.id, providerThreadId);
       assert.equal(interrupted?.nativeThreadRef?.nativeId, "native-thread:restart-session");
+      // The script a provider may be waiting on ends first, so the interrupt never waits on it.
+      assert.deepEqual(yield* Ref.get(calls), [
+        `stopForeground ${threadId} interrupted`,
+        "interruptTurn",
+      ]);
     }),
 );
 
@@ -415,27 +431,33 @@ it.effect("steers a running turn with its sender and the thread's MCP app model 
     const layerControl = ProviderTurnControlService.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
-          layerProjectionStore(() =>
-            Effect.succeed({
-              providerThread,
-              providerTurn: projection.providerTurns[0],
-              attempt: projection.attempts[0],
-              message: {
-                id: MessageId.make("message:steer-app-context"),
-                text: "What did the app report?",
-                attachments: [],
-                createdBy: "agent",
-                creationSource: "mcp",
-                senderThreadId: ThreadId.make("thread:steer-sender"),
-              } as unknown as NonNullable<
-                ProjectionStore.ProjectionProviderControlContext["message"]
-              >,
-              run: {
-                id: RunId.make("run:steer-app-context"),
-                status: "running",
-                activeAttemptId: attemptId,
-              } as OrchestrationV2Run,
-            }),
+          layerProjectionStore(
+            () =>
+              Effect.succeed({
+                providerThread,
+                providerTurn: projection.providerTurns[0],
+                attempt: projection.attempts[0],
+                message: {
+                  id: MessageId.make("message:steer-app-context"),
+                  text: "What did the app report?",
+                  attachments: [],
+                  createdBy: "agent",
+                  creationSource: "mcp",
+                  senderThreadId: ThreadId.make("thread:steer-sender"),
+                } as unknown as NonNullable<
+                  ProjectionStore.ProjectionProviderControlContext["message"]
+                >,
+                run: {
+                  id: RunId.make("run:steer-app-context"),
+                  status: "running",
+                  activeAttemptId: attemptId,
+                } as OrchestrationV2Run,
+              }),
+            undefined,
+            () =>
+              Effect.succeed({
+                projectId: ProjectId.make("project:steer-app-context"),
+              } as OrchestrationV2ThreadShell),
           ),
           layerSessions(sessionId, runtime),
           Layer.mock(EventSink.EventSinkV2)({}),
@@ -464,7 +486,16 @@ it.effect("steers a running turn with its sender and the thread's MCP app model 
         providerTurnId,
         messageId: MessageId.make("message:steer-app-context"),
       });
-    }).pipe(Effect.provide(layerControl));
+    }).pipe(
+      Effect.provide(
+        Layer.merge(
+          layerControl,
+          Layer.mock(MemoryService.MemoryService)({
+            indexFor: (projectId) => Effect.succeed(`Memory index of ${projectId}`),
+          }),
+        ),
+      ),
+    );
 
     assert.equal(steered.length, 1);
     assert.equal(
@@ -476,6 +507,11 @@ it.effect("steers a running turn with its sender and the thread's MCP app model 
         key: "mcp_app_turn-item_call-1",
         text: "Pressed: blue",
         updatedAt: "2026-11-23T14:02:17.000Z",
+      },
+      {
+        key: "onicode_memory",
+        text: "Memory index of project:steer-app-context",
+        lineDelta: true,
       },
     ]);
   }),

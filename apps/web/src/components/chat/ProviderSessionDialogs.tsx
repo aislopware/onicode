@@ -682,7 +682,10 @@ function McpServerRow(props: {
   const badge = STATUS_BADGE[server.status];
   const disabled = server.status === "disabled";
   // Onicode left it out of the session, so the provider can't act on it.
-  const leftOut = server.missingVariables !== undefined || server.usedThroughCodeMode === true;
+  const leftOut =
+    server.missingVariables !== undefined ||
+    server.usedThroughCodeMode === true ||
+    server.fullAccessOnly === true;
 
   const run = async (action: ProviderMcpServerAction) => {
     setBusy(action);
@@ -759,7 +762,14 @@ function McpServerRow(props: {
           />
         )}
       </div>
-      {server.missingVariables !== undefined || server.error ? (
+      {server.fullAccessOnly === true ? (
+        <p className="text-xs text-muted-foreground">
+          <T>
+            It runs a file in this project, which can change without the entry changing, so only
+            Full access threads start it.
+          </T>
+        </p>
+      ) : server.missingVariables !== undefined || server.error ? (
         <p className="wrap-anywhere text-xs text-destructive-foreground">
           {server.missingVariables === undefined
             ? server.error

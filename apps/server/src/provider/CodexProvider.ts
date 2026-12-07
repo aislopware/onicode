@@ -252,8 +252,9 @@ function codexAccountEmail(account: CodexSchema.V2GetAccountResponse["account"])
   return account.email;
 }
 
-export function codexDefaultReasoningEffortOverride(model: string): "medium" | undefined {
-  return codexModelFamily(model) === "gpt-6-astra" ? "medium" : undefined;
+// Astra models are built for long agentic work; Codex's catalog starts them lower (medium or low).
+export function codexDefaultReasoningEffortOverride(model: string): "high" | undefined {
+  return /^gpt-[\d.]+-astra$/.test(codexModelFamily(model)) ? "high" : undefined;
 }
 
 export function mapCodexModelCapabilities(

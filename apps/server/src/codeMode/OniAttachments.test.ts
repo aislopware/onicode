@@ -15,16 +15,8 @@ import * as PendingUploadOwners from "../assets/PendingUploadOwners.ts";
 import { resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
-import * as ClaudeRuleCache from "../orchestration-v2/Adapters/ClaudeRuleCache.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
-import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import {
-  testExecContext,
-  testLiveThreadLayer,
-  testScope,
-  testThreadId,
-} from "./codeModeTestkit.ts";
-import * as HubPolicy from "./HubPolicy.ts";
+import { testExecContext, testScope } from "./codeModeTestkit.ts";
 import * as OniAttachments from "./OniAttachments.ts";
 
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -60,11 +52,7 @@ const withStage = <A, E>(
     NodeFS.writeFileSync(big, Buffer.from(PNG_SIGNATURE));
     NodeFS.truncateSync(big, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES + 1);
     const layer = OniAttachments.layer.pipe(
-      Layer.provide(HubPolicy.layer),
       Layer.provideMerge(PendingUploadOwners.layer),
-      Layer.provideMerge(ClaudeRuleCache.layer),
-      Layer.provide(GitVcsDriver.layer),
-      Layer.provide(testLiveThreadLayer()),
       Layer.provide(DocumentText.layer),
       Layer.provideMerge(
         ServerConfig.layerTest(root, { prefix: "oni-att-state" }).pipe(
@@ -73,9 +61,6 @@ const withStage = <A, E>(
       ),
     );
     return yield* Effect.gen(function* () {
-      yield* ClaudeRuleCache.ClaudeRuleCache.use((cache) =>
-        cache.refresh(testThreadId, Effect.succeed({ rules: [] })),
-      );
       const { stage } = yield* OniAttachments.OniAttachments;
       const owners = yield* PendingUploadOwners.PendingUploadOwners;
       const { attachmentsDir } = yield* ServerConfig.ServerConfig;
@@ -87,7 +72,7 @@ describe("OniAttachments.stage", () => {
   it.effect("stages an image by its bytes and any other file, owned by the calling thread", () =>
     withStage(({ root, stage, owners, attachmentsDir }) =>
       Effect.gen(function* () {
-        const ctx = testExecContext("return 1;", { cwd: root });
+        const ctx = testExecContext({ cwd: root });
         const image = yield* stage(ctx, { path: "shot.png" });
         assert.deepInclude(image, {
           type: "image",
@@ -109,7 +94,7 @@ describe("OniAttachments.stage", () => {
   it.effect("refuses what it cannot send: empty, a directory, an image over 10 MiB", () =>
     withStage(({ root, stage }) =>
       Effect.gen(function* () {
-        const ctx = testExecContext("return 1;", { cwd: root });
+        const ctx = testExecContext({ cwd: root });
         const refused = (path: string) =>
           stage(ctx, { path }).pipe(Effect.exit, Effect.map(failureOf));
         assert.strictEqual((yield* refused("empty.txt")).code, "invalid_arguments");
@@ -123,16 +108,15 @@ describe("OniAttachments.stage", () => {
     ),
   );
 
-  it.effect("reads only where HubPolicy's read rules allow", () =>
+  it.effect("resolves a path against the checkout, as the script's own process would", () =>
     withStage(({ root, stage }) =>
       Effect.gen(function* () {
-        const outside = NodePath.dirname(root);
-        const refused = failureOf(
-          yield* stage(testExecContext("return 1;", { cwd: root }), {
-            path: NodePath.join(outside, "elsewhere.txt"),
-          }).pipe(Effect.exit),
-        );
-        assert.deepInclude(refused, { code: "permission_denied", reason: "outside_roots" });
+        NodeFS.symlinkSync(NodePath.join(root, "notes.md"), NodePath.join(root, "dir", "link.md"));
+        const ctx = testExecContext({ cwd: NodePath.join(root, "dir") });
+        const up = yield* stage(ctx, { path: "../notes.md" });
+        assert.deepInclude(up, { type: "file", name: "notes.md" });
+        const linked = yield* stage(ctx, { path: "link.md" });
+        assert.deepInclude(linked, { type: "file", name: "notes.md" });
       }),
     ),
   );

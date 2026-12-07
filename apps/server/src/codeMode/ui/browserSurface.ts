@@ -7,14 +7,12 @@ import {
   builders,
   EXPECT_INPUTS,
   LOCATOR_ACTION_INPUTS,
-  LOCATOR_ACTION_SINK_ARGS,
   LOCATOR_BUILDERS,
   LOCATOR_READ_INPUTS,
   locatorHandles,
   Opt,
   opMethods,
   ScreenshotOptions,
-  uiTaint,
 } from "./uiShared.ts";
 
 export const GotoOptions = Schema.Struct({
@@ -67,51 +65,18 @@ export const OBU_INPUTS = {
   evaluate: pageInput(Schema.Tuple([Schema.String])),
 } as const;
 
-/** Ops whose results carry nothing the page wrote: a tab id, or nothing at all. */
-const NO_PAGE_CONTENT: ReadonlySet<string> = new Set([
-  "browser.newPage",
-  "browser.page.close",
-  "browser.page.setDialogPolicy",
-  "browser.page.keyboard.press",
-  "browser.page.keyboard.type",
-  "browser.page.keyboard.down",
-  "browser.page.keyboard.up",
-]);
-
-/** Page arguments that reach the page or the network: a URL, a prompt answer, typed keys. */
-const PAGE_SINK_ARGS = {
-  goto: [0],
-  reload: [],
-  goBack: [],
-  goForward: [],
-  close: [],
-  setDialogPolicy: [0],
-} as const satisfies Record<
-  Exclude<keyof typeof PAGE_INPUTS, "url" | "title" | "screenshot">,
-  ReadonlyArray<number>
->;
-const KEYBOARD_SINK_ARGS = {
-  press: [0],
-  type: [0],
-  down: [0],
-  up: [0],
-} as const satisfies Record<keyof typeof KEYBOARD_INPUTS, ReadonlyArray<number>>;
+const PAGE_ACTIONS = ["goto", "reload", "goBack", "goForward", "close", "setDialogPolicy"] as const;
 
 const row = (
   op: string,
   access: OpMeta["access"],
   directEquivalent: string,
   inputSchema: Schema.Top,
-  sinkArgs: ReadonlyArray<number>,
 ): OpMeta => ({
   op,
   tool: op,
   server: "browser",
   access,
-  // Page content is third party's (canon 50 R5): every op that returns some is a taint source,
-  // writes too (a navigation's title, a dialog's message, `evaluate`'s value). One that carries
-  // the script's data to the page or the network is a sink.
-  ...uiTaint(!NO_PAGE_CONTENT.has(op), sinkArgs),
   directOnly: false,
   directEquivalent,
   inputSchema,
@@ -129,32 +94,29 @@ const entries = <T extends Record<string, unknown>>(table: T) =>
 
 export const BROWSER_OPS: ReadonlyArray<OpMeta> = [
   ...entries(LOCATOR_ACTION_INPUTS).map(([verb, schema]) =>
-    row(`browser.locator.${verb}`, "write", ACT, schema, LOCATOR_ACTION_SINK_ARGS[verb]),
+    row(`browser.locator.${verb}`, "write", ACT, schema),
   ),
   ...entries(LOCATOR_READ_INPUTS).map(([verb, schema]) =>
-    row(`browser.locator.${verb}`, "read", SEE, schema, []),
+    row(`browser.locator.${verb}`, "read", SEE, schema),
   ),
   ...entries(EXPECT_INPUTS).map(([matcher, schema]) =>
-    row(`browser.expect.${matcher}`, "read", SEE, schema, []),
+    row(`browser.expect.${matcher}`, "read", SEE, schema),
   ),
-  ...entries(PAGE_SINK_ARGS).map(([name, sinkArgs]) =>
-    row(`browser.page.${name}`, "write", ACT, PAGE_INPUTS[name], sinkArgs),
-  ),
+  ...PAGE_ACTIONS.map((name) => row(`browser.page.${name}`, "write", ACT, PAGE_INPUTS[name])),
   ...entries(KEYBOARD_INPUTS).map(([name, schema]) =>
-    row(`browser.page.keyboard.${name}`, "write", ACT, schema, KEYBOARD_SINK_ARGS[name]),
+    row(`browser.page.keyboard.${name}`, "write", ACT, schema),
   ),
-  row("browser.newPage", "write", ACT, ROOT_INPUTS.newPage, [0]),
-  row("browser.tabs", "read", STATE, ROOT_INPUTS.tabs, []),
-  row("browser.info", "read", STATE, ROOT_INPUTS.info, []),
+  row("browser.newPage", "write", ACT, ROOT_INPUTS.newPage),
+  row("browser.tabs", "read", STATE, ROOT_INPUTS.tabs),
+  row("browser.info", "read", STATE, ROOT_INPUTS.info),
   ...(["url", "title", "screenshot"] as const).map((name) =>
-    row(`browser.page.${name}`, "read", STATE, PAGE_INPUTS[name], []),
+    row(`browser.page.${name}`, "read", STATE, PAGE_INPUTS[name]),
   ),
-  row("browser.obu.see", "read", SEE, OBU_INPUTS.see, []),
-  row("browser.obu.vision", "read", VISION, OBU_INPUTS.vision, []),
-  row("browser.obu.state", "read", STATE, OBU_INPUTS.state, []),
-  // Cookies and storage reach the site on its next request; `evaluate` runs the script's code.
-  row("browser.obu.setState", "write", STATE, OBU_INPUTS.setState, [0]),
-  row("browser.obu.evaluate", "write", ACT, OBU_INPUTS.evaluate, [0]),
+  row("browser.obu.see", "read", SEE, OBU_INPUTS.see),
+  row("browser.obu.vision", "read", VISION, OBU_INPUTS.vision),
+  row("browser.obu.state", "read", STATE, OBU_INPUTS.state),
+  row("browser.obu.setState", "write", STATE, OBU_INPUTS.setState),
+  row("browser.obu.evaluate", "write", ACT, OBU_INPUTS.evaluate),
 ];
 
 const CONTENT_FRAME: UiHandleMethod = {
@@ -194,6 +156,7 @@ const BROWSER_HANDLES: ReadonlyArray<UiHandleClass> = [
       ]),
       ...opMethods("read", "browser.page", ["url", "title", "screenshot"]),
       { name: "lastDialog", kind: "local" },
+      { name: "evaluate", kind: "action", op: "browser.obu.evaluate" },
       { name: "keyboard", kind: "builder", returns: "BrowserKeyboard", getter: true },
       { name: "obu", kind: "builder", returns: "BrowserObu", getter: true },
       ...builders(LOCATOR_BUILDERS, "BrowserLocator"),
@@ -218,6 +181,7 @@ const BROWSER_HANDLES: ReadonlyArray<UiHandleClass> = [
  */
 const BROWSER_PRELUDE = `
 const browserDialogs = new MapC();
+const browserNavigations = ["browser.page.goto", "browser.page.reload", "browser.page.goBack", "browser.page.goForward"];
 const browser$ = {
   build(state, key, args) {
     const dot = key.indexOf(".");
@@ -244,6 +208,11 @@ const browser$ = {
       const dialog = browserDialogs.get(state.root.pin);
       return dialog === undefined ? null : dialog;
     }
+    if (key === "BrowserPage.evaluate") {
+      const [code, arg] = args;
+      if (typeof code !== "string" && typeof code !== "function") throw new TypeErrorC("page.evaluate takes a function or a string.");
+      args = [typeof code === "string" ? code : "(" + String(code) + ")(" + (arg === undefined ? "" : stringify(arg)) + ")"];
+    }
     const input = uiInput(state, args);
     const pin = state.expr !== undefined ? state.expr.root.pin : state.root !== undefined ? state.root.pin : undefined;
     return promiseThen.call(call(op, input), (result) => {
@@ -253,7 +222,9 @@ const browser$ = {
         for (let n = 0; n < result.count; n++) out.push(new BrowserLocator(uiLocatorFrom(state.expr, [{ k: "nth", n }])));
         return out;
       }
-      if (result !== null && typeof result === "object" && "dialog" in result) {
+      // Only actions and navigations report dialogs; a page's own value may hold a "dialog" key.
+      const reportsDialog = op.startsWith("browser.locator.") || browserNavigations.indexOf(op) >= 0;
+      if (reportsDialog && result !== null && typeof result === "object" && "dialog" in result) {
         if (pin !== undefined && result.dialog !== undefined && result.dialog !== null) browserDialogs.set(pin, result.dialog);
         if (op.startsWith("browser.locator.")) return result.value;
         const { dialog: _dialog, ...rest } = result;
@@ -290,8 +261,21 @@ declare const browser: {
 interface Obu {
   /** obu \`see\` without \`url\`, \`block\` or \`clear\`. */
   see(args?: Record<string, unknown>): Promise<ObuResult>;
-  /** obu \`vision\` without \`url\` or \`path\`; the screenshot comes back in \`images\`. */
-  vision(args?: Record<string, unknown>): Promise<ObuResult>;
+  /** obu \`vision\`; the screenshot comes back in \`images\`, and \`Bun.write(path, await oni.images.bytes(ref))\` saves one. */
+  vision(args?: {
+    /** Viewport for this capture, \`WxH[@scale]\`, such as "1440x900@2". */
+    size?: string;
+    /** The whole page. */
+    full?: boolean;
+    format?: "png" | "jpeg" | "webp";
+    /** JPEG or WebP quality, 1-100. */
+    quality?: number;
+    /** Overlay numbered ref badges on visible controls. */
+    marks?: boolean;
+    /** Crop to an element ref or a CSS selector. */
+    ref?: string;
+    selector?: string;
+  }): Promise<ObuResult>;
   /** obu \`state\` reads: \`op\` "cookies", "ls", "ss", or "block" without \`classes\`/\`clear\`. */
   state(args: { op: "cookies" | "ls" | "ss" | "block" } & Record<string, unknown>): Promise<ObuResult>;
   /** obu \`state\` writes: set-cookie, del-cookie, set-ls, set-ss, rm-ls, rm-ss, clear-ls, clear-ss, or block with \`classes\`/\`clear\`. */
@@ -318,6 +302,11 @@ interface Page {
   setDialogPolicy(policy: { accept: boolean; promptText?: string }): Promise<void>;
   /** The last dialog an action or navigation on this page reported, or null. */
   lastDialog(): { type: string; message: string } | null;
+  /**
+   * As Playwright's, through \`page.obu.evaluate\`: a function runs in the page as \`(fn)(arg)\`, so it sees only its
+   * JSON-serializable \`arg\`, not the script's variables; a string runs as is. Returns what \`obu.evaluate\` does.
+   */
+  evaluate<A>(fn: string | ((arg: A) => unknown), arg?: A): Promise<unknown>;
   /** obu's own tools on this page. */
   readonly obu: Obu;
   readonly keyboard: {
@@ -327,6 +316,7 @@ interface Page {
     down(key: string): Promise<void>;
     up(key: string): Promise<void>;
   };
+  /** \`Bun.write(path, await oni.images.bytes(ref))\` saves it to a file. */
   screenshot(options?: { fullPage?: boolean; type?: "png" | "jpeg"; quality?: number }): Promise<ImageRef>;
   getByRole(role: AriaRole, options?: RoleOptions): Locator;
   getByText(text: string | RegExp, options?: { exact?: boolean }): Locator;

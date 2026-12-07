@@ -118,7 +118,7 @@ function ServerErrorReportingRow({ environmentId }: { readonly environmentId: En
       {...setting("server-error-reporting")}
       description={
         available
-          ? gt`Send this server's crashes, errors, and sampled performance traces to the publisher of its Onicode build.`
+          ? gt`Send this server's crashes, errors, sampled performance traces, and anonymous feature usage counts to the publisher of its Onicode build.`
           : gt`This server's build of Onicode does not send error reports.`
       }
       status={available && running !== saved ? gt`Restart the server to apply.` : undefined}

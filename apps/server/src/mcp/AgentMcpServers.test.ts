@@ -36,6 +36,17 @@ it("brings references along and leaves written secrets for the user", () => {
     ],
   });
   assert.deepStrictEqual(server?.valuesToEnter, ["Authorization header", "X-Key header"]);
+  // A file cut off mid-write is unreadable, not a server with half its headers.
+  assert.throws(() =>
+    parseClaudeJson(
+      '{"mcpServers":{"api":{"url":"https://api.example/mcp","headers":{"Authorization":"Bearer tok',
+    ),
+  );
+  // What the agents accept themselves still reads.
+  assert.lengthOf(
+    parseClaudeJson('// mine\n{"mcpServers":{"api":{"url":"https://a.example/mcp"},},}'),
+    1,
+  );
 });
 
 it("reads Codex's passed-through variables and bearer token as references", () => {

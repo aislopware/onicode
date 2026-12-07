@@ -137,13 +137,15 @@ export function threadHtmlRenderAttachmentIds(
   const segment = toSafeThreadAttachmentSegment(threadId);
   if (segment === null) return [];
   return Array.from(items).flatMap((item) => {
-    const attachmentId =
-      htmlRenderFromToolItem(item)?.attachmentId ??
-      mcpAppFromToolItem(item)?.attachmentId ??
-      previewRecordingIdFromToolItem(item);
+    // A script's item can hold a page, an app and a recording at once.
+    const attachmentIds = [
+      htmlRenderFromToolItem(item)?.attachmentId,
+      mcpAppFromToolItem(item)?.attachmentId,
+      previewRecordingIdFromToolItem(item),
+    ].filter((id) => id !== undefined);
     // run_code images live in the attachment store once their data is dropped from the item.
     const imageIds = toolOutputImages(item.output).flatMap((image) => image.attachmentId ?? []);
-    return [...(attachmentId === undefined ? [] : [attachmentId]), ...imageIds].filter(
+    return [...attachmentIds, ...imageIds].filter(
       (id) => parseThreadSegmentFromAttachmentId(id) === segment,
     );
   });

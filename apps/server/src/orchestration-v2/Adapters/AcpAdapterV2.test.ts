@@ -31,17 +31,23 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
+  ProviderThreadId,
   RunId,
   ThreadId,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2TurnItem,
   type OrchestrationV2UserInputQuestion,
+  type ProviderApprovalDecision,
   type ProviderOptionDescriptor,
   type ProviderUserInputAnswers,
 } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
-import { toolOutputImages } from "@onicode/shared/toolOutput";
+import {
+  compactDynamicToolOutput,
+  readRunCodeEnvelope,
+  toolOutputImages,
+} from "@onicode/shared/toolOutput";
 import { deriveBlockedOnThreadWait } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
 import { resolveSelfInvocation } from "@onicode/shared/nodeRuntime";
 import * as DateTime from "effect/DateTime";
@@ -71,6 +77,7 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import * as ProviderHost from "@onicode/provider-core/server/ProviderHost";
 import * as TestProviderHost from "@onicode/provider-testing/TestProviderHost";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
+import { APP_CONTEXT_DELTA_HEADER } from "@onicode/provider-core/server/appContextPrefix";
 import * as AcpSessionRuntime from "@onicode/provider-acp/server/AcpSessionRuntime";
 import {
   ACP_EMPTY_OPTION_VALUE,
@@ -1095,8 +1102,8 @@ function assertReinjectedInstructions(
 ) {
   const text = blocks[0]?.text ?? "";
   assert.include(text, "Onicode interaction mode: Default");
-  assert.include(text, "## Onicode browser");
-  assert.include(text, "Onicode orchestration");
+  assert.include(text, "### Visuals and browser");
+  assert.include(text, "## Onicode\n");
   assert.include(text, `<user_request>\n${request}\n</user_request>`);
   assert.include(blocks[1]?.text ?? "", "<runtime_info>");
 }
@@ -1185,6 +1192,20 @@ const makeAdvertisedCompactionHarness = Effect.fnUntraced(function* (
           ),
         );
       }),
+    start: (messageText: string) =>
+      Effect.exit(
+        runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread: { ...providerThread, contextUsage: { usedTokens: 1234 } },
+            instanceId,
+            runtimePolicy,
+            now,
+            ordinal: ++ordinal,
+            messageText,
+          }),
+        ),
+      ),
     nextPromptTexts,
   };
 });
@@ -1792,133 +1813,6 @@ describe("AcpAdapterV2", () => {
         interrupted?.type === "turn.terminal" ? interrupted.threadDisposition : null,
         "broken",
       );
-    }).pipe(Effect.provide(layerTest)),
-  );
-  it.live("leaves a thread's MCP servers out after the model rejects a tool schema", () =>
-    Effect.gen(function* () {
-      const instanceId = ProviderInstanceId.make("acp-test-rejected-tool-schema");
-      const threadId = ThreadId.make("thread-acp-rejected-tool-schema");
-      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-      const setServers = (names: ReadonlyArray<string>) =>
-        mcpSessions.set({
-          environmentId: EnvironmentId.make("environment-acp-rejected-tool-schema"),
-          threadId,
-          providerSessionId: "mcp-session-acp-rejected-tool-schema",
-          providerInstanceId: instanceId,
-          endpoint: "http://127.0.0.1:43123/mcp",
-          authorizationHeader: "Bearer rejected-tool-schema-token",
-          browserToolsAvailable: false,
-          tools: {
-            servers: names.map((name) => ({
-              name,
-              transport: {
-                type: "stdio" as const,
-                command: `${name}-mcp-not-installed`,
-                args: [],
-                env: [],
-              },
-            })),
-            disabledSkills: [],
-            fingerprint: names.join(","),
-          },
-        });
-      yield* setServers(["linear"]);
-      const rejected = {
-        class: "provider_error",
-        message: "Gemini rejected an MCP tool's input schema.",
-        code: "INVALID_TOOL_SCHEMA",
-        retryable: false,
-      } as const;
-      let checks = 0;
-      const runtimeServers: Array<ReadonlyArray<string>> = [];
-      const makeRuntime = makeMockRuntime({
-        childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
-        mockAgentPath: yield* bundledMockAgentPath,
-        wrapRuntime: (runtime) => ({
-          ...runtime,
-          prompt: () => Effect.succeed({ stopReason: "end_turn" as const }),
-        }),
-      });
-      const adapter = yield* makeAcpAdapterV2({
-        instanceId,
-        selfInvocation: yield* resolveSelfInvocation(),
-        flavor: {
-          driver: ACP_TEST_DRIVER,
-          capabilities: AcpProviderCapabilitiesV2,
-          watchPromptOutcome: () =>
-            Effect.sync(() => {
-              checks += 1;
-              const outcome =
-                checks <= 2
-                  ? {
-                      failure: rejected,
-                      threadDisposition: "reusable" as const,
-                      rejectedToolSchemas: true,
-                    }
-                  : undefined;
-              return () => Effect.succeed(outcome);
-            }),
-          makeRuntime: (runtimeInput) => {
-            runtimeServers.push(
-              runtimeInput.mcpServers.flatMap((server) =>
-                typeof server.name === "string" ? [server.name] : [],
-              ),
-            );
-            return makeRuntime(runtimeInput);
-          },
-        },
-      });
-      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        cwd: process.cwd(),
-      });
-      const modelSelection = { instanceId, model: "default" } as const;
-      const runtime = yield* adapter.openSession({
-        threadId,
-        providerSessionId: ProviderSessionId.make("provider-session-acp-rejected-tool-schema"),
-        modelSelection,
-        runtimePolicy,
-      });
-      const providerThread = yield* runtime.ensureThread({
-        threadId,
-        modelSelection,
-        runtimePolicy,
-      });
-      const runTurn = (ordinal: number) =>
-        Effect.gen(function* () {
-          yield* runtime.startTurn(
-            makeTurnInput({
-              threadId,
-              providerThread,
-              instanceId,
-              runtimePolicy,
-              now: yield* DateTime.now,
-              ordinal,
-            }),
-          );
-          const terminal = Array.from(
-            yield* runtime.events.pipe(
-              Stream.takeUntil((event) => event.type === "turn.terminal"),
-              Stream.runCollect,
-            ),
-          ).at(-1);
-          return terminal?.type === "turn.terminal" ? terminal : assert.fail("expected a terminal");
-        });
-
-      const failed = yield* runTurn(1);
-      assert.equal(failed.status, "failed");
-      assert.isTrue(failed.failure?.retryable);
-      assert.include(failed.failure?.message ?? "", "Your MCP servers are left out");
-      // Refused again without user servers: they weren't the cause, so no second notice.
-      assert.equal((yield* runTurn(2)).failure?.message, rejected.message);
-      // A change to the thread's tools brings its servers back.
-      yield* setServers(["github", "linear"]);
-      assert.equal((yield* runTurn(3)).status, "completed");
-      const userServers = runtimeServers.map((names) =>
-        names.filter((name) => name === "github" || name === "linear"),
-      );
-      assert.deepEqual(userServers, [["linear"], [], ["github", "linear"]]);
     }).pipe(Effect.provide(layerTest)),
   );
   it.live("resends a resumable outcome failure's prompt once before failing the turn", () =>
@@ -3617,8 +3511,8 @@ describe("AcpAdapterV2", () => {
         const firstDefault = yield* runTurn(2, defaultPolicy, "First default request.");
         assert.equal(firstDefault.textBlockCount, 2);
         assert.include(firstDefault.prompt, "Onicode interaction mode: Default");
-        assert.include(firstDefault.prompt, "## Onicode browser");
-        assert.include(firstDefault.prompt, "Onicode orchestration");
+        assert.include(firstDefault.prompt, "### Visuals and browser");
+        assert.include(firstDefault.prompt, "## Onicode\n");
         assert.include(firstDefault.prompt, "<runtime_info>");
         assert.notInclude(
           firstDefault.methods,
@@ -3813,17 +3707,24 @@ describe("AcpAdapterV2", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
-  it.live.each([false, true])(
-    "sends a bare /compact prompt with protocol compaction %s",
-    (structured) =>
+  it.live.each([
+    [false, "/compact"],
+    [true, "/compact"],
+    // Preservation instructions still compact, so the next turn re-sends the instructions.
+    [false, "/compact keep the plan"],
+  ] as const)(
+    "sends a %s protocol-compaction %s prompt and records the compaction",
+    ([structured, command]) =>
       Effect.gen(function* () {
         const harness = yield* makeAdvertisedCompactionHarness({
           ONICODE_ACP_AVAILABLE_COMMANDS: "compact,plan",
           ONICODE_ACP_COMPACTION_PROMPT_ORDINALS: structured ? "1" : "",
         });
-        const compacted = yield* harness.compact();
+        const compacted = yield* command === "/compact"
+          ? harness.compact()
+          : harness.start(command);
         assert.isTrue(Exit.isSuccess(compacted));
-        assert.deepEqual(yield* harness.nextPromptTexts(), [{ type: "text", text: "/compact" }]);
+        assert.deepEqual(yield* harness.nextPromptTexts(), [{ type: "text", text: command }]);
         const events = yield* harness.runtime.events.pipe(
           Stream.takeUntil((event) => event.type === "turn.terminal"),
           Stream.runCollect,
@@ -9106,6 +9007,156 @@ describe("AcpAdapterV2", () => {
 
   it.effect.each([
     {
+      label: "lets Onicode's own run_code through, since Onicode judges the script itself",
+      ownsRunCodeApproval: false,
+    },
+    {
+      label: "asks for run_code when the agent's own approval is the script's only one",
+      ownsRunCodeApproval: true,
+    },
+  ] as const)("$label", ({ ownsRunCodeApproval }) =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const selfInvocation = yield* resolveSelfInvocation();
+      const mockAgentPath = yield* bundledMockAgentPath;
+      type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+      let requestPermission: Parameters<RuntimeService["handleRequestPermission"]>[0] | undefined;
+      let runtimeInput: AcpAdapterV2RuntimeInput | undefined;
+      const makeRuntime = makeMockRuntime({
+        childProcessSpawner,
+        mockAgentPath,
+        environment: { ONICODE_ACP_EMIT_TRACKED_TOOL_CALL_KIND_THEN_HANG: "execute" },
+        wrapRuntime: (runtime) => ({
+          ...runtime,
+          handleRequestPermission: (handler) =>
+            Effect.sync(() => {
+              requestPermission = handler;
+            }).pipe(Effect.andThen(runtime.handleRequestPermission(handler))),
+        }),
+      });
+      const instanceId = ProviderInstanceId.make("acp-test-run-code-permission");
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          interruptPromptOnCancel: true,
+          ownsRunCodeApproval,
+          makeRuntime: (input) =>
+            Effect.sync(() => {
+              runtimeInput = input;
+            }).pipe(Effect.andThen(makeRuntime(input))),
+        },
+        selfInvocation,
+        clientTerminals: {},
+      });
+      const threadId = ThreadId.make("thread-acp-run-code-permission");
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-acp-run-code-permission"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const turnFiber = yield* runtime
+        .startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+          }),
+        )
+        .pipe(Effect.forkScoped);
+      if (requestPermission === undefined) {
+        return yield* Effect.die("ACP runtime must register a permission handler");
+      }
+      const running = Option.getOrThrow(
+        yield* runtime.events.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.nativeItemRef?.nativeId === "tracked-tool-call",
+          ),
+          Stream.runHead,
+        ),
+      );
+      const responseFiber = yield* requestPermission(
+        {
+          sessionId: "mock-session-1",
+          toolCall: {
+            toolCallId: "run-code-call",
+            kind: "execute",
+            title: "mcp.onicode.run_code",
+            rawInput: { server: "onicode", tool: "run_code", arguments: { code: "1" } },
+            _meta: { is_mcp_tool_call: true },
+          },
+          options: [
+            { optionId: "allow-once", name: "Allow once", kind: "allow_once" },
+            { optionId: "reject-once", name: "Reject", kind: "reject_once" },
+          ],
+        },
+        { requestId: "run-code-permission-request", method: "session/request_permission" },
+      ).pipe(Effect.forkScoped);
+      if (ownsRunCodeApproval) {
+        const approval = Option.getOrThrow(
+          yield* runtime.events.pipe(
+            Stream.filter(
+              (event) =>
+                event.type === "turn_item.updated" && event.turnItem.type === "approval_request",
+            ),
+            Stream.runHead,
+          ),
+        );
+        if (
+          approval.type !== "turn_item.updated" ||
+          approval.turnItem.type !== "approval_request"
+        ) {
+          return yield* Effect.die("Expected an ACP approval request");
+        }
+        const answered = yield* runtime
+          .respondToRuntimeRequest({ requestId: approval.turnItem.requestId, decision: "decline" })
+          .pipe(Effect.forkScoped);
+        assert.deepEqual((yield* Fiber.join(responseFiber)).outcome, {
+          outcome: "selected",
+          optionId: "reject-once",
+        });
+        if (runtimeInput?.onOutgoingResponse === undefined) {
+          return yield* Effect.die("ACP runtime must expose native response acknowledgements");
+        }
+        yield* runtimeInput.onOutgoingResponse("run-code-permission-request");
+        yield* Fiber.join(answered);
+      } else {
+        assert.deepEqual((yield* Fiber.join(responseFiber)).outcome, {
+          outcome: "selected",
+          optionId: "allow-once",
+        });
+      }
+
+      if (running.type !== "turn_item.updated" || running.turnItem.providerTurnId === null) {
+        return yield* Effect.die("Expected the tracked tool call");
+      }
+      yield* runtime.interruptTurn({
+        providerThread,
+        providerTurnId: running.turnItem.providerTurnId,
+      });
+      yield* Fiber.join(turnFiber);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each([
+    {
       label: "answers Always allow with the agent's allow-always option",
       options: [
         { optionId: "allow-once", name: "Allow once", kind: "allow_once" },
@@ -9257,7 +9308,7 @@ describe("AcpAdapterV2", () => {
    */
   const claimingFlavor = (input: {
     readonly onicodeCalls: { count: number };
-    readonly decisions: Array<readonly [accepted: boolean, forThread: boolean]>;
+    readonly decisions: Array<string>;
     readonly threadAllow?: boolean;
   }) =>
     ({
@@ -9294,8 +9345,8 @@ describe("AcpAdapterV2", () => {
                   }
                 : {}),
             },
-            onDecision: (accepted: boolean, forThread = false) =>
-              Effect.sync(() => void input.decisions.push([accepted, forThread])),
+            onDecision: (decision: ProviderApprovalDecision) =>
+              Effect.sync(() => void input.decisions.push(decision)),
           };
         }),
     }) satisfies Partial<AcpAdapterV2Flavor>;
@@ -9336,7 +9387,7 @@ describe("AcpAdapterV2", () => {
           }),
         });
         const onicodeCalls = { count: 0 };
-        const decisions: Array<readonly [boolean, boolean]> = [];
+        const decisions: Array<string> = [];
         const instanceId = ProviderInstanceId.make("acp-test-claimed-permission");
         const adapter = yield* makeAcpAdapterV2({
           instanceId,
@@ -9457,9 +9508,33 @@ describe("AcpAdapterV2", () => {
           { onicodeCalls: onicodeCalls.count, decisions },
           {
             onicodeCalls: 1,
-            decisions: [[true, threadAllow]],
+            decisions: [threadAllow ? "acceptForSession" : "accept"],
           },
         );
+        // A card whose wait ends unanswered still reports an answer, so its metrics close.
+        const abandonedFiber = yield* requestPermission(
+          {
+            sessionId: "mock-session-1",
+            toolCall: {
+              toolCallId: "tracked-tool-call",
+              title: "Run pull_request_create?",
+              kind: "execute",
+            },
+            options: claimedOptions,
+          },
+          { requestId: "claimed-permission-abandoned", method: "session/request_permission" },
+        ).pipe(Effect.forkScoped);
+        yield* runtime.events.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "approval_request" &&
+              event.turnItem.requestId !== approval.requestId,
+          ),
+          Stream.runHead,
+        );
+        yield* Fiber.interrupt(abandonedFiber);
+        assert.deepEqual(decisions.slice(1), ["cancel"]);
 
         // Approving the execute-kind card did not approve commands for the turn.
         const terminalExit = yield* createTerminal(
@@ -15962,7 +16037,9 @@ describe("AcpAdapterV2", () => {
 
         // Every send, a resend included, says when the app set the note.
         const tag = (note: string) =>
-          `<external_mcp_app_item-1 updated_at="${noteSetAt}">${note}</external_mcp_app_item-1>`;
+          new RegExp(
+            `<external_mcp_app_item-1 nonce="([\\w-]+)" updated_at="${noteSetAt}">${note}</external_mcp_app_item-1 nonce="\\1">`,
+          );
 
         // An unsuccessful stop reason must not mark appContext delivered.
         const refusedTurn = yield* runTurn({
@@ -15970,7 +16047,7 @@ describe("AcpAdapterV2", () => {
           note: "Created Jira issue PROJ-42",
           response: { stopReason: "refusal" },
         });
-        assert.include(refusedTurn.prompt, tag("Created Jira issue PROJ-42"));
+        assert.match(refusedTurn.prompt, tag("Created Jira issue PROJ-42"));
 
         // Interrupted turns must not mark appContext delivered even if the prompt answers end_turn.
         const interruptedStarted = yield* Deferred.make<void>();
@@ -15998,7 +16075,7 @@ describe("AcpAdapterV2", () => {
           ],
         });
         yield* Deferred.await(interruptedStarted);
-        assert.include(prompts.at(-1) ?? "", tag("Created Jira issue PROJ-42"));
+        assert.match(prompts.at(-1) ?? "", tag("Created Jira issue PROJ-42"));
         const interruptFiber = yield* runtime
           .interruptTurn({
             providerThread,
@@ -16033,7 +16110,7 @@ describe("AcpAdapterV2", () => {
           note: "Created Jira issue PROJ-42",
         });
         assert.equal(deliveredTurn.status, "completed");
-        assert.include(deliveredTurn.prompt, tag("Created Jira issue PROJ-42"));
+        assert.match(deliveredTurn.prompt, tag("Created Jira issue PROJ-42"));
 
         // Unchanged note is not resent; changed note is sent once.
         const unchangedTurn = yield* runTurn({
@@ -16046,7 +16123,7 @@ describe("AcpAdapterV2", () => {
           text: "Updated check",
           note: "Updated Jira issue PROJ-43",
         });
-        assert.include(changedTurn.prompt, tag("Updated Jira issue PROJ-43"));
+        assert.match(changedTurn.prompt, tag("Updated Jira issue PROJ-43"));
 
         const afterChangeTurn = yield* runTurn({
           text: "Second follow up",
@@ -16067,7 +16144,7 @@ describe("AcpAdapterV2", () => {
           text: "After compaction",
           note: "Updated Jira issue PROJ-43",
         });
-        assert.include(postCompactTurn.prompt, tag("Updated Jira issue PROJ-43"));
+        assert.match(postCompactTurn.prompt, tag("Updated Jira issue PROJ-43"));
 
         const afterPostCompactTurn = yield* runTurn({
           text: "Already resent after compaction",
@@ -16124,8 +16201,186 @@ describe("AcpAdapterV2", () => {
           note: "Updated Jira issue PROJ-43",
         });
         assert.isAbove(runtimeCount, 1);
-        assert.include(postRestartTurn.prompt, tag("Updated Jira issue PROJ-43"));
+        assert.match(postRestartTurn.prompt, tag("Updated Jira issue PROJ-43"));
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.live("restores ACP delivery after a restart and drops it after any compaction", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const selfInvocation = yield* resolveSelfInvocation();
+      const mockAgentPath = yield* bundledMockAgentPath;
+      type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+      let sessionUpdateHandler: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+      let duringNextPrompt: Effect.Effect<void, EffectAcpErrors.AcpError> = Effect.void;
+      let restartBeforeNextTurn = false;
+      let launches = 0;
+      const prompts: Array<string> = [];
+      const instanceId = ProviderInstanceId.make("acp-test-delivery-record");
+      const threadId = ThreadId.make("thread-acp-delivery-record");
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      // Each launch is a new adapter, as after an Onicode restart; only the persisted thread stays.
+      const launch = Effect.fnUntraced(function* (initialNativeThreadId?: string) {
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          selfInvocation,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            shouldRestartRuntimeBeforeTurn: () =>
+              Effect.sync(() => {
+                const restart = restartBeforeNextTurn;
+                restartBeforeNextTurn = false;
+                return restart;
+              }),
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner,
+              mockAgentPath,
+              wrapRuntime: (runtime) => ({
+                ...runtime,
+                handleSessionUpdate: (handler) =>
+                  Effect.sync(() => {
+                    sessionUpdateHandler = handler;
+                  }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+                prompt: (payload, promptOptions) =>
+                  Effect.gen(function* () {
+                    prompts.push(
+                      payload.prompt
+                        .flatMap((block) => (block.type === "text" ? [block.text] : []))
+                        .join("\n"),
+                    );
+                    if (promptOptions?.dispatched) {
+                      yield* Deferred.succeed(promptOptions.dispatched, undefined);
+                    }
+                    const during = duringNextPrompt;
+                    duringNextPrompt = Effect.void;
+                    yield* during;
+                    return { stopReason: "end_turn" as const };
+                  }),
+              }),
+            }),
+          },
+        });
+        return yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make(
+            `provider-session-acp-delivery-record-${++launches}`,
+          ),
+          modelSelection,
+          runtimePolicy,
+          ...(initialNativeThreadId === undefined ? {} : { initialNativeThreadId }),
+        });
+      });
+      type Runtime = Effect.Success<ReturnType<typeof launch>>;
+      const first = yield* launch();
+      const persisted = {
+        thread: yield* first.ensureThread({ threadId, modelSelection, runtimePolicy }),
+      };
+      const providerThreadId = persisted.thread.id;
+      const sessionId = persisted.thread.nativeThreadRef?.nativeId;
+      if (sessionId == null) return assert.fail("expected native session id");
+      let ordinal = 0;
+      const noteSetAt = "2026-11-23T14:02:17.000Z";
+      // What the prompt carried; the persisted thread follows provider_thread.updated.
+      const runTurn = Effect.fnUntraced(function* (
+        runtime: Runtime,
+        note: string,
+        providerThread = persisted.thread,
+      ) {
+        ordinal += 1;
+        yield* runtime.startTurn({
+          ...makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal,
+            messageText: `Turn ${ordinal}`,
+          }),
+          appContext: [{ key: "mcp_app_item-1", text: note, updatedAt: noteSetAt }],
+        });
+        const events = yield* runtime.events.pipe(
+          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.runCollect,
+        );
+        for (const event of events) {
+          if (
+            event.type === "provider_thread.updated" &&
+            event.providerThread.id === providerThreadId
+          ) {
+            persisted.thread = event.providerThread;
+          }
+        }
+        const prompt = prompts.at(-1) ?? "";
+        return {
+          note: /<external_mcp_app_item-1 [^>]*>([^<]*)</.exec(prompt)?.[1] ?? null,
+          instructions: prompt.includes("<oni_code_instructions>"),
+          runtime: prompt.includes("<runtime_info>"),
+        };
+      });
+      const restart = Effect.fnUntraced(function* () {
+        const runtime = yield* launch(sessionId);
+        persisted.thread = yield* runtime.resumeThread({
+          providerThread: persisted.thread,
+          modelSelection,
+          runtimePolicy,
+        });
+        return runtime;
+      });
+      const compaction = (compactionId: string) =>
+        Effect.suspend(() => {
+          assert.isDefined(sessionUpdateHandler);
+          return sessionUpdateHandler({
+            sessionId,
+            update: { sessionUpdate: "compaction_update", compactionId, status: "completed" },
+          });
+        });
+      const everything = (note: string) => ({ note, instructions: true, runtime: true });
+
+      assert.deepEqual(yield* runTurn(first, "PROJ-42 created"), everything("PROJ-42 created"));
+
+      // The reloaded session already holds what its record lists; only a changed note goes again.
+      const restarted = yield* restart();
+      assert.deepEqual(yield* runTurn(restarted, "PROJ-42 created"), {
+        note: null,
+        instructions: false,
+        runtime: false,
+      });
+      assert.deepEqual(yield* runTurn(restarted, "PROJ-43 updated"), {
+        note: "PROJ-43 updated",
+        instructions: false,
+        runtime: false,
+      });
+
+      // A compaction while another session's turn runs clears the persisted record.
+      duringNextPrompt = compaction("compact-while-another-session-runs");
+      yield* runTurn(restarted, "PROJ-43 updated", {
+        ...persisted.thread,
+        id: ProviderThreadId.make("provider-thread-acp-delivery-record-other"),
+        nativeThreadRef: {
+          driver: ACP_TEST_DRIVER,
+          nativeId: "other-session",
+          strength: "strong",
+        },
+        nativeMetadata: null,
+      });
+      assert.deepEqual(
+        yield* runTurn(yield* restart(), "PROJ-43 updated"),
+        everything("PROJ-43 updated"),
+      );
+
+      // A compaction before the session's first turn here outlives a runtime restart.
+      const idle = yield* restart();
+      yield* compaction("compact-before-any-turn");
+      restartBeforeNextTurn = true;
+      assert.deepEqual(yield* runTurn(idle, "PROJ-43 updated"), everything("PROJ-43 updated"));
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.live("sends an image to an agent without image prompts as a file path", () =>
@@ -16300,13 +16555,22 @@ describe("AcpAdapterV2", () => {
         });
         const sessionId = providerThread.nativeThreadRef?.nativeId;
         if (sessionId == null) return assert.fail("expected native session id");
-        const tag = (note: string) => `<external_mcp_app_item-1>${note}</external_mcp_app_item-1>`;
+        const tag = (note: string) =>
+          new RegExp(
+            `<external_mcp_app_item-1 nonce="([\\w-]+)">${note}</external_mcp_app_item-1 nonce="\\1">`,
+          );
         const providerTurnIdFor = (ordinal: number) =>
           idAllocator.derive.providerTurn({
             driver: ACP_TEST_DRIVER,
             nativeTurnId: acpScopedNativeId(instanceId, `${sessionId}:turn:${ordinal}`),
           });
-        const steer = (ordinal: number, text: string, note: string) =>
+        type Note = { readonly key: string; readonly text: string; readonly lineDelta?: true };
+        const steer = (
+          ordinal: number,
+          text: string,
+          note: string,
+          extra: ReadonlyArray<Note> = [],
+        ) =>
           runtime.steerTurn({
             threadId,
             runId: RunId.make(`run:${threadId}:${ordinal}`),
@@ -16319,7 +16583,7 @@ describe("AcpAdapterV2", () => {
               text,
               attachments: [],
             },
-            appContext: [{ key: "mcp_app_item-1", text: note }],
+            appContext: [{ key: "mcp_app_item-1", text: note }, ...extra],
           });
 
         const turn1Initial = yield* queueGate();
@@ -16336,7 +16600,7 @@ describe("AcpAdapterV2", () => {
           appContext: [{ key: "mcp_app_item-1", text: "Note A" }],
         });
         yield* Deferred.await(turn1Initial.started);
-        assert.include(prompts.at(-1) ?? "", tag("Note A"));
+        assert.match(prompts.at(-1) ?? "", tag("Note A"));
 
         // Unchanged note does not repeat on steer.
         const steer1 = yield* queueGate();
@@ -16355,7 +16619,7 @@ describe("AcpAdapterV2", () => {
         const steerChanged = yield* queueGate();
         yield* steer(1, "/Users/me/notes.md has the updated note", "Note B");
         yield* Deferred.await(steerChanged.started);
-        assert.include(prompts.at(-1) ?? "", tag("Note B"));
+        assert.match(prompts.at(-1) ?? "", tag("Note B"));
         yield* Deferred.succeed(steerSlash.gate, { stopReason: "end_turn" });
 
         // Second steer with the same note does not resend it.
@@ -16390,7 +16654,7 @@ describe("AcpAdapterV2", () => {
         const steerFailed = yield* queueGate();
         yield* steer(2, "Try Note C", "Note C");
         yield* Deferred.await(steerFailed.started);
-        assert.include(prompts.at(-1) ?? "", tag("Note C"));
+        assert.match(prompts.at(-1) ?? "", tag("Note C"));
         yield* Deferred.succeed(turn2Initial.gate, { stopReason: "end_turn" });
         yield* Deferred.fail(
           steerFailed.gate,
@@ -16429,7 +16693,65 @@ describe("AcpAdapterV2", () => {
           Stream.takeUntil((event) => event.type === "turn.terminal"),
           Stream.runDrain,
         );
-        assert.include(prompts.at(-1) ?? "", tag("Note C"));
+        assert.match(prompts.at(-1) ?? "", tag("Note C"));
+
+        // A steer's index delta goes only against the delivered copy: an earlier steer still in
+        // flight may be refused, so a second change goes whole.
+        const memoryIndex = (revision: number): Note => ({
+          key: "onicode_memory",
+          lineDelta: true,
+          text: [
+            "Onicode's memory.",
+            "## This repository",
+            ...Array.from({ length: 30 }, (_, n) =>
+              [3, 7].slice(0, revision).includes(n)
+                ? `- [Note ${n}](note-${n}.md) (project): fact ${n}, revised`
+                : `- [Note ${n}](note-${n}.md) (project): fact ${n}`,
+            ),
+          ].join("\n"),
+        });
+        const startWithIndex = (ordinal: number) =>
+          Effect.gen(function* () {
+            yield* runtime.startTurn({
+              ...makeTurnInput({
+                threadId,
+                providerThread,
+                instanceId,
+                runtimePolicy,
+                now: yield* DateTime.now,
+                ordinal,
+                messageText: `Start turn ${ordinal}`,
+              }),
+              appContext: [{ key: "mcp_app_item-1", text: "Note C" }, memoryIndex(0)],
+            });
+          });
+        yield* startWithIndex(4);
+        yield* runtime.events.pipe(
+          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.runDrain,
+        );
+        assert.include(prompts.at(-1) ?? "", "fact 29");
+        const turn5Initial = yield* queueGate();
+        yield* startWithIndex(5);
+        yield* Deferred.await(turn5Initial.started);
+        assert.notInclude(prompts.at(-1) ?? "", "Onicode's memory");
+        const refusedSteer = yield* queueGate();
+        yield* steer(5, "Saved a note", "Note C", [memoryIndex(1)]);
+        yield* Deferred.await(refusedSteer.started);
+        assert.include(prompts.at(-1) ?? "", APP_CONTEXT_DELTA_HEADER);
+        assert.notInclude(prompts.at(-1) ?? "", "fact 29");
+        const wholeSteer = yield* queueGate();
+        yield* steer(5, "Saved another", "Note C", [memoryIndex(2)]);
+        yield* Deferred.await(wholeSteer.started);
+        assert.include(prompts.at(-1) ?? "", "fact 29");
+        assert.notInclude(prompts.at(-1) ?? "", APP_CONTEXT_DELTA_HEADER);
+        yield* Deferred.succeed(turn5Initial.gate, { stopReason: "end_turn" });
+        yield* Deferred.succeed(refusedSteer.gate, { stopReason: "refusal" });
+        yield* Deferred.succeed(wholeSteer.gate, { stopReason: "end_turn" });
+        yield* runtime.events.pipe(
+          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.runDrain,
+        );
       }).pipe(Effect.provide(layerTest)),
   );
 
@@ -16696,7 +17018,10 @@ describe("AcpAdapterV2", () => {
         });
         const sessionId = providerThread.nativeThreadRef?.nativeId;
         if (sessionId == null) return assert.fail("expected native session id");
-        const tag = (note: string) => `<external_mcp_app_item-1>${note}</external_mcp_app_item-1>`;
+        const tag = (note: string) =>
+          new RegExp(
+            `<external_mcp_app_item-1 nonce="([\\w-]+)">${note}</external_mcp_app_item-1 nonce="\\1">`,
+          );
         const providerTurnIdFor = (ordinal: number) =>
           idAllocator.derive.providerTurn({
             driver: ACP_TEST_DRIVER,
@@ -16732,7 +17057,7 @@ describe("AcpAdapterV2", () => {
           appContext: [{ key: "mcp_app_item-1", text: "Note A" }],
         });
         yield* Deferred.await(turn1.started);
-        assert.include(prompts.at(-1) ?? "", tag("Note A"));
+        assert.match(prompts.at(-1) ?? "", tag("Note A"));
 
         // Unchanged note is omitted on native steer.
         steerOutcomes.push({ _tag: "accept" });
@@ -16748,12 +17073,12 @@ describe("AcpAdapterV2", () => {
         steerOutcomes.push({ _tag: "fail" });
         const failedExit = yield* Effect.exit(steer(1, "Failed steer", "Note B"));
         assert.isTrue(Exit.isFailure(failedExit));
-        assert.include(steeredTexts.at(-1) ?? "", tag("Note B"));
+        assert.match(steeredTexts.at(-1) ?? "", tag("Note B"));
 
         // Next steer with Note B resends it and marks it delivered once accepted.
         steerOutcomes.push({ _tag: "accept" });
         yield* steer(1, "/Users/me/notes.md has Note B", "Note B");
-        assert.include(steeredTexts.at(-1) ?? "", tag("Note B"));
+        assert.match(steeredTexts.at(-1) ?? "", tag("Note B"));
 
         // Repeated steer with Note B omits it.
         steerOutcomes.push({ _tag: "accept" });
@@ -16817,7 +17142,7 @@ describe("AcpAdapterV2", () => {
           appContext: [{ key: "mcp_app_item-1", text: "Note C" }],
         });
         yield* Deferred.await(turn3.started);
-        assert.include(prompts.at(-1) ?? "", tag("Note C"));
+        assert.match(prompts.at(-1) ?? "", tag("Note C"));
 
         const injectedSteerSent = yield* Deferred.make<void>();
         steerOutcomes.push({
@@ -16835,7 +17160,7 @@ describe("AcpAdapterV2", () => {
           },
         });
         yield* Fiber.join(injectedSteerFiber);
-        assert.include(steeredTexts.at(-1) ?? "", tag("Note D"));
+        assert.match(steeredTexts.at(-1) ?? "", tag("Note D"));
         yield* Deferred.succeed(turn3.gate, { stopReason: "end_turn" });
         yield* runtime.events.pipe(
           Stream.takeUntil((event) => event.type === "turn.terminal"),
@@ -17255,14 +17580,15 @@ describe("AcpAdapterV2", () => {
     const runCodeUpdates = (
       toolCallId: string,
       status: "completed" | "failed",
-      envelope: Record<string, unknown>,
+      text: string,
+      code = "return 1;",
     ): ReadonlyArray<EffectAcpSchema.SessionUpdate> => [
       {
         sessionUpdate: "tool_call",
         toolCallId,
         title: "run_code",
         status: "in_progress",
-        rawInput: { server: "onicode", tool: "run_code", arguments: { code: "return 1;" } },
+        rawInput: { server: "onicode", tool: "run_code", arguments: { code } },
         _meta: { is_mcp_tool_call: true },
       },
       {
@@ -17272,108 +17598,94 @@ describe("AcpAdapterV2", () => {
         // agy reports an inline copy of an image it kept; the item shows the store's instead.
         rawOutput: {
           content: [
-            { type: "text", text: JSON.stringify(envelope) },
+            { type: "text", text },
             { type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" },
           ],
         },
       },
     ];
-    const approvalRequired = (execId: string, data?: Record<string, unknown>) => ({
-      ok: false,
-      execId,
-      error: {
-        code: "permission_denied",
-        reason: "approval_required",
-        message: "The script needs approval before it runs.",
-        ...(data === undefined ? {} : { data }),
-      },
-    });
 
-    it.effect(
-      "shows a script's stored images, one error notice for a withdrawal, and one unclaimed warning",
-      () =>
-        Effect.gen(function* () {
-          const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-          yield* mcpSessions.recordRunCodeImages(threadId, { execId: ExecId.make("exec-ok") }, [
-            image("exec-ok"),
-          ]);
-          yield* mcpSessions.recordRunCodeImages(threadId, { execId: ExecId.make("exec-gone") }, [
-            image("exec-gone"),
-          ]);
-          const withdrawn =
-            "Code mode is off for Antigravity 1.2.3: Onicode no longer recognises its approval requests.";
-          const updates = [
-            ...runCodeUpdates("call-ok", "completed", { ok: true, execId: "exec-ok", text: "1" }),
-            ...runCodeUpdates("call-gone", "failed", {
-              ok: false,
-              execId: "exec-gone",
-              error: { code: "unavailable", reason: "code_mode_withdrawn", message: withdrawn },
+    it.effect("shows a script's stored images and envelope whether it ran or failed", () =>
+      Effect.gen(function* () {
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        yield* mcpSessions.recordRunCodeResult(
+          threadId,
+          { execId: ExecId.make("exec-ok") },
+          { ok: true, execId: "exec-ok", images: [image("exec-ok")] },
+        );
+        yield* mcpSessions.recordRunCodeResult(
+          threadId,
+          { execId: ExecId.make("exec-gone") },
+          { ok: false, execId: "exec-gone", images: [image("exec-gone")] },
+        );
+        const memory = [{ scope: "global", name: "ci", revisionId: "r-1" }];
+        const saveCode = "await oni.memory.save({});";
+        yield* mcpSessions.recordRunCodeResult(
+          threadId,
+          { execId: ExecId.make("exec-note") },
+          { ok: true, execId: "exec-note", memory, images: [image("exec-note")] },
+        );
+        // The exec id comes from the header of the plain text agy reports, offloaded or not.
+        const updates = [
+          ...runCodeUpdates(
+            "call-note",
+            "completed",
+            "[ok · 0.10 s · exec-note]\n[Resource offloaded to a file]",
+            saveCode,
+          ),
+          ...runCodeUpdates("call-ok", "completed", "[ok · 0.10 s · exec-ok]\n1"),
+          ...runCodeUpdates(
+            "call-gone",
+            "failed",
+            "[error · 0.10 s · exec-gone]\nError: boom\n    at script.ts:1:7\n[Resource offloaded to a file]",
+          ),
+        ];
+        const { runtime, providerThread } = yield* openScripted({
+          prompt: (handler) =>
+            Effect.gen(function* () {
+              for (const update of updates) yield* handler({ sessionId: "mock-session-1", update });
+              return { stopReason: "end_turn" as const };
             }),
-            ...runCodeUpdates(
-              "call-unclaimed-1",
-              "failed",
-              approvalRequired("exec-u1", { unclaimed: true }),
-            ),
-            ...runCodeUpdates(
-              "call-unclaimed-2",
-              "failed",
-              approvalRequired("exec-u2", { unclaimed: true }),
-            ),
-            ...runCodeUpdates("call-claimed", "failed", approvalRequired("exec-c")),
-          ];
-          const { runtime, providerThread } = yield* openScripted({
-            prompt: (handler) =>
-              Effect.gen(function* () {
-                for (const update of updates)
-                  yield* handler({ sessionId: "mock-session-1", update });
-                return { stopReason: "end_turn" as const };
-              }),
-          });
-          yield* runtime.startTurn(
-            makeTurnInput({
-              threadId,
-              providerThread,
-              instanceId,
-              runtimePolicy,
-              now: yield* DateTime.now,
-              ordinal: 1,
-            }),
+        });
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 1,
+          }),
+        );
+        const items = Array.from(
+          yield* runtime.events.pipe(
+            Stream.takeUntil((event) => event.type === "turn.terminal"),
+            Stream.runCollect,
+          ),
+        ).flatMap((event) => (event.type === "turn_item.updated" ? [event.turnItem] : []));
+        const outputs = new Map(
+          items.flatMap((item) =>
+            "output" in item && typeof item.nativeItemRef?.nativeId === "string"
+              ? [[item.nativeItemRef.nativeId, item.output] as const]
+              : [],
+          ),
+        );
+        const imagesOf = (toolCallId: string) =>
+          [...outputs].flatMap(([nativeId, output]) =>
+            nativeId.endsWith(toolCallId)
+              ? toolOutputImages(output).map((block) => block.attachmentId)
+              : [],
           );
-          const items = Array.from(
-            yield* runtime.events.pipe(
-              Stream.takeUntil((event) => event.type === "turn.terminal"),
-              Stream.runCollect,
-            ),
-          ).flatMap((event) => (event.type === "turn_item.updated" ? [event.turnItem] : []));
-          const outputs = new Map(
-            items.flatMap((item) =>
-              "output" in item && typeof item.nativeItemRef?.nativeId === "string"
-                ? [[item.nativeItemRef.nativeId, item.output] as const]
-                : [],
-            ),
-          );
-          const imagesOf = (toolCallId: string) =>
-            [...outputs].flatMap(([nativeId, output]) =>
-              nativeId.endsWith(toolCallId)
-                ? toolOutputImages(output).map((block) => block.attachmentId)
-                : [],
-            );
-          assert.deepEqual(imagesOf("call-ok"), ["run-code-exec-ok"]);
-          assert.deepEqual(imagesOf("call-gone"), ["run-code-exec-gone"]);
-          assert.deepEqual(
-            items.flatMap((item) =>
-              item.type === "system_notice" ? [{ level: item.level, message: item.message }] : [],
-            ),
-            [
-              { level: "error", message: withdrawn },
-              {
-                level: "warning",
-                message:
-                  "Antigravity ran a script that needs approval without asking. Scripts that need approval run in a mode other than auto.",
-              },
-            ],
-          );
-        }).pipe(Effect.provide(layerTest), Effect.scoped),
+        assert.deepEqual(imagesOf("call-ok"), ["run-code-exec-ok"]);
+        assert.deepEqual(imagesOf("call-gone"), ["run-code-exec-gone"]);
+        assert.deepEqual(imagesOf("call-note"), ["run-code-exec-note"]);
+        const final = (toolCallId: string) =>
+          [...outputs].find(([nativeId]) => nativeId.endsWith(toolCallId))?.[1];
+        assert.strictEqual(readRunCodeEnvelope(final("call-ok"))?.ok, true);
+        assert.strictEqual(compactDynamicToolOutput(final("call-gone"))?.isError, true);
+        assert.deepEqual(readRunCodeEnvelope(final("call-note"))?.memory, memory);
+        assert.isFalse(items.some((item) => item.type === "system_notice"));
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
     );
 
     it.effect("Send now stops the script once and never sends the steer again", () =>

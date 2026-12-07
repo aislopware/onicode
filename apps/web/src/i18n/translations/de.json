@@ -1457,6 +1457,106 @@
       }
     ]
   ],
+  "d22b0b6e4321403e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["", ["count"], " Gedächtnisnotiz gespeichert"],
+        "other": ["", ["count"], " Gedächtnisnotizen gespeichert"]
+      }
+    ]
+  ],
+  "92ed46172789cd9b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ", ["count"], " Gedächtnisnotiz zu speichern"],
+        "other": ["Versucht, ", ["count"], " Gedächtnisnotizen zu speichern"]
+      }
+    ]
+  ],
+  "6ccac1fcd0ed7cf5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["", ["count"], " Gedächtnisnotiz aktualisiert"],
+        "other": ["", ["count"], " Gedächtnisnotizen aktualisiert"]
+      }
+    ]
+  ],
+  "1ae8a09efe5f820e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ", ["count"], " Gedächtnisnotiz zu aktualisieren"],
+        "other": ["Versucht, ", ["count"], " Gedächtnisnotizen zu aktualisieren"]
+      }
+    ]
+  ],
+  "eace6d35ef8335c8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["", ["count"], " Gedächtnisnotiz gelöscht"],
+        "other": ["", ["count"], " Gedächtnisnotizen gelöscht"]
+      }
+    ]
+  ],
+  "0be3c7e7f5f63f9a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ", ["count"], " Gedächtnisnotiz zu löschen"],
+        "other": ["Versucht, ", ["count"], " Gedächtnisnotizen zu löschen"]
+      }
+    ]
+  ],
+  "d3d5a3c04886d0ca": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Gedächtnis ", ["count"], "-mal gelesen"],
+        "other": ["Gedächtnis ", ["count"], "-mal gelesen"]
+      }
+    ]
+  ],
+  "43236f227a736cd3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["", ["count"], "-mal versucht, das Gedächtnis zu lesen"],
+        "other": ["", ["count"], "-mal versucht, das Gedächtnis zu lesen"]
+      }
+    ]
+  ],
+  "876cdcc98df3370a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Gedächtnis ", ["count"], "-mal durchsucht"],
+        "other": ["Gedächtnis ", ["count"], "-mal durchsucht"]
+      }
+    ]
+  ],
+  "580b4ed8d486fd77": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["", ["count"], "-mal versucht, das Gedächtnis zu durchsuchen"],
+        "other": ["", ["count"], "-mal versucht, das Gedächtnis zu durchsuchen"]
+      }
+    ]
+  ],
   "dabd13e188044e64": [
     [
       "count",
@@ -1637,6 +1737,46 @@
       }
     ]
   ],
+  "ab927d4964296276": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Deine Anweisungen ", ["count"], "-mal gelesen"],
+        "other": ["Deine Anweisungen ", ["count"], "-mal gelesen"]
+      }
+    ]
+  ],
+  "912825d108ae084a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versuchte ", ["count"], "-mal, deine Anweisungen zu lesen"],
+        "other": ["Versuchte ", ["count"], "-mal, deine Anweisungen zu lesen"]
+      }
+    ]
+  ],
+  "2f0d77a0bab20a53": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Hat ", ["count"], " Änderung der Anweisungen vorgeschlagen"],
+        "other": ["Hat ", ["count"], " Änderungen der Anweisungen vorgeschlagen"]
+      }
+    ]
+  ],
+  "c38e4087b6d8c04b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versuchte, ", ["count"], " Änderung der Anweisungen vorzuschlagen"],
+        "other": ["Versuchte, ", ["count"], " Änderungen der Anweisungen vorzuschlagen"]
+      }
+    ]
+  ],
   "5c1b76d71d997bd9": [
     [
       "count",
@@ -1694,6 +1834,306 @@
       {
         "one": ["Versucht, MCP-Server ", ["count"], "-mal zu prüfen"],
         "other": ["Versucht, MCP-Server ", ["count"], "-mal zu prüfen"]
+      }
+    ]
+  ],
+  "e50d35fb222419a7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Plugins ", ["count"], "-mal geprüft"],
+        "other": ["Plugins ", ["count"], "-mal geprüft"]
+      }
+    ]
+  ],
+  "ef4654f3897f8faf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], "-mal versucht, Plugins zu prüfen"],
+        "other": [["count"], "-mal versucht, Plugins zu prüfen"]
+      }
+    ]
+  ],
+  "7e6e7bb75993ee3c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Plugin installiert"],
+        "other": [["count"], " Plugins installiert"]
+      }
+    ]
+  ],
+  "2d35c40a9867406d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ", ["count"], " Plugin zu installieren"],
+        "other": ["Versucht, ", ["count"], " Plugins zu installieren"]
+      }
+    ]
+  ],
+  "e17660de4bd72da3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Plugin aktualisiert"],
+        "other": [["count"], " Plugins aktualisiert"]
+      }
+    ]
+  ],
+  "9106518066644df7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ", ["count"], " Plugin zu aktualisieren"],
+        "other": ["Versucht, ", ["count"], " Plugins zu aktualisieren"]
+      }
+    ]
+  ],
+  "20aed6b84cdd2b6e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Plugin deinstalliert"],
+        "other": [["count"], " Plugins deinstalliert"]
+      }
+    ]
+  ],
+  "5b2b0d57a09ac7e1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ", ["count"], " Plugin zu deinstallieren"],
+        "other": ["Versucht, ", ["count"], " Plugins zu deinstallieren"]
+      }
+    ]
+  ],
+  "13a02e2135e5d4b2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Skills ", ["count"], "-mal geprüft"],
+        "other": ["Skills ", ["count"], "-mal geprüft"]
+      }
+    ]
+  ],
+  "32649c2f5276dc04": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, Skills ", ["count"], "-mal zu prüfen"],
+        "other": ["Versucht, Skills ", ["count"], "-mal zu prüfen"]
+      }
+    ]
+  ],
+  "f0da123dcfec9a07": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Skill gelesen"],
+        "other": [["count"], " Skills gelesen"]
+      }
+    ]
+  ],
+  "114ab0548727a566": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ", ["count"], " Skill zu lesen"],
+        "other": ["Versucht, ", ["count"], " Skills zu lesen"]
+      }
+    ]
+  ],
+  "d0a1afcc67bc57a3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Skills ", ["count"], "-mal durchsucht"],
+        "other": ["Skills ", ["count"], "-mal durchsucht"]
+      }
+    ]
+  ],
+  "3b4e93015b50b490": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, Skills ", ["count"], "-mal zu durchsuchen"],
+        "other": ["Versucht, Skills ", ["count"], "-mal zu durchsuchen"]
+      }
+    ]
+  ],
+  "b0462ab0123001a6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Skill installiert"],
+        "other": [["count"], " Skills installiert"]
+      }
+    ]
+  ],
+  "7d93813ae665cc00": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Skill-Quelle angesehen"],
+        "other": [["count"], " Skill-Quellen angesehen"]
+      }
+    ]
+  ],
+  "6da35d6e72b3c43f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, Skills ", ["count"], "-mal zu installieren"],
+        "other": ["Versucht, Skills ", ["count"], "-mal zu installieren"]
+      }
+    ]
+  ],
+  "ab3b0444830adc50": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Skill aktualisiert"],
+        "other": [["count"], " Skills aktualisiert"]
+      }
+    ]
+  ],
+  "5c92950e93e5007d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Skill auf Updates geprüft"],
+        "other": [["count"], " Skills auf Updates geprüft"]
+      }
+    ]
+  ],
+  "83b114cdc2781a4b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ", ["count"], " Skill zu aktualisieren"],
+        "other": ["Versucht, ", ["count"], " Skills zu aktualisieren"]
+      }
+    ]
+  ],
+  "a7262f3a350f7858": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Skill gelöscht"],
+        "other": [["count"], " Skills gelöscht"]
+      }
+    ]
+  ],
+  "933c45ef6e7d9f21": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ", ["count"], " Skill zu löschen"],
+        "other": ["Versucht, ", ["count"], " Skills zu löschen"]
+      }
+    ]
+  ],
+  "cf97377724afff48": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Skill importiert"],
+        "other": [["count"], " Skills importiert"]
+      }
+    ]
+  ],
+  "9e66db011d1d8549": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ", ["count"], " Skill zu importieren"],
+        "other": ["Versucht, ", ["count"], " Skills zu importieren"]
+      }
+    ]
+  ],
+  "8ffd23c3a089262e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Skill umgeschaltet"],
+        "other": [["count"], " Skills umgeschaltet"]
+      }
+    ]
+  ],
+  "29d1e5e3ce6f70ff": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ", ["count"], " Skill umzuschalten"],
+        "other": ["Versucht, ", ["count"], " Skills umzuschalten"]
+      }
+    ]
+  ],
+  "426314ac72717790": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Projekt-MCP-Server vertraut"],
+        "other": [["count"], " Projekt-MCP-Servern vertraut"]
+      }
+    ]
+  ],
+  "bdce5b650f5b82dd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ", ["count"], " Projekt-MCP-Server zu vertrauen"],
+        "other": ["Versucht, ", ["count"], " Projekt-MCP-Servern zu vertrauen"]
+      }
+    ]
+  ],
+  "8b502419c3b740c1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " vertrauenswürdigen Projekt-MCP-Server entfernt"],
+        "other": [["count"], " vertrauenswürdige Projekt-MCP-Server entfernt"]
+      }
+    ]
+  ],
+  "4193a37044aef0dd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ", ["count"], " vertrauenswürdigen Projekt-MCP-Server zu entfernen"],
+        "other": ["Versucht, ", ["count"], " vertrauenswürdige Projekt-MCP-Server zu entfernen"]
       }
     ]
   ],
@@ -2610,6 +3050,105 @@
       }
     ]
   ],
+  "854c0437cca7a6c7": [
+    ["provider"],
+    " hat eine neuere Version. Mit „Nach Update suchen“ kannst du sie prüfen."
+  ],
+  "0eb915f494df8a30": [
+    ["provider"],
+    " hat es nicht mehr installiert. Onicode verwendet weiterhin diese Kopie."
+  ],
+  "de7f446026fe37da": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Skill"],
+        "other": [["count"], " Skills"]
+      }
+    ]
+  ],
+  "3edf35ec15da6fc2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Befehl"],
+        "other": [["count"], " Befehle"]
+      }
+    ]
+  ],
+  "31dc3f2217048e35": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Subagent"],
+        "other": [["count"], " Subagenten"]
+      }
+    ]
+  ],
+  "d83dc11e56879805": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " MCP-Server"],
+        "other": [["count"], " MCP-Server"]
+      }
+    ]
+  ],
+  "7f61c5bba14d425d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Regel"],
+        "other": [["count"], " Regeln"]
+      }
+    ]
+  ],
+  "87fac95f4095c980": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Sprachserver"],
+        "other": [["count"], " Sprachserver"]
+      }
+    ]
+  ],
+  "b3542d80f5b3b683": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Ausgabestil"],
+        "other": [["count"], " Ausgabestile"]
+      }
+    ]
+  ],
+  "f333bc44746a3a7f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Monitor"],
+        "other": [["count"], " Monitore"]
+      }
+    ]
+  ],
+  "2c262dd19167eafb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Kommandozeilentool"],
+        "other": [["count"], " Kommandozeilentools"]
+      }
+    ]
+  ],
+  "a495ba95bc2fe017": "Hooks",
   "a4656c0da1840e7b": [
     ["names"],
     " erfordert ",
@@ -2795,6 +3334,11 @@
     "“ gelesen werden. Entsperre ihn und versuche es erneut, oder gib den Wert ein."
   ],
   "23420c58a977996a": "Das Geheimnis konnte nicht aus dem Geheimnisanbieter gelesen werden.",
+  "bfcb7c67650df822": "Agenten lesen ihn über den MCP-Server.",
+  "f1642d6daf9ca619": ["Geladen von ", ["providers"]],
+  "dacd97801a2d6395": ["Onicode gibt ihn an ", ["providers"]],
+  "09f8dba209f5cad4": [["providers"], " nutzen ihren eigenen Skill mit diesem Namen"],
+  "d4081e645779171e": ["Der Schalter erreicht ", ["providers"], " nicht"],
   "5887433c45d03e78": "Thread kopiert",
   "f8dd92a3549f906f": "Thread konnte nicht kopiert werden",
   "86dc00963b0c0848": "PR-Link kopiert",
@@ -3371,6 +3915,25 @@
       }
     ]
   ],
+  "3fb44b05d60c58b0": "Über dich",
+  "29150f26a842d812": "Feedback",
+  "ade9e61c4ba82bd0": "Projekt",
+  "6e35f9ef9bf19209": "Referenz",
+  "48ef7e3e2ce338d9": "Von einem Agenten gespeichert",
+  "0d948f5e30d3ee93": "Von dir geschrieben",
+  "c999fb26bb4191ae": "Aus Claude Code importiert",
+  "c293190e82375800": "Aus Codex importiert",
+  "b80b9f86f2172c46": "Alle Projekte",
+  "bcc95f937afe5ba0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Gedächtnisnotiz gespeichert",
+        "other": ["", ["count"], " Gedächtnisnotizen gespeichert"]
+      }
+    ]
+  ],
   "a338ec1b5745c745": [["count"], " s"],
   "416268289fa2ef0f": [["count"], " Min."],
   "87bf9917a9349f91": [["hours"], " Std. ", ["minutes"], " Min."],
@@ -3506,38 +4069,8 @@
   "4124c529476df32b": [["label"], " ", ["elapsed"]],
   "afb937fdab286709": [["label"], " in ", ["elapsed"]],
   "2e3539a242bc0579": "Subagent",
-  "31dc3f2217048e35": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Subagent"],
-        "other": [["count"], " Subagenten"]
-      }
-    ]
-  ],
   "9f2be60c5c4088af": "Befehl",
-  "3edf35ec15da6fc2": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Befehl"],
-        "other": [["count"], " Befehle"]
-      }
-    ]
-  ],
   "4ef14ea53a1ee0ae": "Monitor",
-  "f333bc44746a3a7f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Monitor"],
-        "other": [["count"], " Monitore"]
-      }
-    ]
-  ],
   "8961edb3139b2008": "Hintergrundaufgabe",
   "6468f143714ade18": [
     [
@@ -3609,18 +4142,6 @@
   "8674a5a661f14263": "Checkout",
   "9266950e4a6cc54c": "Skript-Genehmigung",
   "fa01365a5054cb28": "Dieses Skript ausführen?",
-  "42d7e49094677979": "Weitere Aufrufe werden nicht angezeigt.",
-  "ebb7620d5be1052e": ["", ["servers"], " in diesem Thread erlauben"],
-  "6002aad08203a189": "Liest",
-  "9abcf28cde896569": "Ändert",
-  "348932aa7cbb0216": "Plant",
-  "1629e29d244649dd": "Gespeicherte Werte",
-  "d02b63ef65ca79ac": ["aus ", ["exec"]],
-  "9839af7c98778f74": ["aus #", ["ordinal"]],
-  "657f2f28c5b9b9ae": "Gespeicherte Funktionen",
-  "198717d445e6cbf1": "npm-Pakete",
-  "c809d64f6ec58833": "Nicht vertrauenswürdige Inhalte",
-  "3a7db4b8920a8a11": ["Liest ", ["sources"], " und veröffentlicht dann mit ", ["sinks"], "."],
   "7def8392bc9d90a3": "Hintergrund",
   "0976c71cb6c8778d": "Läuft nach diesem Turn bis zu 6 Stunden weiter.",
   "983f531acc51c3c2": "Warum werde ich das gefragt?",
@@ -5349,6 +5870,76 @@
       }
     ]
   ],
+  "5774c91e6599ae56": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Gedächtnisnotiz gespeichert",
+        "declined": "Speichern einer Gedächtnisnotiz abgelehnt",
+        "failed": "Gedächtnisnotiz konnte nicht gespeichert werden",
+        "inProgress": "Gedächtnisnotiz wird gespeichert",
+        "other": "Gedächtnisnotiz wird gespeichert",
+        "stopped": "Speichern einer Gedächtnisnotiz abgebrochen"
+      }
+    ]
+  ],
+  "f8be3385dde20e77": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Gedächtnisnotiz aktualisiert",
+        "declined": "Aktualisieren einer Gedächtnisnotiz abgelehnt",
+        "failed": "Gedächtnisnotiz konnte nicht aktualisiert werden",
+        "inProgress": "Gedächtnisnotiz wird aktualisiert",
+        "other": "Gedächtnisnotiz wird aktualisiert",
+        "stopped": "Aktualisieren einer Gedächtnisnotiz abgebrochen"
+      }
+    ]
+  ],
+  "fa822477cb6fbd65": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Gedächtnisnotiz gelöscht",
+        "declined": "Löschen einer Gedächtnisnotiz abgelehnt",
+        "failed": "Gedächtnisnotiz konnte nicht gelöscht werden",
+        "inProgress": "Gedächtnisnotiz wird gelöscht",
+        "other": "Gedächtnisnotiz wird gelöscht",
+        "stopped": "Löschen einer Gedächtnisnotiz abgebrochen"
+      }
+    ]
+  ],
+  "15727613ea53c912": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Gedächtnisnotizen gelesen",
+        "declined": "Lesen von Gedächtnisnotizen abgelehnt",
+        "failed": "Gedächtnisnotizen konnten nicht gelesen werden",
+        "inProgress": "Gedächtnisnotizen werden gelesen",
+        "other": "Gedächtnisnotizen werden gelesen",
+        "stopped": "Lesen von Gedächtnisnotizen abgebrochen"
+      }
+    ]
+  ],
+  "8835ae588ec49ff0": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Gedächtnis durchsucht",
+        "declined": "Durchsuchen des Gedächtnisses abgelehnt",
+        "failed": "Gedächtnis konnte nicht durchsucht werden",
+        "inProgress": "Gedächtnis wird durchsucht",
+        "other": "Gedächtnis wird durchsucht",
+        "stopped": "Durchsuchen des Gedächtnisses abgebrochen"
+      }
+    ]
+  ],
   "35b40dd99a4a2512": [
     [
       "status",
@@ -5444,6 +6035,90 @@
         "inProgress": "MCP-Server wird entfernt",
         "other": "MCP-Server wird entfernt",
         "stopped": "Entfernen des MCP-Servers abgebrochen"
+      }
+    ]
+  ],
+  "71dc6881d04ee8d7": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Deine Anweisungen gelesen",
+        "declined": "Lesen deiner Anweisungen abgelehnt",
+        "failed": "Lesen deiner Anweisungen fehlgeschlagen",
+        "inProgress": "Lese deine Anweisungen",
+        "other": "Lese deine Anweisungen",
+        "stopped": "Lesen deiner Anweisungen gestoppt"
+      }
+    ]
+  ],
+  "3163008110dd9e9d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Änderung der Anweisungen vorgeschlagen",
+        "declined": "Vorschlag zur Änderung der Anweisungen abgelehnt",
+        "failed": "Vorschlag zur Änderung der Anweisungen fehlgeschlagen",
+        "inProgress": "Schlage eine Änderung der Anweisungen vor",
+        "other": "Schlage eine Änderung der Anweisungen vor",
+        "stopped": "Vorschlag zur Änderung der Anweisungen gestoppt"
+      }
+    ]
+  ],
+  "e468eb155e7d04c5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Plugins aufgelistet",
+        "declined": "Auflisten der Plugins abgelehnt",
+        "failed": "Plugins konnten nicht aufgelistet werden",
+        "inProgress": "Plugins werden aufgelistet",
+        "other": "Plugins werden aufgelistet",
+        "stopped": "Auflisten der Plugins gestoppt"
+      }
+    ]
+  ],
+  "64ce11acbc332e8e": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Ein Plugin installiert",
+        "declined": "Installation eines Plugins abgelehnt",
+        "failed": "Ein Plugin konnte nicht installiert werden",
+        "inProgress": "Ein Plugin wird installiert",
+        "other": "Ein Plugin wird installiert",
+        "stopped": "Installation eines Plugins gestoppt"
+      }
+    ]
+  ],
+  "0e19c9060ccfe0d8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Ein Plugin aktualisiert",
+        "declined": "Aktualisierung eines Plugins abgelehnt",
+        "failed": "Ein Plugin konnte nicht aktualisiert werden",
+        "inProgress": "Ein Plugin wird aktualisiert",
+        "other": "Ein Plugin wird aktualisiert",
+        "stopped": "Aktualisierung eines Plugins gestoppt"
+      }
+    ]
+  ],
+  "14603a80aca6f105": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Ein Plugin deinstalliert",
+        "declined": "Deinstallation eines Plugins abgelehnt",
+        "failed": "Ein Plugin konnte nicht deinstalliert werden",
+        "inProgress": "Ein Plugin wird deinstalliert",
+        "other": "Ein Plugin wird deinstalliert",
+        "stopped": "Deinstallation eines Plugins gestoppt"
       }
     ]
   ],
@@ -5640,6 +6315,146 @@
         "inProgress": "Skript wird ausgeführt",
         "other": "Skript wird ausgeführt",
         "stopped": "Ausführen eines Skripts abgebrochen"
+      }
+    ]
+  ],
+  "bdcbdfc558fe00ed": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Skills aufgelistet",
+        "declined": "Auflisten der Skills abgelehnt",
+        "failed": "Skills konnten nicht aufgelistet werden",
+        "inProgress": "Skills werden aufgelistet",
+        "other": "Skills werden aufgelistet",
+        "stopped": "Auflisten der Skills gestoppt"
+      }
+    ]
+  ],
+  "b3c99034b4459f6c": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Einen Skill gelesen",
+        "declined": "Lesen eines Skills abgelehnt",
+        "failed": "Ein Skill konnte nicht gelesen werden",
+        "inProgress": "Ein Skill wird gelesen",
+        "other": "Ein Skill wird gelesen",
+        "stopped": "Lesen eines Skills gestoppt"
+      }
+    ]
+  ],
+  "a30a6f3baa9e02a1": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Skills durchsucht",
+        "declined": "Durchsuchen der Skills abgelehnt",
+        "failed": "Skills konnten nicht durchsucht werden",
+        "inProgress": "Skills werden durchsucht",
+        "other": "Skills werden durchsucht",
+        "stopped": "Durchsuchen der Skills gestoppt"
+      }
+    ]
+  ],
+  "844636c0e95adb87": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Skills installiert",
+        "declined": "Installation von Skills abgelehnt",
+        "failed": "Skills konnten nicht installiert werden",
+        "inProgress": "Skills werden installiert",
+        "other": "Skills werden installiert",
+        "stopped": "Installation von Skills gestoppt"
+      }
+    ]
+  ],
+  "f0ede5c87d0e76a4": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Einen Skill aktualisiert",
+        "declined": "Aktualisierung eines Skills abgelehnt",
+        "failed": "Ein Skill konnte nicht aktualisiert werden",
+        "inProgress": "Ein Skill wird aktualisiert",
+        "other": "Ein Skill wird aktualisiert",
+        "stopped": "Aktualisierung eines Skills gestoppt"
+      }
+    ]
+  ],
+  "79192c4b54b21936": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Einen Skill gelöscht",
+        "declined": "Löschen eines Skills abgelehnt",
+        "failed": "Ein Skill konnte nicht gelöscht werden",
+        "inProgress": "Ein Skill wird gelöscht",
+        "other": "Ein Skill wird gelöscht",
+        "stopped": "Löschen eines Skills gestoppt"
+      }
+    ]
+  ],
+  "3af7ba44af004853": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Einen Skill importiert",
+        "declined": "Import eines Skills abgelehnt",
+        "failed": "Ein Skill konnte nicht importiert werden",
+        "inProgress": "Ein Skill wird importiert",
+        "other": "Ein Skill wird importiert",
+        "stopped": "Import eines Skills gestoppt"
+      }
+    ]
+  ],
+  "445520ed0d26d487": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Einen Skill umgeschaltet",
+        "declined": "Umschalten eines Skills abgelehnt",
+        "failed": "Ein Skill konnte nicht umgeschaltet werden",
+        "inProgress": "Ein Skill wird umgeschaltet",
+        "other": "Ein Skill wird umgeschaltet",
+        "stopped": "Umschalten eines Skills gestoppt"
+      }
+    ]
+  ],
+  "d2d712cd42cd2f48": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Einem Projekt-MCP-Server vertraut",
+        "declined": "Vertrauen in einen Projekt-MCP-Server abgelehnt",
+        "failed": "Einem Projekt-MCP-Server konnte nicht vertraut werden",
+        "inProgress": "Einem Projekt-MCP-Server wird vertraut",
+        "other": "Einem Projekt-MCP-Server wird vertraut",
+        "stopped": "Vertrauen in einen Projekt-MCP-Server gestoppt"
+      }
+    ]
+  ],
+  "c7d89494f894a883": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Einen vertrauenswürdigen Projekt-MCP-Server entfernt",
+        "declined": "Entfernen eines vertrauenswürdigen Projekt-MCP-Servers abgelehnt",
+        "failed": "Ein vertrauenswürdiger Projekt-MCP-Server konnte nicht entfernt werden",
+        "inProgress": "Ein vertrauenswürdiger Projekt-MCP-Server wird entfernt",
+        "other": "Ein vertrauenswürdiger Projekt-MCP-Server wird entfernt",
+        "stopped": "Entfernen eines vertrauenswürdigen Projekt-MCP-Servers gestoppt"
       }
     ]
   ],
@@ -5917,6 +6732,11 @@
   "7f749da297b2a09d": "Diesen Thread forken",
   "f1e708f4bc1674c2": "Thread-Kontext zusammenführen",
   "b8f026420851a65e": "Thread-Inhalte durchsuchen",
+  "a69f80f44f598ba5": "Gedächtnisnotiz speichern",
+  "cc6a7e99a6d47faa": "Gedächtnisnotiz aktualisieren",
+  "e16de98947e66a35": "Gedächtnisnotiz löschen",
+  "68901b749b37e906": "Gedächtnisnotizen lesen",
+  "926cd2a9f18c0e54": "Gedächtnis durchsuchen",
   "5f92fd5ae0997594": "Thread-Übertragungen lesen",
   "51dba0dc3fafe4af": "Thread organisieren",
   "f2ba3dc4ffb13c1b": "Metadaten des Onicode-Threads aktualisieren",
@@ -5946,13 +6766,33 @@
   "80aef62df7099103": "Vorschau einer HTML-Seite anzeigen",
   "adc1435d48c7bf60": "HTML-Seite rendern",
   "badd5d18a9ce67c5": "Nachricht senden",
+  "6b4becd2389614cc": "Workflow-Läufe verwenden",
+  "47cee5015b2d38b3": "Ergebnis übermitteln",
+  "c3497a0567a9983e": "Bitten, diesen Thread in eine andere Umgebung zu verschieben",
+  "e1186a631f1ef9a1": "Deine Anweisungen lesen",
+  "91239395e07b265c": "Eine Änderung der Anweisungen vorschlagen",
+  "506f13ee4cc6b619": "Plugins auflisten",
+  "ff4427a7ebaf9fe2": "Ein Plugin installieren",
+  "e0a3beec68d01d19": "Ein Plugin aktualisieren",
+  "b1ce90f2ffaea340": "Ein Plugin deinstallieren",
+  "187819f5c76a5d35": "Einen Thread aus einer anderen Umgebung importieren",
+  "7820c77f1fedafc4": "Ein Skript ausführen",
+  "ab21bda43feb62bf": "Einem Projekt-MCP-Server vertrauen",
+  "29c2eb49c464feac": "Einen vertrauenswürdigen Projekt-MCP-Server entfernen",
+  "ccddfb759a49e3ad": "Skills auflisten",
+  "391f14a7030355ba": "Einen Skill lesen",
+  "56b74515b80d312a": "Skills durchsuchen",
+  "b2b24114e83b7551": "Skills installieren",
+  "51c467b4b26baa1f": "Einen Skill aktualisieren",
+  "4d5b9b7b0607e186": "Einen Skill löschen",
+  "98bace0bf7a85364": "Einen Skill importieren",
+  "5de22ee4da948a07": "Einen Skill ein- oder ausschalten",
   "a9fc75232c0c5868": [["ms"], " ms"],
   "e52d745db2bfc09c": [["minutes"], " Min. ", ["seconds"], " s"],
   "69643c4709fff61e": [["hours"], " Std. ", ["minutes"], " Min. ", ["seconds"], " s"],
   "49be54dbb30869ff": [["hours"], " Std. ", ["seconds"], " s"],
   "a0617ef433010e57": "PR",
   "419f0d628cf40808": "Branch",
-  "ade9e61c4ba82bd0": "Projekt",
   "bbb46141e6b2842e": "ID oder Link",
   "b6696b946a92478c": [["name"], " (Setup, beim Erledigen)"],
   "28876a1af0f91aaf": [["name"], " (Setup)"],
@@ -7403,6 +8243,33 @@
     },
     " nach der Installation nicht gefunden wird, füge den globalen bin-Ordner von npm zu deinem PATH hinzu."
   ],
+  "9df697d5f989cd8f": "Dieses Projekt",
+  "78500714446f375d": "Nur die Threads dieses Projekts erhalten diese, nach den Anweisungen für alle Projekte.",
+  "207af5d8c4904224": "Jeder Agent in dieser Umgebung erhält diese.",
+  "d4b3fe97dd0501a8": "Anweisungen",
+  "39c570115eb5207a": "Jeder Agent liest diese zu Beginn jeder Unterhaltung. Die Anweisungen eines Projekts gelten nur für seine Threads.",
+  "39e696dc33641184": "In Einstellungen öffnen",
+  "65ab45fb2398cc8e": "Zum Beispiel: Antworte auf Deutsch. Führe die Tests aus, bevor du eine Änderung als fertig bezeichnest.",
+  "25d403274b6e8ce8": [
+    "Diese sind größer als ",
+    ["limit"],
+    ". Jede Unterhaltung beginnt mit ihnen, lange Anweisungen lassen Agenten also weniger Platz. Gespeichert werden sie trotzdem."
+  ],
+  "47bd511e04659938": "Dieses Projekt gibt es in dieser Umgebung nicht mehr.",
+  "e16ab9bcf037d0a9": "Die Anweisungen konnten nicht gespeichert werden.",
+  "f9a95ee71ea88664": ["Die Anweisungen konnten nicht gespeichert werden: ", ["reason"]],
+  "6244ed3fc910c112": "Leerer Text entfernt beim Speichern diese Anweisungen.",
+  "b45cc45ac8e82bfa": [["size"], " von ", ["limit"]],
+  "544a010097ad5c2e": "Verbinde dich mit dieser Umgebung, um ihre Anweisungen zu sehen.",
+  "41a4266bb89b19d4": "Der Server dieser Umgebung speichert keine Anweisungen. Aktualisiere Onicode dort, um sie zu nutzen.",
+  "b216bd06475d1aab": "Dieser Verbindung fehlt die Berechtigung, Anbieter in dieser Umgebung zu verwalten, die Anweisungen benötigen.",
+  "5a0125dd9241cdec": "Wird geladen…",
+  "160021de94ea8b62": "An anderer Stelle geändert",
+  "7e3060b27cf30b35": "Diese Anweisungen wurden nach dem Öffnen in einem anderen Fenster oder von einem Agenten gespeichert.",
+  "fb4c6375ea9bde2a": "Gespeicherte Version laden",
+  "96bc365df6a3a917": "Meine behalten",
+  "6db9d84e612c31c1": "Zurücksetzen",
+  "9eb2dbf6073def42": "Speichern",
   "ba27e7c4e7a7e907": "Tastenkürzel-Datei kann nicht geöffnet werden",
   "36c667ef3056f8c7": "Unbekannter Fehler beim Öffnen der Datei.",
   "72a2da9567734e5e": [
@@ -7820,7 +8687,6 @@
   "a7e2554c47b04d38": "Ansicht löschen",
   "5b0640ce2505c260": "Speichere deine Suche, Filter und Sortierung auf diesem Gerät.",
   "4231c1d78f9753b8": "Name der Ansicht",
-  "9eb2dbf6073def42": "Speichern",
   "bff2cac3aec08574": "Wird heruntergeladen…",
   "e0f68c2e11d6a0a1": "Wird neu gestartet…",
   "b9a9dfcbe4b1749e": [["serverLabel"], " nicht aktualisiert"],
@@ -7879,7 +8745,6 @@
   "feb74aaaa671c005": "Dieser Zeitpunkt ist bereits vorbei. Wähle einen anderen.",
   "9fc9c45ad6a9bd17": "Thread-Aktion nicht verfügbar",
   "c09ae2eda0c0bdb5": "Diese Verbindung kann einen oder mehrere der ausgewählten Threads nicht ändern.",
-  "b80b9f86f2172c46": "Alle Projekte",
   "7f1ecb85ce32596b": "Branch konnte nicht kopiert werden",
   "373e4ba119612e4e": "Thread-ID konnte nicht kopiert werden",
   "98fc8937fe327596": "Der Thread-Titel darf nicht leer sein",
@@ -8616,7 +9481,6 @@
   "c3f232dde5df8094": "Alle Projekte anzeigen",
   "67e4f470a455ad23": ["Nach ", ["project"], " filtern"],
   "be9c6f9e4e9bd781": "In Projekt umwandeln",
-  "369efa3060356fc6": "Skriptzustand löschen…",
   "662e3aee2fab6995": "Verhalten beim automatischen Erledigen",
   "b342eb56e62beedd": "Einstellungen folgen",
   "8f769eaef1b7d7e8": "Nie",
@@ -9415,7 +10279,6 @@
   "1b1131295f62c44c": "Der Anbieterprozess ist beendet. Unterbrich den untergeordneten Thread oder starte ihn neu, um zu antworten.",
   "e8d429770e168b94": "Hintergrundskript stoppen",
   "0be6b2546df12f66": "Stoppen",
-  "9f7112bc45024f69": "Fragt nach",
   "d01a61c25f20ed3f": "Ganzes Skript anzeigen",
   "410ca2b79a82f31f": [
     "Ausgabe konnte nicht geladen werden: ",
@@ -9763,6 +10626,7 @@
   "39aaa5d9fd739713": "Radieren",
   "ad422c0ee1a91555": "Strichfarbe",
   "e1f48e1e3fde408a": "Die Zeichnung konnte nicht gespeichert werden. Versuche es erneut oder brich ab.",
+  "9725875d7621b5d0": "Die Änderung ist zu lang, um sie vollständig anzuzeigen. Genehmigen speichert sie ganz.",
   "a6acbdd310cb0a6e": "Einen Rechner mit dieser Umgebung verknüpfen",
   "3b9e74970ae903b3": [["target"], " mit dieser Umgebung verknüpfen"],
   "6f9afd26b0a99540": "Rechner wählen…",
@@ -9907,12 +10771,16 @@
   "03266c0790a8be16": ["Bei ", ["server"], " angemeldet"],
   "1433798d6416fb4a": [["server"], " braucht eine Anmeldung in Onicode"],
   "40444c5493b45927": "Der Agent braucht diese Anmeldung, um den Server zu nutzen. Du schließt sie in deinem Browser ab.",
-  "8aecbd38f1facf71": "Erlaube den Zugriff in deinem Browser. Danach öffnet er eine Seite, die vielleicht nicht lädt: Kopiere die Adresse dieser Seite und füge sie hier ein.",
+  "7568aa6e0b614399": "Füge die Adresse ein, die dein Browser geöffnet hat, um abzuschließen",
+  "27c95d9a78917017": "Erlaube den Zugriff in deinem Browser. Läuft der Browser auf diesem Computer, schließt Onicode die Anmeldung selbst ab; sonst öffnet er eine Seite, die vielleicht nicht lädt: Kopiere die Adresse dieser Seite und füge sie hier ein.",
   "2281dc87b05d4a4c": "Anmeldung wird gestartet…",
   "f91296e641fed934": "Anmeldeseite öffnen",
   "2d951e0612bc14d6": "Link kopieren",
   "880d3e6e7ff86899": "Adresse der Seite, die dein Browser geöffnet hat",
   "e52585cdfcf317cf": "Anmeldung abschließen",
+  "92f054f38fa2f11d": "Speichern im Gedächtnis rückgängig machen",
+  "eb2762ced90b31fa": "Rückgängig gemacht",
+  "f510356291976f4f": "Rückgängig",
   "64e950d19d0040cd": "Das Diagramm konnte nicht gerendert werden.",
   "d10c9348f818220f": "Der Diagramm-Renderer konnte nicht geladen werden.",
   "a257fdaf5b8d5def": "Diagramm vergrößern",
@@ -10027,7 +10895,6 @@
   "c2c58c0234355f79": "Subagent",
   "d567966a45ff32be": "Arbeit der Subagenten",
   "4740c38b2edd194d": "Nur lesen. Diese Subagenten können keine Nachrichten annehmen.",
-  "5a0125dd9241cdec": "Wird geladen…",
   "292cccd1075abd6e": "Der Anbieter hat keine Aufzeichnung darüber, welche Subagenten dieser Aufruf gestartet hat.",
   "893bb44a7b9c9094": "Aktualisieren",
   "9c1ae7fa9c9b2d0d": "Frühere Schritte werden nicht angezeigt.",
@@ -10168,6 +11035,7 @@
   "d11beda88dc3fc1a": "MCP-Server",
   "1f5fd4f9dcf5161f": "Server, die der Agent dieses Threads geladen hat. Ausschalten und Abmelden werden in den Einstellungen von Claude Code gespeichert und gelten daher auch außerhalb von Onicode.",
   "157e8180182ccbf1": "Es sind keine MCP-Server konfiguriert.",
+  "de1bd3eccef0a075": "Er führt eine Datei in diesem Projekt aus, die sich ändern kann, ohne dass sich der Eintrag ändert. Deshalb starten ihn nur Threads mit Vollzugriff.",
   "78a1a02732fc74e8": "Abmelden",
   "475b0e26e6a166e0": "In diesem Thread erlaubt",
   "224e9839195b63b2": "Widerrufen",
@@ -10795,12 +11663,7 @@
   "81b1680c7d256484": ["Worktree von ", ["name"], " wird hinzugefügt…"],
   "e89974d6fdbe5552": "Aus diesem Thread entfernen",
   "562eeedc0de805fe": "Keine weiteren Repositorys",
-  "d553ec2f1eab7fcc": ["Skriptzustand · ", ["size"]],
-  "21a1c280094144b5": "Skriptzustand löschen",
   "5d951bbad16901a1": "Angeheftet",
-  "e264ef2bf2dde949": ["npm: ", ["packages"]],
-  "53950256708d4712": "Skriptzustand löschen",
-  "d28e35bba0d23a5f": "Deklaration",
   "261dc1d79b08bab9": ["Port ", ["port"], " konnte nicht weitergeleitet werden"],
   "b59db11faa0ed7ac": "Vorschau kann nicht geöffnet werden",
   "db2ab9179ba7afa9": "Server konnte nicht gestoppt werden",
@@ -11229,10 +12092,6 @@
   "908cb49cd4195300": "Sie wurde möglicherweise entfernt. Der ausgewählte Text ist weiterhin in deinem Zitat gespeichert.",
   "93df0db4a795b0c2": "Das Zitat bezieht sich nicht auf eine Antwort des Assistenten",
   "8b12cec191057d09": "Der ausgewählte Text ist weiterhin in deinem Zitat gespeichert.",
-  "056c43c2cb2c46c6": "Skriptzustand dieses Threads löschen?",
-  "78ad7b9b879112c6": "Spätere Skripte in diesem Thread starten ohne die Werte, Funktionen und Pakete, die frühere gespeichert haben.",
-  "80d607b7d1551dbf": "Skriptzustand gelöscht",
-  "af45ec83ba959d2e": "Skriptzustand konnte nicht gelöscht werden",
   "0114626b2f60c7b9": ["Wird bei etwa ", ["tokens"], " Tokens automatisch komprimiert."],
   "6aa6204471bcf63b": "Der Kontext wird bei Bedarf automatisch komprimiert.",
   "599230b637e5b1a8": "Warte auf den Server, bevor Dateianhänge gesendet werden können",
@@ -11273,6 +12132,10 @@
   "65f3b974446a77d7": "Link kopieren",
   "46f3ce2313cc1fbf": "Mit Thread verknüpfen",
   "3891abbe6d922b98": "Verknüpfung mit Thread lösen",
+  "01f7169b86ed1667": "Genehmigung einer Änderung der Anweisungen",
+  "ea6a64217f2fb0bd": "Deine Anweisungen für alle Projekte ändern?",
+  "c9f15a6f9487ea85": "Deine Anweisungen für dieses Projekt ändern?",
+  "96ad8d373d792abd": ["Deine Anweisungen für ", ["project"], " ändern?"],
   "c1a07f59c7c5db2e": "Wiederhole oder entferne fehlgeschlagene Uploads vor dem Speichern.",
   "bd992b8d589981a8": "Beaufsichtigt",
   "112aa42155af0019": "Vor Befehlen und Dateiänderungen nachfragen.",
@@ -11287,7 +12150,6 @@
   "4a5b2fa42b4f00e5": "Branch und Pull Request",
   "aa3c0b142e86e0b7": "Änderungen",
   "89b47ad6c14843e3": "Server",
-  "9491b58daea8d982": "Skriptzustand",
   "bc3eb65b3b8e1dd9": "Abstammung",
   "ae019410a77801db": "Aufgaben des Agenten",
   "8adb8d5bf0dd8021": "Rechnerauslastung",
@@ -11392,6 +12254,7 @@
   "0eb20c05c6f7254f": "Das Limit für Anhänge ist erreicht.",
   "ee0fa654072fd5eb": "Der Entwurf hat diesen Anhang abgelehnt (Duplikat oder Limit für Anhänge erreicht).",
   "9b9e4718603d7ee4": "Antwortmodell für diesen Thread wechseln",
+  "83227f5c789f79cd": "Die Anweisungen bearbeiten, die jeder Agent erhält",
   "7622fc5f36567f48": "Eine Nebenfrage in einem neuen Nebenchat stellen",
   "fc03ea4f0b8998b7": "Wie /side",
   "cdba0f49a3696806": "Eine neue Sitzung starten; frühere Nachrichten bleiben sichtbar",
@@ -16701,7 +17564,7 @@
   "bfff22b0e9bec493": "Fehlerberichte aus dieser App senden",
   "370224c7d31d808c": "Beschreibe ein Problem und sende es mit einer kurzen Bildschirmaufzeichnung an den Herausgeber dieses Onicode-Builds.",
   "7347d6503eaa8178": "Fehler melden …",
-  "43a84a8992c08f6c": "Sende Abstürze, Fehler und stichprobenartige Performance-Traces dieses Servers an den Herausgeber seines Onicode-Builds.",
+  "5a7585cf661d2f68": "Sende Abstürze, Fehler, stichprobenartige Performance-Traces und anonyme Zählungen der Funktionsnutzung dieses Servers an den Herausgeber seines Onicode-Builds.",
   "df109b0c0b06c0c6": "Der Onicode-Build dieses Servers sendet keine Fehlerberichte.",
   "16a02f1df86aba14": "Starte den Server neu, um die Änderung zu übernehmen.",
   "a9689fc24312a847": "Fehlerberichte von diesem Server senden",
@@ -16742,6 +17605,11 @@
     },
     "-Verlauf. Threads, die schon in Onicode sind, werden nicht erneut importiert."
   ],
+  "1ddbcfc3e59c2adf": "Jeder Agent liest diese zu Beginn jeder Unterhaltung. Die Anweisungen eines Projekts gelten nur für seine Threads.",
+  "f9198308ef879e9b": "Jeder Agent in dieser Umgebung erhält diese. Um welche für ein einzelnes Projekt hinzuzufügen, wähle es oben aus.",
+  "ec5c1debfef9ea43": "Verbinde eine Umgebung, um ihre Anweisungen zu bearbeiten.",
+  "37ff7903cc84529a": "Die Anweisungen für alle Projekte in dieser Umgebung gelten hier auch.",
+  "15a8e8d183758970": "Anweisungen für alle Projekte bearbeiten",
   "552e844450a93349": "Es sind keine Browser-Profildaten zum Löschen verfügbar.",
   "80015361e96c9fa9": "System",
   "a5e20701f9d2dcdd": "Hell",
@@ -17024,13 +17892,9 @@
   "bb45f1f3e73b1a88": "Gemischt",
   "1fdf38562bbcf86e": "Nach einer Claude- oder Codex-Runde eine vorhergesagte nächste Nachricht im leeren Eingabefeld anzeigen. Tab übernimmt sie. Jede ist eine zusätzliche gecachte Anfrage in deinem Tarif. Erfordert Codex 0.165+. Claude-Threads werden nach einem Neustart aktualisiert.",
   "ab8c13ed56c1c28b": "Nächsten Prompt vorschlagen",
-  "20cce8c8c233870a": "Agenten erreichen HTTP-MCP-Server über Onicode, das sie anmeldet und die Anmeldung aus der Konfiguration des Agenten heraushält. Anderswo angemeldete Server werden hier neu angemeldet. Offene Threads wechseln, sobald ihr Agent neu startet.",
-  "889c35cc22f62748": "MCP-Gateway",
   "a9a30551ce8c448f": "Simlock-Geräte-Hosts",
   "830cf538cac08412": "Auf einem Mac neue Worktrees aus einem im Onicode-Home-Ordner zwischengespeicherten Checkout klonen, statt jede Datei zu schreiben. Verwendet den normalen Git-Checkout, wenn das nicht geht. Beim Ausschalten wird der Cache gelöscht.",
   "eaa192350a5a77de": "Schneller Worktree-Checkout",
-  "3a904b2cc3249b88": "Lässt Claude- und Antigravity-Agents Onicode-Toolaufrufe in einem Skript bündeln. Jeder Aufruf behält die Genehmigung, die er allein bräuchte; PreToolUse-Hooks sehen nur das ganze Skript. Gilt für neue Sitzungen.",
-  "d8511017f9d132dc": "Code-Modus",
   "bff0033ea41eb38e": [
     "Lass Agenten hier auf deinen anderen Rechnern arbeiten und deren Agenten hier. Schalte es für jeden Rechner ein und verknüpfe sie dann unter",
     " ",
@@ -17261,6 +18125,52 @@
   "25a4a012dd886310": "Dieser Name wird oben bereits verwendet.",
   "00d8e3b4b0df9b81": "Gib einen Wert ein oder entferne ihn.",
   "5528dc2da8d80128": "Geheim",
+  "d9c879efbd5f1fa0": "Bevor ein Agent sie überschrieben hat",
+  "8acac05ee01f8915": "Vor einer Bearbeitung",
+  "08785b4c59814337": "Vor dem Löschen",
+  "8c58981aef178b97": "Vor einer Wiederherstellung",
+  "935d7f5eefbe0952": "Vor einem Import",
+  "4d833dde8892fc5e": "Vor der Bestätigung",
+  "3a3ae2f4f40d974f": "Gedächtnis konnte nicht geladen werden",
+  "d3b85641a996d7ab": ["Gelöschte Notiz ", ["title"], " öffnen"],
+  "02af1840fb9dcf29": ["Notiz ", ["title"], " öffnen"],
+  "62f2db47f10293ca": "Gedächtnis jede Nacht aufräumen",
+  "8aee23987f89a680": "Neue Notiz",
+  "4885dce2603b73f5": [
+    "Sie wird Teil der Anweisungen von ",
+    ["project"],
+    ", die jeder Thread dort befolgt, und wird aus dem Gedächtnis entfernt."
+  ],
+  "75de69a1c43caf92": ["", ["title"], " endgültig löschen?"],
+  "a9a2220a7676e90e": "Keine Umgebung verbunden",
+  "2e22fea5e4c74f16": "Verbinde eine Umgebung, um die Notizen zu sehen, die ihre Agenten gespeichert haben.",
+  "511b55e2fad87d1d": "Gedächtnis braucht einen neueren Server",
+  "258eef79490398d5": "Der Server dieser Umgebung führt kein Gedächtnis. Aktualisiere Onicode dort, um es zu nutzen.",
+  "a363437c94a97dae": "Agenten speichern hier Notizen, die spätere Threads sehen, bei jedem Anbieter. Notizen aus dem Gedächtnis von Claude Code und Codex werden übernommen, und deren eigenes Gedächtnis bleibt in Onicode-Threads ausgeschaltet.",
+  "90567527ce7fbc9e": "Gespeichert in",
+  "e807fee27e5cd426": "Neue Notiz",
+  "9c8054771608b879": "Noch keine Notizen",
+  "efa663ebbd38bdfd": "Agenten fügen Notizen hinzu, während sie deine Vorlieben und diesen Code kennenlernen.",
+  "d6c8fad26b565faa": "Gelöscht",
+  "115c69de3202f664": "Öffnen",
+  "9b0060a7582bddfe": "Bestätigt",
+  "15b1f19d9811729d": "Gedächtnis jede Nacht aufräumen",
+  "f5a8f0b8f2297b72": "Eine geplante Aufgabe um 4:00 führt doppelte Notizen zusammen und korrigiert oder entfernt veraltete, mit dem Standardmodell des Projekts.",
+  "3ac8ed47fe50bd34": "Titel",
+  "35dfd187a3f73c68": "Art",
+  "6c95f544aeab1b7c": "Die eine Zeile, die jeder Thread in seinem Gedächtnisindex sieht.",
+  "16062ac4bcd9ab9e": "Notiz",
+  "1634284963571239": "Verlauf",
+  "4fc630d6b2bf647f": "Wiederherstellen",
+  "aba29e77e52bca46": "Löschen",
+  "9f339ffdddca80ac": "Bestätigung aufheben",
+  "4e3fc0fd5484575f": "Notiz hinzufügen",
+  "672e5e7b00d63e8d": "In Anweisungen verschieben",
+  "17f2f29bd6264a1d": "In Anweisungen verschieben?",
+  "1f3e43c9417b9fff": "Sie wird Teil der Anweisungen dieser Umgebung, die jeder Thread in jedem Projekt befolgt, und wird aus dem Gedächtnis entfernt.",
+  "80d58a3fd4e4212a": "Projekt",
+  "e6c1109fa39e2f8d": "Endgültig löschen",
+  "1914cc84f43d91eb": "Die Notiz und alle ihre früheren Versionen werden entfernt. Das kann nicht rückgängig gemacht werden.",
   "cf6dd5eb5d624b4b": "Mikrofone, bevorzugte zuerst",
   "77ed3a8ee4c895f3": [["name"], " nach oben verschieben"],
   "efea9381e4240de0": [["name"], " nach unten verschieben"],
@@ -17330,6 +18240,108 @@
   "dfabc4c20ab78d41": "Keine Lizenzen entsprechen dieser Suche.",
   "a6f0345697704afa": "Open-Source-Hinweise werden geladen…",
   "b52370a0dcac31a2": "Vorschau der Panel-Animation erneut abspielen",
+  "dd3b83e636657ab8": [["name"], " aktualisieren"],
+  "985a1835b6029cd3": [
+    ["name"],
+    " ist bereits installiert. Prüfe stattdessen, ob es ein Update gibt."
+  ],
+  "ba0cd9dbaedd403e": "Plugin hinzufügen",
+  "35aeafc51ae40ad1": "Standard-Branch",
+  "83af7104b683b346": "Repository-Stammverzeichnis",
+  "558f3f297f08986b": [["name"], " installiert"],
+  "625c0a722530bbc6": [["name"], " aktualisiert"],
+  "d67979d953e1ea79": [["name"], " installieren?"],
+  "c9dc3595f65b60d4": [["name"], " aktualisieren?"],
+  "6bff49ce9750fccb": [["name"], " auf ", ["version"], " aktualisieren?"],
+  "7d20e8ee3932825e": ["Hinzugefügt: ", ["file"]],
+  "6f3e004f8c23c1f4": ["Geändert: ", ["file"]],
+  "2372cfe8e71f2a16": ["Entfernt: ", ["file"]],
+  "d3e96d5011c63305": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Datei, ", ["size"]],
+        "other": [["count"], " Dateien, ", ["size"]]
+      }
+    ]
+  ],
+  "65374fed05a022ab": "wird ausgeführt",
+  "d9df2280899265d0": "Gespeichert. Leer lassen, um ihn zu behalten.",
+  "773d76bb83e6f84b": ["Einstellungen von ", ["name"], " gespeichert"],
+  "eab3518a87ea573f": ["Einstellungen von ", ["name"]],
+  "a4fd2fac7a2e5f9b": "Quelle wird abgerufen…",
+  "a9f65535026fdf9e": "Es ist aktuell: Die Quelle hat nichts Neues.",
+  "b17001f9f6c83e45": "Aus einem Ordner in dieser Umgebung oder einem Git-Repository. Nichts wird ausgeführt, bevor du es geprüft hast.",
+  "d7273216fe3aae85": "Ordner oder Git-URL",
+  "4f0f7d7e2843c78a": "Branch, Tag oder Commit",
+  "a3df1e422ca4825c": "Ordner im Repository",
+  "e39a57514be028e9": "Prüfen",
+  "8a135e63b19b5636": "Einstellungen",
+  "b848773fd942cc02": "Installieren",
+  "6b1da89bf7daab6e": "Aktualisieren",
+  "106cd6d0562cc7d8": "Gib den vollständigen Pfad eines Ordners oder eine Git-URL ein.",
+  "eec79f7b3f3c4819": "Schreib den vollständigen Pfad des Ordners, ohne ~.",
+  "81267fdd2d1724e0": "Gib den vollständigen Pfad des Ordners ein, beginnend mit /.",
+  "771bf36f803991f3": "Es führt dies auf diesem Rechner aus",
+  "0cc76da7926df01d": "Es führt dies neu auf diesem Rechner aus",
+  "0e69d5f40934023c": "Nichts: Es hat keine Hooks, Server oder Programme.",
+  "e2fb20ffcf133b45": "Geänderte Dateien",
+  "40e6525b33e2921d": "Was jeder Agent bekommt",
+  "ccef644892149a28": "Teil",
+  "5a0feb12d263e29c": "Andere Agenten",
+  "4ebad3a0708124a9": "Skills",
+  "5a5d9be1bd5e6980": "Befehle",
+  "78fd6b4fbfd33603": "Subagenten",
+  "413838695184a020": "Hooks",
+  "48ac957ea04170bc": "Regeln",
+  "b8e612e6835eada0": "Language Server",
+  "a6d8d7d3245af6a8": "Ausgabestile",
+  "5d4f39bb5fdbaaa6": "Monitore",
+  "0e32b78a2f946845": "Programme im PATH",
+  "6488a89429ce671f": "Ja",
+  "4139dce88eaa59e1": "Umgewandelt",
+  "6195ba7d8bb5329f": "Über Onicode",
+  "3e1c961b12afae84": "Nein",
+  "1a9acf7d03fd6cc8": "Gib einen Wert ein.",
+  "f1aaf43e68c3cfa5": "Vertrauliche Werte werden im Geheimnisspeicher dieser Umgebung aufbewahrt.",
+  "60b330d6c0b5f65c": "Plugins",
+  "e8b93f4734968f39": [["name"], " konnte nicht eingeschaltet werden"],
+  "000964e574211d39": [["name"], " konnte nicht ausgeschaltet werden"],
+  "e0e83db04ff9498c": [["name"], " konnte nicht deinstalliert werden"],
+  "44b0816b9914e0a8": [["name"], " deinstalliert"],
+  "8a1642d4321c4add": [["name"], " verwenden"],
+  "fdcf26a33767bef3": ["Mehr für ", ["name"]],
+  "99857a9215e7e0e7": [["name"], " deinstallieren?"],
+  "aa07a42dcd6d22f0": ["Aus ", ["provider"], " importiert"],
+  "22a9b7a45ec96a17": "Die Plugins deiner Agenten konnten nicht gesucht werden",
+  "bcd686aaf7e5f5ee": "Von deinen Agenten installiert",
+  "2c4a73ce12d0913c": [["name"], " konnte nicht importiert werden"],
+  "d091099a0d9420a1": [["name"], " importiert"],
+  "7ff01e4c69ed605d": ["Aus ", ["provider"]],
+  "09a8d622e10913e3": "Konnte nicht gelesen werden.",
+  "4d562e8c5d1ace66": "Der Server dieser Umgebung ist älter als Plugins",
+  "38761e7192893a96": "Aktualisiere ihn, um hier Plugins zu installieren.",
+  "13cf707459294230": "Skills, Befehle, Subagenten, Hooks, Regeln und MCP-Server in einem Paket. Jeder Agent in dieser Umgebung bekommt, was sein Anbieter unterstützt.",
+  "607045576d4a95cb": "Plugin hinzufügen",
+  "582e155f909e9bc4": "Plugins werden geladen…",
+  "b5b0aa9b4a174875": "Plugins konnten nicht geladen werden",
+  "de329c80bb5b1d0d": "Noch keine Plugins",
+  "834dca19d70a91ee": "Füge eines aus einem Ordner oder einem Git-Repository hinzu. Plugins, die du in Claude Code, Codex, Cursor oder Antigravity installiert hast, erscheinen hier von selbst.",
+  "6472da9c524f5c07": "Braucht Einstellungen, bevor seine Server starten.",
+  "ab00765d82e973e8": "Einstellungen…",
+  "366fa1b1e8edd6cc": "Nach Update suchen…",
+  "4b52efd61bcd2303": "Deinstallieren…",
+  "d02d3885b7326a98": "An",
+  "8e73b883d41d4102": "Aus",
+  "93ab97ca7f4e79bc": "Seine Dateien, Daten und gespeicherten Einstellungen werden hier gelöscht. Die vom Anbieter installierte Kopie bleibt aus, bis du sie wieder importierst.",
+  "923c717fe0fe509b": "Seine Dateien, Daten und gespeicherten Einstellungen werden gelöscht.",
+  "cc0e82d6578ff61e": "Deinstallieren",
+  "a6f17de142e80da5": "Erneut suchen",
+  "1c09f969044d7fd0": "Jedes Plugin, das deine Agenten installiert haben, ist in Onicode",
+  "cb58482c3003ec69": "Du hast es hier deinstalliert, daher bleibt seine eigene Kopie aus.",
+  "4e5a2b480c553e97": "Ein anderes Plugin mit diesem Namen ist installiert, daher bleibt seine eigene Kopie aus.",
+  "e30b840393c5dc4c": "Importieren",
   "1ecf552066a9867c": [["signal"], " senden"],
   "7048eb1a797cac72": [
     {
@@ -17522,7 +18534,6 @@
     },
     " dieses Projekts richtet Worktree-Threads mit eigenen Befehlen ein. Sie laufen auf dem Rechner dieser Umgebung mit deinen Berechtigungen und nur so, wie sie hier genehmigt wurden: Ändert sich der Text eines Befehls, muss er erneut genehmigt werden."
   ],
-  "8e73b883d41d4102": "Aus",
   "f6a91589456cca50": "Genehmigt",
   "c92657bb7f2293ff": "Genehmigung nötig",
   "f1e5c1be1ac92361": "Genehmigen",
@@ -18993,6 +20004,64 @@
     },
     " dieses Gateway ist."
   ],
+  "8dd675da1d7b9b38": [["skill"], " konnte nicht umgeschaltet werden"],
+  "d6779d9dc800ccc9": [["skill"], " konnte nicht geöffnet werden"],
+  "22f11c2a0f205b87": ["Updates für ", ["skill"], " konnten nicht geprüft werden"],
+  "3e463cbf2c4859ba": [["skill"], " ist aktuell"],
+  "32312ca188367dcb": [["skill"], " konnte nicht kopiert werden"],
+  "d69e5091a8dd2cc3": [["skill"], " nach Onicode kopiert"],
+  "0c6db8900a4fb1b2": [["skill"], " verwenden"],
+  "4febcc41111124bd": ["Mehr zu ", ["skill"]],
+  "0a4ece0fe481382c": ["Weitere Dateien: ", ["files"]],
+  "9f2d0e30b17e6c68": [["skill"], " aktualisiert"],
+  "8a3f73d91ae1fd8b": [["skill"], " aktualisieren"],
+  "2879faf2cbbce857": [["skill"], " konnte nicht gelöscht werden"],
+  "9a9cf47c0158ba78": [["skill"], " gelöscht"],
+  "b26f5560edf57210": [["skill"], " löschen?"],
+  "7831a0b296ee272a": [["skills"], " hinzugefügt"],
+  "63db6cae8955141c": [
+    "Onicode hat bereits einen Skill namens ",
+    ["skill"],
+    ". Diesen hinzufügen als:"
+  ],
+  "180a160f89d51b43": "Quelle",
+  "5d7ae7f0dd67667d": "skills.sh durchsuchen",
+  "640b6a2a65907cb6": ["MCP: ", ["server"]],
+  "cf175e1304b07369": ["Plugin: ", ["plugin"]],
+  "e15d037f0f727ff6": "Onicode · installiert",
+  "0c15e8e82196952a": "Onicode · kopiert",
+  "f869a783945c014a": "Onicode",
+  "cbe55120fb4a289d": "Der Server dieser Umgebung ist älter als Skills",
+  "e412064c312c873e": "Aktualisiere ihn, um hier Skills zu verwalten.",
+  "ce502615776d4075": "Jeder Agent erhält jeden Skill genau einmal. Schalter hier gelten für die gesamte Umgebung.",
+  "43484bcfefb35bfd": "Schalter hier gelten für dieses Projekt und überschreiben die der Umgebung.",
+  "8ec0442c1c7acd4b": "Skill hinzufügen",
+  "48c9f7a8987e8cc2": "Skills werden geladen…",
+  "2606b04de483eead": "Skills konnten nicht geladen werden",
+  "5b910356f4867425": "Noch keine Skills",
+  "e7018da0d05bbe0c": "Füge einen aus einem Git-Repository, der skills.sh-Registry oder einem Ordner hinzu.",
+  "16404f8cc944920b": "SKILL.md anzeigen",
+  "101db0f3cd98abd8": "Nach Update suchen",
+  "59208fb471d35a57": "Nach Onicode kopieren",
+  "2c0ec330ab40ba9f": "Prüfe die Änderungen. Nichts ändert sich, bevor du sie anwendest.",
+  "19d4b890532a5103": "Hinzugefügt",
+  "234071c48c049844": "Entfernt",
+  "d5b680b57724f530": "Geändert",
+  "e999d9d81090993b": "Binärdatei",
+  "61f6734eea17f2d3": "Zu groß zum Anzeigen",
+  "567ea35679b943cb": "Update anwenden",
+  "a7726aa1b9f64594": "Onicode löscht seine Kopie, und kein Agent erhält den Skill mehr von Onicode.",
+  "14b5fd4f9d45c18a": "Skills zum Hinzufügen auswählen",
+  "93cb5f754bf12adc": "Jeder Agent in dieser Umgebung erhält sie.",
+  "ce352abbf1200801": "Die Beschreibung ist länger, als Agenten auflisten, daher sehen sie sie gekürzt.",
+  "1e846a5f149d02b8": "Verwende Kleinbuchstaben, Ziffern, - und _, beginnend mit einem Buchstaben oder einer Ziffer.",
+  "751f4792fb286e58": "Skills hinzufügen",
+  "c5fabab7d55203a4": "Einen Skill hinzufügen",
+  "909dedb0e298ed7c": "Aus einem Git-Repository, der skills.sh-Registry oder einem Ordner in dieser Umgebung.",
+  "c317fa79a76d4963": "Quelle",
+  "a5898eda29cd6161": "skills.sh durchsuchen",
+  "d05f56d2129e990b": "Suchen",
+  "c2012eda0b042861": "Keine passenden Skills.",
   "aea955d43377a7fc": "Snapshots werden geprüft…",
   "47c140553625f808": "Auf dieser Plattform nicht unterstützt.",
   "b86ef3ff81126e2d": "Schalte das ein, um Snapshots einzurichten.",
@@ -19550,26 +20619,6 @@
   "643ce90b70e3e880": "Worktrees",
   "6b24800eb19dce6d": "Rotierte Logs",
   "d2ec244eb75fd586": "Browser-Artefakte",
-  "170a9d1934e4d285": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          ["environment"],
-          ": was Skripte in ",
-          ["count"],
-          " Thread gespeichert haben. Der Zustand eines archivierten Threads wird nach 7 Tagen gelöscht."
-        ],
-        "other": [
-          ["environment"],
-          ": was Skripte in ",
-          ["count"],
-          " Threads gespeichert haben. Der Zustand eines archivierten Threads wird nach 7 Tagen gelöscht."
-        ]
-      }
-    ]
-  ],
   "13e7faef464f6529": [
     [
       "omitted",
@@ -19655,7 +20704,6 @@
   "bd4222786f070821": "Gespeicherte Browser-Aufnahmen nach so vielen Tagen löschen. Ältere Aufnahme-Links öffnen sich dann nicht mehr.",
   "2c7c50c2fa083703": "Alte rotierte Logs löschen",
   "9b4cb2120752a649": "Inaktive rotierte Log-Dateien nach so vielen Tagen löschen. Aktuelle Logs bleiben erhalten.",
-  "80d58a3fd4e4212a": "Projekt",
   "de770505be25f1ff": "Ordner",
   "ada7b9a4d96959d2": "Thread",
   "3c0300c97b7abfeb": [
@@ -20010,7 +21058,6 @@
   "3d5a80b3632103bb": "Ein Community-Farbdesign für deinen Editor.",
   "f02a82691ebf5309": ["Quelle von ", ["name"], " anzeigen"],
   "7db56829d11fb697": [["name"], " wird aktualisiert"],
-  "dd3b83e636657ab8": [["name"], " aktualisieren"],
   "1edeca56924fd717": [["name"], " wird installiert"],
   "b262e505f1757e67": [["name"], " installieren"],
   "b2fa8f0ed78a0d2f": "Community-Designs durchsuchen",
@@ -20110,6 +21157,17 @@
   "3ccd6bcf698580f8": ["Bereits in Onicode. Aus ", ["agents"], "."],
   "41c83aa01e06e452": ["Nutzt SSE, was Onicode nicht unterstützt. Aus ", ["agents"], "."],
   "79f1be4f3baf28e9": ["Aus ", ["agents"], "."],
+  "e277a47042980e61": "Vom Repository vorgeschlagen",
+  "bf150a2c85925c19": ["Vertrauen in ", ["server"], " konnte nicht entzogen werden"],
+  "07b0922890c54f70": [["server"], " konnte nicht vertraut werden"],
+  "6982ffd9055d1cfb": ["Änderung an ", ["server"], " prüfen"],
+  "dd69de5086eb59eb": [["server"], " vertrauen"],
+  "56823ab3c486d355": [["server"], " nicht mehr vertrauen"],
+  "23e8fe2dd2228867": ["Von ", ["project"], " vorgeschlagen"],
+  "7257877d17539eae": ["Dem neuen ", ["server"], " vertrauen?"],
+  "db79aef7cf6663cd": [["server"], " vertrauen?"],
+  "c63367a3f37ae0e3": ["Bisher vertraut: ", ["command"]],
+  "df7e55da5034d4f9": ["Setzt ", ["variables"], "."],
   "d7bf7c4fdd617190": "MCP-Server werden geprüft …",
   "0b5843cf39b250c2": "MCP-Server konnten nicht geprüft werden",
   "91024f68f8908901": "Keine MCP-Server",
@@ -20121,10 +21179,10 @@
   "8c5c52778b03ca0e": "Agenten erhalten ihn nicht mehr über Onicode.",
   "93f4645eb48bd182": "In den Einstellungen deaktiviert. Onicode ist weiterhin angemeldet.",
   "3c68f10b11e4853c": "In den Einstellungen deaktiviert.",
-  "17362e8085667426": "Läuft auf diesem Rechner; Agenten starten ihn selbst.",
+  "a750d0e45ae04953": "Läuft auf diesem Rechner; Onicode startet ihn für Skripte.",
   "259290ed61a804d3": "Unverschlüsseltes HTTP zu einem anderen Rechner; Onicode sendet keine Anmeldung dorthin.",
-  "53a663e74e5b06db": "Angemeldet. Aktiviere Labs → MCP-Gateway oder Code-Modus, damit Agenten ihn nutzen.",
-  "991d8599f518ded8": "Aktiviere Labs → MCP-Gateway oder Code-Modus, um dich hier anzumelden.",
+  "a3185dc5609e375a": "Angemeldet. Aktualisiere Onicode auf diesem Rechner, damit Agenten ihn nutzen.",
+  "d0f10e6c26c3eb66": "Aktualisiere Onicode auf diesem Rechner, um dich hier anzumelden.",
   "5a2660440cf95f2f": "Angemeldet. Jeder Agent erreicht ihn über Onicode.",
   "5a9d1b9636951ad3": "Angemeldet.",
   "b693502ec1a40dde": "Meldet sich per OAuth an. Einmal anmelden, dann kann ihn jeder Agent nutzen.",
@@ -20132,13 +21190,30 @@
   "42c76af5160f47ba": "Konnte ihn nicht erreichen, um eine Anmeldung zu prüfen.",
   "eda816c2b93ad4bc": "Nutzt die hier gesetzten Header. Jeder Agent erhält ihn.",
   "881e38e7ede78c94": "Braucht keine Anmeldung. Jeder Agent erhält ihn.",
-  "bfcc879945ed5d85": "Server, die deine Agenten aus ihren eigenen Konfigurationen laden. Füge einen zu Onicode hinzu, dann erhält ihn jeder Agent, mit einer Anmeldung, die Onicode verwaltet. Die eigene Konfiguration des Agenten bleibt unverändert.",
+  "df6a5361d1d78d30": "Server, die die Konfigurationen deiner Agenten nennen. Onicode übernimmt sie, sobald es sie findet, und schaltet sie in Sitzungen ab, damit jeder Agent sie über Onicode mit einer Anmeldung erreicht. Die Konfiguration des Agenten bleibt unverändert.",
   "7d15dc75ec276b91": "Konfigurationen deiner Agenten werden gelesen …",
   "14f96c8b70800339": "Konfigurationen deiner Agenten konnten nicht gelesen werden",
   "afa0931235ed3081": "Keine MCP-Server gefunden",
   "4002187b09b9de57": "Weder Claude, Codex, Grok Build, Kiro, Antigravity noch fx nennt einen in seiner Konfiguration.",
   "3a47c1420ef44a91": "Alle Agenten",
   "63d00012e6445e89": "Zu Onicode hinzufügen",
+  "e65970975555d2f4": "Die .mcp.json des Repositorys konnte nicht gelesen werden",
+  "7e9ae94b75182a2c": "Keine Server",
+  "921a3802f5c33865": "Die .mcp.json des Repositorys nennt keinen Server, den Onicode lesen kann.",
+  "4e5c4baea573fd9c": "Prüfen…",
+  "5586586060397b81": "Vertrauen…",
+  "cca12782a68e8720": "Nicht mehr vertrauen",
+  "c0b77fbdd5cd02f9": "Server, die die .mcp.json dieses Projekts nennt. Onicode startet keinen davon, bevor du ihm vertraust, und fragt erneut, wenn sich die Datei ändert.",
+  "431c7f2974c10317": "Agenten in diesem Projekt können ihn so starten, wie die Datei ihn jetzt enthält. Onicode behält diese Kopie und fragt erneut, wenn sich die Datei ändert.",
+  "14d3934688924ba5": "Er ersetzt in diesem Projekt den gleichnamigen Server der Umgebung.",
+  "91af683be036c07a": "Er ersetzt den gleichnamigen eigenen Server dieses Projekts.",
+  "d89b299fd9a32ecc": "Vertrauen",
+  "e50947b51873239a": "Verwendet SSE, was Onicode nicht unterstützt.",
+  "c555755c73d2b974": "Onicode kann diesen Eintrag nicht lesen.",
+  "a381ca87fdaa7a85": "Nicht vertraut, daher erhält ihn kein Agent.",
+  "e84a39f55426e2f9": "Seit du ihm vertraut hast, im Repository geändert. Agenten behalten die vertraute Kopie, bis du die Änderung prüfst.",
+  "7ffe3783cba5421b": "Vertraut. Er führt eine Datei in diesem Projekt aus, daher starten ihn nur Threads mit Vollzugriff.",
+  "f9de475d2dd72304": "Vertraut. Jeder Agent in diesem Projekt erhält ihn.",
   "885c3f0f158e54e3": "System-Monospace",
   "fcb3d30a4941a9ff": "Schrift der Oberfläche auf Standard zurücksetzen",
   "cd06083d34011f56": "Alles außerhalb von Codeblöcken und dem Terminal.",
@@ -20562,11 +21637,9 @@
   "250a9fc4b7e8bbda": "beta workflow dauerhafte läufe automatisierung schritte zeitplan webhook ordner",
   "ad9c3407cab83d7a": "workflow verlauf aufbewahrung löschen alte übersprungene läufe webhook history retention skipped runs",
   "7e4e0b984dd8e00d": "beta tab autovervollständigung nächste nachricht vorhersagen claude codex ghost text",
-  "68cb5aca87d53d1d": "beta mcp server gateway anmelden oauth token claude codex connector proxy",
   "6c09c8eca7fa5da8": "Simlock-Geräte-Hosts (Alpha)",
   "f64cfb78d6194173": "beta alpha simlock callstack simulator emulator ios android pool lease gateway",
   "53893f6abff70b43": "beta schneller worktree checkout klonen apfs copy-on-write cache macos geschwindigkeit",
-  "b2800db0433ffcc8": "beta code-modus run_code skript toolaufrufe bündeln claude antigravity agy",
   "7980d0b2268783f3": "mikrofon audio senden diktat ziel sprache spracheingabe stt transkription umgebung rechner einwilligung datenschutz cloud OpenAI Grok OpenRouter",
   "3645943f4c91d7ff": "mikrofon eingabe audio gerät reihenfolge priorität bevorzugt",
   "a2fbf8687257120c": "sprache spracheingabe tastatur hotkey halten umschalten auto",
@@ -20649,9 +21722,17 @@
   "4789486105d5b4aa": "modell api api-schlüssel openai openrouter anthropic ollama lm studio eigener endpunkt basis-url thread-titel commit-nachrichten",
   "ba742ef27be1950e": "Intervall der Zustandsprüfung",
   "17705d2a5c2f4986": "aktualisieren verfügbarkeit versionen anmeldestatus modelle hintergrund prüfungen sekunden aus",
+  "8a01d5665b359dab": "Regeln Vorlieben benutzerdefinierte Anweisungen Richtlinien jeder Agent Projekt Unterhaltung",
   "b5d75a73f2c6d897": "automatisierungen zeitplan intervall einmalig webhook url zustellungen signatur filter",
   "d0a704131bf21945": "werkzeuge tools mcp server hinzufügen bearbeiten entfernen anmelden abmelden oauth gateway connector token widerrufen",
   "152ac21fae301582": "importieren übernehmen mcp server claude codex grok cursor kiro antigravity konfiguration",
+  "d2847fa313d255f2": "mcp.json repository projekt mcp server vertrauen prüfen entziehen vorgeschlagen",
+  "fff45771ca161794": "Skill skills.sh Agent Anweisungen SKILL.md aktivieren deaktivieren Schalter Projekt claude codex",
+  "70dc1305bcaf3244": "importieren kopieren native Skills antigravity opencode löschen aktualisieren Diff",
+  "d5f8ae0410c40d70": "Skill hinzufügen",
+  "89ba4d5d43964a84": "Skill installieren git URL Registry Ordner skills.sh Suche",
+  "b2a66cb56f7b7182": "Plugins installieren aktualisieren deinstallieren entfernen deaktivieren aktivieren prüfen Git Repository Ordner",
+  "7bab5af0ad34610c": "Plugins importieren Claude Code Codex Cursor Antigravity Marketplace Skills Hooks Befehle",
   "9218dce2812c9f0d": "erlauben deaktivieren aktivieren öffnen steuern vorschau tools sitzungen projekt überschreiben",
   "81aca3de1b2118ca": "gerät hosts ssh remote mac mini identität schlüssel verbindung eas expo cloud simlock pool gateway lokale simulatoren",
   "13af20be1cca2a7e": "Agenten können Geräte nutzen",
@@ -20709,6 +21790,10 @@
   "59dec694d3e79544": "1password tresor zugangsdaten api-schlüssel",
   "1530004d22f67c92": "Geheimnisanbieter hinzufügen",
   "f1d6eafab620f7a8": "neu 1password tresor op cli konto",
+  "32649709cb8bbe90": "notizen merken agenten gespeichert vorlieben feedback claude code codex gedächtnis import",
+  "5a17fb9548c7e5bf": "Gelöschte Gedächtnisnotizen",
+  "915fb035d2bbc10b": "wiederherstellen version verlauf rückgängig endgültig löschen bereinigen",
+  "9a4d81660c8f61be": "konsolidieren zusammenführen doppelt duplikate veraltet notizen geplante aufgabe",
   "3ef2f40a87c9dfca": "Archivierte Threads",
   "bdf0ae3b21ae39bf": "wiederherstellen wieder öffnen gelöscht verlauf projekte",
   "848e3a957d60d93d": "Gib dem Host eine Bezeichnung.",
@@ -21866,7 +22951,6 @@
   "e5f0a740f34abf81": "Lauf öffnen",
   "b64bad46b0393fcc": "Lauf lesen",
   "8779da9f65deb1b4": "filtern",
-  "115c69de3202f664": "Öffnen",
   "a7cada74ffde72c4": [
     [
       "count",
@@ -22252,5 +23336,15 @@
   "8a7fde7c3ead39fc": "Review-Leitfaden bereit",
   "6d7f7e9d1c304fbf": "Review-Leitfaden fehlgeschlagen",
   "3c0251c48f1b09b1": "Leitfaden öffnen",
-  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden"
+  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",
+  "ee819c5cb1514dca": "Wird beim Speichern entfernt.",
+  "f7667393004b6186": "Gespeicherten Wert behalten",
+  "4f113bb0bc732b3d": "Löschen",
+  "03f491b712fb39ed": "Speichern im Gedächtnis konnte nicht rückgängig gemacht werden",
+  "012a5a7b66463e2b": ["Skills · ", ["checkout"]],
+  "c48c02c043578956": "Seine Dateien, Daten und gespeicherten Einstellungen werden hier gelöscht. Grok Build lädt weiterhin die Kopie, die Cursor installiert hat.",
+  "d4dbe6f23e5c3171": "Onicode kopiert die Plugins, die Claude Code, Codex, Cursor und Antigravity installiert haben, und schaltet deren eigene Kopien aus, damit jeder Agent ein Plugin nur einmal lädt. Grok Build lädt weiterhin die eigenen Kopien von Cursor. Ihre Dateien bleiben unverändert.",
+  "29f54ba3c12d29fe": "Du hast es hier deinstalliert. Grok Build lädt weiterhin seine eigene Kopie.",
+  "be384c59fbde19d3": "Ein anderes Plugin mit diesem Namen ist installiert. Grok Build lädt weiterhin seine eigene Kopie.",
+  "4840e3c03b2e5103": "Dieser Verbindung fehlt die Berechtigung, Anbieter zu verwalten, die zum Genehmigen nötig ist."
 }
