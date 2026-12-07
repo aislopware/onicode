@@ -2798,6 +2798,8 @@ type Config = {
   readonly effort: string;
   readonly maxSteps: number;
   readonly shellModel: ShellModel;
+  /** False runs each sample to its end, so outcomes are graded past a blown budget. */
+  readonly stopEarly?: boolean;
 };
 
 /**
@@ -4191,6 +4193,7 @@ const runSample = Effect.fn("evaluateMcpToolUse.runSample")(function* (
       break;
     }
     if (
+      config.stopEarly !== false &&
       failedEarly(
         testCase.expect,
         { calls, text: said.join("\n\n"), stopReason },
@@ -4268,6 +4271,7 @@ const runSample = Effect.fn("evaluateMcpToolUse.runSample")(function* (
     const loaded = results.some((result) => Array.isArray(result.content));
     messages.push({ role: "user", content: [...results, ...(loaded ? [text(TOOL_LOADED)] : [])] });
     if (
+      config.stopEarly !== false &&
       failedEarly(
         testCase.expect,
         { calls, text: said.join("\n\n"), stopReason },
@@ -4438,6 +4442,7 @@ const Flags = Schema.Struct({
   "code-mode": Schema.Literals(["always", "cases"]),
   "dry-run": Schema.Boolean,
   "stop-on-regression": Schema.Boolean,
+  "full-runs": Schema.Boolean,
   "regression-budget": Schema.optional(PositiveIntOrZero),
   context: Schema.Boolean,
 });
@@ -4484,6 +4489,8 @@ const main = Effect.gen(function* () {
       "code-mode": { ...string, default: "always" },
       "dry-run": { type: "boolean", default: false },
       "stop-on-regression": { type: "boolean", default: false },
+      // Runs every sample to its end instead of stopping it once a check has failed for good.
+      "full-runs": { type: "boolean", default: false },
       "regression-budget": string,
       // Prints the size of Onicode's text and tool schemas, then exits. Needs no template or key.
       context: { type: "boolean", default: false },
@@ -4701,6 +4708,7 @@ const main = Effect.gen(function* () {
     effort,
     // Every runner works in code mode, where a script and the typings it needs take more calls.
     maxSteps: flags["max-steps"] ?? 10,
+    stopEarly: !flags["full-runs"],
     shellModel: flags["shell-model"],
   };
   const previous =

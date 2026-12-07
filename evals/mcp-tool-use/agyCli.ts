@@ -245,6 +245,7 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runAgyInSandbox")(function* (
   const checkEarly = () => {
     if (stopping) return;
     if (
+      config.stopEarly !== false &&
       failedEarly(testCase.expect, { calls, text: said.join(""), stopReason }, pastedText(testCase))
     ) {
       stopReason = "failed_early";

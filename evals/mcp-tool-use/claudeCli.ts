@@ -623,6 +623,7 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runClaudeCliInSandbox")(funct
           }
         }
         if (
+          config.stopEarly !== false &&
           failedEarly(
             testCase.expect,
             { calls, text: said.join("\n\n"), stopReason },
