@@ -2925,6 +2925,7 @@ const claudeOnicodeSystemAppend = (input: {
   readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
   /** The session may drive simulators and emulators (`device.*`). */
   readonly deviceToolsAvailable?: boolean;
+  readonly codeMode?: { readonly systemAppend?: string };
 }): string => {
   const runtime = buildRuntimeInstructions({
     harness: "Claude Code",
@@ -2936,6 +2937,7 @@ const claudeOnicodeSystemAppend = (input: {
         onicodeOrchestrationInstructions(input.deviceToolsAvailable === true).trim(),
         runtime,
         `${CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS}\n${CLAUDE_SEND_TO_USER_INSTRUCTIONS}`,
+        ...(input.codeMode?.systemAppend === undefined ? [] : [input.codeMode.systemAppend]),
       ].join("\n\n");
 };
 
@@ -2974,6 +2976,8 @@ export function makeClaudeQueryOptions(input: {
   readonly codeMode?: {
     readonly hooks: ClaudeHooks;
     readonly directories: ReadonlyArray<string>;
+    /** The script functions' signatures, appended to the system prompt. */
+    readonly systemAppend?: string;
   };
   readonly supportedDialogKinds?: ClaudeQueryOptions["supportedDialogKinds"];
   readonly allowDangerouslySkipPermissions?: boolean;
@@ -15628,13 +15632,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ),
             Effect.option,
           );
-          if (Option.isNone(dirs)) return { directories: [], deny: [], hooks: {} };
+          if (Option.isNone(dirs)) {
+            return { directories: [], deny: [], hooks: {}, systemAppend: undefined };
+          }
           const realPaths = yield* Effect.forEach(claudeCodeModeDirectories(dirs.value), (dir) =>
             fileSystem.realPath(dir).pipe(Effect.orElseSucceed(() => dir)),
           );
           return {
             ...claudeCodeModeDirectoryRules(dirs.value, realPaths),
             hooks: claudeCodeModeCompactionHooks(dirs.value),
+            systemAppend: dirs.value.signatures,
           };
         });
 
@@ -16066,6 +16073,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   codeMode: {
                     hooks: codeModeLaunch.hooks,
                     directories: codeModeLaunch.directories,
+                    ...(codeModeLaunch.systemAppend === undefined
+                      ? {}
+                      : { systemAppend: codeModeLaunch.systemAppend }),
                   },
                 }),
             ...(skillsLaunch?.directory === undefined
@@ -16085,6 +16095,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 workspace: turnInput.runtimePolicy.workspace,
                 mcpServers: mcpOverrides.mcpServers,
                 deviceToolsAvailable: hasDeviceAccess(mcpSession?.capabilities),
+                ...(codeModeLaunch?.systemAppend === undefined
+                  ? {}
+                  : { codeMode: { systemAppend: codeModeLaunch.systemAppend } }),
               }),
             ),
             { provider: "claudeAgent", part: "system_append" },

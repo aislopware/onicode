@@ -663,6 +663,7 @@ describe("AntigravityAdapterV2 run_code", () => {
       const events: Array<string> = [];
       const appended: Array<string | undefined> = [];
       const index = "Code mode docs: /state/code-mode-docs/b1/index.md";
+      const signatures = "# Onicode script functions";
       const flavor = makeAntigravityAcpAdapterFlavor({
         instanceId: ProviderInstanceId.make("antigravity-test"),
         random: undefined as never,
@@ -687,6 +688,7 @@ describe("AntigravityAdapterV2 run_code", () => {
               media: "/state/media",
               mcpDocs: "/state/mcp-docs",
               index,
+              signatures,
             };
           }),
       });
@@ -702,7 +704,10 @@ describe("AntigravityAdapterV2 run_code", () => {
       assert.deepEqual(appended, [CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS]);
       yield* start(["code-mode"]);
       assert.deepEqual(events, ["spawn", "dirs", "spawn"]);
-      assert.strictEqual(appended[1], `${CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS}\n\n${index}`);
+      assert.strictEqual(
+        appended[1],
+        `${CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS}\n\n${index}\n\n${signatures}`,
+      );
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });

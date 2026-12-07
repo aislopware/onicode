@@ -17,6 +17,8 @@ import {
   docRewriter,
   emitNamespaceFile,
   emitSplitNamespaceFiles,
+  compactInput,
+  compactResult,
   type TypingOp,
 } from "./codeModeTypings.ts";
 import { UI_SHARED_TYPINGS } from "./ui/uiShared.ts";
@@ -157,8 +159,12 @@ type JsonObject = { readonly [key: string]: unknown };
 const isObject = (value: unknown): value is JsonObject =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** Image ops return an `ImageRef` in place of base64 `data`, never the pixels themselves. */
-const imageResultSchema = (schema: JsonObject, save: boolean): JsonObject => {
+/** Image ops return their screenshot as an `ImageRef` in place of base64 `data`, never the pixels. */
+const imageResultSchema = (
+  schema: JsonObject,
+  save: boolean,
+  pixelsAlways: boolean,
+): JsonObject => {
   const SCREENSHOT_KEYS = new Set(["screenshot", "fullScreenshot"]);
   const withoutData = (node: unknown): unknown => {
     if (Array.isArray(node)) return node.map(withoutData);
@@ -195,12 +201,18 @@ const imageResultSchema = (schema: JsonObject, save: boolean): JsonObject => {
         anyOf: node.anyOf.map((branch) => (isObject(branch) ? withImage(branch) : branch)),
       };
     }
-    if (!isObject(node.properties)) return node;
+    if (!isObject(node.properties) || !("screenshot" in node.properties)) return node;
     return {
       ...node,
       properties: {
         ...node.properties,
-        image: { ts: "ImageRef", description: "The screenshot; pass it to `image()` to see it." },
+        screenshot: pixelsAlways
+          ? { ts: "ImageRef", description: "Pass it to `image()` to see it." }
+          : {
+              ts: "ImageRef | { mimeType: string; width: number; height: number }",
+              description:
+                "With `includeImage`, an `ImageRef` to pass to `image()`; otherwise only its size.",
+            },
         ...(save
           ? { screenshotPath: { type: "string", description: "Where the PNG was saved." } }
           : {}),
@@ -250,7 +262,11 @@ const typingOps = (): ReadonlyMap<string, ReadonlyArray<TypingOp>> => {
         input: jsonSchemaOf(row.docsSchema),
         output:
           IMAGE_RESULT_TOOLS.has(row.tool) && typeof success.ts !== "string"
-            ? imageResultSchema(success, meta.op === "oni.preview.saveSnapshot")
+            ? imageResultSchema(
+                success,
+                meta.op === "oni.preview.saveSnapshot",
+                meta.op !== "oni.preview.snapshot",
+              )
             : success,
       };
     } else {
@@ -266,6 +282,98 @@ const typingOps = (): ReadonlyMap<string, ReadonlyArray<TypingOp>> => {
   }
   return files;
 };
+
+/** The input most ops take to act on another environment, named once in the header instead. */
+const CONTEXT_KEYS: ReadonlySet<string> = new Set(["environmentId"]);
+
+/**
+ * Every script op, one line each under its namespace: `fn(input) → result`, by top-level keys.
+ * Enough to write most calls without opening the typings, which hold docs, limits and nested types.
+ */
+export const buildSignatures = (): string => {
+  const lines: Array<string> = [];
+  for (const ops of typingOps().values()) {
+    const namespace = ops[0]!.op.split(".").slice(0, 2).join(".");
+    lines.push(`${namespace}:`);
+    for (const op of ops) {
+      const name = op.op.slice(namespace.length + 1);
+      if (op.declaration !== undefined) {
+        const fn = /function \w+(\([^)]*\)): Promise<(.*)>;/.exec(op.declaration);
+        lines.push(fn === null ? `  ${name}(…)` : `  ${name}${fn[1]} → ${fn[2]}`);
+        continue;
+      }
+      const output =
+        op.output === undefined
+          ? "unknown"
+          : typeof op.output.ts === "string"
+            ? op.output.ts
+            : compactResult(op.output as JsonObject);
+      lines.push(`  ${name}(${compactInput(op.input, CONTEXT_KEYS)}) → ${output}`);
+    }
+  }
+  for (const surface of UI_SURFACES) lines.push(...surfaceSignatures(surface));
+  const shared = (suffix: string) => [
+    ...new Set(
+      UI_SURFACES.flatMap((surface) =>
+        surface.handles
+          .filter((handle) => handle.name.endsWith(suffix))
+          .flatMap((handle) => handle.methods.map((method) => method.name)),
+      ),
+    ),
+  ];
+  if (UI_SURFACES.length > 0) {
+    lines.push(
+      `Locator (every surface, as in Playwright): ${shared("Locator").join(", ")}`,
+      `expect(locator): ${shared("Expect").join(", ")}`,
+    );
+  }
+  return lines.join("\n");
+};
+
+/** Handles a surface's root block already spells out, or the shared Locator lines cover. */
+const SHARED_HANDLE = /(?:Root|Locator|Expect|Command)$/;
+
+/**
+ * A UI surface: its root object from the typings, one line per method without docs, then each
+ * other handle by its method names.
+ */
+const surfaceSignatures = (surface: (typeof UI_SURFACES)[number]) => {
+  const { root, typings } = surface;
+  const head = `declare const ${root}: {`;
+  const start = typings.indexOf(head);
+  const end = typings.indexOf("\n};", start);
+  if (start < 0 || end < 0) return [];
+  const body = typings
+    .slice(start + head.length, end)
+    .replace(/\/\*\*[\s\S]*?\*\/\s*/g, "")
+    .replace(/\n\s+(?=[^\s\w}])/g, " ");
+  const prefix = surface.rootClass.replace(/Root$/, "");
+  return [
+    `${root}:`,
+    ...body
+      .split("\n")
+      .map((line) => line.trimEnd().replace(/;$/, ""))
+      .filter((line) => line.trim().length > 0),
+    ...surface.handles
+      .filter((handle) => !SHARED_HANDLE.test(handle.name))
+      .map(
+        (handle) =>
+          `  ${handle.name.replace(prefix, "")}: ${handle.methods.map((method) => method.name).join(", ")}`,
+      ),
+  ];
+};
+
+/**
+ * The system-prompt section listing every script function: a model writes most calls from it
+ * without opening the typings. `dir` is where the typings are.
+ */
+export const buildSignatureSection = (dir: string) =>
+  [
+    "# Onicode script functions",
+    `For \`run_code\` scripts. One line per function, \`fn(input) → result\`; results show their top-level keys (\`?\` optional, \`…\` more). Most \`oni\` functions also take \`environmentId?\` for another environment. Docs, limits and nested types are in \`${dir}\`: \`oni.memory.d.ts\` per namespace, and for a namespace with a folder one file per function, such as \`oni.threads/list.d.ts\`. Open one only for a nested shape or a limit you need. A screenshot is an \`ImageRef\`: \`image(ref)\` shows it to you, \`Bun.write(path, await oni.images.bytes(ref))\` saves it.`,
+    "",
+    buildSignatures(),
+  ].join("\n");
 
 export interface CodeModeDocFiles {
   readonly files: Readonly<Record<string, string>>;
@@ -403,7 +511,7 @@ export class CodeModeDocs extends Context.Service<
   {
     /** Writes the typings once per build, read-only; idempotent. */
     readonly ensure: () => Effect.Effect<
-      { readonly dir: string; readonly index: string },
+      { readonly dir: string; readonly index: string; readonly signatures: string },
       OniError
     >;
   }
@@ -417,6 +525,7 @@ const make = Effect.gen(function* () {
   const roots = codeModeRoots(config.stateDir);
   const dir = path.join(roots.docs, buildHash);
   const index = buildIndex(dir, files);
+  const signatures = buildSignatureSection(dir);
   const lock = yield* Semaphore.make(1);
   let docsReady = false;
 
@@ -475,7 +584,7 @@ const make = Effect.gen(function* () {
             : writeTree(dir).pipe(Effect.tap(() => Effect.sync(() => (docsReady = true)))),
         );
       }
-      return { dir, index };
+      return { dir, index, signatures };
     }),
   });
 });

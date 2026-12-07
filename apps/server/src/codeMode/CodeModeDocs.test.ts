@@ -63,7 +63,7 @@ describe("CodeModeDocs", () => {
     const snapshotInput =
       new RegExp(`interface ${snapshot} \\{([^}]*)\\}`).exec(preview)?.[1] ?? "";
     assert.notInclude(snapshotInput, "save");
-    assert.match(preview, /image\?: ImageRef/);
+    assert.include(preview, "screenshot: ImageRef | { mimeType");
     assert.notMatch(preview, /\bdata\??: string/);
     // MCP names in docs are rewritten to code paths, except direct tools, which have no op.
     assert.notInclude(threads, "oni_thread_wait");
@@ -203,6 +203,29 @@ describe("CodeModeDocs", () => {
     ]) {
       assert.include(index, `  export const ${name}: OnicodeGlobals["${name}"];`);
     }
+  });
+
+  it("lists every script op once under its namespace, with literal types and required keys", () => {
+    const signatures = CodeModeDocs.buildSignatures();
+    const listed = new Set<string>();
+    let namespace = "";
+    for (const line of signatures.split("\n")) {
+      if (!line.startsWith(" ")) namespace = line.slice(0, -1);
+      else if (namespace.startsWith("oni.")) {
+        listed.add(`${namespace}.${/^\s+([\w.]+)\(/.exec(line)?.[1]}`);
+      }
+    }
+    const scriptOps = CODE_MODE_OP_CATALOGUE.filter(
+      (op) => op.op.startsWith("oni.") && !op.directOnly,
+    ).map((op) => op.op);
+    assert.sameMembers([...listed], scriptOps);
+    assert.include(
+      signatures,
+      '  update({ name, scope?: "project" | "global", type?: "user" | "feedback" | "project" | "reference", title?, description?, body? }) → {scope, name, created, revisionId?, updatedAt?}',
+    );
+    assert.include(signatures, "\noni.mcpServers:\n  list({ projectId? }) → {servers, suggested?}");
+    assert.include(signatures, "  unlink({ environmentId }) →");
+    assert.include(signatures, "\ndevice:\n  list(): Promise<");
   });
 
   it.effect("writes the files read-only once per build and removes older builds", () =>

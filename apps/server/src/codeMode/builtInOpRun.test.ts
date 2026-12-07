@@ -262,14 +262,14 @@ describe("builtInOpRun", () => {
           string,
           unknown
         >;
-        assert.isUndefined(plain.image);
+        assert.notProperty(plain.screenshot, "id");
         assert.isFalse(containsBase64(plain));
 
         const saved = (yield* runs["oni.preview.saveSnapshot"]!(ctx, { pixels: true })) as {
-          readonly image?: { readonly id: string };
+          readonly screenshot?: { readonly id: string };
           readonly screenshotPath?: string;
         };
-        assert.match(saved.image?.id ?? "", /^img-/);
+        assert.match(saved.screenshot?.id ?? "", /^img-/);
         assert.isTrue(yield* fs.exists(saved.screenshotPath ?? "/missing"));
         assert.isFalse(containsBase64(saved));
       }),

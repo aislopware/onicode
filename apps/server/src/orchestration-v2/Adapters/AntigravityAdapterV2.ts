@@ -454,7 +454,7 @@ export function makeAntigravityAcpAdapterFlavor(
     );
     return Option.isNone(dirs)
       ? CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS
-      : antigravityCodeModeSystemPrompt(dirs.value.index);
+      : antigravityCodeModeSystemPrompt(dirs.value.index, dirs.value.signatures);
   });
   const sessionSystemPromptAppend = Effect.fn("AntigravityAdapterV2.sessionSystemPromptAppend")(
     function* (input: AcpAdapterV2RuntimeInput) {

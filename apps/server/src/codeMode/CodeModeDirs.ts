@@ -16,6 +16,8 @@ export interface CodeModeThreadDirs {
   /** The typings of the user's MCP servers the thread's scripts call. */
   readonly mcpDocs: string;
   readonly index: string;
+  /** The system-prompt section listing every script function. */
+  readonly signatures: string;
 }
 
 /**
@@ -37,7 +39,7 @@ const make = Effect.gen(function* () {
 
   return CodeModeDirs.of({
     forThread: Effect.fn("CodeMode.ensureThreadDirs")(function* (threadId: ThreadId) {
-      const { dir, index } = yield* docs.ensure();
+      const { dir, index, signatures } = yield* docs.ensure();
       const dirs = codeModeThreadDirs(config.stateDir, threadId);
       yield* Effect.forEach([dirs.spills, dirs.media, dirs.mcpDocs], (path) =>
         fs.makeDirectory(path, { recursive: true }),
@@ -49,7 +51,7 @@ const make = Effect.gen(function* () {
           }),
         ),
       );
-      return { docs: dir, ...dirs, index };
+      return { docs: dir, ...dirs, index, signatures };
     }),
     cleanupThread: Effect.fn("CodeMode.cleanupThreadDirs")(function* (threadId: ThreadId) {
       const dirs = codeModeThreadDirs(config.stateDir, threadId);

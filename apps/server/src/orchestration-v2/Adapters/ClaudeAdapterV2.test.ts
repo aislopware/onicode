@@ -7377,6 +7377,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               media: `${root}/media`,
               mcpDocs: `${root}/mcp-docs`,
               index: "",
+              signatures: "# Onicode script functions",
             }),
           cleanupThread: () => Effect.void,
         },
@@ -7464,6 +7465,13 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           const settings =
             typeof opened.settings === "string" ? opened.settings : JSON.stringify(opened.settings);
           assert.include(settings, `Write(/${root}/spills/**)`);
+          const systemPrompt = opened.systemPrompt;
+          assert.isTrue(
+            typeof systemPrompt === "object" &&
+              !Array.isArray(systemPrompt) &&
+              systemPrompt.type === "preset" &&
+              (systemPrompt.append ?? "").includes("# Onicode script functions"),
+          );
         }).pipe(Effect.scoped, Effect.provide(codeModeLayers)),
     );
 

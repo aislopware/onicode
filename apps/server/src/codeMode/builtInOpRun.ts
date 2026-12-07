@@ -240,7 +240,8 @@ export const makeRuns = Effect.fnUntraced(function* <Tools extends AnyTools, EX,
           : undefined;
       return {
         ...pixels.metadata,
-        ...(image === undefined ? {} : { image }),
+        // The screenshot itself is the image reference, so `image(result.screenshot)` shows it.
+        ...(image === undefined ? {} : { screenshot: image }),
         ...(screenshotPath === undefined ? {} : { screenshotPath }),
       };
     });
