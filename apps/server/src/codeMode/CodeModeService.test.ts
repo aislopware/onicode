@@ -325,13 +325,13 @@ describe("CodeModeService.run", () => {
       const failed = {
         provider: "claudeAgent",
         runtimeMode: "full-access",
-        outcome: "typecheck_error",
+        outcome: "compile_error",
         errorCode: "invalid_arguments",
         reason: "compile_error",
       };
       assert.deepStrictEqual(metrics.named("code_mode.run"), [failed, failed]);
       assert.deepStrictEqual(metrics.named("code_mode.retry"), [
-        { provider: "claudeAgent", previous: "typecheck_error" },
+        { provider: "claudeAgent", previous: "compile_error" },
       ]);
       assert.deepEqual(journal, []);
     }).pipe(Effect.provide(layer), metrics.provide);

@@ -19,7 +19,7 @@ import * as HubExecControl from "./HubExecControl.ts";
 
 type Recorded =
   | readonly ["started", ExecId, boolean]
-  | readonly ["ended", ExecId, CodeExecRecorder.CodeExecEnd["status"], boolean]
+  | readonly ["ended", ExecId, CodeExecRecorder.CodeExecEnd["status"]]
   | readonly ["extend", ExecId, number]
   | readonly ["forget", ExecId]
   | readonly ["discard", ExecId]
@@ -62,7 +62,7 @@ const layerWith = (log: Queue.Queue<Recorded>, options: LayerOptions = {}) => {
               Effect.asVoid,
             ),
           ended: (execId, end) =>
-            Queue.offer(log, ["ended", execId, end.status, end.tainted]).pipe(Effect.asVoid),
+            Queue.offer(log, ["ended", execId, end.status]).pipe(Effect.asVoid),
           forget: (execId) => Queue.offer(log, ["forget", execId]).pipe(Effect.asVoid),
         }),
       ),
@@ -92,7 +92,7 @@ const layerWith = (log: Queue.Queue<Recorded>, options: LayerOptions = {}) => {
 /** An exec the test ends: `finish` succeeds it with `value`. A discard goes to `log`. */
 const controlled = Effect.fnUntraced(function* (background: boolean, log?: Queue.Queue<Recorded>) {
   const cells = makeCells({ background, capabilities: new Set(["code-mode"]) });
-  const ctx = testExecContext("return 1;", cellReaders(cells));
+  const ctx = testExecContext(cellReaders(cells));
   const release = yield* Deferred.make<string, OniError>();
   return {
     ctx,
@@ -140,32 +140,29 @@ describe("CodeModeExecLauncher", () => {
     }),
   );
 
-  it.effect(
-    "a foreground exec detaches at deadline − 30 s, keeps its taint, and wakes when done",
-    () =>
-      Effect.gen(function* () {
-        const log = yield* Queue.unbounded<Recorded>();
-        yield* Effect.gen(function* () {
-          const launcher = yield* CodeModeExecLauncher.CodeModeExecLauncher;
-          const exec = yield* controlled(false);
-          exec.ctx.markTainted();
-          const fiber = yield* launcher.run(exec.input).pipe(Effect.forkChild);
-          yield* TestClock.adjust(
-            exec.input.foregroundDeadline - CodeModeExecLauncher.DETACH_BEFORE_DEADLINE_MS,
-          );
-          const outcome = yield* Fiber.join(fiber);
-          assert.strictEqual(outcome._tag === "Answered" && outcome.envelope.detached, true);
-          assert.isUndefined(outcome._tag === "Answered" ? outcome.envelope.waitingOn : "replied");
-          assert.isTrue(exec.ctx.isBackground());
-          // The item and the 6 h deadline exist before the reply.
-          assert.deepEqual(yield* Queue.takeAll(log), [
-            ["extend", exec.ctx.execId, exec.input.arrivedAt + CodeModeRunner.BACKGROUND_WALL_MS],
-            ["started", exec.ctx.execId, false],
-          ]);
-          yield* Deferred.succeed(exec.release, "late");
-          assert.deepEqual(yield* Queue.take(log), ["ended", exec.ctx.execId, "completed", true]);
-        }).pipe(Effect.provide(layerWith(log)));
-      }),
+  it.effect("a foreground exec detaches at deadline − 30 s and wakes when done", () =>
+    Effect.gen(function* () {
+      const log = yield* Queue.unbounded<Recorded>();
+      yield* Effect.gen(function* () {
+        const launcher = yield* CodeModeExecLauncher.CodeModeExecLauncher;
+        const exec = yield* controlled(false);
+        const fiber = yield* launcher.run(exec.input).pipe(Effect.forkChild);
+        yield* TestClock.adjust(
+          exec.input.foregroundDeadline - CodeModeExecLauncher.DETACH_BEFORE_DEADLINE_MS,
+        );
+        const outcome = yield* Fiber.join(fiber);
+        assert.strictEqual(outcome._tag === "Answered" && outcome.envelope.detached, true);
+        assert.isUndefined(outcome._tag === "Answered" ? outcome.envelope.waitingOn : "replied");
+        assert.isTrue(exec.ctx.isBackground());
+        // The item and the 6 h deadline exist before the reply.
+        assert.deepEqual(yield* Queue.takeAll(log), [
+          ["extend", exec.ctx.execId, exec.input.arrivedAt + CodeModeRunner.BACKGROUND_WALL_MS],
+          ["started", exec.ctx.execId, false],
+        ]);
+        yield* Deferred.succeed(exec.release, "late");
+        assert.deepEqual(yield* Queue.take(log), ["ended", exec.ctx.execId, "completed"]);
+      }).pipe(Effect.provide(layerWith(log)));
+    }),
   );
 
   it.effect("an input-request detach answers detached with the call it waits on", () =>
@@ -194,7 +191,7 @@ describe("CodeModeExecLauncher", () => {
           ["started", exec.ctx.execId, false],
         ]);
         yield* Deferred.succeed(exec.release, "answered");
-        assert.deepEqual(yield* Queue.take(log), ["ended", exec.ctx.execId, "completed", false]);
+        assert.deepEqual(yield* Queue.take(log), ["ended", exec.ctx.execId, "completed"]);
       }).pipe(Effect.provide(layerWith(log)));
     }),
   );
@@ -214,7 +211,7 @@ describe("CodeModeExecLauncher", () => {
         assert.deepEqual(yield* Queue.take(log), ["started", exec.ctx.execId, false]);
         yield* hub.stopThread(exec.ctx.threadId, "archive");
         assert.deepEqual(yield* Queue.take(log), ["discard", exec.ctx.execId]);
-        assert.deepEqual(yield* Queue.take(log), ["ended", exec.ctx.execId, "cancelled", false]);
+        assert.deepEqual(yield* Queue.take(log), ["ended", exec.ctx.execId, "cancelled"]);
       }).pipe(Effect.provide(layerWith(log)));
     }),
   );
@@ -245,7 +242,7 @@ describe("CodeModeExecLauncher", () => {
           yield* launcher.idle;
           assert.deepEqual(yield* Queue.clear(log), [
             ["started", exec.ctx.execId, false],
-            ["ended", exec.ctx.execId, "completed", false],
+            ["ended", exec.ctx.execId, "completed"],
           ]);
         }).pipe(Effect.provide(layer));
       }),
@@ -314,7 +311,7 @@ describe("CodeModeExecLauncher", () => {
         assert.deepEqual(yield* Queue.clear(log), [
           ["extend", exec.ctx.execId, exec.input.arrivedAt + CodeModeRunner.BACKGROUND_WALL_MS],
           ["started", exec.ctx.execId, false],
-          ["ended", exec.ctx.execId, "completed", false],
+          ["ended", exec.ctx.execId, "completed"],
         ]);
       }).pipe(Effect.provide(layerWith(log)));
     }),

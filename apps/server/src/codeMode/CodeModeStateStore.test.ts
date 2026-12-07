@@ -148,7 +148,10 @@ describe("CodeModeStateStore call journal", () => {
         .pipe(Effect.flip);
       assert.equal(error.reason, "exec_not_found");
       assert.equal((yield* blobFiles).length, 1);
-      assert.equal((yield* store.calls(other, ExecId.make("exec-9"), { limit: 10 })).rows.length, 1);
+      assert.equal(
+        (yield* store.calls(other, ExecId.make("exec-9"), { limit: 10 })).rows.length,
+        1,
+      );
     }).pipe(Effect.provide(storeLayer)),
   );
 });

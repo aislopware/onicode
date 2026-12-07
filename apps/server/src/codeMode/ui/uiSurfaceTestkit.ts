@@ -9,6 +9,8 @@ export interface SentCall {
   readonly args: unknown;
 }
 
+// The script-side OniError is a plain JS Error, as the preload defines it.
+// @effect-diagnostics-next-line extendsNativeError:off
 class TestOniError extends Error {
   readonly reason: unknown;
   constructor(fields: { readonly message?: string; readonly reason?: unknown }) {

@@ -98,6 +98,9 @@ const journalText = (rows: ReadonlyArray<ExecJournalRow>, dropped: number) => {
   return text;
 };
 
+/** A path as a JS string literal for the hint. */
+const encodeJsonString = (path: string): string => JSON.stringify(path);
+
 export class CodeModeInterpreter extends Context.Service<
   CodeModeInterpreter,
   {
@@ -204,7 +207,7 @@ const make = Effect.gen(function* () {
     const admission = spills.admit(value);
     if (admission.admitted) return { _tag: "Json", value } satisfies GateReply;
     const spilled = yield* spills.spill({ threadId: ctx.threadId, execId: ctx.execId }, value);
-    const file = JSON.stringify(spilled.path);
+    const file = encodeJsonString(spilled.path);
     return yield* oniError(
       "result_too_large",
       `${call.op} returned about ${admission.estimate} bytes; it was spilled to ${spilled.path}.`,

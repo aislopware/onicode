@@ -40,44 +40,44 @@ const antigravityRunCodeDisposition = (
  * A claimed `run_code` request, decided once from the policy. The card shows the whole script
  * and offers no thread-wide allow; agy's `allow_always` is filtered out by the adapter.
  */
-export const antigravityRunCodePermission = Effect.fn("AntigravityCodeMode.permission")(function* (
-  input: {
+export const antigravityRunCodePermission = Effect.fn("AntigravityCodeMode.permission")(
+  function* (input: {
     readonly policy: ProviderAdapterV2RuntimePolicy;
     readonly request: EffectAcpSchema.RequestPermissionRequest;
-  },
-) {
-  const decoded = yield* decodeRunCodeInput(antigravityOniMcpCall(input.request)?.args).pipe(
-    Effect.option,
-  );
-  // agy shows no deny reason; the entry returns the decode error before anything runs.
-  if (Option.isNone(decoded)) return { _tag: "Allow" } satisfies OnicodePermissionDecision;
-  switch (antigravityRunCodeDisposition(input.policy)) {
-    case "allow":
-      return { _tag: "Allow" } satisfies OnicodePermissionDecision;
-    case "deny":
-      return { _tag: "Deny" } satisfies OnicodePermissionDecision;
-    case "ask": {
-      const askedAt = yield* scriptCardAsked("antigravity");
-      return {
-        _tag: "Ask",
-        card: scriptCard({
-          script: decoded.value.code,
-          background: decoded.value.background === true,
-        }),
-        onDecision: (answer) =>
-          scriptCardAnswered(
-            "antigravity",
-            askedAt,
-            answer === "cancel"
-              ? "cancelled"
-              : isAcceptedDecision(answer)
-                ? "approved"
-                : "declined",
-          ),
-      } satisfies OnicodePermissionDecision;
+  }) {
+    const decoded = yield* decodeRunCodeInput(antigravityOniMcpCall(input.request)?.args).pipe(
+      Effect.option,
+    );
+    // agy shows no deny reason; the entry returns the decode error before anything runs.
+    if (Option.isNone(decoded)) return { _tag: "Allow" } satisfies OnicodePermissionDecision;
+    switch (antigravityRunCodeDisposition(input.policy)) {
+      case "allow":
+        return { _tag: "Allow" } satisfies OnicodePermissionDecision;
+      case "deny":
+        return { _tag: "Deny" } satisfies OnicodePermissionDecision;
+      case "ask": {
+        const askedAt = yield* scriptCardAsked("antigravity");
+        return {
+          _tag: "Ask",
+          card: scriptCard({
+            script: decoded.value.code,
+            background: decoded.value.background === true,
+          }),
+          onDecision: (answer) =>
+            scriptCardAnswered(
+              "antigravity",
+              askedAt,
+              answer === "cancel"
+                ? "cancelled"
+                : isAcceptedDecision(answer)
+                  ? "approved"
+                  : "declined",
+            ),
+        } satisfies OnicodePermissionDecision;
+      }
     }
-  }
-});
+  },
+);
 
 /** The session's appended instructions with code mode's docs index; byte-stable per build. */
 export const antigravityCodeModeSystemPrompt = (index: string) =>

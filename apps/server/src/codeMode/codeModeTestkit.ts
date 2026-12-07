@@ -27,6 +27,7 @@ import { cellReaders, type ExecContext, makeCells } from "./CodeModeContext.ts";
 import * as CodeModeDirs from "./CodeModeDirs.ts";
 import { CodeModeInterpreter } from "./CodeModeInterpreter.ts";
 import * as CodeModeRegistry from "./CodeModeRegistry.ts";
+import { layerScripted } from "./codeModeRunnerTestkit.ts";
 import { CodeModeRunner, type ExecInput, type RunOutcome } from "./CodeModeRunner.ts";
 import * as HubExecControl from "./HubExecControl.ts";
 
@@ -107,47 +108,19 @@ export interface TestGate {
 
 export type TestScript = (gate: TestGate) => Effect.Effect<unknown, OniError>;
 
-/**
- * A runner that runs each source's `TestScript` on the calling fiber, under the test clock, with
- * its calls through the real interpreter. A source with no script is a defect.
- */
+/** `layerScripted` over a table of scripts by source; a source with no script is a defect. */
 export const testRunnerLayer = (scripts: Readonly<Record<string, TestScript>>) =>
-  Layer.effect(
-    CodeModeRunner,
-    Effect.gen(function* () {
-      const interpreter = yield* CodeModeInterpreter;
-      return CodeModeRunner.of({
-        exec: Effect.fn("testRunner.exec")(function* ({ ctx, source }: ExecInput) {
-          const script = scripts[source];
-          if (script === undefined) return yield* Effect.die(`no test script for ${source}`);
-          const started = yield* Clock.currentTimeMillis;
-          let seq = 0;
-          let log = "";
-          const value = yield* script({
-            ctx,
-            call: (op, args) =>
-              Effect.suspend(() => {
-                seq += 1;
-                return interpreter.gate(ctx, { execId: ctx.execId, seq, op, args: args ?? {} });
-              }).pipe(Effect.map((reply) => reply.value)),
-            print: (line) =>
-              Effect.sync(() => {
-                log += `${line}\n`;
-              }),
-          });
-          return {
-            _tag: "Returned",
-            value,
-            log: { text: log, path: `/spills/${ctx.execId}.log`, cut: false },
-            exit: { code: 0, signal: null },
-            durationMs: (yield* Clock.currentTimeMillis) - started,
-          } satisfies RunOutcome;
-        }),
-        extendDeadline: () => Effect.void,
-        warm: Effect.void,
-      });
-    }),
-  );
+  layerScripted({
+    script:
+      ({ ctx, source }) =>
+      (call) => {
+        const script = scripts[source];
+        if (script === undefined) return Effect.die(`no test script for ${source}`);
+        const logs: Array<string> = [];
+        const print = (line: string) => Effect.sync(() => void logs.push(line));
+        return script({ ctx, call, print }).pipe(Effect.map((value) => ({ value, logs })));
+      },
+  });
 
 /** The code-mode services a provider driver's env carries, for tests that never run a script. */
 export const driverServicesLayer = Layer.mergeAll(

@@ -247,9 +247,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     ),
   ),
   oni_thread_configure: McpToolAccess.either(
-    (input) =>
-      input.modelSelection === undefined &&
-      input.toolOverrides === undefined,
+    (input) => input.modelSelection === undefined && input.toolOverrides === undefined,
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
         const {

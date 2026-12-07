@@ -124,10 +124,7 @@ describe("CodeModeInterpreter", () => {
       const unknown = failureOf(yield* call(ctx, "oni.test.nope").pipe(Effect.exit));
       assert.deepEqual([unknown.code, unknown.tool], ["not_found", "oni.test.nope"]);
       const upstream = failureOf(yield* call(ctx, "mcp.linear.list_issues").pipe(Effect.exit));
-      assert.deepEqual(
-        [upstream.code, upstream.reason],
-        ["unavailable", "upstream_unreachable"],
-      );
+      assert.deepEqual([upstream.code, upstream.reason], ["unavailable", "upstream_unreachable"]);
     }).pipe(Effect.provide(layerFor([]))),
   );
 

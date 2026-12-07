@@ -86,12 +86,11 @@ const SCRIPT_CARD_OUTCOME = {
   expired: "expired",
 } as const satisfies Record<ScriptCardAnswer, string>;
 
-const TYPECHECK_REASONS: ReadonlySet<string> = new Set(["type_error", "compile_error"]);
 const TIMEOUT_REASONS: ReadonlySet<string> = new Set(["exec_deadline"]);
 /** Outcomes a following run_code in the same turn counts as a retry of. */
 const RETRIED_OUTCOMES: ReadonlySet<FeatureMetrics.RunCodeOutcome> = new Set([
   "script_error",
-  "typecheck_error",
+  "compile_error",
   "timeout",
   "denied",
   "failed",
@@ -109,7 +108,7 @@ const runCodeOutcome = (
   if (reason === "stopped") return "cancelled";
   if (reason === "declined") return "declined";
   if (reason === "approval_required") return "approval_required";
-  if (TYPECHECK_REASONS.has(reason)) return "typecheck_error";
+  if (reason === "compile_error") return "compile_error";
   if (TIMEOUT_REASONS.has(reason)) return "timeout";
   if (error.code === "permission_denied") return "denied";
   if (error.code === "internal" && reason !== "script_threw") return "failed";

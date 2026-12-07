@@ -57,7 +57,9 @@ const run = Effect.fn("test.runBun")(function* (
   const runner = yield* CodeModeRunner.makeProcessRunner({
     bun: { executable: Effect.succeed(bunPath) },
   });
-  const cwd = options.cwd ?? (yield* fs.makeTempDirectoryScoped({ prefix: "oni-bun-run-" }));
+  const cwd =
+    options.cwd ??
+    (yield* fs.makeTempDirectoryScoped({ prefix: "oni-bun-run-" }).pipe(Effect.orDie));
   const now = yield* Clock.currentTimeMillis;
   return yield* runner
     .run({
@@ -78,8 +80,8 @@ const failure = <A, R>(effect: Effect.Effect<A, OniError, R>) =>
     Effect.map((error) => ({ ...error, data: error.data as Readonly<Record<string, unknown>> })),
   );
 
-it.layer(layer)("CodeModeRunner with real Bun", (it) => {
-  it.live("answers calls over IPC with JSON and with bytes", () =>
+it.layer(layer, { excludeTestServices: true })("CodeModeRunner with real Bun", (it) => {
+  it.effect("answers calls over IPC with JSON and with bytes", () =>
     Effect.gen(function* () {
       const outcome = yield* run(
         `
@@ -105,7 +107,7 @@ it.layer(layer)("CodeModeRunner with real Bun", (it) => {
     }),
   );
 
-  it.live("an aborted call interrupts its gate fiber", () =>
+  it.effect("an aborted call interrupts its gate fiber", () =>
     Effect.gen(function* () {
       const started = yield* Deferred.make<void>();
       const interrupted = yield* Deferred.make<void>();
@@ -132,14 +134,14 @@ it.layer(layer)("CodeModeRunner with real Bun", (it) => {
     }),
   );
 
-  it.live("returns a top-level return or the trailing expression", () =>
+  it.effect("returns a top-level return or the trailing expression", () =>
     Effect.gen(function* () {
       assert.strictEqual((yield* run("if (true) return 5;\n1")).value, 5);
       assert.deepEqual((yield* run("const n: number = 1;\n({ n: n + 1 })")).value, { n: 2 });
     }),
   );
 
-  it.live("runs in the checkout, importing its own files", () =>
+  it.effect("runs in the checkout, importing its own files", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -157,7 +159,7 @@ it.layer(layer)("CodeModeRunner with real Bun", (it) => {
     }),
   );
 
-  it.live("sees the environment it is given, with colour off", () =>
+  it.effect("sees the environment it is given, with colour off", () =>
     Effect.gen(function* () {
       const env = {
         ...childProcessEnv({ ...process.env, ONICODE_AUTH_TOKEN: "secret" }),
@@ -171,7 +173,7 @@ it.layer(layer)("CodeModeRunner with real Bun", (it) => {
     }),
   );
 
-  it.live("a throw is script_threw at the script's line, its stack in script.ts", () =>
+  it.effect("a throw is script_threw at the script's line, its stack in script.ts", () =>
     Effect.gen(function* () {
       const error = yield* failure(
         run(
@@ -186,7 +188,7 @@ it.layer(layer)("CodeModeRunner with real Bun", (it) => {
     }),
   );
 
-  it.live("an OniError from a call keeps its fields", () =>
+  it.effect("an OniError from a call keeps its fields", () =>
     Effect.gen(function* () {
       const error = yield* failure(
         run("await mcp.t.missing();", {
@@ -198,7 +200,7 @@ it.layer(layer)("CodeModeRunner with real Bun", (it) => {
     }),
   );
 
-  it.live("a syntax error is compile_error, before Bun starts", () =>
+  it.effect("a syntax error is compile_error, before Bun starts", () =>
     Effect.gen(function* () {
       const error = yield* failure(run("const ok = 1;\nconst x = ;"));
       assert.include(error, { code: "invalid_arguments", reason: "compile_error" });
@@ -206,7 +208,7 @@ it.layer(layer)("CodeModeRunner with real Bun", (it) => {
     }),
   );
 
-  it.live("process.exit(3) is worker_crashed with the exit code; exit(0) returns nothing", () =>
+  it.effect("process.exit(3) is worker_crashed with the exit code; exit(0) returns nothing", () =>
     Effect.gen(function* () {
       const error = yield* failure(run('console.log("bye");\nprocess.exit(3);'));
       assert.strictEqual(error.reason, "worker_crashed");
@@ -217,14 +219,14 @@ it.layer(layer)("CodeModeRunner with real Bun", (it) => {
     }),
   );
 
-  it.live("a promise nothing will settle is a deadlock, not a hang", () =>
+  it.effect("a promise nothing will settle is a deadlock, not a hang", () =>
     Effect.gen(function* () {
       const error = yield* failure(run("await new Promise(() => {});"));
       assert.include(error, { code: "unavailable", reason: "deadlock" });
     }),
   );
 
-  it.live("the deadline ends the run with exec_deadline", () =>
+  it.effect("the deadline ends the run with exec_deadline", () =>
     Effect.gen(function* () {
       const error = yield* failure(
         run("await new Promise((resolve) => setTimeout(resolve, 60_000));", {
@@ -235,7 +237,7 @@ it.layer(layer)("CodeModeRunner with real Bun", (it) => {
     }),
   );
 
-  it.live("Stop ends what the script started, too", () =>
+  it.effect("Stop ends what the script started, too", () =>
     Effect.gen(function* () {
       const connected = yield* Deferred.make<void>();
       const closed = yield* Deferred.make<void>();
@@ -264,7 +266,7 @@ it.layer(layer)("CodeModeRunner with real Bun", (it) => {
     }),
   );
 
-  it.live("a long log is cut to head and tail, and the whole is in the spill file", () =>
+  it.effect("a long log is cut to head and tail, and the whole is in the spill file", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const outcome = yield* run(`
@@ -289,7 +291,7 @@ it.layer(layer)("CodeModeRunner with real Bun", (it) => {
     }),
   );
 
-  it.live("each surface's handles reach the gate", () =>
+  it.effect("each surface's handles reach the gate", () =>
     Effect.gen(function* () {
       const ops: Array<string> = [];
       yield* run(
@@ -310,7 +312,7 @@ it.layer(layer)("CodeModeRunner with real Bun", (it) => {
     }),
   );
 
-  it.live("installs a missing package from the registry it is pointed at", () =>
+  it.effect("installs a missing package from the registry it is pointed at", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;

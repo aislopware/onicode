@@ -4,7 +4,13 @@ import { childProcessEnv, shouldExcludeChildProcessEnvKey } from "./childProcess
 
 describe("childProcessEnv", () => {
   it("drops Onicode, Vite and multiplexer keys in any case, as Windows keys can be", () => {
-    for (const key of ["ONICODE_PORT", "onicode_home", "Vite_Dev_Server_Url", "TMUX", "tmux_pane"]) {
+    for (const key of [
+      "ONICODE_PORT",
+      "onicode_home",
+      "Vite_Dev_Server_Url",
+      "TMUX",
+      "tmux_pane",
+    ]) {
       expect(shouldExcludeChildProcessEnvKey(key), key).toBe(true);
     }
     for (const key of ["PATH", "Path", "HOME", "ONICODEX", "TMUXINATOR_CONFIG", "PORTAL"]) {

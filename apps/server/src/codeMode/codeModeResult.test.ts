@@ -17,7 +17,7 @@ const execId = ExecId.make("exec-result");
 
 const layer = Layer.mergeAll(
   CodeModeSpills.layer,
-  Layer.mock(CodeModeMedia.CodeModeMedia)({}),
+  Layer.mock(CodeModeMedia.CodeModeMedia)({ attachedPath: () => "" }),
 ).pipe(
   Layer.provideMerge(
     ServerConfig.layerTest(process.cwd(), { prefix: "code-mode-result" }).pipe(

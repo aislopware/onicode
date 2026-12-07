@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import { McpClientError, McpSchema } from "effect/ai";
 
 import { McpSignInNotices } from "../../mcp/McpSignInNotices.ts";
@@ -554,13 +555,13 @@ const listingLayer = (
                 return Effect.succeed(current.tools);
               }
               const listed = servers[server]!;
-              if (listed instanceof McpClientError.McpClientError) return Effect.fail(listed);
+              if (Schema.is(McpClientError.McpClientError)(listed)) return Effect.fail(listed);
               const listing = { tools: [...listed], resources: false };
               listings.set(server, listing);
               return Effect.succeed(listing.tools);
             }),
         }),
-        Layer.mock(CodeModeMedia)({}),
+        Layer.mock(CodeModeMedia)({ attachedPath: () => "" }),
       ),
     ),
   );

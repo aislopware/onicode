@@ -106,7 +106,7 @@ const distribution = <const A extends Readonly<Record<string, Domain>>>(
 const RUN_CODE_OUTCOMES = [
   "ok",
   "script_error",
-  "typecheck_error",
+  "compile_error",
   "timeout",
   "denied",
   "declined",
@@ -153,6 +153,32 @@ export const codeModeRetries = counter(
   "code_mode.retry",
   "run_code calls that followed a failed run_code in the same turn.",
   { provider: PROVIDER_KINDS, previous: RUN_CODE_OUTCOMES },
+);
+
+export const codeModeRunnerSpawn = distribution(
+  "code_mode.runner.spawn",
+  "millisecond",
+  "Time from spawning a script's Bun process to its first message.",
+  {},
+);
+
+export const codeModeRunnerExit = counter(
+  "code_mode.runner.exit",
+  "Script processes by how they exited.",
+  { kind: ["done", "exit0", "exit_nonzero", "signal", "killed"] },
+);
+
+export const codeModeRunnerInstall = counter(
+  "code_mode.runner.install",
+  "Installs of the Bun runtime scripts run in.",
+  { outcome: ["ok", "failed", "unsupported"] },
+);
+
+export const codeModeRunnerInstallMs = distribution(
+  "code_mode.runner.install_ms",
+  "millisecond",
+  "Time a successful Bun runtime install took.",
+  {},
 );
 
 const APPROVAL_KINDS = ["script"] as const;

@@ -110,9 +110,7 @@ const scriptText = (
   const log = recordOf(data.log);
   const logText = log.text;
   const { stack } = data;
-  const rest = Object.fromEntries(
-    Object.entries(data).filter(([key]) => !SHOWN_IN_TEXT.has(key)),
-  );
+  const rest = Object.fromEntries(Object.entries(data).filter(([key]) => !SHOWN_IN_TEXT.has(key)));
   const parts = [`[${failedStatus(error)} · ${seconds(result.durationMs ?? 0)}]`];
   if (typeof logText === "string" && logText.length > 0) {
     parts.push(withoutTrailingNewline(logText));
@@ -171,14 +169,12 @@ export const buildRunCodeResult = Effect.fn("CodeMode.buildResult")(function* (i
 
   const ran = input.result._tag === "Returned" || input.result.durationMs !== undefined;
   const script = ran ? scriptText(input.result) : undefined;
-  const failure = input.result._tag === "Failed" ? (script?.error ?? input.result.error) : undefined;
+  const failure =
+    input.result._tag === "Failed" ? (script?.error ?? input.result.error) : undefined;
   let text = script?.text;
   // The runner already cuts a long log to its head and tail.
   let cut = script?.cut ?? false;
-  if (
-    text !== undefined &&
-    (text.length > RESULT_TEXT_CHARS || byteLength(text) > maxBytes)
-  ) {
+  if (text !== undefined && (text.length > RESULT_TEXT_CHARS || byteLength(text) > maxBytes)) {
     const fullPath = yield* spills
       .writeText({ threadId: input.threadId, execId: input.execId }, text)
       .pipe(Effect.option);

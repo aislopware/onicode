@@ -358,32 +358,35 @@ const makeLogSink = (path: string) =>
 
 type LogSink = Effect.Success<ReturnType<typeof makeLogSink>>;
 
+const JsonUnknown = Schema.fromJsonString(Schema.Unknown);
+const decodeJson = Schema.decodeUnknownEffect(JsonUnknown);
+const decodeJsonOption = Schema.decodeUnknownOption(JsonUnknown);
+
 /** Kills Bun and everything it started: its process group on POSIX, its tree on Windows. */
-const killTree = (pid: number | undefined) =>
-  Effect.gen(function* () {
-    if (pid === undefined) return;
-    const platform = yield* HostProcess.Platform;
-    if (platform !== "win32") {
-      yield* Effect.sync(() => {
-        try {
-          process.kill(-pid, "SIGKILL");
-        } catch {
-          // The group is already gone.
-        }
-      });
-      return;
-    }
-    const env = yield* HostProcess.Environment;
-    yield* Effect.callback<void>((resume) => {
-      const killer = NodeChildProcess.spawn(
-        windowsSystem32Path(env, "taskkill.exe"),
-        ["/PID", String(pid), "/T", "/F"],
-        { stdio: "ignore", windowsHide: true },
-      );
-      killer.once("error", () => resume(Effect.void));
-      killer.once("exit", () => resume(Effect.void));
+const killTree = Effect.fn("CodeModeRunner.killTree")(function* (pid: number | undefined) {
+  if (pid === undefined) return;
+  const platform = yield* HostProcess.Platform;
+  if (platform !== "win32") {
+    yield* Effect.sync(() => {
+      try {
+        process.kill(-pid, "SIGKILL");
+      } catch {
+        // The group is already gone.
+      }
     });
+    return;
+  }
+  const env = yield* HostProcess.Environment;
+  yield* Effect.callback<void>((resume) => {
+    const killer = NodeChildProcess.spawn(
+      windowsSystem32Path(env, "taskkill.exe"),
+      ["/PID", String(pid), "/T", "/F"],
+      { stdio: "ignore", windowsHide: true },
+    );
+    killer.once("error", () => resume(Effect.void));
+    killer.once("exit", () => resume(Effect.void));
   });
+});
 
 interface Child {
   readonly pid: number | undefined;
@@ -451,21 +454,14 @@ const spawnBun = Effect.fn("CodeModeRunner.spawn")(function* (input: {
         };
         return { pid: child.pid, events, exited, closed, disconnected, send } satisfies Child;
       },
-      catch: (cause) => cause,
+      catch: (cause) =>
+        oniError("unavailable", "Code mode's Bun runtime could not start.", {
+          reason: "runtime_unavailable",
+          tool: "run_code",
+          data: { detail: String(cause) },
+        }),
     }).pipe(
-      Effect.catch((cause) =>
-        Effect.logError("code mode could not start Bun", { cause }).pipe(
-          Effect.andThen(
-            Effect.fail(
-              oniError("unavailable", "Code mode's Bun runtime could not start.", {
-                reason: "runtime_unavailable",
-                tool: "run_code",
-                data: { detail: String(cause) },
-              }),
-            ),
-          ),
-        ),
-      ),
+      Effect.tapError((error) => Effect.logError("code mode could not start Bun", { error })),
     ),
     (child) =>
       Effect.gen(function* () {
@@ -548,13 +544,15 @@ export const makeProcessRunner = Effect.fn("CodeModeRunner.make")(function* (
   const ensureRuntime = Effect.suspend(() =>
     runtimeReady
       ? Effect.succeed(runtimeDir)
-      : runtimeLock.withPermit(
-          Effect.suspend(() =>
-            runtimeReady
-              ? Effect.void
-              : writeRuntime.pipe(Effect.tap(() => Effect.sync(() => (runtimeReady = true)))),
-          ),
-        ).pipe(Effect.as(runtimeDir)),
+      : runtimeLock
+          .withPermit(
+            Effect.suspend(() =>
+              runtimeReady
+                ? Effect.void
+                : writeRuntime.pipe(Effect.tap(() => Effect.sync(() => (runtimeReady = true)))),
+            ),
+          )
+          .pipe(Effect.as(runtimeDir)),
   );
 
   const run = Effect.fn("CodeModeRunner.run")(function* (input: RunInput) {
@@ -595,14 +593,16 @@ export const makeProcessRunner = Effect.fn("CodeModeRunner.make")(function* (
       const calls = yield* FiberMap.make<number>().pipe(Scope.provide(scope));
       const failWith = (error: OniError, used: number) =>
         Effect.fail(withLog(error, log.view(logBudget(used), entry.line1Offset)));
-      const recordExit = (kind: ExitKind, exit: ExitInfo) =>
-        Effect.gen(function* () {
-          yield* FeatureMetrics.count(FeatureMetrics.codeModeRunnerExit, { kind });
-          yield* Effect.annotateCurrentSpan({
-            "code_mode.exit_code": exit.code ?? -1,
-            "code_mode.signal": exit.signal ?? "none",
-          });
+      const recordExit = Effect.fn("CodeModeRunner.recordExit")(function* (
+        kind: ExitKind,
+        exit: ExitInfo,
+      ) {
+        yield* FeatureMetrics.count(FeatureMetrics.codeModeRunnerExit, { kind });
+        yield* Effect.annotateCurrentSpan({
+          "code_mode.exit_code": exit.code ?? -1,
+          "code_mode.signal": exit.signal ?? "none",
         });
+      });
       /** Waits for Bun to exit after `done`, killing it after the grace, and for its output. */
       const settled = Effect.gen(function* () {
         const exit = yield* Deferred.await(child.exited).pipe(Effect.timeoutOption(STOP_GRACE));
@@ -643,14 +643,14 @@ export const makeProcessRunner = Effect.fn("CodeModeRunner.make")(function* (
         const value =
           message.json === undefined
             ? undefined
-            : yield* Effect.try({
-                try: () => JSON.parse(message.json ?? "null") as unknown,
-                catch: () =>
+            : yield* decodeJson(message.json).pipe(
+                Effect.mapError(() =>
                   oniError("internal", "The script's result could not be read.", {
                     reason: "worker_crashed",
                     tool: "run_code",
                   }),
-              });
+                ),
+              );
         return {
           _tag: "Returned",
           value,
@@ -696,12 +696,8 @@ export const makeProcessRunner = Effect.fn("CodeModeRunner.make")(function* (
           const message = event.message;
           switch (message.t) {
             case "call": {
-              let args: unknown = null;
-              try {
-                args = JSON.parse(message.args);
-              } catch {
-                // The preload sends JSON; anything else becomes null and fails the op's decode.
-              }
+              // The preload sends JSON; anything else becomes null and fails the op's decode.
+              const args = Option.getOrNull(decodeJsonOption(message.args));
               yield* input
                 .gate({ execId: input.execId, seq: message.seq, op: message.op, args })
                 .pipe(

@@ -125,7 +125,12 @@ export const scriptEntry = (source: string): ScriptEntry | OniError => {
           one = one.slice(0, from) + " ".repeat(to - from) + one.slice(to);
         }
       }
-      hoisted.push(`${one.replace(/\s*\n\s*/g, " ").trim().replace(/;$/, "")};`);
+      hoisted.push(
+        `${one
+          .replace(/\s*\n\s*/g, " ")
+          .trim()
+          .replace(/;$/, "")};`,
+      );
       blankSpan(statement);
       return;
     }

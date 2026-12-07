@@ -100,23 +100,24 @@ export const layerScripted = (options: ScriptedRunnerOptions) =>
           .script(input)(gate, input)
           .pipe(
             Effect.tap((result) => Effect.sync(() => lines.push(...(result?.logs ?? [])))),
-            Effect.catch((error) => Effect.fail(withLog(error, logOf(0)))),
+            Effect.mapError((error) => withLog(error, logOf(0))),
             Effect.flatMap((result) => {
               const exit = result?.exit ?? { code: 0, signal: null };
               if (exit.code !== 0) {
-                const tail = lines.map((line) => `${line}\n`).join("").slice(-2_000);
+                const tail = lines
+                  .map((line) => `${line}\n`)
+                  .join("")
+                  .slice(-2_000);
                 return Effect.fail(withLog(exitFailure(exit, tail), logOf(0)));
               }
               return Clock.currentTimeMillis.pipe(
-                Effect.map(
-                  (ended): RunOutcome => ({
-                    _tag: "Returned",
-                    value: result?.value,
-                    log: logOf(JSON.stringify(result?.value ?? null).length),
-                    exit,
-                    durationMs: ended - started,
-                  }),
-                ),
+                Effect.map((ended): RunOutcome => ({
+                  _tag: "Returned",
+                  value: result?.value,
+                  log: logOf(JSON.stringify(result?.value ?? null).length),
+                  exit,
+                  durationMs: ended - started,
+                })),
               );
             }),
             Effect.onInterrupt(() => stop("interrupted")),
@@ -129,7 +130,7 @@ export const layerScripted = (options: ScriptedRunnerOptions) =>
             yield* Effect.sleep(cell.endAt - now);
           }
           yield* stop("deadline");
-          return yield* Effect.fail(withLog(deadlineError(), logOf(0)));
+          return yield* withLog(deadlineError(), logOf(0));
         });
 
         return yield* Effect.raceFirst(script, deadline).pipe(
@@ -139,11 +140,13 @@ export const layerScripted = (options: ScriptedRunnerOptions) =>
 
       return CodeModeRunner.of({
         exec,
-        extendDeadline: (execId, endAt) =>
-          Effect.sync(() => {
-            const cell = deadlines.get(execId);
-            if (cell !== undefined) cell.endAt = endAt;
-          }),
+        extendDeadline: Effect.fn("CodeModeRunner.extendDeadline")(function* (
+          execId: ExecId,
+          endAt: number,
+        ) {
+          const cell = deadlines.get(execId);
+          if (cell !== undefined) cell.endAt = endAt;
+        }),
         warm: Effect.sync(() => options.onWarm?.()),
       });
     }),

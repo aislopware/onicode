@@ -167,30 +167,28 @@ describe("CodeModeDocs", () => {
     }
   });
 
-  it.effect(
-    "writes the files read-only once per build and removes older builds",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const config = yield* ServerConfig.ServerConfig;
-        const docs = yield* CodeModeDocs.CodeModeDocs;
-        // An older build's tree, as earlier releases left it, and a crashed write's staging.
-        const oldBuild = `${config.stateDir}/code-mode-docs/0000000000000000`;
-        const oldStaging = `${config.stateDir}/code-mode-docs/1111111111111111.staging-1`;
-        for (const dir of [oldBuild, oldStaging]) {
-          yield* fs.makeDirectory(dir, { recursive: true });
-          yield* fs.writeFileString(`${dir}/core.d.ts`, "");
-          yield* fs.chmod(`${dir}/core.d.ts`, 0o444);
-        }
-        yield* fs.chmod(oldBuild, 0o555);
-        const first = yield* docs.ensure();
-        assert.isFalse(yield* fs.exists(oldBuild));
-        assert.isFalse(yield* fs.exists(oldStaging));
-        const again = yield* docs.ensure();
-        assert.strictEqual(first.dir, again.dir);
-        const stat = yield* fs.stat(`${first.dir}/core.d.ts`);
-        assert.strictEqual(stat.mode & 0o777, 0o444);
-        assert.isTrue(yield* fs.exists(`${first.dir}/index.d.ts`));
-      }).pipe(Effect.scoped, Effect.provide(layer)),
+  it.effect("writes the files read-only once per build and removes older builds", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const config = yield* ServerConfig.ServerConfig;
+      const docs = yield* CodeModeDocs.CodeModeDocs;
+      // An older build's tree, as earlier releases left it, and a crashed write's staging.
+      const oldBuild = `${config.stateDir}/code-mode-docs/0000000000000000`;
+      const oldStaging = `${config.stateDir}/code-mode-docs/1111111111111111.staging-1`;
+      for (const dir of [oldBuild, oldStaging]) {
+        yield* fs.makeDirectory(dir, { recursive: true });
+        yield* fs.writeFileString(`${dir}/core.d.ts`, "");
+        yield* fs.chmod(`${dir}/core.d.ts`, 0o444);
+      }
+      yield* fs.chmod(oldBuild, 0o555);
+      const first = yield* docs.ensure();
+      assert.isFalse(yield* fs.exists(oldBuild));
+      assert.isFalse(yield* fs.exists(oldStaging));
+      const again = yield* docs.ensure();
+      assert.strictEqual(first.dir, again.dir);
+      const stat = yield* fs.stat(`${first.dir}/core.d.ts`);
+      assert.strictEqual(stat.mode & 0o777, 0o444);
+      assert.isTrue(yield* fs.exists(`${first.dir}/index.d.ts`));
+    }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 });

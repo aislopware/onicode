@@ -112,17 +112,15 @@ const make = Effect.gen(function* () {
   /** LRU by mtime: the oldest spills go first, each overwritten in place by its tombstone. */
   const enforceQuota = Effect.fnUntraced(function* (dir: string) {
     const names = yield* fs.readDirectory(dir);
-    const files = yield* Effect.forEach(
-      names,
-      (name) =>
-        fs.stat(path.join(dir, name)).pipe(
-          Effect.map((info) => ({
-            name,
-            size: Number(info.size),
-            mtime: Option.match(info.mtime, { onNone: () => 0, onSome: (date) => date.getTime() }),
-          })),
-          Effect.orElseSucceed(() => undefined),
-        ),
+    const files = yield* Effect.forEach(names, (name) =>
+      fs.stat(path.join(dir, name)).pipe(
+        Effect.map((info) => ({
+          name,
+          size: Number(info.size),
+          mtime: Option.match(info.mtime, { onNone: () => 0, onSome: (date) => date.getTime() }),
+        })),
+        Effect.orElseSucceed(() => undefined),
+      ),
     );
     const present = files.filter((file) => file !== undefined);
     let total = present.reduce((sum, file) => sum + file.size, 0);
@@ -159,17 +157,17 @@ const make = Effect.gen(function* () {
     Effect.mapError((error) => (isOniError(error) ? error : writeFailed(error))),
   );
 
-  const writeText = Effect.fn("CodeModeSpills.writeText")(
-    function* (owner: SpillOwner, text: string) {
-      const dir = dirOf(owner.threadId);
-      const file = path.join(dir, `${nextBase(owner)}.txt`);
-      yield* fs.makeDirectory(dir, { recursive: true });
-      yield* fs.writeFileString(file, text);
-      yield* enforceQuota(dir);
-      return file;
-    },
-    Effect.mapError(writeFailed),
-  );
+  const writeText = Effect.fn("CodeModeSpills.writeText")(function* (
+    owner: SpillOwner,
+    text: string,
+  ) {
+    const dir = dirOf(owner.threadId);
+    const file = path.join(dir, `${nextBase(owner)}.txt`);
+    yield* fs.makeDirectory(dir, { recursive: true });
+    yield* fs.writeFileString(file, text);
+    yield* enforceQuota(dir);
+    return file;
+  }, Effect.mapError(writeFailed));
 
   return CodeModeSpills.of({
     admit: admitReply,
