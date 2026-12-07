@@ -33,6 +33,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -53,11 +54,11 @@ import { advertisedJsonSchema } from "../../apps/server/src/mcp/advertisedJsonSc
 import { buildDocFiles, buildIndex } from "../../apps/server/src/codeMode/CodeModeDocs.ts";
 import { CODE_MODE_OP_CATALOGUE } from "../../apps/server/src/codeMode/codeModeCatalogue.ts";
 import { CODE_MODE_OP_ROWS } from "../../apps/server/src/codeMode/codeModeOps.ts";
-import { typingsRead } from "./docsShell.ts";
 import {
   makeMachine,
   type Machine,
   type RunCodeReply,
+  runCodeEnvelopeOf,
   runCodeReplyFor,
   runCodeTextOf,
   type ScriptHost,
@@ -441,8 +442,12 @@ export const McpToolUseCase = Schema.Struct({
   privacy: Schema.optional(Schema.Literals(["commit-safe", "private"])),
   setup: Schema.Struct({
     role: Schema.Literals(["top", "delegated-child", "native-subagent"]),
-    /** Runs only on this harness, for cases whose right answer depends on it. */
-    harness: Schema.optional(Schema.Literals(["claude", "codex"])),
+    /**
+     * Runs only on this harness, for cases whose right answer depends on it. `claude` cases also
+     * run on agy, which reaches Onicode as Claude does; `claude-code` ones need Claude Code's own
+     * tools, such as its native subagents.
+     */
+    harness: Schema.optional(Schema.Literals(["claude", "claude-code", "codex"])),
     /** The Linked environments beta is on, so Onicode lists its link tools. */
     linkedEnvironments: Schema.optional(Schema.Boolean),
     /**
@@ -653,12 +658,6 @@ const enabledWhen = (predicate: () => boolean) =>
 const codeModeDocs = buildDocFiles();
 const CODE_MODE_DOCS_ROOT = "/home/user/.onicode/userdata/code-mode-docs";
 const CODE_MODE_DOCS_DIR = `${CODE_MODE_DOCS_ROOT}/${codeModeDocs.buildHash}`;
-const TYPINGS_BY_PATH = Object.fromEntries(
-  Object.entries(codeModeDocs.files).map(([name, text]) => [
-    `${codeModeDocs.buildHash}/${name}`,
-    text,
-  ]),
-);
 const runCodeTool: ApiTool = {
   name: `${ONICODE_PREFIX}${Contracts.RUN_CODE_TOOL_NAME}`,
   description: buildIndex(CODE_MODE_DOCS_DIR, codeModeDocs.files),
@@ -1226,6 +1225,8 @@ export type Sample = {
   shellCost: number;
   /** Onicode tools run_code scripts called, until the runner records them. */
   readonly scriptCalls: Array<Call>;
+  /** The scripts `oni.exec.stop` stopped, by exec id. */
+  readonly stoppedExecs: Set<string>;
   /** The checkout and real Bun that run_code scripts run in, once `withMachine` builds them. */
   machine?: Machine;
   /** Onicode's run_code replies by call id: `runCodeEnvelopeOf` reads their envelopes. */
@@ -1291,6 +1292,7 @@ export const makeSample = (testCase: McpToolUseCase, base: Base): Sample => {
     browserDriver: { url: undefined, noted: false, saved: [] },
     shellCost: 0,
     scriptCalls: [],
+    stoppedExecs: new Set(),
     runCodeReplies: new Map(),
   };
 };
@@ -2141,6 +2143,20 @@ export const oniDefault = (
         title: null,
         loading: false,
       };
+    // No saved instructions, and the user approves a proposal on its card.
+    case "oni_instructions_read":
+      return {
+        environment: { text: "", updatedAt: null, bytes: 0 },
+        warnBytes: Contracts.INSTRUCTIONS_WARN_BYTES,
+      };
+    case "oni_instructions_propose": {
+      const bytes = new TextEncoder().encode(valueText(input.text ?? "")).byteLength;
+      return {
+        status: "approved",
+        bytes,
+        oversized: bytes > Contracts.INSTRUCTIONS_WARN_BYTES,
+      };
+    }
     default:
       return { ok: true };
   }
@@ -2449,19 +2465,27 @@ const cliShellConfigDir = () => {
   return shellConfigDir;
 };
 
+/** Records a call's output in the simulator's history, so later output agrees with it. */
+const remember = (sample: Sample, call: Omit<ShellEntry, "output">, text: string) => {
+  const output = call.tool === "Bash" && text === "" ? "(Bash completed with no output)" : text;
+  const entry = { ...call, output };
+  sample.shell.push(entry);
+  for (const url of createdPullRequests(entry)) sample.linked.add(url);
+  sample.openedPullRequest ??= branchPullRequestCreatedBy(
+    entry,
+    sample.testCase.setup.world?.branch,
+  );
+  return output;
+};
+
 /** Output for a shell, file, or web tool: canned output, else the shell simulator. */
-const simulate = Effect.fn("evaluateMcpToolUse.simulate")(function* (
+const simulated = Effect.fn("evaluateMcpToolUse.simulated")(function* (
   sample: Sample,
   config: Config,
   call: Omit<ShellEntry, "output">,
 ) {
   const command = call.tool === "Bash" && isRecord(call.input) ? call.input.command : undefined;
   let output = typeof command === "string" ? cannedOutput(sample, command) : undefined;
-  if (output === undefined && typeof command === "string" && sample.testCase.setup.codeMode) {
-    const read = typingsRead(command, CODE_MODE_DOCS_ROOT, TYPINGS_BY_PATH);
-    if (read !== undefined)
-      output = read.exitCode === 0 ? read.output : `Exit code ${read.exitCode}\n${read.output}`;
-  }
   if (output === undefined && config.runner !== "api") {
     const body = shellRequest(sample, call, config.shellModel);
     const response = yield* Effect.promise(() => claudeCliShellModel(body, cliShellConfigDir()));
@@ -2477,15 +2501,69 @@ const simulate = Effect.fn("evaluateMcpToolUse.simulate")(function* (
     addUsage(sample.shellUsage, response.usage);
     output = shellOutput(response.content);
   }
-  if (call.tool === "Bash" && output === "") output = "(Bash completed with no output)";
-  const entry = { ...call, output };
-  sample.shell.push(entry);
-  for (const url of createdPullRequests(entry)) sample.linked.add(url);
-  sample.openedPullRequest ??= branchPullRequestCreatedBy(
-    entry,
-    sample.testCase.setup.world?.branch,
+  return remember(sample, call, output);
+});
+
+/** A simulated command's output as a shim prints it: its stdout and exit code. */
+const shimReply = (output: string) => {
+  const exited = /^Exit code (\d+)\n?/.exec(output);
+  return {
+    stdout: (exited ? output.slice(exited[0].length) : output).replace(
+      /^\(Bash completed with no output\)$/,
+      "",
+    ),
+    code: exited ? Number(exited[1]) : 0,
+  };
+};
+
+/** A case that grades files, so an edit counts whichever tool made it. */
+const gradesFiles = ({ expect }: McpToolUseCase) =>
+  expect.fileMust !== undefined || expect.fileMustNot !== undefined;
+
+/**
+ * Whether an agent shell command runs for real on the sample's machine: every command of a case
+ * that grades files, and any command over run_code's typings, which the machine holds. The
+ * machine's shims still send git, forges, devices and the like to the simulator.
+ */
+export const runsForReal = (sample: Sample, command: string) =>
+  sample.machine !== undefined &&
+  (gradesFiles(sample.testCase) ||
+    (sample.testCase.setup.codeMode === true && command.includes(CODE_MODE_DOCS_ROOT)));
+
+/** Whether a file the machine lacks is missing, rather than one the simulator makes up. */
+export const readsOnlyRealFiles = (sample: Sample, path: string) =>
+  sample.machine !== undefined &&
+  (gradesFiles(sample.testCase) || path.startsWith(`${CODE_MODE_DOCS_ROOT}/`));
+
+/** Output for the agent's shell, file, or web tool: real on the machine, else simulated. */
+const simulate = Effect.fn("evaluateMcpToolUse.simulate")(function* (
+  sample: Sample,
+  config: Config,
+  call: Omit<ShellEntry, "output">,
+) {
+  const command = call.tool === "Bash" && isRecord(call.input) ? call.input.command : undefined;
+  const { machine } = sample;
+  if (
+    machine === undefined ||
+    typeof command !== "string" ||
+    cannedOutput(sample, command) !== undefined ||
+    !runsForReal(sample, command)
+  ) {
+    return yield* simulated(sample, config, call);
+  }
+  const context = yield* Effect.context<HttpClient.HttpClient>();
+  const ran = yield* machine.shell(command, (forwarded) =>
+    simulated(sample, config, { tool: "Bash", input: { command: forwarded } }).pipe(
+      Effect.map(shimReply),
+      Effect.provideContext(context),
+      Effect.orDie,
+    ),
   );
-  return output;
+  return remember(
+    sample,
+    call,
+    ran.exitCode === 0 ? ran.output : `Exit code ${ran.exitCode}\n${ran.output}`,
+  );
 });
 
 const numbered = (text: string) =>
@@ -2497,7 +2575,8 @@ const numbered = (text: string) =>
 /**
  * On the API runner, Read, Write and Edit of a file inside the sample's machine run on its real
  * files, as the CLI runners' own tools do, so scripts and file tools see one checkout. Undefined
- * leaves the call to the simulator: no machine, a path outside it, or a Read of a missing file.
+ * leaves the call to the simulator: no machine, a path outside it, or a Read of a missing file
+ * the world may only describe.
  */
 const machineFileTool = (
   sample: Sample,
@@ -2512,7 +2591,11 @@ const machineFileTool = (
   const target = NodePath.resolve(machine.cwd, machine.toMachine(path));
   if (!machine.contains(target)) return undefined;
   const exists = NodeFS.existsSync(target) && NodeFS.statSync(target).isFile();
-  if (name === "Read" && !exists) return undefined;
+  if (name === "Read" && !exists) {
+    return readsOnlyRealFiles(sample, machine.fromMachine(target))
+      ? "<tool_use_error>File does not exist.</tool_use_error>"
+      : undefined;
+  }
   let output: string;
   if (name === "Read") {
     output = numbered(machine.fromMachine(NodeFS.readFileSync(target, "utf8")));
@@ -3335,6 +3418,90 @@ const withheldOp = (sample: Sample, meta: { readonly op: string; readonly server
   return meta.op.startsWith("device.") && world?.deviceAgentAccess === false;
 };
 
+const NO_EXEC = "exec-none";
+/**
+ * The scripts this thread started, by exec id, from every run_code envelope it has seen: the
+ * prior turns' and this sample's. A plain returned value names no exec of its own.
+ */
+const threadExecs = (sample: Sample) => {
+  const prior = (sample.testCase.setup.priorTurns ?? [])
+    .flatMap((turn) => turn.toolCalls ?? [])
+    .filter((call) => call.tool === Contracts.RUN_CODE_TOOL_NAME)
+    .map((call) =>
+      runCodeEnvelopeOf(runCodeReplyFor(sample.priorResults.get(call) ?? call.result, NO_EXEC)),
+    );
+  const envelopes = [...prior, ...[...sample.runCodeReplies.values()].map(runCodeEnvelopeOf)];
+  return new Map(
+    envelopes.flatMap((envelope) =>
+      envelope === undefined || envelope.execId === NO_EXEC ? [] : [[envelope.execId, envelope]],
+    ),
+  );
+};
+
+/**
+ * `oni.exec.*` as HubExecControl answers it for this thread's scripts: a detached script waiting
+ * on the user is `waiting`, one still running in the background `running`. A wait returns at once,
+ * as one that timed out does.
+ */
+const execOp = (sample: Sample, op: string, input: unknown): OpOutcome => {
+  const execId = isRecord(input) ? valueText(input.execId) : "";
+  const envelope = threadExecs(sample).get(execId);
+  if (envelope === undefined) {
+    return {
+      error: {
+        code: "not_found",
+        reason: "exec_not_found",
+        message: `No script ${execId} in this thread.`,
+        tool: op,
+        data: { execId },
+      },
+    };
+  }
+  if (op === "oni.exec.calls") {
+    const rows = (envelope.journal?.rows ?? []).map((row) => ({
+      seq: row.seq,
+      op: row.op,
+      status: row.outcome,
+      bytes: 0,
+      recorded: false,
+    }));
+    return { value: { rows } };
+  }
+  if (op === "oni.exec.callResult") {
+    const message = `Call ${valueText(isRecord(input) ? input.seq : "")} of ${execId} was not recorded.`;
+    return { error: { code: "not_found", message, tool: op } };
+  }
+  const live = envelope.detached === true || envelope.status !== undefined;
+  if (op === "oni.exec.stop" && live) sample.stoppedExecs.add(execId);
+  const startedAt = DateTime.toEpochMillis(
+    DateTime.makeUnsafe(`${sample.base.environment.date ?? "2026-01-01"}T11:50:00.000Z`),
+  );
+  const status = sample.stoppedExecs.has(execId)
+    ? "cancelled"
+    : envelope.detached === true
+      ? envelope.waitingOn === undefined
+        ? "running"
+        : "waiting"
+      : (envelope.status ?? (envelope.ok ? "completed" : "failed"));
+  const ended = status === "completed" || status === "failed" || status === "cancelled";
+  const result = {
+    ok: envelope.ok,
+    execId,
+    ...(envelope.text === undefined ? {} : { text: envelope.text }),
+    ...(envelope.error === undefined ? {} : { error: envelope.error }),
+  };
+  return {
+    value: {
+      execId,
+      status,
+      callCount: envelope.journal?.rows.length ?? 0,
+      startedAt,
+      ...(ended ? { endedAt: startedAt + 420 } : {}),
+      ...(ended && !live ? { result } : {}),
+    },
+  };
+};
+
 /** Onicode's refusal of an op the thread does not have, as its interpreter words it. */
 const hiddenOp = (op: string): OpOutcome => ({
   error: {
@@ -3383,24 +3550,17 @@ const answerScriptShell = Effect.fn("evaluateMcpToolUse.answerScriptShell")(func
   id: string,
   command: string,
 ) {
-  const output = yield* simulate(sample, config, { tool: "Bash", input: { command } });
-  const exited = /^Exit code (\d+)\n?/.exec(output);
+  const output = yield* simulated(sample, config, { tool: "Bash", input: { command } });
   sample.scriptCalls.push({
     step: -1,
     tool: "Bash",
     input: { command },
     id,
     nested: true,
-    failed: exited !== null,
+    failed: /^Exit code \d+/.test(output),
     output,
   });
-  return {
-    stdout: (exited ? output.slice(exited[0].length) : output).replace(
-      /^\(Bash completed with no output\)$/,
-      "",
-    ),
-    code: exited ? Number(exited[1]) : 0,
-  };
+  return shimReply(output);
 });
 
 /**
@@ -3422,6 +3582,32 @@ const answerScriptOp = Effect.fn("evaluateMcpToolUse.answerScriptOp")(function* 
       error: { code: "not_found", message: `${op} is not an Onicode function.`, tool: op },
     } satisfies OpOutcome;
   if (meta !== undefined && withheldOp(sample, meta)) return hiddenOp(op);
+  // Onicode decodes every op's input with its schema before it runs anything.
+  const decoded =
+    meta === undefined
+      ? undefined
+      : Schema.decodeUnknownResult(meta.inputSchema as Schema.Codec<unknown>)(input, {
+          onExcessProperty: "error",
+          errors: "all",
+        });
+  if (decoded !== undefined && Result.isFailure(decoded)) {
+    const { message } = decoded.failure;
+    const error = { code: "invalid_arguments", reason: "decode_failed", message, tool: op };
+    return { error: { ...error, data: { message } } } satisfies OpOutcome;
+  }
+  if (op.startsWith("oni.exec.")) {
+    const outcome = execOp(sample, op, input);
+    sample.scriptCalls.push({
+      step: -1,
+      tool: op,
+      input,
+      id,
+      nested: true,
+      failed: "error" in outcome,
+      output: valueText("error" in outcome ? outcome.error.message : outcome.value),
+    });
+    return outcome;
+  }
   const driver = sample.testCase.setup.world?.browserDriver;
   if (meta?.server === "browser" && driver !== undefined) {
     const answer = yield* answerBrowserOp(sample.browserDriver, driver, op, input, {
@@ -3480,7 +3666,7 @@ const answerScriptOp = Effect.fn("evaluateMcpToolUse.answerScriptOp")(function* 
   }
   // Ops with no tool of their own (`mcp.*`): the simulator answers from the world, and graders
   // see the call under the op's own name (`mcp.linear.create_issue`).
-  const output = yield* simulate(sample, config, { tool: op, input });
+  const output = yield* simulated(sample, config, { tool: op, input });
   const failed = /^(Exit code [1-9]|<tool_use_error>)/.test(output);
   sample.scriptCalls.push({ step: -1, tool: op, input, id, nested: true, failed, output });
   if (failed)
@@ -3936,7 +4122,12 @@ const main = Effect.gen(function* () {
   const codex = isCodex(flags.model);
   const harness = codex ? "codex" : flags.runner === "agy" ? "agy" : "claude";
   // agy runs Onicode's MCP path as Claude does; `claude` cases only keep Codex's harness out.
-  const harnesses = harness === "agy" ? ["agy", "claude"] : [harness];
+  const harnesses =
+    harness === "agy"
+      ? ["agy", "claude"]
+      : harness === "claude"
+        ? ["claude", "claude-code"]
+        : [harness];
   const selectedCases = cases.filter(
     ({ id, setup }) =>
       (wanted === undefined || wanted.includes(id)) &&

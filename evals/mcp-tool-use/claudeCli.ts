@@ -33,6 +33,7 @@ import {
   failedEarly,
   makeSample,
   pastedText,
+  readsOnlyRealFiles,
   recordedCall,
   SHELL_REPLY_SCHEMA,
   settle,
@@ -421,7 +422,11 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runClaudeCliInSandbox")(funct
         if (path === undefined) return allow();
         const resolved = NodePath.resolve(cwd, path);
         if (sandbox.contains(resolved)) {
-          if (name === "Read" && !NodeFS.existsSync(resolved)) {
+          if (
+            name === "Read" &&
+            !NodeFS.existsSync(resolved) &&
+            !readsOnlyRealFiles(sample, fromSandbox(resolved))
+          ) {
             const result = await answer(id, "Read", { ...input, file_path: resolved });
             simulatedReads.add(id);
             if (!result.isError) {

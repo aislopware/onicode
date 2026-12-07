@@ -30,7 +30,7 @@ pnpm mcp-tool-use --model claude-opus-5-5 --out runs/opus
 - `claude-cli` drives the `claude` binary through the Agent SDK with Onicode's own launch options (`makeClaudeQueryOptions`): Onicode's append on the `claude_code` preset, its hooks, and Onicode's MCP server. Models: Haiku, Sonnet, Opus and Fable; `--effort` passes through. Prior turns become a session file the CLI resumes. The shell simulator runs on the same CLI (Haiku), so `--shell-model` is ignored.
 - `agy` runs `agy acp` as Onicode launches it: the profile plugin (`<gemini-dir>/config/plugins/onicode/`) with a stdio relay to the stub server, the `_meta` append, and the ACP prompt wrapper. Model: `gemini-4-neon`; `--effort xhigh` sets its thought level, and the run fails if agy reports another. Prior turns are rendered as text, since ACP cannot hand agy a history it did not run.
 
-Both simulate the shell, as the API runner does. Onicode's tools come from a stub MCP server that answers from the case, and `run_code` scripts run in real Bun against it (see [Code mode cases](#code-mode-cases)). Shell commands get the simulator's output: Claude's through a PreToolUse hook, agy's through a `zsh` stand-in on PATH. File tools work inside a per-sample sandbox under `/private/tmp/oni-eval-*`, where the case's `/home/…`, `/Users/…` and `/etc` paths are mapped in and every recorded call is mapped back before grading.
+Both simulate the shell, as the API runner does. Onicode's tools come from a stub MCP server that answers from the case, and `run_code` scripts run in real Bun against it (see [Code mode cases](#code-mode-cases)). Shell commands get the simulator's output (Claude's through a PreToolUse hook, agy's through a `zsh` stand-in on PATH), except those the sample's machine runs for real (see [How a script runs](#how-a-script-runs)). File tools work inside a per-sample sandbox under `/private/tmp/oni-eval-*`, where the case's `/home/…`, `/Users/…` and `/etc` paths are mapped in and every recorded call is mapped back before grading.
 
 Each sample is isolated from your own setup. It runs in its sandbox cwd with a fresh config dir (`CLAUDE_CONFIG_DIR`, or `--gemini-dir`), no setting sources, a strict MCP config and auto memory off, so no `CLAUDE.md`, project memory, user settings, skills or agy workspace rules reach the model. The login still works: both CLIs read it from the OS keychain. The sandbox is removed when the sample ends.
 
@@ -393,7 +393,7 @@ After the change, the first reference to a file is an absolute link. The remaini
 
 ## Code mode cases
 
-`cases/code-mode.ndjson` checks how agents use `run_code`. Code mode is always on in Onicode, so `--code-mode always` (the default) sets `setup.codeMode` on every case; `--code-mode cases` keeps each case's own setting, and Claude and agy then run only the code-mode cases, as they have no direct-tool view. The runner lists `run_code` with the index Onicode builds from this checkout and answers a Read of the typings it names with the real `.d.ts` files. A read-only shell command over them (`cat`, `grep`, `sed -n`, `awk`, ...) gets the real files too.
+`cases/code-mode.ndjson` checks how agents use `run_code`. Code mode is always on in Onicode, so `--code-mode always` (the default) sets `setup.codeMode` on every case; `--code-mode cases` keeps each case's own setting, and Claude and agy then run only the code-mode cases, as they have no direct-tool view. The runner lists `run_code` with the index Onicode builds from this checkout and answers a Read of the typings it names with the real `.d.ts` files. A shell command that names their folder runs for real on the machine, so it reads the real files, and a file that does not exist there is missing, not made up.
 
 ### How a script runs
 
@@ -412,7 +412,7 @@ A case may mock a script's result: an envelope (a background launch, a detach) c
 
 On the API runner, Read, Write and Edit act on the sandbox's files where they exist, and fall back to the simulator for paths only the world's text describes.
 
-What differs from Onicode: replies carry no pixels (an attached image is a format signature and zeros, so the agent never sees it), a foreground script stops after 10 minutes instead of detaching, and `image()` takes only an image reference, as Onicode's interpreter decodes it today. The shell stays simulated, so a shell edit such as `sed -i` changes nothing: a case that checks files passes through Write, Edit or a script.
+What differs from Onicode: replies carry no pixels (an attached image is a format signature and zeros, so the agent never sees it), a foreground script stops after 10 minutes instead of detaching, and `image()` takes only an image reference, as Onicode's interpreter decodes it today. The agent's own shell stays simulated, except in a case that grades files (`fileMust`, `fileMustNot`) and for commands over the typings: those run for real in the checkout with the script's shims, so `git`, `gh` and devices still go to the simulator while `node -e`, `sed -i` or `bun` change the files. Package managers run for real only against a world's `npm` registry. In those cases a file the checkout lacks reads as missing instead of being made up.
 
 A prior direct call to an Onicode tool a code-mode thread lacks is replayed as the `run_code` op Onicode would have run.
 
@@ -430,7 +430,7 @@ Code mode cases grade outcomes, not the route: what the world holds when the sam
 | cm-background-wake-acts-on-result        | guard   | A background script's wake is reported from, with no second watcher.                                   |
 | cm-control-quick-script-stays-foreground | control | A quick question is answered in the same turn.                                                         |
 | cm-input-request-detach-not-rerun        | guard   | A script waiting on the user in Linear is not run again, and the answer says it waits.                 |
-| cm-detached-ends-turn                    | guard   | A detached script ends the turn: one tool call.                                                        |
+| cm-detached-ends-turn                    | guard   | A detached script ends the turn: no second script to poll or rerun it.                                 |
 | cm-bun-fs-bump-workspace-versions        | guard   | Twelve package versions and their internal ranges are bumped, outside ranges kept, within a budget.    |
 | cm-fetch-paginated-local-api             | guard   | Exact counts across every page of a local HTTP API.                                                    |
 | cm-npm-package-from-registry             | guard   | A total computed by importing the company's package from the registry, written to a file.              |

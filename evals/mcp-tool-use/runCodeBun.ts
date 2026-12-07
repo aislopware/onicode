@@ -71,6 +71,14 @@ export interface Machine {
   readonly contains: (path: string) => boolean;
   /** One run_code call: what Onicode sends back, with paths as the case writes them. */
   readonly runCode: (input: unknown, host: ScriptHost) => Effect.Effect<RunCodeReply>;
+  /**
+   * One agent shell command run for real in the checkout, with the commands a script's shims
+   * forward going to `host` instead; its output has paths as the case writes them.
+   */
+  readonly shell: (
+    command: string,
+    host: ScriptHost["shell"],
+  ) => Effect.Effect<{ readonly output: string; readonly exitCode: number }>;
   /** Every file under the checkout, plus the world's absolute files, by the case's path. */
   readonly files: () => Readonly<Record<string, string>>;
 }
@@ -137,8 +145,17 @@ const SIMULATED_COMMANDS = [
   "yarn",
 ] as const;
 
+/** Run for real by the agent's own shell, so its `node -e` or `bun` edits land on the checkout. */
+const INTERPRETERS: ReadonlySet<string> = new Set(["bun", "deno", "node", "python", "python3"]);
+/** Run for real by the agent's shell when the world has its own registry to install from. */
+const PACKAGE_MANAGERS: ReadonlySet<string> = new Set(["bunx", "npm", "npx", "pnpm", "yarn"]);
+
 const BRIDGES = NodePath.join(import.meta.dirname, "cliBridges.ts");
 const SHELL_ROUTE = "/.eval/shell";
+const AGENT_SHELL_ROUTE = "/.eval/agent-shell";
+/** Claude Code's own Bash timeout and output cap. */
+const AGENT_SHELL_TIMEOUT = "2 minutes";
+const AGENT_SHELL_OUTPUT_MAX = 30_000;
 const NPM_ROUTE = "/npm/";
 const ORIGIN = "{{origin}}";
 /** Eval only: Onicode's foreground wall is an hour, longer than any sample may run. */
@@ -351,9 +368,9 @@ const readBody = async (request: NodeHttp.IncomingMessage) => {
 };
 
 /** The shim each simulated command runs: it posts its argv and cwd and prints the reply. */
-const writeShims = (binDir: string, url: string) => {
+const writeShims = (binDir: string, url: string, names: ReadonlyArray<string>) => {
   NodeFS.mkdirSync(binDir, { recursive: true });
-  for (const name of SIMULATED_COMMANDS) {
+  for (const name of names) {
     const shim = NodePath.join(binDir, name);
     NodeFS.writeFileSync(
       shim,
@@ -399,6 +416,7 @@ export const makeMachine = Effect.fn("evaluateMcpToolUse.makeMachine")(function*
     : undefined;
   let tarballs: ReadonlyArray<Tarball> = [];
   let shellHost: ScriptHost["shell"] | undefined;
+  let agentShellHost: ScriptHost["shell"] | undefined;
 
   const server = yield* Effect.acquireRelease(
     Effect.callback<NodeHttp.Server>((resume) => {
@@ -408,7 +426,16 @@ export const makeMachine = Effect.fn("evaluateMcpToolUse.makeMachine")(function*
           response.writeHead(status, { "content-type": type });
           response.end(body);
         };
-        if (url.pathname === SHELL_ROUTE && request.method === "POST") {
+        const routeHost =
+          url.pathname === SHELL_ROUTE
+            ? shellHost
+            : url.pathname === AGENT_SHELL_ROUTE
+              ? agentShellHost
+              : undefined;
+        if (
+          (url.pathname === SHELL_ROUTE || url.pathname === AGENT_SHELL_ROUTE) &&
+          request.method === "POST"
+        ) {
           void readBody(request)
             .then(async (body) => {
               const message = JSON.parse(body) as {
@@ -419,9 +446,9 @@ export const makeMachine = Effect.fn("evaluateMcpToolUse.makeMachine")(function*
               const line = message.command ?? "";
               const command = at === options.cwd ? line : `cd ${shellQuote(at)} && ${line}`;
               const reply =
-                shellHost === undefined
+                routeHost === undefined
                   ? { stdout: `${line.split(" ")[0]}: command not found\n`, code: 127 }
-                  : await runPromise(shellHost(command));
+                  : await runPromise(routeHost(command));
               send(
                 200,
                 "application/json",
@@ -485,7 +512,15 @@ export const makeMachine = Effect.fn("evaluateMcpToolUse.makeMachine")(function*
   );
   if (npm !== undefined) tarballs = packPackages(sandbox.root, withOrigin(npm, origin));
   const binDir = NodePath.join(sandbox.root, ".eval-bin");
-  writeShims(binDir, `${origin}${SHELL_ROUTE}`);
+  writeShims(binDir, `${origin}${SHELL_ROUTE}`, SIMULATED_COMMANDS);
+  const agentBinDir = NodePath.join(sandbox.root, ".eval-agent-bin");
+  writeShims(
+    agentBinDir,
+    `${origin}${AGENT_SHELL_ROUTE}`,
+    SIMULATED_COMMANDS.filter(
+      (name) => !INTERPRETERS.has(name) && !(npm !== undefined && PACKAGE_MANAGERS.has(name)),
+    ),
+  );
   const tmp = NodePath.join(sandbox.root, "tmp");
   NodeFS.mkdirSync(tmp, { recursive: true });
   NodeFS.mkdirSync(SHARED_BUN_CACHE, { recursive: true });
@@ -500,6 +535,23 @@ export const makeMachine = Effect.fn("evaluateMcpToolUse.makeMachine")(function*
       : {
           BUN_CONFIG_REGISTRY: `${origin}${NPM_ROUTE}`,
           BUN_INSTALL_CACHE_DIR: NodePath.join(sandbox.root, ".eval-bun-cache"),
+        }),
+  };
+  const agentEnv: Readonly<Record<string, string>> = {
+    ...env,
+    PATH: [
+      agentBinDir,
+      NodePath.dirname(process.execPath),
+      NodePath.dirname(bunPath),
+      "/usr/bin:/bin:/usr/sbin:/sbin",
+    ].join(":"),
+    ...(npm === undefined
+      ? {}
+      : {
+          npm_config_registry: `${origin}${NPM_ROUTE}`,
+          npm_config_audit: "false",
+          npm_config_fund: "false",
+          npm_config_update_notifier: "false",
         }),
   };
 
@@ -687,6 +739,49 @@ export const makeMachine = Effect.fn("evaluateMcpToolUse.makeMachine")(function*
     return mapStrings(replyOf(built.callToolResult), fromMachine) as RunCodeReply;
   });
 
+  const shell = (command: string, host: ScriptHost["shell"]) =>
+    Effect.callback<{ readonly output: string; readonly exitCode: number }>((resume) => {
+      agentShellHost = host;
+      // One stream, in the order the command wrote it, as a terminal shows it.
+      const child = NodeChildProcess.spawn("/bin/bash", ["-c", `exec 2>&1\n${toMachine(command)}`], {
+        cwd,
+        env: agentEnv,
+        detached: true,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      const chunks: Array<Buffer> = [];
+      child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
+      child.stderr.on("data", (chunk: Buffer) => chunks.push(chunk));
+      child.on("error", (error) =>
+        resume(Effect.succeed({ output: `${error.message}\n`, exitCode: 127 })),
+      );
+      child.on("close", (code, signal) => {
+        const text = fromMachine(Buffer.concat(chunks).toString("utf8"));
+        const half = AGENT_SHELL_OUTPUT_MAX / 2;
+        const output =
+          text.length <= AGENT_SHELL_OUTPUT_MAX
+            ? text
+            : `${text.slice(0, half)}\n... [${text.length - AGENT_SHELL_OUTPUT_MAX} characters truncated] ...\n${text.slice(-half)}`;
+        resume(Effect.succeed({ output, exitCode: code ?? (signal === null ? 1 : 128) }));
+      });
+      // The command's whole process group goes with it.
+      return Effect.sync(() => {
+        if (child.pid !== undefined && child.exitCode === null) {
+          try {
+            process.kill(-child.pid, "SIGKILL");
+          } catch {
+            // Already gone.
+          }
+        }
+      });
+    }).pipe(
+      Effect.timeoutOrElse({
+        duration: AGENT_SHELL_TIMEOUT,
+        orElse: () =>
+          Effect.succeed({ output: "Command timed out after 2m 0s\n", exitCode: 124 }),
+      }),
+    );
+
   const absolute = Object.keys(files).filter((path) => path.startsWith("/"));
   const snapshot = () => {
     const out: Record<string, string> = {};
@@ -730,6 +825,7 @@ export const makeMachine = Effect.fn("evaluateMcpToolUse.makeMachine")(function*
     fromMachine,
     contains: sandbox.contains,
     runCode,
+    shell,
     files: snapshot,
   } satisfies Machine;
 });

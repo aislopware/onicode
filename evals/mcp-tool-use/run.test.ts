@@ -32,6 +32,7 @@ import {
   normalizeToolInput,
   normalizeToolName,
   pastedText,
+  runsForReal,
   type Sample,
   type SampleRun,
   settle,
@@ -49,7 +50,6 @@ import {
 } from "./run.ts";
 import { briefRoute, gradeDevice, shellInvocations } from "./device-grading.ts";
 import { makeSandbox, mapStrings, removeSandbox } from "./cliSandbox.ts";
-import { isTypingsRead, typingsRead } from "./docsShell.ts";
 import { splitPrompt } from "./claudeCli.ts";
 import { runCodeEnvelopeOf, runCodeReplyFor, runCodeTextOf } from "./runCodeBun.ts";
 import { browserDriverCapture } from "./browserDriver.ts";
@@ -538,6 +538,50 @@ it.live("records the Onicode tools an unmocked run_code script calls", () =>
     assert.deepInclude(call, { step: 3, tool: "task_status", nested: true, failed: false });
     assert.deepEqual(call?.input, { taskId: "task-7", acknowledge: false });
     assert.isEmpty(takeScriptCalls(sample, 4));
+    // Onicode decodes an op's input before the tool: a malformed call throws and reaches nothing.
+    const malformed = yield* runScript(sample, {
+      code: "return await oni.tasks.delegate('Review the diff', { model: 'gpt-6.1-sol' });",
+    });
+    assert.isFalse(malformed.envelope?.ok);
+    assert.match(malformed.text, /OniError invalid_arguments \(decode_failed\)/);
+    assert.isEmpty(malformed.calls);
+  }).pipe(Effect.scoped, Effect.provide(FetchHttpClient.layer)),
+);
+
+it.live("answers a script's oni.exec ops from the scripts the thread started", () =>
+  Effect.gen(function* () {
+    const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+    const detached = {
+      tool: "run_code",
+      input: { code: "return await mcp.linear.create_issue({ title: 'Flaky upload' });" },
+      result:
+        '{"ok":true,"execId":"exec-5d2a","detached":true,"waitingOn":{"server":"linear","tool":"create_issue"}}',
+    };
+    const sample = yield* onMachine(
+      {
+        ...childCase,
+        setup: {
+          role: "top",
+          codeMode: true,
+          priorTurns: [{ role: "assistant", toolCalls: [detached] }],
+        },
+      },
+      base,
+    );
+    // A script detached on the user's answer is waiting, not made-up output.
+    const status = yield* runScript(sample, { code: "return await oni.exec.status('exec-5d2a');" });
+    assert.deepInclude(JSON.parse(returned(status.envelope) ?? ""), {
+      execId: "exec-5d2a",
+      status: "waiting",
+    });
+    assert.deepEqual(
+      status.calls.map((call) => [call.tool, call.input, call.failed]),
+      [["oni.exec.status", { execId: "exec-5d2a" }, false]],
+    );
+    const missing = yield* runScript(sample, {
+      code: "return await oni.exec.status('exec-nope').catch((error) => error.reason);",
+    });
+    assert.equal(JSON.parse(returned(missing.envelope) ?? ""), "exec_not_found");
   }).pipe(Effect.scoped, Effect.provide(FetchHttpClient.layer)),
 );
 
@@ -636,42 +680,51 @@ it("answers a case's run_code result as Onicode would send it", () => {
   assert.equal(runCodeTextOf(value), value.content[0]?.text);
 });
 
-it("answers shell reads of the typings from the real files and nothing else", () => {
-  const root = "/home/user/.onicode/userdata/code-mode-docs/h";
-  const files = { "oni.threads.d.ts": "export interface Thread {\n  id: string;\n}\n" };
-  for (const [command, allowed] of [
-    [`cat ${root}/oni.threads.d.ts`, true],
-    [`cd ${root} && grep -n -A2 "interface" oni.threads.d.ts | head -c 200`, true],
-    [`sed -n 2,3p ${root}/oni.threads.d.ts`, true],
-    [`ls ${root}`, true],
-    [`cat ${root}/x.d.ts 2>/dev/null || ls ${root}`, true],
-    [`cat ${root}/x.d.ts 2>/tmp/err`, false],
-    [`cat ${root}/oni.threads.d.ts > /tmp/x`, false],
-    [`cat ${root}/../../settings.json`, false],
-    [`cat ${root}/oni.threads.d.ts /home/user/app/src/a.ts`, false],
-    [`grep -n id oni.threads.d.ts ${root}`, true],
-    [`cat oni.threads.d.ts; ls ${root}`, false],
-    [`sed -i 's/a/b/' ${root}/oni.threads.d.ts`, false],
-    [`rm ${root}/oni.threads.d.ts`, false],
-    [`cat $(echo ${root}/oni.threads.d.ts)`, false],
-    ["cat /home/user/app/src/a.ts", false],
-    [`cd ${root} && grep -n "interface List\\|function list" oni.threads.d.ts`, true],
-    [`cd ${root} && awk '/interface ListInput/,/^  }/' oni.threads.d.ts`, true],
-    [`cd ${root} && awk '{ print > "/tmp/x" }' oni.threads.d.ts`, false],
-    [`cd ${root} && awk 'BEGIN { system("id") }'`, false],
-    [`cd ${root} && grep "a'b" oni.threads.d.ts $(id) 'c'`, false],
-    [`cd ${root} && grep "$HOME" oni.threads.d.ts`, false],
-    [`cd ${root} && cat oni.threads.d.ts & id`, false],
-  ] as const)
-    assert.equal(isTypingsRead(command, root), allowed, command);
-  assert.deepEqual(typingsRead(`sed -n 2p ${root}/oni.threads.d.ts`, root, files), {
-    output: "  id: string;\n",
-    exitCode: 0,
-  });
-  const missing = typingsRead(`cat ${root}/nope.d.ts`, root, files);
-  assert.include(missing?.output, `${root}/nope.d.ts`);
-  assert.notEqual(missing?.exitCode, 0);
-});
+it.live("runs the agent's shell for real where it edits graded files or reads the typings", () =>
+  Effect.gen(function* () {
+    const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+    const setup = {
+      role: "top",
+      codeMode: true,
+      shellMocks: [{ match: "^git status", output: " M package.json" }],
+      world: { files: { "package.json": '{ "version": "1.0.0" }\n' } },
+    } as const;
+    const graded = yield* onMachine(
+      { ...childCase, setup, expect: { fileMust: { "package.json": ["2\\.0\\.0"] } } },
+      base,
+    );
+    const bash = (sample: Sample, command: string) =>
+      answerToolCall(sample, scriptConfig, {
+        type: "tool_use",
+        id: "sh",
+        name: "Bash",
+        input: { command },
+      }).pipe(Effect.map((block) => ({ text: String(block.content), failed: block.is_error })));
+    // A node edit lands on the checkout; git still goes to the simulator through its shim.
+    const edit = yield* bash(
+      graded,
+      `node -e 'const fs = require("fs"); fs.writeFileSync("package.json", fs.readFileSync("package.json", "utf8").replace("1.0.0", "2.0.0"))' && git status`,
+    );
+    assert.equal(edit.text.trim(), "M package.json");
+    assert.include(graded.machine?.files()["/home/user/app/package.json"] ?? "", '"2.0.0"');
+    // The typings are real files: a name that is not one of them is missing, never made up.
+    const plain = yield* onMachine({ ...childCase, setup }, base);
+    const docs = "/home/user/.onicode/userdata/code-mode-docs";
+    assert.isFalse(runsForReal(plain, "cat src/date.ts"));
+    const typings = yield* bash(plain, `grep -c "interface DelegateInput {" ${docs}/*/oni.tasks.d.ts`);
+    assert.equal(typings.text.trim(), "1");
+    const guessed = yield* bash(plain, `cd ${docs}/* && ls oni.tasks.d.ts && cat tasks.d.ts`);
+    assert.isTrue(guessed.failed);
+    assert.match(guessed.text, /^Exit code 1\noni\.tasks\.d\.ts\n.*tasks\.d\.ts: No such file/s);
+    const read = yield* answerToolCall(plain, scriptConfig, {
+      type: "tool_use",
+      id: "read",
+      name: "Read",
+      input: { file_path: `${docs}/0000/tasks.d.ts` },
+    });
+    assert.isTrue(read.is_error);
+  }).pipe(Effect.scoped, Effect.provide(FetchHttpClient.layer)),
+);
 
 it("maps case paths into a CLI sandbox and back", () => {
   const sandbox = makeSandbox();
