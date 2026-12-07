@@ -540,6 +540,7 @@ const listingLayer = (
   cached: Readonly<Record<string, ReadonlyArray<McpSchema.Tool>>> = {},
 ) => {
   const seen: Array<string> = [];
+  const announced: Array<string> = [];
   const listings = new Map<string, UpstreamListing>(
     Object.entries(cached).map(([server, tools]) => [server, { tools, resources: false }]),
   );
@@ -564,10 +565,13 @@ const listingLayer = (
             }),
         }),
         Layer.mock(CodeModeMedia)({ attachedPath: () => "" }),
+        Layer.mock(McpSignInNotices)({
+          announce: (_threadId, server) => Effect.sync(() => void announced.push(server)),
+        }),
       ),
     ),
   );
-  return { layer, seen };
+  return { layer, seen, announced };
 };
 
 describe("UpstreamMcpAdapter.resolve", () => {
@@ -619,13 +623,15 @@ describe("UpstreamMcpAdapter.resolve", () => {
       reason: "upstream_unreachable",
     },
   ])("a server that cannot be listed fails the call: $case", (testCase) => {
-    const { layer } = listingLayer({ linear: testCase.fail });
+    const { layer, announced } = listingLayer({ linear: testCase.fail });
     return Effect.gen(function* () {
       const adapter = yield* UpstreamMcpAdapter;
       const error = failureOf(
         yield* adapter.resolve(testThreadId, "mcp.linear.list_issues").pipe(Effect.exit),
       );
       assert.deepEqual([error?.code, error?.reason], ["unavailable", testCase.reason]);
+      // The thread offers the sign-in, as it does when a call itself gets a 401.
+      assert.deepEqual(announced, testCase.reason === "sign_in_required" ? ["linear"] : []);
     }).pipe(Effect.provide(layer));
   });
 });

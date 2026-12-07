@@ -85,8 +85,6 @@ const recordOf = (data: unknown): Readonly<Record<string, unknown>> =>
 /** Error data the result text already shows: the log and stack, or the header's exit. */
 const SHOWN_IN_TEXT: ReadonlySet<string> = new Set(["log", "stack", "logTail"]);
 const SHOWN_IN_HEADER: ReadonlySet<string> = new Set(["exitCode", "signal"]);
-/** A thrown error's own fields, which its stack's first line already states. */
-const THROWN_FIELDS: ReadonlySet<string> = new Set(["name", "message", "line", "column"]);
 const STACK_FRAME = /^\s*at /;
 
 /** How a script ended, for its header. */
@@ -116,7 +114,10 @@ const errorText = (error: OniError) => {
   if (error.hint !== undefined) lines.push(`hint: ${error.hint}`);
   const rest = Object.fromEntries(
     Object.entries(data).filter(
-      ([key]) => !SHOWN_IN_TEXT.has(key) && !SHOWN_IN_HEADER.has(key) && !THROWN_FIELDS.has(key),
+      ([key, value]) =>
+        !SHOWN_IN_TEXT.has(key) &&
+        !SHOWN_IN_HEADER.has(key) &&
+        !(key === "message" && value === error.message),
     ),
   );
   if (Object.keys(rest).length > 0) {

@@ -140,6 +140,15 @@ describe("buildRunCodeResult", () => {
         ].join("\n"),
       );
       assert.deepEqual(errorOf(built.envelope)?.data, { retryAfterMs: 2_000 });
+      // A syntax error's position is only in its data.
+      const compile = oniError("invalid_arguments", "Expected an expression", {
+        reason: "compile_error",
+        data: { line: 2, column: 11 },
+      });
+      assert.include(
+        (yield* build({ _tag: "Failed", error: compile, durationMs: 0 })).envelope.text,
+        'data: {"line":2,"column":11}',
+      );
     }).pipe(Effect.provide(layer)),
   );
 

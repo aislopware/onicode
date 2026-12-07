@@ -76,6 +76,8 @@ describe("CodeModeStateStore call journal", () => {
         fromRecorded((yield* store.callResult(threadId, execId, 3)).bytes),
         new Uint8Array([9, 8]),
       );
+      // Older builds tagged saved-state values 2; they read as not recorded, not as a defect.
+      assert.isUndefined(fromRecorded(new Uint8Array([2, 0x7b])));
       const notKept = yield* store.callResult(threadId, execId, 2).pipe(Effect.flip);
       assert.equal(notKept.reason, "not_recorded");
     }).pipe(Effect.provide(storeLayer)),

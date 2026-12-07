@@ -345,9 +345,14 @@ const make = Effect.gen(function* () {
     const { server } = parsed;
     if (!(yield* pool.value.serversForThread(threadId)).includes(server)) return undefined;
     const list = (options?: { readonly refresh: true }) =>
-      pool.value
-        .tools(threadId, server, options)
-        .pipe(Effect.mapError((error) => upstreamListingError(server, error)));
+      pool.value.tools(threadId, server, options).pipe(
+        Effect.tapError((error) =>
+          error.reason._tag === "HttpError" && error.reason.status === 401 && Option.isSome(notices)
+            ? notices.value.announce(threadId, server)
+            : Effect.void,
+        ),
+        Effect.mapError((error) => upstreamListingError(server, error)),
+      );
     const before = pool.value.listed(threadId).get(server)?.tools;
     const tools = yield* list();
     const listed = op(threadId, name);
