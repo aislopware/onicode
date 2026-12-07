@@ -13,7 +13,8 @@ export const desktopPlatformOf = (platform: NodeJS.Platform): CuaOs =>
 type CuaClass = "hidden" | CuaAccess;
 
 // Browser tools would make a second driver on obu's personal-lane page; the rest change driver
-// configuration, sessions or host files outside HubPolicy, or are agent-cursor and recording UI.
+// configuration, sessions or host files the script did not name, or are agent-cursor and
+// recording UI.
 const HIDDEN_TOOLS = [
   "run_script",
   "set_config",
@@ -137,7 +138,7 @@ export const CUA_FIXED_ARGS: Readonly<Record<string, Readonly<Record<string, unk
 const CUA_FIXED_STRIPPED: Readonly<Record<string, ReadonlySet<string>>> = {
   check_permissions: new Set(["prompt", "probe_direct_capture"]),
 };
-/** Keys cua reads host files from; their values go through HubPolicy.confineRead. */
+/** Keys cua reads host files from; their values go through codeModeScriptPath. */
 export const CUA_HOST_READ_KEYS: Readonly<Record<string, ReadonlyArray<string>>> = {
   clipboard_write: ["file_path", "image_path"],
 };
@@ -293,8 +294,8 @@ const runStepTool = (step: unknown): string | null | { readonly ambiguous: true 
 
 /**
  * Checks a `run_steps` call before it reaches cua: every named step tool is an offered tool of
- * this OS's table, and none nests another batch, reads a host file outside HubPolicy or takes a
- * fixed argument.
+ * this OS's table, and none nests another batch, reads a host file outside codeModeScriptPath or
+ * takes a fixed argument.
  */
 export const checkRunSteps = (
   args: { readonly steps: ReadonlyArray<unknown> },

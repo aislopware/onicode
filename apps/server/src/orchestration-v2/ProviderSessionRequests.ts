@@ -20,7 +20,6 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
-import * as CodeModeServerAllows from "../codeMode/upstream/CodeModeServerAllows.ts";
 import * as UpstreamMcpPool from "../codeMode/upstream/UpstreamMcpPool.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
@@ -59,9 +58,6 @@ const make = Effect.gen(function* () {
   // Code mode's pieces live outside the runtime; without them no server runs through code mode.
   const upstream = Option.getOrUndefined(
     yield* Effect.serviceOption(UpstreamMcpPool.UpstreamMcpPool),
-  );
-  const serverAllows = Option.getOrUndefined(
-    yield* Effect.serviceOption(CodeModeServerAllows.CodeModeServerAllows),
   );
 
   const fail = (
@@ -160,9 +156,6 @@ const make = Effect.gen(function* () {
         !leftOut.some((left) => left.name === routed.name) &&
         !fullAccessOnly.includes(routed.name),
     );
-    const allowed = new Set(
-      serverAllows === undefined ? [] : yield* serverAllows.list(input.threadId),
-    );
     return {
       servers: [
         ...servers,
@@ -182,9 +175,7 @@ const make = Effect.gen(function* () {
           fullAccessOnly: true,
         })),
         ...hub,
-      ].map((server): ProviderMcpServer =>
-        allowed.has(server.name) ? { ...server, allowedInThread: true as const } : server,
-      ),
+      ],
     };
   });
 
@@ -192,14 +183,8 @@ const make = Effect.gen(function* () {
     input: ProviderMcpServerActionInput,
   ) {
     const action = input.action;
-    // Onicode's own consent, so it needs no live provider session.
-    if (action === "revoke-thread-allow") {
-      if (serverAllows === undefined) return yield* fail(input.threadId, "provider-unsupported");
-      yield* serverAllows
-        .revoke(input.threadId, input.server)
-        .pipe(Effect.mapError((cause) => fail(input.threadId, "request-failed", cause)));
-      return {};
-    }
+    // Released clients still send it; scripts are approved whole, so no thread allow exists.
+    if (action === "revoke-thread-allow") return {};
     if (
       upstream !== undefined &&
       (yield* upstream.serversForThread(input.threadId)).includes(input.server)

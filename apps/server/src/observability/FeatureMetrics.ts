@@ -155,17 +155,7 @@ export const codeModeRetries = counter(
   { provider: PROVIDER_KINDS, previous: RUN_CODE_OUTCOMES },
 );
 
-export const codeModeDispositions = counter(
-  "code_mode.disposition",
-  "Boundary decisions on a script, by the strictest call in it.",
-  {
-    provider: PROVIDER_KINDS,
-    runtimeMode: RUNTIME_MODES,
-    disposition: ["allow", "ask", "deny", "reject"],
-  },
-);
-
-const APPROVAL_KINDS = ["script", "push_hooks"] as const;
+const APPROVAL_KINDS = ["script"] as const;
 const APPROVAL_OUTCOMES = [
   "asked",
   "approved",
@@ -342,7 +332,6 @@ export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
   codeModeOps,
   codeModeResultBytes,
   codeModeRetries,
-  codeModeDispositions,
   codeModeApprovals,
   codeModeApprovalWait,
   mcpUpstreamCalls,

@@ -1,6 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the real SafeHttpFetch reads bodies as Node streams.
-import * as NodeStream from "node:stream";
-
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
@@ -18,7 +15,6 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import * as HttpClient from "effect/http/HttpClient";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -36,7 +32,6 @@ import * as McpClientOAuth from "../../mcp/McpClientOAuth.ts";
 import * as FeatureMetrics from "../../observability/FeatureMetrics.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as HubExecControl from "../HubExecControl.ts";
-import * as SafeHttpFetch from "../SafeHttpFetch.ts";
 import * as UpstreamMcpPolicyWatch from "./UpstreamMcpPolicyWatch.ts";
 import * as UpstreamMcpPool from "./UpstreamMcpPool.ts";
 import * as UpstreamMcpTypings from "./UpstreamMcpTypings.ts";
@@ -234,40 +229,6 @@ const makeHold = Effect.gen(function* () {
   } satisfies Hold;
 });
 
-/** The real `SafeHttpFetch` whose one connection per request goes to the fake upstreams. */
-const realSafeHttp = (
-  fetch: (input: string, init?: RequestInit) => Promise<Response>,
-  dns: Readonly<Record<string, ReadonlyArray<string>>>,
-) =>
-  SafeHttpFetch.make({
-    resolve: async (host) => dns[host] ?? [],
-    ownPorts: () => [],
-    ownAddresses: () => [],
-    transport: (request) =>
-      new Promise((done, fail) =>
-        request.lookup(request.url.hostname, { all: true }, (error) => {
-          if (error) return fail(error);
-          void fetch(request.url.href, {
-            method: request.method,
-            headers: request.headers,
-            ...(request.body === undefined ? {} : { body: Buffer.from(request.body) }),
-          }).then((response) =>
-            done({
-              status: response.status,
-              statusText: response.statusText,
-              headers: [...response.headers.entries()],
-              body:
-                response.body === null
-                  ? NodeStream.Readable.from([])
-                  : NodeStream.Readable.fromWeb(
-                      response.body as Parameters<typeof NodeStream.Readable.fromWeb>[0],
-                    ),
-            }),
-          );
-        }),
-      ),
-  });
-
 /** Onicode's sign-in as a scripted token sequence; `refused` is the token the server turned away. */
 const tokenOAuth = (next: (refused: string | undefined) => string | undefined) =>
   Layer.mock(McpClientOAuth.McpClientOAuth)({
@@ -278,8 +239,6 @@ const setup = Effect.fnUntraced(function* (options: {
   readonly http?: Record<string, ReadonlyArray<AnyProtocol>>;
   readonly stdioProtocols?: ReadonlyArray<AnyProtocol>;
   readonly oauth?: (refused: string | undefined) => string | undefined;
-  /** The production address and credential rules over the fake upstreams, names resolved here. */
-  readonly safeHttp?: { readonly dns: Readonly<Record<string, ReadonlyArray<string>>> };
   /** Whether a thread has an exec running; without it the pool runs without code mode's execs. */
   readonly activeExec?: (threadId: ThreadId) => boolean;
 }) {
@@ -295,26 +254,9 @@ const setup = Effect.fnUntraced(function* (options: {
     UpstreamMcpPool.layer.pipe(
       Layer.provideMerge(UpstreamMcpTypings.layer),
       Layer.provide(tokenOAuth(options.oauth ?? (() => undefined))),
-      // The fake upstreams answer in place of the network; SafeHttpFetch's own rules have their tests.
-      Layer.provide(
-        options.safeHttp === undefined
-          ? Layer.effect(
-              SafeHttpFetch.SafeHttpFetch,
-              Effect.map(HttpClient.HttpClient, (client) =>
-                SafeHttpFetch.SafeHttpFetch.of({
-                  fetch: () => Effect.die("unused"),
-                  httpClient: () => client,
-                }),
-              ),
-            ).pipe(
-              Layer.provide(FetchHttpClient.layer),
-              Layer.provide(Layer.succeed(FetchHttpClient.Fetch, upstreams.fetch)),
-            )
-          : Layer.succeed(
-              SafeHttpFetch.SafeHttpFetch,
-              realSafeHttp(upstreams.fetch, options.safeHttp.dns),
-            ),
-      ),
+      // The fake upstreams answer in place of the network.
+      Layer.provide(FetchHttpClient.layer),
+      Layer.provide(Layer.succeed(FetchHttpClient.Fetch, upstreams.fetch)),
       Layer.provide(Layer.succeed(Spawner.ChildProcessSpawner, stdio.spawner)),
       Layer.provide(
         options.activeExec === undefined
@@ -524,7 +466,6 @@ it.effect(
       const { pool, hits } = yield* setup({
         http: { "ha.lan:8123": [McpProtocol.v2025_11_25] },
         oauth: () => "onicode-token",
-        safeHttp: { dns: { "ha.lan": ["192.168.1.5"] } },
       });
       yield* pool.prime(
         thread,

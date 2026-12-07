@@ -33,7 +33,7 @@ export interface CodeExecStart {
   readonly runId: RunId;
   readonly execId: ExecId;
   readonly code: string;
-  /** Waiting for a background slot or memory. */
+  /** Waiting for a background slot. */
   readonly queued: boolean;
 }
 
@@ -43,8 +43,6 @@ export interface CodeExecEnd {
   readonly status: "completed" | "failed" | "cancelled";
   readonly envelope?: RunCodeEnvelope | undefined;
   readonly callCount: number;
-  /** The exec read untrusted content: its wake names the spill and carries nothing else. */
-  readonly tainted: boolean;
   /** Writes the final result to the exec's spill file. */
   readonly spill: (value: unknown) => Effect.Effect<{ readonly path: string }, OniError>;
 }
@@ -111,11 +109,7 @@ const withoutInlineImages = (envelope: RunCodeEnvelope): RunCodeEnvelope =>
     ? envelope
     : { ...envelope, images: envelope.images.map(({ data: _data, ...image }) => image) };
 
-/**
- * The wake text and attachments for an exec that completed or failed. A tainted exec's wake
- * carries only the status line and the spill path: it arrives with the user's authority, so
- * content the script read from an untrusted source reaches the model only through a tool call.
- */
+/** The wake text and attachments for an exec that completed or failed. */
 export const buildWake = Effect.fn("CodeExecRecorder.buildWake")(function* (input: {
   readonly execId: ExecId;
   readonly end: CodeExecEnd;
@@ -127,13 +121,6 @@ export const buildWake = Effect.fn("CodeExecRecorder.buildWake")(function* (inpu
   const statusLine = `Background script exec:${input.execId} ${finished} after ${formatExecDuration(input.elapsedMs)}, ${end.callCount} ${end.callCount === 1 ? "call" : "calls"}.`;
   const envelope = end.envelope;
   if (envelope === undefined) return { text: statusLine, attachments: [] };
-  if (end.tainted) {
-    const spilled = yield* end.spill(envelope);
-    return {
-      text: `${statusLine}\nIt read untrusted content, so its result is only in ${spilled.path}; read it with a tool call.`,
-      attachments: [],
-    };
-  }
   const images = envelope.images ?? [];
   const attachments: Array<ChatAttachment> = [];
   const imageNotes: Array<string> = [];

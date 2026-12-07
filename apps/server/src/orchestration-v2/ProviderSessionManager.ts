@@ -69,6 +69,7 @@ import {
   type McpProviderSessionTools,
 } from "@onicode/provider-core/server/mcpSession";
 import * as UpstreamMcpPool from "../codeMode/upstream/UpstreamMcpPool.ts";
+import { CodeModeWarmup } from "../codeMode/CodeModeWarmup.ts";
 import {
   agentToolExtras,
   agentTools,
@@ -979,6 +980,7 @@ export const layerWithOptions = (
         (mcpCredentialReservations.get(mcpReservationKey(threadId, mcpCredentialId)) ?? 0) > 0;
       // Provided below the runtime; graphs without it route no servers.
       const upstreamPool = yield* Effect.serviceOption(UpstreamMcpPool.UpstreamMcpPool);
+      const codeModeWarmup = yield* Effect.serviceOption(CodeModeWarmup);
       /** The user's servers reach agents only through code mode's hub, never the provider. */
       const splitUserServers = (tools: McpProviderSessionTools) => ({
         direct: agentTools(
@@ -1127,6 +1129,10 @@ export const layerWithOptions = (
                 }
                 // Every provider runs code mode; tier 2 takes the generic path.
                 capabilities.add("code-mode");
+                // The script runtime installs while the agent starts, so its first script waits less.
+                if (Option.isSome(codeModeWarmup)) {
+                  yield* codeModeWarmup.value.warm.pipe(Effect.forkIn(layerScope));
+                }
                 if (codeModeBrowserUse) capabilities.add("browser-use");
                 // `computer.*` replaces the direct server only where the OS's role table is final.
                 const codeModeComputer =

@@ -111,22 +111,16 @@ import * as PeerMcpClient from "./peer/PeerMcpClient.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as McpBridgeReadiness from "./mcp/McpBridgeReadiness.ts";
 import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
-import * as CodeModeBoundary from "./codeMode/CodeModeBoundary.ts";
 import * as CodeModeDirs from "./codeMode/CodeModeDirs.ts";
 import * as CodeModeDocs from "./codeMode/CodeModeDocs.ts";
 import * as CodeModeLayer from "./codeMode/codeModeLayer.ts";
-import * as CodeModeManifestAnalyser from "./codeMode/CodeModeManifestAnalyser.ts";
-import * as CodeModePushHooks from "./codeMode/CodeModePushHooks.ts";
 import * as CodeModeThreadReactor from "./codeMode/CodeModeThreadReactor.ts";
 import * as CodeModeStateStore from "./codeMode/CodeModeStateStore.ts";
-import * as NpmModuleResolver from "./codeMode/npm/NpmModuleResolver.ts";
-import * as SafeHttpFetch from "./codeMode/SafeHttpFetch.ts";
-import * as CodeModeServerAllows from "./codeMode/upstream/CodeModeServerAllows.ts";
+import * as CodeModeWarmup from "./codeMode/CodeModeWarmup.ts";
 import * as UpstreamMcpPolicyWatch from "./codeMode/upstream/UpstreamMcpPolicyWatch.ts";
 import * as UpstreamMcpPool from "./codeMode/upstream/UpstreamMcpPool.ts";
 import * as UpstreamMcpTypings from "./codeMode/upstream/UpstreamMcpTypings.ts";
 import * as HubExecControl from "./codeMode/HubExecControl.ts";
-import * as ClaudeRuleCache from "./orchestration-v2/Adapters/ClaudeRuleCache.ts";
 import * as PullRequestPushTarget from "./mcp/toolkits/pullRequests/pushTarget.ts";
 import * as McpClientOAuth from "./mcp/McpClientOAuth.ts";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
@@ -923,36 +917,17 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
       // Drivers deliver Onicode's skills, and the provider registry lists them.
       SkillDelivery.layer,
       SkillStore.layer.pipe(Layer.provideMerge(SkillFetcher.layer)),
+      // agy's direct pull_request_create asks about push hooks on its own card.
       CodeModeGrants.layer,
-      // Drivers ask the boundary at the provider's permission request; one grant store for both sides.
-      CodeModeManifestAnalyser.layer,
       // Drivers wait on it and the /mcp auth middleware above hydration marks it.
       McpBridgeReadiness.layer,
-      // Drivers read push targets and hooks below hydration; GitManager is built above it. The
-      // boundary also hydrates saved state and resolves npm imports before the card.
-      CodeModeBoundary.layer.pipe(
-        Layer.provideMerge(
-          Layer.mergeAll(
-            CodeModeStateStore.layer.pipe(
-              Layer.provide(RuntimeLayer.layerEventSink),
-              Layer.provide(SqlitePersistence.layerConfig),
-              // "Allow <server> in this thread": the boundary, drivers and the runtime read it, and
-              // script state lists it.
-              Layer.provideMerge(
-                CodeModeServerAllows.layer.pipe(Layer.provide(SqlitePersistence.layerConfig)),
-              ),
-            ),
-            NpmModuleResolver.layer.pipe(Layer.provide(SafeHttpFetch.layer)),
-          ),
-        ),
-        Layer.provideMerge(CodeModePushHooks.layer),
-        Layer.provideMerge(
-          PullRequestPushTarget.layer.pipe(
-            Layer.provide(Layer.mergeAll(ProjectionStoreV2.layer, ProjectStore.layer)),
-            Layer.provide(layerServerSettings),
-            Layer.provideMerge(GitVcsDriver.layer),
-          ),
-        ),
+      // The call journal behind `oni.exec.calls`; rollback and cleanup read it below hydration.
+      CodeModeStateStore.layer.pipe(Layer.provide(SqlitePersistence.layerConfig)),
+      // Drivers read push targets and hooks below hydration; GitManager is built above it.
+      PullRequestPushTarget.layer.pipe(
+        Layer.provide(Layer.mergeAll(ProjectionStoreV2.layer, ProjectStore.layer)),
+        Layer.provide(layerServerSettings),
+        Layer.provideMerge(GitVcsDriver.layer),
       ),
     ),
   ),
@@ -1426,10 +1401,7 @@ const layerMakeServer = Layer.unwrap(
       // Code mode's connections to the user's MCP servers: the runtime above primes them, and they
       // sign in with Onicode's OAuth client below.
       Layer.provideMerge(
-        UpstreamMcpPool.layer.pipe(
-          Layer.provideMerge(UpstreamMcpTypings.layer),
-          Layer.provide(SafeHttpFetch.layer.pipe(Layer.provide(layerPublicAccessState))),
-        ),
+        UpstreamMcpPool.layer.pipe(Layer.provideMerge(UpstreamMcpTypings.layer)),
       ),
       Layer.provideMerge(McpClientOAuth.layer.pipe(Layer.provide(ServerSecretStore.layer))),
       Layer.provideMerge(AgentMcpServers.layer),
@@ -1445,7 +1417,8 @@ const layerMakeServer = Layer.unwrap(
         Layer.mergeAll(
           CodeModeDirs.layer.pipe(Layer.provideMerge(CodeModeDocs.layer)),
           HubExecControl.layer,
-          ClaudeRuleCache.layer,
+          // Provider session start warms the script runtime the MCP side registers here.
+          CodeModeWarmup.layer,
         ),
       ),
       Layer.provide(layerActivation),

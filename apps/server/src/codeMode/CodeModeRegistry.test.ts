@@ -33,7 +33,7 @@ describe("CodeModeRegistry", () => {
       );
       const read = registry.op("oni.threads.read", testThreadId);
       assert.strictEqual(read?.access, "read");
-      assert.strictEqual(yield* read!.run(testExecContext("return 1;"), {}), "oni.threads.read");
+      assert.strictEqual(yield* read!.run(testExecContext(), {}), "oni.threads.read");
     }),
   );
 

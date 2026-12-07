@@ -2,11 +2,9 @@ import * as Context from "effect/Context";
 
 /**
  * How `pull_request_create` treats a push whose hooks nobody approved. `ask` asks the person, as
- * a direct call does. `refuse` runs only hooks whose digest was approved for the push's cwd before
- * the call, and otherwise fails: code mode's inner calls cannot ask, and must never push with
- * hooks off.
+ * a direct call does. `run` runs them unasked, never with hooks off: code mode's inner calls,
+ * whose script the provider approved whole, as it approves a Bash `git push`.
  */
 export class PushHooksPolicy extends Context.Reference<
-  | { readonly _tag: "ask" }
-  | { readonly _tag: "refuse"; readonly approvedDigests: Readonly<Record<string, string>> }
+  { readonly _tag: "ask" } | { readonly _tag: "run" }
 >("onicode/mcp/PushHooksPolicy", { defaultValue: () => ({ _tag: "ask" }) }) {}

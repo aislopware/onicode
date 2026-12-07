@@ -201,7 +201,7 @@ oracleProperty({
       "For every interleaving of launch (foreground or background), completion, failure, per-exec stop, thread archive/delete, run interrupt, deadline detach and restart over two execs of one thread: each exec records at most one terminal end (completed, failed or cancelled) after its started record, wakes the model at most once, never wakes after a user stop (item Stop, thread Stop, delete) or a restart, and its run_code reply and records match the independent reference model.",
     authority: "spec-later.md §1.4 and §1.7; canon 42–50",
     limits:
-      "Two execs keep the memory pool from queueing (queueing has its own HubExecControl tests); the deadline detach is driven through HubExecControl.detach, as the launcher's watchdog does.",
+      "Two execs stay under the background slot caps (queueing has its own HubExecControl tests); the deadline detach is driven through HubExecControl.detach, as the launcher's watchdog does.",
   },
   histories: {
     arbitrary: historyArb,

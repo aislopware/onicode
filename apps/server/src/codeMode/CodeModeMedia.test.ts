@@ -25,7 +25,7 @@ describe("CodeModeMedia", () => {
   it.effect("images attached at once still stop at the per-message count", () =>
     Effect.gen(function* () {
       const media = yield* CodeModeMedia;
-      const ctx = testExecContext("return 1;");
+      const ctx = testExecContext();
       const refs = yield* Effect.forEach(
         Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS + 2 }),
         () => media.ingestBytes(ctx, PNG, "image/png"),

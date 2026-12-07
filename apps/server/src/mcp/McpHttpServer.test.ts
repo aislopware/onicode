@@ -71,7 +71,7 @@ import * as CodeModeDocs from "../codeMode/CodeModeDocs.ts";
 import * as HubExecControl from "../codeMode/HubExecControl.ts";
 import * as CodeModeService from "../codeMode/CodeModeService.ts";
 import * as CodeModeLayer from "../codeMode/codeModeLayer.ts";
-import { permissiveHubPolicyLayer, testExecContext } from "../codeMode/codeModeTestkit.ts";
+import { testExecContext } from "../codeMode/codeModeTestkit.ts";
 import * as OniAttachments from "../codeMode/OniAttachments.ts";
 import { resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
@@ -1767,11 +1767,7 @@ it.effect("a file oni.attachments.stage staged is the calling thread's own pendi
       // One build, as server.ts builds McpHttpServer.layer beside code mode's layers.
       const serverLayer = Layer.mergeAll(
         McpHttpServer.layerMcpTransport(McpHttpServer.layerAttachmentToolkit),
-        capture.pipe(
-          Layer.provide(
-            CodeModeLayer.layerOniAttachments.pipe(Layer.provide(permissiveHubPolicyLayer)),
-          ),
-        ),
+        capture.pipe(Layer.provide(CodeModeLayer.layerOniAttachments)),
       ).pipe(
         Layer.provide(ServerSettings.layerTest()),
         Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
@@ -1794,7 +1790,7 @@ it.effect("a file oni.attachments.stage staged is the calling thread's own pendi
       );
       const { stage, attachmentsDir } = yield* Deferred.await(captured);
       const staged = yield* stage(
-        { ...testExecContext("return 1;", { cwd: root }), threadId, scope },
+        { ...testExecContext({ cwd: root }), threadId, scope },
         // The permissive policy takes paths as given.
         { path: `${root}/notes.md` },
       );

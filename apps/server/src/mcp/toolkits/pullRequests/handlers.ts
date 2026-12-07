@@ -1199,31 +1199,7 @@ const make = Effect.gen(function* () {
           // commands wait for a person, so these do too: by the rule a worktree's commands follow.
           const fullAccess = pushHooksRunUnasked(thread, maxRuntimeMode);
           let hooksSkipped = false;
-          // Code mode: only hooks approved on the script's card run, and nothing is asked.
-          const createIfPreApproved = Effect.fnUntraced(function* (
-            approvedDigests: Readonly<Record<string, string>>,
-          ) {
-            const unapproved = (hooks: GitManager.GitPushHooksUnapprovedError) =>
-              new PullRequestForgeError({
-                detail: `This repository's push hooks (contents ${hooks.digest.slice(0, 8)}) were not approved for ${hooks.cwd ?? cwd}. Nothing was pushed and no PR was opened.`,
-                reason: "push-hooks-unapproved",
-              });
-            const outcome = yield* create({ approvedDigest: null }).pipe(
-              Effect.catchTags({
-                GitPushHooksUnapprovedError: (hooks) => Effect.succeed(hooks),
-              }),
-            );
-            if (!isPushHooksUnapproved(outcome)) return outcome;
-            if (approvedDigests[outcome.cwd ?? cwd] !== outcome.digest) {
-              return yield* unapproved(outcome);
-            }
-            return yield* create({ approvedDigest: outcome.digest }).pipe(
-              Effect.catchTags({ GitPushHooksUnapprovedError: (hooks) => unapproved(hooks) }),
-            );
-          });
           const createOnceApproved = Effect.gen(function* () {
-            const policy = yield* PushHooksPolicy;
-            if (policy._tag === "refuse") return yield* createIfPreApproved(policy.approvedDigests);
             // A client asked by the last call's answer is back with the reply. It is read before
             // any push: a decline pushes nothing, whatever the hooks are by now.
             const reply = yield* McpClientInput.answered("push-hooks");
@@ -1287,7 +1263,9 @@ const make = Effect.gen(function* () {
               });
             }
           });
-          const created = yield* fullAccess
+          // A script was approved whole, as a Bash `git push` is: its push runs the hooks unasked.
+          const runsHooks = fullAccess || (yield* PushHooksPolicy)._tag === "run";
+          const created = yield* runsHooks
             ? create().pipe(Effect.catchTags({ GitPushHooksUnapprovedError: forgeFailure }))
             : createOnceApproved;
           if (created.url === undefined) {

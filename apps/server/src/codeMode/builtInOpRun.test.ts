@@ -120,7 +120,6 @@ const row = (
   tool,
   server: "onicode",
   access: "read",
-  taint: "none",
   directOnly: false,
   ...(fixed === undefined ? {} : { fixed }),
   ...(omitResult === undefined ? {} : { omitResult }),
@@ -174,7 +173,7 @@ describe("builtInOpRun", () => {
   it.effect("a return-mode tool's failure fails the op; its success is the encoded result", () =>
     withRuns((runs) =>
       Effect.gen(function* () {
-        const ctx = testExecContext("return 1;");
+        const ctx = testExecContext();
         const missing = failureOf(
           yield* runs["oni.test.return"]!(ctx, { threadId: "missing" }).pipe(Effect.exit),
         );
@@ -193,7 +192,7 @@ describe("builtInOpRun", () => {
   it.effect("an error-mode tool's failure maps by reason", () =>
     withRuns((runs) =>
       Effect.gen(function* () {
-        const ctx = testExecContext("return 1;");
+        const ctx = testExecContext();
         const run = (reason: string) =>
           runs["oni.test.error"]!(ctx, { reason }).pipe(Effect.exit, Effect.map(failureOf));
         assert.strictEqual((yield* run("not-found")).code, "not_found");
@@ -212,7 +211,7 @@ describe("builtInOpRun", () => {
   it.effect("a parameter failure in either mode is decode_failed and names every field", () =>
     withRuns((runs) =>
       Effect.gen(function* () {
-        const ctx = testExecContext("return 1;");
+        const ctx = testExecContext();
         const cases = [
           ["oni.test.return", { threadId: 1, count: "x" }, "threadId"],
           ["oni.test.error", { reason: 2, count: "x" }, "reason"],
@@ -233,7 +232,7 @@ describe("builtInOpRun", () => {
       Effect.gen(function* () {
         actions.length = 0;
         // A newer credential narrowed the exec since its entry scope was captured.
-        const ctx = testExecContext("return 1;", { capabilities: () => new Set(["code-mode"]) });
+        const ctx = testExecContext({ capabilities: () => new Set(["code-mode"]) });
         const result = yield* runs["oni.test.pin"]!(ctx, { threadId: "t-1" });
         assert.deepEqual(result, { action: "pin" });
         assert.deepEqual(actions, [
@@ -247,7 +246,7 @@ describe("builtInOpRun", () => {
     withRuns((runs) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        const ctx = testExecContext("return 1;");
+        const ctx = testExecContext();
         const noPixels = failureOf(
           yield* runs["oni.preview.snapshot"]!(ctx, { pixels: false, includeImage: true }).pipe(
             Effect.exit,
