@@ -20,6 +20,7 @@ import {
   RESOURCES_LIST,
   RESOURCES_READ,
   type ReadArgs,
+  upstreamListingError,
   upstreamOpMeta,
   upstreamOpMetas,
 } from "./upstreamOps.ts";
@@ -59,6 +60,14 @@ export class UpstreamMcpAdapter extends Context.Service<
   {
     /** Synchronous: a long script keeps resolving its ops after the thread's list expires. */
     readonly op: (threadId: ThreadId, name: string) => OpSpec | undefined;
+    /**
+     * `op`, listing the server's tools first when its list lacks the name: servers connect on a
+     * script's first call, and a tool added since the last listing is found by one re-list.
+     */
+    readonly resolve: (
+      threadId: ThreadId,
+      name: string,
+    ) => Effect.Effect<OpSpec | undefined, OniError>;
     /** The thread's upstream ops, or one server's, from the last listings. */
     readonly ops: (threadId: ThreadId, server?: string) => ReadonlyArray<OpMeta>;
   }
@@ -326,8 +335,31 @@ const make = Effect.gen(function* () {
     return { ...meta, run: (ctx, args) => call(ctx, server, tool, args) };
   };
 
+  const resolve = Effect.fn("UpstreamMcpAdapter.resolve")(function* (
+    threadId: ThreadId,
+    name: string,
+  ) {
+    const known = op(threadId, name);
+    const parsed = parseUpstreamOp(name);
+    if (known !== undefined || parsed === undefined || Option.isNone(pool)) return known;
+    const { server } = parsed;
+    if (!(yield* pool.value.serversForThread(threadId)).includes(server)) return undefined;
+    const list = (options?: { readonly refresh: true }) =>
+      pool.value
+        .tools(threadId, server, options)
+        .pipe(Effect.mapError((error) => upstreamListingError(server, error)));
+    const before = pool.value.listed(threadId).get(server)?.tools;
+    const tools = yield* list();
+    const listed = op(threadId, name);
+    // A cached list may predate the tool; a list fetched just now is current.
+    if (listed !== undefined || tools !== before) return listed;
+    yield* list({ refresh: true });
+    return op(threadId, name);
+  });
+
   return UpstreamMcpAdapter.of({
     op,
+    resolve,
     ops: (threadId, server) =>
       Option.isNone(pool) ? [] : upstreamOpMetas(pool.value.listed(threadId), server),
   });

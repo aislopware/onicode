@@ -27,7 +27,6 @@ import * as Stream from "effect/Stream";
 import type { McpCapability } from "../mcp/McpInvocationContext.ts";
 import type * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import type { ExecCells } from "./CodeModeContext.ts";
-import { CODE_MODE_VM_LIMITS } from "./codeModeVmLimits.ts";
 
 export type ExecStopCause =
   | "interrupted"
@@ -57,10 +56,6 @@ export type HubExecEvent =
 
 const BACKGROUND_EXECS_PER_THREAD = 4;
 const BACKGROUND_EXECS_PER_ENVIRONMENT = 32;
-/** MiB permits each exec holds from the memory pool: its heap cap. */
-const EXEC_PERMITS = CODE_MODE_VM_LIMITS.heapBytes / (1024 * 1024);
-/** Background execs together hold at most half the 1 GiB pool. */
-const BACKGROUND_PERMITS_MAX = 512;
 const ENDED_KEPT_PER_THREAD = 64;
 
 export interface LaunchInput {
@@ -122,11 +117,8 @@ interface ExecEntry {
   phase: ExecPhase;
   /** Open questions to the user; the exec reads `waiting` while any is. */
   waiting: number;
-  /** Counts toward the background caps and holds `backgroundPermits` of the background half. */
+  /** Counts toward the background slot caps. */
   liveBackground: boolean;
-  backgroundPermits: number;
-  /** Waiting on a question before its VM starts: a detach then holds no memory until the VM runs. */
-  beforeVm: boolean;
   detaching: boolean;
   readonly startedAt: number;
   readonly admitted: Deferred.Deferred<void>;
@@ -145,8 +137,6 @@ interface EndedExec {
   readonly startedAt: number;
   readonly endedAt: number;
   readonly settled: Deferred.Deferred<void>;
-  /** The exec read untrusted content, so its result carries it too. */
-  readonly tainted: boolean;
   result?: RunCodeEnvelope | undefined;
 }
 
@@ -159,8 +149,6 @@ const THREAD_END_CAUSES: ReadonlySet<ExecStopCause> = new Set([
   "delete",
   "shutdown",
 ]);
-
-export type ExecTaint = "clean" | "tainted" | "unknown";
 
 /** Why an exec ended. The VM runner's wall deadline fails the exec itself; nothing stops it. */
 const endCause = (
@@ -221,12 +209,6 @@ export class HubExecControl extends Context.Service<
     /** The final envelope, for `oni.exec.status` and `oni.exec.wait`. */
     readonly recordResult: (execId: ExecId, result: RunCodeEnvelope) => Effect.Effect<void>;
     readonly status: (threadId: ThreadId, execId: ExecId) => Effect.Effect<ExecStatus, OniError>;
-    /**
-     * Whether the exec's result can carry untrusted content: `clean` only once it ended without
-     * reading any; a running exec may still read some, and one this thread no longer knows is
-     * `unknown`.
-     */
-    readonly taintOf: (threadId: ThreadId, execId: ExecId) => Effect.Effect<ExecTaint>;
     /** The status once the exec has settled or `timeoutMs` passed, whichever is first. */
     readonly wait: (
       threadId: ThreadId,
@@ -251,14 +233,6 @@ export class HubExecControl extends Context.Service<
       execId: ExecId,
       effect: Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E, R>;
-    /**
-     * `waitingOnUser` for a question asked before the exec's VM starts: a detach meanwhile keeps
-     * the background slot but charges the background half only once the question is answered.
-     */
-    readonly askBeforeVm: <A, E, R>(
-      execId: ExecId,
-      effect: Effect.Effect<A, E, R>,
-    ) => Effect.Effect<A, E, R>;
     readonly events: Stream.Stream<HubExecEvent>;
   }
 >()("onicode/codeMode/HubExecControl") {}
@@ -275,7 +249,6 @@ const make = Effect.gen(function* () {
   const ended = new Map<ThreadId, Array<EndedExec>>();
   const journals = new Map<ThreadId, ExecJournal>();
   const queue: Array<ExecEntry> = [];
-  let backgroundPermits = 0;
   // One launch admits at a time and a thread stop takes its list under the same permit, so a
   // launch either lands in the list or reads the archive or delete that stop followed.
   const admission = yield* Semaphore.make(1);
@@ -290,35 +263,27 @@ const make = Effect.gen(function* () {
     return count;
   };
 
-  /** Admits queued background execs in launch order while caps and the background half allow. */
+  const slotsFull = (threadId: ThreadId) =>
+    liveBackground() >= BACKGROUND_EXECS_PER_ENVIRONMENT ||
+    liveBackground(threadId) >= BACKGROUND_EXECS_PER_THREAD;
+
+  /** Admits queued background execs in launch order while the slot caps allow. */
   const admitQueued = () => {
     // A copy: admitting splices `queue`.
     for (const entry of queue.slice()) {
-      if (backgroundPermits + EXEC_PERMITS > BACKGROUND_PERMITS_MAX) return;
       if (liveBackground() >= BACKGROUND_EXECS_PER_ENVIRONMENT) return;
       if (liveBackground(entry.input.threadId) >= BACKGROUND_EXECS_PER_THREAD) continue;
       queue.splice(queue.indexOf(entry), 1);
       entry.liveBackground = true;
-      entry.backgroundPermits = EXEC_PERMITS;
-      backgroundPermits += EXEC_PERMITS;
       entry.phase = "running";
       Deferred.doneUnsafe(entry.admitted, Exit.void);
     }
   };
 
-  const chargeMemory = (entry: ExecEntry) => {
-    entry.backgroundPermits = EXEC_PERMITS;
-    backgroundPermits += EXEC_PERMITS;
-  };
-
   const release = (entry: ExecEntry) => {
     const queued = queue.indexOf(entry);
     if (queued !== -1) queue.splice(queued, 1);
-    if (entry.liveBackground) {
-      backgroundPermits -= entry.backgroundPermits;
-      entry.liveBackground = false;
-      entry.backgroundPermits = 0;
-    }
+    entry.liveBackground = false;
     admitQueued();
   };
 
@@ -407,8 +372,6 @@ const make = Effect.gen(function* () {
       phase: background ? "queued" : "running",
       waiting: 0,
       liveBackground: false,
-      backgroundPermits: 0,
-      beforeVm: false,
       detaching: false,
       startedAt: yield* Clock.currentTimeMillis,
       admitted: yield* Deferred.make<void>(),
@@ -455,7 +418,6 @@ const make = Effect.gen(function* () {
               startedAt: entry.startedAt,
               endedAt,
               settled: entry.settled,
-              tainted: input.cells.tainted.value,
             });
             if (
               entry.cause !== undefined &&
@@ -507,18 +469,17 @@ const make = Effect.gen(function* () {
     if (entry === undefined) return;
     if (entry.detaching) return yield* Deferred.await(entry.detached);
     if (entry.input.cells.background.value) return;
-    if (cause === "input_request" && backgroundPermits + EXEC_PERMITS > BACKGROUND_PERMITS_MAX) {
+    if (cause === "input_request" && slotsFull(entry.input.threadId)) {
       return yield* oniError(
         "unavailable",
-        "Too many background scripts hold memory; this call cannot wait for an answer now.",
+        "Too many background scripts are running; this call cannot wait for an answer now.",
         { reason: "background_full", data: { execId } },
       );
     }
-    // A deadline detach keeps the permits it already holds, even past the background half.
+    // A deadline detach takes a slot even past the caps: the script is already running.
     entry.detaching = true;
     entry.input.cells.background.value = true;
     entry.liveBackground = true;
-    if (!entry.beforeVm) chargeMemory(entry);
     Deferred.doneUnsafe(entry.detachRequested, Exit.succeed(waitingOn));
     yield* Deferred.await(entry.detached);
   });
@@ -609,30 +570,6 @@ const make = Effect.gen(function* () {
         }),
     );
 
-  const askBeforeVm = <A, E, R>(execId: ExecId, effect: Effect.Effect<A, E, R>) =>
-    Effect.acquireUseRelease(
-      Effect.sync(() => {
-        const entry = entries.get(execId);
-        if (entry !== undefined) entry.beforeVm = true;
-        return entry;
-      }),
-      () => waitingOnUser(execId, effect),
-      (entry, exit) =>
-        Effect.sync(() => {
-          if (entry === undefined) return;
-          entry.beforeVm = false;
-          // Detached while it waited: the VM about to run holds its memory, like a deadline detach.
-          if (
-            Exit.isSuccess(exit) &&
-            entry.liveBackground &&
-            entry.backgroundPermits === 0 &&
-            entries.has(execId)
-          ) {
-            chargeMemory(entry);
-          }
-        }),
-    );
-
   const foregroundOf = (threadId: ThreadId) =>
     execsOf(threadId).filter((entry) => !entry.input.cells.background.value);
 
@@ -683,16 +620,6 @@ const make = Effect.gen(function* () {
       }),
     ),
     status,
-    taintOf: Effect.fn("HubExecControl.taintOf")((threadId: ThreadId, execId: ExecId) =>
-      Effect.sync(() => {
-        const entry = entries.get(execId);
-        if (entry !== undefined && entry.input.threadId === threadId) {
-          return entry.input.cells.tainted.value ? "tainted" : "unknown";
-        }
-        const record = endedOf(threadId, execId);
-        return record === undefined ? "unknown" : record.tainted ? "tainted" : "clean";
-      }),
-    ),
     wait,
     narrow,
     hasForegroundExec: Effect.fn("HubExecControl.hasForegroundExec")((threadId) =>
@@ -714,7 +641,6 @@ const make = Effect.gen(function* () {
       }),
     ),
     waitingOnUser,
-    askBeforeVm,
     events: Stream.fromPubSub(events),
   });
 });

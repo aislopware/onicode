@@ -70,12 +70,6 @@ export const WIDGETS: ReadonlyArray<WidgetSpec> = [
   widget("run_code reply size", FeatureMetrics.codeModeResultBytes, ["provider", "spilled"]),
   widget("Retries after a failed run_code", FeatureMetrics.codeModeRetries, ["previous"], "bar"),
   widget(
-    "Boundary decisions",
-    FeatureMetrics.codeModeDispositions,
-    ["provider", "disposition"],
-    "categorical_bar",
-  ),
-  widget(
     "Script approvals",
     FeatureMetrics.codeModeApprovals,
     ["kind", "outcome"],

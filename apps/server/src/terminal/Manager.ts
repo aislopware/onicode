@@ -49,7 +49,7 @@ import { makeKeyedCoalescingWorker } from "@onicode/shared/KeyedCoalescingWorker
 import * as KeyedLock from "@onicode/shared/KeyedLock";
 import { AgentScope } from "@onicode/shared/AgentScope";
 import { stripAppImageRuntimeEnv } from "@onicode/shared/appImageRuntimeEnv";
-import { shouldExcludeTerminalEnvKey } from "@onicode/shared/childProcessEnv";
+import { shouldExcludeChildProcessEnvKey } from "@onicode/shared/childProcessEnv";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { SpawnExecutableResolution, mergePathEntries } from "@onicode/shared/shell";
 
@@ -1761,7 +1761,7 @@ function createTerminalSpawnEnv(
   const spawnEnv: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(baseEnv)) {
     if (value === undefined) continue;
-    if (shouldExcludeTerminalEnvKey(key)) continue;
+    if (shouldExcludeChildProcessEnvKey(key)) continue;
     if (unset.has(envName(key))) continue;
     if (platform === "win32") {
       const normalizedKey = key.toUpperCase();
