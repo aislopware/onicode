@@ -6,13 +6,14 @@
  */
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 // The homes and system directories cases use. Whole path segments only, never inside a longer name.
 const FAKE_ROOTS = /(?<![\w./-])\/(?:home\/[\w.-]+|Users\/(?:user|dev)|etc)(?=\/|\b|$)/g;
 
 export interface Sandbox {
-  /** `/private/tmp/oni-eval-…`: macOS resolves `/tmp` there, so CLIs report this spelling. */
+  /** `/private/tmp/oni-eval-…` on macOS, which resolves `/tmp` there, so CLIs report this spelling. */
   readonly root: string;
   readonly toSandbox: (value: string) => string;
   readonly fromSandbox: (value: string) => string;
@@ -20,7 +21,9 @@ export interface Sandbox {
   readonly contains: (path: string) => boolean;
 }
 
-export const makeSandbox = (base = "/private/tmp"): Sandbox => {
+const TMP_BASE = NodeFS.existsSync("/private/tmp") ? "/private/tmp" : NodeFS.realpathSync(NodeOS.tmpdir());
+
+export const makeSandbox = (base = TMP_BASE): Sandbox => {
   const root = NodePath.join(base, `oni-eval-${NodeCrypto.randomBytes(5).toString("hex")}`);
   NodeFS.mkdirSync(root, { recursive: true });
   const aliases = [root, root.replace(/^\/private\/tmp\//, "/tmp/")];

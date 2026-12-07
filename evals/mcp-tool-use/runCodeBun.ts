@@ -1,0 +1,670 @@
+// @effect-diagnostics nodeBuiltinImport:off globalJsonInEffect:off globalDate:off - Serves the world over plain node:http and spawns tar.
+/**
+ * run_code as Onicode runs it: Onicode's own runner starts a real Bun process per script (the
+ * production preload, entry and IPC) in a checkout built from the case's world, and the reply is
+ * the text Onicode's `buildRunCodeResult` builds. The eval world answers the script's Onicode
+ * calls, and the commands its shims forward. See README.md, "run_code".
+ */
+import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeHttp from "node:http";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import {
+  decodeRunCodeInput,
+  ExecId,
+  ImageRef,
+  type OniError,
+  OniErrorCode,
+  oniError,
+  RunCodeEnvelope,
+  type RunCodeImage,
+  ThreadId,
+} from "@onicode/contracts";
+import * as HostProcess from "@onicode/shared/HostProcess";
+import type * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+
+import { devBunBinary } from "../../apps/server/src/codeMode/bunBinary.ts";
+import type { CodeModeProvider } from "../../apps/server/src/codeMode/CodeModeContext.ts";
+import * as CodeModeMedia from "../../apps/server/src/codeMode/CodeModeMedia.ts";
+import { buildRunCodeResult, type ExecResult } from "../../apps/server/src/codeMode/codeModeResult.ts";
+import * as CodeModeRunner from "../../apps/server/src/codeMode/CodeModeRunner.ts";
+import * as CodeModeSpills from "../../apps/server/src/codeMode/CodeModeSpills.ts";
+import * as ServerConfig from "../../apps/server/src/config.ts";
+import { AGENT_THREAD_ENV } from "../../apps/server/src/preview/PortScanner.ts";
+import type { OpOutcome } from "./browserScript.ts";
+import { mapStrings, type Sandbox, writeFiles } from "./cliSandbox.ts";
+
+/** What answers a script from the sample's world. Neither fails: a runner failure is a defect. */
+export interface ScriptHost {
+  /** One Onicode op (`oni.*`, a surface's, or `mcp.*`), by name, with its decoded arguments. */
+  readonly op: (op: string, input: unknown) => Effect.Effect<OpOutcome>;
+  /** A command a shim on the script's PATH forwarded, as one shell command line. */
+  readonly shell: (command: string) => Effect.Effect<{ readonly stdout: string; readonly code: number }>;
+}
+
+export interface Machine {
+  /** The thread's checkout on this machine, where scripts run. */
+  readonly cwd: string;
+  /** `http://127.0.0.1:<port>`: the world's `http` routes and `npm` registry. */
+  readonly origin: string;
+  readonly toMachine: (text: string) => string;
+  readonly fromMachine: (text: string) => string;
+  /** Whether an absolute path on this machine is inside the sample's sandbox. */
+  readonly contains: (path: string) => boolean;
+  /** One run_code call: what Onicode sends back, with paths as the case writes them. */
+  readonly runCode: (input: unknown, host: ScriptHost) => Effect.Effect<RunCodeReply>;
+  /** Every file under the checkout, plus the world's absolute files, by the case's path. */
+  readonly files: () => Readonly<Record<string, string>>;
+}
+
+/**
+ * Commands a script runs through the eval's shell simulator instead of this host: the ones the
+ * world fakes (git, forges, package managers, devices) and the ones that would reach outside the
+ * sandbox (other apps, processes, the clipboard). Each is a shim on the script's PATH.
+ */
+const SIMULATED_COMMANDS = [
+  "adb",
+  "agent-device",
+  "aws",
+  "bun",
+  "bunx",
+  "caffeinate",
+  "deno",
+  "defaults",
+  "docker",
+  "emulator",
+  "fly",
+  "gcloud",
+  "gh",
+  "git",
+  "glab",
+  "helm",
+  "kill",
+  "killall",
+  "kubectl",
+  "launchctl",
+  "make",
+  "mysql",
+  "node",
+  "npm",
+  "npx",
+  "open",
+  "osascript",
+  "pbcopy",
+  "pbpaste",
+  "pip",
+  "pip3",
+  "pkill",
+  "playwright",
+  "pnpm",
+  "psql",
+  "python",
+  "python3",
+  "redis-cli",
+  "rsync",
+  "say",
+  "scp",
+  "screencapture",
+  "security",
+  "shutdown",
+  "simctl",
+  "sqlite3",
+  "ssh",
+  "sudo",
+  "tailscale",
+  "uv",
+  "vercel",
+  "xcodebuild",
+  "xcrun",
+  "yarn",
+] as const;
+
+const BRIDGES = NodePath.join(import.meta.dirname, "cliBridges.ts");
+const SHELL_ROUTE = "/.eval/shell";
+const NPM_ROUTE = "/npm/";
+const ORIGIN = "{{origin}}";
+/** Eval only: Onicode's foreground wall is an hour, longer than any sample may run. */
+const FOREGROUND_MS = 10 * 60_000;
+const THREAD = ThreadId.make("eval-thread");
+const FILE_MAX_BYTES = 256 * 1024;
+const FILES_MAX = 2_000;
+const SKIPPED_DIRS = new Set(["node_modules", ".git"]);
+/** Bun's package cache for scripts on the public registry, shared by every sample. */
+const SHARED_BUN_CACHE = NodePath.join(NodeOS.tmpdir(), "oni-eval-bun-cache");
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const errorCode = Schema.is(OniErrorCode);
+const decodeImageRef = Schema.decodeUnknownOption(ImageRef);
+const decodeEnvelope = Schema.decodeUnknownOption(RunCodeEnvelope);
+const decodeEnvelopeText = Schema.decodeUnknownOption(Schema.fromJsonString(RunCodeEnvelope));
+const encodeEnvelopeText = Schema.encodeSync(Schema.fromJsonString(RunCodeEnvelope));
+/** Where Onicode's run_code reply carries its whole envelope once its text is plain. */
+const ENVELOPE_META = "io.onicode/runCode";
+
+/** A run_code reply as the agent gets it, less the pixels: the eval sends none. */
+export interface RunCodeReply {
+  readonly content: ReadonlyArray<{ readonly type: "text"; readonly text: string }>;
+  readonly _meta?: Readonly<Record<string, unknown>> | undefined;
+}
+
+/** The text blocks of an MCP result, which is all of it the eval sends on. */
+const replyOf = (result: {
+  readonly content: ReadonlyArray<{ readonly type: string; readonly text?: string }>;
+  readonly _meta?: Readonly<Record<string, unknown>> | undefined;
+}): RunCodeReply => ({
+  content: result.content.flatMap((block) =>
+    block.type === "text" && block.text !== undefined ? [{ type: "text" as const, text: block.text }] : [],
+  ),
+  ...(result._meta === undefined ? {} : { _meta: result._meta }),
+});
+
+/** The one place a grader or test reads a run_code reply's envelope: `_meta`, else its JSON text. */
+export const runCodeEnvelopeOf = (reply: RunCodeReply) => {
+  const meta = reply._meta?.[ENVELOPE_META];
+  if (meta !== undefined) return Option.getOrUndefined(decodeEnvelope(meta));
+  const first = reply.content[0];
+  return first === undefined ? undefined : Option.getOrUndefined(decodeEnvelopeText(first.text));
+};
+
+/** What the agent reads of a run_code reply. */
+export const runCodeTextOf = (reply: RunCodeReply) =>
+  reply.content.map((block) => block.text).join("\n\n");
+
+/** Onicode's reply to a background launch or a detach, as CodeModeService answers one. */
+const answeredReply = (envelope: RunCodeEnvelope): RunCodeReply => ({
+  content: [{ type: "text", text: encodeEnvelopeText(envelope) }],
+});
+
+const unused = () => Effect.die(new Error("The eval's code-mode services do not do this."));
+const evalMedia = CodeModeMedia.CodeModeMedia.of({
+  allocateSlot: unused,
+  ingestFile: unused,
+  ingestBytes: unused,
+  bytes: unused,
+  attach: unused,
+  finish: () => Effect.succeed([]),
+  attachedBytes: unused,
+  attachedPath: () => "",
+  cleanupThread: () => Effect.void,
+});
+/** No case result is long enough to spill; one that is reads as unsaved. */
+const unsavedSpills = CodeModeSpills.CodeModeSpills.of({
+  admit: CodeModeSpills.admitReply,
+  spill: unused,
+  writeText: () => Effect.fail(oniError("unavailable", "The eval saves no spills.")),
+  purge: () => Effect.void,
+});
+
+/**
+ * A case's run_code result (a mock, or an earlier turn's) as Onicode sends it: an envelope as an
+ * answered launch or detach, any other value as what the script returned.
+ */
+export const runCodeReplyFor = (result: unknown, execId: string): RunCodeReply => {
+  const envelope = typeof result === "string" ? decodeEnvelopeText(result) : decodeEnvelope(result);
+  if (Option.isSome(envelope)) return answeredReply(envelope.value);
+  let value = result;
+  if (typeof result === "string") {
+    try {
+      value = JSON.parse(result);
+    } catch {
+      // Not JSON: the script returned this string.
+    }
+  }
+  const built = buildRunCodeResult({
+    threadId: THREAD,
+    execId: ExecId.make(execId),
+    provider: "claude",
+    result: {
+      _tag: "Returned",
+      outcome: {
+        _tag: "Returned",
+        value,
+        log: { text: "", path: "", cut: false },
+        exit: { code: 0, signal: null },
+        durationMs: 420,
+      },
+    },
+    images: [],
+  }).pipe(
+    Effect.provideService(CodeModeSpills.CodeModeSpills, unsavedSpills),
+    Effect.provideService(CodeModeMedia.CodeModeMedia, evalMedia),
+    Effect.runSync,
+  );
+  return replyOf(built.callToolResult);
+};
+
+const IMAGE_EXTENSIONS: Readonly<Record<string, string>> = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/webp": "webp",
+};
+const SIGNATURES: Readonly<Record<string, ReadonlyArray<number>>> = {
+  "image/png": [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+  "image/jpeg": [0xff, 0xd8, 0xff],
+  "image/webp": [0x52, 0x49, 0x46, 0x46],
+};
+const IMAGE_BYTES_MAX = 4 * 1024 * 1024;
+/** The eval keeps no pixels: a world image's bytes are its format's signature and zeros. */
+const imageBytes = (mimeType: string, size: number) => {
+  const bytes = new Uint8Array(Math.max(size, 16));
+  bytes.set(SIGNATURES[mimeType] ?? []);
+  return bytes;
+};
+
+/** A shell word, quoted only when it needs to be. */
+const shellQuote = (word: string) =>
+  /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
+
+/** Replaces `{{origin}}` in every string of a case with the machine's address. */
+export const withOrigin = <A>(value: A, origin: string) =>
+  mapStrings(value, (text) => (text.includes(ORIGIN) ? text.replaceAll(ORIGIN, origin) : text)) as A;
+
+/** The world's `http` routes: a string is served as text, any other value as JSON. */
+const routeReply = (value: unknown) =>
+  typeof value === "string"
+    ? {
+        type: value.trimStart().startsWith("<") ? "text/html; charset=utf-8" : "text/plain; charset=utf-8",
+        body: value,
+      }
+    : { type: "application/json", body: JSON.stringify(value) };
+
+interface Tarball {
+  readonly name: string;
+  readonly version: string;
+  readonly file: string;
+  readonly bytes: Buffer;
+  readonly integrity: string;
+  readonly manifest: Readonly<Record<string, unknown>>;
+}
+
+/** Packs each `npm` package of the world as the registry tarball Bun installs. */
+const packPackages = (root: string, packages: Readonly<Record<string, Readonly<Record<string, string>>>>) =>
+  Object.entries(packages).map(([name, files]): Tarball => {
+    const source = NodePath.join(root, ".eval-npm", name.replaceAll("/", "__"));
+    const own = files["package.json"];
+    const manifest: Record<string, unknown> =
+      own === undefined
+        ? { name, version: "1.0.0", main: "index.js" }
+        : (JSON.parse(own) as Record<string, unknown>);
+    const version = typeof manifest.version === "string" ? manifest.version : "1.0.0";
+    writeFiles(NodePath.join(source, "package"), {
+      ...files,
+      "package.json": `${JSON.stringify({ ...manifest, name, version }, null, 2)}\n`,
+    });
+    const file = `${name.slice(name.lastIndexOf("/") + 1)}-${version}.tgz`;
+    const tarball = NodePath.join(source, file);
+    NodeChildProcess.execFileSync("tar", ["-czf", tarball, "-C", source, "package"]);
+    const bytes = NodeFS.readFileSync(tarball);
+    return {
+      name,
+      version,
+      file,
+      bytes,
+      integrity: `sha512-${NodeCrypto.createHash("sha512").update(bytes).digest("base64")}`,
+      manifest: { ...manifest, name, version },
+    };
+  });
+
+const readBody = async (request: NodeHttp.IncomingMessage) => {
+  let body = "";
+  for await (const chunk of request) body += String(chunk);
+  return body;
+};
+
+/** The shim each simulated command runs: it posts its argv and cwd and prints the reply. */
+const writeShims = (binDir: string, url: string) => {
+  NodeFS.mkdirSync(binDir, { recursive: true });
+  for (const name of SIMULATED_COMMANDS) {
+    const shim = NodePath.join(binDir, name);
+    NodeFS.writeFileSync(
+      shim,
+      `#!/bin/sh\nexec "${process.execPath}" "${BRIDGES}" exec "${url}" "${name}" "$@"\n`,
+    );
+    NodeFS.chmodSync(shim, 0o755);
+  }
+};
+
+/**
+ * The sample's machine: its world files and Onicode's runner in `sandbox`, and a server for the
+ * world's routes, registry and shims. Closing the scope stops every script still running.
+ */
+export const makeMachine = Effect.fn("evaluateMcpToolUse.makeMachine")(function* (options: {
+  readonly sandbox: Sandbox;
+  /** The thread's cwd as the case writes it. */
+  readonly cwd: string;
+  readonly world: Readonly<Record<string, unknown>> | undefined;
+  readonly provider: CodeModeProvider;
+}) {
+  const { sandbox, world } = options;
+  const toMachine = sandbox.toSandbox;
+  const fromMachine = sandbox.fromSandbox;
+  const cwd = toMachine(options.cwd);
+  const home = toMachine(/^\/(?:home|Users)\/[^/]+/.exec(options.cwd)?.[0] ?? "/home/user");
+  const scope = yield* Effect.scope;
+  const bunPath = devBunBinary(HostProcess.Platform.defaultValue(), HostProcess.Architecture.defaultValue());
+  if (bunPath === undefined) {
+    return yield* Effect.die(
+      new Error("The bun devDependency of apps/server is not installed; run `vp i`."),
+    );
+  }
+
+  const routes = new Map(
+    Object.entries(isRecord(world?.http) ? world.http : {}).map(([path, value]) => [path, value]),
+  );
+  const npm = isRecord(world?.npm)
+    ? (world.npm as Readonly<Record<string, Readonly<Record<string, string>>>>)
+    : undefined;
+  let tarballs: ReadonlyArray<Tarball> = [];
+  let shellHost: ScriptHost["shell"] | undefined;
+
+  const server = yield* Effect.acquireRelease(
+    Effect.callback<NodeHttp.Server>((resume) => {
+      const listening = NodeHttp.createServer((request, response) => {
+        const url = new URL(request.url ?? "/", "http://127.0.0.1");
+        const send = (status: number, type: string, body: string | Buffer) => {
+          response.writeHead(status, { "content-type": type });
+          response.end(body);
+        };
+        if (url.pathname === SHELL_ROUTE && request.method === "POST") {
+          void readBody(request).then(async (body) => {
+            const message = JSON.parse(body) as { readonly command?: string; readonly cwd?: string };
+            const at = fromMachine(message.cwd ?? cwd);
+            const line = message.command ?? "";
+            const command = at === options.cwd ? line : `cd ${shellQuote(at)} && ${line}`;
+            const reply =
+              shellHost === undefined
+                ? { stdout: `${line.split(" ")[0]}: command not found\n`, code: 127 }
+                : await Effect.runPromise(shellHost(command));
+            send(200, "application/json", JSON.stringify({ ...reply, stdout: toMachine(reply.stdout) }));
+          }).catch(() => send(500, "application/json", JSON.stringify({ stdout: "", code: 1 })));
+          return;
+        }
+        if (url.pathname.startsWith(NPM_ROUTE)) {
+          const rest = decodeURIComponent(url.pathname.slice(NPM_ROUTE.length));
+          const tarball = tarballs.find((entry) => rest === `${entry.name}/-/${entry.file}`);
+          if (tarball !== undefined) return send(200, "application/octet-stream", tarball.bytes);
+          const named = tarballs.find((entry) => entry.name === rest);
+          if (named === undefined) return send(404, "application/json", "{}");
+          return send(
+            200,
+            "application/json",
+            JSON.stringify({
+              name: named.name,
+              "dist-tags": { latest: named.version },
+              versions: {
+                [named.version]: {
+                  ...named.manifest,
+                  dist: {
+                    tarball: `${origin}${NPM_ROUTE}${named.name}/-/${named.file}`,
+                    integrity: named.integrity,
+                  },
+                },
+              },
+            }),
+          );
+        }
+        const route = routes.get(`${url.pathname}${url.search}`) ?? routes.get(url.pathname);
+        if (route === undefined) return send(404, "text/plain; charset=utf-8", "Not found\n");
+        const reply = routeReply(withOrigin(route, origin));
+        return send(200, reply.type, reply.body);
+      });
+      listening.listen(0, "127.0.0.1", () => resume(Effect.succeed(listening)));
+    }),
+    (listening) =>
+      Effect.callback<void>((resume) => {
+        listening.closeAllConnections();
+        listening.close(() => resume(Effect.void));
+      }),
+  );
+  const address = server.address();
+  const origin = `http://127.0.0.1:${typeof address === "object" && address !== null ? address.port : 0}`;
+
+  const files = isRecord(world?.files) ? world.files : {};
+  NodeFS.mkdirSync(cwd, { recursive: true });
+  writeFiles(
+    cwd,
+    Object.fromEntries(
+      Object.entries(files).flatMap(([path, contents]) =>
+        typeof contents === "string"
+          ? [[toMachine(path), toMachine(withOrigin(contents, origin))]]
+          : [],
+      ),
+    ),
+  );
+  if (npm !== undefined) tarballs = packPackages(sandbox.root, withOrigin(npm, origin));
+  const binDir = NodePath.join(sandbox.root, ".eval-bin");
+  writeShims(binDir, `${origin}${SHELL_ROUTE}`);
+  const tmp = NodePath.join(sandbox.root, "tmp");
+  NodeFS.mkdirSync(tmp, { recursive: true });
+  NodeFS.mkdirSync(SHARED_BUN_CACHE, { recursive: true });
+  const env: Readonly<Record<string, string>> = {
+    HOME: home,
+    PATH: `${binDir}:/usr/bin:/bin:/usr/sbin:/sbin`,
+    TMPDIR: tmp,
+    LANG: "en_US.UTF-8",
+    [AGENT_THREAD_ENV]: THREAD,
+    ...(npm === undefined
+      ? { BUN_INSTALL_CACHE_DIR: SHARED_BUN_CACHE }
+      : {
+          BUN_CONFIG_REGISTRY: `${origin}${NPM_ROUTE}`,
+          BUN_INSTALL_CACHE_DIR: NodePath.join(sandbox.root, ".eval-bun-cache"),
+        }),
+  };
+
+  // Attached images by attachment id, for the result builder to size and send.
+  const attached = new Map<string, Uint8Array>();
+  const attachmentsDir = NodePath.join(sandbox.root, ".eval-attachments");
+  const attachedPath = (image: RunCodeImage) =>
+    NodePath.join(attachmentsDir, `${image.attachmentId}.${IMAGE_EXTENSIONS[image.mimeType] ?? "png"}`);
+  const media = CodeModeMedia.CodeModeMedia.of({
+    ...evalMedia,
+    attachedBytes: (image) =>
+      Effect.suspend(() => {
+        const bytes = attached.get(image.attachmentId);
+        return bytes === undefined
+          ? Effect.fail(oniError("not_found", "The image is not attached."))
+          : Effect.succeed(bytes);
+      }),
+    attachedPath,
+  });
+  const services = yield* Layer.build(
+    Layer.mergeAll(CodeModeSpills.layer, Layer.succeed(CodeModeMedia.CodeModeMedia, media)).pipe(
+      Layer.provideMerge(ServerConfig.layerTest(cwd, NodePath.join(home, ".onicode"))),
+      Layer.provideMerge(NodeServices.layer),
+    ),
+  );
+  const runner = yield* CodeModeRunner.makeProcessRunner({
+    bun: { executable: Effect.succeed(bunPath) },
+  }).pipe(Effect.provideContext(services));
+
+  let execs = 0;
+  const runCode = Effect.fn("evaluateMcpToolUse.runCode")(function* (
+    input: unknown,
+    host: ScriptHost,
+  ) {
+    const fields = Option.getOrUndefined(yield* Effect.option(decodeRunCodeInput(input)));
+    const execId = ExecId.make(`exec-eval-${++execs}`);
+    const images: Array<RunCodeImage> = [];
+    let failure: Cause.Cause<never> | undefined;
+    const guarded = <A>(effect: Effect.Effect<A>) =>
+      effect.pipe(
+        Effect.onError((cause) =>
+          Effect.sync(() => {
+            failure ??= cause;
+          }),
+        ),
+      );
+    shellHost = (command) => guarded(host.shell(command));
+
+    const gate = (
+      message: CodeModeRunner.GateMessage,
+    ): Effect.Effect<CodeModeRunner.GateReply, OniError> => {
+      if (message.op === "image") {
+        const ref = Option.getOrUndefined(decodeImageRef(message.args));
+        if (ref === undefined) {
+          const text = "image() takes an image reference.";
+          return Effect.fail(
+            oniError("invalid_arguments", text, {
+              reason: "decode_failed",
+              tool: "image",
+              data: { message: text },
+            }),
+          );
+        }
+        const image: RunCodeImage = {
+          type: "image",
+          mimeType: ref.mimeType,
+          attachmentId: ref.id,
+          name: `${ref.id}.${IMAGE_EXTENSIONS[ref.mimeType] ?? "png"}`,
+          sizeBytes: ref.bytes,
+        };
+        const bytes = imageBytes(ref.mimeType, ref.bytes);
+        attached.set(image.attachmentId, bytes);
+        NodeFS.mkdirSync(attachmentsDir, { recursive: true });
+        NodeFS.writeFileSync(attachedPath(image), bytes);
+        images.push(image);
+        return Effect.succeed({
+          _tag: "Json",
+          value: { attached: true, attachmentId: image.attachmentId },
+        });
+      }
+      if (message.op === "oni.images.bytes") {
+        const ref = Option.getOrUndefined(decodeImageRef(message.args));
+        if (ref === undefined) {
+          const text = "oni.images.bytes takes an image reference.";
+          return Effect.fail(
+            oniError("invalid_arguments", text, { reason: "decode_failed", tool: message.op }),
+          );
+        }
+        if (ref.bytes > IMAGE_BYTES_MAX) {
+          return Effect.fail(
+            oniError("result_too_large", "oni.images.bytes returns at most 4 MiB.", {
+              reason: "image_too_large",
+              tool: message.op,
+              data: { bytes: ref.bytes },
+            }),
+          );
+        }
+        return Effect.succeed({ _tag: "Bytes", value: imageBytes(ref.mimeType, ref.bytes) });
+      }
+      return guarded(host.op(message.op, mapStrings(message.args, fromMachine))).pipe(
+        Effect.flatMap((outcome) => {
+          if ("value" in outcome) {
+            return Effect.succeed({
+              _tag: "Json" as const,
+              value: mapStrings(outcome.value, toMachine),
+            });
+          }
+          const { error } = outcome;
+          return Effect.fail(
+            oniError(errorCode(error.code) ? error.code : "internal", error.message, {
+              ...(error.reason === undefined ? {} : { reason: error.reason }),
+              ...(error.tool === undefined ? {} : { tool: error.tool }),
+              ...(error.hint === undefined ? {} : { hint: error.hint }),
+              ...(error.data === undefined ? {} : { data: error.data }),
+            }),
+          );
+        }),
+      );
+    };
+
+    const now = yield* Clock.currentTimeMillis;
+    const run = runner
+      .run({
+        execId,
+        threadId: THREAD,
+        source: toMachine(fields?.code ?? ""),
+        cwd,
+        env,
+        endAt: now + FOREGROUND_MS,
+        gate,
+      })
+      .pipe(Effect.scoped);
+    if (fields?.background === true) {
+      yield* run.pipe(Effect.ignore, Effect.forkIn(scope));
+      return answeredReply({ ok: true, execId, status: "running" });
+    }
+    const exit = yield* Effect.exit(run);
+    if (failure !== undefined) return yield* Effect.failCause(failure);
+    let result: ExecResult;
+    if (Exit.isSuccess(exit)) {
+      result = { _tag: "Returned", outcome: exit.value };
+    } else {
+      const failed = exit.cause.reasons.find((reason) => reason._tag === "Fail");
+      result = {
+        _tag: "Failed",
+        error:
+          failed?._tag === "Fail"
+            ? failed.error
+            : oniError("internal", "The script ended unexpectedly.", { tool: "run_code" }),
+        durationMs: (yield* Clock.currentTimeMillis) - now,
+      };
+    }
+    const built = yield* buildRunCodeResult({
+      threadId: THREAD,
+      execId,
+      provider: options.provider,
+      result,
+      images,
+    }).pipe(Effect.provideContext(services), Effect.orDie);
+    return mapStrings(replyOf(built.callToolResult), fromMachine) as RunCodeReply;
+  });
+
+  const absolute = Object.keys(files).filter((path) => path.startsWith("/"));
+  const snapshot = () => {
+    const out: Record<string, string> = {};
+    let count = 0;
+    const read = (path: string) => {
+      try {
+        const stat = NodeFS.statSync(path);
+        if (!stat.isFile() || stat.size > FILE_MAX_BYTES || count >= FILES_MAX) return;
+        out[fromMachine(path)] = fromMachine(NodeFS.readFileSync(path, "utf8"));
+        count += 1;
+      } catch {
+        // Gone, or unreadable: the file is not part of the outcome.
+      }
+    };
+    const walk = (dir: string) => {
+      let entries: Array<NodeFS.Dirent> = [];
+      try {
+        entries = NodeFS.readdirSync(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const entry of entries) {
+        const path = NodePath.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          if (!SKIPPED_DIRS.has(entry.name)) walk(path);
+        } else read(path);
+      }
+    };
+    walk(cwd);
+    for (const path of absolute) {
+      if (!sandbox.contains(toMachine(path)) || out[path] !== undefined) continue;
+      read(toMachine(path));
+    }
+    return out;
+  };
+
+  return {
+    cwd,
+    origin,
+    toMachine,
+    fromMachine,
+    contains: sandbox.contains,
+    runCode,
+    files: snapshot,
+  } satisfies Machine;
+});

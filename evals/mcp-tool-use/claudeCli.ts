@@ -41,7 +41,7 @@ import {
   valueText,
   withBackgroundWait,
   withDevices,
-  writeCodeModeDocs,
+  withMachine,
 } from "./run.ts";
 import {
   mapStrings,
@@ -49,7 +49,6 @@ import {
   removeSandbox,
   type Sandbox,
   stripLineNumbers,
-  writeFiles,
 } from "./cliSandbox.ts";
 import { startStubServer } from "./cliMcpServer.ts";
 
@@ -312,7 +311,8 @@ export const runClaudeCliSample = Effect.fn("evaluateMcpToolUse.runClaudeCliSamp
 ) {
   return yield* Effect.acquireUseRelease(
     Effect.sync(() => makeSandbox()),
-    (sandbox) => runInSandbox(testCase, config, base, spent, sandbox),
+    // The machine's scope ends first, so its scripts stop before the sandbox goes.
+    (sandbox) => runInSandbox(testCase, config, base, spent, sandbox).pipe(Effect.scoped),
     (sandbox) => Effect.sync(() => removeSandbox(sandbox)),
   );
 }, Effect.scoped);
@@ -326,7 +326,8 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runClaudeCliInSandbox")(funct
 ) {
   // Claude Code makes its own reminders; only the case's own ones go in the history.
   const cliBase: Base = { ...base, reminders: [], gitStatusAt: 0 };
-  const sample = { ...makeSample(testCase, cliBase), shellUsage: spent.shellUsage };
+  const { machine, testCase: resolved } = yield* withMachine(testCase, cliBase, sandbox, "claude");
+  const sample = { ...makeSample(resolved, cliBase), shellUsage: spent.shellUsage, machine };
   yield* withDevices(sample);
   yield* withBackgroundWait(sample);
   const messages = buildMessages(sample) as ReadonlyArray<SessionMessage>;
@@ -344,19 +345,6 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runClaudeCliInSandbox")(funct
   const scratch = NodePath.join(sandbox.root, ".eval");
   for (const dir of [cwd, configDir, scratch]) NodeFS.mkdirSync(dir, { recursive: true });
   const world = testCase.setup.world;
-  const files =
-    typeof world?.files === "object" && world.files !== null
-      ? (world.files as Record<string, unknown>)
-      : {};
-  writeFiles(
-    cwd,
-    Object.fromEntries(
-      Object.entries(files).flatMap(([path, contents]) =>
-        typeof contents === "string" ? [[toSandbox(path), toSandbox(contents)]] : [],
-      ),
-    ),
-  );
-  if (testCase.setup.codeMode === true) writeCodeModeDocs(toSandbox);
 
   const tmpWrites = new Set<string>();
   const simulatedReads = new Set<string>();
@@ -674,6 +662,7 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runClaudeCliInSandbox")(funct
     finalText,
     modelCalls: step + 1,
     cwd: base.environment.cwd,
+    files: machine.files(),
     linked: [...sample.linked],
     ...(sample.devices ? { launchers: [...sample.devices.launchers] } : {}),
     usage: spent.usage,

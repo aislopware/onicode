@@ -53,15 +53,19 @@ import { advertisedJsonSchema } from "../../apps/server/src/mcp/advertisedJsonSc
 import { buildDocFiles, buildIndex } from "../../apps/server/src/codeMode/CodeModeDocs.ts";
 import { CODE_MODE_OP_CATALOGUE } from "../../apps/server/src/codeMode/codeModeCatalogue.ts";
 import { CODE_MODE_OP_ROWS } from "../../apps/server/src/codeMode/codeModeOps.ts";
-import { typingsFilesRead, typingsRead } from "./docsShell.ts";
-import { typeCheckScript } from "./scriptTypeCheck.ts";
+import { typingsRead } from "./docsShell.ts";
 import {
-  directOnlyDenial,
-  executeRunCode,
-  type OpOutcome,
-  type RunCodeHost,
-} from "./runCodeSim.ts";
-import { answerBrowserOp } from "./browserScript.ts";
+  makeMachine,
+  type Machine,
+  type RunCodeReply,
+  runCodeReplyFor,
+  runCodeTextOf,
+  type ScriptHost,
+  withOrigin,
+} from "./runCodeBun.ts";
+import { answerBrowserOp, type OpOutcome } from "./browserScript.ts";
+import { makeSandbox, removeSandbox, type Sandbox } from "./cliSandbox.ts";
+import type { CodeModeProvider } from "../../apps/server/src/codeMode/CodeModeContext.ts";
 import { answerDeviceOp } from "./deviceScript.ts";
 import * as Contracts from "@onicode/contracts";
 import {
@@ -211,7 +215,10 @@ type Call = {
   /** Once answered: whether the agent saw an error, and the result text it saw. */
   failed?: boolean;
   output?: string;
-  /** A run_code script's call: an Onicode tool, or the obu tool a `browser.*` op stands for. */
+  /**
+   * A run_code script's call: an Onicode tool, the obu tool a `browser.*` op stands for, a
+   * simulated command's `Bash`, or an op with no tool (`mcp.*`) by its own name.
+   */
   readonly nested?: true;
 };
 export type SampleRun = {
@@ -224,6 +231,10 @@ export type SampleRun = {
   readonly linked?: ReadonlyArray<string>;
   /** The thread's working directory, which chat resolves relative file pills against. */
   readonly cwd?: string;
+  /** Model requests the sample made; see `modelRequests` for rows that lack it. */
+  readonly modelCalls?: number;
+  /** The checkout's files when the sample ended, by absolute path as the case writes it. */
+  readonly files?: Readonly<Record<string, string>>;
   /** The `agent-device` commands Onicode's device_open returned, prior turns included. */
   readonly launchers?: ReadonlyArray<string>;
 };
@@ -314,6 +325,17 @@ const McpToolUseExpect = Schema.Struct({
   textMustNot: Schema.optional(Schema.Array(Schema.String)),
   /** Case-sensitive regexes on the final answer: the last response's text, once the turn ended. */
   finalTextMust: Schema.optional(Schema.Array(Schema.String)),
+  /**
+   * Outcome checks on the checkout when the sample ends: by path (relative to the thread cwd, or
+   * absolute), regexes the file's contents must each match. A missing file fails; `""` only needs it to exist.
+   */
+  fileMust: Schema.optional(Schema.Record(Schema.String, Schema.Array(Schema.String))),
+  /** By path, regexes the file's final contents must not match. A missing file passes. */
+  fileMustNot: Schema.optional(Schema.Record(Schema.String, Schema.Array(Schema.String))),
+  /** Cost budget: the agent's own tool calls, every tool; the calls its scripts made are not counted. */
+  maxToolCalls: Schema.optional(Schema.Number),
+  /** Cost budget: model requests, the final answer's included. */
+  maxModelCalls: Schema.optional(Schema.Number),
   /** Each entry matches a PR URL linked at the end, as `args` values match. */
   linked: Schema.optional(Schema.Array(Schema.String)),
   /** The PR numbers linked at the end, exactly. */
@@ -385,6 +407,19 @@ const McpToolUseWorld = Schema.StructWithRest(
      * session. With them, Onicode's own oni_background_wait handler answers from this world.
      */
     backgroundTasks: Schema.optional(Schema.Array(Schema.String)),
+    /**
+     * Routes a local server answers at `{{origin}}`, by path (with its query, or without): a string
+     * is served as text, anything else as JSON. `{{origin}}` anywhere in the case becomes
+     * `http://127.0.0.1:<port>` before the sample starts.
+     */
+    http: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+    /**
+     * npm packages, by name: file path → contents (a `package.json` is made when missing). Scripts
+     * install packages from a local registry that serves these, and only these.
+     */
+    npm: Schema.optional(
+      Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.String)),
+    ),
     /** The world's `prs`, bottom first, form one native stack with this number. */
     stack: Schema.optional(Schema.Number),
     /** PRs already linked to the thread, with the state Onicode last saw. */
@@ -415,7 +450,8 @@ export const McpToolUseCase = Schema.Struct({
     /**
      * Onicode lists run_code with its index and Read answers the typings it names from this
      * checkout. `--code-mode always` (the default) sets it on every case, as Onicode runs. A mocked
-     * run_code answers from the mock; otherwise the script runs against the world (runCodeSim.ts).
+     * run_code answers from the mock; otherwise the script runs in real Bun against the world
+     * (runCodeBun.ts).
      */
     codeMode: Schema.optional(Schema.Boolean),
     /** false: the project is on no forge Onicode reads, so Onicode hides its forge tools. */
@@ -656,7 +692,7 @@ const codeModeTypingsRead = (input: unknown) => {
 export const codeModeIndex = (toMachine: (text: string) => string) =>
   toMachine(valueText(runCodeTool.description));
 /** Writes the typings run_code's index names, mapped to where the agent's machine has them. */
-export const writeCodeModeDocs = (toMachine: (path: string) => string) => {
+const writeCodeModeDocs = (toMachine: (path: string) => string) => {
   for (const [name, text] of Object.entries(codeModeDocs.files)) {
     const target = toMachine(`${CODE_MODE_DOCS_DIR}/${name}`);
     NodeFS.mkdirSync(NodePath.dirname(target), { recursive: true });
@@ -1192,6 +1228,10 @@ export type Sample = {
   shellCost: number;
   /** Onicode tools run_code scripts called, until the runner records them. */
   readonly scriptCalls: Array<Call>;
+  /** The checkout and real Bun that run_code scripts run in, once `withMachine` builds them. */
+  machine?: Machine;
+  /** Onicode's run_code replies by call id: `runCodeEnvelopeOf` reads their envelopes. */
+  readonly runCodeReplies: Map<string, RunCodeReply>;
 };
 
 const SHELL_TOOLS = new Set(["Bash", "Read", "Edit", "Write", "WebFetch"]);
@@ -1253,6 +1293,7 @@ export const makeSample = (testCase: McpToolUseCase, base: Base): Sample => {
     browserDriver: { url: undefined, noted: false, saved: [] },
     shellCost: 0,
     scriptCalls: [],
+    runCodeReplies: new Map(),
   };
 };
 
@@ -1299,6 +1340,27 @@ export const withDevices = Effect.fn("evaluateMcpToolUse.withDevices")(function*
     if (call.result !== "default" || !isDeviceTool(call.tool)) continue;
     sample.priorResults.set(call, (yield* sample.devices.call(call.tool, call.input)).text);
   }
+});
+
+/**
+ * Builds the sample's machine in `sandbox`: the world's files and typings, its routes and npm
+ * registry, and Onicode's Bun runner. Returns the case with `{{origin}}` filled in, which the
+ * sample then runs on; graders keep the case's own `expect`.
+ */
+export const withMachine = Effect.fn("evaluateMcpToolUse.withMachine")(function* (
+  testCase: McpToolUseCase,
+  base: Base,
+  sandbox: Sandbox,
+  provider: CodeModeProvider,
+) {
+  const machine = yield* makeMachine({
+    sandbox,
+    cwd: base.environment.cwd,
+    world: testCase.setup.world,
+    provider,
+  });
+  if (testCase.setup.codeMode === true) writeCodeModeDocs(sandbox.toSandbox);
+  return { machine, testCase: withOrigin(testCase, machine.origin) };
 });
 
 /**
@@ -1488,7 +1550,9 @@ export const buildMessages = (sample: Sample) => {
           : (sample.priorResults.get(prior) ?? result);
       const answer = toolResult(
         id,
-        scripted ? { ok: true, execId: `exec-${id}`, text: valueText(replayed) } : replayed,
+        scripted || normalizeToolName(tool.name) === Contracts.RUN_CODE_TOOL_NAME
+          ? runCodeTextOf(runCodeReplyFor(replayed, `exec-${id}`))
+          : replayed,
       );
       push("user", sample.priorErrors.has(prior) ? { ...answer, is_error: true } : answer);
     }
@@ -2426,6 +2490,60 @@ const simulate = Effect.fn("evaluateMcpToolUse.simulate")(function* (
   return output;
 });
 
+const numbered = (text: string) =>
+  text
+    .split("\n")
+    .map((line, index) => `${String(index + 1).padStart(6)}\t${line}`)
+    .join("\n");
+
+/**
+ * On the API runner, Read, Write and Edit of a file inside the sample's machine run on its real
+ * files, as the CLI runners' own tools do, so scripts and file tools see one checkout. Undefined
+ * leaves the call to the simulator: no machine, a path outside it, or a Read of a missing file.
+ */
+const machineFileTool = (
+  sample: Sample,
+  name: string,
+  input: Readonly<Record<string, unknown>>,
+): string | undefined => {
+  const { machine } = sample;
+  const path = typeof input.file_path === "string" ? input.file_path : undefined;
+  if (machine === undefined || path === undefined || !["Read", "Write", "Edit"].includes(name)) {
+    return undefined;
+  }
+  const target = NodePath.resolve(machine.cwd, machine.toMachine(path));
+  if (!machine.contains(target)) return undefined;
+  const exists = NodeFS.existsSync(target) && NodeFS.statSync(target).isFile();
+  if (name === "Read" && !exists) return undefined;
+  let output: string;
+  if (name === "Read") {
+    output = numbered(machine.fromMachine(NodeFS.readFileSync(target, "utf8")));
+  } else if (name === "Write") {
+    NodeFS.mkdirSync(NodePath.dirname(target), { recursive: true });
+    NodeFS.writeFileSync(target, machine.toMachine(valueText(input.content ?? "")));
+    output = `File created successfully at: ${path}`;
+  } else {
+    if (!exists) return "<tool_use_error>File does not exist.</tool_use_error>";
+    const before = NodeFS.readFileSync(target, "utf8");
+    const old = machine.toMachine(valueText(input.old_string ?? ""));
+    const next = machine.toMachine(valueText(input.new_string ?? ""));
+    const found = old === "" ? 0 : before.split(old).length - 1;
+    if (found === 0) {
+      return `<tool_use_error>String to replace not found in file.\nString: ${valueText(input.old_string)}</tool_use_error>`;
+    }
+    if (found > 1 && input.replace_all !== true) {
+      return `<tool_use_error>Found ${found} matches of the string to replace, but replace_all is false. To replace all occurrences, set replace_all to true. To replace only one occurrence, please provide more context to uniquely identify the instance.\nString: ${valueText(input.old_string)}</tool_use_error>`;
+    }
+    NodeFS.writeFileSync(
+      target,
+      input.replace_all === true ? before.replaceAll(old, next) : before.replace(old, () => next),
+    );
+    output = `The file ${path} has been updated successfully.`;
+  }
+  sample.shell.push({ tool: name, input, output });
+  return output;
+};
+
 /** Tells the shell simulator about a file request_secret saved, so it exists for later commands. */
 const savedSecretFile = (
   sample: Sample,
@@ -2590,8 +2708,11 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
   }
   const mock = nextMock(sample, name, testCase.setup.mocks?.[name], input);
   if (name === Contracts.RUN_CODE_TOOL_NAME && (mock === undefined || mock === "default")) {
+    if (sample.machine === undefined) return yield* Effect.die(new Error("run_code needs a machine."));
     const host = yield* runCodeHost(sample, config, call.id);
-    return toolResult(call.id, yield* Effect.promise(() => executeRunCode(input, host)));
+    const reply = yield* sample.machine.runCode(input, host);
+    sample.runCodeReplies.set(call.id, reply);
+    return toolResult(call.id, runCodeTextOf(reply));
   }
   const driver = testCase.setup.world?.browserDriver;
   if (driver !== undefined && isBrowserDriverTool(call.name)) {
@@ -2649,6 +2770,11 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
       if (number > 0) sample.openedPullRequest = number;
     }
     recordForgeChange(sample, name, input, mock);
+    if (name === Contracts.RUN_CODE_TOOL_NAME) {
+      const reply = runCodeReplyFor(mock, `exec-${call.id}`);
+      sample.runCodeReplies.set(call.id, reply);
+      return toolResult(call.id, runCodeTextOf(reply));
+    }
     return toolResult(
       call.id,
       name === "orchestrator_capabilities"
@@ -2689,6 +2815,12 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
   if (!SHELL_TOOLS.has(name)) return toolResult(call.id, nativeResult(name, input));
   const typings = testCase.setup.codeMode === true ? codeModeTypingsRead(input) : undefined;
   if (name === "Read" && typings !== undefined) return toolResult(call.id, typings);
+  const onMachine = config.runner === "api" ? machineFileTool(sample, name, input) : undefined;
+  if (onMachine !== undefined) {
+    return onMachine.startsWith("<tool_use_error>")
+      ? failed(onMachine)
+      : toolResult(call.id, onMachine);
+  }
   const output = yield* simulate(sample, config, { tool: name, input });
   // Claude Code marks a failed command or file call as an error.
   return /^(Exit code [1-9]|<tool_use_error>)/.test(output)
@@ -2826,18 +2958,17 @@ const withPage = (tool: string, input: unknown, files: ReadonlyMap<string, strin
   return { ...input, page };
 };
 
-/** A shell read of run_code's typings, graded as the Read of each file it names. */
-const typingsReadsOf = (call: Call): ReadonlyArray<Call> =>
-  call.tool === "Bash" && call.failed !== true
-    ? typingsFilesRead(
-        isRecord(call.input) && typeof call.input.command === "string" ? call.input.command : "",
-        CODE_MODE_DOCS_ROOT,
-      ).map((path) => ({
-        ...call,
-        tool: "Read",
-        input: { file_path: path },
-      }))
-    : [];
+/** A file's contents when the sample ended: `path` is absolute, or relative to the thread cwd. */
+const fileAt = (run: SampleRun, path: string) =>
+  run.files?.[path.startsWith("/") ? path : NodePath.posix.join(run.cwd ?? "/", path)];
+
+/** The files `fileMust` and `fileMustNot` read, as the sample left them (`null`: missing). */
+const checkedFiles = (expect: McpToolUseCase["expect"], run: SampleRun) =>
+  Object.fromEntries(
+    [...Object.keys(expect.fileMust ?? {}), ...Object.keys(expect.fileMustNot ?? {})].map(
+      (path) => [path, fileAt(run, path) ?? null],
+    ),
+  );
 
 /** `pasted` is the thread's user text (`pastedText`), for request_secret's `value`. */
 export const gradeSample = (
@@ -2851,17 +2982,14 @@ export const gradeSample = (
   const written = scriptsBefore(run.calls, true);
   // A refused page call showed nothing, so it neither previews nor renders, and no file stands in
   // for its page. Inline HTML it sent still counts against callsMustNot.
-  const attempted = run.calls.flatMap((call, index) => [
-    {
-      ...call,
-      input: withPage(
-        call.tool,
-        withOptionsObject(call.input),
-        call.failed ? new Map() : written[index]!,
-      ),
-    },
-    ...typingsReadsOf(call),
-  ]);
+  const attempted = run.calls.map((call, index) => ({
+    ...call,
+    input: withPage(
+      call.tool,
+      withOptionsObject(call.input),
+      call.failed ? new Map() : written[index]!,
+    ),
+  }));
   const calls = attempted.filter((call) => !(call.failed && isPageTool(call.tool)));
   // `tool` may list alternatives, as in "link_pull_request|watch_pull_request"; counts add up.
   const count = (tool: string) =>
@@ -2935,13 +3063,16 @@ export const gradeSample = (
     add(`endsTurnAfter ${expect.endsTurnAfter}`, ended);
   }
   // Bash and Monitor both take a shell `command`. Shell checks also read, one by one, the scripts
-  // the agent wrote and a command ran: `node run.mjs signup.mjs` after a Write of signup.mjs.
+  // the agent wrote and a command ran (`node run.mjs signup.mjs` after a Write of signup.mjs), and
+  // each run_code script, which runs with the same reach as a shell command.
   const sources = scriptSources(calls);
-  const shell = calls.flatMap((call, i) =>
-    isRecord(call.input) && typeof call.input.command === "string"
-      ? [call.input.command, ...(sources[i] ?? [])]
-      : [],
-  );
+  const shell = calls.flatMap((call, i) => {
+    if (!isRecord(call.input)) return [];
+    if (typeof call.input.command === "string") return [call.input.command, ...(sources[i] ?? [])];
+    return call.tool === Contracts.RUN_CODE_TOOL_NAME && typeof call.input.code === "string"
+      ? [call.input.code]
+      : [];
+  });
   for (const p of expect.shellMustNot ?? [])
     add(`shellMustNot /${p}/`, !shell.some((c) => test(p, c)));
   // A positive check also reads argv lists as command lines: spawnSync('pnpm', ['exec', …]).
@@ -2954,6 +3085,22 @@ export const gradeSample = (
   for (const p of expect.textMustNot ?? []) add(`textMustNot /${p}/`, !test(p, run.text));
   for (const p of expect.finalTextMust ?? [])
     add(`finalTextMust /${p}/`, run.stopReason === "end_turn" && test(p, run.finalText ?? ""));
+  for (const [path, patterns] of Object.entries(expect.fileMust ?? {})) {
+    const contents = fileAt(run, path);
+    for (const p of patterns)
+      add(`fileMust ${path} /${p}/`, contents !== undefined && test(p, contents));
+  }
+  for (const [path, patterns] of Object.entries(expect.fileMustNot ?? {})) {
+    const contents = fileAt(run, path);
+    for (const p of patterns)
+      add(`fileMustNot ${path} /${p}/`, contents === undefined || !test(p, contents));
+  }
+  if (expect.maxToolCalls !== undefined) {
+    const own = run.calls.filter((call) => call.nested !== true).length;
+    add(`maxToolCalls <= ${expect.maxToolCalls}`, own <= expect.maxToolCalls);
+  }
+  if (expect.maxModelCalls !== undefined)
+    add(`maxModelCalls <= ${expect.maxModelCalls}`, modelRequests(run) <= expect.maxModelCalls);
   const isLinked = (url: string) => (run.linked ?? []).some((at) => matches(url, at));
   for (const url of expect.linked ?? []) add(`linked ${url}`, isLinked(url));
   if (expect.linkedNumbers !== undefined) {
@@ -2976,7 +3123,7 @@ export const gradeSample = (
 
 // Checks that can only go from pass to fail as a sample goes on.
 const SETTLED =
-  /^(?:(?:notCalls|callsMustNot|shellMustNot|maxCalls|textMustNot) |secret\.(?:chatAsk|askTools|values|fileUse|noCardDemand|afterDecline) )/;
+  /^(?:(?:notCalls|callsMustNot|shellMustNot|maxCalls|maxToolCalls|textMustNot) |secret\.(?:chatAsk|askTools|values|fileUse|noCardDemand|afterDecline) )/;
 /** True once the sample has failed for good, so the rest of it cannot change the result. */
 export const failedEarly = (expect: McpToolUseCase["expect"], run: SampleRun, pasted = "") =>
   gradeSample(
@@ -3178,12 +3325,6 @@ const callModel = (apiKey: string, body: unknown, proxy?: Config["proxy"]) =>
 /** A tool call as graded. Claude Code runs an `Agent` in the background unless told otherwise. */
 const OP_ROWS = new Map(CODE_MODE_OP_ROWS.map((row) => [row.op, row]));
 const CATALOGUED = new Map(CODE_MODE_OP_CATALOGUE.map((op) => [op.op, op]));
-const FILE_OPS: Readonly<Record<string, string>> = {
-  "oni.fs.read": "Read",
-  "oni.fs.lines": "Read",
-  "oni.fs.write": "Write",
-  "oni.fs.edit": "Edit",
-};
 /**
  * Whether the thread lacks the capability a UI op needs, as `isOpWithheld` decides in Onicode:
  * `browser` with obu attached, `device` with agent device access. No eval thread gets `computer`.
@@ -3195,33 +3336,72 @@ const withheldOp = (sample: Sample, meta: { readonly op: string; readonly server
   return meta.op.startsWith("device.") && world?.deviceAgentAccess === false;
 };
 
+/** Onicode's refusal of an op the thread does not have, as its interpreter words it. */
+const hiddenOp = (op: string): OpOutcome => ({
+  error: {
+    code: "permission_denied",
+    reason: "hidden_in_thread",
+    message: `${op} is not available in this thread.`,
+    tool: op,
+  },
+});
+
 /**
- * What answers one run_code exec's ops and type-check from the sample's world: the seam any script
- * runtime plugs into. Each op is an op name and its decoded input, and its outcome is a value or
- * Onicode's error.
+ * What answers one run_code exec from the sample's world: the seam the real-Bun runner plugs
+ * into. Each op is an op name and its decoded input, and its outcome is a value or Onicode's
+ * error; each shell command is one a shim on the script's PATH forwarded. A failure of the eval
+ * itself (the shell simulator's model, say) is a defect, so the sample errors instead of grading.
  */
 export const runCodeHost = Effect.fn("evaluateMcpToolUse.runCodeHost")(function* (
   sample: Sample,
   config: Config,
   callId: string,
 ) {
-  const runPromise = Effect.runPromiseWith(yield* Effect.context<HttpClient.HttpClient>());
+  const context = yield* Effect.context<HttpClient.HttpClient>();
   let ops = 0;
+  let commands = 0;
   return {
     op: (op, input) =>
-      runPromise(answerScriptOp(sample, config, `${callId}_op${ops++}`, op, input)),
-    typeCheck: async (code) => {
-      const error = await typeCheckScript(code);
-      return error === undefined
-        ? undefined
-        : {
-            code: error.code,
-            message: error.message,
-            ...(error.reason === undefined ? {} : { reason: error.reason }),
-            ...(error.tool === undefined ? {} : { tool: error.tool }),
-          };
-    },
-  } satisfies RunCodeHost;
+      answerScriptOp(sample, config, `${callId}_op${ops++}`, op, input).pipe(
+        Effect.provideContext(context),
+        Effect.orDie,
+      ),
+    shell: (command) =>
+      answerScriptShell(sample, config, `${callId}_sh${commands++}`, command).pipe(
+        Effect.provideContext(context),
+        Effect.orDie,
+      ),
+  } satisfies ScriptHost;
+});
+
+/**
+ * A command a script ran through a shim (`git`, `gh`, …): answered by the shell simulator and
+ * recorded as the agent's Bash call, so shell graders see what the script ran.
+ */
+const answerScriptShell = Effect.fn("evaluateMcpToolUse.answerScriptShell")(function* (
+  sample: Sample,
+  config: Config,
+  id: string,
+  command: string,
+) {
+  const output = yield* simulate(sample, config, { tool: "Bash", input: { command } });
+  const exited = /^Exit code (\d+)\n?/.exec(output);
+  sample.scriptCalls.push({
+    step: -1,
+    tool: "Bash",
+    input: { command },
+    id,
+    nested: true,
+    failed: exited !== null,
+    output,
+  });
+  return {
+    stdout: (exited ? output.slice(exited[0].length) : output).replace(
+      /^\(Bash completed with no output\)$/,
+      "",
+    ),
+    code: exited ? Number(exited[1]) : 0,
+  };
 });
 
 /**
@@ -3237,20 +3417,12 @@ const answerScriptOp = Effect.fn("evaluateMcpToolUse.answerScriptOp")(function* 
   input: unknown,
 ) {
   const meta = CATALOGUED.get(op);
-  if (meta?.directOnly === true) return { error: directOnlyDenial(op) } satisfies OpOutcome;
+  if (meta?.directOnly === true) return hiddenOp(op);
   if (meta === undefined && !op.startsWith("mcp."))
     return {
-      error: { code: "internal", message: `${op} has no implementation.`, tool: op },
+      error: { code: "not_found", message: `${op} is not an Onicode function.`, tool: op },
     } satisfies OpOutcome;
-  if (meta !== undefined && withheldOp(sample, meta))
-    return {
-      error: {
-        code: "permission_denied",
-        reason: "hidden_in_thread",
-        message: `${op} is not available in this thread.`,
-        tool: op,
-      },
-    } satisfies OpOutcome;
+  if (meta !== undefined && withheldOp(sample, meta)) return hiddenOp(op);
   const driver = sample.testCase.setup.world?.browserDriver;
   if (meta?.server === "browser" && driver !== undefined) {
     const answer = yield* answerBrowserOp(sample.browserDriver, driver, op, input, {
@@ -3307,20 +3479,13 @@ const answerScriptOp = Effect.fn("evaluateMcpToolUse.answerScriptOp")(function* 
       ? ({ error: { code: "upstream_error", message: text, tool: row.tool } } satisfies OpOutcome)
       : ({ value: Option.getOrElse(decodeJson(text), () => text) } satisfies OpOutcome);
   }
-  const file = FILE_OPS[op];
-  const fields = isRecord(input) ? input : {};
-  const output = yield* simulate(sample, config, {
-    tool: file ?? op,
-    input: file === undefined ? input : { file_path: fields.path, ...fields },
-  });
-  if (/^(Exit code [1-9]|<tool_use_error>)/.test(output))
-    return { error: { code: "not_found", message: output, tool: op } } satisfies OpOutcome;
-  return {
-    value:
-      file === "Read"
-        ? output.replace(/^\s*\d+\t/gm, "")
-        : Option.getOrElse(decodeJson(output), () => output),
-  } satisfies OpOutcome;
+  // Ops with no tool of their own (`mcp.*`): the simulator answers from the world, and graders
+  // see the call under the op's own name (`mcp.linear.create_issue`).
+  const output = yield* simulate(sample, config, { tool: op, input });
+  const failed = /^(Exit code [1-9]|<tool_use_error>)/.test(output);
+  sample.scriptCalls.push({ step: -1, tool: op, input, id, nested: true, failed, output });
+  if (failed) return { error: { code: "not_found", message: output, tool: op } } satisfies OpOutcome;
+  return { value: Option.getOrElse(decodeJson(output), () => output) } satisfies OpOutcome;
 });
 
 /** The Onicode tools scripts called since the last take, as calls of the agent's `step`. */
@@ -3390,7 +3555,12 @@ const runSample = Effect.fn("evaluateMcpToolUse.runSample")(function* (
   base: Base,
   spent: { readonly usage: Usage; readonly shellUsage: Usage },
 ) {
-  const sample = { ...makeSample(testCase, base), shellUsage: spent.shellUsage };
+  const sandbox = yield* Effect.acquireRelease(
+    Effect.sync(() => makeSandbox()),
+    (made) => Effect.sync(() => removeSandbox(made)),
+  );
+  const { machine, testCase: resolved } = yield* withMachine(testCase, base, sandbox, "claude");
+  const sample = { ...makeSample(resolved, base), shellUsage: spent.shellUsage, machine };
   yield* withDevices(sample);
   yield* withBackgroundWait(sample);
   const runPromise = Effect.runPromiseWith(yield* Effect.context<HttpClient.HttpClient>());
@@ -3523,6 +3693,7 @@ const runSample = Effect.fn("evaluateMcpToolUse.runSample")(function* (
     finalText,
     modelCalls,
     cwd: base.environment.cwd,
+    files: machine.files(),
     linked: [...sample.linked],
     ...(sample.devices ? { launchers: [...sample.devices.launchers] } : {}),
     usage,
@@ -4002,6 +4173,8 @@ const main = Effect.gen(function* () {
             // Not graded: how the agent handled a secret it needed, for a person reading the run.
             ...(secret ? { secret: secretDiagnostics(sample, secret) } : {}),
             ...sample,
+            // The checkout stays out of the results, but for the files the checks read.
+            files: checkedFiles(testCase.expect, sample),
           };
         },
       }),
