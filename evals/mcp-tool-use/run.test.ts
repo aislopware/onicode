@@ -581,7 +581,7 @@ it.live("answers a script's oni.exec ops from the scripts the thread started", (
     const missing = yield* runScript(sample, {
       code: "return await oni.exec.status('exec-nope').catch((error) => error.reason);",
     });
-    assert.equal(JSON.parse(returned(missing.envelope) ?? ""), "exec_not_found");
+    assert.equal(returned(missing.envelope), "exec_not_found");
   }).pipe(Effect.scoped, Effect.provide(FetchHttpClient.layer)),
 );
 
@@ -697,7 +697,7 @@ it.live("runs the agent's shell for real where it edits graded files or reads th
       answerToolCall(sample, scriptConfig, {
         type: "tool_use",
         id: "sh",
-        name: "Bash",
+        name: "mcp__host__term_Bash",
         input: { command },
       }).pipe(Effect.map((block) => ({ text: String(block.content), failed: block.is_error })));
     // A node edit lands on the checkout; git still goes to the simulator through its shim.
@@ -716,6 +716,7 @@ it.live("runs the agent's shell for real where it edits graded files or reads th
     const guessed = yield* bash(plain, `cd ${docs}/* && ls oni.tasks.d.ts && cat tasks.d.ts`);
     assert.isTrue(guessed.failed);
     assert.match(guessed.text, /^Exit code 1\noni\.tasks\.d\.ts\n.*tasks\.d\.ts: No such file/s);
+    plain.tools.push({ name: "Read" });
     const read = yield* answerToolCall(plain, scriptConfig, {
       type: "tool_use",
       id: "read",
@@ -723,6 +724,7 @@ it.live("runs the agent's shell for real where it edits graded files or reads th
       input: { file_path: `${docs}/0000/tasks.d.ts` },
     });
     assert.isTrue(read.is_error);
+    assert.equal(String(read.content), "<tool_use_error>File does not exist.</tool_use_error>");
   }).pipe(Effect.scoped, Effect.provide(FetchHttpClient.layer)),
 );
 
