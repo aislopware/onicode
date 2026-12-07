@@ -126,7 +126,6 @@ import * as UpstreamMcpPolicyWatch from "./codeMode/upstream/UpstreamMcpPolicyWa
 import * as UpstreamMcpPool from "./codeMode/upstream/UpstreamMcpPool.ts";
 import * as UpstreamMcpTypings from "./codeMode/upstream/UpstreamMcpTypings.ts";
 import * as HubExecControl from "./codeMode/HubExecControl.ts";
-import * as ClaudeRuleCache from "./orchestration-v2/Adapters/ClaudeRuleCache.ts";
 import * as PullRequestPushTarget from "./mcp/toolkits/pullRequests/pushTarget.ts";
 import * as McpClientOAuth from "./mcp/McpClientOAuth.ts";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
@@ -1445,7 +1444,6 @@ const layerMakeServer = Layer.unwrap(
         Layer.mergeAll(
           CodeModeDirs.layer.pipe(Layer.provideMerge(CodeModeDocs.layer)),
           HubExecControl.layer,
-          ClaudeRuleCache.layer,
         ),
       ),
       Layer.provide(layerActivation),

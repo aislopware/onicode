@@ -5094,7 +5094,7 @@ it.layer(
   });
 
   describe("checkClaudeProviderStatus", () => {
-    it.effect("reports a Claude Code too old to guard run_code as an error", () =>
+    it.effect("reports a Claude Code too old for run_code as an error", () =>
       Effect.gen(function* () {
         const status = yield* checkClaudeProviderStatus(
           defaultClaudeSettings,
@@ -5103,15 +5103,15 @@ it.layer(
         );
         assert.deepInclude(status, {
           installed: true,
-          version: "2.1.316",
+          version: "2.1.97",
           status: "error",
-          message: "Claude Code 2.1.316 is too old for Onicode. Update it to 2.1.317 or newer.",
+          message: "Claude Code 2.1.97 is too old for Onicode. Update it to 2.1.98 or newer.",
         });
       }).pipe(
         Effect.provide(
           layerMockSpawner((args) => {
             const joined = args.join(" ");
-            if (joined === "--version") return { stdout: "2.1.316\n", stderr: "", code: 0 };
+            if (joined === "--version") return { stdout: "2.1.97\n", stderr: "", code: 0 };
             throw new Error(`Unexpected args: ${joined}`);
           }),
         ),
