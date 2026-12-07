@@ -176,8 +176,6 @@ import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { threadCanStartHandoff } from "@onicode/client-runtime/state/peerLinks";
 import { openThreadWorkspaceDialog, readCanMoveThreadWorkspace } from "../state/threadWorkspace";
 import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHandoff";
-import { readCanClearScriptState } from "../state/scriptState";
-import { clearThreadScriptState } from "./chat/clearThreadScriptState";
 import {
   buildThreadRouteParams,
   resolveActiveThreadRouteRef,
@@ -2882,7 +2880,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 threadCanStartHandoff(thread.handoff) &&
                 readCanMoveThreads(threadRef.environmentId),
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
-              canClearScriptState: readCanClearScriptState(threadRef.environmentId),
               canRename: !fromSearch,
               supports: {
                 settlement: configLoaded,
@@ -3016,9 +3013,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "continue-elsewhere":
             openThreadHandoffDialog(threadRef);
-            return;
-          case "clear-script-state":
-            await clearThreadScriptState(threadRef);
             return;
           case "regenerate-title": {
             if (isRegeneratingTitle) return;
