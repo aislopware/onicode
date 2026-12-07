@@ -118,6 +118,13 @@ const journalText = (rows: ReadonlyArray<ExecJournalRow>, dropped: number) => {
 /** A path as a JS string literal for the hint. */
 const encodeJsonString = (path: string): string => JSON.stringify(path);
 
+/** What a refused call says when a thread gate the user or agent can open hid its op. */
+export const THREAD_GATE_HINTS = {
+  forge:
+    "The project has no remote on a forge Onicode supports, such as GitHub or GitLab; one added with `git remote add` counts within a minute.",
+  links: "Linked environments are off: Settings → Labs → Linked environments.",
+};
+
 export class CodeModeInterpreter extends Context.Service<
   CodeModeInterpreter,
   {
@@ -191,13 +198,16 @@ const make = Effect.gen(function* () {
       }),
     );
 
+  const enabledWhenOf = (op: CodeModeRegistry.OpSpec) => {
+    const annotations = CODE_MODE_BUILT_IN_TOOLS[op.tool]?.annotations;
+    return annotations === undefined
+      ? undefined
+      : Context.getOrUndefined(annotations, McpSchema.EnabledWhen);
+  };
+
   const enabledInThread = (ctx: ExecContext, op: CodeModeRegistry.OpSpec) => {
     if (op.server === "upstream") return Effect.succeed(true);
-    const annotations = CODE_MODE_BUILT_IN_TOOLS[op.tool]?.annotations;
-    const enabledWhen =
-      annotations === undefined
-        ? undefined
-        : Context.getOrUndefined(annotations, McpSchema.EnabledWhen);
+    const enabledWhen = enabledWhenOf(op);
     if (enabledWhen === undefined) return Effect.succeed(true);
     // The direct call gate's rule: a stable list's per-thread rules apply to the call itself.
     return Effect.sync(() => enabledWhen(enabledWhenClient)).pipe(
@@ -207,6 +217,19 @@ const make = Effect.gen(function* () {
       }),
       Effect.provideService(McpInvocationContext.ScopeGateStrict, true),
     );
+  };
+
+  /** Why a thread gate hid an op, where the reason is one the user or the agent can act on. */
+  const gateHint = (ctx: ExecContext, op: CodeModeRegistry.OpSpec) => {
+    const enabledWhen = enabledWhenOf(op);
+    if (enabledWhen === McpInvocationContext.hiddenWithoutForge && ctx.scope.forge === false)
+      return THREAD_GATE_HINTS.forge;
+    if (
+      enabledWhen === McpInvocationContext.hiddenWhileLinksOff &&
+      ctx.scope.linkedEnvironments === false
+    )
+      return THREAD_GATE_HINTS.links;
+    return undefined;
   };
 
   const hidden = (op: string, hint?: string) =>
@@ -282,7 +305,7 @@ const make = Effect.gen(function* () {
       !(yield* enabledInThread(ctx, op)) ||
       isOpWithheld(ctx.capabilities(), op)
     ) {
-      return yield* hidden(call.op, hiddenOpHint(ctx.capabilities(), op));
+      return yield* hidden(call.op, hiddenOpHint(ctx.capabilities(), op) ?? gateHint(ctx, op));
     }
     const decoded = yield* decoderOf(op)(call.args, {
       onExcessProperty: "error",

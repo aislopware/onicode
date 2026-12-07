@@ -89,7 +89,10 @@ import { answerBrowserOp, imageRef, type OpOutcome } from "./browserScript.ts";
 import { makeSandbox, removeSandbox, type Sandbox } from "./cliSandbox.ts";
 import type { CodeModeProvider } from "../../apps/server/src/codeMode/CodeModeContext.ts";
 import { answerDeviceOp } from "./deviceScript.ts";
-import { takesHint } from "../../apps/server/src/codeMode/CodeModeInterpreter.ts";
+import {
+  takesHint,
+  THREAD_GATE_HINTS,
+} from "../../apps/server/src/codeMode/CodeModeInterpreter.ts";
 import { codeModeOffNote } from "../../apps/server/src/mcpApps/McpAppModelContext.ts";
 import * as Contracts from "@onicode/contracts";
 import {
@@ -4772,6 +4775,13 @@ export const withheldOp = (
     return true;
   return isOpWithheld(sampleCapabilities(sample), meta);
 };
+const threadGateHint = ({ testCase: { setup } }: Sample, meta: { readonly tool: string }) => {
+  const name = `${ONICODE_PREFIX}${meta.tool}`;
+  if (setup.forge === false && hiddenWithoutForge.has(name)) return THREAD_GATE_HINTS.forge;
+  if (setup.linkedEnvironments !== true && hiddenWhileLinksOff.has(name))
+    return THREAD_GATE_HINTS.links;
+  return undefined;
+};
 const sampleCapabilities = ({ testCase: { setup } }: Sample) => {
   const driver = setup.world?.browserDriver;
   return new Set([
@@ -4976,7 +4986,7 @@ const answerScriptOp = Effect.fn("evaluateMcpToolUse.answerScriptOp")(function* 
     } satisfies OpOutcome;
   if (meta !== undefined && withheldOp(sample, meta)) {
     // The refused attempt counts as a call of its tool, as a refused direct call would.
-    const hint = hiddenOpHint(sampleCapabilities(sample), meta);
+    const hint = hiddenOpHint(sampleCapabilities(sample), meta) ?? threadGateHint(sample, meta);
     const outcome = hiddenOp(op, hint);
     const output = `${op} is not available in this thread.${hint === undefined ? "" : ` ${hint}`}`;
     sample.scriptCalls.push({

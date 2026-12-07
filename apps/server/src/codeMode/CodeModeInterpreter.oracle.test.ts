@@ -373,6 +373,30 @@ describe("CodeModeInterpreter", () => {
     }).pipe(Effect.provide(layerFor(ops)));
   });
 
+  it.effect("an op hidden by the forge or links gate says how to open it", () => {
+    const ops = [
+      testOp("oni.pullRequests.list", () => Effect.succeed([]), { tool: "pull_request_list" }),
+      testOp("oni.environment.links", () => Effect.succeed([]), { tool: "oni_environment_links" }),
+    ];
+    return Effect.gen(function* () {
+      for (const [scope, op, hint] of [
+        [
+          { ...testScope, forge: false },
+          "oni.pullRequests.list",
+          CodeModeInterpreter.THREAD_GATE_HINTS.forge,
+        ],
+        [
+          { ...testScope, linkedEnvironments: false },
+          "oni.environment.links",
+          CodeModeInterpreter.THREAD_GATE_HINTS.links,
+        ],
+      ] as const) {
+        const error = failureOf(yield* call(testExecContext({ scope }), op).pipe(Effect.exit));
+        assert.deepEqual([error.reason, error.hint], ["hidden_in_thread", hint]);
+      }
+    }).pipe(Effect.provide(layerFor(ops)));
+  });
+
   it.effect("a hiddenFromSubagents op refuses in a delegated child on a stable list too", () => {
     const ops = [
       testOp("oni.pullRequests.watch", () => Effect.succeed("watching"), {
