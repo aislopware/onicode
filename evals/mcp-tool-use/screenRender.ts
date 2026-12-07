@@ -20,6 +20,9 @@ interface Size {
   readonly width: number;
   readonly height: number;
   readonly scale?: number;
+  /** The whole page, past `height`. */
+  readonly fullPage?: boolean;
+  readonly dark?: boolean;
 }
 
 /** `html` drawn by headless Chromium at `width` x `height` pixels; undefined without Chromium. */
@@ -28,7 +31,10 @@ export const renderHtmlPng = (html: string, size: Size) => renderPng({ html }, s
 /** The page at `url` drawn by headless Chromium; undefined without Chromium or the page. */
 export const renderUrlPng = (url: string, size: Size) => renderPng({ url }, size);
 
-const renderPng = (source: { readonly html: string } | { readonly url: string }, size: Size) =>
+export const renderPng = (
+  source: { readonly html: string } | { readonly url: string },
+  size: Size,
+) =>
   Effect.tryPromise({
     try: async () => {
       const browser = await chromium.launch();
@@ -40,10 +46,11 @@ const renderPng = (source: { readonly html: string } | { readonly url: string },
             height: Math.max(1, Math.round(size.height / scale)),
           },
           deviceScaleFactor: scale,
+          colorScheme: size.dark === true ? "dark" : "light",
         });
         if ("html" in source) await page.setContent(source.html);
         else await page.goto(source.url, { timeout: 10_000 });
-        return new Uint8Array(await page.screenshot());
+        return new Uint8Array(await page.screenshot({ fullPage: size.fullPage === true }));
       } finally {
         await browser.close();
       }

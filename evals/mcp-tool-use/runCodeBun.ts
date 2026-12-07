@@ -37,7 +37,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { chromium } from "playwright-core";
 
 import { devBunBinary } from "../../apps/server/src/codeMode/bunBinary.ts";
 import type { CodeModeProvider } from "../../apps/server/src/codeMode/CodeModeContext.ts";
@@ -53,7 +52,7 @@ import * as ServerConfig from "../../apps/server/src/config.ts";
 import { AGENT_THREAD_ENV } from "../../apps/server/src/preview/PortScanner.ts";
 import type { OpOutcome } from "./browserScript.ts";
 import { mapStrings, type Sandbox, writeFiles } from "./cliSandbox.ts";
-import { describedImage, describedSize } from "./screenRender.ts";
+import { describedImage, describedSize, renderPng } from "./screenRender.ts";
 
 /** What answers a script from the sample's world. Neither fails: a runner failure is a defect. */
 export interface ScriptHost {
@@ -358,24 +357,12 @@ const renderPreview = (
   source: { readonly file: string } | { readonly html: string },
   options: { readonly width: number; readonly dark: boolean },
 ) =>
-  Effect.tryPromise({
-    try: async () => {
-      const browser = await chromium.launch();
-      try {
-        const page = await browser.newPage({
-          viewport: { width: options.width, height: 560 },
-          colorScheme: options.dark ? "dark" : "light",
-        });
-        if ("file" in source) await page.goto(NodeURL.pathToFileURL(source.file).href);
-        else await page.setContent(source.html);
-        return new Uint8Array(await page.screenshot({ fullPage: true }));
-      } finally {
-        await browser.close();
-      }
-    },
-    // No Chromium here: the capture stays blank.
-    catch: () => "no_browser" as const,
-  }).pipe(Effect.orElseSucceed(() => undefined));
+  renderPng("file" in source ? { url: NodeURL.pathToFileURL(source.file).href } : source, {
+    width: options.width,
+    height: 560,
+    fullPage: true,
+    dark: options.dark,
+  });
 
 /** A shell word, quoted only when it needs to be. */
 const shellQuote = (word: string) =>
@@ -836,6 +823,8 @@ export const makeMachine = Effect.fn("evaluateMcpToolUse.makeMachine")(function*
                   _tag: "Json" as const,
                   value: {
                     ...record,
+                    width: size.width,
+                    contentHeight: size.height,
                     capturedHeight: size.height,
                     screenshot: { mimeType: "image/png", ...size },
                     image: { ...image, ...size, bytes: png.byteLength },

@@ -2977,7 +2977,12 @@ export const oniDefault = (
       };
     }
     case "html_preview":
-      return { width: 728, contentHeight: 560, capturedHeight: 560, consoleMessages: [] };
+      return {
+        width: typeof input.width === "number" ? input.width : 728,
+        contentHeight: 560,
+        capturedHeight: 560,
+        consoleMessages: [],
+      };
     case "html_render":
       return {
         htmlRender: { attachmentId: "att-1", title: input.title ?? "Visual", height: 560 },
