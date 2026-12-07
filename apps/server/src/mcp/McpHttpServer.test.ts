@@ -1790,7 +1790,7 @@ it.effect("a file oni.attachments.stage staged is the calling thread's own pendi
       );
       const { stage, attachmentsDir } = yield* Deferred.await(captured);
       const staged = yield* stage(
-        { ...testExecContext("return 1;", { cwd: root }), threadId, scope },
+        { ...testExecContext({ cwd: root }), threadId, scope },
         // The permissive policy takes paths as given.
         { path: `${root}/notes.md` },
       );

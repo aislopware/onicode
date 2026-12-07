@@ -12,10 +12,8 @@ import * as Scope from "effect/Scope";
 import { TestClock } from "effect/testing";
 
 import type { McpCapability } from "../mcp/McpInvocationContext.ts";
-import { cellReaders, type ExecCells, makeCells } from "./CodeModeContext.ts";
-import { testExecContext } from "./codeModeTestkit.ts";
+import { type ExecCells, makeCells } from "./CodeModeContext.ts";
 import * as HubExecControl from "./HubExecControl.ts";
-import * as ExecOpRuns from "./ops/execOpRuns.ts";
 
 const isOniError = Schema.is(OniError);
 const threadA = ThreadId.make("thread-a");
@@ -40,8 +38,6 @@ interface Launched {
   /** Ends the exec with "done". */
   readonly finish: Effect.Effect<void>;
   readonly admitted: Deferred.Deferred<void>;
-  /** Completes once the exec's questions before its VM are answered. */
-  readonly vmStarted: Deferred.Deferred<void>;
 }
 
 const launch = Effect.fnUntraced(function* (
@@ -52,8 +48,6 @@ const launch = Effect.fnUntraced(function* (
     readonly runId?: RunId;
     readonly scheduledTaskId?: string;
     readonly onWaiting?: (waiting: boolean) => Effect.Effect<void>;
-    /** A question the exec waits on before its VM starts, as a tier-2 script card. */
-    readonly askFirst?: Deferred.Deferred<void>;
   } = {},
 ) {
   counter += 1;
@@ -61,7 +55,6 @@ const launch = Effect.fnUntraced(function* (
   const cells = makeCells({ background: options.background === true, capabilities: CODE_MODE });
   const release = yield* Deferred.make<void>();
   const admitted = yield* Deferred.make<void>();
-  const vmStarted = yield* Deferred.make<void>();
   const join = yield* hub.launch(
     {
       execId,
@@ -74,14 +67,7 @@ const launch = Effect.fnUntraced(function* (
       threadClosed: Effect.undefined,
       onWaiting: options.onWaiting,
     },
-    (options.askFirst === undefined
-      ? Effect.void
-      : hub.askBeforeVm(execId, Deferred.await(options.askFirst))
-    ).pipe(
-      Effect.andThen(Deferred.succeed(vmStarted, undefined)),
-      Effect.andThen(Deferred.await(release)),
-      Effect.as("done"),
-    ),
+    Deferred.await(release).pipe(Effect.as("done")),
   );
   return {
     execId,
@@ -89,7 +75,6 @@ const launch = Effect.fnUntraced(function* (
     join,
     finish: Deferred.succeed(release, undefined).pipe(Effect.asVoid),
     admitted,
-    vmStarted,
   } satisfies Launched;
 });
 
@@ -110,104 +95,65 @@ const stoppedCause = (exit: Exit.Exit<unknown, unknown>) => {
 };
 
 describe("HubExecControl", () => {
-  it.effect(
-    "background memory: a third exec queues past 512 permits and starts when one ends",
-    () =>
-      Effect.gen(function* () {
-        const { hub, scope } = yield* setup;
-        const first = yield* launch(hub, { background: true });
-        const second = yield* launch(hub, { background: true, threadId: threadB });
-        const third = yield* launch(hub, { background: true });
-        assert.strictEqual(yield* hub.phase(first.execId), "running");
-        assert.strictEqual(yield* hub.phase(second.execId), "running");
-        assert.strictEqual(yield* hub.phase(third.execId), "queued");
-        assert.strictEqual((yield* hub.status(threadA, third.execId)).status, "queued");
-        // A foreground exec is never held by the background half.
-        const foreground = yield* launch(hub);
-        assert.strictEqual(yield* hub.phase(foreground.execId), "running");
-        yield* first.finish;
-        assert.strictEqual(yield* first.join, "done");
-        yield* Deferred.await(third.admitted);
-        assert.strictEqual(yield* hub.phase(third.execId), "running");
-        yield* Scope.close(scope, Exit.void);
-      }),
-  );
-
-  it.effect(
-    "a deadline detach is admitted past the background half; queued execs wait for it",
-    () =>
-      Effect.gen(function* () {
-        const { hub, scope } = yield* setup;
-        const first = yield* launch(hub, { background: true });
-        const second = yield* launch(hub, { background: true });
-        const foreground = yield* launch(hub);
-        const detaching = yield* hub.detach(foreground.execId, "deadline").pipe(Effect.forkChild);
-        yield* hub.detachRequested(foreground.execId);
-        assert.isTrue(foreground.cells.background.value);
-        assert.isFalse(yield* hub.hasForegroundExec(threadA));
-        // The caller resumes only once the run_code entry recorded the item.
-        assert.isUndefined(detaching.pollUnsafe());
-        yield* hub.completeDetach(foreground.execId);
-        yield* Fiber.join(detaching);
-        const queued = yield* launch(hub, { background: true, threadId: threadB });
-        yield* first.finish;
-        yield* first.join;
-        // 768 → 512 held: still no room for another 256.
-        assert.strictEqual(yield* hub.phase(queued.execId), "queued");
-        yield* second.finish;
-        yield* second.join;
-        yield* Deferred.await(queued.admitted);
-        assert.strictEqual(yield* hub.phase(queued.execId), "running");
-        yield* Scope.close(scope, Exit.void);
-      }),
-  );
-
-  it.effect(
-    "a deadline detach still waiting on a card before its VM holds no memory until it is answered",
-    () =>
-      Effect.gen(function* () {
-        const { hub, scope } = yield* setup;
-        const detachOnDeadline = (exec: Launched) =>
-          Effect.gen(function* () {
-            const detaching = yield* hub.detach(exec.execId, "deadline").pipe(Effect.forkChild);
-            yield* hub.detachRequested(exec.execId);
-            yield* hub.completeDetach(exec.execId);
-            yield* Fiber.join(detaching);
-          });
-        const answers = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
-        const shown = yield* Queue.unbounded<boolean>();
-        const onWaiting = (waiting: boolean) => Queue.offer(shown, waiting).pipe(Effect.asVoid);
-        const carded = [
-          yield* launch(hub, { askFirst: answers[0]!, onWaiting }),
-          yield* launch(hub, { askFirst: answers[1]!, onWaiting }),
-        ];
-        // Both cards are up before the watchdog's detach.
-        assert.deepEqual([yield* Queue.take(shown), yield* Queue.take(shown)], [true, true]);
-        for (const exec of carded) yield* detachOnDeadline(exec);
-        // Two unanswered cards leave the whole background half to other scripts.
-        const first = yield* launch(hub, { background: true, threadId: threadB });
-        const second = yield* launch(hub, { background: true, threadId: threadB });
-        assert.strictEqual(yield* hub.phase(first.execId), "running");
-        assert.strictEqual(yield* hub.phase(second.execId), "running");
-        // An answered card's VM runs and holds its memory, past the half like any deadline detach.
-        yield* Deferred.succeed(answers[0]!, undefined);
-        yield* Deferred.await(carded[0]!.vmStarted);
-        yield* first.finish;
-        yield* first.join;
-        const queued = yield* launch(hub, { background: true, threadId: threadB });
-        assert.strictEqual(yield* hub.phase(queued.execId), "queued");
-        yield* carded[0]!.finish;
-        yield* carded[0]!.join;
-        yield* Deferred.await(queued.admitted);
-        yield* Scope.close(scope, Exit.void);
-      }),
-  );
-
-  it.effect("canon 50 R1: an input-request detach fails background_full while 512 are held", () =>
+  it.effect("background slots: a fifth exec in a thread queues and starts when one ends", () =>
     Effect.gen(function* () {
       const { hub, scope } = yield* setup;
-      const first = yield* launch(hub, { background: true });
-      const second = yield* launch(hub, { background: true });
+      const running: Array<Launched> = [];
+      for (let index = 0; index < 4; index += 1) {
+        running.push(yield* launch(hub, { background: true }));
+      }
+      const queued = yield* launch(hub, { background: true });
+      const elsewhere = yield* launch(hub, { background: true, threadId: threadB });
+      assert.strictEqual(yield* hub.phase(queued.execId), "queued");
+      assert.strictEqual((yield* hub.status(threadA, queued.execId)).status, "queued");
+      assert.strictEqual(yield* hub.phase(elsewhere.execId), "running");
+      // A foreground exec never takes a background slot.
+      const foreground = yield* launch(hub);
+      assert.strictEqual(yield* hub.phase(foreground.execId), "running");
+      yield* running[0]!.finish;
+      assert.strictEqual(yield* running[0]!.join, "done");
+      yield* Deferred.await(queued.admitted);
+      assert.strictEqual(yield* hub.phase(queued.execId), "running");
+      yield* Scope.close(scope, Exit.void);
+    }),
+  );
+
+  it.effect("a deadline detach takes a slot past the caps; queued execs wait for it", () =>
+    Effect.gen(function* () {
+      const { hub, scope } = yield* setup;
+      const running: Array<Launched> = [];
+      for (let index = 0; index < 4; index += 1) {
+        running.push(yield* launch(hub, { background: true }));
+      }
+      const foreground = yield* launch(hub);
+      const detaching = yield* hub.detach(foreground.execId, "deadline").pipe(Effect.forkChild);
+      yield* hub.detachRequested(foreground.execId);
+      assert.isTrue(foreground.cells.background.value);
+      assert.isFalse(yield* hub.hasForegroundExec(threadA));
+      // The caller resumes only once the run_code entry recorded the item.
+      assert.isUndefined(detaching.pollUnsafe());
+      yield* hub.completeDetach(foreground.execId);
+      yield* Fiber.join(detaching);
+      const queued = yield* launch(hub, { background: true });
+      yield* running[0]!.finish;
+      yield* running[0]!.join;
+      // Five held, four allowed: still no room.
+      assert.strictEqual(yield* hub.phase(queued.execId), "queued");
+      yield* running[1]!.finish;
+      yield* running[1]!.join;
+      yield* Deferred.await(queued.admitted);
+      assert.strictEqual(yield* hub.phase(queued.execId), "running");
+      yield* Scope.close(scope, Exit.void);
+    }),
+  );
+
+  it.effect("canon 50 R1: an input-request detach fails background_full on full slots", () =>
+    Effect.gen(function* () {
+      const { hub, scope } = yield* setup;
+      const running: Array<Launched> = [];
+      for (let index = 0; index < 4; index += 1) {
+        running.push(yield* launch(hub, { background: true }));
+      }
       const foreground = yield* launch(hub);
       const refused = errorOf(
         yield* hub.detach(foreground.execId, "input_request").pipe(Effect.exit),
@@ -216,9 +162,9 @@ describe("HubExecControl", () => {
       assert.strictEqual(refused.reason, "background_full");
       assert.isFalse(foreground.cells.background.value);
       assert.isTrue(yield* hub.hasForegroundExec(threadA));
-      // It took no permits: one ending leaves room for exactly one more.
-      yield* first.finish;
-      yield* first.join;
+      // It took no slot: one ending leaves room for exactly one more.
+      yield* running[0]!.finish;
+      yield* running[0]!.join;
       const fiber = yield* hub.detach(foreground.execId, "input_request").pipe(Effect.forkChild);
       yield* hub.detachRequested(foreground.execId);
       yield* hub.completeDetach(foreground.execId);
@@ -226,7 +172,6 @@ describe("HubExecControl", () => {
       assert.isTrue(foreground.cells.background.value);
       const queued = yield* launch(hub, { background: true });
       assert.strictEqual(yield* hub.phase(queued.execId), "queued");
-      yield* second.finish;
       yield* Scope.close(scope, Exit.void);
     }),
   );
@@ -271,10 +216,9 @@ describe("HubExecControl", () => {
     Effect.gen(function* () {
       const { hub, scope } = yield* setup;
       const background = yield* launch(hub, { background: true });
-      const queued = [
-        yield* launch(hub, { background: true }),
-        yield* launch(hub, { background: true }),
-      ];
+      for (let index = 0; index < 3; index += 1) yield* launch(hub, { background: true });
+      const queued = yield* launch(hub, { background: true });
+      assert.strictEqual(yield* hub.phase(queued.execId), "queued");
       const foreground = yield* launch(hub);
       const other = yield* launch(hub, { threadId: threadB });
       yield* hub.stopForeground(threadA, "steer_now");
@@ -284,7 +228,7 @@ describe("HubExecControl", () => {
       yield* hub.stopThread(threadA, "stop");
       assert.strictEqual(stoppedCause(yield* background.join.pipe(Effect.exit)), "stop");
       // A queued exec is removed too.
-      assert.strictEqual(stoppedCause(yield* queued[1]!.join.pipe(Effect.exit)), "stop");
+      assert.strictEqual(stoppedCause(yield* queued.join.pipe(Effect.exit)), "stop");
       assert.isFalse(yield* hub.hasActiveExec(threadA));
       assert.isTrue(yield* hub.hasActiveExec(threadB));
       yield* other.finish;
@@ -367,55 +311,6 @@ describe("HubExecControl", () => {
         assert.strictEqual(gone.reason, "exec_not_found");
         yield* Scope.close(scope, Exit.void);
       }),
-  );
-
-  it.effect("reading a tainted exec's result taints the reader; its status alone does not", () =>
-    Effect.gen(function* () {
-      const { hub, scope } = yield* setup;
-      const runs = yield* ExecOpRuns.makeRuns.pipe(
-        Effect.provideService(HubExecControl.HubExecControl, hub),
-      );
-      const reader = () => {
-        const cells = makeCells({ background: false, capabilities: CODE_MODE });
-        return {
-          cells,
-          ctx: testExecContext("return 1;", { ...cellReaders(cells), threadId: threadA }),
-        };
-      };
-      const tainted = yield* launch(hub, { background: true });
-      const clean = yield* launch(hub, { background: true });
-      tainted.cells.tainted.value = true;
-
-      const early = reader();
-      yield* runs["oni.exec.status"](early.ctx, { execId: tainted.execId });
-      assert.isFalse(early.cells.tainted.value);
-      // A running exec may still read untrusted content, so only an ended one is ever clean.
-      const taints = () =>
-        Effect.all([
-          hub.taintOf(threadA, tainted.execId),
-          hub.taintOf(threadA, clean.execId),
-          hub.taintOf(ThreadId.make("thread-b"), clean.execId),
-          hub.taintOf(threadA, ExecId.make("exec-gone")),
-        ]);
-      assert.deepEqual(yield* taints(), ["tainted", "unknown", "unknown", "unknown"]);
-
-      for (const exec of [tainted, clean]) {
-        yield* exec.finish;
-        yield* exec.join;
-        yield* hub.recordResult(exec.execId, { ok: true, execId: exec.execId, text: "1" });
-      }
-      assert.deepEqual(yield* taints(), ["tainted", "clean", "unknown", "unknown"]);
-      const read = [];
-      for (const op of ["oni.exec.status", "oni.exec.wait", "oni.exec.stop"] as const) {
-        for (const exec of [tainted, clean]) {
-          const { cells, ctx } = reader();
-          yield* runs[op](ctx, { execId: exec.execId });
-          read.push(cells.tainted.value);
-        }
-      }
-      assert.deepEqual(read, [true, false, true, false, true, false]);
-      yield* Scope.close(scope, Exit.void);
-    }),
   );
 
   it.effect("a stop that the exec's first step wakes ends it", () =>

@@ -72,7 +72,7 @@ describe("OniAttachments.stage", () => {
   it.effect("stages an image by its bytes and any other file, owned by the calling thread", () =>
     withStage(({ root, stage, owners, attachmentsDir }) =>
       Effect.gen(function* () {
-        const ctx = testExecContext("return 1;", { cwd: root });
+        const ctx = testExecContext({ cwd: root });
         const image = yield* stage(ctx, { path: "shot.png" });
         assert.deepInclude(image, {
           type: "image",
@@ -94,7 +94,7 @@ describe("OniAttachments.stage", () => {
   it.effect("refuses what it cannot send: empty, a directory, an image over 10 MiB", () =>
     withStage(({ root, stage }) =>
       Effect.gen(function* () {
-        const ctx = testExecContext("return 1;", { cwd: root });
+        const ctx = testExecContext({ cwd: root });
         const refused = (path: string) =>
           stage(ctx, { path }).pipe(Effect.exit, Effect.map(failureOf));
         assert.strictEqual((yield* refused("empty.txt")).code, "invalid_arguments");
@@ -112,7 +112,7 @@ describe("OniAttachments.stage", () => {
     withStage(({ root, stage }) =>
       Effect.gen(function* () {
         NodeFS.symlinkSync(NodePath.join(root, "notes.md"), NodePath.join(root, "dir", "link.md"));
-        const ctx = testExecContext("return 1;", { cwd: NodePath.join(root, "dir") });
+        const ctx = testExecContext({ cwd: NodePath.join(root, "dir") });
         const up = yield* stage(ctx, { path: "../notes.md" });
         assert.deepInclude(up, { type: "file", name: "notes.md" });
         const linked = yield* stage(ctx, { path: "link.md" });

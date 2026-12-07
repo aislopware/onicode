@@ -190,7 +190,7 @@ const withRuns = <A, E>(
 };
 
 const run = (runs: OpRuns, op: string, args: ReadonlyArray<unknown>) =>
-  runs[op]!(testExecContext("1"), { args });
+  runs[op]!(testExecContext(), { args });
 
 const failure = <A>(exit: Exit.Exit<A, OniError>) => {
   if (!Exit.isFailure(exit)) throw new Error("expected a failure");

@@ -172,7 +172,7 @@ const makeLayer = (options: {
 };
 
 const background = (): ExecContext => ({
-  ...testExecContext("return 1;"),
+  ...testExecContext(),
   isBackground: () => true,
 });
 
@@ -471,7 +471,7 @@ describe("UpstreamMcpAdapter input requests", () => {
             : Effect.succeed(new McpSchema.CallToolResult({ content: [] })),
       });
       return Effect.gen(function* () {
-        const ctx = testExecContext("return 1;");
+        const ctx = testExecContext();
         yield* run("mcp.linear.create_issue", {}, ctx);
         assert.deepEqual(harness.detached, [
           {
@@ -505,7 +505,7 @@ describe("UpstreamMcpAdapter input requests", () => {
     });
     return Effect.gen(function* () {
       const error = failureOf(
-        yield* run("mcp.linear.create_issue", {}, testExecContext("return 1;")).pipe(Effect.exit),
+        yield* run("mcp.linear.create_issue", {}, testExecContext()).pipe(Effect.exit),
       );
       assert.strictEqual(error?.reason, "unsupported_input_request");
       assert.deepEqual(harness.detached, []);
@@ -520,13 +520,109 @@ describe("UpstreamMcpAdapter input requests", () => {
     });
     return Effect.gen(function* () {
       const error = failureOf(
-        yield* run("mcp.linear.create_issue", {}, testExecContext("return 1;")).pipe(Effect.exit),
+        yield* run("mcp.linear.create_issue", {}, testExecContext()).pipe(Effect.exit),
       );
       assert.strictEqual(error?.code, "unavailable");
       assert.strictEqual(error?.reason, "background_full");
       assert.deepEqual(error?.data, { server: "linear", tool: "create_issue" });
       assert.deepEqual(harness.asked, []);
       assert.strictEqual(harness.calls.length, 1);
+    }).pipe(Effect.provide(layer));
+  });
+});
+
+/** A pool whose listings start from `cached` and re-list to `servers`, logging each listing. */
+const listingLayer = (
+  servers: Readonly<Record<string, ReadonlyArray<McpSchema.Tool> | McpClientError.McpClientError>>,
+  cached: Readonly<Record<string, ReadonlyArray<McpSchema.Tool>>> = {},
+) => {
+  const seen: Array<string> = [];
+  const listings = new Map<string, UpstreamListing>(
+    Object.entries(cached).map(([server, tools]) => [server, { tools, resources: false }]),
+  );
+  const layer = adapterLayer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.mock(UpstreamMcpPool)({
+          serversForThread: () => Effect.succeed(Object.keys(servers)),
+          listed: () => listings,
+          tools: (_threadId, server, options) =>
+            Effect.suspend(() => {
+              seen.push(`${options?.refresh === true ? "refresh" : "list"} ${server}`);
+              const current = listings.get(server);
+              if (current !== undefined && options?.refresh !== true) {
+                return Effect.succeed(current.tools);
+              }
+              const listed = servers[server]!;
+              if (listed instanceof McpClientError.McpClientError) return Effect.fail(listed);
+              const listing = { tools: [...listed], resources: false };
+              listings.set(server, listing);
+              return Effect.succeed(listing.tools);
+            }),
+        }),
+        Layer.mock(CodeModeMedia)({}),
+      ),
+    ),
+  );
+  return { layer, seen };
+};
+
+describe("UpstreamMcpAdapter.resolve", () => {
+  it.effect("lists a server on first use; a tool added since a cached list re-lists once", () => {
+    const { layer, seen } = listingLayer(
+      { linear: [tool("list_issues"), tool("create_issue")], cold: [tool("ping")] },
+      { linear: [tool("list_issues")] },
+    );
+    return Effect.gen(function* () {
+      const adapter = yield* UpstreamMcpAdapter;
+      const cached = yield* adapter.resolve(testThreadId, "mcp.linear.list_issues");
+      assert.strictEqual(cached?.op, "mcp.linear.list_issues");
+      assert.deepEqual(seen, []);
+
+      const added = yield* adapter.resolve(testThreadId, "mcp.linear.create_issue");
+      assert.strictEqual(added?.op, "mcp.linear.create_issue");
+      assert.deepEqual(seen, ["list linear", "refresh linear"]);
+
+      seen.length = 0;
+      assert.isUndefined(yield* adapter.resolve(testThreadId, "mcp.linear.nope"));
+      // The list was cached, so it re-listed once more before giving up.
+      assert.deepEqual(seen, ["list linear", "refresh linear"]);
+
+      seen.length = 0;
+      assert.isUndefined(yield* adapter.resolve(testThreadId, "mcp.cold.nope"));
+      // This call fetched the list itself: no second listing.
+      assert.deepEqual(seen, ["list cold"]);
+
+      seen.length = 0;
+      assert.isUndefined(yield* adapter.resolve(testThreadId, "mcp.github.search"));
+      assert.deepEqual(seen, []);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect.each([
+    {
+      case: "sign-in",
+      fail: clientError(new McpClientError.HttpError({ status: 401 })),
+      reason: "sign_in_required",
+    },
+    {
+      case: "timeout",
+      fail: clientError(new McpClientError.TimeoutError({ operation: "tools/list" })),
+      reason: "upstream_timeout",
+    },
+    {
+      case: "transport",
+      fail: clientError(new McpClientError.TransportError({ description: "refused" })),
+      reason: "upstream_unreachable",
+    },
+  ])("a server that cannot be listed fails the call: $case", (testCase) => {
+    const { layer } = listingLayer({ linear: testCase.fail });
+    return Effect.gen(function* () {
+      const adapter = yield* UpstreamMcpAdapter;
+      const error = failureOf(
+        yield* adapter.resolve(testThreadId, "mcp.linear.list_issues").pipe(Effect.exit),
+      );
+      assert.deepEqual([error?.code, error?.reason], ["unavailable", testCase.reason]);
     }).pipe(Effect.provide(layer));
   });
 });

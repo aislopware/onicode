@@ -1,5 +1,5 @@
 // Driver for BackgroundExec.oracle.test.ts: runs one history against the real HubExecControl and
-// CodeModeExecLauncher, with the recorder logging and the VM, interpreter and spills mocked.
+// CodeModeExecLauncher, with the recorder logging and the runner, interpreter and spills mocked.
 import { type ExecId, oniError, type OniError, type RunCodeEnvelope } from "@onicode/contracts";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -14,9 +14,9 @@ import * as CodeExecRecorder from "./CodeExecRecorder.ts";
 import { cellReaders, type ExecCells, makeCells } from "./CodeModeContext.ts";
 import * as CodeModeExecLauncher from "./CodeModeExecLauncher.ts";
 import * as CodeModeInterpreter from "./CodeModeInterpreter.ts";
+import { CodeModeRunner } from "./CodeModeRunner.ts";
 import * as CodeModeSpills from "./CodeModeSpills.ts";
 import { testExecContext, testThreadId } from "./codeModeTestkit.ts";
-import * as CodeModeVmRunner from "./CodeModeVmRunner.ts";
 import * as HubExecControl from "./HubExecControl.ts";
 
 export const SLOTS = [0, 1] as const;
@@ -50,7 +50,7 @@ export type Outcomes = Readonly<{ [slot in Slot]: SlotOutcome }>;
 
 type Logged = readonly [ExecId, ExecRecord];
 
-/** Hub and launcher over a recorder that logs `started` and `ended`, with the VM and interpreter mocked. */
+/** Hub and launcher over a recorder that logs `started` and `ended`, with the runner and interpreter mocked. */
 const layerWith = (log: Array<Logged>) =>
   CodeModeExecLauncher.layer.pipe(
     Layer.provideMerge(HubExecControl.layer),
@@ -73,9 +73,7 @@ const layerWith = (log: Array<Logged>) =>
         }),
       ),
     ),
-    Layer.provide(
-      Layer.mock(CodeModeVmRunner.CodeModeVmRunner)({ extendDeadline: () => Effect.void }),
-    ),
+    Layer.provide(Layer.mock(CodeModeRunner)({ extendDeadline: () => Effect.void })),
     Layer.provide(
       Layer.mock(CodeModeInterpreter.CodeModeInterpreter)({
         journal: (ctx) => ({ execId: ctx.execId, rows: [], text: "" }),
@@ -124,7 +122,7 @@ const runHistory = Effect.fn("BackgroundExecOracle.runHistory")(function* (histo
 
   const launch = Effect.fnUntraced(function* (slot: Slot, background: boolean) {
     const cells = makeCells({ background, capabilities: new Set(["code-mode"]) });
-    const ctx = testExecContext("return 1;", cellReaders(cells));
+    const ctx = testExecContext(cellReaders(cells));
     const release = yield* Deferred.make<string, OniError>();
     const begun = yield* Deferred.make<void>();
     const input: CodeModeExecLauncher.LaunchExecInput<string, RunCodeEnvelope> = {

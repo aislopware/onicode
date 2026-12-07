@@ -106,7 +106,7 @@ const withRuns = <A, E>(
 };
 
 const APP = { kind: "app", app: "Calculator" } as const;
-const run = (runs: OpRuns, op: string, args: unknown) => runs[op]!(testExecContext("1"), args);
+const run = (runs: OpRuns, op: string, args: unknown) => runs[op]!(testExecContext(), args);
 
 const failure = <A>(exit: Exit.Exit<A, OniError>) => {
   if (!Exit.isFailure(exit)) throw new Error("expected a failure");

@@ -48,8 +48,8 @@ import { type BuiltResult, buildRunCodeResult, type ExecResult } from "./codeMod
 import {
   BACKGROUND_WALL_MS,
   CodeModeRunner,
+  FOREGROUND_WALL_MS,
   type RunOutcome,
-  VM_WALL_MS,
 } from "./CodeModeRunner.ts";
 import * as CodeModeSpills from "./CodeModeSpills.ts";
 import { CodeModeStateStore } from "./CodeModeStateStore.ts";
@@ -240,7 +240,8 @@ const make = Effect.gen(function* () {
           }),
         ),
       );
-    if (policy.cwd === undefined || policy.cwd === "") {
+    const cwd = policy.cwd ?? "";
+    if (cwd === "") {
       return yield* oniError("unavailable", "The thread has no working directory to run in.", {
         tool: "run_code",
       });
@@ -270,7 +271,7 @@ const make = Effect.gen(function* () {
         threadId: thread.threadId,
         runId: shell.activeRunId,
         provider,
-        cwd: policy.cwd,
+        cwd,
         extraRoots: policy.workspace?.extraRoots ?? [],
         policy,
         env,
@@ -465,7 +466,7 @@ const make = Effect.gen(function* () {
       code: input.code,
       arrivedAt,
       // The runner's own wall deadline is at least this, so the detach comes first.
-      foregroundDeadline: Math.min(arrivedAt + VM_WALL_MS, hardEndAt),
+      foregroundDeadline: Math.min(arrivedAt + FOREGROUND_WALL_MS, hardEndAt),
       ...(entry.provider === "generic" ? { detachAt: arrivedAt + GENERIC_FOREGROUND_MS } : {}),
       scheduledTaskId: entry.scheduledTaskId,
       threadClosed: threadClosedFrom(projection, ctx.threadId, ctx.runId),

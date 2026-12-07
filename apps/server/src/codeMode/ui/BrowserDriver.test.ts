@@ -82,7 +82,7 @@ const withDriver = <A, E>(
     };
     return yield* Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
-      const ctx = testExecContext("return 1;", { cwd: root, provider: "antigravity" });
+      const ctx = testExecContext({ cwd: root, provider: "antigravity" });
       const driver = yield* BrowserDriver.make(ctx, client);
       return yield* body({
         driver,

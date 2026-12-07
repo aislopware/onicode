@@ -14,7 +14,7 @@ import { McpSchema } from "effect/ai";
 
 import type { CodeModeProvider } from "./CodeModeContext.ts";
 import * as CodeModeMedia from "./CodeModeMedia.ts";
-import type { RunOutcome } from "./CodeModeRunner.ts";
+import { RESULT_TEXT_CHARS, type RunOutcome } from "./CodeModeRunner.ts";
 import * as CodeModeSpills from "./CodeModeSpills.ts";
 
 /** Design §5: a larger final text is cut, its whole kept in a file, and the call still succeeds. */
@@ -32,8 +32,6 @@ const CLAUDE_IMAGE_MAX_TILES = 4_784;
 const CLAUDE_IMAGE_NOTE_TOKENS = 160;
 /** Tier 2: images inline while their raw bytes fit this, the rest by path. */
 const GENERIC_INLINE_IMAGES_MAX_BYTES = 4 * 1024 * 1024;
-/** What the model reads of a script's output and value before it is cut to head and tail. */
-export const RESULT_TEXT_MAX_CHARS = 24_000;
 
 export type ExecResult =
   | { readonly _tag: "Returned"; readonly outcome: RunOutcome }
@@ -77,6 +75,9 @@ const withoutTrailingNewline = (text: string) => (text.endsWith("\n") ? text.sli
 const recordOf = (data: unknown): Readonly<Record<string, unknown>> =>
   typeof data === "object" && data !== null ? (data as Record<string, unknown>) : {};
 
+/** Error data the result text shows instead. */
+const SHOWN_IN_TEXT: ReadonlySet<string> = new Set(["log", "stack", "logTail"]);
+
 /** How a failed script ended, for its status line. */
 const failedStatus = (error: OniError) => {
   const data = recordOf(error.data);
@@ -94,19 +95,28 @@ const failedStatus = (error: OniError) => {
  */
 const scriptText = (
   result: ExecResult,
-): { readonly text: string; readonly error?: OniError | undefined } => {
+): { readonly text: string; readonly cut: boolean; readonly error?: OniError | undefined } => {
   if (result._tag === "Returned") {
     const { outcome } = result;
     const log = withoutTrailingNewline(outcome.log.text);
     const parts = [`[ok · ${seconds(outcome.durationMs)}]`];
     if (log.length > 0) parts.push(log);
     if (outcome.value !== undefined) parts.push(valueText(outcome.value));
-    return { text: parts.join("\n") };
+    return { text: parts.join("\n"), cut: outcome.log.cut };
   }
   const { error } = result;
-  const { log, stack, ...rest } = recordOf(error.data);
+  const data = recordOf(error.data);
+  // The runner adds the run's log (a `RunLog`) to a script error; `logTail` repeats its end.
+  const log = recordOf(data.log);
+  const logText = log.text;
+  const { stack } = data;
+  const rest = Object.fromEntries(
+    Object.entries(data).filter(([key]) => !SHOWN_IN_TEXT.has(key)),
+  );
   const parts = [`[${failedStatus(error)} · ${seconds(result.durationMs ?? 0)}]`];
-  if (typeof log === "string" && log.length > 0) parts.push(withoutTrailingNewline(log));
+  if (typeof logText === "string" && logText.length > 0) {
+    parts.push(withoutTrailingNewline(logText));
+  }
   parts.push(
     typeof stack === "string" && stack.length > 0
       ? withoutTrailingNewline(stack)
@@ -114,11 +124,12 @@ const scriptText = (
   );
   return {
     text: parts.join("\n"),
+    cut: log.cut === true,
     error: oniError(error.code, error.message, {
       ...(error.reason === undefined ? {} : { reason: error.reason }),
       ...(error.tool === undefined ? {} : { tool: error.tool }),
       ...(error.hint === undefined ? {} : { hint: error.hint }),
-      ...(error.data === undefined || Object.keys(rest).length === 0 ? {} : { data: rest }),
+      ...(Object.keys(rest).length === 0 ? {} : { data: rest }),
     }),
   };
 };
@@ -162,19 +173,20 @@ export const buildRunCodeResult = Effect.fn("CodeMode.buildResult")(function* (i
   const script = ran ? scriptText(input.result) : undefined;
   const failure = input.result._tag === "Failed" ? (script?.error ?? input.result.error) : undefined;
   let text = script?.text;
-  let cut = false;
+  // The runner already cuts a long log to its head and tail.
+  let cut = script?.cut ?? false;
   if (
     text !== undefined &&
-    (text.length > RESULT_TEXT_MAX_CHARS || byteLength(text) > maxBytes)
+    (text.length > RESULT_TEXT_CHARS || byteLength(text) > maxBytes)
   ) {
     const fullPath = yield* spills
       .writeText({ threadId: input.threadId, execId: input.execId }, text)
       .pipe(Effect.option);
     if (fullPath._tag === "Some") {
-      text = cutText(text, RESULT_TEXT_MAX_CHARS, maxBytes, fullPath.value);
+      text = cutText(text, RESULT_TEXT_CHARS, maxBytes, fullPath.value);
       cut = true;
     } else {
-      text = cutText(text, RESULT_TEXT_MAX_CHARS, maxBytes, "(not saved)");
+      text = cutText(text, RESULT_TEXT_CHARS, maxBytes, "(not saved)");
     }
   }
   let envelope: RunCodeEnvelope = {

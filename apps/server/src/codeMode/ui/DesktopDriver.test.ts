@@ -229,7 +229,7 @@ const APP: Root = { kind: "app", threadId: testThreadId, app: "Calculator" };
 const driverFor = (root: Root = APP) =>
   Effect.gen(function* () {
     const service = yield* DesktopDriver.DesktopDriver;
-    return service.forApp(testExecContext("1"), root);
+    return service.forApp(testExecContext(), root);
   });
 
 const expr = (root: Root, ...steps: ReadonlyArray<Step<LocatorExpr>>): LocatorExpr => ({
