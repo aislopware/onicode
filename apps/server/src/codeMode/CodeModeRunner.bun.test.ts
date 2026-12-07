@@ -93,7 +93,8 @@ it.layer(layer, { excludeTestServices: true })("CodeModeRunner with real Bun", (
         const bytes = await mcp.t.bytes();
         const fromModule = (await import("onicode")).mcp === mcp;
         const execs = [await oni.exec.status("exec-1"), await oni.exec.status({ execId: "exec-1" })];
-        return { echoed, bytes: [...bytes], isBytes: bytes instanceof Uint8Array, fromModule, execs };
+        const hidden = [typeof oni.secrets, typeof oni.messages];
+        return { echoed, bytes: [...bytes], isBytes: bytes instanceof Uint8Array, fromModule, execs, hidden };
         `,
         {
           gate: (message) =>
@@ -112,6 +113,8 @@ it.layer(layer, { excludeTestServices: true })("CodeModeRunner with real Bun", (
           { op: "oni.exec.status", args: { execId: "exec-1" } },
           { op: "oni.exec.status", args: { execId: "exec-1" } },
         ],
+        // Direct-only ops, such as request_secret's, are not on `oni`.
+        hidden: ["undefined", "undefined"],
       });
       assert.deepEqual(outcome.exit, { code: 0, signal: null });
     }),

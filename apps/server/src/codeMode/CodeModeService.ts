@@ -565,23 +565,27 @@ const make = Effect.gen(function* () {
    * The envelope the adapter puts on the call's turn item, whatever the provider kept of the
    * result: without the text its content holds, with every image, inline ones with their data.
    */
-  const recordForItem = (
-    threadId: ThreadId,
+  const recordForItem = Effect.fnUntraced(function* (
+    thread: McpThreadInvocationScope["thread"],
     meta: CallMeta,
     provider: CodeModeProvider,
     execId: ExecId,
     encoded: typeof RunCodeEnvelope.Encoded,
     images: ReadonlyArray<RunCodeImage>,
-  ) => {
+  ) {
+    // Only Claude's adapter (by tool use) and the ACP adapter take these back out; for other
+    // providers a kept envelope, with its inline images, would only hold memory.
+    const byToolUse = provider === "claude" && meta.toolUseId !== undefined;
+    if (!byToolUse && !(yield* sessions.areToolResultImagesRecovered(thread.providerInstanceId))) {
+      return;
+    }
     const { text: _text, images: _images, ...rest } = encoded;
-    return sessions.recordRunCodeResult(
-      threadId,
-      provider === "claude" && meta.toolUseId !== undefined
-        ? { toolUseId: meta.toolUseId }
-        : { execId },
+    yield* sessions.recordRunCodeResult(
+      thread.threadId,
+      byToolUse ? { toolUseId: meta.toolUseId! } : { execId },
       images.length === 0 ? rest : { ...rest, images },
     );
-  };
+  });
 
   const run = Effect.fn("CodeMode.run")(function* (
     input: RunCodeInput,
@@ -643,7 +647,7 @@ const make = Effect.gen(function* () {
         ended: false,
       });
       const answered = yield* buildAnsweredResult(envelope);
-      yield* recordForItem(scope.thread.threadId, meta, provider, execId, answered.encoded, []);
+      yield* recordForItem(scope.thread, meta, provider, execId, answered.encoded, []);
       return answered.callToolResult;
     } else {
       built = executed.success.outcome.reply;
@@ -658,14 +662,7 @@ const make = Effect.gen(function* () {
         built,
       });
     }
-    yield* recordForItem(
-      scope.thread.threadId,
-      meta,
-      provider,
-      execId,
-      built.encoded,
-      built.images,
-    );
+    yield* recordForItem(scope.thread, meta, provider, execId, built.encoded, built.images);
     return built.callToolResult;
   });
 

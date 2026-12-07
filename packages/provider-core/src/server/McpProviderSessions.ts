@@ -385,6 +385,7 @@ const make = Effect.gen(function* () {
           return next;
         });
         yield* Ref.update(approvalRequests, (kept) => withoutThread(kept, config.threadId));
+        yield* Ref.update(runCodeResults, (kept) => withoutThread(kept, config.threadId));
       }
       yield* Ref.update(sessions, (current) => {
         const existing = current.get(config.threadId);

@@ -99,6 +99,8 @@ interface Setup {
   /** The memory notes each exec saved. */
   readonly memoryWrites?: ReadonlyArray<MemoryWriteRef>;
   readonly read?: Effect.Effect<unknown>;
+  /** Whether the thread's adapter takes run_code envelopes back out, as ACP's does. */
+  readonly recoversResults?: boolean;
 }
 
 const setup = (options: Setup = {}) => {
@@ -189,6 +191,7 @@ const setup = (options: Setup = {}) => {
     }),
     Layer.mock(McpProviderSessions)({
       read: () => Effect.undefined,
+      areToolResultImagesRecovered: () => Effect.succeed(options.recoversResults ?? true),
       recordRunCodeResult: (_threadId, key, envelope) =>
         Effect.sync(() => recorded.push({ key, envelope })),
     }),
@@ -427,6 +430,7 @@ describe("CodeModeService.run", () => {
         driver: "codex",
         runtimeMode: "approval-required",
         scriptAnswer: "accept",
+        recoversResults: false,
       });
       const approvedMetrics = metricSink();
       assert.isTrue(
@@ -442,6 +446,8 @@ describe("CodeModeService.run", () => {
       assert.deepStrictEqual(approvedMetrics.named("code_mode.run.result_bytes"), [
         { provider: "codex", spilled: false },
       ]);
+      // Codex's adapter never takes the envelope back, so none is kept.
+      assert.deepEqual(approved.recorded, []);
 
       const declined = setup({
         driver: "codex",

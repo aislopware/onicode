@@ -510,7 +510,8 @@ export const makeProcessRunner = Effect.fn("CodeModeRunner.make")(function* (
   const layerScope = yield* Effect.scope;
   const bun = options.bun ?? (yield* makeBunBinary({ baseDir: config.baseDir }));
   const preload = makeCodeModePreload({
-    opNames: CODE_MODE_OP_CATALOGUE.map((op) => op.op),
+    // A direct-only op can never run from a script, so a script never sees it.
+    opNames: CODE_MODE_OP_CATALOGUE.filter((op) => op.directOnly !== true).map((op) => op.op),
     surfaces: UI_SURFACES,
   });
   const buildHash = NodeCrypto.createHash("sha256")

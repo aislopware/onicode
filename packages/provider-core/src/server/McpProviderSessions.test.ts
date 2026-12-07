@@ -411,6 +411,20 @@ describe("McpProviderSessions run_code results and live mode", () => {
       assert.isUndefined(
         yield* sessions.takeRunCodeResult(threadId, { execId: ExecId.make("exec-1") }),
       );
+      // A new provider session on the thread does not inherit the last one's results.
+      const session = {
+        environmentId: EnvironmentId.make("env-run-code"),
+        threadId,
+        providerSessionId: "session-1",
+        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+        endpoint: "http://127.0.0.1/mcp",
+        authorizationHeader: "Bearer token",
+        browserToolsAvailable: false,
+      };
+      yield* sessions.set(session);
+      yield* sessions.recordRunCodeResult(threadId, { toolUseId: "tool-2" }, envelope);
+      yield* sessions.set({ ...session, providerSessionId: "session-2" });
+      assert.isUndefined(yield* sessions.takeRunCodeResult(threadId, { toolUseId: "tool-2" }));
     }).pipe(Effect.provide(McpProviderSessions.layer)),
   );
 
