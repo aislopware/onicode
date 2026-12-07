@@ -17269,13 +17269,14 @@ describe("AcpAdapterV2", () => {
       toolCallId: string,
       status: "completed" | "failed",
       text: string,
+      code = "return 1;",
     ): ReadonlyArray<EffectAcpSchema.SessionUpdate> => [
       {
         sessionUpdate: "tool_call",
         toolCallId,
         title: "run_code",
         status: "in_progress",
-        rawInput: { server: "onicode", tool: "run_code", arguments: { code: "return 1;" } },
+        rawInput: { server: "onicode", tool: "run_code", arguments: { code } },
         _meta: { is_mcp_tool_call: true },
       },
       {
@@ -17305,8 +17306,23 @@ describe("AcpAdapterV2", () => {
           { execId: ExecId.make("exec-gone") },
           { ok: false, execId: "exec-gone", images: [image("exec-gone")] },
         );
+        // A script that saved a note: the server also captured its compact result.
+        const memory = [{ scope: "global", name: "ci", revisionId: "r-1" }];
+        const saveCode = "await oni.memory.save({});";
+        yield* mcpSessions.recordToolResult(threadId, "run_code", { code: saveCode }, { memory });
+        yield* mcpSessions.recordRunCodeResult(
+          threadId,
+          { execId: ExecId.make("exec-note") },
+          { ok: true, execId: "exec-note", memory, images: [image("exec-note")] },
+        );
         // The exec id comes from the header of the plain text agy reports, offloaded or not.
         const updates = [
+          ...runCodeUpdates(
+            "call-note",
+            "completed",
+            "[ok · 0.10 s · exec-note]\n[Resource offloaded to a file]",
+            saveCode,
+          ),
           ...runCodeUpdates("call-ok", "completed", "[ok · 0.10 s · exec-ok]\n1"),
           ...runCodeUpdates(
             "call-gone",
@@ -17352,10 +17368,16 @@ describe("AcpAdapterV2", () => {
           );
         assert.deepEqual(imagesOf("call-ok"), ["run-code-exec-ok"]);
         assert.deepEqual(imagesOf("call-gone"), ["run-code-exec-gone"]);
+        assert.deepEqual(imagesOf("call-note"), ["run-code-exec-note"]);
         const final = (toolCallId: string) =>
           [...outputs].find(([nativeId]) => nativeId.endsWith(toolCallId))?.[1];
         assert.strictEqual(readRunCodeEnvelope(final("call-ok"))?.ok, true);
         assert.strictEqual(compactDynamicToolOutput(final("call-gone"))?.isError, true);
+        assert.deepEqual(readRunCodeEnvelope(final("call-note"))?.memory, memory);
+        assert.strictEqual(
+          (yield* mcpSessions.takeToolResult(threadId, "run_code", { code: saveCode })),
+          undefined,
+        );
         assert.isFalse(items.some((item) => item.type === "system_notice"));
       }).pipe(Effect.provide(layerTest), Effect.scoped),
     );

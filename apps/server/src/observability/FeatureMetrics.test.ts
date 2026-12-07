@@ -22,6 +22,17 @@ const fakeSentry = () => {
 };
 
 describe("FeatureMetrics", () => {
+  it("lists every metric it defines, so none is dropped as unknown", () => {
+    const defined = Object.values(FeatureMetrics).filter(
+      (value): value is FeatureMetrics.AnyFeatureMetric =>
+        typeof value === "object" && value !== null && "name" in value && "attributes" in value,
+    );
+    assert.sameMembers(
+      defined.map((metric) => metric.name),
+      FeatureMetrics.FEATURE_METRICS.map((metric) => metric.name),
+    );
+  });
+
   it.effect("records a counter in the Effect registry and as a Sentry metric", () =>
     Effect.gen(function* () {
       const { api, sent } = fakeSentry();
