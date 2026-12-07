@@ -508,14 +508,15 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runClaudeCliInSandbox")(funct
   const cliBase: Base = { ...base, reminders: [], gitStatusAt: 0 };
   const { machine, testCase: resolved } = yield* withMachine(testCase, cliBase, sandbox, "claude");
   const nativeMemory = config.memory === "native";
+  // Either baseline withholds Onicode's memory; only `native` hands the notes to Claude Code.
+  const withheld = config.memory !== undefined && config.memory !== "onicode";
   const sample = {
     ...makeSample(resolved, cliBase),
     shellUsage: spent.shellUsage,
     machine,
-    nativeMemory,
+    nativeMemory: withheld,
   };
-  // The baseline's notes are Claude Code's own, so Onicode's memory starts empty.
-  if (nativeMemory) sample.memory.clear();
+  if (withheld) sample.memory.clear();
   yield* withDevices(sample);
   yield* withBackgroundWait(sample);
   const messages = buildMessages(sample) as ReadonlyArray<SessionMessage>;
@@ -617,7 +618,7 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runClaudeCliInSandbox")(funct
     startStubServer({
       tools: () =>
         inSandbox(
-          nativeMemory
+          withheld
             ? stubTools(base)
                 .filter((tool) => !tool.name.startsWith("oni_memory_"))
                 .map((tool) => ({ ...tool, description: withoutMemoryOps(tool.description) }))
@@ -763,7 +764,7 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runClaudeCliInSandbox")(funct
         ? systemPrompt.append
         : directToolText(systemPrompt.append);
   const append =
-    nativeMemory && onicodeAppend !== undefined ? withoutMemoryOps(onicodeAppend) : onicodeAppend;
+    withheld && onicodeAppend !== undefined ? withoutMemoryOps(onicodeAppend) : onicodeAppend;
   const hooks = launch.hooks ?? {};
   const deadline = sampleDeadline();
   let finish: () => void = () => undefined;

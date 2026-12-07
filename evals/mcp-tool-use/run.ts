@@ -67,12 +67,15 @@ import {
   indexTypings,
   mcpDocsNote,
   serverSignatures,
-  serverFileName,
-  serverTypings,
+  serverTypingFiles,
 } from "../../apps/server/src/codeMode/upstream/UpstreamMcpTypings.ts";
 import { byNewest, fitIndex, indexLine } from "../../apps/server/src/memory/MemoryFiles.ts";
 import { scoreNote } from "../../apps/server/src/memory/MemoryServiceLive.ts";
-import { buildSearchSnippet } from "../../apps/server/src/orchestration-v2/ThreadSearch.ts";
+import {
+  buildSearchSnippet,
+  rankRelaxedRecall,
+  relaxedRecallWords,
+} from "../../apps/server/src/orchestration-v2/ThreadSearch.ts";
 import { messageMatcher } from "@onicode/shared/paletteSearch";
 import { renderExternalContext } from "@onicode/provider-core/server/externalContext";
 import { CODE_MODE_OP_CATALOGUE } from "../../apps/server/src/codeMode/codeModeCatalogue.ts";
@@ -1807,18 +1810,25 @@ const listedMcpServers = (testCase: McpToolUseCase) =>
   );
 
 /** The typings Onicode writes for the case's MCP servers, by file name. */
+/** The typings files Onicode writes, large servers split one file per tool as it splits them. */
 const mcpDocFiles = (testCase: McpToolUseCase): Readonly<Record<string, string>> => {
-  const servers = listedMcpServers(testCase);
+  const servers = listedMcpServers(testCase).map(
+    ([server, listing]) => [server, listing, serverTypingFiles(server, listing)] as const,
+  );
   return Object.fromEntries([
     [
       "index.d.ts",
       indexTypings(
         servers.map(
-          ([server, listing]) => [server, { kind: "listed", listing, digest: "" }] as const,
+          ([server, listing, files]) =>
+            [
+              server,
+              { kind: "listed", listing, digest: "", split: Object.keys(files).length > 1 },
+            ] as const,
         ),
       ),
     ],
-    ...servers.map(([server, listing]) => [serverFileName(server), serverTypings(server, listing)]),
+    ...servers.flatMap(([, , files]) => Object.entries(files)),
   ]);
 };
 
@@ -3296,13 +3306,16 @@ export const oniDefault = (
         .toSorted((left, right) => right.score - left.score || byNewest(left.note, right.note))
         .slice(0, limit)
         .map(({ note }) => noteFields(note));
+      const query = valueText(input.query);
+      const recalled = (text: string) => pastThreads(sample, text, { hidden: true, titles: false });
+      const every = recalled(query).slice(0, limit);
+      const words = relaxedRecallWords(query);
       const threads =
         input.threads === false
           ? []
-          : pastThreads(sample, valueText(input.query), { hidden: true, titles: false }).slice(
-              0,
-              limit,
-            );
+          : every.length >= limit || words.length < 2
+            ? every
+            : rankRelaxedRecall(every, words.map(recalled), limit);
       return { notes, threads };
     }
     // No question waits on the user in this thread.
@@ -3786,10 +3799,10 @@ type Config = {
   /** False runs each sample to its end, so outcomes are graded past a blown budget. */
   readonly stopEarly?: boolean;
   /**
-   * `native` gives a case's memory notes to the CLI's own memory (Claude Code's auto memory) and
-   * none to Onicode's, as a baseline for Onicode's memory. claude-cli only.
+   * Baselines for Onicode's memory: `native` gives a case's notes to Claude Code's auto memory
+   * (claude-cli only); `none` gives them to nothing, with Onicode's memory ops withheld.
    */
-  readonly memory?: "onicode" | "native";
+  readonly memory?: "onicode" | "native" | "none";
 };
 
 /**
@@ -5881,7 +5894,7 @@ const Flags = Schema.Struct({
   "dry-run": Schema.Boolean,
   "stop-on-regression": Schema.Boolean,
   "full-runs": Schema.Boolean,
-  memory: Schema.Literals(["onicode", "native"]),
+  memory: Schema.Literals(["onicode", "native", "none"]),
   "regression-budget": Schema.optional(PositiveIntOrZero),
   context: Schema.Boolean,
 });
@@ -5931,7 +5944,7 @@ const main = Effect.gen(function* () {
       "stop-on-regression": { type: "boolean", default: false },
       // Runs every sample to its end instead of stopping it once a check has failed for good.
       "full-runs": { type: "boolean", default: false },
-      // `native` puts a case's memory notes in Claude Code's own auto memory instead of Onicode's.
+      // `native` puts a case's notes in Claude Code's auto memory; `none` gives them to nothing.
       memory: { ...string, default: "onicode" },
       "regression-budget": string,
       // Prints the size of Onicode's text and tool schemas, then exits. Needs no template or key.

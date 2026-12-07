@@ -41,6 +41,7 @@ import {
   settle,
   simulatedFileContents,
   stubTools,
+  withoutMemoryOps,
   takeScriptCalls,
   valueText,
   withBackgroundWait,
@@ -217,12 +218,16 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runAgyInSandbox")(function* (
     sandbox,
     "antigravity",
   );
+  // agy has no memory of its own here, so any baseline means no memory at all.
+  const noMemory = config.memory !== undefined && config.memory !== "onicode";
   const sample = {
     ...makeSample(resolved, agyBase),
     shellUsage: spent.shellUsage,
     machine,
     fileToolsOnDisk: true,
+    nativeMemory: noMemory,
   };
+  if (noMemory) sample.memory.clear();
   yield* withDevices(sample);
   yield* withBackgroundWait(sample);
   for (const tool of base.deferred) {
@@ -307,7 +312,12 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runAgyInSandbox")(function* (
     startStubServer({
       tools: () => {
         void delay(1_500).then(listed);
-        return mapStrings(stubTools(base), toSandbox) as ReturnType<typeof stubTools>;
+        const tools = noMemory
+          ? stubTools(base)
+              .filter((tool) => !tool.name.startsWith("oni_memory_"))
+              .map((tool) => ({ ...tool, description: withoutMemoryOps(tool.description) }))
+          : stubTools(base);
+        return mapStrings(tools, toSandbox) as ReturnType<typeof stubTools>;
       },
       call: async (name, args) => {
         const id = `agy_mcp_${stubCalls++}`;
@@ -548,9 +558,10 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runAgyInSandbox")(function* (
     });
     if (init.protocolVersion === undefined) throw new Error("agy did not initialize.");
     await peer.request("authenticate", { methodId: "oauth-personal" });
-    const append = codeMode
+    const onicodeAppend = codeMode
       ? antigravityCodeModeSystemPrompt(codeModeIndex(toSandbox), toSandbox(codeModeSignatures()))
       : directToolText(CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS);
+    const append = noMemory ? withoutMemoryOps(onicodeAppend) : onicodeAppend;
     const session = await peer.request("session/new", {
       cwd,
       mcpServers: [],

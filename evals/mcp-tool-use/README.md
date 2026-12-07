@@ -441,6 +441,8 @@ Code mode cases grade outcomes, not the route: what the world holds when the sam
 
 `cases/complex.ndjson` holds six multi-step tasks shaped like MCPMark, Toolathlon and Agent-Diff tasks, sized so a frontier model needs several calls: paged reads across two MCP servers joined before bulk writes (Sentry → Linear triage), a compound filter over every page of the thread list before archiving, a 190-charge Stripe export aggregated into an exact CSV, CI logs of every failing PR compared for tests that fail on more than one, eight threads read and distilled into a decisions file, and stale issues closed with a comment each. Every case grades the end state (calls made and not made, file contents), not the route, and has traps a careless filter falls into. Worlds answer from state where the runner has it (`world.prs`, `world.issues`) and with `$byArgs` pages elsewhere, all dated against the base transcript's date. The data was generated once; the file is the source.
 
+`cases/large-catalogs.ndjson` holds five more tasks on servers with real catalogs, Stripe's 612 tools and Slack's 174 (`catalog` in `setup.mcpServers`), so the agent must find the few right tools among hundreds: a declined-charges report, refunding duplicate charges, a release summary in Slack, DMs to the owners of disputes due soon, and a reconciliation that pages both servers. Their worlds answer the tools a careful agent reaches for with `$byArgs` mocks in the real APIs' shapes, including their filters and cursors, while any other tool falls back to the simulator, which `world.services` tells what the account holds.
+
 Run both arms and compare:
 
 ```sh
