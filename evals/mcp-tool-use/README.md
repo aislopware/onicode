@@ -450,6 +450,10 @@ pnpm mcp-tool-use --runner claude-cli --model claude-opus-5-5 --effort high --sh
 
 With `setup.codeMode` the runner lists what a code-mode thread lists: `run_code` and the direct tools code mode keeps, with Onicode's code-mode instructions.
 
+### Memory, hard
+
+`cases/memory-hard.ndjson` holds eleven coding tasks where memory decides the outcome, each in a store of about 90 project and global notes plus past threads, dated against the base transcript's 2026-10-24. They cover LongMemEval and MemoryAgentBench abilities: a fact in one note's body, a newer note or the repository overriding an older note, a decision only in past threads (one archived), multi-hop links between notes, a correction that must update the right note, abstention, and notes another provider saved. Checks grade the end state, including memory itself (`memoryMust`, `memoryMustNot`, `memoryAtMost`), and `--memory native` runs the same cases on Claude Code's own memory: the notes as dated auto-memory files, without Onicode's index or `oni.memory.*`, and without the notes other providers saved.
+
 ## PR tools vs raw CLIs
 
 `cases/pr-tools-vs-cli.ndjson` asks whether Onicode's PR, CI and issue tools pay for the context they add. Each case is a forge task from a real failure in 2026-09/11 Claude and Codex sessions. `--arm raw` removes those tools and the `<pull_request_linking>` instructions, so the agent has only `gh`, `cafe` and the shell. `--arm tools` (the default) is Onicode as shipped. Run both arms on the same model and compare:

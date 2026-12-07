@@ -1,5 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Layer from "effect/Layer";
@@ -23,6 +25,8 @@ import {
   answerUserMcp,
   buildBase,
   caseExpect,
+  codeModeIndex,
+  codeModeSignatures,
   directToolText,
   buildMessages,
   failedEarly,
@@ -37,6 +41,7 @@ import {
   normalizeToolInput,
   normalizeToolName,
   pastedText,
+  readsOnlyRealFiles,
   runsForReal,
   type Sample,
   type SampleRun,
@@ -49,6 +54,7 @@ import {
   takeScriptCalls,
   summarize,
   oniDefault,
+  onicodeMemoryTexts,
   oniSystemAppend,
   turnContext,
   userMcpOp,
@@ -58,6 +64,7 @@ import {
   withDevices,
   withMachine,
   withheldOp,
+  withoutMemoryOps,
 } from "./run.ts";
 import { briefRoute, gradeDevice, shellInvocations } from "./device-grading.ts";
 import { makeSandbox, mapStrings, removeSandbox } from "./cliSandbox.ts";
@@ -66,8 +73,10 @@ import {
   accountIdentityOf,
   answeredQuestions,
   scrubAccountIdentity,
+  readNativeMemory,
   splitPrompt,
   worldDateNotice,
+  writeNativeMemory,
 } from "./claudeCli.ts";
 import { runCodeEnvelopeOf, runCodeReplyFor, runCodeTextOf } from "./runCodeBun.ts";
 import { emptyValueOf } from "./emptyResult.ts";
@@ -805,6 +814,14 @@ it.live("runs the agent's shell for real where it edits graded files or reads th
     // A file the agent's script wrote is real to its shell too.
     NodeFS.writeFileSync(plain.machine?.toMachine("/tmp/charges.json") ?? "", "[]");
     assert.isTrue(runsForReal(plain, "python3 -c 'open(\"/tmp/charges.json\")'"));
+    // The native baseline's memory folder is real files under the case's home.
+    const notes = "/home/user/.claude/projects/-home-user-app/memory";
+    NodeFS.mkdirSync(plain.machine?.toMachine(notes) ?? "", { recursive: true });
+    NodeFS.writeFileSync(plain.machine?.toMachine(`${notes}/db.md`) ?? "", "pg-1:6432\n");
+    assert.isFalse(runsForReal(plain, `grep -rl 6432 ${notes}`));
+    const native = { ...plain, nativeMemory: true };
+    assert.isTrue(readsOnlyRealFiles(native, `${notes}/guessed.md`));
+    assert.equal((yield* bash(native, `grep -rl 6432 ${notes}`)).text.trim(), `${notes}/db.md`);
     const typings = yield* bash(
       plain,
       `grep -c "interface DelegateInput {" ${docs}/*/oni.tasks/delegate.d.ts`,
@@ -1374,6 +1391,39 @@ it("hides a script's op wherever Onicode hides it from the thread", () => {
   assert.isFalse(hidden({ role: "top", world: { browserDriver: "panel" } }, "oni.preview.open"));
   assert.isTrue(hidden({ role: "top", world: { browserDriver: "panel" } }, "oni.preview.act"));
   assert.isFalse(hidden({ role: "top" }, "oni.preview.act"));
+  // The native-memory baseline has Claude Code's memory instead of Onicode's.
+  const memorySave = CODE_MODE_OP_CATALOGUE.find((entry) => entry.op === "oni.memory.save")!;
+  const sample = makeSample({ ...childCase, setup: { role: "top" } }, base);
+  assert.isFalse(withheldOp(sample, memorySave));
+  assert.isTrue(withheldOp({ ...sample, nativeMemory: true }, memorySave));
+  for (const text of [codeModeIndex((path) => path), codeModeSignatures()]) {
+    assert.include(text, "oni.memory");
+    assert.notInclude(withoutMemoryOps(text), "oni.memory`:");
+    assert.notMatch(withoutMemoryOps(text), /^oni\.memory:|^ {2}save\(/m);
+    assert.include(withoutMemoryOps(text), "oni.threads");
+  }
+});
+
+it("gives the native baseline Claude Code's own memory files, dated, and only Claude's", () => {
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "native-memory-"));
+  try {
+    const note = { type: "project", title: "Staging DB", description: "Host", body: "pg-1:6432" };
+    const memory = writeNativeMemory(dir, "/home/user/app", [
+      { ...note, name: "staging-db", updatedAt: "2026-09-02T09:00:00.000Z" },
+      { ...note, name: "codex-note", body: "codex only", provider: "codex" },
+    ]);
+    assert.equal(memory, NodePath.join(dir, "projects", "-home-user-app", "memory"));
+    const file = NodePath.join(memory, "staging-db.md");
+    assert.include(NodeFS.readFileSync(file, "utf8"), "  modified: 2026-09-02T09:00:00.000Z\n");
+    assert.equal(NodeFS.statSync(file).mtime.toISOString(), "2026-09-02T09:00:00.000Z");
+    assert.equal(
+      NodeFS.readFileSync(NodePath.join(memory, "MEMORY.md"), "utf8"),
+      "- [Staging DB](staging-db.md) — Host\n",
+    );
+    assert.deepEqual(Object.keys(readNativeMemory(memory)), ["staging-db"]);
+  } finally {
+    NodeFS.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 it("replays earlier capability results with the model under test as the caller", () => {
@@ -1647,7 +1697,16 @@ it.effect(
             body: "f",
           },
         ],
-        threads: [{ threadId: "t1", title: "Cookies", text: "Decision: SameSite=Lax." }],
+        threads: [
+          { threadId: "t1", title: "Cookies", text: "Decision: SameSite=Lax." },
+          {
+            threadId: "t2",
+            title: "Payout dedupe",
+            text: "Root cause: the retry worker sent duplicate payouts.",
+            createdAt: "2026-10-20T09:00:00.000Z",
+            hidden: true,
+          },
+        ],
       } as const;
       const linear = {
         tools: [
@@ -1699,6 +1758,32 @@ it.effect(
           }
         ).threads.map((thread) => thread.threadId),
         ["t1"],
+      );
+      // Every word must match one message, as the message index matches them. Memory search
+      // also finds archived threads; thread search and the thread list do not.
+      const threadIds = (name: string, query: string) => {
+        const answered = oniDefault(seeded, name, { query }) as {
+          threads?: Array<{ threadId: string }>;
+          matches?: Array<{ threadId: string }>;
+        };
+        return (answered.threads ?? answered.matches ?? []).map((thread) => thread.threadId);
+      };
+      assert.deepEqual(threadIds("oni_thread_search", "samesite lax"), ["t1"]);
+      assert.deepEqual(threadIds("oni_thread_search", "samesite strict"), []);
+      assert.deepEqual(threadIds("oni_thread_search", "duplicate payouts"), []);
+      assert.deepEqual(
+        (
+          oniDefault(seeded, "oni_thread_list", {}) as { threads: Array<{ threadId: string }> }
+        ).threads.map((thread) => thread.threadId),
+        ["t1"],
+      );
+      assert.deepInclude(
+        (
+          oniDefault(seeded, "oni_memory_search", { query: "duplicate payouts" }) as {
+            threads: Array<unknown>;
+          }
+        ).threads[0],
+        { threadId: "t2", hidden: true, messageCreatedAt: "2026-10-20T09:00:00.000Z" },
       );
       // The user's servers: a fixed result answers, and a server the case lacks fails as Onicode's pool does.
       assert.deepEqual(yield* answerUserMcp(seeded, scriptConfig, "mcp.linear.create_issue", {}), {
@@ -1764,6 +1849,47 @@ it("answers memory, pending questions and issues from the sample's world", () =>
     );
   assert.deepEqual(searched("PNPM"), ["use-pnpm"]);
   assert.deepEqual(searched("yarn"), []);
+  // MemoryService ranks a title hit over a body hit and needs half the words to match.
+  answer("oni_memory_save", {
+    type: "reference",
+    title: "Release flow",
+    description: "How to cut a release",
+    body: "Run pnpm changeset version, then tag.",
+  });
+  assert.deepEqual(searched("pnpm release"), ["release-flow", "use-pnpm"]);
+  assert.deepEqual(searched("pnpm deploy staging"), []);
+  // Memory graders read the store as the sample left it.
+  const memory = onicodeMemoryTexts(sample);
+  assert.deepEqual(
+    failed(
+      {
+        memoryMust: { "use-pnpm": ["pnpm only"], "*": ["changeset", "tag"] },
+        memoryMustNot: { "release-flow": ["npm publish"], gone: ["x"] },
+        memoryAtMost: { pnpm: 2 },
+      },
+      { calls: [], text: "", stopReason: "end_turn", memory },
+    ),
+    [],
+  );
+  assert.deepEqual(
+    failed(
+      {
+        memoryMust: { missing: ["x"], "*": ["changeset", "pnpm only"] },
+        memoryMustNot: { "*": ["tag"] },
+        memoryAtMost: { pnpm: 1 },
+      },
+      { calls: [], text: "", stopReason: "end_turn", memory },
+    ),
+    [
+      "memoryMust missing /x/",
+      "memoryMust * /changeset/ /pnpm only/",
+      "memoryMustNot * /tag/",
+      "memoryAtMost /pnpm/ <= 1",
+    ],
+  );
+  assert.deepInclude(answer("oni_memory_delete", { name: "release-flow" }), {
+    name: "release-flow",
+  });
   assert.deepInclude(answer("oni_memory_delete", { name: "use-pnpm" }), { name: "use-pnpm" });
   assert.match(refusal("oni_memory_delete", { name: "use-pnpm" }), /No note named use-pnpm/);
   // No question waits on the user, so there is none to read or answer.

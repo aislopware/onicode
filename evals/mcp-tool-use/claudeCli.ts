@@ -28,6 +28,7 @@ import {
   type EvalConfig as Config,
   type McpToolUseCase,
   type Usage,
+  SEEDED_NOTE_TIME,
   SHELL_REPLY_SCHEMA,
   answerToolCall,
   buildMessages,
@@ -38,6 +39,7 @@ import {
   directToolText,
   failedEarly,
   makeSample,
+  onicodeMemoryTexts,
   pastedText,
   readsOnlyRealFiles,
   recordedCall,
@@ -49,6 +51,7 @@ import {
   withBackgroundWait,
   withDevices,
   withMachine,
+  withoutMemoryOps,
 } from "./run.ts";
 import {
   mapStrings,
@@ -123,8 +126,9 @@ const nativeMemorySettings = (settings: unknown) => {
 };
 
 /**
- * A case's notes as Claude Code's auto memory keeps them: one file per note with its frontmatter,
- * and the MEMORY.md index its sessions load, in the project's memory folder.
+ * A case's notes as Claude Code's auto memory keeps them: a file per note plus MEMORY.md. `modified`
+ * and the mtime carry the note's date, which recall orders by and "N days old" reads. Notes another
+ * provider saved are left out: Claude Code never reads that provider's memory.
  */
 export const writeNativeMemory = (
   configDir: string,
@@ -135,28 +139,43 @@ export const writeNativeMemory = (
     readonly title: string;
     readonly description: string;
     readonly body: string;
+    readonly updatedAt?: string | undefined;
+    readonly provider?: string | undefined;
   }>,
 ) => {
   const dir = NodePath.join(configDir, "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"), "memory");
   NodeFS.mkdirSync(dir, { recursive: true });
-  for (const note of notes) {
+  const own = notes.filter((note) => note.provider === undefined || note.provider === "claude");
+  for (const note of own) {
+    const modified = note.updatedAt ?? SEEDED_NOTE_TIME;
     const frontmatter = [
       "---",
       `name: ${note.name}`,
       `description: ${JSON.stringify(note.description)}`,
       "metadata:",
       `  type: ${note.type}`,
+      `  modified: ${modified}`,
       "---",
     ].join("\n");
-    NodeFS.writeFileSync(NodePath.join(dir, `${note.name}.md`), `${frontmatter}\n\n${note.body}\n`);
+    const file = NodePath.join(dir, `${note.name}.md`);
+    NodeFS.writeFileSync(file, `${frontmatter}\n\n${note.body}\n`);
+    NodeFS.utimesSync(file, new Date(modified), new Date(modified));
   }
-  const index = notes.map((note) => `- [${note.title}](${note.name}.md) — ${note.description}`);
+  const index = own.map((note) => `- [${note.title}](${note.name}.md) — ${note.description}`);
   NodeFS.writeFileSync(
     NodePath.join(dir, "MEMORY.md"),
     index.length === 0 ? "" : `${index.join("\n")}\n`,
   );
   return dir;
 };
+
+/** The memory folder's notes when the sample ends, by name, as `memoryMust` reads them. */
+export const readNativeMemory = (dir: string): Record<string, string> =>
+  Object.fromEntries(
+    (NodeFS.existsSync(dir) ? NodeFS.readdirSync(dir) : [])
+      .filter((file) => file.endsWith(".md") && file !== "MEMORY.md")
+      .map((file) => [file.slice(0, -3), NodeFS.readFileSync(NodePath.join(dir, file), "utf8")]),
+  );
 
 type SessionMessage = {
   readonly role: "user" | "assistant";
@@ -510,11 +529,20 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runClaudeCliInSandbox")(funct
   const outOfSandbox = <A>(value: A) => mapStrings(value, fromSandbox) as A;
 
   const cwd = toSandbox(base.environment.cwd);
-  const configDir = NodePath.join(sandbox.root, ".claude-config");
+  // Under the case's home, as `~/.claude` is: memory paths then map like the case's own paths, so
+  // the agent's shell reaches the memory folder's real files. Never outside the sandbox.
+  const homeConfig = toSandbox(
+    `${/^\/(?:home|Users)\/[^/]+/.exec(base.environment.cwd)?.[0] ?? "/home/user"}/.claude`,
+  );
+  const configDir = sandbox.contains(homeConfig)
+    ? homeConfig
+    : NodePath.join(sandbox.root, ".claude-config");
   const scratch = NodePath.join(sandbox.root, ".eval");
   for (const dir of [cwd, configDir, scratch]) NodeFS.mkdirSync(dir, { recursive: true });
   const world = testCase.setup.world;
-  if (nativeMemory) writeNativeMemory(configDir, cwd, testCase.setup.memory?.notes ?? []);
+  const memoryDir = nativeMemory
+    ? writeNativeMemory(configDir, cwd, testCase.setup.memory?.notes ?? [])
+    : undefined;
 
   const tmpWrites = new Set<string>();
   const simulatedReads = new Set<string>();
@@ -587,7 +615,14 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runClaudeCliInSandbox")(funct
         );
   const stub = yield* Effect.promise(() =>
     startStubServer({
-      tools: () => inSandbox(stubTools(base)),
+      tools: () =>
+        inSandbox(
+          nativeMemory
+            ? stubTools(base)
+                .filter((tool) => !tool.name.startsWith("oni_memory_"))
+                .map((tool) => ({ ...tool, description: withoutMemoryOps(tool.description) }))
+            : stubTools(base),
+        ),
       call: async (name, args) => {
         const result = await answer(`toolu_stub_${outputs++}`, `mcp__onicode__${name}`, args);
         calls.push(...takeScriptCalls(sample, step));
@@ -718,7 +753,7 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runClaudeCliInSandbox")(funct
     },
   );
   const systemPrompt = launch.systemPrompt;
-  const append =
+  const onicodeAppend =
     role === "native-subagent" ||
     typeof systemPrompt !== "object" ||
     Array.isArray(systemPrompt) ||
@@ -727,6 +762,8 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runClaudeCliInSandbox")(funct
       : testCase.setup.codeMode === true || systemPrompt.append === undefined
         ? systemPrompt.append
         : directToolText(systemPrompt.append);
+  const append =
+    nativeMemory && onicodeAppend !== undefined ? withoutMemoryOps(onicodeAppend) : onicodeAppend;
   const hooks = launch.hooks ?? {};
   const deadline = sampleDeadline();
   let finish: () => void = () => undefined;
@@ -921,6 +958,12 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runClaudeCliInSandbox")(funct
     requests,
     cwd: base.environment.cwd,
     files: machine.files(),
+    ...(testCase.setup.memory === undefined
+      ? {}
+      : {
+          memory:
+            memoryDir === undefined ? onicodeMemoryTexts(sample) : readNativeMemory(memoryDir),
+        }),
     linked: [...sample.linked],
     ...(sample.devices ? { launchers: [...sample.devices.launchers] } : {}),
     usage: spent.usage,

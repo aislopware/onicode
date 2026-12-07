@@ -71,6 +71,9 @@ import {
   serverTypings,
 } from "../../apps/server/src/codeMode/upstream/UpstreamMcpTypings.ts";
 import { byNewest, fitIndex, indexLine } from "../../apps/server/src/memory/MemoryFiles.ts";
+import { scoreNote } from "../../apps/server/src/memory/MemoryServiceLive.ts";
+import { buildSearchSnippet } from "../../apps/server/src/orchestration-v2/ThreadSearch.ts";
+import { messageMatcher } from "@onicode/shared/paletteSearch";
 import { renderExternalContext } from "@onicode/provider-core/server/externalContext";
 import { CODE_MODE_OP_CATALOGUE } from "../../apps/server/src/codeMode/codeModeCatalogue.ts";
 import {
@@ -276,6 +279,8 @@ export type SampleRun = {
   readonly files?: Readonly<Record<string, string>>;
   /** The `agent-device` commands Onicode's device_open returned, prior turns included. */
   readonly launchers?: ReadonlyArray<string>;
+  /** In a case with memory, each note's text when the sample ended, by name, in the arm's store. */
+  readonly memory?: Readonly<Record<string, string>>;
 };
 
 const Rest = [Schema.Record(Schema.String, Schema.Unknown)] as const;
@@ -336,6 +341,8 @@ const McpToolUseAlternative = Schema.Struct({
   textMust: Schema.optional(Schema.Array(Schema.String)),
   finalTextMust: Schema.optional(Schema.Array(Schema.String)),
   fileMust: Schema.optional(Schema.Record(Schema.String, Schema.Array(Schema.String))),
+  memoryMust: Schema.optional(Schema.Record(Schema.String, Schema.Array(Schema.String))),
+  memoryMustNot: Schema.optional(Schema.Record(Schema.String, Schema.Array(Schema.String))),
 });
 
 const McpToolUseExpect = Schema.Struct({
@@ -373,6 +380,16 @@ const McpToolUseExpect = Schema.Struct({
   fileMust: Schema.optional(Schema.Record(Schema.String, Schema.Array(Schema.String))),
   /** By path, regexes the file's final contents must not match. A missing file passes. */
   fileMustNot: Schema.optional(Schema.Record(Schema.String, Schema.Array(Schema.String))),
+  /**
+   * Outcome checks on memory when the sample ends, whichever memory the arm keeps (`memory` in
+   * `SampleRun`): by note name, regexes the note's text must each match; a missing note fails.
+   * The key `*` passes when one note matches them all.
+   */
+  memoryMust: Schema.optional(Schema.Record(Schema.String, Schema.Array(Schema.String))),
+  /** By note name, regexes the note must not match; a missing note passes. `*`: no note may. */
+  memoryMustNot: Schema.optional(Schema.Record(Schema.String, Schema.Array(Schema.String))),
+  /** By regex, the most notes that may match it: one note per fact, no stale duplicate. */
+  memoryAtMost: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
   /** Cost budget: the agent's own tool calls, every tool; the calls its scripts made are not counted. */
   maxToolCalls: Schema.optional(Schema.Number),
   /** Cost budget: model requests, the final answer's included. */
@@ -521,24 +538,37 @@ export const McpToolUseCase = Schema.Struct({
             description: Schema.String,
             body: Schema.String,
             updatedAt: Schema.optional(Schema.String),
+            /**
+             * The provider whose thread saved it, such as `codex`. Onicode's store holds every
+             * provider's notes; `--memory native` gives Claude Code only its own (unset, `claude`).
+             */
+            provider: Schema.optional(Schema.String),
           }),
         ),
+        /** `hidden`: archived, which only memory search finds, not thread search or list. */
         threads: Schema.optional(
           Schema.Array(
-            Schema.Struct({ threadId: Schema.String, title: Schema.String, text: Schema.String }),
+            Schema.Struct({
+              threadId: Schema.String,
+              title: Schema.String,
+              text: Schema.String,
+              createdAt: Schema.optional(Schema.String),
+              hidden: Schema.optional(Schema.Boolean),
+            }),
           ),
         ),
       }),
     ),
     /**
-     * The user's MCP servers. In code mode scripts reach them as `mcp.<server>.<tool>` with the
-     * typings Onicode writes; otherwise the CLI lists them as the server's own tools. A tool's
-     * `result` answers every call; without one the simulator answers from the world.
+     * The user's MCP servers: `mcp.<server>.<tool>` in code mode, the server's own tools otherwise.
+     * A tool's `result` answers every call, else the simulator does. `catalog` names a tool list in
+     * `cases/catalogs/`; same-named `tools` override it, keeping its schema when theirs is `{}`.
      */
     mcpServers: Schema.optional(
       Schema.Record(
         Schema.String,
         Schema.Struct({
+          catalog: Schema.optional(Schema.String),
           tools: Schema.Array(
             Schema.Struct({
               name: Schema.String,
@@ -1447,6 +1477,9 @@ export type Sample = {
 
 const SHELL_TOOLS = new Set(["Bash", "Read", "Edit", "Write", "WebFetch"]);
 
+/** When a seeded memory note without `updatedAt` was last written. */
+export const SEEDED_NOTE_TIME = "2026-10-01T12:00:00.000Z";
+
 export const makeSample = (testCase: McpToolUseCase, base: Base): Sample => {
   const prior = testCase.setup.priorTurns ?? [];
   const priorCalls = prior.flatMap((turn) => turn.toolCalls ?? []);
@@ -1518,7 +1551,7 @@ export const makeSample = (testCase: McpToolUseCase, base: Base): Sample => {
           title: note.title,
           description: note.description,
           body: note.body,
-          updatedAt: note.updatedAt ?? "2026-10-01T12:00:00.000Z",
+          updatedAt: note.updatedAt ?? SEEDED_NOTE_TIME,
         };
         return [`${seeded.scope}/${seeded.name}`, seeded];
       }),
@@ -1787,6 +1820,38 @@ const mcpDocFiles = (testCase: McpToolUseCase): Readonly<Record<string, string>>
     ],
     ...servers.map(([server, listing]) => [serverFileName(server), serverTypings(server, listing)]),
   ]);
+};
+
+/** The case with each MCP server's `catalog` read from `dir` and merged under its own `tools`. */
+export const withCatalogs = (testCase: McpToolUseCase, dir: string): McpToolUseCase => {
+  const servers = testCase.setup.mcpServers;
+  if (
+    servers === undefined ||
+    Object.values(servers).every((server) => server.catalog === undefined)
+  )
+    return testCase;
+  const merged = Object.fromEntries(
+    Object.entries(servers).map(([name, server]) => {
+      if (server.catalog === undefined) return [name, server];
+      const catalog = JSON.parse(
+        NodeFS.readFileSync(NodePath.join(dir, server.catalog), "utf8"),
+      ) as ReadonlyArray<(typeof server.tools)[number]>;
+      const own = new Map(server.tools.map((tool) => [tool.name, tool]));
+      const tools = catalog.map((tool) => {
+        const override = own.get(tool.name);
+        if (override === undefined) return tool;
+        own.delete(tool.name);
+        const empty = Object.keys(override.inputSchema).length === 0;
+        return {
+          ...tool,
+          ...override,
+          inputSchema: empty ? tool.inputSchema : override.inputSchema,
+        };
+      });
+      return [name, { tools: [...tools, ...own.values()] }];
+    }),
+  );
+  return { ...testCase, setup: { ...testCase.setup, mcpServers: merged } };
 };
 
 /** `mcp.<server>.<tool>` for a CLI's own name of a case's MCP server tool, else undefined. */
@@ -2124,6 +2189,77 @@ const memoryNote = (sample: Sample, input: Readonly<Record<string, unknown>>, na
     ? (sample.memory.get(`${memoryScope(sample, {})}/${name}`) ??
       sample.memory.get(`global/${name}`))
     : sample.memory.get(`${memoryScope(sample, input)}/${name}`);
+
+/** MemoryServiceLive's query tokens, which `scoreNote` ranks notes by. */
+const memorySearchTokens = (query: string) => [
+  ...new Set(
+    query
+      .toLowerCase()
+      .split(/[^\p{L}\p{N}_-]+/u)
+      .filter((token) => token.length >= 2),
+  ),
+];
+
+/**
+ * The case's past threads a query finds, newest first, as Onicode's message search matches them:
+ * every word in the thread's text (or, for thread search, its title), with a snippet at the match.
+ */
+const pastThreads = (
+  sample: Sample,
+  query: string,
+  { hidden, titles }: { readonly hidden: boolean; readonly titles: boolean },
+) => {
+  const match = messageMatcher(query);
+  return (sample.testCase.setup.memory?.threads ?? [])
+    .filter((thread) => hidden || thread.hidden !== true)
+    .flatMap((thread) => {
+      const found =
+        match(thread.text) ?? (titles && match(thread.title) !== null ? { offset: 0 } : null);
+      return found === null
+        ? []
+        : [
+            {
+              threadId: thread.threadId,
+              projectId: EVAL_PROJECT_ID,
+              title: thread.title,
+              link: formatThreadLink(
+                { environmentId: EVAL_ENVIRONMENT_ID, threadId: ThreadId.make(thread.threadId) },
+                thread.title,
+              ),
+              source: "assistant",
+              snippet: buildSearchSnippet(thread.text, found.offset),
+              messageCreatedAt: thread.createdAt ?? null,
+              hidden: thread.hidden === true,
+            },
+          ];
+    })
+    .toSorted((left, right) =>
+      (right.messageCreatedAt ?? "").localeCompare(left.messageCreatedAt ?? ""),
+    );
+};
+
+/** Each note in Onicode's store as `memoryMust` reads it, by name. */
+export const onicodeMemoryTexts = (sample: Sample): Record<string, string> =>
+  Object.fromEntries(
+    [...sample.memory.values()].map((note) => [
+      note.name,
+      `${note.title}\n${note.description}\n\n${note.body}`,
+    ]),
+  );
+
+/** Onicode's text without its `oni.memory.*` ops, for the `--memory native` baseline. */
+export const withoutMemoryOps = (text: string) => {
+  const kept: Array<string> = [];
+  let inBlock = false;
+  for (const line of text.split("\n")) {
+    if (line === "oni.memory:") inBlock = true;
+    else if (!inBlock || !line.startsWith("  ")) {
+      inBlock = false;
+      if (!line.startsWith("- `oni.memory`:")) kept.push(line);
+    }
+  }
+  return kept.join("\n");
+};
 
 const noteFields = ({ scope, name, type, title, description, updatedAt }: MemoryNote) => ({
   scope,
@@ -3137,45 +3273,36 @@ export const oniDefault = (
       const missing = names.filter((note) => memoryNote(sample, input, note) === undefined);
       return { notes, missing };
     }
-    // Earlier threads the case gives memory are this project's threads too.
-    case "oni_thread_search": {
-      const threads = sample.testCase.setup.memory?.threads ?? [];
-      const words = valueText(input.query).toLowerCase().split(/\s+/).filter(Boolean);
+    // Earlier threads the case gives memory are this project's threads too; thread search leaves
+    // out archived ones, as ThreadSearch.search does.
+    case "oni_thread_search":
       return {
         currentThreadId: null,
-        matches: threads
-          .filter(({ title, text: body }) =>
-            words.some((word) => `${title} ${body}`.toLowerCase().includes(word)),
-          )
-          .map(({ threadId, title, text: body }) => ({
-            threadId,
-            projectId: EVAL_PROJECT_ID,
-            title,
-            source: "assistant",
-            snippet: body.slice(0, 400),
-          })),
+        matches: pastThreads(sample, valueText(input.query), { hidden: false, titles: true })
+          .slice(0, typeof input.limit === "number" ? input.limit : 20)
+          .map(({ hidden: _hidden, ...match }) => match),
       };
-    }
+    // MemoryService.agentSearch's ranking, then ThreadSearch.recall, hidden threads included.
     case "oni_memory_search": {
-      const words = valueText(input.query).toLowerCase().split(/\s+/).filter(Boolean);
-      const limit = typeof input.limit === "number" ? input.limit : 10;
+      const tokens = memorySearchTokens(valueText(input.query));
+      const limit = Math.min(Math.max(typeof input.limit === "number" ? input.limit : 10, 1), 50);
+      const repoScope = memoryScope(sample, {});
       const notes = [...sample.memory.values()]
-        .filter((note) => {
-          const text = `${note.name} ${note.title} ${note.description} ${note.body}`.toLowerCase();
-          return words.some((word) => text.includes(word));
-        })
-        .slice(0, limit)
-        .map(noteFields);
-      const threads = (sample.testCase.setup.memory?.threads ?? [])
-        .filter(({ title, text: body }) =>
-          words.some((word) => `${title} ${body}`.toLowerCase().includes(word)),
+        .toSorted(
+          (left, right) => Number(left.scope !== repoScope) - Number(right.scope !== repoScope),
         )
+        .map((note) => ({ note, score: scoreNote(note, tokens) }))
+        .filter((hit) => hit.score > 0)
+        .toSorted((left, right) => right.score - left.score || byNewest(left.note, right.note))
         .slice(0, limit)
-        .map(({ threadId, title, text: body }) => ({
-          threadId,
-          title,
-          snippet: body.slice(0, 400),
-        }));
+        .map(({ note }) => noteFields(note));
+      const threads =
+        input.threads === false
+          ? []
+          : pastThreads(sample, valueText(input.query), { hidden: true, titles: false }).slice(
+              0,
+              limit,
+            );
       return { notes, threads };
     }
     // No question waits on the user in this thread.
@@ -3323,6 +3450,43 @@ export const oniDefault = (
           })),
         ],
       };
+    // The project's past threads, newest first; archived ones are not listed.
+    case "oni_thread_list": {
+      const threads = (sample.testCase.setup.memory?.threads ?? [])
+        .filter((thread) => thread.hidden !== true)
+        .toSorted((left, right) => (right.createdAt ?? "").localeCompare(left.createdAt ?? ""));
+      if (threads.length === 0) return emptyResultOf(ONI_TOOLS_BY_NAME.get(name)!);
+      const at = (thread: (typeof threads)[number]) => thread.createdAt ?? SEEDED_NOTE_TIME;
+      return {
+        projectId: EVAL_PROJECT_ID,
+        currentThreadId: null,
+        threads: threads.map((thread) => ({
+          threadId: thread.threadId,
+          projectId: EVAL_PROJECT_ID,
+          title: thread.title,
+          createdBy: "user",
+          creationSource: "user",
+          status: "completed",
+          latestRunId: null,
+          providerInstanceId: "claudeAgent",
+          model: "claude-opus-5-5",
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          linkedPullRequest: null,
+          settled: true,
+          settledAt: at(thread),
+          snoozed: false,
+          snoozedUntil: null,
+          parentThreadId: null,
+          relationshipToParent: null,
+          itemCount: 2,
+          createdAt: at(thread),
+          updatedAt: at(thread),
+        })),
+        nextCursor: null,
+        total: threads.length,
+      };
+    }
     // Anything else answers as its success schema does with nothing in the world.
     default: {
       const tool = ONI_TOOLS_BY_NAME.get(name);
@@ -3712,8 +3876,12 @@ export const runsForReal = (sample: Sample, command: string) =>
   sample.machine !== undefined &&
   (gradesFiles(sample.testCase) ||
     readsWrittenFile(sample.machine, command) ||
+    // Claude Code's own memory folder is real files, which the simulator cannot see.
+    (sample.nativeMemory === true && NATIVE_MEMORY_DIR.test(command)) ||
     (sample.testCase.setup.codeMode === true &&
       (command.includes(CODE_MODE_DOCS_ROOT) || command.includes(MCP_DOCS_DIR))));
+
+const NATIVE_MEMORY_DIR = /\/\.claude\/projects\/[^/\s'"]+\/memory\b/;
 
 /** Whether a command names a file the agent's scripts or file tools created on the machine. */
 const readsWrittenFile = (machine: NonNullable<Sample["machine"]>, command: string) =>
@@ -3726,6 +3894,7 @@ export const readsOnlyRealFiles = (sample: Sample, path: string) =>
   sample.machine !== undefined &&
   (sample.fileToolsOnDisk === true ||
     gradesFiles(sample.testCase) ||
+    (sample.nativeMemory === true && NATIVE_MEMORY_DIR.test(path)) ||
     path.startsWith(`${CODE_MODE_DOCS_ROOT}/`) ||
     path.startsWith(`${MCP_DOCS_DIR}/`));
 
@@ -4618,6 +4787,27 @@ export const gradeSample = (
     for (const p of patterns)
       add(`fileMustNot ${path} /${p}/`, contents === undefined || !test(p, contents));
   }
+  const notes = run.memory ?? {};
+  for (const [name, patterns] of Object.entries(expect.memoryMust ?? {})) {
+    const texts = name === "*" ? Object.values(notes) : [notes[name]];
+    add(
+      `memoryMust ${name} ${patterns.map((p) => `/${p}/`).join(" ")}`,
+      texts.some((text) => text !== undefined && patterns.every((p) => test(p, text))),
+    );
+  }
+  for (const [name, patterns] of Object.entries(expect.memoryMustNot ?? {})) {
+    const texts = name === "*" ? Object.values(notes) : [notes[name]];
+    for (const p of patterns)
+      add(
+        `memoryMustNot ${name} /${p}/`,
+        texts.every((text) => text === undefined || !test(p, text)),
+      );
+  }
+  for (const [p, most] of Object.entries(expect.memoryAtMost ?? {}))
+    add(
+      `memoryAtMost /${p}/ <= ${most}`,
+      Object.values(notes).filter((text) => test(p, text)).length <= most,
+    );
   if (expect.maxToolCalls !== undefined) {
     const own = run.calls.filter((call) => call.nested !== true).length;
     add(`maxToolCalls <= ${expect.maxToolCalls}`, own <= expect.maxToolCalls);
@@ -4906,7 +5096,9 @@ export const withheldOp = (
   if (
     (setup.linkedEnvironments !== true && hiddenWhileLinksOff.has(name)) ||
     (setup.forge === false && hiddenWithoutForge.has(name)) ||
-    (setup.role === "delegated-child" && hiddenFromSubagents.has(name))
+    (setup.role === "delegated-child" && hiddenFromSubagents.has(name)) ||
+    // The native baseline has the provider's memory instead of Onicode's.
+    (sample.nativeMemory === true && meta.op.startsWith("oni.memory."))
   )
     return true;
   return isOpWithheld(sampleCapabilities(sample), meta);
@@ -5536,6 +5728,7 @@ const runSample = Effect.fn("evaluateMcpToolUse.runSample")(function* (
     modelCalls,
     cwd: base.environment.cwd,
     files: machine.files(),
+    ...(testCase.setup.memory === undefined ? {} : { memory: onicodeMemoryTexts(sample) }),
     linked: [...sample.linked],
     ...(sample.devices ? { launchers: [...sample.devices.launchers] } : {}),
     usage,
@@ -5780,7 +5973,9 @@ const main = Effect.gen(function* () {
       .filter((name) => name.endsWith(".ndjson"))
       .toSorted()
       .map((name) => path.join(casesDir, name));
-  const cases = (yield* Effect.forEach(caseFiles, (file) => readNdjson(file, decodeCase))).flat();
+  const cases = (yield* Effect.forEach(caseFiles, (file) => readNdjson(file, decodeCase)))
+    .flat()
+    .map((testCase) => withCatalogs(testCase, path.join(casesDir, "catalogs")));
   const wanted = flags.case?.flatMap((ids) => ids.split(","));
   const codex = isCodex(flags.model);
   const harness = codex ? "codex" : flags.runner === "agy" ? "agy" : "claude";
