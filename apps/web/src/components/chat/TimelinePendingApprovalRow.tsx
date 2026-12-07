@@ -1,5 +1,4 @@
 import {
-  approvalOptions,
   CODE_MODE_APPROVAL_LABEL,
   CODE_MODE_APPROVAL_QUESTION,
   FULL_ACCESS_OVERRIDE_QUESTION,
@@ -141,7 +140,7 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
                     disabled={!canOperateThread}
                     isResponding={respondingRequestIds.includes(approval.requestId)}
                     canRespond={canRespond}
-                    options={approvalOptions(approval, m)}
+                    options={approval.options}
                     onRespondToApproval={onRespondToApproval}
                   />
                 </div>

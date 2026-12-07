@@ -4118,18 +4118,6 @@
   "8674a5a661f14263": "Checkout",
   "9266950e4a6cc54c": "Aprobación de script",
   "fa01365a5054cb28": "¿Ejecutar este script?",
-  "42d7e49094677979": "No se muestran más llamadas.",
-  "ebb7620d5be1052e": ["Permitir ", ["servers"], " en este hilo"],
-  "6002aad08203a189": "Lee",
-  "9abcf28cde896569": "Cambia",
-  "348932aa7cbb0216": "Planifica",
-  "1629e29d244649dd": "Valores guardados",
-  "d02b63ef65ca79ac": ["de ", ["exec"]],
-  "9839af7c98778f74": ["de #", ["ordinal"]],
-  "657f2f28c5b9b9ae": "Funciones guardadas",
-  "198717d445e6cbf1": "Paquetes de npm",
-  "c809d64f6ec58833": "Contenido no fiable",
-  "3a7db4b8920a8a11": ["Lee ", ["sources"], " y luego publica con ", ["sinks"], "."],
   "7def8392bc9d90a3": "En segundo plano",
   "0976c71cb6c8778d": "Sigue ejecutándose hasta 6 horas después de este turno.",
   "983f531acc51c3c2": "¿Por qué se me pregunta esto?",
@@ -9468,7 +9456,6 @@
   "c3f232dde5df8094": "Mostrar todos los proyectos",
   "67e4f470a455ad23": ["Filtrar por ", ["project"]],
   "be9c6f9e4e9bd781": "Convertir en proyecto",
-  "369efa3060356fc6": "Borrar el estado de los scripts…",
   "662e3aee2fab6995": "Resolución automática",
   "b342eb56e62beedd": "Según los ajustes",
   "8f769eaef1b7d7e8": "Nunca",
@@ -10232,7 +10219,6 @@
   "1b1131295f62c44c": "El proceso del proveedor ya no existe. Interrumpe o reinicia el hilo secundario para responder.",
   "e8d429770e168b94": "Detener el script en segundo plano",
   "0be6b2546df12f66": "Detener",
-  "9f7112bc45024f69": "Pide permiso",
   "d01a61c25f20ed3f": "Mostrar el script completo",
   "410ca2b79a82f31f": [
     "No se pudo cargar la salida: ",
@@ -11576,12 +11562,7 @@
   "81b1680c7d256484": ["Añadiendo un worktree de ", ["name"], "…"],
   "e89974d6fdbe5552": "Quitar de este hilo",
   "562eeedc0de805fe": "No hay otros repositorios",
-  "d553ec2f1eab7fcc": ["Estado de los scripts · ", ["size"]],
-  "21a1c280094144b5": "Borrar el estado de los scripts",
   "5d951bbad16901a1": "Fijados",
-  "e264ef2bf2dde949": ["npm: ", ["packages"]],
-  "53950256708d4712": "Borrar el estado de los scripts",
-  "d28e35bba0d23a5f": "declaración",
   "261dc1d79b08bab9": ["No se pudo reenviar el puerto ", ["port"]],
   "b59db11faa0ed7ac": "No se puede abrir la vista previa",
   "db2ab9179ba7afa9": "No se pudo detener el servidor",
@@ -12014,10 +11995,6 @@
   "908cb49cd4195300": "Puede que se haya quitado. El texto seleccionado sigue guardado en tu cita.",
   "93df0db4a795b0c2": "La cita no hace referencia a una respuesta del asistente",
   "8b12cec191057d09": "El texto seleccionado sigue guardado en tu cita.",
-  "056c43c2cb2c46c6": "¿Borrar el estado de los scripts de este hilo?",
-  "78ad7b9b879112c6": "Los scripts posteriores de este hilo empiezan sin los valores, funciones y paquetes que guardaron los anteriores.",
-  "80d607b7d1551dbf": "Estado de los scripts borrado",
-  "af45ec83ba959d2e": "No se pudo borrar el estado de los scripts",
   "0114626b2f60c7b9": ["Se compacta automáticamente hacia los ", ["tokens"], " tokens."],
   "6aa6204471bcf63b": "El contexto se compacta automáticamente cuando hace falta.",
   "599230b637e5b1a8": "Esperando al servidor para poder enviar los archivos adjuntos",
@@ -12076,7 +12053,6 @@
   "4a5b2fa42b4f00e5": "Rama y pull request",
   "aa3c0b142e86e0b7": "Cambios",
   "89b47ad6c14843e3": "Servidores",
-  "9491b58daea8d982": "Estado de los scripts",
   "bc3eb65b3b8e1dd9": "Linaje",
   "ae019410a77801db": "Tareas del agente",
   "8adb8d5bf0dd8021": "Carga del equipo",
@@ -20616,26 +20592,6 @@
   "643ce90b70e3e880": "Worktrees",
   "6b24800eb19dce6d": "Registros rotados",
   "d2ec244eb75fd586": "Artefactos del navegador",
-  "170a9d1934e4d285": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          ["environment"],
-          ": lo que guardaron los scripts en ",
-          ["count"],
-          " hilo. El de un hilo archivado se elimina a los 7 días."
-        ],
-        "other": [
-          ["environment"],
-          ": lo que guardaron los scripts en ",
-          ["count"],
-          " hilos. El de un hilo archivado se elimina a los 7 días."
-        ]
-      }
-    ]
-  ],
   "13e7faef464f6529": [
     [
       "omitted",

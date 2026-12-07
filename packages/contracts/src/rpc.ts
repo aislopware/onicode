@@ -1257,6 +1257,7 @@ const WsThreadHandoffOptionsRpc = Rpc.make(WS_METHODS.threadHandoffOptions, {
   error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
 });
 
+// Scripts keep no state any more; released clients still call these, so the server serves them empty.
 const WsThreadScriptStateReadRpc = Rpc.make(WS_METHODS.threadScriptStateRead, {
   payload: Schema.Struct({ threadId: ThreadId }),
   success: ThreadScriptState,

@@ -13,7 +13,6 @@ import {
   CircleCheckIcon,
   ClockIcon,
   CopyIcon,
-  EraserIcon,
   FolderIcon,
   FolderPlusIcon,
   GitBranchIcon,
@@ -35,7 +34,6 @@ import { canTurnThreadShellIntoProject } from "../hooks/useThreadActions";
 import { useProject, useQuietThreadShell, useServerConfig } from "../state/entities";
 import { useEnvironmentScope, useEnvironmentScopeDenied } from "../state/session";
 import { canMoveThreadsAtom } from "../state/threadHandoff";
-import { canClearScriptStateAtom } from "../state/scriptState";
 import {
   ADDON_ICON_CLASS,
   ITEM_ICON_CLASS,
@@ -49,7 +47,6 @@ const ICONS: Record<string, IconComponent> = {
   "circle-check": CircleCheckIcon,
   clock: ClockIcon,
   copy: CopyIcon,
-  eraser: EraserIcon,
   folder: FolderIcon,
   "folder-plus": FolderPlusIcon,
   "git-branch": GitBranchIcon,
@@ -106,9 +103,6 @@ export function useCommandPaletteThreadActions(input: {
   const canMoveThreads = useAtomValue(
     environmentId === null ? FALSE_ATOM : canMoveThreadsAtom(environmentId),
   );
-  const canClearScriptState = useAtomValue(
-    environmentId === null ? FALSE_ATOM : canClearScriptStateAtom(environmentId),
-  );
   const canTurnIntoProject = canTurnThreadShellIntoProject({
     thread,
     project,
@@ -124,7 +118,6 @@ export function useCommandPaletteThreadActions(input: {
     canTriage,
     canMoveThreads,
     canTurnIntoProject,
-    canClearScriptState,
   });
   if (!menu) return [];
 

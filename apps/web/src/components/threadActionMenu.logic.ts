@@ -25,7 +25,6 @@ export type ThreadActionMenuId =
   | "mark-unread"
   | "move-workspace"
   | "continue-elsewhere"
-  | "clear-script-state"
   | "copy"
   | "copy-path"
   | "copy-branch"
@@ -130,8 +129,6 @@ export interface ThreadActionMenuState {
   readonly canMoveWorkspace?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
-  /** The server saves script state and this client may clear it. */
-  readonly canClearScriptState?: boolean;
 }
 
 /** Local navigation, read markers, and copying remain available to read-only clients. */
@@ -279,15 +276,6 @@ export function buildThreadActionMenuItems(
             label: resolve(msg("Turn into project")),
             icon: "folder-plus",
             disabled: state.isRunning,
-          },
-        ]
-      : []),
-    ...(state.canClearScriptState
-      ? [
-          {
-            id: "clear-script-state" as const,
-            label: resolve(msg("Clear script state…")),
-            icon: "eraser",
           },
         ]
       : []),

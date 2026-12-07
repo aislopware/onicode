@@ -10,9 +10,6 @@ import {
   type ApprovalTextPart,
   approvalTextParts,
   CODE_MODE_APPROVAL_QUESTION,
-  approvalOptions,
-  CODE_MODE_MANIFEST_TRUNCATED,
-  codeModeApprovalRows,
   codeModeCardNotes,
   codeModeScriptPreview,
   approvalPushHooksRows,
@@ -47,7 +44,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const gt = useGT();
   const m = useMessages();
   const locale = useFormattingLocale();
-  const options: ReadonlyArray<ProviderApprovalOption> = approvalOptions(props.approval, m) ?? [
+  const options: ReadonlyArray<ProviderApprovalOption> = props.approval.options ?? [
     { decision: "accept", label: gt`Allow once` },
     { decision: "acceptForSession", label: gt`Allow session` },
     {
@@ -91,10 +88,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
       ) : instructionsProposal ? (
         <InstructionsProposalDetails card={instructionsProposal} />
       ) : codeMode ? (
-        <>
-          <CodeModeApprovalDetails card={codeMode} />
-          {hasPushHooks ? <PushHooksRows approval={props.approval} /> : null}
-        </>
+        <CodeModeApprovalDetails card={codeMode} />
       ) : detail ? (
         <>
           {detail.hiddenLength > 0 ? (
@@ -188,10 +182,9 @@ function PushHooksRows(props: { readonly approval: PendingApproval }) {
   );
 }
 
-/** A script approval's code, collapsed past twenty lines, and the calls it would make. */
+/** A script approval's code, collapsed past twenty lines, and its notes. */
 function CodeModeApprovalDetails(props: { readonly card: CodeModeCard }) {
   const m = useMessages();
-  const gt = useGT();
   const [expanded, setExpanded] = useState(false);
   const preview = codeModeScriptPreview(props.card.script, expanded);
   return (
@@ -208,41 +201,11 @@ function CodeModeApprovalDetails(props: { readonly card: CodeModeCard }) {
           </Text>
         </Pressable>
       ) : null}
-      {codeModeApprovalRows(props.card, m).map((row, index) => (
-        // oxlint-disable-next-line react/no-array-index-key -- rows never reorder and two calls may read alike
-        <View key={index} className="gap-0.5">
-          <Text
-            className={
-              row.asks
-                ? "font-sans text-xs text-warning-foreground"
-                : "font-sans text-xs text-foreground-muted"
-            }
-          >
-            {row.asks
-              ? gt({
-                  context: "a script's call: what it does, then that it needs the user's approval",
-                })`${{ access: row.access }} · asks`
-              : row.access}
-          </Text>
-          <Text selectable className="font-sans text-sm leading-normal text-foreground">
-            <Text className="font-mono text-sm text-foreground">{row.op}</Text>
-            {row.target ? `  ${row.target}` : null}
-          </Text>
-        </View>
-      ))}
-      {props.card.manifestTruncated ? (
-        <Text className="font-sans text-xs text-foreground-muted">
-          {m(CODE_MODE_MANIFEST_TRUNCATED)}
-        </Text>
-      ) : null}
       {codeModeCardNotes(props.card, m).map((note) => (
         <View key={note.label} className="gap-0.5">
           <Text className="font-sans text-xs text-foreground-muted">{note.label}</Text>
           <Text selectable className="font-sans text-sm leading-normal text-foreground">
-            {note.items.length > 0 ? (
-              <Text className="font-mono text-sm text-foreground">{note.items.join(", ")}</Text>
-            ) : null}
-            {note.detail ? `${note.items.length > 0 ? "  " : ""}${note.detail}` : null}
+            {note.detail}
           </Text>
         </View>
       ))}
