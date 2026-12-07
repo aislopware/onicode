@@ -13,9 +13,8 @@ import * as Scope from "effect/Scope";
 import * as CodeExecRecorder from "./CodeExecRecorder.ts";
 import type { ExecCells, ExecContext } from "./CodeModeContext.ts";
 import * as CodeModeInterpreter from "./CodeModeInterpreter.ts";
+import * as CodeModeRunner from "./CodeModeRunner.ts";
 import * as CodeModeSpills from "./CodeModeSpills.ts";
-import * as CodeModeVmRunner from "./CodeModeVmRunner.ts";
-import { BACKGROUND_WALL_MS } from "./CodeModeWorkers.ts";
 import * as HubExecControl from "./HubExecControl.ts";
 
 /** A foreground exec still running this long before its deadline detaches instead of failing. */
@@ -95,7 +94,7 @@ export class CodeModeExecLauncher extends Context.Service<
 const make = Effect.gen(function* () {
   const hub = yield* HubExecControl.HubExecControl;
   const recorder = yield* CodeExecRecorder.CodeExecRecorder;
-  const runner = yield* CodeModeVmRunner.CodeModeVmRunner;
+  const runner = yield* CodeModeRunner.CodeModeRunner;
   const interpreter = yield* CodeModeInterpreter.CodeModeInterpreter;
   const spills = yield* CodeModeSpills.CodeModeSpills;
   const watchers = yield* FiberSet.make<void>();
@@ -240,7 +239,7 @@ const make = Effect.gen(function* () {
         );
         // Once detached the exec belongs to no request: its item and watcher must exist either way.
         const finishDetach = runner
-          .extendDeadline(ctx.execId, input.arrivedAt + BACKGROUND_WALL_MS)
+          .extendDeadline(ctx.execId, input.arrivedAt + CodeModeRunner.BACKGROUND_WALL_MS)
           .pipe(
             Effect.andThen(adopt(input, join, false)),
             Effect.ensuring(hub.completeDetach(ctx.execId)),

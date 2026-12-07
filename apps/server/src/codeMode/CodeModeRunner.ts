@@ -1,0 +1,816 @@
+// @effect-diagnostics nodeBuiltinImport:off - spawns Bun with a Node IPC channel and appends its log.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
+import * as NodeFs from "node:fs";
+import * as NodePath from "node:path";
+import { StringDecoder } from "node:string_decoder";
+
+import { type ExecId, OniError, OniErrorCode, oniError, type ThreadId } from "@onicode/contracts";
+import * as HostProcess from "@onicode/shared/HostProcess";
+import { windowsSystem32Path } from "@onicode/shared/windowsSystem";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as FiberMap from "effect/FiberMap";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
+
+import * as ServerConfig from "../config.ts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
+import { type BunBinary, makeBunBinary } from "./bunBinary.ts";
+import { CODE_MODE_OP_CATALOGUE } from "./codeModeCatalogue.ts";
+import type { ExecContext } from "./CodeModeContext.ts";
+import * as CodeModeInterpreter from "./CodeModeInterpreter.ts";
+import { codeModeThreadDirs } from "./codeModePaths.ts";
+import { makeCodeModePreload } from "./codeModePreload.ts";
+import { mapScriptStack, scriptEntry, scriptPosition } from "./scriptEntry.ts";
+import { UI_SURFACES } from "./UiSurfaceSpec.ts";
+
+/** A foreground exec's deadline, from its start. */
+export const FOREGROUND_WALL_MS = 60 * 60 * 1000;
+/** A background exec's deadline, from its arrival. */
+export const BACKGROUND_WALL_MS = 6 * 60 * 60 * 1000;
+/** Spec §2.3: raw bytes one run may record, and of those, overwritten history. */
+export const STATE_RUN_RAW_BYTES = 32 * 1024 * 1024;
+export const STATE_HISTORY_RAW_BYTES = 16 * 1024 * 1024;
+/** A call result larger than this is not recorded for `oni.exec.callResult`. */
+export const STATE_CALL_RESULT_BYTES = 2 * 1024 * 1024;
+/** Log plus value, in characters, above which the log is cut to its head and tail. */
+export const RESULT_TEXT_CHARS = 24_000;
+/** The log keeps at least this much when the value alone fills the result. */
+const LOG_MIN_CHARS = 4_000;
+const LOG_TAIL_CHARS = 2_000;
+const STOP_GRACE = "2 seconds";
+/** How long stdout and stderr may stay open after Bun exits, held by a stray grandchild. */
+const CLOSE_GRACE = "1 second";
+const BUNFIG = "# Onicode code mode's own Bun config: the checkout's bunfig.toml stays out.\n";
+
+export interface GateMessage {
+  readonly execId: ExecId;
+  readonly seq: number;
+  readonly op: string;
+  readonly args: unknown;
+}
+
+export type GateReply =
+  | { readonly _tag: "Json"; readonly value: unknown }
+  | { readonly _tag: "Bytes"; readonly value: Uint8Array };
+
+export interface ExecInput {
+  readonly ctx: ExecContext;
+  /** The script's TypeScript, as the model wrote it. */
+  readonly source: string;
+  readonly hardEndAt: number;
+}
+
+export interface RunLog {
+  /** stdout and stderr in arrival order, cut to head and tail when long, mapped to `script.ts`. */
+  readonly text: string;
+  /** The whole log, `<spills>/<execId>.log`. */
+  readonly path: string;
+  readonly cut: boolean;
+}
+
+export interface RunOutcome {
+  readonly _tag: "Returned";
+  /** The return value as JSON; `undefined` when it returned nothing. */
+  readonly value: unknown;
+  readonly log: RunLog;
+  readonly exit: { readonly code: number | null; readonly signal: string | null };
+  readonly durationMs: number;
+}
+
+export class CodeModeRunner extends Context.Service<
+  CodeModeRunner,
+  {
+    /**
+     * Runs one script in a fresh Bun process in the exec's checkout. A script error is an
+     * `OniError` carrying the log in `data.log`; interrupting the fiber stops the process tree.
+     */
+    readonly exec: (input: ExecInput) => Effect.Effect<RunOutcome, OniError, Scope.Scope>;
+    /** Moves a running exec's deadline. Unknown or ended exec: no-op. */
+    readonly extendDeadline: (execId: ExecId, endAt: number) => Effect.Effect<void>;
+    /** Starts installing Bun in the background, if it is missing. Never fails. */
+    readonly warm: Effect.Effect<void>;
+  }
+>()("onicode/codeMode/CodeModeRunner") {}
+
+/** One script run, below `exec`: what the process runs with and where its calls go. */
+export interface RunInput {
+  readonly execId: ExecId;
+  readonly threadId: ThreadId;
+  readonly source: string;
+  readonly cwd: string;
+  readonly env: Readonly<Record<string, string>>;
+  readonly endAt: number;
+  readonly gate: (message: GateMessage) => Effect.Effect<GateReply, OniError>;
+}
+
+type ScriptError =
+  | {
+      readonly kind: "oni";
+      readonly error: unknown;
+      readonly stack?: string;
+    }
+  | {
+      readonly kind: "threw";
+      readonly name: string;
+      readonly message: string;
+      readonly stack?: string;
+    };
+
+type ChildMessage =
+  | { readonly t: "call"; readonly seq: number; readonly op: string; readonly args: string }
+  | { readonly t: "cancel"; readonly seq: number }
+  | {
+      readonly t: "done";
+      readonly ok: boolean;
+      readonly json?: string;
+      readonly error?: ScriptError;
+    };
+
+type ChildEvent =
+  | { readonly _tag: "message"; readonly message: ChildMessage }
+  | { readonly _tag: "exit" }
+  | { readonly _tag: "error"; readonly error: Error };
+
+interface ExitInfo {
+  readonly code: number | null;
+  readonly signal: NodeJS.Signals | null;
+}
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const childMessage = (value: unknown): ChildMessage | undefined => {
+  if (!isRecord(value)) return undefined;
+  switch (value.t) {
+    case "call":
+      return typeof value.seq === "number" &&
+        typeof value.op === "string" &&
+        typeof value.args === "string"
+        ? { t: "call", seq: value.seq, op: value.op, args: value.args }
+        : undefined;
+    case "cancel":
+      return typeof value.seq === "number" ? { t: "cancel", seq: value.seq } : undefined;
+    case "done":
+      return {
+        t: "done",
+        ok: value.ok === true,
+        ...(typeof value.json === "string" ? { json: value.json } : {}),
+        ...(isRecord(value.error) ? { error: value.error as unknown as ScriptError } : {}),
+      };
+    default:
+      return undefined;
+  }
+};
+
+const errorCode = Schema.is(OniErrorCode);
+const isOniError = Schema.is(OniError);
+
+const toOniError = (value: unknown, data: Readonly<Record<string, unknown>>): OniError => {
+  const fields = isRecord(value) ? value : {};
+  const code = errorCode(fields.code) ? fields.code : "internal";
+  const message = typeof fields.message === "string" ? fields.message : "The script failed.";
+  const own = fields.data;
+  return oniError(code, message, {
+    ...(typeof fields.reason === "string" ? { reason: fields.reason } : {}),
+    ...(typeof fields.tool === "string" ? { tool: fields.tool } : {}),
+    ...(typeof fields.hint === "string" ? { hint: fields.hint } : {}),
+    data: { ...(isRecord(own) ? own : own === undefined ? {} : { data: own }), ...data },
+  });
+};
+
+/** `error` with the run's log added to its data, so the result can show what the script printed. */
+export const withLog = (error: OniError, log: RunLog): OniError =>
+  toOniError(
+    {
+      code: error.code,
+      message: error.message,
+      reason: error.reason,
+      tool: error.tool,
+      hint: error.hint,
+      data: error.data,
+    },
+    { log },
+  );
+
+/** The log's character budget once the value has used `used` of the result. */
+export const logBudget = (used: number) => Math.max(LOG_MIN_CHARS, RESULT_TEXT_CHARS - used);
+
+export const deadlineError = () =>
+  oniError("unavailable", "The script ran past its deadline.", {
+    reason: "exec_deadline",
+    tool: "run_code",
+  });
+
+/** A script whose process ended with neither `done` nor exit code 0 (spec §2.7). */
+export const exitFailure = (
+  exit: { readonly code: number | null; readonly signal: string | null },
+  logTail: string,
+): OniError =>
+  oniError(
+    "internal",
+    exit.signal === null
+      ? `The script exited with code ${exit.code} before it finished.`
+      : `The script's process was killed by ${exit.signal}.`,
+    {
+      reason: "worker_crashed",
+      tool: "run_code",
+      data: { exitCode: exit.code, signal: exit.signal, logTail },
+    },
+  );
+
+const replyMessage = (seq: number, exit: Exit.Exit<GateReply, OniError>) => {
+  if (Exit.isSuccess(exit)) {
+    return exit.value._tag === "Bytes"
+      ? { t: "reply", seq, ok: true, b64: Buffer.from(exit.value.value).toString("base64") }
+      : { t: "reply", seq, ok: true, value: exit.value.value ?? null };
+  }
+  const failure = exit.cause.reasons.find((reason) => reason._tag === "Fail");
+  const error =
+    failure !== undefined && failure._tag === "Fail" && isOniError(failure.error)
+      ? failure.error
+      : oniError("internal", "The call failed.", {});
+  return {
+    t: "reply",
+    seq,
+    ok: false,
+    error: {
+      code: error.code,
+      message: error.message,
+      ...(error.reason === undefined ? {} : { reason: error.reason }),
+      ...(error.tool === undefined ? {} : { tool: error.tool }),
+      ...(error.hint === undefined ? {} : { hint: error.hint }),
+      ...(error.data === undefined ? {} : { data: error.data }),
+    },
+  };
+};
+
+const newlines = (text: string) => {
+  let count = 0;
+  for (let index = text.indexOf("\n"); index !== -1; index = text.indexOf("\n", index + 1)) {
+    count += 1;
+  }
+  return count;
+};
+
+/**
+ * Cuts `text` (whose full length and line count are `total` and `lines`; `head` and `tail` are its
+ * start and end) to `budget` characters on line boundaries, naming what was cut and where it is.
+ */
+export const cutLog = (input: {
+  readonly head: string;
+  readonly tail: string;
+  readonly total: number;
+  readonly lines: number;
+  readonly budget: number;
+  readonly path: string;
+}): { readonly text: string; readonly cut: boolean } => {
+  if (input.total <= input.budget) return { text: input.head, cut: false };
+  const half = Math.floor(input.budget / 2);
+  const headEnd = input.head.lastIndexOf("\n", half);
+  const head = input.head.slice(0, headEnd > 0 ? headEnd : half);
+  const tailSource = input.tail.slice(-half);
+  const tailStart = tailSource.indexOf("\n");
+  const tail =
+    tailStart >= 0 && tailStart < tailSource.length - 1
+      ? tailSource.slice(tailStart + 1)
+      : tailSource;
+  const chars = input.total - head.length - tail.length;
+  const lines = input.lines - newlines(head) - newlines(tail);
+  return {
+    text: `${head}\n… ${chars} characters (${lines} lines) cut; full output: ${input.path}\n${tail}`,
+    cut: true,
+  };
+};
+
+/** stdout and stderr in arrival order: the whole in a file, the head and tail in memory. */
+const makeLogSink = (path: string) =>
+  Effect.acquireRelease(
+    Effect.try({
+      try: () => {
+        NodeFs.mkdirSync(NodePath.dirname(path), { recursive: true });
+        return NodeFs.openSync(path, "w", 0o600);
+      },
+      catch: (cause) =>
+        oniError("internal", "The script's log could not be created.", {
+          reason: "io_failed",
+          data: { cause: String(cause) },
+        }),
+    }).pipe(
+      Effect.map((fd) => {
+        let open = true;
+        let head = "";
+        let tail = "";
+        let total = 0;
+        let lines = 0;
+        const decoders = { out: new StringDecoder("utf8"), err: new StringDecoder("utf8") };
+        const add = (text: string) => {
+          if (text.length === 0) return;
+          total += text.length;
+          lines += newlines(text);
+          if (head.length < RESULT_TEXT_CHARS) {
+            head += text.slice(0, RESULT_TEXT_CHARS - head.length);
+          }
+          tail += text;
+          if (tail.length > 2 * RESULT_TEXT_CHARS) tail = tail.slice(-RESULT_TEXT_CHARS);
+        };
+        return {
+          path,
+          fd: () => (open ? fd : undefined),
+          append: (stream: "out" | "err", chunk: Buffer) => {
+            if (open) {
+              try {
+                NodeFs.writeSync(fd, chunk);
+              } catch {
+                // A full disk loses the file copy; the in-memory head and tail still reach it.
+              }
+            }
+            add(decoders[stream].write(chunk));
+          },
+          flush: () => {
+            add(decoders.out.end());
+            add(decoders.err.end());
+          },
+          view: (budget: number, line1Offset: number): RunLog => {
+            const cut = cutLog({ head, tail, total, lines, budget, path });
+            return { text: mapScriptStack(cut.text, line1Offset), path, cut: cut.cut };
+          },
+          tail: (chars: number, line1Offset: number) =>
+            mapScriptStack(tail.slice(-chars), line1Offset),
+          close: () => {
+            if (!open) return;
+            open = false;
+            NodeFs.closeSync(fd);
+          },
+        };
+      }),
+    ),
+    (sink) => Effect.sync(() => sink.close()),
+  );
+
+type LogSink = Effect.Success<ReturnType<typeof makeLogSink>>;
+
+/** Kills Bun and everything it started: its process group on POSIX, its tree on Windows. */
+const killTree = (pid: number | undefined) =>
+  Effect.gen(function* () {
+    if (pid === undefined) return;
+    const platform = yield* HostProcess.Platform;
+    if (platform !== "win32") {
+      yield* Effect.sync(() => {
+        try {
+          process.kill(-pid, "SIGKILL");
+        } catch {
+          // The group is already gone.
+        }
+      });
+      return;
+    }
+    const env = yield* HostProcess.Environment;
+    yield* Effect.callback<void>((resume) => {
+      const killer = NodeChildProcess.spawn(
+        windowsSystem32Path(env, "taskkill.exe"),
+        ["/PID", String(pid), "/T", "/F"],
+        { stdio: "ignore", windowsHide: true },
+      );
+      killer.once("error", () => resume(Effect.void));
+      killer.once("exit", () => resume(Effect.void));
+    });
+  });
+
+interface Child {
+  readonly pid: number | undefined;
+  readonly events: Queue.Queue<ChildEvent>;
+  readonly exited: Deferred.Deferred<ExitInfo>;
+  readonly closed: Deferred.Deferred<void>;
+  readonly disconnected: Deferred.Deferred<void>;
+  readonly send: (message: object) => void;
+}
+
+const spawnBun = Effect.fn("CodeModeRunner.spawn")(function* (input: {
+  readonly bun: string;
+  readonly runtimeDir: string;
+  readonly entry: string;
+  readonly cwd: string;
+  readonly env: Readonly<Record<string, string>>;
+  readonly log: LogSink;
+}) {
+  const platform = yield* HostProcess.Platform;
+  const events = yield* Queue.unbounded<ChildEvent>();
+  const exited = yield* Deferred.make<ExitInfo>();
+  const closed = yield* Deferred.make<void>();
+  const disconnected = yield* Deferred.make<void>();
+  return yield* Effect.acquireRelease(
+    Effect.try({
+      try: () => {
+        const child = NodeChildProcess.spawn(
+          input.bun,
+          [
+            "--no-orphans",
+            "--install=fallback",
+            "--no-env-file",
+            `--config=${NodePath.join(input.runtimeDir, "bunfig.toml")}`,
+            "--preload",
+            NodePath.join(input.runtimeDir, "preload.js"),
+            "-",
+          ],
+          {
+            cwd: input.cwd,
+            env: { ...input.env, NO_COLOR: "1", FORCE_COLOR: "0" },
+            stdio: ["pipe", "pipe", "pipe", "ipc"],
+            serialization: "json",
+            // POSIX: a process group of its own, so Stop kills what the script started too.
+            detached: platform !== "win32",
+            windowsHide: true,
+          },
+        );
+        child.stdout?.on("data", (chunk: Buffer) => input.log.append("out", chunk));
+        child.stderr?.on("data", (chunk: Buffer) => input.log.append("err", chunk));
+        child.on("message", (raw: unknown) => {
+          const message = childMessage(raw);
+          if (message !== undefined) Queue.offerUnsafe(events, { _tag: "message", message });
+        });
+        child.on("error", (error) => Queue.offerUnsafe(events, { _tag: "error", error }));
+        child.on("exit", (code, signal) => {
+          Deferred.doneUnsafe(exited, Exit.succeed({ code, signal }));
+          Queue.offerUnsafe(events, { _tag: "exit" });
+        });
+        child.on("close", () => Deferred.doneUnsafe(closed, Exit.void));
+        child.on("disconnect", () => Deferred.doneUnsafe(disconnected, Exit.void));
+        child.stdin?.on("error", () => undefined);
+        child.stdin?.end(input.entry);
+        const send = (message: object) => {
+          if (child.connected) child.send(message, () => undefined);
+        };
+        return { pid: child.pid, events, exited, closed, disconnected, send } satisfies Child;
+      },
+      catch: (cause) => cause,
+    }).pipe(
+      Effect.catch((cause) =>
+        Effect.logError("code mode could not start Bun", { cause }).pipe(
+          Effect.andThen(
+            Effect.fail(
+              oniError("unavailable", "Code mode's Bun runtime could not start.", {
+                reason: "runtime_unavailable",
+                tool: "run_code",
+                data: { detail: String(cause) },
+              }),
+            ),
+          ),
+        ),
+      ),
+    ),
+    (child) =>
+      Effect.gen(function* () {
+        // No pid: the spawn itself failed, so there is nothing to stop.
+        if (child.pid === undefined) return input.log.flush();
+        if (!(yield* Deferred.isDone(child.exited))) {
+          child.send({ t: "stop" });
+          const ended = yield* Deferred.await(child.exited).pipe(Effect.timeoutOption(STOP_GRACE));
+          if (Option.isNone(ended)) {
+            yield* killTree(child.pid);
+            yield* Deferred.await(child.exited).pipe(Effect.timeoutOption(STOP_GRACE));
+          }
+        }
+        // `--no-orphans` ends the script's children on a normal exit; this ends the rest. A
+        // Windows tree cannot be found once its root has exited.
+        if (platform !== "win32") yield* killTree(child.pid);
+        yield* Deferred.await(child.closed).pipe(Effect.timeoutOption(CLOSE_GRACE));
+        input.log.flush();
+      }),
+  );
+});
+
+type ExitKind = "done" | "exit0" | "exit_nonzero" | "signal" | "killed";
+
+export const makeProcessRunner = Effect.fn("CodeModeRunner.make")(function* (
+  options: { readonly bun?: BunBinary } = {},
+) {
+  const config = yield* ServerConfig.ServerConfig;
+  const layerScope = yield* Effect.scope;
+  const bun = options.bun ?? (yield* makeBunBinary({ baseDir: config.baseDir }));
+  const preload = makeCodeModePreload({
+    opNames: CODE_MODE_OP_CATALOGUE.map((op) => op.op),
+    surfaces: UI_SURFACES,
+  });
+  const buildHash = NodeCrypto.createHash("sha256")
+    .update(preload)
+    .update("\0")
+    .update(BUNFIG)
+    .digest("hex")
+    .slice(0, 16);
+  const runtimeRoot = NodePath.join(config.stateDir, "code-mode-runtime");
+  const runtimeDir = NodePath.join(runtimeRoot, buildHash);
+  const runtimeLock = yield* Semaphore.make(1);
+  let runtimeReady = false;
+  const deadlines = new Map<ExecId, { endAt: number }>();
+
+  /** Writes the preload once per build and drops other builds' runtimes. */
+  const writeRuntime = Effect.try({
+    try: () => {
+      NodeFs.mkdirSync(runtimeRoot, { recursive: true });
+      for (const entry of NodeFs.readdirSync(runtimeRoot)) {
+        if (entry === buildHash || entry.startsWith(`${buildHash}.staging-`)) continue;
+        NodeFs.rmSync(NodePath.join(runtimeRoot, entry), { recursive: true, force: true });
+      }
+      if (NodeFs.existsSync(runtimeDir)) return;
+      const staging = `${runtimeDir}.staging-${process.pid}`;
+      NodeFs.rmSync(staging, { recursive: true, force: true });
+      NodeFs.mkdirSync(staging, { recursive: true });
+      for (const [name, text] of [
+        ["preload.js", preload],
+        ["bunfig.toml", BUNFIG],
+      ] as const) {
+        NodeFs.writeFileSync(NodePath.join(staging, name), text);
+      }
+      try {
+        NodeFs.renameSync(staging, runtimeDir);
+      } catch (error) {
+        // Another server sharing this home published the same build first.
+        NodeFs.rmSync(staging, { recursive: true, force: true });
+        if (!NodeFs.existsSync(runtimeDir)) throw error;
+      }
+    },
+    catch: (cause) =>
+      oniError("internal", "Code mode's runtime files could not be written.", {
+        reason: "io_failed",
+        data: { cause: String(cause) },
+      }),
+  });
+
+  const ensureRuntime = Effect.suspend(() =>
+    runtimeReady
+      ? Effect.succeed(runtimeDir)
+      : runtimeLock.withPermit(
+          Effect.suspend(() =>
+            runtimeReady
+              ? Effect.void
+              : writeRuntime.pipe(Effect.tap(() => Effect.sync(() => (runtimeReady = true)))),
+          ),
+        ).pipe(Effect.as(runtimeDir)),
+  );
+
+  const run = Effect.fn("CodeModeRunner.run")(function* (input: RunInput) {
+    const entry = scriptEntry(input.source);
+    if (isOniError(entry)) return yield* entry;
+    if (input.cwd.length === 0) {
+      return yield* oniError("unavailable", "The thread has no working directory to run in.", {
+        reason: "runtime_unavailable",
+        tool: "run_code",
+      });
+    }
+    const binary = yield* bun.executable;
+    const dir = yield* ensureRuntime;
+    const parent = yield* Effect.scope;
+    const scope = yield* Scope.fork(parent, "sequential");
+    const cell = { endAt: input.endAt };
+    deadlines.set(input.execId, cell);
+    const release = Effect.suspend(() => {
+      deadlines.delete(input.execId);
+      return Scope.close(scope, Exit.void);
+    });
+    return yield* Effect.gen(function* () {
+      const started = yield* Clock.currentTimeMillis;
+      const log = yield* makeLogSink(
+        NodePath.join(
+          codeModeThreadDirs(config.stateDir, input.threadId).spills,
+          `${input.execId}.log`,
+        ),
+      ).pipe(Scope.provide(scope));
+      const child = yield* spawnBun({
+        bun: binary,
+        runtimeDir: dir,
+        entry: entry.entry,
+        cwd: input.cwd,
+        env: input.env,
+        log,
+      }).pipe(Scope.provide(scope));
+      const calls = yield* FiberMap.make<number>().pipe(Scope.provide(scope));
+      const failWith = (error: OniError, used: number) =>
+        Effect.fail(withLog(error, log.view(logBudget(used), entry.line1Offset)));
+      const recordExit = (kind: ExitKind, exit: ExitInfo) =>
+        Effect.gen(function* () {
+          yield* FeatureMetrics.count(FeatureMetrics.codeModeRunnerExit, { kind });
+          yield* Effect.annotateCurrentSpan({
+            "code_mode.exit_code": exit.code ?? -1,
+            "code_mode.signal": exit.signal ?? "none",
+          });
+        });
+      /** Waits for Bun to exit after `done`, killing it after the grace, and for its output. */
+      const settled = Effect.gen(function* () {
+        const exit = yield* Deferred.await(child.exited).pipe(Effect.timeoutOption(STOP_GRACE));
+        if (Option.isSome(exit)) return { exit: exit.value, killed: false };
+        yield* killTree(child.pid);
+        return { exit: yield* Deferred.await(child.exited), killed: true };
+      }).pipe(
+        Effect.tap(() => Deferred.await(child.closed).pipe(Effect.timeoutOption(CLOSE_GRACE))),
+        Effect.tap(() => Effect.sync(() => log.flush())),
+      );
+
+      const scriptFailure = (error: ScriptError) => {
+        const stack = mapScriptStack(error.stack ?? "", entry.line1Offset);
+        if (error.kind === "oni") return { error: toOniError(error.error, {}), used: stack.length };
+        const at = scriptPosition(error.stack ?? "", entry.line1Offset);
+        return {
+          error: oniError("internal", error.message, {
+            reason: "script_threw",
+            tool: "run_code",
+            data: { name: error.name, message: error.message, stack, ...at },
+          }),
+          used: error.message.length + stack.length,
+        };
+      };
+
+      const onDone = Effect.fnUntraced(function* (
+        message: Extract<ChildMessage, { readonly t: "done" }>,
+      ) {
+        const { exit, killed } = yield* settled;
+        yield* recordExit(killed ? "killed" : "done", exit);
+        const ended = yield* Clock.currentTimeMillis;
+        if (!message.ok) {
+          const failure = scriptFailure(
+            message.error ?? { kind: "threw", name: "Error", message: "The script failed." },
+          );
+          return yield* failWith(failure.error, failure.used);
+        }
+        const value =
+          message.json === undefined
+            ? undefined
+            : yield* Effect.try({
+                try: () => JSON.parse(message.json ?? "null") as unknown,
+                catch: () =>
+                  oniError("internal", "The script's result could not be read.", {
+                    reason: "worker_crashed",
+                    tool: "run_code",
+                  }),
+              });
+        return {
+          _tag: "Returned",
+          value,
+          log: log.view(logBudget(message.json?.length ?? 0), entry.line1Offset),
+          exit: { code: exit.code, signal: exit.signal },
+          durationMs: ended - started,
+        } satisfies RunOutcome;
+      });
+
+      const loop = Effect.gen(function* () {
+        let first = true;
+        for (;;) {
+          const event = yield* Queue.take(child.events);
+          if (first && event._tag === "message") {
+            first = false;
+            yield* FeatureMetrics.sample(
+              FeatureMetrics.codeModeRunnerSpawn,
+              (yield* Clock.currentTimeMillis) - started,
+              {},
+            );
+          }
+          if (event._tag === "error") {
+            yield* Effect.logError("code mode's Bun process failed", { error: event.error });
+            return yield* failWith(
+              oniError("unavailable", "Code mode's Bun runtime could not start.", {
+                reason: "runtime_unavailable",
+                tool: "run_code",
+                data: { detail: event.error.message },
+              }),
+              0,
+            );
+          }
+          if (event._tag === "exit") {
+            // The exit can be seen before the channel's last messages: read them first.
+            yield* Deferred.await(child.disconnected).pipe(Effect.timeoutOption(CLOSE_GRACE));
+            for (const rest of yield* Queue.clear(child.events)) {
+              if (rest._tag === "message" && rest.message.t === "done") {
+                return yield* onDone(rest.message);
+              }
+            }
+            break;
+          }
+          const message = event.message;
+          switch (message.t) {
+            case "call": {
+              let args: unknown = null;
+              try {
+                args = JSON.parse(message.args);
+              } catch {
+                // The preload sends JSON; anything else becomes null and fails the op's decode.
+              }
+              yield* input
+                .gate({ execId: input.execId, seq: message.seq, op: message.op, args })
+                .pipe(
+                  Effect.exit,
+                  Effect.flatMap((exit) =>
+                    Effect.sync(() => child.send(replyMessage(message.seq, exit))),
+                  ),
+                  FiberMap.run(calls, message.seq),
+                );
+              break;
+            }
+            case "cancel":
+              yield* FiberMap.remove(calls, message.seq);
+              break;
+            case "done":
+              return yield* onDone(message);
+          }
+        }
+        // Bun exited without `done`: `process.exit`, a crash, or a kill from outside.
+        const { exit } = yield* settled;
+        const ended = yield* Clock.currentTimeMillis;
+        if (exit.code === 0) {
+          yield* recordExit("exit0", exit);
+          return {
+            _tag: "Returned",
+            value: undefined,
+            log: log.view(RESULT_TEXT_CHARS, entry.line1Offset),
+            exit: { code: 0, signal: null },
+            durationMs: ended - started,
+          } satisfies RunOutcome;
+        }
+        yield* recordExit(exit.signal === null ? "exit_nonzero" : "signal", exit);
+        if (exit.signal === "SIGILL") {
+          yield* Effect.logError("code mode's Bun died with SIGILL; the CPU may lack AVX2");
+          return yield* failWith(
+            oniError("unavailable", "Code mode's Bun runtime cannot run on this CPU.", {
+              reason: "runtime_unavailable",
+              tool: "run_code",
+              data: { cause: "cpu", signal: exit.signal },
+            }),
+            0,
+          );
+        }
+        if (exit.signal !== null) {
+          yield* Effect.logError("code mode's Bun process died", { signal: exit.signal });
+        }
+        return yield* failWith(
+          exitFailure(exit, log.tail(LOG_TAIL_CHARS, entry.line1Offset)),
+          LOG_TAIL_CHARS,
+        );
+      });
+
+      // The host owns the deadline, so moving it needs no message to the process.
+      const deadline = Effect.gen(function* () {
+        for (;;) {
+          const now = yield* Clock.currentTimeMillis;
+          if (now >= cell.endAt) break;
+          yield* Effect.sleep(cell.endAt - now);
+        }
+        return yield* failWith(deadlineError(), 0);
+      });
+
+      return yield* Effect.raceFirst(loop, deadline);
+    }).pipe(Effect.ensuring(release));
+  });
+
+  const extendDeadline = Effect.fn("CodeModeRunner.extendDeadline")(
+    (execId: ExecId, endAt: number) =>
+      Effect.sync(() => {
+        const cell = deadlines.get(execId);
+        if (cell !== undefined) cell.endAt = endAt;
+      }),
+  );
+
+  const warm = Effect.all([bun.executable, ensureRuntime], { discard: true }).pipe(
+    Effect.ignore,
+    Effect.forkIn(layerScope),
+    Effect.asVoid,
+  );
+
+  return { run, extendDeadline, warm };
+});
+
+/** A background exec runs to its hard end; a foreground one for at most an hour from its start. */
+export const execEndAt = (input: ExecInput, now: number) =>
+  input.ctx.isBackground() ? input.hardEndAt : Math.min(now + FOREGROUND_WALL_MS, input.hardEndAt);
+
+/** Production: one Bun process per exec, its calls through the interpreter's gate. */
+export const layer = Layer.effect(
+  CodeModeRunner,
+  Effect.gen(function* () {
+    const runner = yield* makeProcessRunner();
+    const interpreter = yield* CodeModeInterpreter.CodeModeInterpreter;
+    return CodeModeRunner.of({
+      exec: Effect.fn("CodeModeRunner.exec")(function* (input: ExecInput) {
+        const { ctx } = input;
+        const now = yield* Clock.currentTimeMillis;
+        return yield* runner.run({
+          execId: ctx.execId,
+          threadId: ctx.threadId,
+          source: input.source,
+          cwd: ctx.cwd,
+          env: ctx.env,
+          endAt: execEndAt(input, now),
+          gate: (message) => interpreter.gate(ctx, message),
+        });
+      }),
+      extendDeadline: runner.extendDeadline,
+      warm: runner.warm,
+    });
+  }),
+);

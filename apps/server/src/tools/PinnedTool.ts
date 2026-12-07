@@ -67,6 +67,14 @@ export interface PinnedToolOptions {
 const DOWNLOAD_TIMEOUT = "15 minutes";
 const STAGING_STALE_AFTER_MS = 60 * 60_000;
 
+const downloadHost = (url: string) => {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+};
+
 const wrapFailure = (tool: string, detail: string) => (cause: unknown) =>
   isInstallError(cause) ? cause : new PinnedToolInstallError({ tool, detail, cause });
 
@@ -139,12 +147,15 @@ export const makePinnedTool = Effect.fn("PinnedTool.make")(function* (options: P
       }
     },
     Effect.timeout(DOWNLOAD_TIMEOUT),
-    Effect.mapError(
-      wrapFailure(
-        tool,
-        "The download from github.com failed. Check this machine's network access.",
+    (effect, release) =>
+      effect.pipe(
+        Effect.mapError(
+          wrapFailure(
+            tool,
+            `The download from ${downloadHost(release.url)} failed. Check this machine's network access.`,
+          ),
+        ),
       ),
-    ),
   );
 
   // The archive passed its pinned hash, so its entries are the ones upstream published.
