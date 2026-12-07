@@ -1803,12 +1803,13 @@ describe("AcpRuntimeModel", () => {
 });
 
 describe("isOnicodeRunCodeRequest", () => {
-  const request = (toolCall: {
-    readonly kind: "execute" | "other";
-    readonly title?: string;
-    readonly rawInput: Record<string, unknown>;
-    readonly _meta?: Record<string, unknown>;
-  }) => ({ sessionId: "session-1", toolCall: { toolCallId: "call-1", ...toolCall }, options: [] });
+  const request = (
+    toolCall: Omit<EffectAcpSchema.RequestPermissionRequest["toolCall"], "toolCallId">,
+  ): EffectAcpSchema.RequestPermissionRequest => ({
+    sessionId: "session-1",
+    toolCall: { toolCallId: "call-1", ...toolCall },
+    options: [],
+  });
   const metaCall = (server: string, tool: string) =>
     request({
       kind: "execute",
