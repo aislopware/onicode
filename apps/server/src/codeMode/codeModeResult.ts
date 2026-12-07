@@ -326,6 +326,8 @@ const toolResult = Effect.fnUntraced(function* (
 
 const AWAITING_APPROVAL_LINE =
   "The script has not started: it is waiting for the user to approve it. Its result, or the decline, arrives as a new message.";
+const DETACHED_LINE =
+  "The script runs on in the background. Its result arrives as a new message when it ends.";
 
 /**
  * The answer to a call whose script runs on: launched in the background, or detached from the
@@ -348,7 +350,11 @@ export const buildAnsweredResult = Effect.fn("CodeMode.buildAnsweredResult")(fun
   });
   const text = [
     header,
-    ...(answered.awaitingApproval === true ? [AWAITING_APPROVAL_LINE] : []),
+    ...(answered.awaitingApproval === true
+      ? [AWAITING_APPROVAL_LINE]
+      : answered.status === undefined
+        ? [DETACHED_LINE]
+        : []),
     ...journalLines(answered.journal, "Onicode calls so far"),
   ].join("\n");
   const envelope: RunCodeEnvelope = { ...answered, text };

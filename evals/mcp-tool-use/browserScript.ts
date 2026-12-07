@@ -37,6 +37,7 @@ import {
   browserDriverResult,
   hostNote,
   pageHtml,
+  renderedText,
 } from "./browserDriver.ts";
 
 /** A script error as the VM's OniError carries it. */
@@ -338,6 +339,13 @@ const pageTree = (html: string) => {
   return {
     view,
     textAt: (h: string) => text(Number(h)),
+    innerTextAt: (h: string) =>
+      renderedText<number | string>(Number(h), {
+        tag: (node) => (typeof node === "string" ? undefined : elements[node]!.tag),
+        text: (node) => (typeof node === "string" ? node : ""),
+        kids: (node) => (typeof node === "string" ? [] : elements[node]!.kids),
+        hidden: (node) => typeof node === "number" && !visible[node],
+      }),
     node: (h: string) => nodes[Number(h)],
     locate: (expr: LocatorExpr, nearest: boolean) => {
       const invalid = validateExpr(expr, "browser");
@@ -437,7 +445,7 @@ const uiDriver = (html: string | undefined): UiDriver => {
           case "textContent":
             return tree.textAt(h);
           case "innerText":
-            return normalizeWhiteSpace(tree.textAt(h));
+            return tree.innerTextAt(h);
           case "inputValue":
             return node?.value ?? "";
           case "checked":

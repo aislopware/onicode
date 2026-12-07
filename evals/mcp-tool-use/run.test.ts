@@ -2404,17 +2404,22 @@ await page.getByRole("button", { name: "Upgrade" }).click();`,
       reason: "LOCATOR_NOT_FOUND",
     });
     assert.isTrue(missing.calls.at(-1)?.failed);
-    // Page JavaScript runs against the world's page, awaited, and answers JSON.
+    // Page JavaScript runs against the world's page, awaited, and answers JSON. `innerText`, in
+    // the page and from a locator, reads as a browser lays the page out.
     const evaluated = yield* runOn(
       { browserDriver: "panel", pages: { [url]: page } },
       `const page = browser.page(); await page.goto(${JSON.stringify(url)});
 const cells = await page.evaluate(() => [...document.querySelectorAll("td")].map((td) => td.textContent));
 const heading = await page.evaluate(async (suffix) => document.querySelector("h1").textContent + suffix, "!");
-return { cells, heading };`,
+const text = await page.evaluate(() => document.body.innerText);
+const row = await page.locator("tr").nth(1).innerText();
+return { cells, heading, text, row };`,
     );
     assert.deepEqual(JSON.parse(String(returned(evaluated.envelope))), {
       cells: ["Starter", "25"],
       heading: "Rate limits!",
+      text: "Rate limits\nPlan\tRequests per second\nStarter\t25",
+      row: "Starter\t25",
     });
     const thrown = yield* runOn(
       { browserDriver: "panel", pages: { [url]: page } },

@@ -13,6 +13,10 @@ declare module "jsdom" {
         readonly virtualConsole?: VirtualConsole;
       },
     );
-    readonly window: { eval(code: string): unknown; close(): void };
+    readonly window: {
+      eval(code: string): unknown;
+      close(): void;
+      readonly HTMLElement: { readonly prototype: object };
+    };
   }
 }

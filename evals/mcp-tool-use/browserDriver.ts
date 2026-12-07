@@ -101,10 +101,91 @@ export const pageHtml = (world: BrowserDriverWorld, url: string) =>
     .map((key) => world.pages?.[key])
     .find((page) => page !== undefined);
 
+/** How `renderedText` walks a parsed page: an element's tag, a text run's characters. */
+interface RenderedTextTree<N> {
+  /** Lower-case tag of an element; undefined for a text run. */
+  readonly tag: (node: N) => string | undefined;
+  readonly text: (node: N) => string;
+  readonly kids: (node: N) => Iterable<N>;
+  readonly hidden: (node: N) => boolean;
+}
+
+const NOT_RENDERED = new Set(["script", "style", "head", "title", "template", "noscript"]);
+const BLOCK = new Set(
+  "address article aside blockquote body caption dd details dialog div dl dt fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hr html legend li main nav ol pre section summary table tbody tfoot thead tr ul".split(
+    " ",
+  ),
+);
+const CELL = new Set(["td", "th"]);
+
 /**
- * obu's result for a call the case does not mock. It keeps the facts an agent's next step turns
- * on: the panel refuses a local file, a named file gets the capture, a page has the world's text.
+ * `innerText` as a browser lays it out, without CSS: blocks on their own lines, a paragraph set
+ * off by a blank line, a row's cells joined by tabs. jsdom has no `innerText`.
  */
+export const renderedText = <N>(root: N, tree: RenderedTextTree<N>) => {
+  const pieces: Array<string | number> = [];
+  const walk = (node: N, pre: boolean) => {
+    const tag = tree.tag(node);
+    if (tag === undefined) {
+      pieces.push(pre ? tree.text(node) : tree.text(node).replace(/[ \t\n\r\f]+/g, " "));
+      return;
+    }
+    if (NOT_RENDERED.has(tag) || tree.hidden(node)) return;
+    if (tag === "br") {
+      pieces.push("\n");
+      return;
+    }
+    const breaks = tag === "p" ? 2 : BLOCK.has(tag) ? 1 : 0;
+    if (breaks > 0) pieces.push(breaks);
+    const kids = [...tree.kids(node)];
+    const lastCell = tag === "tr" ? kids.findLastIndex((kid) => CELL.has(tree.tag(kid) ?? "")) : -1;
+    for (const [index, kid] of kids.entries()) {
+      walk(kid, pre || tag === "pre" || tag === "textarea");
+      if (index < lastCell && CELL.has(tree.tag(kid) ?? "")) pieces.push("\t");
+    }
+    if (breaks > 0) pieces.push(breaks);
+  };
+  walk(root, false);
+  let text = "";
+  let pending = 0;
+  for (const piece of pieces) {
+    if (typeof piece === "number") {
+      pending = Math.max(pending, piece);
+      continue;
+    }
+    const collapses = pending > 0 || text === "" || /[\n\t ]$/.test(text);
+    const run = collapses ? piece.replace(/^ +/, "") : piece;
+    if (run === "") continue;
+    if (pending > 0 && text !== "") text = `${text.replace(/ +$/, "")}${"\n".repeat(pending)}`;
+    pending = 0;
+    text = /^[\n\t]/.test(run) ? `${text.replace(/ +$/, "")}${run}` : `${text}${run}`;
+  }
+  return text.replace(/ +$/, "");
+};
+
+interface DomNode {
+  readonly nodeType: number;
+  readonly localName?: string | null;
+  readonly nodeValue: string | null;
+  readonly childNodes: ArrayLike<DomNode>;
+  readonly hasAttribute?: (name: string) => boolean;
+  readonly getAttribute?: (name: string) => string | null;
+}
+
+const domTree: RenderedTextTree<DomNode> = {
+  tag: (node) =>
+    node.nodeType === 1
+      ? (node.localName ?? "").toLowerCase()
+      : node.nodeType === 3
+        ? undefined
+        : "#other",
+  text: (node) => node.nodeValue ?? "",
+  kids: (node) => Array.from(node.childNodes),
+  hidden: (node) =>
+    node.hasAttribute?.("hidden") === true ||
+    /display\s*:\s*none|visibility\s*:\s*hidden/i.test(node.getAttribute?.("style") ?? ""),
+};
+
 /**
  * Page JavaScript run against the world's HTML, awaited as obu awaits it. `json` answers the
  * value as JSON text, as obu's `format: "json"` does; a thrown error fails the call.
@@ -120,6 +201,12 @@ const runInPage = async (
     runScripts: "outside-only",
     virtualConsole: new VirtualConsole(),
   });
+  Object.defineProperty(dom.window.HTMLElement.prototype, "innerText", {
+    configurable: true,
+    get(this: DomNode) {
+      return renderedText(this, domTree);
+    },
+  });
   try {
     const value: unknown = await dom.window.eval(js);
     const text = value === undefined ? "undefined" : (JSON.stringify(value) ?? "undefined");
@@ -131,6 +218,10 @@ const runInPage = async (
   }
 };
 
+/**
+ * obu's result for a call the case does not mock. It keeps the facts an agent's next step turns
+ * on: the panel refuses a local file, a named file gets the capture, a page has the world's text.
+ */
 export const browserDriverResult = Effect.fn("evaluateMcpToolUse.browserDriverResult")(function* (
   state: BrowserDriverState,
   target: BrowserDriverTarget,
