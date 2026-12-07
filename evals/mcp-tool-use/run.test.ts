@@ -2529,10 +2529,13 @@ it.live("runs a script's device handles through Onicode's device tools and grade
 const shot = await device.screen().screenshot();
 image(shot);
 const bytes = await oni.images.bytes(shot);
-return [opened.name, shot.width, bytes[1], (await device.list()).open.length];`,
+const pngWidth = new DataView(bytes.buffer, bytes.byteOffset).getUint32(16);
+const end = new TextDecoder().decode(bytes.subarray(-8, -4));
+return [opened.name, shot.width, pngWidth, end, (await device.list()).open.length];`,
     });
     assert.isTrue(envelope?.ok);
-    assert.deepEqual(JSON.parse(returned(envelope) ?? ""), ["Acme iPhone", 1206, 0x50, 1]);
+    // A whole PNG of the capture's size: agents open what they save.
+    assert.deepEqual(JSON.parse(returned(envelope) ?? ""), ["Acme iPhone", 1206, 1206, "IEND", 1]);
     assert.lengthOf(envelope?.images ?? [], 1);
     assert.deepEqual(
       calls.map((call) => [call.tool, call.nested, call.failed]),

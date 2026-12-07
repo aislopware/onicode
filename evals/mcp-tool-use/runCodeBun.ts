@@ -11,6 +11,7 @@ import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeZlib from "node:zlib";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -293,10 +294,47 @@ const SIGNATURES: Readonly<Record<string, ReadonlyArray<number>>> = {
   "image/webp": [0x52, 0x49, 0x46, 0x46],
 };
 const IMAGE_BYTES_MAX = 4 * 1024 * 1024;
-/** The eval keeps no pixels: a world image's bytes are its format's signature and zeros. */
-const imageBytes = (mimeType: string, size: number) => {
-  const bytes = new Uint8Array(Math.max(size, 16));
-  bytes.set(SIGNATURES[mimeType] ?? []);
+const pngChunk = (type: string, data: Uint8Array) => {
+  const head = Buffer.alloc(8);
+  head.writeUInt32BE(data.length, 0);
+  head.write(type, 4, "latin1");
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(NodeZlib.crc32(Buffer.concat([head.subarray(4), data])), 0);
+  return Buffer.concat([head, data, crc]);
+};
+
+/**
+ * The eval keeps no pixels. A PNG is a valid blank image of the ref's size, since agents open
+ * what they save and take a broken file for a broken tool; other formats are signature and zeros.
+ */
+const imageBytes = (ref: {
+  readonly mimeType: string;
+  readonly bytes: number;
+  readonly width: number;
+  readonly height: number;
+}) => {
+  if (ref.mimeType === "image/png" && ref.width > 0 && ref.height > 0) {
+    const header = Buffer.alloc(13);
+    header.writeUInt32BE(ref.width, 0);
+    header.writeUInt32BE(ref.height, 4);
+    header.set([8, 0, 0, 0, 0], 8);
+    // Grayscale rows of filter byte 0 and white pixels.
+    const row = Buffer.alloc(ref.width + 1, 0xff);
+    row[0] = 0;
+    const pixels = NodeZlib.deflateSync(
+      Buffer.concat(Array.from({ length: ref.height }, () => row)),
+    );
+    return new Uint8Array(
+      Buffer.concat([
+        Buffer.from(SIGNATURES["image/png"] ?? []),
+        pngChunk("IHDR", header),
+        pngChunk("IDAT", pixels),
+        pngChunk("IEND", new Uint8Array()),
+      ]),
+    );
+  }
+  const bytes = new Uint8Array(Math.max(ref.bytes, 16));
+  bytes.set(SIGNATURES[ref.mimeType] ?? []);
   return bytes;
 };
 
@@ -647,7 +685,7 @@ export const makeMachine = Effect.fn("evaluateMcpToolUse.makeMachine")(function*
           name: `${ref.id}.${IMAGE_EXTENSIONS[ref.mimeType] ?? "png"}`,
           sizeBytes: ref.bytes,
         };
-        const bytes = sourceBytes.get(ref.id) ?? imageBytes(ref.mimeType, ref.bytes);
+        const bytes = sourceBytes.get(ref.id) ?? imageBytes(ref);
         attached.set(image.attachmentId, bytes);
         NodeFS.mkdirSync(attachmentsDir, { recursive: true });
         NodeFS.writeFileSync(attachedPath(image), bytes);
@@ -674,7 +712,7 @@ export const makeMachine = Effect.fn("evaluateMcpToolUse.makeMachine")(function*
             }),
           );
         }
-        return Effect.succeed({ _tag: "Bytes", value: imageBytes(ref.mimeType, ref.bytes) });
+        return Effect.succeed({ _tag: "Bytes", value: imageBytes(ref) });
       }
       return guarded(host.op(message.op, mapStrings(message.args, fromMachine))).pipe(
         Effect.flatMap((outcome) => {
