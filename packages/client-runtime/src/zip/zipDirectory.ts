@@ -76,7 +76,7 @@ function scanZipDirectory(input: ArrayBuffer | Uint8Array, entryLimit: number) {
       const locator = offset - 20;
       const record = locator - 56;
       // Locator signatures in the comment are rejected so only one ZIP64 record can apply.
-      for (let candidate = bytes.byteLength - 4; candidate > locator; candidate--)
+      for (let candidate = bytes.byteLength - 4; candidate > Math.max(locator, -1); candidate--)
         if (view.getUint32(candidate, true) === 0x07064b50)
           throw new ZipError({ code: "zip64-unsupported" });
       if (

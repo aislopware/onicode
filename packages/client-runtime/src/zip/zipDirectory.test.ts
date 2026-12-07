@@ -77,6 +77,16 @@ describe("readZipDirectory", () => {
     expect(() => readZipDirectory(bytes)).toThrow(UnreadableZipEntryError);
   });
 
+  it("rejects a ZIP64 marker with no room for its locator", () => {
+    const bytes = new Uint8Array(22);
+    const view = new DataView(bytes.buffer);
+    view.setUint32(0, 0x06054b50, true);
+    view.setUint16(10, 0xffff, true);
+    expect(() => readZipDirectory(bytes)).toThrow(
+      expect.objectContaining({ code: "zip64-unsupported" }),
+    );
+  });
+
   it("rejects a local header offset outside the archive and truncated deflate data", async () => {
     const moved = zipSync({ "a.txt": strToU8("a".repeat(1000)) });
     const record = centralRecord(moved);
