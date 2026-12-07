@@ -3,7 +3,6 @@ import {
   MEMORY_TITLE_MAX_LENGTH,
   MemoryNoteName,
   MemoryNoteType,
-  MemoryScopeId,
   OrchestrationThreadSearchMatch,
   OrchestratorMcpFailure,
   ProjectId,
@@ -47,8 +46,11 @@ const Description = Schema.String.check(Schema.isMaxLength(MEMORY_DESCRIPTION_MA
   },
 );
 
+/** A note's scope as the inputs take it, so a result's `scope` can be passed back. */
+const ResultScope = Schema.Literals(["project", "global"]);
+
 const WriteResult = Schema.Struct({
-  scope: MemoryScopeId,
+  scope: ResultScope,
   name: MemoryNoteName,
   created: Schema.Boolean,
   revisionId: Schema.optionalKey(Schema.String),
@@ -56,7 +58,7 @@ const WriteResult = Schema.Struct({
 });
 
 const NoteFields = {
-  scope: MemoryScopeId,
+  scope: ResultScope,
   name: MemoryNoteName,
   type: MemoryNoteType,
   title: Schema.String,

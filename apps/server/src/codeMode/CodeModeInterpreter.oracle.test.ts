@@ -116,6 +116,7 @@ describe("CodeModeInterpreter", () => {
         yield* call(ctx, "oni.test.pair", { a: 1, b: "x", c: true }).pipe(Effect.exit),
       );
       assert.strictEqual(extra.reason, "decode_failed");
+      assert.strictEqual(extra.hint, "oni.test.pair takes { a: number; b: string }");
     }).pipe(Effect.provide(layerFor(ops)));
   });
 

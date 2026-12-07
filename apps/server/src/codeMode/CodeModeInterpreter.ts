@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { McpSchema } from "effect/ai";
+import { McpSchema, Tool } from "effect/ai";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as McpClientInput from "../mcp/McpClientInput.ts";
@@ -20,6 +20,7 @@ import { CODE_MODE_BUILT_IN_TOOLS } from "./codeModeOps.ts";
 import * as CodeModeRegistry from "./CodeModeRegistry.ts";
 import type { GateMessage, GateReply } from "./CodeModeRunner.ts";
 import * as CodeModeSpills from "./CodeModeSpills.ts";
+import { inputShapeLine } from "./codeModeTypings.ts";
 import {
   EXEC_RECORDED_CALLS,
   EXEC_RECORDED_RESULTS_BYTES,
@@ -68,8 +69,29 @@ const recordedResult = (reply: GateReply): Uint8Array => {
   return out;
 };
 
-const decodeFailed = (op: string, message: string) =>
-  oniError("invalid_arguments", message, { reason: "decode_failed", tool: op, data: { message } });
+const decodeFailed = (op: string, message: string, hint?: string) =>
+  oniError("invalid_arguments", message, {
+    reason: "decode_failed",
+    tool: op,
+    ...(hint === undefined ? {} : { hint }),
+    data: { message },
+  });
+
+/** What an op takes, so a script that guessed a key's name sees the right one. */
+const shapes = new WeakMap<Schema.Top, string>();
+export const takesHint = (op: Pick<CodeModeRegistry.OpSpec, "op" | "inputSchema">) => {
+  let shape = shapes.get(op.inputSchema);
+  if (shape === undefined) {
+    shape = inputShapeLine(
+      Tool.getJsonSchemaFromSchema(op.inputSchema as Schema.Codec<unknown>) as Record<
+        string,
+        unknown
+      >,
+    );
+    shapes.set(op.inputSchema, shape);
+  }
+  return `${op.op} takes ${shape.length <= 600 ? shape : `${shape.slice(0, 599)}…`}`;
+};
 
 const laneOf = (
   op: Pick<CodeModeRegistry.OpSpec, "op" | "server" | "tool">,
@@ -265,7 +287,7 @@ const make = Effect.gen(function* () {
     const decoded = yield* decoderOf(op)(call.args, {
       onExcessProperty: "error",
       errors: "all",
-    }).pipe(Effect.mapError((error) => decodeFailed(call.op, error.message)));
+    }).pipe(Effect.mapError((error) => decodeFailed(call.op, error.message, takesHint(op))));
     const lane = laneOf(op, decoded);
     const running = asInnerCall(ctx, op.run(ctx, decoded));
     const value = yield* lane === undefined ? running : lanes.withLane(ctx, lane, running);

@@ -1,10 +1,11 @@
-import { type MemoryError, OrchestratorMcpFailure } from "@onicode/contracts";
+import { type MemoryError, type MemoryScopeId, OrchestratorMcpFailure } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 
 import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as MemoryService from "../../../memory/MemoryService.ts";
+import { GLOBAL_SCOPE } from "../../../memory/MemoryStore.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { unavailable } from "../../threadAccess.ts";
@@ -79,8 +80,11 @@ const withAgent = Effect.fn("MemoryMcp.withAgent")(function* <A>(
   return yield* use(memory, agent).pipe(Effect.mapError(failure));
 });
 
+const scopeChoice = (scope: MemoryScopeId) =>
+  scope === GLOBAL_SCOPE ? ("global" as const) : ("project" as const);
+
 const writeResult = (ref: MemoryService.MemoryWriteRef) => ({
-  scope: ref.scope,
+  scope: scopeChoice(ref.scope),
   name: ref.name,
   created: ref.created,
   ...(ref.revisionId === undefined ? {} : { revisionId: ref.revisionId }),
@@ -88,7 +92,7 @@ const writeResult = (ref: MemoryService.MemoryWriteRef) => ({
 });
 
 const noteFields = (note: MemoryService.AgentNoteHit) => ({
-  scope: note.scope,
+  scope: scopeChoice(note.scope),
   name: note.name,
   type: note.type,
   title: note.title,

@@ -17,6 +17,13 @@ const layer = CodeModeDocs.layer.pipe(
   ),
 );
 
+/** A namespace's typings: its file and, when split, its per-function files. */
+const namespaceText = (files: Readonly<Record<string, string>>, title: string) =>
+  Object.entries(files)
+    .filter(([file]) => file === `${title}.d.ts` || file.startsWith(`${title}/`))
+    .map(([, text]) => text)
+    .join("\n");
+
 describe("CodeModeDocs", () => {
   it("emits one file per oni namespace; splits show neither their fixed keys nor the other split", () => {
     const { files } = CodeModeDocs.buildDocFiles();
@@ -32,13 +39,26 @@ describe("CodeModeDocs", () => {
     for (const gone of ["oni.fs.d.ts", "oni.fetch.d.ts", "oni.vars.d.ts"]) {
       assert.notProperty(files, gone);
     }
-    const threads = files["oni.threads.d.ts"]!;
+    const threads = namespaceText(files, "oni.threads");
     assert.include(threads, "declare namespace oni.threads.organize {");
+    // A large namespace's file lists its functions; each function's file declares it and its
+    // own shapes, and names the file of a shape an earlier function declared.
+    assert.match(
+      files["oni.threads.d.ts"]!,
+      /^\/\/ read\(args: ReadInput\): ReadResult → oni\.threads\/read\.d\.ts Read any thread by id\.$/m,
+    );
+    assert.match(
+      files["oni.threads/read.d.ts"]!,
+      /interface ReadInput \{[\s\S]*function read\(args: ReadInput/,
+    );
+    assert.include(files["oni.threads/readAndAcknowledge.d.ts"]!, "ReadInput, ReadResult");
+    assert.include(files["oni.threads/readAndAcknowledge.d.ts"]!, ": oni.threads/read.d.ts\n");
+    assert.notProperty(files, "oni.memory/read.d.ts");
     const pin = /function pin\(args\??: (\w+)/.exec(threads)?.[1];
     assert.isDefined(pin);
     const pinInput = new RegExp(`interface ${pin} \\{([^}]*)\\}`).exec(threads)?.[1] ?? "";
     assert.notInclude(pinInput, "action");
-    const preview = files["oni.preview.d.ts"]!;
+    const preview = namespaceText(files, "oni.preview");
     const snapshot = /function snapshot\(args\??: (\w+)/.exec(preview)?.[1];
     const snapshotInput =
       new RegExp(`interface ${snapshot} \\{([^}]*)\\}`).exec(preview)?.[1] ?? "";
@@ -56,17 +76,17 @@ describe("CodeModeDocs", () => {
         assert.notMatch(text, named, `${file} names ${op.op}`);
       }
     }
-    assert.include(files["oni.mcpServers.d.ts"]!, "request_secret");
+    assert.include(namespaceText(files, "oni.mcpServers"), "request_secret");
     // A split says what it does, and a split tool in prose names the op that prose means.
-    const tasks = files["oni.tasks.d.ts"]!;
+    const tasks = namespaceText(files, "oni.tasks");
     assert.notInclude(tasks, "Reading it marks it delivered");
     assert.include(tasks, "`oni.tasks.acknowledge` marks it delivered");
     assert.notInclude(threads, "`action:'rename'`");
     assert.notInclude(preview, "`save=true`");
-    const schedules = files["oni.schedules.d.ts"]!;
+    const schedules = namespaceText(files, "oni.schedules");
     assert.notInclude(schedules, "With `scheduledTaskId`, update that task");
     assert.include(schedules, "Pass a `scheduledTaskId` to `oni.schedules.update`");
-    assert.include(files["oni.skills.d.ts"]!, "A thread: `oni.threads.configure`.");
+    assert.include(namespaceText(files, "oni.skills"), "A thread: `oni.threads.configure`.");
   });
 
   it("keeps the index within 4,000 characters, with one line per namespace, for a long state path", () => {
@@ -136,7 +156,10 @@ describe("CodeModeDocs", () => {
     const { files } = CodeModeDocs.buildDocFiles();
     for (const [file, text] of Object.entries(files)) {
       assert.notMatch(text, /Promise<any>|: any\b/, file);
-      if (file.startsWith("oni.")) {
+      const split = Object.keys(files).some((name) =>
+        name.startsWith(file.replace(/\.d\.ts$/, "/")),
+      );
+      if (file.startsWith("oni.") && !split) {
         const functions = text.split("\n").filter((line) => /^\s*(export )?function /.test(line));
         assert.isNotEmpty(functions, file);
         for (const line of functions) assert.match(line, /\): Promise<.+>;$/, `${file}: ${line}`);

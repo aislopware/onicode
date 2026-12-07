@@ -13,7 +13,12 @@ import { CODE_MODE_OP_CATALOGUE } from "./codeModeCatalogue.ts";
 import { sha256Hex } from "./codeModeHash.ts";
 import { codeModeRoots } from "./codeModePaths.ts";
 import { CODE_MODE_BUILT_IN_TOOLS, CODE_MODE_OP_ROWS } from "./codeModeOps.ts";
-import { docRewriter, emitNamespaceFile, type TypingOp } from "./codeModeTypings.ts";
+import {
+  docRewriter,
+  emitNamespaceFile,
+  emitSplitNamespaceFiles,
+  type TypingOp,
+} from "./codeModeTypings.ts";
 import { UI_SHARED_TYPINGS } from "./ui/uiShared.ts";
 import { UI_SURFACES } from "./UiSurfaceSpec.ts";
 
@@ -301,7 +306,12 @@ const indexDts = (files: ReadonlyArray<string>) =>
     "",
   ].join("\n");
 
-/** The typings, one file per namespace and surface; the hash names their directory. */
+const SPLIT_NAMESPACE_CHARS = 6_000;
+
+/**
+ * The typings, one file per namespace and surface, a large namespace's split one per function;
+ * the hash names their directory.
+ */
 export const buildDocFiles = (): CodeModeDocFiles => {
   const paths = new Map<string, string>(Object.entries(SPLIT_TOOL_PROSE_OPS));
   // A direct-only tool keeps its name: a script can't call it, so it has no op to point at.
@@ -311,7 +321,11 @@ export const buildDocFiles = (): CodeModeDocFiles => {
   const escapeDoc = docRewriter(paths);
   const files: Record<string, string> = { "core.d.ts": CORE_DTS };
   for (const [file, ops] of typingOps()) {
-    files[file] = emitNamespaceFile(file.replace(/\.d\.ts$/, ""), ops, escapeDoc);
+    const title = file.replace(/\.d\.ts$/, "");
+    const whole = emitNamespaceFile(title, ops, escapeDoc);
+    // Models read a typings file whole; past this size most of it is other functions' types.
+    if (whole.length <= SPLIT_NAMESPACE_CHARS) files[file] = whole;
+    else Object.assign(files, emitSplitNamespaceFiles(title, ops, escapeDoc));
   }
   for (const surface of UI_SURFACES) files[`${surface.root}.d.ts`] = surface.typings;
   if (UI_SURFACES.length > 0) files["ui.d.ts"] = UI_SHARED_TYPINGS;
@@ -326,7 +340,7 @@ const NAMESPACE_LINE_MAX = 220;
 
 const namespaceLines = (files: Readonly<Record<string, string>>) =>
   Object.keys(files)
-    .filter((file) => file.startsWith("oni."))
+    .filter((file) => file.startsWith("oni.") && !file.includes("/"))
     .toSorted()
     .map((file) => {
       const namespace = file.replace(/\.d\.ts$/, "");
@@ -361,7 +375,7 @@ export const buildIndex = (dir: string, files: Readonly<Record<string, string>>)
   const index = [
     `Runs a TypeScript script with Bun ${BUN_VERSION} in a new process whose working directory is the thread's checkout: Bun and Node APIs, files, \`fetch\`, \`Bun.$\`, subprocesses, and npm imports (a missing package installs on first use; \`pkg@1.2.3\` pins a version). The process, and every process it started, ends when the script's top level settles. Nothing in memory carries over to the next call; files do.`,
     "",
-    `Globals: \`oni\` (Onicode), \`browser\`, \`device\`, \`computer\`, \`mcp\` (the user's MCP servers, \`mcp.<server>.<tool>(args)\`, typed in the folder your turn context names), \`image\`, \`OniError\`; also \`import { oni, image } from "onicode"\`. \`Object.keys(oni.ci)\` lists a namespace's functions. Typings with every return type: \`${dir}\`, one file per namespace below (\`oni.threads.d.ts\`) plus \`core.d.ts\` and \`index.d.ts\`.`,
+    `Globals: \`oni\` (Onicode), \`browser\`, \`device\`, \`computer\`, \`mcp\` (the user's MCP servers, \`mcp.<server>.<tool>(args)\`, typed in the folder your turn context names), \`image\`, \`OniError\`; also \`import { oni, image } from "onicode"\`. \`Object.keys(oni.ci)\` lists a namespace's functions. Typings with every return type: \`${dir}\`, one file per namespace below plus \`core.d.ts\` and \`index.d.ts\`.`,
     "",
     "The result is plain text: `[<status> · <seconds> s · <execId>]`, stdout and stderr interleaved, then a top-level `return` or trailing expression (a string as is, else JSON), or the error with Bun's stack trace at script line numbers; failed Onicode calls throw `OniError { code, reason?, tool?, hint?, data? }`. Then `Images:`, `Memory saved:` and, after a failure, the last Onicode calls. Long output is cut to head and tail, with a path to the full text.",
     "",
@@ -437,6 +451,7 @@ const make = Effect.gen(function* () {
     yield* fs.makeDirectory(staging, { recursive: true });
     for (const [file, text] of Object.entries(files)) {
       const filePath = path.join(staging, file);
+      yield* fs.makeDirectory(path.dirname(filePath), { recursive: true });
       yield* fs.writeFileString(filePath, text);
       yield* fs.chmod(filePath, 0o444);
     }

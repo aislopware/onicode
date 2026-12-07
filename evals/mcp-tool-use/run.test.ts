@@ -794,7 +794,7 @@ it.live("runs the agent's shell for real where it edits graded files or reads th
     assert.isFalse(runsForReal(plain, "cat src/date.ts"));
     const typings = yield* bash(
       plain,
-      `grep -c "interface DelegateInput {" ${docs}/*/oni.tasks.d.ts`,
+      `grep -c "interface DelegateInput {" ${docs}/*/oni.tasks/delegate.d.ts`,
     );
     assert.equal(typings.text.trim(), "1");
     const guessed = yield* bash(plain, `cd ${docs}/* && ls oni.tasks.d.ts && cat tasks.d.ts`);
@@ -1612,7 +1612,8 @@ it.effect(
           },
           base,
         );
-      const [index, docs] = turnContext(sample(true));
+      const [index, off, docs] = turnContext(sample(true));
+      assert.include(off ?? "", "Not in this thread: browser.*, computer.*.");
       assert.match(index ?? "", /^<external_onicode_memory nonce="eval-context">Onicode's memory:/);
       assert.include(
         index ?? "",
@@ -2786,7 +2787,13 @@ await page.evaluate(() => document.querySelector("nav").remove());`,
       reason: "hidden_in_thread",
       tool: "browser.page.goto",
     });
-    assert.isEmpty(off.calls);
+    assert.deepInclude(off.envelope?.error as object, {
+      hint: "“Agents browse with obu” is off in Settings → Integrations; `oni.preview.*` works the Browser panel.",
+    });
+    assert.deepEqual(
+      off.calls.map((call) => call.failed),
+      [true],
+    );
   }).pipe(Effect.scoped, Effect.provide(FetchHttpClient.layer)),
 );
 

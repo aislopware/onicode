@@ -50,23 +50,37 @@ export class McpAppModelContext extends Context.Service<
 >()("onicode/mcpApps/McpAppModelContext") {}
 
 /**
- * Which browser a code-mode thread's `browser.*` drives. It goes per turn, so the static code-mode
- * index stays byte-stable; it has no update time, since only a target change changes it.
+ * The script globals a code-mode thread can't call, for its turn context, so a script never tries
+ * one; undefined when it has them all.
  */
-const codeModeBrowserEntry = Effect.fn("McpAppModelContext.codeModeBrowser")(function* (
+export const codeModeOffNote = (capabilities: ReadonlySet<string>) => {
+  const off = [
+    ...(capabilities.has("browser-use") ? [] : ["browser.*"]),
+    ...(capabilities.has("device") ? [] : ["device.*"]),
+    ...(capabilities.has("computer") ? [] : ["computer.*"]),
+  ];
+  return off.length === 0
+    ? undefined
+    : `Not in this thread: ${off.join(", ")}. Each needs a setting; a call names it.`;
+};
+
+/**
+ * Which browser a code-mode thread's `browser.*` drives, and the globals it can't call. They go per
+ * turn, so the static code-mode index stays byte-stable; no update time, since only a setting
+ * change changes them.
+ */
+const codeModeSurfaceEntries = Effect.fn("McpAppModelContext.codeModeSurfaces")(function* (
   threadId: ThreadId,
 ) {
   const sessions = yield* Effect.serviceOption(McpProviderSessions.McpProviderSessions);
   if (Option.isNone(sessions)) return [];
   const session = yield* sessions.value.read(threadId);
+  const capabilities = session?.capabilities;
+  if (capabilities?.has("code-mode") !== true) return [];
+  const offNote = codeModeOffNote(capabilities);
+  const off = offNote === undefined ? [] : [{ key: "code_mode_off", text: offNote }];
   const browserUse = session?.browserUse;
-  if (
-    browserUse === undefined ||
-    session?.capabilities?.has("code-mode") !== true ||
-    !session.capabilities.has("browser-use")
-  ) {
-    return [];
-  }
+  if (browserUse === undefined || !capabilities.has("browser-use")) return off;
   const note =
     browserUse.target === "panel"
       ? PANEL_NOTE
@@ -74,6 +88,7 @@ const codeModeBrowserEntry = Effect.fn("McpAppModelContext.codeModeBrowser")(fun
         ? ISOLATED_NOTE
         : undefined;
   return [
+    ...off,
     {
       key: "code_mode_browser",
       text: `browser.* drives the ${browserUse.target} browser.${note === undefined ? "" : ` ${note}`}`,
@@ -127,7 +142,7 @@ export const forProvider = Effect.fn("McpAppModelContext.forProvider")(function*
   const typings = yield* Effect.serviceOption(UpstreamMcpTypings.UpstreamMcpTypings);
   const browser = [
     ...(projectId === undefined ? [] : yield* memoryEntry(projectId, driver)),
-    ...(yield* codeModeBrowserEntry(threadId)),
+    ...(yield* codeModeSurfaceEntries(threadId)),
     // Fixed text under a fixed key, so adapters send it once; the index can't name a thread's folder.
     ...(Option.isSome(typings) && (yield* typings.value.hasServers(threadId))
       ? [

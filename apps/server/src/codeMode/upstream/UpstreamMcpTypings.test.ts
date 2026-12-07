@@ -66,7 +66,7 @@ it.effect("writes the index, each listed server's file, and only real changes", 
     assert.include(text, '    // "$secret" is left out: names starting with $ belong to Onicode.');
     assert.include(text, "    readonly $resources: {");
     const index = yield* read(path.join(dir, "index.d.ts"));
-    assert.include(index, "// linear: mcp-linear.d.ts\n");
+    assert.include(index, "// linear: mcp-linear.d.ts: list-issues(team)\n");
     assert.include(index, "// google-drive: mcp-google-drive.d.ts (loading)");
     // The first listing after prime is not news: the index line already pointed the model here.
     assert.deepEqual(yield* typings.takeChanges(thread), []);
@@ -95,7 +95,10 @@ it.effect("writes the index, each listed server's file, and only real changes", 
     );
     // A server that was listed keeps its file and its place when a later listing fails.
     yield* typings.failed(thread, "linear", "upstream_timeout");
-    assert.include(yield* read(path.join(dir, "index.d.ts")), "// linear: mcp-linear.d.ts\n");
+    assert.include(
+      yield* read(path.join(dir, "index.d.ts")),
+      "// linear: mcp-linear.d.ts: list-issues(team)\n",
+    );
 
     yield* typings.setServers(thread, ["google-drive", "sentry"]);
     assert.isFalse(yield* exists(linearFile));

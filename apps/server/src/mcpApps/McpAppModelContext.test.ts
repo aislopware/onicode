@@ -257,47 +257,57 @@ layer("McpAppModelContext", (it) => {
   );
 });
 
-it.effect("tells a code-mode thread with browser use which browser browser.* drives", () =>
-  Effect.gen(function* () {
-    const store = McpAppModelContext.McpAppModelContext.of({
-      set: () => Effect.void,
-      forThread: () => Effect.succeed([]),
-    });
-    const entriesFor = (session: Partial<McpProviderSessionConfig> | undefined) =>
-      McpAppModelContext.forProvider(store, threadId, RunId.make("run-a"), undefined).pipe(
-        Effect.provide(
-          Layer.mock(McpProviderSessions.McpProviderSessions)({
-            read: () => Effect.succeed(session as McpProviderSessionConfig | undefined),
-          }),
-        ),
-      );
-    const codeMode = new Set(["code-mode", "browser-use"]);
-    const cases: ReadonlyArray<readonly [AgentBrowserUseTarget, string | undefined]> = [
-      ["panel", PANEL_NOTE],
-      ["isolated", ISOLATED_NOTE],
-      ["personal", undefined],
-    ];
-    for (const [target, note] of cases) {
+it.effect(
+  "tells a code-mode thread which browser browser.* drives and which globals it lacks",
+  () =>
+    Effect.gen(function* () {
+      const store = McpAppModelContext.McpAppModelContext.of({
+        set: () => Effect.void,
+        forThread: () => Effect.succeed([]),
+      });
+      const entriesFor = (session: Partial<McpProviderSessionConfig> | undefined) =>
+        McpAppModelContext.forProvider(store, threadId, RunId.make("run-a"), undefined).pipe(
+          Effect.provide(
+            Layer.mock(McpProviderSessions.McpProviderSessions)({
+              read: () => Effect.succeed(session as McpProviderSessionConfig | undefined),
+            }),
+          ),
+        );
+      const codeMode = new Set(["code-mode", "browser-use", "device", "computer"]);
+      const cases: ReadonlyArray<readonly [AgentBrowserUseTarget, string | undefined]> = [
+        ["panel", PANEL_NOTE],
+        ["isolated", ISOLATED_NOTE],
+        ["personal", undefined],
+      ];
+      for (const [target, note] of cases) {
+        assert.deepStrictEqual(
+          yield* entriesFor({ capabilities: codeMode, browserUse: { target, port: null } }),
+          [
+            {
+              key: "code_mode_browser",
+              text: `browser.* drives the ${target} browser.${note === undefined ? "" : ` ${note}`}`,
+            },
+          ],
+        );
+      }
+      const browserUse = { target: "panel", port: null } as const;
+      for (const session of [
+        undefined,
+        { capabilities: new Set(["browser-use"]), browserUse },
+        { capabilities: codeMode },
+      ]) {
+        assert.deepStrictEqual(yield* entriesFor(session), []);
+      }
       assert.deepStrictEqual(
-        yield* entriesFor({ capabilities: codeMode, browserUse: { target, port: null } }),
+        yield* entriesFor({ capabilities: new Set(["code-mode", "device"]), browserUse }),
         [
           {
-            key: "code_mode_browser",
-            text: `browser.* drives the ${target} browser.${note === undefined ? "" : ` ${note}`}`,
+            key: "code_mode_off",
+            text: "Not in this thread: browser.*, computer.*. Each needs a setting; a call names it.",
           },
         ],
       );
-    }
-    const browserUse = { target: "panel", port: null } as const;
-    for (const session of [
-      undefined,
-      { capabilities: new Set(["browser-use"]), browserUse },
-      { capabilities: new Set(["code-mode"]), browserUse },
-      { capabilities: codeMode },
-    ]) {
-      assert.deepStrictEqual(yield* entriesFor(session), []);
-    }
-  }),
+    }),
 );
 
 it.effect("sends the project's memory index under one key before the other notes", () =>

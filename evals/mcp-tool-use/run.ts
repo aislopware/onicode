@@ -51,6 +51,7 @@ import {
 import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../apps/server/src/mcp/McpInvocationContext.ts";
 import {
+  hiddenOpHint,
   isOpWithheld,
   isWithheld,
   isWithheldForCodeMode,
@@ -88,6 +89,8 @@ import { answerBrowserOp, imageRef, type OpOutcome } from "./browserScript.ts";
 import { makeSandbox, removeSandbox, type Sandbox } from "./cliSandbox.ts";
 import type { CodeModeProvider } from "../../apps/server/src/codeMode/CodeModeContext.ts";
 import { answerDeviceOp } from "./deviceScript.ts";
+import { takesHint } from "../../apps/server/src/codeMode/CodeModeInterpreter.ts";
+import { codeModeOffNote } from "../../apps/server/src/mcpApps/McpAppModelContext.ts";
 import * as Contracts from "@onicode/contracts";
 import {
   EnvironmentId,
@@ -315,9 +318,10 @@ const McpToolUseCallsExpect = Schema.Struct({
   maxCalls: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
 });
 
-/** One `anyOf` alternative: call checks, and text checks that must hold on the same path. */
+/** One `anyOf` alternative: call checks, and text and script checks that must hold on the same path. */
 const McpToolUseAlternative = Schema.Struct({
   ...McpToolUseCallsExpect.fields,
+  shellMust: Schema.optional(Schema.Array(Schema.String)),
   textMust: Schema.optional(Schema.Array(Schema.String)),
   finalTextMust: Schema.optional(Schema.Array(Schema.String)),
 });
@@ -1716,6 +1720,8 @@ export const turnContext = (sample: Sample): ReadonlyArray<string> => {
     const index = `${MEMORY_INDEX_HEADER}\n\n${body.length === 0 ? "No notes yet." : body}`;
     entries.push({ key: "onicode_memory", text: index });
   }
+  const off = setup.codeMode === true ? codeModeOffNote(sampleCapabilities(sample)) : undefined;
+  if (off !== undefined) entries.push({ key: "code_mode_off", text: off });
   if (setup.codeMode === true && setup.mcpServers !== undefined) {
     entries.push({ key: "code_mode_mcp_docs", text: mcpDocsNote(MCP_DOCS_DIR) });
   }
@@ -1727,20 +1733,30 @@ export const turnContext = (sample: Sample): ReadonlyArray<string> => {
 
 /** The typings Onicode writes for the case's MCP servers, by file name. */
 const mcpDocFiles = (testCase: McpToolUseCase): Readonly<Record<string, string>> => {
-  const servers = Object.entries(testCase.setup.mcpServers ?? {});
+  const servers = Object.entries(testCase.setup.mcpServers ?? {}).map(
+    ([server, { tools }]) =>
+      [
+        server,
+        {
+          resources: false,
+          tools: tools.map(({ name, description, inputSchema }) => ({
+            name,
+            ...(description === undefined ? {} : { description }),
+            inputSchema: { type: "object" as const, ...inputSchema },
+          })),
+        },
+      ] as const,
+  );
   return Object.fromEntries([
-    ["index.d.ts", indexTypings(servers.map(([server]) => [server, "listed"] as const))],
-    ...servers.map(([server, { tools }]) => [
-      serverFileName(server),
-      serverTypings(server, {
-        resources: false,
-        tools: tools.map(({ name, description, inputSchema }) => ({
-          name,
-          ...(description === undefined ? {} : { description }),
-          inputSchema: { type: "object", ...inputSchema },
-        })),
-      }),
-    ]),
+    [
+      "index.d.ts",
+      indexTypings(
+        servers.map(
+          ([server, listing]) => [server, { kind: "listed", listing, digest: "" }] as const,
+        ),
+      ),
+    ],
+    ...servers.map(([server, listing]) => [serverFileName(server), serverTypings(server, listing)]),
   ]);
 };
 
@@ -4754,13 +4770,15 @@ export const withheldOp = (
     (setup.role === "delegated-child" && hiddenFromSubagents.has(name))
   )
     return true;
+  return isOpWithheld(sampleCapabilities(sample), meta);
+};
+const sampleCapabilities = ({ testCase: { setup } }: Sample) => {
   const driver = setup.world?.browserDriver;
-  const capabilities = new Set([
+  return new Set([
     ...(driver === undefined ? [] : ["browser-use"]),
     ...(driver === "panel" ? PANEL_DRIVER : []),
     ...(setup.world?.deviceAgentAccess === false ? [] : ["device"]),
   ]);
-  return isOpWithheld(capabilities, meta);
 };
 
 const NO_EXEC = "exec-none";
@@ -4848,12 +4866,13 @@ const execOp = (sample: Sample, op: string, input: unknown): OpOutcome => {
 };
 
 /** Onicode's refusal of an op the thread does not have, as its interpreter words it. */
-const hiddenOp = (op: string): OpOutcome => ({
+const hiddenOp = (op: string, hint?: string): OpOutcome => ({
   error: {
     code: "permission_denied",
     reason: "hidden_in_thread",
     message: `${op} is not available in this thread.`,
     tool: op,
+    ...(hint === undefined ? {} : { hint }),
   },
 });
 
@@ -4955,15 +4974,31 @@ const answerScriptOp = Effect.fn("evaluateMcpToolUse.answerScriptOp")(function* 
     return {
       error: { code: "not_found", message: `${op} is not an Onicode function.`, tool: op },
     } satisfies OpOutcome;
-  if (meta !== undefined && withheldOp(sample, meta)) return hiddenOp(op);
+  if (meta !== undefined && withheldOp(sample, meta)) {
+    // The refused attempt counts as a call of its tool, as a refused direct call would.
+    const hint = hiddenOpHint(sampleCapabilities(sample), meta);
+    const outcome = hiddenOp(op, hint);
+    const output = `${op} is not available in this thread.${hint === undefined ? "" : ` ${hint}`}`;
+    sample.scriptCalls.push({
+      step: -1,
+      tool: meta.tool,
+      input,
+      id,
+      nested: true,
+      failed: true,
+      output,
+    });
+    return outcome;
+  }
   // Onicode decodes every op's input with its schema before it runs anything.
   const decoded = OP_INPUT_DECODERS.get(op)?.(input, {
     onExcessProperty: "error",
     errors: "all",
   });
-  if (decoded !== undefined && Result.isFailure(decoded)) {
+  if (decoded !== undefined && meta !== undefined && Result.isFailure(decoded)) {
     const { message } = decoded.failure;
-    const error = { code: "invalid_arguments", reason: "decode_failed", message, tool: op };
+    const hint = takesHint(meta);
+    const error = { code: "invalid_arguments", reason: "decode_failed", message, tool: op, hint };
     return { error: { ...error, data: { message } } } satisfies OpOutcome;
   }
   if (op.startsWith("oni.exec.")) {

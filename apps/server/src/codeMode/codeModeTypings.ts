@@ -343,25 +343,28 @@ export const schemaDeclarations = (escapeDoc: (text: string) => string) => {
 const namespaceOf = (op: string) => op.slice(0, op.lastIndexOf("."));
 const methodOf = (op: string) => op.slice(op.lastIndexOf(".") + 1);
 
-/**
- * One file's text: a `declare namespace` block per namespace among `ops`, its types inside it.
- * `title` heads the file.
- */
-export const emitNamespaceFile = (
-  title: string,
+interface NamespaceTypes {
+  readonly namespace: string;
+  /** Named shapes, each declared once for the namespace. */
+  readonly decls: ReadonlyMap<string, string>;
+  readonly functions: ReadonlyArray<{ readonly op: string; readonly text: string }>;
+}
+
+/** Each namespace among `ops`, its shapes declared once and one declaration per function. */
+const namespaceTypes = (
   ops: ReadonlyArray<TypingOp>,
   escapeDoc: (text: string) => string,
-) => {
+): ReadonlyArray<NamespaceTypes> => {
   const namespaces = new Map<string, Array<TypingOp>>();
   for (const op of ops) {
     const namespace = namespaceOf(op.op);
     namespaces.set(namespace, [...(namespaces.get(namespace) ?? []), op]);
   }
-  const blocks = [...namespaces].map(([namespace, members]) => {
+  return [...namespaces].map(([namespace, members]) => {
     let defs: JsonObject = {};
     const block = new Block(escapeDoc, () => defs);
     const functions = members.map((member) => {
-      if (member.declaration !== undefined) return member.declaration;
+      if (member.declaration !== undefined) return { op: member.op, text: member.declaration };
       const method = methodOf(member.op);
       defs = isObject(member.input.$defs) ? member.input.$defs : {};
       const inputName = hasProperties(member.input)
@@ -385,15 +388,153 @@ export const emitNamespaceFile = (
       // `function delete()` does not parse; an aliased export gives the same `oni.x.delete`.
       const declared = RESERVED_WORDS.has(method) ? `_${method}` : method;
       const alias = declared === method ? "" : `\nexport { ${declared} as ${method} };`;
-      return `${jsdoc([doc], "")}function ${declared}(${args}, opts?: CallOptions): Promise<${outputName}>;${alias}`;
+      return {
+        op: member.op,
+        text: `${jsdoc([doc], "")}function ${declared}(${args}, opts?: CallOptions): Promise<${outputName}>;${alias}`,
+      };
     });
-    // An `export { … }` in an ambient namespace makes every other member private unless exported.
-    const exported = functions.some((text) => text.includes("\nexport { "));
-    const declarations = [...block.decls.values(), ...functions].map((text) =>
-      exported ? text.replace(/^(interface|type|function) /m, "export $1 ") : text,
-    );
-    const body = declarations.join("\n");
-    return `declare namespace ${namespace} {\n${indent(body, "  ")}\n}`;
+    return { namespace, decls: block.decls, functions };
   });
-  return `// ${title}\n// Generated from the tool schemas. OniError, CallOptions, ImageRef and image() are in core.d.ts.\n${blocks.join("\n\n")}\n`;
+};
+
+/** A `declare namespace` block over `declarations`. */
+const namespaceBlock = (namespace: string, declarations: ReadonlyArray<string>) => {
+  // An `export { … }` in an ambient namespace makes every other member private unless exported.
+  const exported = declarations.some((text) => text.includes("\nexport { "));
+  const body = declarations
+    .map((text) => (exported ? text.replace(/^(interface|type|function) /m, "export $1 ") : text))
+    .join("\n");
+  return `declare namespace ${namespace} {\n${indent(body, "  ")}\n}`;
+};
+
+const GENERATED_NOTE =
+  "// Generated from the tool schemas. OniError, CallOptions, ImageRef and image() are in core.d.ts.";
+
+/**
+ * One file's text: a `declare namespace` block per namespace among `ops`, its types inside it.
+ * `title` heads the file.
+ */
+export const emitNamespaceFile = (
+  title: string,
+  ops: ReadonlyArray<TypingOp>,
+  escapeDoc: (text: string) => string,
+) => {
+  const blocks = namespaceTypes(ops, escapeDoc).map(({ namespace, decls, functions }) =>
+    namespaceBlock(namespace, [...decls.values(), ...functions.map((fn) => fn.text)]),
+  );
+  return `// ${title}\n${GENERATED_NOTE}\n${blocks.join("\n\n")}\n`;
+};
+
+const declName = /^(?:interface|type) (\w+)/m;
+const FIRST_SENTENCE = /^[^\n]*?[.!?](?=\s|$)|^[^\n]*/;
+
+/**
+ * The same typings as `emitNamespaceFile`, one file per function: `<title>/<method>.d.ts` holds
+ * the function, its doc and the shapes it is the first to use, and names the file of each other
+ * shape it uses. `<title>.d.ts` lists the functions, so a model reads the list, then one file.
+ */
+export const emitSplitNamespaceFiles = (
+  title: string,
+  ops: ReadonlyArray<TypingOp>,
+  escapeDoc: (text: string) => string,
+): Readonly<Record<string, string>> => {
+  const files: Record<string, string> = {};
+  const listed: Array<string> = [];
+  const fileOf = (op: string) => `${title}/${op.slice(title.length + 1)}.d.ts`;
+  for (const { namespace, decls, functions } of namespaceTypes(ops, escapeDoc)) {
+    const names = [...decls.keys()];
+    const refsOf = (text: string) =>
+      names.filter((name) => new RegExp(`\\b${name}\\b`).test(text.replace(declName, "")));
+    const uses = functions.map((fn) => {
+      const seen = new Set<string>();
+      const visit = (text: string) => {
+        for (const name of refsOf(text)) {
+          if (seen.has(name)) continue;
+          seen.add(name);
+          visit(decls.get(name) ?? "");
+        }
+      };
+      visit(fn.text);
+      return seen;
+    });
+    // A shape lives with the first function that uses it; later ones name that file.
+    const owner = new Map<string, string>();
+    functions.forEach((fn, at) => {
+      for (const name of names) if (uses[at]!.has(name) && !owner.has(name)) owner.set(name, fn.op);
+    });
+    functions.forEach((fn, at) => {
+      const own = names.filter((name) => owner.get(name) === fn.op);
+      const elsewhere = new Map<string, Array<string>>();
+      for (const name of names) {
+        const from = owner.get(name);
+        if (!uses[at]!.has(name) || from === fn.op || from === undefined) continue;
+        elsewhere.set(fileOf(from), [...(elsewhere.get(fileOf(from)) ?? []), name]);
+      }
+      const seeAlso = [...elsewhere].map(([file, shapes]) => `// ${shapes.join(", ")}: ${file}\n`);
+      files[fileOf(fn.op)] =
+        `// ${fn.op}\n${GENERATED_NOTE}\n${seeAlso.join("")}${namespaceBlock(namespace, [...own.map((name) => decls.get(name)!), fn.text])}\n`;
+      const signature = /function \w+\(([^)]*?)(?:, opts\?: CallOptions)?\): Promise<(.*)>;/.exec(
+        fn.text,
+      );
+      const doc = /\/\*\*\s*\*?\s*([^\n]*)/.exec(fn.text)?.[1]?.replace(/\s*\*\/$/, "") ?? "";
+      const summary = FIRST_SENTENCE.exec(doc)?.[0] ?? "";
+      const method = fn.op.slice(title.length + 1);
+      const call =
+        signature === null ? `${method}(…)` : `${method}(${signature[1]}): ${signature[2]}`;
+      listed.push(`// ${call} → ${fileOf(fn.op)}${summary.length > 0 ? ` ${summary}` : ""}`);
+    });
+  }
+  files[`${title}.d.ts`] = [
+    `// ${title}: one file per function below, with its doc and types.`,
+    ...listed,
+    "",
+  ].join("\n");
+  return files;
+};
+
+/** `Schema.Number`'s encoding of the non-finite numbers, which no caller means to pass. */
+const nonFinite = (schema: Json) =>
+  isObject(schema) &&
+  Array.isArray(schema.enum) &&
+  schema.enum.every((value) => value === "Infinity" || value === "-Infinity" || value === "NaN");
+
+/** An input schema's top-level keys and their types on one line, nested objects as `{…}`. */
+export const inputShapeLine = (schema: JsonObject): string => {
+  const defs = isObject(schema.$defs) ? schema.$defs : {};
+  const resolve = (value: Json, depth = 0): Json =>
+    depth < 8 && isObject(value) && typeof value.$ref === "string"
+      ? resolve(defs[value.$ref.split("/").pop() ?? ""], depth + 1)
+      : value;
+  const brief = (value: Json, nested: boolean): string => {
+    const node = resolve(value);
+    if (!isObject(node)) return "unknown";
+    const constant = constOf(node);
+    if (constant !== undefined) return JSON.stringify(constant);
+    if (Array.isArray(node.enum)) return node.enum.map((item) => JSON.stringify(item)).join(" | ");
+    const variants = Array.isArray(node.anyOf) ? node.anyOf : node.oneOf;
+    if (Array.isArray(variants))
+      return [
+        ...new Set(
+          variants
+            .filter((variant) => !nonFinite(variant))
+            .map((variant) => brief(variant, nested)),
+        ),
+      ].join(" | ");
+    if (node.type === "array") {
+      const item = brief(node.items, true);
+      return item.includes(" ") && !item.startsWith("{") ? `(${item})[]` : `${item}[]`;
+    }
+    if (hasProperties(node)) return nested ? "{…}" : object(node);
+    if (node.type === "integer") return "number";
+    if (typeof node.type === "string") return node.type;
+    return "unknown";
+  };
+  const object = (node: JsonObject & { readonly properties: JsonObject }) => {
+    const required = new Set(Array.isArray(node.required) ? node.required : []);
+    const fields = Object.entries(node.properties).map(
+      ([key, value]) => `${ident(key)}${required.has(key) ? "" : "?"}: ${brief(value, true)}`,
+    );
+    return `{ ${fields.join("; ")} }`;
+  };
+  return brief(schema, false);
 };

@@ -78,21 +78,37 @@ export const serverTypings = (server: string, listing: UpstreamListing): string 
   return lines.join("\n");
 };
 
-type ServerState =
+export type ServerState =
   | { readonly kind: "loading" }
   | { readonly kind: "listed"; readonly listing: UpstreamListing; readonly digest: string }
   | { readonly kind: "failed"; readonly reason: string };
 
+const TOOL_LINE_MAX = 600;
+
+/** A listed server's tools with their required arguments: `create_issue(team, title)`. */
+const toolSummary = (listing: UpstreamListing) => {
+  const line = listing.tools
+    .filter((tool) => !tool.name.startsWith("$"))
+    .map((tool) => {
+      const required = Array.isArray(tool.inputSchema.required) ? tool.inputSchema.required : [];
+      return `${tool.name}(${required.join(", ")})`;
+    })
+    .join(", ");
+  return line.length <= TOOL_LINE_MAX ? line : `${line.slice(0, TOOL_LINE_MAX - 1)}…`;
+};
+
 /** The index, static per server set and state; never a timestamp, so unchanged lists rewrite nothing. */
-export const indexTypings = (servers: ReadonlyArray<readonly [string, ServerState["kind"]]>) =>
+export const indexTypings = (servers: ReadonlyArray<readonly [string, ServerState]>) =>
   [
     "// MCP servers this thread's scripts reach through `mcp`: mcp.<server>.<tool>(args).",
-    "// Each server's tools are in the file named beside it; `mcp` itself is in the code mode typings.",
+    "// Each server's tools, with their required arguments, and the file that types them; `mcp` itself is in the code mode typings.",
     "interface McpServers {}",
-    ...servers.map(
-      ([server, kind]) =>
-        `// ${server}: ${serverFileName(server)}${kind === "loading" ? " (loading)" : kind === "failed" ? " (could not be listed)" : ""}`,
-    ),
+    ...servers.map(([server, state]) => {
+      const file = serverFileName(server);
+      if (state.kind === "loading") return `// ${server}: ${file} (loading)`;
+      if (state.kind === "failed") return `// ${server}: ${file} (could not be listed)`;
+      return `// ${server}: ${file}: ${toolSummary(state.listing)}`;
+    }),
     "",
   ].join("\n");
 
@@ -173,11 +189,7 @@ const make = Effect.gen(function* () {
   });
 
   const writeIndex = (threadId: ThreadId, state: ThreadState) =>
-    writeFile(
-      threadId,
-      MCP_DOCS_INDEX,
-      indexTypings([...state.servers].map(([server, entry]) => [server, entry.kind] as const)),
-    );
+    writeFile(threadId, MCP_DOCS_INDEX, indexTypings([...state.servers]));
 
   const logFailure =
     (operation: string, threadId: ThreadId) =>
