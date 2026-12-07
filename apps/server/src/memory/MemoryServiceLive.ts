@@ -2,8 +2,6 @@ import {
   type ExecId,
   MEMORY_BODY_MAX_BYTES,
   MEMORY_DESCRIPTION_MAX_LENGTH,
-  MEMORY_INDEX_MAX_BYTES,
-  MEMORY_INDEX_MAX_LINES,
   MEMORY_NOTES_PER_SCOPE_MAX,
   MEMORY_TITLE_MAX_LENGTH,
   type MemoryConfirmInput,
@@ -45,7 +43,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as ScheduledTasks from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { byNewest, fitIndex, indexLine, parseNote } from "./MemoryFiles.ts";
+import { byNewest, isReservedNoteName, memoryIndexBody, parseNote } from "./MemoryFiles.ts";
 import { MemoryProjects, type ProjectMemoryScope } from "./MemoryProjects.ts";
 import {
   MEMORY_CONSOLIDATION_PROMPT,
@@ -58,6 +56,7 @@ import {
   MemoryStore,
   type MemoryStoreError,
   repoKeyOf,
+  repoScope,
 } from "./MemoryStore.ts";
 
 import {
@@ -90,6 +89,7 @@ const unavailable = (message: string) => new MemoryError({ code: "unavailable", 
 export const memoryWriteRefusal = (
   agent: MemoryAgent,
   consolidationTaskId: ScheduledTaskId | undefined,
+  consolidationTaskIds: ReadonlyArray<ScheduledTaskId> = [],
 ): string | undefined => {
   if (agent.threadId === undefined) {
     return "Only an agent in an Onicode thread can save memory; outside agents can read and search it.";
@@ -104,7 +104,9 @@ export const memoryWriteRefusal = (
     return "Workflow runs cannot change memory: nobody reviews what they would save.";
   }
   if (agent.scheduledTaskId !== undefined && agent.scheduledTaskId !== consolidationTaskId) {
-    return "Scheduled runs cannot change memory: nobody reviews what they would save. Only the repository's memory consolidation task can.";
+    return consolidationTaskIds.includes(agent.scheduledTaskId)
+      ? "A memory consolidation run changes only its own repository's notes; leave global notes as they are."
+      : "Scheduled runs cannot change memory: nobody reviews what they would save. Only the repository's memory consolidation task can.";
   }
   return undefined;
 };
@@ -152,46 +154,122 @@ const unconfirmed = (note: MemoryNote): MemoryNote => {
   return rest;
 };
 
-const tokensOf = (query: string) =>
-  Array.from(
-    new Set(
-      query
-        .toLowerCase()
-        .split(/[^\p{L}\p{N}_-]+/u)
-        .filter((token) => token.length >= 2),
-    ),
-  );
+// Function words a question carries; tokens under 3 characters are dropped anyway.
+const STOP_WORDS: ReadonlySet<string> = new Set([
+  "about",
+  "all",
+  "also",
+  "and",
+  "any",
+  "are",
+  "but",
+  "can",
+  "could",
+  "did",
+  "does",
+  "for",
+  "from",
+  "had",
+  "has",
+  "have",
+  "how",
+  "into",
+  "its",
+  "not",
+  "our",
+  "should",
+  "that",
+  "the",
+  "their",
+  "them",
+  "then",
+  "there",
+  "these",
+  "they",
+  "this",
+  "use",
+  "was",
+  "were",
+  "what",
+  "when",
+  "where",
+  "which",
+  "who",
+  "why",
+  "will",
+  "with",
+  "would",
+  "you",
+  "your",
+]);
 
-/** A small scorer: a store of at most a few thousand notes needs no index. */
+const foldedWords = (text: string) =>
+  text
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((word) => word.length > 0);
+
+/** The words a note search looks for: 3 or more characters, function words left out. */
+export const noteSearchTokens = (query: string) => [
+  ...new Set(foldedWords(query).filter((word) => word.length >= 3 && !STOP_WORDS.has(word))),
+];
+
+const sharedPrefix = (left: string, right: string) => {
+  let length = 0;
+  while (length < left.length && length < right.length && left[length] === right[length]) {
+    length += 1;
+  }
+  return length;
+};
+
+/** A word the token starts; a longer token also matches a word sharing most of its start. */
+const wordMatches = (token: string, word: string) =>
+  word.startsWith(token) ||
+  (token.length >= 5 &&
+    word.length >= 4 &&
+    sharedPrefix(token, word) >= Math.max(4, Math.min(token.length, word.length) - 2));
+
+const holds = (words: ReadonlySet<string>, token: string) => {
+  for (const word of words) {
+    if (wordMatches(token, word)) return true;
+  }
+  return false;
+};
+
+/**
+ * A small scorer: a store of at most a few thousand notes needs no index. Ranks by how many of
+ * the tokens a note holds, then by where (name and title, description, body).
+ */
 export const scoreNote = (
   note: Pick<MemoryNote, "name" | "title" | "description" | "body">,
   tokens: ReadonlyArray<string>,
 ): number => {
   if (tokens.length === 0) return 0;
-  const head = `${note.name} ${note.title}`.toLowerCase();
-  const description = note.description.toLowerCase();
-  const body = note.body.toLowerCase();
+  const head = new Set(foldedWords(`${note.name} ${note.title}`));
+  const description = new Set(foldedWords(note.description));
+  const body = new Set(foldedWords(note.body));
   let score = 0;
   let matched = 0;
   for (const token of tokens) {
-    const hit = head.includes(token)
-      ? 3
-      : description.includes(token)
-        ? 2
-        : body.includes(token)
-          ? 1
-          : 0;
+    const hit = holds(head, token) ? 3 : holds(description, token) ? 2 : holds(body, token) ? 1 : 0;
     if (hit > 0) matched += 1;
     score += hit;
   }
-  return matched * 2 >= tokens.length ? score + matched * 4 : 0;
+  return matched === 0 ? 0 : score + matched * 4;
 };
 
+/** `text` cut to `max` UTF-16 units without splitting a surrogate pair. */
+const cutText = (text: string, max: number) =>
+  text.length <= max ? text : text.slice(0, max).replace(/[\uD800-\uDBFF]$/, "");
+
 /**
- * A Codex memory file whole, or cut at a line to fit one note with a pointer to the file: its
- * consolidated `MEMORY.md` grows past a note's size, and dropping it would lose Codex's memory.
+ * A native memory file whole, or cut at a line to fit one note with a pointer to the file: Codex's
+ * consolidated `MEMORY.md` and long Claude notes grow past a note's size, and dropping them would
+ * lose that memory.
  */
-const fitCodexBody = (contents: string, file: string): string => {
+const fitNativeBody = (contents: string, file: string): string => {
   if (utf8Bytes(contents.trim()) <= MEMORY_BODY_MAX_BYTES) return contents;
   const pointer = `\n\n(Cut to fit a note. The whole file is ${file}.)`;
   const budget = MEMORY_BODY_MAX_BYTES - utf8Bytes(pointer);
@@ -299,13 +377,19 @@ export const make = Effect.gen(function* () {
       .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
     const notes: Array<MemoryNote> = [];
     for (const entry of entries) {
-      if (!entry.endsWith(".md") || entry === "MEMORY.md" || entry.startsWith(".")) continue;
-      const contents = yield* fs
-        .readFileString(path.join(dir, entry))
-        .pipe(Effect.orElseSucceed(() => undefined));
+      const stem = entry.slice(0, -".md".length);
+      if (!entry.endsWith(".md") || isReservedNoteName(stem) || entry.startsWith(".")) continue;
+      const file = path.join(dir, entry);
+      const contents = yield* fs.readFileString(file).pipe(Effect.orElseSucceed(() => undefined));
       if (contents === undefined) continue;
-      const fallback = memoryNameFromText(entry.slice(0, -".md".length)) ?? "note";
-      notes.push(parseNote(contents, fallback, { writer }));
+      const note = parseNote(contents, memoryNameFromText(stem) ?? "note", { writer });
+      // Native notes have no size limits; they are cut to fit like Codex's, never dropped.
+      notes.push({
+        ...note,
+        title: cutText(note.title, MEMORY_TITLE_MAX_LENGTH),
+        description: cutText(note.description, MEMORY_DESCRIPTION_MAX_LENGTH),
+        body: fitNativeBody(note.body, file),
+      });
     }
     return notes.sort(byNewest);
   });
@@ -331,17 +415,29 @@ export const make = Effect.gen(function* () {
         // A turn and Settings can both start the same import; the second finds it done.
         if (importedAt.get(key) === mtime) return;
         const candidates = yield* readNotes();
-        const live = yield* store.notes(scope).pipe(Effect.orElseSucceed(() => []));
-        // Deleted and purged names too: an import never brings back what the user removed.
-        const known = new Set(
-          yield* store.knownNames(scope).pipe(Effect.orElseSucceed(() => new Set<string>())),
+        // A store that cannot be listed would look empty, and the import would write over live
+        // notes and bring back deleted ones; try again next time instead.
+        const stored = yield* Effect.all([store.notes(scope), store.knownNames(scope)]).pipe(
+          Effect.map(([live, names]) => ({ count: live.length, known: new Set(names) })),
+          Effect.catch((error) =>
+            Effect.logError("MemoryStoreError: memory import could not read the store", {
+              error,
+            }).pipe(Effect.as(undefined)),
+          ),
         );
-        let count = live.length;
-        let imported = 0;
-        let failed = 0;
+        if (stored === undefined) return;
+        const { known } = stored;
+        let count = stored.count;
         const at = yield* now;
+        const batch: Array<MemoryNote> = [];
         for (const note of candidates) {
-          if (known.has(note.name) || count >= MEMORY_NOTES_PER_SCOPE_MAX) continue;
+          if (
+            known.has(note.name) ||
+            isReservedNoteName(note.name) ||
+            count >= MEMORY_NOTES_PER_SCOPE_MAX
+          ) {
+            continue;
+          }
           const screened = screenNoteText({
             title: note.title,
             description: note.description.length > 0 ? note.description : note.title,
@@ -355,28 +451,25 @@ export const make = Effect.gen(function* () {
             });
             continue;
           }
-          const written = yield* store
-            .write(
-              scope,
-              { ...note, ...screened, createdAt: note.createdAt ?? at, updatedAt: at },
-              "import",
-            )
-            .pipe(
-              Effect.as(true),
-              Effect.catch((error) =>
-                Effect.logError("MemoryStoreError: memory import failed", { error }).pipe(
-                  Effect.as(false),
-                ),
-              ),
-            );
-          if (!written) {
-            failed += 1;
-            continue;
-          }
+          batch.push({ ...note, ...screened, createdAt: note.createdAt ?? at, updatedAt: at });
           known.add(note.name);
           count += 1;
-          imported += 1;
         }
+        const failures = yield* store
+          .writeMany(scope, batch, "import")
+          .pipe(
+            Effect.catch((error) =>
+              Effect.succeed(batch.map((note) => ({ name: note.name, error }))),
+            ),
+          );
+        if (failures.length > 0) {
+          yield* Effect.logError("MemoryStoreError: memory import failed", {
+            names: failures.map((failure) => failure.name),
+            error: failures[0]?.error,
+          });
+        }
+        const failed = failures.length;
+        const imported = batch.length - failed;
         yield* Effect.annotateCurrentSpan({
           "memory.import.candidates": candidates.length,
           "memory.import.imported": imported,
@@ -421,13 +514,13 @@ export const make = Effect.gen(function* () {
       notes.push({
         name: memoryNameFromText(`codex ${stem}`) ?? "codex-memory",
         type: "reference",
-        title: singleLine(heading ?? `Codex ${stem}`).slice(0, MEMORY_TITLE_MAX_LENGTH),
-        description: singleLine(first ?? `Codex memory file ${entry}`).slice(
-          0,
+        title: cutText(singleLine(heading ?? `Codex ${stem}`), MEMORY_TITLE_MAX_LENGTH),
+        description: cutText(
+          singleLine(first ?? `Codex memory file ${entry}`),
           MEMORY_DESCRIPTION_MAX_LENGTH,
         ),
         writer: "import:codex",
-        body: fitCodexBody(contents, path.join(dir, entry)),
+        body: fitNativeBody(contents, path.join(dir, entry)),
       });
     }
     return notes;
@@ -447,9 +540,48 @@ export const make = Effect.gen(function* () {
     return yield* prepareScope(resolved);
   });
 
+  /**
+   * A root once seen with a remote keeps that repository's scope while no remote can be read: a
+   * failed git lookup and a missing remote look the same, and a turn must not move to an empty
+   * `local:` scope that would later merge back.
+   */
+  const lastKnownScope = (found: ProjectMemoryScope, config: MemoryConfig): ProjectMemoryScope => {
+    const root = repoKeyOf(found.localScope);
+    const known = root === undefined ? undefined : config.roots?.[root];
+    if (found.scope !== found.localScope || known === undefined) return found;
+    const { unresolved: _unresolved, ...rest } = found;
+    return { ...rest, scope: repoScope(known.key), label: known.label };
+  };
+
+  const stickyScope = Effect.fn("MemoryService.stickyScope")(function* (found: ProjectMemoryScope) {
+    const config = yield* store.config.pipe(Effect.orElseSucceed((): MemoryConfig => ({})));
+    const root = repoKeyOf(found.localScope);
+    const key = repoKeyOf(found.scope);
+    if (root === undefined || key === undefined || found.scope === found.localScope) {
+      return lastKnownScope(found, config);
+    }
+    const known = config.roots?.[root];
+    if (known === undefined || known.key !== key || known.label !== found.label) {
+      yield* store
+        .updateConfig((current) => ({
+          ...current,
+          roots: { ...current.roots, [root]: { key, label: found.label } },
+        }))
+        .pipe(
+          Effect.catch((error) =>
+            Effect.logError("MemoryStoreError: memory could not record a repository", { error }),
+          ),
+        );
+    }
+    return found;
+  });
+
   const prepareScope = Effect.fn("MemoryService.prepareScope")(function* (
-    resolved: ProjectMemoryScope,
+    found: ProjectMemoryScope,
   ) {
+    const resolved = yield* stickyScope(found);
+    // Its repository is unknown: create and import nothing into a scope that may not be its own.
+    if (resolved.unresolved === true) return resolved;
     if (resolved.localScope !== resolved.scope) {
       yield* store
         .rekey(resolved.localScope, { scope: resolved.scope, label: resolved.label })
@@ -467,6 +599,15 @@ export const make = Effect.gen(function* () {
     return resolved;
   });
 
+  const writableScope = (resolved: ProjectMemoryScope) =>
+    resolved.unresolved === true
+      ? Effect.fail(
+          refused(
+            "This project's folder is missing, so its repository's memory cannot be found. Try again once the folder is back; use scope `global` only for a preference that holds everywhere.",
+          ),
+        )
+      : Effect.succeed(resolved.scope);
+
   const agentScope = Effect.fn("MemoryService.agentScope")(function* (
     agent: MemoryAgent,
     choice: AgentScopeChoice | undefined,
@@ -477,29 +618,55 @@ export const make = Effect.gen(function* () {
     if (agent.projectId === undefined) {
       return yield* invalid("This caller has no project; save with scope `global`.");
     }
-    return (yield* projectScope(agent.projectId)).scope;
+    return yield* writableScope(yield* projectScope(agent.projectId));
   });
+
+  /** An existing note's scope, found as `agentRead` finds it: the project's, then the global one. */
+  const agentNoteScope = Effect.fn("MemoryService.agentNoteScope")(function* (
+    agent: MemoryAgent,
+    choice: AgentScopeChoice | undefined,
+    name: string,
+  ) {
+    if (choice !== undefined || agent.projectId === undefined) {
+      return yield* agentScope(agent, choice);
+    }
+    const resolved = yield* projectScope(agent.projectId);
+    const has = (scope: MemoryScopeId) =>
+      store.read(scope, name).pipe(
+        Effect.map((note) => note !== undefined),
+        Effect.mapError(storeFailure),
+      );
+    if (resolved.unresolved !== true && (yield* has(resolved.scope))) return resolved.scope;
+    if (yield* has(GLOBAL_SCOPE)) return GLOBAL_SCOPE;
+    return yield* writableScope(resolved);
+  });
+
+  /** A scope lookup that degrades to none, logging a store failure. */
+  const scopeOrNone = (projectId: ProjectId) =>
+    projectScope(projectId).pipe(
+      Effect.catch((error) =>
+        (error.code === "unavailable"
+          ? Effect.logError("MemoryError: memory could not resolve the project's scope", { error })
+          : Effect.void
+        ).pipe(Effect.as(undefined)),
+      ),
+    );
 
   const indexFor = Effect.fn("MemoryService.indexFor")(function* (
     projectId: ProjectId,
     driver?: string,
   ) {
     yield* importCodex;
-    const resolved = yield* projectScope(projectId).pipe(Effect.orElseSucceed(() => undefined));
+    const resolved = yield* scopeOrNone(projectId);
     const repoNotes =
       resolved === undefined
         ? []
         : yield* store.notes(resolved.scope).pipe(Effect.catch(loggedStoreFailure([])));
     const globalNotes = yield* store.notes(GLOBAL_SCOPE).pipe(Effect.catch(loggedStoreFailure([])));
-    const body = fitIndex(
-      [
-        {
-          heading: `This repository${resolved === undefined ? "" : ` (${singleLine(resolved.label)})`}`,
-          lines: repoNotes.map(indexLine),
-        },
-        { heading: "Every repository", lines: globalNotes.map(indexLine) },
-      ],
-      { maxBytes: MEMORY_INDEX_MAX_BYTES, maxLines: MEMORY_INDEX_MAX_LINES },
+    const body = memoryIndexBody(
+      `This repository${resolved === undefined ? "" : ` (${singleLine(resolved.label)})`}`,
+      repoNotes,
+      globalNotes,
     );
     // Delivery fences and escapes it as `<external_onicode_memory>` (provider-core externalContext).
     const index = `${MEMORY_INDEX_HEADER}\n\n${body.length === 0 ? "No notes yet." : body}`;
@@ -516,13 +683,16 @@ export const make = Effect.gen(function* () {
     return index;
   });
 
-  const consolidationTaskFor = Effect.fn("MemoryService.consolidationTaskFor")(function* (
+  /** The scope's own consolidation task, and every repository's. */
+  const consolidationTasks = Effect.fn("MemoryService.consolidationTasks")(function* (
     scope: MemoryScopeId,
   ) {
-    const key = repoKeyOf(scope);
-    if (key === undefined) return undefined;
     const config = yield* store.config.pipe(Effect.orElseSucceed((): MemoryConfig => ({})));
-    return config.consolidation?.[key];
+    const key = repoKeyOf(scope);
+    return {
+      own: key === undefined ? undefined : config.consolidation?.[key],
+      all: Object.values(config.consolidation ?? {}),
+    };
   });
 
   const countWrite = (turnKey: string, delta: number) => {
@@ -547,8 +717,9 @@ export const make = Effect.gen(function* () {
   ) =>
     serialized(scope)(
       Effect.gen(function* () {
-        const consolidation = yield* consolidationTaskFor(scope);
-        const refusal = memoryWriteRefusal(agent, consolidation);
+        const tasks = yield* consolidationTasks(scope);
+        const consolidation = tasks.own;
+        const refusal = memoryWriteRefusal(agent, consolidation, tasks.all);
         if (refusal !== undefined) return yield* refused(refusal);
         const turnKey = agent.turnKey;
         if (turnKey === undefined) return yield* change;
@@ -585,9 +756,11 @@ export const make = Effect.gen(function* () {
   };
 
   const validName = (name: string) =>
-    MEMORY_NAME_PATTERN.test(name)
-      ? Effect.succeed(name)
-      : Effect.fail(invalid("A note name is lowercase letters, digits and dashes, at most 64."));
+    !MEMORY_NAME_PATTERN.test(name)
+      ? Effect.fail(invalid("A note name is lowercase letters, digits and dashes, at most 64."))
+      : isReservedNoteName(name)
+        ? Effect.fail(invalid("The name `memory` belongs to the index file; choose another name."))
+        : Effect.succeed(name);
 
   const agentSave = Effect.fn("MemoryService.agentSave")(
     function* (agent: MemoryAgent, input: AgentSaveInput) {
@@ -601,7 +774,13 @@ export const make = Effect.gen(function* () {
             description: input.description,
             body: input.body,
           });
-          const name = yield* validName(input.name ?? memoryNameFromText(text.title) ?? "");
+          const derived = input.name ?? memoryNameFromText(text.title);
+          if (derived === undefined) {
+            return yield* invalid(
+              "This title gives no file name; pass `name` (lowercase letters, digits and dashes).",
+            );
+          }
+          const name = yield* validName(derived);
           const notes = yield* store.notes(scope).pipe(Effect.mapError(storeFailure));
           if (notes.some((note) => note.name === name)) {
             return yield* new MemoryError({
@@ -645,7 +824,7 @@ export const make = Effect.gen(function* () {
 
   const agentUpdate = Effect.fn("MemoryService.agentUpdate")(
     function* (agent: MemoryAgent, input: AgentUpdateInput) {
-      const scope = yield* agentScope(agent, input.scope);
+      const scope = yield* agentNoteScope(agent, input.scope, input.name);
       return yield* agentWrite(
         agent,
         scope,
@@ -694,7 +873,7 @@ export const make = Effect.gen(function* () {
       agent: MemoryAgent,
       input: { readonly scope?: AgentScopeChoice | undefined; readonly name: string },
     ) {
-      const scope = yield* agentScope(agent, input.scope);
+      const scope = yield* agentNoteScope(agent, input.scope, input.name);
       return yield* agentWrite(
         agent,
         scope,
@@ -721,9 +900,7 @@ export const make = Effect.gen(function* () {
     projectId: ProjectId | undefined,
   ) {
     yield* importCodex;
-    return projectId === undefined
-      ? undefined
-      : yield* projectScope(projectId).pipe(Effect.orElseSucceed(() => undefined));
+    return projectId === undefined ? undefined : yield* scopeOrNone(projectId);
   });
 
   const agentRead = Effect.fn("MemoryService.agentRead")(
@@ -770,7 +947,7 @@ export const make = Effect.gen(function* () {
       agent: MemoryAgent,
       input: { readonly query: string; readonly limit?: number | undefined },
     ) {
-      const tokens = tokensOf(input.query);
+      const tokens = noteSearchTokens(input.query);
       const resolved = yield* agentProjectScope(agent.projectId);
       const candidates: Array<AgentNote> = [];
       for (const scope of resolved === undefined
@@ -794,11 +971,12 @@ export const make = Effect.gen(function* () {
         "memory.search.candidates": candidates.length,
         "memory.search.hits": hits.length,
       });
+      const config = yield* store.config.pipe(Effect.orElseSucceed((): MemoryConfig => ({})));
       const projectIds =
         resolved === undefined
           ? []
           : (yield* projects.all)
-              .filter((project) => project.scope === resolved.scope)
+              .filter((project) => lastKnownScope(project, config).scope === resolved.scope)
               .map((project) => project.projectId);
       return { notes: hits, projectIds };
     },
@@ -827,9 +1005,9 @@ export const make = Effect.gen(function* () {
 
   const list = Effect.gen(function* () {
     yield* importCodex;
-    const projectScopes = yield* projects.all;
-    for (const project of projectScopes) {
-      yield* prepareScope(project).pipe(Effect.ignore);
+    const projectScopes: Array<ProjectMemoryScope> = [];
+    for (const project of yield* projects.all) {
+      projectScopes.push(yield* prepareScope(project).pipe(Effect.orElseSucceed(() => project)));
     }
     const stored = yield* store.scopes.pipe(Effect.mapError(storeFailure));
     const byScope = new Map<

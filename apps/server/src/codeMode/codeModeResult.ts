@@ -247,7 +247,11 @@ const trailerLines = (input: ResultInput, failure: OniError | undefined) => {
   }
   const memory = input.memory ?? [];
   if (memory.length > 0) {
-    lines.push(`Memory saved: ${memory.map((note) => `${note.name} (${note.scope})`).join(", ")}`);
+    // The scope as the memory ops take it back, not the internal id Undo needs.
+    const scope = (id: string) => (id === "global" ? "global" : "project");
+    lines.push(
+      `Memory saved: ${memory.map((note) => `${note.name} (${scope(note.scope)})`).join(", ")}`,
+    );
   }
   if (failure !== undefined) lines.push(...journalLines(input.journal, "Last Onicode calls"));
   return lines;

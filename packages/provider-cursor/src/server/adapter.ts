@@ -66,6 +66,7 @@ import {
   oniOrchestrationPrompt,
 } from "@onicode/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@onicode/provider-core/server/runtimeInstructions";
+import { appContextToSend } from "@onicode/provider-core/server/appContextPrefix";
 import { renderExternalContextBlocks } from "@onicode/provider-core/server/externalContext";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import { makeProviderFailure } from "@onicode/provider-core/server/failure";
@@ -3034,10 +3035,11 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           });
           const notes = turnInput.appContext ?? [];
           // Instructions again only on a new/compacted/rewound conversation or a model change; each
-          // note once, and again when it changes.
-          const unsent = notes.filter(
-            (entry) => delivered.runtime?.notes.get(entry.key) !== entry.text,
-          );
+          // note once, and again (or its changed lines) when it changes.
+          const unsent = notes.flatMap((entry) => {
+            const send = appContextToSend(entry, delivered.runtime?.notes.get(entry.key));
+            return send === undefined ? [] : [send];
+          });
           const appended = [
             ...(delivered.runtime?.instructions === instructions ? [] : [instructions]),
             ...renderExternalContextBlocks(unsent),

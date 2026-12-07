@@ -104,8 +104,8 @@ const codeModeSurfaceEntries = Effect.fn("McpAppModelContext.codeModeSurfaces")(
 });
 
 /**
- * The project's memory index under one fixed key. Adapters send a key's text again only when it
- * changes, so the index goes out once and again whenever a note in its scopes changes.
+ * The project's memory index under one fixed key. Adapters send it whole once, then on a change
+ * only the lines that changed while they still hold the copy they sent, else whole again.
  */
 const memoryEntry = Effect.fn("McpAppModelContext.memory")(function* (
   projectId: ProjectId,
@@ -113,7 +113,13 @@ const memoryEntry = Effect.fn("McpAppModelContext.memory")(function* (
 ) {
   const memory = yield* Effect.serviceOption(MemoryService.MemoryService);
   if (Option.isNone(memory)) return [];
-  return [{ key: MEMORY_APP_CONTEXT_KEY, text: yield* memory.value.indexFor(projectId, driver) }];
+  return [
+    {
+      key: MEMORY_APP_CONTEXT_KEY,
+      text: yield* memory.value.indexFor(projectId, driver),
+      lineDelta: true as const,
+    },
+  ];
 });
 
 const MEMORY_APP_CONTEXT_KEY = "onicode_memory";
@@ -147,7 +153,7 @@ export const forProvider = Effect.fn("McpAppModelContext.forProvider")(function*
     }),
   );
   const typings = yield* Effect.serviceOption(UpstreamMcpTypings.UpstreamMcpTypings);
-  const browser = [
+  const browser: ReadonlyArray<{ key: string; text: string; lineDelta?: true }> = [
     ...(projectId === undefined ? [] : yield* memoryEntry(projectId, driver)),
     ...(yield* codeModeSurfaceEntries(threadId)),
     // One key whose text changes only with the servers' tools, so adapters resend it only then.

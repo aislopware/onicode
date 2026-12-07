@@ -1,7 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
+import type { MemoryNoteType } from "@onicode/contracts";
 
 import {
   fitIndex,
+  memoryIndexBody,
   parseNote,
   parseRevisionMeta,
   serializeNote,
@@ -64,5 +66,26 @@ describe("MemoryFiles", () => {
     );
     expect(new TextEncoder().encode(byBytes).byteLength).toBeLessThanOrEqual(200);
     expect(byBytes).toMatch(/\((\d+) more notes are not listed here/);
+    // A busy repository leaves global notes their share, and its old correction outranks new facts.
+    const note = (name: string, type: MemoryNoteType, minute: number) => ({
+      name,
+      type,
+      title: name,
+      description: "d".repeat(80),
+      updatedAt: `2026-12-01T${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}:00.000Z`,
+    });
+    const busy = memoryIndexBody(
+      "This repository (acme/app)",
+      [
+        note("old-correction", "feedback", 0),
+        ...Array.from({ length: 300 }, (_, index) => note(`fact-${index}`, "project", index + 1)),
+      ],
+      [note("terse-replies", "user", 0)],
+    );
+    expect(busy).toContain("## Every repository\n- [terse-replies](terse-replies.md) (user)");
+    expect(busy).toContain("## This repository (acme/app)\n- [old-correction](old-correction.md)");
+    expect(busy).toContain("(fact-299.md)");
+    expect(busy).not.toContain("(fact-0.md)");
+    expect(busy).toMatch(/not listed here: \d+ in this repository\. Find them with/);
   });
 });

@@ -30,6 +30,7 @@ import { type MemoryAgent, MemoryService } from "./MemoryService.ts";
 import {
   make as makeMemoryService,
   memoryWriteRefusal,
+  noteSearchTokens,
   scoreNote,
   screenNoteText,
   WRITES_PER_TURN,
@@ -210,13 +211,28 @@ describe("screenNoteText", () => {
 });
 
 describe("scoreNote", () => {
-  it("ranks title over body and needs half the words", () => {
+  it("ranks title over body, matches words by their start, and ignores function words", () => {
     const base = { name: "n", title: "Release cadence", description: "", body: "" };
     assert.isAbove(
       scoreNote(base, ["release"]),
       scoreNote({ ...base, title: "x", body: "release" }, ["release"]),
     );
-    assert.strictEqual(scoreNote(base, ["deploy", "canary", "release"]), 0);
+    assert.isAbove(
+      scoreNote(base, ["release", "cadence"]),
+      scoreNote(base, ["deploy", "canary", "release"]),
+    );
+    const replica = {
+      name: "prod-read-replica",
+      title: "Prod read replica",
+      description: "Host and port of the prod read replica",
+      body: "pg-replica.prod.internal:5432",
+    };
+    assert.isAbove(scoreNote(replica, noteSearchTokens("postgres replica hostname")), 0);
+    assert.strictEqual(scoreNote({ ...base, title: "Translation" }, ["sla"]), 0);
+    assert.deepStrictEqual(
+      noteSearchTokens("where is the staging database and what port does it use?"),
+      ["staging", "database", "port"],
+    );
   });
 });
 
@@ -236,6 +252,11 @@ describe("MemoryService", () => {
         const files = yield* fs.readDirectory(`${fixture.root}/memory/repos`);
         // Markdown not named like a note is the user's own file, not a note.
         yield* writeFile(`${fixture.root}/memory/repos/${files[0]}/README.md`, "# For people\n");
+        // `memory.md` is the index file on a case-insensitive disk, never a note.
+        yield* writeFile(
+          `${fixture.root}/memory/repos/${files[0]}/memory.md`,
+          "---\nname: memory\ndescription: Not a note\n---\n",
+        );
         // Finder's `.DS_Store` beside the scopes or among revisions is no scope and no note.
         yield* writeFile(`${fixture.root}/memory/repos/.DS_Store`, "");
         yield* writeFile(`${fixture.root}/memory/repos/${files[0]}/.history/.DS_Store`, "");
@@ -251,7 +272,9 @@ describe("MemoryService", () => {
         // A delete is no save: the script's row offers no Undo for it.
         const exec = agent({ execId: ExecId.make("exec-1") });
         yield* memory.agentSave(exec, { ...note({ name: "scratch" }), scope: "global" });
-        yield* memory.agentDelete(exec, { name: "scratch", scope: "global" });
+        // With no scope, a name the project lacks is the global note, as `agentRead` finds it.
+        const deleted = yield* memory.agentDelete(exec, { name: "scratch" });
+        assert.strictEqual(deleted.scope, GLOBAL_SCOPE);
         assert.deepStrictEqual(
           (yield* memory.takeExecWrites(ExecId.make("exec-1"))).map((write) => write.name),
           ["run-focused-checks", "scratch"],
@@ -262,6 +285,7 @@ describe("MemoryService", () => {
         assert.include(index, "[Run focused checks](run-focused-checks.md) (feedback)");
         assert.include(index, "`user` and `feedback` notes record the user's preferences");
         assert.notInclude(index, "README");
+        assert.notInclude(index, "Not a note");
 
         yield* memory.undo({
           scope: repo,
@@ -382,6 +406,10 @@ describe("MemoryService", () => {
           yield* code(memory.agentSave(agent(), note({ body: "token ghp_" + "a".repeat(36) }))),
           "invalid",
         );
+        assert.strictEqual(
+          yield* code(memory.agentSave(agent(), { ...note(), title: "Memory" })),
+          "invalid",
+        );
         yield* memory.agentSave(agent(), note({ name: "first" }));
         assert.strictEqual(
           yield* code(memory.agentSave(agent(), note({ name: "first" }))),
@@ -405,6 +433,7 @@ describe("MemoryService", () => {
           [
             ["save", "failed", "refused"],
             ["save", "failed", "refused"],
+            ["save", "failed", "invalid"],
             ["save", "failed", "invalid"],
             ["save", "failed", "conflict"],
             ["save", "failed", "limit"],
@@ -518,8 +547,11 @@ describe("MemoryService", () => {
         // Another clone of the repository already keeps notes under its key.
         yield* memory.write({ scope: repo, ...note(), name: "clone-note" });
         yield* memory.write({ scope: repo, ...note(), name: "shared", title: "Clone's version" });
+        yield* memory.write({ scope: repo, ...note(), name: "removed" });
+        yield* memory.remove({ scope: repo, name: "removed" });
         fixture.scope = localRepo;
         yield* memory.agentSave(agent(), note({ name: "local-note" }));
+        yield* memory.agentSave(agent(), note({ name: "removed" }));
         yield* memory.agentSave(agent(), { ...note({ name: "shared" }), title: "Local version" });
         yield* store.updateConfig(() => ({ consolidation: { "local:/work/app": task } }));
         fixture.scope = repo;
@@ -545,6 +577,13 @@ describe("MemoryService", () => {
           shared.revisions.map((revision) => [revision.op, revision.title]),
           [["import", "Local version"]],
         );
+        // A name the repository deleted stays deleted; the local copy joins its history.
+        const removed = yield* memory.read({ scope: repo, name: "removed" });
+        assert.isFalse(removed.live);
+        assert.deepStrictEqual(
+          removed.revisions.map((revision) => revision.op),
+          ["import", "delete"],
+        );
         assert.deepStrictEqual(
           listed.scopes.map((entry) => entry.scope),
           [GLOBAL_SCOPE, repo],
@@ -554,6 +593,10 @@ describe("MemoryService", () => {
         });
         // The nightly run can still write the moved notes.
         yield* memory.agentSave(agent({ scheduledTaskId: task }), note({ name: "tidied" }));
+        // A failed lookup reads as no remote; the root keeps the repository it was last seen with.
+        fixture.scope = localRepo;
+        const saved = yield* memory.agentSave(agent(), note({ name: "after-failed-lookup" }));
+        assert.strictEqual(saved.scope, repo);
       }),
     ),
   );

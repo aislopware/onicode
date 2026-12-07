@@ -297,6 +297,7 @@ import {
 } from "@onicode/provider-core/server/failure";
 import { turnScopedSelectionTransition } from "@onicode/provider-core/server/selectionTransition";
 import { providerMessageTextWithAttachmentPaths } from "@onicode/provider-core/server/attachmentPrompt";
+import { appContextToSend } from "@onicode/provider-core/server/appContextPrefix";
 import { renderExternalContextBlocks } from "@onicode/provider-core/server/externalContext";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import {
@@ -3800,6 +3801,8 @@ const unseenClaudeAppContext = (
   return appContext.filter((entry) => seen?.get(entry.key) !== digests.get(entry.key));
 };
 
+const CLAUDE_APP_CONTEXT_TEXTS_MAX = 128;
+
 // MCP app notes are app-written, so they go as quoted user input like Codex's untrusted context.
 // A slash command runs only when it opens a plain-text prompt; its note waits for the next turn.
 // Returns `message` itself when it adds nothing.
@@ -7158,6 +7161,34 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         // Digests of MCP app notes already in each native session's history, by key. Cleared when it
         // compacts; persisted in native metadata so a restarted server does not resend them.
         const deliveredAppContext = new Map<string, ReadonlyMap<string, string>>();
+        // Texts of line-delta notes by digest, so a change goes as the lines that differ from the
+        // copy the session holds; a digest with no text here (after a restart) sends it whole.
+        const appContextTexts = new Map<string, string>();
+        const remember = (digest: string, text: string) => {
+          appContextTexts.delete(digest);
+          appContextTexts.set(digest, text);
+          if (appContextTexts.size > CLAUDE_APP_CONTEXT_TEXTS_MAX) {
+            const oldest = appContextTexts.keys().next().value;
+            if (oldest !== undefined) appContextTexts.delete(oldest);
+          }
+        };
+        // What the prompt carries for `unseenClaudeAppContext`'s notes; the ledger records them whole.
+        const appContextToOffer = (
+          unsent: ClaudeAppContext,
+          seen: ReadonlyMap<string, string> | undefined,
+        ): ClaudeAppContext => {
+          const digests = claudeAppContextDigests(unsent);
+          return unsent.flatMap((entry) => {
+            const digest = digests.get(entry.key);
+            if (entry.lineDelta !== true || digest === undefined) return [entry];
+            const seenDigest = seen?.get(entry.key);
+            const lastSent = seenDigest === undefined ? undefined : appContextTexts.get(seenDigest);
+            if (seenDigest !== undefined && lastSent !== undefined) remember(seenDigest, lastSent);
+            remember(digest, entry.text);
+            const send = appContextToSend(entry, lastSent);
+            return send === undefined ? [] : [send];
+          });
+        };
         // The latest turn's instructions block; a native subagent or a compaction later reads it.
         let standingUserInstructions: string | undefined;
         // The history lost the notes pending steers sent, so a drop has none to take back.
@@ -16232,10 +16263,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               turnInput.message.text,
               compileClaudeModelSelection(turnInput.modelSelection, modelCatalog).promptEffort,
             );
+            const seenAppContext = deliveredAppContext.get(nativeThreadId);
             const unsentAppContext = unseenClaudeAppContext(
               turnInput.appContext ?? [],
-              deliveredAppContext.get(nativeThreadId),
+              seenAppContext,
             );
+            const offeredAppContext = appContextToOffer(unsentAppContext, seenAppContext);
             let appContextSent = false;
             const userMessage =
               promptUuid === null
@@ -16269,7 +16302,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       Effect.map((message) => {
                         const withContext = withClaudeAppContext(
                           message,
-                          unsentAppContext,
+                          offeredAppContext,
                           pdfReservation,
                         );
                         appContextSent = withContext !== message;
@@ -16882,7 +16915,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             );
             const userMessage = withClaudeAppContext(
               steerMessage,
-              unsentAppContext,
+              appContextToOffer(unsentAppContext, seenAppContext),
               pdfReservation,
             );
             // `offer` may call this twice; a second call must not restore notes compaction cleared.

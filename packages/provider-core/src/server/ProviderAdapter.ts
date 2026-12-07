@@ -627,6 +627,8 @@ export interface ProviderAdapterV2TurnInput {
     readonly text: string;
     /** ISO time the note was last set, so a resent note reads as earlier state, not news. */
     readonly updatedAt?: string;
+    /** A change goes as the lines that differ from the copy the thread holds (`appContextToSend`). */
+    readonly lineDelta?: true;
   }>;
 }
 

@@ -1,28 +1,117 @@
-import { renderExternalContextBlocks } from "./externalContext.ts";
+import { type ExternalContextEntry, renderExternalContextBlocks } from "./externalContext.ts";
 import type { ProviderAdapterV2TurnInput } from "./ProviderAdapter.ts";
 
 type AppContext = ProviderAdapterV2TurnInput["appContext"];
+type AppContextEntry = NonNullable<AppContext>[number];
 
 const MAX_THREADS = 512;
 
+export const APP_CONTEXT_DELTA_HEADER =
+  'Update to the index sent earlier in this conversation: apply these changes to it, the rest still stands. "+" lines are new or replace the line with the same link in their section; "-" lines are no longer listed.';
+
+interface IndexLine {
+  readonly heading: string;
+  readonly line: string;
+}
+
+const indexLines = (text: string): ReadonlyArray<IndexLine> => {
+  const lines: Array<IndexLine> = [];
+  let heading = "";
+  for (const line of text.split("\n")) {
+    if (line.trim() === "") continue;
+    if (line.startsWith("#")) heading = line;
+    else lines.push({ heading, line });
+  }
+  return lines;
+};
+
+const lineId = ({ heading, line }: IndexLine) => `${heading}\n${line}`;
+
+const linkId = ({ heading, line }: IndexLine) => {
+  const link = /\]\(([^)\s]+)\)/.exec(line)?.[1];
+  return link === undefined ? undefined : `${heading}\n${link}`;
+};
+
+const missingFrom = (lines: ReadonlyArray<IndexLine>, other: ReadonlyArray<IndexLine>) => {
+  const counts = new Map<string, number>();
+  for (const line of other) counts.set(lineId(line), (counts.get(lineId(line)) ?? 0) + 1);
+  return lines.filter((line) => {
+    const count = counts.get(lineId(line)) ?? 0;
+    if (count > 0) counts.set(lineId(line), count - 1);
+    return count === 0;
+  });
+};
+
+/** The lines that changed, each section's under its heading; empty when only order or blank lines did. */
+const lineDelta = (previous: string, next: string): string => {
+  const before = indexLines(previous);
+  const after = indexLines(next);
+  const added = missingFrom(after, before);
+  const replaced = new Set(added.map(linkId));
+  const removed = missingFrom(before, after).filter((line) => {
+    const link = linkId(line);
+    return link === undefined || !replaced.has(link);
+  });
+  if (added.length === 0 && removed.length === 0) return "";
+  // Lines above any heading first, so none reads as part of a section.
+  const sections = new Map<string, Array<string>>([["", []]]);
+  for (const [sign, lines] of [
+    ["-", removed],
+    ["+", added],
+  ] as const) {
+    for (const { heading, line } of lines) {
+      const section = sections.get(heading) ?? [];
+      section.push(`${sign}${line}`);
+      sections.set(heading, section);
+    }
+  }
+  return [
+    APP_CONTEXT_DELTA_HEADER,
+    ...[...sections].flatMap(([heading, lines]) =>
+      lines.length === 0 ? [] : heading === "" ? lines : [heading, ...lines],
+    ),
+  ].join("\n");
+};
+
+/**
+ * The entry as a thread whose last copy of its key is `lastSent` should get it: nothing when it
+ * holds this text, the changed lines when the entry opts in and they are at most half its size,
+ * otherwise the whole text. Record `entry.text` as the thread's copy once the provider takes it.
+ */
+export const appContextToSend = (
+  entry: AppContextEntry,
+  lastSent: string | undefined,
+): ExternalContextEntry | undefined => {
+  if (lastSent === entry.text) return undefined;
+  if (entry.lineDelta !== true || lastSent === undefined) return entry;
+  const delta = lineDelta(lastSent, entry.text);
+  if (delta === "") return undefined;
+  return delta.length * 2 <= entry.text.length ? { ...entry, text: delta } : entry;
+};
+
 /**
  * App notes for providers that take no keyed context: each native thread gets a note's text once,
- * and again when it changes, at the start of its next prompt. `commit` records the notes as seen
- * once the provider accepted that prompt.
+ * and again when it changes (only the changed lines for notes that opt in), at the start of its next
+ * prompt. `commit` records the notes as seen once the provider accepted that prompt.
  */
 export const makeAppContextPrefix = () => {
   const sent = new Map<string, Map<string, string>>();
   return {
     take: (nativeThreadId: string, appContext: AppContext) => {
       const seen = sent.get(nativeThreadId);
-      const unsent = (appContext ?? []).filter((entry) => seen?.get(entry.key) !== entry.text);
+      const unsent = (appContext ?? []).flatMap((entry) => {
+        const send = appContextToSend(entry, seen?.get(entry.key));
+        return send === undefined ? [] : [{ entry, send }];
+      });
       return {
         prefix:
-          unsent.length === 0 ? "" : `${renderExternalContextBlocks(unsent).join("\n\n")}\n\n`,
+          unsent.length === 0
+            ? ""
+            : `${renderExternalContextBlocks(unsent.map(({ send }) => send)).join("\n\n")}\n\n`,
         commit: () => {
           if (unsent.length === 0) return;
           const next = new Map(seen);
-          for (const entry of unsent) next.set(entry.key, entry.text);
+          for (const { entry } of unsent) next.set(entry.key, entry.text);
           sent.delete(nativeThreadId);
           sent.set(nativeThreadId, next);
           if (sent.size > MAX_THREADS) {

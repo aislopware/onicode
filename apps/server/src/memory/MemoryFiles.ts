@@ -142,6 +142,10 @@ export const parseRevisionMeta = (
 export interface IndexSection {
   readonly heading: string;
   readonly lines: ReadonlyArray<string>;
+  /** Share of both limits this section keeps before later sections fill what is left. */
+  readonly floor?: number;
+  /** How the closing line names this section's notes when some are cut. */
+  readonly label?: string;
 }
 
 /** One `MEMORY.md` line, shaped like Claude Code's own index lines. */
@@ -149,6 +153,12 @@ export const indexLine = (
   note: Pick<MemoryNote, "name" | "title" | "type" | "description">,
 ): string =>
   `- [${singleLine(note.title).replaceAll("]", ")")}](${note.name}.md) (${note.type}): ${singleLine(note.description)}`;
+
+/** A name as an agent may copy it from the index link (`name.md`), back to the note's name. */
+export const bareNoteName = (name: string) => name.trim().replace(/\.md$/i, "");
+
+/** `memory.md` is the index file itself on a case-insensitive disk, so no note may take it. */
+export const isReservedNoteName = (name: string) => name.toLowerCase() === "memory";
 
 /** Newest first, so a cut keeps what changed last. */
 export const byNewest = <T extends Pick<MemoryNote, "updatedAt" | "createdAt" | "name">>(
@@ -160,9 +170,17 @@ export const byNewest = <T extends Pick<MemoryNote, "updatedAt" | "createdAt" | 
   return order !== 0 ? order : left.name.localeCompare(right.name);
 };
 
+const isPreference = (type: string) => type === "user" || type === "feedback";
+
+/** Preferences before facts, newest first within each: a cut drops facts first. */
+const byIndexValue = <T extends Pick<MemoryNote, "type" | "updatedAt" | "createdAt" | "name">>(
+  left: T,
+  right: T,
+) => Number(isPreference(right.type)) - Number(isPreference(left.type)) || byNewest(left, right);
+
 /**
- * Sections cut to fit Claude's index limits together: whole lines only, earlier sections first,
- * and a closing line naming how many notes were left out.
+ * Sections cut to fit Claude's index limits together: whole lines only, each section's `floor`
+ * kept first, then earlier sections first, and a closing line naming what was left out.
  */
 export const fitIndex = (
   sections: ReadonlyArray<IndexSection>,
@@ -172,37 +190,94 @@ export const fitIndex = (
   },
 ): string => {
   const encoder = new TextEncoder();
-  const reserve = 120;
+  const size = (text: string) => encoder.encode(text).byteLength + 1;
+  const reserve = 160;
   let bytes = 0;
   let lines = 0;
-  let omitted = 0;
-  const out: Array<string> = [];
-  for (const section of sections) {
-    if (section.lines.length === 0) continue;
-    const heading = `\n## ${section.heading}`;
-    const headingBytes = encoder.encode(heading).byteLength + 1;
-    if (bytes + headingBytes + reserve > limits.maxBytes || lines + 2 > limits.maxLines) {
-      omitted += section.lines.length;
-      continue;
-    }
-    out.push(heading);
-    bytes += headingBytes;
-    lines += 2;
-    for (const line of section.lines) {
-      const lineBytes = encoder.encode(line).byteLength + 1;
-      if (bytes + lineBytes + reserve > limits.maxBytes || lines + 2 > limits.maxLines) {
-        omitted += 1;
+  const kept = sections.map(() => new Set<number>());
+  const used = sections.map(() => ({ bytes: 0, lines: 0 }));
+  const fill = (index: number, cap: { readonly bytes: number; readonly lines: number }) => {
+    const section = sections[index]!;
+    const chosen = kept[index]!;
+    const own = used[index]!;
+    for (const [at, line] of section.lines.entries()) {
+      if (chosen.has(at)) continue;
+      const first = chosen.size === 0;
+      const cost = size(line) + (first ? size(`\n## ${section.heading}`) : 0);
+      const costLines = first ? 3 : 1;
+      if (bytes + cost + reserve > limits.maxBytes || lines + costLines + 1 > limits.maxLines) {
         continue;
       }
-      out.push(line);
-      bytes += lineBytes;
-      lines += 1;
+      if (own.bytes + cost > cap.bytes || own.lines + costLines > cap.lines) continue;
+      chosen.add(at);
+      bytes += cost;
+      lines += costLines;
+      own.bytes += cost;
+      own.lines += costLines;
+    }
+  };
+  for (const [index, section] of sections.entries()) {
+    if (section.floor !== undefined && section.floor > 0) {
+      fill(index, {
+        bytes: limits.maxBytes * section.floor,
+        lines: limits.maxLines * section.floor,
+      });
+    }
+  }
+  for (const index of sections.keys()) {
+    fill(index, { bytes: Number.POSITIVE_INFINITY, lines: Number.POSITIVE_INFINITY });
+  }
+  const out: Array<string> = [];
+  const cut: Array<string> = [];
+  let omitted = 0;
+  for (const [index, section] of sections.entries()) {
+    const chosen = kept[index]!;
+    if (chosen.size > 0) {
+      out.push(`\n## ${section.heading}`);
+      for (const [at, line] of section.lines.entries()) {
+        if (chosen.has(at)) out.push(line);
+      }
+    }
+    const left = section.lines.length - chosen.size;
+    if (left > 0) {
+      omitted += left;
+      cut.push(`${left} ${section.label ?? `in ${section.heading}`}`);
     }
   }
   if (omitted > 0) {
+    const where = sections.length > 1 ? `: ${cut.join(", ")}. Find` : "; find";
     out.push(
-      `\n(${omitted} more ${omitted === 1 ? "note is" : "notes are"} not listed here; find them with \`oni.memory.search\`.)`,
+      `\n(${omitted} more ${omitted === 1 ? "note is" : "notes are"} not listed here${where} them with \`oni.memory.search\`.)`,
     );
   }
   return out.join("\n").trim();
 };
+
+/**
+ * The index body a turn in a repository carries. Global notes keep a quarter of the budget, so a
+ * busy repository cannot push the user's own preferences out of every turn.
+ */
+export const memoryIndexBody = <
+  T extends Pick<MemoryNote, "name" | "title" | "type" | "description" | "updatedAt" | "createdAt">,
+>(
+  repoHeading: string,
+  repoNotes: ReadonlyArray<T>,
+  globalNotes: ReadonlyArray<T>,
+  limits?: { readonly maxBytes: number; readonly maxLines: number },
+): string =>
+  fitIndex(
+    [
+      {
+        heading: repoHeading,
+        lines: repoNotes.toSorted(byIndexValue).map(indexLine),
+        label: "in this repository",
+      },
+      {
+        heading: "Every repository",
+        lines: globalNotes.toSorted(byIndexValue).map(indexLine),
+        floor: 0.25,
+        label: "global",
+      },
+    ],
+    limits,
+  );

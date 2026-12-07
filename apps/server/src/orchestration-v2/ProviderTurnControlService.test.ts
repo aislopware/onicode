@@ -508,7 +508,11 @@ it.effect("steers a running turn with its sender and the thread's MCP app model 
         text: "Pressed: blue",
         updatedAt: "2026-11-23T14:02:17.000Z",
       },
-      { key: "onicode_memory", text: "Memory index of project:steer-app-context" },
+      {
+        key: "onicode_memory",
+        text: "Memory index of project:steer-app-context",
+        lineDelta: true,
+      },
     ]);
   }),
 );

@@ -13,10 +13,11 @@ export const MEMORY_INDEX_HEADER = [
 /** What a consolidation run is told. It edits one note at a time through the memory ops. */
 export const MEMORY_CONSOLIDATION_PROMPT = [
   "Consolidate this repository's Onicode memory. Change memory only through the `oni.memory.*` ops in `run_code` (`oni.memory.search`, `oni.memory.read`, `oni.memory.update`, `oni.memory.delete`, `oni.memory.save`), and check the repository read-only; change no other files.",
-  "1. Read the index you were given and the notes it lists.",
+  'Only the notes under "This repository" are yours to change. Leave the "Every repository" notes as they are: they are the user\'s, and this run cannot change them.',
+  "1. Read the index you were given and this repository's notes it lists.",
   "2. Merge duplicates into one note and delete the rest. Rewrite notes that contradict each other so the newer fact wins, citing what you checked.",
   "3. For each `project` or `reference` note, check what it names (files, commands, flags, settings) still exists and still behaves as written. Fix or delete the note when it does not.",
-  "4. Search the last week's threads with `oni.memory.search` for corrections the user gave more than once that no note holds, and save them as `feedback` notes.",
+  "4. List this project's threads with `oni.threads.list` (newest first) until they are older than a week, and read the ones where the user steered the work with `oni.threads.read`. Save each correction the user gave more than once that no note holds as a `feedback` note.",
   "5. Never delete a `user` or `feedback` note unless another note now says the same thing.",
   "End with a short list of what you changed and why.",
 ].join("\n");

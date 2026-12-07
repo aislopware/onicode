@@ -132,7 +132,12 @@ export const layer = McpToolAccess.toLayer(MemoryToolkit, {
         input.threads === false
           ? []
           : yield* search
-              .recall({ query: input.query, projectIds: found.projectIds, limit })
+              .recall({
+                query: input.query,
+                projectIds: found.projectIds,
+                limit,
+                callerThreadId: scope.thread?.threadId,
+              })
               .pipe(Effect.mapError(unavailable));
       return {
         notes: found.notes.map(noteFields),

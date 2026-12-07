@@ -19,8 +19,10 @@ Each note has a title, a one-line description, a body, and a kind: **About you**
 
 At the start of each turn, the agent gets an index of the notes for its project: one line per
 note with its title and description. It reads a full note when the line looks relevant. When a note
-changes, the next turn gets the new index. Agents can also search memory together with your
-earlier threads, including the latest messages of archived threads and subagent threads.
+changes, the next turn gets the lines that changed. When there are more notes than the index holds,
+your preferences and corrections and the notes for all projects are listed first; the rest stay
+reachable through search. Agents can search memory together with your earlier threads, including
+the latest messages of archived threads and subagent threads, by keywords or by a plain question.
 
 ## Your provider's own memory
 

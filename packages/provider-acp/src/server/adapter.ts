@@ -179,6 +179,7 @@ import {
   makeSubagentConversationArtifacts,
   subagentThreadTitle,
 } from "@onicode/provider-core/server/subagentProjection";
+import { appContextToSend } from "@onicode/provider-core/server/appContextPrefix";
 import { renderExternalContextBlocks } from "@onicode/provider-core/server/externalContext";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 
@@ -212,7 +213,17 @@ function unsentAcpAppContext(
   isNativeSlashCommand: boolean,
 ): ReadonlyArray<AcpAppContextEntry> {
   if (isNativeSlashCommand || appContext === undefined || appContext.length === 0) return [];
-  return appContext.filter((entry) => seen?.get(entry.key) !== entry.text);
+  return appContext.filter((entry) => appContextToSend(entry, seen?.get(entry.key)) !== undefined);
+}
+
+/** The fenced blocks for `unsentAcpAppContext`'s entries, each whole or as its changed lines. */
+function renderAcpAppContext(
+  entries: ReadonlyArray<AcpAppContextEntry>,
+  seen: ReadonlyMap<string, string> | undefined,
+): ReadonlyArray<string> {
+  return renderExternalContextBlocks(
+    entries.map((entry) => appContextToSend(entry, seen?.get(entry.key)) ?? entry),
+  );
 }
 
 function mergeAcpAppContext(
@@ -11903,7 +11914,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
           if (appContextEntries.length > 0) {
             prompt.unshift(
-              ...renderExternalContextBlocks(appContextEntries).map((block) => ({
+              ...renderAcpAppContext(appContextEntries, deliveredContext).map((block) => ({
                 type: "text" as const,
                 text: block,
               })),
@@ -12959,7 +12970,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     context.appContextOffered = appContextOffered;
                   }
                   const steerPrompt: Array<EffectAcpSchema.ContentBlock> = [
-                    ...renderExternalContextBlocks(appContextEntries).map((block) => ({
+                    ...renderAcpAppContext(appContextEntries, seenAppContext).map((block) => ({
                       type: "text" as const,
                       text: block,
                     })),
@@ -13558,7 +13569,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 seenAppContext,
                 isNativeSlashCommand,
               );
-              const fencedContext = renderExternalContextBlocks(appContextEntries).join("\n");
+              const fencedContext = renderAcpAppContext(appContextEntries, seenAppContext).join(
+                "\n",
+              );
               const steerText =
                 appContextEntries.length === 0
                   ? text

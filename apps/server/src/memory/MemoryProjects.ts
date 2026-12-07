@@ -25,6 +25,8 @@ export interface ProjectMemoryScope {
   readonly workspaceRoot: string;
   /** The `local:` scope the project used before its repository had a remote. */
   readonly localScope: MemoryScopeId;
+  /** The folder is missing, so whether its repository has a remote cannot be told. */
+  readonly unresolved?: boolean;
 }
 
 export class MemoryProjects extends Context.Service<
@@ -64,6 +66,12 @@ export const layer = Layer.effect(
       const root = yield* realPath(project.workspaceRoot);
       const localScope = repoScope(`local:${root}`);
       const identity = yield* enrichment.readRepositoryIdentity(project.workspaceRoot);
+      const unresolved =
+        identity === null &&
+        !(yield* fs.stat(project.workspaceRoot).pipe(
+          Effect.map((info) => info.type === "Directory"),
+          Effect.orElseSucceed(() => false),
+        ));
       return {
         projectId: project.id,
         scope: identity === null ? localScope : repoScope(repositoryGroupingKeyOf(identity)),
@@ -73,6 +81,7 @@ export const layer = Layer.effect(
             : (repositoryGroupingDisplayNameOf(identity) ?? project.title),
         workspaceRoot: project.workspaceRoot,
         localScope,
+        ...(unresolved ? { unresolved } : {}),
       } satisfies ProjectMemoryScope;
     });
 

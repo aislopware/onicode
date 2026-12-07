@@ -96,6 +96,7 @@ import * as PortScanner from "../../preview/PortScanner.ts";
 import { attachmentRelativePath } from "../../attachmentStore.ts";
 import { WorkflowAgentTranscriptReadObserver } from "../workflowAgentTranscript.ts";
 import * as ServerConfig from "../../config.ts";
+import { APP_CONTEXT_DELTA_HEADER } from "@onicode/provider-core/server/appContextPrefix";
 import * as McpProviderSession from "@onicode/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import { PreviewControlsToolkit } from "../../mcp/toolkits/previewControls/tools.ts";
@@ -9556,7 +9557,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             Effect.as(true),
           ),
       });
-      type Note = { readonly key: string; readonly text: string };
+      type Note = { readonly key: string; readonly text: string; readonly lineDelta?: true };
       const noteSetAt = "2026-11-23T14:02:17.000Z";
       const runTurn = Effect.fnUntraced(function* (
         ordinal: number,
@@ -9672,6 +9673,54 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       yield* finishTurn(2);
       assert.notInclude(yield* runTurn(3, "Created Jira issue PROJ-44"), "PROJ-44");
       yield* finishTurn(3);
+      // The memory index goes whole once, then as the lines that changed since Claude's copy. A
+      // dropped steer's delta is not marked seen; after a compaction the index goes whole again.
+      const memoryIndex = (revised = false): ReadonlyArray<Note> => [
+        {
+          key: "onicode_memory",
+          lineDelta: true,
+          text: [
+            "Onicode's memory.",
+            "## This repository",
+            ...Array.from({ length: 30 }, (_, n) =>
+              n === 3 && revised
+                ? "- [Note 3](note-3.md) (project): fact 3, revised"
+                : `- [Note ${n}](note-${n}.md) (project): fact ${n}`,
+            ),
+          ].join("\n"),
+        },
+      ];
+      const revisedLine = "+- [Note 3](note-3.md) (project): fact 3, revised";
+      assert.include(yield* runTurn(200, "Created Jira issue PROJ-44", memoryIndex()), "fact 29");
+      yield* finishTurn(200);
+      assert.notInclude(
+        yield* runTurn(201, "Created Jira issue PROJ-44", memoryIndex()),
+        "Onicode's memory",
+      );
+      const deltaSteer = harness.offeredMessages.length;
+      const delta = yield* steer(201, "Created Jira issue PROJ-44", memoryIndex(true));
+      assert.include(delta, `${APP_CONTEXT_DELTA_HEADER}\n## This repository\n${revisedLine}<`);
+      assert.notInclude(delta, "fact 29");
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
+          type: "command_lifecycle",
+          command_uuid: harness.promptUuid(deltaSteer),
+          state: "cancelled",
+          uuid: "00000000-0000-4000-8000-000000097001",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+      );
+      yield* finishTurn(201);
+      const resentDelta = yield* runTurn(202, "Created Jira issue PROJ-44", memoryIndex(true));
+      assert.include(resentDelta, revisedLine);
+      assert.notInclude(resentDelta, "fact 29");
+      yield* compact("00000000-0000-4000-8000-000000097002");
+      yield* finishTurn(202);
+      assert.include(
+        yield* runTurn(203, "Created Jira issue PROJ-44", memoryIndex(true)),
+        "fact 29",
+      );
+      yield* finishTurn(203);
       assert.include(yield* runTurn(4, "Created Jira issue PROJ-43"), "PROJ-43");
       yield* compact("00000000-0000-4000-8000-000000038284");
       yield* finishTurn(4);

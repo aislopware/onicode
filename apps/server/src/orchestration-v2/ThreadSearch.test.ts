@@ -518,6 +518,108 @@ it.layer(layerTest)("ThreadSearch", (it) => {
     }),
   );
 
+  it.effect(
+    "recalls the old answer to a question that recent threads share common words with",
+    () =>
+      Effect.gen(function* () {
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const search = yield* ThreadSearch.ThreadSearch;
+        const project = ProjectId.make("project:recall-question");
+        yield* createProject(project);
+        const answer = ThreadId.make("thread:recall-answer");
+        const asking = ThreadId.make("thread:recall-asking");
+        const askingChild = ThreadId.make("thread:recall-asking-child");
+        const question =
+          "What did we decide about the retry policy for outgoing Brightbank webhook deliveries?";
+        yield* Effect.forEach(
+          [
+            thread(answer, project),
+            message(
+              answer,
+              "recall-answer",
+              "assistant",
+              "Brightbank webhook deliveries retry 5 times with exponential backoff, decided with Minh.",
+              { minute: 1 },
+            ),
+            ...Array.from({ length: 40 }, (_, index) => {
+              const chatter = ThreadId.make(`thread:recall-chatter-${index}`);
+              return [
+                thread(chatter, project),
+                message(
+                  chatter,
+                  `recall-chatter-${index}`,
+                  "user",
+                  "What did we decide about the release notes for the dashboard?",
+                  { minute: 10 + index },
+                ),
+              ];
+            }).flat(),
+            thread(asking, project),
+            message(asking, "recall-asking", "user", question, { minute: 55 }),
+            thread(askingChild, project, { subagentOf: asking }),
+            message(askingChild, "recall-asking-child", "user", `Find out: ${question}`, {
+              minute: 56,
+            }),
+          ],
+          projections.apply,
+          { discard: true },
+        );
+        const recalled = (callerThreadId?: ThreadId) =>
+          search
+            .recall({ query: question, projectIds: [project], limit: 5, callerThreadId })
+            .pipe(Effect.map((hits) => hits.map((hit) => hit.threadId)));
+        assert.deepEqual(yield* recalled(), [askingChild, asking, answer]);
+        // The asking thread and its subagent restate the question; they are not past answers.
+        assert.deepEqual(yield* recalled(asking), [answer]);
+      }),
+  );
+
+  it.effect("recalls an archived thread past a chatty subagent, webhook tokens withheld", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const sql = yield* SqlClient.SqlClient;
+      const project = ProjectId.make("project:recall-hidden");
+      yield* createProject(project);
+      const parent = ThreadId.make("thread:recall-hidden-parent");
+      const chatty = ThreadId.make("thread:recall-chatty");
+      const archived = ThreadId.make("thread:recall-payouts");
+      yield* Effect.forEach(
+        [
+          thread(parent, project),
+          thread(chatty, project, { subagentOf: parent }),
+          thread(archived, project, { archivedAt: at(5) }),
+          message(
+            archived,
+            "recall-payouts",
+            "assistant",
+            `Duplicate payouts came from the retry worker: https://oni.example/api/hooks/task-1/${"a".repeat(43)}`,
+          ),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+      yield* sql`
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 45)
+        INSERT INTO orchestration_v2_projection_messages
+          (message_id, thread_id, role, streaming, created_at, updated_at, payload_json)
+        SELECT 'recall-chatty-' || i, ${chatty}, 'assistant', 0,
+          ${DateTime.formatIso(at(9))}, ${DateTime.formatIso(at(9))},
+          json_object('text', 'Checked payouts batch ' || i)
+        FROM n
+      `;
+      const hits = yield* search.recall({ query: "payouts", projectIds: [project], limit: 10 });
+      assert.deepEqual(
+        hits.map((hit) => hit.threadId),
+        [chatty, archived],
+      );
+      assert.equal(
+        hits[1]?.snippet,
+        "Duplicate payouts came from the retry worker: https://oni.example/api/hooks/task-1/[withheld]",
+      );
+    }),
+  );
+
   it.effect("matches the readable text of quotes and their comments", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;

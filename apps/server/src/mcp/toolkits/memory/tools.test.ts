@@ -4,10 +4,17 @@ import * as Schema from "effect/Schema";
 
 import { MemoryToolkit } from "./tools.ts";
 
-const { oni_memory_read: read, oni_memory_save: save } = MemoryToolkit.tools;
+const {
+  oni_memory_read: read,
+  oni_memory_save: save,
+  oni_memory_update: update,
+  oni_memory_delete: remove,
+} = MemoryToolkit.tools;
 const decodeReadResult = Schema.decodeUnknownExit(read.successSchema);
 const decodeReadInput = Schema.decodeUnknownExit(read.parametersSchema);
 const decodeSaveResult = Schema.decodeUnknownExit(save.successSchema);
+const decodeUpdateInput = Schema.decodeUnknownExit(update.parametersSchema);
+const decodeDeleteInput = Schema.decodeUnknownExit(remove.parametersSchema);
 
 it("a note's scope in a memory result is one the memory inputs take back", () => {
   const note = {
@@ -27,4 +34,14 @@ it("a note's scope in a memory result is one the memory inputs take back", () =>
   }
   const saved = { scope: "repo:github.com/acme/app", name: "db-tests", created: true };
   assert.isTrue(Exit.isFailure(decodeSaveResult(saved)));
+});
+
+it("a name copied from the index link (`name.md`) reaches the note as its bare name", () => {
+  const names = decodeReadInput({ names: ["checks.md", "ci"] });
+  assert.deepStrictEqual(Exit.isSuccess(names) ? names.value.names : undefined, ["checks", "ci"]);
+  const updated = decodeUpdateInput({ name: "checks.md" });
+  assert.strictEqual(Exit.isSuccess(updated) ? updated.value.name : undefined, "checks");
+  const deleted = decodeDeleteInput({ name: "checks.md" });
+  assert.strictEqual(Exit.isSuccess(deleted) ? deleted.value.name : undefined, "checks");
+  assert.isTrue(Exit.isFailure(decodeReadInput({ names: ["Not A Name.md"] })));
 });

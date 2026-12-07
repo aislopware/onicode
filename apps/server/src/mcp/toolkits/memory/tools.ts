@@ -9,11 +9,13 @@ import {
   ThreadId,
 } from "@onicode/contracts";
 import * as Schema from "effect/Schema";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
+import { bareNoteName } from "../../../memory/MemoryFiles.ts";
 import * as MemoryService from "../../../memory/MemoryService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
@@ -37,6 +39,14 @@ const NoteType = MemoryNoteType.annotate({
   description:
     "`user`: who the user is and how they like to work. `feedback`: a correction or confirmed approach, with why. `project`: a decision, constraint or state of work the code does not show. `reference`: where something lives outside the repository.",
 });
+
+/** A note name as the index links it (`name.md`) or bare; the service sees it bare. */
+const NoteNameInput = Schema.String.pipe(
+  Schema.decodeTo(
+    MemoryNoteName,
+    SchemaTransformation.transform({ decode: bareNoteName, encode: (name) => name }),
+  ),
+);
 
 const Title = Schema.String.check(Schema.isMaxLength(MEMORY_TITLE_MAX_LENGTH));
 const Description = Schema.String.check(Schema.isMaxLength(MEMORY_DESCRIPTION_MAX_LENGTH)).annotate(
@@ -81,7 +91,7 @@ const MemorySaveTool = Tool.make("oni_memory_save", {
         "The note. For `feedback` and `project`, add **Why:** and **How to apply:** lines.",
     }),
     name: Schema.optionalKey(
-      MemoryNoteName.pipe(
+      NoteNameInput.pipe(
         Schema.annotateEncoded({
           description: "kebab-case file name; derived from the title when omitted.",
         }),
@@ -98,9 +108,9 @@ const MemorySaveTool = Tool.make("oni_memory_save", {
 const MemoryUpdateTool = Tool.make("oni_memory_update", {
   ...shared,
   description:
-    "Change a memory note that is wrong, stale or incomplete. Give only the fields that change. The old text stays in its history.",
+    "Change a memory note that is wrong, stale or incomplete. Give only the fields that change, and update `description` too when the change makes it wrong: the index shows only the description. Without `scope`, the project's note is changed before a global one of that name. The old text stays in its history.",
   parameters: Schema.Struct({
-    name: MemoryNoteName,
+    name: NoteNameInput,
     scope: Schema.optionalKey(ScopeChoice),
     type: Schema.optionalKey(NoteType),
     title: Schema.optionalKey(Title),
@@ -116,9 +126,9 @@ const MemoryUpdateTool = Tool.make("oni_memory_update", {
 const MemoryDeleteTool = Tool.make("oni_memory_delete", {
   ...shared,
   description:
-    "Delete a memory note that is wrong or no longer applies. The user can restore it from Settings.",
+    "Delete a memory note that is wrong or no longer applies. Without `scope`, the project's note is deleted before a global one of that name. The user can restore it from Settings.",
   parameters: Schema.Struct({
-    name: MemoryNoteName,
+    name: NoteNameInput,
     scope: Schema.optionalKey(ScopeChoice),
   }),
   success: WriteResult,
@@ -132,7 +142,7 @@ const MemoryReadTool = Tool.make("oni_memory_read", {
   description:
     "Read memory notes in full by the names the index lists (`name.md` without `.md`). Project notes are looked up before global ones unless `scope` says which.",
   parameters: Schema.Struct({
-    names: Schema.Array(MemoryNoteName).check(Schema.isMinLength(1), Schema.isMaxLength(20)),
+    names: Schema.Array(NoteNameInput).check(Schema.isMinLength(1), Schema.isMaxLength(20)),
     scope: Schema.optionalKey(ScopeChoice),
   }),
   success: Schema.Struct({

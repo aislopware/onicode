@@ -364,7 +364,9 @@ it.effect("sends the project's memory index under one key before the other notes
         }),
       ),
     );
-    assert.deepStrictEqual(entries, [{ key: "onicode_memory", text: "the index" }]);
+    assert.deepStrictEqual(entries, [
+      { key: "onicode_memory", text: "the index", lineDelta: true },
+    ]);
     // The turn's provider goes along, so the index's size metric names it.
     assert.deepStrictEqual(indexed, [[ProjectId.make("project-a"), "codex"]]);
   }),
