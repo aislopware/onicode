@@ -1,0 +1,154 @@
+// @effect-diagnostics nodeBuiltinImport:off -- lists blob files to check the store's disk state.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, describe, it } from "@effect/vitest";
+import { ExecId, RunId, ThreadId } from "@onicode/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import * as ServerConfig from "../config.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { cleanupThreadState, make, type RecordedCall } from "./CodeModeStateStore.ts";
+import { fromRecorded } from "./ops/stateOpRuns.ts";
+
+const storeLayer = Layer.mergeAll(
+  SqlitePersistence.layerMemory,
+  ServerConfig.layerTest(process.cwd(), { prefix: "code-mode-call-journal" }),
+).pipe(Layer.provideMerge(NodeServices.layer));
+
+const threadId = ThreadId.make("thread-journal");
+const encoder = new TextEncoder();
+
+/** A result as the interpreter records it: tag 0 and JSON text, or tag 1 and raw bytes. */
+const json = (value: unknown) => new Uint8Array([0, ...encoder.encode(JSON.stringify(value))]);
+
+const call = (seq: number, result?: Uint8Array): RecordedCall => ({
+  seq,
+  op: "oni.threads.read",
+  status: result === undefined ? "not_found" : "ok",
+  result,
+  startedAt: seq,
+  completedAt: seq + 1,
+});
+
+const blobFiles = Effect.gen(function* () {
+  const config = yield* ServerConfig.ServerConfig;
+  const root = NodePath.join(config.stateDir, "code-mode-state", "blobs");
+  return NodeFS.existsSync(root)
+    ? NodeFS.readdirSync(root).flatMap((prefix) =>
+        NodeFS.readdirSync(NodePath.join(root, prefix)).filter((name) => !name.includes(".")),
+      )
+    : [];
+});
+
+describe("CodeModeStateStore call journal", () => {
+  it.effect("records an exec's calls, pages them and reads a result back", () =>
+    Effect.gen(function* () {
+      const store = yield* make();
+      const execId = ExecId.make("exec-1");
+      yield* store.record({
+        threadId,
+        execId,
+        runId: RunId.make("run-1"),
+        calls: [call(1, json({ id: 7 })), call(2), call(3, new Uint8Array([1, 9, 8]))],
+      });
+      const first = yield* store.calls(threadId, execId, { limit: 2 });
+      assert.deepEqual(
+        first.rows.map((row) => [row.seq, row.status, row.recorded]),
+        [
+          [1, "ok", true],
+          [2, "not_found", false],
+        ],
+      );
+      assert.equal(first.nextCursor, 2);
+      const rest = yield* store.calls(threadId, execId, { cursor: 2, limit: 2 });
+      assert.deepEqual(
+        rest.rows.map((row) => row.seq),
+        [3],
+      );
+      assert.equal(rest.nextCursor, undefined);
+      const result = yield* store.callResult(threadId, execId, 1);
+      assert.deepEqual(fromRecorded(result.bytes), { id: 7 });
+      assert.deepEqual(
+        fromRecorded((yield* store.callResult(threadId, execId, 3)).bytes),
+        new Uint8Array([9, 8]),
+      );
+      const notKept = yield* store.callResult(threadId, execId, 2).pipe(Effect.flip);
+      assert.equal(notKept.reason, "not_recorded");
+    }).pipe(Effect.provide(storeLayer)),
+  );
+
+  it.effect("an exec that recorded nothing is not found", () =>
+    Effect.gen(function* () {
+      const store = yield* make();
+      const error = yield* store
+        .calls(threadId, ExecId.make("exec-unknown"), { limit: 10 })
+        .pipe(Effect.flip);
+      assert.equal(error.reason, "exec_not_found");
+    }).pipe(Effect.provide(storeLayer)),
+  );
+
+  it.effect("rollback drops a run's rows and the blobs only it held", () =>
+    Effect.gen(function* () {
+      const store = yield* make();
+      const sql = yield* SqlClient.SqlClient;
+      const shared = json("shared");
+      yield* store.record({
+        threadId,
+        execId: ExecId.make("exec-1"),
+        runId: RunId.make("run-1"),
+        calls: [call(1, shared), call(2, json("only run 1"))],
+      });
+      yield* store.record({
+        threadId,
+        execId: ExecId.make("exec-2"),
+        runId: RunId.make("run-2"),
+        calls: [call(1, shared)],
+      });
+      assert.equal((yield* blobFiles).length, 2);
+      yield* store.rollback(threadId, new Set(["run-1"]));
+      const runs = yield* sql<{ readonly run_id: string }>`
+        SELECT DISTINCT run_id FROM code_mode_calls WHERE thread_id = ${threadId}
+      `;
+      assert.deepEqual(
+        runs.map((row) => row.run_id),
+        ["run-2"],
+      );
+      assert.equal((yield* blobFiles).length, 1);
+      assert.deepEqual(
+        fromRecorded((yield* store.callResult(threadId, ExecId.make("exec-2"), 1)).bytes),
+        "shared",
+      );
+    }).pipe(Effect.provide(storeLayer)),
+  );
+
+  it.effect("cleaning a thread up removes its rows and every blob no other thread holds", () =>
+    Effect.gen(function* () {
+      const store = yield* make();
+      const other = ThreadId.make("thread-other");
+      const shared = json("shared");
+      yield* store.record({
+        threadId,
+        execId: ExecId.make("exec-1"),
+        runId: RunId.make("run-1"),
+        calls: [call(1, shared), call(2, json("mine"))],
+      });
+      yield* store.record({
+        threadId: other,
+        execId: ExecId.make("exec-9"),
+        runId: RunId.make("run-9"),
+        calls: [call(1, shared)],
+      });
+      yield* cleanupThreadState(threadId);
+      const error = yield* store
+        .calls(threadId, ExecId.make("exec-1"), { limit: 10 })
+        .pipe(Effect.flip);
+      assert.equal(error.reason, "exec_not_found");
+      assert.equal((yield* blobFiles).length, 1);
+      assert.equal((yield* store.calls(other, ExecId.make("exec-9"), { limit: 10 })).rows.length, 1);
+    }).pipe(Effect.provide(storeLayer)),
+  );
+});

@@ -127,6 +127,7 @@ describe("V2 preview upgrade", () => {
         [145, "CodeModeServerAllowDigest"],
         [146, "AgentInstructions"],
         [147, "Plugins"],
+        [148, "DropCodeModeBindings"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -297,6 +298,7 @@ describe("V2 preview upgrade", () => {
         [145, "CodeModeServerAllowDigest"],
         [146, "AgentInstructions"],
         [147, "Plugins"],
+        [148, "DropCodeModeBindings"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

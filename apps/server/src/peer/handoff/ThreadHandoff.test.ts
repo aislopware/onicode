@@ -4,7 +4,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
   EnvironmentId,
-  type ExecId,
   linkOriginIsFenced,
   MessageId,
   OrchestratorMcpFailure,
@@ -31,7 +30,6 @@ import { FetchHttpClient } from "effect/http";
 
 import * as AssetSigner from "../../assets/AssetSigner.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
-import { CodeModeStateStore } from "../../codeMode/CodeModeStateStore.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ServerHttp from "../../http.ts";
@@ -380,15 +378,6 @@ const makeLaptop = (
       ),
       Layer.provide(Layer.succeedContext(linking)),
       Layer.provide(Layer.succeedContext(core)),
-      // Script state stays on the laptop; the box only hears the saved names.
-      Layer.provide(
-        Layer.mock(CodeModeStateStore)({
-          list: () =>
-            Effect.succeed([
-              { name: "report", type: "Object", size: 12, exec: "exec-1" as ExecId, pinned: false },
-            ]),
-        }),
-      ),
       Layer.provide(VcsProcess.layer),
       Layer.provide(NodeCrypto.layer),
       // Uploads go to the box's own address, not the test server's.
@@ -588,9 +577,6 @@ it.live.each([0, 2])(
         const [firstTurn] = yield* Ref.get(boxTurns);
         expect(firstTurn?.text).toContain("LAPTOP_QUESTION");
         expect(firstTurn?.text).toContain("Continue where it left off.");
-        expect(firstTurn?.text).toContain(
-          "Saved script values stayed on the previous machine and are not here: report.",
-        );
         // ...in a new worktree on the branch, with the commit and the edits.
         const worktree = there.thread.worktreePath!;
         expect(there.thread.branch).toBe("fix/login");

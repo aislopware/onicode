@@ -45,8 +45,6 @@ import {
   OrchestratorProviderSelectionBusyError,
 } from "../../orchestration-v2/Orchestrator.ts";
 
-import { CodeModeStateStore } from "../../codeMode/CodeModeStateStore.ts";
-import { CodeModeServerAllows } from "../../codeMode/upstream/CodeModeServerAllows.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
@@ -997,16 +995,6 @@ it.effect("a read-only client reads threads and is refused every write before it
       toolOverrides: { mcpServers: { github: true } },
     });
     expect(declaredFailure(switched)).toMatchObject({ code: "capability_denied" });
-    for (const scriptStateWrite of [
-      { revokeServerAllows: ["github"] },
-      { clearScriptState: true },
-    ]) {
-      const refused = yield* call("oni_thread_configure", {
-        threadId: "other-project-thread",
-        ...scriptStateWrite,
-      });
-      expect(declaredFailure(refused)).toMatchObject({ code: "capability_denied" });
-    }
     expect(dispatched).toEqual([]);
   }).pipe(
     Effect.provide(
@@ -1045,84 +1033,46 @@ it.effect("a read-only client reads threads and is refused every write before it
 );
 const dispatched: Array<string> = [];
 
-it.effect(
-  "oni_thread_configure lists a thread's server allows and script state, revokes and clears them",
-  () => {
-    const shell = McpToolAccessTestkit.liveThreadShell(threadId);
-    const projection = McpToolAccessTestkit.idleThreadProjection(shell);
-    const allows = new Set(["github", "linear"]);
-    const saved = { bytes: 2048 };
-    return Effect.gen(function* () {
-      const server = yield* McpServer.McpServer;
-      const configure = (args: Record<string, unknown>) =>
-        server
-          .callTool({ name: "oni_thread_configure", arguments: args })
-          .pipe(
-            Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
-            Effect.provideService(McpSchema.McpServerClient, client),
-          );
+it.effect("oni_thread_configure accepts and ignores the retired script-state writes", () => {
+  const shell = McpToolAccessTestkit.liveThreadShell(threadId);
+  const projection = McpToolAccessTestkit.idleThreadProjection(shell);
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const configure = (args: Record<string, unknown>) =>
+      server
+        .callTool({ name: "oni_thread_configure", arguments: args })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
 
-      expect((yield* configure({})).structuredContent).toMatchObject({
-        scriptState: { totalBytes: 2048, allowedServers: ["github", "linear"] },
-      });
-      expect(declaredFailure(yield* configure({ revokeServerAllows: ["slack"] }))).toMatchObject({
-        code: "not_found",
-      });
-      expect([...allows]).toEqual(["github", "linear"]);
-
-      expect(
-        (yield* configure({ revokeServerAllows: ["github"] })).structuredContent,
-      ).toMatchObject({ scriptState: { totalBytes: 2048, allowedServers: ["linear"] } });
-      const cleared = yield* configure({ revokeServerAllows: ["linear"], clearScriptState: true });
-      expect(cleared.isError).toBe(false);
-      expect(cleared.structuredContent).not.toHaveProperty("scriptState");
-    }).pipe(
-      Effect.provide(
-        McpHttpServer.layerThreadToolkit.pipe(
-          Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-          Layer.provide(NodeCrypto.layer),
-          Layer.provide(layerModelCatalog),
-          Layer.provide(
-            Layer.mock(CodeModeStateStore)({
-              summary: () =>
-                Effect.sync(() => ({
-                  values: [],
-                  declarations: [],
-                  packages: [],
-                  totalBytes: saved.bytes,
-                  allowedServers: [...allows].toSorted(),
-                })),
-              clear: () =>
-                Effect.sync(() => {
-                  saved.bytes = 0;
-                }),
-            }),
-          ),
-          Layer.provide(
-            Layer.mock(CodeModeServerAllows)({
-              list: () => Effect.sync(() => [...allows].toSorted()),
-              revoke: (_thread, name) =>
-                Effect.sync(() => {
-                  allows.delete(name);
-                }),
-            }),
-          ),
-          Layer.provide(
-            Layer.mock(ThreadManagement.ThreadManagementService)({
-              getThreadShell: () => Effect.succeed(shell),
-              getProjectThreadRecords: () => Effect.succeed(projection),
-            }),
-          ),
-          Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
-          Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
-          Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
-          Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
-          Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
+    const read = yield* configure({});
+    expect(read.structuredContent).toMatchObject({ threadId });
+    expect(read.structuredContent).not.toHaveProperty("scriptState");
+    const ignored = yield* configure({ revokeServerAllows: ["slack"], clearScriptState: true });
+    expect(ignored.isError).toBe(false);
+    expect(ignored.structuredContent).toEqual(read.structuredContent);
+  }).pipe(
+    Effect.provide(
+      McpHttpServer.layerThreadToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(layerModelCatalog),
+        Layer.provide(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadShell: () => Effect.succeed(shell),
+            getProjectThreadRecords: () => Effect.succeed(projection),
+          }),
         ),
+        Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
+        Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
+        Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
+        Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
+        Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
       ),
-    );
-  },
-);
+    ),
+  );
+});
 
 it.effect("oni_thread_configure refuses a model or option its provider does not advertise", () => {
   const codex = ProviderInstanceId.make("codex");

@@ -31,8 +31,6 @@ import * as Project from "../../../project/ProjectService.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
 import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
-import { CodeModeStateStore } from "../../../codeMode/CodeModeStateStore.ts";
-import { CodeModeServerAllows } from "../../../codeMode/upstream/CodeModeServerAllows.ts";
 import { ThreadToolkit } from "./tools.ts";
 
 const threadConfiguration = Effect.fn("ThreadToolkit.threadConfiguration")(function* (
@@ -41,15 +39,6 @@ const threadConfiguration = Effect.fn("ThreadToolkit.threadConfiguration")(funct
   const tools = yield* listThreadAgentTools({ projectId: thread.projectId, thread }).pipe(
     Effect.mapError(unavailable),
   );
-  const scriptState = yield* Effect.serviceOption(CodeModeStateStore).pipe(
-    Effect.flatMap(
-      Option.match({
-        onNone: () => Effect.undefined,
-        onSome: (store) => store.summary(thread.id).pipe(Effect.mapError(unavailable)),
-      }),
-    ),
-  );
-  const allowedServers = scriptState?.allowedServers ?? [];
   return {
     threadId: thread.id,
     modelSelection: thread.modelSelection,
@@ -65,42 +54,7 @@ const threadConfiguration = Effect.fn("ThreadToolkit.threadConfiguration")(funct
         enabled,
       })),
     },
-    ...(scriptState === undefined || (scriptState.totalBytes === 0 && allowedServers.length === 0)
-      ? {}
-      : { scriptState: { totalBytes: scriptState.totalBytes, allowedServers } }),
   };
-});
-
-/** Checks the script-state writes up front and returns them to run once the thread's own commands landed. */
-const checkScriptStateWrites = Effect.fn("ThreadToolkit.checkScriptStateWrites")(function* (
-  threadId: ThreadId,
-  input: {
-    readonly revokeServerAllows?: ReadonlyArray<string> | undefined;
-    readonly clearScriptState?: boolean | undefined;
-  },
-) {
-  const revoke = [...new Set(input.revokeServerAllows ?? [])];
-  if (revoke.length === 0 && input.clearScriptState !== true) return Effect.void;
-  const store = yield* Effect.serviceOption(CodeModeStateStore);
-  const allows = yield* Effect.serviceOption(CodeModeServerAllows);
-  if (Option.isNone(store) || Option.isNone(allows)) {
-    return yield* new OrchestratorMcpFailure({
-      code: "invalid_request",
-      message: "This environment has no code mode script state.",
-    });
-  }
-  const allowed = new Set(yield* allows.value.list(threadId));
-  const unknown = revoke.find((server) => !allowed.has(server));
-  if (unknown !== undefined) {
-    return yield* new OrchestratorMcpFailure({
-      code: "not_found",
-      message: `This thread allows no server named ${unknown}.`,
-    });
-  }
-  return Effect.gen(function* () {
-    for (const server of revoke) yield* allows.value.revoke(threadId, server);
-    if (input.clearScriptState === true) yield* store.value.clear(threadId);
-  }).pipe(Effect.mapError(unavailable));
 });
 
 function queueEntry(
@@ -295,9 +249,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
   oni_thread_configure: McpToolAccess.either(
     (input) =>
       input.modelSelection === undefined &&
-      input.toolOverrides === undefined &&
-      (input.revokeServerAllows ?? []).length === 0 &&
-      input.clearScriptState !== true,
+      input.toolOverrides === undefined,
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
         const {
@@ -312,7 +264,6 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           threads,
           projection: { thread },
         } = yield* readThread(input.threadId);
-        const scriptStateWrites = yield* checkScriptStateWrites(thread.id, input);
         let sequence: number | undefined;
         if (input.toolOverrides !== undefined) {
           const listed = yield* listThreadAgentTools({ projectId: thread.projectId, thread }).pipe(
@@ -363,7 +314,6 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             })
             .pipe(Effect.mapError(dispatchFailure))).sequence;
         }
-        yield* scriptStateWrites;
         return sequence === undefined ? yield* threadConfiguration(thread) : { sequence };
       }),
     ),
