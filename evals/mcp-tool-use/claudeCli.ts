@@ -17,6 +17,7 @@ import {
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { HttpClient } from "effect/http";
 
@@ -236,6 +237,75 @@ const resultCost = (result: unknown) =>
  * The shell simulator's request answered by the CLI on its model, for machines with a Claude
  * login and no API key. Same prompt and JSON schema as the Messages API route.
  */
+const decodeAccount = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      oauthAccount: Schema.optional(
+        Schema.Struct({
+          emailAddress: Schema.optional(Schema.String),
+          fullName: Schema.optional(Schema.String),
+          displayName: Schema.optional(Schema.String),
+        }),
+      ),
+    }),
+  ),
+);
+
+type Account = {
+  readonly emailAddress?: string | undefined;
+  readonly fullName?: string | undefined;
+  readonly displayName?: string | undefined;
+};
+
+/** An account's email and names, each with what the eval world shows instead. */
+export const accountIdentityOf = (account: Account | undefined) => {
+  const email = account?.emailAddress;
+  const names = [account?.fullName, account?.displayName].flatMap((name) =>
+    name === undefined || name.length < 3
+      ? []
+      : [
+          name,
+          name
+            .normalize("NFD")
+            .replace(/\p{Diacritic}/gu, "")
+            .replace(/đ/g, "d")
+            .replace(/Đ/g, "D"),
+        ],
+  );
+  const local =
+    email
+      ?.split("@")[0]
+      ?.split(/[._-]/)
+      .filter((part) => part.length > 1) ?? [];
+  // A name made from the email's local part: ada.lovelace reads as "Ada Lovelace".
+  if (local.length > 1) {
+    names.push(local.map((part) => `${part[0]?.toUpperCase() ?? ""}${part.slice(1)}`).join(" "));
+  }
+  return [
+    ...(email === undefined ? [] : [[email, "user@example.com"] as const]),
+    ...[...new Set(names)].map((name) => [name, "user"] as const),
+  ];
+};
+
+/**
+ * The CLI adds its account's email to every prompt, whatever the system prompt, so the simulated
+ * world would show the developer's real identity.
+ */
+const accountIdentity = (() => {
+  try {
+    const text = NodeFS.readFileSync(NodePath.join(NodeOS.homedir(), ".claude.json"), "utf8");
+    return accountIdentityOf(Option.getOrUndefined(decodeAccount(text))?.oauthAccount);
+  } catch {
+    return [];
+  }
+})();
+
+/** `text` with the CLI account's email and names replaced by the eval world's own user. */
+export const scrubAccountIdentity = (
+  text: string,
+  identity: ReadonlyArray<readonly [string, string]> = accountIdentity,
+) => identity.reduce((out, [from, to]) => out.replaceAll(from, to), text);
+
 export const claudeCliShellModel = async (
   body: {
     readonly model: string;
@@ -256,7 +326,9 @@ export const claudeCliShellModel = async (
       const text = await shellModelAttempt(prompt, body, configDir, usage, (spent) => {
         cost += spent;
       });
-      if (text !== "") return { content: [{ type: "text", text }], usage, cost };
+      if (text !== "") {
+        return { content: [{ type: "text", text: scrubAccountIdentity(text) }], usage, cost };
+      }
     } catch (cause) {
       lastError = cause;
     }

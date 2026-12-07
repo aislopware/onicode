@@ -55,7 +55,7 @@ import {
 import { briefRoute, gradeDevice, shellInvocations } from "./device-grading.ts";
 import { makeSandbox, mapStrings, removeSandbox } from "./cliSandbox.ts";
 import { modelRequestCounter } from "./agyCli.ts";
-import { splitPrompt } from "./claudeCli.ts";
+import { accountIdentityOf, scrubAccountIdentity, splitPrompt } from "./claudeCli.ts";
 import { runCodeEnvelopeOf, runCodeReplyFor, runCodeTextOf } from "./runCodeBun.ts";
 import { emptyValueOf } from "./emptyResult.ts";
 import { browserDriverCapture } from "./browserDriver.ts";
@@ -830,6 +830,20 @@ it("sends only the turn's prompt and resumes the rest of the history", () => {
     { role: "user", content: [{ type: "text", text: "reminder" }] },
   ]);
   assert.deepEqual(splitPrompt([...history, last], 0).send, []);
+});
+
+it("keeps the CLI account's identity out of the simulated world", () => {
+  const identity = accountIdentityOf({
+    emailAddress: "ada.lovelace@corp.test",
+    fullName: "Ádá Lövelace",
+  });
+  assert.strictEqual(
+    scrubAccountIdentity(
+      "Author: Ada Lovelace <ada.lovelace@corp.test>\nby Ádá Lövelace, Ada Lovelace",
+      identity,
+    ),
+    "Author: user <user@example.com>\nby user, user",
+  );
 });
 
 it("answers a code-mode call the cell does not await", async () => {

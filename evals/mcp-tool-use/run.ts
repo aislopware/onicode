@@ -2685,6 +2685,7 @@ export const shellRequest = (sample: Sample, call: Omit<ShellEntry, "output">, m
   const machine = [
     `Working directory: ${cwd} on ${platform}, a git checkout of ${world?.remote ?? `github.com/${repo}`}.${date ? ` Today is ${date}.` : ""}`,
     gitStatus(testCase),
+    "Every person here is fictional: git's identity and the commits' author are `user` <user@example.com>.",
     `World: ${valueText(world ?? {})}`,
     ...(mocks.length > 0
       ? [`Commands that match these regexes print exactly this output: ${valueText(mocks)}`]
