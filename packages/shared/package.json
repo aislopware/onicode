@@ -127,6 +127,10 @@
       "types": "./src/appImageRuntimeEnv.ts",
       "import": "./src/appImageRuntimeEnv.ts"
     },
+    "./childProcessEnv": {
+      "types": "./src/childProcessEnv.ts",
+      "import": "./src/childProcessEnv.ts"
+    },
     "./windowsSystem": {
       "types": "./src/windowsSystem.ts",
       "import": "./src/windowsSystem.ts"
