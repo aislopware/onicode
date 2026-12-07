@@ -333,6 +333,18 @@ export const buildSignatures = (): string => {
   return lines.join("\n");
 };
 
+/**
+ * What a surface stands in for. Code mode drops the browser and device servers' own instructions,
+ * which say this, so a script would otherwise launch Playwright or drive simctl itself.
+ */
+const SURFACE_NOTES: Readonly<Record<string, string>> = {
+  browser:
+    "for browser work, in place of starting a browser of your own (Playwright, Puppeteer, Chromium); `browser.info()` says which browser it drives.",
+  device:
+    "the user's iOS simulators and Android emulators, in place of simctl, adb or agent-device UI commands.",
+  computer: "apps on the user's desktop, by their accessibility tree.",
+};
+
 /** Handles a surface's root block already spells out, or the shared Locator lines cover. */
 const SHARED_HANDLE = /(?:Root|Locator|Expect|Command)$/;
 
@@ -352,7 +364,7 @@ const surfaceSignatures = (surface: (typeof UI_SURFACES)[number]) => {
     .replace(/\n\s+(?=[^\s\w}])/g, " ");
   const prefix = surface.rootClass.replace(/Root$/, "");
   return [
-    `${root}:`,
+    `${root}: ${SURFACE_NOTES[root] ?? ""}`.trimEnd(),
     ...body
       .split("\n")
       .map((line) => line.trimEnd().replace(/;$/, ""))

@@ -229,7 +229,8 @@ describe("CodeModeDocs", () => {
     );
     assert.notInclude(signatures, "clientRequestId");
     assert.include(signatures, "  unlink({ environmentId }) →");
-    assert.include(signatures, "\ndevice:\n  list(): Promise<");
+    assert.match(signatures, /\nbrowser: for browser work, in place of starting a browser of your own/);
+    assert.match(signatures, /\ndevice: [^\n]+\n  list\(\): Promise</);
   });
 
   it.effect("writes the files read-only once per build and removes older builds", () =>
