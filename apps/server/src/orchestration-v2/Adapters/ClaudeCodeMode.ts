@@ -47,7 +47,7 @@ export const CLAUDE_CODE_MODE_ALLOWED_TOOLS: ReadonlyArray<string> = [...ONICODE
 export const CLAUDE_RUN_CODE_READ_ONLY_REASON =
   "Scripts can't run in a read-only sandbox. The script did not run.";
 
-export type ClaudeRunCodeVerdict =
+type ClaudeRunCodeVerdict =
   | { readonly _tag: "Deny"; readonly reason: string }
   | { readonly _tag: "Ask"; readonly card: OnicodeApprovalCard };
 

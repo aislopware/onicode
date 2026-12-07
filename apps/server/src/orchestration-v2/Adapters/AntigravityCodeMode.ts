@@ -26,7 +26,7 @@ export const claimsRunCode = (request: EffectAcpSchema.RequestPermissionRequest)
  * asks (agy's Auto escalated it), Plan and a read-only sandbox ask since agy does not enforce
  * them, and an ask with approvals off denies.
  */
-export const antigravityRunCodeDisposition = (
+const antigravityRunCodeDisposition = (
   policy: ProviderAdapterV2RuntimePolicy,
 ): "allow" | "ask" | "deny" => {
   const readOnly =
