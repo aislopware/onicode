@@ -42,35 +42,21 @@ describe("shouldBundleCliDependency", () => {
       "koffi",
       "@clerk/electron-passkeys",
       "node-addon-api",
-      "quickjs-wasi",
       "oxc-parser",
       "@oxc-parser/binding-darwin-arm64",
-      "oxc-transform",
-      "@oxc-transform/binding-win32-x64-msvc",
-      "tsrs",
-      "@tsrs/linux-x64-gnu",
-      "rolldown",
-      "@rolldown/binding-linux-x64-gnu",
     ]) {
       assert.strictEqual(shouldBundleCliDependency(id), false, id);
     }
   });
 
-  it("stages the code-mode runtime packages and bundles its pure-JS scope analyser", () => {
+  it("stages code mode's parser and bundles pure-JS dependencies", () => {
     assert.deepStrictEqual(
       selectCliRuntimeExternalDependencies({
-        "eslint-scope": "9.1.2",
+        "@oxc-project/types": "0.161.0",
         "oxc-parser": "0.161.0",
-        "oxc-transform": "0.161.0",
-        "quickjs-wasi": "3.7.1",
-        tsrs: "7.1.0-beta.tsrs7",
+        semver: "7.8.6",
       }),
-      {
-        "oxc-parser": "0.161.0",
-        "oxc-transform": "0.161.0",
-        "quickjs-wasi": "3.7.1",
-        tsrs: "7.1.0-beta.tsrs7",
-      },
+      { "@oxc-project/types": "0.161.0", "oxc-parser": "0.161.0" },
     );
   });
 
@@ -302,8 +288,7 @@ describe("findEsmImportsOfExternalPackages", () => {
       'import * as NodeModule from "node:module";',
       "const require = NodeModule.createRequire(import.meta.url);",
       'const oxc = require("oxc-parser");',
-      'const quickjs = require.resolve("quickjs-wasi");',
-      'const tsrs = require.resolve("@tsrs/darwin-arm64/package.json");',
+      'const binding = require.resolve("@oxc-parser/binding-darwin-arm64/package.json");',
     ];
     assert.deepStrictEqual(findEsmImportsOfExternalPackages(loads.join("\n")), []);
     assert.deepStrictEqual(

@@ -1018,15 +1018,12 @@ export const WINDOWS_SERVER_ASAR_RESOURCE = "server.asar";
 // Native modules and executables need real paths, so place them in ASAR's .unpacked sibling.
 export const WINDOWS_NATIVE_ASAR_UNPACK_GLOB =
   "{**/*.node,**/*.dll,**/*.exe,**/*.so,**/*.so.*,**/*.dylib}";
-export const WINDOWS_SERVER_ASAR_UNPACK_GLOBS = [
+const WINDOWS_SERVER_ASAR_UNPACK_GLOBS = [
   "**/*.dll",
   "**/*.exe",
   "**/*.so",
   "**/*.so.*",
   "**/*.dylib",
-  // Code mode: the VM's .wasm files, and the lib.*.d.ts files tsrs reads beside its binary.
-  "**/node_modules/quickjs-wasi/**",
-  "**/node_modules/@tsrs/**",
 ] as const;
 // Keep sidecar exclusions aligned with the app; .bin symlinks are unused and unsupported by ASAR extraction.
 export const WINDOWS_SERVER_ASAR_IGNORE_GLOBS = [
@@ -1266,10 +1263,6 @@ export function resolveFffNativeDependencies(
 
 export interface CodeModeNativeVersions {
   readonly "oxc-parser": string;
-  readonly "oxc-transform": string;
-  readonly tsrs: string;
-  /** Bundles npm imports; absent from builds that predate it. */
-  readonly rolldown?: string | undefined;
 }
 
 /** electron-builder drops pnpm-nested platform packages, so code mode's become direct dependencies. */
@@ -1280,21 +1273,14 @@ export function resolveCodeModeNativeDependencies(
 ): Record<string, string> {
   const architectures = arch === "universal" ? (["arm64", "x64"] as const) : [arch];
   return Object.fromEntries(
-    architectures.flatMap((architecture) => {
-      const [binding, tsrs] =
+    architectures.map((architecture) => {
+      const binding =
         platform === "mac"
-          ? [`darwin-${architecture}`, `darwin-${architecture}`]
+          ? `darwin-${architecture}`
           : platform === "win"
-            ? [`win32-${architecture}-msvc`, `win32-${architecture}`]
-            : [`linux-${architecture}-gnu`, `linux-${architecture}-gnu`];
-      return [
-        [`@oxc-parser/binding-${binding}`, versions["oxc-parser"]],
-        [`@oxc-transform/binding-${binding}`, versions["oxc-transform"]],
-        [`@tsrs/${tsrs}`, versions.tsrs],
-        ...(versions.rolldown === undefined
-          ? []
-          : [[`@rolldown/binding-${binding}`, versions.rolldown] as const]),
-      ];
+            ? `win32-${architecture}-msvc`
+            : `linux-${architecture}-gnu`;
+      return [`@oxc-parser/binding-${binding}`, versions["oxc-parser"]];
     }),
   );
 }
@@ -2641,11 +2627,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       : {
           asarUnpack: [
             "**/node_modules/@transcribe-cpp/**/*.{dylib,so,so.*}",
-            "**/node_modules/quickjs-wasi/**",
             "**/node_modules/@oxc-parser/**/*.node",
-            "**/node_modules/@oxc-transform/**/*.node",
-            "**/node_modules/@rolldown/**/*.node",
-            "**/node_modules/@tsrs/**",
             // Independent ZIP entries let the Mac updater reuse these assets across ASAR changes.
             ...(platform === "mac"
               ? ["apps/server/dist/client/assets/*.{otf,ttf,woff,woff2,glb}"]
