@@ -222,6 +222,14 @@ const commandWords = (name: string, args: Readonly<Record<string, unknown>>): Ar
       ];
     case "rotate":
       return ["orientation", ...text("orientation")];
+    case "record":
+      return [
+        "record",
+        ...text("action"),
+        ...(args.action === "start" ? text("path") : []),
+        ...flag("--fps", args.fps),
+        ...(args.hideTouches === true ? ["--hide-touches"] : []),
+      ];
     default:
       return [name];
   }

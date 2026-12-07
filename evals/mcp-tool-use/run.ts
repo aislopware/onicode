@@ -3298,7 +3298,8 @@ const withProductFields = (name: string, value: unknown, child: boolean): unknow
   const linked = (thread: unknown, idKey = "threadId") => {
     if (!isRecord(thread) || thread.link !== undefined) return thread;
     const id = thread[idKey] ?? thread.id;
-    return typeof id === "string"
+    // An empty result (a schema's empty default) names no thread to link.
+    return typeof id === "string" && id.trim() !== ""
       ? {
           ...thread,
           link: formatThreadLink(
@@ -5030,10 +5031,12 @@ const answerScriptOp = Effect.fn("evaluateMcpToolUse.answerScriptOp")(function* 
     const hint = hiddenOpHint(sampleCapabilities(sample), meta) ?? threadGateHint(sample, meta);
     const outcome = hiddenOp(op, hint);
     const output = `${op} is not available in this thread.${hint === undefined ? "" : ` ${hint}`}`;
+    // A device op's script input is `{ args: [options] }`; its direct tool takes the options.
+    const args = isRecord(input) && Array.isArray(input.args) ? input.args : undefined;
     sample.scriptCalls.push({
       step: -1,
       tool: meta.tool,
-      input,
+      input: args?.length === 1 && isRecord(args[0]) ? args[0] : input,
       id,
       nested: true,
       failed: true,
