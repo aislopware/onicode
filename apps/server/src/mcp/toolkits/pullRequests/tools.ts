@@ -288,7 +288,7 @@ export const WatchPullRequestResult = Schema.Struct({
 export type WatchPullRequestResult = typeof WatchPullRequestResult.Type;
 
 export const alreadyEndedWatchNext = (state: "merged" | "closed") =>
-  `This PR is already ${state}, so there is nothing to watch. Report that and end your turn.`;
+  `This PR is already ${state}, so there is nothing to watch.`;
 
 export const CHECKS_ALREADY_PASSED_WATCH_NEXT =
   "Checks already pass on this head, so no wake will come for them. Act on that now; the watch still wakes you on later changes.";
@@ -343,7 +343,7 @@ const LinkPullRequestTool = Tool.make("link_pull_request", {
 
 const LinkPullRequestsTool = Tool.make("link_pull_requests", {
   description:
-    "Link several PRs to a thread. Use it instead of one `link_pull_request` per PR. URLs that are not PRs come back in `invalidUrls`.",
+    "Link several PRs to a thread. URLs that are not PRs come back in `invalidUrls`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: PullRequestTargetInput.fields.threadId,
@@ -375,7 +375,7 @@ const UnlinkPullRequestTool = Tool.make("unlink_pull_request", {
 
 const UnlinkPullRequestsTool = Tool.make("unlink_pull_requests", {
   description:
-    "Unlink a thread's PRs whose last known state is in `states`. Use it instead of one `unlink_pull_request` per PR. PRs with no known state stay linked.",
+    "Unlink a thread's PRs whose last known state is in `states`. PRs with no known state stay linked.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: PullRequestTargetInput.fields.threadId,
@@ -422,7 +422,7 @@ const WatchPullRequestInput = Schema.Struct({
 
 const WatchPullRequestTool = Tool.make("watch_pull_request", {
   description:
-    "Watch an open PR for this thread, linking it if needed. Onicode wakes you on failed checks, passed required checks, new comments or reviews, conflicts, and once on merge or close unless you did it via CLI. Handle old comments first; only new ones wake you. After this call, end your turn unless `next` says otherwise. The watch stays on across pushes: do not call this again on a wake, only after an earlier unwatch. Push any branch update first. Wait on a PR with this, not sleep, loops, `gh --watch` or Monitor. A wake is not a merge decision. Check readiness yourself. A delegated child cannot watch: its last line after PR work is `PR <full URL>, head <SHA>, checks and reviews <state>`.",
+    "Watch an open PR for this thread, linking it if needed. Onicode wakes you on failed checks, passed required checks, new comments or reviews, conflicts, and once on merge or close unless you did it via CLI. Only comments made after this call wake you. The watch stays on across pushes until it is unwatched. A wake does not mean the PR is ready to merge. A delegated child cannot watch: its last line after PR work is `PR <full URL>, head <SHA>, checks and reviews <state>`.",
   parameters: WatchPullRequestInput,
   success: WatchPullRequestResult,
   failure: PullRequestToolError,
@@ -437,7 +437,7 @@ const WatchPullRequestTool = Tool.make("watch_pull_request", {
 
 const UnwatchPullRequestTool = Tool.make("unwatch_pull_request", {
   description:
-    "Stop watching a PR for this thread. It stays linked. Unwatch the PRs you watch before you hand a thread back.",
+    "Stop watching a PR for this thread. It stays linked.",
   parameters: PullRequestTargetInput,
   success: WatchPullRequestResult,
   failure: PullRequestToolError,

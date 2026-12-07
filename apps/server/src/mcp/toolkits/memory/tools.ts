@@ -69,7 +69,7 @@ const NoteFields = {
 const MemorySaveTool = Tool.make("oni_memory_save", {
   ...shared,
   description:
-    "Save a note later threads will see in their memory index: a preference or correction the user gave, or a fact about this repository or its tools that the code, git history and instruction files do not record. Check the index first and update an existing note rather than adding a near-duplicate. Never save secrets, credentials or one-off task state. A rule the user states for every later thread is an instruction: propose it with oni_instructions_propose instead.",
+    "Save a note later threads will see in their memory index: a preference or correction the user gave, or a fact about this repository or its tools that the code, git history and instruction files do not record. Never save secrets, credentials or one-off task state. A rule the user states for every later thread is an instruction: propose it with oni_instructions_propose instead.",
   parameters: Schema.Struct({
     type: NoteType,
     title: Title,
@@ -146,7 +146,7 @@ const MemorySearchTool = Tool.make("oni_memory_search", {
   ...shared,
   dependencies: [...shared.dependencies, ThreadSearch.ThreadSearch],
   description:
-    "Search memory notes, including ones the index had no room for, and this repository's past threads: archived ones and subagent threads too. Use it before asking the user something an earlier thread may have settled.",
+    "Search memory notes, including ones the index had no room for, and this repository's past threads: archived ones and subagent threads too.",
   parameters: Schema.Struct({
     query: Schema.String.check(Schema.isMinLength(2), Schema.isMaxLength(200)),
     limit: Schema.optionalKey(
