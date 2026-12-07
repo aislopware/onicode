@@ -368,7 +368,7 @@ it.layer(layer, { excludeTestServices: true })("CodeModeRunner with real Bun", (
       yield* fs.makeDirectory(spills, { recursive: true });
       yield* fs.writeFileString(older, "");
       yield* fs.truncate(older, olderBytes);
-      yield* fs.utimes(older, new Date(0), new Date(0));
+      yield* fs.utimes(older, 0, 0);
       const outcome = yield* run(
         `
         for (let i = 0; i < 5000; i++) console.log("line " + String(i).padStart(5, "0"));
@@ -408,7 +408,7 @@ it.layer(layer, { excludeTestServices: true })("CodeModeRunner with real Bun", (
       const idle = path.join(root, "other-build-idle");
       yield* fs.makeDirectory(inUse, { recursive: true });
       yield* fs.makeDirectory(idle, { recursive: true });
-      const dayAgo = new Date((yield* Clock.currentTimeMillis) - 25 * 60 * 60 * 1000);
+      const dayAgo = ((yield* Clock.currentTimeMillis) - 25 * 60 * 60 * 1000) / 1000;
       yield* fs.utimes(idle, dayAgo, dayAgo);
       yield* run("1");
       assert.isTrue(yield* fs.exists(inUse));
@@ -422,7 +422,7 @@ it.layer(layer, { excludeTestServices: true })("CodeModeRunner with real Bun", (
       yield* fs.utimes(ownDir, dayAgo, dayAgo);
       yield* run("1");
       const touched = yield* fs.stat(ownDir);
-      assert.isAbove(Option.getOrThrow(touched.mtime).getTime(), dayAgo.getTime() + 60 * 60 * 1000);
+      assert.isAbove(Option.getOrThrow(touched.mtime).getTime(), (dayAgo + 60 * 60) * 1000);
     }),
   );
 

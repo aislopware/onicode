@@ -18,6 +18,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import type { PlatformError } from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -334,7 +335,7 @@ const LOG_CAPPED_NOTE = Buffer.from(
 const makeLogSink = (
   path: string,
   roots: ReadonlyArray<string>,
-  enforceQuota: (dir: string) => Effect.Effect<void, unknown>,
+  enforceQuota: (dir: string) => Effect.Effect<void, PlatformError>,
 ) =>
   Effect.acquireRelease(
     Effect.try({
@@ -411,7 +412,7 @@ const makeLogSink = (
       }),
     ),
     (sink) =>
-      Effect.try(() => sink.close()).pipe(
+      Effect.try({ try: () => sink.close(), catch: () => "close_failed" as const }).pipe(
         Effect.flatMap((kept) => (kept ? enforceQuota(NodePath.dirname(path)) : Effect.void)),
         Effect.ignore,
       ),
@@ -675,7 +676,7 @@ export const makeProcessRunner = Effect.fn("CodeModeRunner.make")(function* (
     }
     yield* Effect.sync(() => {
       try {
-        NodeFS.utimesSync(runtimeDir, new Date(now), new Date(now));
+        NodeFS.utimesSync(runtimeDir, now / 1000, now / 1000);
       } catch {
         // Gone again: the next run writes it.
       }
