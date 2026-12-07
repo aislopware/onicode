@@ -365,6 +365,29 @@ it("keeps another trigger's pending open when a trigger is disabled", async () =
   await expect.element(page.getByText("Second tip")).toBeVisible();
 });
 
+it("opens the trigger waiting behind an open tooltip's safe polygon when that tooltip's trigger is disabled", async () => {
+  const tree = (firstDisabled: boolean) => (
+    <SharedTooltipProvider>
+      <SharedTooltipTrigger
+        label="First tip"
+        disabled={firstDisabled}
+        render={<button type="button" />}
+      >
+        First
+      </SharedTooltipTrigger>
+      <SharedTooltipTrigger label="Second tip" render={<button type="button" />}>
+        Second
+      </SharedTooltipTrigger>
+    </SharedTooltipProvider>
+  );
+  await using screen = await render(tree(false));
+  await userEvent.hover(screen.getByRole("button", { name: "First" }));
+  await expect.element(page.getByText("First tip")).toBeVisible();
+  await userEvent.hover(screen.getByRole("button", { name: "Second" }));
+  await screen.rerender(tree(true));
+  await expect.element(page.getByText("Second tip")).toBeVisible();
+});
+
 it("shows the shared tooltip and its key chip when keyboard focus lands on a control inside a wrapper", async () => {
   const tree = (shortcut?: string, description?: string) => (
     <SharedTooltipProvider>

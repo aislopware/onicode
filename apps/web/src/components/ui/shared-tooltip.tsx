@@ -370,8 +370,17 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
       },
       release(anchor) {
         hovered.current.delete(anchor);
-        if (safePolygon.current?.anchor === anchor) stopSafePolygon();
-        else if (safePolygon.current?.pending === anchor) safePolygon.current.pending = null;
+        const guard = safePolygon.current;
+        if (guard?.anchor === anchor) {
+          stopSafePolygon();
+          // The trigger the pointer reached while the guard ran takes over, as when the guard closes.
+          const next = guard.pending?.isConnected ? guard.pending : null;
+          const nextEntry = next ? hovered.current.get(next) : undefined;
+          if (next && nextEntry) {
+            hover(next, nextEntry.content, nextEntry.onHover);
+            return;
+          }
+        } else if (guard?.pending === anchor) guard.pending = null;
         if (pending.current?.anchor === anchor) clearTimer();
         if (current.current?.anchor === anchor && current.current.open) {
           current.current.positionAnchor?.freeze();
