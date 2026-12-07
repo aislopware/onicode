@@ -1821,7 +1821,8 @@ export const turnContext = (sample: Sample): ReadonlyArray<string> => {
   const setup = sample.testCase.setup;
   if (setup.role === "native-subagent") return [];
   const entries: Array<{ key: string; text: string }> = [];
-  if (setup.memory !== undefined && sample.nativeMemory !== true) {
+  // The app sends the index on every turn, "No notes yet." included: its header routes rules too.
+  if (sample.nativeMemory !== true) {
     const index = onicodeMemoryIndex(sample);
     entries.push({ key: "onicode_memory", text: index });
   }

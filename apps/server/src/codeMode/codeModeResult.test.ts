@@ -327,7 +327,7 @@ describe("buildRunCodeResult", () => {
         detached.envelope.text,
         [
           "[running · exec-result · detached · waiting on github.create_issue]",
-          "The script runs on in the background. Its result arrives as a new message when it ends.",
+          "The script runs on in the background. Its result arrives as a new message when it ends: end your turn now rather than waiting on it.",
           "Onicode calls so far (seq op outcome time):",
           "1 mcp.github.create_issue ok 0ms",
         ].join("\n"),

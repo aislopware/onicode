@@ -130,7 +130,7 @@ function status(execId: string, opts?: CallOptions): Promise<ExecStatus>;`,
   {
     op: "oni.exec.wait",
     replaces: ["oni.exec.wait"],
-    declaration: `/** The status once the exec has ended or \`timeoutMs\` (default and at most 120000) passed. A background or detached exec's result also arrives as a new message. */
+    declaration: `/** The status once the exec has ended or \`timeoutMs\` (default and at most 120000) passed. A background or detached exec's result arrives as a new message on its own: rather than waiting on one, end your turn. */
 function wait(execId: string, options?: { timeoutMs?: number }, opts?: CallOptions): Promise<ExecStatus>;`,
   },
   {
