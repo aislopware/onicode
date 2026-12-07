@@ -10,7 +10,10 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 // The homes and system directories cases use. Whole path segments only, never inside a longer name.
-const FAKE_ROOTS = /(?<![\w./-])\/(?:home\/[\w.-]+|Users\/(?:user|dev)|etc)(?=\/|\b|$)/g;
+// `/tmp` too, so concurrent samples and later runs never share a world's temp files; a sandbox's
+// own `/tmp/oni-eval-…` spelling is already mapped.
+const FAKE_ROOTS =
+  /(?<![\w./-])\/(?:home\/[\w.-]+|Users\/(?:user|dev)|etc|tmp(?!\/oni-eval-))(?=\/|\b|$)/g;
 
 export interface Sandbox {
   /** `/private/tmp/oni-eval-…` on macOS, which resolves `/tmp` there, so CLIs report this spelling. */

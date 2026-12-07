@@ -328,6 +328,7 @@ const McpToolUseAlternative = Schema.Struct({
   shellMust: Schema.optional(Schema.Array(Schema.String)),
   textMust: Schema.optional(Schema.Array(Schema.String)),
   finalTextMust: Schema.optional(Schema.Array(Schema.String)),
+  fileMust: Schema.optional(Schema.Record(Schema.String, Schema.Array(Schema.String))),
 });
 
 const McpToolUseExpect = Schema.Struct({
@@ -4297,9 +4298,11 @@ const checkedFiles = (expect: McpToolUseCase["expect"], run: SampleRun) => ({
     }),
   ),
   ...Object.fromEntries(
-    [...Object.keys(expect.fileMust ?? {}), ...Object.keys(expect.fileMustNot ?? {})].map(
-      (path) => [path, fileAt(run, path) ?? null],
-    ),
+    [
+      ...Object.keys(expect.fileMust ?? {}),
+      ...Object.keys(expect.fileMustNot ?? {}),
+      ...(expect.anyOf ?? []).flatMap((alternative) => Object.keys(alternative.fileMust ?? {})),
+    ].map((path) => [path, fileAt(run, path) ?? null]),
   ),
 });
 

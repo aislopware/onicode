@@ -866,6 +866,13 @@ it("maps case paths into a CLI sandbox and back", () => {
       sandbox.toSandbox("/etc/hosts /private/etc"),
       `${sandbox.root}/etc/hosts /private/etc`,
     );
+    // A world's temp files are the sample's own; the sandbox's own /tmp spelling stays as it is.
+    const tmpRoot = sandbox.root.replace(/^\/private\/tmp\//, "/tmp/");
+    assert.equal(
+      sandbox.toSandbox(`cp /tmp/design/a.png ${tmpRoot}/b`),
+      `cp ${sandbox.root}/tmp/design/a.png ${tmpRoot}/b`,
+    );
+    assert.equal(sandbox.fromSandbox(`${sandbox.root}/tmp/design/a.png`), "/tmp/design/a.png");
     assert.isTrue(sandbox.contains(`${sandbox.root}/home/user/a`));
     assert.isFalse(sandbox.contains(`${sandbox.root}-other/a`));
   } finally {

@@ -940,8 +940,12 @@ export const makeMachine = Effect.fn("evaluateMcpToolUse.makeMachine")(function*
     const read = (path: string) => {
       try {
         const stat = NodeFS.statSync(path);
-        if (!stat.isFile() || stat.size > FILE_MAX_BYTES || count >= FILES_MAX) return;
-        out[fromMachine(path)] = fromMachine(NodeFS.readFileSync(path, "utf8"));
+        if (!stat.isFile() || count >= FILES_MAX) return;
+        // A large or image file still exists for the outcome; its bytes are not text to match.
+        out[fromMachine(path)] =
+          stat.size > FILE_MAX_BYTES || /\.(png|jpe?g|gif|webp|mp4|mov)$/i.test(path)
+            ? `<${stat.size} bytes>`
+            : fromMachine(NodeFS.readFileSync(path, "utf8"));
         count += 1;
       } catch {
         // Gone, or unreadable: the file is not part of the outcome.
