@@ -36,10 +36,11 @@ import { UI_SURFACES } from "./UiSurfaceSpec.ts";
 export const FOREGROUND_WALL_MS = 60 * 60 * 1000;
 /** A background exec's deadline, from its arrival. */
 export const BACKGROUND_WALL_MS = 6 * 60 * 60 * 1000;
+/** Spec §2.3: raw bytes one run may record, and of those, overwritten history. */
+export const STATE_RUN_RAW_BYTES = 32 * 1024 * 1024;
+export const STATE_HISTORY_RAW_BYTES = 16 * 1024 * 1024;
 /** A call result larger than this is not recorded for `oni.exec.callResult`. */
-export const CALL_RESULT_RECORD_MAX_BYTES = 2 * 1024 * 1024;
-/** What one exec records of its call results in total. */
-export const EXEC_RECORDED_RESULTS_MAX_BYTES = 32 * 1024 * 1024;
+export const STATE_CALL_RESULT_BYTES = 2 * 1024 * 1024;
 /** Log plus value, in characters, above which the log is cut to its head and tail. */
 export const RESULT_TEXT_CHARS = 24_000;
 /** The log keeps at least this much when the value alone fills the result. */
@@ -69,7 +70,7 @@ export interface ExecInput {
 }
 
 export interface RunLog {
-  /** stdout and stderr in arrival order, cut to head and tail when long, positions in `script.ts`. */
+  /** stdout and stderr in arrival order, cut to head and tail when long, mapped to `script.ts`. */
   readonly text: string;
   /** The whole log, `<spills>/<execId>.log`. */
   readonly path: string;
@@ -187,7 +188,7 @@ const toOniError = (value: unknown, data: Readonly<Record<string, unknown>>): On
 };
 
 /** `error` with the run's log added to its data, so the result can show what the script printed. */
-const withLog = (error: OniError, log: RunLog): OniError =>
+export const withLog = (error: OniError, log: RunLog): OniError =>
   toOniError(
     {
       code: error.code,
@@ -198,6 +199,32 @@ const withLog = (error: OniError, log: RunLog): OniError =>
       data: error.data,
     },
     { log },
+  );
+
+/** The log's character budget once the value has used `used` of the result. */
+export const logBudget = (used: number) => Math.max(LOG_MIN_CHARS, RESULT_TEXT_CHARS - used);
+
+export const deadlineError = () =>
+  oniError("unavailable", "The script ran past its deadline.", {
+    reason: "exec_deadline",
+    tool: "run_code",
+  });
+
+/** A script whose process ended with neither `done` nor exit code 0 (spec §2.7). */
+export const exitFailure = (
+  exit: { readonly code: number | null; readonly signal: string | null },
+  logTail: string,
+): OniError =>
+  oniError(
+    "internal",
+    exit.signal === null
+      ? `The script exited with code ${exit.code} before it finished.`
+      : `The script's process was killed by ${exit.signal}.`,
+    {
+      reason: "worker_crashed",
+      tool: "run_code",
+      data: { exitCode: exit.code, signal: exit.signal, logTail },
+    },
   );
 
 const replyMessage = (seq: number, exit: Exit.Exit<GateReply, OniError>) => {
@@ -289,7 +316,9 @@ const makeLogSink = (path: string) =>
           if (text.length === 0) return;
           total += text.length;
           lines += newlines(text);
-          if (head.length < RESULT_TEXT_CHARS) head += text.slice(0, RESULT_TEXT_CHARS - head.length);
+          if (head.length < RESULT_TEXT_CHARS) {
+            head += text.slice(0, RESULT_TEXT_CHARS - head.length);
+          }
           tail += text;
           if (tail.length > 2 * RESULT_TEXT_CHARS) tail = tail.slice(-RESULT_TEXT_CHARS);
         };
@@ -301,7 +330,7 @@ const makeLogSink = (path: string) =>
               try {
                 NodeFs.writeSync(fd, chunk);
               } catch {
-                // A full disk loses the file copy; the in-memory head and tail still reach the result.
+                // A full disk loses the file copy; the in-memory head and tail still reach it.
               }
             }
             add(decoders[stream].write(chunk));
@@ -564,9 +593,8 @@ export const makeProcessRunner = Effect.fn("CodeModeRunner.make")(function* (
         log,
       }).pipe(Scope.provide(scope));
       const calls = yield* FiberMap.make<number>().pipe(Scope.provide(scope));
-      const budgetFor = (used: number) => Math.max(LOG_MIN_CHARS, RESULT_TEXT_CHARS - used);
       const failWith = (error: OniError, used: number) =>
-        Effect.fail(withLog(error, log.view(budgetFor(used), entry.line1Offset)));
+        Effect.fail(withLog(error, log.view(logBudget(used), entry.line1Offset)));
       const recordExit = (kind: ExitKind, exit: ExitInfo) =>
         Effect.gen(function* () {
           yield* FeatureMetrics.count(FeatureMetrics.codeModeRunnerExit, { kind });
@@ -626,7 +654,7 @@ export const makeProcessRunner = Effect.fn("CodeModeRunner.make")(function* (
         return {
           _tag: "Returned",
           value,
-          log: log.view(budgetFor(message.json?.length ?? 0), entry.line1Offset),
+          log: log.view(logBudget(message.json?.length ?? 0), entry.line1Offset),
           exit: { code: exit.code, signal: exit.signal },
           durationMs: ended - started,
         } satisfies RunOutcome;
@@ -672,7 +700,7 @@ export const makeProcessRunner = Effect.fn("CodeModeRunner.make")(function* (
               try {
                 args = JSON.parse(message.args);
               } catch {
-                // The preload sends JSON text; anything else decodes as null and fails the op's decode.
+                // The preload sends JSON; anything else becomes null and fails the op's decode.
               }
               yield* input
                 .gate({ execId: input.execId, seq: message.seq, op: message.op, args })
@@ -721,21 +749,7 @@ export const makeProcessRunner = Effect.fn("CodeModeRunner.make")(function* (
           yield* Effect.logError("code mode's Bun process died", { signal: exit.signal });
         }
         return yield* failWith(
-          oniError(
-            "internal",
-            exit.signal === null
-              ? `The script exited with code ${exit.code} before it finished.`
-              : `The script's process was killed by ${exit.signal}.`,
-            {
-              reason: "worker_crashed",
-              tool: "run_code",
-              data: {
-                exitCode: exit.code,
-                signal: exit.signal,
-                logTail: log.tail(LOG_TAIL_CHARS, entry.line1Offset),
-              },
-            },
-          ),
+          exitFailure(exit, log.tail(LOG_TAIL_CHARS, entry.line1Offset)),
           LOG_TAIL_CHARS,
         );
       });
@@ -747,13 +761,7 @@ export const makeProcessRunner = Effect.fn("CodeModeRunner.make")(function* (
           if (now >= cell.endAt) break;
           yield* Effect.sleep(cell.endAt - now);
         }
-        return yield* failWith(
-          oniError("unavailable", "The script ran past its deadline.", {
-            reason: "exec_deadline",
-            tool: "run_code",
-          }),
-          0,
-        );
+        return yield* failWith(deadlineError(), 0);
       });
 
       return yield* Effect.raceFirst(loop, deadline);
@@ -777,6 +785,10 @@ export const makeProcessRunner = Effect.fn("CodeModeRunner.make")(function* (
   return { run, extendDeadline, warm };
 });
 
+/** A background exec runs to its hard end; a foreground one for at most an hour from its start. */
+export const execEndAt = (input: ExecInput, now: number) =>
+  input.ctx.isBackground() ? input.hardEndAt : Math.min(now + FOREGROUND_WALL_MS, input.hardEndAt);
+
 /** Production: one Bun process per exec, its calls through the interpreter's gate. */
 export const layer = Layer.effect(
   CodeModeRunner,
@@ -793,9 +805,7 @@ export const layer = Layer.effect(
           source: input.source,
           cwd: ctx.cwd,
           env: ctx.env,
-          endAt: ctx.isBackground()
-            ? input.hardEndAt
-            : Math.min(now + FOREGROUND_WALL_MS, input.hardEndAt),
+          endAt: execEndAt(input, now),
           gate: (message) => interpreter.gate(ctx, message),
         });
       }),

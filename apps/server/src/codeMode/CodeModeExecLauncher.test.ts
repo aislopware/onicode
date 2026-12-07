@@ -12,10 +12,9 @@ import * as CodeExecRecorder from "./CodeExecRecorder.ts";
 import { cellReaders, makeCells } from "./CodeModeContext.ts";
 import * as CodeModeExecLauncher from "./CodeModeExecLauncher.ts";
 import * as CodeModeInterpreter from "./CodeModeInterpreter.ts";
+import * as CodeModeRunner from "./CodeModeRunner.ts";
 import * as CodeModeSpills from "./CodeModeSpills.ts";
 import { testExecContext } from "./codeModeTestkit.ts";
-import * as CodeModeVmRunner from "./CodeModeVmRunner.ts";
-import { BACKGROUND_WALL_MS } from "./CodeModeWorkers.ts";
 import * as HubExecControl from "./HubExecControl.ts";
 
 type Recorded =
@@ -69,7 +68,7 @@ const layerWith = (log: Queue.Queue<Recorded>, options: LayerOptions = {}) => {
       ),
     ),
     Layer.provide(
-      Layer.mock(CodeModeVmRunner.CodeModeVmRunner)({
+      Layer.mock(CodeModeRunner.CodeModeRunner)({
         extendDeadline: (execId, endAt) =>
           Queue.offer(log, ["extend", execId, endAt]).pipe(Effect.asVoid),
       }),
@@ -160,7 +159,7 @@ describe("CodeModeExecLauncher", () => {
           assert.isTrue(exec.ctx.isBackground());
           // The item and the 6 h deadline exist before the reply.
           assert.deepEqual(yield* Queue.takeAll(log), [
-            ["extend", exec.ctx.execId, exec.input.arrivedAt + BACKGROUND_WALL_MS],
+            ["extend", exec.ctx.execId, exec.input.arrivedAt + CodeModeRunner.BACKGROUND_WALL_MS],
             ["started", exec.ctx.execId, false],
           ]);
           yield* Deferred.succeed(exec.release, "late");
@@ -191,7 +190,7 @@ describe("CodeModeExecLauncher", () => {
           [true, waitingOn],
         );
         assert.deepEqual(yield* Queue.takeAll(log), [
-          ["extend", exec.ctx.execId, exec.input.arrivedAt + BACKGROUND_WALL_MS],
+          ["extend", exec.ctx.execId, exec.input.arrivedAt + CodeModeRunner.BACKGROUND_WALL_MS],
           ["started", exec.ctx.execId, false],
         ]);
         yield* Deferred.succeed(exec.release, "answered");
@@ -313,7 +312,7 @@ describe("CodeModeExecLauncher", () => {
         yield* Deferred.succeed(exec.release, "answered");
         yield* launcher.idle;
         assert.deepEqual(yield* Queue.clear(log), [
-          ["extend", exec.ctx.execId, exec.input.arrivedAt + BACKGROUND_WALL_MS],
+          ["extend", exec.ctx.execId, exec.input.arrivedAt + CodeModeRunner.BACKGROUND_WALL_MS],
           ["started", exec.ctx.execId, false],
           ["ended", exec.ctx.execId, "completed", false],
         ]);

@@ -139,7 +139,9 @@ export const scriptEntry = (source: string): ScriptEntry | OniError => {
         return;
       case "ExportNamedDeclaration": {
         const declaration = statement.declaration;
-        blankSpan(declaration == null ? statement : { start: statement.start, end: declaration.start });
+        blankSpan(
+          declaration == null ? statement : { start: statement.start, end: declaration.start },
+        );
         return;
       }
       case "ExportDefaultDeclaration": {

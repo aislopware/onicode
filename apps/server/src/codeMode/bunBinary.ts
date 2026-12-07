@@ -143,7 +143,9 @@ export const makeBunBinary = Effect.fn("CodeModeRunner.bunBinary")(function* (
       Effect.catchTags({
         PinnedToolUnsupportedError: (error) =>
           Effect.logError("code mode has no Bun for this platform", { error }).pipe(
-            Effect.andThen(Effect.fail(unavailable({ platform: `${error.platform}-${error.arch}` }))),
+            Effect.andThen(
+              Effect.fail(unavailable({ platform: `${error.platform}-${error.arch}` })),
+            ),
           ),
         PinnedToolInstallError: (error) =>
           Effect.logError("code mode could not install Bun", { error }).pipe(

@@ -1,42 +1,14 @@
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 
-import * as ServerConfig from "../../config.ts";
-import { testExecContext } from "../codeModeTestkit.ts";
-import * as CodeModeVmRunner from "../CodeModeVmRunner.ts";
-import type { GateMessage } from "../CodeModeVmRunner.ts";
 import { DEVICE_SURFACE } from "./deviceSurface.ts";
+import { runSurfaceScript } from "./uiSurfaceTestkit.ts";
 
-const layer = CodeModeVmRunner.layerInProcessWith(DEVICE_SURFACE.ops.map((op) => op.op)).pipe(
-  Layer.provideMerge(
-    ServerConfig.layerTest(process.cwd(), { prefix: "code-mode-device-prelude" }).pipe(
-      Layer.provideMerge(NodeServices.layer),
-    ),
-  ),
-);
-
-/** Runs a script in the VM and returns each op it sent, answering `reply(op)`. */
+/** Runs a script against the preload's device section and returns each op it sent. */
 const sent = (code: string, reply: (op: string) => unknown = () => null) =>
-  Effect.gen(function* () {
-    const runner = yield* CodeModeVmRunner.CodeModeVmRunner;
-    const calls: Array<Pick<GateMessage, "op" | "args">> = [];
-    const ctx = testExecContext(code);
-    yield* Effect.scoped(
-      runner.run({
-        execId: ctx.execId,
-        source: ctx.manifest.source,
-        limits: { ...CodeModeVmRunner.CODE_MODE_VM_LIMITS, endAt: Number.MAX_SAFE_INTEGER },
-        gate: (message) =>
-          Effect.sync(() => {
-            calls.push({ op: message.op, args: message.args });
-            return { _tag: "Json", value: reply(message.op) } as const;
-          }),
-      }),
-    );
-    return calls;
-  }).pipe(Effect.provide(layer));
+  runSurfaceScript(code, { surfaces: [DEVICE_SURFACE], reply }).pipe(
+    Effect.map(({ calls }) => calls),
+  );
 
 const SAVE = [{ k: "role", role: "button", name: { s: "Save" } }];
 
