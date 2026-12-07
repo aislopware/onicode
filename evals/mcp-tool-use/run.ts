@@ -69,7 +69,7 @@ import {
   type ScriptHost,
   withOrigin,
 } from "./runCodeBun.ts";
-import { answerBrowserOp, type OpOutcome } from "./browserScript.ts";
+import { answerBrowserOp, imageRef, type OpOutcome } from "./browserScript.ts";
 import { makeSandbox, removeSandbox, type Sandbox } from "./cliSandbox.ts";
 import type { CodeModeProvider } from "../../apps/server/src/codeMode/CodeModeContext.ts";
 import { answerDeviceOp } from "./deviceScript.ts";
@@ -1240,6 +1240,11 @@ export type Sample = {
   readonly linkedIssues: Set<number>;
   /** The checkout and real Bun that run_code scripts run in, once `withMachine` builds them. */
   machine?: Machine;
+  /**
+   * The agent's own file tools read the machine's disk without asking the runner, as agy's do, so
+   * the simulator may not show a file in the checkout that the disk lacks.
+   */
+  fileToolsOnDisk?: boolean;
   /** Onicode's run_code replies by call id: `runCodeEnvelopeOf` reads their envelopes. */
   readonly runCodeReplies: Map<string, RunCodeReply>;
 };
@@ -2689,6 +2694,7 @@ export const shellRequest = (sample: Sample, call: Omit<ShellEntry, "output">, m
           `${CODE_MODE_DOCS_DIR} holds these read-only TypeScript typings: ${Object.keys(codeModeDocs.files).join(", ")}.`,
         ]
       : []),
+    ...diskFilesLine(sample),
     // Which device each launcher and session drives, and which of this call's opens are refused.
     ...(devices?.describe(shell, typeof command === "string" ? command : undefined) ?? []),
     ...(world?.deviceInvalidCapture
@@ -2882,7 +2888,23 @@ export const runsForReal = (sample: Sample, command: string) =>
 /** Whether a file the machine lacks is missing, rather than one the simulator makes up. */
 export const readsOnlyRealFiles = (sample: Sample, path: string) =>
   sample.machine !== undefined &&
-  (gradesFiles(sample.testCase) || path.startsWith(`${CODE_MODE_DOCS_ROOT}/`));
+  (sample.fileToolsOnDisk === true ||
+    gradesFiles(sample.testCase) ||
+    path.startsWith(`${CODE_MODE_DOCS_ROOT}/`));
+
+/** The checkout's files on disk, for a simulator whose agent reads only those. */
+const diskFilesLine = (sample: Sample) => {
+  const { machine } = sample;
+  if (sample.fileToolsOnDisk !== true || machine === undefined) return [];
+  const root = `${sample.base.environment.cwd}/`;
+  const files = Object.keys(machine.files())
+    .filter((path) => path.startsWith(root))
+    .map((path) => path.slice(root.length))
+    .toSorted();
+  return [
+    `The agent's own file tools read this machine's disk, where the checkout holds exactly these files besides .git: ${files.join(", ") || "none"}. A listing, search or read in the checkout shows only these; any other path in it does not exist.`,
+  ];
+};
 
 /** Output for the agent's shell, file, or web tool: real on the machine, else simulated. */
 const simulate = Effect.fn("evaluateMcpToolUse.simulate")(function* (
@@ -3920,6 +3942,16 @@ const answerScriptShell = Effect.fn("evaluateMcpToolUse.answerScriptShell")(func
   return shimReply(output);
 });
 
+/** Code mode's HTML preview result: the capture's size and an `ImageRef`, without pixels. */
+const withCaptureRef = (value: unknown) =>
+  isRecord(value) && typeof value.width === "number" && typeof value.capturedHeight === "number"
+    ? {
+        ...value,
+        screenshot: { mimeType: "image/png", width: value.width, height: value.capturedHeight },
+        image: imageRef(value.width, value.capturedHeight),
+      }
+    : value;
+
 /**
  * One op of a run_code script, answered from the world. An op that runs an Onicode tool is
  * recorded as that tool's call (`device.open` as `device_open`), and a `browser.*` op as the obu
@@ -4014,9 +4046,12 @@ const answerScriptOp = Effect.fn("evaluateMcpToolUse.answerScriptOp")(function* 
     settle(call, block);
     sample.scriptCalls.push(call);
     const text = valueText(block.content);
+    const value = Option.getOrElse(decodeJson(text), () => text);
     return block.is_error === true
       ? ({ error: { code: refusalCode(text), message: text, tool: row.tool } } satisfies OpOutcome)
-      : ({ value: Option.getOrElse(decodeJson(text), () => text) } satisfies OpOutcome);
+      : ({
+          value: row.tool === "html_preview" ? withCaptureRef(value) : value,
+        } satisfies OpOutcome);
   }
   // Ops with no tool of their own (`mcp.*`): the simulator answers from the world, and graders
   // see the call under the op's own name (`mcp.linear.create_issue`).

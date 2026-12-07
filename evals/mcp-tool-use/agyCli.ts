@@ -64,6 +64,34 @@ const agyInput = (name: string, raw: Readonly<Record<string, unknown>>) => {
   return raw;
 };
 
+/** Where agy keeps the tool schemas it reads before calling a lazy MCP tool, as the case maps it. */
+const AGY_TOOL_SCHEMAS = "/.gemini/antigravity-acp/mcp/";
+
+/**
+ * Counts agy's model requests from its session updates. Output after a tool result starts a new
+ * request, so a batch of parallel calls is one, as Claude's runner counts them.
+ */
+export const modelRequestCounter = () => {
+  let requests = 0;
+  let answered = true;
+  return {
+    /** The model wrote text, a thought or a tool call. */
+    output: () => {
+      if (!answered) return;
+      requests++;
+      answered = false;
+    },
+    /** A tool result went back to the model. */
+    answered: () => {
+      answered = true;
+    },
+    /** The request in progress, from 0. */
+    current: () => Math.max(0, requests - 1),
+    /** A turn that ended right after a result still took a request to end it. */
+    total: (ended: boolean) => requests + (ended && answered && requests > 0 ? 1 : 0),
+  };
+};
+
 /** The parent's environment for agy, signed in through the OS keyring like a user's own agy. */
 export const agyEnvironment = (geminiDir: string, binDir: string): Record<string, string> => {
   const env: Record<string, string> = {};
@@ -185,7 +213,12 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runAgyInSandbox")(function* (
     sandbox,
     "antigravity",
   );
-  const sample = { ...makeSample(resolved, agyBase), shellUsage: spent.shellUsage, machine };
+  const sample = {
+    ...makeSample(resolved, agyBase),
+    shellUsage: spent.shellUsage,
+    machine,
+    fileToolsOnDisk: true,
+  };
   yield* withDevices(sample);
   yield* withBackgroundWait(sample);
   for (const tool of base.deferred) {
@@ -205,7 +238,7 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runAgyInSandbox")(function* (
   const calls: Array<CliCall> = [];
   const said: Array<string> = [];
   let sinceLastCall: Array<string> = [];
-  let step = 0;
+  const requests = modelRequestCounter();
   let stopReason = "unknown";
   let stopping = false;
   let cancel: () => void = () => undefined;
@@ -220,7 +253,12 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runAgyInSandbox")(function* (
     }
   };
   const record = (id: string, name: string, input: unknown) => {
-    const call = recordedCall(step++, { type: "tool_use", id, name, input: outOfSandbox(input) });
+    const call = recordedCall(requests.current(), {
+      type: "tool_use",
+      id,
+      name,
+      input: outOfSandbox(input),
+    });
     calls.push(call);
     sinceLastCall = [];
     const maxCalls = 2 * (testCase.maxSteps ?? config.maxSteps);
@@ -335,12 +373,14 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runAgyInSandbox")(function* (
   );
   child.stderr.resume();
   const seen = new Set<string>();
+  const announced = new Set<string>();
   const peer = acpPeer(
     child,
     (method, params) => {
       if (method !== "session/update") return;
       const update = (params.update ?? {}) as Json;
       const kind = update.sessionUpdate;
+      if (kind === "agent_message_chunk" || kind === "agent_thought_chunk") requests.output();
       if (kind === "agent_message_chunk") {
         const content = update.content as Json | undefined;
         if (typeof content?.text === "string") {
@@ -353,6 +393,11 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runAgyInSandbox")(function* (
       const id = String(update.toolCallId ?? "");
       const name = String(update.name ?? "");
       const raw = (update.rawInput ?? update.args ?? {}) as Json;
+      if (kind === "tool_call" && !announced.has(id)) {
+        announced.add(id);
+        requests.output();
+      }
+      if (update.status === "completed" || update.status === "failed") requests.answered();
       if (name === "run_command" && typeof raw.CommandLine === "string" && !seen.has(id)) {
         seen.add(id);
         pendingCommands.set(id, raw.CommandLine);
@@ -363,7 +408,12 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runAgyInSandbox")(function* (
         return;
       if (!seen.has(id) && name !== "") {
         seen.add(id);
-        record(id, AGY_NAMES[name] ?? name, agyInput(name, raw));
+        const input = agyInput(name, raw);
+        // Reading a tool's schema stands for the schemas Claude gets in its prompt.
+        const schemaRead =
+          AGY_NAMES[name] === "Read" &&
+          fromSandbox(String(input.file_path ?? "")).startsWith(AGY_TOOL_SCHEMAS);
+        if (!schemaRead) record(id, AGY_NAMES[name] ?? name, input);
       }
       const status = update.status;
       if (status === "completed" || status === "failed") {
@@ -509,7 +559,7 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runAgyInSandbox")(function* (
     text: fromSandbox(said.join("")),
     stopReason,
     finalText: stopReason === "end_turn" ? fromSandbox(sinceLastCall.join("")) : "",
-    modelCalls: step,
+    modelCalls: requests.total(stopReason === "end_turn"),
     cwd: base.environment.cwd,
     files: machine.files(),
     linked: [...sample.linked],

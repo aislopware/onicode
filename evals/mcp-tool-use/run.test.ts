@@ -53,6 +53,7 @@ import {
 } from "./run.ts";
 import { briefRoute, gradeDevice, shellInvocations } from "./device-grading.ts";
 import { makeSandbox, mapStrings, removeSandbox } from "./cliSandbox.ts";
+import { modelRequestCounter } from "./agyCli.ts";
 import { splitPrompt } from "./claudeCli.ts";
 import { runCodeEnvelopeOf, runCodeReplyFor, runCodeTextOf } from "./runCodeBun.ts";
 import { emptyValueOf } from "./emptyResult.ts";
@@ -549,6 +550,17 @@ it.live("records the Onicode tools an unmocked run_code script calls", () =>
     assert.isFalse(malformed.envelope?.ok);
     assert.match(malformed.text, /OniError invalid_arguments \(decode_failed\)/);
     assert.isEmpty(malformed.calls);
+    // As in Onicode, an HTML preview hands the script its capture as an ImageRef it can save.
+    const preview = yield* runScript(sample, {
+      code: `const { image } = await oni.html.preview({ html: "<p>Shipped</p>" });
+await Bun.write("card.png", await oni.images.bytes(image));
+return [image.width, (await Bun.file("card.png").bytes())[1]];`,
+    });
+    assert.deepEqual(JSON.parse(returned(preview.envelope) ?? ""), [728, 0x50]);
+    assert.deepEqual(
+      preview.calls.map((call) => call.tool),
+      ["html_preview"],
+    );
   }).pipe(Effect.scoped, Effect.provide(FetchHttpClient.layer)),
 );
 
@@ -732,6 +744,29 @@ it.live("runs the agent's shell for real where it edits graded files or reads th
     });
     assert.isTrue(read.is_error);
     assert.equal(String(read.content), "<tool_use_error>File does not exist.</tool_use_error>");
+    // agy's file tools read the disk alone: a file the checkout lacks is missing to its Read, and
+    // the simulator is told the checkout's files so a listing shows no others.
+    const disk = yield* onMachine({ ...childCase, setup }, base);
+    disk.fileToolsOnDisk = true;
+    disk.tools.push({ name: "Read" });
+    const readme = yield* answerToolCall(disk, scriptConfig, {
+      type: "tool_use",
+      id: "readme",
+      name: "Read",
+      input: { file_path: "/home/user/app/README.md" },
+    });
+    assert.isTrue(readme.is_error);
+    const [world] =
+      shellRequest(disk, { tool: "Bash", input: { command: "ls -la" } }, "claude-haiku-5-5")
+        .messages[0]?.content ?? [];
+    assert.include(
+      world?.text,
+      "the checkout holds exactly these files besides .git: package.json.",
+    );
+    const [simulated] =
+      shellRequest(plain, { tool: "Bash", input: { command: "ls -la" } }, "claude-haiku-5-5")
+        .messages[0]?.content ?? [];
+    assert.notInclude(simulated?.text, "holds exactly these files");
   }).pipe(Effect.scoped, Effect.provide(FetchHttpClient.layer)),
 );
 
@@ -1888,6 +1923,21 @@ it("counts every model request, including the final answer's", () => {
   assert.equal(modelRequests({ calls, stopReason: "end_turn" }), 3);
   assert.equal(modelRequests({ calls, stopReason: "max_steps" }), 2);
   assert.equal(modelRequests({ calls: [], stopReason: "end_turn" }), 1);
+  // agy: output after a tool result starts a request, so a batch of parallel calls is one.
+  const agy = modelRequestCounter();
+  agy.output();
+  agy.output();
+  agy.output();
+  agy.answered();
+  agy.answered();
+  assert.equal(agy.current(), 0);
+  agy.output();
+  assert.equal(agy.current(), 1);
+  agy.answered();
+  assert.equal(agy.total(true), 3);
+  assert.equal(agy.total(false), 2);
+  agy.output();
+  assert.equal(agy.total(true), 3);
 });
 
 it("re: args match a regex, and success needs a call that did not fail", () => {
