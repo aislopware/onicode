@@ -223,7 +223,11 @@ describe("CodeModeDocs", () => {
       signatures,
       '  update({ name, scope?: "project" | "global", type?: "user" | "feedback" | "project" | "reference", title?, description?, body? }) → {scope, name, created, revisionId?, updatedAt?}',
     );
-    assert.include(signatures, "\noni.mcpServers:\n  list({ projectId? }) → {servers, suggested?}");
+    assert.include(
+      signatures,
+      '\noni.memory:\n  read({ names: string[], scope?: "project" | "global" }) → {notes: {scope, name, type, title, description, …}[], missing}',
+    );
+    assert.notInclude(signatures, "clientRequestId");
     assert.include(signatures, "  unlink({ environmentId }) →");
     assert.include(signatures, "\ndevice:\n  list(): Promise<");
   });

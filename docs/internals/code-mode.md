@@ -127,3 +127,9 @@ The index (`buildIndex` in [`CodeModeDocs`](../../apps/server/src/codeMode/CodeM
 the `run_code` description on every provider and Antigravity's system prompt addition, so it sits
 in the cached prompt prefix. It holds only facts that are the same for every session of an
 environment: no thread, time or per-session value, or every turn pays for an uncached prefix.
+
+Claude Code caps an MCP tool description at 4,096 characters, so the index names functions but
+cannot type them. Claude and Antigravity also get every op's signature in their system prompt
+(`buildSignatureSection`), under the same byte-stability rule. Without it, models spent a turn or
+more per task guessing and reading typings files; with it, the mcp-tool-use benchmark showed fewer
+model calls than direct tools. Other providers get only the index.

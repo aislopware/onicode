@@ -283,8 +283,11 @@ const typingOps = (): ReadonlyMap<string, ReadonlyArray<TypingOp>> => {
   return files;
 };
 
-/** The input most ops take to act on another environment, named once in the header instead. */
-const CONTEXT_KEYS: ReadonlySet<string> = new Set(["environmentId"]);
+/**
+ * Optional inputs left out of the signatures: another environment, named once in the header, and
+ * the retry key, which the typings document.
+ */
+const CONTEXT_KEYS: ReadonlySet<string> = new Set(["environmentId", "clientRequestId"]);
 
 /**
  * Every script op, one line each under its namespace: `fn(input) → result`, by top-level keys.
@@ -370,7 +373,7 @@ const surfaceSignatures = (surface: (typeof UI_SURFACES)[number]) => {
 export const buildSignatureSection = (dir: string) =>
   [
     "# Onicode script functions",
-    `For \`run_code\` scripts. One line per function, \`fn(input) → result\`; results show their top-level keys (\`?\` optional, \`…\` more). Most \`oni\` functions also take \`environmentId?\` for another environment. Docs, limits and nested types are in \`${dir}\`: \`oni.memory.d.ts\` per namespace, and for a namespace with a folder one file per function, such as \`oni.threads/list.d.ts\`. Open one only for a nested shape or a limit you need. A screenshot is an \`ImageRef\`: \`image(ref)\` shows it to you, \`Bun.write(path, await oni.images.bytes(ref))\` saves it.`,
+    `For \`run_code\` scripts. One line per function, \`fn(input) → result\`; results show their top-level keys (\`?\` optional, \`…\` more). Most \`oni\` functions also take \`environmentId?\` for another environment. Docs, limits and nested types are in \`${dir}\`: \`oni.memory.d.ts\` per namespace, and for a namespace with a folder one file per function, such as \`oni.threads/list.d.ts\`. Write scripts straight from these lines: a wrong input throws an OniError naming the field, which costs less than reading typings first. Open a file only for a nested shape or a limit the line leaves out. A screenshot is an \`ImageRef\`: \`image(ref)\` shows it to you, \`Bun.write(path, await oni.images.bytes(ref))\` saves it.`,
     "",
     buildSignatures(),
   ].join("\n");

@@ -552,6 +552,7 @@ const PRIMITIVE = /^(?:string|number|boolean|unknown)$/;
 /** A nested input object is spelled out to this depth and length, else shown as `{…}`. */
 const NESTED_DEPTH = 1;
 const NESTED_MAX_CHARS = 160;
+const ENUM_VALUES_SHOWN = 8;
 
 /**
  * An input as its top-level keys, `?` on optional ones, with a type only where the name can't
@@ -564,7 +565,12 @@ export const compactInput = (schema: JsonObject, omit: ReadonlySet<string>): str
     if (!isObject(node)) return "unknown";
     const constant = constOf(node);
     if (constant !== undefined) return JSON.stringify(constant);
-    if (Array.isArray(node.enum)) return node.enum.map((item) => JSON.stringify(item)).join(" | ");
+    if (Array.isArray(node.enum)) {
+      const values = node.enum.map((item) => JSON.stringify(item));
+      return values.length <= ENUM_VALUES_SHOWN
+        ? values.join(" | ")
+        : [...values.slice(0, ENUM_VALUES_SHOWN), "…"].join(" | ");
+    }
     const variants = Array.isArray(node.anyOf) ? node.anyOf : node.oneOf;
     if (Array.isArray(variants)) {
       const kept = variants.filter(
@@ -605,26 +611,55 @@ export const compactInput = (schema: JsonObject, omit: ReadonlySet<string>): str
   return hasProperties(root) ? fields(root, 0, omit) : "";
 };
 
-const RESULT_KEYS_SHOWN = 10;
+const RESULT_KEYS_SHOWN = 8;
+const ITEM_KEYS_SHOWN = 5;
 
-/** A result as its top-level keys, `?` on optional ones; each branch of a union of objects. */
+/**
+ * A result as its top-level keys, `?` on optional ones, and a list's items by their first keys,
+ * which a script needs to read one: `{ threads: {id, title, …}[], nextCursor }`.
+ */
 export const compactResult = (schema: JsonObject): string => {
   const resolve = resolver(schema);
-  const keys = (value: Json): string => {
-    const node = resolve(value);
-    if (!isObject(node)) return "unknown";
-    const variants = Array.isArray(node.anyOf) ? node.anyOf : node.oneOf;
-    if (Array.isArray(variants)) return [...new Set(variants.map(keys))].join(" | ");
-    if (node.type === "array") return `${keys(node.items)}[]`;
-    if (!hasProperties(node))
-      return node.type === "integer" ? "number" : String(node.type ?? "unknown");
+  const keyList = (node: JsonObject & { readonly properties: JsonObject }, shown: number) => {
     const required = new Set(Array.isArray(node.required) ? node.required : []);
     const fields = Object.keys(node.properties).map(
       (key) => `${ident(key)}${required.has(key) ? "" : "?"}`,
     );
-    return fields.length <= RESULT_KEYS_SHOWN
-      ? `{${fields.join(", ")}}`
-      : `{${fields.slice(0, RESULT_KEYS_SHOWN).join(", ")}, …}`;
+    return fields.length <= shown ? fields : [...fields.slice(0, shown), "…"];
   };
-  return keys(schema);
+  const branches = (node: Json): ReadonlyArray<Json> => {
+    const resolved = resolve(node);
+    if (!isObject(resolved)) return [resolved];
+    const variants = Array.isArray(resolved.anyOf) ? resolved.anyOf : resolved.oneOf;
+    return Array.isArray(variants)
+      ? variants
+          .flatMap(branches)
+          .filter((variant) => !(isObject(variant) && variant.type === "null"))
+      : [resolved];
+  };
+  const field = (key: string, value: Json, required: boolean) => {
+    const name = `${ident(key)}${required ? "" : "?"}`;
+    const array = branches(value).find((branch) => isObject(branch) && branch.type === "array");
+    const items = isObject(array) ? branches(array.items)[0] : undefined;
+    return hasProperties(items)
+      ? `${name}: {${keyList(items, ITEM_KEYS_SHOWN).join(", ")}}[]`
+      : name;
+  };
+  const shape = (value: Json): string => {
+    const node = resolve(value);
+    if (!isObject(node)) return "unknown";
+    const variants = Array.isArray(node.anyOf) ? node.anyOf : node.oneOf;
+    if (Array.isArray(variants)) return [...new Set(branches(node).map(shape))].join(" | ");
+    if (node.type === "array") return `${shape(node.items)}[]`;
+    if (!hasProperties(node)) {
+      return node.type === "integer" ? "number" : String(node.type ?? "unknown");
+    }
+    const required = new Set(Array.isArray(node.required) ? node.required : []);
+    const keys = Object.keys(node.properties);
+    const fields = keys
+      .slice(0, RESULT_KEYS_SHOWN)
+      .map((key) => field(key, node.properties[key], required.has(key)));
+    return `{${[...fields, ...(keys.length > RESULT_KEYS_SHOWN ? ["…"] : [])].join(", ")}}`;
+  };
+  return shape(schema);
 };
