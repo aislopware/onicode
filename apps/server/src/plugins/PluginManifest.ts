@@ -123,7 +123,8 @@ function claudeHookEvents(value: unknown): ClaudeHookEvents {
     if (!Array.isArray(groups)) continue;
     for (const group of groups) {
       if (!isRecord(group) || !Array.isArray(group.hooks)) continue;
-      (result[event] ??= []).push({
+      // Own keys only: an event named `toString` must not reach Object.prototype.
+      (Object.hasOwn(result, event) ? result[event]! : (result[event] = [])).push({
         ...(typeof group.matcher === "string" ? { matcher: group.matcher } : {}),
         hooks: group.hooks.filter(isRecord),
       });
@@ -333,20 +334,22 @@ export const analyzePlugin = Effect.fn("PluginManifest.analyze")(function* (inpu
     ...(claudeLike ? resolveAll(stringList(manifest.skills), "skills") : []),
   ];
   const skillDirs: Array<{ name: string; dir: string }> = [];
+  // `"skills": "./"` makes the plugin's root, "", a skill root.
+  const inDir = (dir: string, rest: string) => (dir === "" ? rest : `${dir}/${rest}`);
   for (const root of new Set(skillRoots)) {
-    const direct = paths.has(`${root}/SKILL.md`) ? [root] : [];
+    const direct = paths.has(inDir(root, "SKILL.md")) ? [root] : [];
     const children = [
       ...new Set(
         under(root).flatMap((file) => {
-          const rest = file.path.slice(root.length + 1).split("/");
-          return rest.length === 2 && rest[1] === "SKILL.md" ? [`${root}/${rest[0]}`] : [];
+          const rest = file.path.slice(root === "" ? 0 : root.length + 1).split("/");
+          return rest.length === 2 && rest[1] === "SKILL.md" ? [inDir(root, rest[0]!)] : [];
         }),
       ),
     ];
     for (const dir of [...direct, ...children]) {
-      const text = yield* read(`${dir}/SKILL.md`);
+      const text = yield* read(inDir(dir, "SKILL.md"));
       const front = markdownFrontmatter(text ?? "");
-      const skillName = front.name ?? dir.split("/").at(-1) ?? dir;
+      const skillName = front.name ?? (dir === "" ? name : dir.split("/").at(-1)!);
       if (!skillDirs.some((entry) => entry.dir === dir)) skillDirs.push({ name: skillName, dir });
     }
   }
@@ -402,7 +405,9 @@ export const analyzePlugin = Effect.fn("PluginManifest.analyze")(function* (inpu
     const fromFile = claudeHookEvents(yield* readJson(defaults.hooks.file));
     const merged: Record<string, Array<ClaudeHookGroup>> = {};
     const add = (events: ClaudeHookEvents) => {
-      for (const [event, groups] of Object.entries(events)) (merged[event] ??= []).push(...groups);
+      for (const [event, groups] of Object.entries(events)) {
+        (Object.hasOwn(merged, event) ? merged[event]! : (merged[event] = [])).push(...groups);
+      }
     };
     add(fromFile);
     if (claudeLike) {

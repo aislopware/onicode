@@ -90,6 +90,14 @@ describe("linkedNativeSkills", () => {
         nativeTo: ["codex"],
       },
     ]);
+    // A provider listed first with a copy it cannot link still has the name natively.
+    const pluginReview = provider("codex", [
+      skill("review", "/home/user/.codex/plugins/acme/skills/review/SKILL.md", { scope: "plugin" }),
+    ]);
+    expect(linkedNativeSkills([pluginReview, claude])[0]?.nativeTo).toEqual([
+      "codex",
+      "claudeAgent",
+    ]);
   });
 });
 
@@ -252,6 +260,39 @@ describe("buildSkillsList", () => {
       { instanceId: "claudeAgent", scope: "plugin" },
     ]);
     expect(rows["mcp:style-guide"]).toMatchObject({ mcpServer: "docs", providers: [] });
+  });
+
+  it("names the provider whose folder holds a project skill, whichever is listed first", () => {
+    const cwd = "/work/app";
+    const snapshot = (skills: ReadonlyArray<ServerProviderSkill>) => [
+      { cwd, checkedAt: "2026-12-01T00:00:00.000Z", slashCommands: [], skills },
+    ];
+    const providers = withStoreSkills(
+      [
+        provider("codex", [], snapshot([])),
+        provider(
+          "claudeAgent",
+          [],
+          snapshot([
+            skill("release", `${cwd}/.claude/skills/release/SKILL.md`, { scope: "project" }),
+          ]),
+        ),
+      ],
+      [],
+    );
+    const list = buildSkillsList({
+      revision: 0,
+      stored: [],
+      providers,
+      settings: DEFAULT_SERVER_SETTINGS,
+      projectId: null,
+      overrides: undefined,
+      cwd,
+    });
+    expect(list.skills.find((row) => row.name === "release")).toMatchObject({
+      driver: "claudeAgent",
+      source: { _tag: "native", driver: "claudeAgent" },
+    });
   });
 
   it("marks an installed skill shadowed where the provider's own skill of that name wins", () => {

@@ -284,8 +284,15 @@ const make = Effect.gen(function* () {
   /** By fingerprint, as `listings`: threads on one config share one listing. */
   const listingInFlight = new Map<
     string,
-    Fiber.Fiber<ReadonlyArray<McpSchema.Tool>, McpClientError.McpClientError>
+    {
+      readonly fiber: Fiber.Fiber<ReadonlyArray<McpSchema.Tool>, McpClientError.McpClientError>;
+      /** The thread whose connection lists it. */
+      readonly threadId: ThreadId;
+    }
   >();
+  /** Bumped by `serverChanged`: a listing begun before it neither publishes nor reports. */
+  const generations = new Map<string, number>();
+  const generationOf = (fingerprint: string) => generations.get(fingerprint) ?? 0;
   const statuses = new Map<string, { readonly status: UpstreamStatus; readonly error?: string }>();
   const lanes = new Map<string, Semaphore.Semaphore>();
   const versions = new Map<string, Protocol>();
@@ -658,8 +665,12 @@ const make = Effect.gen(function* () {
       Effect.andThen(typings.failed(threadId, server, error.reason._tag)),
     );
 
-  const list = (threadId: ThreadId, server: string, entry: ServerEntry) =>
-    withConnection(threadId, server, (connection) =>
+  const list = (threadId: ThreadId, server: string, entry: ServerEntry) => {
+    const generation = generationOf(entry.fingerprint);
+    const current = () => generationOf(entry.fingerprint) === generation;
+    const stillHeld = () =>
+      threads.get(threadId)?.servers.get(server)?.fingerprint === entry.fingerprint;
+    return withConnection(threadId, server, (connection) =>
       // Threads on this config share the result, so it must come from this config.
       connection.fingerprint !== entry.fingerprint
         ? Effect.fail(poolError(`${server} changed while it was being listed; try again.`))
@@ -674,13 +685,17 @@ const make = Effect.gen(function* () {
       Effect.flatMap((listed) =>
         Effect.gen(function* () {
           const listing: Listing = { ...listed, fetchedAt: yield* Clock.currentTimeMillis };
+          if (!current()) return listing.tools;
           listings.set(entry.fingerprint, listing);
           yield* publishListing(entry.fingerprint, listing);
           return listing.tools;
         }),
       ),
-      Effect.tapError((error) => listingFailed(threadId, server, error)),
+      Effect.tapError((error) =>
+        current() && stillHeld() ? listingFailed(threadId, server, error) : Effect.void,
+      ),
     );
+  };
 
   const tools = Effect.fn("UpstreamMcpPool.tools")(function* (
     threadId: ThreadId,
@@ -704,21 +719,31 @@ const make = Effect.gen(function* () {
     const key = entry.fingerprint;
     const inFlight = listingInFlight.get(key);
     if (inFlight !== undefined) {
-      // The listing reports its failure to the thread that started it.
-      return yield* Fiber.join(inFlight).pipe(
-        Effect.tapError((error) => listingFailed(threadId, server, error)),
+      const generation = generationOf(key);
+      return yield* Fiber.join(inFlight.fiber).pipe(
+        Effect.catch(
+          (error): Effect.Effect<ReadonlyArray<McpSchema.Tool>, McpClientError.McpClientError> => {
+            // Its thread dropped the server mid-listing: that failure is not this thread's to keep.
+            if (threads.get(inFlight.threadId)?.servers.get(server)?.fingerprint !== key) {
+              return tools(threadId, server, options);
+            }
+            return generationOf(key) === generation
+              ? listingFailed(threadId, server, error).pipe(Effect.andThen(Effect.fail(error)))
+              : Effect.fail(error);
+          },
+        ),
       );
     }
     // Its own fiber, so a caller that gives up never strands the others joining it.
     const fiber = yield* list(threadId, server, entry).pipe(
       Effect.onExit(() =>
         Effect.sync(() => {
-          if (listingInFlight.get(key) === fiber) listingInFlight.delete(key);
+          if (listingInFlight.get(key)?.fiber === fiber) listingInFlight.delete(key);
         }),
       ),
       Effect.forkIn(poolScope),
     );
-    listingInFlight.set(key, fiber);
+    listingInFlight.set(key, { fiber, threadId });
     return yield* Fiber.join(fiber);
   });
 
@@ -787,7 +812,11 @@ const make = Effect.gen(function* () {
       statuses.delete(threadServerKey(threadId, name));
       lanes.delete(threadServerKey(threadId, name));
     }
-    yield* typings.setServers(threadId, [...entries.keys()]);
+    yield* typings.setServers(
+      threadId,
+      [...entries.keys()],
+      moved.filter((name) => previous?.servers.has(name) === true),
+    );
     for (const name of moved) {
       const listing = listings.get(entries.get(name)!.fingerprint);
       if (listing !== undefined) {
@@ -970,6 +999,7 @@ const make = Effect.gen(function* () {
       resourceListings.delete(entry.fingerprint);
       // Its listing ran on the connection just retired.
       listingInFlight.delete(entry.fingerprint);
+      generations.set(entry.fingerprint, generationOf(entry.fingerprint) + 1);
       statuses.set(threadServerKey(threadId, name), { status: "pending" });
     }
     // The old list keeps serving op lookups until a re-list replaces it.

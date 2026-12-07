@@ -41,6 +41,7 @@ import { ManagedControl, ManagedNotice } from "../ManagedPolicy";
 import { McpServerIcon } from "../McpServerIcon";
 import { useMcpServerDialog } from "./McpServerDialog";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
+import { settingsScopeCheckoutLabel } from "./settingsScopeAxis";
 import { useSettingsScope } from "./SettingsScopeContext";
 
 /**
@@ -100,6 +101,10 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
   const lockedReason = (name: string) =>
     isManagedSettingPath(policy, `mcpServers.${name}`) ? managed : undefined;
   const addLockedReason = policy?.lockedSettings.includes("mcpServers") ? managed : undefined;
+  const checkouts =
+    scope.kind === "project" || scope.kind === "checkout"
+      ? scope.members.filter((member) => member.environmentId === environmentId)
+      : [];
 
   return (
     <SettingsPageContainer>
@@ -128,17 +133,18 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
           onSignInNextHandled={() => setSignInNext(null)}
         />
       </SettingsSection>
-      {showsRepositoryServers && (scope.kind === "project" || scope.kind === "checkout")
-        ? scope.members
-            .filter((member) => member.environmentId === environmentId)
-            .map((member) => (
-              <RepositoryMcpServerRows
-                key={member.id}
-                environmentId={environmentId}
-                projectId={member.id}
-                projectName={scope.members.length > 1 ? member.title : undefined}
-              />
-            ))
+      {showsRepositoryServers
+        ? checkouts.map((member, index) => (
+            <RepositoryMcpServerRows
+              key={member.id}
+              environmentId={environmentId}
+              projectId={member.id}
+              projectName={
+                checkouts.length > 1 ? settingsScopeCheckoutLabel(member, checkouts) : undefined
+              }
+              anchor={index === 0}
+            />
+          ))
         : null}
       {canManage ? (
         <AgentMcpServerRows
@@ -711,11 +717,14 @@ function RepositoryMcpServerRows({
   environmentId,
   projectId,
   projectName,
+  anchor,
 }: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
   /** Shown when the scope covers several checkouts. */
   readonly projectName: string | undefined;
+  /** The first checkout's section carries the settings search anchor. */
+  readonly anchor: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -733,7 +742,14 @@ function RepositoryMcpServerRows({
   const [busy, setBusy] = useState<string | null>(null);
   if (query.data === null || !query.data.found) {
     return query.error === null ? null : (
-      <SettingsSection id="repository-mcp-servers" title={gt`Suggested by repository`}>
+      <SettingsSection
+        {...(anchor ? { id: "repository-mcp-servers" } : {})}
+        title={
+          projectName === undefined
+            ? gt`Suggested by repository`
+            : gt`Suggested by ${{ project: projectName }}`
+        }
+      >
         <SettingsRow
           title={<T>Couldn't read the repository's .mcp.json</T>}
           description={<span role="alert">{query.error}</span>}
@@ -826,7 +842,7 @@ function RepositoryMcpServerRows({
     );
   return (
     <SettingsSection
-      id="repository-mcp-servers"
+      {...(anchor ? { id: "repository-mcp-servers" } : {})}
       title={
         projectName === undefined
           ? gt`Suggested by repository`

@@ -416,103 +416,122 @@ const make = Effect.gen(function* () {
     );
   });
 
+  /** Lands a claimed preview's chosen skills; runs under `lock`. */
+  const installHeld = Effect.fn("SkillStore.installHeld")(function* (
+    held: HeldPreview,
+    input: {
+      readonly skills?: ReadonlyArray<string> | undefined;
+      readonly rename?: Readonly<Record<string, string>> | undefined;
+    },
+  ) {
+    const wanted = input.skills ?? held.fetched.skills.map((skill) => skill.name);
+    const unknown = wanted.find(
+      (name) => !held.fetched.skills.some((skill) => skill.name === name),
+    );
+    if (unknown !== undefined) {
+      return yield* new SkillsError({
+        reason: "not-found",
+        message: `The source has no skill called ${unknown}.`,
+      });
+    }
+    const rename = input.rename ?? {};
+    // Own keys only: a skill named `toString` is not renamed by Object.prototype.
+    const slugs = wanted.map((name) =>
+      Object.hasOwn(rename, name) ? rename[name]! : skillSlugFor(name),
+    );
+    const entries = new Map(yield* Ref.get(manifest));
+    const clash = slugs.find((slug, index) => entries.has(slug) || slugs.indexOf(slug) !== index);
+    if (clash !== undefined) {
+      return yield* new SkillsError({
+        reason: "slug-taken",
+        message: `An Onicode skill called ${clash} is already installed. Give the new one another name.`,
+      });
+    }
+    // A folder of its own per attempt, so a retry after a failure copies again.
+    const copied = yield* held.fetched.copyInto(
+      path.join(held.stagingDirectory, `install-${yield* randomUuidV4}`),
+      wanted,
+    );
+    // Every tree is read before any lands, and a failure part way takes the landed back out.
+    const trees = yield* Effect.forEach(wanted, (name, index) =>
+      Effect.gen(function* () {
+        const slug = slugs[index]!;
+        const folder = copied.find((entry) => entry.name === name)?.directory;
+        if (folder === undefined) {
+          return yield* new SkillsError({
+            reason: "fetch-failed",
+            message: `${name} was not copied from the source.`,
+          });
+        }
+        return { name, slug, files: nameSkillTree(yield* readTree(folder), slug) };
+      }),
+    );
+    const now = yield* nowIso;
+    const adopted: Array<string> = [];
+    yield* Effect.gen(function* () {
+      for (const { name, slug, files } of trees) {
+        yield* adopt(slug, files);
+        adopted.push(slug);
+        const declared = held.fetched.skills.find((skill) => skill.name === name);
+        entries.set(slug, {
+          name: slug,
+          ...(declared?.description === undefined ? {} : { description: declared.description }),
+          source: held.fetched.source,
+          input: held.fetched.input,
+          ...(held.fetched.ref === undefined ? {} : { ref: held.fetched.ref }),
+          sourceSkillName: name,
+          installedAt: now,
+          updatedAt: now,
+          contentHash: skillTreeHash(files),
+        });
+      }
+      yield* writeManifest(entries).pipe(Effect.mapError(io("Couldn't save the skill store.")));
+    }).pipe(
+      Effect.onError(() =>
+        Effect.forEach(
+          adopted,
+          (slug) => fs.remove(path.join(paths.root, slug), { recursive: true, force: true }),
+          { discard: true },
+        ).pipe(Effect.ignore),
+      ),
+    );
+    yield* Ref.set(manifest, entries);
+    return { installed: slugs };
+  });
+
   const install = Effect.fn("SkillStore.install")(
     function* (input: {
       readonly token: string;
       readonly skills?: ReadonlyArray<string> | undefined;
       readonly rename?: Readonly<Record<string, string>> | undefined;
     }) {
-      const held = (yield* Ref.get(previews)).get(input.token);
-      if (held === undefined) {
-        return yield* new SkillsError({
-          reason: "stale-token",
-          message: "That preview expired. Preview the source again.",
-        });
-      }
-      const wanted = input.skills ?? held.fetched.skills.map((skill) => skill.name);
-      const unknown = wanted.find(
-        (name) => !held.fetched.skills.some((skill) => skill.name === name),
-      );
-      if (unknown !== undefined) {
-        return yield* new SkillsError({
-          reason: "not-found",
-          message: `The source has no skill called ${unknown}.`,
-        });
-      }
-      const slugs = wanted.map((name) => input.rename?.[name] ?? skillSlugFor(name));
-      const result = yield* lock.withPermits(1)(
+      // Claimed under the lock, so two installs of one preview never both copy from it and a
+      // prune never disposes it mid-copy. A failed install hands it back for a retry.
+      const { held, result } = yield* lock.withPermits(1)(
         Effect.gen(function* () {
-          const entries = new Map(yield* Ref.get(manifest));
-          const clash = slugs.find(
-            (slug, index) => entries.has(slug) || slugs.indexOf(slug) !== index,
-          );
-          if (clash !== undefined) {
+          const now = yield* Clock.currentTimeMillis;
+          const claimed = yield* Ref.modify(previews, (map) => {
+            const value = map.get(input.token);
+            if (value === undefined) return [undefined, map] as const;
+            const next = new Map(map);
+            next.delete(input.token);
+            return [value, next] as const;
+          });
+          if (claimed === undefined || claimed.expiresAt <= now) {
+            if (claimed !== undefined) yield* releasePreview(claimed);
             return yield* new SkillsError({
-              reason: "slug-taken",
-              message: `An Onicode skill called ${clash} is already installed. Give the new one another name.`,
+              reason: "stale-token",
+              message: "That preview expired. Preview the source again.",
             });
           }
-          // A folder of its own per attempt, so a retry after a failure copies again.
-          const copied = yield* held.fetched.copyInto(
-            path.join(held.stagingDirectory, `install-${yield* randomUuidV4}`),
-            wanted,
-          );
-          // Every tree is read before any lands, and a failure part way takes the landed back out.
-          const trees = yield* Effect.forEach(wanted, (name, index) =>
-            Effect.gen(function* () {
-              const slug = slugs[index]!;
-              const folder = copied.find((entry) => entry.name === name)?.directory;
-              if (folder === undefined) {
-                return yield* new SkillsError({
-                  reason: "fetch-failed",
-                  message: `${name} was not copied from the source.`,
-                });
-              }
-              return { name, slug, files: nameSkillTree(yield* readTree(folder), slug) };
-            }),
-          );
-          const now = yield* nowIso;
-          const adopted: Array<string> = [];
-          yield* Effect.gen(function* () {
-            for (const { name, slug, files } of trees) {
-              yield* adopt(slug, files);
-              adopted.push(slug);
-              const declared = held.fetched.skills.find((skill) => skill.name === name);
-              entries.set(slug, {
-                name: slug,
-                ...(declared?.description === undefined
-                  ? {}
-                  : { description: declared.description }),
-                source: held.fetched.source,
-                input: held.fetched.input,
-                ...(held.fetched.ref === undefined ? {} : { ref: held.fetched.ref }),
-                sourceSkillName: name,
-                installedAt: now,
-                updatedAt: now,
-                contentHash: skillTreeHash(files),
-              });
-            }
-            yield* writeManifest(entries).pipe(
-              Effect.mapError(io("Couldn't save the skill store.")),
-            );
-          }).pipe(
+          const installed = yield* installHeld(claimed, input).pipe(
             Effect.onError(() =>
-              Effect.forEach(
-                adopted,
-                (slug) => fs.remove(path.join(paths.root, slug), { recursive: true, force: true }),
-                { discard: true },
-              ).pipe(Effect.ignore),
+              Ref.update(previews, (map) => new Map(map).set(input.token, claimed)),
             ),
           );
-          yield* Ref.set(manifest, entries);
-          return { installed: slugs };
+          return { held: claimed, result: installed };
         }),
       );
-      yield* Ref.update(previews, (map) => {
-        const next = new Map(map);
-        next.delete(input.token);
-        return next;
-      });
       yield* releasePreview(held);
       yield* bump;
       return result;
@@ -741,7 +760,15 @@ const make = Effect.gen(function* () {
             updatedAt: now,
             contentHash: skillTreeHash(files),
           });
-          yield* writeManifest(entries).pipe(Effect.mapError(io("Couldn't save the skill store.")));
+          // Unsaved, the folder would come back at the next start as a hand-copied skill.
+          yield* writeManifest(entries).pipe(
+            Effect.mapError(io("Couldn't save the skill store.")),
+            Effect.onError(() =>
+              fs
+                .remove(path.join(paths.root, slug), { recursive: true, force: true })
+                .pipe(Effect.ignore),
+            ),
+          );
           yield* Ref.set(manifest, entries);
         }),
       );

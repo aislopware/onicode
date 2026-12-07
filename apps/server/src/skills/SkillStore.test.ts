@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Result from "effect/Result";
 import * as TestClock from "effect/testing/TestClock";
 import type { PlatformError } from "effect/PlatformError";
 
@@ -171,8 +172,15 @@ it.layer(NodeServices.layer)("SkillStore", (it) => {
           assert.deepStrictEqual(yield* store.list, []);
 
           yield* fs.remove(path.join(root, "beta"));
-          const installed = yield* store.install({ token: preview.token });
-          assert.deepStrictEqual(installed.installed.toSorted(), ["alpha", "beta"]);
+          // Two installs of one preview at once: one lands it, the other finds it spent.
+          const outcomes = (yield* Effect.forEach(
+            [0, 1],
+            () => Effect.result(store.install({ token: preview.token })),
+            { concurrency: "unbounded" },
+          )).map((result) =>
+            Result.isSuccess(result) ? result.success.installed.toSorted() : result.failure.reason,
+          );
+          assert.sameDeepMembers(outcomes, [["alpha", "beta"], "stale-token"]);
         }),
       );
     }),
@@ -222,6 +230,9 @@ it.layer(NodeServices.layer)("SkillStore", (it) => {
       yield* writeSkill(pluginSkill, "lint");
       yield* writeSkill(otherSkill, "lint");
       yield* writeSkill(nativeSkill, "triage");
+      // A provider's own skill may link a shared file; viewing it follows the link.
+      yield* fs.writeFileString(path.join(home, "shared.md"), "Shared steps.");
+      yield* fs.symlink(path.join(home, "shared.md"), path.join(nativeSkill, "shared.md"));
       yield* withStore((store) =>
         Effect.gen(function* () {
           yield* store.registerPluginSkills({ id: "acme", name: "Acme" }, [
@@ -258,6 +269,9 @@ it.layer(NodeServices.layer)("SkillStore", (it) => {
             },
           ]);
           assert.strictEqual(yield* store.revision, revision);
+          const shared = yield* store.read("triage", "shared.md");
+          assert.strictEqual(shared.text, "Shared steps.");
+          assert.deepStrictEqual(shared.files, ["SKILL.md", "shared.md"]);
           const listed = yield* store.list;
           assert.deepStrictEqual(
             listed.map((skill) => [skill.slug, skill.source._tag, skill.directory]),

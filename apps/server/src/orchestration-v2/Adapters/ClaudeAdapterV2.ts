@@ -212,6 +212,7 @@ import {
   claudeCodeModeCompactionHooks,
   claudeCodeModeDirectories,
   claudeCodeModeDirectoryRules,
+  claudeEditDenyRules,
   claudeRunCodeVerdict,
 } from "./ClaudeCodeMode.ts";
 import {
@@ -15417,8 +15418,19 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             yield* configuredListingFraction(turnInput.runtimePolicy.cwd ?? null),
           );
           if (view === undefined && listingFraction === undefined) return undefined;
+          const realPaths =
+            view === undefined
+              ? []
+              : yield* Effect.forEach(view.readOnly, (dir) =>
+                  fileSystem.realPath(dir).pipe(Effect.orElseSucceed(() => dir)),
+                );
           return {
-            ...(view === undefined ? {} : { directory: view.directory, deny: view.deny }),
+            ...(view === undefined
+              ? {}
+              : {
+                  directory: view.directory,
+                  deny: claudeEditDenyRules([...view.readOnly, ...realPaths]),
+                }),
             ...(listingFraction === undefined ? {} : { listingFraction }),
           };
         });

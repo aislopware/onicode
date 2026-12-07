@@ -214,7 +214,6 @@ const ROW_INPUTS: ReadonlyArray<CodeModeOpRowInput> = [
   // Threads
   write("oni.threads.createMany", "create_threads"),
   write("oni.threads.launch", "oni_thread_launch"),
-  write("oni.threads.import", "oni_thread_import"),
   read("oni.threads.list", "oni_thread_list"),
   read("oni.threads.search", "oni_thread_search"),
   read("oni.threads.read", "oni_thread_read", {
@@ -336,8 +335,16 @@ const ROW_INPUTS: ReadonlyArray<CodeModeOpRowInput> = [
   write("oni.skills.remove", "oni_skill_delete"),
   write("oni.skills.import", "oni_skill_import"),
   write("oni.skills.setEnabled", "oni_skill_set_enabled"),
-  read("oni.plugins.list", "oni_plugins_read", { omit: ["rescan"] }),
-  write("oni.plugins.rescan", "oni_plugins_read", { fixed: { rescan: true } }),
+  read("oni.plugins.list", "oni_plugins_read", {
+    omit: ["rescan"],
+    description:
+      "List the plugins installed here (skills, commands, agents, hooks, MCP servers and rules Onicode gives every agent), or one by `id`. `native`: plugins Claude Code, Codex, Antigravity or Cursor installed themselves, and whether Onicode imported them. `oni.plugins.rescan` looks for new ones first.",
+  }),
+  write("oni.plugins.rescan", "oni_plugins_read", {
+    fixed: { rescan: true },
+    description:
+      "Look again for plugins Claude Code, Codex, Antigravity or Cursor installed themselves, import new ones as Onicode does at start, then list them as `oni.plugins.list` does. Live full-access caller outside plan mode only.",
+  }),
   write("oni.plugins.install", "oni_plugin_install"),
   write("oni.plugins.update", "oni_plugin_update"),
   write("oni.plugins.uninstall", "oni_plugin_uninstall"),
@@ -431,6 +438,7 @@ export const CODE_MODE_OP_ROW_METAS: ReadonlyArray<OpMeta> = CODE_MODE_OP_ROWS.m
 export const CODE_MODE_NOT_IN_CODE_MODE: Readonly<Record<string, string>> = {
   run_code: "never runs itself",
   oni_workflow: "hidden from thread sessions",
+  oni_thread_import: "only a linked environment calls it",
   update_scheduled_task: "legacy alias of schedule_task",
   oni_thread_start: "legacy alias of oni_thread_launch",
   preview_click: "presentation id of preview_act",

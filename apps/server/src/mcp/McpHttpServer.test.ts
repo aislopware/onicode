@@ -2689,7 +2689,12 @@ it.effect(
 );
 
 const RUN_CODE_TEXT = "[ok · 0.01 s · exec-1]\n1";
-const RUN_CODE_ENVELOPE = { ok: true, execId: "exec-1", text: RUN_CODE_TEXT };
+const RUN_CODE_ENVELOPE = {
+  ok: true,
+  execId: "exec-1",
+  text: RUN_CODE_TEXT,
+  memory: [{ scope: "global", name: "ci" }],
+};
 
 it.effect(
   "run_code: listed only with code-mode, takes the call's own toolUseId, never structured, stops on cancel",
@@ -2716,6 +2721,16 @@ it.effect(
         const started = yield* Deferred.make<void>();
         const interrupted = yield* Deferred.make<void>();
         const toolListBytes: Array<{ readonly value: number; readonly attributes: object }> = [];
+        // run_code keeps its own result; the generic capture must not keep a second one.
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        yield* sessions.set({
+          environmentId,
+          ...scopeFor(["code-mode"]).thread,
+          endpoint: "http://127.0.0.1/mcp",
+          authorizationHeader: "Bearer token",
+          browserToolsAvailable: false,
+        });
+        yield* sessions.captureToolResults(threadId);
         const sink: FeatureMetrics.SentryMetricsApi = {
           count: () => undefined,
           distribution: (_name, value, { attributes }) => {
@@ -2724,6 +2739,7 @@ it.effect(
         };
         const serverLayer = McpHttpServer.layerMcpTransport(McpHttpServer.layerRunCode).pipe(
           Layer.provide(ServerSettings.layerTest()),
+          Layer.provide(Layer.succeed(McpProviderSessions.McpProviderSessions, sessions)),
           Layer.provide(
             Layer.mock(McpSessionRegistry.McpSessionRegistry)({
               resolve: (token) => Effect.succeed(scopes.get(token)),
@@ -2861,6 +2877,9 @@ it.effect(
           },
         );
         expect(seen).toEqual(["toolu_stateful", "toolu_stateless"]);
+        expect(
+          yield* sessions.takeToolResult(threadId, "run_code", { code: "return 1;" }),
+        ).toBeUndefined();
 
         // Claude's turn interrupt cancels the in-flight call, which interrupts the exec's join.
         const hanging = yield* codeMode(5, "tools/call", {
@@ -2880,5 +2899,5 @@ it.effect(
         yield* Deferred.await(interrupted);
         yield* Fiber.interrupt(hanging);
       }),
-    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+    ).pipe(Effect.provide(Layer.merge(NodeHttpServer.layerTest, McpProviderSessions.layer))),
 );

@@ -12,7 +12,9 @@ Each note has a title, a one-line description, a body, and a kind: **About you**
 **Project**, or **Reference**. Notes belong either to a repository or to **All projects**:
 
 - A repository's notes are shared by every project and worktree of that repository, on this
-  environment. A folder without a Git remote counts as its own repository.
+  environment. A folder without a Git remote counts as its own repository. When it gains a
+  remote later, its notes join that repository's; where both have a note of the same name, the
+  repository's stays and the other is kept in its history.
 - Notes under **All projects** reach every thread.
 
 At the start of each turn, the agent gets an index of the notes for its project: one line per
@@ -60,7 +62,8 @@ note is a Markdown file.
 
 Over time, notes repeat each other or go stale. Turn on **Tidy memory nightly** for a repository
 and an agent runs at 4:00 each night, using the project's default model. It merges duplicates and
-fixes or removes notes that no longer hold. It is a [scheduled task](./project-settings.md), so it
+fixes or removes notes that no longer hold. When several projects share the repository, it runs in
+the one selected in Settings. It is a [scheduled task](./project-settings.md), so it
 uses your provider subscription like any other thread.
 
 ## What agents cannot do

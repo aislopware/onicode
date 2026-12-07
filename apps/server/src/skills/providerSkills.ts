@@ -49,38 +49,35 @@ const skillsAt = (provider: ServerProvider, cwd: string | undefined) =>
 
 /**
  * The skills in enabled providers' own folders, as their scans list them for `cwd` (or the
- * machine), by name: the first provider to list one owns the link.
+ * machine), by name: the first provider to list one linkable owns the link, and every provider
+ * that lists the name, in any order, has it natively.
  */
 export function linkedNativeSkills(
   providers: ReadonlyArray<ServerProvider>,
   cwd?: string,
 ): ReadonlyArray<LinkedNativeSkill> {
-  const byName = new Map<string, { skill: LinkedNativeSkill; nativeTo: Set<ProviderDriverKind> }>();
+  const byName = new Map<string, LinkedNativeSkill>();
+  const listedBy = new Map<string, Set<ProviderDriverKind>>();
   for (const provider of providers) {
     if (!provider.enabled) continue;
     for (const skill of skillsAt(provider, cwd)) {
       if (skill.scope === ONICODE_SKILL_SCOPE) continue;
       const key = skill.name.toLowerCase();
-      const known = byName.get(key);
-      if (known !== undefined) {
-        known.nativeTo.add(provider.driver);
-        continue;
-      }
-      if (!isLinkable(skill)) continue;
+      const listed = listedBy.get(key) ?? new Set<ProviderDriverKind>();
+      listed.add(provider.driver);
+      listedBy.set(key, listed);
+      if (byName.has(key) || !isLinkable(skill)) continue;
       byName.set(key, {
-        skill: {
-          name: skill.name,
-          ...(skill.description === undefined ? {} : { description: skill.description }),
-          directory: parentOf(skill.path),
-          path: skill.path,
-          driver: provider.driver,
-          nativeTo: [],
-        },
-        nativeTo: new Set([provider.driver]),
+        name: skill.name,
+        ...(skill.description === undefined ? {} : { description: skill.description }),
+        directory: parentOf(skill.path),
+        path: skill.path,
+        driver: provider.driver,
+        nativeTo: [],
       });
     }
   }
-  return [...byName.values()].map(({ skill, nativeTo }) => ({ ...skill, nativeTo: [...nativeTo] }));
+  return [...byName].map(([key, skill]) => ({ ...skill, nativeTo: [...listedBy.get(key)!] }));
 }
 
 interface DeliveredSkill {

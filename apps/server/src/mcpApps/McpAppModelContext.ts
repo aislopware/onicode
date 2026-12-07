@@ -53,11 +53,15 @@ export class McpAppModelContext extends Context.Service<
  * The script globals a code-mode thread can't call, for its turn context, so a script never tries
  * one; undefined when it has them all.
  */
-export const codeModeOffNote = (capabilities: ReadonlySet<string>) => {
+export const codeModeOffNote = (
+  capabilities: ReadonlySet<string>,
+  /** The session drives the desktop through the direct computer server, where `computer.*` isn't offered. */
+  directComputer = false,
+) => {
   const off = [
     ...(capabilities.has("browser-use") ? [] : ["browser.*"]),
     ...(capabilities.has("device") ? [] : ["device.*"]),
-    ...(capabilities.has("computer") ? [] : ["computer.*"]),
+    ...(capabilities.has("computer") || directComputer ? [] : ["computer.*"]),
   ];
   if (off.length === 0) return undefined;
   const panel =
@@ -80,7 +84,7 @@ const codeModeSurfaceEntries = Effect.fn("McpAppModelContext.codeModeSurfaces")(
   const session = yield* sessions.value.read(threadId);
   const capabilities = session?.capabilities;
   if (capabilities?.has("code-mode") !== true) return [];
-  const offNote = codeModeOffNote(capabilities);
+  const offNote = codeModeOffNote(capabilities, session?.computerMcpServer !== undefined);
   const off = offNote === undefined ? [] : [{ key: "code_mode_off", text: offNote }];
   const browserUse = session?.browserUse;
   if (browserUse === undefined || !capabilities.has("browser-use")) return off;
@@ -152,8 +156,8 @@ export const forProvider = Effect.fn("McpAppModelContext.forProvider")(function*
       : []),
   ];
   const execs = yield* Effect.serviceOption(HubExecControl.HubExecControl);
-  const journal = Option.isSome(execs) ? yield* execs.value.journal(threadId) : undefined;
-  // Pending until `contextDelivered`: a turn that never starts must not lose them.
+  // Both pending until `contextDelivered`: a turn that never starts must not lose them.
+  const journal = Option.isSome(execs) ? yield* execs.value.pendingJournal(threadId) : undefined;
   const changed = Option.isSome(typings) ? yield* typings.value.pendingChanges(threadId) : [];
   if (journal === undefined && changed.length === 0) return [...notes, ...browser];
   const updatedAt = DateTime.formatIso(yield* DateTime.now);
@@ -187,6 +191,8 @@ export const contextDelivered = Effect.fn("McpAppModelContext.contextDelivered")
 ) {
   const typings = yield* Effect.serviceOption(UpstreamMcpTypings.UpstreamMcpTypings);
   if (Option.isSome(typings)) yield* typings.value.changesDelivered(threadId);
+  const execs = yield* Effect.serviceOption(HubExecControl.HubExecControl);
+  if (Option.isSome(execs)) yield* execs.value.journalDelivered(threadId);
 });
 
 export const layer = Layer.effect(

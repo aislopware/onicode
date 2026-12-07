@@ -116,6 +116,12 @@ const hasProperties = (schema: Json): schema is JsonObject & { readonly properti
   schema.type === "object" &&
   isObject(schema.properties) &&
   Object.keys(schema.properties).length > 0;
+/** As `hasProperties`, also without `type`: MCP servers often leave it off an object's schema. */
+const listsKeys = (schema: Json): schema is JsonObject & { readonly properties: JsonObject } =>
+  isObject(schema) &&
+  (schema.type === undefined || schema.type === "object") &&
+  isObject(schema.properties) &&
+  Object.keys(schema.properties).length > 0;
 
 const jsdoc = (lines: ReadonlyArray<string | undefined>, pad: string) => {
   const kept = lines.filter((line): line is string => line !== undefined && line.length > 0);
@@ -561,7 +567,7 @@ const walker = (schema: JsonObject) => {
       const { node, refs } = resolve(value);
       budget -= 1;
       if (!isObject(node) || budget < 0) return "unknown";
-      if (refs.some((ref) => seen.has(ref))) return hasProperties(node) ? "{…}" : "unknown";
+      if (refs.some((ref) => seen.has(ref))) return listsKeys(node) ? "{…}" : "unknown";
       const inner = refs.length === 0 ? seen : new Set([...seen, ...refs]);
       return visit(node, (child, ...rest) => walk(child, inner, ...rest), ...args);
     };
@@ -586,7 +592,7 @@ export const inputShapeLine = (schema: JsonObject): string => {
       const item = next(node.items, true);
       return item.includes(" ") && !item.startsWith("{") ? `(${item})[]` : `${item}[]`;
     }
-    if (hasProperties(node)) {
+    if (listsKeys(node)) {
       if (nested) return "{…}";
       const required = new Set(Array.isArray(node.required) ? node.required : []);
       const fields = Object.entries(node.properties).map(
@@ -618,16 +624,22 @@ export const compactInput = (schema: JsonObject, omit: ReadonlySet<string>): str
     const constant = constOf(node);
     if (constant !== undefined) return literal(constant);
     if (Array.isArray(node.enum)) {
-      const values = node.enum.map(literal);
-      return values.length <= ENUM_VALUES_SHOWN
+      if (node.enum.length === 0) return "never";
+      const values = node.enum.slice(0, ENUM_VALUES_SHOWN).map(literal);
+      return node.enum.length <= ENUM_VALUES_SHOWN
         ? values.join(" | ")
-        : [...values.slice(0, ENUM_VALUES_SHOWN), "…"].join(" | ");
+        : [...values, "…"].join(" | ");
     }
     const variants = Array.isArray(node.anyOf) ? node.anyOf : node.oneOf;
     if (Array.isArray(variants)) {
       const kept = variants.filter(
         (variant) => !nonFinite(variant) && !(isObject(variant) && variant.type === "null"),
       );
+      if (kept.length === 0) {
+        return variants.some((variant) => isObject(variant) && variant.type === "null")
+          ? "null"
+          : "unknown";
+      }
       return [...new Set(kept.map((variant) => next(variant, depth, NO_KEYS)))].join(" | ");
     }
     if (node.type === "array") {
@@ -636,7 +648,7 @@ export const compactInput = (schema: JsonObject, omit: ReadonlySet<string>): str
         ? `(${item})[]`
         : `${item}[]`;
     }
-    if (hasProperties(node)) {
+    if (listsKeys(node)) {
       if (depth > NESTED_DEPTH) return "{…}";
       const required = new Set(Array.isArray(node.required) ? node.required : []);
       const list = Object.entries(node.properties)
@@ -657,7 +669,7 @@ export const compactInput = (schema: JsonObject, omit: ReadonlySet<string>): str
   });
   const root = resolver(schema)(schema).node;
   if (!isObject(root)) return "args";
-  if (hasProperties(root)) return brief(root, 0, omit);
+  if (listsKeys(root)) return brief(root, 0, omit);
   // MCP servers write a tool without arguments as a bare `{ type: "object" }`, zod as a closed one.
   const open =
     (root.additionalProperties !== undefined && root.additionalProperties !== false) ||
@@ -699,9 +711,7 @@ export const compactResult = (schema: JsonObject): string => {
     const name = `${propertyKey(key)}${required ? "" : "?"}`;
     const array = branches(value).find((branch) => isObject(branch) && branch.type === "array");
     const items = isObject(array) ? branches(array.items)[0] : undefined;
-    return hasProperties(items)
-      ? `${name}: {${keyList(items, ITEM_KEYS_SHOWN).join(", ")}}[]`
-      : name;
+    return listsKeys(items) ? `${name}: {${keyList(items, ITEM_KEYS_SHOWN).join(", ")}}[]` : name;
   };
   const shape = walker(schema)<[]>((node, next) => {
     const variants = Array.isArray(node.anyOf) ? node.anyOf : node.oneOf;
@@ -710,7 +720,7 @@ export const compactResult = (schema: JsonObject): string => {
       return shown.length === 0 ? "unknown" : shown.join(" | ");
     }
     if (node.type === "array") return `${next(node.items)}[]`;
-    if (!hasProperties(node)) return typeName(node) ?? "unknown";
+    if (!listsKeys(node)) return typeName(node) ?? "unknown";
     const required = new Set(Array.isArray(node.required) ? node.required : []);
     const keys = Object.keys(node.properties);
     return `{${keys.map((key) => field(key, node.properties[key], required.has(key))).join(", ")}}`;

@@ -66,7 +66,7 @@ import {
   oniOrchestrationPrompt,
 } from "@onicode/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@onicode/provider-core/server/runtimeInstructions";
-import { appContextBlock } from "@onicode/provider-core/server/appContextPrefix";
+import { renderExternalContextBlocks } from "@onicode/provider-core/server/externalContext";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import { makeProviderFailure } from "@onicode/provider-core/server/failure";
 import { turnScopedSelectionTransition } from "@onicode/provider-core/server/selectionTransition";
@@ -1020,6 +1020,12 @@ interface ActiveCursorTextStream {
   nextSegment: number;
 }
 
+/** The runtime instructions and app notes the conversation holds once a run that sent them ends. */
+interface CursorDeliveredRuntime {
+  readonly instructions: string;
+  readonly notes: ReadonlyMap<string, string>;
+}
+
 interface ActiveCursorTurn {
   readonly input: ProviderAdapter.ProviderAdapterV2TurnInput;
   readonly run: CursorAgentSdk.CursorAgentSdkRun;
@@ -1035,7 +1041,7 @@ interface ActiveCursorTurn {
   /** The user text this run sent, before runtime instructions; absent for /compress and resume. */
   readonly prompt: string | undefined;
   readonly message: string | SDKUserMessage;
-  readonly runtimeInstructions: string | undefined;
+  readonly runtimeInstructions: CursorDeliveredRuntime | undefined;
   compacted: boolean;
   interrupted: boolean;
   finalized: boolean;
@@ -1142,7 +1148,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           /** The device line, sent with the rest or on its own once `device` was granted. */
           readonly device: boolean;
           readonly backgroundWait: boolean;
-          readonly runtime: string | undefined;
+          readonly runtime: CursorDeliveredRuntime | undefined;
         } | null>(null);
         // Servers the team MCP policy rejected, left out of later turns so they skip the failed start.
         const blockedMcpServers = yield* Ref.make<ReadonlySet<string>>(new Set());
@@ -1152,7 +1158,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           readonly runId: string;
           readonly text: string;
           readonly message: string | SDKUserMessage;
-          readonly runtimeInstructions: string | undefined;
+          readonly runtimeInstructions: CursorDeliveredRuntime | undefined;
         } | null>(null);
         // A native resume's own run may stop before it checkpoints; the request is still in history.
         const resumedAgent = yield* Ref.make<string | null>(null);
@@ -2954,7 +2960,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             readonly orchestration: boolean;
             readonly device: boolean;
             readonly backgroundWait: boolean;
-            readonly runtime: string | undefined;
+            readonly runtime: CursorDeliveredRuntime | undefined;
           },
           interrupted: string | undefined,
           hasDeviceTools: boolean,
@@ -2963,12 +2969,14 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           if (rawText.trim() === "/compress" && turnInput.message.attachments.length === 0) {
             return { message: "/compress", prompt: undefined, runtimeInstructions: undefined };
           }
+          // Mentions in inline handoff context are history, not this turn's skill.
+          const contextLength = turnInput.inlineContextLength ?? 0;
           const newText = oniOrchestrationPrompt({
             prompt: yield* providerMessageTextWithAttachmentPaths({
-              text: yield* resolveCursorSkillText(
-                rawText,
+              text: `${rawText.slice(0, contextLength)}${yield* resolveCursorSkillText(
+                rawText.slice(contextLength),
                 turnInput.runtimePolicy.cwd ?? undefined,
-              ),
+              )}`,
               attachments: turnInput.message.attachments,
               resolveAttachmentPath: host.resolveAttachmentPath,
               resolveExtractedTextPath: host.resolveExtractedTextPath,
@@ -3019,27 +3027,39 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               detail: "Grok Build turn requires non-empty text or attachments.",
             });
           }
-          const runtimeInstructions = [
-            buildRuntimeInstructions({
-              harness: "Cursor",
-              model: turnInput.modelSelection.model,
-              runtimePolicy: turnInput.runtimePolicy,
-            }),
-            appContextBlock(turnInput.appContext),
+          const instructions = buildRuntimeInstructions({
+            harness: "Cursor",
+            model: turnInput.modelSelection.model,
+            runtimePolicy: turnInput.runtimePolicy,
+          });
+          const notes = turnInput.appContext ?? [];
+          // Instructions again only on a new/compacted/rewound conversation or a model change; each
+          // note once, and again when it changes.
+          const unsent = notes.filter(
+            (entry) => delivered.runtime?.notes.get(entry.key) !== entry.text,
+          );
+          const appended = [
+            ...(delivered.runtime?.instructions === instructions ? [] : [instructions]),
+            ...renderExternalContextBlocks(unsent),
           ]
             .filter((part) => part.length > 0)
             .join("\n\n");
-          // Resend only on a new/compacted/rewound conversation, a model change or a changed note.
-          const sendRuntimeInstructions = delivered.runtime !== runtimeInstructions;
-          const text = sendRuntimeInstructions
-            ? userText.length === 0
-              ? runtimeInstructions
-              : `${userText}\n\n${runtimeInstructions}`
-            : userText;
+          const text =
+            appended === ""
+              ? userText
+              : userText.length === 0
+                ? appended
+                : `${userText}\n\n${appended}`;
           return {
             message: images.length === 0 ? text : ({ text, images } satisfies SDKUserMessage),
             prompt: userText,
-            runtimeInstructions: sendRuntimeInstructions ? runtimeInstructions : undefined,
+            runtimeInstructions:
+              appended === ""
+                ? undefined
+                : {
+                    instructions,
+                    notes: new Map(notes.map((entry) => [entry.key, entry.text] as const)),
+                  },
           };
         });
 

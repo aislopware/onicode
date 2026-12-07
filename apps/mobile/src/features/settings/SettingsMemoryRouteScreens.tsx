@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
 import {
+  memoryConsolidationProjectId,
   memoryNoteTypeLabel,
   memoryScopeLabel,
   memoryWriterLabel,
@@ -16,6 +17,7 @@ import type {
   MemoryNote,
   MemoryNoteSummary,
   MemoryNoteType,
+  MemoryReadResult,
   MemoryRevisionOp,
   MemoryScopeId,
   MemoryScopeSummary,
@@ -208,6 +210,8 @@ function EnvironmentMemory(props: {
           environmentId={environmentId}
           scope={scope}
           title={heading(scope)}
+          selectedProjectIds={projectIds}
+          listRefreshing={query.isPending}
         />
       ))}
     </>
@@ -218,6 +222,8 @@ function MemoryScopeSections(props: {
   readonly environmentId: EnvironmentId;
   readonly scope: MemoryScopeSummary;
   readonly title: string;
+  readonly selectedProjectIds: ReadonlySet<ProjectId> | null;
+  readonly listRefreshing: boolean;
 }) {
   const gt = useGT();
   const navigation = useNavigation();
@@ -232,11 +238,12 @@ function MemoryScopeSections(props: {
   const consolidation = useMemoryAction();
   const [consolidating, setConsolidating] = useState<boolean | null>(null);
   const consolidates = scope.consolidationTaskId !== undefined;
-  // Held until the refreshed list agrees, so the switch does not flick back meanwhile.
-  if (consolidating !== null && !consolidation.busy && consolidating === consolidates) {
+  // Held until the list has refreshed, so the switch neither flicks back meanwhile nor sticks
+  // when the refresh fails or disagrees.
+  if (consolidating !== null && !consolidation.busy && !props.listRefreshing) {
     setConsolidating(null);
   }
-  const projectId = scope.projectIds?.[0];
+  const projectId = memoryConsolidationProjectId(scope, props.selectedProjectIds);
   const open = (name?: string) =>
     navigation.navigate("SettingsMemoryNote", {
       environmentId,
@@ -429,11 +436,22 @@ export function SettingsMemoryNoteRouteScreen({
   const projects = useProjects();
   const action = useMemoryAction();
   const [draft, setDraft] = useState<NoteDraft | null>(null);
+  // A save's text, shown until the read it was made over refreshes, so old text never flashes back.
+  const [written, setWritten] = useState<{
+    readonly draft: NoteDraft;
+    readonly over: MemoryReadResult | null;
+  } | null>(null);
   const scopeSummary = list.data?.scopes.find((entry) => entry.scope === scope);
   const loaded = read.data;
   const note = loaded?.note;
   const live = name === undefined || loaded?.live === true;
-  const shown = draft ?? (note ? draftOf(note) : EMPTY_DRAFT);
+  const shown =
+    draft ??
+    (written !== null && written.over === loaded
+      ? written.draft
+      : note
+        ? draftOf(note)
+        : EMPTY_DRAFT);
   const dirty = draft !== null;
   const editable = canWrite && live && !action.busy;
   const edit = (patch: Partial<NoteDraft>) => setDraft({ ...shown, ...patch });
@@ -466,6 +484,10 @@ export function SettingsMemoryNoteRouteScreen({
       }),
     );
     if (result === null) return;
+    setWritten({
+      draft: { ...shown, title: shown.title.trim(), description: shown.description.trim() },
+      over: loaded,
+    });
     setDraft(null);
     if (name === undefined) leave();
   };
@@ -567,7 +589,9 @@ export function SettingsMemoryNoteRouteScreen({
             tone="primary"
             size="compact"
             loading={action.busy}
-            disabled={!editable || !dirty || shown.title.trim() === ""}
+            disabled={
+              !editable || !dirty || shown.title.trim() === "" || shown.description.trim() === ""
+            }
             onPress={() => void save()}
           />
         </View>
@@ -636,9 +660,14 @@ export function SettingsMemoryNoteRouteScreen({
               description={gt`You can restore it later.`}
               disabled={!canRemove || action.busy}
               onPress={() =>
-                void action.run(gt`Could not delete note`, () =>
-                  remove({ environmentId, input: { scope, name } }),
-                )
+                void action
+                  .run(gt`Could not delete note`, () =>
+                    remove({ environmentId, input: { scope, name } }),
+                  )
+                  .then((result) => {
+                    // A deleted note is read-only, so its unsaved edits have nowhere to go.
+                    if (result !== null) setDraft(null);
+                  })
               }
             />
           </SettingsSection>

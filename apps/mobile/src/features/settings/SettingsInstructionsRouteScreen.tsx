@@ -124,7 +124,8 @@ export function SettingsInstructionsRouteScreen({
       ? projectEditors
       : environmentEditors;
 
-  const hasChanges = editors.some((editor) => drafts[editor.key] !== undefined);
+  // Drafts of editors a filter change hid still count: leaving would lose them unseen.
+  const hasChanges = Object.keys(drafts).length > 0;
   usePreventRemove(hasChanges, ({ data }) =>
     Dialog.alert(gt`Discard changes?`, gt`Your unsaved changes will be lost.`, [
       { text: gt`Keep editing`, style: "cancel" },
@@ -242,13 +243,17 @@ function InstructionsEditor(props: {
   const oversized = bytes > warnBytes;
   const removes = draft !== undefined && text.trim() === "" && saved.text !== "";
 
-  const save = async () => {
+  const save = async (overwrite: boolean) => {
     if (draft === undefined || saving) return;
     setSaving(true);
     setConflict(false);
     const result = await write({
       environmentId,
-      input: { scope, text: draft.text, expectedUpdatedAt: draft.base },
+      input: {
+        scope,
+        text: draft.text,
+        ...(overwrite ? {} : { expectedUpdatedAt: draft.base }),
+      },
     });
     setSaving(false);
     if (result._tag === "Success") {
@@ -316,7 +321,7 @@ function InstructionsEditor(props: {
             size="compact"
             disabled={draft === undefined || saving}
             loading={saving}
-            onPress={() => void save()}
+            onPress={() => void save(false)}
           />
         </View>
         {oversized ? (
@@ -334,15 +339,26 @@ function InstructionsEditor(props: {
             <Text className="text-xs leading-normal text-warning-foreground">
               <T>
                 These instructions changed somewhere else since you started editing. Reload to see
-                them; your edits here are discarded.
+                them and discard your edits, or keep yours to save over them.
               </T>
             </Text>
-            <Button
-              label={gt({ context: "verb, loads the latest saved instructions" })`Reload`}
-              tone="secondary"
-              size="compact"
-              onPress={reload}
-            />
+            <View className="flex-row gap-2">
+              <Button
+                label={gt({ context: "verb, loads the latest saved instructions" })`Reload`}
+                tone="secondary"
+                size="compact"
+                disabled={saving}
+                onPress={reload}
+              />
+              <Button
+                label={gt`Keep mine`}
+                tone="secondary"
+                size="compact"
+                disabled={saving}
+                loading={saving}
+                onPress={() => void save(true)}
+              />
+            </View>
           </View>
         ) : null}
       </View>

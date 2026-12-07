@@ -59,8 +59,9 @@ next start. **Uninstall** deletes its files, its data and its stored settings.
 
 Plugins you installed in Claude Code, Codex, Cursor or Antigravity appear in Onicode on their own,
 switched on if they were on there. Onicode copies them once and turns the agents' own copies off in
-the threads it runs, so each agent loads a plugin once. It never changes the agents' files, so the
-plugins still work when you use those agents outside Onicode.
+the threads it runs, so each agent loads a plugin once. Grok Build is the exception: its SDK still
+loads the plugins in `~/.cursor/plugins`. Onicode never changes the agents' files, so the plugins
+still work when you use those agents outside Onicode.
 
 When an agent updates a plugin Onicode copied, the plugin says the agent has a newer version: choose
 **Check for update…** to review and install it. When you uninstall it in the agent, the plugin says
@@ -75,5 +76,5 @@ can look again too.
 ## Settings
 
 A plugin that asks for settings shows **Settings…** in its menu. A sensitive value is never shown
-again; leave its field empty to keep the stored one. A plugin missing a required setting stays
+again; leave its field empty to keep the stored one, or choose **Clear** to remove an optional one. A plugin missing a required setting stays
 installed, but the MCP servers that need it don't start until you fill it in.

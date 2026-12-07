@@ -260,9 +260,15 @@ const make = Effect.gen(function* () {
       }),
     );
     if (first._tag === "Joined") {
-      const reply = yield* input.reply(first.exit);
-      yield* hub.recordResult(ctx.execId, input.envelopeOf(reply));
-      return { _tag: "Replied", reply } satisfies LaunchOutcome<R>;
+      // The exec has ended: its result is recorded, and what it held let go, even if the request
+      // closes meanwhile, or `oni.exec.wait` would wait on it in vain.
+      return yield* Effect.uninterruptible(
+        Effect.gen(function* () {
+          const reply = yield* input.reply(first.exit);
+          yield* hub.recordResult(ctx.execId, input.envelopeOf(reply));
+          return { _tag: "Replied", reply } satisfies LaunchOutcome<R>;
+        }),
+      );
     }
     return answered<R>({
       ok: true,

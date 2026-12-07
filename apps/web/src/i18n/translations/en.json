@@ -18091,7 +18091,6 @@
   "93ab97ca7f4e79bc": "Its files, its data and its stored settings are deleted here. The copy its provider installed stays off until you import it again.",
   "923c717fe0fe509b": "Its files, its data and its stored settings are deleted.",
   "cc0e82d6578ff61e": "Uninstall",
-  "a12a8ecc9a611639": "Onicode copies the plugins Claude Code, Codex, Cursor and Antigravity installed, and turns their own copies off so each agent loads a plugin once. Their files stay as they are.",
   "a6f17de142e80da5": "Look again",
   "1c09f969044d7fd0": "Every plugin your agents installed is in Onicode",
   "cb58482c3003ec69": "You uninstalled it here, so its own copy stays off.",
@@ -23037,5 +23036,14 @@
   "8a7fde7c3ead39fc": "Review guide ready",
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
-  "f105ebba00bd4f07": "Could not start a review guide"
+  "f105ebba00bd4f07": "Could not start a review guide",
+  "ee819c5cb1514dca": "Removed when you save.",
+  "f7667393004b6186": "Keep stored value",
+  "4f113bb0bc732b3d": "Clear",
+  "03f491b712fb39ed": "Could not undo the memory save",
+  "012a5a7b66463e2b": ["Skills · ", ["checkout"]],
+  "c48c02c043578956": "Its files, its data and its stored settings are deleted here. Grok Build still loads the copy Cursor installed.",
+  "d4dbe6f23e5c3171": "Onicode copies the plugins Claude Code, Codex, Cursor and Antigravity installed, and turns their own copies off so each agent loads a plugin once. Grok Build still loads Cursor's own copies. Their files stay as they are.",
+  "29f54ba3c12d29fe": "You uninstalled it here. Grok Build still loads its own copy.",
+  "be384c59fbde19d3": "Another plugin with this name is installed. Grok Build still loads its own copy."
 }

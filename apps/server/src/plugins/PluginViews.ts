@@ -15,6 +15,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { randomUuidV4 } from "@onicode/provider-core/server/randomUuid";
 
+import { skillSlugFor } from "../skills/skillTree.ts";
 import { markdownFrontmatter } from "./PluginManifest.ts";
 
 /** Bump when the shape of a view changes, so old views are rebuilt. */
@@ -32,18 +33,20 @@ const sha256 = (value: string) => NodeCrypto.createHash("sha256").update(value).
 
 /**
  * The plugin's skills, and commands that copies turn into skills, a thread has switched off, by
- * plain or `<plugin>:<name>` name.
+ * plain or `<plugin>:<name>` name. Settings lists a plugin's skill by its store slug, so a
+ * declared `Code Review` is switched off as `code-review`.
  */
 function disabledPluginSkills(
   plugin: Pick<SessionPlugin, "name" | "skills" | "commands">,
   disabledSkills: ReadonlyArray<string>,
 ): ReadonlyArray<string> {
-  return [...plugin.skills, ...plugin.commands]
-    .filter(
-      (entry) =>
-        isSkillDisabled(disabledSkills, `${plugin.name}:${entry.name}`) ||
-        isSkillDisabled(disabledSkills, entry.name),
-    )
+  const off = (name: string) =>
+    isSkillDisabled(disabledSkills, `${plugin.name}:${name}`) ||
+    isSkillDisabled(disabledSkills, name);
+  return [
+    ...plugin.skills.filter((entry) => off(entry.name) || off(skillSlugFor(entry.name))),
+    ...plugin.commands.filter((entry) => off(entry.name)),
+  ]
     .map((entry) => entry.name)
     .toSorted();
 }
@@ -126,11 +129,17 @@ export const buildPluginView = Effect.fn("PluginViews.build")(function* (input: 
   const path = yield* Path.Path;
   const { plugin, driver } = input;
   const disabled = disabledPluginSkills(plugin, input.disabledSkills);
-  const leftOutDirs = plugin.skills
-    .filter((skill) => driver === "antigravity" || disabled.includes(skill.name))
-    .map((skill) => `${skill.dir}/`);
+  const leftOut = plugin.skills.filter(
+    (skill) => driver === "antigravity" || disabled.includes(skill.name),
+  );
+  // A skill at the plugin's root leaves out only its SKILL.md, not the whole plugin.
+  const leftOutDirs = leftOut.filter((skill) => skill.dir !== "").map((skill) => `${skill.dir}/`);
   // Rules reach every provider through Onicode's instructions block instead.
-  const left = new Set([...plugin.mcpFiles, ...plugin.ruleFiles]);
+  const left = new Set([
+    ...plugin.mcpFiles,
+    ...plugin.ruleFiles,
+    ...(leftOut.some((skill) => skill.dir === "") ? ["SKILL.md"] : []),
+  ]);
   const skip = (relative: string) =>
     left.has(relative) || leftOutDirs.some((dir) => relative.startsWith(dir));
   return yield* materialize(
@@ -182,9 +191,17 @@ export const buildPluginView = Effect.fn("PluginViews.build")(function* (input: 
   );
 });
 
-/** The plugin's commands that become skills: not those whose name one of its skills already has. */
+/**
+ * The plugin's commands that become skills: not those whose name one of its skills already has,
+ * by declared name or by its folder under `skills/`, where the command's folder would go.
+ */
 function commandSkills(plugin: Pick<SessionPlugin, "skills" | "commands">) {
-  const taken = new Set(plugin.skills.map((skill) => skill.name.toLowerCase()));
+  const taken = new Set(
+    plugin.skills.flatMap((skill) => {
+      const folder = /^skills\/([^/]+)$/.exec(skill.dir)?.[1];
+      return [skill.name.toLowerCase(), ...(folder === undefined ? [] : [folder.toLowerCase()])];
+    }),
+  );
   return plugin.commands.flatMap((command) => {
     const slug = commandSkillSlug(command.name);
     if (taken.has(slug) || taken.has(command.name.toLowerCase())) return [];
@@ -336,7 +353,9 @@ export function codexPluginHooksConfig(
       `CLAUDE_PLUGIN_DATA=${shellQuote(plugin.dataDir)}`,
     ].join(" ")};`;
     for (const [event, groups] of Object.entries(plugin.hooks)) {
-      const label = CODEX_EVENT_LABELS[event];
+      const label = Object.hasOwn(CODEX_EVENT_LABELS, event)
+        ? CODEX_EVENT_LABELS[event]
+        : undefined;
       if (label === undefined) continue;
       for (const group of groups) {
         const handlers = group.hooks.flatMap((handler) => {
@@ -407,6 +426,11 @@ const syncProfile = Effect.fnUntraced(function* (input: {
   const wanted = new Map(input.views.map((entry) => [entry.id, entry]));
   for (const name of yield* fs.readDirectory(pluginsDir)) {
     const dir = path.join(pluginsDir, name);
+    // A copy a crash cut off before its rename; Antigravity would load it as a plugin.
+    if (/\.[0-9a-f-]{36}\.tmp$/.test(name)) {
+      yield* fs.remove(dir, { recursive: true, force: true });
+      continue;
+    }
     const marker = yield* fs
       .readFileString(path.join(dir, ANTIGRAVITY_PLUGIN_MARKER))
       .pipe(Effect.orElseSucceed((): string | undefined => undefined));
@@ -421,10 +445,11 @@ const syncProfile = Effect.fnUntraced(function* (input: {
     const dir = path.join(pluginsDir, entry.id);
     if (yield* fs.exists(dir)) continue;
     const temp = `${dir}.${yield* randomUuidV4}.tmp`;
-    yield* fs.remove(temp, { recursive: true, force: true });
-    yield* fs.copy(entry.view, temp);
-    yield* fs.writeFileString(path.join(temp, ANTIGRAVITY_PLUGIN_MARKER), `${entry.key}\n`);
-    yield* fs.rename(temp, dir);
+    yield* Effect.gen(function* () {
+      yield* fs.copy(entry.view, temp);
+      yield* fs.writeFileString(path.join(temp, ANTIGRAVITY_PLUGIN_MARKER), `${entry.key}\n`);
+      yield* fs.rename(temp, dir);
+    }).pipe(Effect.ensuring(fs.remove(temp, { recursive: true, force: true }).pipe(Effect.ignore)));
   }
 });
 

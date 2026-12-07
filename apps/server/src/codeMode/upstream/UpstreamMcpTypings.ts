@@ -5,6 +5,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import type { ThreadId } from "@onicode/contracts";
+import * as HostProcess from "@onicode/shared/HostProcess";
 import * as KeyedLock from "@onicode/shared/KeyedLock";
 import type * as McpSchema from "effect/ai/McpSchema";
 import * as Context from "effect/Context";
@@ -326,10 +327,14 @@ export class UpstreamMcpTypings extends Context.Service<
     readonly hasServers: (threadId: ThreadId) => Effect.Effect<boolean>;
     /** The turn note for the thread's servers: their folder and the signatures of those listed. */
     readonly note: (threadId: ThreadId) => Effect.Effect<string>;
-    /** Replaces the thread's servers: new ones show `(loading)`, dropped ones lose their file. */
+    /**
+     * Replaces the thread's servers: new ones show `(loading)`, dropped ones lose their file, and
+     * those in `reset` (same name, new config) start over as new.
+     */
     readonly setServers: (
       threadId: ThreadId,
       servers: ReadonlyArray<string>,
+      reset?: ReadonlyArray<string>,
     ) => Effect.Effect<void>;
     /** Writes the server's files and the index when its tools changed. */
     readonly listed: (
@@ -360,6 +365,8 @@ const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const lock = yield* KeyedLock.make<ThreadId>();
   const threads = new Map<ThreadId, ThreadState>();
+  // Windows refuses to rename over a read-only file, and every rewrite is a rename.
+  const readOnlyMode = (yield* HostProcess.Platform) === "win32" ? 0o644 : 0o444;
 
   const dir = (threadId: ThreadId) => codeModeThreadDirs(config.stateDir, threadId).mcpDocs;
 
@@ -385,7 +392,7 @@ const make = Effect.gen(function* () {
     const target = path.join(dir(threadId), name);
     const temporary = `${target}.${NodeCrypto.randomUUID()}.tmp`;
     yield* fs.makeDirectory(dir(threadId), { recursive: true });
-    yield* fs.writeFileString(temporary, text, { mode: 0o444 });
+    yield* fs.writeFileString(temporary, text, { mode: readOnlyMode });
     yield* fs
       .rename(temporary, target)
       .pipe(Effect.onError(() => fs.remove(temporary, { force: true }).pipe(Effect.ignore)));
@@ -428,7 +435,9 @@ const make = Effect.gen(function* () {
       yield* Effect.gen(function* () {
         yield* fs.makeDirectory(staging, { recursive: true });
         for (const [name, text] of nested) {
-          yield* fs.writeFileString(path.join(staging, path.basename(name)), text, { mode: 0o444 });
+          yield* fs.writeFileString(path.join(staging, path.basename(name)), text, {
+            mode: readOnlyMode,
+          });
         }
         yield* fs.remove(folder, { recursive: true, force: true });
         yield* fs.rename(staging, folder);
@@ -458,6 +467,7 @@ const make = Effect.gen(function* () {
   const setServers = Effect.fn("UpstreamMcpTypings.setServers")(function* (
     threadId: ThreadId,
     servers: ReadonlyArray<string>,
+    reset: ReadonlyArray<string> = [],
   ) {
     yield* lock
       .withLock(
@@ -465,9 +475,13 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const state = stateOf(threadId);
           const wanted = new Set(servers);
-          for (const server of state.servers.keys()) {
-            if (wanted.has(server)) continue;
-            state.servers.delete(server);
+          const fresh = new Set(reset);
+          for (const [server, entry] of state.servers) {
+            const keep = wanted.has(server);
+            if (keep && (!fresh.has(server) || entry.kind === "loading")) continue;
+            // A server whose config moved keeps no type of the old one, even if its listing fails.
+            if (keep) state.servers.set(server, { kind: "loading" });
+            else state.servers.delete(server);
             if (state.primed) state.changes.add(server);
             yield* fs.remove(path.join(dir(threadId), serverFileName(server)), { force: true });
             yield* fs.remove(path.join(dir(threadId), serverDirName(server)), {
@@ -507,9 +521,12 @@ const make = Effect.gen(function* () {
           if (previous.kind === "listed" && previous.digest === digest) return;
           const split = Object.keys(files).length > 1;
           state.servers.set(server, { kind: "listed", listing, digest, split, signatures });
+          // Recorded only once written, so the same listing tries again after a failed write.
+          yield* writeServer(threadId, server, files).pipe(
+            Effect.andThen(writeIndex(threadId, state)),
+            Effect.onError(() => Effect.sync(() => state.servers.set(server, previous))),
+          );
           if (previous.kind === "listed") state.changes.add(server);
-          yield* writeServer(threadId, server, files);
-          yield* writeIndex(threadId, state);
         }),
       )
       .pipe(logFailure("listed", threadId));

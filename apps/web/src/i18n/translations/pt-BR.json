@@ -18322,7 +18322,6 @@
   "93ab97ca7f4e79bc": "Os arquivos, os dados e as configurações armazenadas dele são excluídos aqui. A cópia que o provedor instalou fica desativada até você importá-la de novo.",
   "923c717fe0fe509b": "Os arquivos, os dados e as configurações armazenadas dele são excluídos.",
   "cc0e82d6578ff61e": "Desinstalar",
-  "a12a8ecc9a611639": "O Onicode copia os plugins que o Claude Code, Codex, Cursor e Antigravity instalaram e desativa as cópias deles para que cada agente carregue um plugin só uma vez. Os arquivos deles ficam como estão.",
   "a6f17de142e80da5": "Procurar de novo",
   "1c09f969044d7fd0": "Todos os plugins que seus agentes instalaram estão no Onicode",
   "cb58482c3003ec69": "Você o desinstalou aqui, então a cópia dele fica desativada.",
@@ -23313,5 +23312,14 @@
   "8a7fde7c3ead39fc": "Guia de revisão pronto",
   "6d7f7e9d1c304fbf": "O guia de revisão falhou",
   "3c0251c48f1b09b1": "Abrir guia",
-  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão"
+  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão",
+  "ee819c5cb1514dca": "Será removido ao salvar.",
+  "f7667393004b6186": "Manter o valor armazenado",
+  "4f113bb0bc732b3d": "Limpar",
+  "03f491b712fb39ed": "Não foi possível desfazer o salvamento na memória",
+  "012a5a7b66463e2b": ["Skills · ", ["checkout"]],
+  "c48c02c043578956": "Os arquivos, os dados e as configurações armazenadas dele são excluídos aqui. O Grok Build continua carregando a cópia que o Cursor instalou.",
+  "d4dbe6f23e5c3171": "O Onicode copia os plugins que o Claude Code, Codex, Cursor e Antigravity instalaram e desativa as cópias deles para que cada agente carregue um plugin só uma vez. O Grok Build continua carregando as cópias do próprio Cursor. Os arquivos deles ficam como estão.",
+  "29f54ba3c12d29fe": "Você o desinstalou aqui. O Grok Build continua carregando a cópia dele.",
+  "be384c59fbde19d3": "Outro plugin com este nome está instalado. O Grok Build continua carregando a cópia dele."
 }

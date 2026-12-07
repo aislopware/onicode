@@ -5160,7 +5160,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           );
         }
       }
-      const skills = yield* skillsMentioned(location, text);
+      // Mentions in inline handoff context are history, not this turn's skill.
+      const skills = yield* skillsMentioned(
+        location,
+        turnInput.message.text.slice(turnInput.inlineContextLength ?? 0),
+      );
       const files = yield* promptFiles(turnInput.message.attachments);
       const messageText = turnInput.resume ? "" : yield* promptText(turnInput);
       const notes =

@@ -107,8 +107,8 @@ into Onicode. On mobile, you always paste it.
 as a whole, like a shell command. A server that asks you for input still asks while the script
 runs.
 
-Set `"enabled": false` on a server to switch it off without removing it. The name `onicode` is
-reserved for Onicode.
+Set `"enabled": false` on a server to switch it off without removing it. The names `onicode` and
+`onicode-direct` are reserved for Onicode.
 
 ## Skills
 

@@ -38,7 +38,11 @@ const KIT_FILES: Readonly<Record<string, string>> = {
   ".claude-plugin/plugin.json": JSON.stringify({
     name: "kit",
     version: "1.0.0",
-    userConfig: { token: { type: "string", sensitive: true, required: true } },
+    userConfig: {
+      token: { type: "string", sensitive: true, required: true },
+      limit: { type: "number" },
+    },
+    mcpServers: "./.mcp.json",
   }),
   ".mcp.json": JSON.stringify({
     mcpServers: { files: { command: "node", env: { TOKEN: "${user_config.token}" } } },
@@ -162,6 +166,14 @@ it.layer(NodeServices.layer)("PluginService", (it) => {
                 plugins.install({ stagingId: inspection.stagingId, userConfig: { nope: "x" } }),
               );
               assert.strictEqual(missing.reason, "invalid_config");
+              // JSON keeps no Infinity: saved, it would fail the next start.
+              const infinite = yield* Effect.flip(
+                plugins.install({
+                  stagingId: inspection.stagingId,
+                  userConfig: { token: "abc", limit: "Infinity" },
+                }),
+              );
+              assert.strictEqual(infinite.reason, "invalid_config");
               const summary = yield* plugins.install({
                 stagingId: inspection.stagingId,
                 userConfig: { token: "abc" },
@@ -178,9 +190,15 @@ it.layer(NodeServices.layer)("PluginService", (it) => {
                 value: "abc",
                 sensitive: true,
               });
+              // The manifest's path to its MCP file goes from the provider's copy with the file.
               assert.deepStrictEqual(
-                tools.plugins.map((plugin) => [plugin.id, plugin.mcpFiles, plugin.skills.length]),
-                [["kit", [".mcp.json"], 1]],
+                tools.plugins.map((plugin) => [
+                  plugin.id,
+                  plugin.mcpFiles,
+                  plugin.manifestHasMcp,
+                  plugin.skills.length,
+                ]),
+                [["kit", [".mcp.json"], true, 1]],
               );
               assert.isTrue(yield* fs.exists(tools.plugins[0]!.root));
               assert.deepStrictEqual(yield* Ref.get(skills), ["register kit: review"]);
@@ -269,11 +287,17 @@ it.layer(NodeServices.layer)("PluginService", (it) => {
               yield* fs.readDirectory(path.join(stateDir, "plugins", "installed", "kit")),
               [],
             );
+            // The review's files went into the failed copy: it asks for a fresh review.
+            const again = yield* Effect.flip(
+              plugins.install({ stagingId: inspection.stagingId, userConfig: { token: "abc" } }),
+            );
+            assert.strictEqual(again.reason, "staging_expired");
           }),
         ).pipe(Effect.provideService(FeatureMetrics.FeatureMetricSink, metrics.sink));
         assert.deepStrictEqual(metrics.counts, [
           "inspect ok local",
           "install failed write storage",
+          "install failed staging staging_expired",
         ]);
       }),
     );
@@ -496,6 +520,11 @@ it.layer(NodeServices.layer)("PluginService", (it) => {
               ["notes", undefined],
               ["quiet", "removed"],
             ]);
+            // An update reviewed with no rescan before it leaves no change behind either.
+            yield* claudeInstall(home, [["kit@market", kitAt("1.2.0")]], { "kit@market": true });
+            const direct = yield* plugins.checkUpdate(KIT);
+            yield* plugins.applyUpdate({ id: KIT, stagingId: direct.stagingId });
+            assert.strictEqual((yield* plugins.get(KIT)).nativeChange, undefined);
           }),
         );
       }),

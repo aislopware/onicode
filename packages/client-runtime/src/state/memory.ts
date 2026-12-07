@@ -6,6 +6,7 @@ import {
   type MemoryNoteWriter,
   type MemoryScopeId,
   MemoryUndoInput,
+  type ProjectId,
 } from "@onicode/contracts";
 import type { MemorySaved } from "@onicode/shared/toolOutput";
 import * as Effect from "effect/Effect";
@@ -166,6 +167,20 @@ export function memoryScopeLabel(
   resolve: M = mFallback,
 ): string {
   return scope.scope === "global" ? resolve(msg("All projects")) : scope.label;
+}
+
+/**
+ * The project a repository's nightly tidying runs in: the first one Settings has selected, or the
+ * repository's first when none is; undefined for the global scope.
+ */
+export function memoryConsolidationProjectId(
+  scope: { readonly projectIds?: ReadonlyArray<ProjectId> | undefined },
+  selected: ReadonlySet<ProjectId> | ReadonlyArray<ProjectId> | null,
+): ProjectId | undefined {
+  const projectIds = scope.projectIds ?? [];
+  if (selected === null) return projectIds[0];
+  const chosen = new Set(selected);
+  return projectIds.find((id) => chosen.has(id)) ?? projectIds[0];
 }
 
 /** The transcript chip for a row that saved notes. */

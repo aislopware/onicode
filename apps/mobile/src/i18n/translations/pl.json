@@ -12067,7 +12067,6 @@
   "b447d6cc43e835b5": "Włączone",
   "30744965b7824336": "Wyłączone",
   "bcd686aaf7e5f5ee": "Zainstalowane przez Twoich agentów",
-  "75c3586f32df6c51": "Onicode kopiuje wtyczki zainstalowane przez Claude Code, Codex, Cursor i Antigravity oraz wyłącza ich własne kopie, aby każdy agent wczytał wtyczkę tylko raz. Ich pliki pozostają bez zmian.",
   "c7a733f1cb056742": ["Importuj ", ["name"]],
   "a2f1549af9666a0f": ["Spróbuj ponownie: ", ["name"]],
   "29aa685875f7469e": "Szukaj ponownie",
@@ -12209,7 +12208,6 @@
   "0f93db0c5f2c1e27": "Wczytaj ponownie",
   "a37b2009443dec49": "Agenci otrzymują te instrukcje na początku rozmowy. Instrukcje projektu uzupełniają instrukcje dla wszystkich projektów.",
   "dfed3855773ac92f": "Zapisanie pustego tekstu usuwa te instrukcje.",
-  "2620b7ebf2aed41a": "Te instrukcje zmieniły się w innym miejscu, odkąd zacząłeś edycję. Wczytaj je ponownie, aby je zobaczyć; Twoje zmiany tutaj zostaną odrzucone.",
   "6ed1f6ebea9e3f63": "Wyślij wiadomość",
   "8470a9e904d9ecd6": [
     ["returnKey"],
@@ -15825,5 +15823,17 @@
   "729aee320c60dae6": "Ukryj wszystko",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Wywołania narzędzi na czacie",
-  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne."
+  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne.",
+  "ee819c5cb1514dca": "Zostanie usunięte po zapisaniu.",
+  "6a4c5919eb120287": "Zachowaj zapisaną wartość",
+  "03f491b712fb39ed": "Nie udało się cofnąć zapisania w pamięci",
+  "1c57b40402c94ab6": "Jej pliki, dane i zapisane ustawienia zostaną tu usunięte. Grok Build nadal wczytuje kopię zainstalowaną przez Cursor.",
+  "580361b77736b777": "Onicode kopiuje wtyczki zainstalowane przez Claude Code, Codex, Cursor i Antigravity oraz wyłącza ich własne kopie, aby każdy agent wczytał wtyczkę tylko raz. Grok Build nadal wczytuje własne kopie Cursor. Ich pliki pozostają bez zmian.",
+  "57d08ec13b7a03de": "Odinstalowano ją tutaj. Grok Build nadal wczytuje jej własną kopię.",
+  "51fae4ceb60ac325": "Zainstalowano inną wtyczkę o tej nazwie. Grok Build nadal wczytuje jej własną kopię.",
+  "0a4ece0fe481382c": ["Inne pliki: ", ["files"]],
+  "284a2d579913a8cd": "Plik binarny",
+  "2a89977f7a765293": "Za duży, by go pokazać",
+  "e65970975555d2f4": "Nie udało się odczytać pliku .mcp.json repozytorium",
+  "91febac179da4bc9": "Te instrukcje zmieniły się w innym miejscu, odkąd zacząłeś edycję. Wczytaj je ponownie, aby je zobaczyć i odrzucić swoje zmiany, albo zachowaj swoje, aby je nadpisać."
 }

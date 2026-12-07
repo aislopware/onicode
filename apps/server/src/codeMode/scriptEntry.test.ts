@@ -55,8 +55,15 @@ describe("scriptEntry", () => {
       "               interface R { ok: boolean }",
     );
     expect(bodyLines("export default abstract class { x = 1 }")[0]).toBe(
-      `(${" ".repeat(9)}class { x = 1 });`,
+      `;(${" ".repeat(9)}class { x = 1 });`,
     );
+    // Not called by a previous line that has no semicolon.
+    expect(bodyLines("const x = 1\nexport default 2\nx")).toEqual([
+      "const x = 1",
+      ";(2);",
+      "return (x);",
+      "});",
+    ]);
   });
 
   it("allows a top-level return and leaves directives and trailing declarations alone", () => {
@@ -67,6 +74,14 @@ describe("scriptEntry", () => {
       "});",
     ]);
     expect(bodyLines('"use strict"')).toEqual(['"use strict"', "});"]);
+    // Hoisted functions and empty exports after the call still let it return.
+    expect(bodyLines("main();\nasync function main() {}\nexport {};")).toEqual([
+      "return (main());",
+      "async function main() {}",
+      " ".repeat("export {};".length),
+      "});",
+    ]);
+    expect(bodyLines("go()\nclass A {}")[0]).toBe("go()");
     expect(bodyLines('// note\n"done"')).toEqual(["// note", 'return ("done");', "});"]);
   });
 

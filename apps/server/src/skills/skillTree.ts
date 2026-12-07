@@ -5,8 +5,9 @@ import { SKILL_SLUG_PATTERN, SkillsError, type SkillFileChange } from "@onicode/
 import { createTwoFilesPatch } from "diff";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import { parse as parseYamlDocument, parseDocument } from "yaml";
+import { isMap, parse as parseYamlDocument, parseDocument } from "yaml";
 
 import { FRONTMATTER_PATTERN } from "../provider/Drivers/ClaudeSkillDispatch.ts";
 
@@ -78,32 +79,65 @@ export const readSkillTree = Effect.fn("SkillTree.read")(function* (directory: s
 
 const MAX_READ_CHARS = 128 * 1024;
 
-/** One file of a skill folder, SKILL.md by default, with the folder's other files named. */
+/**
+ * One file of a skill folder, SKILL.md by default, with the folder's other files named. Only read,
+ * never copied, so a provider's own skill may hold links: they are listed and followed.
+ */
 export const readSkillFile = Effect.fn("SkillTree.readFile")(function* (
   directory: string,
   file = "SKILL.md",
 ) {
+  const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const target = path.resolve(directory, file);
-  if (!target.startsWith(`${directory}${path.sep}`)) {
+  const root = path.resolve(directory);
+  const target = path.resolve(root, file);
+  if (!target.startsWith(`${root}${path.sep}`)) {
     return yield* new SkillsError({
       reason: "invalid-source",
       message: `${file} is outside the skill's folder.`,
     });
   }
-  const tree = yield* readSkillTree(directory);
-  const entry = tree.find((candidate) => path.resolve(directory, candidate.path) === target);
-  if (entry === undefined) {
+  const files: Array<string> = [];
+  const visit: (relative: string) => Effect.Effect<void, SkillsError> = Effect.fn(
+    "SkillTree.visitListed",
+  )(function* (relative: string) {
+    const absolute = relative === "" ? root : path.join(root, relative);
+    const entries = yield* fs
+      .readDirectory(absolute)
+      .pipe(Effect.mapError(ioError(`Couldn't read ${absolute}.`)));
+    for (const entry of entries.toSorted()) {
+      if (files.length >= MAX_SKILL_FILES) return;
+      if (entry === ".git" || entry === ".DS_Store" || entry === "__MACOSX") continue;
+      const child = relative === "" ? entry : `${relative}/${entry}`;
+      const info = yield* fs.lstat(path.join(root, child)).pipe(Effect.option);
+      if (Option.isNone(info)) continue;
+      if (info.value.type === "Directory") yield* visit(child);
+      else if (info.value.type === "File" || info.value.type === "SymbolicLink") {
+        files.push(child);
+      }
+    }
+  });
+  yield* visit("");
+  if (!files.includes(path.relative(root, target).split(path.sep).join("/"))) {
     return yield* new SkillsError({
       reason: "not-found",
       message: `The skill has no file ${file}.`,
     });
   }
-  const text = decoder.decode(entry.bytes);
+  const info = yield* fs.stat(target).pipe(Effect.mapError(ioError(`Couldn't read ${file}.`)));
+  if (Number(info.size) > MAX_SKILL_BYTES) {
+    return yield* new SkillsError({
+      reason: "too-large",
+      message: `${file} is larger than ${MAX_SKILL_BYTES / 1024 / 1024} MiB.`,
+    });
+  }
+  const text = decoder.decode(
+    yield* fs.readFile(target).pipe(Effect.mapError(ioError(`Couldn't read ${file}.`))),
+  );
   return {
     text: text.length > MAX_READ_CHARS ? text.slice(0, MAX_READ_CHARS) : text,
     truncated: text.length > MAX_READ_CHARS,
-    files: tree.map((candidate) => candidate.path),
+    files,
   };
 });
 
@@ -212,11 +246,14 @@ export function nameSkillTree(
   slug: string,
 ): ReadonlyArray<SkillTreeFile> {
   return files.map((file) => {
-    if (file.path !== "SKILL.md") return file;
+    // A provider's skill may name it `skill.md`; the store keeps what it was given.
+    if (file.path.toLowerCase() !== "skill.md") return file;
     const text = decoder.decode(file.bytes);
     const match = FRONTMATTER_PATTERN.exec(text);
     if (!match) return file;
     const document = parseDocument(match[1] ?? "");
+    // Frontmatter that is a bare value or a list has no `name` to set.
+    if (document.contents !== null && !isMap(document.contents)) return file;
     if (document.errors.length > 0 || document.get("name") === slug) return file;
     document.set("name", slug);
     const frontmatter = document.toString().replace(/\n$/, "");

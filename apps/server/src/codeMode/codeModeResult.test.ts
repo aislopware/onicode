@@ -77,6 +77,17 @@ describe("buildRunCodeResult", () => {
       assert.isUndefined(object.callToolResult.structuredContent);
       // A string is shown as it is; nothing returned shows nothing.
       assert.strictEqual((yield* build(returned("plain"))).envelope.text, `${HEADER}\nplain`);
+      // Work its forced exit ended is said, not hidden behind the ok.
+      const held = returned("ok");
+      const cut = yield* build(
+        held._tag === "Returned"
+          ? { ...held, outcome: { ...held.outcome, cut: true as const } }
+          : held,
+      );
+      assert.strictEqual(
+        cut.envelope.text,
+        `${HEADER}\nThe script's top level ended while work it started was still running; that work was stopped. Await it.\nok`,
+      );
       assert.strictEqual(
         (yield* build(returned(undefined, "only\n"))).envelope.text,
         `${HEADER}\nonly`,
@@ -215,6 +226,69 @@ describe("buildRunCodeResult", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("images past a provider's caps go by path, and a smaller one after still shows", () => {
+    const png = (side: number) => {
+      const bytes = new Uint8Array(24);
+      const view = new DataView(bytes.buffer);
+      view.setUint32(0, 0x89504e47);
+      view.setUint32(16, side);
+      view.setUint32(20, side);
+      return bytes;
+    };
+    const image = (name: string): RunCodeImage => ({
+      type: "image",
+      mimeType: "image/png",
+      attachmentId: name,
+      name: `${name}.png`,
+      sizeBytes: 24,
+    });
+    const sides = new Map<string, number>();
+    const media = Layer.mergeAll(
+      CodeModeSpills.layer,
+      Layer.mock(CodeModeMedia.CodeModeMedia)({
+        attachedPath: (ref) => `/attachments/${ref.name}`,
+        attachedBytes: (ref) => Effect.succeed(png(sides.get(ref.attachmentId) ?? 28)),
+      }),
+    ).pipe(
+      Layer.provideMerge(
+        ServerConfig.layerTest(process.cwd(), { prefix: "code-mode-result-images" }).pipe(
+          Layer.provideMerge(NodeServices.layer),
+        ),
+      ),
+    );
+    const shown = (built: {
+      readonly callToolResult: { readonly content: ReadonlyArray<unknown> };
+    }) => {
+      const content = built.callToolResult.content as ReadonlyArray<{
+        readonly type: string;
+        readonly text?: string;
+      }>;
+      return {
+        inline: content.filter((part) => part.type === "image").length,
+        byPath: content[1]?.type === "text" ? content[1].text : undefined,
+      };
+    };
+    return Effect.gen(function* () {
+      // Claude: five full-size shots pass its token budget; the small one after still fits.
+      const large = ["l1", "l2", "l3", "l4", "l5"];
+      for (const name of large) sides.set(name, 2_000);
+      const claude = yield* build(returned(undefined), "claude", {
+        images: [...large, "small"].map(image),
+      });
+      assert.deepEqual(shown(claude), {
+        inline: 5,
+        byPath: "Images too large to show here; open each file:\n- /attachments/l5.png",
+      });
+      // Every provider shows at most eight inline.
+      const nine = Array.from({ length: 9 }, (_, n) => image(`s${n}`));
+      for (const provider of ["claude", "antigravity", "generic"] as const) {
+        const built = yield* build(returned(undefined), provider, { images: nine });
+        assert.strictEqual(shown(built).inline, 8, provider);
+        assert.include(shown(built).byPath, "/attachments/s8.png", provider);
+      }
+    }).pipe(Effect.provide(media));
+  });
+
   it.effect("a script that runs on answers with its header, and a detach with its calls", () =>
     Effect.gen(function* () {
       const launched = yield* buildAnsweredResult({ ok: true, execId, status: "queued" });
@@ -225,6 +299,19 @@ describe("buildRunCodeResult", () => {
       assert.deepEqual(launched.callToolResult._meta, {
         [RUN_CODE_META_KEY]: launched.encoded,
       });
+      const unapproved = yield* buildAnsweredResult({
+        ok: true,
+        execId,
+        status: "running",
+        awaitingApproval: true,
+      });
+      assert.strictEqual(
+        unapproved.envelope.text,
+        [
+          "[running · exec-result · background · waiting on approval]",
+          "The script has not started: it is waiting for the user to approve it. Its result, or the decline, arrives as a new message.",
+        ].join("\n"),
+      );
       const detached = yield* buildAnsweredResult({
         ok: true,
         execId,

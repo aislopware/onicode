@@ -10,6 +10,7 @@ import { useState } from "react";
 import { Pressable, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { useEnvironmentPresentation } from "../../state/presentation";
@@ -52,7 +53,18 @@ function RepositoryMcpServers(props: {
     reportFailure: false,
   });
   const [busy, setBusy] = useState(false);
-  if (query.data === null || !query.data.found) return null;
+  if (query.data === null || !query.data.found) {
+    return query.error === null ? null : (
+      <SettingsSection title={props.title} footer={query.error}>
+        <View className="gap-3 p-4">
+          <Text accessibilityRole="alert" className="text-sm text-danger-foreground">
+            <T>Couldn't read the repository's .mcp.json</T>
+          </Text>
+          <Button label={gt`Try again`} tone="secondary" onPress={query.refresh} />
+        </View>
+      </SettingsSection>
+    );
+  }
 
   const send = async (server: RepositoryMcpServer, sha256: string | null) => {
     setBusy(true);

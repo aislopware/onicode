@@ -17,7 +17,6 @@ import {
   builders,
   EXPECT_INPUTS,
   LOCATOR_ACTION_INPUTS,
-  LOCATOR_BUILDERS,
   LOCATOR_READ_INPUTS,
   locatorHandles,
   opMethods,
@@ -102,6 +101,9 @@ const DESKTOP_OPS: ReadonlyArray<OpMeta> = [
   ),
 ];
 
+/** The builders `ComputerScope` declares; the typings are what a script is written from. */
+const SCOPE_BUILDERS = ["getByRole", "getByText", "getByLabel", "getByPlaceholder"];
+
 const DESKTOP_HANDLES: ReadonlyArray<UiHandleClass> = [
   {
     name: "ComputerRoot",
@@ -124,14 +126,14 @@ const DESKTOP_HANDLES: ReadonlyArray<UiHandleClass> = [
       ...opMethods("action", "computer.app", ["launch", "press", "menu"]),
       ...opMethods("read", "computer.app", ["isRunning", "screenshot"]),
       ...builders(["window", "modal", "menuBar"], "ComputerWindow"),
-      ...builders(LOCATOR_BUILDERS, "ComputerLocator"),
+      ...builders(SCOPE_BUILDERS, "ComputerLocator"),
     ],
   },
   {
     name: "ComputerWindow",
     methods: [
       ...opMethods("read", "computer.window", ["title", "screenshot"]),
-      ...builders(LOCATOR_BUILDERS, "ComputerLocator"),
+      ...builders(SCOPE_BUILDERS, "ComputerLocator"),
     ],
   },
   ...locatorHandles("computer", "Computer"),

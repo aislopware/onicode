@@ -711,6 +711,27 @@ it.effect("threads on one config share a listing that is still in flight", () =>
   }).pipe(Effect.scoped),
 );
 
+it.effect("a thread that joined a listing lists again when the listing's thread leaves", () =>
+  Effect.gen(function* () {
+    const { pool, spawned, hold } = yield* setup({});
+    const starting = yield* makeHold;
+    hold.current = starting;
+    yield* pool.prime(thread, [stdioServer("shared")], "/work");
+    yield* Deferred.await(starting.arrived);
+    yield* pool.prime(other, [stdioServer("shared")], "/work");
+    const joining = yield* pool
+      .tools(other, "shared")
+      .pipe(Effect.forkChild({ startImmediately: true }));
+    hold.current = undefined;
+    yield* pool.forgetThread(thread);
+    yield* Deferred.succeed(starting.release, undefined);
+    yield* Fiber.join(joining);
+    assert.equal(spawned.length, 2);
+    assert.equal((yield* pool.statusForThread(other))[0]?.status, "connected");
+    yield* pool.forgetThread(other);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("a forgotten thread's listings go with it", () =>
   Effect.gen(function* () {
     const { pool, hits } = yield* setup({ http: { "gone.localhost": [McpProtocol.v2025_11_25] } });

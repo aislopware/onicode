@@ -6,6 +6,7 @@ import {
   type PluginId,
   type PluginList,
   type PluginSource,
+  type PluginUserConfigField,
   type PluginUserConfigInput,
   type McpServerProjectOverride,
   type McpServerVariable,
@@ -68,6 +69,10 @@ export function preferences(settings: ServerSettings) {
   };
 }
 type McpServerEntry = McpServerConfig | McpServerProjectOverride;
+
+/** A server by name, never a member of `Object.prototype` such as `constructor`. */
+const ownServer = <A>(servers: { readonly [name: string]: A } | undefined, name: string) =>
+  servers !== undefined && Object.hasOwn(servers, name) ? servers[name] : undefined;
 
 /** MCP servers as `oni_mcp_servers_read` shows them: a secret only as `{ stored }`. */
 const mcpServersView = Effect.fn("EnvironmentToolkit.mcpServersView")(function* (servers: {
@@ -519,6 +524,28 @@ const pluginConfigValues = Effect.fn("EnvironmentToolkit.pluginConfigValues")(fu
   return result;
 });
 
+/** The settings `install` refuses, checked before the card so an approval is never spent on them. */
+const checkPluginConfig = Effect.fn("EnvironmentToolkit.checkPluginConfig")(function* (
+  fields: ReadonlyArray<PluginUserConfigField>,
+  values: Readonly<Record<string, PluginUserConfigInput>>,
+) {
+  for (const [key, value] of Object.entries(values)) {
+    const field = fields.find((entry) => entry.key === key);
+    const problem =
+      field === undefined
+        ? `The plugin has no setting ${key}.`
+        : field.type === "number" &&
+            typeof value === "string" &&
+            value.trim() !== "" &&
+            !Number.isFinite(Number(value))
+          ? `${field.title} must be a number.`
+          : undefined;
+    if (problem !== undefined) {
+      return yield* new OrchestratorMcpFailure({ code: "invalid_request", message: problem });
+    }
+  }
+});
+
 const listsOf = (list: PluginList) => ({ plugins: list.plugins, native: list.native ?? [] });
 
 const pluginLists = Effect.gen(function* () {
@@ -664,8 +691,8 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
               ? null
               : yield* projectServerEntry(
                   server,
-                  current.projectSettingsOverrides[projectId]?.mcpServers?.[name],
-                  current.mcpServers[name],
+                  ownServer(current.projectSettingsOverrides[projectId]?.mcpServers, name),
+                  ownServer(current.mcpServers, name),
                   caller?.projectId,
                 );
           const saved = yield* settings
@@ -676,7 +703,11 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         const config =
           server === null
             ? null
-            : yield* mcpServerConfig(server, current.mcpServers[name], caller?.projectId);
+            : yield* mcpServerConfig(
+                server,
+                ownServer(current.mcpServers, name),
+                caller?.projectId,
+              );
         const saved = yield* (yield* McpSignIn.McpSignIn)
           .saveServer({ threadId: scope.thread?.threadId, name, config })
           .pipe(
@@ -732,6 +763,8 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
     Effect.gen(function* () {
       const { caller } = yield* check;
       yield* access;
+      // Before fetching anything: a caller no card can reach cannot install.
+      yield* consentRun;
       const plugins = yield* PluginService.PluginService;
       let resolved: PluginSource;
       if ("nativeId" in source) {
@@ -743,21 +776,34 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
           );
         const known = named(yield* pluginLists);
         // One installed after the last look: look again, which imports it if nothing blocks it.
-        const candidates = known.length > 0 ? known : named(yield* rescannedPluginLists);
+        const rescanned = known.length === 0;
+        const candidates = rescanned ? named(yield* rescannedPluginLists) : known;
         const native = candidates.find((entry) => entry.state !== "imported");
         if (native === undefined) {
-          const imported = candidates.find((entry) => entry.pluginId !== undefined);
-          return yield* new OrchestratorMcpFailure(
-            imported === undefined
-              ? {
-                  code: "not_found",
-                  message: `No provider install ${source.nativeId} is waiting to be imported. See oni_plugins_read.`,
-                }
-              : {
-                  code: "conflict",
-                  message: `${source.nativeId} is already imported as ${imported.pluginId}.`,
-                },
-          );
+          const pluginId = candidates.find((entry) => entry.pluginId !== undefined)?.pluginId;
+          if (pluginId === undefined) {
+            return yield* new OrchestratorMcpFailure({
+              code: "not_found",
+              message: `No provider install ${source.nativeId} is waiting to be imported. See oni.plugins.list.`,
+            });
+          }
+          if (!rescanned) {
+            return yield* new OrchestratorMcpFailure({
+              code: "conflict",
+              message: `${source.nativeId} is already imported as ${pluginId}.`,
+            });
+          }
+          // Looking again imported it, as Onicode imports every provider install it finds.
+          const plugin =
+            userConfig === undefined
+              ? yield* plugins.get(pluginId).pipe(Effect.mapError(pluginFailure))
+              : yield* plugins
+                  .setConfig({
+                    id: pluginId,
+                    userConfig: yield* pluginConfigValues(userConfig, caller?.projectId),
+                  })
+                  .pipe(Effect.mapError(pluginFailure));
+          return { status: "installed" as const, plugin };
         }
         resolved = {
           type: "native",
@@ -771,30 +817,32 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         resolved = { type: "local", path: source.path };
       }
       const inspection = yield* plugins.inspect(resolved).pipe(Effect.mapError(pluginFailure));
-      if (inspection.update !== undefined) {
-        yield* plugins.discardStaging(inspection.stagingId, "abandoned");
-        return yield* new OrchestratorMcpFailure({
-          code: "conflict",
-          message: `${inspection.name} is already installed as ${inspection.id}. Use oni_plugin_update with update: true.`,
-        });
-      }
-      const answer = yield* askPluginConsent(
-        inspection.stagingId,
-        pluginInstallConsentPrompt(inspection),
-      ).pipe(Effect.onError(() => plugins.discardStaging(inspection.stagingId, "abandoned")));
-      if (answer !== "accept") {
-        yield* plugins.discardStaging(inspection.stagingId, reviewEnd(answer));
-        return { status: "declined" as const };
-      }
-      // The card can wait an hour; the caller may no longer be allowed to install.
-      yield* check.pipe(
-        Effect.tapError(() => plugins.discardStaging(inspection.stagingId, "abandoned")),
-      );
-      const values = yield* pluginConfigValues(userConfig ?? {}, caller?.projectId);
-      const plugin = yield* plugins
-        .install({ stagingId: inspection.stagingId, userConfig: values })
-        .pipe(Effect.mapError(pluginFailure));
-      return { status: "installed" as const, plugin };
+      // An install or a declined card drops the staging itself; any other end drops it here.
+      return yield* Effect.gen(function* () {
+        if (inspection.update !== undefined) {
+          return yield* new OrchestratorMcpFailure({
+            code: "conflict",
+            message: `${inspection.name} is already installed as ${inspection.id}. Use oni.plugins.update with update: true.`,
+          });
+        }
+        // Read and checked before the card, so an approval is never spent on settings that fail.
+        const values = yield* pluginConfigValues(userConfig ?? {}, caller?.projectId);
+        yield* checkPluginConfig(inspection.userConfigFields, values);
+        const answer = yield* askPluginConsent(
+          inspection.stagingId,
+          pluginInstallConsentPrompt(inspection),
+        );
+        if (answer !== "accept") {
+          yield* plugins.discardStaging(inspection.stagingId, reviewEnd(answer));
+          return { status: "declined" as const };
+        }
+        // The card can wait an hour; the caller may no longer be allowed to install.
+        yield* check;
+        const plugin = yield* plugins
+          .install({ stagingId: inspection.stagingId, userConfig: values })
+          .pipe(Effect.mapError(pluginFailure));
+        return { status: "installed" as const, plugin };
+      }).pipe(Effect.onError(() => plugins.discardStaging(inspection.stagingId, "abandoned")));
     }),
   ),
   oni_plugin_update: McpToolAccess.writesEnvironment(({ id, enabled, userConfig, update }, check) =>
@@ -804,31 +852,38 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
       const plugins = yield* PluginService.PluginService;
       let plugin = yield* plugins.get(id).pipe(Effect.mapError(pluginFailure));
       let status: "updated" | "unchanged" | "declined" = "unchanged";
+      // Read before any card, so an approved update is never left half applied by a spent ref.
+      const values =
+        userConfig === undefined
+          ? undefined
+          : yield* pluginConfigValues(userConfig, caller?.projectId);
       if (update === true) {
         const inspection = yield* plugins.checkUpdate(id).pipe(Effect.mapError(pluginFailure));
         if (inspection.update?.changed !== true) {
           yield* plugins.discardStaging(inspection.stagingId, "abandoned");
         } else {
-          const answer = yield* askPluginConsent(
-            inspection.stagingId,
-            pluginInstallConsentPrompt(inspection),
-          ).pipe(Effect.onError(() => plugins.discardStaging(inspection.stagingId, "abandoned")));
-          if (answer !== "accept") {
-            yield* plugins.discardStaging(inspection.stagingId, reviewEnd(answer));
-            return { status: "declined" as const, plugin };
-          }
-          yield* check.pipe(
-            Effect.tapError(() => plugins.discardStaging(inspection.stagingId, "abandoned")),
-          );
-          plugin = yield* plugins
-            .applyUpdate({ id, stagingId: inspection.stagingId })
-            .pipe(Effect.mapError(pluginFailure));
+          const updated = yield* Effect.gen(function* () {
+            const answer = yield* askPluginConsent(
+              inspection.stagingId,
+              pluginInstallConsentPrompt(inspection),
+            );
+            if (answer !== "accept") {
+              yield* plugins.discardStaging(inspection.stagingId, reviewEnd(answer));
+              return undefined;
+            }
+            yield* check;
+            return yield* plugins
+              .applyUpdate({ id, stagingId: inspection.stagingId })
+              .pipe(Effect.mapError(pluginFailure));
+          }).pipe(Effect.onError(() => plugins.discardStaging(inspection.stagingId, "abandoned")));
+          if (updated === undefined) return { status: "declined" as const, plugin };
+          plugin = updated;
           status = "updated";
         }
       }
-      if (userConfig !== undefined) {
+      if (values !== undefined) {
         plugin = yield* plugins
-          .setConfig({ id, userConfig: yield* pluginConfigValues(userConfig, caller?.projectId) })
+          .setConfig({ id, userConfig: values })
           .pipe(Effect.mapError(pluginFailure));
         status = "updated";
       }

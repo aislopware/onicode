@@ -125,31 +125,31 @@ const SHIM_DOCS: ReadonlyArray<{
     replaces: ["oni.exec.status"],
     declaration: `${EXEC_STATUS_DTS}
 /** The status of an exec this thread started. */
-function status(execId: string): Promise<ExecStatus>;`,
+function status(execId: string, opts?: CallOptions): Promise<ExecStatus>;`,
   },
   {
     op: "oni.exec.wait",
     replaces: ["oni.exec.wait"],
     declaration: `/** The status once the exec has ended or \`timeoutMs\` (default and at most 120000) passed. A background or detached exec's result also arrives as a new message. */
-function wait(execId: string, options?: { timeoutMs?: number }): Promise<ExecStatus>;`,
+function wait(execId: string, options?: { timeoutMs?: number }, opts?: CallOptions): Promise<ExecStatus>;`,
   },
   {
     op: "oni.exec.stop",
     replaces: ["oni.exec.stop"],
     declaration: `/** Stops another exec of this thread, then returns its status. */
-function stop(execId: string): Promise<ExecStatus>;`,
+function stop(execId: string, opts?: CallOptions): Promise<ExecStatus>;`,
   },
   {
     op: "oni.exec.calls",
     replaces: ["oni.exec.calls"],
     declaration: `/** The Onicode calls an exec of this thread made, in order; page with \`cursor\`. \`limit\` defaults to and is at most 500. */
-function calls(execId: string, options?: { cursor?: number; limit?: number }): Promise<{ rows: Array<{ seq: number; op: string; status: string; bytes: number; recorded: boolean }>; nextCursor?: number }>;`,
+function calls(execId: string, options?: { cursor?: number; limit?: number }, opts?: CallOptions): Promise<{ rows: Array<{ seq: number; op: string; status: string; bytes: number; recorded: boolean }>; nextCursor?: number }>;`,
   },
   {
     op: "oni.exec.callResult",
     replaces: ["oni.exec.callResult"],
     declaration: `/** What a recorded call of an exec returned, without calling again: the call's own result type. Results over 2 MiB are not recorded. */
-function callResult(execId: string, seq: number): Promise<unknown>;`,
+function callResult(execId: string, seq: number, opts?: CallOptions): Promise<unknown>;`,
   },
 ];
 const SHIM_REPLACED: ReadonlySet<string> = new Set(SHIM_DOCS.flatMap((shim) => shim.replaces));
@@ -318,19 +318,28 @@ export const buildSignatures = (): string => {
     }
   }
   for (const surface of UI_SURFACES) lines.push(...surfaceSignatures(surface));
-  const shared = (suffix: string) => [
-    ...new Set(
-      UI_SURFACES.flatMap((surface) =>
-        surface.handles
-          .filter((handle) => handle.name.endsWith(suffix))
-          .flatMap((handle) => handle.methods.map((method) => method.name)),
-      ),
-    ),
-  ];
+  const methodsOf = (surface: (typeof UI_SURFACES)[number], suffix: string) =>
+    new Set(
+      surface.handles
+        .filter((handle) => handle.name.endsWith(suffix))
+        .flatMap((handle) => handle.methods.map((method) => method.name)),
+    );
+  // Only what every surface has; a surface's extras are named with it.
+  const shared = (suffix: string) => {
+    const [first, ...rest] = UI_SURFACES.map((surface) => methodsOf(surface, suffix));
+    return [...(first ?? [])].filter((name) => rest.every((methods) => methods.has(name)));
+  };
+  const extras = (suffix: string) => {
+    const common = new Set(shared(suffix));
+    return UI_SURFACES.flatMap((surface) => {
+      const own = [...methodsOf(surface, suffix)].filter((name) => !common.has(name));
+      return own.length === 0 ? [] : [`; ${surface.root} also ${own.join(", ")}`];
+    }).join("");
+  };
   if (UI_SURFACES.length > 0) {
     lines.push(
-      `Locator (every surface, as in Playwright): ${shared("Locator").join(", ")}`,
-      `expect(locator): ${shared("Expect").join(", ")}`,
+      `Locator (every surface, as in Playwright): ${shared("Locator").join(", ")}${extras("Locator")}`,
+      `expect(locator): ${shared("Expect").join(", ")}${extras("Expect")}`,
     );
   }
   return lines.join("\n");
@@ -345,7 +354,8 @@ const SURFACE_NOTES: Readonly<Record<string, string>> = {
     "for browser work, in place of starting a browser of your own (Playwright, Puppeteer, Chromium); `browser.info()` says which browser it drives.",
   device:
     "the user's iOS simulators and Android emulators, in place of simctl, adb or agent-device UI commands.",
-  computer: "apps on the user's desktop, by their accessibility tree.",
+  computer:
+    "apps on the user's desktop, by their accessibility tree; a CSS `locator()` is refused.",
 };
 
 /** Handles a surface's root block already spells out, or the shared Locator lines cover. */

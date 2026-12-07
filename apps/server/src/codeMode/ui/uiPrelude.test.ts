@@ -119,7 +119,7 @@ describe("browser prelude", () => {
     }),
   );
 
-  it.effect("lastDialog() is the page's last reported dialog, and op results drop it", () =>
+  it.effect("lastDialog() is the page's last reported dialog; only action results drop it", () =>
     Effect.gen(function* () {
       const result = yield* runScript(
         `
@@ -129,21 +129,25 @@ describe("browser prelude", () => {
           const clicked = await p.getByRole("button", { name: "Delete" }).click();
           const afterClick = p.lastDialog();
           const went = await q.goto("https://example.test/");
-          return { before, clicked, afterClick, went, p: p.lastDialog(), q: q.lastDialog() };
+          const evaluated = await p.evaluate(() => 1);
+          return { before, clicked, afterClick, went, evaluated, p: p.lastDialog(), q: q.lastDialog() };
         `,
         (op, args) =>
           op === "browser.locator.click"
             ? { value: undefined, dialog: { type: "confirm", message: "Sure?" } }
-            : {
-                url: (args as { readonly args: ReadonlyArray<string> }).args[0],
-                title: "T",
-                dialog: { type: "alert", message: "Hello" },
-              },
+            : op === "browser.obu.evaluate"
+              ? { dialog: { open: true }, count: 2 }
+              : {
+                  url: (args as { readonly args: ReadonlyArray<string> }).args[0],
+                  title: "T",
+                  dialog: { type: "alert", message: "Hello" },
+                },
       );
       assert.deepEqual(JSON.parse(JSON.stringify(result.value)), {
         before: null,
         afterClick: { type: "confirm", message: "Sure?" },
         went: { url: "https://example.test/", title: "T" },
+        evaluated: { dialog: { open: true }, count: 2 },
         p: { type: "confirm", message: "Sure?" },
         q: { type: "alert", message: "Hello" },
       });

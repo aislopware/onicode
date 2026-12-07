@@ -27,6 +27,10 @@ const surfaces = (inspection: Pick<PluginInspection, "surfaces">) =>
       ["MCP servers", inspection.surfaces.mcpServers.length],
       ["rules", inspection.surfaces.rules.length],
       ["hooks", inspection.surfaces.hooks?.events.length ?? 0],
+      ["language servers", inspection.surfaces.lspServers.length],
+      ["output styles", inspection.surfaces.outputStyles.length],
+      ["monitors", inspection.surfaces.monitors.length],
+      ["command-line tools", inspection.surfaces.bin.length],
     ] as const
   )
     .filter(([, count]) => count > 0)

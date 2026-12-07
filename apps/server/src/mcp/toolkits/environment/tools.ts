@@ -273,7 +273,6 @@ const PluginInstallTool = Tool.make("oni_plugin_install", {
   description:
     "Install a plugin from a local folder (`path`), a Git repository (`url`, optional `ref` and `subdir`), or a provider's own install (`nativeId` and its `provider` from `oni_plugins_read`). Live full-access caller outside plan mode only. The user approves on a card listing what it runs; `declined` means they refused. `userConfig` fills its settings; a sensitive one takes `{ secretRef }` from `request_secret`.",
   parameters: Schema.Struct({
-    environmentId: OrchestratorMcpEnvironmentTarget,
     source: Schema.Union([
       Schema.Struct({ path: TrimmedNonEmptyString }),
       Schema.Struct({
@@ -292,7 +291,10 @@ const PluginInstallTool = Tool.make("oni_plugin_install", {
     status: Schema.Literals(["installed", "declined"]),
     plugin: Schema.optionalKey(PluginSummary),
   }),
-}).annotate(Tool.Destructive, true);
+})
+  .annotate(Tool.Destructive, true)
+  // The card goes to the calling thread's user; outside clients and linked hosts have none.
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 const PluginUpdateTool = Tool.make("oni_plugin_update", {
   ...pluginShared,
   description:
@@ -313,12 +315,11 @@ const PluginUninstallTool = Tool.make("oni_plugin_uninstall", {
   ...pluginShared,
   description:
     "Uninstall a plugin with its files, data and stored settings, once the user approves on a card. Live full-access caller outside plan mode only. A plugin imported from a provider's own install stays out until imported again. To pause one, use `oni_plugin_update` with `enabled: false`.",
-  parameters: Schema.Struct({
-    environmentId: OrchestratorMcpEnvironmentTarget,
-    id: PluginId,
-  }),
+  parameters: Schema.Struct({ id: PluginId }),
   success: Schema.Struct({ status: Schema.Literals(["uninstalled", "declined"]) }),
-}).annotate(Tool.Destructive, true);
+})
+  .annotate(Tool.Destructive, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 export const EnvironmentToolkit = Toolkit.make(
   EnvironmentReadTool,
   EnvironmentPreferencesTool,

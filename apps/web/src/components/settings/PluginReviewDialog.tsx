@@ -3,20 +3,25 @@ import type {
   PluginDelivery,
   PluginInspection,
   PluginProviderGroup,
+  PluginStagingId,
   PluginSummary,
   PluginSurfaceName,
   PluginUserConfigField,
+  PluginUserConfigValue,
 } from "@onicode/contracts";
 import { formatBytes } from "@onicode/client-runtime/byteSize";
 import {
   PLUGIN_PROVIDER_GROUPS,
   type PluginConfigDraft,
+  pluginConfigClearable,
   pluginConfigDraft,
   pluginConfigInput,
   pluginConfigMissing,
   pluginDeliveryRows,
   pluginSourceFromInput,
   type PluginSourceProblem,
+  pluginStagingHolder,
+  type PluginStagingHolder,
 } from "@onicode/client-runtime/plugins";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
@@ -58,41 +63,69 @@ export function usePluginDialog(environmentId: EnvironmentId) {
   const checkUpdate = useAtomCommand(serverEnvironment.checkPluginUpdate, { reportFailure: false });
   const discard = useAtomCommand(serverEnvironment.discardPluginReview, { reportFailure: false });
   const [session, setSession] = useState<{ readonly mode: Mode; readonly id: number } | null>(null);
+  // An install or update in flight keeps the dialog open, so its fetched copy stays put.
+  const [saving, setSaving] = useState(false);
   // Never reset, so a request that finishes late can't touch a dialog opened after it.
   const sessions = useRef(0);
   const shown = useRef<number | null>(null);
+  // The fetched copy the open session reviews; closing the session drops it unless it was used.
+  const staging = useRef<{ readonly id: number; readonly holder: PluginStagingHolder } | null>(
+    null,
+  );
+  const drop = (stagingId: PluginStagingId) =>
+    void discard({ environmentId, input: { stagingId } });
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- drops the server's staged copy when Settings unmounts mid-review.
+  useEffect(
+    () => () => {
+      shown.current = null;
+      staging.current?.holder.close();
+    },
+    [],
+  );
   const open = (mode: Mode, reuse?: number) => {
     let id = reuse;
     if (id === undefined) {
       sessions.current += 1;
       id = sessions.current;
+      staging.current?.holder.close();
+      staging.current = { id, holder: pluginStagingHolder(drop) };
     }
     shown.current = id;
     setSession({ mode, id });
     return id;
   };
+  const holderOf = (id: number) => {
+    if (staging.current?.id === id) return staging.current.holder;
+    const stale = pluginStagingHolder(drop);
+    stale.close();
+    return stale;
+  };
   const close = (id: number) => {
     if (shown.current === id) shown.current = null;
+    if (staging.current?.id === id) staging.current.holder.close();
     setSession((current) => (current?.id === id ? null : current));
   };
   const update = async (plugin: PluginSummary, reuse?: number) => {
     const id = open({ kind: "update", plugin, check: { kind: "fetching" } }, reuse);
+    const holder = holderOf(id);
     const result = await checkUpdate({ environmentId, input: { id: plugin.id } });
-    const check: UpdateCheck =
-      result._tag === "Failure"
-        ? { kind: "failed", message: formatEnvironmentQueryError(result.cause, m) }
-        : result.value.update?.changed === true && shown.current === id
-          ? { kind: "ready", inspection: result.value }
-          : { kind: "current" };
-    if (result._tag === "Success" && check.kind !== "ready") {
-      void discard({ environmentId, input: { stagingId: result.value.stagingId } });
-    }
+    let check: UpdateCheck;
+    if (result._tag === "Failure") {
+      check = { kind: "failed", message: formatEnvironmentQueryError(result.cause, m) };
+    } else if (result.value.update?.changed !== true) {
+      drop(result.value.stagingId);
+      check = { kind: "current" };
+    } else if (holder.hold(result.value.stagingId)) {
+      check = { kind: "ready", inspection: result.value };
+    } else return;
     if (shown.current === id) setSession({ id, mode: { kind: "update", plugin, check } });
   };
   const body = (() => {
     if (session === null) return null;
     const { mode, id } = session;
     const done = () => close(id);
+    const hold = (stagingId: PluginStagingId) => holderOf(id).hold(stagingId);
+    const used = () => holderOf(id).release();
     switch (mode.kind) {
       case "settings":
         return (
@@ -104,7 +137,16 @@ export function usePluginDialog(environmentId: EnvironmentId) {
           />
         );
       case "add":
-        return <PluginAddFlow key={id} environmentId={environmentId} onClose={done} />;
+        return (
+          <PluginAddFlow
+            key={id}
+            environmentId={environmentId}
+            hold={hold}
+            onSaving={setSaving}
+            onUsed={used}
+            onClose={done}
+          />
+        );
       case "update":
         return mode.check.kind === "ready" ? (
           <PluginReviewStep
@@ -112,6 +154,8 @@ export function usePluginDialog(environmentId: EnvironmentId) {
             environmentId={environmentId}
             inspection={mode.check.inspection}
             updating={mode.plugin}
+            onSaving={setSaving}
+            onUsed={used}
             onClose={done}
           />
         ) : (
@@ -129,8 +173,7 @@ export function usePluginDialog(environmentId: EnvironmentId) {
     <Dialog
       open={session !== null}
       onOpenChange={(next) => {
-        // A review drops its fetched copy when it unmounts unconfirmed.
-        if (!next && session !== null) close(session.id);
+        if (!next && session !== null && !saving) close(session.id);
       }}
     >
       <DialogPopup className="max-w-2xl">{body}</DialogPopup>
@@ -190,9 +233,16 @@ function PluginUpdateStatus({
 
 function PluginAddFlow({
   environmentId,
+  hold,
+  onSaving,
+  onUsed,
   onClose,
 }: {
   readonly environmentId: EnvironmentId;
+  /** Keeps the fetched copy for the review; false when the dialog closed and it was dropped. */
+  readonly hold: (stagingId: PluginStagingId) => boolean;
+  readonly onSaving: (saving: boolean) => void;
+  readonly onUsed: () => void;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -230,12 +280,18 @@ function PluginAddFlow({
       );
       return;
     }
-    setInspection(result.value);
+    if (hold(result.value.stagingId)) setInspection(result.value);
   };
 
   if (inspection !== null) {
     return (
-      <PluginReviewStep environmentId={environmentId} inspection={inspection} onClose={onClose} />
+      <PluginReviewStep
+        environmentId={environmentId}
+        inspection={inspection}
+        onSaving={onSaving}
+        onUsed={onUsed}
+        onClose={onClose}
+      />
     );
   }
   const typed = pluginSourceFromInput({ location });
@@ -312,17 +368,22 @@ function PluginAddFlow({
   );
 }
 
-/** The review an install or update is confirmed from; cancelling it drops the fetched copy. */
+/** The review an install or update is confirmed from; closing it unused drops the fetched copy. */
 function PluginReviewStep({
   environmentId,
   inspection,
   updating,
+  onSaving,
+  onUsed,
   onClose,
 }: {
   readonly environmentId: EnvironmentId;
   readonly inspection: PluginInspection;
   /** The installed plugin this review updates. */
   readonly updating?: PluginSummary;
+  readonly onSaving: (saving: boolean) => void;
+  /** The fetched copy was installed or applied, so closing must not drop it. */
+  readonly onUsed: () => void;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -332,18 +393,6 @@ function PluginReviewStep({
   const applyUpdate = useAtomCommand(serverEnvironment.applyPluginUpdate, {
     reportFailure: false,
   });
-  const discard = useAtomCommand(serverEnvironment.discardPluginReview, { reportFailure: false });
-  // Escape, the backdrop and Cancel all leave the fetched copy behind unless it was used.
-  const used = useRef(false);
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- drops the server's staged copy when the review closes unconfirmed.
-  useEffect(
-    () => () => {
-      if (!used.current)
-        void discard({ environmentId, input: { stagingId: inspection.stagingId } });
-    },
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- runs once, on unmount; the command is a fresh closure each render.
-    [],
-  );
   const [draft, setDraft] = useState<PluginConfigDraft>(() =>
     pluginConfigDraft(inspection.userConfigFields),
   );
@@ -360,6 +409,7 @@ function PluginReviewStep({
     setAttempted(true);
     if (adding && pluginConfigMissing(inspection.userConfigFields, draft).length > 0) return;
     setSaving(true);
+    onSaving(true);
     setFailure(null);
     const result = adding
       ? await install({
@@ -374,11 +424,12 @@ function PluginReviewStep({
           input: { id: updating.id, stagingId: inspection.stagingId },
         });
     setSaving(false);
+    onSaving(false);
     if (result._tag === "Failure") {
       setFailure(formatEnvironmentQueryError(result.cause, m));
       return;
     }
-    used.current = true;
+    onUsed();
     onClose();
     toastManager.add({
       type: "success",
@@ -650,14 +701,19 @@ function PluginConfigFields({
   draft,
   onChange,
   missing,
-  storedKeys = [],
+  values = {},
+  cleared = [],
+  onClearedChange,
 }: {
   readonly fields: ReadonlyArray<PluginUserConfigField>;
   readonly draft: PluginConfigDraft;
   readonly onChange: (draft: PluginConfigDraft) => void;
   readonly missing: ReadonlyArray<string>;
-  /** Sensitive settings that already have a stored value. */
-  readonly storedKeys?: ReadonlyArray<string>;
+  /** What is set now: sensitive settings only as whether a value is stored. */
+  readonly values?: Readonly<Record<string, PluginUserConfigValue>>;
+  /** Sensitive settings whose stored value goes on save. */
+  readonly cleared?: ReadonlyArray<string>;
+  readonly onClearedChange?: (cleared: ReadonlyArray<string>) => void;
 }) {
   const gt = useGT();
   return fields.map((field) => {
@@ -678,7 +734,27 @@ function PluginConfigFields({
         </label>
       );
     }
-    const stored = storedKeys.includes(field.key);
+    const current = values[field.key];
+    const stored = typeof current === "object" && current.stored;
+    const clearing = cleared.includes(field.key);
+    const clearable = onClearedChange !== undefined && pluginConfigClearable(field, values);
+    const input = (
+      <Input
+        value={typeof value === "string" ? value : ""}
+        type={field.sensitive ? "password" : field.type === "number" ? "number" : "text"}
+        autoComplete="off"
+        spellCheck={false}
+        aria-invalid={missing.includes(field.key)}
+        placeholder={
+          !stored
+            ? undefined
+            : clearing
+              ? gt`Removed when you save.`
+              : gt`Stored. Leave empty to keep it.`
+        }
+        onChange={(event) => onChange({ ...draft, [field.key]: event.target.value })}
+      />
+    );
     return (
       <Field
         key={field.key}
@@ -686,15 +762,24 @@ function PluginConfigFields({
         hint={field.description}
         problem={missing.includes(field.key) ? <T>Enter a value.</T> : null}
       >
-        <Input
-          value={typeof value === "string" ? value : ""}
-          type={field.sensitive ? "password" : field.type === "number" ? "number" : "text"}
-          autoComplete="off"
-          spellCheck={false}
-          aria-invalid={missing.includes(field.key)}
-          placeholder={stored ? gt`Stored. Leave empty to keep it.` : undefined}
-          onChange={(event) => onChange({ ...draft, [field.key]: event.target.value })}
-        />
+        {clearable ? (
+          <div className="flex items-center gap-2">
+            <div className="min-w-0 flex-1">{input}</div>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                onClearedChange(
+                  clearing ? cleared.filter((key) => key !== field.key) : [...cleared, field.key],
+                )
+              }
+            >
+              {clearing ? <T>Keep stored value</T> : <T>Clear</T>}
+            </Button>
+          </div>
+        ) : (
+          input
+        )}
       </Field>
     );
   });
@@ -719,12 +804,10 @@ function PluginSettingsForm({
   const [attempted, setAttempted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const [cleared, setCleared] = useState<ReadonlyArray<string>>([]);
   const missing = attempted
     ? pluginConfigMissing(plugin.userConfigFields, draft, plugin.userConfig)
     : [];
-  const storedKeys = Object.entries(plugin.userConfig).flatMap(([key, value]) =>
-    typeof value === "object" && value.stored ? [key] : [],
-  );
   const submit = async () => {
     setAttempted(true);
     if (pluginConfigMissing(plugin.userConfigFields, draft, plugin.userConfig).length > 0) return;
@@ -732,7 +815,10 @@ function PluginSettingsForm({
     setFailure(null);
     const result = await save({
       environmentId,
-      input: { id: plugin.id, userConfig: pluginConfigInput(plugin.userConfigFields, draft) },
+      input: {
+        id: plugin.id,
+        userConfig: pluginConfigInput(plugin.userConfigFields, draft, cleared),
+      },
     });
     setSaving(false);
     if (result._tag === "Failure") {
@@ -765,7 +851,9 @@ function PluginSettingsForm({
             draft={draft}
             onChange={setDraft}
             missing={missing}
-            storedKeys={storedKeys}
+            values={plugin.userConfig}
+            cleared={cleared}
+            onClearedChange={setCleared}
           />
           {failure === null ? null : (
             <p role="alert" className="text-sm text-destructive-foreground">

@@ -39,6 +39,11 @@ describe("emitType", () => {
       { type: "object", properties: {} },
       "{ readonly [key: string]: never }",
     ],
+    [
+      "no listed properties but open",
+      { type: "object", properties: {}, additionalProperties: true },
+      "{ readonly [key: string]: unknown }",
+    ],
     ["false schema", false, "never"],
     ["no schema", {}, "unknown"],
     ["unreadable", "not a schema", "unknown"],

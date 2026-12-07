@@ -251,21 +251,27 @@ function readToolResult(value: unknown, toolName: string | null | undefined, max
     exceeded: false,
   };
   const result = readResult(value, budget);
-  if (!runsCode || budget.exceeded) return { result, budget };
-  const found = runCodeResultOf(value, result.data);
+  if (!runsCode) return { result, budget };
+  // An oversized text still leaves the `_meta` envelope, which says what the script saved.
+  const found = runCodeResultOf(value, budget.exceeded ? undefined : result.data);
   if (found === undefined) return { result, budget };
   const failed = result.failed || found.envelope.ok === false;
   const { text } = found;
-  if (text !== undefined && text.length > RUN_CODE_PARSED_BYTES) budget.exceeded = true;
+  // The value is a slice of the text the read above already counted.
+  const valueBudget: ResultReadBudget = {
+    remainingBytes: RUN_CODE_PARSED_BYTES,
+    remainingNodes: MAX_ENVELOPE_NODES,
+    exceeded: budget.exceeded || (text !== undefined && text.length > RUN_CODE_PARSED_BYTES),
+  };
   // `_meta` says whether the script returned; a text-only result's last JSON block is a guess.
   const valueText =
-    text !== undefined && !failed && !budget.exceeded && found.returned !== false
+    text !== undefined && !failed && !valueBudget.exceeded && found.returned !== false
       ? runCodeValueText(text)
       : "";
-  const returned = valueText === "" ? undefined : readResult(valueText, budget, 1).data;
+  const returned = valueText === "" ? undefined : readResult(valueText, valueBudget, 1).data;
   return {
     result: { ...(returned === undefined ? {} : { data: returned }), failed },
-    budget,
+    budget: valueBudget,
     envelope: found.envelope,
   };
 }

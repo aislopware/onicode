@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
 import {
+  memoryConsolidationProjectId,
   memoryNoteTypeLabel,
   memoryScopeLabel,
   memoryWriterLabel,
@@ -185,6 +186,7 @@ function EnvironmentMemory({
           key={scope.scope}
           environmentId={environmentId}
           scope={scope}
+          selectedProjectIds={projectIds}
           canEdit={canEdit}
           onOpen={(name) => setOpen({ scope, name })}
         />
@@ -209,17 +211,19 @@ function EnvironmentMemory({
 function MemoryScopeSection({
   environmentId,
   scope,
+  selectedProjectIds,
   canEdit,
   onOpen,
 }: {
   readonly environmentId: EnvironmentId;
   readonly scope: MemoryScopeSummary;
+  readonly selectedProjectIds: ReadonlyArray<ProjectId> | null;
   readonly canEdit: boolean;
   readonly onOpen: (name: string | null) => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const projectId = scope.projectIds?.[0];
+  const projectId = memoryConsolidationProjectId(scope, selectedProjectIds);
   return (
     <SettingsSection
       title={memoryScopeLabel(scope, messages)}

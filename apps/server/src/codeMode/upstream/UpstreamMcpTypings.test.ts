@@ -139,6 +139,23 @@ it.effect("writes the index, each listed server's file, and only real changes", 
       yield* read(path.join(dir, "index.d.ts")),
       '// linear: mcp-linear.d.ts: "list-issues"(team), search(query)\n',
     );
+    // A server reconfigured under the same name drops the old config's types, even if it then fails.
+    yield* typings.setServers(thread, ["linear", "google-drive"], ["linear"]);
+    yield* typings.failed(thread, "linear", "sign_in_required");
+    assert.isFalse(yield* exists(linearFile));
+    assert.include(
+      yield* read(path.join(dir, "index.d.ts")),
+      "// linear: mcp-linear.d.ts (could not be listed)",
+    );
+    assert.notInclude(yield* typings.note(thread), "mcp.linear:");
+    assert.deepEqual(yield* take(thread), ["linear (could not be listed)"]);
+    // A listing whose write failed is written when the same listing comes again.
+    const fs = yield* FileSystem.FileSystem;
+    yield* fs.makeDirectory(linearFile);
+    yield* typings.listed(thread, "linear", { tools: [search], resources: false });
+    yield* fs.remove(linearFile, { recursive: true });
+    yield* typings.listed(thread, "linear", { tools: [search], resources: false });
+    assert.include(yield* read(linearFile), "search(args: {");
 
     yield* typings.setServers(thread, ["google-drive", "sentry"]);
     assert.isFalse(yield* exists(linearFile));

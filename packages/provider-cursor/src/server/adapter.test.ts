@@ -1115,6 +1115,7 @@ describe("CursorAdapterV2", () => {
           readonly model?: string;
           readonly status?: "finished" | "error";
           readonly summaryCompleted?: { readonly failed?: boolean };
+          readonly appContext?: ReadonlyArray<{ readonly key: string; readonly text: string }>;
         },
       ) {
         runOrdinal += 1;
@@ -1128,6 +1129,7 @@ describe("CursorAdapterV2", () => {
           modelSelection: turnModelSelection,
           runtimePolicy,
           ...(nativeThreadHasTurns === undefined ? {} : { nativeThreadHasTurns }),
+          ...(options?.appContext === undefined ? {} : { appContext: options.appContext }),
           runId: RunId.make(`cursor-device-run-${runOrdinal}`),
           runOrdinal,
           providerTurnOrdinal: runOrdinal,
@@ -1171,6 +1173,15 @@ describe("CursorAdapterV2", () => {
         "compaction drops what the conversation was told",
       );
       assert.deepEqual(yield* send(), told(false, false));
+      const journal = { key: "code_mode_journal", text: "Script stopped." };
+      assert.deepEqual(
+        yield* send(false, undefined, { appContext: [journal] }),
+        told(false, false),
+        "a new note goes alone, without the runtime instructions",
+      );
+      assert.include(sentMessages.at(-1)!, "<external_code_mode_journal");
+      assert.deepEqual(yield* send(), told(false, false), "a note that went away resends nothing");
+      assert.notInclude(sentMessages.at(-1)!, "<external_");
 
       assert.deepEqual(
         yield* send(false, undefined, { model: "gemini-4-neon", status: "error" }),
@@ -3540,6 +3551,7 @@ describe("CursorAdapterV2", () => {
           "---\nname: grill-me\ndescription: Grill the plan.\ndisable-model-invocation: true\n---\nAsk one question at a time.",
         );
         const steered: string[] = [];
+        const sent: string[] = [];
         let cancelled = 0;
         let outcome: CursorAgentSdk.CursorSteerOutcome = "complete_delivered";
         const finished = yield* Deferred.make<{
@@ -3568,30 +3580,37 @@ describe("CursorAdapterV2", () => {
                 agentId: "native-cursor-steer",
                 listMessages: Effect.succeed([]),
                 close: Effect.void,
-                send: () =>
-                  Effect.succeed({
-                    agentId: "native-cursor-steer",
-                    runId: "native-cursor-steer-run",
-                    wait: Deferred.await(finished),
-                    cancel: Effect.sync(() => {
-                      cancelled += 1;
-                    }).pipe(
-                      Effect.andThen(
-                        Deferred.succeed(finished, {
-                          id: "native-cursor-steer-run",
-                          requestId: "native-request",
-                          status: "cancelled" as const,
-                          model: { id: "composer-2.5" },
-                          durationMs: 1,
-                        }),
+                send: (input) =>
+                  Effect.as(
+                    Effect.sync(() =>
+                      sent.push(
+                        typeof input.message === "string" ? input.message : input.message.text,
                       ),
                     ),
-                    steer: (text) =>
-                      Effect.sync(() => {
-                        steered.push(text);
-                        return outcome;
-                      }),
-                  }),
+                    {
+                      agentId: "native-cursor-steer",
+                      runId: "native-cursor-steer-run",
+                      wait: Deferred.await(finished),
+                      cancel: Effect.sync(() => {
+                        cancelled += 1;
+                      }).pipe(
+                        Effect.andThen(
+                          Deferred.succeed(finished, {
+                            id: "native-cursor-steer-run",
+                            requestId: "native-request",
+                            status: "cancelled" as const,
+                            model: { id: "composer-2.5" },
+                            durationMs: 1,
+                          }),
+                        ),
+                      ),
+                      steer: (text) =>
+                        Effect.sync(() => {
+                          steered.push(text);
+                          return outcome;
+                        }),
+                    },
+                  ),
               }),
           }),
           Effect.provide(TestProviderHost.layer({ cwd: workspace })),
@@ -3612,6 +3631,7 @@ describe("CursorAdapterV2", () => {
           runtimePolicy,
         });
         const now = yield* DateTime.now;
+        const handoff = "<handoff>Earlier I ran $grill-me on the plan.</handoff>\n";
         const turn = {
           threadId,
           providerThread,
@@ -3649,15 +3669,19 @@ describe("CursorAdapterV2", () => {
             messageId: MessageId.make("cursor-steer-message"),
             createdBy: "user" as const,
             creationSource: "web" as const,
-            text: "Review the code.",
+            text: `${handoff}Review the code.`,
             attachments: [],
           },
+          inlineContextLength: handoff.length,
         };
         const providerTurnId = (yield* IdAllocator.IdAllocatorV2).derive.providerTurn({
           driver: CursorAgentSdk.CURSOR_PROVIDER,
           nativeTurnId: "native-cursor-steer-run",
         });
         yield* runtime.startTurn(turn);
+        // A mention in inline handoff context is history: left as written, its skill not invoked.
+        assert.include(sent[0], handoff);
+        assert.notInclude(sent[0], "Ask one question at a time.");
         yield* runtime.steerTurn({
           threadId,
           runId: turn.runId,

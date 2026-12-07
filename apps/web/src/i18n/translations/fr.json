@@ -18361,7 +18361,6 @@
   "93ab97ca7f4e79bc": "Ses fichiers, ses données et ses paramètres enregistrés sont supprimés ici. La copie installée par son fournisseur reste désactivée jusqu’à ce que vous l’importiez à nouveau.",
   "923c717fe0fe509b": "Ses fichiers, ses données et ses paramètres enregistrés sont supprimés.",
   "cc0e82d6578ff61e": "Désinstaller",
-  "a12a8ecc9a611639": "Onicode copie les plugins installés par Claude Code, Codex, Cursor et Antigravity, et désactive leurs propres copies pour que chaque agent ne charge un plugin qu’une fois. Leurs fichiers restent tels quels.",
   "a6f17de142e80da5": "Rechercher à nouveau",
   "1c09f969044d7fd0": "Tous les plugins installés par vos agents sont dans Onicode",
   "cb58482c3003ec69": "Vous l’avez désinstallé ici, sa propre copie reste donc désactivée.",
@@ -23392,5 +23391,14 @@
   "8a7fde7c3ead39fc": "Guide de revue prêt",
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
-  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue"
+  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
+  "ee819c5cb1514dca": "Supprimé à l’enregistrement.",
+  "f7667393004b6186": "Conserver la valeur enregistrée",
+  "4f113bb0bc732b3d": "Effacer",
+  "03f491b712fb39ed": "Impossible d’annuler l’enregistrement en mémoire",
+  "012a5a7b66463e2b": ["Skills · ", ["checkout"]],
+  "c48c02c043578956": "Ses fichiers, ses données et ses paramètres enregistrés sont supprimés ici. Grok Build charge toujours la copie installée par Cursor.",
+  "d4dbe6f23e5c3171": "Onicode copie les plugins installés par Claude Code, Codex, Cursor et Antigravity, et désactive leurs propres copies pour que chaque agent ne charge un plugin qu’une fois. Grok Build charge toujours les copies propres à Cursor. Leurs fichiers restent tels quels.",
+  "29f54ba3c12d29fe": "Vous l’avez désinstallé ici. Grok Build charge toujours sa propre copie.",
+  "be384c59fbde19d3": "Un autre plugin portant ce nom est installé. Grok Build charge toujours sa propre copie."
 }

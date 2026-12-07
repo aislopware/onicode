@@ -159,6 +159,32 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 
+const HUB_CARD_REQUEST_PREFIX = "runtime-request:hub-exec:onicode-card:";
+
+/** The runtime request of an Onicode confirmation card, by the card's key. */
+export const hubCardRequestId = (key: string) => `${HUB_CARD_REQUEST_PREFIX}${key}:1`;
+
+// Approving these writes what `providers:manage` guards: instructions and plugins.
+const PROVIDERS_MANAGE_CARD_PREFIXES = ["instructions:", "plugin:"].map(
+  (key) => `${HUB_CARD_REQUEST_PREFIX}${key}`,
+);
+
+/**
+ * A `runtime-request.respond` that approves an instructions or plugin card. The server requires
+ * `providers:manage` for it, as for `instructions.write` and `plugins.install`; declining is free.
+ */
+export function approvesProvidersManageCard(command: unknown): boolean {
+  if (typeof command !== "object" || command === null) return false;
+  const { type, requestId, decision } = command as Readonly<Record<string, unknown>>;
+  return (
+    type === "runtime-request.respond" &&
+    typeof requestId === "string" &&
+    decision !== "decline" &&
+    decision !== "cancel" &&
+    PROVIDERS_MANAGE_CARD_PREFIXES.some((prefix) => requestId.startsWith(prefix))
+  );
+}
+
 const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThreadInput);
 const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
 const isMcpSignInAction = Schema.is(

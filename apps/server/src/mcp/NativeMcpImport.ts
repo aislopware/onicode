@@ -10,6 +10,7 @@ import {
   type ProjectId,
   suggestMcpServerName,
 } from "@onicode/contracts";
+import { writeFileStringAtomically } from "@onicode/shared/atomicWrite";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -131,8 +132,9 @@ const make = Effect.gen(function* () {
   const reported = new Set<string>();
 
   const runUnlocked = Effect.gen(function* () {
-    // Read before the files, so a write during the run starts another one.
-    for (const [file, stamp] of yield* readStamps) stamps.set(file, stamp);
+    // Read before the files, so a write during the run starts another one. Kept only once the run
+    // saved everything, so a failed run is tried again.
+    const readNow = yield* readStamps;
     const ledgerText = yield* fs.readFileString(ledgerPath).pipe(Effect.option);
     const ledger = Option.isNone(ledgerText)
       ? new Map<string, string>()
@@ -207,7 +209,11 @@ const make = Effect.gen(function* () {
             if (copy === undefined) {
               counted(file.driver, "user_edited");
             } else if (copy !== null) {
-              const current = environment[copy.name] ?? settings.mcpServers[copy.name];
+              const current = Object.hasOwn(environment, copy.name)
+                ? environment[copy.name]
+                : Object.hasOwn(settings.mcpServers, copy.name)
+                  ? settings.mcpServers[copy.name]
+                  : undefined;
               environment[copy.name] = {
                 enabled: current?.enabled ?? entry.enabled,
                 transport: keepOAuth(server.transport, current?.transport),
@@ -299,12 +305,18 @@ const make = Effect.gen(function* () {
       }
     }
     if (ledgerChanged) {
-      yield* fs.makeDirectory(path.dirname(ledgerPath), { recursive: true });
-      yield* fs.writeFileString(
-        ledgerPath,
-        encodeLedger(Object.fromEntries([...ledger].toSorted(([a], [b]) => a.localeCompare(b)))),
+      // A torn ledger reads as empty, which would copy back every server the user deleted.
+      yield* writeFileStringAtomically({
+        filePath: ledgerPath,
+        contents: encodeLedger(
+          Object.fromEntries([...ledger].toSorted(([a], [b]) => a.localeCompare(b))),
+        ),
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
       );
     }
+    for (const [file, stamp] of readNow) stamps.set(file, stamp);
     for (const [key, amount] of tally) {
       const [driver, outcome] = key.split("\u0000") as [string, ImportOutcome];
       yield* FeatureMetrics.count(

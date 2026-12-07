@@ -234,6 +234,15 @@ describe("CodeModeDocs", () => {
       /\nbrowser: for browser work, in place of starting a browser of your own/,
     );
     assert.match(signatures, /\ndevice: [^\n]+\n  list\(\): Promise</);
+    // Each surface's lines name only what it takes.
+    assert.match(
+      signatures,
+      /\nLocator \(every surface, as in Playwright\): (?:(?!contentFrame)[^\n])*; browser also contentFrame\n/,
+    );
+    assert.include(
+      signatures,
+      "\n  Screen: screenshot, getByRole, getByText, getByLabel, getByPlaceholder, getByTestId\n",
+    );
   });
 
   it.effect("writes the files read-only once per build and removes older builds", () =>

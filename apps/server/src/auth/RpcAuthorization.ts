@@ -1,4 +1,5 @@
 import {
+  approvesProvidersManageCard,
   CLIENT_GUARDED_RPC_SCOPES,
   type DeviceListInput,
   clientRpcRequiredScopes,
@@ -408,7 +409,10 @@ const requiredScopesForRpcCall = (
   }
   const guarded = clientRpcRequiredScopes(method, payload);
   const scopes = guarded.length > 0 ? guarded : [requiredScopeForRpcMethod(method)];
-  return sendsProviderSignOutPrompt(method, payload)
+  // Here, not in clientRpcRequiredScopes: clients answer cards without the permission guard.
+  const approvesCard =
+    method === ORCHESTRATION_V2_WS_METHODS.dispatchCommand && approvesProvidersManageCard(payload);
+  return approvesCard || sendsProviderSignOutPrompt(method, payload)
     ? [...scopes, AuthProvidersManageScope]
     : scopes;
 };

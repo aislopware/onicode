@@ -43,8 +43,11 @@ interface SpillOwner {
   readonly execId: ExecId;
 }
 
-/** The value to write: an array as JSONL; a value whose largest array dominates, split in two. */
-const spillFiles = (value: unknown, base: string) => {
+/**
+ * The value to write: an array as JSONL; a value whose largest array dominates, split in two, its
+ * envelope naming the sidecar by `pathOf`, the path the script reads it from.
+ */
+const spillFiles = (value: unknown, base: string, pathOf: (name: string) => string) => {
   const encoder = new TextEncoder();
   const lines = (items: ReadonlyArray<unknown>) =>
     encoder.encode(items.map((item) => JSON.stringify(item)).join("\n") + "\n");
@@ -68,7 +71,7 @@ const spillFiles = (value: unknown, base: string) => {
       const sidecar = `${base}.${largest.key.replace(/[^A-Za-z0-9_-]/g, "_")}.jsonl`;
       const envelope = {
         ...value,
-        [largest.key]: { spilledTo: sidecar, items: largest.items.length },
+        [largest.key]: { spilledTo: pathOf(sidecar), items: largest.items.length },
       };
       return {
         main: `${base}.json`,
@@ -87,9 +90,12 @@ const spillFiles = (value: unknown, base: string) => {
   };
 };
 
-/** LRU by mtime: the oldest spills in `dir` go first, each overwritten by its tombstone. */
+/**
+ * LRU by mtime: the oldest spills in `dir` go first, each overwritten by its tombstone. `keep`, the
+ * files just written, are never purged: their paths are about to be handed out.
+ */
 export const spillQuota = (fs: FileSystem.FileSystem, path: Path.Path) =>
-  Effect.fnUntraced(function* (dir: string) {
+  Effect.fnUntraced(function* (dir: string, keep: ReadonlySet<string> = new Set()) {
     const names = yield* fs.readDirectory(dir);
     const files = yield* Effect.forEach(names, (name) =>
       fs.stat(path.join(dir, name)).pipe(
@@ -104,7 +110,7 @@ export const spillQuota = (fs: FileSystem.FileSystem, path: Path.Path) =>
     const present = files.filter((file) => file !== undefined);
     let total = present.reduce((sum, file) => sum + file.size, 0);
     const live = present
-      .filter((file) => file.size > TOMBSTONE_MAX_BYTES)
+      .filter((file) => file.size > TOMBSTONE_MAX_BYTES && !keep.has(file.name))
       .sort((a, b) => a.mtime - b.mtime || a.name.localeCompare(b.name));
     for (const file of live) {
       if (total <= SPILL_THREAD_MAX_BYTES) break;
@@ -147,14 +153,14 @@ const make = Effect.gen(function* () {
   const spill = Effect.fn("CodeModeSpills.spill")(
     function* (owner: SpillOwner, value: unknown) {
       const dir = dirOf(owner.threadId);
-      const plan = spillFiles(value, nextBase(owner));
+      const plan = spillFiles(value, nextBase(owner), (name) => path.join(dir, name));
       yield* fs.makeDirectory(dir, { recursive: true });
       let bytes = 0;
       for (const [name, data] of plan.files) {
         yield* fs.writeFile(path.join(dir, name), data);
         bytes += data.byteLength;
       }
-      yield* enforceQuota(dir);
+      yield* enforceQuota(dir, new Set(plan.files.map(([name]) => name)));
       return { path: path.join(dir, plan.main), bytes, format: plan.format };
     },
     Effect.mapError((error) => (isOniError(error) ? error : writeFailed(error))),
@@ -165,10 +171,11 @@ const make = Effect.gen(function* () {
     text: string,
   ) {
     const dir = dirOf(owner.threadId);
-    const file = path.join(dir, `${nextBase(owner)}.txt`);
+    const name = `${nextBase(owner)}.txt`;
+    const file = path.join(dir, name);
     yield* fs.makeDirectory(dir, { recursive: true });
     yield* fs.writeFileString(file, text);
-    yield* enforceQuota(dir);
+    yield* enforceQuota(dir, new Set([name]));
     return file;
   }, Effect.mapError(writeFailed));
 

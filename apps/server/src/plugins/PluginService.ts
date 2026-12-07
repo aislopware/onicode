@@ -224,6 +224,10 @@ const measured =
 const summarySource = (summary: { readonly source: PluginSource }) =>
   sourceAttributes(summary.source);
 
+/** A setting's saved value; own keys only, so a setting named `toString` reads as unset. */
+const configValue = (config: Plugins.PluginRecord["config"], key: string) =>
+  Object.hasOwn(config, key) ? config[key] : undefined;
+
 const secretName = (id: string, key: string) =>
   `plugin-${id}-config-${Buffer.from(key, "utf8").toString("hex")}`;
 
@@ -393,7 +397,7 @@ const make = Effect.gen(function* () {
   const materializedConfig = Effect.fnUntraced(function* (record: Plugins.PluginRecord) {
     const values: Record<string, string> = {};
     for (const field of record.userConfigFields) {
-      const plain = record.config[field.key];
+      const plain = configValue(record.config, field.key);
       if (plain !== undefined) values[field.key] = String(plain);
       else if (record.storedSecrets.includes(field.key)) {
         const secret = yield* readSecret(record.id, field.key);
@@ -440,7 +444,7 @@ const make = Effect.gen(function* () {
     // Secrets are never read for a summary: a stored one counts as present.
     const present: Record<string, string> = {};
     for (const field of record.userConfigFields) {
-      const plain = record.config[field.key];
+      const plain = configValue(record.config, field.key);
       if (plain !== undefined) present[field.key] = String(plain);
       else if (record.storedSecrets.includes(field.key)) present[field.key] = "stored";
       else if (field.default !== undefined) present[field.key] = String(field.default);
@@ -459,8 +463,9 @@ const make = Effect.gen(function* () {
     for (const field of record.userConfigFields) {
       if (field.sensitive) {
         userConfig[field.key] = { stored: record.storedSecrets.includes(field.key) };
-      } else if (record.config[field.key] !== undefined) {
-        userConfig[field.key] = record.config[field.key]!;
+      } else {
+        const plain = configValue(record.config, field.key);
+        if (plain !== undefined) userConfig[field.key] = plain;
       }
     }
     return {
@@ -746,7 +751,8 @@ const make = Effect.gen(function* () {
       Effect.mapError((error) =>
         error._tag === "PluginError" ? error : storage("staging")(error),
       ),
-      Effect.tapError(() => fs.remove(dir, { recursive: true, force: true }).pipe(Effect.ignore)),
+      // A cancelled inspect too: a clone can hold up to 100 MiB.
+      Effect.onError(() => fs.remove(dir, { recursive: true, force: true }).pipe(Effect.ignore)),
     );
     yield* Effect.annotateCurrentSpan({
       "plugin.files": fetched.files.length,
@@ -781,13 +787,18 @@ const make = Effect.gen(function* () {
       if (typeof value === "object") {
         // Keep what is there.
         if (field.sensitive && previous?.storedSecrets.includes(field.key)) stored.add(field.key);
-        else if (!field.sensitive && previous?.config[field.key] !== undefined) {
-          plain[field.key] = previous.config[field.key]!;
+        else if (!field.sensitive && previous !== undefined) {
+          const kept = configValue(previous.config, field.key);
+          if (kept !== undefined) plain[field.key] = kept;
         }
         continue;
       }
       if (value === "") continue;
-      if (field.type === "number" && typeof value !== "number" && Number.isNaN(Number(value))) {
+      // `Infinity` would be saved as JSON null and fail to load at the next start.
+      if (
+        field.type === "number" &&
+        ((typeof value === "string" && value.trim() === "") || !Number.isFinite(Number(value)))
+      ) {
         return yield* new PluginError({
           reason: "invalid_config",
           detail: `${field.title} must be a number.`,
@@ -856,7 +867,7 @@ const make = Effect.gen(function* () {
       session: {
         ...(analysis.manifestPath === undefined ? {} : { manifestPath: analysis.manifestPath }),
         manifestHasMcp:
-          typeof analysis.manifest.mcpServers === "object" && analysis.manifest.mcpServers !== null,
+          analysis.manifest.mcpServers !== undefined && analysis.manifest.mcpServers !== null,
         skills: analysis.skillDirs,
         commands: analysis.commandFiles,
         mcpFiles: analysis.mcpFiles,
@@ -916,7 +927,10 @@ const make = Effect.gen(function* () {
     }
     const configured = yield* prepareConfig(entry.analysis.userConfigFields, undefined, userConfig);
     const record = { ...(yield* recordFrom(entry, undefined, configured)), enabled };
-    const placed = yield* placeCopy(entry);
+    // Its tree moves into the copy, so a failure from here on cannot install the review again.
+    const placed = yield* placeCopy(entry).pipe(
+      Effect.tapError(() => dropStaging(entry.stagingId)),
+    );
     yield* Effect.gen(function* () {
       yield* fs
         .makeDirectory(dataDir(record.id), { recursive: true })
@@ -937,19 +951,22 @@ const make = Effect.gen(function* () {
           fs.remove(placed.manifest, { force: true }).pipe(Effect.ignore),
           fs.remove(dataDir(record.id), { recursive: true, force: true }).pipe(Effect.ignore),
           removeSecrets(record.id, Object.keys(configured.secretsToSet)),
+          dropStaging(entry.stagingId),
         ]),
       ),
     );
     yield* dropStaging(entry.stagingId);
-    return summarize(record);
+    return summarize(record, yield* Ref.get(discovered));
   });
 
   const checkUpdate = Effect.fn("PluginService.checkUpdate")(function* (id: PluginId) {
     const record = yield* findRecord(id);
     let source = record.source;
     if (source.type === "native") {
-      // The provider may have moved it to a new version's folder.
-      const found = recordSource(yield* discoverNative, source);
+      // The provider may have moved it to a new version's folder; once applied, that is no change.
+      const scanned = yield* discoverNative;
+      yield* adoptScan(scanned, yield* Ref.get(nativeEntries));
+      const found = recordSource(scanned, source);
       if (found === undefined) {
         return yield* new PluginError({
           reason: "invalid_source",
@@ -1012,7 +1029,7 @@ const make = Effect.gen(function* () {
         record.storedSecrets.filter((key) => !kept.stored.includes(key)),
       );
       yield* dropStaging(input.stagingId);
-      return summarize(next);
+      return summarize(next, yield* Ref.get(discovered));
     },
     measured("update", { result: summarySource }),
   );
@@ -1020,14 +1037,14 @@ const make = Effect.gen(function* () {
   const setEnabled = Effect.fn("PluginService.setEnabled")(
     function* (input: { readonly id: PluginId; readonly enabled: boolean }) {
       const record = yield* findRecord(input.id);
-      if (record.enabled === input.enabled) return summarize(record);
+      if (record.enabled === input.enabled) return summarize(record, yield* Ref.get(discovered));
       const next = {
         ...record,
         enabled: input.enabled,
         updatedAt: toIso(yield* Clock.currentTimeMillis),
       };
       yield* commit(next);
-      return summarize(next);
+      return summarize(next, yield* Ref.get(discovered));
     },
     measured("enable", {
       args: (input: { readonly enabled: boolean }) => ({
@@ -1054,7 +1071,7 @@ const make = Effect.gen(function* () {
       record.id,
       record.storedSecrets.filter((key) => !configured.stored.includes(key)),
     );
-    return summarize(next);
+    return summarize(next, yield* Ref.get(discovered));
   }, measured("configure"));
 
   /** Onicode's own copies in its Antigravity profiles, and the data agy keeps for them. */
@@ -1127,14 +1144,16 @@ const make = Effect.gen(function* () {
       : { type: "native", provider: plugin.provider, nativeId: plugin.nativeId, path: plugin.path };
   };
 
-  /** Recomputes each install's state from the last scan without importing anything. */
-  const refreshNativeEntries = Effect.gen(function* () {
+  /** Each install's state in a scan, without importing anything; `previous` keeps failures. */
+  const nativeEntriesOf = Effect.fnUntraced(function* (
+    found: ReadonlyArray<NativePlugin>,
+    previous: ReadonlyArray<PluginNativeEntry>,
+  ) {
     const all = yield* SubscriptionRef.get(records);
     const dismissed = new Set(
       yield* repository.listDismissed().pipe(Effect.orElseSucceed((): ReadonlyArray<string> => [])),
     );
-    const previous = yield* Ref.get(nativeEntries);
-    const entries = ((yield* Ref.get(discovered)) ?? []).map((plugin): PluginNativeEntry => {
+    return found.map((plugin): PluginNativeEntry => {
       const base = {
         provider: plugin.provider,
         nativeId: plugin.nativeId,
@@ -1153,7 +1172,24 @@ const make = Effect.gen(function* () {
         ? { ...base, state: "failed", detail: "Not imported yet." }
         : { ...base, state: "duplicate", pluginId: same.id };
     });
-    yield* Ref.set(nativeEntries, entries);
+  });
+
+  /** Recomputes each install's state from the last scan without importing anything. */
+  const refreshNativeEntries = Effect.gen(function* () {
+    const found = (yield* Ref.get(discovered)) ?? [];
+    yield* Ref.set(nativeEntries, yield* nativeEntriesOf(found, yield* Ref.get(nativeEntries)));
+  });
+
+  /**
+   * Takes a new scan's installs, states first: sessions switch off natively every scanned
+   * install with no failed state, so one not yet looked at must never be seen without one.
+   */
+  const adoptScan = Effect.fnUntraced(function* (
+    found: ReadonlyArray<NativePlugin>,
+    previous: ReadonlyArray<PluginNativeEntry>,
+  ) {
+    yield* Ref.set(nativeEntries, yield* nativeEntriesOf(found, previous));
+    yield* Ref.set(discovered, found);
   });
 
   /** Copies one provider install into the store, switched on only if the provider had it on. */
@@ -1191,8 +1227,6 @@ const make = Effect.gen(function* () {
 
   const rescanNative = Effect.fn("PluginService.rescanNative")(function* () {
     const found = yield* discoverNative;
-    yield* Ref.set(discovered, found);
-    yield* Ref.set(nativeEntries, []);
     const dismissed = new Set(
       yield* repository.listDismissed().pipe(Effect.mapError(storage("read removals"))),
     );
@@ -1211,7 +1245,8 @@ const make = Effect.gen(function* () {
         ),
       );
     }
-    yield* refreshNativeEntries;
+    // Swapped in whole once the scan is done: a session opening mid-scan sees the last one.
+    yield* adoptScan(found, []);
     for (const [plugin, detail] of failures) yield* markFailed(plugin, detail);
     yield* bump;
     return yield* list;
@@ -1222,7 +1257,7 @@ const make = Effect.gen(function* () {
     provider?: PluginNativeProvider,
   ) {
     const found = yield* discoverNative;
-    yield* Ref.set(discovered, found);
+    yield* adoptScan(found, yield* Ref.get(nativeEntries));
     const all = yield* SubscriptionRef.get(records);
     const plugin = found.find(
       (entry) =>

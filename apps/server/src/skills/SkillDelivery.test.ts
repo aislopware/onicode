@@ -38,56 +38,56 @@ const skillIn = Effect.fn(function* (home: string, slug: string) {
 });
 
 it.layer(NodeServices.layer)("SkillDelivery", (it) => {
-  it.effect("gives Claude one shared view, without names it lists itself, and denies writes", () =>
-    withDelivery((delivery) =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const home = path.dirname(delivery.storeRoot);
-        const deploy = yield* skillIn(home, "deploy");
-        const review = yield* skillIn(home, "review");
-        const catalog: Array<unknown> = [];
-        const view = yield* delivery
-          .claude({ skills: [review, deploy], nativeNames: ["Review"] })
-          .pipe(
-            Effect.provideService(FeatureMetrics.FeatureMetricSink, {
-              count: () => {},
-              distribution: (name, value, { attributes }) =>
-                catalog.push([name, value, attributes]),
-            }),
+  it.effect(
+    "gives Claude one shared view, without names it lists itself, view and store read-only",
+    () =>
+      withDelivery((delivery) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const home = path.dirname(delivery.storeRoot);
+          const deploy = yield* skillIn(home, "deploy");
+          const review = yield* skillIn(home, "review");
+          const catalog: Array<unknown> = [];
+          const view = yield* delivery
+            .claude({ skills: [review, deploy], nativeNames: ["Review"] })
+            .pipe(
+              Effect.provideService(FeatureMetrics.FeatureMetricSink, {
+                count: () => {},
+                distribution: (name, value, { attributes }) =>
+                  catalog.push([name, value, attributes]),
+              }),
+            );
+          // Only the skill Claude does not list itself counts: "deploy" plus its separators.
+          assert.deepStrictEqual(catalog, [
+            ["context.bytes", 10, { provider: "claudeAgent", part: "skills_catalog" }],
+          ]);
+          assert.isDefined(view);
+          assert.deepStrictEqual(view!.names, ["deploy"]);
+          assert.deepStrictEqual(
+            yield* fs.readDirectory(path.join(view!.directory, ".claude", "skills")),
+            ["deploy"],
           );
-        // Only the skill Claude does not list itself counts: "deploy" plus its separators.
-        assert.deepStrictEqual(catalog, [
-          ["context.bytes", 10, { provider: "claudeAgent", part: "skills_catalog" }],
-        ]);
-        assert.isDefined(view);
-        assert.deepStrictEqual(view!.names, ["deploy"]);
-        assert.deepStrictEqual(
-          yield* fs.readDirectory(path.join(view!.directory, ".claude", "skills")),
-          ["deploy"],
-        );
-        assert.include(
-          yield* fs.readFileString(
-            path.join(view!.directory, ".claude", "skills", "deploy", "SKILL.md"),
-          ),
-          "name: deploy",
-        );
-        assert.deepStrictEqual(view!.deny, [
-          `Edit(${view!.directory}/**)`,
-          `Write(${view!.directory}/**)`,
-          `Edit(${delivery.storeRoot}/**)`,
-          `Write(${delivery.storeRoot}/**)`,
-        ]);
-        const same = yield* delivery.claude({ skills: [deploy, review], nativeNames: ["review"] });
-        assert.strictEqual(same?.directory, view!.directory);
-        const updated = yield* delivery.claude({
-          skills: [{ ...deploy, contentHash: "deploy-2" }],
-          nativeNames: [],
-        });
-        assert.notStrictEqual(updated?.directory, view!.directory);
-        assert.isUndefined(yield* delivery.claude({ skills: [review], nativeNames: ["review"] }));
-      }),
-    ),
+          assert.include(
+            yield* fs.readFileString(
+              path.join(view!.directory, ".claude", "skills", "deploy", "SKILL.md"),
+            ),
+            "name: deploy",
+          );
+          assert.deepStrictEqual(view!.readOnly, [view!.directory, delivery.storeRoot]);
+          const same = yield* delivery.claude({
+            skills: [deploy, review],
+            nativeNames: ["review"],
+          });
+          assert.strictEqual(same?.directory, view!.directory);
+          const updated = yield* delivery.claude({
+            skills: [{ ...deploy, contentHash: "deploy-2" }],
+            nativeNames: [],
+          });
+          assert.notStrictEqual(updated?.directory, view!.directory);
+          assert.isUndefined(yield* delivery.claude({ skills: [review], nativeNames: ["review"] }));
+        }),
+      ),
   );
 
   it.effect("gives Antigravity the thread's skills and hides every switched-off name", () =>

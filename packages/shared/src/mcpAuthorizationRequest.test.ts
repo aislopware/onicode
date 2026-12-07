@@ -24,6 +24,7 @@ describe("mcpAuthorizationRequest", () => {
     ["a remote redirect", page({ redirect_uri: "https://app.example.com/callback" })],
     ["an app scheme", page({ redirect_uri: "onicode://callback" })],
     ["no port", page({ redirect_uri: "http://127.0.0.1/callback" })],
+    ["the default port, which reads as none", page({ redirect_uri: "http://127.0.0.1:80/c" })],
     [
       "an http page off loopback",
       page({ redirect_uri: "http://127.0.0.1:1/c" }, "http://a.example/x"),

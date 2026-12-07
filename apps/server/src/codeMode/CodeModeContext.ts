@@ -1,6 +1,7 @@
 import type { ExecId, RunId, ThreadId } from "@onicode/contracts";
 import type { ProviderAdapterV2RuntimePolicy } from "@onicode/provider-core/server/ProviderAdapter";
 import type { McpProviderSessionConfig } from "@onicode/provider-core/server/mcpSession";
+import * as Context from "effect/Context";
 
 import type { McpCapability, McpThreadInvocationScope } from "../mcp/McpInvocationContext.ts";
 
@@ -26,6 +27,16 @@ export const makeCells = (input: {
   background: { value: input.background },
   capabilities: { value: input.capabilities },
 });
+
+/**
+ * Set on one script call's fiber; the runner flips it when the script aborts that call. An abort
+ * interrupts only the call, so what the call opened (a card) closes itself instead of waiting for
+ * the exec's end.
+ */
+export class ScriptCallAbort extends Context.Reference<{ aborted: boolean } | undefined>(
+  "onicode/codeMode/ScriptCallAbort",
+  { defaultValue: () => undefined },
+) {}
 
 /** The `ExecContext` readers over one exec's cells. */
 export const cellReaders = (cells: ExecCells) => ({

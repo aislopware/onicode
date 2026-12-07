@@ -4,6 +4,7 @@ import { formatBytes } from "@onicode/client-runtime/byteSize";
 import {
   PLUGIN_PROVIDER_GROUPS,
   type PluginConfigDraft,
+  pluginConfigClearable,
   pluginConfigDraft,
   pluginConfigInput,
   pluginConfigMissing,
@@ -13,6 +14,7 @@ import {
   pluginSurfaceSummary,
   pluginSourceFromInput,
   type PluginSourceProblem,
+  pluginStagingHolder,
 } from "@onicode/client-runtime/plugins";
 import type {
   EnvironmentId,
@@ -24,6 +26,7 @@ import type {
   PluginNativeProvider,
   PluginProviderGroup,
   PluginSource,
+  PluginStagingId,
   PluginSummary,
   PluginSurfaceName,
   PluginUserConfigField,
@@ -31,7 +34,7 @@ import type {
 } from "@onicode/contracts";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react-native";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -255,7 +258,7 @@ function NativePlugins({
   return (
     <SettingsSection
       title={gt`Installed by your agents`}
-      footer={gt`Onicode copies the plugins Claude Code, Codex, Cursor and Antigravity installed, and turns their own copies off so each agent loads a plugin once. Their files stay as they are.`}
+      footer={gt`Onicode copies the plugins Claude Code, Codex, Cursor and Antigravity installed, and turns their own copies off so each agent loads a plugin once. Grok Build still loads Cursor's own copies. Their files stay as they are.`}
     >
       {entries.map((entry) => (
         <ListActionRow
@@ -305,9 +308,13 @@ function nativeEntryText(entry: PluginNativeEntry, gt: ReturnType<typeof useGT>)
   const from = gt`From ${{ provider: nativeProviderName(entry.provider) }}.`;
   switch (entry.state) {
     case "dismissed":
-      return `${from} ${gt`You uninstalled it here, so its own copy stays off.`}`;
+      return entry.provider === "cursor"
+        ? `${from} ${gt`You uninstalled it here. Grok Build still loads its own copy.`}`
+        : `${from} ${gt`You uninstalled it here, so its own copy stays off.`}`;
     case "duplicate":
-      return `${from} ${gt`Another plugin with this name is installed, so its own copy stays off.`}`;
+      return entry.provider === "cursor"
+        ? `${from} ${gt`Another plugin with this name is installed. Grok Build still loads its own copy.`}`
+        : `${from} ${gt`Another plugin with this name is installed, so its own copy stays off.`}`;
     case "failed":
     case "imported":
       return `${from} ${entry.detail ?? gt`Couldn't read it.`}`;
@@ -387,17 +394,20 @@ function PluginDetail({
       setUpdate({ kind: "current" });
       return;
     }
-    staging.hold(result.value.stagingId);
-    setUpdate({ kind: "review", inspection: result.value });
+    if (staging.hold(result.value.stagingId)) {
+      setUpdate({ kind: "review", inspection: result.value });
+    }
   };
 
   const confirmUninstall = () =>
     Dialog.confirm({
       title: gt`Uninstall ${{ name: plugin.name }}?`,
       message:
-        plugin.source.type === "native"
-          ? gt`Its files, its data and its stored settings are deleted here. The copy its provider installed stays off until you import it again.`
-          : gt`Its files, its data and its stored settings are deleted.`,
+        plugin.source.type === "native" && plugin.source.provider === "cursor"
+          ? gt`Its files, its data and its stored settings are deleted here. Grok Build still loads the copy Cursor installed.`
+          : plugin.source.type === "native"
+            ? gt`Its files, its data and its stored settings are deleted here. The copy its provider installed stays off until you import it again.`
+            : gt`Its files, its data and its stored settings are deleted.`,
       confirmText: gt`Uninstall`,
       destructive: true,
       onConfirm: () => {
@@ -422,11 +432,11 @@ function PluginDetail({
         inspection={update.inspection}
         updating={plugin}
         onCancel={() => {
-          staging.discard(update.inspection.stagingId);
+          staging.drop();
           setUpdate({ kind: "idle" });
         }}
         onDone={() => {
-          staging.hold(null);
+          staging.release();
           setUpdate({ kind: "idle" });
         }}
       />
@@ -509,34 +519,22 @@ function PluginDetail({
 }
 
 /**
- * Remembers the copy a review fetched and drops it when the screen closes unconfirmed, so a back
- * swipe does not leave it staged until it expires.
+ * Holds the copy a review fetched and drops it when the screen closes unconfirmed, including one
+ * that lands after a back swipe, so none stays staged until it expires.
  */
 function useDiscardOnLeave(environmentId: EnvironmentId) {
   const discardStaging = useAtomCommand(serverEnvironment.discardPluginReview, {
     reportFailure: false,
   });
-  const held = useRef<PluginInspection["stagingId"] | null>(null);
-  const discard = (stagingId: PluginInspection["stagingId"]) => {
-    if (held.current === stagingId) held.current = null;
+  const discard = (stagingId: PluginStagingId) =>
     void discardStaging({ environmentId, input: { stagingId } });
-  };
+  const [staging] = useState(() => pluginStagingHolder(discard));
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- drops the server's staged copy when the screen unmounts mid-review.
-  useEffect(
-    () => () => {
-      if (held.current !== null) {
-        void discardStaging({ environmentId, input: { stagingId: held.current } });
-      }
-    },
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- runs once, on unmount; the command is a fresh closure each render.
-    [],
-  );
-  return {
-    hold: (stagingId: PluginInspection["stagingId"] | null) => {
-      held.current = stagingId;
-    },
-    discard,
-  };
+  useEffect(() => {
+    staging.open();
+    return () => staging.close();
+  }, [staging]);
+  return { ...staging, discard };
 }
 
 function PluginAdd({ environmentId }: { readonly environmentId: EnvironmentId }) {
@@ -575,8 +573,7 @@ function PluginAdd({ environmentId }: { readonly environmentId: EnvironmentId })
       );
       return;
     }
-    staging.hold(result.value.stagingId);
-    setInspection(result.value);
+    if (staging.hold(result.value.stagingId)) setInspection(result.value);
   };
 
   if (inspection !== null) {
@@ -585,11 +582,11 @@ function PluginAdd({ environmentId }: { readonly environmentId: EnvironmentId })
         environmentId={environmentId}
         inspection={inspection}
         onCancel={() => {
-          staging.discard(inspection.stagingId);
+          staging.drop();
           setInspection(null);
         }}
         onDone={() => {
-          staging.hold(null);
+          staging.release();
           navigation.goBack();
         }}
       />
@@ -908,12 +905,17 @@ function PluginConfigFields({
   onChange,
   missing,
   values = {},
+  cleared = [],
+  onClearedChange,
 }: {
   readonly fields: ReadonlyArray<PluginUserConfigField>;
   readonly draft: PluginConfigDraft;
   readonly onChange: (draft: PluginConfigDraft) => void;
   readonly missing: ReadonlyArray<string>;
   readonly values?: Readonly<Record<string, PluginUserConfigValue>>;
+  /** Sensitive settings whose stored value goes on save. */
+  readonly cleared?: ReadonlyArray<string>;
+  readonly onClearedChange?: (cleared: ReadonlyArray<string>) => void;
 }) {
   const gt = useGT();
   return fields.map((field) => {
@@ -931,6 +933,7 @@ function PluginConfigFields({
     }
     const current = values[field.key];
     const stored = typeof current === "object" && current.stored;
+    const clearing = cleared.includes(field.key);
     return (
       <View key={field.key} className="gap-2 border-t border-border-subtle p-4">
         <FieldLabel label={field.title} />
@@ -940,9 +943,29 @@ function PluginConfigFields({
           keyboardType={field.type === "number" ? "numeric" : "default"}
           autoCapitalize="none"
           autoCorrect={false}
-          placeholder={stored ? gt`Stored. Leave empty to keep it.` : undefined}
+          placeholder={
+            !stored
+              ? undefined
+              : clearing
+                ? gt`Removed when you save.`
+                : gt`Stored. Leave empty to keep it.`
+          }
           onChangeText={(text) => onChange({ ...draft, [field.key]: text })}
         />
+        {onClearedChange !== undefined && pluginConfigClearable(field, values) ? (
+          <View className="flex-row">
+            <Button
+              label={clearing ? gt`Keep stored value` : gt`Clear`}
+              tone="secondary"
+              size="compact"
+              onPress={() =>
+                onClearedChange(
+                  clearing ? cleared.filter((key) => key !== field.key) : [...cleared, field.key],
+                )
+              }
+            />
+          </View>
+        ) : null}
         {field.description === undefined ? null : (
           <Text textRole="footnote" className="text-foreground-muted">
             {field.description}
@@ -971,6 +994,15 @@ function PluginSettings({
   const [draft, setDraft] = useState(() =>
     pluginConfigDraft(plugin.userConfigFields, plugin.userConfig),
   );
+  const [cleared, setCleared] = useState<ReadonlyArray<string>>([]);
+  // The settings the form started from; another client's save or an update restarts it.
+  const basis = JSON.stringify([plugin.userConfigFields, plugin.userConfig]);
+  const [startedFrom, setStartedFrom] = useState(basis);
+  if (startedFrom !== basis) {
+    setStartedFrom(basis);
+    setDraft(pluginConfigDraft(plugin.userConfigFields, plugin.userConfig));
+    setCleared([]);
+  }
   const [attempted, setAttempted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -986,13 +1018,20 @@ function PluginSettings({
     setError(null);
     const result = await save({
       environmentId,
-      input: { id: plugin.id, userConfig: pluginConfigInput(plugin.userConfigFields, draft) },
+      input: {
+        id: plugin.id,
+        userConfig: pluginConfigInput(plugin.userConfigFields, draft, cleared),
+      },
     });
     setSaving(false);
     if (result._tag === "Failure") {
       setError(formatEnvironmentQueryError(result.cause, m));
       return;
     }
+    // Typed secrets leave the form once stored; later saves keep them without sending them again.
+    setDraft(pluginConfigDraft(result.value.userConfigFields, result.value.userConfig));
+    setCleared([]);
+    setAttempted(false);
     setNotice(gt`Saved.`);
   };
   return (
@@ -1006,6 +1045,8 @@ function PluginSettings({
         onChange={setDraft}
         missing={missing}
         values={plugin.userConfig}
+        cleared={cleared}
+        onClearedChange={setCleared}
       />
       <View className="gap-2 border-t border-border-subtle p-4">
         {error === null ? null : (

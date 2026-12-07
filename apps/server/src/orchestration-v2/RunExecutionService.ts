@@ -2369,7 +2369,12 @@ export const layer: Layer.Layer<
                     ),
                   );
         yield* Effect.andThen(shouldStart, startTurn).pipe(
-          Effect.tap(() => McpAppModelContext.contextDelivered(input.run.threadId)),
+          // Claude, ACP and Pi leave notes off a slash command, so nothing was delivered then.
+          Effect.tap(() =>
+            compact || ProviderAdapter.opensWithSlashCommand(input.message.text)
+              ? Effect.void
+              : McpAppModelContext.contextDelivered(input.run.threadId),
+          ),
           // Wait for acceptance so abandoned startup cannot leave a refresher
           // on the already-detached ingestion fiber.
           Effect.tap(() =>

@@ -1109,9 +1109,14 @@ const withToolResultCapture = Effect.fn("McpHttpServer.withToolResultCapture")(f
     ...server,
     addTool: Effect.fn("McpServer.addTool", { attributes: routineSpan })(function (options) {
       const toolName = options.tool.name;
-      // html_render tracks its own path/hash recovery with publish cleanup in HtmlRender, and
+      // html_render and run_code keep their own results (HtmlRender, recordRunCodeResult), and
       // adapters only take back the tools this resolves.
-      if (toolName === HTML_RENDER_TOOL_NAME || resolveOniMcpToolId(toolName) === null) {
+      const resolved = resolveOniMcpToolId(toolName);
+      if (
+        resolved === null ||
+        resolved === HTML_RENDER_TOOL_NAME ||
+        resolved === RUN_CODE_TOOL_NAME
+      ) {
         return server.addTool(options);
       }
       return server.addTool({
@@ -1141,7 +1146,7 @@ const withToolResultCapture = Effect.fn("McpHttpServer.withToolResultCapture")(f
                 }
                 const screenshot =
                   exit._tag === "Success" &&
-                  SCREENSHOT_TOOLS.has(resolveOniMcpToolId(toolName) ?? toolName) &&
+                  SCREENSHOT_TOOLS.has(resolved) &&
                   (yield* mcpSessions.value.areToolResultImagesRecovered(thread.providerInstanceId))
                     ? screenshotToolOutput(exit.value)
                     : undefined;

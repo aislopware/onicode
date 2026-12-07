@@ -569,6 +569,50 @@ describe("liveThoughtLine", () => {
   });
 });
 
+describe("summarizeToolGroup priority", () => {
+  const oni = (id: string, tool: string): WorkLogPresentationEntry => ({
+    id,
+    createdAt: "2026-12-01T00:00:00.000Z",
+    label: `onicode.${tool}`,
+    tone: "tool",
+    itemType: "dynamic_tool",
+    toolLifecycleStatus: "completed",
+    structuredPayload: {
+      id: TurnItemId.make(id),
+      threadId: ThreadId.make("thread"),
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 0,
+      status: "completed",
+      title: null,
+      startedAt: null,
+      completedAt: null,
+      updatedAt: DateTime.makeUnsafe("2026-12-01T00:00:00.000Z"),
+      type: "dynamic_tool",
+      toolName: `mcp__onicode__${tool}`,
+      input: {},
+    },
+  });
+
+  it.each([
+    ["oni_memory_save", "memory note"],
+    ["oni_memory_update", "memory note"],
+    ["oni_memory_delete", "memory note"],
+    ["oni_instructions_propose", "instructions change"],
+  ])("headlines %s over reads", (tool, words) => {
+    const { summary } = summarizeToolGroup([
+      oni("read", "oni_memory_read"),
+      oni("instructions", "oni_instructions_read"),
+      oni("write", tool),
+    ]);
+    expect(summary).toContain(words);
+  });
+});
+
 describe("summarizeToolGroup approvals", () => {
   const command: WorkLogPresentationEntry = {
     id: "command",

@@ -29,7 +29,7 @@ import * as ServerConfig from "../config.ts";
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import { type BunBinary, makeBunBinary } from "./bunBinary.ts";
 import { CODE_MODE_OP_CATALOGUE } from "./codeModeCatalogue.ts";
-import type { ExecContext } from "./CodeModeContext.ts";
+import { type ExecContext, ScriptCallAbort } from "./CodeModeContext.ts";
 import * as CodeModeInterpreter from "./CodeModeInterpreter.ts";
 import { codeModeThreadDirs, MCP_TOOLS_FILE } from "./codeModePaths.ts";
 import { MCP_TOOLS_ENV, makeCodeModePreload } from "./codeModePreload.ts";
@@ -86,6 +86,8 @@ export interface RunOutcome {
   readonly log: RunLog;
   readonly exit: { readonly code: number | null; readonly signal: string | null };
   readonly durationMs: number;
+  /** The top level settled with work still holding the process, which its forced exit ended. */
+  readonly cut?: true;
 }
 
 export class CodeModeRunner extends Context.Service<
@@ -132,6 +134,8 @@ type ChildMessage =
   | { readonly t: "cancel"; readonly seq: number }
   /** The script called `process.exit` before it finished; the exit code says with what. */
   | { readonly t: "exit" }
+  /** After `done`: work still held the process, so the preload ends it. */
+  | { readonly t: "cut" }
   | {
       readonly t: "done";
       readonly ok: boolean;
@@ -165,6 +169,8 @@ const childMessage = (value: unknown): ChildMessage | undefined => {
       return typeof value.seq === "number" ? { t: "cancel", seq: value.seq } : undefined;
     case "exit":
       return { t: "exit" };
+    case "cut":
+      return { t: "cut" };
     case "done":
       return {
         t: "done",
@@ -336,7 +342,7 @@ const LOG_CAPPED_NOTE = Buffer.from(
 const makeLogSink = (
   path: string,
   roots: ReadonlyArray<string>,
-  enforceQuota: (dir: string) => Effect.Effect<void, PlatformError>,
+  enforceQuota: (dir: string, keep: ReadonlySet<string>) => Effect.Effect<void, PlatformError>,
 ) =>
   Effect.acquireRelease(
     Effect.try({
@@ -419,7 +425,11 @@ const makeLogSink = (
     ),
     (sink) =>
       Effect.try({ try: () => sink.close(), catch: () => "close_failed" as const }).pipe(
-        Effect.flatMap((kept) => (kept ? enforceQuota(NodePath.dirname(path)) : Effect.void)),
+        Effect.flatMap((kept) =>
+          kept
+            ? enforceQuota(NodePath.dirname(path), new Set([NodePath.basename(path)]))
+            : Effect.void,
+        ),
         Effect.ignore,
       ),
   );
@@ -581,28 +591,38 @@ const spawnBun = Effect.fn("CodeModeRunner.spawn")(function* (input: {
     }).pipe(
       Effect.tapError((error) => Effect.logError("code mode could not start Bun", { error })),
     ),
-    (child) =>
-      Effect.gen(function* () {
-        // No pid: the spawn itself failed, so there is nothing to stop.
-        if (child.pid === undefined) return input.log.flush();
-        if (!(yield* Deferred.isDone(child.exited))) {
-          child.send({ t: "stop" });
-          const ended = yield* Deferred.await(child.exited).pipe(Effect.timeoutOption(STOP_GRACE));
-          if (Option.isNone(ended)) {
-            yield* killTree(child.pid, true);
-            yield* Deferred.await(child.exited).pipe(Effect.timeoutOption(STOP_GRACE));
-          }
-        }
-        // `--no-orphans` ends the script's children on a normal exit; this ends the rest. A
-        // Windows tree cannot be found once its root has exited.
-        if (platform !== "win32") yield* killTree(child.pid, false);
-        yield* Deferred.await(child.closed).pipe(Effect.timeoutOption(CLOSE_GRACE));
-        input.log.flush();
-      }),
+    (child) => stopChild(child, input.log),
   );
 });
 
+/** Stops Bun and what it started, then waits for its output so the log is whole. */
+const stopChild = Effect.fnUntraced(function* (child: Child, log: LogSink) {
+  // No pid: the spawn itself failed, so there is nothing to stop.
+  if (child.pid === undefined) return log.flush();
+  const platform = yield* HostProcess.Platform;
+  if (!(yield* Deferred.isDone(child.exited))) {
+    child.send({ t: "stop" });
+    const ended = yield* Deferred.await(child.exited).pipe(Effect.timeoutOption(STOP_GRACE));
+    if (Option.isNone(ended)) {
+      yield* killTree(child.pid, true);
+      yield* Deferred.await(child.exited).pipe(Effect.timeoutOption(STOP_GRACE));
+    }
+  }
+  // `--no-orphans` ends the script's children on a normal exit; this ends the rest. A
+  // Windows tree cannot be found once its root has exited.
+  if (platform !== "win32") yield* killTree(child.pid, false);
+  yield* Deferred.await(child.closed).pipe(Effect.timeoutOption(CLOSE_GRACE));
+  log.flush();
+});
+
 type ExitKind = "done" | "exit0" | "exit_nonzero" | "signal" | "killed";
+
+interface Done {
+  readonly _tag: "Done";
+  readonly message: Extract<ChildMessage, { readonly t: "done" }>;
+  /** The preload's `cut` already came in with the `done`. */
+  readonly cut: boolean;
+}
 
 export const makeProcessRunner = Effect.fn("CodeModeRunner.make")(function* (
   options: { readonly bun?: BunBinary } = {},
@@ -744,6 +764,7 @@ export const makeProcessRunner = Effect.fn("CodeModeRunner.make")(function* (
         log,
       }).pipe(Scope.provide(scope));
       const calls = yield* FiberMap.make<number>().pipe(Scope.provide(scope));
+      const aborts = new Map<number, { aborted: boolean }>();
       const failWith = (error: OniError, used: number) =>
         Effect.fail(withLog(error, log.view(logBudget(used), entry.line1Offset)));
       const recordExit = Effect.fn("CodeModeRunner.recordExit")(function* (
@@ -792,10 +813,16 @@ export const makeProcessRunner = Effect.fn("CodeModeRunner.make")(function* (
         };
       };
 
-      const onDone = Effect.fnUntraced(function* (
-        message: Extract<ChildMessage, { readonly t: "done" }>,
-      ) {
+      const onDone = Effect.fnUntraced(function* (done: Done) {
+        const { message } = done;
         const { exit, killed } = yield* settled;
+        // The preload's `cut` comes on the way out, after `done`: read the channel to its end.
+        yield* Deferred.await(child.disconnected).pipe(Effect.timeoutOption(CLOSE_GRACE));
+        const cut =
+          done.cut ||
+          (yield* Queue.clear(child.events)).some(
+            (event) => event._tag === "message" && event.message.t === "cut",
+          );
         yield* recordExit(killed ? "killed" : "done", exit);
         const ended = yield* Clock.currentTimeMillis;
         if (!message.ok) {
@@ -829,6 +856,7 @@ export const makeProcessRunner = Effect.fn("CodeModeRunner.make")(function* (
           log: log.view(logBudget(message.json?.length ?? 0), entry.line1Offset),
           exit: { code: exit.code, signal: exit.signal },
           durationMs: ended - started,
+          ...(cut ? { cut: true as const } : {}),
         } satisfies RunOutcome;
       });
 
@@ -859,11 +887,15 @@ export const makeProcessRunner = Effect.fn("CodeModeRunner.make")(function* (
           if (event._tag === "exit") {
             // The exit can be seen before the channel's last messages: read them first.
             yield* Deferred.await(child.disconnected).pipe(Effect.timeoutOption(CLOSE_GRACE));
-            for (const rest of yield* Queue.clear(child.events)) {
-              if (rest._tag !== "message") continue;
-              if (rest.message.t === "done") return yield* onDone(rest.message);
-              if (rest.message.t === "exit") calledExit = true;
+            const rest = (yield* Queue.clear(child.events)).flatMap((queued) =>
+              queued._tag === "message" ? [queued.message] : [],
+            );
+            const done = rest.find((queued): queued is Done["message"] => queued.t === "done");
+            if (done !== undefined) {
+              const cut = rest.some((queued) => queued.t === "cut");
+              return { _tag: "Done", message: done, cut } satisfies Done;
             }
+            if (rest.some((queued) => queued.t === "exit")) calledExit = true;
             break;
           }
           const message = event.message;
@@ -871,6 +903,8 @@ export const makeProcessRunner = Effect.fn("CodeModeRunner.make")(function* (
             case "call": {
               // The preload sends JSON; anything else becomes null and fails the op's decode.
               const args = Option.getOrNull(decodeJsonOption(message.args));
+              const abort = { aborted: false };
+              aborts.set(message.seq, abort);
               yield* input
                 .gate({ execId: input.execId, seq: message.seq, op: message.op, args })
                 .pipe(
@@ -878,18 +912,25 @@ export const makeProcessRunner = Effect.fn("CodeModeRunner.make")(function* (
                   Effect.flatMap((exit) =>
                     Effect.sync(() => child.send(replyMessage(message.seq, exit))),
                   ),
+                  Effect.ensuring(Effect.sync(() => aborts.delete(message.seq))),
+                  Effect.provideService(ScriptCallAbort, abort),
                   FiberMap.run(calls, message.seq),
                 );
               break;
             }
-            case "cancel":
+            case "cancel": {
+              const abort = aborts.get(message.seq);
+              if (abort !== undefined) abort.aborted = true;
               yield* FiberMap.remove(calls, message.seq);
               break;
+            }
             case "exit":
               calledExit = true;
               break;
+            case "cut":
+              break;
             case "done":
-              return yield* onDone(message);
+              return { _tag: "Done", message, cut: false } satisfies Done;
           }
         }
         // Bun exited without `done`: `process.exit`, a crash, or a kill from outside.
@@ -939,10 +980,18 @@ export const makeProcessRunner = Effect.fn("CodeModeRunner.make")(function* (
           if (now >= cell.endAt) break;
           yield* Effect.sleep(cell.endAt - now);
         }
-        return yield* failWith(deadlineError(), 0);
+        return { _tag: "Deadline" } as const;
       });
 
-      return yield* Effect.raceFirst(loop, deadline);
+      // Both ends finish past the race: a `done` already received is never turned into a
+      // deadline by the exit grace, and a deadline's log holds what Bun printed on its way out.
+      const raced = yield* Effect.raceFirst(loop, deadline);
+      if (raced._tag === "Done") return yield* onDone(raced);
+      if (raced._tag === "Deadline") {
+        yield* stopChild(child, log);
+        return yield* failWith(deadlineError(), 0);
+      }
+      return raced;
     }).pipe(Effect.ensuring(release));
   });
 

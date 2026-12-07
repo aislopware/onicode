@@ -7,7 +7,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
 import * as ServerConfig from "../config.ts";
-import { CodeModeMedia, layer as mediaLayer } from "./CodeModeMedia.ts";
+import { CodeModeMedia, imageDimensions, layer as mediaLayer } from "./CodeModeMedia.ts";
 import { testExecContext } from "./codeModeTestkit.ts";
 
 const PNG = Buffer.from(
@@ -24,6 +24,15 @@ const layer = mediaLayer.pipe(
 );
 
 describe("CodeModeMedia", () => {
+  it("reads a JPEG's size past fill bytes and standalone markers before its frame", () => {
+    // SOI, a fill byte, RST0 (no length), then SOF0 of a 3 x 2 image.
+    const jpeg = new Uint8Array([
+      0xff, 0xd8, 0xff, 0xff, 0xd0, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x02, 0x00, 0x03, 0x03,
+      0x01, 0x22, 0x00,
+    ]);
+    assert.deepEqual(imageDimensions(jpeg), { width: 3, height: 2 });
+  });
+
   it.effect("images attached at once still stop at the per-message count", () =>
     Effect.gen(function* () {
       const media = yield* CodeModeMedia;

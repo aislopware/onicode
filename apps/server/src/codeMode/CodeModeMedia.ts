@@ -87,10 +87,22 @@ export const imageDimensions = (
   }
   if (bytes.length >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8) {
     let offset = 2;
-    while (offset + 9 < bytes.length) {
+    while (offset + 1 < bytes.length) {
       if (bytes[offset] !== 0xff) return undefined;
       const marker = bytes[offset + 1]!;
+      // T.81 B.1.1.2: fill bytes may pad any marker, and standalone markers carry no length.
+      if (marker === 0xff) {
+        offset += 1;
+        continue;
+      }
+      if (marker === 0xd9) return undefined;
+      if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) {
+        offset += 2;
+        continue;
+      }
+      if (offset + 9 >= bytes.length) return undefined;
       const length = view.getUint16(offset + 2);
+      if (length < 2) return undefined;
       const isFrame = marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker);
       if (isFrame) return { height: view.getUint16(offset + 5), width: view.getUint16(offset + 7) };
       offset += 2 + length;

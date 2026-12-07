@@ -301,7 +301,12 @@ function PluginRow({
           <AlertDialogHeader>
             <AlertDialogTitle>{gt`Uninstall ${{ name: plugin.name }}?`}</AlertDialogTitle>
             <AlertDialogDescription>
-              {plugin.source.type === "native" ? (
+              {plugin.source.type === "native" && plugin.source.provider === "cursor" ? (
+                <T>
+                  Its files, its data and its stored settings are deleted here. Grok Build still
+                  loads the copy Cursor installed.
+                </T>
+              ) : plugin.source.type === "native" ? (
                 <T>
                   Its files, its data and its stored settings are deleted here. The copy its
                   provider installed stays off until you import it again.
@@ -399,7 +404,8 @@ function NativePluginRows({
       description={
         <T>
           Onicode copies the plugins Claude Code, Codex, Cursor and Antigravity installed, and turns
-          their own copies off so each agent loads a plugin once. Their files stay as they are.
+          their own copies off so each agent loads a plugin once. Grok Build still loads Cursor's
+          own copies. Their files stay as they are.
         </T>
       }
       headerAction={
@@ -466,9 +472,17 @@ function NativePluginRow({
       description={gt`From ${{ provider: nativeProviderName(entry.provider) }}`}
       status={
         entry.state === "dismissed" ? (
-          <T>You uninstalled it here, so its own copy stays off.</T>
+          entry.provider === "cursor" ? (
+            <T>You uninstalled it here. Grok Build still loads its own copy.</T>
+          ) : (
+            <T>You uninstalled it here, so its own copy stays off.</T>
+          )
         ) : entry.state === "duplicate" ? (
-          <T>Another plugin with this name is installed, so its own copy stays off.</T>
+          entry.provider === "cursor" ? (
+            <T>Another plugin with this name is installed. Grok Build still loads its own copy.</T>
+          ) : (
+            <T>Another plugin with this name is installed, so its own copy stays off.</T>
+          )
         ) : (
           <span className="text-warning-foreground">{entry.detail ?? gt`Couldn't read it.`}</span>
         )

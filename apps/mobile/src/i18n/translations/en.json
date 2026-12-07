@@ -10745,7 +10745,6 @@
   "b447d6cc43e835b5": "On",
   "30744965b7824336": "Off",
   "bcd686aaf7e5f5ee": "Installed by your agents",
-  "75c3586f32df6c51": "Onicode copies the plugins Claude Code, Codex, Cursor and Antigravity installed, and turns their own copies off so each agent loads a plugin once. Their files stay as they are.",
   "c7a733f1cb056742": ["Import ", ["name"]],
   "a2f1549af9666a0f": ["Try ", ["name"], " again"],
   "29aa685875f7469e": "Look again",
@@ -10882,7 +10881,6 @@
   "0f93db0c5f2c1e27": "Reload",
   "a37b2009443dec49": "Agents get these instructions when a conversation starts. A project's instructions add to the ones for every project.",
   "dfed3855773ac92f": "Saving an empty text removes these instructions.",
-  "2620b7ebf2aed41a": "These instructions changed somewhere else since you started editing. Reload to see them; your edits here are discarded.",
   "6ed1f6ebea9e3f63": "Send message",
   "8470a9e904d9ecd6": [
     ["returnKey"],
@@ -14362,5 +14360,17 @@
   "729aee320c60dae6": "Hide all",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Tool calls in chat",
-  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show."
+  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
+  "ee819c5cb1514dca": "Removed when you save.",
+  "6a4c5919eb120287": "Keep stored value",
+  "03f491b712fb39ed": "Could not undo the memory save",
+  "1c57b40402c94ab6": "Its files, its data and its stored settings are deleted here. Grok Build still loads the copy Cursor installed.",
+  "580361b77736b777": "Onicode copies the plugins Claude Code, Codex, Cursor and Antigravity installed, and turns their own copies off so each agent loads a plugin once. Grok Build still loads Cursor's own copies. Their files stay as they are.",
+  "57d08ec13b7a03de": "You uninstalled it here. Grok Build still loads its own copy.",
+  "51fae4ceb60ac325": "Another plugin with this name is installed. Grok Build still loads its own copy.",
+  "0a4ece0fe481382c": ["Other files: ", ["files"]],
+  "284a2d579913a8cd": "Binary file",
+  "2a89977f7a765293": "Too large to show",
+  "e65970975555d2f4": "Couldn't read the repository's .mcp.json",
+  "91febac179da4bc9": "These instructions changed somewhere else since you started editing. Reload to see them and discard your edits, or keep yours to save over them."
 }

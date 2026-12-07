@@ -34,17 +34,30 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 /** Claude and Codex ids are `name@marketplace`; the plugin's name is the part before the `@`. */
 const nameOf = (id: string) => (id.includes("@") ? id.slice(0, id.lastIndexOf("@")) : id);
 
-/** `local` wins, as in Codex; otherwise the highest version by numeric parts. */
+/** `local` wins, as in Codex; otherwise the highest version, a release above its prereleases. */
 export function activeVersion(versions: ReadonlyArray<string>): string | undefined {
   if (versions.includes("local")) return "local";
-  const parts = (version: string) =>
-    version.split(/[.+-]/).map((part) => Number.parseInt(part, 10));
+  const parse = (version: string) => {
+    const release = version.split("+")[0] ?? "";
+    const dash = release.indexOf("-");
+    const core = (dash === -1 ? release : release.slice(0, dash))
+      .split(".")
+      .map((part) => Number.parseInt(part, 10))
+      .map((part) => (Number.isNaN(part) ? -1 : part));
+    return { core, prerelease: dash === -1 ? undefined : release.slice(dash + 1) };
+  };
   return versions.toSorted((left, right) => {
-    const a = parts(left);
-    const b = parts(right);
-    for (let index = 0; index < Math.max(a.length, b.length); index += 1) {
-      const difference = (b[index] ?? -1) - (a[index] ?? -1);
-      if (!Number.isNaN(difference) && difference !== 0) return difference;
+    const a = parse(left);
+    const b = parse(right);
+    for (let index = 0; index < Math.max(a.core.length, b.core.length); index += 1) {
+      const difference = (b.core[index] ?? -1) - (a.core[index] ?? -1);
+      if (difference !== 0) return difference;
+    }
+    if (a.prerelease === undefined || b.prerelease === undefined) {
+      if (a.prerelease !== b.prerelease) return a.prerelease === undefined ? -1 : 1;
+    } else {
+      const order = b.prerelease.localeCompare(a.prerelease, "en", { numeric: true });
+      if (order !== 0) return order;
     }
     return right.localeCompare(left);
   })[0];
@@ -114,6 +127,15 @@ export const discoverNativePlugins = Effect.fn("NativePlugins.discover")(functio
       Effect.map((info) => info.type === "Directory"),
       Effect.orElseSucceed(() => false),
     );
+  // A version folder sits beside files (a README, a metadata file) that are no version.
+  // Untraced: one call per plugin folder.
+  const versionsIn = Effect.fnUntraced(function* (dir: string) {
+    const versions: Array<string> = [];
+    for (const entry of yield* list(dir)) {
+      if (yield* isDirectory(path.join(dir, entry))) versions.push(entry);
+    }
+    return versions;
+  });
   const found: Array<NativePlugin> = [];
 
   // Claude Code: user- and managed-scope installs. Project installs stay with their project.
@@ -165,8 +187,8 @@ export const discoverNativePlugins = Effect.fn("NativePlugins.discover")(functio
     if (marketplace === CODEX_BUNDLED_MARKETPLACE) continue;
     for (const plugin of (yield* list(path.join(codexCache, marketplace))).toSorted()) {
       const dir = path.join(codexCache, marketplace, plugin);
-      const version = activeVersion(yield* list(dir));
-      if (version === undefined || !(yield* isDirectory(path.join(dir, version)))) continue;
+      const version = activeVersion(yield* versionsIn(dir));
+      if (version === undefined) continue;
       const id = `${plugin}@${marketplace}`;
       const entry = codexPluginConfig[id];
       if (!isRecord(entry)) continue;
@@ -191,16 +213,21 @@ export const discoverNativePlugins = Effect.fn("NativePlugins.discover")(functio
     if (!(yield* isDirectory(dir))) continue;
     const setting = agyPlugins[name];
     let version: string | undefined;
+    // The manifest's name is the plugin's, as its import reads it; the folder's may differ.
+    let manifestName: string | undefined;
     for (const manifest of AGY_MANIFESTS) {
       const parsed = yield* readJson(path.join(dir, manifest));
       if (!isRecord(parsed)) continue;
       if (typeof parsed.version === "string") version = parsed.version;
+      if (typeof parsed.name === "string" && parsed.name.trim() !== "") {
+        manifestName = parsed.name.trim();
+      }
       break;
     }
     found.push({
       provider: "antigravity",
       nativeId: name,
-      name,
+      name: manifestName ?? name,
       path: dir,
       enabled: !(isRecord(setting) && setting.enabled === false),
       ...(version === undefined ? {} : { version }),
@@ -212,12 +239,8 @@ export const discoverNativePlugins = Effect.fn("NativePlugins.discover")(functio
   for (const marketplace of (yield* list(cursorCache)).toSorted()) {
     for (const plugin of (yield* list(path.join(cursorCache, marketplace))).toSorted()) {
       const dir = path.join(cursorCache, marketplace, plugin);
-      const versions = yield* list(dir);
-      const version = activeVersion(versions);
-      const root =
-        version !== undefined && (yield* isDirectory(path.join(dir, version)))
-          ? path.join(dir, version)
-          : dir;
+      const version = activeVersion(yield* versionsIn(dir));
+      const root = version === undefined ? dir : path.join(dir, version);
       found.push({
         provider: "cursor",
         nativeId: `${plugin}@${marketplace}`,

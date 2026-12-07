@@ -16,7 +16,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { parse as parseJsonc } from "jsonc-parser";
+import { type ParseError, parse as parseJsonc } from "jsonc-parser";
 import { parse as parseToml } from "smol-toml";
 
 import * as McpServerIcons from "./McpServerIcons.ts";
@@ -132,15 +132,26 @@ function jsonServers(
   );
 }
 
+/** JSONC as the agents read it. The parser recovers from errors, but a broken file is unreadable. */
+function parseJsonFile(text: string): unknown {
+  const errors: ParseError[] = [];
+  const file: unknown = parseJsonc(text, errors, {
+    allowTrailingComma: true,
+    allowEmptyContent: true,
+  });
+  if (errors.length > 0) throw new SyntaxError(`Invalid JSON at offset ${errors[0]!.offset}.`);
+  return file;
+}
+
 /** A JSON (or JSONC) file with a top-level `mcpServers`. */
 function parseMcpServersJson(text: string, keep = false): ReadonlyArray<FoundMcpServer> {
-  const file: unknown = parseJsonc(text);
+  const file: unknown = parseJsonFile(text);
   return isRecord(file) ? jsonServers(file.mcpServers, keep) : [];
 }
 
 /** Claude's `.claude.json`: user servers, then each project's own. */
 export function parseClaudeJson(text: string, keep = false): ReadonlyArray<FoundMcpServer> {
-  const file: unknown = parseJsonc(text);
+  const file: unknown = parseJsonFile(text);
   if (!isRecord(file)) return [];
   const projects = (isRecord(file.projects) ? Object.entries(file.projects) : []).flatMap(
     ([folder, project]) => (isRecord(project) ? [{ folder, project }] : []),

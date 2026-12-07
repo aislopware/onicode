@@ -7092,8 +7092,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const isError =
               compactDynamicToolOutput(output)?.isError === true ||
               compactDynamicToolOutput(rawOutputRecord?.result)?.isError === true;
+            // run_code keeps its own result; the server captures no copy of it.
             const callInputKey =
-              resolvedOniTool !== null && !isHtmlRender
+              resolvedOniTool !== null && !isHtmlRender && resolvedOniTool !== RUN_CODE_TOOL_NAME
                 ? `${toolCall.toolCallId}\0${resolvedOniTool}\0${McpProviderSessions.hashToolInput(input)}`
                 : undefined;
             if (

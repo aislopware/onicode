@@ -181,6 +181,7 @@ const BROWSER_HANDLES: ReadonlyArray<UiHandleClass> = [
  */
 const BROWSER_PRELUDE = `
 const browserDialogs = new MapC();
+const browserNavigations = ["browser.page.goto", "browser.page.reload", "browser.page.goBack", "browser.page.goForward"];
 const browser$ = {
   build(state, key, args) {
     const dot = key.indexOf(".");
@@ -221,7 +222,9 @@ const browser$ = {
         for (let n = 0; n < result.count; n++) out.push(new BrowserLocator(uiLocatorFrom(state.expr, [{ k: "nth", n }])));
         return out;
       }
-      if (result !== null && typeof result === "object" && "dialog" in result) {
+      // Only actions and navigations report dialogs; a page's own value may hold a "dialog" key.
+      const reportsDialog = op.startsWith("browser.locator.") || browserNavigations.indexOf(op) >= 0;
+      if (reportsDialog && result !== null && typeof result === "object" && "dialog" in result) {
         if (pin !== undefined && result.dialog !== undefined && result.dialog !== null) browserDialogs.set(pin, result.dialog);
         if (op.startsWith("browser.locator.")) return result.value;
         const { dialog: _dialog, ...rest } = result;

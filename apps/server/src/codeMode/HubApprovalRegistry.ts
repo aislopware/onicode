@@ -1,5 +1,6 @@
 import {
   type CodeModeCard,
+  hubCardRequestId,
   CommandId,
   ExecId,
   type InstructionsProposalCard,
@@ -30,6 +31,7 @@ import { McpSchema } from "effect/ai";
 
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { mcpElicitationConsent } from "../provider/CodexMcpElicitation.ts";
+import { ScriptCallAbort } from "./CodeModeContext.ts";
 import { HubExecControl } from "./HubExecControl.ts";
 
 export interface HubInputAsk {
@@ -316,10 +318,14 @@ const make = Effect.gen(function* () {
       ),
       Effect.uninterruptible,
     );
+    const abort = yield* ScriptCallAbort;
     return yield* Deferred.await(card.answer).pipe(
-      // Without the exec follower nothing else closes the card of an interrupted script.
+      // The exec's end closes the card, as expired past its deadline; an abort of only this call
+      // and a registry without the exec follower leave that to the card itself.
       Effect.onInterrupt(() =>
-        Option.isNone(hub) && pending.delete(requestId) ? close(card, "cancelled") : Effect.void,
+        (Option.isNone(hub) || abort?.aborted === true) && pending.delete(requestId)
+          ? close(card, "cancelled")
+          : Effect.void,
       ),
     );
   });
@@ -388,7 +394,7 @@ const make = Effect.gen(function* () {
 
   const confirmationCard = (input: Omit<HubConfirmation, "timeout">): CardRecord => {
     const execId = ExecId.make(`${CONFIRMATION_EXEC_PREFIX}${input.key}`);
-    const requestId = RuntimeRequestId.make(`runtime-request:hub-exec:${execId}:1`);
+    const requestId = RuntimeRequestId.make(hubCardRequestId(input.key));
     return {
       execId,
       threadId: input.threadId,

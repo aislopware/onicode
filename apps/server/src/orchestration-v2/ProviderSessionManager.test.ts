@@ -3785,6 +3785,15 @@ it.effect(
         enabled: true,
         transport: { type: "http", url: "https://notes.example/mcp", headers: [] },
       } as const;
+      const tracker = {
+        enabled: true,
+        transport: {
+          type: "stdio",
+          command: "tracker-mcp",
+          args: [],
+          env: [{ name: "TOKEN", value: "${TRACKER_TOKEN}", sensitive: false }],
+        },
+      } as const;
       interface Primed {
         readonly threadId: ThreadId;
         readonly servers: ReadonlyArray<string>;
@@ -3812,6 +3821,7 @@ it.effect(
           readonly release: (providerSessionId: ProviderSessionId) => Effect.Effect<void>;
           /** Each thread whose session the pool was told ended, with that session's credential. */
           readonly ended: Ref.Ref<ReadonlyArray<readonly [ThreadId, string | undefined]>>;
+          readonly mcpSessions: McpProviderSessions.McpProviderSessions["Service"];
         }) => Effect.Effect<void>;
       }) =>
         Effect.gen(function* () {
@@ -3911,6 +3921,7 @@ it.effect(
               forgotten,
               release,
               ended,
+              mcpSessions,
             });
           });
           yield* effect.pipe(
@@ -3957,7 +3968,17 @@ it.effect(
       });
 
       yield* scenario({
-        steps: ({ open, readFails, settingsFail, settings, primed, forgotten, release, ended }) =>
+        steps: ({
+          open,
+          readFails,
+          settingsFail,
+          settings,
+          primed,
+          forgotten,
+          release,
+          ended,
+          mcpSessions,
+        }) =>
           Effect.gen(function* () {
             const threadId = ThreadId.make("thread-provider-session-manager-code-mode");
             const first = yield* open(threadId);
@@ -3980,6 +4001,18 @@ it.effect(
             yield* Ref.set(settingsFail, true);
             assert.instanceOf(yield* Effect.flip(hub!.current!), ServerSettingsError);
             yield* Ref.set(settingsFail, false);
+            // The re-read also moves the session's left-out servers, which `/mcp` lists.
+            yield* settings.updateSettings({ mcpServers: { tracker } });
+            yield* hub!.current!.pipe(
+              Effect.provideService(HostProcess.Environment, {}),
+              // No login shell to read on Windows, so only the environment counts.
+              Effect.provideService(HostProcess.Platform, "win32"),
+            );
+            assert.deepEqual(
+              (yield* mcpSessions.read(threadId))?.tools?.leftOut?.map((left) => left.name),
+              ["tracker"],
+            );
+            yield* settings.updateSettings({ mcpServers: { tracker: null } });
             // A failed read cannot tell that the live credential is wrong: no re-issue.
             yield* Ref.set(readFails, true);
             const reused = yield* open(threadId);

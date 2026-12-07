@@ -31,9 +31,10 @@ const reactTo = (
       return hub.stopThread(event.threadId, "archive").pipe(Effect.andThen(forget));
     case "thread.deleted":
       return hub.stopThread(event.threadId, "delete").pipe(Effect.andThen(forget));
+    // A settled run's later snapshots say `interrupted` too: only that run's own scripts stop.
     case "run.updated":
       return event.payload.status === "interrupted"
-        ? hub.stopForeground(event.threadId, "stop")
+        ? hub.stopForeground(event.threadId, "stop", event.payload.id)
         : Effect.void;
     case "turn-item.updated": {
       const execId = codeExecIdOfTurnItem(event.payload);

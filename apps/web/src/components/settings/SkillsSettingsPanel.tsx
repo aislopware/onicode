@@ -45,6 +45,7 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
+import { settingsScopeCheckoutLabel } from "./settingsScopeAxis";
 import { useSettingsScope } from "./SettingsScopeContext";
 
 /**
@@ -63,25 +64,33 @@ export function SkillsSettingsPanel() {
       </SettingsPageContainer>
     );
   }
-  const projectId =
+  const members =
     scope.kind === "project" || scope.kind === "checkout"
-      ? scope.members.find((member) => member.environmentId === environment.environmentId)?.id
-      : undefined;
+      ? scope.members.filter((member) => member.environmentId === environment.environmentId)
+      : [];
+  // A project scope over several checkouts here gets one labelled list per checkout.
+  const targets: ReadonlyArray<{ readonly projectId?: ProjectId; readonly label?: string }> =
+    members.length === 0
+      ? [{}]
+      : members.map((member) => ({
+          projectId: member.id,
+          ...(members.length > 1 ? { label: settingsScopeCheckoutLabel(member, members) } : {}),
+        }));
   return (
     <SkillsGate
-      key={`${environment.environmentId}:${projectId ?? ""}`}
+      key={`${environment.environmentId}:${members.map((member) => member.id).join(",")}`}
       environmentId={environment.environmentId}
-      projectId={projectId}
+      targets={targets}
     />
   );
 }
 
 function SkillsGate({
   environmentId,
-  projectId,
+  targets,
 }: {
   readonly environmentId: EnvironmentId;
-  readonly projectId: ProjectId | undefined;
+  readonly targets: ReadonlyArray<{ readonly projectId?: ProjectId; readonly label?: string }>;
 }) {
   const gt = useGT();
   const serverConfig = useEnvironment(environmentId)?.serverConfig;
@@ -101,7 +110,19 @@ function SkillsGate({
       </SettingsPageContainer>
     );
   }
-  return <SkillsSections environmentId={environmentId} projectId={projectId} />;
+  return (
+    <SettingsPageContainer>
+      {targets.map((target, index) => (
+        <SkillsSections
+          key={target.projectId ?? ""}
+          environmentId={environmentId}
+          projectId={target.projectId}
+          label={target.label}
+          first={index === 0}
+        />
+      ))}
+    </SettingsPageContainer>
+  );
 }
 
 type Dialogs =
@@ -113,9 +134,15 @@ type Dialogs =
 function SkillsSections({
   environmentId,
   projectId,
+  label,
+  first,
 }: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId | undefined;
+  /** The checkout, when the scope covers several here. */
+  readonly label: string | undefined;
+  /** The first list carries the page's search anchor and the environment-wide Add skill. */
+  readonly first: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -131,10 +158,10 @@ function SkillsSections({
   const close = () => setDialog(null);
 
   return (
-    <SettingsPageContainer>
+    <>
       <SettingsSection
-        id="skills"
-        title={gt`Skills`}
+        {...(first ? { id: "skills" } : {})}
+        title={label === undefined ? gt`Skills` : gt`Skills · ${{ checkout: label }}`}
         description={
           projectId === undefined ? (
             <T>Every agent gets each skill once. Switches here apply to the whole environment.</T>
@@ -143,7 +170,7 @@ function SkillsSections({
           )
         }
         headerAction={
-          canWrite ? (
+          canWrite && first ? (
             <Button size="sm" variant="outline" onClick={() => setDialog({ kind: "add" })}>
               <PlusIcon aria-hidden />
               <T>Add skill</T>
@@ -204,7 +231,7 @@ function SkillsSections({
         slug={dialog?.kind === "delete" ? dialog.slug : null}
         onClose={close}
       />
-    </SettingsPageContainer>
+    </>
   );
 }
 

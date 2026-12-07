@@ -70,7 +70,7 @@ function expandPluginVariables(
     if (DATA_VARIABLES.includes(name)) return variables.data;
     if (name.startsWith("user_config.")) {
       const key = name.slice("user_config.".length);
-      const configured = variables.config[key];
+      const configured = Object.hasOwn(variables.config, key) ? variables.config[key] : undefined;
       if (configured === undefined) {
         missing?.add(key);
         return "";

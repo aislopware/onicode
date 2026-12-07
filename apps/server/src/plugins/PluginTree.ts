@@ -79,7 +79,20 @@ export const copyPluginTree = Effect.fn("PluginTree.copy")(function* (input: {
   let entries = 0;
   let totalBytes = 0;
 
-  const copyFile = Effect.fnUntraced(function* (from: string, relative: string, mode: number) {
+  const copyFile = Effect.fnUntraced(function* (
+    from: string,
+    relative: string,
+    info: Pick<FileSystem.File.Info, "mode" | "size">,
+  ) {
+    // The size the walk saw is checked first, so a disk image in the folder is never read whole.
+    const size = Number(info.size);
+    if (size > PLUGIN_TREE_LIMITS.maxFileBytes) {
+      return yield* tooLarge(`${relative} is larger than 20 MiB.`);
+    }
+    if (totalBytes + size > PLUGIN_TREE_LIMITS.maxTotalBytes) {
+      return yield* tooLarge("The plugin is larger than 100 MiB.");
+    }
+    const mode = info.mode;
     const bytes = yield* fs.readFile(from).pipe(Effect.mapError(storage(`read ${relative}`)));
     if (bytes.byteLength > PLUGIN_TREE_LIMITS.maxFileBytes) {
       return yield* tooLarge(`${relative} is larger than 20 MiB.`);
@@ -149,7 +162,7 @@ export const copyPluginTree = Effect.fn("PluginTree.copy")(function* (input: {
             }
             yield* walk(real, childRelative, depth + 1, new Set([...visited, real]));
           } else if (target.type === "File") {
-            yield* copyFile(real, childRelative, target.mode);
+            yield* copyFile(real, childRelative, target);
           }
           continue;
         }
@@ -157,7 +170,7 @@ export const copyPluginTree = Effect.fn("PluginTree.copy")(function* (input: {
           const real = yield* fs.realPath(full).pipe(Effect.mapError(storage(`realPath ${full}`)));
           yield* walk(full, childRelative, depth + 1, new Set([...visited, real]));
         } else if (info.type === "File") {
-          yield* copyFile(full, childRelative, info.mode);
+          yield* copyFile(full, childRelative, info);
         }
       }
     },

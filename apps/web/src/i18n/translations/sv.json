@@ -18203,7 +18203,6 @@
   "93ab97ca7f4e79bc": "Dess filer, data och sparade inställningar raderas här. Kopian som leverantören installerade förblir avstängd tills du importerar den igen.",
   "923c717fe0fe509b": "Dess filer, data och sparade inställningar raderas.",
   "cc0e82d6578ff61e": "Avinstallera",
-  "a12a8ecc9a611639": "Onicode kopierar de plugins som Claude Code, Codex, Cursor och Antigravity installerat och stänger av deras egna kopior så att varje agent läser in ett plugin en gång. Deras filer lämnas orörda.",
   "a6f17de142e80da5": "Sök igen",
   "1c09f969044d7fd0": "Alla plugins som dina agenter installerat finns i Onicode",
   "cb58482c3003ec69": "Du avinstallerade det här, så dess egen kopia förblir avstängd.",
@@ -23169,5 +23168,14 @@
   "8a7fde7c3ead39fc": "Granskningsguiden är klar",
   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
   "3c0251c48f1b09b1": "Öppna guiden",
-  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide"
+  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
+  "ee819c5cb1514dca": "Tas bort när du sparar.",
+  "f7667393004b6186": "Behåll sparat värde",
+  "4f113bb0bc732b3d": "Rensa",
+  "03f491b712fb39ed": "Kunde inte ångra sparningen i minnet",
+  "012a5a7b66463e2b": ["Färdigheter · ", ["checkout"]],
+  "c48c02c043578956": "Dess filer, data och sparade inställningar raderas här. Grok Build läser fortfarande in kopian som Cursor installerade.",
+  "d4dbe6f23e5c3171": "Onicode kopierar de plugins som Claude Code, Codex, Cursor och Antigravity installerat och stänger av deras egna kopior så att varje agent läser in ett plugin en gång. Grok Build läser fortfarande in Cursors egna kopior. Deras filer lämnas orörda.",
+  "29f54ba3c12d29fe": "Du avinstallerade det här. Grok Build läser fortfarande in dess egen kopia.",
+  "be384c59fbde19d3": "Ett annat plugin med det här namnet är installerat. Grok Build läser fortfarande in dess egen kopia."
 }

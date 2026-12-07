@@ -28,7 +28,7 @@ it.effect(
         event({
           type: "run.updated",
           threadId: thread("stop"),
-          payload: { status: "interrupted" },
+          payload: { id: "run:reactor-stopped", status: "interrupted" },
         }),
         event({ type: "thread.archived", threadId: thread("archive") }),
         event({ type: "thread.deleted", threadId: thread("delete") }),
@@ -49,10 +49,10 @@ it.effect(
           ]),
           stopThread: (threadId, cause) =>
             Queue.offer(stops, [threadId, cause]).pipe(Effect.asVoid),
-          stopForeground: (threadId, cause) =>
+          stopForeground: (threadId, cause, runId) =>
             Queue.offer(stops, [
               threadId,
-              `foreground:${cause}` as HubExecControl.ExecStopCause,
+              `foreground:${cause}:${runId}` as HubExecControl.ExecStopCause,
             ]).pipe(Effect.asVoid),
         }),
         Layer.mock(UpstreamMcpPool.UpstreamMcpPool)({
@@ -70,7 +70,8 @@ it.effect(
         assert.sameDeepMembers(
           taken.map(([threadId, cause]) => [threadId, cause]),
           [
-            [thread("stop"), "foreground:stop"],
+            // Only the interrupted run's own: a later snapshot of an old run spares the current one.
+            [thread("stop"), "foreground:stop:run:reactor-stopped"],
             [thread("archive"), "archive"],
             [thread("delete"), "delete"],
           ],

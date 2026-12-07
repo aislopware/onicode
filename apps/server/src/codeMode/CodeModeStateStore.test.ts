@@ -205,6 +205,21 @@ describe("CodeModeStateStore call journal", () => {
         (yield* store.calls(other, ExecId.make("exec-9"), { limit: 10 })).rows.length,
         1,
       );
+      // More distinct blobs than SQLite binds in one statement.
+      const sql = yield* SqlClient.SqlClient;
+      const many = ThreadId.make("thread-many-blobs");
+      yield* sql`
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 33000)
+        INSERT INTO code_mode_calls (thread_id, exec_id, run_id, commit_seq, seq, op, status,
+          result_blob_sha256, size_bytes, started_at, completed_at)
+        SELECT ${many}, 'exec-many', 'run-many', 0, i, 'oni.threads.read', 'ok',
+          printf('%064x', i), 0, '', '' FROM n
+      `;
+      yield* cleanupThreadState(many);
+      const left = yield* sql<{ readonly count: number }>`
+        SELECT COUNT(*) AS count FROM code_mode_calls WHERE thread_id = ${many}
+      `;
+      assert.equal(left[0]?.count, 0);
     }).pipe(Effect.provide(storeLayer)),
   );
 });

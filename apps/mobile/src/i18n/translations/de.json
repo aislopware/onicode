@@ -10881,7 +10881,6 @@
   "b447d6cc43e835b5": "An",
   "30744965b7824336": "Aus",
   "bcd686aaf7e5f5ee": "Von deinen Agenten installiert",
-  "75c3586f32df6c51": "Onicode kopiert die Plugins, die Claude Code, Codex, Cursor und Antigravity installiert haben, und schaltet deren eigene Kopien aus, damit jeder Agent ein Plugin nur einmal lädt. Ihre Dateien bleiben unverändert.",
   "c7a733f1cb056742": [["name"], " importieren"],
   "a2f1549af9666a0f": [["name"], " erneut versuchen"],
   "29aa685875f7469e": "Erneut suchen",
@@ -11021,7 +11020,6 @@
   "0f93db0c5f2c1e27": "Neu laden",
   "a37b2009443dec49": "Agenten erhalten diese Anweisungen zu Beginn einer Unterhaltung. Die Anweisungen eines Projekts ergänzen die für alle Projekte.",
   "dfed3855773ac92f": "Wenn du einen leeren Text speicherst, werden diese Anweisungen entfernt.",
-  "2620b7ebf2aed41a": "Diese Anweisungen wurden anderswo geändert, seit du mit dem Bearbeiten begonnen hast. Lade neu, um sie zu sehen; deine Änderungen hier werden verworfen.",
   "6ed1f6ebea9e3f63": "Nachricht senden",
   "8470a9e904d9ecd6": [
     ["returnKey"],
@@ -14584,5 +14582,17 @@
   "729aee320c60dae6": "Alle ausblenden",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Tool-Aufrufe im Chat",
-  "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt."
+  "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
+  "ee819c5cb1514dca": "Wird beim Speichern entfernt.",
+  "6a4c5919eb120287": "Gespeicherten Wert behalten",
+  "03f491b712fb39ed": "Speichern im Gedächtnis konnte nicht rückgängig gemacht werden",
+  "1c57b40402c94ab6": "Seine Dateien, Daten und gespeicherten Einstellungen werden hier gelöscht. Grok Build lädt weiterhin die Kopie, die Cursor installiert hat.",
+  "580361b77736b777": "Onicode kopiert die Plugins, die Claude Code, Codex, Cursor und Antigravity installiert haben, und schaltet deren eigene Kopien aus, damit jeder Agent ein Plugin nur einmal lädt. Grok Build lädt weiterhin die eigenen Kopien von Cursor. Ihre Dateien bleiben unverändert.",
+  "57d08ec13b7a03de": "Du hast es hier deinstalliert. Grok Build lädt weiterhin seine eigene Kopie.",
+  "51fae4ceb60ac325": "Ein anderes Plugin mit diesem Namen ist installiert. Grok Build lädt weiterhin seine eigene Kopie.",
+  "0a4ece0fe481382c": ["Weitere Dateien: ", ["files"]],
+  "284a2d579913a8cd": "Binärdatei",
+  "2a89977f7a765293": "Zu groß zum Anzeigen",
+  "e65970975555d2f4": "Die .mcp.json des Repositorys konnte nicht gelesen werden",
+  "91febac179da4bc9": "Diese Anweisungen wurden anderswo geändert, seit du mit dem Bearbeiten begonnen hast. Lade neu, um sie zu sehen und deine Änderungen zu verwerfen, oder behalte deine, um sie zu überschreiben."
 }

@@ -3073,6 +3073,62 @@ describe("PiAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  it.effect("sends memory notes again with a prompt held through a compaction", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(fake);
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      const notes = [{ key: "memory:release-day", text: "Releases ship on Tuesdays" }];
+      const start = (text: string, ordinal: number) =>
+        startTurn(
+          runtime,
+          providerThread,
+          "default",
+          [],
+          text,
+          undefined,
+          ordinal,
+          THREAD_ID,
+          false,
+          runtimePolicy,
+          notes,
+        );
+      const carriesNotes = (prompt: PiRpcRecord) =>
+        String(prompt["message"]).includes("Releases ship on Tuesdays");
+      yield* start("Prompt 1", 1);
+      assert.isTrue(carriesNotes(yield* fake.takeRequest("prompt")));
+      yield* fake.emit({ type: "response", command: "prompt", success: true });
+      yield* fake.emit({ type: "agent_start" });
+      yield* fake.emit({ type: "agent_settled" });
+      yield* fake.takeRequest("get_state");
+      yield* takeEvent((event) => event.type === "turn.terminal");
+
+      fake.deferNextLifecycle("prompt");
+      yield* start("Raced compaction", 2);
+      assert.isFalse(carriesNotes(yield* fake.takeRequest("prompt")));
+      yield* fake.emit({ type: "compaction_start", reason: "manual" });
+      yield* fake.emit({
+        type: "response",
+        command: "prompt",
+        success: false,
+        error: PI_COMPACTING_PROMPT_ERROR,
+      });
+      yield* fake.emit({
+        type: "compaction_end",
+        reason: "manual",
+        result: { summary: "Smaller context", tokensBefore: 1000, estimatedTokensAfter: 100 },
+        aborted: false,
+        willRetry: false,
+      });
+      // The compaction dropped the notes from context, so the held prompt carries them again.
+      assert.isTrue(carriesNotes(yield* fake.takeRequest("prompt")));
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect("tracks the session file a user extension switches to during a turn", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakePi;

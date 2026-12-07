@@ -13,6 +13,8 @@ describe("activeVersion", () => {
     [["1.2.0", "1.10.0", "1.9.9"], "1.10.0"],
     [["2.0.0", "local"], "local"],
     [["abc", "1.0.0"], "1.0.0"],
+    [["1.0.0-rc.1", "1.0.0", "1.0.0-alpha"], "1.0.0"],
+    [["1.0.0-rc.2", "1.0.0-rc.10"], "1.0.0-rc.10"],
     [[], undefined],
   ])("%j → %s", (versions, expected) => {
     expect(activeVersion(versions)).toBe(expected);
@@ -57,11 +59,16 @@ it.layer(NodeServices.layer)("discoverNativePlugins", (it) => {
       yield* write(".codex/plugins/cache/openai-bundled/browser/1.0.0/.codex-plugin/plugin.json");
       yield* write(".codex/plugins/cache/curated/docs/1.0.0/.codex-plugin/plugin.json");
       yield* write(".codex/plugins/cache/curated/docs/1.2.0/.codex-plugin/plugin.json");
+      // A file beside the versions is no version.
+      yield* write(".codex/plugins/cache/curated/docs/release.notes.md", "");
       yield* write(".codex/plugins/cache/curated/unlisted/1.0.0/.codex-plugin/plugin.json");
       yield* write(".codex/config.toml", '[plugins."docs@curated"]\nenabled = false\n');
 
       yield* write(".gemini/config/plugins/onicode/plugin.json");
-      yield* write(".gemini/config/plugins/notes/plugin.json");
+      yield* write(
+        ".gemini/config/plugins/notes/plugin.json",
+        JSON.stringify({ name: "Notes Kit" }),
+      );
       yield* write(
         ".gemini/config/config.json",
         JSON.stringify({ plugins: { notes: { enabled: false } } }),
@@ -92,6 +99,8 @@ it.layer(NodeServices.layer)("discoverNativePlugins", (it) => {
           ],
         ],
       );
+      // Its import names it by its manifest, so a same-named install is found as a duplicate.
+      assert.strictEqual(found.find((plugin) => plugin.nativeId === "notes")?.name, "Notes Kit");
     }),
   );
 });

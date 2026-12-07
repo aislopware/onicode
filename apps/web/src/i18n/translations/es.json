@@ -18299,7 +18299,6 @@
   "93ab97ca7f4e79bc": "Sus archivos, sus datos y sus ajustes guardados se eliminan aquí. La copia que instaló su proveedor sigue desactivada hasta que la vuelvas a importar.",
   "923c717fe0fe509b": "Se eliminan sus archivos, sus datos y sus ajustes guardados.",
   "cc0e82d6578ff61e": "Desinstalar",
-  "a12a8ecc9a611639": "Onicode copia los plugins que instalaron Claude Code, Codex, Cursor y Antigravity, y desactiva sus propias copias para que cada agente cargue un plugin una sola vez. Sus archivos quedan como están.",
   "a6f17de142e80da5": "Buscar de nuevo",
   "1c09f969044d7fd0": "Todos los plugins que instalaron tus agentes están en Onicode",
   "cb58482c3003ec69": "Lo desinstalaste aquí, así que su propia copia sigue desactivada.",
@@ -23308,5 +23307,14 @@
   "8a7fde7c3ead39fc": "Guía de revisión lista",
   "6d7f7e9d1c304fbf": "Falló la guía de revisión",
   "3c0251c48f1b09b1": "Abrir guía",
-  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión"
+  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión",
+  "ee819c5cb1514dca": "Se eliminará al guardar.",
+  "f7667393004b6186": "Conservar el valor guardado",
+  "4f113bb0bc732b3d": "Borrar",
+  "03f491b712fb39ed": "No se pudo deshacer el guardado en memoria",
+  "012a5a7b66463e2b": ["Skills · ", ["checkout"]],
+  "c48c02c043578956": "Sus archivos, sus datos y sus ajustes guardados se eliminan aquí. Grok Build sigue cargando la copia que instaló Cursor.",
+  "d4dbe6f23e5c3171": "Onicode copia los plugins que instalaron Claude Code, Codex, Cursor y Antigravity, y desactiva sus propias copias para que cada agente cargue un plugin una sola vez. Grok Build sigue cargando las copias propias de Cursor. Sus archivos quedan como están.",
+  "29f54ba3c12d29fe": "Lo desinstalaste aquí. Grok Build sigue cargando su propia copia.",
+  "be384c59fbde19d3": "Hay otro plugin instalado con este nombre. Grok Build sigue cargando su propia copia."
 }

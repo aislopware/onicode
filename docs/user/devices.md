@@ -93,7 +93,7 @@ in the thread timeline.
 
 Agents drive devices from their [code mode](./code-mode.md) scripts through
 `device.*`: open, launch an app, then find and tap elements by role and name.
-Onicode Code runs those through the `agent-device` command line, which it
+Onicode runs those through the `agent-device` command line, which it
 installs and starts only after **Agents can use devices** is on. iOS taps build
 a small test runner on first use, which takes a couple of minutes once per
 server. Restart an existing agent session after granting access.

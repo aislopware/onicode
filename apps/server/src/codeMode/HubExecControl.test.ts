@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ExecId, OniError, RunId, ThreadId } from "@onicode/contracts";
+import { ExecId, OniError, ProviderInstanceId, RunId, ThreadId } from "@onicode/contracts";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -222,6 +222,11 @@ describe("HubExecControl", () => {
       assert.strictEqual(yield* hub.phase(queued.execId), "queued");
       const foreground = yield* launch(hub);
       const other = yield* launch(hub, { threadId: threadB });
+      // A run's interrupt stops only that run's foreground exec.
+      const otherRun = yield* launch(hub, { runId: runTwo });
+      yield* hub.stopForeground(threadA, "stop", runTwo);
+      assert.strictEqual(stoppedCause(yield* otherRun.join.pipe(Effect.exit)), "stop");
+      assert.strictEqual(yield* hub.phase(foreground.execId), "running");
       yield* hub.stopForeground(threadA, "steer_now");
       assert.strictEqual(stoppedCause(yield* foreground.join.pipe(Effect.exit)), "steer_now");
       assert.isFalse(yield* hub.hasForegroundExec(threadA));
@@ -358,34 +363,87 @@ describe("HubExecControl", () => {
     }),
   );
 
-  it.effect("a thread stop waits out a launch still reading its thread, then stops it", () =>
+  it.effect("every stop waits out a launch still reading its thread, then stops it", () =>
     Effect.gen(function* () {
       const { hub, scope } = yield* setup;
-      const execId = ExecId.make("exec-reading-thread");
-      const read = yield* Deferred.make<void>();
-      // The launch read its thread open just before the archive committed.
-      const launching = yield* hub
-        .launch(
-          {
-            execId,
-            threadId: threadA,
-            runId: runOne,
-            cells: makeCells({ background: false, capabilities: CODE_MODE }),
-            threadClosed: Deferred.await(read).pipe(Effect.as(undefined)),
-          },
-          Effect.never,
-        )
-        .pipe(Effect.forkChild({ startImmediately: true }));
-      const stopping = yield* hub
-        .stopThread(threadA, "archive")
-        .pipe(Effect.forkChild({ startImmediately: true }));
-      yield* Deferred.succeed(read, undefined);
-      const join = yield* Fiber.join(launching);
-      yield* Fiber.join(stopping);
-      assert.isUndefined(yield* hub.phase(execId));
-      assert.strictEqual(stoppedCause(yield* join.pipe(Effect.exit)), "archive");
+      const stops = [
+        ["archive", hub.stopThread(threadA, "archive")],
+        ["stop", hub.stopForeground(threadA, "stop")],
+        ["rollback", hub.stopRuns(threadA, new Set([runOne]), "rollback")],
+        ["scheduled", hub.stopScheduled("task-reading")],
+      ] as const;
+      for (const [cause, stop] of stops) {
+        const execId = ExecId.make(`exec-reading-thread-${cause}`);
+        const read = yield* Deferred.make<void>();
+        // The launch read its thread open just before the stop.
+        const launching = yield* hub
+          .launch(
+            {
+              execId,
+              threadId: threadA,
+              runId: runOne,
+              cells: makeCells({ background: false, capabilities: CODE_MODE }),
+              scheduledTaskId: "task-reading",
+              threadClosed: Deferred.await(read).pipe(Effect.as(undefined)),
+            },
+            Effect.never,
+          )
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        const stopping = yield* stop.pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.succeed(read, undefined);
+        const join = yield* Fiber.join(launching);
+        yield* Fiber.join(stopping);
+        assert.isUndefined(yield* hub.phase(execId), cause);
+        assert.strictEqual(stoppedCause(yield* join.pipe(Effect.exit)), cause);
+      }
       yield* Scope.close(scope, Exit.void);
     }),
+  );
+
+  it.effect(
+    "threadClosedFrom: a run is open while active and unstopped, or settled under a background subagent",
+    () =>
+      Effect.gen(function* () {
+        const claude = ProviderInstanceId.make("claude");
+        const subagent = [{ kind: "subagent", taskId: "t-1", providerInstanceId: claude }];
+        const rows = [
+          { shell: { activeRunId: runOne }, stopRequested: false, expected: undefined },
+          { shell: { activeRunId: runOne }, stopRequested: true, expected: "stop" },
+          { shell: { activeRunId: runTwo }, stopRequested: false, expected: "stop" },
+          {
+            shell: { activeRunId: null, latestRunId: runOne, pendingBackgroundTasks: subagent },
+            stopRequested: false,
+            expected: undefined,
+          },
+          {
+            shell: { activeRunId: null, latestRunId: runOne, pendingBackgroundTasks: [] },
+            stopRequested: false,
+            expected: "stop",
+          },
+          {
+            shell: { activeRunId: runOne, archivedAt: "now" },
+            stopRequested: false,
+            expected: "archive",
+          },
+        ] as const;
+        for (const row of rows) {
+          const projections = {
+            getThreadShell: () =>
+              Effect.succeed({
+                archivedAt: null,
+                deletedAt: null,
+                providerInstanceId: claude,
+                ...row.shell,
+              } as never),
+            hasRunInterruptRequest: () => Effect.succeed(row.stopRequested),
+          };
+          assert.strictEqual(
+            yield* HubExecControl.threadClosedFrom(projections, threadA, runOne, claude),
+            row.expected,
+            JSON.stringify(row),
+          );
+        }
+      }),
   );
 
   it.effect(

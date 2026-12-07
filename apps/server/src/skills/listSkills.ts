@@ -88,7 +88,7 @@ export function buildSkillsList(input: {
     enabled: !isSkillDisabled(effective.disabledSkills, name),
   });
   interface Row {
-    readonly base: Omit<SkillRow, "providers" | "settingsEnabled" | "enabled">;
+    base: Omit<SkillRow, "providers" | "settingsEnabled" | "enabled">;
     readonly providers: Array<SkillProviderView>;
   }
   const installed = new Map<string, Row>();
@@ -112,22 +112,31 @@ export function buildSkillsList(input: {
       providers: [],
     });
   }
-  const linkedRow = (provider: ServerProvider, skill: ServerProvider["skills"][number]): Row => {
+  // Rows made from a copy Onicode delivered, which names the provider it went to.
+  const deliveredOnly = new Set<string>();
+  const linkedRow = (
+    provider: ServerProvider,
+    skill: ServerProvider["skills"][number],
+    delivered = false,
+  ): Row => {
     const key = skill.name.toLowerCase();
-    const existing = linked.get(key);
-    if (existing !== undefined) return existing;
-    const row: Row = {
-      base: {
-        name: skill.name,
-        ...(skill.description === undefined ? {} : { description: skill.description }),
-        origin: "native",
-        path: skill.path,
-        driver: provider.driver,
-        source: { _tag: "native", driver: provider.driver, path: skill.path },
-      },
-      providers: [],
+    const base: Row["base"] = {
+      name: skill.name,
+      ...(skill.description === undefined ? {} : { description: skill.description }),
+      origin: "native",
+      path: skill.path,
+      driver: provider.driver,
+      source: { _tag: "native", driver: provider.driver, path: skill.path },
     };
+    const existing = linked.get(key);
+    if (existing !== undefined) {
+      // The provider whose own folder holds the skill owns the row, whichever is listed first.
+      if (!delivered && deliveredOnly.delete(key)) existing.base = base;
+      return existing;
+    }
+    const row: Row = { base, providers: [] };
     linked.set(key, row);
+    if (delivered) deliveredOnly.add(key);
     return row;
   };
   const addView = (row: Row, view: SkillProviderView) => {
@@ -144,7 +153,10 @@ export function buildSkillsList(input: {
         const own = installed.get(key);
         if (own !== undefined) addView(own, { instanceId: provider.instanceId });
         else
-          addView(linkedRow(provider, skill), { instanceId: provider.instanceId, delivered: true });
+          addView(linkedRow(provider, skill, true), {
+            instanceId: provider.instanceId,
+            delivered: true,
+          });
         continue;
       }
       if (!skill.enabled) continue;

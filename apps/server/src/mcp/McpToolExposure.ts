@@ -52,5 +52,7 @@ export const hiddenOpHint = (
     return "“Agents browse with obu” is off in Settings → Integrations; `oni.preview.*` works the Browser panel.";
   if (op.op.startsWith("device.") && !capabilities.has("device"))
     return "Agent device access is off. The user turns on the Device hub and Agent device access in Settings → Integrations → Devices; it applies when a session next starts, such as in a new thread.";
+  if (op.server === "computer" && !capabilities.has("computer"))
+    return "“Agent computer access” is off in Settings → Integrations → Computer; it applies when a session next starts, such as in a new thread.";
   return undefined;
 };

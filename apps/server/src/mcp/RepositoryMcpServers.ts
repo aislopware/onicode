@@ -137,8 +137,9 @@ export const runsWorkspaceFile = Effect.fn("RepositoryMcpServers.runsWorkspaceFi
     const resolved = path.isAbsolute(value) ? value : path.resolve(root, value);
     const real = yield* fileSystem.realPath(resolved).pipe(Effect.option);
     if (Option.isNone(real)) continue;
-    const relative = path.relative(realRoot, real.value);
-    if (relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative))) return true;
+    // `..mcp.js` is a file inside; only `..` and `../…` leave.
+    const relative = path.relative(realRoot, real.value).replaceAll(path.sep, "/");
+    if (relative !== ".." && !relative.startsWith("../") && !path.isAbsolute(relative)) return true;
   }
   return false;
 });

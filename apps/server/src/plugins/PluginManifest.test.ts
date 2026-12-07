@@ -73,6 +73,16 @@ it.layer(NodeServices.layer)("analyzePlugin", (it) => {
         { key: "token", title: "token", type: "string", sensitive: true, required: true },
       ]);
       assert.isTrue(analysis.warnings.some((warning) => warning.includes("../outside")));
+      // `"skills": "./"`: the root's own SKILL.md and each child folder's are skills.
+      const rooted = yield* analyze({
+        ".claude-plugin/plugin.json": json({ name: "solo", skills: "./" }),
+        "SKILL.md": skill("solo-skill"),
+        "my-skill/SKILL.md": skill("mine"),
+      });
+      assert.deepStrictEqual(rooted.skillDirs, [
+        { name: "solo-skill", dir: "" },
+        { name: "mine", dir: "my-skill" },
+      ]);
     }),
   );
 

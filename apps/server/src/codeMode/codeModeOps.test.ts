@@ -1,8 +1,13 @@
 import { describe, expect, it } from "@effect/vitest";
 import { ONICODE_MCP_TOOL_NAMES } from "@onicode/shared/oniMcpToolPresentation";
+import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
+import { McpSchema } from "effect/ai";
+
+import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 
 import { CODE_MODE_COVERED_TOOLS } from "./codeModeCatalogue.ts";
+import { CODE_MODE_OP_SHIMS } from "./codeModeOpShims.ts";
 import {
   CODE_MODE_BUILT_IN_TOOLS,
   CODE_MODE_NOT_IN_CODE_MODE,
@@ -71,6 +76,11 @@ describe("code mode op rows", () => {
       expect(CODE_MODE_BUILT_IN_TOOLS[row.tool]).toBeDefined();
       // Direct calls need presentation, result capture and permission rules too.
       expect(ONICODE_MCP_TOOL_NAMES.has(row.tool), row.tool).toBe(true);
+      // No thread's script could ever call it.
+      const annotations = CODE_MODE_BUILT_IN_TOOLS[row.tool]!.annotations;
+      expect(Context.getOrUndefined(annotations, McpSchema.EnabledWhen), row.op).not.toBe(
+        McpInvocationContext.linkedCallersOnly,
+      );
     }
   });
 
@@ -138,5 +148,29 @@ describe("code mode op rows", () => {
         expect(schema, `${row.op} ${key}`).toBe(parameters[key]);
       }
     }
+  });
+});
+
+describe("code mode op shims", () => {
+  it("pass { signal } as call options, in the options or after them, never in the input", () => {
+    const sent: Array<readonly [string, unknown, unknown]> = [];
+    const call = (op: string, input: unknown, options: unknown) => sent.push([op, input, options]);
+    const shim = (op: string) =>
+      (
+        new Function(`return ${CODE_MODE_OP_SHIMS[op]}`)() as (
+          c: typeof call,
+        ) => (...args: Array<unknown>) => unknown
+      )(call);
+    const signal = new AbortController().signal;
+    shim("oni.exec.wait")("exec-1", { timeoutMs: 5_000, signal });
+    shim("oni.exec.calls")("exec-1", { limit: 2 }, { signal });
+    shim("oni.exec.status")("exec-1", { signal });
+    shim("oni.exec.callResult")("exec-1", 3, { signal });
+    expect(sent).toEqual([
+      ["oni.exec.wait", { timeoutMs: 5_000, execId: "exec-1" }, { signal }],
+      ["oni.exec.calls", { limit: 2, execId: "exec-1" }, { signal }],
+      ["oni.exec.status", { execId: "exec-1" }, { signal }],
+      ["oni.exec.callResult", { seq: 3, execId: "exec-1" }, { signal }],
+    ]);
   });
 });

@@ -101,6 +101,16 @@ it.layer(NodeServices.layer)("plugin views", (it) => {
         assert.strictEqual(again, view);
         const whole = yield* buildPluginView({ plugin, driver: "claude", disabledSkills: [] });
         assert.notStrictEqual(whole, view);
+        // Settings switches a plugin's skill off by its store slug.
+        const slugged = yield* buildPluginView({
+          plugin: {
+            ...plugin,
+            skills: [plugin.skills[0]!, { name: "Lint Check", dir: "skills/lint" }],
+          },
+          driver: "claude",
+          disabledSkills: ["kit:lint-check"],
+        });
+        assert.isFalse(yield* fs.exists(path.join(slugged, "skills/lint/SKILL.md")));
       }),
     );
 
@@ -131,6 +141,20 @@ it.layer(NodeServices.layer)("plugin views", (it) => {
           assert.strictEqual(off, view);
           const codex = yield* buildPluginView({ plugin, driver: "codex", disabledSkills: [] });
           assert.isTrue(yield* fs.exists(path.join(codex, "skills/ship/SKILL.md")));
+          // A command never takes the folder of a skill that declares another name.
+          const renamed = yield* buildPluginView({
+            plugin: {
+              ...plugin,
+              skills: [{ name: "Release Helper", dir: "skills/lint" }],
+              commands: [{ name: "lint", file: "commands/ship.md" }],
+            },
+            driver: "codex",
+            disabledSkills: [],
+          });
+          assert.strictEqual(
+            yield* fs.readFileString(path.join(renamed, "skills/lint/SKILL.md")),
+            "lint",
+          );
         }),
     );
   });
@@ -174,6 +198,11 @@ it.layer(NodeServices.layer)("plugin views", (it) => {
         yield* fs.makeDirectory(path.join(plugins, "users-own"), { recursive: true });
         yield* fs.makeDirectory(path.join(plugins, "stale"), { recursive: true });
         yield* fs.writeFileString(path.join(plugins, "stale", ANTIGRAVITY_PLUGIN_MARKER), "old\n");
+        // A copy a crash cut off before its rename, so it never got its marker.
+        yield* fs.makeDirectory(
+          path.join(plugins, "kit.0b6f2c1e-8a8d-4b8e-9f3e-2a9c1d4e5f60.tmp", "skills"),
+          { recursive: true },
+        );
 
         yield* syncAntigravityPlugins({
           profileDirectory,

@@ -625,9 +625,13 @@ export const layerWithOptions = (
       const withSkillInstructions = Effect.fn("ProviderSessionManagerV2.withSkillInstructions")(
         function* (driver: string, input: ProviderAdapter.ProviderAdapterV2TurnInput) {
           const skills = (yield* mcpSessions.read(input.threadId))?.tools?.onicodeSkills ?? [];
-          const text = yield* expandSkillMentions(input.message.text, skills, driver).pipe(
-            Effect.provideService(FileSystem.FileSystem, fileSystem),
-          );
+          // Mentions in inline handoff context are history, not this turn's skill.
+          const contextLength = input.inlineContextLength ?? 0;
+          const text = `${input.message.text.slice(0, contextLength)}${yield* expandSkillMentions(
+            input.message.text.slice(contextLength),
+            skills,
+            driver,
+          ).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem))}`;
           return text === input.message.text
             ? input
             : { ...input, message: { ...input.message, text } };
@@ -1005,6 +1009,34 @@ export const layerWithOptions = (
         const current = readAgentAccess(threadId, providerInstanceId).pipe(
           Effect.flatMap((access) =>
             readSessionToolPolicy(threadId, providerInstanceId, access.tools),
+          ),
+          // `/mcp` lists the servers the hub leaves out from the session, so both move together.
+          Effect.tap((tools) =>
+            mcpPrepareLock.withLock(
+              threadId,
+              Effect.gen(function* () {
+                const latest = yield* mcpSessions.read(threadId);
+                if (latest?.providerSessionId !== session || latest.tools === undefined) return;
+                const { fullAccessOnly: _fullAccessOnly, ...extras } = agentToolExtras(
+                  latest.tools,
+                );
+                yield* mcpSessions.set({
+                  ...latest,
+                  tools: agentTools(
+                    [],
+                    latest.tools.disabledSkills,
+                    tools.leftOut,
+                    {
+                      ...extras,
+                      ...(tools.fullAccessOnly === undefined
+                        ? {}
+                        : { fullAccessOnly: tools.fullAccessOnly }),
+                    },
+                    latest.tools.onicodeSkills,
+                  ),
+                });
+              }),
+            ),
           ),
           Effect.map((tools) => tools.servers),
         );

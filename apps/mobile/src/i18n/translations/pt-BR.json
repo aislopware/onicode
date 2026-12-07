@@ -10900,7 +10900,6 @@
   "b447d6cc43e835b5": "Ativado",
   "30744965b7824336": "Desativado",
   "bcd686aaf7e5f5ee": "Instalados pelos seus agentes",
-  "75c3586f32df6c51": "O Onicode copia os plugins que o Claude Code, Codex, Cursor e Antigravity instalaram e desativa as cópias deles para que cada agente carregue um plugin só uma vez. Os arquivos deles ficam como estão.",
   "c7a733f1cb056742": ["Importar ", ["name"]],
   "a2f1549af9666a0f": ["Tentar ", ["name"], " de novo"],
   "29aa685875f7469e": "Procurar de novo",
@@ -11037,7 +11036,6 @@
   "0f93db0c5f2c1e27": "Recarregar",
   "a37b2009443dec49": "Os agentes recebem estas instruções quando uma conversa começa. As instruções de um projeto se somam às de todos os projetos.",
   "dfed3855773ac92f": "Salvar um texto vazio remove estas instruções.",
-  "2620b7ebf2aed41a": "Estas instruções mudaram em outro lugar desde que você começou a editar. Recarregue para vê-las; suas alterações aqui serão descartadas.",
   "6ed1f6ebea9e3f63": "Enviar mensagem",
   "8470a9e904d9ecd6": [
     ["returnKey"],
@@ -14562,5 +14560,17 @@
   "729aee320c60dae6": "Ocultar todas",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Chamadas de ferramentas no chat",
-  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem."
+  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem.",
+  "ee819c5cb1514dca": "Será removido ao salvar.",
+  "6a4c5919eb120287": "Manter o valor armazenado",
+  "03f491b712fb39ed": "Não foi possível desfazer o salvamento na memória",
+  "1c57b40402c94ab6": "Os arquivos, os dados e as configurações armazenadas dele são excluídos aqui. O Grok Build continua carregando a cópia que o Cursor instalou.",
+  "580361b77736b777": "O Onicode copia os plugins que o Claude Code, Codex, Cursor e Antigravity instalaram e desativa as cópias deles para que cada agente carregue um plugin só uma vez. O Grok Build continua carregando as cópias do próprio Cursor. Os arquivos deles ficam como estão.",
+  "57d08ec13b7a03de": "Você o desinstalou aqui. O Grok Build continua carregando a cópia dele.",
+  "51fae4ceb60ac325": "Outro plugin com este nome está instalado. O Grok Build continua carregando a cópia dele.",
+  "0a4ece0fe481382c": ["Outros arquivos: ", ["files"]],
+  "284a2d579913a8cd": "Arquivo binário",
+  "2a89977f7a765293": "Grande demais para exibir",
+  "e65970975555d2f4": "Não foi possível ler o .mcp.json do repositório",
+  "91febac179da4bc9": "Estas instruções mudaram em outro lugar desde que você começou a editar. Recarregue para vê-las e descartar suas alterações, ou mantenha as suas para salvá-las por cima."
 }

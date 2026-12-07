@@ -233,6 +233,7 @@ const emitNodeUncapped = (schema: unknown, context: Context, depth: number): str
 const emitBase = (schema: JsonObject, context: Context, depth: number): string | undefined => {
   if (Object.hasOwn(schema, "const")) return literal(schema.const) ?? "unknown";
   if (Array.isArray(schema.enum)) {
+    if (schema.enum.length > MAX_UNION_MEMBERS) return "unknown";
     const members = schema.enum.map(literal);
     if (members.some((member) => member === undefined)) return "unknown";
     const known = members as ReadonlyArray<string>;
@@ -309,7 +310,7 @@ const emitObject = (schema: JsonObject, context: Context, depth: number): string
     // A map (`additionalProperties: <schema>`) types its values; bare `type: "object"` is any object.
     if (isObject(extra))
       return `{ readonly [key: string]: ${emitNode(extra, context, depth + 1)} }`;
-    const free = !isObject(schema.properties) && extra !== false;
+    const free = extra === true || (!isObject(schema.properties) && extra !== false);
     // `{}` would accept any argument object; `never` values make every key an error.
     return `{ readonly [key: string]: ${free ? "unknown" : "never"} }`;
   }

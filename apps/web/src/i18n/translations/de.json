@@ -18337,7 +18337,6 @@
   "93ab97ca7f4e79bc": "Seine Dateien, Daten und gespeicherten Einstellungen werden hier gelöscht. Die vom Anbieter installierte Kopie bleibt aus, bis du sie wieder importierst.",
   "923c717fe0fe509b": "Seine Dateien, Daten und gespeicherten Einstellungen werden gelöscht.",
   "cc0e82d6578ff61e": "Deinstallieren",
-  "a12a8ecc9a611639": "Onicode kopiert die Plugins, die Claude Code, Codex, Cursor und Antigravity installiert haben, und schaltet deren eigene Kopien aus, damit jeder Agent ein Plugin nur einmal lädt. Ihre Dateien bleiben unverändert.",
   "a6f17de142e80da5": "Erneut suchen",
   "1c09f969044d7fd0": "Jedes Plugin, das deine Agenten installiert haben, ist in Onicode",
   "cb58482c3003ec69": "Du hast es hier deinstalliert, daher bleibt seine eigene Kopie aus.",
@@ -23337,5 +23336,14 @@
   "8a7fde7c3ead39fc": "Review-Leitfaden bereit",
   "6d7f7e9d1c304fbf": "Review-Leitfaden fehlgeschlagen",
   "3c0251c48f1b09b1": "Leitfaden öffnen",
-  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden"
+  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",
+  "ee819c5cb1514dca": "Wird beim Speichern entfernt.",
+  "f7667393004b6186": "Gespeicherten Wert behalten",
+  "4f113bb0bc732b3d": "Löschen",
+  "03f491b712fb39ed": "Speichern im Gedächtnis konnte nicht rückgängig gemacht werden",
+  "012a5a7b66463e2b": ["Skills · ", ["checkout"]],
+  "c48c02c043578956": "Seine Dateien, Daten und gespeicherten Einstellungen werden hier gelöscht. Grok Build lädt weiterhin die Kopie, die Cursor installiert hat.",
+  "d4dbe6f23e5c3171": "Onicode kopiert die Plugins, die Claude Code, Codex, Cursor und Antigravity installiert haben, und schaltet deren eigene Kopien aus, damit jeder Agent ein Plugin nur einmal lädt. Grok Build lädt weiterhin die eigenen Kopien von Cursor. Ihre Dateien bleiben unverändert.",
+  "29f54ba3c12d29fe": "Du hast es hier deinstalliert. Grok Build lädt weiterhin seine eigene Kopie.",
+  "be384c59fbde19d3": "Ein anderes Plugin mit diesem Namen ist installiert. Grok Build lädt weiterhin seine eigene Kopie."
 }

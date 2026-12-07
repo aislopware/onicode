@@ -4,6 +4,7 @@ import {
   type AgentInstructionsScope,
   DEFAULT_SERVER_SETTINGS,
   ExecId,
+  InstructionsError,
   type MemoryError,
   ProviderInstanceId,
   type ScheduledTaskUpsertInput,
@@ -119,18 +120,22 @@ const withMemory = <A, E>(
     });
     const instructions = Layer.mock(InstructionsService.InstructionsService)({
       append: (input) =>
-        Effect.sync(() => {
-          fixture.promoted.push(input);
-          return {
-            entry: {
-              scope: input.scope,
-              text: input.text,
-              updatedAt: null,
-              bytes: input.text.length,
-            },
-            oversized: false,
-          };
-        }),
+        input.scope.type === "project" && input.scope.projectId === "gone"
+          ? Effect.fail(
+              new InstructionsError({ reason: "project_not_found", message: "No such project." }),
+            )
+          : Effect.sync(() => {
+              fixture.promoted.push(input);
+              return {
+                entry: {
+                  scope: input.scope,
+                  text: input.text,
+                  updatedAt: null,
+                  bytes: input.text.length,
+                },
+                oversized: false,
+              };
+            }),
     });
     const services = Layer.mergeAll(
       Layer.succeed(MemoryStore, store),
@@ -231,6 +236,9 @@ describe("MemoryService", () => {
         const files = yield* fs.readDirectory(`${fixture.root}/memory/repos`);
         // Markdown not named like a note is the user's own file, not a note.
         yield* writeFile(`${fixture.root}/memory/repos/${files[0]}/README.md`, "# For people\n");
+        // Finder's `.DS_Store` beside the scopes or among revisions is no scope and no note.
+        yield* writeFile(`${fixture.root}/memory/repos/.DS_Store`, "");
+        yield* writeFile(`${fixture.root}/memory/repos/${files[0]}/.history/.DS_Store`, "");
         const file = yield* fs.readFileString(
           `${fixture.root}/memory/repos/${files[0]}/run-focused-checks.md`,
         );
@@ -282,10 +290,34 @@ describe("MemoryService", () => {
   });
 
   it.effect("keeps revisions, restores one, and purges every trace", () =>
-    withMemory(() =>
+    withMemory((fixture) =>
       Effect.gen(function* () {
         const memory = yield* MemoryService;
+        const store = yield* MemoryStore;
+        const fs = yield* FileSystem.FileSystem;
         yield* memory.agentSave(agent(), note({ name: "checks" }));
+        // A note edited in place on disk reads fresh, and the next save indexes the new text.
+        const [folder] = yield* fs.readDirectory(`${fixture.root}/memory/repos`);
+        const file = `${fixture.root}/memory/repos/${folder}/checks.md`;
+        yield* fs.writeFileString(
+          file,
+          (yield* fs.readFileString(file)).replace("description: Run", "description: Edited, run"),
+        );
+        assert.match((yield* store.notes(repo))[0]?.description ?? "", /^Edited, run/);
+        // Two saves of one name at once: one saves, the other finds the name taken.
+        const raced = yield* Effect.forEach(
+          [0, 1],
+          () => Effect.exit(memory.agentSave(agent(), note({ name: "raced" }))),
+          { concurrency: "unbounded" },
+        );
+        assert.deepStrictEqual(
+          raced.map((exit) => (Exit.isSuccess(exit) ? "saved" : "failed")).toSorted(),
+          ["failed", "saved"],
+        );
+        assert.include(
+          yield* fs.readFileString(`${fixture.root}/memory/repos/${folder}/MEMORY.md`),
+          "Edited, run",
+        );
         const updated = yield* memory.agentUpdate(agent(), {
           name: "checks",
           body: "Run only the tests beside the change.",
@@ -483,14 +515,39 @@ describe("MemoryService", () => {
         const memory = yield* MemoryService;
         const store = yield* MemoryStore;
         const task = ScheduledTaskId.make("task-local");
+        // Another clone of the repository already keeps notes under its key.
+        yield* memory.write({ scope: repo, ...note(), name: "clone-note" });
+        yield* memory.write({ scope: repo, ...note(), name: "shared", title: "Clone's version" });
         fixture.scope = localRepo;
         yield* memory.agentSave(agent(), note({ name: "local-note" }));
+        yield* memory.agentSave(agent(), { ...note({ name: "shared" }), title: "Local version" });
         yield* store.updateConfig(() => ({ consolidation: { "local:/work/app": task } }));
         fixture.scope = repo;
-        const read = yield* memory.agentRead(agent(), { names: ["local-note"] });
+        // A turn and Settings prepare the project at once; the notes move once.
+        const [read, listed] = yield* Effect.all(
+          [
+            memory.agentRead(agent(), { names: ["local-note", "clone-note", "shared"] }),
+            memory.list,
+          ],
+          { concurrency: "unbounded" },
+        );
         assert.deepStrictEqual(
-          read.notes.map((entry) => [entry.scope, entry.name]),
-          [[repo, "local-note"]],
+          read.notes.map((entry) => [entry.scope, entry.name, entry.title]),
+          [
+            [repo, "local-note", "Run focused checks"],
+            [repo, "clone-note", "Run focused checks"],
+            [repo, "shared", "Clone's version"],
+          ],
+        );
+        // A name both held keeps the repository's note, with the local one in its history.
+        const shared = yield* memory.read({ scope: repo, name: "shared" });
+        assert.deepStrictEqual(
+          shared.revisions.map((revision) => [revision.op, revision.title]),
+          [["import", "Local version"]],
+        );
+        assert.deepStrictEqual(
+          listed.scopes.map((entry) => entry.scope),
+          [GLOBAL_SCOPE, repo],
         );
         assert.deepStrictEqual((yield* store.config).consolidation, {
           "github.com/acme/app": task,
@@ -524,6 +581,10 @@ describe("MemoryService", () => {
         yield* memory.write({ scope: repo, ...note(), title: "Repo rule" });
         const unaimed = yield* memory.promote({ scope: repo, name: "repo-rule" }).pipe(Effect.flip);
         assert.strictEqual(unaimed.code, "invalid");
+        const gone = yield* memory
+          .promote({ scope: repo, name: "repo-rule", projectId: ProjectId.make("gone") })
+          .pipe(Effect.flip);
+        assert.strictEqual(gone.code, "not_found");
         assert.isTrue((yield* memory.read({ scope: repo, name: "repo-rule" })).live);
       }),
     ),

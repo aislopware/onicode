@@ -10817,7 +10817,6 @@
   "b447d6cc43e835b5": "På",
   "30744965b7824336": "Av",
   "bcd686aaf7e5f5ee": "Installerade av dina agenter",
-  "75c3586f32df6c51": "Onicode kopierar de plugins som Claude Code, Codex, Cursor och Antigravity installerat och stänger av deras egna kopior så att varje agent läser in ett plugin en gång. Deras filer lämnas orörda.",
   "c7a733f1cb056742": ["Importera ", ["name"]],
   "a2f1549af9666a0f": ["Försök med ", ["name"], " igen"],
   "29aa685875f7469e": "Sök igen",
@@ -10954,7 +10953,6 @@
   "0f93db0c5f2c1e27": "Läs in igen",
   "a37b2009443dec49": "Agenter får de här instruktionerna när en konversation börjar. Ett projekts instruktioner läggs till dem för alla projekt.",
   "dfed3855773ac92f": "Om du sparar en tom text tas de här instruktionerna bort.",
-  "2620b7ebf2aed41a": "De här instruktionerna har ändrats någon annanstans sedan du började redigera. Läs in igen för att se dem; dina ändringar här kasseras.",
   "6ed1f6ebea9e3f63": "Skicka meddelande",
   "8470a9e904d9ecd6": [
     ["returnKey"],
@@ -14432,5 +14430,17 @@
   "729aee320c60dae6": "Dölj alla",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Verktygsanrop i chatten",
-  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid."
+  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid.",
+  "ee819c5cb1514dca": "Tas bort när du sparar.",
+  "6a4c5919eb120287": "Behåll sparat värde",
+  "03f491b712fb39ed": "Kunde inte ångra sparningen i minnet",
+  "1c57b40402c94ab6": "Dess filer, data och sparade inställningar raderas här. Grok Build läser fortfarande in kopian som Cursor installerade.",
+  "580361b77736b777": "Onicode kopierar de plugins som Claude Code, Codex, Cursor och Antigravity installerat och stänger av deras egna kopior så att varje agent läser in ett plugin en gång. Grok Build läser fortfarande in Cursors egna kopior. Deras filer lämnas orörda.",
+  "57d08ec13b7a03de": "Du avinstallerade det här. Grok Build läser fortfarande in dess egen kopia.",
+  "51fae4ceb60ac325": "Ett annat plugin med det här namnet är installerat. Grok Build läser fortfarande in dess egen kopia.",
+  "0a4ece0fe481382c": ["Andra filer: ", ["files"]],
+  "284a2d579913a8cd": "Binärfil",
+  "2a89977f7a765293": "För stor för att visas",
+  "e65970975555d2f4": "Kunde inte läsa repots .mcp.json",
+  "91febac179da4bc9": "De här instruktionerna har ändrats någon annanstans sedan du började redigera. Läs in igen för att se dem och kasta dina ändringar, eller behåll dina för att spara över dem."
 }

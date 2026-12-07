@@ -866,6 +866,10 @@ function summaryActionPriority(action: ToolGroupAction | OniMcpToolSummaryAction
     case "skill-switch":
     case "mcp-repository-trust":
     case "mcp-repository-untrust":
+    case "memory-save":
+    case "memory-update":
+    case "memory-delete":
+    case "instructions-propose":
     case "attachment-prepare":
     case "attachment-discard":
     case "attachment-send":

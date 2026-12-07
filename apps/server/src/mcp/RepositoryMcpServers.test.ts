@@ -79,6 +79,7 @@ it.effect("a stdio server runs a workspace file only when a path it names resolv
     const outside = yield* fs.makeTempDirectoryScoped({ prefix: "oni-repo-mcp-out-" });
     yield* fs.makeDirectory(path.join(root, "scripts"));
     yield* fs.writeFileString(path.join(root, "scripts", "server.js"), "");
+    yield* fs.writeFileString(path.join(root, "..mcp.js"), "");
     yield* fs.writeFileString(path.join(outside, "server.js"), "");
     yield* fs.symlink(path.join(outside, "server.js"), path.join(root, "linked.js"));
     yield* fs.symlink(path.join(root, "scripts", "server.js"), path.join(outside, "back.js"));
@@ -92,6 +93,7 @@ it.effect("a stdio server runs a workspace file only when a path it names resolv
     assert.isTrue(yield* runs("node", ["--entry=scripts/server.js"]));
     assert.isTrue(yield* runs(path.join(root, "scripts", "server.js")));
     assert.isTrue(yield* runs("node", [path.join(outside, "back.js")]));
+    assert.isTrue(yield* runs("node", ["..mcp.js"]));
     assert.isFalse(yield* runs("npx", ["-y", "@modelcontextprotocol/server-github"]));
     assert.isFalse(yield* runs("node", ["linked.js"]));
     assert.isFalse(yield* runs("node", ["../server.js", "--flag"]));

@@ -7413,7 +7413,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           ]);
           const settings =
             typeof opened.settings === "string" ? opened.settings : JSON.stringify(opened.settings);
-          assert.include(settings, `Write(/${root}/spills/**)`);
+          assert.include(settings, `Edit(/${root}/spills/**)`);
           const systemPrompt = opened.systemPrompt;
           assert.isTrue(
             typeof systemPrompt === "object" &&

@@ -176,6 +176,9 @@ const assemble = (
   return { text, cut: log.cut, logCut, restStart };
 };
 
+const CUT_LINE =
+  "The script's top level ended while work it started was still running; that work was stopped. Await it.";
+
 /**
  * Spec v2 §7: the header, then the script's interleaved stdout and stderr, then its value, or
  * its error with the stack at the script's own lines. The envelope's error keeps neither the
@@ -184,11 +187,15 @@ const assemble = (
 const scriptText = (execId: ExecId, result: ExecResult) => {
   if (result._tag === "Returned") {
     const { outcome } = result;
+    const value = outcome.value === undefined ? undefined : valueText(outcome.value);
+    // Before the value: readers find the value at the end, above the note lines.
+    const rest =
+      outcome.cut === true ? [CUT_LINE, ...(value === undefined ? [] : [value])].join("\n") : value;
     return {
       ...assemble(
         formatRunCodeHeader({ status: "ok", durationMs: outcome.durationMs, execId }),
         outcome.log,
-        outcome.value === undefined ? undefined : valueText(outcome.value),
+        rest,
       ),
       error: undefined,
     };
@@ -353,7 +360,10 @@ export const buildAnsweredResult = Effect.fn("CodeMode.buildAnsweredResult")(fun
             ...(answered.waitingOn === undefined ? [] : [waitingOnFlag(answered.waitingOn)]),
             ...(answered.awaitingApproval === true ? [RUN_CODE_AWAITING_APPROVAL_FLAG] : []),
           ]
-        : ["background"],
+        : [
+            "background",
+            ...(answered.awaitingApproval === true ? [RUN_CODE_AWAITING_APPROVAL_FLAG] : []),
+          ],
   });
   const text = [
     header,
@@ -429,16 +439,24 @@ export const buildRunCodeResult = Effect.fn("CodeMode.buildResult")(function* (i
   if (input.provider === "claude") {
     let tokens = Math.ceil(text.length / 3.5);
     let base64 = 0;
+    // An image past a cap goes by path, and a smaller one after it may still fit.
     for (const image of input.images) {
-      if (inline.length >= MAX_TOOL_OUTPUT_IMAGES) break;
-      const bytes = yield* media.attachedBytes(image).pipe(Effect.option);
-      if (bytes._tag === "None") continue;
-      const size = CodeModeMedia.imageDimensions(bytes.value);
+      const bytes =
+        inline.length < MAX_TOOL_OUTPUT_IMAGES
+          ? yield* media.attachedBytes(image).pipe(Effect.option)
+          : undefined;
+      const size = bytes?._tag === "Some" ? CodeModeMedia.imageDimensions(bytes.value) : undefined;
       const cost =
         size === undefined ? CLAUDE_IMAGE_MAX_TILES : claudeImageTokens(size.width, size.height);
-      const encoded = base64Length(bytes.value.byteLength);
-      if (tokens + cost > CLAUDE_RESULT_TOKENS || base64 + encoded >= CLAUDE_BASE64_MAX_BYTES)
-        break;
+      const encoded = bytes?._tag === "Some" ? base64Length(bytes.value.byteLength) : 0;
+      if (
+        bytes?._tag !== "Some" ||
+        tokens + cost > CLAUDE_RESULT_TOKENS ||
+        base64 + encoded >= CLAUDE_BASE64_MAX_BYTES
+      ) {
+        offWire.push({ image, path: media.attachedPath(image) });
+        continue;
+      }
       tokens += cost;
       base64 += encoded;
       inline.push({ image, bytes: bytes.value });
@@ -460,7 +478,7 @@ export const buildRunCodeResult = Effect.fn("CodeMode.buildResult")(function* (i
   } else {
     for (const image of input.images) {
       const bytes =
-        image.sizeBytes <= AGY_INLINE_IMAGE_MAX_BYTES
+        inline.length < MAX_TOOL_OUTPUT_IMAGES && image.sizeBytes <= AGY_INLINE_IMAGE_MAX_BYTES
           ? yield* media.attachedBytes(image).pipe(Effect.option)
           : undefined;
       if (bytes !== undefined && bytes._tag === "Some") inline.push({ image, bytes: bytes.value });
@@ -473,9 +491,9 @@ export const buildRunCodeResult = Effect.fn("CodeMode.buildResult")(function* (i
     content.push({
       type: "text",
       text: [
-        input.provider === "generic"
-          ? "Images too large to show here; open each file:"
-          : "Images too large to show here; read each with read_file:",
+        input.provider === "antigravity"
+          ? "Images too large to show here; read each with read_file:"
+          : "Images too large to show here; open each file:",
         ...offWire.map((entry) => `- ${entry.path}`),
       ].join("\n"),
     });

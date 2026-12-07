@@ -473,6 +473,33 @@ describe("CodeModeExecLauncher", () => {
         yield* Fiber.interrupt(call);
         assert.isFalse(yield* hub.hasActiveExec(exec.ctx.threadId));
         assert.deepEqual(yield* Queue.clear(log), [["discard", exec.ctx.execId]]);
+
+        // Closed once the exec ended: its reply is still built and its result recorded.
+        const ended = yield* controlled(false, log);
+        const replying = yield* Deferred.make<void>();
+        const gate = yield* Deferred.make<void>();
+        const replied = yield* Deferred.make<void>();
+        const late = yield* launcher
+          .run({
+            ...ended.input,
+            reply: (exit: Exit.Exit<string, OniError>) =>
+              Deferred.succeed(replying, undefined).pipe(
+                Effect.andThen(Deferred.await(gate)),
+                Effect.andThen(ended.input.reply(exit)),
+                Effect.tap(() => Deferred.succeed(replied, undefined)),
+              ),
+          })
+          .pipe(Effect.forkChild);
+        yield* Deferred.succeed(ended.release, "done");
+        yield* Deferred.await(replying);
+        const closing = yield* Fiber.interrupt(late).pipe(Effect.forkChild);
+        yield* Deferred.succeed(gate, undefined);
+        yield* Fiber.join(closing);
+        assert.isTrue(yield* Deferred.isDone(replied));
+        assert.strictEqual(
+          (yield* hub.wait(ended.ctx.threadId, ended.ctx.execId, 0)).status,
+          "completed",
+        );
       }).pipe(Effect.provide(layerWith(log)));
     }),
   );

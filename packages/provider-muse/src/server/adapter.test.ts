@@ -1767,9 +1767,19 @@ describe("MuseAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
-  it.effect("sends memory notes again after a compaction drops them from context", () =>
+  it.effect("sends memory notes and Onicode's instructions again after a compaction", () =>
     Effect.gen(function* () {
+      yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        environmentId: EnvironmentId.make("test-environment"),
+        threadId: THREAD_ID,
+        providerSessionId: "test-session",
+        providerInstanceId: INSTANCE_ID,
+        endpoint: "http://127.0.0.1:43210/mcp",
+        authorizationHeader: "Bearer thread-scoped-test-token",
+        browserToolsAvailable: true,
+      });
       const fake = yield* makeFakeMuse();
+      fake.host.initializeResult.grantedCapabilities.push("sessionMcp");
       const harness = yield* makeHarness(fake);
       const notes = [{ key: "memory:release-day", text: "Releases ship on Tuesdays" }];
       const turn = Effect.fnUntraced(function* (ordinal: number, compacts = false) {
@@ -1792,12 +1802,20 @@ describe("MuseAdapterV2", () => {
         }
         yield* fake.emit("turn/completed", { turnId: call.commandId, terminal: "completed" });
         yield* harness.takeEvent("turn.terminal");
-        return JSON.stringify(call.params.input).includes("Releases ship on Tuesdays");
+        const input = JSON.stringify(call.params.input);
+        return [
+          input.includes("Releases ship on Tuesdays"),
+          input.includes("Ordinary coding needs no Onicode tools"),
+        ];
       });
 
       assert.deepStrictEqual(
         [yield* turn(1), yield* turn(2, true), yield* turn(3)],
-        [true, false, true],
+        [
+          [true, true],
+          [false, false],
+          [true, true],
+        ],
       );
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );

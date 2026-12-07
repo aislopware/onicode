@@ -985,6 +985,8 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     readonly hasDeviceTools?: boolean;
     readonly subscriptionSharing?: boolean;
     readonly appContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
+    /** Notes Codex already holds, escaped and split, sent as they are in place of `appContext`. */
+    readonly heldAppContext?: NonNullable<CodexTurnStartParams["additionalContext"]>;
     /** Set only for a model that offers Cyber Access; custom models never do. */
     readonly cyberAccess?: { readonly defaultProgram: string | undefined } | undefined;
     /** The user's `model_reasoning_summary` from the Codex config, when set. */
@@ -1036,7 +1038,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
             getModelSelectionStringOptionValue(input.modelSelection, "cyberAccessProgram"),
             input.cyberAccess.defaultProgram,
           ].find(isCodexCyberAccessProgram);
-    const appContext = codexAppContext(input.appContext);
+    const appContext = input.heldAppContext ?? codexAppContext(input.appContext);
     const oniContext =
       input.hasOniMcp === true
         ? buildCodexAdditionalContext(
@@ -2463,9 +2465,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         // Codex 0.171 began keeping additionalContext in the compacted history; restoring it there duplicates it.
         let compactionKeepsAdditionalContext = false;
         let pluginsSupported = false;
-        /** The skill folders of Codex's plugin copies, for the last session prepared. */
-        let pluginSkillRoots: ReadonlyArray<string> = [];
-        let pluginCopyIds: ReadonlySet<string> = new Set();
+        /** Each thread's plugin copies; the shared app-server gets their union. */
+        const pluginCopiesByThread = new Map<
+          ThreadId,
+          { readonly ids: ReadonlyArray<string>; readonly roots: ReadonlyArray<string> }
+        >();
         /** The roots last given to this app-server, which holds one list for every thread. */
         let sentSkillRoots: string | undefined;
         const skillRootsPermit = yield* Semaphore.make(1);
@@ -2474,6 +2478,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         const sendSkillRoots = skillRootsPermit.withPermit(
           Effect.gen(function* () {
             const skills = skillStore === undefined ? [] : yield* skillStore.list;
+            const copies = [...pluginCopiesByThread.values()];
+            const pluginSkillRoots = [...new Set(copies.flatMap((copy) => copy.roots))].toSorted();
+            const pluginCopyIds = new Set(copies.flatMap((copy) => copy.ids));
             const roots = codexSkillRoots(skills, pluginsSupported ? pluginSkillRoots : undefined);
             const key = roots.join("\n");
             if (key === sentSkillRoots) return;
@@ -2498,7 +2505,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         const preparePlugins = Effect.fn("CodexAdapterV2.preparePlugins")(function* (
           mcpSession: McpProviderSession.McpProviderSessionConfig | undefined,
         ) {
-          if (!pluginsSupported) return;
+          // No session read means no news about the thread's plugins, not that it has none.
+          if (!pluginsSupported || mcpSession === undefined) return;
           const views = yield* sessionPluginViews(
             {
               plugins: mcpSession?.tools?.plugins ?? [],
@@ -2509,18 +2517,16 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             Effect.provideService(FileSystem.FileSystem, pluginFileSystem),
             Effect.provideService(Path.Path, pathService),
           );
-          pluginCopyIds = new Set(views.map((view) => view.plugin.id));
-          pluginSkillRoots = [
-            ...new Set(
-              views.flatMap((view) => [
-                ...view.plugin.skills.map((skill) =>
-                  pathService.dirname(pathService.join(view.dir, ...skill.dir.split("/"))),
-                ),
-                // Commands become skills under the copy's `skills/`.
-                ...(view.plugin.commands.length > 0 ? [pathService.join(view.dir, "skills")] : []),
-              ]),
-            ),
-          ].toSorted();
+          pluginCopiesByThread.set(mcpSession.threadId, {
+            ids: views.map((view) => view.plugin.id),
+            roots: views.flatMap((view) => [
+              ...view.plugin.skills.map((skill) =>
+                pathService.dirname(pathService.join(view.dir, ...skill.dir.split("/"))),
+              ),
+              // Commands become skills under the copy's `skills/`.
+              ...(view.plugin.commands.length > 0 ? [pathService.join(view.dir, "skills")] : []),
+            ]),
+          });
           yield* sendSkillRoots;
         });
         // Older Codex drops client developer messages during compaction but only resends additionalContext
@@ -8404,9 +8410,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     yield* startNativeTurn(
                       {
                         ...context.input,
-                        appContext: Object.entries(heldContext).flatMap(([key, entry]) =>
-                          entry.kind === "untrusted" ? [{ key, text: entry.value }] : [],
-                        ),
                         // A speed changed during the failed attempt outlives the retry.
                         ...(context.appliedServiceTier === undefined
                           ? {}
@@ -8425,6 +8428,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                         providerTurnOrdinal: context.providerTurnOrdinal + 1,
                       },
                       [],
+                      Object.fromEntries(
+                        Object.entries(heldContext).filter(
+                          ([, entry]) => entry.kind === "untrusted",
+                        ),
+                      ),
                     ).pipe(
                       Effect.catch((cause) =>
                         Effect.gen(function* () {
@@ -8760,6 +8768,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           function* (
             turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
             codexInput: ReadonlyArray<CodexSchema.V2TurnStartParams__UserInput>,
+            heldAppContext?: NonNullable<CodexTurnStartParams["additionalContext"]>,
           ) {
             const threadId = yield* getNativeThreadId(turnInput.providerThread);
             // A thread can reach its first turn without ensureThread or resumeThread, like a fork.
@@ -8825,7 +8834,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               hasOniMcp: mcpSession !== undefined,
               hasDeviceTools: hasDeviceAccess(mcpSession?.capabilities),
               subscriptionSharing: adapterOptions.resolveRuntime !== undefined,
-              ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),
+              ...(heldAppContext !== undefined
+                ? { heldAppContext }
+                : turnInput.appContext === undefined
+                  ? {}
+                  : { appContext: turnInput.appContext }),
               ...(configuredReasoningSummary === undefined ? {} : { configuredReasoningSummary }),
               ...(configuredNetworkAccess === undefined ? {} : { configuredNetworkAccess }),
             });
@@ -9589,6 +9602,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             function* (unloadInput) {
               const nativeThreadId = yield* getNativeThreadId(unloadInput.providerThread);
               sessionApprovals.delete(nativeThreadId);
+              const appThreadId = unloadInput.providerThread.appThreadId;
+              if (appThreadId !== null && pluginCopiesByThread.delete(appThreadId)) {
+                yield* sendSkillRoots;
+              }
               const completedAt = yield* DateTime.now;
               // Before the request: a child's first turn can start while it is in flight.
               yield* turnTerminalizationPermit.withPermits(1)(

@@ -30,6 +30,7 @@ import type { McpSchema } from "effect/ai";
 
 import { MemoryService } from "../memory/MemoryService.ts";
 import type { McpThreadInvocationScope } from "../mcp/McpInvocationContext.ts";
+import { backgroundSubagentRunId } from "../mcp/threadAccess.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import { RuntimePolicyV2 } from "../orchestration-v2/RuntimePolicy.ts";
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
@@ -103,7 +104,7 @@ const RETRY_RUNS_MAX = 256;
 
 /** `ran`: the error came from the script's own run, not from the checks before it. */
 const runCodeOutcome = (
-  error: Pick<OniError, "code" | "reason"> | undefined,
+  error: Pick<OniError, "code" | "reason" | "tool"> | undefined,
   ran: boolean,
 ): FeatureMetrics.RunCodeOutcome => {
   if (error === undefined) return "ok";
@@ -116,6 +117,9 @@ const runCodeOutcome = (
   if (error.code === "permission_denied") return "denied";
   if (error.code === "internal" && reason !== "script_threw" && reason !== "script_exited")
     return "failed";
+  // Onicode's side of the run: no Bun to run it, or no checkout to run it in.
+  if (reason === "runtime_unavailable") return "failed";
+  if (error.code === "not_found" && error.tool === "run_code") return "failed";
   return ran ? "script_error" : "failed";
 };
 
@@ -157,6 +161,8 @@ interface Entry {
   /** From the message that started the run: one live background exec per scheduled task. */
   readonly scheduledTaskId: string | undefined;
   readonly policy: ExecContext["policy"];
+  /** The run has settled; a background subagent of the provider still works under it. */
+  readonly afterTurn: boolean;
 }
 
 const make = Effect.gen(function* () {
@@ -230,7 +236,13 @@ const make = Effect.gen(function* () {
     const shell = yield* projection
       .getThreadShell(thread.threadId)
       .pipe(Effect.orElseSucceed(() => null));
-    if (shell === null || shell.activeRunId === null) return yield* stopped;
+    // A background subagent outlives its turn and works on under the settled run, as with
+    // Onicode's direct tools.
+    const runId =
+      shell === null
+        ? undefined
+        : (shell.activeRunId ?? backgroundSubagentRunId(shell, thread.providerInstanceId));
+    if (shell === null || runId === undefined) return yield* stopped;
     const appThread = yield* projection
       .getThread(thread.threadId)
       .pipe(Effect.mapError(() => stopped));
@@ -262,7 +274,7 @@ const make = Effect.gen(function* () {
       NO_COLOR: "1",
       FORCE_COLOR: "0",
     };
-    const scheduledTaskId = yield* scheduledTaskOf(thread.threadId, shell.activeRunId);
+    const scheduledTaskId = yield* scheduledTaskOf(thread.threadId, runId);
     const browserUse = (yield* sessions.read(thread.threadId))?.browserUse;
     const resolved = {
       provider,
@@ -270,10 +282,11 @@ const make = Effect.gen(function* () {
       providerInstanceId: thread.providerInstanceId,
       scheduledTaskId,
       policy,
+      afterTurn: shell.activeRunId === null,
       ctx: {
         execId,
         threadId: thread.threadId,
-        runId: shell.activeRunId,
+        runId,
         provider,
         cwd,
         extraRoots: policy.workspace?.extraRoots ?? [],
@@ -458,6 +471,14 @@ const make = Effect.gen(function* () {
   ) {
     const background = input.background === true;
     const entry = yield* resolveEntry(scope, execId, onResolved);
+    // A background exec needs an item on an active run.
+    if (background && entry.afterTurn) {
+      return yield* oniError(
+        "unavailable",
+        "The turn that started this subagent has ended, so its scripts run in the foreground only.",
+        { tool: "run_code" },
+      );
+    }
     // Claude and agy judged the script as they judge a shell command before it reached here.
     const ask = entry.provider === "generic" ? yield* decideGeneric(entry, input) : undefined;
     // The exec entry holds these same cells: HubExecControl flips `background` on a detach.
@@ -473,7 +494,7 @@ const make = Effect.gen(function* () {
       foregroundDeadline: arrivedAt + FOREGROUND_WALL_MS,
       ...(entry.provider === "generic" ? { detachAt: arrivedAt + GENERIC_FOREGROUND_MS } : {}),
       scheduledTaskId: entry.scheduledTaskId,
-      threadClosed: threadClosedFrom(projection, ctx.threadId, ctx.runId),
+      threadClosed: threadClosedFrom(projection, ctx.threadId, ctx.runId, entry.providerInstanceId),
       exec: Effect.gen(function* () {
         if (ask !== undefined) yield* ask;
         startedAt = yield* Clock.currentTimeMillis;
@@ -492,13 +513,9 @@ const make = Effect.gen(function* () {
         .finish(ctx.execId)
         .pipe(Effect.andThen(mcpApps.discard(ctx.execId)), Effect.asVoid),
     });
-    // A tier-2 detach can come while its card is unanswered: nothing has run yet.
-    if (
-      outcome._tag === "Answered" &&
-      outcome.envelope.detached === true &&
-      ask !== undefined &&
-      startedAt === undefined
-    ) {
+    // A tier-2 detach or background launch can answer while its card is unanswered: nothing
+    // has run yet.
+    if (outcome._tag === "Answered" && ask !== undefined && startedAt === undefined) {
       return {
         entry,
         outcome: { ...outcome, envelope: { ...outcome.envelope, awaitingApproval: true as const } },

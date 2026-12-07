@@ -1,5 +1,6 @@
 import { type ImageRef, oniError, type OniError, type ThreadId } from "@onicode/contracts";
 import { mcpAppToolResourceUri } from "@onicode/shared/mcpApp";
+import { graphemeFloor } from "@onicode/shared/String";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -34,11 +35,10 @@ const INPUT_ROUNDS_MAX = 16;
 const MCP_APP_CAPTURE_TIMEOUT = "20 seconds";
 const decodeJsonText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 
-const textOf = (content: ReadonlyArray<McpSchema.ContentBlock>) =>
-  content
-    .flatMap((block) => (block.type === "text" ? [block.text] : []))
-    .join("\n")
-    .slice(0, ERROR_TEXT_MAX);
+const textOf = (content: ReadonlyArray<McpSchema.ContentBlock>) => {
+  const text = content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n");
+  return text.slice(0, graphemeFloor(text, ERROR_TEXT_MAX));
+};
 
 /** Scripts get JSON: bytes the schema decoded go back as the base64 the server sent. */
 export const jsonNative = (value: unknown): unknown => {

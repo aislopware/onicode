@@ -32,6 +32,11 @@ describe("nameSkillTree", () => {
     expect(nameSkillTree(named, "code-review")[0]).toBe(named[0]);
     const broken = [file("SKILL.md", "---\nname: [unclosed\n---\n")];
     expect(nameSkillTree(broken, "x")[0]).toBe(broken[0]);
+    const scalar = [file("SKILL.md", "---\nhello\n---\n")];
+    expect(nameSkillTree(scalar, "x")[0]).toBe(scalar[0]);
+    expect(text(nameSkillTree([file("skill.md", "---\nname: A\n---\n")], "a"), "skill.md")).toBe(
+      "---\nname: a\n---\n",
+    );
   });
 });
 

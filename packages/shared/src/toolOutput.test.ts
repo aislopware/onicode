@@ -286,6 +286,27 @@ describe("compactDynamicToolOutput", () => {
       "run_code",
     );
     expect(large?.memory).toEqual([saved]);
+    // Text past the budget still leaves the `_meta` envelope's notes and failure.
+    expect(
+      compactDynamicToolOutput(
+        {
+          content: [{ type: "text", text: `[error · 0.10 s · exec-5]\n${"界".repeat(30_000)}` }],
+          _meta: { [RUN_CODE_META_KEY]: { ok: false, execId: "exec-5", memory: [saved] } },
+        },
+        "run_code",
+      ),
+    ).toEqual({ isError: true, memory: [saved] });
+    // A value near the cap is not counted twice, once in the text that holds it.
+    const near = JSON.stringify({ threadId: "thread-near", body: "a".repeat(40_000) }, null, 2);
+    expect(
+      compactDynamicToolOutput(
+        {
+          content: [{ type: "text", text: `[ok · 0.10 s · exec-6]\n${near}` }],
+          _meta: { [RUN_CODE_META_KEY]: { ok: true, execId: "exec-6", returned: true } },
+        },
+        "run_code",
+      )?.threadId,
+    ).toBe("thread-near");
 
     // A script that only read notes and returned them saved nothing.
     const readText = JSON.stringify({ memory: [saved] });

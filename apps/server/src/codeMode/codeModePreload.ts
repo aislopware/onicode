@@ -23,6 +23,12 @@ const rootTrees = (opNames: ReadonlyArray<string>) => {
   return roots;
 };
 
+/**
+ * What one message from the script may carry: its arguments to a call, or its return value as JSON.
+ * The host parses each on its only thread, so this matches the cap on replies to the script.
+ */
+const SCRIPT_MESSAGE_MAX_CHARS = 12 * 1024 * 1024;
+
 /** Names the file of the thread's listed MCP tools for a script's process; the preload unsets it. */
 export const MCP_TOOLS_ENV = "ONICODE_MCP_TOOLS";
 
@@ -98,12 +104,17 @@ const send = (message, done) => {
   process.send(message, done);
 };
 
+const MESSAGE_MAX = ${SCRIPT_MESSAGE_MAX_CHARS};
 const call = (op, input, options) => {
   let args;
   try { args = input === undefined ? "{}" : (JSON.stringify(input) ?? "{}"); }
   catch (e) {
     return Promise.reject(new OniError({ code: "invalid_arguments", reason: "decode_failed", tool: op,
       message: "The arguments to " + op + " are not JSON: " + String(e && e.message) }));
+  }
+  if (args.length > MESSAGE_MAX) {
+    return Promise.reject(new OniError({ code: "result_too_large", tool: op,
+      message: "The arguments to " + op + " are " + args.length + " characters of JSON, more than the " + MESSAGE_MAX + " Onicode takes. Pass a file path instead." }));
   }
   const signal = options !== null && typeof options === "object" ? options.signal : undefined;
   if (signal?.aborted) return Promise.reject(signal.reason);
@@ -194,10 +205,13 @@ const finish = (done) => {
   finished = true;
   channel?.ref();
   // process.exit drops stdout writes still queued past the pipe buffer: let the loop drain, and
-  // exit only when handles the script left open would keep Bun alive.
+  // exit only when handles the script left open would keep Bun alive, telling the host first.
   const exitLater = () => {
     channel?.unref();
-    setTimeout(() => exitProcess(), 500).unref();
+    setTimeout(() => {
+      setTimeout(() => exitProcess(), 500).unref();
+      try { send({ t: "cut" }, () => exitProcess()); } catch { exitProcess(); }
+    }, 500).unref();
   };
   try { send({ t: "done", ...done }, exitLater); }
   catch (e) {
@@ -217,6 +231,10 @@ const settle = async (outcome) => {
   catch (e) {
     return finish({ ok: false, error: { kind: "threw", name: "TypeError",
       message: "The script's result is not JSON: " + String(e && e.message), stack: "" } });
+  }
+  if (json !== undefined && json.length > MESSAGE_MAX) {
+    return finish({ ok: false, error: { kind: "oni", stack: "", error: { code: "result_too_large", tool: "run_code",
+      message: "The script returned " + json.length + " characters of JSON, more than the " + MESSAGE_MAX + " Onicode reads. Write it to a file and return the path, or return less." } } });
   }
   finish(json === undefined ? { ok: true } : { ok: true, json });
 };

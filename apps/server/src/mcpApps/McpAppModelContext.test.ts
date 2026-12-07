@@ -200,7 +200,7 @@ layer("McpAppModelContext", (it) => {
   );
 
   it.effect(
-    "adds an interrupted script's journal and changed typings once, and names a thread's MCP typings folder while it has servers",
+    "adds an interrupted script's journal and changed typings until delivered, and names a thread's MCP typings folder while it has servers",
     () =>
       Effect.gen(function* () {
         yield* runMigrations();
@@ -250,8 +250,8 @@ layer("McpAppModelContext", (it) => {
         assert.equal(changed?.key, "code_mode_mcp_typings");
         assert.include(changed?.text, "linear, sentry");
         assert.include(changed?.text, "/state/code-mode-mcp-docs/thread-context");
-        // A turn that never started delivered nothing: the change goes with the next one.
-        assert.deepEqual(yield* keys, ["code_mode_mcp_typings"]);
+        // A turn that never started delivered nothing: both go with the next one.
+        assert.deepEqual(yield* keys, ["code_mode_journal", "code_mode_mcp_typings"]);
         yield* delivered;
         assert.deepEqual(yield* keys, []);
 
@@ -328,6 +328,14 @@ it.effect(
             text: "Not in this thread: browser.*, computer.*. Each needs a setting; a call names it. `oni.preview.*` works the Browser panel.",
           },
         ],
+      );
+      // Where `computer.*` isn't offered, the direct computer server drives the desktop instead.
+      assert.deepStrictEqual(
+        yield* entriesFor({
+          capabilities: new Set(["code-mode", "device", "browser-use"]),
+          computerMcpServer: { command: "cua-driver", args: [], env: {} },
+        }),
+        [],
       );
     }),
 );

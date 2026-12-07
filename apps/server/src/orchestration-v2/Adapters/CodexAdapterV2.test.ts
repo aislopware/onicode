@@ -50,7 +50,6 @@ import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as FileSystem from "effect/FileSystem";
 import { toolOutputImages } from "@onicode/shared/toolOutput";
-import { resolveAttachmentPathById } from "../../attachmentStore.ts";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
@@ -4000,6 +3999,194 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       ),
   );
 
+  it.effect(
+    "keeps a thread's plugin skill roots until it unloads, past a turn with no session",
+    () =>
+      Effect.gen(function* () {
+        const scenario = "plugin-skill-roots";
+        const nativeThreadId = `native-${scenario}`;
+        const threadId = ThreadId.make(`thread-${scenario}`);
+        const fs = yield* FileSystem.FileSystem;
+        const base = yield* fs.makeTempDirectoryScoped({ prefix: "oni-codex-plugin-roots-" });
+        const root = `${base}/installed`;
+        yield* fs.makeDirectory(`${root}/skills/lint`, { recursive: true });
+        yield* fs.writeFileString(`${root}/skills/lint/SKILL.md`, "---\nname: lint\n---\n");
+        const input = yield* Queue.unbounded<Uint8Array, Cause.Done>();
+        const emit = (frame: unknown) =>
+          Queue.offer(input, new TextEncoder().encode(JSON.stringify(frame) + "\n"));
+        const sentRoots: Array<ReadonlyArray<string>> = [];
+        let turnSeq = 0;
+        const preamble = codexReplayPreamble({
+          nativeThreadId,
+          nativeTurnId: "unused",
+          prompt: "",
+        });
+        const threadPayload =
+          preamble[4]?.type === "emit_inbound" &&
+          Predicate.isObject(preamble[4].frame) &&
+          Predicate.isObject(preamble[4].frame["result"])
+            ? preamble[4].frame["result"]
+            : {};
+        const client = yield* CodexClient.make(
+          Stdio.make({
+            args: Effect.succeed([]),
+            stdin: Stream.fromQueue(input),
+            stdout: () =>
+              Sink.forEach((chunk: string | Uint8Array) =>
+                Effect.gen(function* () {
+                  const frame = JSON.parse(
+                    typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk),
+                  ) as {
+                    readonly id?: number;
+                    readonly method: string;
+                    readonly params?: Record<string, unknown>;
+                  };
+                  if (frame.id === undefined) return;
+                  switch (frame.method) {
+                    case "initialize":
+                      return yield* emit({
+                        id: frame.id,
+                        result: {
+                          userAgent: "Onicode/0.172.0",
+                          codexHome: "/tmp/codex-home",
+                          platformFamily: "unix",
+                          platformOs: "linux",
+                        },
+                      });
+                    case "config/read":
+                      return yield* emit({ id: frame.id, result: { config: {}, origins: {} } });
+                    case "skills/extraRoots/set":
+                      sentRoots.push(frame.params?.["extraRoots"] as ReadonlyArray<string>);
+                      return yield* emit({ id: frame.id, result: {} });
+                    case "thread/start":
+                      return yield* emit({ id: frame.id, result: threadPayload });
+                    case "thread/unsubscribe":
+                      return yield* emit({ id: frame.id, result: { status: "unsubscribed" } });
+                    case "thread/resume":
+                      return yield* emit({
+                        id: frame.id,
+                        result: { thread: { id: nativeThreadId, updatedAt: 1782622441 } },
+                      });
+                    case "turn/start": {
+                      turnSeq += 1;
+                      const turnId = `turn-${turnSeq}`;
+                      yield* emit({
+                        id: frame.id,
+                        result: { turn: makeCodexReplayTurn({ id: turnId, status: "inProgress" }) },
+                      });
+                      return yield* emit({
+                        method: "turn/completed",
+                        params: {
+                          threadId: nativeThreadId,
+                          turn: makeCodexReplayTurn({ id: turnId, status: "completed" }),
+                        },
+                      });
+                    }
+                    default:
+                      return yield* emit({ id: frame.id, result: {} });
+                  }
+                }),
+              ),
+            stderr: () => Sink.drain,
+          }),
+          {},
+          Effect.never,
+        );
+        const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
+          instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+          settings: DEFAULT_CODEX_SETTINGS,
+          environment: {},
+          clientFactory: { open: () => Effect.succeed(client) },
+          digest: yield* Digest.Digest,
+          fileSystem: yield* FileSystem.FileSystem,
+          idAllocator: yield* IdAllocator.IdAllocatorV2,
+          serverConfig: yield* ProviderReplayHarness.makeReplayServerConfig(scenario).pipe(
+            Effect.orDie,
+          ),
+        });
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make(`session-${scenario}`),
+          modelSelection: CODEX_TEST_MODEL_SELECTION,
+          runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection: CODEX_TEST_MODEL_SELECTION,
+          runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+        });
+        const turn = (attempt: string) =>
+          Effect.gen(function* () {
+            return yield* runtime.startTurn(
+              makeCodexTestTurnInput({
+                threadId,
+                providerThread,
+                now: yield* DateTime.now,
+                attemptId: RunAttemptId.make(attempt),
+                text: attempt,
+              }),
+            );
+          });
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        yield* sessions.set({
+          environmentId: EnvironmentId.make(`environment-${scenario}`),
+          threadId,
+          providerSessionId: `provider-session-${scenario}`,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer secret-codex-token",
+          browserToolsAvailable: true,
+          tools: {
+            servers: [],
+            disabledSkills: [],
+            fingerprint: "a",
+            plugins: [
+              {
+                id: "kit",
+                name: "kit",
+                format: "claude",
+                root,
+                viewsRoot: `${base}/views`,
+                dataDir: `${base}/data`,
+                contentHash: "0123456789abcdef0123456789abcdef",
+                files: ["skills/lint/SKILL.md"],
+                mcpFiles: [],
+                ruleFiles: [],
+                mcpServerNames: [],
+                manifestHasMcp: false,
+                skills: [{ name: "lint", dir: "skills/lint" }],
+                commands: [],
+                hookFormat: null,
+                claudeHooks: {},
+              },
+            ],
+          },
+        });
+        const pluginRoot = (roots: ReadonlyArray<string> | undefined) =>
+          roots?.some((entry) => entry.startsWith(`${base}/views/`) && entry.endsWith("skills"));
+
+        yield* turn("attempt-1");
+        assert.isTrue(pluginRoot(sentRoots.at(-1)));
+        // A turn without a session read says nothing about the thread's plugins.
+        yield* sessions.clear(threadId);
+        yield* turn("attempt-2");
+        assert.equal(turnSeq, 2);
+        assert.isTrue(pluginRoot(sentRoots.at(-1)));
+        yield* runtime.unloadThread!({ providerThread });
+        assert.deepEqual(sentRoots.at(-1), []);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
   // regression: #36520 MCP servers can tell a delegate_task child from a user thread
   it.effect("sets the thread source for user threads and delegate_task children", () =>
     Effect.gen(function* () {
@@ -7291,7 +7478,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 clientUserMessageId: `message-${scenario}`,
                 expectedTurnId: nativeTurnId(0),
                 input: [{ type: "text", text: steeredText }],
-                additionalContext: appNote("PROJ-44"),
+                additionalContext: appNote("PROJ-44 &amp; &lt;b&gt;"),
               },
             },
           },
@@ -7366,7 +7553,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                   summary: "auto",
                   collaborationMode: { mode: "default", settings: { model: "gpt-5.4" } },
                   ...(changedTier === undefined ? {} : { serviceTier: changedTier }),
-                  ...(steeredNotes ? { additionalContext: appNote("PROJ-44") } : {}),
+                  ...(steeredNotes
+                    ? { additionalContext: appNote("PROJ-44 &amp; &lt;b&gt;") }
+                    : {}),
                 },
               },
             });
@@ -7534,7 +7723,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         yield* harness.runtime.steerTurn({
           ...turnInput,
           providerTurnId,
-          appContext: [{ key: "mcp_app_item-1", text: "PROJ-44" }],
+          // Escaped once: the retry resends what Codex holds as it is.
+          appContext: [{ key: "mcp_app_item-1", text: "PROJ-44 & <b>" }],
           message: { ...turnInput.message, text: steeredText },
         });
       }
@@ -7619,7 +7809,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       if (steeredNotes) {
         assert.deepEqual(
           (starts[1] as typeof CodexClient.V2TurnStartParams.Type).additionalContext,
-          appNote("PROJ-44"),
+          appNote("PROJ-44 &amp; &lt;b&gt;"),
         );
       }
       if (outcome === "new-run") {

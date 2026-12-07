@@ -25,9 +25,12 @@ export function mcpAuthorizationRequest(value: string): LoopbackAuthRequest {
   };
   const redirectUri = single("redirect_uri");
   const state = single("state");
+  // `URL` drops a written `:80`, and listening on port "" would take any free port instead.
+  const port = new URL(redirectUri).port;
   if (
     !LOOPBACK_REDIRECT.test(redirectUri) ||
-    Number(new URL(redirectUri).port) > 65_535 ||
+    port === "" ||
+    Number(port) > 65_535 ||
     single("response_type") !== "code"
   )
     throw new Error("This sign-in page can't send its answer to this computer.");

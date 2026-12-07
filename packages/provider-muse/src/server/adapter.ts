@@ -45,6 +45,10 @@ import * as McpProviderSession from "@onicode/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import { buildRuntimeInstructions } from "@onicode/provider-core/server/runtimeInstructions";
 import { makeAppContextPrefix } from "@onicode/provider-core/server/appContextPrefix";
+import {
+  hasDeviceAccess,
+  onicodeOrchestrationInstructions,
+} from "@onicode/provider-core/server/orchestrationInstructions";
 import { museModelCapabilities, resolveMuseReasoningEffort } from "./modelCatalog.ts";
 import {
   MuseApproval,
@@ -360,6 +364,8 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
       let nativeSessionId: string | undefined;
       // Keyed by the native session: a fresh session or a compaction has not seen the notes.
       const appNotes = makeAppContextPrefix();
+      /** Native sessions holding Onicode's instructions, with whether they had the device line. */
+      const orchestrationDelivered = new Map<string, boolean>();
       let thread: OrchestrationV2ProviderThread | undefined;
       let active: ActiveTurn | undefined;
       let lastProviderTurn: OrchestrationV2ProviderTurn | undefined;
@@ -1524,8 +1530,10 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
               item.status === "completed" &&
               (!item.outcome || item.outcome === "compacted") &&
               nativeSessionId !== undefined
-            )
+            ) {
               appNotes.forget(nativeSessionId);
+              orchestrationDelivered.delete(nativeSessionId);
+            }
             if (turn.compact && item.kind === "compaction" && item.status !== "inProgress") {
               yield* finish(
                 turn,
@@ -2224,10 +2232,15 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
               turnInput.runtimePolicy.workspace?.extraRoots ?? [],
               (root) => museCanonicalPath(root).pipe(Effect.flatMap(museWorkspaceRoot)),
             );
-            const notes = appNotes.take(
-              nativeSessionId ?? turnInput.providerThread.id,
-              turnInput.appContext,
-            );
+            const notesKey = nativeSessionId ?? turnInput.providerThread.id;
+            const notes = appNotes.take(notesKey, turnInput.appContext);
+            const mcpSession = yield* mcpSessions.read(turnInput.threadId);
+            const device = hasDeviceAccess(mcpSession?.capabilities);
+            const delivered = orchestrationDelivered.get(notesKey);
+            const orchestration =
+              mcpSession !== undefined && (delivered === undefined || (device && !delivered))
+                ? onicodeOrchestrationInstructions(device).trim()
+                : undefined;
             const result = yield* request(
               "turn/start",
               {
@@ -2241,6 +2254,9 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
                       runtimePolicy: turnInput.runtimePolicy,
                     }),
                   },
+                  ...(orchestration === undefined
+                    ? []
+                    : [{ type: "text" as const, text: orchestration }]),
                   ...(notes.prefix.length === 0
                     ? []
                     : [{ type: "text" as const, text: notes.prefix }]),
@@ -2256,6 +2272,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
               nativeId,
             ).pipe(Effect.flatMap((value) => decode(MuseTurnStartResult, value)));
             notes.commit();
+            if (orchestration !== undefined) orchestrationDelivered.set(notesKey, device);
             if (result.turnId !== nativeId) {
               yield* eventPermit.withPermits(1)(
                 failHost(new Error("Muse admitted an unowned turn")),

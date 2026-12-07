@@ -7,7 +7,6 @@ import {
   builders,
   EXPECT_INPUTS,
   LOCATOR_ACTION_INPUTS,
-  LOCATOR_BUILDERS,
   LOCATOR_READ_INPUTS,
   locatorHandles,
   Opt,
@@ -108,7 +107,11 @@ const LongPressArgs = Schema.Union([
 
 /** The `device.command` table (spec-ui §3.4): an explicit list, never `client.command[name]`. */
 export const DEVICE_COMMANDS = {
-  apps: { access: "read", input: rootInput(Schema.Tuple([Opt(AppsArgs), Opt(On)])) },
+  // A script passing only `on` sends `null` first: JSON has no `undefined` in an array.
+  apps: {
+    access: "read",
+    input: rootInput(Schema.Tuple([Opt(Schema.NullOr(AppsArgs)), Opt(On)])),
+  },
   appState: { access: "read", input: noArgs },
   clipboardRead: { access: "read", input: noArgs },
   logs: {
@@ -252,7 +255,11 @@ const DEVICE_HANDLES: ReadonlyArray<UiHandleClass> = [
     name: "DeviceScreen",
     methods: [
       { name: "screenshot", kind: "read", op: "device.screen.screenshot" },
-      ...builders(LOCATOR_BUILDERS, "DeviceLocator"),
+      // The builders `Screen` declares; the typings are what a script is written from.
+      ...builders(
+        ["getByRole", "getByText", "getByLabel", "getByPlaceholder", "getByTestId"],
+        "DeviceLocator",
+      ),
     ],
   },
   ...locatorHandles("device", "Device"),

@@ -42,17 +42,31 @@ interface Statement extends Span {
 }
 
 const HOISTED: ReadonlySet<string> = new Set(["ImportDeclaration", "TSImportEqualsDeclaration"]);
-/** Statements that do no work, so a trailing expression before them still returns. */
+/**
+ * Statements that do no work where they stand, so a trailing expression before them still
+ * returns: types, and function declarations, which are hoisted.
+ */
 const INERT: ReadonlySet<string> = new Set([
   "EmptyStatement",
   "TSTypeAliasDeclaration",
   "TSInterfaceDeclaration",
+  "FunctionDeclaration",
+  "TSDeclareFunction",
 ]);
 const DROPPED_EXPORTS: ReadonlySet<string> = new Set([
   "ExportAllDeclaration",
   "TSExportAssignment",
   "TSNamespaceExportDeclaration",
 ]);
+/** So `main()` followed by `async function main() {}` or `export {}` still returns main's promise. */
+const isInert = (statement: Statement) => {
+  const { type } = statement;
+  if (INERT.has(type) || HOISTED.has(type) || DROPPED_EXPORTS.has(type)) return true;
+  if (type !== "ExportNamedDeclaration" && type !== "ExportDefaultDeclaration") return false;
+  const declaration = statement.declaration;
+  if (declaration == null) return type === "ExportNamedDeclaration";
+  return INERT.has(declaration.type);
+};
 
 const newlines = (text: string) => text.split("\n").length - 1;
 const blank = (text: string) => text.replace(/[^\n]/g, " ");
@@ -114,7 +128,7 @@ export const scriptEntry = (source: string): ScriptEntry | OniError => {
 
   const body = program.body;
   let last = body.length - 1;
-  while (last >= 0 && (INERT.has(body[last]!.type) || HOISTED.has(body[last]!.type))) last -= 1;
+  while (last >= 0 && isInert(body[last]!)) last -= 1;
 
   body.forEach((statement, index) => {
     if (HOISTED.has(statement.type)) {
@@ -179,7 +193,8 @@ export const scriptEntry = (source: string): ScriptEntry | OniError => {
         if (trailing && !declaration.type.endsWith("Declaration")) {
           replace(statement, `return (${inner});`);
         } else {
-          replace(statement, `(${inner});`);
+          // A leading `;`: a previous line without one would call this as a function.
+          replace(statement, `;(${inner});`);
         }
         return;
       }

@@ -354,6 +354,12 @@ describe("deviceRuns", () => {
     expect(Exit.isSuccess(decode({ args: [{ action: "doctor" }] }))).toBe(true);
   });
 
+  it("apps takes a null first argument, which a script skipping it to pass `on` sends", () => {
+    const apps = DEVICE_SURFACE.ops.find((op) => op.op === "device.command.apps")!;
+    const decode = Schema.decodeUnknownExit(apps.inputSchema as Schema.Codec<unknown>);
+    expect(Exit.isSuccess(decode({ args: [null, { deviceId: "sim-1" }] }))).toBe(true);
+  });
+
   it.effect.each([
     ["only a url", { url: "onicode-dev://settings" }, ["onicode-dev://settings"]],
     [

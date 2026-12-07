@@ -176,7 +176,34 @@ it.layer(layer, { excludeTestServices: true })("CodeModeRunner with real Bun", (
       // A log the result shows whole, or an empty one, leaves no file behind.
       assert.isFalse(yield* fs.exists(returned.log.path));
       assert.isFalse(yield* fs.exists(printed.log.path));
+      assert.isUndefined(returned.cut);
+      // Work still holding the process when the top level settles is ended, and says so.
+      const held = yield* run('setInterval(() => {}, 1_000);\n"ok"');
+      assert.deepEqual([held.value, held.cut], ["ok", true]);
     }),
+  );
+
+  it.effect(
+    "a call's arguments or a return value past the message cap is refused in the script",
+    () =>
+      Effect.gen(function* () {
+        const error = yield* failure(
+          run(
+            `
+          const big = "x".repeat(13 * 1024 * 1024);
+          let code;
+          try { await mcp.t.echo({ big }); } catch (e) { code = e.code; }
+          console.log("call:", code);
+          return big;
+          `,
+          ),
+        );
+        assert.include(error, { code: "result_too_large", tool: "run_code" });
+        assert.include(
+          String((error.data.log as { readonly text: string }).text),
+          "call: result_too_large",
+        );
+      }),
   );
 
   it.effect("runs in the checkout, importing its own files", () =>
@@ -360,11 +387,13 @@ it.layer(layer, { excludeTestServices: true })("CodeModeRunner with real Bun", (
   it.effect("a script that returned is answered though its process will not die", () =>
     Effect.gen(function* () {
       // On Windows taskkill can fail; here a Windows host whose taskkill is missing stands in.
+      // The deadline falls while the runner waits out the process: the returned value stands.
       const outcome = yield* run(
         `
         setTimeout(() => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 8_000), 200);
         "held"
         `,
+        { endAt: 1_500 },
       ).pipe(Effect.provideService(HostProcess.Platform, "win32"));
       assert.strictEqual(outcome.value, "held");
       // Answered before the process exited: the exit is unknown. A real Windows taskkill works,

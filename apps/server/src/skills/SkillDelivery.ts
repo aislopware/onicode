@@ -94,8 +94,8 @@ export interface ClaudeSkillDelivery {
   readonly directory: string;
   /** Delivered names, so dispatch and the composer treat them as Claude's own. */
   readonly names: ReadonlyArray<string>;
-  /** Write and Edit denied on the view and the store. */
-  readonly deny: ReadonlyArray<string>;
+  /** The view and the store, which Claude's own tools must not write. */
+  readonly readOnly: ReadonlyArray<string>;
 }
 
 export interface AntigravitySkillDelivery {
@@ -234,7 +234,7 @@ const make = Effect.gen(function* () {
     return {
       directory,
       names: skills.map((skill) => skill.name),
-      deny: [directory, paths.root].flatMap((root) => [`Edit(${root}/**)`, `Write(${root}/**)`]),
+      readOnly: [directory, paths.root],
     } satisfies ClaudeSkillDelivery;
   });
 

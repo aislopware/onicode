@@ -20,8 +20,8 @@ import { useAtomValue } from "@effect/atom-react";
 import type { MenuAction } from "@react-native-menu/menu";
 import type { StaticScreenProps } from "@react-navigation/native";
 import { T, useGT, useMessages } from "gt-react-native";
-import { useState } from "react";
-import { View } from "react-native";
+import { useRef, useState } from "react";
+import { type ScrollViewInstance, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
@@ -53,9 +53,11 @@ export function SettingsEnvironmentSkillsRouteScreen({
   const { presentation } = useEnvironmentPresentation(route.params.environmentId);
   const connected = presentation?.connection.phase === "connected";
   const supported = presentation?.serverConfig?.environment.capabilities.skills === true;
+  const scrollRef = useRef<ScrollViewInstance>(null);
   return (
     <SettingsScreen title={gt`Skills`}>
       <ScreenScrollView
+        ref={scrollRef}
         contentInsetAdjustmentBehavior="automatic"
         className="flex-1"
         contentContainerClassName="gap-6 px-5 pt-4"
@@ -75,6 +77,7 @@ export function SettingsEnvironmentSkillsRouteScreen({
             key={`${route.params.environmentId}:${route.params.projectId ?? ""}`}
             environmentId={route.params.environmentId}
             projectId={route.params.projectId}
+            onReveal={() => scrollRef.current?.scrollTo({ y: 0, animated: true })}
           />
         )}
       </ScreenScrollView>
@@ -99,15 +102,22 @@ type Detail =
 function Skills({
   environmentId,
   projectId,
+  onReveal,
 }: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId | undefined;
+  /** Brings the top of the page, where a skill's file or update opens, into view. */
+  readonly onReveal: () => void;
 }) {
   const gt = useGT();
   const scope = projectId === undefined ? {} : { projectId };
   const query = useEnvironmentQuery(serverEnvironment.skillsLive({ environmentId, input: scope }));
   const canWrite = useAtomValue(serverEnvironment.skillsInstall.permissionAtom(environmentId));
   const [detail, setDetail] = useState<Detail | null>(null);
+  const showDetail = (next: Detail) => {
+    setDetail(next);
+    onReveal();
+  };
   return (
     <>
       {detail?.kind === "view" ? (
@@ -128,9 +138,21 @@ function Skills({
         }
       >
         {query.data === null ? (
-          <Text className="px-4 py-3 text-sm text-foreground-muted">
-            {query.error ?? gt`Loading skills…`}
-          </Text>
+          query.error === null ? (
+            <Text className="px-4 py-3 text-sm text-foreground-muted">{gt`Loading skills…`}</Text>
+          ) : (
+            <View className="gap-3 px-4 py-3">
+              <Text accessibilityRole="alert" className="text-sm text-danger-foreground">
+                {query.error}
+              </Text>
+              <Button
+                label={gt`Try again`}
+                tone="secondary"
+                size="compact"
+                onPress={query.refresh}
+              />
+            </View>
+          )
         ) : query.data.skills.length === 0 ? (
           <Text className="px-4 py-3 text-sm text-foreground-muted">
             <T>No skills yet. Add one below.</T>
@@ -143,7 +165,7 @@ function Skills({
               projectId={projectId}
               row={row}
               canWrite={canWrite}
-              onDetail={setDetail}
+              onDetail={showDetail}
             />
           ))
         )}
@@ -336,6 +358,11 @@ function SkillFileSection({
       <Text selectable className="px-4 py-3 font-mono text-xs text-foreground">
         {file.text}
       </Text>
+      {file.files.length > 0 ? (
+        <Text selectable textRole="footnote" className="px-4 pb-3 text-foreground-muted">
+          {gt`Other files: ${{ files: file.files.join(", ") }}`}
+        </Text>
+      ) : null}
       <View className="px-4 pb-3">
         <Button label={gt`Close`} tone="secondary" size="compact" onPress={onClose} />
       </View>
@@ -379,7 +406,11 @@ function SkillUpdateSection({
                 ? gt`Removed: ${{ file: file.path }}`
                 : gt`Changed: ${{ file: file.path }}`}
           </Text>
-          {file.diff === undefined ? null : (
+          {file.diff === undefined ? (
+            <Text textRole="footnote" className="text-foreground-muted">
+              {file.binary ? gt`Binary file` : gt`Too large to show`}
+            </Text>
+          ) : (
             <Text selectable className="font-mono text-xs text-foreground-muted">
               {file.diff}
             </Text>
@@ -587,6 +618,14 @@ function AddSkill({ environmentId }: { readonly environmentId: EnvironmentId }) 
             editable={!pending}
           />
         </LabeledConnectionField>
+        <Button
+          label={gt`Search`}
+          tone="secondary"
+          fullWidth
+          loading={pending}
+          disabled={query.trim().length === 0}
+          onPress={() => void find()}
+        />
         {hits === null ? null : hits.length === 0 ? (
           <Text className="text-sm text-foreground-muted">
             <T>No skills match.</T>

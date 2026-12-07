@@ -95,6 +95,13 @@ const absoluteRulePath = (path: string) => {
   return `/${posix.replace(/\/+$/, "")}`;
 };
 
+/**
+ * Write-denying rules for directories. Claude checks Write and NotebookEdit against `Edit(path)`
+ * rules and matches no path in a `Write(...)` or `NotebookEdit(...)` rule.
+ */
+export const claudeEditDenyRules = (paths: ReadonlyArray<string>) =>
+  [...new Set(paths.map(absoluteRulePath))].map((path) => `Edit(${path}/**)`);
+
 type ClaudeCodeModeDirs = Pick<CodeModeThreadDirs, "docs" | "spills" | "media" | "mcpDocs">;
 
 /** The thread's code-mode directories Claude's own tools read: `additionalDirectories`. */
@@ -114,15 +121,7 @@ export const claudeCodeModeDirectoryRules = (
   realPaths: ReadonlyArray<string>,
 ) => {
   const directories = claudeCodeModeDirectories(dirs);
-  const paths = [...new Set([...directories, ...realPaths].map(absoluteRulePath))];
-  return {
-    directories,
-    deny: paths.flatMap((path) => [
-      `Write(${path}/**)`,
-      `Edit(${path}/**)`,
-      `NotebookEdit(${path}/**)`,
-    ]),
-  };
+  return { directories, deny: claudeEditDenyRules([...directories, ...realPaths]) };
 };
 
 const restatedPaths = (dirs: ClaudeCodeModeDirs) =>

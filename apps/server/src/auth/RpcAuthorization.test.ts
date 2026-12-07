@@ -26,6 +26,8 @@ import {
   WS_METHODS,
   WsRpcGroup,
   CLIENT_GUARDED_RPC_SCOPES,
+  hubCardRequestId,
+  RuntimeRequestId,
 } from "@onicode/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -998,78 +1000,109 @@ it.effect("denies manual cleanup before the handler without settings permission"
   }),
 );
 
-it.effect("requires provider management to send /logout through chat", () =>
-  Effect.gen(function* () {
-    const group = WsRpcGroup.omit(
-      ...[...WsRpcGroup.requests.keys()].filter(
-        (
-          tag,
-        ): tag is Exclude<
-          keyof typeof RPC_REQUIRED_SCOPES,
-          typeof ORCHESTRATION_V2_WS_METHODS.dispatchCommand
-        > => tag !== ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
-      ),
-    );
-    const handled: string[] = [];
-    const handler = group.toLayerHandler(ORCHESTRATION_V2_WS_METHODS.dispatchCommand, (command) =>
-      Effect.sync(() => {
-        handled.push(command.commandId);
-        return { sequence: 1 };
-      }),
-    );
-    const message = (commandId: string, text: string) => ({
-      type: "message.dispatch" as const,
-      createdBy: "user" as const,
-      creationSource: "web" as const,
-      commandId: CommandId.make(commandId),
-      threadId: ThreadId.make("thread"),
-      messageId: MessageId.make(commandId),
-      text,
-      attachments: [],
-      dispatchMode: { type: "start_immediately" as const },
-    });
-    const edit = (commandId: string) => ({
-      type: "queued-run.edit" as const,
-      commandId: CommandId.make(commandId),
-      threadId: ThreadId.make("thread"),
-      runId: RunId.make("run"),
-      text: "/logout",
-    });
-    // With an attachment, `/logout` reaches the provider as a prompt, not a sign-out.
-    const attachments = [
-      { type: "image" as const, id: "shot", name: "shot.png", mimeType: "image/png", sizeBytes: 1 },
-    ];
-    const operator = yield* RpcTest.makeClient(group).pipe(
-      Effect.provide(Layer.merge(handler, RpcAuthorization.layer([AuthOrchestrationOperateScope]))),
-    );
-    const dispatch = operator[ORCHESTRATION_V2_WS_METHODS.dispatchCommand];
-    yield* dispatch(message("hello", "hello"));
-    yield* dispatch({ ...message("attached", "/logout"), attachments });
-    yield* dispatch({ ...edit("attached-edit"), attachments });
-    // This edit keeps the queued attachments; message intake decides it.
-    yield* dispatch(edit("kept-attachments-edit"));
-    for (const command of [message("logout", " /LOGOUT "), { ...edit("edit"), attachments: [] }]) {
-      expect(yield* dispatch(command).pipe(Effect.flip)).toMatchObject({
-        requiredPermission: AuthProvidersManageScope,
-      });
-    }
-    const manager = yield* RpcTest.makeClient(group).pipe(
-      Effect.provide(
-        Layer.merge(
-          handler,
-          RpcAuthorization.layer([AuthOrchestrationOperateScope, AuthProvidersManageScope]),
+it.effect(
+  "requires provider management to send /logout or approve an instructions or plugin card",
+  () =>
+    Effect.gen(function* () {
+      const group = WsRpcGroup.omit(
+        ...[...WsRpcGroup.requests.keys()].filter(
+          (
+            tag,
+          ): tag is Exclude<
+            keyof typeof RPC_REQUIRED_SCOPES,
+            typeof ORCHESTRATION_V2_WS_METHODS.dispatchCommand
+          > => tag !== ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
         ),
-      ),
-    );
-    yield* manager[ORCHESTRATION_V2_WS_METHODS.dispatchCommand](message("manager", "/logout"));
-    expect(handled).toEqual([
-      "hello",
-      "attached",
-      "attached-edit",
-      "kept-attachments-edit",
-      "manager",
-    ]);
-  }).pipe(Effect.scoped),
+      );
+      const handled: string[] = [];
+      const handler = group.toLayerHandler(ORCHESTRATION_V2_WS_METHODS.dispatchCommand, (command) =>
+        Effect.sync(() => {
+          handled.push(command.commandId);
+          return { sequence: 1 };
+        }),
+      );
+      const message = (commandId: string, text: string) => ({
+        type: "message.dispatch" as const,
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+        commandId: CommandId.make(commandId),
+        threadId: ThreadId.make("thread"),
+        messageId: MessageId.make(commandId),
+        text,
+        attachments: [],
+        dispatchMode: { type: "start_immediately" as const },
+      });
+      const edit = (commandId: string) => ({
+        type: "queued-run.edit" as const,
+        commandId: CommandId.make(commandId),
+        threadId: ThreadId.make("thread"),
+        runId: RunId.make("run"),
+        text: "/logout",
+      });
+      // With an attachment, `/logout` reaches the provider as a prompt, not a sign-out.
+      const attachments = [
+        {
+          type: "image" as const,
+          id: "shot",
+          name: "shot.png",
+          mimeType: "image/png",
+          sizeBytes: 1,
+        },
+      ];
+      const operator = yield* RpcTest.makeClient(group).pipe(
+        Effect.provide(
+          Layer.merge(handler, RpcAuthorization.layer([AuthOrchestrationOperateScope])),
+        ),
+      );
+      const dispatch = operator[ORCHESTRATION_V2_WS_METHODS.dispatchCommand];
+      yield* dispatch(message("hello", "hello"));
+      yield* dispatch({ ...message("attached", "/logout"), attachments });
+      yield* dispatch({ ...edit("attached-edit"), attachments });
+      // This edit keeps the queued attachments; message intake decides it.
+      yield* dispatch(edit("kept-attachments-edit"));
+      // Approving a card writes instructions or installs a plugin; declining one changes nothing.
+      const respond = (commandId: string, key: string, decision: "accept" | "decline") => ({
+        type: "runtime-request.respond" as const,
+        commandId: CommandId.make(commandId),
+        threadId: ThreadId.make("thread"),
+        requestId: RuntimeRequestId.make(hubCardRequestId(key)),
+        decision,
+      });
+      yield* dispatch(respond("decline-plugin", "plugin:staging-1", "decline"));
+      yield* dispatch(respond("accept-other", "other:card", "accept"));
+      for (const command of [
+        message("logout", " /LOGOUT "),
+        { ...edit("edit"), attachments: [] },
+        respond("accept-plugin", "plugin:staging-1", "accept"),
+        respond("accept-instructions", "instructions:proposal-1", "accept"),
+      ]) {
+        expect(yield* dispatch(command).pipe(Effect.flip)).toMatchObject({
+          requiredPermission: AuthProvidersManageScope,
+        });
+      }
+      const manager = yield* RpcTest.makeClient(group).pipe(
+        Effect.provide(
+          Layer.merge(
+            handler,
+            RpcAuthorization.layer([AuthOrchestrationOperateScope, AuthProvidersManageScope]),
+          ),
+        ),
+      );
+      yield* manager[ORCHESTRATION_V2_WS_METHODS.dispatchCommand](message("manager", "/logout"));
+      yield* manager[ORCHESTRATION_V2_WS_METHODS.dispatchCommand](
+        respond("manager-plugin", "plugin:staging-1", "accept"),
+      );
+      expect(handled).toEqual([
+        "hello",
+        "attached",
+        "attached-edit",
+        "kept-attachments-edit",
+        "decline-plugin",
+        "accept-other",
+        "manager",
+        "manager-plugin",
+      ]);
+    }).pipe(Effect.scoped),
 );
 
 it.effect("requires provider management to sign an MCP server in or out through /mcp", () =>

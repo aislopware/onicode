@@ -450,6 +450,11 @@ interface PiPromptSend {
   readonly kind: "turn_start" | "steer";
   readonly record: PiRpcRecord;
   readonly messageId?: MessageId;
+  /** Taken when the prompt goes out, so one held through a compaction carries them again. */
+  readonly notes?: {
+    readonly key: string;
+    readonly appContext: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
+  };
 }
 
 interface PiThreadState {
@@ -733,7 +738,19 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           return;
         }
         const id = `oni-prompt-${nextPromptId++}`;
-        yield* connection.send({ ...prompt.record, id });
+        const notes =
+          prompt.notes === undefined
+            ? undefined
+            : appNotes.take(prompt.notes.key, prompt.notes.appContext);
+        const message = prompt.record["message"];
+        yield* connection.send({
+          ...prompt.record,
+          ...(notes === undefined || typeof message !== "string"
+            ? {}
+            : { message: `${notes.prefix}${message}` }),
+          id,
+        });
+        notes?.commit();
         pendingPromptResponsesDrained ??= yield* Deferred.make<
           void,
           ProviderAdapter.ProviderAdapterProtocolError
@@ -2514,7 +2531,6 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             const summary = recordString(result, "summary");
             const beforeTokenCount = nonNegativeInteger(result, "tokensBefore");
             const afterTokenCount = nonNegativeInteger(result, "estimatedTokensAfter");
-            if (threadState !== null) appNotes.forget(appNotesKey(threadState));
             yield* emitCompaction(turn, compaction, "completed", {
               ...(summary === undefined ? {} : { summary }),
               ...(beforeTokenCount === undefined ? {} : { beforeTokenCount }),
@@ -2881,6 +2897,14 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               if (event["type"] === "compaction_start") nativeCompacting = true;
               if (event["type"] === "compaction_end") {
                 nativeCompacting = false;
+                // Also out of turn; held prompts below then carry the notes again.
+                if (
+                  event["result"] !== null &&
+                  event["result"] !== undefined &&
+                  threadState !== null
+                ) {
+                  appNotes.forget(appNotesKey(threadState));
+                }
                 // Send before the handler can probe settlement, so Pi sees the
                 // prompt first. Prompts whose turn ended or is stopping are dropped.
                 rejectedHeldCount = 0;
@@ -3665,21 +3689,22 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                     kind: "turn_start",
                   });
                 } else if (payload !== null) {
-                  // Notes ahead of a leading slash command would stop Pi expanding it.
-                  const notes = activeTurn.promptMayBeCommandOnly
-                    ? undefined
-                    : appNotes.take(appNotesKey(state), turnInput.appContext);
                   yield* sendPrompt({
                     providerTurnId: providerTurn.id,
                     kind: "turn_start",
                     record: {
                       type: "prompt",
-                      message: `${notes?.prefix ?? ""}${payload.message}`,
+                      message: payload.message,
                       streamingBehavior: "steer",
                       ...(payload.images.length === 0 ? {} : { images: payload.images }),
                     },
+                    // Notes ahead of a leading slash command would stop Pi expanding it.
+                    ...(activeTurn.promptMayBeCommandOnly
+                      ? {}
+                      : {
+                          notes: { key: appNotesKey(state), appContext: turnInput.appContext },
+                        }),
                   });
-                  notes?.commit();
                 }
                 yield* emit({
                   type: "provider_turn.updated",

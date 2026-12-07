@@ -34,7 +34,7 @@ export const EXEC_RECORDED_CALLS = 10_000;
 export const EXEC_RECORDED_RESULTS_BYTES = 32 * 1024 * 1024;
 /** Compressed result blobs one thread keeps; the oldest are dropped past it. */
 const THREAD_BLOB_BYTES = 256 * 1024 * 1024;
-/** Rows per INSERT, under SQLite's bound-variable limit. */
+/** Rows per INSERT and values per IN list, under SQLite's bound-variable limit. */
 const INSERT_CHUNK_ROWS = 500;
 
 /** One gate call of an exec, as the interpreter saw it. */
@@ -214,12 +214,15 @@ const unlinkUnreferenced = Effect.fn("CodeModeStateStore.unlinkUnreferenced")(fu
   const fs = yield* FileSystem.FileSystem;
   const blobs = yield* blobFiles;
   const unique = [...new Set(shas)];
-  const referenced = new Set(
-    (yield* sql<{ readonly sha: string }>`
+  // In chunks: a thread can hold more blobs than SQLite binds in one statement.
+  const referenced = new Set<string>();
+  for (const chunk of Arr.chunksOf(unique, INSERT_CHUNK_ROWS)) {
+    const rows = yield* sql<{ readonly sha: string }>`
       SELECT DISTINCT result_blob_sha256 AS sha FROM code_mode_calls
-      WHERE result_blob_sha256 IN ${sql.in(unique)}
-    `).map((row) => row.sha),
-  );
+      WHERE result_blob_sha256 IN ${sql.in(chunk)}
+    `;
+    for (const row of rows) referenced.add(row.sha);
+  }
   for (const sha of unique) {
     if (!referenced.has(sha)) yield* fs.remove(blobs.fileOf(sha), { force: true });
   }
@@ -538,16 +541,19 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
         (unsaved) => Deferred.await(unsaved.landed),
         { discard: true },
       );
-      const runs = [...runIds];
       yield* Effect.gen(function* () {
-        const shas = (yield* sql<{ readonly sha: string }>`
-          SELECT DISTINCT result_blob_sha256 AS sha FROM code_mode_calls
-          WHERE thread_id = ${threadId} AND run_id IN ${sql.in(runs)}
-            AND result_blob_sha256 IS NOT NULL
-        `).map((row) => row.sha);
-        yield* sql`
-          DELETE FROM code_mode_calls WHERE thread_id = ${threadId} AND run_id IN ${sql.in(runs)}
-        `;
+        const shas: Array<string> = [];
+        for (const runs of Arr.chunksOf([...runIds], INSERT_CHUNK_ROWS)) {
+          const rows = yield* sql<{ readonly sha: string }>`
+            SELECT DISTINCT result_blob_sha256 AS sha FROM code_mode_calls
+            WHERE thread_id = ${threadId} AND run_id IN ${sql.in(runs)}
+              AND result_blob_sha256 IS NOT NULL
+          `;
+          for (const row of rows) shas.push(row.sha);
+          yield* sql`
+            DELETE FROM code_mode_calls WHERE thread_id = ${threadId} AND run_id IN ${sql.in(runs)}
+          `;
+        }
         yield* provideServices(unlinkUnreferenced(shas));
       }).pipe(blobGate.withPermits(1));
     },

@@ -10911,7 +10911,6 @@
   "b447d6cc43e835b5": "Activé",
   "30744965b7824336": "Désactivé",
   "bcd686aaf7e5f5ee": "Installés par vos agents",
-  "75c3586f32df6c51": "Onicode copie les plugins installés par Claude Code, Codex, Cursor et Antigravity, et désactive leurs propres copies pour que chaque agent ne charge un plugin qu’une fois. Leurs fichiers restent tels quels.",
   "c7a733f1cb056742": ["Importer ", ["name"]],
   "a2f1549af9666a0f": ["Réessayer ", ["name"]],
   "29aa685875f7469e": "Rechercher à nouveau",
@@ -11048,7 +11047,6 @@
   "0f93db0c5f2c1e27": "Recharger",
   "a37b2009443dec49": "Les agents reçoivent ces instructions au début d’une conversation. Les instructions d’un projet s’ajoutent à celles de tous les projets.",
   "dfed3855773ac92f": "Enregistrer un texte vide supprime ces instructions.",
-  "2620b7ebf2aed41a": "Ces instructions ont été modifiées ailleurs depuis que vous avez commencé. Rechargez pour les voir ; vos modifications ici seront abandonnées.",
   "6ed1f6ebea9e3f63": "Envoyer le message",
   "8470a9e904d9ecd6": [
     ["returnKey"],
@@ -14588,5 +14586,17 @@
   "729aee320c60dae6": "Tout masquer",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Appels d’outils dans la discussion",
-  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours."
+  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours.",
+  "ee819c5cb1514dca": "Supprimé à l’enregistrement.",
+  "6a4c5919eb120287": "Conserver la valeur enregistrée",
+  "03f491b712fb39ed": "Impossible d’annuler l’enregistrement en mémoire",
+  "1c57b40402c94ab6": "Ses fichiers, ses données et ses paramètres enregistrés sont supprimés ici. Grok Build charge toujours la copie installée par Cursor.",
+  "580361b77736b777": "Onicode copie les plugins installés par Claude Code, Codex, Cursor et Antigravity, et désactive leurs propres copies pour que chaque agent ne charge un plugin qu’une fois. Grok Build charge toujours les copies propres à Cursor. Leurs fichiers restent tels quels.",
+  "57d08ec13b7a03de": "Vous l’avez désinstallé ici. Grok Build charge toujours sa propre copie.",
+  "51fae4ceb60ac325": "Un autre plugin portant ce nom est installé. Grok Build charge toujours sa propre copie.",
+  "0a4ece0fe481382c": ["Autres fichiers : ", ["files"]],
+  "284a2d579913a8cd": "Fichier binaire",
+  "2a89977f7a765293": "Trop volumineux pour être affiché",
+  "e65970975555d2f4": "Impossible de lire le .mcp.json du dépôt",
+  "91febac179da4bc9": "Ces instructions ont été modifiées ailleurs depuis que vous avez commencé. Rechargez pour les voir et abandonner vos modifications, ou gardez les vôtres pour les enregistrer par-dessus."
 }

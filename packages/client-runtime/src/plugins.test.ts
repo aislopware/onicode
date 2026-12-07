@@ -1,12 +1,18 @@
-import type { PluginSurfaces, PluginUserConfigField } from "@onicode/contracts";
+import {
+  PluginStagingId,
+  type PluginSurfaces,
+  type PluginUserConfigField,
+} from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  pluginConfigClearable,
   pluginConfigDraft,
   pluginConfigInput,
   pluginConfigMissing,
   pluginDeliveryRows,
   pluginSourceFromInput,
+  pluginStagingHolder,
   pluginSurfaceSummary,
 } from "./plugins.ts";
 
@@ -90,19 +96,63 @@ describe("plugin settings form", () => {
       default: "eu",
     },
     { key: "verbose", title: "Verbose", type: "boolean", sensitive: false, required: false },
+    {
+      key: "flag",
+      title: "Flag",
+      type: "boolean",
+      sensitive: true,
+      required: false,
+      default: false,
+    },
+    {
+      key: "key",
+      title: "Key",
+      type: "string",
+      sensitive: true,
+      required: false,
+      default: "public",
+    },
   ];
 
   it("starts from current values, keeps a stored secret when left empty, and asks for what is missing", () => {
-    const draft = pluginConfigDraft(fields, { token: { stored: true }, verbose: true });
-    expect(draft).toEqual({ token: "", region: "eu", verbose: true });
+    const stored = { token: { stored: true }, flag: { stored: true }, key: { stored: true } };
+    const draft = pluginConfigDraft(fields, { ...stored, verbose: true });
+    expect(draft).toEqual({ token: "", region: "eu", verbose: true, key: "" });
     expect(pluginConfigInput(fields, draft)).toEqual({
       token: { stored: true },
       region: "eu",
       verbose: true,
+      flag: { stored: true },
+      key: { stored: true },
     });
+    expect(pluginConfigInput(fields, { ...draft, flag: true }).flag).toBe(true);
+    expect(pluginConfigInput(fields, draft, ["key"]).key).toBe("");
+    expect(fields.filter((field) => pluginConfigClearable(field, stored))).toEqual([
+      fields[3],
+      fields[4],
+    ]);
     expect(pluginConfigMissing(fields, draft, { token: { stored: true } })).toEqual([]);
     const fresh = pluginConfigDraft(fields);
     expect(pluginConfigMissing(fields, { ...fresh, region: " " })).toEqual(["token", "region"]);
     expect(pluginConfigInput(fields, { ...fresh, token: "abc" }).token).toBe("abc");
+  });
+});
+
+describe("pluginStagingHolder", () => {
+  it("drops a held copy on close, and a copy that lands after the review closed", () => {
+    const dropped: Array<string> = [];
+    const staging = pluginStagingHolder((id) => dropped.push(id));
+    const first = PluginStagingId.make("first");
+    const late = PluginStagingId.make("late");
+    expect(staging.hold(first)).toBe(true);
+    staging.close();
+    expect(dropped).toEqual(["first"]);
+    expect(staging.hold(late)).toBe(false);
+    expect(dropped).toEqual(["first", "late"]);
+    staging.open();
+    expect(staging.hold(first)).toBe(true);
+    staging.release();
+    staging.close();
+    expect(dropped).toEqual(["first", "late"]);
   });
 });

@@ -53,6 +53,7 @@ const READ = "return await oni.threads.read({});";
 const PUSH = `return await oni.pullRequests.create({ title: "t", body: "b" });`;
 const ENV = "return process.env;";
 const COMPILE_ERROR = "return (;";
+const NO_RUNTIME = 'return "no Bun";';
 /** Reads once, then waits on the second read until stopped. */
 const READ_TWICE = "await oni.threads.read({});\nreturn await oni.threads.read({});";
 
@@ -64,6 +65,13 @@ const SCRIPTS: Readonly<Record<string, TestScript>> = {
     Effect.fail(
       oniError("invalid_arguments", "Unexpected token ';'.", {
         reason: "compile_error",
+        tool: "run_code",
+      }),
+    ),
+  [NO_RUNTIME]: () =>
+    Effect.fail(
+      oniError("unavailable", "Code mode's Bun runtime could not start.", {
+        reason: "runtime_unavailable",
         tool: "run_code",
       }),
     ),
@@ -97,6 +105,10 @@ interface Setup {
   readonly activeRun?: boolean;
   /** The run ends right after the entry read it, before the exec launches. */
   readonly stopAfterEntry?: boolean;
+  /** A Stop reached the run, which stays active until the provider confirms. */
+  readonly stopRequested?: boolean;
+  /** The run settled while a background subagent of the thread's provider works on. */
+  readonly backgroundSubagent?: boolean;
   /** The memory notes each exec saved. */
   readonly memoryWrites?: ReadonlyArray<MemoryWriteRef>;
   readonly read?: Effect.Effect<unknown>;
@@ -160,13 +172,28 @@ const setup = (options: Setup = {}) => {
         Effect.sync(() => {
           shellReads += 1;
           const active =
-            (options.activeRun ?? true) && !(options.stopAfterEntry === true && shellReads > 1);
+            (options.activeRun ?? true) &&
+            options.backgroundSubagent !== true &&
+            !(options.stopAfterEntry === true && shellReads > 1);
           return {
             activeRunId: active ? RunId.make("run-1") : null,
+            latestRunId: RunId.make("run-1"),
             archivedAt: null,
             deletedAt: null,
+            providerInstanceId: ProviderInstanceId.make("claude"),
+            pendingBackgroundTasks:
+              options.backgroundSubagent === true
+                ? [
+                    {
+                      kind: "subagent",
+                      taskId: "task-1",
+                      providerInstanceId: ProviderInstanceId.make("claude"),
+                    },
+                  ]
+                : [],
           } as never;
         }),
+      hasRunInterruptRequest: () => Effect.succeed(options.stopRequested === true),
       getThread: () => Effect.succeed({ modelSelection: {} } as never),
       getThreadRecords: () => Effect.succeed({ runs: [], messages: [] } as never),
     }),
@@ -571,19 +598,67 @@ describe("CodeModeService.run", () => {
         assert.deepEqual([reply.detached, reply.awaitingApproval], [true, undefined]);
         assert.strictEqual(reply.text?.split("\n")[0], `[running · ${reply.execId} · detached]`);
       }).pipe(Effect.provide(approved.layer));
+
+      // Launched in the background, it answers at once, its card still open.
+      const pending = yield* Deferred.make<"accept" | "decline">();
+      const background = setup({
+        driver: "codex",
+        runtimeMode: "approval-required",
+        scriptAnswer: pending,
+      });
+      yield* Effect.gen(function* () {
+        const reply = yield* run(PUSH, scope, true);
+        assert.deepEqual([reply.status, reply.awaitingApproval], ["running", true]);
+        assert.strictEqual(
+          reply.text?.split("\n")[0],
+          `[running · ${reply.execId} · background · waiting on approval]`,
+        );
+        yield* Deferred.succeed(pending, "accept");
+        assert.strictEqual((yield* Deferred.await(background.ended)).status, "completed");
+      }).pipe(Effect.provide(background.layer));
     }),
   );
 
-  it.effect("a Stop while the script is prepared launches nothing", () => {
-    const { layer, execRecords } = setup({ stopAfterEntry: true });
+  it.effect("a Stop while the script is prepared launches nothing", () =>
+    Effect.gen(function* () {
+      // The run ended, or a Stop reached it and the provider has yet to confirm.
+      for (const background of [true, false]) {
+        for (const options of [{ stopAfterEntry: true }, { stopRequested: true }]) {
+          const { layer, execRecords } = setup(options);
+          yield* Effect.gen(function* () {
+            const envelope = yield* run(READ, scopeWith(), background || undefined);
+            assert.strictEqual(errorOf(envelope)?.reason, "stopped", JSON.stringify(options));
+            assert.isFalse(
+              yield* HubExecControl.HubExecControl.use((hub) => hub.hasActiveExec(testThreadId)),
+            );
+            assert.deepEqual(execRecords, []);
+          }).pipe(Effect.provide(layer));
+        }
+      }
+    }),
+  );
+
+  it.effect("a background subagent past its turn runs scripts in the foreground only", () => {
+    const { layer } = setup({ backgroundSubagent: true });
     return Effect.gen(function* () {
-      const envelope = yield* run(READ, scopeWith(), true);
-      assert.strictEqual(errorOf(envelope)?.reason, "stopped");
-      assert.isFalse(
-        yield* HubExecControl.HubExecControl.use((hub) => hub.hasActiveExec(testThreadId)),
-      );
-      assert.deepEqual(execRecords, []);
+      const envelope = yield* run(READ);
+      assert.isTrue(envelope.ok, envelope.text);
+      const refused = errorOf(yield* run(READ, scopeWith(), true));
+      assert.deepEqual([refused?.code, refused?.reason], ["unavailable", undefined]);
     }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("no Bun to run the script is Onicode's failure, not the script's", () => {
+    const { layer } = setup();
+    const metrics = metricSink();
+    return Effect.gen(function* () {
+      const error = errorOf(yield* run(NO_RUNTIME));
+      assert.strictEqual(error?.reason, "runtime_unavailable");
+      assert.deepStrictEqual(
+        metrics.named("code_mode.run").map((metric) => (metric as { outcome: string }).outcome),
+        ["failed"],
+      );
+    }).pipe(Effect.provide(layer), metrics.provide);
   });
 
   it.effect("Stop ends the exec with stopped and the calls it made in the journal", () => {

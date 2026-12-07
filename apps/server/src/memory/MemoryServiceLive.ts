@@ -40,6 +40,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Semaphore from "effect/Semaphore";
 
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as ScheduledTasks from "../scheduledTasks/ScheduledTaskService.ts";
@@ -267,6 +268,18 @@ export const make = Effect.gen(function* () {
   const claudeDirs = new Map<string, string | undefined>();
   // Native memory directories by the modification time they were last imported at.
   const importedAt = new Map<string, number>();
+  const scopeLocks = new Map<MemoryScopeId, Semaphore.Semaphore>();
+  /** One check-then-write per scope at a time; the store's own lock covers a single file change. */
+  const serialized =
+    (scope: MemoryScopeId) =>
+    <A, E, R>(effect: Effect.Effect<A, E, R>) => {
+      let lock = scopeLocks.get(scope);
+      if (lock === undefined) {
+        lock = Semaphore.makeUnsafe(1);
+        scopeLocks.set(scope, lock);
+      }
+      return lock.withPermits(1)(effect);
+    };
 
   const now = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 
@@ -311,74 +324,82 @@ export const make = Effect.gen(function* () {
       Effect.map((info) => Option.getOrUndefined(info.mtime)?.getTime() ?? 0),
       Effect.orElseSucceed(() => undefined),
     );
-    if (mtime === undefined || importedAt.get(`${scope}\n${dir}`) === mtime) return;
-    const candidates = yield* readNotes();
-    const live = yield* store.notes(scope).pipe(Effect.orElseSucceed(() => []));
-    // Deleted and purged names too: an import never brings back what the user removed.
-    const known = new Set(
-      yield* store.knownNames(scope).pipe(Effect.orElseSucceed(() => new Set<string>())),
-    );
-    let count = live.length;
-    let imported = 0;
-    let failed = 0;
-    const at = yield* now;
-    for (const note of candidates) {
-      if (known.has(note.name) || count >= MEMORY_NOTES_PER_SCOPE_MAX) continue;
-      const screened = screenNoteText({
-        title: note.title,
-        description: note.description.length > 0 ? note.description : note.title,
-        body: note.body,
-      });
-      if (typeof screened === "string") {
-        yield* Effect.logWarning("memory import skipped a note", {
-          source,
-          name: note.name,
-          reason: screened,
-        });
-        continue;
-      }
-      const written = yield* store
-        .write(
-          scope,
-          { ...note, ...screened, createdAt: note.createdAt ?? at, updatedAt: at },
-          "import",
-        )
-        .pipe(
-          Effect.as(true),
-          Effect.catch((error) =>
-            Effect.logError("MemoryStoreError: memory import failed", { error }).pipe(
-              Effect.as(false),
-            ),
-          ),
+    const key = `${scope}\n${dir}`;
+    if (mtime === undefined || importedAt.get(key) === mtime) return;
+    yield* serialized(scope)(
+      Effect.gen(function* () {
+        // A turn and Settings can both start the same import; the second finds it done.
+        if (importedAt.get(key) === mtime) return;
+        const candidates = yield* readNotes();
+        const live = yield* store.notes(scope).pipe(Effect.orElseSucceed(() => []));
+        // Deleted and purged names too: an import never brings back what the user removed.
+        const known = new Set(
+          yield* store.knownNames(scope).pipe(Effect.orElseSucceed(() => new Set<string>())),
         );
-      if (!written) {
-        failed += 1;
-        continue;
-      }
-      known.add(note.name);
-      count += 1;
-      imported += 1;
-    }
-    yield* Effect.annotateCurrentSpan({
-      "memory.import.candidates": candidates.length,
-      "memory.import.imported": imported,
-      "memory.import.failed": failed,
-    });
-    if (imported > 0) {
-      yield* FeatureMetrics.count(
-        FeatureMetrics.memoryActions,
-        { action: "import", outcome: "ok", source },
-        imported,
-      );
-    }
-    if (failed > 0) {
-      yield* FeatureMetrics.count(
-        FeatureMetrics.memoryActions,
-        { action: "import", outcome: "failed", source, errorCode: "unavailable" },
-        failed,
-      );
-    }
-    importedAt.set(`${scope}\n${dir}`, mtime);
+        let count = live.length;
+        let imported = 0;
+        let failed = 0;
+        const at = yield* now;
+        for (const note of candidates) {
+          if (known.has(note.name) || count >= MEMORY_NOTES_PER_SCOPE_MAX) continue;
+          const screened = screenNoteText({
+            title: note.title,
+            description: note.description.length > 0 ? note.description : note.title,
+            body: note.body,
+          });
+          if (typeof screened === "string") {
+            yield* Effect.logWarning("memory import skipped a note", {
+              source,
+              name: note.name,
+              reason: screened,
+            });
+            continue;
+          }
+          const written = yield* store
+            .write(
+              scope,
+              { ...note, ...screened, createdAt: note.createdAt ?? at, updatedAt: at },
+              "import",
+            )
+            .pipe(
+              Effect.as(true),
+              Effect.catch((error) =>
+                Effect.logError("MemoryStoreError: memory import failed", { error }).pipe(
+                  Effect.as(false),
+                ),
+              ),
+            );
+          if (!written) {
+            failed += 1;
+            continue;
+          }
+          known.add(note.name);
+          count += 1;
+          imported += 1;
+        }
+        yield* Effect.annotateCurrentSpan({
+          "memory.import.candidates": candidates.length,
+          "memory.import.imported": imported,
+          "memory.import.failed": failed,
+        });
+        if (imported > 0) {
+          yield* FeatureMetrics.count(
+            FeatureMetrics.memoryActions,
+            { action: "import", outcome: "ok", source },
+            imported,
+          );
+        }
+        if (failed > 0) {
+          yield* FeatureMetrics.count(
+            FeatureMetrics.memoryActions,
+            { action: "import", outcome: "failed", source, errorCode: "unavailable" },
+            failed,
+          );
+        }
+        // A note that failed to save is tried again next time.
+        if (failed === 0) importedAt.set(key, mtime);
+      }),
+    );
   });
 
   const codexNotes = Effect.fn("MemoryService.codexNotes")(function* (dir: string) {
@@ -504,39 +525,50 @@ export const make = Effect.gen(function* () {
     return config.consolidation?.[key];
   });
 
-  const checkWriter = Effect.fn("MemoryService.checkWriter")(function* (
+  const countWrite = (turnKey: string, delta: number) => {
+    const count = Math.max((turnWrites.get(turnKey) ?? 0) + delta, 0);
+    turnWrites.delete(turnKey);
+    turnWrites.set(turnKey, count);
+    // Turns end without telling memory; keep the newest few hundred counters.
+    if (turnWrites.size > 512) {
+      const oldest = turnWrites.keys().next().value;
+      if (oldest !== undefined) turnWrites.delete(oldest);
+    }
+  };
+
+  /**
+   * Runs an agent's change under the scope's lock once the agent may write, counting it against
+   * the turn's cap up front so parallel calls from one script cannot pass the cap together.
+   */
+  const agentWrite = <A>(
     agent: MemoryAgent,
     scope: MemoryScopeId,
-  ) {
-    const consolidation = yield* consolidationTaskFor(scope);
-    const refusal = memoryWriteRefusal(agent, consolidation);
-    if (refusal !== undefined) return yield* refused(refusal);
-    if (agent.turnKey === undefined) return;
-    const cap =
-      consolidation !== undefined && agent.scheduledTaskId === consolidation
-        ? CONSOLIDATION_WRITES_PER_TURN
-        : WRITES_PER_TURN;
-    const count = turnWrites.get(agent.turnKey) ?? 0;
-    if (count >= cap) {
-      return yield* new MemoryError({
-        code: "limit",
-        message: `This turn already changed ${cap} notes. Finish the turn; save more in a later one.`,
-      });
-    }
-  });
+    change: Effect.Effect<A, MemoryError>,
+  ) =>
+    serialized(scope)(
+      Effect.gen(function* () {
+        const consolidation = yield* consolidationTaskFor(scope);
+        const refusal = memoryWriteRefusal(agent, consolidation);
+        if (refusal !== undefined) return yield* refused(refusal);
+        const turnKey = agent.turnKey;
+        if (turnKey === undefined) return yield* change;
+        const cap =
+          consolidation !== undefined && agent.scheduledTaskId === consolidation
+            ? CONSOLIDATION_WRITES_PER_TURN
+            : WRITES_PER_TURN;
+        if ((turnWrites.get(turnKey) ?? 0) >= cap) {
+          return yield* new MemoryError({
+            code: "limit",
+            message: `This turn already changed ${cap} notes. Finish the turn; save more in a later one.`,
+          });
+        }
+        countWrite(turnKey, 1);
+        return yield* change.pipe(Effect.onError(() => Effect.sync(() => countWrite(turnKey, -1))));
+      }),
+    );
 
   /** `saved`: a save or update, which the script's transcript row offers to undo. */
   const recordWrite = (agent: MemoryAgent, ref: MemoryWriteRef, saved = true) => {
-    if (agent.turnKey !== undefined) {
-      const count = turnWrites.get(agent.turnKey) ?? 0;
-      turnWrites.delete(agent.turnKey);
-      turnWrites.set(agent.turnKey, count + 1);
-      // Turns end without telling memory; keep the newest few hundred counters.
-      if (turnWrites.size > 512) {
-        const oldest = turnWrites.keys().next().value;
-        if (oldest !== undefined) turnWrites.delete(oldest);
-      }
-    }
     if (agent.execId === undefined || !saved) return;
     const writes = execWrites.get(agent.execId) ?? [];
     writes.push(ref);
@@ -560,48 +592,53 @@ export const make = Effect.gen(function* () {
   const agentSave = Effect.fn("MemoryService.agentSave")(
     function* (agent: MemoryAgent, input: AgentSaveInput) {
       const scope = yield* agentScope(agent, input.scope);
-      yield* checkWriter(agent, scope);
-      const text = yield* screen({
-        title: input.title ?? input.name ?? "",
-        description: input.description,
-        body: input.body,
-      });
-      const name = yield* validName(input.name ?? memoryNameFromText(text.title) ?? "");
-      const notes = yield* store.notes(scope).pipe(Effect.mapError(storeFailure));
-      if (notes.some((note) => note.name === name)) {
-        return yield* new MemoryError({
-          code: "conflict",
-          message: `A note named ${name} exists. Read it, then change it with oni.memory.update, or save under another name.`,
-        });
-      }
-      if (notes.length >= MEMORY_NOTES_PER_SCOPE_MAX) {
-        return yield* new MemoryError({
-          code: "limit",
-          message: `This scope holds ${MEMORY_NOTES_PER_SCOPE_MAX} notes. Merge or delete some before saving more.`,
-        });
-      }
-      const at = yield* now;
-      const result = yield* store
-        .write(
-          scope,
-          {
-            name,
-            type: input.type,
-            ...text,
-            writer: "agent",
-            ...(agent.threadId === undefined ? {} : { originThreadId: agent.threadId }),
-            ...(agent.providerInstanceId === undefined
-              ? {}
-              : { provider: agent.providerInstanceId }),
-            createdAt: at,
-            updatedAt: at,
-          },
-          "save",
-        )
-        .pipe(Effect.mapError(storeFailure));
-      const ref = { scope, name, ...result, updatedAt: at } satisfies MemoryWriteRef;
-      recordWrite(agent, ref);
-      return ref;
+      return yield* agentWrite(
+        agent,
+        scope,
+        Effect.gen(function* () {
+          const text = yield* screen({
+            title: input.title ?? input.name ?? "",
+            description: input.description,
+            body: input.body,
+          });
+          const name = yield* validName(input.name ?? memoryNameFromText(text.title) ?? "");
+          const notes = yield* store.notes(scope).pipe(Effect.mapError(storeFailure));
+          if (notes.some((note) => note.name === name)) {
+            return yield* new MemoryError({
+              code: "conflict",
+              message: `A note named ${name} exists. Read it, then change it with oni.memory.update, or save under another name.`,
+            });
+          }
+          if (notes.length >= MEMORY_NOTES_PER_SCOPE_MAX) {
+            return yield* new MemoryError({
+              code: "limit",
+              message: `This scope holds ${MEMORY_NOTES_PER_SCOPE_MAX} notes. Merge or delete some before saving more.`,
+            });
+          }
+          const at = yield* now;
+          const result = yield* store
+            .write(
+              scope,
+              {
+                name,
+                type: input.type,
+                ...text,
+                writer: "agent",
+                ...(agent.threadId === undefined ? {} : { originThreadId: agent.threadId }),
+                ...(agent.providerInstanceId === undefined
+                  ? {}
+                  : { provider: agent.providerInstanceId }),
+                createdAt: at,
+                updatedAt: at,
+              },
+              "save",
+            )
+            .pipe(Effect.mapError(storeFailure));
+          const ref = { scope, name, ...result, updatedAt: at } satisfies MemoryWriteRef;
+          recordWrite(agent, ref);
+          return ref;
+        }),
+      );
     },
     measured("save", "agent"),
   );
@@ -609,35 +646,45 @@ export const make = Effect.gen(function* () {
   const agentUpdate = Effect.fn("MemoryService.agentUpdate")(
     function* (agent: MemoryAgent, input: AgentUpdateInput) {
       const scope = yield* agentScope(agent, input.scope);
-      yield* checkWriter(agent, scope);
-      const current = yield* store.read(scope, input.name).pipe(Effect.mapError(storeFailure));
-      if (current === undefined) return yield* notFound(input.name);
-      const at = yield* now;
-      const text = yield* screen({
-        title: input.title ?? current.title,
-        description: input.description ?? current.description,
-        body: input.body ?? current.body,
-      });
-      const result = yield* store
-        .write(
-          scope,
-          {
-            ...unconfirmed(current),
-            ...text,
-            type: input.type ?? current.type,
-            writer: "agent",
-            ...(agent.threadId === undefined ? {} : { originThreadId: agent.threadId }),
-            ...(agent.providerInstanceId === undefined
-              ? {}
-              : { provider: agent.providerInstanceId }),
+      return yield* agentWrite(
+        agent,
+        scope,
+        Effect.gen(function* () {
+          const current = yield* store.read(scope, input.name).pipe(Effect.mapError(storeFailure));
+          if (current === undefined) return yield* notFound(input.name);
+          const at = yield* now;
+          const text = yield* screen({
+            title: input.title ?? current.title,
+            description: input.description ?? current.description,
+            body: input.body ?? current.body,
+          });
+          const result = yield* store
+            .write(
+              scope,
+              {
+                ...unconfirmed(current),
+                ...text,
+                type: input.type ?? current.type,
+                writer: "agent",
+                ...(agent.threadId === undefined ? {} : { originThreadId: agent.threadId }),
+                ...(agent.providerInstanceId === undefined
+                  ? {}
+                  : { provider: agent.providerInstanceId }),
+                updatedAt: at,
+              },
+              "update",
+            )
+            .pipe(Effect.mapError(storeFailure));
+          const ref = {
+            scope,
+            name: input.name,
+            ...result,
             updatedAt: at,
-          },
-          "update",
-        )
-        .pipe(Effect.mapError(storeFailure));
-      const ref = { scope, name: input.name, ...result, updatedAt: at } satisfies MemoryWriteRef;
-      recordWrite(agent, ref);
-      return ref;
+          } satisfies MemoryWriteRef;
+          recordWrite(agent, ref);
+          return ref;
+        }),
+      );
     },
     measured("edit", "agent"),
   );
@@ -648,12 +695,24 @@ export const make = Effect.gen(function* () {
       input: { readonly scope?: AgentScopeChoice | undefined; readonly name: string },
     ) {
       const scope = yield* agentScope(agent, input.scope);
-      yield* checkWriter(agent, scope);
-      const revisionId = yield* store.remove(scope, input.name).pipe(Effect.mapError(storeFailure));
-      if (revisionId === undefined) return yield* notFound(input.name);
-      const ref = { scope, name: input.name, revisionId, created: false } satisfies MemoryWriteRef;
-      recordWrite(agent, ref, false);
-      return ref;
+      return yield* agentWrite(
+        agent,
+        scope,
+        Effect.gen(function* () {
+          const revisionId = yield* store
+            .remove(scope, input.name)
+            .pipe(Effect.mapError(storeFailure));
+          if (revisionId === undefined) return yield* notFound(input.name);
+          const ref = {
+            scope,
+            name: input.name,
+            revisionId,
+            created: false,
+          } satisfies MemoryWriteRef;
+          recordWrite(agent, ref, false);
+          return ref;
+        }),
+      );
     },
     measured("delete", "agent"),
   );
@@ -838,42 +897,47 @@ export const make = Effect.gen(function* () {
 
   const write = Effect.fn("MemoryService.write")(
     function* (input: MemoryWriteInput) {
-      const text = yield* screen(input);
-      const name = yield* validName(input.name ?? memoryNameFromText(text.title) ?? "");
-      const current = yield* store.read(input.scope, name).pipe(Effect.mapError(storeFailure));
-      if (input.name === undefined && current !== undefined) {
-        return yield* new MemoryError({
-          code: "conflict",
-          message: `A note named ${name} exists. Pick another title.`,
-        });
-      }
-      if (current === undefined) {
-        const count = (yield* store.notes(input.scope).pipe(Effect.mapError(storeFailure))).length;
-        if (count >= MEMORY_NOTES_PER_SCOPE_MAX) {
-          return yield* new MemoryError({
-            code: "limit",
-            message: `This scope holds ${MEMORY_NOTES_PER_SCOPE_MAX} notes. Delete some first.`,
-          });
-        }
-      }
-      const at = yield* now;
-      const result = yield* store
-        .write(
-          input.scope,
-          {
-            ...current,
-            name,
-            type: input.type,
-            ...text,
-            writer: current?.writer ?? "user",
-            createdAt: current?.createdAt ?? at,
-            updatedAt: at,
-            confirmed: true,
-          },
-          current === undefined ? "save" : "update",
-        )
-        .pipe(Effect.mapError(storeFailure));
-      return { scope: input.scope, name, ...result } satisfies MemoryMutationResult;
+      return yield* serialized(input.scope)(
+        Effect.gen(function* () {
+          const text = yield* screen(input);
+          const name = yield* validName(input.name ?? memoryNameFromText(text.title) ?? "");
+          const current = yield* store.read(input.scope, name).pipe(Effect.mapError(storeFailure));
+          if (input.name === undefined && current !== undefined) {
+            return yield* new MemoryError({
+              code: "conflict",
+              message: `A note named ${name} exists. Pick another title.`,
+            });
+          }
+          if (current === undefined) {
+            const count = (yield* store.notes(input.scope).pipe(Effect.mapError(storeFailure)))
+              .length;
+            if (count >= MEMORY_NOTES_PER_SCOPE_MAX) {
+              return yield* new MemoryError({
+                code: "limit",
+                message: `This scope holds ${MEMORY_NOTES_PER_SCOPE_MAX} notes. Delete some first.`,
+              });
+            }
+          }
+          const at = yield* now;
+          const result = yield* store
+            .write(
+              input.scope,
+              {
+                ...current,
+                name,
+                type: input.type,
+                ...text,
+                writer: current?.writer ?? "user",
+                createdAt: current?.createdAt ?? at,
+                updatedAt: at,
+                confirmed: true,
+              },
+              current === undefined ? "save" : "update",
+            )
+            .pipe(Effect.mapError(storeFailure));
+          return { scope: input.scope, name, ...result } satisfies MemoryMutationResult;
+        }),
+      );
     },
     (effect, input: MemoryWriteInput) =>
       measured(input.name === undefined ? "save" : "edit", "user")(effect),
@@ -905,35 +969,41 @@ export const make = Effect.gen(function* () {
 
   const restore = Effect.fn("MemoryService.restore")(
     function* (input: MemoryRestoreInput) {
-      return yield* restoreRevision(input);
+      return yield* serialized(input.scope)(restoreRevision(input));
     },
     measured("restore", "user"),
   );
 
   const undo = Effect.fn("MemoryService.undo")(
     function* (input: MemoryUndoInput) {
-      if (input.updatedAt !== undefined) {
-        const live = yield* store.read(input.scope, input.name).pipe(Effect.mapError(storeFailure));
-        if (live?.updatedAt !== input.updatedAt) {
-          return yield* new MemoryError({
-            code: "conflict",
-            message:
-              "This note changed after the save, or the save was already undone. Its history in Settings → Memory keeps every version.",
-          });
-        }
-      }
-      if (input.revisionId !== undefined) {
-        return yield* restoreRevision({ ...input, revisionId: input.revisionId });
-      }
-      // The save created the note: undoing it removes the note again (restorable from Deleted).
-      const revisionId = yield* store
-        .remove(input.scope, input.name)
-        .pipe(Effect.mapError(storeFailure));
-      return {
-        scope: input.scope,
-        name: input.name,
-        ...(revisionId === undefined ? {} : { revisionId }),
-      } satisfies MemoryMutationResult;
+      return yield* serialized(input.scope)(
+        Effect.gen(function* () {
+          if (input.updatedAt !== undefined) {
+            const live = yield* store
+              .read(input.scope, input.name)
+              .pipe(Effect.mapError(storeFailure));
+            if (live?.updatedAt !== input.updatedAt) {
+              return yield* new MemoryError({
+                code: "conflict",
+                message:
+                  "This note changed after the save, or the save was already undone. Its history in Settings → Memory keeps every version.",
+              });
+            }
+          }
+          if (input.revisionId !== undefined) {
+            return yield* restoreRevision({ ...input, revisionId: input.revisionId });
+          }
+          // The save created the note: undoing it removes the note again (restorable from Deleted).
+          const revisionId = yield* store
+            .remove(input.scope, input.name)
+            .pipe(Effect.mapError(storeFailure));
+          return {
+            scope: input.scope,
+            name: input.name,
+            ...(revisionId === undefined ? {} : { revisionId }),
+          } satisfies MemoryMutationResult;
+        }),
+      );
     },
     measured("undo", "user"),
   );
@@ -948,51 +1018,74 @@ export const make = Effect.gen(function* () {
 
   const confirm = Effect.fn("MemoryService.confirm")(
     function* (input: MemoryConfirmInput) {
-      const current = yield* store
-        .read(input.scope, input.name)
-        .pipe(Effect.mapError(storeFailure));
-      if (current === undefined) return yield* notFound(input.name);
-      const result = yield* store
-        .write(
-          input.scope,
-          input.confirmed ? { ...current, confirmed: true } : unconfirmed(current),
-          "confirm",
-        )
-        .pipe(Effect.mapError(storeFailure));
-      return { scope: input.scope, name: input.name, ...result } satisfies MemoryMutationResult;
+      return yield* serialized(input.scope)(
+        Effect.gen(function* () {
+          const current = yield* store
+            .read(input.scope, input.name)
+            .pipe(Effect.mapError(storeFailure));
+          if (current === undefined) return yield* notFound(input.name);
+          const result = yield* store
+            .write(
+              input.scope,
+              input.confirmed ? { ...current, confirmed: true } : unconfirmed(current),
+              "confirm",
+            )
+            .pipe(Effect.mapError(storeFailure));
+          return { scope: input.scope, name: input.name, ...result } satisfies MemoryMutationResult;
+        }),
+      );
     },
     measured("confirm", "user"),
   );
 
   const promote = Effect.fn("MemoryService.promote")(
     function* (input: MemoryPromoteInput) {
-      if (input.projectId === undefined && repoKeyOf(input.scope) !== undefined) {
-        return yield* invalid(
-          "A repository's note moves into one of its projects' instructions: pick the project.",
-        );
-      }
-      const note = yield* store.read(input.scope, input.name).pipe(Effect.mapError(storeFailure));
-      if (note === undefined) return yield* notFound(input.name);
-      // One paragraph, so appending the same note twice adds it once.
-      const body = note.body.replace(/\n\s*\n/gu, "\n").trim();
-      yield* instructions
-        .append({
-          scope:
-            input.projectId === undefined
-              ? { type: "environment" }
-              : { type: "project", projectId: input.projectId },
-          text: body.length > 0 ? `${note.description}\n${body}` : note.description,
-        })
-        .pipe(Effect.mapError((error) => unavailable(error.message)));
-      // Once it is an instruction, the note would only repeat it.
-      const revisionId = yield* store
-        .remove(input.scope, input.name)
-        .pipe(Effect.mapError(storeFailure));
-      return {
-        scope: input.scope,
-        name: input.name,
-        ...(revisionId === undefined ? {} : { revisionId }),
-      } satisfies MemoryMutationResult;
+      return yield* serialized(input.scope)(
+        Effect.gen(function* () {
+          if (input.projectId === undefined && repoKeyOf(input.scope) !== undefined) {
+            return yield* invalid(
+              "A repository's note moves into one of its projects' instructions: pick the project.",
+            );
+          }
+          const note = yield* store
+            .read(input.scope, input.name)
+            .pipe(Effect.mapError(storeFailure));
+          if (note === undefined) return yield* notFound(input.name);
+          // One paragraph, so appending the same note twice adds it once.
+          const body = note.body.replace(/\n\s*\n/gu, "\n").trim();
+          yield* instructions
+            .append({
+              scope:
+                input.projectId === undefined
+                  ? { type: "environment" }
+                  : { type: "project", projectId: input.projectId },
+              text: body.length > 0 ? `${note.description}\n${body}` : note.description,
+            })
+            .pipe(
+              Effect.mapError(
+                (error) =>
+                  new MemoryError({
+                    code:
+                      error.reason === "project_not_found"
+                        ? "not_found"
+                        : error.reason === "conflict"
+                          ? "conflict"
+                          : "unavailable",
+                    message: error.message,
+                  }),
+              ),
+            );
+          // Once it is an instruction, the note would only repeat it.
+          const revisionId = yield* store
+            .remove(input.scope, input.name)
+            .pipe(Effect.mapError(storeFailure));
+          return {
+            scope: input.scope,
+            name: input.name,
+            ...(revisionId === undefined ? {} : { revisionId }),
+          } satisfies MemoryMutationResult;
+        }),
+      );
     },
     measured("promote", "user"),
   );

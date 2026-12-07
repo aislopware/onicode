@@ -94,6 +94,16 @@ describe("compactInput", () => {
     ["an open root", { type: "object", additionalProperties: true }, "args"],
     ["a closed root", { type: "object", properties: {}, additionalProperties: false }, ""],
     [
+      "a root without a type",
+      { properties: { id: { type: "string" } }, required: ["id"] },
+      "{ id }",
+    ],
+    [
+      "an empty enum and a union of null alone",
+      { type: "object", properties: { e: { enum: [] }, n: { anyOf: [{ type: "null" }] } } },
+      "{ e?: never, n?: null }",
+    ],
+    [
       "keys and types that hide text",
       {
         type: "object",
@@ -150,6 +160,7 @@ describe("compactResult", () => {
       '{"x\\u2066y"?}',
     ],
     ["a type JSON Schema does not name", { type: "\uD800" }, "unknown"],
+    ["a root without a type", { properties: { id: { type: "string" } }, required: ["id"] }, "{id}"],
   ])("writes %s", (_, schema, expected) => {
     expect(compactResult(schema)).toBe(expected);
   });

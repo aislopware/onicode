@@ -451,6 +451,14 @@ it.effect(
       const missing = yield* toolkit
         .handle("oni_mcp_server_update", { name: "missing", server: { enabled: false } })
         .pipe(Stream.unwrap, Stream.runCollect);
+      // A name `Object.prototype` holds is no server either.
+      const inherited = yield* toolkit
+        .handle("oni_mcp_server_update", {
+          projectId,
+          name: "constructor",
+          server: { enabled: false },
+        })
+        .pipe(Stream.unwrap, Stream.runCollect);
       const oauthOnly = yield* toolkit
         .handle("oni_mcp_server_update", {
           name: "linear",
@@ -480,6 +488,7 @@ it.effect(
         code: "not_found",
         message: "No server by that name; give `command` or `url` to add one.",
       });
+      expect(inherited.at(-1)?.result).toMatchObject({ code: "not_found" });
       expect(oauthOnly.at(-1)?.result).toMatchObject({ code: "invalid_request" });
       expect(projectOauthOnly.at(-1)?.result).toMatchObject({ code: "invalid_request" });
       expect(result.at(-1)?.result).toEqual({
@@ -791,18 +800,22 @@ it.effect(
         status: "running",
         rootNodeId: "node:1",
       };
+      const runs = yield* Ref.make([run as unknown as OrchestrationV2Run]);
       const layer = McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
         Layer.provideMerge(
           Layer.mergeAll(
             layerEnvironment({
               getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
               getLiveThreadRecords: () =>
-                Effect.succeed({
-                  runs: [run as unknown as OrchestrationV2Run],
-                } as unknown as OrchestrationV2ThreadProjection),
+                Ref.get(runs).pipe(
+                  Effect.map(
+                    (live) => ({ runs: live }) as unknown as OrchestrationV2ThreadProjection,
+                  ),
+                ),
             }),
             Layer.mock(PluginService.PluginService)({
               list: Effect.succeed({ plugins: [], native: [] }),
+              get: () => Effect.succeed(kitSummary),
               rescanNative: log("rescan").pipe(
                 Effect.as({
                   plugins: [],
@@ -813,6 +826,15 @@ it.effect(
                       name: "kit",
                       path: "/native/kit",
                       state: "duplicate" as const,
+                    },
+                    // Found by this look, which imported it.
+                    {
+                      provider: "codex" as const,
+                      nativeId: "fresh@market",
+                      name: "fresh",
+                      path: "/native/fresh",
+                      state: "imported" as const,
+                      pluginId: PluginId.make("kit"),
                     },
                   ],
                 }),
@@ -851,6 +873,24 @@ it.effect(
           .handle("oni_plugin_install", { source: { nativeId: "kit@market" } })
           .pipe(Stream.unwrap, Stream.runCollect);
         expect(native.at(-1)?.result).toEqual({ status: "installed", plugin: kitSummary });
+        const fresh = yield* toolkit
+          .handle("oni_plugin_install", { source: { nativeId: "fresh@market" } })
+          .pipe(Stream.unwrap, Stream.runCollect);
+        expect(fresh.at(-1)?.result).toEqual({ status: "installed", plugin: kitSummary });
+        // A setting the plugin lacks fails before the card, and the review is dropped.
+        const unknownSetting = yield* toolkit
+          .handle("oni_plugin_install", {
+            source: { path: "/plugins/kit" },
+            userConfig: { region: "eu" },
+          })
+          .pipe(Stream.unwrap, Stream.runCollect);
+        expect(unknownSetting.at(-1)?.result).toMatchObject({ code: "invalid_request" });
+        // Without a live run no card can show, so nothing is fetched.
+        yield* Ref.set(runs, []);
+        const outsideTurn = yield* toolkit
+          .handle("oni_plugin_install", { source: { nativeId: "kit@market" } })
+          .pipe(Stream.unwrap, Stream.runCollect);
+        expect(outsideTurn.at(-1)?.result).toMatchObject({ code: "parent_not_active" });
       }).pipe(Effect.provide(layer));
       expect(yield* Ref.get(calls)).toEqual([
         "discard staging:kit",
@@ -858,7 +898,10 @@ it.effect(
         "rescan",
         "inspect kit@market",
         "install staging:kit",
+        "rescan",
+        "discard staging:kit",
       ]);
+      expect(yield* Ref.get(prompts)).toHaveLength(3);
       expect((yield* Ref.get(prompts))[0]).toContain("- hook Stop: notify.sh");
     }),
 );

@@ -20,7 +20,7 @@ import { TestClock } from "effect/testing";
 
 import type * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import { makeCells } from "./CodeModeContext.ts";
+import { makeCells, ScriptCallAbort } from "./CodeModeContext.ts";
 import * as HubApprovalRegistry from "./HubApprovalRegistry.ts";
 import {
   HubExecControl,
@@ -299,6 +299,24 @@ describe("HubApprovalRegistry", () => {
           assert.deepEqual([closed.requestId, closed.status], [card.requestId, "cancelled"]);
         }),
       { hub: false },
+    ),
+  );
+
+  it.effect("a call the script aborted closes its own card; the script runs on", () =>
+    withRegistry((cards) =>
+      Effect.gen(function* () {
+        const abort = { aborted: false };
+        const asking = yield* ask(ExecId.make("exec:aborted")).pipe(
+          Effect.provideService(ScriptCallAbort, abort),
+          Effect.forkChild,
+        );
+        const card = yield* Queue.take(cards);
+        abort.aborted = true;
+        yield* Fiber.interrupt(asking);
+        const closed = yield* Queue.take(cards);
+        assert.deepEqual([closed.requestId, closed.status], [card.requestId, "cancelled"]);
+        assert.isFalse(yield* respond(card.requestId, "accept"));
+      }),
     ),
   );
 

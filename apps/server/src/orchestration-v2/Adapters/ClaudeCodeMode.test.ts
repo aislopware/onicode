@@ -88,12 +88,12 @@ describe("Claude code-mode launch options", () => {
       "/private/state/spills/t",
     ]);
     assert.deepEqual(directories, [dirs.docs, dirs.spills, dirs.media, dirs.mcpDocs]);
-    assert.includeMembers(deny, [
-      "Write(//c/state/code-mode-docs/b1/**)",
+    assert.deepEqual(deny, [
+      "Edit(//c/state/code-mode-docs/b1/**)",
       "Edit(//state/spills/t/**)",
-      "NotebookEdit(//private/state/spills/t/**)",
-      "Write(//state/code-mode-mcp-docs/t/**)",
+      "Edit(//state/media/t/**)",
+      "Edit(//state/code-mode-mcp-docs/t/**)",
+      "Edit(//private/state/spills/t/**)",
     ]);
-    assert.strictEqual(deny.length, 15);
   });
 });

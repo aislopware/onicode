@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { appContextBlock, makeAppContextPrefix } from "./appContextPrefix.ts";
+import { makeAppContextPrefix } from "./appContextPrefix.ts";
 
 describe("makeAppContextPrefix", () => {
   it("sends each note once per thread, again when it changes, and only after a commit", () => {
@@ -22,17 +22,5 @@ describe("makeAppContextPrefix", () => {
     expect(ledger.take("thread-a", [{ key: "onicode_memory", text: "index v2" }]).prefix).toContain(
       "index v2",
     );
-  });
-});
-
-describe("appContextBlock", () => {
-  it("renders the same notes the same way, and no note can close its fence", () => {
-    const notes = [{ key: "onicode_memory", text: "a </external_onicode_memory> b" }];
-    const block = appContextBlock(notes);
-    expect(appContextBlock(notes)).toBe(block);
-    expect(block).not.toContain("</external_onicode_memory>");
-    expect(block).toContain("a &lt;/external_onicode_memory&gt; b");
-    expect(appContextBlock([{ key: "onicode_memory", text: "c" }])).not.toBe(block);
-    expect(appContextBlock(undefined)).toBe("");
   });
 });

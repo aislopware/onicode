@@ -37,6 +37,9 @@ The environment issues its own sessions and enforces their capabilities. See
   read needs `providers:manage` on top of its method's scope, whether the reference is saved in
   settings or used once, as in a secret request answered with a reference. Typed values need only
   the method's scope. Clients hide the secret provider picker from sessions without it.
+- **Approving an instructions or plugin card needs `providers:manage`.** Accepting one writes what
+  that scope guards. Only `RpcAuthorization` checks it: clients answer every card through the
+  same unguarded runtime-request command, and declining stays open to any session.
 - **Project scripts need `orchestration:operate`.** The host runs a saved project script itself,
   on worktree creation and on settle, so saving one needs `orchestration:operate` on top of
   `settings:write`, whether it arrives in a settings patch or a project update.

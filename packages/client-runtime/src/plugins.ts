@@ -6,6 +6,7 @@ import {
   type PluginNativeProvider,
   type PluginProviderGroup,
   type PluginSource,
+  type PluginStagingId,
   type PluginSurfaceName,
   type PluginSummary,
   type PluginSurfaces,
@@ -100,7 +101,10 @@ export function pluginSourceFromInput(input: {
 /** A settings form's value per key: text for fields, a flag for switches. */
 export type PluginConfigDraft = Readonly<Record<string, string | boolean>>;
 
-/** The form's starting values: what is set, or the default; sensitive fields start empty. */
+/**
+ * The form's starting values: what is set, or the default. A stored secret is never read back, so
+ * its field starts empty (a switch starts unset) and the form keeps it unless the user changes it.
+ */
 export function pluginConfigDraft(
   fields: ReadonlyArray<PluginUserConfigField>,
   values: Readonly<Record<string, PluginUserConfigValue>> = {},
@@ -108,6 +112,10 @@ export function pluginConfigDraft(
   const draft: Record<string, string | boolean> = {};
   for (const field of fields) {
     const value = values[field.key];
+    if (typeof value === "object" && value.stored) {
+      if (field.type !== "boolean") draft[field.key] = "";
+      continue;
+    }
     const initial = value === undefined || typeof value === "object" ? field.default : value;
     draft[field.key] =
       field.type === "boolean" ? initial === true : initial === undefined ? "" : String(initial);
@@ -116,19 +124,21 @@ export function pluginConfigDraft(
 }
 
 /**
- * What the form sends. A sensitive field left empty keeps the stored value; another field left
- * empty clears it.
+ * What the form sends. A sensitive field left as it started keeps the stored value unless the user
+ * cleared it; another field left empty clears it.
  */
 export function pluginConfigInput(
   fields: ReadonlyArray<PluginUserConfigField>,
   draft: PluginConfigDraft,
+  /** Sensitive settings whose stored value the user chose to remove. */
+  cleared: ReadonlyArray<string> = [],
 ): Readonly<Record<string, PluginUserConfigInput>> {
   const input: Record<string, PluginUserConfigInput> = {};
   for (const field of fields) {
     const value = draft[field.key];
-    if (typeof value === "boolean") input[field.key] = value;
-    else if (field.sensitive && (value ?? "") === "") input[field.key] = { stored: true };
-    else input[field.key] = value ?? "";
+    if (!field.sensitive) input[field.key] = value ?? "";
+    else if (value !== undefined && value !== "") input[field.key] = value;
+    else input[field.key] = cleared.includes(field.key) ? "" : { stored: true };
   }
   return input;
 }
@@ -149,6 +159,57 @@ export function pluginConfigMissing(
     })
     .map((field) => field.key);
 }
+
+/** Whether a settings form may offer to remove a field's stored secret: optional ones only. */
+export function pluginConfigClearable(
+  field: PluginUserConfigField,
+  values: Readonly<Record<string, PluginUserConfigValue>>,
+): boolean {
+  const value = values[field.key];
+  return field.sensitive && !field.required && typeof value === "object" && value.stored;
+}
+
+/**
+ * The one fetched copy a plugin review holds until it is installed, applied or dropped. A copy
+ * that arrives after the review closed is dropped at once, so none waits on the server to expire.
+ */
+export function pluginStagingHolder(discard: (stagingId: PluginStagingId) => void) {
+  let held: PluginStagingId | null = null;
+  let closed = false;
+  const drop = () => {
+    if (held !== null) discard(held);
+    held = null;
+  };
+  return {
+    /** Keeps a fetched copy; false when the review closed meanwhile and the copy was dropped. */
+    hold: (stagingId: PluginStagingId): boolean => {
+      if (closed) {
+        discard(stagingId);
+        return false;
+      }
+      if (held !== stagingId) drop();
+      held = stagingId;
+      return true;
+    },
+    /** The copy was installed or applied, so nothing is left to drop. */
+    release: () => {
+      held = null;
+    },
+    /** Drops the held copy; the review stays open for another fetch. */
+    drop,
+    /** Opens again after a close, as a remount does. */
+    open: () => {
+      closed = false;
+    },
+    /** The review is gone: drops its copy, and any copy still on its way when it lands. */
+    close: () => {
+      closed = true;
+      drop();
+    },
+  };
+}
+
+export type PluginStagingHolder = ReturnType<typeof pluginStagingHolder>;
 
 /** Provider installs waiting on the user: removed here, a name taken, or unreadable. */
 export function pluginNativeAttention(

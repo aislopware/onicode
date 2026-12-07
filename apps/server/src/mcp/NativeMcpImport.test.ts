@@ -186,11 +186,14 @@ it.effect("counts an entry no run can import once per server start, not on every
   ),
 );
 
-it.effect("counts a run that could not read the settings as failed", () =>
+it.effect("counts a run that could not read the settings as failed, and tries again", () =>
   Effect.gen(function* () {
     const metrics = countingSink();
     const result = yield* Effect.gen(function* () {
-      return yield* (yield* NativeMcpImport.NativeMcpImport).run;
+      const importer = yield* NativeMcpImport.NativeMcpImport;
+      yield* importer.run;
+      // The failed run saved nothing, so the files count as unread.
+      return yield* importer.runIfChanged;
     }).pipe(
       Effect.provide(
         NativeMcpImport.layer.pipe(
@@ -207,7 +210,10 @@ it.effect("counts a run that could not read the settings as failed", () =>
       Effect.provideService(FeatureMetrics.FeatureMetricSink, metrics.sink),
     );
     assert.deepEqual(result, { environment: [], projects: [] });
-    assert.deepEqual(metrics.counts, ["mcp_hub.native_import - failed 1"]);
+    assert.deepEqual(metrics.counts, [
+      "mcp_hub.native_import - failed 1",
+      "mcp_hub.native_import - failed 1",
+    ]);
   }).pipe(
     Effect.provide(
       ServerConfig.layerTest(process.cwd(), { prefix: "oni-native-mcp-" }).pipe(
@@ -319,6 +325,7 @@ it.effect(
                   headers: { Authorization: `Bearer tok-${version}` },
                 },
                 notes: { command: `notes-mc${version}` },
+                constructor: { command: `ctor-mc${version}` },
               },
               projects: {
                 [repo]: { mcpServers: { db: { command: "db-mcp", args: [`--${version}`] } } },
@@ -337,12 +344,16 @@ it.effect(
         (importer) =>
           Effect.gen(function* () {
             yield* importer.run;
-            // The user's own edit of a copy stays theirs.
+            // The user's own edit of a copy stays theirs, and so does switching one off.
             yield* settings.updateSettings({
               mcpServers: {
                 notes: {
                   enabled: true,
                   transport: { type: "stdio", command: "my-notes", args: [], env: [] },
+                },
+                constructor: {
+                  enabled: false,
+                  transport: { type: "stdio" as const, command: "ctor-mca", args: [], env: [] },
                 },
               },
             });
@@ -355,7 +366,10 @@ it.effect(
       ).pipe(Effect.provideService(FeatureMetrics.FeatureMetricSink, metrics.sink));
 
       assert.deepEqual(unchanged, { environment: [], projects: [] });
-      assert.deepEqual(moved, { environment: ["linear"], projects: [{ projectId, name: "db" }] });
+      assert.deepEqual(moved, {
+        environment: ["linear", "constructor"],
+        projects: [{ projectId, name: "db" }],
+      });
       const saved = yield* settings.getSettings;
       assert.deepEqual(
         saved.mcpServers.linear?.transport.type === "http"
@@ -378,8 +392,16 @@ it.effect(
         args: ["--b"],
         env: [],
       });
+      // A name `Object.prototype` also holds is still the saved copy.
+      assert.deepEqual(
+        Object.entries(saved.mcpServers).find(([name]) => name === "constructor")?.[1],
+        {
+          enabled: false,
+          transport: { type: "stdio", command: "ctor-mcb", args: [], env: [] },
+        },
+      );
       assert.includeMembers(metrics.counts, [
-        "mcp_hub.native_import claudeAgent updated 2",
+        "mcp_hub.native_import claudeAgent updated 3",
         "mcp_hub.native_import claudeAgent user_edited 1",
       ]);
       // The ledger keeps hashes of what it copied, never the values.
