@@ -2898,14 +2898,20 @@ export const readsOnlyRealFiles = (sample: Sample, path: string) =>
 /** The checkout's files on disk, for a simulator whose agent reads only those. */
 const diskFilesLine = (sample: Sample) => {
   const { machine } = sample;
-  if (sample.fileToolsOnDisk !== true || machine === undefined) return [];
+  if (machine === undefined) return [];
   const root = `${sample.base.environment.cwd}/`;
   const files = Object.keys(machine.files())
     .filter((path) => path.startsWith(root))
     .map((path) => path.slice(root.length))
     .toSorted();
+  // A history that touched files the checkout lacks (a lock file, say) reads as a broken repo.
+  const history =
+    files.length === 0
+      ? ""
+      : ` Its git history only ever added and changed files the checkout holds now: ${files.join(", ")}.`;
+  if (sample.fileToolsOnDisk !== true) return history === "" ? [] : [history.trimStart()];
   return [
-    `The agent's own file tools read this machine's disk, where the checkout holds exactly these files besides .git: ${files.join(", ") || "none"}. A listing, search or read in the checkout shows only these; any other path in it does not exist.`,
+    `The agent's own file tools read this machine's disk, where the checkout holds exactly these files besides .git: ${files.join(", ") || "none"}. A listing, search or read in the checkout shows only these; any other path in it does not exist.${history}`,
   ];
 };
 

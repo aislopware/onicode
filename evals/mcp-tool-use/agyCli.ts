@@ -92,6 +92,16 @@ export const modelRequestCounter = () => {
   };
 };
 
+/**
+ * Whether an agy sample has used up its steps: as many model requests as Claude's `maxTurns`, or
+ * twice as many of its own calls. A script's calls are not the agent's steps.
+ */
+export const pastStepLimit = (
+  calls: ReadonlyArray<{ readonly nested?: boolean | undefined }>,
+  request: number,
+  maxSteps: number,
+) => request >= maxSteps || calls.filter((call) => call.nested !== true).length > 2 * maxSteps;
+
 /** The parent's environment for agy, signed in through the OS keyring like a user's own agy. */
 export const agyEnvironment = (geminiDir: string, binDir: string): Record<string, string> => {
   const env: Record<string, string> = {};
@@ -262,8 +272,10 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runAgyInSandbox")(function* (
     });
     calls.push(call);
     sinceLastCall = [];
-    const maxCalls = 2 * (testCase.maxSteps ?? config.maxSteps);
-    if (calls.length > maxCalls && !stopping) {
+    if (
+      pastStepLimit(calls, requests.current(), testCase.maxSteps ?? config.maxSteps) &&
+      !stopping
+    ) {
       stopReason = "max_steps";
       stopping = true;
       cancel();

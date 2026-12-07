@@ -54,7 +54,7 @@ import {
 } from "./run.ts";
 import { briefRoute, gradeDevice, shellInvocations } from "./device-grading.ts";
 import { makeSandbox, mapStrings, removeSandbox } from "./cliSandbox.ts";
-import { modelRequestCounter } from "./agyCli.ts";
+import { modelRequestCounter, pastStepLimit } from "./agyCli.ts";
 import { accountIdentityOf, scrubAccountIdentity, splitPrompt } from "./claudeCli.ts";
 import { runCodeEnvelopeOf, runCodeReplyFor, runCodeTextOf } from "./runCodeBun.ts";
 import { emptyValueOf } from "./emptyResult.ts";
@@ -772,6 +772,11 @@ it.live("runs the agent's shell for real where it edits graded files or reads th
     assert.include(
       world?.text,
       "the checkout holds exactly these files besides .git: package.json.",
+    );
+    // A simulated `git log` must not touch files the checkout lacks, such as a lock file.
+    assert.include(
+      world?.text,
+      "Its git history only ever added and changed files the checkout holds now: package.json.",
     );
     const [simulated] =
       shellRequest(plain, { tool: "Bash", input: { command: "ls -la" } }, "claude-haiku-5-5")
@@ -1962,6 +1967,17 @@ it("counts every model request, including the final answer's", () => {
   assert.equal(agy.total(false), 2);
   agy.output();
   assert.equal(agy.total(true), 3);
+  // agy's step limit counts its requests and own calls; a script's twenty reads use no steps.
+  const scriptReads = Array.from({ length: 20 }, () => ({ nested: true }));
+  assert.isFalse(pastStepLimit([{}, ...scriptReads], 3, 10));
+  assert.isTrue(pastStepLimit([{}], 10, 10));
+  assert.isTrue(
+    pastStepLimit(
+      Array.from({ length: 21 }, () => ({})),
+      3,
+      10,
+    ),
+  );
 });
 
 it("re: args match a regex, and success needs a call that did not fail", () => {
