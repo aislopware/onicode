@@ -101,12 +101,15 @@ describe("CodeModeDocs", () => {
       "Nothing in memory carries over to the next call; files do.",
       'import { oni, image } from "onicode"',
       "`Object.keys(oni.ci)`",
+      "The result is plain text: `[<status> · <seconds> s · <execId>]`",
       "Bun's stack trace at script line numbers",
+      "`Images:`, `Memory saved:` and, after a failure, the last Onicode calls",
       "Output over 24,000 characters is cut",
       "`image(pathOrBytesOrImageRef)`",
+      "`background: true` answers `[running · <execId> · background]` at once",
       "within 6 hours",
       "59.5 minutes (45 seconds on providers other than Claude and Antigravity)",
-      "`detached: true`",
+      "`[running · <execId> · detached]`, with its calls so far",
       "approves a script as a whole, like a shell command",
     ]) {
       assert.include(index, fact);
@@ -121,6 +124,7 @@ describe("CodeModeDocs", () => {
       "End the script",
       "End your turn",
       "Branch on",
+      "`detached: true`",
     ]) {
       assert.notInclude(index, gone);
     }

@@ -1,3 +1,4 @@
+import { RUN_CODE_META_KEY } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -8,6 +9,8 @@ import {
   mcpToolResultOutput,
   omitToolOutputImageData,
   previewRecordingIdFromToolItem,
+  readRunCodeEnvelope,
+  runCodeItemOutput,
   SEND_TO_USER_MAX_LENGTH,
   sentMessageFromToolItem,
   toolOutputImages,
@@ -113,6 +116,81 @@ describe("compactDynamicToolOutput", () => {
         "run_code",
       ),
     ).toEqual({ isError: true });
+  });
+
+  it("reads a plain run_code result by its _meta envelope, else by its header", () => {
+    const value = JSON.stringify({ sentMessage: "Sent", id: "thread-rec-3" }, null, 2);
+    const text = `[ok · 0.14 s · exec-1]\n[info] start\n{"sentMessage":"From the log"}\n${value}\nImages: chart.png\nMemory saved: ci (global)`;
+    const memory = [{ scope: "global", name: "ci", revisionId: "r-3" }];
+    // The CallToolResult, as Onicode's MCP server captures it.
+    const result = {
+      content: [{ type: "text", text }],
+      _meta: { [RUN_CODE_META_KEY]: { ok: true, execId: "exec-1", text, memory } },
+    };
+    expect(compactDynamicToolOutput(result, "run_code")).toEqual({
+      sentMessage: "Sent",
+      memory: [{ scope: "global", name: "ci", revisionId: "r-3" }],
+    });
+    // The turn item: the envelope without its text, every image, and the failure flagged for
+    // readers that do not know the tool.
+    const image = {
+      type: "image" as const,
+      mimeType: "image/png",
+      attachmentId: "thread-1-shot",
+      name: "chart.png",
+      sizeBytes: 4,
+      data: "iVBORw0KGgo=",
+    };
+    const item = runCodeItemOutput(
+      [
+        { type: "text", text },
+        { type: "image", mimeType: "image/png", data: "AAAA" },
+      ],
+      { ok: true, execId: "exec-1", memory, images: [image] },
+    );
+    expect(toolOutputImages(item)).toEqual([
+      { mimeType: "image/png", data: "iVBORw0KGgo=", attachmentId: "thread-1-shot" },
+    ]);
+    expect(readRunCodeEnvelope(item)).toEqual({
+      ok: true,
+      execId: "exec-1",
+      memory,
+      images: [{ type: "image", mimeType: "image/png", attachmentId: "thread-1-shot", name: "chart.png", sizeBytes: 4 }],
+    });
+    expect(sentMessageFromToolItem({ toolName: "mcp__onicode__run_code", output: item })).toBe(
+      "Sent",
+    );
+    expect(memorySavedOfToolOutput(compactDynamicToolOutput(item, "run_code"))).toEqual(memory);
+    const failedText = "[exit 1 · 0.20 s · exec-2]\nError: boom\n    at script.ts:3:9";
+    const failedItem = runCodeItemOutput(failedText, { ok: false, execId: "exec-2" });
+    expect(compactDynamicToolOutput(failedItem)).toEqual({ isError: true });
+
+    // A provider that kept only the text: the header says whether it failed and which exec ran.
+    expect(sentMessageFromToolItem({ toolName: "onicode.run_code", output: text })).toBe("Sent");
+    expect(previewRecordingIdFromToolItem({ toolName: "onicode.run_code", output: text })).toBe(
+      "thread-rec-3",
+    );
+    expect(compactDynamicToolOutput([{ type: "text", text: failedText }], "run_code")).toEqual({
+      isError: true,
+    });
+    expect(readRunCodeEnvelope(failedText)).toEqual({ ok: false, execId: "exec-2", text: failedText });
+    const detached = "[running · exec-3 · detached · waiting on github.create_issue]";
+    expect(readRunCodeEnvelope([{ type: "text", text: detached }])).toEqual({
+      ok: true,
+      execId: "exec-3",
+      text: detached,
+      detached: true,
+      waitingOn: { server: "github", tool: "create_issue" },
+    });
+    expect(readRunCodeEnvelope("[queued · exec-4 · background]")).toMatchObject({
+      ok: true,
+      status: "queued",
+    });
+    // A one-line value, and an empty object, end where they open.
+    expect(
+      compactDynamicToolOutput(`[ok · 0.10 s · exec-5]\n{}\nImages: a.png`, "run_code"),
+    ).toBeUndefined();
+    expect(readRunCodeEnvelope("[ok · 0.10 s]\nan older status line")).toBeUndefined();
   });
 
   it("keeps the memory notes a save, an update or a script wrote, and nothing else's", () => {

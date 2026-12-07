@@ -87,6 +87,19 @@ Each flag guards a trap measured on Bun 1.4.5:
   from the checkout, and no command-line length limit applies (Windows caps it at 32 Ki). Stack
   frames name `[stdin]`, which the runner rewrites to `script.ts`.
 
+## The model reads text; clients read `_meta`
+
+A `run_code` result's text is plain, header first, so nothing the script printed or returned is
+escaped for the model ([`codeModeResult`](../../apps/server/src/codeMode/codeModeResult.ts)).
+The structured `RunCodeEnvelope` goes under `_meta["io.onicode/runCode"]`, which no provider
+passes to its model, and which Claude and agy drop from the result they report. So the server
+also hands the envelope to the adapter through `McpProviderSessions.recordRunCodeResult`, and
+the adapter puts it on the turn item with `runCodeItemOutput`. A provider with no such adapter
+keeps only the text; readers then rebuild `ok`, the exec id and the background flags from the
+header (`runCodeEnvelopeFromText`), and lose the memory list. The header format, the note lines
+after the value and their readers in [`toolOutput`](../../packages/shared/src/toolOutput.ts)
+change together.
+
 ## Bun is installed on demand, not bundled
 
 Packaged builds carry no Bun. `resolveBunBinary`

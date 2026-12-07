@@ -267,7 +267,7 @@ export const RunCodeInput = Schema.Struct({
   code: Schema.String.annotate({ description: "The TypeScript to run." }),
   background: Schema.optional(Schema.Boolean).annotate({
     description:
-      "Return at once and run on; the result arrives as a new message when the script ends.",
+      "Answer `[running · <execId> · background]` at once and run on; the result arrives as a new message when the script ends.",
   }),
 });
 export type RunCodeInput = typeof RunCodeInput.Type;
@@ -352,6 +352,92 @@ export const RunCodeEnvelope = Schema.Struct({
   memory: Schema.optional(Schema.Array(MemorySavedRef)),
 });
 export type RunCodeEnvelope = typeof RunCodeEnvelope.Type;
+
+/**
+ * Where a `run_code` result carries its encoded envelope, beside the plain text the model reads.
+ * Turn items keep a copy without `text`, which their content blocks already hold.
+ */
+export const RUN_CODE_META_KEY = "io.onicode/runCode";
+
+/** Header statuses of a script that ran, or still runs, without failing. */
+const RUN_CODE_OK_STATUSES: ReadonlySet<string> = new Set(["ok", "running", "queued"]);
+const RUN_CODE_HEADER = /^\[([^\]\n]{1,512})\](?:\n|$)/;
+const RUN_CODE_DURATION = /^(\d+(?:\.\d+)?) s$/;
+const RUN_CODE_WAITING_ON = "waiting on ";
+
+export interface RunCodeHeader {
+  /** `ok`, `running`, `queued`, or how it failed: `exit 1`, `timed out`, `stopped`, `error`… */
+  readonly status: string;
+  readonly durationMs?: number | undefined;
+  readonly execId: ExecId;
+  /** `background`, `detached`, `waiting on <server>.<tool>`. */
+  readonly flags?: ReadonlyArray<string> | undefined;
+}
+
+/** The first line of a `run_code` result: `[ok · 0.14 s · exec-… · detached]`. */
+export const formatRunCodeHeader = (header: RunCodeHeader): string =>
+  `[${[
+    header.status,
+    ...(header.durationMs === undefined
+      ? []
+      : [`${(Math.max(0, header.durationMs) / 1000).toFixed(2)} s`]),
+    header.execId,
+    ...(header.flags ?? []),
+  ].join(" · ")}]`;
+
+/** The short lines after a result's value or error: `Images: …`, `Memory saved: …`, a spill. */
+export const RUN_CODE_NOTE_LINE = /^(?:Images|Memory saved|Spilled reply(?: \([^)\n]*\))?): /;
+
+export const waitingOnFlag = (waitingOn: RunCodeWaitingOn) =>
+  `${RUN_CODE_WAITING_ON}${waitingOn.server}.${waitingOn.tool}`;
+
+/** The header at the start of a `run_code` result's text, when it has one. */
+export const parseRunCodeHeader = (text: string): RunCodeHeader | undefined => {
+  const match = RUN_CODE_HEADER.exec(text);
+  if (match === null) return undefined;
+  const parts = match[1]!.split(" · ");
+  const at = parts.findIndex((part) => part.startsWith("exec-") && part.trim() === part);
+  if (at < 1 || at > 2) return undefined;
+  const duration = at === 2 ? RUN_CODE_DURATION.exec(parts[1]!) : undefined;
+  if (duration === null) return undefined;
+  const flags = parts.slice(at + 1);
+  return {
+    status: parts[0]!,
+    ...(duration === undefined ? {} : { durationMs: Math.round(Number(duration[1]) * 1000) }),
+    execId: ExecId.make(parts[at]!),
+    ...(flags.length === 0 ? {} : { flags }),
+  };
+};
+
+/**
+ * What a client can rebuild of the envelope from the text alone, where a provider kept no
+ * `_meta`: enough to show the result, whether it failed, and which exec it was.
+ */
+export const runCodeEnvelopeFromText = (text: string): RunCodeEnvelope | undefined => {
+  const header = parseRunCodeHeader(text);
+  if (header === undefined) return undefined;
+  const flags = header.flags ?? [];
+  const waiting = flags.find((flag) => flag.startsWith(RUN_CODE_WAITING_ON));
+  const dot = waiting?.indexOf(".", RUN_CODE_WAITING_ON.length) ?? -1;
+  return {
+    ok: RUN_CODE_OK_STATUSES.has(header.status),
+    execId: header.execId,
+    text,
+    ...(flags.includes("background") &&
+    (header.status === "running" || header.status === "queued")
+      ? { status: header.status }
+      : {}),
+    ...(flags.includes("detached") ? { detached: true as const } : {}),
+    ...(waiting === undefined || dot === -1
+      ? {}
+      : {
+          waitingOn: {
+            server: waiting.slice(RUN_CODE_WAITING_ON.length, dot),
+            tool: waiting.slice(dot + 1),
+          },
+        }),
+  };
+};
 
 export const ExecStatusKind = Schema.Literals([
   "queued",

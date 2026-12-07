@@ -42,7 +42,11 @@ import {
   type ProviderUserInputAnswers,
 } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
-import { toolOutputImages } from "@onicode/shared/toolOutput";
+import {
+  compactDynamicToolOutput,
+  readRunCodeEnvelope,
+  toolOutputImages,
+} from "@onicode/shared/toolOutput";
 import { deriveBlockedOnThreadWait } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
 import { resolveSelfInvocation } from "@onicode/shared/nodeRuntime";
 import * as DateTime from "effect/DateTime";
@@ -17264,7 +17268,7 @@ describe("AcpAdapterV2", () => {
     const runCodeUpdates = (
       toolCallId: string,
       status: "completed" | "failed",
-      envelope: Record<string, unknown>,
+      text: string,
     ): ReadonlyArray<EffectAcpSchema.SessionUpdate> => [
       {
         sessionUpdate: "tool_call",
@@ -17281,33 +17285,34 @@ describe("AcpAdapterV2", () => {
         // agy reports an inline copy of an image it kept; the item shows the store's instead.
         rawOutput: {
           content: [
-            { type: "text", text: JSON.stringify(envelope) },
+            { type: "text", text },
             { type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" },
           ],
         },
       },
     ];
 
-    it.effect("shows a script's stored images whether it ran or failed, with no notice", () =>
+    it.effect("shows a script's stored images and envelope whether it ran or failed", () =>
       Effect.gen(function* () {
         const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-        yield* mcpSessions.recordRunCodeImages(threadId, { execId: ExecId.make("exec-ok") }, [
-          image("exec-ok"),
-        ]);
-        yield* mcpSessions.recordRunCodeImages(threadId, { execId: ExecId.make("exec-gone") }, [
-          image("exec-gone"),
-        ]);
+        yield* mcpSessions.recordRunCodeResult(
+          threadId,
+          { execId: ExecId.make("exec-ok") },
+          { ok: true, execId: "exec-ok", images: [image("exec-ok")] },
+        );
+        yield* mcpSessions.recordRunCodeResult(
+          threadId,
+          { execId: ExecId.make("exec-gone") },
+          { ok: false, execId: "exec-gone", images: [image("exec-gone")] },
+        );
+        // The exec id comes from the header of the plain text agy reports, offloaded or not.
         const updates = [
-          ...runCodeUpdates("call-ok", "completed", { ok: true, execId: "exec-ok", text: "1" }),
-          ...runCodeUpdates("call-gone", "failed", {
-            ok: false,
-            execId: "exec-gone",
-            error: {
-              code: "internal",
-              reason: "script_threw",
-              message: "Error: boom\n    at script.ts:1:7",
-            },
-          }),
+          ...runCodeUpdates("call-ok", "completed", "[ok · 0.10 s · exec-ok]\n1"),
+          ...runCodeUpdates(
+            "call-gone",
+            "failed",
+            "[error · 0.10 s · exec-gone]\nError: boom\n    at script.ts:1:7\n[Resource offloaded to a file]",
+          ),
         ];
         const { runtime, providerThread } = yield* openScripted({
           prompt: (handler) =>
@@ -17347,6 +17352,10 @@ describe("AcpAdapterV2", () => {
           );
         assert.deepEqual(imagesOf("call-ok"), ["run-code-exec-ok"]);
         assert.deepEqual(imagesOf("call-gone"), ["run-code-exec-gone"]);
+        const final = (toolCallId: string) =>
+          [...outputs].find(([nativeId]) => nativeId.endsWith(toolCallId))?.[1];
+        assert.strictEqual(readRunCodeEnvelope(final("call-ok"))?.ok, true);
+        assert.strictEqual(compactDynamicToolOutput(final("call-gone"))?.isError, true);
         assert.isFalse(items.some((item) => item.type === "system_notice"));
       }).pipe(Effect.provide(layerTest), Effect.scoped),
     );

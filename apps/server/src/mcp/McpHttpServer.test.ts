@@ -15,6 +15,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   ProviderInteractionMode,
+  RUN_CODE_META_KEY,
   RuntimeMode,
   ThreadId,
 } from "@onicode/contracts";
@@ -2687,6 +2688,9 @@ it.effect(
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+const RUN_CODE_TEXT = "[ok · 0.01 s · exec-1]\n1";
+const RUN_CODE_ENVELOPE = { ok: true, execId: "exec-1", text: RUN_CODE_TEXT };
+
 it.effect(
   "run_code: listed only with code-mode, takes the call's own toolUseId, never structured, stops on cancel",
   () =>
@@ -2742,7 +2746,8 @@ it.effect(
                     }
                     return new McpSchema.CallToolResult({
                       isError: false,
-                      content: [{ type: "text", text: '{"ok":true,"execId":"exec-1"}' }],
+                      content: [{ type: "text", text: RUN_CODE_TEXT }],
+                      _meta: { [RUN_CODE_META_KEY]: RUN_CODE_ENVELOPE },
                     });
                   }),
               }),
@@ -2792,6 +2797,7 @@ it.effect(
               readonly tools?: ReadonlyArray<{ readonly name: string; readonly _meta?: unknown }>;
               readonly structuredContent?: unknown;
               readonly content?: ReadonlyArray<{ readonly text?: string }>;
+              readonly _meta?: Readonly<Record<string, unknown>>;
             };
           };
         };
@@ -2825,7 +2831,9 @@ it.effect(
           }),
         ).result;
         expect(result?.structuredContent).toBeUndefined();
-        expect(result?.content?.[0]?.text).toBe('{"ok":true,"execId":"exec-1"}');
+        // The model's text stays plain; the envelope reaches the client beside it.
+        expect(result?.content?.[0]?.text).toBe(RUN_CODE_TEXT);
+        expect(result?._meta?.[RUN_CODE_META_KEY]).toEqual(RUN_CODE_ENVELOPE);
 
         // Stateless 2026-07-28: no client session, the request context holds the call's _meta.
         yield* post(

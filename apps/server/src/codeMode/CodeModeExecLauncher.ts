@@ -121,7 +121,7 @@ const make = Effect.gen(function* () {
         yield* recorder.ended(ctx.execId, {
           status: "cancelled",
           callCount,
-          spill: (value) => spills.spill({ threadId: ctx.threadId, execId: ctx.execId }, value),
+          saveText: (text) => spills.writeText({ threadId: ctx.threadId, execId: ctx.execId }, text),
         });
         return;
       }
@@ -131,7 +131,7 @@ const make = Effect.gen(function* () {
         status: envelope.ok ? "completed" : "failed",
         envelope,
         callCount,
-        spill: (value) => spills.spill({ threadId: ctx.threadId, execId: ctx.execId }, value),
+        saveText: (text) => spills.writeText({ threadId: ctx.threadId, execId: ctx.execId }, text),
       });
     });
   };

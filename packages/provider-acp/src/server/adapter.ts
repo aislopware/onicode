@@ -26,9 +26,8 @@ import {
   type ProviderApprovalOption,
   type ProviderApprovalPushHooks,
   type CodeModeCard,
+  ExecId,
   RUN_CODE_TOOL_NAME,
-  RunCodeEnvelope,
-  type RunCodeImage,
   type ProviderInstanceId,
   type ProviderInteractionMode,
   type ProviderDriverKind,
@@ -59,7 +58,8 @@ import {
   htmlRenderFromToolItem,
   mcpToolResultOutput,
   omitToolOutputImageData,
-  readToolOutputImage,
+  readRunCodeEnvelope,
+  runCodeItemOutput,
   toolOutputImages,
 } from "@onicode/shared/toolOutput";
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
@@ -2229,55 +2229,6 @@ export interface AcpPromptSteerBoundary {
   readonly onReplyResumed?: () => void;
 }
 
-const decodeRunCodeEnvelope = Schema.decodeUnknownOption(Schema.fromJsonString(RunCodeEnvelope));
-// agy appends this to a long tool result it moved out of the model's context.
-const RESOURCE_OFFLOADED_SUFFIX = /\s*\[Resource offloaded[^\]]*\]\s*$/;
-
-/** The run_code envelope in a reported result: the first text block that decodes as one. */
-function runCodeEnvelopeFromOutput(output: unknown): RunCodeEnvelope | undefined {
-  const blocks = Array.isArray(output)
-    ? output
-    : Predicate.isObject(output) && Array.isArray(output.content)
-      ? output.content
-      : [output];
-  for (const block of blocks) {
-    const text =
-      typeof block === "string"
-        ? block
-        : Predicate.isObject(block) && typeof block.text === "string"
-          ? block.text
-          : undefined;
-    if (text === undefined) continue;
-    const decoded = decodeRunCodeEnvelope(text.replace(RESOURCE_OFFLOADED_SUFFIX, ""));
-    if (Option.isSome(decoded)) return decoded.value;
-  }
-  return undefined;
-}
-
-/** The reported result with its image blocks replaced by every image the script attached. */
-function withRunCodeImages(output: unknown, images: ReadonlyArray<RunCodeImage>): unknown {
-  if (images.length === 0) return output;
-  const imageBlocks = images.map((image) => ({
-    type: "image",
-    mimeType: image.mimeType,
-    attachmentId: image.attachmentId,
-    ...(image.data === undefined ? {} : { data: image.data }),
-  }));
-  const withoutImages = (blocks: ReadonlyArray<unknown>) =>
-    blocks.filter((block) => readToolOutputImage(block) === null);
-  if (Array.isArray(output)) return [...withoutImages(output), ...imageBlocks];
-  if (Predicate.isObject(output)) {
-    return {
-      ...output,
-      content: [
-        ...(Array.isArray(output.content) ? withoutImages(output.content) : []),
-        ...imageBlocks,
-      ],
-    };
-  }
-  return [...(typeof output === "string" ? [{ type: "text", text: output }] : []), ...imageBlocks];
-}
-
 interface PendingPromptSteer {
   readonly messageId: MessageId;
   /** Completes once any attempt of this steer has been dispatched onto the wire. */
@@ -2412,7 +2363,7 @@ interface ActiveAcpTurn {
   /** Assistant reply anchored by `steerBoundary` while deferred steers are pending. */
   completedPreSteerReply: ActiveTextSegment | null;
   /** The images each run_code call's script attached, by tool call, taken once from the server. */
-  readonly runCodeImages: Map<string, ReadonlyArray<RunCodeImage>>;
+  readonly runCodeResults: Map<string, McpProviderSessions.RunCodeItemEnvelope>;
 }
 
 const PROMPT_OUTCOME_CHECK_TIMEOUT = Duration.seconds(5);
@@ -7325,22 +7276,23 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
 
         /**
          * §3.11: a run_code item shows every image its script attached, which the agent drops from
-         * the result it reports.
+         * the result it reports, and the envelope its text's header names.
          */
         const withRunCodeResult = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           toolCallId: string,
           output: unknown,
         ) {
-          const taken = context.runCodeImages.get(toolCallId);
-          if (taken !== undefined) return withRunCodeImages(output, taken);
-          const envelope = runCodeEnvelopeFromOutput(output);
-          if (envelope === undefined) return output;
-          const images = yield* mcpSessions.takeRunCodeImages(context.input.threadId, {
-            execId: envelope.execId,
+          const taken = context.runCodeResults.get(toolCallId);
+          if (taken !== undefined) return runCodeItemOutput(output, taken);
+          const execId = readRunCodeEnvelope(output)?.execId;
+          if (typeof execId !== "string") return output;
+          const envelope = yield* mcpSessions.takeRunCodeResult(context.input.threadId, {
+            execId: ExecId.make(execId),
           });
-          context.runCodeImages.set(toolCallId, images);
-          return withRunCodeImages(output, images);
+          if (envelope === undefined) return output;
+          context.runCodeResults.set(toolCallId, envelope);
+          return runCodeItemOutput(output, envelope);
         });
 
         /**
@@ -12663,7 +12615,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               steerBoundary: flavor.promptSteerBoundary?.(),
               pendingPromptSteers: [],
               completedPreSteerReply: null,
-              runCodeImages: new Map(),
+              runCodeResults: new Map(),
             };
             const publishActiveTurn = Effect.gen(function* () {
               const carryover = yield* Ref.getAndSet(carryoverSubagents, null);

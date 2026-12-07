@@ -192,15 +192,17 @@ it.layer(layer, { excludeTestServices: true })("CodeModeRunner with real Bun", (
     }),
   );
 
-  it.effect("an OniError from a call keeps its fields", () =>
+  it.effect("an OniError from a call keeps its fields and its stack at the call's line", () =>
     Effect.gen(function* () {
       const error = yield* failure(
-        run("await mcp.t.missing();", {
+        run("const a = 1;\nawait mcp.t.missing();", {
           gate: () =>
             Effect.fail(oniError("not_found", "no such tool", { reason: "tool_not_found" })),
         }),
       );
       assert.include(error, { code: "not_found", reason: "tool_not_found" });
+      assert.include(String(error.data.stack), "script.ts:2:");
+      assert.notInclude(String(error.data.stack), "[stdin]");
     }),
   );
 

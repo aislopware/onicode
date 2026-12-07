@@ -17,7 +17,6 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Schema from "effect/Schema";
 
 import { resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -43,8 +42,8 @@ export interface CodeExecEnd {
   readonly status: "completed" | "failed" | "cancelled";
   readonly envelope?: RunCodeEnvelope | undefined;
   readonly callCount: number;
-  /** Writes the final result to the exec's spill file. */
-  readonly spill: (value: unknown) => Effect.Effect<{ readonly path: string }, OniError>;
+  /** Writes the final result text to the exec's spill dir; returns its path. */
+  readonly saveText: (text: string) => Effect.Effect<string, OniError>;
 }
 
 interface Recorded {
@@ -102,7 +101,6 @@ export const formatExecDuration = (ms: number): string => {
 };
 
 const encoder = new TextEncoder();
-const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const withoutInlineImages = (envelope: RunCodeEnvelope): RunCodeEnvelope =>
   envelope.images === undefined
@@ -141,15 +139,16 @@ export const buildWake = Effect.fn("CodeExecRecorder.buildWake")(function* (inpu
       imageNotes.push(`Image ${image.name}: ${path ?? image.attachmentId}`);
     }
   }
-  const json = yield* encodeJson(withoutInlineImages(envelope)).pipe(
-    Effect.orElseSucceed(() => undefined),
-  );
+  // The same plain text a foreground call reads; its first line is the run_code header.
+  const text =
+    envelope.text ??
+    (envelope.error === undefined ? "" : `${envelope.error.code}: ${envelope.error.message}`);
   const body =
-    json !== undefined && encoder.encode(json).byteLength <= WAKE_RESULT_MAX_BYTES
-      ? json
-      : `The result is larger than 32 KB; it is in ${(yield* end.spill(envelope)).path}.`;
+    encoder.encode(text).byteLength <= WAKE_RESULT_MAX_BYTES
+      ? text
+      : `The result is larger than 32 KB; it is in ${yield* end.saveText(text)}.`;
   return {
-    text: [statusLine, body, ...imageNotes].join("\n"),
+    text: [statusLine, ...(body === "" ? [] : [body]), ...imageNotes].join("\n"),
     attachments,
   };
 });
