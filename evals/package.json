@@ -21,7 +21,8 @@
     "@onicode/contracts": "workspace:*",
     "@onicode/provider-core": "workspace:*",
     "@onicode/shared": "workspace:*",
-    "effect": "catalog:"
+    "effect": "catalog:",
+    "jsdom": "^31.0.1"
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",

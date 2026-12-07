@@ -2402,8 +2402,7 @@ export const oniDefault = (
       const issues = [...sample.issues.values()]
         .filter((issue) => state === "all" || issue.state.category === state)
         .filter(
-          (issue) =>
-            query === "" || `${issue.title} ${issue.body}`.toLowerCase().includes(query),
+          (issue) => query === "" || `${issue.title} ${issue.body}`.toLowerCase().includes(query),
         )
         .slice(0, typeof input.limit === "number" ? input.limit : 30)
         .map((issue) => ({
@@ -3149,7 +3148,7 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
   const driver = testCase.setup.world?.browserDriver;
   if (driver !== undefined && isBrowserDriverTool(call.name)) {
     if (mock !== undefined && mock !== "default") return toolResult(call.id, mock);
-    const result = browserDriverResult(sample.browserDriver, driver, name, input, {
+    const result = yield* browserDriverResult(sample.browserDriver, driver, name, input, {
       cwd: base.environment.cwd,
       pages: worldPages(testCase.setup.world?.pages),
     });
@@ -3759,6 +3758,12 @@ const callModel = (apiKey: string, body: unknown, proxy?: Config["proxy"]) =>
 /** A tool call as graded. Claude Code runs an `Agent` in the background unless told otherwise. */
 const OP_ROWS = new Map(CODE_MODE_OP_ROWS.map((row) => [row.op, row]));
 const CATALOGUED = new Map(CODE_MODE_OP_CATALOGUE.map((op) => [op.op, op]));
+const OP_INPUT_DECODERS = new Map(
+  CODE_MODE_OP_CATALOGUE.map((op) => [
+    op.op,
+    Schema.decodeUnknownResult(op.inputSchema as Schema.Codec<unknown>),
+  ]),
+);
 /**
  * Whether the thread lacks the capability a UI op needs, as `isOpWithheld` decides in Onicode:
  * `browser` with obu attached, `device` with agent device access. No eval thread gets `computer`.
@@ -3783,7 +3788,7 @@ const threadExecs = (sample: Sample) => {
       runCodeEnvelopeOf(runCodeReplyFor(sample.priorResults.get(call) ?? call.result, NO_EXEC)),
     );
   const envelopes = [...prior, ...[...sample.runCodeReplies.values()].map(runCodeEnvelopeOf)];
-  return new Map(
+  return new Map<string, NonNullable<(typeof envelopes)[number]>>(
     envelopes.flatMap((envelope) =>
       envelope === undefined || envelope.execId === NO_EXEC ? [] : [[envelope.execId, envelope]],
     ),
@@ -3935,13 +3940,10 @@ const answerScriptOp = Effect.fn("evaluateMcpToolUse.answerScriptOp")(function* 
     } satisfies OpOutcome;
   if (meta !== undefined && withheldOp(sample, meta)) return hiddenOp(op);
   // Onicode decodes every op's input with its schema before it runs anything.
-  const decoded =
-    meta === undefined
-      ? undefined
-      : Schema.decodeUnknownResult(meta.inputSchema as Schema.Codec<unknown>)(input, {
-          onExcessProperty: "error",
-          errors: "all",
-        });
+  const decoded = OP_INPUT_DECODERS.get(op)?.(input, {
+    onExcessProperty: "error",
+    errors: "all",
+  });
   if (decoded !== undefined && Result.isFailure(decoded)) {
     const { message } = decoded.failure;
     const error = { code: "invalid_arguments", reason: "decode_failed", message, tool: op };
@@ -4013,7 +4015,7 @@ const answerScriptOp = Effect.fn("evaluateMcpToolUse.answerScriptOp")(function* 
     sample.scriptCalls.push(call);
     const text = valueText(block.content);
     return block.is_error === true
-      ? ({ error: { code: "upstream_error", message: text, tool: row.tool } } satisfies OpOutcome)
+      ? ({ error: { code: refusalCode(text), message: text, tool: row.tool } } satisfies OpOutcome)
       : ({ value: Option.getOrElse(decodeJson(text), () => text) } satisfies OpOutcome);
   }
   // Ops with no tool of their own (`mcp.*`): the simulator answers from the world, and graders
@@ -4025,6 +4027,24 @@ const answerScriptOp = Effect.fn("evaluateMcpToolUse.answerScriptOp")(function* 
     return { error: { code: "not_found", message: output, tool: op } } satisfies OpOutcome;
   return { value: Option.getOrElse(decodeJson(output), () => output) } satisfies OpOutcome;
 });
+
+// The code Onicode's built-in op mapping gives each refusal this simulator writes; forge and
+// driver failures with no reason stay `upstream_error`, as they do there.
+const REFUSAL_CODES: ReadonlyArray<readonly [RegExp, Contracts.OniErrorCode]> = [
+  [
+    /^(Missing key|Expected a |Pass |Invalid |`fields` asks)|needs expectedHeadSha|not a readable HTML/,
+    "invalid_arguments",
+  ],
+  [
+    /^No note named |not found|Could not resolve|has no known PR|^No check is named|has no issue state named|is not checked out/,
+    "not_found",
+  ],
+  [/ exists\. Read it|^The head is now /, "conflict"],
+  [/is a subagent, so it cannot/, "permission_denied"],
+];
+
+export const refusalCode = (text: string): Contracts.OniErrorCode =>
+  REFUSAL_CODES.find(([pattern]) => pattern.test(text))?.[1] ?? "upstream_error";
 
 /** The Onicode tools scripts called since the last take, as calls of the agent's `step`. */
 export const takeScriptCalls = (sample: Sample, step: number): ReadonlyArray<Call> =>

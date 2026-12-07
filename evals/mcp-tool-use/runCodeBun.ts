@@ -743,12 +743,16 @@ export const makeMachine = Effect.fn("evaluateMcpToolUse.makeMachine")(function*
     Effect.callback<{ readonly output: string; readonly exitCode: number }>((resume) => {
       agentShellHost = host;
       // One stream, in the order the command wrote it, as a terminal shows it.
-      const child = NodeChildProcess.spawn("/bin/bash", ["-c", `exec 2>&1\n${toMachine(command)}`], {
-        cwd,
-        env: agentEnv,
-        detached: true,
-        stdio: ["ignore", "pipe", "pipe"],
-      });
+      const child = NodeChildProcess.spawn(
+        "/bin/bash",
+        ["-c", `exec 2>&1\n${toMachine(command)}`],
+        {
+          cwd,
+          env: agentEnv,
+          detached: true,
+          stdio: ["ignore", "pipe", "pipe"],
+        },
+      );
       const chunks: Array<Buffer> = [];
       child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
       child.stderr.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -777,8 +781,7 @@ export const makeMachine = Effect.fn("evaluateMcpToolUse.makeMachine")(function*
     }).pipe(
       Effect.timeoutOrElse({
         duration: AGENT_SHELL_TIMEOUT,
-        orElse: () =>
-          Effect.succeed({ output: "Command timed out after 2m 0s\n", exitCode: 124 }),
+        orElse: () => Effect.succeed({ output: "Command timed out after 2m 0s\n", exitCode: 124 }),
       }),
     );
 

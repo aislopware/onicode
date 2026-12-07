@@ -17375,7 +17375,7 @@ describe("AcpAdapterV2", () => {
         assert.strictEqual(compactDynamicToolOutput(final("call-gone"))?.isError, true);
         assert.deepEqual(readRunCodeEnvelope(final("call-note"))?.memory, memory);
         assert.strictEqual(
-          (yield* mcpSessions.takeToolResult(threadId, "run_code", { code: saveCode })),
+          yield* mcpSessions.takeToolResult(threadId, "run_code", { code: saveCode }),
           undefined,
         );
         assert.isFalse(items.some((item) => item.type === "system_notice"));

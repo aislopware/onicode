@@ -166,7 +166,16 @@ describe("CodeModeDocs", () => {
       assert.include(index, `/// <reference path="./${file}" />`);
     }
     assert.include(index, 'declare module "onicode" {');
-    for (const name of ["oni", "browser", "device", "computer", "mcp", "image", "OniError"]) {
+    for (const name of [
+      "oni",
+      "browser",
+      "device",
+      "computer",
+      "expect",
+      "mcp",
+      "image",
+      "OniError",
+    ]) {
       assert.include(index, `  export const ${name}: OnicodeGlobals["${name}"];`);
     }
   });

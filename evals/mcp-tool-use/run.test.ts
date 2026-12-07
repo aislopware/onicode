@@ -46,6 +46,7 @@ import {
   oniDefault,
   oniSystemAppend,
   worldRefusal,
+  refusalCode,
   withBackgroundWait,
   withDevices,
   withMachine,
@@ -714,7 +715,10 @@ it.live("runs the agent's shell for real where it edits graded files or reads th
     const plain = yield* onMachine({ ...childCase, setup }, base);
     const docs = "/home/user/.onicode/userdata/code-mode-docs";
     assert.isFalse(runsForReal(plain, "cat src/date.ts"));
-    const typings = yield* bash(plain, `grep -c "interface DelegateInput {" ${docs}/*/oni.tasks.d.ts`);
+    const typings = yield* bash(
+      plain,
+      `grep -c "interface DelegateInput {" ${docs}/*/oni.tasks.d.ts`,
+    );
     assert.equal(typings.text.trim(), "1");
     const guessed = yield* bash(plain, `cd ${docs}/* && ls oni.tasks.d.ts && cat tasks.d.ts`);
     assert.isTrue(guessed.failed);
@@ -1341,14 +1345,14 @@ it("lists and reads world PRs in their own state, with the diff when asked", () 
   ).checks.map((check) => check.log !== null);
   assert.deepEqual(logs, [true, true, true, true, true, false]);
   assert.deepEqual(ciNames({}), ["Lint"]);
-  const ciRead: Readonly<Record<string, unknown>> = oniDefault(ciSample, "pull_request_read", {
-    number: 7,
-  });
+  const ciRead = oniDefault(ciSample, "pull_request_read", { number: 7 }) as Readonly<
+    Record<string, unknown>
+  >;
   assert.deepEqual(ciRead.checks, { passed: 1, pending: 1, failed: ["Lint"] });
-  const read: Readonly<Record<string, unknown>> = oniDefault(sample, "pull_request_read", {
+  const read = oniDefault(sample, "pull_request_read", {
     number: 5,
     include: ["diff", "comments"],
-  });
+  }) as Readonly<Record<string, unknown>>;
   assert.deepEqual(read.diff, { patch: "+old", truncated: false, nextCursor: null });
   assert.propertyVal(read, "state", "merged");
   assert.propertyVal(read, "headSha", "pr-head");
@@ -1469,6 +1473,17 @@ it("answers memory, pending questions and issues from the sample's world", () =>
   assert.deepEqual(listed("open"), [`#${filed.key}`]);
   assert.deepEqual(listed("all"), ["#42", `#${filed.key}`]);
   assert.match(refusal("set_issue_state", { key: "42", state: "Shipped" }), /no issue state/);
+  // A script's op call sees the code Onicode's op mapping gives each refusal.
+  assert.deepEqual(
+    [
+      "The head is now abc1234, not def5678. Review the new commits first.",
+      refusal("oni_memory_delete", { name: "gone" }),
+      refusal("read_issue", { key: "7" }),
+      refusal("read_issue", {}),
+      "Rate limit exceeded",
+    ].map(refusalCode),
+    ["conflict", "not_found", "not_found", "invalid_arguments", "upstream_error"],
+  );
   assert.deepInclude(answer("link_issue", { key: "42" }), { alreadyLinked: false });
   assert.deepInclude(answer("link_issue", { key: "42" }), { alreadyLinked: true });
   assert.deepEqual(
@@ -2389,6 +2404,25 @@ await page.getByRole("button", { name: "Upgrade" }).click();`,
       reason: "LOCATOR_NOT_FOUND",
     });
     assert.isTrue(missing.calls.at(-1)?.failed);
+    // Page JavaScript runs against the world's page, awaited, and answers JSON.
+    const evaluated = yield* runOn(
+      { browserDriver: "panel", pages: { [url]: page } },
+      `const page = browser.page(); await page.goto(${JSON.stringify(url)});
+const cells = await page.evaluate(() => [...document.querySelectorAll("td")].map((td) => td.textContent));
+const heading = await page.evaluate(async (suffix) => document.querySelector("h1").textContent + suffix, "!");
+return { cells, heading };`,
+    );
+    assert.deepEqual(JSON.parse(String(returned(evaluated.envelope))), {
+      cells: ["Starter", "25"],
+      heading: "Rate limits!",
+    });
+    const thrown = yield* runOn(
+      { browserDriver: "panel", pages: { [url]: page } },
+      `const page = browser.page(); await page.goto(${JSON.stringify(url)});
+await page.evaluate(() => document.querySelector("nav").remove());`,
+    );
+    assert.deepInclude(thrown.envelope?.error as object, { code: "upstream_error" });
+    assert.isTrue(thrown.calls.at(-1)?.failed);
     // Without obu the thread has no `browser` capability.
     const off = yield* runOn({}, `await browser.page().goto(${JSON.stringify(url)});`);
     assert.deepInclude(off.envelope?.error as object, {

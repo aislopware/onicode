@@ -9,6 +9,8 @@ import { type ImageRef, type OniError, oniError } from "@onicode/contracts";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 import { predicateOf, toTextMatch } from "../../apps/server/src/codeMode/ui/uiShared.ts";
 import * as LocatorEngine from "../../packages/locator-engine/src/engine/LocatorEngine.ts";
@@ -535,6 +537,8 @@ const performArgs = (verb: string, args: ReadonlyArray<unknown>) => {
  * Answers one `browser.*` op. `input` is what the VM sent: `{ root, args }` for page ops,
  * `{ expr, args }` for locators, `{ expr, not, args }` for `expect`, `{ args }` for the root's.
  */
+const decodeJsonText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+
 export const answerBrowserOp = Effect.fn("evaluateMcpToolUse.answerBrowserOp")(function* (
   state: BrowserDriverState,
   target: BrowserDriverTarget,
@@ -574,10 +578,10 @@ export const answerBrowserOp = Effect.fn("evaluateMcpToolUse.answerBrowserOp")(f
           reason: "unsupported_argument",
         });
   };
-  const navigate = (call: Readonly<Record<string, unknown>>) => {
-    const result = obu("act", call);
+  const navigate = Effect.fnUntraced(function* (call: Readonly<Record<string, unknown>>) {
+    const result = yield* obu("act", call);
     return result.isError ? failed(obuFailure(result.text), call) : ok(page(), result.text, call);
-  };
+  });
 
   switch (op) {
     case "browser.info": {
@@ -591,15 +595,15 @@ export const answerBrowserOp = Effect.fn("evaluateMcpToolUse.answerBrowserOp")(f
     case "browser.newPage": {
       // One tab: obu's state has one page, which a new tab's URL replaces.
       if (typeof args[0] !== "string") return ok({ tab: TAB }, `ok: tab ${TAB}`);
-      const opened = navigate({ action: "navigate", url: args[0] });
+      const opened = yield* navigate({ action: "navigate", url: args[0] });
       return "error" in opened.outcome ? opened : { ...opened, outcome: { value: { tab: TAB } } };
     }
     case "browser.page.goto":
-      return navigate({ action: "navigate", url: String(args[0] ?? "") });
+      return yield* navigate({ action: "navigate", url: String(args[0] ?? "") });
     case "browser.page.reload":
     case "browser.page.goBack":
     case "browser.page.goForward":
-      return navigate({ action: op.slice("browser.page.".length) });
+      return yield* navigate({ action: op.slice("browser.page.".length) });
     case "browser.page.url":
       return ok(page().url, page().url);
     case "browser.page.title":
@@ -607,17 +611,17 @@ export const answerBrowserOp = Effect.fn("evaluateMcpToolUse.answerBrowserOp")(f
     case "browser.page.close":
     case "browser.page.setDialogPolicy": {
       const call = { action: op === "browser.page.close" ? "close" : "dialog" };
-      return ok(null, obu("act", call).text, call);
+      return ok(null, (yield* obu("act", call)).text, call);
     }
     case "browser.page.screenshot": {
       const call = options.fullPage === true ? { full: true } : {};
       const mimeType = options.type === "jpeg" ? "image/jpeg" : "image/png";
-      return ok(shotOf(call, mimeType), obu("vision", call).text, call);
+      return ok(shotOf(call, mimeType), (yield* obu("vision", call)).text, call);
     }
     case "browser.obu.see": {
       const refusal = refused("see", SEE_REFUSED);
       if (refusal !== undefined) return failed(refusal, options);
-      const result = obu("see", options);
+      const result = yield* obu("see", options);
       return result.isError
         ? failed(obuFailure(result.text), options)
         : ok({ text: result.text, images: [] }, result.text, options);
@@ -639,28 +643,35 @@ export const answerBrowserOp = Effect.fn("evaluateMcpToolUse.answerBrowserOp")(f
           options,
         );
       }
-      const result = obu("vision", options);
+      const result = yield* obu("vision", options);
       return result.isError
         ? failed(obuFailure(result.text), options)
         : ok({ text: result.text, images: [shotOf(options, mimeType)] }, result.text, options);
     }
     case "browser.obu.state":
     case "browser.obu.setState": {
-      const result = obu("state", options);
+      const result = yield* obu("state", options);
       return result.isError
         ? failed(obuFailure(result.text), options)
         : ok({ text: result.text, images: [] }, result.text, options);
     }
     case "browser.obu.evaluate": {
       const call = { action: "eval", js: String(args[0] ?? ""), format: "json" };
-      const result = obu("act", call);
-      return result.isError ? failed(obuFailure(result.text), call) : ok(null, result.text, call);
+      const result = yield* obu("act", call);
+      if (result.isError) return failed(obuFailure(result.text), call);
+      // As BrowserDriver.obu.evaluate reads obu's JSON answer, past the note on a first result.
+      const body = result.text.replace(`note: ${hostNote(target)}\n`, "").trim();
+      const value =
+        body === "" || body === "undefined"
+          ? null
+          : Option.getOrElse(decodeJsonText(body), () => result.text);
+      return ok(value, result.text, call);
     }
   }
 
   if (op.startsWith("browser.page.keyboard.")) {
     const call = { action: op.slice("browser.page.keyboard.".length), key: String(args[0] ?? "") };
-    return ok(null, obu("act", call).text, call);
+    return ok(null, (yield* obu("act", call)).text, call);
   }
 
   // Locators and `expect`: the engine over the page as it is now.
@@ -707,11 +718,11 @@ export const answerBrowserOp = Effect.fn("evaluateMcpToolUse.answerBrowserOp")(f
     kind === "expect"
       ? `passed: ${verb}`
       : verb === "screenshot"
-        ? obu("vision", {}).text
+        ? (yield* obu("vision", {})).text
         : verb in READS
           ? typeof value === "string"
             ? value
             : JSON.stringify(value)
-          : obu("act", { action: verb }).text;
+          : (yield* obu("act", { action: verb })).text;
   return ok(value, text, call);
 });

@@ -274,7 +274,14 @@ const SPLIT_TOOL_PROSE_OPS: Readonly<Record<string, string>> = {
 };
 
 /** The globals the preload defines, which the module `onicode` also exports. */
-const GLOBALS = ["oni", ...UI_SURFACES.map((surface) => surface.root), "mcp", "image", "OniError"];
+const GLOBALS = [
+  "oni",
+  ...UI_SURFACES.map((surface) => surface.root),
+  ...(UI_SURFACES.length > 0 ? ["expect"] : []),
+  "mcp",
+  "image",
+  "OniError",
+];
 
 /** References every file and declares the module `onicode` over the globals they declare. */
 const indexDts = (files: ReadonlyArray<string>) =>

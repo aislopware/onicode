@@ -2,7 +2,9 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { JSDOM, VirtualConsole } from "jsdom";
 
 import { ISOLATED_NOTE, PANEL_NOTE } from "../../apps/server/src/browserUse/BrowserUseService.ts";
 import { PANEL_URL_REQUIRED } from "../../apps/server/src/preview/previewCdpPolicy.ts";
@@ -103,13 +105,39 @@ export const pageHtml = (world: BrowserDriverWorld, url: string) =>
  * obu's result for a call the case does not mock. It keeps the facts an agent's next step turns
  * on: the panel refuses a local file, a named file gets the capture, a page has the world's text.
  */
-export const browserDriverResult = (
+/**
+ * Page JavaScript run against the world's HTML, awaited as obu awaits it. `json` answers the
+ * value as JSON text, as obu's `format: "json"` does; a thrown error fails the call.
+ */
+const runInPage = async (
+  html: string | undefined,
+  url: string | undefined,
+  js: string,
+  json: boolean,
+): Promise<BrowserDriverResult> => {
+  const dom = new JSDOM(html ?? "", {
+    ...(url !== undefined && /^https?:/i.test(url) ? { url } : {}),
+    runScripts: "outside-only",
+    virtualConsole: new VirtualConsole(),
+  });
+  try {
+    const value: unknown = await dom.window.eval(js);
+    const text = value === undefined ? "undefined" : (JSON.stringify(value) ?? "undefined");
+    return { text: json ? text : `result: ${text}`, isError: false };
+  } catch (error) {
+    return { text: `✗ error: ${String(error)}`, isError: true };
+  } finally {
+    dom.window.close();
+  }
+};
+
+export const browserDriverResult = Effect.fn("evaluateMcpToolUse.browserDriverResult")(function* (
   state: BrowserDriverState,
   target: BrowserDriverTarget,
   tool: string,
   input: Readonly<Record<string, unknown>>,
   world: BrowserDriverWorld,
-): BrowserDriverResult => {
+) {
   const failed = (text: string): BrowserDriverResult => ({
     text: `✗ error: ${text}`,
     isError: true,
@@ -169,11 +197,24 @@ export const browserDriverResult = (
       isError: false,
     };
   };
-  const step = (action: string, args: Readonly<Record<string, unknown>>): BrowserDriverResult => {
+  const step = Effect.fnUntraced(function* (
+    action: string,
+    args: Readonly<Record<string, unknown>>,
+  ) {
     const takesUrl = action !== "vision" || visionFields.has("url");
     const url = takesUrl && typeof args.url === "string" && args.url !== "" ? args.url : undefined;
     const refused = url === undefined ? undefined : navigate(url);
     if (refused) return refused;
+    if (action !== "eval") return stepText(action, args, url);
+    const html = state.url === undefined ? undefined : pageHtml(world, state.url);
+    const js = String(args.js ?? "");
+    return yield* Effect.promise(() => runInPage(html, state.url, js, args.format === "json"));
+  });
+  const stepText = (
+    action: string,
+    args: Readonly<Record<string, unknown>>,
+    url: string | undefined,
+  ): BrowserDriverResult => {
     switch (action) {
       case "vision":
         return shot(args);
@@ -182,15 +223,13 @@ export const browserDriverResult = (
       case "extract":
       case "read":
         return { text: page(), isError: false };
-      case "eval":
-        return { text: "result: null", isError: false };
       default:
         return { text: `ok: ${action}${url === undefined ? "" : `\n${page()}`}`, isError: false };
     }
   };
-  const run = (): BrowserDriverResult => {
+  const run = Effect.fnUntraced(function* () {
     if (tool !== "run" && !(tool === "act" && input.action === "batch")) {
-      return step(tool === "act" ? String(input.action ?? "") : tool, input);
+      return yield* step(tool === "act" ? String(input.action ?? "") : tool, input);
     }
     const lines: Array<string> = [];
     for (const [index, entry] of (Array.isArray(input.steps) ? input.steps : []).entries()) {
@@ -199,14 +238,14 @@ export const browserDriverResult = (
       const result =
         action === "vision" && !visionIsRunStep
           ? failed(`step ${index + 1}: unknown action 'vision'`)
-          : step(action, args);
+          : yield* step(action, args);
       lines.push(`step ${index + 1}: ${result.text}`);
       if (result.isError) return { text: lines.join("\n"), isError: true };
     }
     return { text: lines.join("\n") || "ok", isError: false };
-  };
-  const result = run();
+  });
+  const result: BrowserDriverResult = yield* run();
   if (state.noted) return result;
   state.noted = true;
   return { ...result, text: `note: ${hostNote(target)}\n${result.text}` };
-};
+});

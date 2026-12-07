@@ -23,7 +23,7 @@ const fakeSentry = () => {
 
 describe("FeatureMetrics", () => {
   it("lists every metric it defines, so none is dropped as unknown", () => {
-    const defined = Object.values(FeatureMetrics).filter(
+    const defined = Object.values<unknown>(FeatureMetrics).filter(
       (value): value is FeatureMetrics.AnyFeatureMetric =>
         typeof value === "object" && value !== null && "name" in value && "attributes" in value,
     );

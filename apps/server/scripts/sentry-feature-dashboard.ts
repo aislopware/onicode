@@ -69,6 +69,10 @@ export const WIDGETS: ReadonlyArray<WidgetSpec> = [
   ),
   widget("run_code reply size", FeatureMetrics.codeModeResultBytes, ["provider", "spilled"]),
   widget("Retries after a failed run_code", FeatureMetrics.codeModeRetries, ["previous"], "bar"),
+  widget("Script start time", FeatureMetrics.codeModeRunnerSpawn, []),
+  widget("Script exits", FeatureMetrics.codeModeRunnerExit, ["kind"], "categorical_bar"),
+  widget("Bun runtime installs", FeatureMetrics.codeModeRunnerInstall, ["outcome"], "bar"),
+  widget("Bun runtime install time", FeatureMetrics.codeModeRunnerInstallMs, []),
   widget(
     "Script approvals",
     FeatureMetrics.codeModeApprovals,
