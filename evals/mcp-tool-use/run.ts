@@ -3951,6 +3951,15 @@ export const runCodeHost = Effect.fn("evaluateMcpToolUse.runCodeHost")(function*
         Effect.provideContext(context),
         Effect.orDie,
       ),
+    worldFile: (path) =>
+      simulated(sample, config, {
+        tool: "Bash",
+        input: { command: `cat '${path.replaceAll("'", `'\\''`)}'` },
+      }).pipe(
+        Effect.map((output) => (/^Exit code [1-9]/.test(output) ? undefined : output)),
+        Effect.provideContext(context),
+        Effect.orDie,
+      ),
   } satisfies ScriptHost;
 });
 

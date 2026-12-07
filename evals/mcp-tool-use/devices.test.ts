@@ -24,6 +24,7 @@ import {
   buildBase,
   buildMessages,
   cannedOutput,
+  directToolText,
   makeSample,
   McpToolUseCase,
   shellRequest,
@@ -182,8 +183,9 @@ it.effect(
       };
       const system = (blocks: typeof base.system) =>
         blocks.map((block) => String(block.text)).join("");
-      assert.include(system(base.system), oniSystemAppend(model));
-      assert.notInclude(system(native.system), oniSystemAppend(model));
+      const append = directToolText(oniSystemAppend(model));
+      assert.include(system(base.system), append);
+      assert.notInclude(system(native.system), append);
       const testCase = deviceCase({ role: "native-subagent" });
       const shown = (sample: typeof native) =>
         buildMessages(makeSample(testCase, sample))[0]?.content.map((block) => String(block.text));

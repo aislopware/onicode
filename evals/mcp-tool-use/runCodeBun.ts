@@ -62,6 +62,11 @@ export interface ScriptHost {
   readonly shell: (
     command: string,
   ) => Effect.Effect<{ readonly stdout: string; readonly code: number }>;
+  /**
+   * A file the world holds that the machine lacks, such as one the agent wrote with a simulated
+   * command, as the simulator reads it. Not an agent call. Undefined when the world has none.
+   */
+  readonly worldFile?: (path: string) => Effect.Effect<string | undefined>;
 }
 
 export interface Machine {
@@ -343,23 +348,23 @@ const imageBytes = (ref: {
 
 /**
  * A script's HTML preview drawn by headless Chromium, so the PNG it saves shows the page: agents
- * open what they save, and a blank capture reads as a broken preview tool.
+ * open what they save, and a blank capture reads as a broken preview tool. `file` is a page on
+ * this machine; `html` is markup, given or as the world holds a file the machine lacks.
  */
-const renderPreview = (args: unknown, cwd: string) =>
+const renderPreview = (
+  source: { readonly file: string } | { readonly html: string },
+  options: { readonly width: number; readonly dark: boolean },
+) =>
   Effect.tryPromise({
     try: async () => {
-      const source = isRecord(args) ? args : {};
-      const path = typeof source.path === "string" ? NodePath.resolve(cwd, source.path) : undefined;
-      const html = typeof source.html === "string" ? source.html : undefined;
-      if (path === undefined && html === undefined) return undefined;
       const browser = await chromium.launch();
       try {
         const page = await browser.newPage({
-          viewport: { width: typeof source.width === "number" ? source.width : 728, height: 560 },
-          colorScheme: source.appearance === "dark" ? "dark" : "light",
+          viewport: { width: options.width, height: 560 },
+          colorScheme: options.dark ? "dark" : "light",
         });
-        if (path === undefined) await page.setContent(html ?? "");
-        else await page.goto(NodeURL.pathToFileURL(path).href);
+        if ("file" in source) await page.goto(NodeURL.pathToFileURL(source.file).href);
+        else await page.setContent(source.html);
         return new Uint8Array(await page.screenshot({ fullPage: true }));
       } finally {
         await browser.close();
@@ -759,7 +764,29 @@ export const makeMachine = Effect.fn("evaluateMcpToolUse.makeMachine")(function*
               return Effect.succeed({ _tag: "Json" as const, value });
             }
             const id = image.id;
-            return renderPreview(message.args, cwd).pipe(
+            const args = isRecord(message.args) ? message.args : {};
+            const options = {
+              width: typeof args.width === "number" ? args.width : 728,
+              dark: args.appearance === "dark",
+            };
+            const file =
+              typeof args.path === "string" ? NodePath.resolve(cwd, args.path) : undefined;
+            const source: Effect.Effect<
+              { readonly file: string } | { readonly html: string } | undefined
+            > =
+              typeof args.html === "string"
+                ? Effect.succeed({ html: args.html })
+                : file === undefined
+                  ? Effect.undefined
+                  : NodeFS.existsSync(file)
+                    ? Effect.succeed({ file })
+                    : (host.worldFile?.(fromMachine(file)) ?? Effect.undefined).pipe(
+                        Effect.map((html) => (html === undefined ? undefined : { html })),
+                      );
+            return source.pipe(
+              Effect.flatMap((found) =>
+                found === undefined ? Effect.undefined : renderPreview(found, options),
+              ),
               Effect.map((png) => {
                 if (png === undefined) return { _tag: "Json" as const, value };
                 sourceBytes.set(id, png);

@@ -531,7 +531,20 @@ it.live("records the Onicode tools an unmocked run_code script calls", () =>
   Effect.gen(function* () {
     const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
     const sample = yield* onMachine(
-      { ...childCase, setup: { ...childCase.setup, codeMode: true } },
+      {
+        ...childCase,
+        setup: {
+          ...childCase.setup,
+          codeMode: true,
+          // A page the agent wrote with a simulated command: on no disk, only in the world.
+          shellMocks: [
+            {
+              match: "^cat '/home/user/drafts/card\\.html'$",
+              output: '<body style="margin:0"><div style="height:700px">Card</div></body>',
+            },
+          ],
+        },
+      },
       base,
     );
     const { envelope, calls } = yield* runScript(
@@ -568,6 +581,16 @@ return [image.width, image.height, new DataView(png.buffer).getUint32(20)];`,
     );
     const height = drawn ? 900 : 560;
     assert.deepEqual(JSON.parse(returned(preview.envelope) ?? ""), [728, height, height]);
+    // A page only the world holds is drawn as the world reads it, and that read is no agent call.
+    const worldPage = yield* runScript(sample, {
+      code: `const { image } = await oni.html.preview({ path: "/home/user/drafts/card.html" });
+return image.height;`,
+    });
+    assert.strictEqual(returned(worldPage.envelope), drawn ? "700" : "560");
+    assert.deepEqual(
+      worldPage.calls.map((call) => call.tool),
+      ["html_preview"],
+    );
     assert.deepEqual(
       preview.calls.map((call) => call.tool),
       ["html_preview"],
