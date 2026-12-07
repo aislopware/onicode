@@ -73,7 +73,14 @@ export class CliSampleError extends Schema.TaggedError<CliSampleError>()("CliSam
   cause: Schema.Defect(),
 }) {
   override get message(): string {
-    return `The ${this.runner} sample failed: ${String(this.cause)}`;
+    const cause = this.cause;
+    const text =
+      cause instanceof Error
+        ? cause.message
+        : typeof cause === "object" && cause !== null
+          ? JSON.stringify(cause)
+          : String(cause);
+    return `The ${this.runner} sample failed: ${text}`;
   }
 }
 
