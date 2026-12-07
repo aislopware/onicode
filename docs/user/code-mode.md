@@ -1,9 +1,9 @@
 # Code mode
 
-Agents batch many tool calls into one short script instead of calling tools one at a time. A
-script can read threads, drive the browser, a device or
-an app, call your MCP servers, and keep results for its next run, in one step. That saves turns
-and context on work such as checking ten pull requests or filling a form across several pages.
+Agents batch many tool calls into one short TypeScript script instead of calling tools one at a
+time. A script can read threads, drive the browser, a device or an app, call your MCP servers,
+read and write files in the project, and fetch web pages, in one step. That saves turns and
+context on work such as checking ten pull requests or filling a form across several pages.
 
 ## Which agents use it
 
@@ -14,67 +14,51 @@ provider shows an error asking you to update it, and a message to the thread is 
 
 ## What agents get
 
-- A `run_code` tool that runs their scripts on the server, next to Onicode's own tools.
+- A `run_code` tool that runs their scripts with [Bun](https://bun.sh) on the machine Onicode runs
+  on, in the thread's project folder, next to Onicode's own tools. Onicode downloads Bun the first
+  time a thread needs it.
 - No separate browser, device and computer tools: scripts reach the same
   [browser](./browser-use.md), [devices](./devices.md) and, on macOS, [apps](./computer-use.md)
   from inside a script.
 - Your [MCP servers](./tools.md) through Onicode: scripts call them, and they stay out of the
   agent's own MCP config. **Settings → Tools** marks them **Used through code mode**.
 
+Each script starts fresh. What one script leaves in files is there for the next; nothing else
+carries over. A script, and every program it started, ends when the script finishes.
+
 ## Approve a script
 
-Each call in a script keeps the approval it would need on its own, under the thread's
-[permission mode](./permission-modes.md) and the provider's permission rules. A script whose calls
-need no approval runs. Otherwise you get one **Run this script?** card for the whole script before
-it starts. The card shows:
+A script can do whatever a shell command in the project can, so it is approved the way the
+provider approves a shell command. When it asks, you get one **Run this script?** card showing the
+script, collapsed when it is long, and **Background** when it keeps running after the turn.
+There is no "always allow" for scripts: to stop being asked, pick a more permissive
+[permission mode](./permission-modes.md).
 
-- the script, collapsed when it is long;
-- every call it makes, marked **Reads**, **Changes** or **Plans**, with its target; a shield marks
-  the calls that asked;
-- values and functions it uses from earlier scripts, and the npm packages it loads;
-- **Untrusted content** when it reads something someone else wrote, such as a web page, an issue,
-  an MCP tool's answer or another script's result, and then publishes, such as a comment, a push
-  or text it types into a page or app;
-- **Background** when it keeps running after the turn.
+- **Claude**: Claude Code judges `run_code` as it judges a Bash command, under the thread's
+  permission mode and your permission rules. In **Auto**, Claude's classifier decides and asks you
+  when it is unsure.
+- **Antigravity**: a script runs under **Full access** and asks in every other mode.
+- **Other providers**: the thread's permission mode alone decides, and the provider's own approval
+  prompts don't apply to scripts. Scripts run under **Full access** and **Auto**, ask under
+  **Auto-accept edits**, **Approval required** and **Plan**, and are refused in a read-only
+  sandbox. A card nobody answers within an hour expires, and the script doesn't run.
 
-**Allow `server` in this thread** on a card lets later scripts in that thread call that MCP server
-without asking. It appears only when allowing the server would leave nothing else to ask about.
-Changing that server's command, URL or settings takes the allow back.
-
-A script with a call the agent may never make does not run, and the agent is told which call.
-
-On providers other than Claude and Antigravity, the thread's permission mode alone decides, and
-the provider's own approval prompts don't apply to scripts. Scripts that only read run. Scripts
-that change something run under **Full access** and **Auto**, ask on the card under the approval
-modes (**Auto-accept edits** lets file edits through), and are refused in **Plan** mode. A card
-nobody answers within an hour expires, and the script doesn't run.
+While a script runs, only an Onicode action that has its own card, such as proposing an
+instruction change, and an MCP server asking you for input stop to ask you.
 
 ## Background scripts
 
-A script that waits on something slow can keep running for up to 6 hours after the turn ends. On
-providers other than Claude and Antigravity, a script still running after 45 seconds moves to the
-background, and its result comes back to the thread when it ends. Its
-row in the thread shows it running; **Stop background script** on that row ends it and leaves the
-thread and its other scripts running.
-
-## Script state
-
-Scripts can save values, functions and npm packages for later scripts in the same thread, so a
-second run picks up where the first stopped. **Script state** lists what a thread's scripts saved,
-how much space it takes, and the servers allowed in the thread:
-
-- On desktop, in the thread details card; the thread's menu also has **Clear script state…**.
-- On mobile, in the row above the composer, the thread's menu, or the command palette.
-
-**Clear script state** removes everything the thread's scripts saved; later scripts start fresh.
-**Revoke** takes back a server's allow, so scripts ask again before calling it. Ask an agent and it
-can do either for you.
-
-Reverting a thread to an earlier turn drops what later scripts saved. An archived thread's state
-is deleted after 7 days. **Settings → Maintenance** shows how much space script state takes on
-each machine.
+A script that waits on something slow can keep running for up to 6 hours after the turn ends. A
+script still running after about an hour moves to the background on its own; on providers other
+than Claude and Antigravity, that happens after 45 seconds. Its result comes back to the thread
+when it ends. Its row in the thread shows it running; **Stop background script** on that row ends
+it, with every program it started, and leaves the thread and its other scripts running.
 
 ## Limits
 
-Claude's `PreToolUse` hooks, yours and those of plugins, see the `run_code` call and its script,
-not each call inside it. Claude's permission rules still apply to each call.
+Claude's `PreToolUse` hooks, yours and those of plugins, see the `run_code` call and its whole
+script, not each call inside it. Claude's permission rules apply to the script as a whole, as they
+do to a Bash command.
+
+A script loads your project's TypeScript settings but not its `.env` files or `bunfig.toml`; it
+gets the same environment variables the agent's own shell commands get.

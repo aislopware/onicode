@@ -1,7 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off - a synchronous digest of small generated files.
 // The typings of a thread's upstream MCP servers: `index.d.ts` and one `mcp-<server>.d.ts` per
-// server under `<stateDir>/code-mode-mcp-docs/<thread>/`, which the model reads, plus the host
-// type-check's copy, whose tools all return `Promise<any>` so a wrong output schema never blocks.
+// server under `<stateDir>/code-mode-mcp-docs/<thread>/`, which the model reads.
 import * as NodeCrypto from "node:crypto";
 
 import type { ThreadId } from "@onicode/contracts";
@@ -17,7 +16,6 @@ import * as ServerConfig from "../../config.ts";
 import { codeModeThreadDirs } from "../codeModePaths.ts";
 import { docComment, emitType, inputIsOptional, propertyKey, quote } from "./jsonSchemaEmitter.ts";
 
-const MCP_DOCS_DIR = "code-mode-mcp-docs";
 const MCP_DOCS_INDEX = "index.d.ts";
 
 /** What one listing of a server gave: its tools and whether `initialize` declared resources. */
@@ -26,33 +24,27 @@ export interface UpstreamListing {
   readonly resources: boolean;
 }
 
-export interface TypingsFile {
-  readonly path: string;
-  readonly text: string;
-}
-
 /** Server names are `[a-z0-9_-]`; anything else an older environment kept is hex-escaped. */
 export const serverFileName = (server: string): string =>
   `mcp-${server.replace(/[^a-z0-9_-]/g, (char) => `%${char.codePointAt(0)!.toString(16)}`)}.d.ts`;
 
 const RESOURCE_LIST_TYPE =
-  "Promise<Array<{ uri: string; name: string; title?: string; description?: string; mimeType?: string } & { [key: string]: any }>>";
+  "Promise<Array<{ uri: string; name: string; title?: string; description?: string; mimeType?: string } & { [key: string]: unknown }>>";
 const RESOURCE_READ_TYPE =
-  "Promise<Array<{ uri: string; mimeType?: string; text?: string; blob?: string; image?: ImageRef } & { [key: string]: any }>>";
+  "Promise<Array<{ uri: string; mimeType?: string; text?: string; blob?: string; image?: ImageRef } & { [key: string]: unknown }>>";
 
-/**
- * One server's file. `open`: outputs as their schemas say, open to more keys (model-facing).
- * `any`: every return `Promise<any>` (host type-check copy, canon 35); inputs are exact in both.
- */
-export const serverTypings = (
-  server: string,
-  listing: UpstreamListing,
-  returns: "open" | "any",
-): string => {
+/** One server's file: inputs exact, outputs as their schemas say, open to more keys. */
+export const serverTypings = (server: string, listing: UpstreamListing): string => {
   const access = propertyKey(server) === server ? `mcp.${server}` : `mcp[${quote(server)}]`;
   const lines: Array<string> = [
     `// Tools of the MCP server ${quote(server)}: call them as ${access}.<tool>(args).`,
     "// Onicode rewrites this file when the server's tool list changes.",
+    ...(listing.tools.some((tool) => tool.outputSchema === undefined)
+      ? [
+          "// A tool without an output schema returns unknown: its one text block, parsed as JSON when it is",
+          "// JSON, or else `{ content }` with each block as the server sent it and images as ImageRef.",
+        ]
+      : []),
     "interface McpServers {",
     `  readonly ${propertyKey(server)}: {`,
   ];
@@ -66,11 +58,7 @@ export const serverTypings = (
     const args = emitType(tool.inputSchema, "input", 2);
     const optional = inputIsOptional(tool.inputSchema) ? "?" : "";
     const output =
-      returns === "any"
-        ? "any"
-        : tool.outputSchema === undefined
-          ? "unknown"
-          : emitType(tool.outputSchema, "output", 2);
+      tool.outputSchema === undefined ? "unknown" : emitType(tool.outputSchema, "output", 2);
     const doc = docComment(tool.description ?? tool.title, "    ");
     lines.push(
       `${doc}    ${propertyKey(tool.name)}(args${optional}: ${args}): Promise<${output}>;`,
@@ -80,9 +68,9 @@ export const serverTypings = (
     lines.push(
       "    readonly $resources: {",
       "      /** The server's resources. */",
-      `      list(): ${returns === "any" ? "Promise<any>" : RESOURCE_LIST_TYPE};`,
+      `      list(): ${RESOURCE_LIST_TYPE};`,
       "      /** The contents of one resource: binary as base64 `blob`, an image as `image` for image(). */",
-      `      read(uri: string): ${returns === "any" ? "Promise<any>" : RESOURCE_READ_TYPE};`,
+      `      read(uri: string): ${RESOURCE_READ_TYPE};`,
       "    };",
     );
   }
@@ -99,9 +87,8 @@ type ServerState =
 const indexTypings = (servers: ReadonlyArray<readonly [string, ServerState["kind"]]>) =>
   [
     "// MCP servers this thread's scripts reach through `mcp`: mcp.<server>.<tool>(args).",
-    "// Each server's tools are in the file named beside it.",
+    "// Each server's tools are in the file named beside it; `mcp` itself is in the code mode typings.",
     "interface McpServers {}",
-    "declare const mcp: McpServers;",
     ...servers.map(
       ([server, kind]) =>
         `// ${server}: ${serverFileName(server)}${kind === "loading" ? " (loading)" : kind === "failed" ? " (could not be listed)" : ""}`,
@@ -140,8 +127,6 @@ export class UpstreamMcpTypings extends Context.Service<
     /** Marks the server unlisted in the index; a file from an earlier listing stays. */
     readonly failed: (threadId: ThreadId, server: string, reason: string) => Effect.Effect<void>;
     readonly forgetThread: (threadId: ThreadId) => Effect.Effect<void>;
-    /** The host type-check's copy: the index and every listed server with `Promise<any>` returns. */
-    readonly hostCheckDts: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<TypingsFile>>;
     /**
      * Servers whose typings changed since the last call, sorted, each with its current version or
      * state; the call clears them. Claude drops a note it has seen word for word, so two changes
@@ -245,7 +230,7 @@ const make = Effect.gen(function* () {
           const previous = state.servers.get(server);
           // A listing that lands after the server left the thread writes nothing.
           if (previous === undefined) return;
-          const text = serverTypings(server, listing, "open");
+          const text = serverTypings(server, listing);
           const digest = digestOf(text);
           state.servers.set(server, { kind: "listed", listing, digest });
           if (previous.kind === "listed" && previous.digest === digest) return;
@@ -289,26 +274,6 @@ const make = Effect.gen(function* () {
       .pipe(logFailure("forgetThread", threadId));
   });
 
-  const hostCheckDts = (threadId: ThreadId) =>
-    Effect.sync((): ReadonlyArray<TypingsFile> => {
-      const state = threads.get(threadId);
-      if (state === undefined || state.servers.size === 0) return [];
-      const files: Array<TypingsFile> = [
-        {
-          path: `${MCP_DOCS_DIR}/${MCP_DOCS_INDEX}`,
-          text: indexTypings([...state.servers].map(([server, entry]) => [server, entry.kind])),
-        },
-      ];
-      for (const [server, entry] of state.servers) {
-        if (entry.kind !== "listed") continue;
-        files.push({
-          path: `${MCP_DOCS_DIR}/${serverFileName(server)}`,
-          text: serverTypings(server, entry.listing, "any"),
-        });
-      }
-      return files;
-    });
-
   const takeChanges = (threadId: ThreadId) =>
     Effect.sync((): ReadonlyArray<string> => {
       const state = threads.get(threadId);
@@ -333,7 +298,6 @@ const make = Effect.gen(function* () {
     listed,
     failed,
     forgetThread,
-    hostCheckDts,
     takeChanges,
   });
 });

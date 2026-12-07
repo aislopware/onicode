@@ -20,12 +20,17 @@ describe("CodeModeDocs", () => {
   it("emits one file per oni namespace; splits show neither their fixed keys nor the other split", () => {
     const { files } = CodeModeDocs.buildDocFiles();
     assert.includeMembers(Object.keys(files), [
+      "index.d.ts",
       "core.d.ts",
       "oni.threads.d.ts",
-      "oni.fs.d.ts",
+      "oni.exec.d.ts",
       "browser.d.ts",
+      "computer.d.ts",
       "ui.d.ts",
     ]);
+    for (const gone of ["oni.fs.d.ts", "oni.fetch.d.ts", "oni.vars.d.ts"]) {
+      assert.notProperty(files, gone);
+    }
     const threads = files["oni.threads.d.ts"]!;
     assert.include(threads, "declare namespace oni.threads.organize {");
     const pin = /function pin\(args\??: (\w+)/.exec(threads)?.[1];
@@ -76,14 +81,94 @@ describe("CodeModeDocs", () => {
     assert.include(index, "- `device`:");
     assert.include(index, "- `computer`:");
     assert.include(index, `${stateDir}/code-mode-docs/0123456789abcdef`);
-    assert.include(index, "one parallel batch");
     assert.include(index, "`task_status`, means its op (`oni.tasks.status`)");
     assert.include(index, "a direct tool such as `request_secret` has no op");
     assert.notInclude(index, "code-mode-mcp-docs");
+    assert.strictEqual(
+      CodeModeDocs.buildIndex(`${stateDir}/code-mode-docs/0123456789abcdef`, files),
+      index,
+    );
+  });
+
+  it("states the Bun runtime's facts and no coaching or sandbox rules", () => {
+    const { files } = CodeModeDocs.buildDocFiles();
+    const index = CodeModeDocs.buildIndex("/state/code-mode-docs/0123456789abcdef", files);
+    for (const fact of [
+      "Bun 1.4.5",
+      "the thread's checkout",
+      "`pkg@1.2.3` pins a version",
+      "every process it started, ends",
+      "Nothing in memory carries over to the next call; files do.",
+      'import { oni, image } from "onicode"',
+      "`Object.keys(oni.ci)`",
+      "Bun's stack trace at script line numbers",
+      "Output over 24,000 characters is cut",
+      "`image(pathOrBytesOrImageRef)`",
+      "within 6 hours",
+      "59.5 minutes (45 seconds on providers other than Claude and Antigravity)",
+      "`detached: true`",
+      "approves a script as a whole, like a shell command",
+    ]) {
+      assert.include(index, fact);
+    }
+    for (const gone of [
+      "sandbox",
+      "oni.fs",
+      "oni.fetch",
+      "oni.vars",
+      "Keep scripts short",
+      "parallel batch",
+      "End the script",
+      "End your turn",
+      "Branch on",
+    ]) {
+      assert.notInclude(index, gone);
+    }
+  });
+
+  it("declares a return type for every op, globals and the onicode module, and no hand-made Bun globals", () => {
+    const { files } = CodeModeDocs.buildDocFiles();
+    for (const [file, text] of Object.entries(files)) {
+      assert.notMatch(text, /Promise<any>|: any\b/, file);
+      if (file.startsWith("oni.")) {
+        const functions = text.split("\n").filter((line) => /^\s*(export )?function /.test(line));
+        assert.isNotEmpty(functions, file);
+        for (const line of functions) assert.match(line, /\): Promise<.+>;$/, `${file}: ${line}`);
+      }
+    }
+    assert.notInclude(files["device.d.ts"]!, "Promise<unknown>");
+    const computer = files["computer.d.ts"]!;
+    assert.notInclude(computer, "JSON Schema");
+    assert.notInclude(computer, "Promise<unknown>");
+    assert.match(computer, /\bclick\(args\?: CuaClickArgs\): Promise<CuaResult>;/);
+    assert.match(computer, /^interface CuaClickArgs \{$/m);
+    const core = files["core.d.ts"]!;
+    for (const gone of [
+      "console",
+      "setTimeout",
+      "AbortController",
+      "class AbortSignal",
+      "oni.fs",
+    ]) {
+      assert.notInclude(core, gone);
+    }
+    assert.include(core, "declare const mcp: McpServers;");
+    assert.include(
+      core,
+      "declare function image(source: ImageRef | string | Uint8Array | ArrayBuffer)",
+    );
+    const index = files["index.d.ts"]!;
+    for (const file of Object.keys(files).filter((name) => name !== "index.d.ts")) {
+      assert.include(index, `/// <reference path="./${file}" />`);
+    }
+    assert.include(index, 'declare module "onicode" {');
+    for (const name of ["oni", "browser", "device", "computer", "mcp", "image", "OniError"]) {
+      assert.include(index, `  export const ${name}: OnicodeGlobals["${name}"];`);
+    }
   });
 
   it.effect(
-    "writes the files read-only once per build, removes older builds, and keeps the type-check copy apart",
+    "writes the files read-only once per build and removes older builds",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -105,9 +190,7 @@ describe("CodeModeDocs", () => {
         assert.strictEqual(first.dir, again.dir);
         const stat = yield* fs.stat(`${first.dir}/core.d.ts`);
         assert.strictEqual(stat.mode & 0o777, 0o444);
-        const copy = yield* docs.ensureTypeCheckCopy();
-        assert.notStrictEqual(copy.dir, first.dir);
-        assert.isTrue(yield* fs.exists(`${copy.dir}/oni.threads.d.ts`));
+        assert.isTrue(yield* fs.exists(`${first.dir}/index.d.ts`));
       }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 });

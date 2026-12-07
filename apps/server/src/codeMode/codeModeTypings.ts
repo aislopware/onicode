@@ -205,6 +205,7 @@ class Block {
       case "object": {
         if (hasProperties(schema)) return this.object(schema, name, input);
         const extra = schema.additionalProperties;
+        if (extra === false) return "Record<string, never>";
         return `Record<string, ${isObject(extra) ? this.ty(extra, singular(name), input) : "unknown"}>`;
       }
       default:
@@ -323,6 +324,22 @@ const RESERVED_WORDS: ReadonlySet<string> = new Set(
   ).split(" "),
 );
 
+/**
+ * Declarations for JSON Schemas outside a namespace, such as a tool's arguments: `type` gives one
+ * schema's TypeScript and declares the named shapes it needs, which `declarations` lists.
+ */
+export const schemaDeclarations = (escapeDoc: (text: string) => string) => {
+  let defs: JsonObject = {};
+  const block = new Block(escapeDoc, () => defs);
+  return {
+    type: (schema: JsonObject, name: string, input: boolean) => {
+      defs = isObject(schema.$defs) ? schema.$defs : {};
+      return block.ty(schema, name, input);
+    },
+    declarations: () => [...block.decls.values()],
+  };
+};
+
 const namespaceOf = (op: string) => op.slice(0, op.lastIndexOf("."));
 const methodOf = (op: string) => op.slice(op.lastIndexOf(".") + 1);
 
@@ -351,14 +368,14 @@ export const emitNamespaceFile = (
         ? block.ty(member.input, `${pascal(method)}Input`, true)
         : undefined;
       const output = member.output;
-      let outputName = "void";
-      if (output !== undefined) {
-        if (typeof output.ts === "string") outputName = output.ts;
-        else {
-          const schema: JsonObject = output;
-          defs = isObject(schema.$defs) ? schema.$defs : {};
-          outputName = block.ty(schema, `${pascal(method)}Result`, false);
-        }
+      // Every op declares what it returns; a missing one is a catalogue bug, not `void`.
+      if (output === undefined) throw new Error(`Code mode op ${member.op} has no result type.`);
+      let outputName: string;
+      if (typeof output.ts === "string") outputName = output.ts;
+      else {
+        const schema: JsonObject = output;
+        defs = isObject(schema.$defs) ? schema.$defs : {};
+        outputName = block.ty(schema, `${pascal(method)}Result`, false);
       }
       // An op with no required field is callable with no argument, as models write it.
       const required = Array.isArray(member.input.required) && member.input.required.length > 0;

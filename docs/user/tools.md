@@ -103,11 +103,9 @@ computer and the desktop app hands the result to that machine. If that can't wor
 the browser runs on another device, copy the address of the page the browser lands on and paste it
 into Onicode. On mobile, you always paste it.
 
-[Code mode](./code-mode.md) scripts call your servers through Onicode. A script that calls one of your servers may
-ask before it runs; **Allow `server` in this thread** on its card lets later scripts in that thread
-use the server without asking. **Script state** in Thread details lists those servers, as does
-**Script state** in a thread's menu on mobile; **Revoke** takes one back. In a Claude thread, `/mcp`
-lists them too.
+[Code mode](./code-mode.md) scripts call your servers through Onicode, and the script is approved
+as a whole, like a shell command. A server that asks you for input still asks while the script
+runs.
 
 Set `"enabled": false` on a server to switch it off without removing it. The name `onicode` is
 reserved for Onicode.
