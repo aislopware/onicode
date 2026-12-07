@@ -190,16 +190,12 @@ describe("jsonSchemaEmitter fuzz", () => {
         inputSchema: randomSchema(rng, 0),
         outputSchema: rng.bool() ? randomSchema(rng, 0) : undefined,
       }));
-      for (const returns of ["open", "any"] as const) {
-        const text = serverTypings(
-          rng.pick(["linear", "google-drive", "a_b"]),
-          { tools: tools as never, resources: rng.bool() },
-          returns,
-        );
-        expect(wellFormed(text)).toBe(true);
-        expect(HIDDEN.test(text)).toBe(false);
-        if (returns === "any") expect(text).not.toMatch(/\): Promise<(?!any>)/);
-      }
+      const text = serverTypings(rng.pick(["linear", "google-drive", "a_b"]), {
+        tools: tools as never,
+        resources: rng.bool(),
+      });
+      expect(wellFormed(text)).toBe(true);
+      expect(HIDDEN.test(text)).toBe(false);
     });
   });
 

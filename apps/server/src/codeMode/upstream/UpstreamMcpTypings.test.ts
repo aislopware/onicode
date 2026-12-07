@@ -107,44 +107,23 @@ it.effect("writes the index, each listed server's file, and only real changes", 
 
     yield* typings.forgetThread(thread);
     assert.isFalse(yield* exists(dir));
-    assert.deepEqual(yield* typings.hostCheckDts(thread), []);
+    assert.isFalse(yield* typings.hasServers(thread));
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("the host-check copy keeps exact inputs and returns Promise<any>", () =>
-  Effect.gen(function* () {
-    const typings = yield* UpstreamMcpTypings.UpstreamMcpTypings;
-    yield* typings.setServers(thread, ["linear", "github"]);
-    yield* typings.listed(thread, "linear", { tools: [listIssues], resources: true });
-
-    const files = yield* typings.hostCheckDts(thread);
-    assert.deepEqual(
-      files.map((file) => file.path),
-      ["code-mode-mcp-docs/index.d.ts", "code-mode-mcp-docs/mcp-linear.d.ts"],
-    );
-    const linear = files[1]!.text;
-    assert.include(linear, "readonly team: string;");
-    assert.include(
-      linear,
-      '"list-issues"(args: {\n      readonly team: string;\n    }): Promise<any>;',
-    );
-    assert.include(linear, "list(): Promise<any>;");
-    assert.notInclude(linear, "count");
-    yield* typings.forgetThread(thread);
-  }).pipe(Effect.provide(layerTest)),
-);
-
-it("quotes server names that are not identifiers in the access hint", () => {
-  const text = UpstreamMcpTypings.serverTypings(
-    "google-drive",
-    {
-      tools: [tool({ name: "search", inputSchema: { type: "object", properties: {} } })],
-      resources: false,
-    },
-    "open",
-  );
+it("quotes odd server names and says what a tool without an output schema returns", () => {
+  const text = UpstreamMcpTypings.serverTypings("google-drive", {
+    tools: [tool({ name: "search", inputSchema: { type: "object", properties: {} } })],
+    resources: true,
+  });
   assert.include(text, 'call them as mcp["google-drive"].<tool>(args).');
   assert.include(text, '  readonly "google-drive": {');
   assert.include(text, "    search(args?: { readonly [key: string]: never }): Promise<unknown>;");
+  assert.include(text, "// A tool without an output schema returns unknown:");
+  assert.notMatch(text, /\bany\b/);
+  assert.notInclude(
+    UpstreamMcpTypings.serverTypings("linear", { tools: [listIssues], resources: false }),
+    "without an output schema",
+  );
   assert.equal(UpstreamMcpTypings.serverFileName("a.b"), "mcp-a%2eb.d.ts");
 });

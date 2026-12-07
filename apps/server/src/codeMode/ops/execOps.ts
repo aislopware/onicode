@@ -26,16 +26,11 @@ export const ExecWaitInput = Schema.Struct({
 });
 export type ExecWaitInput = typeof ExecWaitInput.Type;
 
-/**
- * Each returns another exec's result, which carries what that exec read: a source unless the
- * boundary proves every exec the script reads ended clean (`Manifest.execReads`).
- */
 const execOp = (op: string, access: OpMeta["access"], inputSchema: Schema.Top): OpMeta => ({
   op,
   tool: op,
   server: "onicode",
   access,
-  taint: "source",
   directOnly: false,
   inputSchema,
 });

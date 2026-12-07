@@ -71,7 +71,14 @@ describe("CodeModeRegistry", () => {
       [...coveredTools(CODE_MODE_OP_CATALOGUE)].toSorted(),
     );
     assert.isTrue(CODE_MODE_COVERED_TOOLS.has("preview_snapshot"));
-    assert.isTrue(CODE_MODE_COVERED_TOOLS.has("oni.fs.read"));
+    assert.isTrue(CODE_MODE_COVERED_TOOLS.has("oni.exec.calls"));
     assert.isFalse(CODE_MODE_COVERED_TOOLS.has("run_code"));
+    // Bun's own fs and fetch, and fresh processes, replaced these families.
+    assert.deepEqual(
+      CODE_MODE_OP_CATALOGUE.filter((op) => /^oni\.(fs|fetch|vars)\./.test(op.op)).map(
+        (op) => op.op,
+      ),
+      [],
+    );
   });
 });

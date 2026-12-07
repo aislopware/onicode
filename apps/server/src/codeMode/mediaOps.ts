@@ -10,7 +10,6 @@ export const MEDIA_OPS: ReadonlyArray<OpMeta> = [
     tool: "oni.images.bytes",
     server: "onicode",
     access: "read",
-    taint: "none",
     directOnly: false,
     inputSchema: ImageRef,
   },

@@ -15,7 +15,6 @@ import {
   cuaToolClass,
   cuaToolsTypings,
   findRefusedKey,
-  runStepsCallCost,
   withoutHints,
   withoutSharingIndicators,
   type CuaOs,
@@ -182,11 +181,25 @@ describe("cua table", () => {
         Object.keys((permissions.inputSchema as { properties?: object }).properties ?? {}),
       ).toEqual([]);
       const typings = cuaToolsTypings(CUA_TABLE[os]);
-      expect(typings).not.toContain('"screenshot_out_file":');
-      expect(typings).not.toContain('"debug_image_out":');
+      expect(typings).not.toMatch(/\b(screenshot_out_file|debug_image_out|session)\??:/);
       expect(typings).toContain(
-        "  run_steps(args?: { readonly [key: string]: unknown }): Promise<unknown>;",
+        "  check_permissions(args?: Record<string, never>): Promise<CuaResult>;",
       );
+    }
+  });
+
+  it("types each tool's arguments as an interface and its result as CuaResult", () => {
+    for (const os of CUA_OSES) {
+      const typings = cuaToolsTypings(CUA_TABLE[os]);
+      expect(typings).not.toContain("JSON Schema");
+      expect(typings).not.toContain("Promise<unknown>");
+      expect(typings).toContain("  run_steps(args: CuaRunStepsArgs): Promise<CuaResult>;");
+      expect(typings).toContain("  steps: readonly CuaRunStepsArgsStep[];");
+      for (const tool of CUA_TABLE[os]) {
+        expect(typings, tool.name).toMatch(
+          new RegExp(`^  ${tool.name}\\(args\\??: [\\w<>, ]+\\): Promise<CuaResult>;$`, "m"),
+        );
+      }
     }
   });
 
@@ -231,12 +244,10 @@ describe("cua table", () => {
     expect(checkRunSteps({ steps }, CUA_TABLE.macos)?.key).toBe(refusedAt);
   });
 
-  it("charges run_steps per step and decodes only a steps array", () => {
+  it("decodes run_steps only with a steps array", () => {
     const decode = Schema.decodeUnknownExit(RUN_STEPS_INPUT_SCHEMA);
     const steps = { steps: [{ click: {} }, { click: {} }, { click: {} }], pid: 4, observe: {} };
     expect(decode(steps)._tag).toBe("Success");
-    expect(runStepsCallCost(steps)).toBe(3);
-    expect(runStepsCallCost({ steps: [] })).toBe(1);
     expect(decode({})._tag).toBe("Failure");
     expect(decode({ steps: "x" })._tag).toBe("Failure");
   });

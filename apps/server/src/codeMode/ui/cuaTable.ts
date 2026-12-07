@@ -1,5 +1,7 @@
 import * as Schema from "effect/Schema";
 
+import { schemaDeclarations } from "../codeModeTypings.ts";
+
 // The static cua-driver tool table code mode offers as `computer.tools.*` (canon 29). The classes
 // here are hand-kept; `vp run cua:table` writes `cuaTable.generated.ts` from the pinned version's
 // tool specs and fails on a tool no class names. Code mode never reads cua's own annotations.
@@ -13,7 +15,7 @@ export const desktopPlatformOf = (platform: NodeJS.Platform): CuaOs =>
 type CuaClass = "hidden" | CuaAccess;
 
 // Browser tools would make a second driver on obu's personal-lane page; the rest change driver
-// configuration, sessions or host files outside HubPolicy, or are agent-cursor and recording UI.
+// configuration, sessions or host files, or are agent-cursor and recording UI.
 const HIDDEN_TOOLS = [
   "run_script",
   "set_config",
@@ -78,35 +80,6 @@ const WRITE_TOOLS = [
   "parallel_mouse_drag",
 ] as const;
 
-/**
- * Each write tool's argument keys that carry the script's data into an app (§2.5 sinks): typed
- * text, keys, a value, a menu path, launch URLs, nested steps. `[]` where a write only targets.
- */
-export const CUA_WRITE_SINK_KEYS = {
-  bring_to_front: [],
-  click: [],
-  clipboard_write: ["text", "file_path", "image_path"],
-  double_click: [],
-  drag: [],
-  hotkey: ["keys"],
-  invoke_menu: ["path"],
-  kill_app: [],
-  launch_app: ["urls", "additional_arguments"],
-  move_cursor: [],
-  press_key: ["key", "modifiers"],
-  right_click: [],
-  run_steps: ["steps"],
-  scroll: [],
-  set_value: ["value"],
-  set_window_frame: [],
-  type_text: ["text"],
-  agent_display: [],
-  mouse_button_down: [],
-  mouse_button_up: [],
-  mouse_drag: [],
-  parallel_mouse_drag: [],
-} as const satisfies Record<(typeof WRITE_TOOLS)[number], ReadonlyArray<string>>;
-
 /** Every tool a class names, for the generator's check that none disappeared. */
 const CUA_NAMED_TOOLS: ReadonlyArray<string> = [...HIDDEN_TOOLS, ...READ_TOOLS, ...WRITE_TOOLS];
 
@@ -137,7 +110,7 @@ export const CUA_FIXED_ARGS: Readonly<Record<string, Readonly<Record<string, unk
 const CUA_FIXED_STRIPPED: Readonly<Record<string, ReadonlySet<string>>> = {
   check_permissions: new Set(["prompt", "probe_direct_capture"]),
 };
-/** Keys cua reads host files from; their values go through HubPolicy.confineRead. */
+/** Keys cua reads host files from; their values resolve against the script's working directory. */
 export const CUA_HOST_READ_KEYS: Readonly<Record<string, ReadonlyArray<string>>> = {
   clipboard_write: ["file_path", "image_path"],
 };
@@ -226,27 +199,50 @@ export const computeCuaTable = (specs: Readonly<Record<CuaOs, ReadonlyArray<CuaT
   return { macos: offered("macos"), windows: offered("windows"), linux: offered("linux") };
 };
 
+const pascal = (name: string) =>
+  name.replace(/(^|_)(\w)/g, (_match, _separator, char: string) => char.toUpperCase());
+
+const escapeDoc = (text: string) => text.replaceAll("*/", "*\\/");
+
 const jsDoc = (text: string) => [
   "/**",
-  ...text
-    .replaceAll("*/", "*\\/")
+  ...escapeDoc(text)
     .split("\n")
     .map((line) => ` * ${line}`.trimEnd()),
   " */",
 ];
 
-/** The `computer.tools` member typings: cua's description and argument schema, which cua enforces. */
-export const cuaToolsTypings = (tools: ReadonlyArray<CuaTool>) =>
-  [
+/**
+ * The `computer.tools` typings: each tool's argument interface from its cua schema, which cua
+ * enforces. cua publishes no result schemas, so every tool returns the documented `CuaResult`.
+ */
+export const cuaToolsTypings = (tools: ReadonlyArray<CuaTool>) => {
+  const types = schemaDeclarations(escapeDoc);
+  const members = tools.flatMap((tool) => {
+    const schema: Readonly<Record<string, unknown>> = isRecord(tool.inputSchema)
+      ? tool.inputSchema
+      : {};
+    const args = types.type(schema, `Cua${pascal(tool.name)}Args`, true);
+    const required = Array.isArray(schema["required"]) && schema["required"].length > 0;
+    return [
+      ...jsDoc(tool.description).map((line) => `  ${line}`),
+      `  ${tool.name}(args${required ? "" : "?"}: ${args}): Promise<CuaResult>;`,
+    ];
+  });
+  return [
+    "/** cua-driver tools by name, for what locators do not cover. */",
     "interface ComputerTools {",
-    ...tools.flatMap((tool) => [
-      ...jsDoc(
-        `${tool.description}\n\n${tool.access === "read" ? "Read" : "Write"}. Arguments (JSON Schema):\n${JSON.stringify(tool.inputSchema, null, 2)}`,
-      ).map((line) => `  ${line}`),
-      `  ${tool.name}(args?: { readonly [key: string]: unknown }): Promise<unknown>;`,
-    ]),
+    ...members,
     "}",
+    "",
+    ...jsDoc(
+      "A cua-driver tool's answer: its JSON, or `{ text }` when it answered in text, without cua's `hint` fields.\nScreenshots come back in `images`. cua-driver publishes no result schema.",
+    ),
+    "type CuaResult = { readonly images?: ImageRef[]; readonly [key: string]: unknown };",
+    "",
+    ...types.declarations(),
   ].join("\n");
+};
 
 export type CuaArgumentRefusal = { readonly key: string; readonly message: string };
 
@@ -293,8 +289,7 @@ const runStepTool = (step: unknown): string | null | { readonly ambiguous: true 
 
 /**
  * Checks a `run_steps` call before it reaches cua: every named step tool is an offered tool of
- * this OS's table, and none nests another batch, reads a host file outside HubPolicy or takes a
- * fixed argument.
+ * this OS's table, and none nests another batch, reads a host file or takes a fixed argument.
  */
 export const checkRunSteps = (
   args: { readonly steps: ReadonlyArray<unknown> },
@@ -334,10 +329,6 @@ export const RUN_STEPS_INPUT_SCHEMA = Schema.StructWithRest(
   Schema.Struct({ steps: Schema.Array(Schema.Unknown) }),
   [Schema.Record(Schema.String, Schema.Unknown)],
 );
-
-/** Charge for the call cap (canon 30): one per step, on args step 3 already decoded. */
-export const runStepsCallCost = (args: unknown) =>
-  Math.max(1, (args as { readonly steps: ReadonlyArray<unknown> }).steps.length);
 
 /** Removes the window-sharing indicator records from a `list_windows` result. */
 export const withoutSharingIndicators = (value: unknown): unknown => {
