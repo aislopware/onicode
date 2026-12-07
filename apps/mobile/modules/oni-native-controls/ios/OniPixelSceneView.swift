@@ -170,7 +170,10 @@ final class OniPixelSceneView: ExpoView {
       for x in 0..<width {
         let sceneX = left + x
         // The reveal and the dissolve step in 2-px cells, the size of the mark's own cells.
-        let threshold = Self.bayer[((sceneY >> 1) & 3) * 4 + ((sceneX >> 1) & 3)]
+        // Typed parts: as one expression, Xcode 26's type checker gives up on it.
+        let cellRow: Int = (sceneY >> 1) & 3
+        let cellColumn: Int = (sceneX >> 1) & 3
+        let threshold = Self.bayer[cellRow * 4 + cellColumn]
         if dissolve > 0, threshold < gone { continue }
         let distance = hypot(Double(x - width / 2), Double(y - height / 2)) / reach
         if distance + (threshold - 0.5) * revealEdge >= shown {
