@@ -614,7 +614,12 @@ export const makeProcessRunner = Effect.fn("CodeModeRunner.make")(function* (
 
       const scriptFailure = (error: ScriptError) => {
         const stack = mapScriptStack(error.stack ?? "", entry.line1Offset);
-        if (error.kind === "oni") return { error: toOniError(error.error, {}), used: stack.length };
+        if (error.kind === "oni") {
+          return {
+            error: toOniError(error.error, stack.length === 0 ? {} : { stack }),
+            used: stack.length,
+          };
+        }
         const at = scriptPosition(error.stack ?? "", entry.line1Offset);
         return {
           error: oniError("internal", error.message, {

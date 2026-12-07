@@ -1,11 +1,14 @@
 import {
   type ExecId,
   type ExecJournal,
+  formatRunCodeHeader,
   oniError,
   type OniError,
+  RUN_CODE_META_KEY,
   RunCodeEnvelope,
   type RunCodeImage,
   type ThreadId,
+  waitingOnFlag,
 } from "@onicode/contracts";
 import { MAX_TOOL_OUTPUT_IMAGES } from "@onicode/shared/toolOutput";
 import * as Effect from "effect/Effect";
@@ -32,6 +35,10 @@ const CLAUDE_IMAGE_MAX_TILES = 4_784;
 const CLAUDE_IMAGE_NOTE_TOKENS = 160;
 /** Tier 2: images inline while their raw bytes fit this, the rest by path. */
 const GENERIC_INLINE_IMAGES_MAX_BYTES = 4 * 1024 * 1024;
+/** The newest calls a failed or detached script's text lists. */
+const JOURNAL_ROWS_SHOWN = 5;
+/** What the log, value and error keep of a provider's cap however long the lines after them. */
+const BODY_MIN_BYTES = 2 * 1024;
 
 export type ExecResult =
   | { readonly _tag: "Returned"; readonly outcome: RunOutcome }
@@ -54,6 +61,8 @@ export interface ResultInput {
 
 export interface BuiltResult {
   readonly envelope: RunCodeEnvelope;
+  /** The envelope as it goes on the wire, under the result's `_meta`. */
+  readonly encoded: typeof RunCodeEnvelope.Encoded;
   readonly callToolResult: McpSchema.CallToolResult;
   /** Every attached image, `data` set on those sent inline: what the turn item records. */
   readonly images: ReadonlyArray<RunCodeImage>;
@@ -61,11 +70,9 @@ export interface BuiltResult {
   readonly cut: boolean;
 }
 
-const encodeEnvelope = Schema.encodeEffect(Schema.fromJsonString(RunCodeEnvelope));
+const encodeEnvelope = Schema.encodeEffect(RunCodeEnvelope);
 const encoder = new TextEncoder();
 const byteLength = (text: string) => encoder.encode(text).byteLength;
-
-const seconds = (ms: number) => `${(Math.max(0, ms) / 1000).toFixed(2)} s`;
 
 const valueText = (value: unknown) =>
   typeof value === "string" ? value : (JSON.stringify(value, null, 2) ?? String(value));
@@ -75,10 +82,14 @@ const withoutTrailingNewline = (text: string) => (text.endsWith("\n") ? text.sli
 const recordOf = (data: unknown): Readonly<Record<string, unknown>> =>
   typeof data === "object" && data !== null ? (data as Record<string, unknown>) : {};
 
-/** Error data the result text shows instead. */
+/** Error data the result text already shows: the log and stack, or the header's exit. */
 const SHOWN_IN_TEXT: ReadonlySet<string> = new Set(["log", "stack", "logTail"]);
+const SHOWN_IN_HEADER: ReadonlySet<string> = new Set(["exitCode", "signal"]);
+/** A thrown error's own fields, which its stack's first line already states. */
+const THROWN_FIELDS: ReadonlySet<string> = new Set(["name", "message", "line", "column"]);
+const STACK_FRAME = /^\s*at /;
 
-/** How a failed script ended, for its status line. */
+/** How a script ended, for its header. */
 const failedStatus = (error: OniError) => {
   const data = recordOf(error.data);
   if (error.reason === "exec_deadline") return "timed out";
@@ -86,6 +97,34 @@ const failedStatus = (error: OniError) => {
   if (typeof data.exitCode === "number" && data.exitCode !== 0) return `exit ${data.exitCode}`;
   if (typeof data.signal === "string") return data.signal;
   return "error";
+};
+
+/**
+ * A thrown error as Bun printed it; an `OniError` as its code, reason, message, hint and the
+ * data it carries, then the frames of its stack at the script's lines.
+ */
+const errorText = (error: OniError) => {
+  const data = recordOf(error.data);
+  const stack = typeof data.stack === "string" ? withoutTrailingNewline(data.stack) : "";
+  if (error.reason === "script_threw") {
+    if (stack.length > 0) return stack;
+    return `${typeof data.name === "string" ? data.name : "Error"}: ${error.message}`;
+  }
+  const lines = [
+    `OniError ${error.code}${error.reason === undefined ? "" : ` (${error.reason})`}: ${error.message}`,
+  ];
+  if (error.hint !== undefined) lines.push(`hint: ${error.hint}`);
+  const rest = Object.fromEntries(
+    Object.entries(data).filter(
+      ([key]) => !SHOWN_IN_TEXT.has(key) && !SHOWN_IN_HEADER.has(key) && !THROWN_FIELDS.has(key),
+    ),
+  );
+  if (Object.keys(rest).length > 0) {
+    const json = JSON.stringify(rest);
+    if (json !== undefined) lines.push(`data: ${json}`);
+  }
+  lines.push(...stack.split("\n").filter((line) => STACK_FRAME.test(line)));
+  return lines.join("\n");
 };
 
 /** The runner's cut line in a result text: where it is, and what it stands for in its log. */
@@ -99,14 +138,14 @@ interface LogCut {
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** Status line, then log, then the rest, with where the log's cut line and the rest start. */
+/** Header, then log, then the rest, with where the log's cut line and the rest start. */
 const assemble = (
-  status: string,
+  header: string,
   log: { readonly text: string; readonly path?: unknown; readonly cut: boolean },
   rest: string | undefined,
 ) => {
   const logText = withoutTrailingNewline(log.text);
-  let text = status;
+  let text = header;
   let logCut: LogCut | undefined;
   if (logText.length > 0) {
     const logStart = text.length + 1;
@@ -134,38 +173,36 @@ const assemble = (
 };
 
 /**
- * Spec v2 §7: the status and duration, then the script's interleaved stdout and stderr, then its
- * value, or its error with the stack at the script's own lines. The envelope's error keeps
- * neither the log nor the stack, which the text already carries.
+ * Spec v2 §7: the header, then the script's interleaved stdout and stderr, then its value, or
+ * its error with the stack at the script's own lines. The envelope's error keeps neither the
+ * log nor the stack, which the text already carries.
  */
-const scriptText = (
-  result: ExecResult,
-): ReturnType<typeof assemble> & { readonly error?: OniError | undefined } => {
+const scriptText = (execId: ExecId, result: ExecResult) => {
   if (result._tag === "Returned") {
     const { outcome } = result;
-    return assemble(
-      `[ok · ${seconds(outcome.durationMs)}]`,
-      outcome.log,
-      outcome.value === undefined ? undefined : valueText(outcome.value),
-    );
+    return {
+      ...assemble(
+        formatRunCodeHeader({ status: "ok", durationMs: outcome.durationMs, execId }),
+        outcome.log,
+        outcome.value === undefined ? undefined : valueText(outcome.value),
+      ),
+      error: undefined,
+    };
   }
   const { error } = result;
   const data = recordOf(error.data);
   // The runner adds the run's log (a `RunLog`) to a script error; `logTail` repeats its end.
   const log = recordOf(data.log);
-  const { stack } = data;
   const rest = Object.fromEntries(Object.entries(data).filter(([key]) => !SHOWN_IN_TEXT.has(key)));
   return {
     ...assemble(
-      `[${failedStatus(error)} · ${seconds(result.durationMs ?? 0)}]`,
+      formatRunCodeHeader({ status: failedStatus(error), durationMs: result.durationMs, execId }),
       {
         text: typeof log.text === "string" ? log.text : "",
         path: log.path,
         cut: log.cut === true,
       },
-      typeof stack === "string" && stack.length > 0
-        ? withoutTrailingNewline(stack)
-        : `${error.code}: ${error.message}`,
+      errorText(error),
     ),
     error: oniError(error.code, error.message, {
       ...(error.reason === undefined ? {} : { reason: error.reason }),
@@ -174,6 +211,35 @@ const scriptText = (
       ...(Object.keys(rest).length === 0 ? {} : { data: rest }),
     }),
   };
+};
+
+const journalLines = (journal: ExecJournal | undefined, label: string) => {
+  const rows = journal?.rows.slice(-JOURNAL_ROWS_SHOWN) ?? [];
+  return rows.length === 0
+    ? []
+    : [
+        `${label} (seq op outcome time):`,
+        ...rows.map((row) => `${row.seq} ${row.op} ${row.outcome} ${row.ms}ms`),
+      ];
+};
+
+/** Short lines after the result, each only when it has something to say. */
+const trailerLines = (input: ResultInput, failure: OniError | undefined) => {
+  const lines: Array<string> = [];
+  const data = recordOf(failure?.data);
+  if (typeof data.spilled === "string" && failure?.message.includes(data.spilled) !== true) {
+    const format = typeof data.format === "string" ? ` (${data.format})` : "";
+    lines.push(`Spilled reply${format}: ${data.spilled}`);
+  }
+  if (input.images.length > 0) {
+    lines.push(`Images: ${input.images.map((image) => image.name).join(", ")}`);
+  }
+  const memory = input.memory ?? [];
+  if (memory.length > 0) {
+    lines.push(`Memory saved: ${memory.map((note) => `${note.name} (${note.scope})`).join(", ")}`);
+  }
+  if (failure !== undefined) lines.push(...journalLines(input.journal, "Last Onicode calls"));
+  return lines;
 };
 
 const newlines = (text: string) => text.split("\n").length - 1;
@@ -231,40 +297,85 @@ const claudeImageTokens = (width: number, height: number) => {
 
 const base64Length = (bytes: number) => Math.ceil(bytes / 3) * 4;
 
-/** §3.11: text then images, never `structuredContent`, always `isError: false`. */
+/**
+ * §3.11: the model reads the text blocks and images; the envelope rides in `_meta`, never in
+ * `structuredContent`, and the result is always `isError: false`.
+ */
+const toolResult = Effect.fnUntraced(function* (
+  envelope: RunCodeEnvelope,
+  content: ReadonlyArray<McpSchema.ContentBlock>,
+) {
+  const encoded: typeof RunCodeEnvelope.Encoded = yield* encodeEnvelope(envelope).pipe(
+    Effect.orElseSucceed(() => ({
+      ok: envelope.ok,
+      execId: envelope.execId,
+      ...(envelope.text === undefined ? {} : { text: envelope.text }),
+    })),
+  );
+  return {
+    encoded,
+    callToolResult: new McpSchema.CallToolResult({
+      isError: false,
+      content,
+      _meta: { [RUN_CODE_META_KEY]: encoded },
+    }),
+  };
+});
+
+/**
+ * The answer to a call whose script runs on: launched in the background, or detached from the
+ * call. A detach lists the calls so far, as the log is not read until the script ends.
+ */
+export const buildAnsweredResult = Effect.fn("CodeMode.buildAnsweredResult")(function* (
+  answered: RunCodeEnvelope,
+) {
+  const header = formatRunCodeHeader({
+    status: answered.status ?? "running",
+    execId: answered.execId,
+    flags:
+      answered.status === undefined
+        ? [
+            "detached",
+            ...(answered.waitingOn === undefined ? [] : [waitingOnFlag(answered.waitingOn)]),
+          ]
+        : ["background"],
+  });
+  const text = [header, ...journalLines(answered.journal, "Onicode calls so far")].join("\n");
+  const envelope: RunCodeEnvelope = { ...answered, text };
+  return { envelope, ...(yield* toolResult(envelope, [{ type: "text", text }])) };
+});
+
 export const buildRunCodeResult = Effect.fn("CodeMode.buildResult")(function* (input: ResultInput) {
   const spills = yield* CodeModeSpills.CodeModeSpills;
   const media = yield* CodeModeMedia.CodeModeMedia;
-  const maxBytes = RESULT_TEXT_MAX_BYTES[input.provider];
 
-  const ran = input.result._tag === "Returned" || input.result.durationMs !== undefined;
-  const script = ran ? scriptText(input.result) : undefined;
-  const failure =
-    input.result._tag === "Failed" ? (script?.error ?? input.result.error) : undefined;
-  let text = script?.text;
+  const script = scriptText(input.execId, input.result);
+  const failure = script.error;
+  const trailer = trailerLines(input, failure).join("\n");
+  const maxBytes = Math.max(
+    BODY_MIN_BYTES,
+    RESULT_TEXT_MAX_BYTES[input.provider] - (trailer.length === 0 ? 0 : byteLength(trailer) + 1),
+  );
+  let body = script.text;
   // The runner already cuts a long log to its head and tail.
-  let cut = script?.cut ?? false;
-  if (
-    script !== undefined &&
-    text !== undefined &&
-    (text.length > RESULT_TEXT_CHARS || byteLength(text) > maxBytes)
-  ) {
+  let cut = script.cut;
+  if (body.length > RESULT_TEXT_CHARS || byteLength(body) > maxBytes) {
     // Cut once more around the runner's cut, which then names the whole log; while the value or
     // stack after the log stays whole, that log is the full output.
     const { logCut, restStart } = script;
     const merged =
       logCut === undefined
         ? undefined
-        : cutText(text, RESULT_TEXT_CHARS, maxBytes, logCut.path, logCut);
+        : cutText(body, RESULT_TEXT_CHARS, maxBytes, logCut.path, logCut);
     if (merged !== undefined && merged.tailStart <= restStart) {
-      text = merged.text;
+      body = merged.text;
       cut = true;
     } else {
       const fullPath = yield* spills
-        .writeText({ threadId: input.threadId, execId: input.execId }, text)
+        .writeText({ threadId: input.threadId, execId: input.execId }, body)
         .pipe(Effect.option);
-      text = cutText(
-        text,
+      body = cutText(
+        body,
         RESULT_TEXT_CHARS,
         maxBytes,
         fullPath._tag === "Some" ? fullPath.value : "(not saved)",
@@ -273,10 +384,11 @@ export const buildRunCodeResult = Effect.fn("CodeMode.buildResult")(function* (i
       cut ||= fullPath._tag === "Some";
     }
   }
+  const text = trailer.length === 0 ? body : `${body}\n${trailer}`;
   let envelope: RunCodeEnvelope = {
     ok: failure === undefined,
     execId: input.execId,
-    ...(text === undefined ? {} : { text }),
+    text,
     ...(failure === undefined ? {} : { error: failure }),
   };
   if (input.journal !== undefined) envelope = { ...envelope, journal: input.journal };
@@ -285,13 +397,10 @@ export const buildRunCodeResult = Effect.fn("CodeMode.buildResult")(function* (i
   }
   if (input.images.length > 0) envelope = { ...envelope, images: input.images };
 
-  const envelopeText = yield* encodeEnvelope(envelope).pipe(
-    Effect.orElseSucceed(() => `{"ok":${envelope.ok},"execId":"${envelope.execId}"}`),
-  );
   const inline: Array<{ readonly image: RunCodeImage; readonly bytes: Uint8Array }> = [];
   const offWire: Array<{ readonly image: RunCodeImage; readonly path: string }> = [];
   if (input.provider === "claude") {
-    let tokens = Math.ceil(envelopeText.length / 3.5);
+    let tokens = Math.ceil(text.length / 3.5);
     let base64 = 0;
     for (const image of input.images) {
       if (inline.length >= MAX_TOOL_OUTPUT_IMAGES) break;
@@ -332,7 +441,7 @@ export const buildRunCodeResult = Effect.fn("CodeMode.buildResult")(function* (i
     }
   }
 
-  const content: Array<McpSchema.ContentBlock> = [{ type: "text", text: envelopeText }];
+  const content: Array<McpSchema.ContentBlock> = [{ type: "text", text }];
   if (offWire.length > 0) {
     content.push({
       type: "text",
@@ -351,7 +460,7 @@ export const buildRunCodeResult = Effect.fn("CodeMode.buildResult")(function* (i
   return {
     envelope,
     cut,
-    callToolResult: new McpSchema.CallToolResult({ isError: false, content }),
+    ...(yield* toolResult(envelope, content)),
     images: input.images.map((image) => {
       const bytes = inlined.get(image.attachmentId);
       return bytes === undefined

@@ -3,7 +3,7 @@ import * as DocumentText from "../../provider/DocumentText.ts";
 import {
   compactDynamicToolOutput,
   mcpToolResultOutput,
-  readToolOutputImage,
+  runCodeItemOutput,
   toolOutputImages,
 } from "@onicode/shared/toolOutput";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
@@ -146,7 +146,6 @@ import {
   type ProviderContextUsage,
   type ProviderApprovalPushHooks,
   type CodeModeCard,
-  type RunCodeImage,
   ProviderDriverKind,
   type ProviderMcpServer,
   type ProviderInstanceId,
@@ -1223,35 +1222,16 @@ function findClaudeMcpTool(
 // Only this adapter writes app references. Claude's normalised tool names cannot tie one in raw MCP output to its server.
 /**
  * §3.11: a `run_code` item shows every image the script attached, inline or not, in place of the
- * image blocks Claude kept, error result or not.
+ * image blocks Claude kept, error result or not, and carries the envelope Claude drops.
  */
-function claudeRunCodeOutputWithImages(
+function claudeRunCodeOutput(
   output: ClaudeNativeToolOutput,
-  images: ReadonlyArray<RunCodeImage>,
+  envelope: McpProviderSessions.RunCodeItemEnvelope | undefined,
 ): ClaudeNativeToolOutput {
-  if (images.length === 0) return output;
-  const value = claudeNativeToolOutputValue(output);
-  const blocks: ReadonlyArray<unknown> =
-    value === undefined
-      ? []
-      : typeof value === "string"
-        ? [{ type: "text", text: value }]
-        : Array.isArray(value)
-          ? value
-          : Predicate.isObject(value) && Array.isArray(value.content)
-            ? value.content
-            : [value];
+  if (envelope === undefined) return output;
   return {
     type: "structured_tool_use_result",
-    value: [
-      ...blocks.filter((block) => readToolOutputImage(block) === null),
-      ...images.map((image) => ({
-        type: "image",
-        mimeType: image.mimeType,
-        attachmentId: image.attachmentId,
-        ...(image.data === undefined ? {} : { data: image.data }),
-      })),
-    ],
+    value: runCodeItemOutput(claudeNativeToolOutputValue(output), envelope),
   };
 }
 
@@ -14096,12 +14076,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               !isClaudeToolResultError(toolResult)
                 ? yield* captureClaudeMcpApp({ liveQuery, toolCall, output })
                 : undefined;
-            const runCodeImages =
+            const runCodeEnvelope =
               toolCall.toolName === CLAUDE_RUN_CODE_TOOL
-                ? yield* mcpSessions.takeRunCodeImages(context.input.threadId, {
+                ? yield* mcpSessions.takeRunCodeResult(context.input.threadId, {
                     toolUseId: toolResult.tool_use_id,
                   })
-                : [];
+                : undefined;
             const settledOutput =
               appOutput ??
               (toolCall.toolName.startsWith("mcp__") ? withoutForgedMcpApp(output) : output);
@@ -14111,7 +14091,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               registry: toolCallsFor(context, toolCall),
               message,
               toolResult,
-              output: claudeRunCodeOutputWithImages(settledOutput, runCodeImages),
+              output: claudeRunCodeOutput(settledOutput, runCodeEnvelope),
               completedAt: yield* DateTime.now,
             });
             // Subagents write to the session's shared task store, so their

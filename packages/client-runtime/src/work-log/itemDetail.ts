@@ -223,11 +223,15 @@ function prettyJsonText(text: string): string {
   if (whole !== undefined) {
     return hasLossyJson(trimmed) ? text : JSON.stringify(whole, null, 2);
   }
-  const lines = trimmed.split("\n").filter((line) => line.trim());
-  const documents = lines.map((line) => parseJson(line.trim()));
-  if (documents.some((document) => document === undefined) || hasLossyJson(trimmed)) {
-    return text;
+  const documents: Array<unknown> = [];
+  // A run_code result's header starts with `[` too: stop at the first line that is not JSON.
+  for (const line of trimmed.split("\n")) {
+    if (!line.trim()) continue;
+    const document = parseJson(line.trim());
+    if (document === undefined) return text;
+    documents.push(document);
   }
+  if (hasLossyJson(trimmed)) return text;
   return documents.map((document) => JSON.stringify(document, null, 2)).join("\n\n");
 }
 

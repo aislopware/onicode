@@ -5,6 +5,7 @@ import {
   oniError,
   ProviderDriverKind,
   ProviderInstanceId,
+  RUN_CODE_META_KEY,
   RunCodeEnvelope,
   RunId,
 } from "@onicode/contracts";
@@ -82,7 +83,7 @@ const metricSink = () => {
       sent.filter((metric) => metric.name === name).map((metric) => metric.attributes),
   };
 };
-const decodeEnvelope = Schema.decodeUnknownSync(Schema.fromJsonString(RunCodeEnvelope));
+const decodeEnvelope = Schema.decodeUnknownSync(RunCodeEnvelope);
 
 interface Setup {
   readonly driver?: "claudeAgent" | "antigravity" | "codex";
@@ -188,8 +189,8 @@ const setup = (options: Setup = {}) => {
     }),
     Layer.mock(McpProviderSessions)({
       read: () => Effect.undefined,
-      recordRunCodeImages: (_threadId, key, images) =>
-        Effect.sync(() => recorded.push({ key, images })),
+      recordRunCodeResult: (_threadId, key, envelope) =>
+        Effect.sync(() => recorded.push({ key, envelope })),
     }),
     Layer.mock(CodeModeStateStore)({
       record: (input) =>
@@ -220,11 +221,14 @@ const scopeWith = (
   thread: { ...testScope.thread!, providerInstanceId: ProviderInstanceId.make(instance) },
 });
 
+/** The envelope under `_meta`; the model reads only its text, as the first content block. */
 const envelopeOf = (result: McpSchema.CallToolResult) => {
   assert.isFalse(result.isError);
   const first = result.content[0];
   assert.strictEqual(first?.type, "text");
-  return decodeEnvelope(first?.type === "text" ? first.text : "");
+  const envelope = decodeEnvelope(result._meta?.[RUN_CODE_META_KEY]);
+  assert.strictEqual(first?.type === "text" ? first.text : undefined, envelope.text);
+  return envelope;
 };
 
 const run = (code: string, scope = scopeWith(), background?: true) =>
@@ -237,11 +241,11 @@ const errorOf = (envelope: RunCodeEnvelope) => {
   return envelope.ok ? undefined : envelope.error;
 };
 
-const TITLE_TEXT = '[ok · 0.00 s]\n{\n  "title": "T"\n}';
+const titleText = (execId: string) => `[ok · 0.00 s · ${execId}]\n{\n  "title": "T"\n}`;
 
 describe("CodeModeService.run", () => {
   it.effect("a script replies with its value and saved notes, and its calls are journaled", () => {
-    const { layer, journal } = setup({
+    const { layer, journal, recorded } = setup({
       memoryWrites: [
         { scope: MemoryScopeId.make("global"), name: "terse", created: true },
         { scope: MemoryScopeId.make("global"), name: "ci", created: false, revisionId: "r-1" },
@@ -250,10 +254,18 @@ describe("CodeModeService.run", () => {
     return Effect.gen(function* () {
       const envelope = yield* run(READ);
       assert.isTrue(envelope.ok);
-      assert.strictEqual(envelope.text, TITLE_TEXT);
-      assert.deepStrictEqual(envelope.memory, [
+      assert.strictEqual(
+        envelope.text,
+        `${titleText(envelope.execId)}\nMemory saved: terse (global), ci (global)`,
+      );
+      const memory = [
         { scope: MemoryScopeId.make("global"), name: "terse" },
         { scope: MemoryScopeId.make("global"), name: "ci", revisionId: "r-1" },
+      ];
+      assert.deepStrictEqual(envelope.memory, memory);
+      // The turn item gets the envelope without the text its content already holds.
+      assert.deepEqual(recorded, [
+        { key: { execId: envelope.execId }, envelope: { ok: true, execId: envelope.execId, memory } },
       ]);
       assert.deepEqual(
         journal.map((entry) => [
@@ -297,10 +309,15 @@ describe("CodeModeService.run", () => {
     const metrics = metricSink();
     return Effect.gen(function* () {
       const envelope = yield* run(READ, scopeWith(), true);
-      assert.deepEqual(envelope, { ok: true, execId: envelope.execId, status: "running" });
+      assert.deepEqual(envelope, {
+        ok: true,
+        execId: envelope.execId,
+        status: "running",
+        text: `[running · ${envelope.execId} · background]`,
+      });
       const end = yield* Deferred.await(ended);
       assert.strictEqual(end.status, "completed");
-      assert.strictEqual(end.envelope?.text, TITLE_TEXT);
+      assert.strictEqual(end.envelope?.text, titleText(envelope.execId));
       assert.deepEqual(execRecords, ["started", "completed"]);
       assert.deepStrictEqual(metrics.named("code_mode.run"), [
         { provider: "claudeAgent", runtimeMode: "full-access", outcome: "background" },
@@ -496,7 +513,7 @@ describe("CodeModeService.run", () => {
       const envelope = yield* Fiber.join(replied);
       assert.deepEqual(
         [envelope.detached, envelope.text],
-        [undefined, '[ok · 20.00 s]\n{\n  "title": "T"\n}'],
+        [undefined, `[ok · 20.00 s · ${envelope.execId}]\n{\n  "title": "T"\n}`],
       );
 
       const answer = yield* Deferred.make<"accept" | "decline">();
@@ -511,6 +528,7 @@ describe("CodeModeService.run", () => {
         yield* TestClock.adjust("45 seconds");
         const reply = yield* Fiber.join(detached);
         assert.deepEqual([reply.ok, reply.detached, late.pushes()], [true, true, 0]);
+        assert.strictEqual(reply.text, `[running · ${reply.execId} · detached]`);
         yield* Deferred.succeed(answer, "accept");
         const end = yield* Deferred.await(late.ended);
         assert.deepEqual([end.status, late.pushes()], ["completed", 1]);
@@ -559,6 +577,11 @@ describe("CodeModeService.run", () => {
       assert.deepEqual(
         envelope.journal?.rows.map((row) => [row.op, row.outcome]),
         [["oni.threads.read", "ok"]],
+      );
+      // The model reads those calls as plain lines after the error.
+      assert.isTrue(
+        envelope.text?.endsWith("\nLast Onicode calls (seq op outcome time):\n1 oni.threads.read ok 0ms"),
+        envelope.text,
       );
       // What finished before the stop stays readable through `oni.exec.calls`.
       assert.deepEqual(

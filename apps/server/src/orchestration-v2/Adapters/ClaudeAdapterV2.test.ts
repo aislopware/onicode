@@ -31,7 +31,7 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk/sdk-tools";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { toolOutputImages } from "@onicode/shared/toolOutput";
+import { readRunCodeEnvelope, toolOutputImages } from "@onicode/shared/toolOutput";
 import {
   ChatAttachmentId,
   type ChatAttachment,
@@ -7682,7 +7682,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     );
 
     it.effect.each([{ isError: false }, { isError: true }])(
-      "a run_code result carries every image the script attached (error: $isError)",
+      "a run_code item carries every image the script attached and its envelope (error: $isError)",
       ({ isError }) =>
         Effect.gen(function* () {
           const { codeMode } = yield* makeCodeMode;
@@ -7695,7 +7695,11 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             name: "chart.png",
             sizeBytes: 1_024,
           };
-          yield* mcpSessions.recordRunCodeImages(harness.threadId, { toolUseId }, [image]);
+          yield* mcpSessions.recordRunCodeResult(
+            harness.threadId,
+            { toolUseId },
+            { ok: !isError, execId: "exec-claude-images", images: [image] },
+          );
           yield* harness.offerAndWait(
             claudeSdkFrame({
               type: "assistant",
@@ -7730,7 +7734,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                   {
                     type: "tool_result",
                     tool_use_id: toolUseId,
-                    content: [{ type: "text", text: '{"ok":true,"execId":"e1"}' }],
+                    content: [{ type: "text", text: "[ok · 0.10 s · exec-claude-images]\n1" }],
                     is_error: isError,
                   },
                 ],
@@ -7752,10 +7756,13 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           assert.deepEqual(toolOutputImages(item?.output), [
             { mimeType: "image/png", attachmentId: image.attachmentId },
           ]);
-          assert.deepEqual(
-            yield* mcpSessions.takeRunCodeImages(harness.threadId, { toolUseId }),
-            [],
-          );
+          // Claude drops `_meta`; the item carries the envelope the server handed over.
+          assert.deepEqual(readRunCodeEnvelope(item?.output), {
+            ok: !isError,
+            execId: "exec-claude-images",
+            images: [image],
+          });
+          assert.isUndefined(yield* mcpSessions.takeRunCodeResult(harness.threadId, { toolUseId }));
         }).pipe(Effect.scoped, Effect.provide(codeModeLayers)),
     );
   });

@@ -362,6 +362,22 @@ describe("run_code output", () => {
         scriptItem({ ok: true, execId: "exec-1", text, callCount: 3 }, "run_code"),
       ),
     ).toBe(text);
+    // Since results are plain text: the text a provider kept, and the item with the envelope
+    // under `_meta`, which never shows.
+    const plain = '[ok · 1.25 s · exec-1]\nfetching\n{\n  "count": 2\n}\nImages: chart.png';
+    expect(turnItemOutputText(scriptItem(plain))).toBe(plain);
+    expect(
+      turnItemOutputText(
+        scriptItem({
+          isError: true,
+          content: [
+            { type: "text", text: plain },
+            { type: "image", mimeType: "image/png", attachmentId: "chart" },
+          ],
+          _meta: { "io.onicode/runCode": { ok: false, execId: "exec-1" } },
+        }),
+      ),
+    ).toBe(plain);
   });
 
   it("shows a failure's text, or its error when it has none, and an older result's JSON", () => {

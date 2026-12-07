@@ -1,6 +1,15 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ExecId, oniError, type OniError, type RunCodeEnvelope } from "@onicode/contracts";
+import {
+  ExecId,
+  MemoryScopeId,
+  oniError,
+  type OniError,
+  RUN_CODE_META_KEY,
+  RUN_CODE_NOTE_LINE,
+  type RunCodeEnvelope,
+  type RunCodeImage,
+} from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -8,7 +17,13 @@ import * as Layer from "effect/Layer";
 import * as ServerConfig from "../config.ts";
 import type { CodeModeProvider } from "./CodeModeContext.ts";
 import * as CodeModeMedia from "./CodeModeMedia.ts";
-import { buildRunCodeResult, cutText, type ExecResult } from "./codeModeResult.ts";
+import {
+  buildAnsweredResult,
+  buildRunCodeResult,
+  cutText,
+  type ExecResult,
+  type ResultInput,
+} from "./codeModeResult.ts";
 import { cutLog, logBudget, type RunOutcome } from "./CodeModeRunner.ts";
 import * as CodeModeSpills from "./CodeModeSpills.ts";
 import { testThreadId } from "./codeModeTestkit.ts";
@@ -37,22 +52,34 @@ const returned = (value: unknown, log = "", durationMs = 1_250): ExecResult => (
   } satisfies RunOutcome,
 });
 
-const build = (result: ExecResult, provider: CodeModeProvider = "claude") =>
-  buildRunCodeResult({ threadId: testThreadId, execId, provider, result, images: [] });
+const build = (
+  result: ExecResult,
+  provider: CodeModeProvider = "claude",
+  extra: Partial<Pick<ResultInput, "images" | "journal" | "memory">> = {},
+) => buildRunCodeResult({ threadId: testThreadId, execId, provider, result, images: [], ...extra });
+
+const HEADER = "[ok · 1.25 s · exec-result]";
 
 const errorOf = (envelope: RunCodeEnvelope) => (envelope.ok ? undefined : envelope.error);
 
 describe("buildRunCodeResult", () => {
-  it.effect("a returned script reads as its status, its log, then its value", () =>
+  it.effect("a returned script reads as its header, its log, then its value", () =>
     Effect.gen(function* () {
       const object = yield* build(returned({ count: 2 }, "fetching\ndone\n"));
-      assert.strictEqual(object.envelope.text, '[ok · 1.25 s]\nfetching\ndone\n{\n  "count": 2\n}');
+      const text = `${HEADER}\nfetching\ndone\n{\n  "count": 2\n}`;
+      assert.strictEqual(object.envelope.text, text);
       assert.isFalse(object.cut);
+      // The model reads the text as it is; the envelope rides under `_meta`, encoded.
+      assert.deepEqual(object.callToolResult.content, [{ type: "text", text }]);
+      assert.deepEqual(object.callToolResult._meta, {
+        [RUN_CODE_META_KEY]: { ok: true, execId, text },
+      });
+      assert.isUndefined(object.callToolResult.structuredContent);
       // A string is shown as it is; nothing returned shows nothing.
-      assert.strictEqual((yield* build(returned("plain"))).envelope.text, "[ok · 1.25 s]\nplain");
+      assert.strictEqual((yield* build(returned("plain"))).envelope.text, `${HEADER}\nplain`);
       assert.strictEqual(
         (yield* build(returned(undefined, "only\n"))).envelope.text,
-        "[ok · 1.25 s]\nonly",
+        `${HEADER}\nonly`,
       );
     }).pipe(Effect.provide(layer)),
   );
@@ -75,7 +102,7 @@ describe("buildRunCodeResult", () => {
       assert.isFalse(built.envelope.ok);
       assert.strictEqual(
         built.envelope.text,
-        "[error · 0.04 s]\nstep 1\nError: boom\n    at script.ts:3:9",
+        "[error · 0.04 s · exec-result]\nstep 1\nError: boom\n    at script.ts:3:9",
       );
       assert.deepEqual(errorOf(built.envelope)?.data, {
         name: "Error",
@@ -88,7 +115,130 @@ describe("buildRunCodeResult", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("the status line says how the process ended", () =>
+  it.effect("an OniError reads as its code, reason, message, hint, data and stack frames", () =>
+    Effect.gen(function* () {
+      const error = oniError("rate_limited", "Too many requests.", {
+        reason: "upstream_rate_limited",
+        tool: "oni.ci.logs",
+        hint: "Wait, then call again.",
+        data: {
+          retryAfterMs: 2_000,
+          stack: "OniError: Too many requests.\n    at <anonymous> (script.ts:2:7)",
+          log: { text: "fetching\n", path: "/spills/exec-result.log", cut: false },
+        },
+      });
+      const built = yield* build({ _tag: "Failed", error, durationMs: 40 });
+      assert.strictEqual(
+        built.envelope.text,
+        [
+          "[error · 0.04 s · exec-result]",
+          "fetching",
+          "OniError rate_limited (upstream_rate_limited): Too many requests.",
+          "hint: Wait, then call again.",
+          'data: {"retryAfterMs":2000}',
+          "    at <anonymous> (script.ts:2:7)",
+        ].join("\n"),
+      );
+      assert.deepEqual(errorOf(built.envelope)?.data, { retryAfterMs: 2_000 });
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("images, saved notes and a failed script's last calls follow as short lines", () =>
+    Effect.gen(function* () {
+      const image: RunCodeImage = {
+        type: "image",
+        mimeType: "image/png",
+        attachmentId: "attachment-1",
+        name: "chart.png",
+        // Past what agy shows inline, so the image goes by path and no bytes are read.
+        sizeBytes: 20_000,
+      };
+      const memory = [{ scope: MemoryScopeId.make("global"), name: "ci" }];
+      const journal = {
+        execId,
+        rows: Array.from({ length: 7 }, (_, n) => ({
+          seq: n + 1,
+          op: "oni.ci.logs",
+          outcome: n === 6 ? ("not_found" as const) : ("ok" as const),
+          ms: 10,
+        })),
+        text: "",
+      };
+      const ok = yield* build(returned({ count: 2 }), "antigravity", {
+        images: [image],
+        memory,
+        journal,
+      });
+      assert.strictEqual(
+        ok.envelope.text,
+        `${HEADER}\n{\n  "count": 2\n}\nImages: chart.png\nMemory saved: ci (global)`,
+      );
+      // Readers that have only the text find the value above these lines.
+      for (const line of ok.envelope.text?.split("\n").slice(-2) ?? []) {
+        assert.match(line, RUN_CODE_NOTE_LINE);
+      }
+      // Only a failure lists the calls, newest five, which the log may not show.
+      const failed = yield* build(
+        { _tag: "Failed", error: oniError("not_found", "No run.", {}), durationMs: 0 },
+        "claude",
+        { journal },
+      );
+      assert.strictEqual(
+        failed.envelope.text,
+        [
+          "[error · 0.00 s · exec-result]",
+          "OniError not_found: No run.",
+          "Last Onicode calls (seq op outcome time):",
+          "3 oni.ci.logs ok 10ms",
+          "4 oni.ci.logs ok 10ms",
+          "5 oni.ci.logs ok 10ms",
+          "6 oni.ci.logs ok 10ms",
+          "7 oni.ci.logs not_found 10ms",
+        ].join("\n"),
+      );
+      assert.deepEqual(failed.envelope.journal, journal);
+      // The lines after the result count against the provider's cap.
+      const log = Array.from({ length: 4_000 }, (_, n) => `line ${n}`).join("\n");
+      const agy = yield* build(returned(undefined, log), "antigravity", { memory });
+      const text = agy.envelope.text ?? "";
+      assert.isAtMost(new TextEncoder().encode(text).byteLength, 8 * 1024);
+      assert.isTrue(text.endsWith("\nline 3999\nMemory saved: ci (global)"));
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("a script that runs on answers with its header, and a detach with its calls", () =>
+    Effect.gen(function* () {
+      const launched = yield* buildAnsweredResult({ ok: true, execId, status: "queued" });
+      assert.strictEqual(launched.envelope.text, "[queued · exec-result · background]");
+      assert.deepEqual(launched.callToolResult.content, [
+        { type: "text", text: "[queued · exec-result · background]" },
+      ]);
+      assert.deepEqual(launched.callToolResult._meta, {
+        [RUN_CODE_META_KEY]: launched.encoded,
+      });
+      const detached = yield* buildAnsweredResult({
+        ok: true,
+        execId,
+        detached: true,
+        waitingOn: { server: "github", tool: "create_issue" },
+        journal: {
+          execId,
+          rows: [{ seq: 1, op: "mcp.github.create_issue", outcome: "ok", ms: 0 }],
+          text: "",
+        },
+      });
+      assert.strictEqual(
+        detached.envelope.text,
+        [
+          "[running · exec-result · detached · waiting on github.create_issue]",
+          "Onicode calls so far (seq op outcome time):",
+          "1 mcp.github.create_issue ok 0ms",
+        ].join("\n"),
+      );
+    }),
+  );
+
+  it.effect("the header says how the process ended", () =>
     Effect.gen(function* () {
       const status = (error: OniError, durationMs = 0) =>
         build({ _tag: "Failed", error, durationMs }).pipe(
@@ -101,21 +251,21 @@ describe("buildRunCodeResult", () => {
             data: { exitCode: 3, signal: null, log: { text: "", cut: false } },
           }),
         ),
-        "[exit 3 · 0.00 s]",
+        "[exit 3 · 0.00 s · exec-result]",
       );
       assert.strictEqual(
         yield* status(
           oniError("internal", "killed", { data: { exitCode: null, signal: "SIGKILL" } }),
         ),
-        "[SIGKILL · 0.00 s]",
+        "[SIGKILL · 0.00 s · exec-result]",
       );
       assert.strictEqual(
         yield* status(oniError("unavailable", "late", { reason: "exec_deadline" }), 60_000),
-        "[timed out · 60.00 s]",
+        "[timed out · 60.00 s · exec-result]",
       );
       assert.strictEqual(
         yield* status(oniError("unavailable", "stopped", { reason: "stopped" })),
-        "[stopped · 0.00 s]",
+        "[stopped · 0.00 s · exec-result]",
       );
       // A crash's log tail is in the log the text already shows.
       const crashed = yield* build({
@@ -130,11 +280,16 @@ describe("buildRunCodeResult", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("a refusal before the script ran has no text", () =>
+  it.effect("a refusal before the script ran reads as its header and error, no duration", () =>
     Effect.gen(function* () {
       const error = oniError("permission_denied", "declined", { reason: "declined" });
       const built = yield* build({ _tag: "Failed", error });
-      assert.deepEqual(built.envelope, { ok: false, execId, error });
+      assert.deepEqual(built.envelope, {
+        ok: false,
+        execId,
+        text: "[error · exec-result]\nOniError permission_denied (declined): declined",
+        error,
+      });
     }).pipe(Effect.provide(layer)),
   );
 
@@ -145,13 +300,13 @@ describe("buildRunCodeResult", () => {
       const built = yield* build(returned(undefined, log));
       const text = built.envelope.text ?? "";
       assert.isTrue(built.cut);
-      assert.isTrue(text.startsWith("[ok · 1.25 s]\nline 0\n"));
+      assert.isTrue(text.startsWith(`${HEADER}\nline 0\n`));
       assert.isTrue(text.endsWith("\nline 3999"));
       const note = /\n… (\d+) characters \((\d+) lines\) cut; full output: (.+)\n/.exec(text);
       assert.isNotNull(note);
       // Head and tail share the budget; the note line comes on top.
       assert.isAtMost(text.length - note![0].length, 24_000);
-      assert.strictEqual(yield* fs.readFileString(note![3]!), `[ok · 1.25 s]\n${log}`);
+      assert.strictEqual(yield* fs.readFileString(note![3]!), `${HEADER}\n${log}`);
 
       // Antigravity reads at most 8 KiB.
       const agy = yield* build(returned(undefined, log), "antigravity");
@@ -184,7 +339,7 @@ describe("buildRunCodeResult", () => {
           durationMs: 1_250,
         },
       });
-      const whole = `[ok · 1.25 s]\n${log}${JSON.stringify(value, null, 2)}`;
+      const whole = `${HEADER}\n${log}${JSON.stringify(value, null, 2)}`;
       for (const [provider, maxBytes] of [
         ["antigravity", 8 * 1024],
         ["claude", 32 * 1024],
@@ -196,7 +351,7 @@ describe("buildRunCodeResult", () => {
         const note = /\n… (\d+) characters \((\d+) lines\) cut; full output: (.+)\n/.exec(text)!;
         assert.strictEqual(note[3], path);
         assert.isAtMost(new TextEncoder().encode(text).byteLength, maxBytes);
-        assert.isTrue(text.startsWith("[ok · 1.25 s]\nline 0\n"));
+        assert.isTrue(text.startsWith(`${HEADER}\nline 0\n`));
         assert.isTrue(text.endsWith('\nline 9999\n{\n  "count": 2\n}'));
         // What is shown and what the line counts add up to the whole output.
         assert.strictEqual(text.length - note[0].length + Number(note[1]), whole.length);

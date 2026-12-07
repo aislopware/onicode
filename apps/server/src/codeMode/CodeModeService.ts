@@ -8,6 +8,7 @@ import {
   OniErrorReason,
   type ProviderInstanceId,
   RunCodeEnvelope,
+  type RunCodeImage,
   type RunCodeInput,
   type RunId,
   type ThreadId,
@@ -25,7 +26,7 @@ import type * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { McpSchema } from "effect/ai";
+import type { McpSchema } from "effect/ai";
 
 import { MemoryService } from "../memory/MemoryService.ts";
 import type { McpThreadInvocationScope } from "../mcp/McpInvocationContext.ts";
@@ -44,7 +45,12 @@ import {
 import * as CodeModeExecLauncher from "./CodeModeExecLauncher.ts";
 import { CodeModeInterpreter } from "./CodeModeInterpreter.ts";
 import * as CodeModeMedia from "./CodeModeMedia.ts";
-import { type BuiltResult, buildRunCodeResult, type ExecResult } from "./codeModeResult.ts";
+import {
+  buildAnsweredResult,
+  type BuiltResult,
+  buildRunCodeResult,
+  type ExecResult,
+} from "./codeModeResult.ts";
 import {
   BACKGROUND_WALL_MS,
   CodeModeRunner,
@@ -74,8 +80,6 @@ export interface CallMeta {
   /** Claude's `_meta["claudecode/toolUseId"]` from the `tools/call` request itself. */
   readonly toolUseId?: string | undefined;
 }
-
-const encodeEnvelope = Schema.encodeEffect(Schema.fromJsonString(RunCodeEnvelope));
 
 const SCRIPT_CARD_OUTCOME = {
   accept: "approved",
@@ -345,7 +349,7 @@ const make = Effect.gen(function* () {
     return Option.isSome(hub) ? hub.value.waitingOnUser(entry.ctx.execId, ask) : ask;
   });
 
-  /** §5: the reply for an exec's exit, with the images it attached and, after a stop, its journal. */
+  /** §5: the reply for an exec's exit, with the images it attached and, on a failure, its calls. */
   const replyFor = Effect.fnUntraced(function* (
     ctx: ExecContext,
     provider: CodeModeProvider,
@@ -370,8 +374,9 @@ const make = Effect.gen(function* () {
           ? {}
           : { durationMs: (yield* Clock.currentTimeMillis) - startedAt }),
       };
-      // What the model reads before a steer: the calls the stopped script made.
-      if (error.reason === "stopped") journal = interpreter.journal(ctx);
+      // What the model reads of a failed or stopped script: the calls it made before it ended.
+      const calls = interpreter.journal(ctx);
+      if (calls.rows.length > 0) journal = calls;
     }
     if (metrics !== undefined) yield* recordExec(ctx, result, metrics);
     const images = yield* media.finish(ctx.execId);
@@ -556,6 +561,28 @@ const make = Effect.gen(function* () {
     yield* Effect.annotateCurrentSpan(annotations);
   });
 
+  /**
+   * The envelope the adapter puts on the call's turn item, whatever the provider kept of the
+   * result: without the text its content holds, with every image, inline ones with their data.
+   */
+  const recordForItem = (
+    threadId: ThreadId,
+    meta: CallMeta,
+    provider: CodeModeProvider,
+    execId: ExecId,
+    encoded: typeof RunCodeEnvelope.Encoded,
+    images: ReadonlyArray<RunCodeImage>,
+  ) => {
+    const { text: _text, images: _images, ...rest } = encoded;
+    return sessions.recordRunCodeResult(
+      threadId,
+      provider === "claude" && meta.toolUseId !== undefined
+        ? { toolUseId: meta.toolUseId }
+        : { execId },
+      images.length === 0 ? rest : { ...rest, images },
+    );
+  };
+
   const run = Effect.fn("CodeMode.run")(function* (
     input: RunCodeInput,
     scope: McpThreadInvocationScope,
@@ -615,10 +642,9 @@ const make = Effect.gen(function* () {
         arrivedAt,
         ended: false,
       });
-      const text = yield* encodeEnvelope(envelope).pipe(
-        Effect.orElseSucceed(() => `{"ok":true,"execId":"${execId}"}`),
-      );
-      return new McpSchema.CallToolResult({ isError: false, content: [{ type: "text", text }] });
+      const answered = yield* buildAnsweredResult(envelope);
+      yield* recordForItem(scope.thread.threadId, meta, provider, execId, answered.encoded, []);
+      return answered.callToolResult;
     } else {
       built = executed.success.outcome.reply;
       const error = built.envelope.ok ? undefined : built.envelope.error;
@@ -632,15 +658,7 @@ const make = Effect.gen(function* () {
         built,
       });
     }
-    if (built.images.length > 0) {
-      yield* sessions.recordRunCodeImages(
-        scope.thread.threadId,
-        provider === "claude" && meta.toolUseId !== undefined
-          ? { toolUseId: meta.toolUseId }
-          : { execId },
-        built.images,
-      );
-    }
+    yield* recordForItem(scope.thread.threadId, meta, provider, execId, built.encoded, built.images);
     return built.callToolResult;
   });
 

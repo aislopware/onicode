@@ -1,7 +1,12 @@
 import {
   isProviderSendTurnSupportedImageMimeType,
+  parseRunCodeHeader,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+  RUN_CODE_META_KEY,
+  RUN_CODE_NOTE_LINE,
   RUN_CODE_TOOL_NAME,
+  runCodeEnvelopeFromText,
+  type RunCodeImage,
 } from "@onicode/contracts";
 import * as Predicate from "effect/Predicate";
 
@@ -23,7 +28,7 @@ export const SEND_TO_USER_TOOL_NAME = "send_to_user";
 export const SEND_TO_USER_MAX_LENGTH = 4_000;
 
 const MAX_PARSED_BYTES = 16_384;
-// A run_code envelope carries up to 32 KB of result text, escaped once more inside the envelope.
+// A run_code result carries up to 32 KB of text; an older one escaped it in a JSON envelope.
 const RUN_CODE_PARSED_BYTES = 64 * 1024;
 const MAX_METADATA_BYTES = 8_192;
 const MAX_ID_LENGTH = 256;
@@ -144,31 +149,80 @@ function readResult(value: unknown, budget: ResultReadBudget, depth = 0): Result
   return { data: value, failed };
 }
 
-// `[ok · 1.25 s]`: the first line of a script's result text since scripts run on Bun.
+// `[ok · 1.25 s]`: the first line of a script's result text in the first Bun builds, which still
+// wrapped it in a JSON envelope; the header since then also names the exec.
 const RUN_CODE_STATUS_LINE = /^\[[^\]\n]{1,64} · \d+(?:\.\d+)? s\](?:\n|$)/;
 
 /**
- * The JSON a script returned, out of its result text. That text is a status line, the script's
- * output, then its value pretty-printed, so the value starts at the last unindented line that
- * opens an object or array. Older results held only the value's JSON.
+ * The JSON a script returned, out of its result text. That text is a header, the script's
+ * output, its value pretty-printed, then only note lines such as `Images: …`. Pretty-printed,
+ * an object or array opens alone on an unindented line and closes on one, or is `{}` or `[]`.
+ * Older results held only the value's JSON.
  */
 function runCodeValueText(text: string): string {
-  const status = RUN_CODE_STATUS_LINE.exec(text);
-  if (status === null) return text;
-  const body = text.slice(status[0].length);
-  let lineEnd = body.length;
-  for (;;) {
-    const lineStart = lineEnd === 0 ? 0 : body.lastIndexOf("\n", lineEnd - 1) + 1;
-    const opening = body[lineStart];
-    if (opening === "{" || opening === "[") return body.slice(lineStart);
-    if (lineStart === 0) return "";
-    lineEnd = lineStart - 1;
+  if (parseRunCodeHeader(text) === undefined && !RUN_CODE_STATUS_LINE.test(text)) return text;
+  const lineEnd = text.indexOf("\n");
+  const lines = lineEnd === -1 ? [] : text.slice(lineEnd + 1).split("\n");
+  let last = lines.length - 1;
+  while (last >= 0 && RUN_CODE_NOTE_LINE.test(lines[last]!)) last--;
+  const close = lines[last];
+  if (close === "{}" || close === "[]") return close;
+  const open = close === "}" ? "{" : close === "]" ? "[" : undefined;
+  const start = open === undefined ? -1 : lines.lastIndexOf(open, last);
+  return start === -1 ? "" : lines.slice(start, last + 1).join("\n");
+}
+
+const isRunCodeEnvelope = (
+  value: unknown,
+): value is Record<PropertyKey, unknown> & { readonly ok: boolean; readonly execId: string } =>
+  Predicate.isObject(value) && typeof value.ok === "boolean" && typeof value.execId === "string";
+
+/** The first text a result shows: itself, its first text block, or its content's. */
+function firstText(value: unknown, depth = 0): string | undefined {
+  if (depth > MAX_ENVELOPE_DEPTH) return undefined;
+  if (typeof value === "string") return value;
+  if (Array.isArray(value)) {
+    for (const block of value.slice(0, MAX_CONTENT_BLOCKS)) {
+      const text = firstText(block, depth + 1);
+      if (text !== undefined) return text;
+    }
+    return undefined;
   }
+  if (!Predicate.isObject(value)) return undefined;
+  if (value.type === "text") return typeof value.text === "string" ? value.text : undefined;
+  return value.type === "content" || (value.type === undefined && "content" in value)
+    ? firstText(value.content, depth + 1)
+    : undefined;
 }
 
 /**
- * A `run_code` envelope carries the script's return value in `text`, so the readers find a
- * returned tool result's fields there; `ok: false` is the script's failure.
+ * A `run_code` result's envelope and text: the envelope under `_meta`, an older result's JSON
+ * envelope (`parsed`), or, where a provider kept neither, what the text's header says.
+ */
+function runCodeResultOf(value: unknown, parsed?: Record<PropertyKey, unknown>) {
+  const meta =
+    Predicate.isObject(value) && Predicate.isObject(value._meta)
+      ? value._meta[RUN_CODE_META_KEY]
+      : undefined;
+  if (isRunCodeEnvelope(meta)) {
+    return { envelope: meta, text: typeof meta.text === "string" ? meta.text : firstText(value) };
+  }
+  if (isRunCodeEnvelope(parsed)) {
+    return { envelope: parsed, text: typeof parsed.text === "string" ? parsed.text : undefined };
+  }
+  const text = firstText(value);
+  const envelope = text === undefined ? undefined : runCodeEnvelopeFromText(text);
+  return envelope === undefined ? undefined : { envelope: { ...envelope }, text };
+}
+
+/** The envelope of a `run_code` result or turn item, by `_meta` or by its text's header. */
+export function readRunCodeEnvelope(value: unknown): Record<PropertyKey, unknown> | undefined {
+  return runCodeResultOf(value)?.envelope;
+}
+
+/**
+ * A `run_code` result's envelope carries the script's return value in its text, so the readers
+ * find a returned tool result's fields there; `ok: false` is the script's failure.
  */
 function readToolResult(value: unknown, toolName: string | null | undefined, maxBytes: number) {
   const runsCode = resolveOniMcpToolId(toolName) === RUN_CODE_TOOL_NAME;
@@ -178,15 +232,63 @@ function readToolResult(value: unknown, toolName: string | null | undefined, max
     exceeded: false,
   };
   const result = readResult(value, budget);
-  if (!runsCode || budget.exceeded || result.data === undefined) return { result, budget };
-  const failed = result.failed || result.data.ok === false;
-  const text = result.data.text;
-  const valueText = typeof text === "string" && !failed ? runCodeValueText(text) : "";
+  if (!runsCode || budget.exceeded) return { result, budget };
+  const found = runCodeResultOf(value, result.data);
+  if (found === undefined) return { result, budget };
+  const failed = result.failed || found.envelope.ok === false;
+  const { text } = found;
+  if (text !== undefined && text.length > RUN_CODE_PARSED_BYTES) budget.exceeded = true;
+  const valueText =
+    text !== undefined && !failed && !budget.exceeded ? runCodeValueText(text) : "";
   const returned = valueText === "" ? undefined : readResult(valueText, budget, 1).data;
   return {
     result: { ...(returned === undefined ? {} : { data: returned }), failed },
     budget,
-    envelope: result.data,
+    envelope: found.envelope,
+  };
+}
+
+/**
+ * A `run_code` turn item's output: the provider's report with its image blocks replaced by
+ * every image the script attached, and the envelope under `_meta` for the readers above.
+ */
+export function runCodeItemOutput(
+  output: unknown,
+  envelope: { readonly ok: boolean; readonly images?: ReadonlyArray<RunCodeImage> | undefined },
+): unknown {
+  const images = envelope.images ?? [];
+  const reported = Array.isArray(output)
+    ? output
+    : Predicate.isObject(output)
+      ? Array.isArray(output.content)
+        ? output.content
+        : typeof output.content === "string"
+          ? [{ type: "text", text: output.content }]
+          : []
+      : typeof output === "string"
+        ? [{ type: "text", text: output }]
+        : [];
+  return {
+    ...(Predicate.isObject(output) ? output : {}),
+    ...(envelope.ok ? {} : { isError: true }),
+    content: [
+      ...reported.filter((block) => readToolOutputImage(block) === null),
+      ...images.map((image) => ({
+        type: "image",
+        mimeType: image.mimeType,
+        attachmentId: image.attachmentId,
+        ...(image.data === undefined ? {} : { data: image.data }),
+      })),
+    ],
+    _meta: {
+      ...(Predicate.isObject(output) && Predicate.isObject(output._meta) ? output._meta : {}),
+      [RUN_CODE_META_KEY]: {
+        ...envelope,
+        ...(images.length === 0
+          ? {}
+          : { images: images.map(({ data: _data, ...image }) => image) }),
+      },
+    },
   };
 }
 

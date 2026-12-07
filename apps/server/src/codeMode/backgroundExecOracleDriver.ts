@@ -85,6 +85,7 @@ const layerWith = (log: Array<Logged>) =>
       Layer.mock(CodeModeSpills.CodeModeSpills)({
         admit: CodeModeSpills.admitReply,
         spill: () => Effect.succeed({ path: "/spills/x.json", bytes: 1, format: "json" as const }),
+        writeText: () => Effect.succeed("/spills/x.txt"),
       }),
     ),
   );
