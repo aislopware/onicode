@@ -156,6 +156,7 @@ const BROWSER_HANDLES: ReadonlyArray<UiHandleClass> = [
       ]),
       ...opMethods("read", "browser.page", ["url", "title", "screenshot"]),
       { name: "lastDialog", kind: "local" },
+      { name: "evaluate", kind: "action", op: "browser.obu.evaluate" },
       { name: "keyboard", kind: "builder", returns: "BrowserKeyboard", getter: true },
       { name: "obu", kind: "builder", returns: "BrowserObu", getter: true },
       ...builders(LOCATOR_BUILDERS, "BrowserLocator"),
@@ -205,6 +206,11 @@ const browser$ = {
     if (key === "BrowserPage.lastDialog") {
       const dialog = browserDialogs.get(state.root.pin);
       return dialog === undefined ? null : dialog;
+    }
+    if (key === "BrowserPage.evaluate") {
+      const [code, arg] = args;
+      if (typeof code !== "string" && typeof code !== "function") throw new TypeErrorC("page.evaluate takes a function or a string.");
+      args = [typeof code === "string" ? code : "(" + String(code) + ")(" + (arg === undefined ? "" : stringify(arg)) + ")"];
     }
     const input = uiInput(state, args);
     const pin = state.expr !== undefined ? state.expr.root.pin : state.root !== undefined ? state.root.pin : undefined;
@@ -280,6 +286,11 @@ interface Page {
   setDialogPolicy(policy: { accept: boolean; promptText?: string }): Promise<void>;
   /** The last dialog an action or navigation on this page reported, or null. */
   lastDialog(): { type: string; message: string } | null;
+  /**
+   * As Playwright's, through \`page.obu.evaluate\`: a function runs in the page as \`(fn)(arg)\`, so it sees only its
+   * JSON-serializable \`arg\`, not the script's variables; a string runs as is. Returns what \`obu.evaluate\` does.
+   */
+  evaluate<A>(fn: string | ((arg: A) => unknown), arg?: A): Promise<unknown>;
   /** obu's own tools on this page. */
   readonly obu: Obu;
   readonly keyboard: {

@@ -94,6 +94,31 @@ describe("browser prelude", () => {
       }),
   );
 
+  it.effect("page.evaluate sends a function as (fn)(arg) and a string as is to obu.evaluate", () =>
+    Effect.gen(function* () {
+      const { value, calls } = yield* runScript(
+        `
+          const p = browser.page("tab-9");
+          return [
+            await p.evaluate((sel) => document.querySelectorAll(sel).length, "a[href]"),
+            await p.evaluate(() => document.title),
+            await p.evaluate("document.title"),
+          ];
+        `,
+        (_op, args) => (args as { readonly args: ReadonlyArray<string> }).args[0],
+      );
+      assert.deepEqual(value, [
+        '((sel) => document.querySelectorAll(sel).length)("a[href]")',
+        "(() => document.title)()",
+        "document.title",
+      ]);
+      const roots = calls.map((call) => (call.args as { readonly root: object }).root);
+      assert.deepEqual(new Set(calls.map((call) => call.op)), new Set(["browser.obu.evaluate"]));
+      assert.deepEqual(roots, [roots[0], roots[0], roots[0]]);
+      assert.deepInclude(roots[0], { kind: "page", tab: "tab-9" });
+    }),
+  );
+
   it.effect("lastDialog() is the page's last reported dialog, and op results drop it", () =>
     Effect.gen(function* () {
       const result = yield* runScript(
