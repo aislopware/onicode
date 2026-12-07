@@ -56,7 +56,7 @@ export class ResourceCleanupService extends Context.Reference<{
     threadId: ThreadId,
     cause: "archive" | "delete",
   ) => Effect.Effect<void, ResourceCleanupError>;
-  /** Deletes the thread's script state rows, then the blobs no other thread references. */
+  /** Deletes the thread's call journal rows, then the blobs no other thread references. */
   readonly cleanupCodeModeState: (threadId: ThreadId) => Effect.Effect<void, ResourceCleanupError>;
 }>("onicode/orchestration-v2/ResourceCleanupService", {
   defaultValue: () => ({

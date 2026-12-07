@@ -55,7 +55,7 @@ describe("RPC authorization scopes", () => {
     }
   });
 
-  it("lets thread readers see saved script state and takes operate to clear it", () => {
+  it("keeps the script-state scopes older clients ask for: read to see it, operate to clear it", () => {
     expect(requiredScopeForRpcMethod(WS_METHODS.threadScriptStateRead)).toBe(
       AuthOrchestrationReadScope,
     );

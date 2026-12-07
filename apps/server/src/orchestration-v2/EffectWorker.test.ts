@@ -724,7 +724,7 @@ it.effect("settles a delegated child once its restart continuation fails for goo
 );
 
 it.effect.each([true, false])(
-  "thread delete clears script state before the purge (clear succeeds: %s)",
+  "thread delete clears the call journal before the purge (clear succeeds: %s)",
   (cleared) =>
     Effect.gen(function* () {
       const timestamp = DateTime.formatIso(yield* DateTime.now);

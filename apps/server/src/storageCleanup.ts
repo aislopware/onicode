@@ -116,8 +116,8 @@ class WorktreeDirectoryReadError extends Schema.TaggedError<WorktreeDirectoryRea
 }
 
 const DAY_MS = 86_400_000;
-// An archived thread keeps its script state this long, so unarchiving soon after loses nothing.
-const ARCHIVED_SCRIPT_STATE_DAYS = 7;
+// An archived thread keeps its call journal this long, so unarchiving soon after loses nothing.
+const ARCHIVED_CALL_JOURNAL_DAYS = 7;
 // Give settle scripts time to open terminals that protect the worktree.
 const SETTLE_SCRIPT_GRACE_MS = 60_000;
 // Worktree creation can precede its thread row, including review-guide checkouts.
@@ -2273,9 +2273,9 @@ const make = Effect.gen(function* () {
   let keptDeletedWorktrees: ReadonlyArray<string> = [];
   let deletions = 0;
   let sweptDeletions = 0;
-  const sweepScriptState = Effect.fn("StorageCleanup.sweepScriptState")(function* (now: number) {
+  const sweepCallJournal = Effect.fn("StorageCleanup.sweepCallJournal")(function* (now: number) {
     const archivedBefore = DateTime.formatIso(
-      DateTime.makeUnsafe(now - ARCHIVED_SCRIPT_STATE_DAYS * DAY_MS),
+      DateTime.makeUnsafe(now - ARCHIVED_CALL_JOURNAL_DAYS * DAY_MS),
     );
     for (const threadId of yield* archivedThreadsWithState(archivedBefore)) {
       yield* cleanupThreadState(threadId);
@@ -2402,16 +2402,16 @@ const make = Effect.gen(function* () {
         ),
       ),
     );
-    const scriptState = yield* sweepScriptState(now).pipe(
+    const callJournal = yield* sweepCallJournal(now).pipe(
       Effect.provide(stateContext),
       Effect.catch((error) =>
-        Effect.logWarning("script state cleanup failed", { error }).pipe(Effect.as(undefined)),
+        Effect.logWarning("code mode call journal cleanup failed", { error }).pipe(Effect.as(undefined)),
       ),
     );
-    const codeModeState = scriptState === undefined ? {} : { codeModeState: scriptState.usage };
+    const codeModeState = callJournal === undefined ? {} : { codeModeState: callJournal.usage };
     const counts = { removed: 0, kept: 0, failed: 0 };
     let bytesFreed =
-      (codeModeSpills?.bytes ?? 0) + codeModeOldBuilds.bytes + (scriptState?.freedBytes ?? 0);
+      (codeModeSpills?.bytes ?? 0) + codeModeOldBuilds.bytes + (callJournal?.freedBytes ?? 0);
     for (const entry of entries) {
       counts[entry.outcome]++;
       if (entry.outcome !== "kept") bytesFreed += entry.bytes ?? 0;

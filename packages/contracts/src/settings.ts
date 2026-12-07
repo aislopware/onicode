@@ -1419,7 +1419,7 @@ export const StorageCleanupReport = Schema.Struct({
   codeModeSpills: Schema.optional(
     Schema.Struct({ bytes: Schema.Number, threads: Schema.Number, files: Schema.Number }),
   ),
-  /** Script state on disk after the sweep; a field, since entry kinds are closed for old clients. */
+  /** Code mode's call journal after the sweep; a field: entry kinds are closed for old clients. */
   codeModeState: Schema.optional(
     Schema.Struct({ bytes: Schema.Number, threads: Schema.Number, blobs: Schema.Number }),
   ),
