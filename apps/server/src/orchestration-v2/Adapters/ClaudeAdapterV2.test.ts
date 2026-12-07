@@ -7362,18 +7362,13 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       CodeModeTestkit.driverServicesLayer,
     );
 
-    /** Code mode with real directories under a scoped temp root; `stops` records its stops. */
+    /** Code mode with real directories under a scoped temp root. */
     const makeCodeMode = Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-claude-cm-" });
-      const stops: Array<string> = [];
-      const hub = yield* HubExecControl.HubExecControl;
       const codeMode: ClaudeCodeMode.ClaudeCodeMode = {
         cliVersion: Effect.undefined,
-        hub: {
-          ...hub,
-          stopForeground: (_threadId, cause) => Effect.sync(() => void stops.push(cause)),
-        },
+        hub: yield* HubExecControl.HubExecControl,
         dirs: {
           forThread: () =>
             Effect.succeed({
@@ -7386,7 +7381,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           cleanupThread: () => Effect.void,
         },
       };
-      return { codeMode, root, stops };
+      return { codeMode, root };
     });
 
     const openCodeModeTurn = Effect.fn("openCodeModeTurn")(function* (input: {
