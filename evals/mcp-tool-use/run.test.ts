@@ -11,6 +11,7 @@ import {
   ComposerContextId,
   EnvironmentId,
   PreviewAutomationUnavailableError,
+  RUN_CODE_NOTE_LINE,
   ThreadId,
 } from "@onicode/contracts";
 import { projectComposerContextForProvider } from "@onicode/shared/composerContextReferences";
@@ -511,8 +512,12 @@ const runScript = (sample: Sample, input: Readonly<Record<string, unknown>>, ste
   );
 
 /** What a script returned: its result text below the status line. */
-const returned = (envelope: { readonly text?: string | undefined } | undefined) =>
-  envelope?.text?.replace(/^\[ok · [^\]]*\]\n/, "");
+/** The value a script returned: its result text less the header and the note lines after it. */
+const returned = (envelope: { readonly text?: string | undefined } | undefined) => {
+  const lines = envelope?.text?.replace(/^\[ok · [^\]]*\]\n/, "").split("\n");
+  while (lines !== undefined && lines.length > 0 && RUN_CODE_NOTE_LINE.test(lines.at(-1)!)) lines.pop();
+  return lines?.join("\n");
+};
 
 it.live("records the Onicode tools an unmocked run_code script calls", () =>
   Effect.gen(function* () {

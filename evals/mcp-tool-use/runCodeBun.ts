@@ -20,7 +20,9 @@ import {
   type OniError,
   OniErrorCode,
   oniError,
+  RUN_CODE_META_KEY,
   RunCodeEnvelope,
+  runCodeEnvelopeFromText,
   type RunCodeImage,
   ThreadId,
 } from "@onicode/contracts";
@@ -37,6 +39,7 @@ import { devBunBinary } from "../../apps/server/src/codeMode/bunBinary.ts";
 import type { CodeModeProvider } from "../../apps/server/src/codeMode/CodeModeContext.ts";
 import * as CodeModeMedia from "../../apps/server/src/codeMode/CodeModeMedia.ts";
 import {
+  buildAnsweredResult,
   buildRunCodeResult,
   type ExecResult,
 } from "../../apps/server/src/codeMode/codeModeResult.ts";
@@ -154,9 +157,6 @@ const errorCode = Schema.is(OniErrorCode);
 const decodeImageRef = Schema.decodeUnknownOption(ImageRef);
 const decodeEnvelope = Schema.decodeUnknownOption(RunCodeEnvelope);
 const decodeEnvelopeText = Schema.decodeUnknownOption(Schema.fromJsonString(RunCodeEnvelope));
-const encodeEnvelopeText = Schema.encodeSync(Schema.fromJsonString(RunCodeEnvelope));
-/** Where Onicode's run_code reply carries its whole envelope once its text is plain. */
-const ENVELOPE_META = "io.onicode/runCode";
 
 /** A run_code reply as the agent gets it, less the pixels: the eval sends none. */
 export interface RunCodeReply {
@@ -177,22 +177,25 @@ const replyOf = (result: {
   ...(result._meta === undefined ? {} : { _meta: result._meta }),
 });
 
-/** The one place a grader or test reads a run_code reply's envelope: `_meta`, else its JSON text. */
+/** The one place a grader or test reads a run_code reply's envelope: `_meta`, else its text. */
 export const runCodeEnvelopeOf = (reply: RunCodeReply) => {
-  const meta = reply._meta?.[ENVELOPE_META];
+  const meta = reply._meta?.[RUN_CODE_META_KEY];
   if (meta !== undefined) return Option.getOrUndefined(decodeEnvelope(meta));
   const first = reply.content[0];
-  return first === undefined ? undefined : Option.getOrUndefined(decodeEnvelopeText(first.text));
+  return first === undefined ? undefined : envelopeOfText(first.text);
 };
+
+/** A stored transcript's JSON envelope, or a plain result's header. */
+const envelopeOfText = (text: string) =>
+  Option.getOrUndefined(decodeEnvelopeText(text)) ?? runCodeEnvelopeFromText(text);
 
 /** What the agent reads of a run_code reply. */
 export const runCodeTextOf = (reply: RunCodeReply) =>
   reply.content.map((block) => block.text).join("\n\n");
 
 /** Onicode's reply to a background launch or a detach, as CodeModeService answers one. */
-const answeredReply = (envelope: RunCodeEnvelope): RunCodeReply => ({
-  content: [{ type: "text", text: encodeEnvelopeText(envelope) }],
-});
+const answeredReply = (envelope: RunCodeEnvelope): RunCodeReply =>
+  replyOf(Effect.runSync(buildAnsweredResult(envelope)).callToolResult);
 
 const unused = () => Effect.die(new Error("The eval's code-mode services do not do this."));
 const evalMedia = CodeModeMedia.CodeModeMedia.of({
@@ -224,8 +227,13 @@ const unsavedSpills = CodeModeSpills.CodeModeSpills.of({
  * answered launch or detach, any other value as what the script returned.
  */
 export const runCodeReplyFor = (result: unknown, execId: string): RunCodeReply => {
-  const envelope = typeof result === "string" ? decodeEnvelopeText(result) : decodeEnvelope(result);
-  if (Option.isSome(envelope)) return answeredReply(envelope.value);
+  const envelope =
+    typeof result === "string"
+      ? Option.fromNullishOr(envelopeOfText(result))
+      : decodeEnvelope(result);
+  if (Option.isSome(envelope) && (envelope.value.status !== undefined || envelope.value.detached)) {
+    return answeredReply(envelope.value);
+  }
   let value = result;
   if (typeof result === "string") {
     try {
