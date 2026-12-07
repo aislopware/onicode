@@ -58,6 +58,35 @@ export const renderPng = (
     catch: () => "no_browser" as const,
   }).pipe(Effect.orElseSucceed(() => undefined));
 
+/**
+ * `js` evaluated, and awaited, in the page at `url` as headless Chromium loads it at `size`: its
+ * value, or the error it threw. Undefined without Chromium or the page.
+ */
+export const evaluateInPage = (url: string, js: string, size: Size) =>
+  Effect.tryPromise({
+    try: async () => {
+      const browser = await chromium.launch();
+      try {
+        const scale = size.scale ?? 1;
+        const page = await browser.newPage({
+          viewport: {
+            width: Math.max(1, Math.round(size.width / scale)),
+            height: Math.max(1, Math.round(size.height / scale)),
+          },
+          deviceScaleFactor: scale,
+        });
+        await page.goto(url, { timeout: 10_000 });
+        return await page.evaluate(js).then(
+          (value: unknown) => ({ value }),
+          (error: unknown) => ({ error: String(error) }),
+        );
+      } finally {
+        await browser.close();
+      }
+    },
+    catch: () => "no_browser" as const,
+  }).pipe(Effect.orElseSucceed(() => undefined));
+
 /** A picture of what an image's description says it shows, for a world that only describes it. */
 export const descriptionHtml = (text: string) =>
   `<!doctype html><html><head><meta charset="utf-8"><style>

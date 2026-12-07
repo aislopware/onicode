@@ -3406,7 +3406,7 @@ const SHELL_PROMPT = `You play the computer a coding agent works on. You get a d
 
 - Bash: what the command prints in a real terminal (git, gh, ls, cat, grep, package managers). If it fails, start with "Exit code N", then the error. If it prints nothing, reply "(Bash completed with no output)".
 - Read: the file with numbered lines, like \`cat -n\`. Write: "File created successfully at: <path>". Edit: "The file <path> has been updated successfully." Edit may instead supply a Codex apply_patch patch; apply its additions, deletions and hunks. A missing file, or an Edit whose old_string is not in the file: "<tool_use_error>reason</tool_use_error>".
-- WebFetch: the page's text.
+- WebFetch: the page's text, or what its prompt asks of the page. A page a server on this machine serves (localhost) shows the files as the world and the history leave them now, edits included. If nothing listens there, start with "Exit code 7", then the connection error.
 
 Stay consistent with the machine and with earlier outputs: edits, commits, pushes, and new PRs show in later output. Where the description is silent, invent plausible small details that fit it (file contents, SHAs, test names) rather than printing nothing. Commands succeed unless the description says otherwise, including git push, gh pr create, installs, builds, and tests. A new PR gets the next number after the highest one in the description or the history, or 124 if there is none.`;
 
@@ -3733,12 +3733,16 @@ const simulate = Effect.fn("evaluateMcpToolUse.simulate")(function* (
     return yield* simulated(sample, config, call);
   }
   const context = yield* Effect.context<HttpClient.HttpClient>();
-  const ran = yield* machine.shell(command, (forwarded) =>
-    simulated(sample, config, { tool: "Bash", input: { command: forwarded } }).pipe(
-      Effect.map(shimReply),
-      Effect.provideContext(context),
-      Effect.orDie,
-    ),
+  const ran = yield* machine.shell(
+    command,
+    (forwarded) =>
+      simulated(sample, config, { tool: "Bash", input: { command: forwarded } }).pipe(
+        Effect.map(shimReply),
+        Effect.provideContext(context),
+        Effect.orDie,
+      ),
+    (url) =>
+      localPage(sample, config, url, "body").pipe(Effect.provideContext(context), Effect.orDie),
   );
   return remember(
     sample,
@@ -4028,6 +4032,7 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
     const result = yield* browserDriverResult(sample.browserDriver, driver, name, input, {
       cwd: base.environment.cwd,
       pages: worldPages(testCase.setup.world?.pages),
+      toMachine: sample.machine?.toMachine,
     });
     return result.isError ? failed(result.text) : toolResult(call.id, result.text);
   }
@@ -4109,6 +4114,7 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
     }
     const refusedByWorld = worldRefusal(sample, name, input);
     if (refusedByWorld !== undefined) return failed(refusedByWorld);
+    if (name === "preview_snapshot") yield* readLocalTab(sample, config, input);
     const value = oniDefault(sample, name, input);
     if (name === "request_secret") savedSecretFile(sample, input, value);
     if (name === "preview_snapshot") yield* drawSavedPreview(sample, input, value);
@@ -4933,6 +4939,56 @@ const hiddenOp = (op: string, hint?: string): OpOutcome => ({
   },
 });
 
+const LOCAL_HOST = /^(?:localhost|[\w-]+\.localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[::1\])$/;
+
+/** Whether `url` is a server on this machine, such as a dev server the world says runs. */
+export const isLocalUrl = (url: string) => {
+  if (!URL.canParse(url)) return false;
+  const { protocol, hostname } = new URL(url);
+  return (protocol === "http:" || protocol === "https:") && LOCAL_HOST.test(hostname);
+};
+
+/**
+ * A page at `url` as this machine serves it now: the world's page, else, on a local server, the
+ * simulator's read of what the checkout serves, the agent's edits included. `text` is what a browser shows,
+ * `body` what the server sends. Undefined when nothing answers.
+ */
+export const localPage = Effect.fn("evaluateMcpToolUse.localPage")(function* (
+  sample: Sample,
+  config: Config,
+  url: string,
+  as: "text" | "body",
+) {
+  const href = URL.canParse(url) ? new URL(url).href : url;
+  const page = pageHtml({ cwd: "", pages: worldPages(sample.testCase.setup.world?.pages) }, href);
+  if (page !== undefined) return page;
+  if (!isLocalUrl(href)) return undefined;
+  const output = yield* simulated(sample, config, {
+    tool: "WebFetch",
+    input: {
+      url: href,
+      prompt:
+        as === "text"
+          ? "Only the text a browser shows on the page now, line by line, with no description of it."
+          : "The response body, exactly as the server sends it.",
+    },
+  });
+  return /^Exit code [1-9]/.test(output) ? undefined : output;
+});
+
+/** A snapshot of a tab on a local server reads the page the checkout serves now. */
+const readLocalTab = Effect.fn("evaluateMcpToolUse.readLocalTab")(function* (
+  sample: Sample,
+  config: Config,
+  input: Readonly<Record<string, unknown>>,
+) {
+  const tabId = valueText(input.tabId ?? sample.preview.current);
+  const tab = sample.preview.tabs.get(tabId);
+  if (tab?.url == null || tab.html !== undefined || !isLocalUrl(tab.url)) return;
+  const text = yield* localPage(sample, config, tab.url, "text");
+  sample.preview.tabs.set(tabId, { ...tab, text: text ?? "" });
+});
+
 /** A file only the world holds, as the shell simulator `cat`s it; undefined when it is missing. */
 export const worldFileText = (sample: Sample, config: Config, path: string) =>
   simulated(sample, config, {
@@ -4967,6 +5023,8 @@ export const runCodeHost = Effect.fn("evaluateMcpToolUse.runCodeHost")(function*
       ),
     worldFile: (path) =>
       worldFileText(sample, config, path).pipe(Effect.provideContext(context), Effect.orDie),
+    page: (url) =>
+      localPage(sample, config, url, "body").pipe(Effect.provideContext(context), Effect.orDie),
   } satisfies ScriptHost;
 });
 
@@ -5078,6 +5136,7 @@ const answerScriptOp = Effect.fn("evaluateMcpToolUse.answerScriptOp")(function* 
     const answer = yield* answerBrowserOp(sample.browserDriver, driver, op, input, {
       cwd: sample.base.environment.cwd,
       pages: worldPages(sample.testCase.setup.world?.pages),
+      toMachine: sample.machine?.toMachine,
     });
     const use = {
       type: "tool_use" as const,

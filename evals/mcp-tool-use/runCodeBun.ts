@@ -66,6 +66,8 @@ export interface ScriptHost {
    * command, as the simulator reads it. Not an agent call. Undefined when the world has none.
    */
   readonly worldFile?: (path: string) => Effect.Effect<string | undefined>;
+  /** The body an http server other than the world's own answers `url` with; undefined refuses. */
+  readonly page?: (url: string) => Effect.Effect<string | undefined>;
 }
 
 export interface Machine {
@@ -81,11 +83,13 @@ export interface Machine {
   readonly runCode: (input: unknown, host: ScriptHost) => Effect.Effect<RunCodeReply>;
   /**
    * One agent shell command run for real in the checkout, with the commands a script's shims
-   * forward going to `host` instead; its output has paths as the case writes them.
+   * forward going to `host` instead, and its http requests to other servers to `page`; its
+   * output has paths as the case writes them.
    */
   readonly shell: (
     command: string,
     host: ScriptHost["shell"],
+    page?: ScriptHost["page"],
   ) => Effect.Effect<{ readonly output: string; readonly exitCode: number }>;
   /** Every file under the checkout, plus the world's absolute files, by the case's path. */
   readonly files: () => Readonly<Record<string, string>>;
@@ -480,6 +484,7 @@ export const makeMachine = Effect.fn("evaluateMcpToolUse.makeMachine")(function*
   let tarballs: ReadonlyArray<Tarball> = [];
   let shellHost: ScriptHost["shell"] | undefined;
   let agentShellHost: ScriptHost["shell"] | undefined;
+  let pageHost: ScriptHost["page"];
 
   const server = yield* Effect.acquireRelease(
     Effect.callback<NodeHttp.Server>((resume) => {
@@ -489,6 +494,23 @@ export const makeMachine = Effect.fn("evaluateMcpToolUse.makeMachine")(function*
           response.writeHead(status, { "content-type": type });
           response.end(body);
         };
+        // Scripts and commands reach every other http server through this one as their proxy.
+        if (/^https?:\/\//.test(request.url ?? "") && url.host !== new URL(origin).host) {
+          const host = pageHost;
+          if (host === undefined) return void request.socket.destroy();
+          void runPromise(host(url.href))
+            .then((body) =>
+              body === undefined
+                ? request.socket.destroy()
+                : send(
+                    200,
+                    /^\s*</.test(body) ? "text/html; charset=utf-8" : "text/plain; charset=utf-8",
+                    body,
+                  ),
+            )
+            .catch(() => request.socket.destroy());
+          return;
+        }
         const routeHost =
           url.pathname === SHELL_ROUTE
             ? shellHost
@@ -594,6 +616,11 @@ export const makeMachine = Effect.fn("evaluateMcpToolUse.makeMachine")(function*
     TMPDIR: tmp,
     LANG: "en_US.UTF-8",
     [AGENT_THREAD_ENV]: THREAD,
+    // A dev server the world says runs answers from the world, as this machine has none.
+    http_proxy: origin,
+    HTTP_PROXY: origin,
+    no_proxy: "",
+    NO_PROXY: "",
     ...(npm === undefined
       ? { BUN_INSTALL_CACHE_DIR: SHARED_BUN_CACHE }
       : {
@@ -664,6 +691,8 @@ export const makeMachine = Effect.fn("evaluateMcpToolUse.makeMachine")(function*
         ),
       );
     shellHost = (command) => guarded(host.shell(command));
+    const { page } = host;
+    pageHost = page === undefined ? undefined : (url) => guarded(page(url));
 
     // image(path | bytes) attaches the script's own bytes, as CodeModeMedia.refOf does.
     const sourceBytes = new Map<string, Uint8Array>();
@@ -887,9 +916,10 @@ export const makeMachine = Effect.fn("evaluateMcpToolUse.makeMachine")(function*
     return mapStrings(replyOf(built.callToolResult), fromMachine) as RunCodeReply;
   });
 
-  const shell = (command: string, host: ScriptHost["shell"]) =>
+  const shell = (command: string, host: ScriptHost["shell"], page?: ScriptHost["page"]) =>
     Effect.callback<{ readonly output: string; readonly exitCode: number }>((resume) => {
       agentShellHost = host;
+      pageHost = page;
       // One stream, in the order the command wrote it, as a terminal shows it.
       const child = NodeChildProcess.spawn(
         "/bin/bash",

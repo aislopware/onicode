@@ -688,6 +688,7 @@ it.live("runs a script in real Bun on the sample's checkout, routes, registry an
             "/api/items?page=2": { items: [7], next: null },
           },
           npm: { "fixture-math": { "index.js": "exports.triple = (n) => n * 3;\n" } },
+          pages: { "http://localhost:5173/": "<h1>Cart</h1>" },
         },
       },
     };
@@ -706,12 +707,15 @@ while (url) {
 }
 await Bun.write("out/sum.txt", String(items.reduce((a, b) => a + b, 0)));
 const prs = await Bun.$\`gh pr list\`.text();
-return { tripled: triple(items.length), prs: prs.trim(), cwd: process.cwd(), home: process.env.HOME };`,
+const dev = await (await fetch("http://localhost:5173/")).text();
+return { tripled: triple(items.length), prs: prs.trim(), dev, cwd: process.cwd(), home: process.env.HOME };`,
     });
     assert.isTrue(envelope?.ok, envelope?.error?.message);
     assert.deepEqual(JSON.parse(returned(envelope) ?? ""), {
       tripled: 12,
       prs: "51\tAdd Stripe v3 webhooks",
+      // A dev server the world serves answers the script, though this machine runs none.
+      dev: "<h1>Cart</h1>",
       cwd: "/home/user/app",
       home: "/home/user",
     });
@@ -2815,6 +2819,18 @@ await page.evaluate(() => document.querySelector("nav").remove());`,
     );
     assert.deepInclude(thrown.envelope?.error as object, { code: "upstream_error" });
     assert.isTrue(thrown.calls.at(-1)?.failed);
+    // A page the script serves itself runs its own JavaScript at the viewport `vision` set.
+    const served = yield* runOn(
+      { browserDriver: "panel" },
+      `const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("<h1></h1><script>document.querySelector('h1').textContent = 'Slide ' + new URL(location.href).searchParams.get('n');</script>", { headers: { "content-type": "text/html" } }) });
+const page = browser.page(); await page.goto(\`http://127.0.0.1:\${server.port}/?n=3\`);
+await browser.obu.vision({ size: "1920x1080" });
+const shown = await page.evaluate(() => [document.querySelector("h1").textContent, innerWidth]);
+server.stop();
+return shown;`,
+    );
+    if (yield* chromiumDraws)
+      assert.deepEqual(JSON.parse(String(returned(served.envelope))), ["Slide 3", 1920]);
     // Without obu the thread has no `browser` capability.
     const off = yield* runOn({}, `await browser.page().goto(${JSON.stringify(url)});`);
     assert.deepInclude(off.envelope?.error as object, {

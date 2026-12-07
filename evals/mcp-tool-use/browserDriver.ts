@@ -5,7 +5,9 @@ import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { JSDOM, VirtualConsole } from "jsdom";
+import * as NodeURL from "node:url";
 
+import { evaluateInPage } from "./screenRender.ts";
 import { ISOLATED_NOTE, PANEL_NOTE } from "../../apps/server/src/browserUse/BrowserUseService.ts";
 import { PANEL_URL_REQUIRED } from "../../apps/server/src/preview/previewCdpPolicy.ts";
 
@@ -86,6 +88,8 @@ export const browserDriverInstructions = (target: BrowserDriverTarget) =>
 /** What a sample's driver has done so far. */
 export interface BrowserDriverState {
   url: string | undefined;
+  /** The viewport the last `vision` with a `size` set, which obu keeps for the tab. */
+  viewport?: { readonly width: number; readonly height: number; readonly scale: number };
   /** obu says whose browser it drives on its first result too. */
   noted: boolean;
   /** The screenshots `vision` wrote, each as the shell simulator should find it. */
@@ -100,6 +104,8 @@ export interface BrowserDriverResult {
 export interface BrowserDriverWorld {
   readonly cwd: string;
   readonly pages?: Readonly<Record<string, string>> | undefined;
+  /** A path as the case writes it on the sample's machine, for a `file:` page Chromium opens. */
+  readonly toMachine?: ((path: string) => string) | undefined;
 }
 
 /** The world's HTML for `url`, with or without its trailing slash. */
@@ -193,6 +199,12 @@ const domTree: RenderedTextTree<DomNode> = {
     /display\s*:\s*none|visibility\s*:\s*hidden/i.test(node.getAttribute?.("style") ?? ""),
 };
 
+/** An evaluated value as obu prints it: JSON text for `format: "json"`, else a `result:` line. */
+const evaluatedText = (value: unknown, json: boolean): BrowserDriverResult => {
+  const text = value === undefined ? "undefined" : (JSON.stringify(value) ?? "undefined");
+  return { text: json ? text : `result: ${text}`, isError: false };
+};
+
 /**
  * Page JavaScript run against the world's HTML, awaited as obu awaits it. `json` answers the
  * value as JSON text, as obu's `format: "json"` does; a thrown error fails the call.
@@ -202,12 +214,16 @@ const runInPage = async (
   url: string | undefined,
   js: string,
   json: boolean,
+  viewport: { readonly width: number; readonly height: number },
 ): Promise<BrowserDriverResult> => {
   const dom = new JSDOM(html ?? "", {
     ...(url !== undefined && /^https?:/i.test(url) ? { url } : {}),
     runScripts: "outside-only",
     virtualConsole: new VirtualConsole(),
   });
+  // jsdom's window is 1024x768 whatever the tab's viewport; obu's is the one `vision` set.
+  Object.defineProperty(dom.window, "innerWidth", { value: viewport.width });
+  Object.defineProperty(dom.window, "innerHeight", { value: viewport.height });
   Object.defineProperty(dom.window.HTMLElement.prototype, "innerText", {
     configurable: true,
     get(this: DomNode) {
@@ -215,15 +231,19 @@ const runInPage = async (
     },
   });
   try {
-    const value: unknown = await dom.window.eval(js);
-    const text = value === undefined ? "undefined" : (JSON.stringify(value) ?? "undefined");
-    return { text: json ? text : `result: ${text}`, isError: false };
+    return evaluatedText(await dom.window.eval(js), json);
   } catch (error) {
     return { text: `✗ error: ${String(error)}`, isError: true };
   } finally {
     dom.window.close();
   }
 };
+
+/** `url` as this machine opens it: a `file:` path moved into the sample's machine. */
+const liveUrl = (url: string, world: BrowserDriverWorld) =>
+  url.startsWith("file:") && world.toMachine !== undefined
+    ? NodeURL.pathToFileURL(world.toMachine(NodeURL.fileURLToPath(url))).href + new URL(url).search
+    : url;
 
 /**
  * obu's result for a call the case does not mock. It keeps the facts an agent's next step turns
@@ -263,6 +283,7 @@ export const browserDriverResult = Effect.fn("evaluateMcpToolUse.browserDriverRe
       return failed(`vision size must be WxH or WxH@scale (e.g. 1440x900@2), got '${step.size}'`);
     }
     const scale = Number(size?.[3] ?? 1);
+    if (size) state.viewport = { width: Number(size[1]), height: Number(size[2]), scale };
     const width = Number(size?.[1] ?? 1280) * scale;
     const height = (step.full === true ? 4200 : Number(size?.[2] ?? 800)) * scale;
     // obu does not name the page. It is named here so a case can tell which one was shot.
@@ -306,7 +327,23 @@ export const browserDriverResult = Effect.fn("evaluateMcpToolUse.browserDriverRe
     if (action !== "eval") return stepText(action, args, url);
     const html = state.url === undefined ? undefined : pageHtml(world, state.url);
     const js = String(args.js ?? "");
-    return yield* Effect.promise(() => runInPage(html, state.url, js, args.format === "json"));
+    const json = args.format === "json";
+    const { width, height, scale } = state.viewport ?? { width: 1280, height: 800, scale: 1 };
+    // A page the world does not hold, such as one the agent's own script serves, runs for real.
+    const live =
+      html === undefined && state.url !== undefined && /^(?:https?|file):/i.test(state.url)
+        ? yield* evaluateInPage(liveUrl(state.url, world), js, {
+            width: width * scale,
+            height: height * scale,
+            scale,
+          })
+        : undefined;
+    if (live !== undefined) {
+      return "error" in live
+        ? { text: `✗ error: ${live.error}`, isError: true }
+        : evaluatedText(live.value, json);
+    }
+    return yield* Effect.promise(() => runInPage(html, state.url, js, json, { width, height }));
   });
   const stepText = (
     action: string,
