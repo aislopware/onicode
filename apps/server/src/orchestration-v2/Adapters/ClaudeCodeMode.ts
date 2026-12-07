@@ -27,7 +27,7 @@ export interface ClaudeCodeMode {
 const versionParts = (version: string) =>
   (/^(\d+)\.(\d+)\.(\d+)/.exec(version.trim())?.slice(1) ?? []).map(Number);
 
-/** A CLI that reports a version below {@link CLAUDE_RUN_CODE_MIN_VERSION}; an unknown one passes. */
+/** A CLI reporting a version below {@link CLAUDE_RUN_CODE_MIN_VERSION}; an unknown one passes. */
 export const claudeCliTooOld = (version: string | null | undefined) => {
   if (version === null || version === undefined) return false;
   const have = versionParts(version);
@@ -62,7 +62,10 @@ export const claudeRunCodeVerdict = Effect.fn("ClaudeCodeMode.verdict")(function
   readonly readOnlySandbox: boolean;
 }) {
   if (input.readOnlySandbox) {
-    return { _tag: "Deny", reason: CLAUDE_RUN_CODE_READ_ONLY_REASON } satisfies ClaudeRunCodeVerdict;
+    return {
+      _tag: "Deny",
+      reason: CLAUDE_RUN_CODE_READ_ONLY_REASON,
+    } satisfies ClaudeRunCodeVerdict;
   }
   const decoded = yield* decodeRunCodeInput(input.toolInput).pipe(Effect.result);
   if (decoded._tag === "Failure") {

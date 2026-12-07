@@ -38,7 +38,6 @@ import {
   type PullRequestPushTargetShape,
 } from "../../mcp/toolkits/pullRequests/pushTarget.ts";
 import type * as McpBridgeReadiness from "../../mcp/McpBridgeReadiness.ts";
-import type { CodeModeBoundary } from "../../codeMode/CodeModeBoundary.ts";
 import type { CodeModeThreadDirs } from "../../codeMode/CodeModeDirs.ts";
 import { codeModeRoots, codeModeThreadDirs } from "../../codeMode/codeModePaths.ts";
 import type { HubExecControl } from "../../codeMode/HubExecControl.ts";
@@ -47,7 +46,6 @@ import {
   antigravityCodeModeSystemPrompt,
   antigravityRunCodePermission,
   claimsRunCode,
-  type AntigravityCodeMode,
 } from "./AntigravityCodeMode.ts";
 import type * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import { ensureOnicodePlugin, lazySchemasDir } from "../../provider/acp/AntigravityPluginMcp.ts";
@@ -180,8 +178,6 @@ export interface AntigravityAdapterV2Options {
   /** The credential a plugin-route process was spawned with outlives a re-issue until it restarts. */
   readonly mcpSessions?: McpProviderSessions.McpProviderSessions["Service"];
   readonly revokeProviderSession?: (providerSessionId: string) => Effect.Effect<void>;
-  /** Decides a claimed `run_code` request; tests without it let agy decide as for any tool. */
-  readonly codeModeBoundary?: Pick<CodeModeBoundary["Service"], "decide" | "card" | "allowServers">;
   readonly hubExecControl?: Pick<HubExecControl["Service"], "hasForegroundExec" | "stopForeground">;
   /** `CodeModeDirs.forThread`: makes the docs, spill and media dirs before agy is told of them. */
   readonly codeModeThread?: (threadId: ThreadId) => Effect.Effect<CodeModeThreadDirs, OniError>;
@@ -303,7 +299,6 @@ export function makeAntigravityAcpAdapterFlavor(
     pushTarget,
     gitCore,
     codeModeGrants,
-    codeModeBoundary,
     mcpSessions,
     hubExecControl,
     skillDelivery,
@@ -312,17 +307,8 @@ export function makeAntigravityAcpAdapterFlavor(
     pushTarget === undefined || gitCore === undefined || codeModeGrants === undefined
       ? undefined
       : { pushTarget, gitCore, codeModeGrants };
-  const codeMode: AntigravityCodeMode | undefined =
-    codeModeBoundary === undefined || codeModeGrants === undefined || mcpSessions === undefined
-      ? undefined
-      : {
-          boundary: codeModeBoundary,
-          grants: codeModeGrants,
-          liveSessionMode: mcpSessions.liveSessionMode,
-        };
   const claimsOnicodePermission = (request: EffectAcpSchema.RequestPermissionRequest) =>
-    (pushHookServices !== undefined && claimsPullRequestCreate(request)) ||
-    (codeMode !== undefined && claimsRunCode(request));
+    claimsRunCode(request) || (pushHookServices !== undefined && claimsPullRequestCreate(request));
   const claimsRead = (request: EffectAcpSchema.RequestPermissionRequest) =>
     request.toolCall.kind === "read" && antigravityReadPaths(request).length > 0;
   /** Paths outside a thread's folders the person let agy read; they stay readable for the session. */
@@ -931,8 +917,8 @@ export function makeAntigravityAcpAdapterFlavor(
     onicodePermission: (input) =>
       claimsRead(input.request)
         ? readPermission(input)
-        : codeMode !== undefined && claimsRunCode(input.request)
-          ? antigravityRunCodePermission(codeMode, input)
+        : claimsRunCode(input.request)
+          ? antigravityRunCodePermission(input)
           : pushHookServices === undefined
             ? Effect.undefined
             : pushHooksPermission(input, pushHookServices),

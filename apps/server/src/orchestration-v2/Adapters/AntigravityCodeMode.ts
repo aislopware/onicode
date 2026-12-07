@@ -1,123 +1,79 @@
-import { decodeRunCodeInput, RUN_CODE_TOOL_NAME, type ThreadId } from "@onicode/contracts";
+import { decodeRunCodeInput, RUN_CODE_TOOL_NAME } from "@onicode/contracts";
 import {
   isAcceptedDecision,
   type OnicodePermissionDecision,
 } from "@onicode/provider-acp/server/adapter";
-import type * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
+import {
+  acpClientExecuteDisposition,
+  unknownRecord,
+} from "@onicode/provider-acp/server/clientPolicy";
 import type { ProviderAdapterV2RuntimePolicy } from "@onicode/provider-core/server/ProviderAdapter";
 import { CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS } from "@onicode/provider-core/server/runtimeInstructions";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
-import {
-  CODE_MODE_WRITES_ENABLED,
-  type BoundaryDecision,
-  type CodeModeBoundary,
-} from "../../codeMode/CodeModeBoundary.ts";
-import { runCodeSha256 } from "../../codeMode/codeModeHash.ts";
+import { scriptCard } from "../../codeMode/CodeModeBoundary.ts";
 import { scriptCardAnswered, scriptCardAsked } from "../../codeMode/scriptCardMetrics.ts";
 import { antigravityOniMcpCall } from "../../provider/acp/AntigravityAcpSupport.ts";
-
-export interface AntigravityCodeMode {
-  readonly boundary: Pick<CodeModeBoundary["Service"], "decide" | "card" | "allowServers">;
-  readonly grants: CodeModeGrants.CodeModeGrants["Service"];
-  /** agy's mode as the session last reported it; `runtimeMode` may name one agy does not offer. */
-  readonly liveSessionMode: (threadId: ThreadId) => Effect.Effect<string | undefined>;
-}
 
 /** A permission request for `run_code` in any of agy's four shapes, plugin or session route. */
 export const claimsRunCode = (request: EffectAcpSchema.RequestPermissionRequest) =>
   antigravityOniMcpCall(request)?.tool === RUN_CODE_TOOL_NAME;
 
-/** Only the card shows push hooks, so only its approval carries their digests. */
-const approvedGrant = (threadId: ThreadId, decision: BoundaryDecision, onCard = false) => ({
-  threadId,
-  inputDigest: decision.inputDigest,
-  codeSha256: decision.codeSha256,
-  approvedPushDigests: onCard ? { ...decision.pushDigests } : {},
-  manifestDigest: decision.manifestDigest,
-  dispositions: decision.entries.flatMap(({ op, origin, disposition }) =>
-    disposition === "deny"
-      ? []
-      : [{ op, ...(origin === undefined ? {} : { origin }), disposition }],
-  ),
-  stage: "approved" as const,
-});
+/**
+ * §3.2: a script is answered as agy's own shell command is, `kind: "execute"`, except that Auto
+ * asks (agy's Auto escalated it), Plan and a read-only sandbox ask since agy does not enforce
+ * them, and an ask with approvals off denies.
+ */
+export const antigravityRunCodeDisposition = (
+  policy: ProviderAdapterV2RuntimePolicy,
+): "allow" | "ask" | "deny" => {
+  const readOnly =
+    policy.interactionMode === "plan" || unknownRecord(policy.sandboxPolicy)?.type === "readOnly";
+  const execute = readOnly ? "ask" : acpClientExecuteDisposition(policy);
+  const disposition = execute === "allow" && policy.runtimeMode === "auto" ? "ask" : execute;
+  return disposition === "ask" && policy.approvalPolicy === "never" ? "deny" : disposition;
+};
 
 /**
- * §3.5's agy table: a claimed `run_code` request is decided here once. The input is the whole
- * `RunCodeInput` (agy's `toolSummary` is not a key of it), and every decodable request notes its
- * claim first, so the entry can tell a request agy skipped from one it asked.
+ * A claimed `run_code` request, decided once from the policy. The card shows the whole script
+ * and offers no thread-wide allow; agy's `allow_always` is filtered out by the adapter.
  */
 export const antigravityRunCodePermission = Effect.fn("AntigravityCodeMode.permission")(function* (
-  codeMode: AntigravityCodeMode,
   input: {
-    readonly threadId: ThreadId;
     readonly policy: ProviderAdapterV2RuntimePolicy;
     readonly request: EffectAcpSchema.RequestPermissionRequest;
   },
 ) {
-  const { threadId, policy } = input;
   const decoded = yield* decodeRunCodeInput(antigravityOniMcpCall(input.request)?.args).pipe(
     Effect.option,
   );
-  // Like a Reject: the call goes through with no grant and the entry returns the error.
+  // agy shows no deny reason; the entry returns the decode error before anything runs.
   if (Option.isNone(decoded)) return { _tag: "Allow" } satisfies OnicodePermissionDecision;
-  yield* codeMode.grants.noteClaim({ threadId, codeSha256: runCodeSha256(decoded.value) });
-  const decision = yield* codeMode.boundary.decide({
-    threadId,
-    provider: "antigravity",
-    input: decoded.value,
-    policy,
-    liveMode: (yield* codeMode.liveSessionMode(threadId)) ?? "default",
-    rules: "none",
-    writesEnabled: CODE_MODE_WRITES_ENABLED,
-  });
-  switch (decision._tag) {
-    case "Reject":
+  switch (antigravityRunCodeDisposition(input.policy)) {
+    case "allow":
       return { _tag: "Allow" } satisfies OnicodePermissionDecision;
-    case "Deny":
+    case "deny":
       return { _tag: "Deny" } satisfies OnicodePermissionDecision;
-    case "Allow":
-      yield* codeMode.grants.put({ ...approvedGrant(threadId, decision), source: "parity" });
-      return { _tag: "Allow" } satisfies OnicodePermissionDecision;
-    case "Ask": {
+    case "ask": {
       const askedAt = yield* scriptCardAsked("antigravity");
       return {
         _tag: "Ask",
-        card: codeMode.boundary.card(decision),
-        // The thread allow is Onicode's own list; agy is answered `allow_once` either way.
-        onDecision: (answer) => {
-          const accepted = isAcceptedDecision(answer);
-          const forThread = answer === "acceptForSession";
-          return scriptCardAnswered(
+        card: scriptCard({
+          script: decoded.value.code,
+          background: decoded.value.background === true,
+        }),
+        onDecision: (answer) =>
+          scriptCardAnswered(
             "antigravity",
             askedAt,
             answer === "cancel"
               ? "cancelled"
-              : !accepted
-                ? "declined"
-                : forThread
-                  ? "approved_session"
-                  : "approved",
-          ).pipe(
-            Effect.andThen(
-              accepted
-                ? codeMode.grants
-                    .put({ ...approvedGrant(threadId, decision, true), source: "user_card" })
-                    .pipe(
-                      Effect.andThen(
-                        forThread
-                          ? codeMode.boundary.allowServers(threadId, decision)
-                          : Effect.void,
-                      ),
-                      Effect.asVoid,
-                    )
-                : Effect.void,
-            ),
-          );
-        },
+              : isAcceptedDecision(answer)
+                ? "approved"
+                : "declined",
+          ),
       } satisfies OnicodePermissionDecision;
     }
   }

@@ -7362,7 +7362,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       CodeModeTestkit.driverServicesLayer,
     );
 
-    /** Code mode with real directories under a scoped temp root; `stops` records foreground stops. */
+    /** Code mode with real directories under a scoped temp root; `stops` records its stops. */
     const makeCodeMode = Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-claude-cm-" });

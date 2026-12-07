@@ -62,9 +62,6 @@ import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as McpBridgeReadiness from "../../mcp/McpBridgeReadiness.ts";
-import * as CodeModeBoundary from "../../codeMode/CodeModeBoundary.ts";
-import { runCodeInputDigest, runCodeSha256 } from "../../codeMode/codeModeHash.ts";
-import { testBoundaryLayer } from "../../codeMode/codeModeTestkit.ts";
 import * as EventSink from "../EventSink.ts";
 import * as EventStore from "../EventStore.ts";
 import * as ProjectionStore from "../ProjectionStore.ts";
@@ -473,9 +470,9 @@ describe("AntigravityAdapterV2 push hooks on a direct pull_request_create (#965)
 describe("AntigravityAdapterV2 run_code", () => {
   const threadId = ThreadId.make("thread-antigravity-run-code");
   const READ = "return await oni.threads.read({ threadId: 't' });";
-  const policyIn = (runtimeMode: "auto" | "approval-required") => ({
-    runtimeMode,
-    interactionMode: "default" as const,
+  const fullAccess = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+    runtimeMode: "full-access",
+    interactionMode: "default",
     cwd: "/workspace/repo",
   });
   const request = (
@@ -510,169 +507,122 @@ describe("AntigravityAdapterV2 run_code", () => {
         ] as const,
     ),
   ] as const;
-  const keyFor = (code: string) => ({
-    threadId,
-    codeSha256: runCodeSha256({ code }),
-    inputDigest: runCodeInputDigest({ code }),
-  });
-  const services = Layer.mergeAll(
-    CodeModeGrants.layer,
-    McpProviderSessions.layer,
-    testBoundaryLayer,
-  );
-  const codeModeFlavor = Effect.fnUntraced(function* (
-    decide?: (
-      decision: CodeModeBoundary.BoundaryDecision,
-      input: CodeModeBoundary.BoundaryInput,
-    ) => CodeModeBoundary.BoundaryDecision,
-  ) {
-    const boundary = yield* CodeModeBoundary.CodeModeBoundary;
-    const grants = yield* CodeModeGrants.CodeModeGrants;
-    const sessions = yield* McpProviderSessions.McpProviderSessions;
-    const allowed: Array<string> = [];
-    const flavor = makeAntigravityAcpAdapterFlavor({
-      instanceId: ProviderInstanceId.make("antigravity-test"),
-      random: undefined as never,
-      fileSystem: undefined as never,
-      path: undefined as never,
-      host: undefined as never,
-      selfInvocation: undefined as never,
-      makeRuntime: () => Effect.die("not spawned in this test"),
-      withProcess: (_stop, task) => task,
-      defaultModel: Effect.undefined,
-      codeModeGrants: grants,
-      mcpSessions: sessions,
-      codeModeBoundary: {
-        card: boundary.card,
-        allowServers: (_threadId, decision) =>
-          Effect.sync(() => void allowed.push(...(decision.offerServers ?? []))),
-        decide: (input) =>
-          boundary
-            .decide(input)
-            .pipe(Effect.map((decision) => decide?.(decision, input) ?? decision)),
-      },
-    });
-    return { flavor, grants, sessions, allowed };
+  const flavor = makeAntigravityAcpAdapterFlavor({
+    instanceId: ProviderInstanceId.make("antigravity-test"),
+    random: undefined as never,
+    fileSystem: undefined as never,
+    path: undefined as never,
+    host: undefined as never,
+    selfInvocation: undefined as never,
+    makeRuntime: () => Effect.die("not spawned in this test"),
+    withProcess: (_stop, task) => task,
+    defaultModel: Effect.undefined,
   });
 
   it.effect.each(shapes)(
     "claims %s, refuses allow_always, and decides on the whole input without toolSummary",
     ([, shape]) =>
       Effect.gen(function* () {
-        const { flavor, grants, sessions } = yield* codeModeFlavor();
         assert.isTrue(flavor.claimsPermission?.(shape));
         assert.deepEqual(
           flavor.answerablePermissionOptions?.(shape).map((option) => option.kind),
           ["allow_once", "reject_once"],
         );
-        yield* sessions.setLiveSessionMode(threadId, "auto");
-        const decision = yield* flavor.onicodePermission!({
-          threadId,
-          policy: policyIn("auto"),
-          request: shape,
-        });
-        assert.deepEqual(decision, { _tag: "Allow" });
-        const grant = yield* grants.peek(keyFor(READ));
-        assert.strictEqual(grant?.stage, "approved");
-        assert.strictEqual(grant?.source, "parity");
-        assert.isTrue(
-          yield* grants.takeClaim({ threadId, codeSha256: runCodeSha256({ code: READ }) }),
+        assert.deepEqual(
+          yield* flavor.onicodePermission!({ threadId, policy: fullAccess, request: shape }),
+          { _tag: "Allow" },
         );
-      }).pipe(Effect.provide(services)),
+      }),
   );
 
-  it.effect("claims neither run_code inside tool_call nor another Onicode tool", () =>
+  it("claims neither run_code inside tool_call nor another Onicode tool", () => {
+    assert.isFalse(
+      flavor.claimsPermission?.(
+        request({
+          kind: "other",
+          title: "Run mcp_onicode_tool_call?",
+          rawInput: { name: "run_code", arguments: { code: READ } },
+        }),
+      ),
+    );
+    assert.isFalse(
+      flavor.claimsPermission?.(
+        request({ kind: "other", title: "Run mcp_onicode_onicode_pull_request_create?" }),
+      ),
+    );
+  });
+
+  it.effect.each([
+    { name: "Full access runs it", expected: "Allow", policy: {} },
+    {
+      name: "Auto asks, as agy's Auto escalates it",
+      expected: "Ask",
+      policy: { runtimeMode: "auto" },
+    },
+    {
+      name: "Auto-accept edits asks",
+      expected: "Ask",
+      policy: { runtimeMode: "auto-accept-edits" },
+    },
+    {
+      name: "Approval required asks",
+      expected: "Ask",
+      policy: { runtimeMode: "approval-required" },
+    },
+    { name: "Plan asks", expected: "Ask", policy: { interactionMode: "plan" } },
+    {
+      name: "a read-only sandbox asks",
+      expected: "Ask",
+      policy: { sandboxPolicy: { type: "readOnly" } },
+    },
+    {
+      name: "approvals off deny what would ask",
+      expected: "Deny",
+      policy: { runtimeMode: "auto", approvalPolicy: "never" },
+    },
+    {
+      name: "approvals off deny in Approval required",
+      expected: "Deny",
+      policy: { runtimeMode: "approval-required", approvalPolicy: "never" },
+    },
+    {
+      name: "approvals off still run in Full access",
+      expected: "Allow",
+      policy: { approvalPolicy: "never" },
+    },
+  ] as const)("the execute disposition: $name", ({ expected, policy }) =>
     Effect.gen(function* () {
-      const { flavor } = yield* codeModeFlavor();
-      assert.isFalse(
-        flavor.claimsPermission?.(
-          request({
-            kind: "other",
-            title: "Run mcp_onicode_tool_call?",
-            rawInput: { name: "run_code", arguments: { code: READ } },
-          }),
-        ),
-      );
-      assert.isFalse(
-        flavor.claimsPermission?.(
-          request({ kind: "other", title: "Run mcp_onicode_onicode_pull_request_create?" }),
-        ),
-      );
-    }).pipe(Effect.provide(services)),
+      const decision = yield* flavor.onicodePermission!({
+        threadId,
+        policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({ ...fullAccess, ...policy }),
+        request: titled(READ),
+      });
+      assert.strictEqual(decision?._tag, expected);
+      if (decision?._tag !== "Ask") return;
+      // The script-only card: no calls listed, no thread-wide allow, no push hooks.
+      assert.deepEqual(decision.card.codeMode, { script: READ, manifest: [] });
+      assert.include(decision.card.prompt, READ);
+      assert.isUndefined(decision.card.extraOptions);
+      assert.isUndefined(decision.card.pushHooks);
+      assert.isUndefined(decision.card.pushHooksByCwd);
+    }),
   );
 
-  it.effect(
-    "asks on the code-mode card, deciding under the mode agy last reported, else default",
-    () =>
-      Effect.gen(function* () {
-        const liveModes: Array<string> = [];
-        const { flavor, grants, sessions, allowed } = yield* codeModeFlavor((decision, input) => {
-          liveModes.push(input.liveMode);
-          return { ...decision, offerServers: ["linear"] };
-        });
+  it.effect("an undecodable input answers allow, so the entry returns its decode error", () =>
+    Effect.gen(function* () {
+      const approvalRequired = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        ...fullAccess,
+        runtimeMode: "approval-required",
+      });
+      assert.deepEqual(
         yield* flavor.onicodePermission!({
           threadId,
-          policy: policyIn("approval-required"),
-          request: titled("return 1;"),
-        });
-        yield* sessions.setLiveSessionMode(threadId, "accept-edits");
-        const decision = yield* flavor.onicodePermission!({
-          threadId,
-          policy: policyIn("approval-required"),
-          request: titled(READ),
-        });
-        assert.deepEqual(liveModes, ["default", "accept-edits"]);
-        assert.strictEqual(decision?._tag, "Ask");
-        if (decision?._tag !== "Ask") return;
-        assert.strictEqual(decision.card.codeMode?.script, READ);
-        assert.isUndefined(decision.card.pushHooks);
-        assert.deepEqual(decision.card.extraOptions, [
-          { decision: "acceptForSession", label: "Allow linear in this thread" },
-        ]);
-        assert.isUndefined(yield* grants.peek(keyFor(READ)));
-        yield* decision.onDecision("decline");
-        assert.isUndefined(yield* grants.peek(keyFor(READ)));
-        yield* decision.onDecision("accept");
-        const grant = yield* grants.peek(keyFor(READ));
-        assert.strictEqual(grant?.stage, "approved");
-        assert.strictEqual(grant?.source, "user_card");
-        assert.deepEqual(allowed, []);
-        yield* decision.onDecision("acceptForSession");
-        assert.deepEqual(allowed, ["linear"]);
-        assert.isTrue(
-          yield* grants.takeClaim({ threadId, codeSha256: runCodeSha256({ code: READ }) }),
-        );
-      }).pipe(Effect.provide(services)),
-  );
-
-  it.effect("a Reject or undecodable input answers allow; a deny entry answers reject", () =>
-    Effect.gen(function* () {
-      const forced: { deny: boolean } = { deny: false };
-      const { flavor, grants } = yield* codeModeFlavor((decision) =>
-        forced.deny ? { ...decision, _tag: "Deny" } : decision,
-      );
-      const policy = policyIn("approval-required");
-      const rejected = "eval('x');";
-      // The call goes through with no grant, and the entry's own decide returns the error.
-      assert.deepEqual(
-        yield* flavor.onicodePermission!({ threadId, policy, request: titled(rejected) }),
+          policy: approvalRequired,
+          request: titled(42),
+        }),
         { _tag: "Allow" },
       );
-      assert.isUndefined(yield* grants.peek(keyFor(rejected)));
-      assert.isTrue(
-        yield* grants.takeClaim({ threadId, codeSha256: runCodeSha256({ code: rejected }) }),
-      );
-      assert.deepEqual(
-        yield* flavor.onicodePermission!({ threadId, policy, request: titled(42) }),
-        { _tag: "Allow" },
-      );
-      forced.deny = true;
-      assert.deepEqual(
-        yield* flavor.onicodePermission!({ threadId, policy, request: titled(READ) }),
-        { _tag: "Deny" },
-      );
-      assert.isUndefined(yield* grants.peek(keyFor(READ)));
-    }).pipe(Effect.provide(services)),
+    }),
   );
 
   it.effect("appends the docs index only for a runtime with a thread credential", () =>

@@ -7323,10 +7323,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           yield* rearmDeferredFinalize(context);
         });
 
-        let unclaimedRunCodeNoticeShown = false;
         /**
          * §3.11: a run_code item shows every image its script attached, which the agent drops from
-         * the result it reports, and a script the agent ran unasked or a withdrawal is a notice.
+         * the result it reports.
          */
         const withRunCodeResult = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
@@ -7341,22 +7340,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             execId: envelope.execId,
           });
           context.runCodeImages.set(toolCallId, images);
-          const error = envelope.ok ? undefined : envelope.error;
-          if (error?.code === "unavailable" && error.reason === "code_mode_withdrawn") {
-            yield* emitNotice(context, { severity: "error", title: error.message });
-          } else if (
-            error?.reason === "approval_required" &&
-            Predicate.isObject(error.data) &&
-            error.data["unclaimed"] === true &&
-            !unclaimedRunCodeNoticeShown
-          ) {
-            unclaimedRunCodeNoticeShown = true;
-            yield* emitNotice(context, {
-              severity: "warning",
-              title:
-                "Antigravity ran a script that needs approval without asking. Scripts that need approval run in a mode other than auto.",
-            });
-          }
           return withRunCodeImages(output, images);
         });
 

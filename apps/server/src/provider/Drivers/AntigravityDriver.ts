@@ -47,7 +47,6 @@ import * as AntigravityInstallation from "../AntigravityInstallation.ts";
 import { brokenRuntimeError } from "../providerCompatibility.ts";
 import { NativeTelemetryClient } from "../../resourceTelemetry/NativeTelemetryClient.ts";
 import * as AntigravityUsage from "./AntigravityUsage.ts";
-import * as CodeModeBoundary from "../../codeMode/CodeModeBoundary.ts";
 import * as CodeModeDirs from "../../codeMode/CodeModeDirs.ts";
 import * as SkillDelivery from "../../skills/SkillDelivery.ts";
 import * as HubExecControl from "../../codeMode/HubExecControl.ts";
@@ -184,7 +183,6 @@ export type AntigravityDriverEnv =
   | AntigravityInstallation.AntigravityInstallation
   | ProviderHost.ProviderHost
   | ChildProcessSpawner.ChildProcessSpawner
-  | CodeModeBoundary.CodeModeBoundary
   | CodeModeDirs.CodeModeDirs
   | CodeModeGrants.CodeModeGrants
   | Digest.Digest
@@ -240,7 +238,6 @@ export const AntigravityDriver: ProviderDriver<
     const pushTarget = yield* PullRequestPushTarget.PullRequestPushTarget;
     const gitCore = yield* GitVcsDriver.GitVcsDriver;
     const codeModeGrants = yield* CodeModeGrants.CodeModeGrants;
-    const codeModeBoundary = yield* CodeModeBoundary.CodeModeBoundary;
     const codeModeDirs = yield* CodeModeDirs.CodeModeDirs;
     const hubExecControl = yield* HubExecControl.HubExecControl;
     const bridgeReadiness = yield* McpBridgeReadiness.McpBridgeReadiness;
@@ -1024,7 +1021,6 @@ export const AntigravityDriver: ProviderDriver<
       codeModeGrants,
       bridgeReadiness,
       mcpSessions,
-      codeModeBoundary,
       hubExecControl,
       codeModeThread: codeModeDirs.forThread,
       ...(skillDelivery === undefined ? {} : { skillDelivery }),
