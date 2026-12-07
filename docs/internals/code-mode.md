@@ -72,8 +72,9 @@ Each flag guards a trap measured on Bun 1.4.5:
 
 - **Stop kills the process group.** `--no-orphans` ends a script's children when Bun exits or
   its parent dies, but not when Bun itself gets SIGTERM or SIGKILL: the children keep running.
-  POSIX spawns Bun `detached` and sends SIGKILL to the negative PID; Windows runs
-  `taskkill /T /F`.
+  POSIX spawns Bun `detached` and sends SIGKILL to the negative PID; a forced kill first walks
+  the descendant tree with `ps`, since a child that left the group survives the group kill.
+  Windows runs `taskkill /T /F`.
 - **`--install=fallback`.** The default `auto` mode refuses to install in any directory that has
   `node_modules`, so an npm import fails with `Cannot find package` in nearly every checkout.
   `fallback` installs into Bun's global cache and leaves the checkout's `package.json` and
@@ -107,9 +108,11 @@ Packaged builds carry no Bun. `resolveBunBinary`
 the `@oven/bun-<platform>` package that the server's devDependency puts there in dev and CI, then
 the pinned npm tarball through [`PinnedTool`](../../apps/server/src/tools/PinnedTool.ts) into
 Onicode home. A session with code mode starts the download in the background, `run_code` waits
-for it, and a failure is `unavailable { runtime_unavailable }` that the next call retries.
-Bumping Bun means new `bytes` and `sha256` for every platform's tarball, and the index text names
-the version, so both change together.
+for it. When that install fails or the platform has no build, a `bun` on PATH of at least the
+pinned major.minor stands in for the server's life: code mode has no fallback mode, so a blocked
+registry would otherwise take the MCP hub, browser and devices with it. With neither, the call
+fails `unavailable { runtime_unavailable }` and the next call retries. Bumping Bun means new
+`bytes` and `sha256` for every platform's tarball.
 
 The code-mode dependencies that stay in the server, such as `oxc-parser`, load native bindings
 that cannot run from inside an ASAR. The desktop build unpacks them in its `asarUnpack` globs,

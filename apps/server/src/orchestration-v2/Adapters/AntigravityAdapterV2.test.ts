@@ -608,20 +608,53 @@ describe("AntigravityAdapterV2 run_code", () => {
     }),
   );
 
-  it.effect("an undecodable input answers allow, so the entry returns its decode error", () =>
+  const unreadable = [
+    ["a script that is not a string", titled(42)],
+    [
+      "call_mcp_tool's arguments as a JSON string",
+      request({
+        kind: "execute",
+        title: "MCP Tool run_code",
+        rawInput: {
+          ServerName: "onicode",
+          ToolName: "run_code",
+          Arguments: JSON.stringify({ code: READ }),
+        },
+      }),
+    ],
+  ] as const;
+  it.effect.each(
+    unreadable.flatMap(([shape, unread]) =>
+      (
+        [
+          ["Approval required asks", { runtimeMode: "approval-required" }, "Ask"],
+          ["Full access runs it", {}, "Allow"],
+          [
+            "approvals off deny",
+            { runtimeMode: "approval-required", approvalPolicy: "never" },
+            "Deny",
+          ],
+        ] as const
+      ).map(([mode, policy, expected]) => ({
+        name: `${shape}, ${mode}`,
+        unread,
+        policy,
+        expected,
+      })),
+    ),
+  )("an unreadable script follows the execute disposition: $name", ({ unread, policy, expected }) =>
     Effect.gen(function* () {
-      const approvalRequired = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-        ...fullAccess,
-        runtimeMode: "approval-required",
+      assert.isTrue(flavor.claimsPermission?.(unread));
+      const decision = yield* flavor.onicodePermission!({
+        threadId,
+        policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({ ...fullAccess, ...policy }),
+        request: unread,
       });
-      assert.deepEqual(
-        yield* flavor.onicodePermission!({
-          threadId,
-          policy: approvalRequired,
-          request: titled(42),
-        }),
-        { _tag: "Allow" },
-      );
+      assert.strictEqual(decision?._tag, expected);
+      if (decision?._tag !== "Ask") return;
+      // agy may still run what Onicode can't read, so the card shows exactly what it sent.
+      assert.isUndefined(decision.card.codeMode);
+      assert.include(decision.card.prompt, JSON.stringify(unread.toolCall.rawInput, null, 2));
     }),
   );
 

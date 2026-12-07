@@ -14,6 +14,7 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import serverPackage from "../../package.json" with { type: "json" };
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as BunBinary from "./bunBinary.ts";
 
 const platform = HostProcess.Platform.defaultValue();
@@ -21,7 +22,11 @@ const executableName = platform === "win32" ? "bun.exe" : "bun";
 
 /** An npm-shaped tarball (`package/bin/bun`) built with the same tar the install unpacks with. */
 const makeHarness = Effect.fn("test.makeBunBinary")(function* (
-  options: { readonly corruptFirst?: boolean; readonly unsupported?: boolean } = {},
+  options: {
+    readonly corrupt?: "first" | "always";
+    readonly unsupported?: boolean;
+    readonly environment?: Readonly<Record<string, string>>;
+  } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -57,14 +62,14 @@ const makeHarness = Effect.fn("test.makeBunBinary")(function* (
           sha256: Hex.encode(yield* digest.digest(Digest.sha256, archive).pipe(Effect.orDie)),
         },
   }).pipe(
-    Effect.provideService(HostProcess.Environment, {}),
+    Effect.provideService(HostProcess.Environment, { ...options.environment }),
     Effect.provideService(
       HttpClient.HttpClient,
       HttpClient.make((request) =>
         Effect.sync(() => {
           requests.push(request.url);
           const body =
-            options.corruptFirst === true && requests.length === 1
+            options.corrupt === "always" || (options.corrupt === "first" && requests.length === 1)
               ? archive.map((byte) => byte ^ 1)
               : archive;
           return Object.defineProperty(
@@ -77,6 +82,17 @@ const makeHarness = Effect.fn("test.makeBunBinary")(function* (
     ),
   );
   return { binary, fs, path, installRoot: path.join(baseDir, "tools", "bun"), requests };
+});
+
+/** A directory holding a `bun` that prints `version`. */
+const fakeBunDir = Effect.fn("test.fakeBunDir")(function* (version: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const dir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-bun-on-path-" });
+  yield* fs.writeFileString(path.join(dir, "bun"), `#!/bin/sh\necho ${version}\n`, {
+    mode: 0o755,
+  });
+  return { dir, bun: path.join(dir, "bun") };
 });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("bunBinary", (it) => {
@@ -96,7 +112,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("bunBinary", (it)
 
   it.effect("fails runtime_unavailable on a bad download, and the next call retries", () =>
     Effect.gen(function* () {
-      const { binary, requests } = yield* makeHarness({ corruptFirst: true });
+      const { binary, requests } = yield* makeHarness({ corrupt: "first" });
 
       const error = yield* binary.executable.pipe(Effect.flip);
 
@@ -125,6 +141,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("bunBinary", (it)
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-bun-binary-test-" });
+      // A bun on PATH is only a fallback for the pinned install.
+      const onPath = yield* fakeBunDir(BunBinary.BUN_VERSION);
       const make = (devBinary: string | undefined) =>
         BunBinary.makeBunBinary({ baseDir, devBinary: () => devBinary }).pipe(
           Effect.provideService(
@@ -134,14 +152,81 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("bunBinary", (it)
         );
 
       const overridden = yield* make("/dev/bun").pipe(
-        Effect.provideService(HostProcess.Environment, { ONICODE_BUN_BINARY: " /opt/bun " }),
+        Effect.provideService(HostProcess.Environment, {
+          ONICODE_BUN_BINARY: " /opt/bun ",
+          PATH: onPath.dir,
+        }),
       );
       expect(yield* overridden.executable).toBe("/opt/bun");
 
-      const dev = yield* make("/dev/bun").pipe(Effect.provideService(HostProcess.Environment, {}));
+      const dev = yield* make("/dev/bun").pipe(
+        Effect.provideService(HostProcess.Environment, { PATH: onPath.dir }),
+      );
       expect(yield* dev.executable).toBe("/dev/bun");
     }),
   );
+});
+
+// The fake `bun` on PATH is a shell script.
+it.live.skipIf(platform === "win32")(
+  "falls back to a new enough bun on PATH when the pinned Bun fails or has no build, and keeps it",
+  () =>
+    Effect.gen(function* () {
+      const [major, minor] = BunBinary.BUN_VERSION.split(".");
+      const older = yield* fakeBunDir("0.1.0");
+      const newer = yield* fakeBunDir(`${major}.${minor}.0`);
+      const sent: Array<object> = [];
+      const sink: FeatureMetrics.SentryMetricsApi = {
+        count: (name, _value, { attributes }) => {
+          if (name === "code_mode.runner.install") sent.push(attributes);
+        },
+        distribution: () => {},
+      };
+      const withSink = Effect.provideService(FeatureMetrics.FeatureMetricSink, sink);
+
+      // No build for this platform: the first new enough bun in PATH order, probed once.
+      const unsupported = yield* makeHarness({
+        unsupported: true,
+        environment: { PATH: `${older.dir}:${newer.dir}` },
+      });
+      expect(yield* unsupported.binary.executable.pipe(withSink)).toBe(newer.bun);
+      expect(yield* unsupported.binary.executable.pipe(withSink)).toBe(newer.bun);
+      expect(sent).toEqual([{ outcome: "unsupported" }, { outcome: "path_fallback" }]);
+
+      // A download that never verifies: one attempt, then the bun on PATH stays.
+      const blocked = yield* makeHarness({
+        corrupt: "always",
+        environment: { PATH: newer.dir },
+      });
+      expect(yield* blocked.binary.executable).toBe(newer.bun);
+      expect(yield* blocked.binary.executable).toBe(newer.bun);
+      expect(blocked.requests).toHaveLength(1);
+
+      // Only an older bun on PATH: the call fails and the next one retries the install.
+      const tooOld = yield* makeHarness({
+        corrupt: "first",
+        environment: { PATH: older.dir },
+      });
+      const error = yield* tooOld.binary.executable.pipe(Effect.flip);
+      expect(error).toMatchObject({
+        reason: "runtime_unavailable",
+        data: { detail: expect.any(String) },
+      });
+      expect(yield* tooOld.binary.executable).toBe(
+        tooOld.path.join(tooOld.installRoot, "1.2.3", "package", "bin", executableName),
+      );
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it("a bun on PATH qualifies from the pinned major.minor up", () => {
+  expect(
+    ["1.4.0", "1.4.5", "1.5.0-canary.1+abc", "2.0.0\n", "v1.10.1"].map((version) =>
+      BunBinary.meetsPinnedBun(version, "1.4.5"),
+    ),
+  ).toEqual([true, true, true, true, true]);
+  expect(
+    ["1.3.9", "0.9.0", "", "bun"].map((version) => BunBinary.meetsPinnedBun(version, "1.4.5")),
+  ).toEqual([false, false, false, false]);
 });
 
 it("pins one Bun for the devDependency and the download, on every CLI archive platform", () => {

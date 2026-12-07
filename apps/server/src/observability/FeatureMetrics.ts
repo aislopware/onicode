@@ -170,8 +170,8 @@ export const codeModeRunnerExit = counter(
 
 export const codeModeRunnerInstall = counter(
   "code_mode.runner.install",
-  "Installs of the Bun runtime scripts run in.",
-  { outcome: ["ok", "failed", "unsupported"] },
+  "Installs of the Bun runtime scripts run in, and uses of a bun on PATH when the install fails or the platform has none.",
+  { outcome: ["ok", "failed", "unsupported", "path_fallback"] },
 );
 
 export const codeModeRunnerInstallMs = distribution(

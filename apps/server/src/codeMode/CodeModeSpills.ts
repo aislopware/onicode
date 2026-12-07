@@ -87,30 +87,9 @@ const spillFiles = (value: unknown, base: string) => {
   };
 };
 
-export class CodeModeSpills extends Context.Service<
-  CodeModeSpills,
-  {
-    readonly admit: typeof admitReply;
-    readonly spill: (owner: SpillOwner, value: unknown) => Effect.Effect<RunCodeSpill, OniError>;
-    /** Writes a script's whole result text, cut from what the model reads; returns its path. */
-    readonly writeText: (owner: SpillOwner, text: string) => Effect.Effect<string, OniError>;
-    /** Deletes the thread's spill dir. */
-    readonly purge: (threadId: ThreadId) => Effect.Effect<void>;
-  }
->()("onicode/codeMode/CodeModeSpills") {}
-
-const make = Effect.gen(function* () {
-  const config = yield* ServerConfig.ServerConfig;
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const dirOf = (threadId: ThreadId) => codeModeThreadDirs(config.stateDir, threadId).spills;
-  let counter = 0;
-
-  const writeFailed = (cause: unknown) =>
-    oniError("internal", "The result could not be spilled.", { data: { cause: String(cause) } });
-
-  /** LRU by mtime: the oldest spills go first, each overwritten in place by its tombstone. */
-  const enforceQuota = Effect.fnUntraced(function* (dir: string) {
+/** LRU by mtime: the oldest spills in `dir` go first, each overwritten by its tombstone. */
+export const spillQuota = (fs: FileSystem.FileSystem, path: Path.Path) =>
+  Effect.fnUntraced(function* (dir: string) {
     const names = yield* fs.readDirectory(dir);
     const files = yield* Effect.forEach(names, (name) =>
       fs.stat(path.join(dir, name)).pipe(
@@ -134,6 +113,30 @@ const make = Effect.gen(function* () {
       total -= file.size - tombstone.length;
     }
   });
+
+export class CodeModeSpills extends Context.Service<
+  CodeModeSpills,
+  {
+    readonly admit: typeof admitReply;
+    readonly spill: (owner: SpillOwner, value: unknown) => Effect.Effect<RunCodeSpill, OniError>;
+    /** Writes a script's whole result text, cut from what the model reads; returns its path. */
+    readonly writeText: (owner: SpillOwner, text: string) => Effect.Effect<string, OniError>;
+    /** Deletes the thread's spill dir. */
+    readonly purge: (threadId: ThreadId) => Effect.Effect<void>;
+  }
+>()("onicode/codeMode/CodeModeSpills") {}
+
+const make = Effect.gen(function* () {
+  const config = yield* ServerConfig.ServerConfig;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const dirOf = (threadId: ThreadId) => codeModeThreadDirs(config.stateDir, threadId).spills;
+  let counter = 0;
+
+  const writeFailed = (cause: unknown) =>
+    oniError("internal", "The result could not be spilled.", { data: { cause: String(cause) } });
+
+  const enforceQuota = spillQuota(fs, path);
 
   // The counter leads the name, so spills written in the same millisecond still age in order.
   const nextBase = (owner: SpillOwner) => {

@@ -4,6 +4,7 @@ import {
   formatRunCodeHeader,
   oniError,
   type OniError,
+  RUN_CODE_AWAITING_APPROVAL_FLAG,
   RUN_CODE_META_KEY,
   RunCodeEnvelope,
   type RunCodeImage,
@@ -323,6 +324,9 @@ const toolResult = Effect.fnUntraced(function* (
   };
 });
 
+const AWAITING_APPROVAL_LINE =
+  "The script has not started: it is waiting for the user to approve it. Its result, or the decline, arrives as a new message.";
+
 /**
  * The answer to a call whose script runs on: launched in the background, or detached from the
  * call. A detach lists the calls so far, as the log is not read until the script ends.
@@ -338,10 +342,15 @@ export const buildAnsweredResult = Effect.fn("CodeMode.buildAnsweredResult")(fun
         ? [
             "detached",
             ...(answered.waitingOn === undefined ? [] : [waitingOnFlag(answered.waitingOn)]),
+            ...(answered.awaitingApproval === true ? [RUN_CODE_AWAITING_APPROVAL_FLAG] : []),
           ]
         : ["background"],
   });
-  const text = [header, ...journalLines(answered.journal, "Onicode calls so far")].join("\n");
+  const text = [
+    header,
+    ...(answered.awaitingApproval === true ? [AWAITING_APPROVAL_LINE] : []),
+    ...journalLines(answered.journal, "Onicode calls so far"),
+  ].join("\n");
   const envelope: RunCodeEnvelope = { ...answered, text };
   return { envelope, ...(yield* toolResult(envelope, [{ type: "text", text }])) };
 });

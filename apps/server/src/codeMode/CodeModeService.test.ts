@@ -536,12 +536,38 @@ describe("CodeModeService.run", () => {
         yield* Deferred.await(late.asked);
         yield* TestClock.adjust("45 seconds");
         const reply = yield* Fiber.join(detached);
-        assert.deepEqual([reply.ok, reply.detached, late.pushes()], [true, true, 0]);
-        assert.strictEqual(reply.text, `[running · ${reply.execId} · detached]`);
+        assert.deepEqual(
+          [reply.ok, reply.detached, reply.awaitingApproval, late.pushes()],
+          [true, true, true, 0],
+        );
+        assert.strictEqual(
+          reply.text,
+          [
+            `[running · ${reply.execId} · detached · waiting on approval]`,
+            "The script has not started: it is waiting for the user to approve it. Its result, or the decline, arrives as a new message.",
+          ].join("\n"),
+        );
         yield* Deferred.succeed(answer, "accept");
         const end = yield* Deferred.await(late.ended);
         assert.deepEqual([end.status, late.pushes()], ["completed", 1]);
       }).pipe(Effect.provide(late.layer));
+
+      // Approved, then still running at 45 s: an ordinary detach.
+      const ran = yield* Deferred.make<void>();
+      const approved = setup({
+        driver: "codex",
+        runtimeMode: "approval-required",
+        scriptAnswer: "accept",
+        read: Deferred.succeed(ran, undefined).pipe(Effect.andThen(Effect.never)),
+      });
+      yield* Effect.gen(function* () {
+        const detached = yield* run(READ, scope).pipe(Effect.forkChild);
+        yield* Deferred.await(ran);
+        yield* TestClock.adjust("45 seconds");
+        const reply = yield* Fiber.join(detached);
+        assert.deepEqual([reply.detached, reply.awaitingApproval], [true, undefined]);
+        assert.strictEqual(reply.text?.split("\n")[0], `[running · ${reply.execId} · detached]`);
+      }).pipe(Effect.provide(approved.layer));
     }),
   );
 

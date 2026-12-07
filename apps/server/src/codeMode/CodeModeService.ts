@@ -65,8 +65,6 @@ import { scriptCardAnswered, scriptCardAsked } from "./scriptCardMetrics.ts";
 import { HubExecControl, threadClosedFrom } from "./HubExecControl.ts";
 import { UI_SURFACES } from "./UiSurfaceSpec.ts";
 
-/** Design §3: queueing and the approval card count against this, the script gets at most 60 min of it. */
-const HARD_END_MS = 64 * 60 * 1000;
 /**
  * Tier 2: MCP clients Onicode does not configure time a call out at about 60 s (the TS MCP SDK's
  * default), so a script still running here, card wait included, moves to the background and wakes
@@ -115,7 +113,8 @@ const runCodeOutcome = (
   if (reason === "compile_error") return "compile_error";
   if (TIMEOUT_REASONS.has(reason)) return "timeout";
   if (error.code === "permission_denied") return "denied";
-  if (error.code === "internal" && reason !== "script_threw") return "failed";
+  if (error.code === "internal" && reason !== "script_threw" && reason !== "script_exited")
+    return "failed";
   return ran ? "script_error" : "failed";
 };
 
@@ -456,7 +455,6 @@ const make = Effect.gen(function* () {
     onResolved: (entry: Entry) => void,
   ) {
     const background = input.background === true;
-    const hardEndAt = arrivedAt + (background ? BACKGROUND_WALL_MS : HARD_END_MS);
     const entry = yield* resolveEntry(scope, execId, onResolved);
     // Claude and agy judged the script as they judge a shell command before it reached here.
     const ask = entry.provider === "generic" ? yield* decideGeneric(entry, input) : undefined;
@@ -470,20 +468,16 @@ const make = Effect.gen(function* () {
       code: input.code,
       arrivedAt,
       // The runner's own wall deadline is at least this, so the detach comes first.
-      foregroundDeadline: Math.min(arrivedAt + FOREGROUND_WALL_MS, hardEndAt),
+      foregroundDeadline: arrivedAt + FOREGROUND_WALL_MS,
       ...(entry.provider === "generic" ? { detachAt: arrivedAt + GENERIC_FOREGROUND_MS } : {}),
       scheduledTaskId: entry.scheduledTaskId,
       threadClosed: threadClosedFrom(projection, ctx.threadId, ctx.runId),
       exec: Effect.gen(function* () {
         if (ask !== undefined) yield* ask;
         startedAt = yield* Clock.currentTimeMillis;
-        // Read when the script starts: a card answered after a detach runs against the background wall.
+        // The runner caps a foreground script at an hour from its start; this ends a detached one.
         return yield* runner
-          .exec({
-            ctx,
-            source: input.code,
-            hardEndAt: ctx.isBackground() ? arrivedAt + BACKGROUND_WALL_MS : hardEndAt,
-          })
+          .exec({ ctx, source: input.code, hardEndAt: arrivedAt + BACKGROUND_WALL_MS })
           .pipe(Effect.ensuring(recordJournal(ctx)));
       }),
       reply: (exit) =>
@@ -494,6 +488,18 @@ const make = Effect.gen(function* () {
       envelopeOf: (built: BuiltResult) => built.envelope,
       discard: media.finish(ctx.execId).pipe(Effect.asVoid),
     });
+    // A tier-2 detach can come while its card is unanswered: nothing has run yet.
+    if (
+      outcome._tag === "Answered" &&
+      outcome.envelope.detached === true &&
+      ask !== undefined &&
+      startedAt === undefined
+    ) {
+      return {
+        entry,
+        outcome: { ...outcome, envelope: { ...outcome.envelope, awaitingApproval: true as const } },
+      };
+    }
     return { entry, outcome };
   });
 

@@ -5,6 +5,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 
 import * as ServerConfig from "../config.ts";
+import { BUN_VERSION } from "./bunBinary.ts";
 import { CODE_MODE_OP_CATALOGUE } from "./codeModeCatalogue.ts";
 import * as CodeModeDocs from "./CodeModeDocs.ts";
 
@@ -94,7 +95,7 @@ describe("CodeModeDocs", () => {
     const { files } = CodeModeDocs.buildDocFiles();
     const index = CodeModeDocs.buildIndex("/state/code-mode-docs/0123456789abcdef", files);
     for (const fact of [
-      "Bun 1.4.5",
+      `Bun ${BUN_VERSION} in a new process`,
       "the thread's checkout",
       "`pkg@1.2.3` pins a version",
       "every process it started, ends",
@@ -102,6 +103,7 @@ describe("CodeModeDocs", () => {
       'import { oni, image } from "onicode"',
       "`Object.keys(oni.ci)`",
       "The result is plain text: `[<status> · <seconds> s · <execId>]`",
+      "trailing expression (a string as is, else JSON)",
       "Bun's stack trace at script line numbers",
       "`Images:`, `Memory saved:` and, after a failure, the last Onicode calls",
       "Long output is cut to head and tail",

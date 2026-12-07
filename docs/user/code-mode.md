@@ -16,7 +16,7 @@ provider shows an error asking you to update it, and a message to the thread is 
 
 - A `run_code` tool that runs their scripts with [Bun](https://bun.sh) on the machine Onicode runs
   on, in the thread's project folder, next to Onicode's own tools. Onicode downloads Bun the first
-  time a thread needs it.
+  time a thread needs it, and uses a recent `bun` you have installed when the download fails.
 - No separate browser, device and computer tools: scripts reach the same
   [browser](./browser-use.md), [devices](./devices.md) and, on macOS, [apps](./computer-use.md)
   from inside a script.
@@ -41,7 +41,8 @@ There is no "always allow" for scripts: to stop being asked, pick a more permiss
 - **Other providers**: the thread's permission mode alone decides, and the provider's own approval
   prompts don't apply to scripts. Scripts run under **Full access** and **Auto**, ask under
   **Auto-accept edits**, **Approval required** and **Plan**, and are refused in a read-only
-  sandbox. A card nobody answers within an hour expires, and the script doesn't run.
+  sandbox. A card nobody answers within an hour expires, and the script doesn't run. An agent
+  that doesn't say which MCP server a call goes to may show its own prompt first.
 
 While a script runs, only an Onicode action that has its own card, such as proposing an
 instruction change, and an MCP server asking you for input stop to ask you.
@@ -59,6 +60,10 @@ it, with every program it started, and leaves the thread and its other scripts r
 Claude's `PreToolUse` hooks, yours and those of plugins, see the `run_code` call and its whole
 script, not each call inside it. Claude's permission rules apply to the script as a whole, as they
 do to a Bash command.
+
+Rules and hooks written for `Bash`, such as a `Bash(rm:*)` deny rule, keep guarding Claude's own
+shell commands in every mode, **Full access** included. They don't cover a script, or the commands
+it runs itself with `Bun.$` or `child_process`.
 
 A script loads your project's TypeScript settings but not its `.env` files or `bunfig.toml`; it
 gets the same environment variables the agent's own shell commands get.

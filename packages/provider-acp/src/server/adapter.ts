@@ -726,6 +726,11 @@ export interface AcpAdapterV2Flavor {
    */
   readonly claimsPermission?: (request: EffectAcpSchema.RequestPermissionRequest) => boolean;
   /**
+   * Onicode's `run_code` entry does not ask for this agent, so its own permission request is the
+   * script's only approval and is never let through as Onicode's.
+   */
+  readonly ownsRunCodeApproval?: boolean;
+  /**
    * Onicode's decision for a claimed request, run once when it is handled. Undefined leaves it to
    * `permissionDisposition`; `Ask` shows `card` and reports the person's answer to `onDecision`.
    */
@@ -9790,7 +9795,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   : undefined;
               const claimed = flavor.claimsPermission?.(params) === true;
               // The provider's own ask would come before Onicode's card for the same script.
-              const onicodeRunCode = !claimed && isOnicodeRunCodeRequest(params, arrivalTool);
+              const onicodeRunCode =
+                !claimed &&
+                flavor.ownsRunCodeApproval !== true &&
+                isOnicodeRunCodeRequest(params, arrivalTool);
               if (
                 (followsAgentWorkState &&
                   (claimed ||

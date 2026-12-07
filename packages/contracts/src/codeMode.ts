@@ -111,6 +111,8 @@ export const OniErrorReason = Schema.Literals([
   /** The script's process exited without a result. */
   "worker_crashed",
   "script_threw",
+  /** The script ended its process with a nonzero code. */
+  "script_exited",
   // UI surfaces, browser (3.2): locator engine and obu data mode
   "LOCATOR_NOT_FOUND",
   "LOCATOR_AMBIGUOUS",
@@ -340,6 +342,8 @@ export const RunCodeEnvelope = Schema.Struct({
   detached: Schema.optional(Schema.Literal(true)),
   /** With `detached`: the script waits for the user's answer to this server's question. */
   waitingOn: Schema.optional(RunCodeWaitingOn),
+  /** With `detached`: the script has not started; its approval card is still unanswered. */
+  awaitingApproval: Schema.optional(Schema.Literal(true)),
   /** Set for a background launch. */
   status: Schema.optional(Schema.Literals(["running", "queued"])),
   /** No longer produced: each script is a fresh process. Kept so old records decode. */
@@ -350,7 +354,7 @@ export const RunCodeEnvelope = Schema.Struct({
   ),
   /** Memory notes the script saved or changed, for the transcript's Undo. */
   memory: Schema.optional(Schema.Array(MemorySavedRef)),
-  /** The script returned a value, whose JSON ends the text before its note lines. */
+  /** The script returned a value: it ends the text before the note lines, raw if a string. */
   returned: Schema.optional(Schema.Literal(true)),
 });
 export type RunCodeEnvelope = typeof RunCodeEnvelope.Type;
@@ -366,13 +370,15 @@ const RUN_CODE_OK_STATUSES: ReadonlySet<string> = new Set(["ok", "running", "que
 const RUN_CODE_HEADER = /^\[([^\]\n]{1,512})\](?:\n|$)/;
 const RUN_CODE_DURATION = /^(\d+(?:\.\d+)?) s$/;
 const RUN_CODE_WAITING_ON = "waiting on ";
+/** The header flag of a detach whose script still waits for the user to approve it. */
+export const RUN_CODE_AWAITING_APPROVAL_FLAG = "waiting on approval";
 
 export interface RunCodeHeader {
   /** `ok`, `running`, `queued`, or how it failed: `exit 1`, `timed out`, `stopped`, `error`… */
   readonly status: string;
   readonly durationMs?: number | undefined;
   readonly execId: ExecId;
-  /** `background`, `detached`, `waiting on <server>.<tool>`. */
+  /** `background`, `detached`, `waiting on <server>.<tool>`, `waiting on approval`. */
   readonly flags?: ReadonlyArray<string> | undefined;
 }
 
@@ -419,7 +425,9 @@ export const runCodeEnvelopeFromText = (text: string): RunCodeEnvelope | undefin
   const header = parseRunCodeHeader(text);
   if (header === undefined) return undefined;
   const flags = header.flags ?? [];
-  const waiting = flags.find((flag) => flag.startsWith(RUN_CODE_WAITING_ON));
+  const waiting = flags.find(
+    (flag) => flag.startsWith(RUN_CODE_WAITING_ON) && flag !== RUN_CODE_AWAITING_APPROVAL_FLAG,
+  );
   const dot = waiting?.indexOf(".", RUN_CODE_WAITING_ON.length) ?? -1;
   return {
     ok: RUN_CODE_OK_STATUSES.has(header.status),
@@ -429,6 +437,7 @@ export const runCodeEnvelopeFromText = (text: string): RunCodeEnvelope | undefin
       ? { status: header.status }
       : {}),
     ...(flags.includes("detached") ? { detached: true as const } : {}),
+    ...(flags.includes(RUN_CODE_AWAITING_APPROVAL_FLAG) ? { awaitingApproval: true as const } : {}),
     ...(waiting === undefined || dot === -1
       ? {}
       : {

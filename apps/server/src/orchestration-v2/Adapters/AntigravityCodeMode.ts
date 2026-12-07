@@ -36,6 +36,15 @@ const antigravityRunCodeDisposition = (
   return disposition === "ask" && policy.approvalPolicy === "never" ? "deny" : disposition;
 };
 
+/** Asks about a script Onicode can't read with what agy sent, since agy may still run it. */
+const unreadScriptCard = (rawInput: unknown) => ({
+  prompt:
+    rawInput === undefined
+      ? "Run this script? Antigravity sent it without its input, so Onicode can't show it."
+      : "Run this script? Onicode couldn't read it, so this is the call as Antigravity sent it:" +
+        `\n\n${JSON.stringify(rawInput, null, 2)}`,
+});
+
 /**
  * A claimed `run_code` request, decided once from the policy. The card shows the whole script
  * and offers no thread-wide allow; agy's `allow_always` is filtered out by the adapter.
@@ -48,8 +57,6 @@ export const antigravityRunCodePermission = Effect.fn("AntigravityCodeMode.permi
     const decoded = yield* decodeRunCodeInput(antigravityOniMcpCall(input.request)?.args).pipe(
       Effect.option,
     );
-    // agy shows no deny reason; the entry returns the decode error before anything runs.
-    if (Option.isNone(decoded)) return { _tag: "Allow" } satisfies OnicodePermissionDecision;
     switch (antigravityRunCodeDisposition(input.policy)) {
       case "allow":
         return { _tag: "Allow" } satisfies OnicodePermissionDecision;
@@ -59,10 +66,12 @@ export const antigravityRunCodePermission = Effect.fn("AntigravityCodeMode.permi
         const askedAt = yield* scriptCardAsked("antigravity");
         return {
           _tag: "Ask",
-          card: scriptCard({
-            script: decoded.value.code,
-            background: decoded.value.background === true,
-          }),
+          card: Option.isNone(decoded)
+            ? unreadScriptCard(input.request.toolCall.rawInput)
+            : scriptCard({
+                script: decoded.value.code,
+                background: decoded.value.background === true,
+              }),
           onDecision: (answer) =>
             scriptCardAnswered(
               "antigravity",

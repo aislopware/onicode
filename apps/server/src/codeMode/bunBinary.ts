@@ -5,9 +5,14 @@ import * as NodeModule from "node:module";
 
 import { type OniError, oniError } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
+import { resolveCommandPaths } from "@onicode/shared/shell";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Semaphore from "effect/Semaphore";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as PinnedTool from "../tools/PinnedTool.ts";
@@ -80,6 +85,20 @@ export const devBunBinary = (
   return undefined;
 };
 
+const MAJOR_MINOR = /^v?(\d+)\.(\d+)\./;
+
+/** Whether a `bun --version` is at least the pinned build's major.minor. */
+export const meetsPinnedBun = (version: string, pinned: string = BUN_VERSION): boolean => {
+  const found = MAJOR_MINOR.exec(version.trim());
+  const wanted = MAJOR_MINOR.exec(pinned);
+  if (found === null || wanted === null) return false;
+  const [major, minor] = [Number(found[1]), Number(found[2])];
+  const [wantedMajor, wantedMinor] = [Number(wanted[1]), Number(wanted[2])];
+  return major > wantedMajor || (major === wantedMajor && minor >= wantedMinor);
+};
+
+const VERSION_PROBE_TIMEOUT = "10 seconds";
+
 export interface BunBinary {
   /** The binary to spawn, installing the pinned build first when nothing else provides one. */
   readonly executable: Effect.Effect<string, OniError>;
@@ -101,7 +120,9 @@ const unavailable = (data: Readonly<Record<string, string>>) =>
 
 /**
  * Bun for code mode: `ONICODE_BUN_BINARY`, else the dev package, else the pinned npm tarball
- * installed under Onicode home. A failed install fails the call and the next call retries.
+ * installed under Onicode home, else, when that install fails or this platform has no build, a
+ * `bun` on PATH at least the pinned major.minor, kept for the server's life. With none of them
+ * the call fails and the next call retries the install.
  */
 export const makeBunBinary = Effect.fn("CodeModeRunner.bunBinary")(function* (
   options: BunBinaryOptions,
@@ -109,6 +130,9 @@ export const makeBunBinary = Effect.fn("CodeModeRunner.bunBinary")(function* (
   const platform = yield* HostProcess.Platform;
   const arch = yield* HostProcess.Architecture;
   const environment = yield* HostProcess.Environment;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const release = options.release === undefined ? bunRelease(platform, arch) : options.release;
   const tool = yield* PinnedTool.makePinnedTool({
     name: "bun",
@@ -120,6 +144,7 @@ export const makeBunBinary = Effect.fn("CodeModeRunner.bunBinary")(function* (
   const dev = (options.devBinary ?? (() => devBunBinary(platform, arch)))();
   const lock = yield* Semaphore.make(1);
   let installed: string | undefined;
+  let fromPath: string | undefined;
   let unsupportedLogged = false;
 
   const install = Effect.fn("CodeModeRunner.install")(function* () {
@@ -144,28 +169,84 @@ export const makeBunBinary = Effect.fn("CodeModeRunner.bunBinary")(function* (
     );
   });
 
+  /** The first `bun` on PATH, in PATH order, whose version is new enough. */
+  const findOnPath = Effect.fn("CodeModeRunner.bunOnPath")(function* () {
+    const matches = yield* resolveCommandPaths("bun", {
+      env: environment,
+      until: () => false,
+    }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+      Effect.provideService(HostProcess.Platform, platform),
+    );
+    // A Windows npm shim (`bun.cmd`) does not spawn without a shell.
+    const spawnable = matches.filter(
+      (match) => platform !== "win32" || match.toLowerCase().endsWith(".exe"),
+    );
+    for (const match of spawnable) {
+      const version = yield* spawner
+        .string(ChildProcess.make(match, ["--version"], { shell: false }))
+        .pipe(Effect.timeout(VERSION_PROBE_TIMEOUT), Effect.option);
+      if (Option.isSome(version) && meetsPinnedBun(version.value)) {
+        return { path: match, version: version.value.trim() };
+      }
+    }
+    return undefined;
+  });
+
+  /** Falls back to a `bun` on PATH, or fails with `failure` when there is none. */
+  const orPathBun = Effect.fn("CodeModeRunner.pathBunFallback")(function* (
+    failure: Effect.Effect<never, OniError>,
+    why: Readonly<Record<string, string>>,
+  ) {
+    const found = yield* findOnPath();
+    if (found === undefined) return yield* failure;
+    fromPath = found.path;
+    yield* FeatureMetrics.count(FeatureMetrics.codeModeRunnerInstall, { outcome: "path_fallback" });
+    yield* Effect.logWarning("code mode runs the bun on PATH: the pinned Bun is not available", {
+      path: found.path,
+      version: found.version,
+      pinned: BUN_VERSION,
+      ...why,
+    });
+    return found.path;
+  });
+
+  const resolve = Effect.fn("CodeModeRunner.resolveBun")(function* () {
+    if (fromPath !== undefined && NodeFS.existsSync(fromPath)) return fromPath;
+    return yield* install().pipe(
+      Effect.tap((executablePath) => Effect.sync(() => (installed = executablePath))),
+      Effect.catchTags({
+        PinnedToolUnsupportedError: (error) => {
+          const target = `${error.platform}-${error.arch}`;
+          const failure = Effect.suspend(() => {
+            const fail = Effect.fail(unavailable({ platform: target }));
+            if (unsupportedLogged) return fail;
+            unsupportedLogged = true;
+            return Effect.logError("code mode has no Bun for this platform", { error }).pipe(
+              Effect.andThen(fail),
+            );
+          });
+          return orPathBun(failure, { platform: target });
+        },
+        PinnedToolInstallError: (error) =>
+          orPathBun(
+            Effect.logError("code mode could not install Bun", { error }).pipe(
+              Effect.andThen(Effect.fail(unavailable({ detail: error.detail }))),
+            ),
+            { detail: error.detail },
+          ),
+      }),
+    );
+  });
+
   const executable = Effect.suspend(() => {
     const override = environment.ONICODE_BUN_BINARY?.trim();
     if (override) return Effect.succeed(override);
     if (dev !== undefined) return Effect.succeed(dev);
     if (installed !== undefined && NodeFS.existsSync(installed)) return Effect.succeed(installed);
-    return lock.withPermit(install()).pipe(
-      Effect.tap((path) => Effect.sync(() => (installed = path))),
-      Effect.catchTags({
-        PinnedToolUnsupportedError: (error) => {
-          const failure = Effect.fail(unavailable({ platform: `${error.platform}-${error.arch}` }));
-          if (unsupportedLogged) return failure;
-          unsupportedLogged = true;
-          return Effect.logError("code mode has no Bun for this platform", { error }).pipe(
-            Effect.andThen(failure),
-          );
-        },
-        PinnedToolInstallError: (error) =>
-          Effect.logError("code mode could not install Bun", { error }).pipe(
-            Effect.andThen(Effect.fail(unavailable({ detail: error.detail }))),
-          ),
-      }),
-    );
+    if (fromPath !== undefined && NodeFS.existsSync(fromPath)) return Effect.succeed(fromPath);
+    return lock.withPermit(resolve());
   });
 
   return { executable } satisfies BunBinary;

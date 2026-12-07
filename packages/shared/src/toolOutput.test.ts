@@ -203,6 +203,16 @@ describe("compactDynamicToolOutput", () => {
       detached: true,
       waitingOn: { server: "github", tool: "create_issue" },
     });
+    const awaiting =
+      "[running · exec-6 · detached · waiting on approval]\nThe script has not started.";
+    expect(readRunCodeEnvelope(awaiting)).toEqual({
+      ok: true,
+      execId: "exec-6",
+      text: awaiting,
+      detached: true,
+      awaitingApproval: true,
+    });
+    expect(compactDynamicToolOutput(awaiting, "run_code")).toBeUndefined();
     expect(readRunCodeEnvelope("[queued · exec-4 · background]")).toMatchObject({
       ok: true,
       status: "queued",

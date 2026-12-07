@@ -16,15 +16,19 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import { HttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as ServerConfig from "../config.ts";
 import { AGENT_THREAD_ENV } from "../preview/PortScanner.ts";
 import { devBunBinary } from "./bunBinary.ts";
+import { codeModeThreadDirs } from "./codeModePaths.ts";
 import * as CodeModeRunner from "./CodeModeRunner.ts";
 import type { GateMessage, GateReply } from "./CodeModeRunner.ts";
+import { spillTombstone } from "./CodeModeSpills.ts";
 
 const platform = HostProcess.Platform.defaultValue();
 const bunPath = devBunBinary(platform, HostProcess.Architecture.defaultValue());
@@ -50,6 +54,7 @@ const run = Effect.fn("test.runBun")(function* (
     readonly env?: Readonly<Record<string, string>>;
     /** Milliseconds from now. */
     readonly endAt?: number;
+    readonly threadId?: ThreadId;
   } = {},
 ) {
   if (bunPath === undefined) return yield* Effect.die("the bun devDependency is not installed");
@@ -64,7 +69,7 @@ const run = Effect.fn("test.runBun")(function* (
   return yield* runner
     .run({
       execId: ExecId.make(`exec-bun-${NodeCrypto.randomUUID()}`),
-      threadId: ThreadId.make("thread-bun"),
+      threadId: options.threadId ?? ThreadId.make("thread-bun"),
       source,
       cwd,
       env: options.env ?? childProcessEnv(process.env),
@@ -149,8 +154,15 @@ it.layer(layer, { excludeTestServices: true })("CodeModeRunner with real Bun", (
 
   it.effect("returns a top-level return or the trailing expression", () =>
     Effect.gen(function* () {
-      assert.strictEqual((yield* run("if (true) return 5;\n1")).value, 5);
-      assert.deepEqual((yield* run("const n: number = 1;\n({ n: n + 1 })")).value, { n: 2 });
+      const fs = yield* FileSystem.FileSystem;
+      const returned = yield* run("if (true) return 5;\n1");
+      assert.strictEqual(returned.value, 5);
+      const printed = yield* run('console.log("hi");\nconst n: number = 1;\n({ n: n + 1 })');
+      assert.deepEqual(printed.value, { n: 2 });
+      assert.strictEqual(printed.log.text, "hi\n");
+      // A log the result shows whole, or an empty one, leaves no file behind.
+      assert.isFalse(yield* fs.exists(returned.log.path));
+      assert.isFalse(yield* fs.exists(printed.log.path));
     }),
   );
 
@@ -208,6 +220,10 @@ it.layer(layer, { excludeTestServices: true })("CodeModeRunner with real Bun", (
       assert.include(error.data, { line: 3 });
       assert.include(String(error.data.stack), "script.ts:3:");
       assert.notInclude(String(error.data.stack), "[stdin]");
+      // An import that does not resolve is the script's error too.
+      const missing = yield* failure(run('import { x } from "./missing.ts";\nx'));
+      assert.include(missing, { code: "internal", reason: "script_threw" });
+      assert.include(missing.message, "Cannot find module './missing.ts'");
       // The script's own OniError with data JSON cannot carry still ends the run.
       const own = yield* failure(
         run(
@@ -243,12 +259,24 @@ it.layer(layer, { excludeTestServices: true })("CodeModeRunner with real Bun", (
     }),
   );
 
-  it.effect("process.exit(3) is worker_crashed with the exit code; exit(0) returns nothing", () =>
+  it.effect("a nonzero exit the script chose is its error; a crash is worker_crashed", () =>
     Effect.gen(function* () {
       const error = yield* failure(run('console.log("bye");\nprocess.exit(3);'));
-      assert.strictEqual(error.reason, "worker_crashed");
+      assert.include(error, { code: "internal", reason: "script_exited" });
+      assert.include(error.message, "process.exit(3)");
       assert.include(error.data, { exitCode: 3, signal: null });
       assert.include(String(error.data.logTail), "bye");
+      // A returned value keeps its value, but not an ok, when the script set a nonzero exit code.
+      const returned = yield* failure(run("process.exitCode = 3;\n5"));
+      assert.include(returned, { code: "internal", reason: "script_exited" });
+      assert.include(returned.data, { exitCode: 3, value: 5 });
+      const lingering = yield* failure(
+        run("process.exitCode = 4;\nsetInterval(() => {}, 1_000);\n6"),
+      );
+      assert.include(lingering.data, { exitCode: 4, value: 6 });
+      const crashed = yield* failure(run('process.kill(process.pid, "SIGKILL");'));
+      assert.include(crashed, { reason: "worker_crashed" });
+      assert.include(crashed.data, { signal: "SIGKILL" });
       const clean = yield* run("process.exit(0);");
       assert.isUndefined(clean.value);
     }),
@@ -274,42 +302,82 @@ it.layer(layer, { excludeTestServices: true })("CodeModeRunner with real Bun", (
 
   it.effect("Stop ends what the script started, too", () =>
     Effect.gen(function* () {
-      const connected = yield* Deferred.make<void>();
-      const closed = yield* Deferred.make<void>();
+      const connections = yield* Queue.unbounded<NodeNet.Socket>();
       const server = yield* Effect.acquireRelease(
         Effect.callback<NodeNet.Server>((resume) => {
           const listening = NodeNet.createServer((socket) => {
-            Deferred.doneUnsafe(connected, Exit.void);
             socket.on("error", () => undefined);
-            socket.on("close", () => Deferred.doneUnsafe(closed, Exit.void));
+            Queue.offerUnsafe(connections, socket);
           });
           listening.listen(0, "127.0.0.1", () => resume(Effect.succeed(listening)));
         }),
         (listening) => Effect.sync(() => listening.close()),
       );
       const port = (server.address() as NodeNet.AddressInfo).port;
-      const fiber = yield* run(
+      // The holder ends itself after a minute, so a regression cannot leave it behind for good.
+      const holder = `require("node:net").connect(${port}, "127.0.0.1"); setTimeout(() => {}, 60_000);`;
+      const scripts = [
         `
-        const holder = \`require("node:net").connect(${port}, "127.0.0.1"); setInterval(() => {}, 1000);\`;
-        Bun.spawn([process.execPath, "-e", holder], { stdio: ["ignore", "ignore", "ignore"] });
+        Bun.spawn([process.execPath, "-e", ${JSON.stringify(holder)}], { stdio: ["ignore", "ignore", "ignore"] });
         await new Promise((resolve) => setTimeout(resolve, 600_000));
         `,
-      ).pipe(Effect.forkChild);
-      yield* Deferred.await(connected);
-      yield* Fiber.interrupt(fiber);
-      yield* Deferred.await(closed);
+        // Blocked in spawnSync, Bun cannot stop, and its detached child is outside its group.
+        `
+        import { spawn, spawnSync } from "node:child_process";
+        spawn(process.execPath, ["-e", ${JSON.stringify(holder)}], { detached: true, stdio: "ignore" });
+        spawnSync(process.execPath, ["-e", "setTimeout(() => {}, 60_000)"]);
+        `,
+      ];
+      for (const script of scripts) {
+        const fiber = yield* run(script).pipe(Effect.forkChild);
+        const socket = yield* Queue.take(connections);
+        const closed = yield* Deferred.make<void>();
+        socket.on("close", () => Deferred.doneUnsafe(closed, Exit.void));
+        if (socket.destroyed) yield* Deferred.succeed(closed, undefined);
+        yield* Fiber.interrupt(fiber);
+        yield* Deferred.await(closed);
+      }
     }),
   );
 
-  it.effect("a long log is cut to head and tail, and the whole is in the spill file", () =>
+  it.effect("a script that returned is answered though its process will not die", () =>
+    Effect.gen(function* () {
+      // On Windows taskkill can fail; here a Windows host whose taskkill is missing stands in.
+      const outcome = yield* run(
+        `
+        setTimeout(() => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 8_000), 200);
+        "held"
+        `,
+      ).pipe(Effect.provideService(HostProcess.Platform, "win32"));
+      assert.strictEqual(outcome.value, "held");
+      // Answered before the process exited: the exit is unknown.
+      assert.deepEqual(outcome.exit, { code: null, signal: null });
+    }),
+  );
+
+  it.effect("a long log is cut to head and tail, its whole kept within the spill quota", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const outcome = yield* run(`
+      const path = yield* Path.Path;
+      const config = yield* ServerConfig.ServerConfig;
+      const threadId = ThreadId.make("thread-bun-quota");
+      // An older spill that alone fills the thread's quota (64 MiB), sparse so it costs no disk.
+      const spills = codeModeThreadDirs(config.stateDir, threadId).spills;
+      const older = path.join(spills, "0000000001-exec-old.json");
+      const olderBytes = 65 * 1024 * 1024;
+      yield* fs.makeDirectory(spills, { recursive: true });
+      yield* fs.writeFileString(older, "");
+      yield* fs.truncate(older, olderBytes);
+      yield* fs.utimes(older, new Date(0), new Date(0));
+      const outcome = yield* run(
+        `
         for (let i = 0; i < 5000; i++) console.log("line " + String(i).padStart(5, "0"));
         console.error("to stderr");
         process.stdout.write("y".repeat(1_000_000) + "\\nlast write\\n");
         "done"
-      `);
+      `,
+        { threadId },
+      );
       assert.strictEqual(outcome.value, "done");
       assert.isTrue(outcome.log.cut);
       assert.isAtMost(
@@ -325,6 +393,36 @@ it.layer(layer, { excludeTestServices: true })("CodeModeRunner with real Bun", (
       assert.include(whole, "line 04999\n");
       assert.include(whole, "to stderr\n");
       assert.include(whole, "last write\n");
+      // Closing the log enforced the quota: the oldest spill gave way.
+      assert.strictEqual(yield* fs.readFileString(older), spillTombstone(olderBytes));
+    }),
+  );
+
+  it.effect("another build's runtime stays while in use and goes once idle a day", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const config = yield* ServerConfig.ServerConfig;
+      const root = path.join(config.stateDir, "code-mode-runtime");
+      const inUse = path.join(root, "other-build-in-use");
+      const idle = path.join(root, "other-build-idle");
+      yield* fs.makeDirectory(inUse, { recursive: true });
+      yield* fs.makeDirectory(idle, { recursive: true });
+      const dayAgo = new Date((yield* Clock.currentTimeMillis) - 25 * 60 * 60 * 1000);
+      yield* fs.utimes(idle, dayAgo, dayAgo);
+      yield* run("1");
+      assert.isTrue(yield* fs.exists(inUse));
+      assert.isFalse(yield* fs.exists(idle));
+      // A run marks this build's own runtime as in use.
+      const own = (yield* fs.readDirectory(root)).filter(
+        (name) => name !== "other-build-in-use" && !name.includes(".staging-"),
+      );
+      assert.lengthOf(own, 1);
+      const ownDir = path.join(root, own[0]!);
+      yield* fs.utimes(ownDir, dayAgo, dayAgo);
+      yield* run("1");
+      const touched = yield* fs.stat(ownDir);
+      assert.isAbove(Option.getOrThrow(touched.mtime).getTime(), dayAgo.getTime() + 60 * 60 * 1000);
     }),
   );
 

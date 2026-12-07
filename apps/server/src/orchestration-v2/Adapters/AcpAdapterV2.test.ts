@@ -8982,13 +8982,23 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("lets Onicode's own run_code through, since Onicode judges the script itself", () =>
+  it.effect.each([
+    {
+      label: "lets Onicode's own run_code through, since Onicode judges the script itself",
+      ownsRunCodeApproval: false,
+    },
+    {
+      label: "asks for run_code when the agent's own approval is the script's only one",
+      ownsRunCodeApproval: true,
+    },
+  ] as const)("$label", ({ ownsRunCodeApproval }) =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const selfInvocation = yield* resolveSelfInvocation();
       const mockAgentPath = yield* bundledMockAgentPath;
       type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
       let requestPermission: Parameters<RuntimeService["handleRequestPermission"]>[0] | undefined;
+      let runtimeInput: AcpAdapterV2RuntimeInput | undefined;
       const makeRuntime = makeMockRuntime({
         childProcessSpawner,
         mockAgentPath,
@@ -9008,7 +9018,11 @@ describe("AcpAdapterV2", () => {
           driver: ACP_TEST_DRIVER,
           capabilities: AcpProviderCapabilitiesV2,
           interruptPromptOnCancel: true,
-          makeRuntime,
+          ownsRunCodeApproval,
+          makeRuntime: (input) =>
+            Effect.sync(() => {
+              runtimeInput = input;
+            }).pipe(Effect.andThen(makeRuntime(input))),
         },
         selfInvocation,
         clientTerminals: {},
@@ -9055,7 +9069,7 @@ describe("AcpAdapterV2", () => {
           Stream.runHead,
         ),
       );
-      const response = yield* requestPermission(
+      const responseFiber = yield* requestPermission(
         {
           sessionId: "mock-session-1",
           toolCall: {
@@ -9071,8 +9085,41 @@ describe("AcpAdapterV2", () => {
           ],
         },
         { requestId: "run-code-permission-request", method: "session/request_permission" },
-      );
-      assert.deepEqual(response.outcome, { outcome: "selected", optionId: "allow-once" });
+      ).pipe(Effect.forkScoped);
+      if (ownsRunCodeApproval) {
+        const approval = Option.getOrThrow(
+          yield* runtime.events.pipe(
+            Stream.filter(
+              (event) =>
+                event.type === "turn_item.updated" && event.turnItem.type === "approval_request",
+            ),
+            Stream.runHead,
+          ),
+        );
+        if (
+          approval.type !== "turn_item.updated" ||
+          approval.turnItem.type !== "approval_request"
+        ) {
+          return yield* Effect.die("Expected an ACP approval request");
+        }
+        const answered = yield* runtime
+          .respondToRuntimeRequest({ requestId: approval.turnItem.requestId, decision: "decline" })
+          .pipe(Effect.forkScoped);
+        assert.deepEqual((yield* Fiber.join(responseFiber)).outcome, {
+          outcome: "selected",
+          optionId: "reject-once",
+        });
+        if (runtimeInput?.onOutgoingResponse === undefined) {
+          return yield* Effect.die("ACP runtime must expose native response acknowledgements");
+        }
+        yield* runtimeInput.onOutgoingResponse("run-code-permission-request");
+        yield* Fiber.join(answered);
+      } else {
+        assert.deepEqual((yield* Fiber.join(responseFiber)).outcome, {
+          outcome: "selected",
+          optionId: "allow-once",
+        });
+      }
 
       if (running.type !== "turn_item.updated" || running.turnItem.providerTurnId === null) {
         return yield* Effect.die("Expected the tracked tool call");

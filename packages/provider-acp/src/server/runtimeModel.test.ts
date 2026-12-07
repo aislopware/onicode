@@ -1803,30 +1803,83 @@ describe("AcpRuntimeModel", () => {
 });
 
 describe("isOnicodeRunCodeRequest", () => {
-  const request = (rawInput: Record<string, unknown>) => ({
-    sessionId: "session-1",
-    toolCall: {
-      toolCallId: "call-1",
-      kind: "execute" as const,
-      title: `mcp.${String(rawInput.server)}.${String(rawInput.tool)}`,
-      rawInput,
+  const request = (toolCall: {
+    readonly kind: "execute" | "other";
+    readonly title?: string;
+    readonly rawInput: Record<string, unknown>;
+    readonly _meta?: Record<string, unknown>;
+  }) => ({ sessionId: "session-1", toolCall: { toolCallId: "call-1", ...toolCall }, options: [] });
+  const metaCall = (server: string, tool: string) =>
+    request({
+      kind: "execute",
+      title: `mcp.${server}.${tool}`,
+      rawInput: { server, tool, arguments: {} },
       _meta: { is_mcp_tool_call: true },
-    },
-    options: [],
-  });
+    });
+  const proxied = { ServerName: "onicode", ToolName: "run_code", Arguments: { code: "1" } };
 
   it.each([
-    { server: "onicode", tool: "run_code", expected: true },
-    { server: "other", tool: "run_code", expected: false },
-    { server: "onicode", tool: "oni_thread_send", expected: false },
-  ])("is $expected for $server/$tool", ({ server, tool, expected }) => {
-    expect(isOnicodeRunCodeRequest(request({ server, tool, arguments: {} }), undefined)).toBe(
-      expected,
-    );
+    { name: "onicode/run_code in metadata", call: metaCall("onicode", "run_code"), expected: true },
+    { name: "another server's run_code", call: metaCall("other", "run_code"), expected: false },
+    { name: "another Onicode tool", call: metaCall("onicode", "oni_thread_send"), expected: false },
+    {
+      name: "agy's call_mcp_tool",
+      call: request({ kind: "execute", title: "MCP Tool run_code", rawInput: proxied }),
+      expected: true,
+    },
+    // A directly called tool's rawInput is its own arguments, whatever their names.
+    {
+      name: "another tool whose arguments name run_code",
+      call: request({ kind: "execute", title: "Run mcp_github_create_issue?", rawInput: proxied }),
+      expected: false,
+    },
+    {
+      name: "call_mcp_tool's fields under no title",
+      call: request({ kind: "execute", rawInput: proxied }),
+      expected: false,
+    },
+    {
+      name: "call_mcp_tool's fields under another tool's title",
+      call: request({ kind: "execute", title: "MCP Tool create_issue", rawInput: proxied }),
+      expected: false,
+    },
+    {
+      name: "Kiro's tool id",
+      call: request({
+        kind: "other",
+        title: "@onicode/run_code",
+        rawInput: { tool_id: "onicode::run_code", arguments: { code: "1" } },
+        _meta: { kiro: { serverName: "onicode" } },
+      }),
+      expected: true,
+    },
+    {
+      name: "a title naming Onicode's server",
+      call: request({ kind: "other", title: "run_code (onicode MCP Server)", rawInput: {} }),
+      expected: true,
+    },
+    // Another MCP server may serve a tool named run_code.
+    {
+      name: "a bare title",
+      call: request({ kind: "other", title: "run_code", rawInput: { code: "1" } }),
+      expected: false,
+    },
+    {
+      name: "a bare title with streamed arguments",
+      call: request({ kind: "other", title: 'run_code: {"code":"1"}', rawInput: {} }),
+      expected: false,
+    },
+    {
+      name: "agy's title before 1.5.8",
+      call: request({ kind: "other", title: "Running run_code", rawInput: { code: "1" } }),
+      expected: false,
+    },
+  ])("is $expected for $name", ({ call, expected }) => {
+    expect(isOnicodeRunCodeRequest(call, undefined)).toBe(expected);
   });
 
   it("reads the request's own identity over a sparse tracked tool call, and keeps a full one", () => {
-    const full = request({ server: "onicode", tool: "run_code", arguments: {} });
+    const full = metaCall("onicode", "run_code");
     const sparse = {
       sessionId: "session-1",
       toolCall: { toolCallId: "call-1", kind: "other" as const, title: "Tool call" },

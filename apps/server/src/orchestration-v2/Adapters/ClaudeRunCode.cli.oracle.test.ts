@@ -206,14 +206,26 @@ describe.skipIf(CLI === undefined)("run_code against the real Claude CLI, as Bas
     }),
   );
 
-  it.live("in default, run_code reaches canUseTool, where Onicode shows its card", () =>
+  it.live.each(["default", "acceptEdits", "plan"] as const)(
+    "in %s, run_code reaches canUseTool, where Onicode shows its card",
+    (mode) =>
+      Effect.gen(function* () {
+        const asked = yield* runCli(cli, { mode, allowedTools: CLAUDE_CODE_MODE_ALLOWED_TOOLS });
+        assert.isTrue(asked.askedCanUseTool);
+        assert.isFalse(asked.ran);
+      }),
+  );
+
+  it.live("in dontAsk, the CLI denies run_code without asking", () =>
     Effect.gen(function* () {
-      const asked = yield* runCli(cli, {
-        mode: "default",
+      const denied = yield* runCli(cli, {
+        mode: "dontAsk",
         allowedTools: CLAUDE_CODE_MODE_ALLOWED_TOOLS,
       });
-      assert.isTrue(asked.askedCanUseTool);
-      assert.isFalse(asked.ran);
+      assert.isFalse(denied.askedCanUseTool);
+      assert.isFalse(denied.ran);
+      // The call was made and answered, not left out of the tools.
+      assert.isNotEmpty(denied.result);
     }),
   );
 });

@@ -86,6 +86,7 @@ const scriptStack = (header, site) =>
 const channel = process.channel;
 let seq = 0, pending = 0, finished = false;
 const waiting = new Map();
+const exitProcess = process.exit.bind(process);
 const hold = () => { if (pending++ === 0) channel?.ref(); };
 const release = () => { if (--pending === 0) channel?.unref(); };
 const send = (message, done) => {
@@ -120,7 +121,7 @@ const call = (op, input, options) => {
 
 process.on("message", (message) => {
   if (message === null || typeof message !== "object") return;
-  if (message.t === "stop") { process.exit(143); return; }
+  if (message.t === "stop") { exitProcess(143); return; }
   if (message.t !== "reply") return;
   const waiter = waiting.get(message.seq);
   if (waiter === undefined) return;
@@ -192,14 +193,14 @@ const finish = (done) => {
   // exit only when handles the script left open would keep Bun alive.
   const exitLater = () => {
     channel?.unref();
-    setTimeout(() => process.exit(0), 500).unref();
+    setTimeout(() => exitProcess(), 500).unref();
   };
   try { send({ t: "done", ...done }, exitLater); }
   catch (e) {
     try {
       send({ t: "done", ok: false, error: { kind: "threw", name: "TypeError", stack: "",
         message: "The script's outcome could not be sent: " + String(e && e.message) } }, exitLater);
-    } catch { process.exit(1); }
+    } catch { exitProcess(1); }
   }
 };
 const settle = async (outcome) => {
@@ -219,6 +220,14 @@ const main = (fn) => {
   promiseThen.call(promiseThen.call(Promise.resolve(), fn),
     (value) => settle({ ok: true, value }),
     (error) => settle({ ok: false, error }));
+};
+// The script's own process.exit tells the host first, so its code reads as the script's choice,
+// not a crash. Bun delivers a message sent on the way out unless the channel is backed up.
+process.exit = function exit(code) {
+  if (!finished) {
+    try { send({ t: "exit" }); } catch {}
+  }
+  return exitProcess(code);
 };
 process.on("uncaughtException", (error) => finish({ ok: false, error: describe(error) }));
 process.on("unhandledRejection", (error) => finish({ ok: false, error: describe(error) }));

@@ -8,6 +8,7 @@ import * as Semaphore from "effect/Semaphore";
 import { Tool } from "effect/ai";
 
 import * as ServerConfig from "../config.ts";
+import { BUN_VERSION } from "./bunBinary.ts";
 import { CODE_MODE_OP_CATALOGUE } from "./codeModeCatalogue.ts";
 import { sha256Hex } from "./codeModeHash.ts";
 import { codeModeRoots } from "./codeModePaths.ts";
@@ -358,11 +359,11 @@ const surfaceLines = () =>
  */
 export const buildIndex = (dir: string, files: Readonly<Record<string, string>>) => {
   const index = [
-    "Runs a TypeScript script with Bun 1.4.5 in a new process whose working directory is the thread's checkout: Bun and Node APIs, files, `fetch`, `Bun.$`, subprocesses, and npm imports (a missing package installs on first use; `pkg@1.2.3` pins a version). The process, and every process it started, ends when the script's top level settles. Nothing in memory carries over to the next call; files do.",
+    `Runs a TypeScript script with Bun ${BUN_VERSION} in a new process whose working directory is the thread's checkout: Bun and Node APIs, files, \`fetch\`, \`Bun.$\`, subprocesses, and npm imports (a missing package installs on first use; \`pkg@1.2.3\` pins a version). The process, and every process it started, ends when the script's top level settles. Nothing in memory carries over to the next call; files do.`,
     "",
     `Globals: \`oni\` (Onicode), \`browser\`, \`device\`, \`computer\`, \`mcp\` (the user's MCP servers, \`mcp.<server>.<tool>(args)\`, typed in the folder your turn context names), \`image\`, \`OniError\`; also \`import { oni, image } from "onicode"\`. \`Object.keys(oni.ci)\` lists a namespace's functions. Typings with every return type: \`${dir}\`, one file per namespace below (\`oni.threads.d.ts\`) plus \`core.d.ts\` and \`index.d.ts\`.`,
     "",
-    "The result is plain text: `[<status> · <seconds> s · <execId>]`, stdout and stderr interleaved, then the JSON of a top-level `return` or trailing expression, or the error with Bun's stack trace at script line numbers; failed Onicode calls throw `OniError { code, reason?, tool?, hint?, data? }`. Then `Images:`, `Memory saved:` and, after a failure, the last Onicode calls. Long output is cut to head and tail; the full text is in a file whose path is given.",
+    "The result is plain text: `[<status> · <seconds> s · <execId>]`, stdout and stderr interleaved, then a top-level `return` or trailing expression (a string as is, else JSON), or the error with Bun's stack trace at script line numbers; failed Onicode calls throw `OniError { code, reason?, tool?, hint?, data? }`. Then `Images:`, `Memory saved:` and, after a failure, the last Onicode calls. Long output is cut to head and tail, with a path to the full text.",
     "",
     "`image(pathOrBytesOrImageRef)` shows you a PNG, JPEG or WebP; screenshots arrive as `ImageRef`.",
     "",
