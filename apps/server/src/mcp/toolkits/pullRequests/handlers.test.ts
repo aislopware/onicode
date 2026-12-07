@@ -2281,7 +2281,7 @@ describe("source control tools", () => {
       }),
     );
 
-    it.effect("under code mode's run policy, pushes with the hooks on and asks nothing", () =>
+    it.effect("under code mode's run policy, pushes with the hooks it read and asks nothing", () =>
       Effect.gen(function* () {
         const git = hooked(() => "digest-1");
         const harness = yield* makeHarness({ thread: lowerThread(), git });
@@ -2291,7 +2291,52 @@ describe("source control tools", () => {
           .pipe(client.provide, Effect.provideService(PushHooksPolicy, { _tag: "run" }));
         expect(result).toMatchObject({ number: 43, created: true });
         expect(result).not.toHaveProperty("note");
-        expect(git.attempts).toEqual([undefined]);
+        // Never hooks off, never every hook: the push runs the hooks whose digest was just read.
+        expect(git.attempts).toEqual([{ approvedDigest: null }, { approvedDigest: "digest-1" }]);
+        expect(Ref.getUnsafe(client.request)).toBeUndefined();
+      }),
+    );
+
+    it.effect("under code mode's run policy, reads the hooks again once when they change", () =>
+      Effect.gen(function* () {
+        const git = changingHooks(1);
+        const harness = yield* makeHarness({ thread: lowerThread(), git });
+        const client = asClient(true);
+        const result = yield* harness
+          .call("pull_request_create", args)
+          .pipe(client.provide, Effect.provideService(PushHooksPolicy, { _tag: "run" }));
+        expect(result).toMatchObject({ number: 43, created: true });
+        expect(git.attempts).toEqual([
+          { approvedDigest: null },
+          { approvedDigest: "digest-1" },
+          { approvedDigest: "digest-2" },
+        ]);
+        expect(Ref.getUnsafe(client.request)).toBeUndefined();
+      }),
+    );
+
+    it.effect("under code mode's run policy, pushes nothing when the hooks change twice", () =>
+      Effect.gen(function* () {
+        const git = changingHooks(2);
+        const harness = yield* makeHarness({ thread: lowerThread(), git });
+        const client = asClient(true);
+        const error = yield* harness
+          .call("pull_request_create", args)
+          .pipe(
+            client.provide,
+            Effect.provideService(PushHooksPolicy, { _tag: "run" }),
+            Effect.flip,
+          );
+        expect(error).toMatchObject({
+          _tag: "PullRequestForgeError",
+          message:
+            "This repository's push hooks changed twice as the push started. Nothing was pushed.",
+        });
+        expect(git.attempts).toEqual([
+          { approvedDigest: null },
+          { approvedDigest: "digest-1" },
+          { approvedDigest: "digest-2" },
+        ]);
         expect(Ref.getUnsafe(client.request)).toBeUndefined();
       }),
     );
