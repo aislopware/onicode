@@ -120,7 +120,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   worktreesDirectory: Schema.optionalKey(Schema.Boolean),
   /** Sent by macOS servers, which honor the fastWorktreeCheckout setting. */
   fastWorktreeCheckout: Schema.optionalKey(Schema.Boolean),
-  /** Serves code mode and script state; older servers have neither. */
+  /** Serves code mode; older servers do not. Released clients read it as "keeps script state". */
   codeMode: Schema.optionalKey(Schema.Boolean),
   /** Serves `instructions.read` and `instructions.write`; hide Instructions where it is absent. */
   instructions: Schema.optionalKey(Schema.Boolean),
