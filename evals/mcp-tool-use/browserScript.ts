@@ -11,7 +11,9 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as NodeURL from "node:url";
 
+import { renderHtmlPng, renderUrlPng } from "./screenRender.ts";
 import { predicateOf, toTextMatch } from "../../apps/server/src/codeMode/ui/uiShared.ts";
 import * as LocatorEngine from "../../packages/locator-engine/src/engine/LocatorEngine.ts";
 import type { UiAction, UiDriver } from "../../packages/locator-engine/src/engine/UiDriver.ts";
@@ -50,7 +52,18 @@ export interface ScriptError {
   readonly data?: unknown;
 }
 
-export type OpOutcome = { readonly value: unknown } | { readonly error: ScriptError };
+/**
+ * `pixels` draws the image the value refers to, only if the script looks at it; `toMachine` maps a
+ * world path to the machine's copy.
+ */
+export type OpOutcome =
+  | {
+      readonly value: unknown;
+      readonly pixels?: (
+        toMachine: (path: string) => string,
+      ) => Effect.Effect<Uint8Array | undefined>;
+    }
+  | { readonly error: ScriptError };
 
 /** One `browser.*` op: its outcome, and the obu call it stands in for, as graders read calls. */
 export interface BrowserOpAnswer {
@@ -560,6 +573,35 @@ export const answerBrowserOp = Effect.fn("evaluateMcpToolUse.answerBrowserOp")(f
   const tool = obuToolOf(op);
   const ok = (value: unknown, text: string, call: Readonly<Record<string, unknown>> = {}) =>
     ({ outcome: { value }, tool, input: { op, ...call }, text }) satisfies BrowserOpAnswer;
+  /** A capture of the page the tab shows now, drawn by Chromium when the script looks at it. */
+  const shot = (
+    value: unknown,
+    ref: ImageRef,
+    text: string,
+    call: Readonly<Record<string, unknown>>,
+  ) => {
+    const url = state.url;
+    const html = url === undefined ? undefined : pageHtml(world, url);
+    const size = { width: ref.width ?? 1280, height: ref.height ?? 800 };
+    return {
+      ...ok(value, text, call),
+      outcome: {
+        value,
+        pixels: (toMachine: (path: string) => string) =>
+          html !== undefined
+            ? renderHtmlPng(html, size)
+            : url !== undefined && /^(?:file|https?):/.test(url)
+              ? renderUrlPng(
+                  url.startsWith("file:")
+                    ? NodeURL.pathToFileURL(toMachine(NodeURL.fileURLToPath(url))).href +
+                        (new URL(url).search ?? "")
+                    : url,
+                  size,
+                )
+              : Effect.undefined,
+      },
+    } satisfies BrowserOpAnswer;
+  };
   const failed = (error: OniError, call: Readonly<Record<string, unknown>> = {}) =>
     ({
       outcome: { error: scriptError(error) },
@@ -624,7 +666,8 @@ export const answerBrowserOp = Effect.fn("evaluateMcpToolUse.answerBrowserOp")(f
     case "browser.page.screenshot": {
       const call = options.fullPage === true ? { full: true } : {};
       const mimeType = options.type === "jpeg" ? "image/jpeg" : "image/png";
-      return ok(shotOf(call, mimeType), (yield* obu("vision", call)).text, call);
+      const ref = shotOf(call, mimeType);
+      return shot(ref, ref, (yield* obu("vision", call)).text, call);
     }
     case "browser.obu.see": {
       const refusal = refused("see", SEE_REFUSED);
@@ -654,7 +697,10 @@ export const answerBrowserOp = Effect.fn("evaluateMcpToolUse.answerBrowserOp")(f
       const result = yield* obu("vision", options);
       return result.isError
         ? failed(obuFailure(result.text), options)
-        : ok({ text: result.text, images: [shotOf(options, mimeType)] }, result.text, options);
+        : (() => {
+            const ref = shotOf(options, mimeType);
+            return shot({ text: result.text, images: [ref] }, ref, result.text, options);
+          })();
     }
     case "browser.obu.state":
     case "browser.obu.setState": {

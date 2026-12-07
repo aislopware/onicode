@@ -11,6 +11,7 @@ import type { StepsExpr } from "../../packages/locator-engine/src/expression.ts"
 import { validateExpr } from "../../packages/locator-engine/src/match.ts";
 import type { OpOutcome, ScriptError } from "./browserScript.ts";
 import { imageRef } from "./browserScript.ts";
+import { renderHtmlPng, screenHtml } from "./screenRender.ts";
 import type { DeviceTools } from "./devices.ts";
 
 /** A `device.*` op's outcome, and the call graders read: a device tool's, or the op's own. */
@@ -430,15 +431,39 @@ export const answerDeviceOp = Effect.fn("evaluateMcpToolUse.answerDeviceOp")(fun
       const { result, call } = yield* ran("device_screenshot", { ...on });
       const shot = parsed(result.text);
       const image = isRecord(shot) && isRecord(shot.screenshot) ? shot.screenshot : {};
+      const ref = imageRef(
+        Number(image.width ?? 0),
+        Number(image.height ?? 0),
+        typeof image.mimeType === "string" ? image.mimeType : undefined,
+      );
       return {
         outcome: result.isError
           ? { error: { code: "conflict", message: result.text, tool: op } }
           : {
-              value: imageRef(
-                Number(image.width ?? 0),
-                Number(image.height ?? 0),
-                typeof image.mimeType === "string" ? image.mimeType : undefined,
-              ),
+              value: ref,
+              pixels: () =>
+                host
+                  .run("device.screen.texts", {
+                    ...on,
+                    request:
+                      "Every text visible on the screen now, top to bottom, one per line, nothing else.",
+                  })
+                  .pipe(
+                    // Without the world's word on the screen, it is drawn with no text.
+                    Effect.catchCause(() => Effect.succeed("")),
+                    Effect.flatMap((text) =>
+                      renderHtmlPng(
+                        screenHtml(
+                          text
+                            .split("\n")
+                            .map((line) => line.trim())
+                            .filter((line) => line.length > 0)
+                            .slice(0, 40),
+                        ),
+                        { width: ref.width ?? 1206, height: ref.height ?? 2622, scale: 3 },
+                      ),
+                    ),
+                  ),
             },
         call,
       } satisfies DeviceOpAnswer;

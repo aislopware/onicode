@@ -314,7 +314,7 @@ const pngChunk = (type: string, data: Uint8Array) => {
 };
 
 /**
- * The eval keeps no pixels. A PNG is a valid blank image of the ref's size, since agents open
+ * The eval keeps no pixels unless an op draws them. A PNG is a valid blank image of the ref's size, since agents open
  * what they save and take a broken file for a broken tool; other formats are signature and zeros.
  */
 export const imageBytes = (ref: {
@@ -679,6 +679,20 @@ export const makeMachine = Effect.fn("evaluateMcpToolUse.makeMachine")(function*
 
     // image(path | bytes) attaches the script's own bytes, as CodeModeMedia.refOf does.
     const sourceBytes = new Map<string, Uint8Array>();
+    // An op's image drawn when the script first looks at it, as `pixels` promised.
+    const pending = new Map<string, Effect.Effect<Uint8Array | undefined>>();
+    const bytesOf = (ref: Parameters<typeof imageBytes>[0] & { readonly id: string }) => {
+      const known = sourceBytes.get(ref.id);
+      const draw = pending.get(ref.id);
+      if (known !== undefined || draw === undefined)
+        return Effect.succeed(known ?? imageBytes(ref));
+      return draw.pipe(
+        Effect.map((drawn) => {
+          if (drawn !== undefined) sourceBytes.set(ref.id, drawn);
+          return drawn ?? imageBytes(ref);
+        }),
+      );
+    };
     const sourceRef = (args: unknown) => {
       if (typeof args !== "object" || args === null) return undefined;
       const source = args as { readonly path?: unknown; readonly base64?: unknown };
@@ -723,15 +737,18 @@ export const makeMachine = Effect.fn("evaluateMcpToolUse.makeMachine")(function*
           name: `${ref.id}.${IMAGE_EXTENSIONS[ref.mimeType] ?? "png"}`,
           sizeBytes: ref.bytes,
         };
-        const bytes = sourceBytes.get(ref.id) ?? imageBytes(ref);
-        attached.set(image.attachmentId, bytes);
-        NodeFS.mkdirSync(attachmentsDir, { recursive: true });
-        NodeFS.writeFileSync(attachedPath(image), bytes);
-        images.push(image);
-        return Effect.succeed({
-          _tag: "Json",
-          value: { attached: true, attachmentId: image.attachmentId },
-        });
+        return bytesOf(ref).pipe(
+          Effect.map((bytes) => {
+            attached.set(image.attachmentId, bytes);
+            NodeFS.mkdirSync(attachmentsDir, { recursive: true });
+            NodeFS.writeFileSync(attachedPath(image), bytes);
+            images.push(image);
+            return {
+              _tag: "Json" as const,
+              value: { attached: true, attachmentId: image.attachmentId },
+            };
+          }),
+        );
       }
       if (message.op === "oni.images.bytes") {
         const ref = Option.getOrUndefined(decodeImageRef(message.args));
@@ -750,9 +767,20 @@ export const makeMachine = Effect.fn("evaluateMcpToolUse.makeMachine")(function*
             }),
           );
         }
-        return Effect.succeed({ _tag: "Bytes", value: sourceBytes.get(ref.id) ?? imageBytes(ref) });
+        return bytesOf(ref).pipe(Effect.map((value) => ({ _tag: "Bytes" as const, value })));
       }
       return guarded(host.op(message.op, mapStrings(message.args, fromMachine))).pipe(
+        Effect.tap((outcome) => {
+          const value = "value" in outcome && isRecord(outcome.value) ? outcome.value : undefined;
+          const first = Array.isArray(value?.images) ? value.images[0] : undefined;
+          const id = isRecord(first) ? first.id : value?.id;
+          if (!("pixels" in outcome) || outcome.pixels === undefined || typeof id !== "string")
+            return Effect.void;
+          // Drawn once, however many calls ask for it at the same time.
+          return Effect.cached(outcome.pixels(toMachine)).pipe(
+            Effect.map((draw) => void pending.set(id, draw)),
+          );
+        }),
         Effect.flatMap((outcome) => {
           if ("value" in outcome) {
             const value = mapStrings(outcome.value, toMachine);

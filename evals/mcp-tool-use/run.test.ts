@@ -2716,11 +2716,14 @@ it.live("runs a script's browser handles against the world and grades its ops as
       { browserDriver: "panel", pages: { [url]: page } },
       `const page = browser.page();
 await page.goto(${JSON.stringify(url)});
-image(await page.screenshot({ fullPage: true }));
-return await page.getByRole("columnheader", { name: "Requests per second" }).textContent();`,
+const shot = await page.screenshot({ fullPage: true });
+image(shot);
+const header = await page.getByRole("columnheader", { name: "Requests per second" }).textContent();
+return [header, (await oni.images.bytes(shot))[25]];`,
     );
     assert.isTrue(envelope?.ok);
-    assert.equal(returned(envelope), "Requests per second");
+    // The capture shows the world's page, drawn in colour, not a blank grayscale image.
+    assert.deepEqual(JSON.parse(returned(envelope) ?? ""), ["Requests per second", 2]);
     assert.lengthOf(envelope?.images ?? [], 1);
     assert.deepEqual(
       calls.map((call) => [call.tool, call.nested, call.failed]),
@@ -2840,15 +2843,17 @@ image(shot);
 const bytes = await oni.images.bytes(shot);
 const pngWidth = new DataView(bytes.buffer, bytes.byteOffset).getUint32(16);
 const end = new TextDecoder().decode(bytes.subarray(-8, -4));
-return [opened.name, shot.width, pngWidth, end, (await device.list()).open.length, holders];`,
+return [opened.name, shot.width, pngWidth, end, bytes[25], (await device.list()).open.length, holders];`,
     });
     assert.isTrue(envelope?.ok);
-    // A whole PNG of the capture's size: agents open what they save.
+    // A whole PNG of the capture's size, drawn in colour (type 2, not the blank grayscale 0):
+    // agents open what they save.
     assert.deepEqual(JSON.parse(returned(envelope) ?? ""), [
       "Acme iPhone",
       1206,
       1206,
       "IEND",
+      2,
       1,
       ["'acme-design-review' (acme-design-review)"],
     ]);
