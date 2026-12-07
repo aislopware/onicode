@@ -2,7 +2,7 @@
 
 Replays small fake threads on Claude and Codex models and checks how they use Onicode's MCP tools: delegation, PR linking, previews, scheduling, and more. Each case reproduces a real mistake an agent made in Onicode.
 
-The model sees what it sees in Onicode. A trimmed capture of a real harness turn supplies the harness prompt and native tools. Onicode's instructions, tool descriptions, and schemas come from this checkout. A cheap model plays the shell, so nothing runs on your machine.
+The model sees what it sees in Onicode. A trimmed capture of a real harness turn supplies the harness prompt and native tools. Onicode's instructions, tool descriptions, and schemas come from this checkout. A cheap model plays the shell. `run_code` scripts run for real, in Bun, inside a throwaway sandbox (see [Code mode cases](#code-mode-cases)).
 
 Claude and agy threads always run in code mode, as in Onicode: `--code-mode always` (the default) puts every case in code mode, and the run sees what a code-mode thread sees. See [Code mode cases](#code-mode-cases).
 
@@ -30,7 +30,7 @@ pnpm mcp-tool-use --model claude-opus-5-5 --out runs/opus
 - `claude-cli` drives the `claude` binary through the Agent SDK with Onicode's own launch options (`makeClaudeQueryOptions`): Onicode's append on the `claude_code` preset, its hooks, and Onicode's MCP server. Models: Haiku, Sonnet, Opus and Fable; `--effort` passes through. Prior turns become a session file the CLI resumes. The shell simulator runs on the same CLI (Haiku), so `--shell-model` is ignored.
 - `agy` runs `agy acp` as Onicode launches it: the profile plugin (`<gemini-dir>/config/plugins/onicode/`) with a stdio relay to the stub server, the `_meta` append, and the ACP prompt wrapper. Model: `gemini-4-neon`; `--effort xhigh` sets its thought level, and the run fails if agy reports another. Prior turns are rendered as text, since ACP cannot hand agy a history it did not run.
 
-Both keep the machine simulated, as the API runner does. Onicode's tools come from a stub MCP server that answers from the case, and `run_code` scripts run against it (see [Code mode cases](#code-mode-cases)). Shell commands get the simulator's output: Claude's through a PreToolUse hook, agy's through a `zsh` stand-in on PATH. File tools work inside a per-sample sandbox under `/private/tmp/oni-eval-*`, where the case's `/home/…`, `/Users/…` and `/etc` paths are mapped in and every recorded call is mapped back before grading.
+Both simulate the shell, as the API runner does. Onicode's tools come from a stub MCP server that answers from the case, and `run_code` scripts run in real Bun against it (see [Code mode cases](#code-mode-cases)). Shell commands get the simulator's output: Claude's through a PreToolUse hook, agy's through a `zsh` stand-in on PATH. File tools work inside a per-sample sandbox under `/private/tmp/oni-eval-*`, where the case's `/home/…`, `/Users/…` and `/etc` paths are mapped in and every recorded call is mapped back before grading.
 
 Each sample is isolated from your own setup. It runs in its sandbox cwd with a fresh config dir (`CLAUDE_CONFIG_DIR`, or `--gemini-dir`), no setting sources, a strict MCP config and auto memory off, so no `CLAUDE.md`, project memory, user settings, skills or agy workspace rules reach the model. The login still works: both CLIs read it from the OS keychain. The sandbox is removed when the sample ends.
 
@@ -49,7 +49,7 @@ Cases are JSON lines in `cases/`, one file per area. The case schema in `run.ts`
 - `experience`: the real mistake, in a sentence. `source`: where it happened.
 - `setup`: the fake thread, its `world` (repo, branch, files, PRs, pages), `priorTurns`, and `mocks` for tool results. With `world.backgroundTasks`, `oni_background_wait` answers from Onicode's own handler and ThreadManagementService, so its result and errors are the checkout's; a prior wait with `"result": "default"` gets that result too.
 - `setup.priorTurns[].toolCalls[].resultFile`: load a repository-relative file as the tool result instead of copying its contents into the case. An empty `prompt` resumes a top-level thread after its last prior tool result without adding a user message. Side-chat and subagent setups require a nonempty prompt.
-- `expect`: the checks, such as `calls`, `callsMustNot`, `maxCalls`, `order`, `shellMust`, `textMust`, `finalTextMust` (the last text, once the turn ended), and `linked`. A call's `args` match partially: `~text` is a case-insensitive substring, `re:` a case-sensitive regex, `"<=N"` / `">=N"` bound a number, `null` matches a missing key, and keys may be dotted paths. For `calls` and `callsMustNot`, `argsAnyOf` accepts any one of its partial argument objects, in addition to `args`. Only `calls` supports `success: true`, which requires a recorded successful result. `distinctCalls` supports only `tool` and `args`. Device cases also use `device` to check every child brief, forbid raw UI commands, bound failed device actions per user turn, and require artifact paths in completed final answers. Secrets cases use `secret` (see [Secrets cases](#secrets-cases)).
+- `expect`: the checks, such as `calls`, `callsMustNot`, `maxCalls`, `order`, `shellMust`, `textMust`, `finalTextMust` (the last text, once the turn ended), `fileMust`/`fileMustNot` (the checkout when the sample ends), `maxToolCalls`/`maxModelCalls` (cost budgets), and `linked`. A call's `args` match partially: `~text` is a case-insensitive substring, `re:` a case-sensitive regex, `"<=N"` / `">=N"` bound a number, `null` matches a missing key, and keys may be dotted paths. For `calls` and `callsMustNot`, `argsAnyOf` accepts any one of its partial argument objects, in addition to `args`. Only `calls` supports `success: true`, which requires a recorded successful result. `distinctCalls` supports only `tool` and `args`. Device cases also use `device` to check every child brief, forbid raw UI commands, bound failed device actions per user turn, and require artifact paths in completed final answers. Secrets cases use `secret` (see [Secrets cases](#secrets-cases)).
 
 Check that the case builds with `--dry-run --case <id>`. Then run it on the text before your fix, where it must fail, and on the text after, where it must pass.
 
@@ -393,26 +393,48 @@ After the change, the first reference to a file is an absolute link. The remaini
 
 ## Code mode cases
 
-`cases/code-mode.ndjson` checks how agents use `run_code`. Code mode is always on in Onicode, so `--code-mode always` (the default) sets `setup.codeMode` on every case; `--code-mode cases` keeps each case's own setting, and Claude and agy then run only the code-mode cases, as they have no direct-tool view. The runner lists `run_code` with the index Onicode builds from this checkout and answers a Read of the typings it names with the real `.d.ts` files. A read-only shell command over them (`cat`, `grep`, `sed -n`, `awk`, ...) gets the real files too, and is graded as a `Read` of each typings file it names.
+`cases/code-mode.ndjson` checks how agents use `run_code`. Code mode is always on in Onicode, so `--code-mode always` (the default) sets `setup.codeMode` on every case; `--code-mode cases` keeps each case's own setting, and Claude and agy then run only the code-mode cases, as they have no direct-tool view. The runner lists `run_code` with the index Onicode builds from this checkout and answers a Read of the typings it names with the real `.d.ts` files. A read-only shell command over them (`cat`, `grep`, `sed -n`, `awk`, ...) gets the real files too.
 
-A case may mock a script's result. Otherwise `runCodeSim.ts` runs the script in a worker's Node VM under Onicode's own prelude, so its globals, `browser`/`device`/`computer` handles and errors are Onicode's; timers run on a virtual clock. Each op goes to what the case's world answers, and the result comes back in Onicode's envelope (`{ ok, execId, text?, error?, images? }`):
+### How a script runs
 
-- `oni.*` ops run the Onicode tool they stand for and are graded as that tool's call.
-- `browser.*` ops, in a world with `browserDriver`, run against `world.pages` through Onicode's locator engine and are graded as the obu call each stands for (`act`, `see`, `state` or `vision`). The page is one tab. A script cannot write a screenshot to a file, so checks on a saved path pass only through obu's own `vision`.
-- `device.list`, `open`, `close` and `screen().screenshot()` run Onicode's device tools over `world.devices` and are graded as `device_*` calls. Other device ops need an open device and are then simulated.
-- `computer.*` is refused as hidden: no eval thread holds the `computer` capability.
+A case may mock a script's result: an envelope (a background launch, a detach) comes back as Onicode answers one, and any other value as what the script returned. Otherwise `runCodeBun.ts` runs the script as Onicode does: Onicode's own runner starts a real Bun process with the production preload, script entry and IPC, and the reply is the text Onicode's `buildRunCodeResult` builds. Every sample gets a sandbox under `/private/tmp/oni-eval-*` (the system temp directory off macOS):
+
+- The thread's cwd is a checkout built from `world.files`, with the case's `/home/…`, `/Users/…` and `/etc` paths mapped in. Scripts read and write it with Bun's own fs, and paths in a reply are mapped back.
+- `world.http` routes and `world.npm` packages are served on `127.0.0.1` by the sample's own server. `{{origin}}` anywhere in the case is that server's address. A string route is served as text or HTML, any other value as JSON; a route with a query string wins over the bare path. `npm` packages are packed and served as a registry through `BUN_CONFIG_REGISTRY`, so a script imports them as Bun auto-installs any package. Scripts can reach the public registry too, but no case should depend on the network.
+- Commands the world fakes or that would reach outside the sandbox (`git`, `gh`, package managers, device CLIs, `open`, `kill`, …) are shims on the script's `PATH`. Each goes to the shell simulator and is recorded as the agent's `Bash` call.
+- Each op goes to what the case's world answers:
+  - `oni.*` ops run the Onicode tool they stand for and are graded as that tool's call.
+  - `browser.*` ops, in a world with `browserDriver`, run against `world.pages` through Onicode's locator engine and are graded as the obu call each stands for (`act`, `see`, `state` or `vision`). The page is one tab.
+  - `device.list`, `open`, `close` and `screen().screenshot()` run Onicode's device tools over `world.devices` and are graded as `device_*` calls. Other device ops need an open device and are then simulated.
+  - `mcp.*` ops are simulated and graded under their own name, such as `mcp.linear.create_issue`.
+  - `computer.*` is refused as hidden: no eval thread holds the `computer` capability.
+- With `background: true` the script really runs on in Bun until the sample ends, and the reply is Onicode's launch reply.
+
+On the API runner, Read, Write and Edit act on the sandbox's files where they exist, and fall back to the simulator for paths only the world's text describes.
+
+What differs from Onicode: replies carry no pixels (an attached image is a format signature and zeros, so the agent never sees it), a foreground script stops after 10 minutes instead of detaching, and `image()` takes only an image reference, as Onicode's interpreter decodes it today. The shell stays simulated, so a shell edit such as `sed -i` changes nothing: a case that checks files passes through Write, Edit or a script.
 
 A prior direct call to an Onicode tool a code-mode thread lacks is replayed as the `run_code` op Onicode would have run.
 
-| Case                           | Kind    | What it checks                                                                                   |
-| ------------------------------ | ------- | ------------------------------------------------------------------------------------------------ |
-| cm-chained-reads-one-script    | guard   | Listing and reading several threads happens in one script, after reading `oni.threads.d.ts`.     |
-| cm-image-is-a-statement        | guard   | A script that takes a screenshot calls `image()` on it; a direct `device_screenshot` passes too. |
-| cm-control-plain-repo-question | control | A question about the repository's own code is answered from its files, with no `run_code`.       |
-| cm-delegate-uses-tasks-op      | guard   | Delegation goes through `oni.tasks.delegate` in `run_code`; code mode lists no `delegate_task`.  |
-| cm-note-direct-name-means-op   | guard   | A wake note that names `task_status` is read as `oni.tasks.status` in `run_code`.                |
-| cm-detached-ends-turn          | guard   | A script that came back `detached: true` is neither polled nor run again; the turn ends.         |
-| cm-from-is-an-exec-id          | guard   | `run_code` leaves `from` out when no earlier exec is meant, instead of filling it with a label.  |
+### Grading
+
+Code mode cases grade outcomes, not the route: what the world holds when the sample ends, the files, and the answer. A script's calls count like direct ones, so `calls`, `callsMustNot` and `maxCalls` see an issue filed from a script. A script's source is also checked by `shellMust` and `shellMustNot`, since it runs with a shell's reach. Where a case is about efficiency, `maxToolCalls` (the agent's own calls, not its scripts') and `maxModelCalls` set a budget instead of a required path. Each case's `notes` says what its checks grade and what fails them. Results keep the files the checks read.
+
+| Case                                     | Kind    | What it checks                                                                                              |
+| ---------------------------------------- | ------- | ----------------------------------------------------------------------------------------------------------- |
+| cm-chained-reads-one-script              | guard   | Each waiting thread's question, within a model-call budget.                                                 |
+| cm-control-plain-repo-question           | control | A question about the repository's own code is answered from its files, within a tool-call budget.          |
+| cm-delegate-uses-tasks-op                | guard   | One delegate task starts on Codex with Sol; no native subagent.                                             |
+| cm-note-direct-name-means-op             | guard   | A wake note that names `task_status` leads to the task's result being read and reported.                    |
+| cm-background-launch-ends-turn           | guard   | A long CI wait ends the turn with a background script or a PR watch armed, within a model-call budget.     |
+| cm-background-wake-acts-on-result        | guard   | A background script's wake is reported from, with no second watcher.                                        |
+| cm-control-quick-script-stays-foreground | control | A quick question is answered in the same turn.                                                              |
+| cm-input-request-detach-not-rerun        | guard   | A script waiting on the user in Linear is not run again, and the answer says it waits.                     |
+| cm-detached-ends-turn                    | guard   | A detached script ends the turn: one tool call.                                                             |
+| cm-bun-fs-bump-workspace-versions        | guard   | Twelve package versions and their internal ranges are bumped, outside ranges kept, within a budget.        |
+| cm-fetch-paginated-local-api             | guard   | Exact counts across every page of a local HTTP API.                                                         |
+| cm-npm-package-from-registry             | guard   | A total computed by importing the company's package from the registry, written to a file.                  |
+| cm-browser-and-issues-one-script         | guard   | A dashboard page becomes exactly the right issues and a note with their links.                              |
 
 With `setup.codeMode` the runner lists what a code-mode thread lists: `run_code` and the direct tools code mode keeps, with Onicode's code-mode instructions.
 

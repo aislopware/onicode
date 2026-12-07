@@ -8,6 +8,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
+import { RUN_CODE_TOOL_NAME } from "@onicode/contracts";
 import { oniAcpPromptWithInstructions } from "@onicode/provider-core/server/orchestrationInstructions";
 import { CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS } from "@onicode/provider-core/server/runtimeInstructions";
 import * as Effect from "effect/Effect";
@@ -15,8 +16,9 @@ import { HttpClient } from "effect/http";
 
 import { antigravityCodeModeSystemPrompt } from "../../apps/server/src/orchestration-v2/Adapters/AntigravityCodeMode.ts";
 import { CliSampleError, delay, sampleDeadline } from "./claudeCli.ts";
-import { mapStrings, makeSandbox, removeSandbox, type Sandbox, writeFiles } from "./cliSandbox.ts";
+import { mapStrings, makeSandbox, removeSandbox, type Sandbox } from "./cliSandbox.ts";
 import { startStubServer } from "./cliMcpServer.ts";
+import { runCodeReplyFor, runCodeTextOf } from "./runCodeBun.ts";
 import {
   type Base,
   type CliCall,
@@ -36,7 +38,7 @@ import {
   valueText,
   withBackgroundWait,
   withDevices,
-  writeCodeModeDocs,
+  withMachine,
 } from "./run.ts";
 
 const AGY_BIN = process.env.ONICODE_EVAL_AGY_BIN ?? "agy";
@@ -91,7 +93,11 @@ export const renderPriorTurns = (
   const lines = turns.flatMap((turn) => [
     ...(turn.toolCalls ?? []).map(
       (call) =>
-        `[${turn.role} called ${call.tool}] ${valueText(call.input)}\n[result] ${clip(results.get(call) ?? valueText(call.result))}`,
+        `[${turn.role} called ${call.tool}] ${valueText(call.input)}\n[result] ${clip(
+          call.tool === RUN_CODE_TOOL_NAME
+            ? runCodeTextOf(runCodeReplyFor(results.get(call) ?? call.result, "exec-earlier"))
+            : (results.get(call) ?? valueText(call.result)),
+        )}`,
     ),
     ...(turn.text ? [`[${turn.role}] ${turn.text}`] : []),
   ]);
@@ -159,7 +165,8 @@ export const runAgySample = Effect.fn("evaluateMcpToolUse.runAgySample")(functio
 ) {
   return yield* Effect.acquireUseRelease(
     Effect.sync(() => makeSandbox()),
-    (sandbox) => runInSandbox(testCase, config, base, spent, sandbox),
+    // The machine's scope ends first, so its scripts stop before the sandbox goes.
+    (sandbox) => runInSandbox(testCase, config, base, spent, sandbox).pipe(Effect.scoped),
     (sandbox) => Effect.sync(() => removeSandbox(sandbox)),
   );
 }, Effect.scoped);
@@ -171,10 +178,9 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runAgyInSandbox")(function* (
   spent: Spent,
   sandbox: Sandbox,
 ) {
-  const sample = {
-    ...makeSample(testCase, { ...base, reminders: [], gitStatusAt: 0 }),
-    shellUsage: spent.shellUsage,
-  };
+  const agyBase: Base = { ...base, reminders: [], gitStatusAt: 0 };
+  const { machine, testCase: resolved } = yield* withMachine(testCase, agyBase, sandbox, "antigravity");
+  const sample = { ...makeSample(resolved, agyBase), shellUsage: spent.shellUsage, machine };
   yield* withDevices(sample);
   yield* withBackgroundWait(sample);
   for (const tool of base.deferred) {
@@ -189,18 +195,7 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runAgyInSandbox")(function* (
   const pluginDir = NodePath.join(geminiDir, "config", "plugins", "onicode");
   for (const dir of [cwd, binDir, pluginDir]) NodeFS.mkdirSync(dir, { recursive: true });
   const world = testCase.setup.world;
-  const files =
-    typeof world?.files === "object" && world.files !== null ? (world.files as Json) : {};
-  writeFiles(
-    cwd,
-    Object.fromEntries(
-      Object.entries(files).flatMap(([path, contents]) =>
-        typeof contents === "string" ? [[toSandbox(path), toSandbox(contents)]] : [],
-      ),
-    ),
-  );
   const codeMode = testCase.setup.codeMode === true;
-  if (codeMode) writeCodeModeDocs(toSandbox);
 
   const calls: Array<CliCall> = [];
   const said: Array<string> = [];
@@ -449,12 +444,12 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runAgyInSandbox")(function* (
       throw new Error(`agy runs ${running.join("/")}, not ${family} at ${effort}.`);
     await Promise.race([pluginListed, delay(LIST_TIMEOUT_MS)]);
     const text = [
-      `<system-reminder>\n${gitStatus(testCase)}\n</system-reminder>`,
-      ...(testCase.setup.context
-        ? [`<system-reminder>\n${testCase.setup.context}\n</system-reminder>`]
+      `<system-reminder>\n${gitStatus(resolved)}\n</system-reminder>`,
+      ...(resolved.setup.context
+        ? [`<system-reminder>\n${resolved.setup.context}\n</system-reminder>`]
         : []),
-      renderPriorTurns(testCase, sample.priorResults),
-      testCase.prompt === "" ? "Continue the turn from the last tool result." : testCase.prompt,
+      renderPriorTurns(resolved, sample.priorResults),
+      resolved.prompt === "" ? "Continue the turn from the last tool result." : resolved.prompt,
     ]
       .filter(Boolean)
       .join("\n\n");
@@ -511,6 +506,7 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runAgyInSandbox")(function* (
     finalText: stopReason === "end_turn" ? fromSandbox(sinceLastCall.join("")) : "",
     modelCalls: step,
     cwd: base.environment.cwd,
+    files: machine.files(),
     linked: [...sample.linked],
     ...(sample.devices ? { launchers: [...sample.devices.launchers] } : {}),
     usage: spent.usage,

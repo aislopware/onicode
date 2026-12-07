@@ -91,26 +91,6 @@ export const isTypingsRead = (command: string, root: string) => {
   });
 };
 
-/**
- * The typings files a read-only `command` names, as absolute paths: Claude Code's Read of each
- * would have shown the agent the same text, so graders count the command as those Reads.
- */
-export const typingsFilesRead = (command: string, root: string): ReadonlyArray<string> => {
-  if (!isTypingsRead(command, root)) return [];
-  let dir: string | undefined;
-  const files = new Set<string>();
-  for (const segment of scan(command)?.segments ?? []) {
-    const [head, ...args] = words(segment);
-    if (head === "cd") dir = unquote(args[0] ?? "");
-    for (const arg of args.map(unquote)) {
-      if (!arg.endsWith(".d.ts")) continue;
-      const path = arg.startsWith("/") ? arg : dir === undefined ? undefined : `${dir}/${arg}`;
-      if (path !== undefined && inside(path, root)) files.add(NodePath.normalize(path));
-    }
-  }
-  return [...files];
-};
-
 const copies = new Map<string, string>();
 
 /** The real output of a typings read, or undefined for any other command. */

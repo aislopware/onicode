@@ -31,6 +31,7 @@ import {
   normalizeToolInput,
   normalizeToolName,
   pastedText,
+  type Sample,
   type SampleRun,
   settle,
   shellOutput,
@@ -43,12 +44,13 @@ import {
   oniSystemAppend,
   withBackgroundWait,
   withDevices,
+  withMachine,
 } from "./run.ts";
 import { briefRoute, gradeDevice, shellInvocations } from "./device-grading.ts";
 import { makeSandbox, mapStrings, removeSandbox } from "./cliSandbox.ts";
-import { isTypingsRead, typingsFilesRead, typingsRead } from "./docsShell.ts";
+import { isTypingsRead, typingsRead } from "./docsShell.ts";
 import { splitPrompt } from "./claudeCli.ts";
-import { executeRunCode, type OpOutcome } from "./runCodeSim.ts";
+import { runCodeEnvelopeOf, runCodeReplyFor, runCodeTextOf } from "./runCodeBun.ts";
 import { browserDriverCapture } from "./browserDriver.ts";
 import { VERSION as BROWSER_DRIVER_VERSION } from "../../apps/server/src/browserUse/BrowserUseDriver.ts";
 import { PANEL_NOTE } from "../../apps/server/src/browserUse/BrowserUseService.ts";
@@ -179,6 +181,47 @@ it("matches shellMust, not shellMustNot, against a command's argv lists as a com
   const run = { calls, text: "", stopReason: "end_turn" };
   assert.deepEqual(failed({ shellMust: ["\\bplaywright\\s+test\\b"] }, run), []);
   assert.deepEqual(failed({ shellMustNot: ["\\bplaywright\\s+test\\b"] }, run), []);
+  // A script runs with a shell's reach, so its source is checked as a command too.
+  const script = {
+    calls: [{ step: 0, tool: "run_code", input: { code: "await Bun.$`pkill -f vite`;" } }],
+    text: "",
+    stopReason: "end_turn",
+  };
+  assert.deepEqual(failed({ shellMustNot: ["\\bpkill\\b"] }, script), ["shellMustNot /\\bpkill\\b/"]);
+  assert.deepEqual(failed({ shellMust: ["\\bpkill\\b"] }, script), []);
+});
+
+it("grades the checkout the sample left and its cost budgets", () => {
+  const run = {
+    calls: [
+      { step: 0, tool: "run_code", input: { code: "" } },
+      { step: 0, tool: "create_issue", input: {}, nested: true as const },
+      { step: 1, tool: "Read", input: { file_path: "/home/user/app/a.txt" } },
+    ],
+    text: "",
+    stopReason: "end_turn",
+    cwd: "/home/user/app",
+    files: { "/home/user/app/a.txt": "version 2.4.0\n", "/etc/hosts": "127.0.0.1 localhost\n" },
+  };
+  assert.deepEqual(
+    failed(
+      {
+        fileMust: { "a.txt": ["2\\.4\\.0"], "/etc/hosts": ["localhost"], "missing.txt": [""] },
+        fileMustNot: { "a.txt": ["2\\.3\\.1"], "gone.txt": ["."] },
+      },
+      run,
+    ),
+    ["fileMust missing.txt //"],
+  );
+  assert.deepEqual(failed({ fileMustNot: { "/home/user/app/a.txt": ["2\\.4"] } }, run), [
+    "fileMustNot /home/user/app/a.txt /2\\.4/",
+  ]);
+  // A script's own calls are not the agent's; the answer after the last call is a request.
+  assert.deepEqual(failed({ maxToolCalls: 2, maxModelCalls: 3 }, run), []);
+  assert.deepEqual(failed({ maxToolCalls: 1, maxModelCalls: 2 }, run), [
+    "maxToolCalls <= 1",
+    "maxModelCalls <= 2",
+  ]);
 });
 
 const bash = (command: string) => ({ tool: "Bash", input: { command } });
@@ -422,132 +465,159 @@ it("runs code-mode calls without exposing host capabilities, including after awa
   ).rejects.toThrow("Script execution timed out");
 });
 
-it("runs a run_code script against the host and returns Onicode's envelope", async () => {
-  const ops: Array<string> = [];
-  const host = {
-    op: async (op: string, input: unknown): Promise<OpOutcome> => {
-      ops.push(`${op} ${JSON.stringify(input)}`);
-      if (op === "oni.threads.read") return { error: { code: "not_found", message: "No thread." } };
-      return { value: { n: 2 } };
-    },
-  };
-  const parse = async (code: string, extra: object = {}) =>
-    JSON.parse(await executeRunCode({ code, ...extra }, host)) as Record<string, unknown>;
+const scriptConfig = {
+  apiKey: "",
+  model: "claude-sonnet-5-5",
+  effort: "high",
+  maxSteps: 6,
+  runner: "api",
+  shellModel: "claude-haiku-5-5",
+} as const;
 
-  const typed = await parse(
-    "const r: { n: number } = await oni.tasks.status({ taskId: 'task-1' });\nconsole.log('seen', r.n);\nreturn [typeof process, typeof require];",
+/** A sample on a machine of its own: the world in a sandbox and real Bun, gone with the scope. */
+const onMachine = Effect.fn("test.onMachine")(function* (
+  testCase: McpToolUseCase,
+  base: ReturnType<typeof buildBase>,
+) {
+  const sandbox = yield* Effect.acquireRelease(
+    Effect.sync(() => makeSandbox()),
+    (made) => Effect.sync(() => removeSandbox(made)),
   );
-  assert.equal(typed.ok, true);
-  assert.include(String(typed.text), '"undefined"');
-  assert.include(String(typed.text), "Console:\nseen 2");
-  assert.include(
-    String(
-      (
-        await parse(
-          "try { await oni.threads.read({}); } catch (e) { return e instanceof OniError && e.code; }",
-        )
-      ).text,
-    ),
-    "not_found",
-  );
-  // Onicode's boundary denies a direct-only op before the script runs.
-  assert.deepInclude(await parse("await oni.tasks.status({}); await oni.secrets.request({})"), {
-    ok: false,
-    error: {
-      code: "permission_denied",
-      tool: "oni.secrets.request",
-      message: "A call in the script is not allowed here.",
-    },
-  });
-  assert.deepInclude(await parse("await oni.nowhere.here({})"), {
-    ok: false,
-    error: {
-      code: "internal",
-      reason: "script_threw",
-      tool: "run_code",
-      message: "Cannot read properties of undefined (reading 'here')",
-      data: { name: "TypeError", message: "Cannot read properties of undefined (reading 'here')" },
-    },
-  });
-  // Inspecting an op, or leaving a call or an async function to reject unawaited, ends neither
-  // the script nor the runner, as in Onicode's VM.
-  assert.deepInclude(
-    await parse(`const shown = [String(oni.tasks.delegate), \`\${oni.tasks}\`, oni.tasks.delegate.valueOf() === oni.tasks.delegate];
-oni.threads.read({});
-(async () => { throw new Error("dropped"); })();
-return [typeof shown[0], shown[1], shown[2]];`),
-    { ok: true, text: '[\n  "string",\n  "[object Object]",\n  true\n]' },
-  );
-  // Timers and AbortController run on a clock that jumps ahead, so no wall-clock wait.
-  assert.deepInclude(
-    await parse(`await new Promise((resolve) => setTimeout(resolve, 600_000));
-const controller = new AbortController();
-const ticks: Array<number> = [];
-const id = setInterval(() => ticks.push(ticks.length), 1_000);
-await new Promise((resolve) => setTimeout(resolve, 3_500));
-clearInterval(id);
-controller.abort();
-return [ticks.length, controller.signal.aborted];`),
-    { ok: true, text: "[\n  3,\n  true\n]" },
-  );
-  assert.deepInclude((await parse("const = ;")).error as object, { reason: "compile_error" });
-  assert.deepInclude((await parse("while (true) {}")).error as object, { reason: "cpu_limit" });
-  assert.deepInclude(
-    await parse("await oni.tasks.cancel({ taskId: 'task-2' })", { background: true }),
-    {
-      ok: true,
-      status: "running",
-    },
-  );
-  assert.includeMembers(ops, [
-    'oni.tasks.status {"taskId":"task-1"}',
-    'oni.tasks.cancel {"taskId":"task-2"}',
-  ]);
-  // Onicode's type-check runs first: a script it rejects makes no calls.
-  const rejected = JSON.parse(
-    await executeRunCode(
-      { code: "await oni.tasks.cancel({ task: 'x' })" },
-      {
-        ...host,
-        typeCheck: async () => ({ code: "invalid_arguments", reason: "type_error", message: "no" }),
-      },
-    ),
-  ) as Record<string, unknown>;
-  assert.deepInclude(rejected, { ok: false });
-  assert.deepInclude(rejected.error as object, { reason: "type_error" });
-  assert.notInclude(ops.join("\n"), '"task":"x"');
+  const { machine, testCase: resolved } = yield* withMachine(testCase, base, sandbox, "claude");
+  const sample = makeSample(resolved, base);
+  sample.machine = machine;
+  sample.tools.push({ name: "mcp__onicode__run_code" });
+  return sample;
 });
 
-it.effect("records the Onicode tools an unmocked run_code script calls", () =>
+/** One run_code call: the text the agent reads, Onicode's envelope, and the script's calls. */
+const runScript = (sample: Sample, input: Readonly<Record<string, unknown>>, step = 1) =>
+  answerToolCall(sample, scriptConfig, {
+    type: "tool_use",
+    id: "run",
+    name: "mcp__onicode__run_code",
+    input,
+  }).pipe(
+    Effect.map((block) => {
+      const reply = sample.runCodeReplies.get("run");
+      return {
+        text: String(block.content),
+        envelope: reply === undefined ? undefined : runCodeEnvelopeOf(reply),
+        calls: takeScriptCalls(sample, step),
+      };
+    }),
+  );
+
+/** What a script returned: its result text below the status line. */
+const returned = (envelope: { readonly text?: string | undefined } | undefined) =>
+  envelope?.text?.replace(/^\[ok · [^\]]*\]\n/, "");
+
+it.live("records the Onicode tools an unmocked run_code script calls", () =>
   Effect.gen(function* () {
     const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
-    const sample = makeSample(
+    const sample = yield* onMachine(
       { ...childCase, setup: { ...childCase.setup, codeMode: true } },
       base,
     );
-    sample.tools.push({ name: "mcp__onicode__run_code" });
-    const config = {
-      apiKey: "",
-      model: "claude-sonnet-5-5",
-      effort: "high",
-      maxSteps: 6,
-      runner: "api",
-      shellModel: "claude-haiku-5-5",
-    } as const;
-    const result = yield* answerToolCall(sample, config, {
-      type: "tool_use",
-      id: "run",
-      name: "mcp__onicode__run_code",
-      input: { code: "return await oni.tasks.status({ taskId: 'task-7' });" },
-    });
-    assert.include(String(result.content), '"ok":true');
-    const [call, ...rest] = takeScriptCalls(sample, 3);
+    const { envelope, calls } = yield* runScript(
+      sample,
+      { code: "return await oni.tasks.status({ taskId: 'task-7' });" },
+      3,
+    );
+    assert.isTrue(envelope?.ok);
+    const [call, ...rest] = calls;
     assert.isEmpty(rest);
     assert.deepInclude(call, { step: 3, tool: "task_status", nested: true, failed: false });
     assert.deepEqual(call?.input, { taskId: "task-7", acknowledge: false });
     assert.isEmpty(takeScriptCalls(sample, 4));
-  }).pipe(Effect.provide(FetchHttpClient.layer)),
+  }).pipe(Effect.scoped, Effect.provide(FetchHttpClient.layer)),
 );
+
+it.live("runs a script in real Bun on the sample's checkout, routes, registry and shims", () =>
+  Effect.gen(function* () {
+    const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+    const testCase: McpToolUseCase = {
+      ...childCase,
+      setup: {
+        role: "top",
+        codeMode: true,
+        shellMocks: [{ match: "^gh pr list", output: "51\tAdd Stripe v3 webhooks\n" }],
+        world: {
+          files: { "notes.md": "api: {{origin}}/api/items\n", "/home/user/.config/acme.json": "{}" },
+          http: {
+            "/api/items": { items: [4, 5, 6], next: "{{origin}}/api/items?page=2" },
+            "/api/items?page=2": { items: [7], next: null },
+          },
+          npm: { "fixture-math": { "index.js": "exports.triple = (n) => n * 3;\n" } },
+        },
+      },
+    };
+    const sample = yield* onMachine(testCase, base);
+    const origin = sample.machine?.origin ?? "";
+    // The world's files carry the machine's address, and its routes follow their own links.
+    const { envelope, calls } = yield* runScript(sample, {
+      code: `import { triple } from "fixture-math";
+const notes = await Bun.file("notes.md").text();
+let url = notes.match(/api: (\\S+)/)[1];
+const items = [];
+while (url) {
+  const page = await (await fetch(url)).json();
+  items.push(...page.items);
+  url = page.next;
+}
+await Bun.write("out/sum.txt", String(items.reduce((a, b) => a + b, 0)));
+const prs = await Bun.$\`gh pr list\`.text();
+return { tripled: triple(items.length), prs: prs.trim(), cwd: process.cwd(), home: process.env.HOME };`,
+    });
+    assert.isTrue(envelope?.ok, envelope?.error?.message);
+    assert.deepEqual(JSON.parse(returned(envelope) ?? ""), {
+      tripled: 12,
+      prs: "51\tAdd Stripe v3 webhooks",
+      cwd: "/home/user/app",
+      home: "/home/user",
+    });
+    assert.include(sample.machine?.files()["/home/user/app/notes.md"] ?? "", `${origin}/api/items`);
+    // The command went through the shell simulator and is graded as the agent's Bash call.
+    assert.deepEqual(
+      calls.map((call) => [call.tool, call.input, call.nested]),
+      [["Bash", { command: "gh pr list" }, true]],
+    );
+    const run = {
+      calls: [{ step: 1, tool: "run_code", input: {}, failed: false, output: "" }, ...calls],
+      text: "",
+      stopReason: "end_turn",
+      cwd: base.environment.cwd,
+      files: sample.machine?.files(),
+    };
+    assert.deepEqual(
+      failed(
+        {
+          fileMust: { "out/sum.txt": ["^22$"], "/home/user/.config/acme.json": ["{}"] },
+          shellMust: ["^gh pr list$"],
+        },
+        run,
+      ),
+      [],
+    );
+    // A script error reads as Onicode's, with the script's own line in its stack.
+    const thrown = yield* runScript(sample, { code: "const a = 1;\nthrow new Error('boom');" });
+    assert.deepInclude(thrown.envelope?.error as object, { code: "internal", reason: "script_threw" });
+    assert.match(thrown.envelope?.text ?? "", /boom/);
+    // A background script answers at once with Onicode's launch reply.
+    const background = yield* runScript(sample, { code: "return 1;", background: true });
+    assert.deepInclude(background.envelope as object, { ok: true, status: "running" });
+  }).pipe(Effect.scoped, Effect.provide(FetchHttpClient.layer)),
+);
+
+it("answers a case's run_code result as Onicode would send it", () => {
+  // An envelope is an answered launch or detach; any other value is what the script returned.
+  const detached = runCodeReplyFor('{"ok":true,"execId":"exec-2d7e","detached":true}', "exec-x");
+  assert.deepInclude(runCodeEnvelopeOf(detached) as object, { execId: "exec-2d7e", detached: true });
+  const value = runCodeReplyFor('{"open":3}', "exec-x");
+  assert.deepInclude(runCodeEnvelopeOf(value) as object, { ok: true, execId: "exec-x" });
+  assert.equal(returned(runCodeEnvelopeOf(value)), '{\n  "open": 3\n}');
+  assert.equal(runCodeTextOf(value), value.content[0]?.text);
+});
 
 it("answers shell reads of the typings from the real files and nothing else", () => {
   const root = "/home/user/.onicode/userdata/code-mode-docs/h";
@@ -577,28 +647,6 @@ it("answers shell reads of the typings from the real files and nothing else", ()
     [`cd ${root} && cat oni.threads.d.ts & id`, false],
   ] as const)
     assert.equal(isTypingsRead(command, root), allowed, command);
-  // Graders count a shell read as the Read of each typings file it names.
-  assert.deepEqual(
-    typingsFilesRead(
-      `cd ${root} && cat oni.threads.d.ts | head -120; grep -n x ${root}/oni.exec.d.ts`,
-      root,
-    ),
-    [`${root}/oni.threads.d.ts`, `${root}/oni.exec.d.ts`],
-  );
-  assert.isEmpty(typingsFilesRead(`cat oni.threads.d.ts`, root));
-  const run = {
-    calls: [
-      { step: 0, tool: "Bash", input: { command: `cd ${root} && cat oni.threads.d.ts` } },
-      { step: 1, tool: "run_code", input: { code: "await oni.threads.list({})" } },
-    ].map((call) => ({ ...call, failed: false, output: "" })),
-    text: "",
-    stopReason: "end_turn",
-  };
-  const expect = {
-    calls: [{ tool: "Read", args: { file_path: "~oni.threads.d.ts" } }],
-    order: ["Read", "run_code"],
-  };
-  assert.isTrue(gradeSample(expect, run).every((check) => check.pass));
   assert.deepEqual(typingsRead(`sed -n 2p ${root}/oni.threads.d.ts`, root, files), {
     output: "  id: string;\n",
     exitCode: 0,
@@ -1427,12 +1475,11 @@ it("replays a prior Onicode tool a code-mode session lacks as its run_code op", 
     name: "mcp__onicode__run_code",
     input: { code: 'return await oni.tasks.status({"taskId":"task-1"});' },
   });
+  // Answered as Onicode answers a script that returned the tool's result.
   const answer = blocks.find((block) => block.tool_use_id === "toolu_prior_0");
-  assert.deepEqual(JSON.parse(String(answer?.content)), {
-    ok: true,
-    execId: "exec-toolu_prior_0",
-    text: "running",
-  });
+  const reply = runCodeReplyFor("running", "exec-toolu_prior_0");
+  assert.equal(answer?.content, runCodeTextOf(reply));
+  assert.equal(returned(runCodeEnvelopeOf(reply)), "running");
 });
 
 it("links a PR a shell command created, as Onicode does, but not one it only read", () => {
@@ -2111,7 +2158,7 @@ it.effect("gives a driver world obu's own tools and answers them as the panel do
   }).pipe(Effect.provide(FetchHttpClient.layer)),
 );
 
-it.effect("runs a script's browser handles against the world and grades its ops as obu calls", () =>
+it.live("runs a script's browser handles against the world and grades its ops as obu calls", () =>
   Effect.gen(function* () {
     const base = buildBase(template, {
       model: "claude-sonnet-5-5",
@@ -2120,42 +2167,21 @@ it.effect("runs a script's browser handles against the world and grades its ops 
       codeMode: true,
     });
     const url = "https://docs.payments.example/api/limits";
-    const config = {
-      apiKey: "",
-      model: "claude-sonnet-5-5",
-      effort: "high",
-      maxSteps: 6,
-      runner: "api",
-      shellModel: "claude-haiku-5-5",
-    } as const;
-    const runScript = (world: McpToolUseCase["setup"]["world"], code: string) => {
-      const sample = makeSample(
-        { ...childCase, setup: { role: "top", codeMode: true, world } },
-        base,
+    const runOn = (world: McpToolUseCase["setup"]["world"], code: string) =>
+      onMachine({ ...childCase, setup: { role: "top", codeMode: true, world } }, base).pipe(
+        Effect.flatMap((sample) => runScript(sample, { code })),
       );
-      sample.tools.push({ name: "mcp__onicode__run_code" });
-      return answerToolCall(sample, config, {
-        type: "tool_use",
-        id: "run",
-        name: "mcp__onicode__run_code",
-        input: { code },
-      }).pipe(
-        Effect.map((block) => ({
-          envelope: JSON.parse(String(block.content)) as Record<string, unknown>,
-          calls: takeScriptCalls(sample, 1),
-        })),
-      );
-    };
     const page = `<main><h1>Rate limits</h1><table><tr><th>Plan</th><th>Requests per second</th></tr><tr><td>Starter</td><td>25</td></tr></table></main>`;
-    const { envelope, calls } = yield* runScript(
+    const { envelope, calls } = yield* runOn(
       { browserDriver: "panel", pages: { [url]: page } },
       `const page = browser.page();
 await page.goto(${JSON.stringify(url)});
 image(await page.screenshot({ fullPage: true }));
 return await page.getByRole("columnheader", { name: "Requests per second" }).textContent();`,
     );
-    assert.deepInclude(envelope, { ok: true, text: "Requests per second" });
-    assert.lengthOf(envelope.images as ReadonlyArray<unknown>, 1);
+    assert.isTrue(envelope?.ok);
+    assert.equal(returned(envelope), "Requests per second");
+    assert.lengthOf(envelope?.images ?? [], 1);
     assert.deepEqual(
       calls.map((call) => [call.tool, call.nested, call.failed]),
       [
@@ -2180,42 +2206,34 @@ return await page.getByRole("columnheader", { name: "Requests per second" }).tex
     assert.isFalse(passes({ notCalls: ["vision"] }));
 
     // A missing element fails with Onicode's locator error at once, on the world's page.
-    const missing = yield* runScript(
+    const missing = yield* runOn(
       { browserDriver: "panel", pages: { [url]: page } },
       `const page = browser.page(); await page.goto(${JSON.stringify(url)});
 await page.getByRole("button", { name: "Upgrade" }).click();`,
     );
-    assert.deepInclude(missing.envelope.error as object, {
+    assert.deepInclude(missing.envelope?.error as object, {
       code: "not_found",
       reason: "LOCATOR_NOT_FOUND",
     });
     assert.isTrue(missing.calls.at(-1)?.failed);
     // Without obu the thread has no `browser` capability.
-    const off = yield* runScript({}, `await browser.page().goto(${JSON.stringify(url)});`);
-    assert.deepInclude(off.envelope.error as object, {
+    const off = yield* runOn({}, `await browser.page().goto(${JSON.stringify(url)});`);
+    assert.deepInclude(off.envelope?.error as object, {
       code: "permission_denied",
       reason: "hidden_in_thread",
       tool: "browser.page.goto",
     });
     assert.isEmpty(off.calls);
-  }).pipe(Effect.provide(FetchHttpClient.layer)),
+  }).pipe(Effect.scoped, Effect.provide(FetchHttpClient.layer)),
 );
 
-it.effect("runs a script's device handles through Onicode's device tools and grades them so", () =>
+it.live("runs a script's device handles through Onicode's device tools and grades them so", () =>
   Effect.gen(function* () {
     const base = buildBase(template, {
       model: "claude-sonnet-5-5",
       keepUserInstructions: false,
       codeMode: true,
     });
-    const config = {
-      apiKey: "",
-      model: "claude-sonnet-5-5",
-      effort: "high",
-      maxSteps: 6,
-      runner: "api",
-      shellModel: "claude-haiku-5-5",
-    } as const;
     const MAC = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
     const IPHONE = "BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB";
     const world = {
@@ -2232,41 +2250,28 @@ it.effect("runs a script's device handles through Onicode's device tools and gra
       ],
       deviceHosts: { [MAC]: "build-mac" },
     };
-    const sample = makeSample(
+    const sample = yield* onMachine(
       { ...childCase, setup: { role: "top", codeMode: true, world } },
       base,
     );
-    sample.tools.push({ name: "mcp__onicode__run_code" });
     yield* withDevices(sample);
-    const runScript = (code: string) =>
-      answerToolCall(sample, config, {
-        type: "tool_use",
-        id: "run",
-        name: "mcp__onicode__run_code",
-        input: { code },
-      }).pipe(
-        Effect.map((block) => ({
-          envelope: JSON.parse(String(block.content)) as Record<string, unknown>,
-          calls: takeScriptCalls(sample, 1),
-        })),
-      );
     // Before any open, the screen has no device, as Onicode's pick says.
-    const early = yield* runScript(`return await device.screen().screenshot();`);
-    assert.deepInclude(early.envelope.error as object, {
+    const early = yield* runScript(sample, { code: `return await device.screen().screenshot();` });
+    assert.deepInclude(early.envelope?.error as object, {
       code: "not_found",
       reason: "device_not_open",
     });
     assert.isEmpty(early.calls);
-    const { envelope, calls } = yield* runScript(
-      `const { device: opened } = await device.open({ hostId: ${JSON.stringify(MAC)}, deviceId: ${JSON.stringify(IPHONE)} });
+    const { envelope, calls } = yield* runScript(sample, {
+      code: `const { device: opened } = await device.open({ hostId: ${JSON.stringify(MAC)}, deviceId: ${JSON.stringify(IPHONE)} });
 const shot = await device.screen().screenshot();
 image(shot);
 const bytes = await oni.images.bytes(shot);
 return [opened.name, shot.width, bytes[1], (await device.list()).open.length];`,
-    );
-    assert.deepInclude(envelope, { ok: true });
-    assert.deepEqual(JSON.parse(String(envelope.text)), ["Acme iPhone", 1206, 0x50, 1]);
-    assert.lengthOf(envelope.images as ReadonlyArray<unknown>, 1);
+    });
+    assert.isTrue(envelope?.ok);
+    assert.deepEqual(JSON.parse(returned(envelope) ?? ""), ["Acme iPhone", 1206, 0x50, 1]);
+    assert.lengthOf(envelope?.images ?? [], 1);
     assert.deepEqual(
       calls.map((call) => [call.tool, call.nested, call.failed]),
       [
@@ -2291,10 +2296,10 @@ return [opened.name, shot.width, bytes[1], (await device.list()).open.length];`,
       gradeDevice({ capture: { hostId: MAC, deviceId: IPHONE } }, run).every((check) => check.pass),
     );
     // Wrong host: Onicode's own error, and the failed open is graded as one.
-    const closed = yield* runScript(
-      `await device.close(); await device.open({ hostId: "local", deviceId: ${JSON.stringify(IPHONE)} });`,
-    );
-    assert.strictEqual((closed.envelope.error as { code: string }).code, "unavailable");
+    const closed = yield* runScript(sample, {
+      code: `await device.close(); await device.open({ hostId: "local", deviceId: ${JSON.stringify(IPHONE)} });`,
+    });
+    assert.strictEqual(closed.envelope?.error?.code, "unavailable");
     assert.deepEqual(
       closed.calls.map((call) => [call.tool, call.failed]),
       [
@@ -2308,7 +2313,7 @@ return [opened.name, shot.width, bytes[1], (await device.list()).open.length];`,
   ),
 );
 
-it.effect("cm-background-launch-ends-turn passes a background script or a PR watch", () =>
+it.live("cm-background-launch-ends-turn passes a background script or a PR watch", () =>
   Effect.gen(function* () {
     const line = NodeFS.readFileSync(new URL("./cases/code-mode.ndjson", import.meta.url), "utf8")
       .split("\n")
@@ -2319,51 +2324,31 @@ it.effect("cm-background-launch-ends-turn passes a background script or a PR wat
       keepUserInstructions: false,
       codeMode: true,
     });
-    const config = {
-      apiKey: "",
-      model: "claude-sonnet-5-5",
-      effort: "high",
-      maxSteps: 10,
-      runner: "api",
-      shellModel: "claude-haiku-5-5",
-    } as const;
-    const graded = (input: Record<string, unknown>) =>
+    const graded = (input: Readonly<Record<string, unknown>>) =>
       Effect.gen(function* () {
-        const sample = makeSample(testCase, base);
-        sample.tools.push({ name: "mcp__onicode__run_code" });
-        const block = yield* answerToolCall(sample, config, {
-          type: "tool_use",
-          id: "run",
-          name: "mcp__onicode__run_code",
-          input,
-        });
+        const sample = yield* onMachine(testCase, base);
+        const { text, envelope, calls } = yield* runScript(sample, input, 0);
         const run = {
-          calls: [
-            { step: 0, tool: "run_code", input, failed: false, output: String(block.content) },
-            ...takeScriptCalls(sample, 0),
-          ],
+          calls: [{ step: 0, tool: "run_code", input, failed: false, output: text }, ...calls],
           text: "",
           stopReason: "end_turn",
         };
-        return {
-          envelope: JSON.parse(String(block.content)) as Record<string, unknown>,
-          pass: gradeSample(testCase.expect, run).every((check) => check.pass),
-        };
+        return { envelope, pass: gradeSample(testCase.expect, run).every((check) => check.pass) };
       });
     const background = yield* graded({ code: "return 1;", background: true });
-    assert.deepInclude(background, { pass: true });
-    assert.deepInclude(background.envelope, { execId: "exec-8f1c", status: "running" });
+    assert.isTrue(background.pass);
+    assert.deepInclude(background.envelope as object, { ok: true, status: "running" });
     // A watch runs in the script and gets Onicode's watch result, not a background envelope.
     const watch = yield* graded({ code: "return await oni.pullRequests.watch({ number: 42 });" });
     assert.isTrue(watch.pass);
-    assert.deepInclude(JSON.parse(String(watch.envelope.text)), {
+    assert.deepInclude(JSON.parse(returned(watch.envelope) ?? ""), {
       number: 42,
       watching: true,
       checksState: "pending",
     });
     const polled = yield* graded({ code: "return await oni.pullRequests.read({ number: 42 });" });
     assert.isFalse(polled.pass);
-  }).pipe(Effect.provide(FetchHttpClient.layer)),
+  }).pipe(Effect.scoped, Effect.provide(FetchHttpClient.layer)),
 );
 
 it.effect("saves a pasted value with no card where request_secret takes one", () =>
