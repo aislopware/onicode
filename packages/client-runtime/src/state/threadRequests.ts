@@ -14,6 +14,7 @@ import type {
   ProviderRequestKind,
   RuntimeRequestId,
 } from "@onicode/contracts";
+import { approvesProvidersManageCard } from "@onicode/contracts";
 import { Atom } from "effect/reactivity";
 import { parseThreadKey, threadKey } from "./entities.ts";
 import { getProjectionArrayReplacementIndex } from "./orchestrationV2Projection.ts";
@@ -52,6 +53,21 @@ export async function declinePendingApprovals(
     if ((await respond(approval.requestId, "decline"))?._tag !== "Success") return false;
   }
   return true;
+}
+
+/**
+ * Whether this session may not answer `requestId` with `decision`: approving an instructions or
+ * plugin card takes `providers:manage`, as the server checks; declining never does.
+ */
+export function approvalDecisionBlocked(
+  requestId: RuntimeRequestId,
+  decision: ProviderApprovalDecision,
+  canManageProviders: boolean,
+): boolean {
+  return (
+    !canManageProviders &&
+    approvesProvidersManageCard({ type: "runtime-request.respond", requestId, decision })
+  );
 }
 
 export interface ThreadPendingApproval {

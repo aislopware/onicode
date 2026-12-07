@@ -684,6 +684,16 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         const { caller } = yield* check;
         const { settings } = yield* access;
         const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
+        const save = (input: McpSignIn.McpServerSave) =>
+          McpSignIn.McpSignIn.pipe(
+            Effect.flatMap((signIn) => signIn.saveServer(input)),
+            Effect.mapError((error) =>
+              error._tag === "ProviderMcpSignInError"
+                ? new OrchestratorMcpFailure({ code: "orchestration_error", message: error.detail })
+                : unavailable(),
+            ),
+          );
+        const threadId = scope.thread?.threadId;
         if (projectId !== undefined) {
           yield* requireProject(projectId);
           const entry =
@@ -695,9 +705,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
                   ownServer(current.mcpServers, name),
                   caller?.projectId,
                 );
-          const saved = yield* settings
-            .updateProjectMcpServer(projectId, name, entry)
-            .pipe(Effect.mapError(unavailable));
+          const saved = yield* save({ threadId, projectId, name, config: entry });
           return yield* mcpServersView(saved.projectSettingsOverrides[projectId]?.mcpServers ?? {});
         }
         const config =
@@ -708,15 +716,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
                 ownServer(current.mcpServers, name),
                 caller?.projectId,
               );
-        const saved = yield* (yield* McpSignIn.McpSignIn)
-          .saveServer({ threadId: scope.thread?.threadId, name, config })
-          .pipe(
-            Effect.mapError((error) =>
-              error._tag === "ProviderMcpSignInError"
-                ? new OrchestratorMcpFailure({ code: "orchestration_error", message: error.detail })
-                : unavailable(),
-            ),
-          );
+        const saved = yield* save({ threadId, name, config });
         return yield* mcpServersView(saved.mcpServers);
       });
       return yield* scope.thread === undefined
@@ -733,8 +733,20 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         const update = Effect.gen(function* () {
           yield* check;
           const project = yield* requireProject(projectId);
+          const signIn = yield* McpSignIn.McpSignIn;
           const saved = yield* repository
-            .trust({ projectId, name, sha256 }, project.workspaceRoot, "agent")
+            .trust(
+              { projectId, name, sha256 },
+              project.workspaceRoot,
+              (target, server, config) =>
+                signIn.saveServer({
+                  threadId: scope.thread?.threadId,
+                  projectId: target,
+                  name: server,
+                  config,
+                }),
+              "agent",
+            )
             .pipe(Effect.mapError(repositoryFailure));
           return yield* mcpServersView(saved.projectSettingsOverrides[projectId]?.mcpServers ?? {});
         });

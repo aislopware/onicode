@@ -23177,5 +23177,6 @@
   "c48c02c043578956": "Dess filer, data och sparade inställningar raderas här. Grok Build läser fortfarande in kopian som Cursor installerade.",
   "d4dbe6f23e5c3171": "Onicode kopierar de plugins som Claude Code, Codex, Cursor och Antigravity installerat och stänger av deras egna kopior så att varje agent läser in ett plugin en gång. Grok Build läser fortfarande in Cursors egna kopior. Deras filer lämnas orörda.",
   "29f54ba3c12d29fe": "Du avinstallerade det här. Grok Build läser fortfarande in dess egen kopia.",
-  "be384c59fbde19d3": "Ett annat plugin med det här namnet är installerat. Grok Build läser fortfarande in dess egen kopia."
+  "be384c59fbde19d3": "Ett annat plugin med det här namnet är installerat. Grok Build läser fortfarande in dess egen kopia.",
+  "4840e3c03b2e5103": "För att godkänna detta krävs behörighet att hantera leverantörer, vilket den här anslutningen saknar."
 }

@@ -185,16 +185,21 @@ const toolsHarness = (
     readonly projectSettingsOverrides?: NonNullable<
       Parameters<typeof ServerSettings.ServerSettingsService.layerTest>[0]
     >["projectSettingsOverrides"];
+    /** Grants held besides `old`'s, as `grantOf` keys them. */
+    readonly grants?: ReadonlyArray<string>;
+    /** The project the agent's thread belongs to. */
+    readonly threadProjectId?: ProjectId;
   } = {},
 ) => {
   // `old` is switched off in settings but still holds Onicode's sign-in.
   // Grants by server name and configured client, as the real store matches them.
   const grantOf = (server: ResolvedMcpServer) =>
     `${server.name}\n${server.transport.type === "http" ? (server.transport.oauth?.clientId ?? "") : ""}`;
-  const signedIn = new Set<string>(["old\n"]);
+  const signedIn = new Set<string>(["old\n", ...(options.grants ?? [])]);
   const calls = {
     codeModeChanged: [] as Array<string>,
     notices: [] as Array<string>,
+    signedOut: [] as Array<string>,
   };
   const layer = McpSignIn.layer.pipe(
     Layer.provide(
@@ -231,7 +236,10 @@ const toolsHarness = (
                   detail: `Couldn't sign out of ${server.name}.`,
                 }),
               )
-            : Effect.sync(() => void signedIn.delete(grantOf(server))),
+            : Effect.sync(() => {
+                signedIn.delete(grantOf(server));
+                calls.signedOut.push(server.name);
+              }),
       }),
     ),
     Layer.provide(
@@ -280,7 +288,10 @@ const toolsHarness = (
     Layer.provide(
       Layer.mock(ProjectionStore.ProjectionStoreV2)({
         getThreadShell: () =>
-          Effect.succeed({ projectId: null, toolOverrides: undefined } as never),
+          Effect.succeed({
+            projectId: options.threadProjectId ?? null,
+            toolOverrides: undefined,
+          } as never),
         getThreadRecords: () =>
           Effect.succeed({
             runs: [
@@ -575,5 +586,50 @@ it.effect("signs out a grant a project's server at the same address can't use", 
     yield* service.saveServer({ threadId: undefined, name, config: shared });
     const listed = (yield* service.gatewayServers).servers.find((s) => s.name === "shared");
     assert.strictEqual(listed?.signIn, "signed-out");
+  }),
+);
+
+it.effect("saves a project's own server, keeping a grant another scope's server still uses", () =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project-a");
+    const http = (url: string) => ({
+      enabled: true,
+      transport: { type: "http" as const, url, headers: [] },
+    });
+    const shared = http("https://shared.example/mcp");
+    const { calls, signIn } = toolsHarness({
+      extraServers: { shared },
+      grants: ["shared\n", "own\n"],
+      threadProjectId: projectId,
+      projectSettingsOverrides: {
+        [projectId]: { mcpServers: { shared, own: http("https://own.example/mcp") } },
+      },
+    });
+    const service = yield* signIn;
+    // The environment's `shared` at the same address still uses that grant.
+    yield* service.saveServer({
+      threadId,
+      projectId,
+      name: McpServerName.make("shared"),
+      config: null,
+    });
+    yield* service.saveServer({
+      threadId,
+      projectId,
+      name: McpServerName.make("own"),
+      config: null,
+    });
+    assert.deepStrictEqual(calls.signedOut, ["own"]);
+    const environment = (yield* service.gatewayServers).servers.find((s) => s.name === "shared");
+    assert.strictEqual(environment?.signIn, "signed-in");
+
+    // A server the project adds asks its thread for a sign-in.
+    yield* service.saveServer({
+      threadId,
+      projectId,
+      name: McpServerName.make("fresh"),
+      config: http("https://fresh.example/mcp"),
+    });
+    assert.deepStrictEqual(calls.notices, ["fresh (requested)"]);
   }),
 );

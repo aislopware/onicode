@@ -9,6 +9,7 @@ import {
 } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import { TestClock } from "effect/testing";
 
@@ -81,6 +82,7 @@ layer("InstructionsService", (it) => {
       const service = yield* InstructionsService.InstructionsService;
       const projectId = ProjectId.make("project:saves");
       yield* seedProject(projectId, "Saves");
+      const changes = yield* service.subscribeChanges;
 
       const missing = yield* service
         .read({ projectId: ProjectId.make("project:missing") })
@@ -114,7 +116,15 @@ layer("InstructionsService", (it) => {
 
       const removed = yield* service.write({ scope: { type: "project", projectId }, text: " \n" });
       assert.deepEqual([removed.entry.text, removed.entry.updatedAt], ["", null]);
-    }),
+
+      // Every landed save tells readers its scope; the conflicting one changed nothing.
+      const environment = { type: "environment" };
+      const project = { type: "project", projectId };
+      assert.deepEqual(
+        Array.from(yield* changes.pipe(Stream.take(4), Stream.runCollect)),
+        [environment, project, environment, project].map((scope) => ({ scope })),
+      );
+    }).pipe(Effect.scoped),
   );
 
   it.effect("warns about oversized text but saves it", () =>

@@ -12,6 +12,7 @@ import {
   RuntimeRequestId,
   TurnItemId,
   type OrchestrationV2ThreadProjection,
+  hubCardRequestId,
 } from "@onicode/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
@@ -27,6 +28,7 @@ import {
   approvalTextParts,
   declinePendingApprovals,
   sendApprovalFeedback,
+  approvalDecisionBlocked,
   approvalPushHooksRows,
   pushHooksApprovalRows,
   codeModeCardNotes,
@@ -137,6 +139,24 @@ describe("declining approvals before sending", () => {
     expect(
       await sendApprovalFeedback({ ...approval, supportsFeedback: true }, "Safer please.", respond),
     ).toBe(false);
+  });
+});
+
+describe("approving a card that needs providers:manage", () => {
+  it("blocks approving instructions and plugin cards without it, and nothing else", () => {
+    const cards = ["instructions:environment", "plugin:install:acme"].map((key) =>
+      RuntimeRequestId.make(hubCardRequestId(key)),
+    );
+    const other = RuntimeRequestId.make(hubCardRequestId("browser:open"));
+    for (const card of cards) {
+      expect(approvalDecisionBlocked(card, "accept", false)).toBe(true);
+      expect(approvalDecisionBlocked(card, "acceptForSession", false)).toBe(true);
+      expect(approvalDecisionBlocked(card, "decline", false)).toBe(false);
+      expect(approvalDecisionBlocked(card, "cancel", false)).toBe(false);
+      expect(approvalDecisionBlocked(card, "accept", true)).toBe(false);
+    }
+    expect(approvalDecisionBlocked(other, "accept", false)).toBe(false);
+    expect(approvalDecisionBlocked(requestId, "accept", false)).toBe(false);
   });
 });
 

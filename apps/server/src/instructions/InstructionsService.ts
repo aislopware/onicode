@@ -2,6 +2,7 @@ import {
   type AgentInstructionsEntry,
   type AgentInstructionsScope,
   INSTRUCTIONS_WARN_BYTES,
+  type InstructionsChange,
   InstructionsError,
   instructionsByteLength,
   type InstructionsReadInput,
@@ -19,6 +20,9 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
+import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -78,6 +82,11 @@ export class InstructionsService extends Context.Service<
       input: InstructionsWriteInput,
     ) => Effect.Effect<InstructionsWriteResult, InstructionsError>;
     /**
+     * Subscribes now, then streams each scope a save changed once it lands. Settings, approved
+     * proposals and promoted notes all save through `write`.
+     */
+    readonly subscribeChanges: Effect.Effect<Stream.Stream<InstructionsChange>, never, Scope.Scope>;
+    /**
      * Adds a paragraph to a scope, for a confirmed note promoted into instructions. A paragraph
      * already present changes nothing.
      */
@@ -126,6 +135,8 @@ const make = Effect.gen(function* () {
   const repository = yield* AgentInstructionsRepository;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const ruleSource = yield* Effect.serviceOption(InstructionRuleSource);
+  // A change only tells readers to read again, so a slow reader can lose all but the latest.
+  const changes = yield* PubSub.sliding<InstructionsChange>(64);
 
   const requireProject = Effect.fn("InstructionsService.requireProject")(function* (
     projectId: ProjectId,
@@ -178,6 +189,7 @@ const make = Effect.gen(function* () {
         message: "The instructions changed since they were opened. Reload them and try again.",
       });
     }
+    yield* PubSub.publish(changes, { scope: input.scope });
     const saved = yield* entry(input.scope);
     return { entry: saved, oversized: saved.bytes > INSTRUCTIONS_WARN_BYTES };
   });
@@ -316,6 +328,7 @@ const make = Effect.gen(function* () {
   return InstructionsService.of({
     read,
     write,
+    subscribeChanges: PubSub.subscribe(changes).pipe(Effect.map(Stream.fromSubscription)),
     append,
     resolve,
     planDelivery,

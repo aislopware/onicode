@@ -112,11 +112,11 @@ import { withoutParentSpan } from "../serverActivation.ts";
 import { recordThreadOpen } from "@onicode/shared/paletteSearch";
 import { isSlashCommand } from "@onicode/shared/composerTrigger";
 import {
+  backgroundSubagentLiveRunId,
   backgroundWorkHoldsCompletion,
   CODE_EXEC_NATIVE_ID_PREFIX,
   codeExecIdOfTurnItem,
   derivePendingBackgroundWork,
-  hasPendingBackgroundSubagent,
   pendingBackgroundTurnItems,
 } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
 import * as Cause from "effect/Cause";
@@ -11581,16 +11581,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     yield* Ref.update(effects, (existing) => [...existing, pendingEffect]);
   });
 
-  // A native background subagent keeps working, and delegating, after the latest run settles.
+  // A native background subagent keeps working, delegating and running scripts after the latest
+  // run settles; code mode admits its scripts by the same rule.
   const backgroundSubagentOutlivesRun = (run: OrchestrationV2Run) =>
     projectionStore.getThreadShell(run.threadId).pipe(
       Effect.map(
         (shell) =>
           shell !== null &&
           shell.archivedAt === null &&
-          shell.activeRunId === null &&
-          shell.latestRunId === run.id &&
-          hasPendingBackgroundSubagent(shell.pendingBackgroundTasks, run.providerInstanceId),
+          backgroundSubagentLiveRunId(shell, run.providerInstanceId) === run.id,
       ),
       Effect.mapError(
         (cause) => new OrchestratorProjectionError({ threadId: run.threadId, cause }),
@@ -13531,7 +13530,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // launcher stops a script whose item fails.
     if (
       existing === undefined &&
-      (!isActiveRun(run) || (yield* stopReachedRun(command, command.threadId, run.id)))
+      (!(isActiveRun(run) || (yield* backgroundSubagentOutlivesRun(run))) ||
+        (yield* stopReachedRun(command, command.threadId, run.id)))
     ) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,

@@ -66,6 +66,10 @@ export const InstructionsWriteResult = Schema.Struct({
 });
 export type InstructionsWriteResult = typeof InstructionsWriteResult.Type;
 
+/** A save of one scope's instructions; readers of that scope read again. */
+export const InstructionsChange = Schema.Struct({ scope: AgentInstructionsScope });
+export type InstructionsChange = typeof InstructionsChange.Type;
+
 export const InstructionsErrorReason = Schema.Literals([
   "project_not_found",
   "conflict",

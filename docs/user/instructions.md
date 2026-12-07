@@ -21,6 +21,9 @@ the text itself; agents read the project's rules last.
 Clearing the text and saving removes them. Editing and removing them needs the same access as
 setting up providers, so a paired device with lesser access can't change what your agents follow.
 
+An open editor shows changes saved elsewhere, on another device or by an approved card. If you
+have unsaved edits, it keeps them and asks whether to load the saved version or keep yours.
+
 ## When agents see them
 
 A conversation gets your instructions with its first message. Agents get them again when the
@@ -47,7 +50,8 @@ it still saves them.
 
 When you tell an agent something like "from now on, always run the linter before committing", it
 may ask to add that to your instructions. You see the change as a diff on a card in the thread and
-choose **Approve** or **Decline**. Nothing changes until you approve, and agents can never edit
+choose **Approve** or **Decline**. Approving needs the same access as editing them, so a device
+without it can only decline. Nothing changes until you approve, and agents can never edit
 your instructions themselves. If they changed while the card was open, approving still adds the
 change when it fits the new text, such as a new paragraph. When it no longer fits, your newer text
 stays, the card shows as expired, and the agent is told to look again.

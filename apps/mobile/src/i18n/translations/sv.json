@@ -14442,5 +14442,6 @@
   "284a2d579913a8cd": "Binärfil",
   "2a89977f7a765293": "För stor för att visas",
   "e65970975555d2f4": "Kunde inte läsa repots .mcp.json",
-  "91febac179da4bc9": "De här instruktionerna har ändrats någon annanstans sedan du började redigera. Läs in igen för att se dem och kasta dina ändringar, eller behåll dina för att spara över dem."
+  "91febac179da4bc9": "De här instruktionerna har ändrats någon annanstans sedan du började redigera. Läs in igen för att se dem och kasta dina ändringar, eller behåll dina för att spara över dem.",
+  "4840e3c03b2e5103": "För att godkänna detta krävs behörighet att hantera leverantörer, vilket den här anslutningen saknar."
 }

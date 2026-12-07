@@ -117,6 +117,7 @@ it.effect("trusting pins the entry; an edited file asks for review; untrusting r
     const fs = yield* FileSystem.FileSystem;
     const repository = yield* RepositoryMcpServers.RepositoryMcpServers;
     const settings = yield* ServerSettings.ServerSettingsService;
+    const save = settings.updateProjectMcpServer;
     const root = yield* fs.makeTempDirectoryScoped({ prefix: "oni-repo-mcp-" });
 
     assert.deepEqual(yield* repository.list(projectId, root), { found: false, servers: [] });
@@ -146,10 +147,10 @@ it.effect("trusting pins the entry; an edited file asks for review; untrusting r
 
     const docs = suggested.servers[0]!;
     const stale = yield* repository
-      .trust({ projectId, name: "docs", sha256: "0".repeat(64) }, root)
+      .trust({ projectId, name: "docs", sha256: "0".repeat(64) }, root, save)
       .pipe(Effect.flip);
     assert.isTrue(stale.changed);
-    yield* repository.trust({ projectId, name: "docs", sha256: docs.sha256 }, root, "agent");
+    yield* repository.trust({ projectId, name: "docs", sha256: docs.sha256 }, root, save, "agent");
     const saved = (yield* settings.getSettings).projectSettingsOverrides[projectId]?.mcpServers;
     assert.deepEqual(saved?.docs, {
       enabled: true,
@@ -169,7 +170,7 @@ it.effect("trusting pins the entry; an edited file asks for review; untrusting r
     assert.equal(changed.state, "changed");
     assert.equal(changed.trustedSummary, "https://docs.example.com/mcp");
 
-    yield* repository.trust({ projectId, name: "docs", sha256: null }, root);
+    yield* repository.trust({ projectId, name: "docs", sha256: null }, root, save);
     assert.isUndefined(
       (yield* settings.getSettings).projectSettingsOverrides[projectId]?.mcpServers?.docs,
     );

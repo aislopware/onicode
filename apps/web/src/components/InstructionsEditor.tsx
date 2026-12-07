@@ -141,6 +141,7 @@ function InstructionsDraft({
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<InstructionsSaveFailure | null>(null);
   const status = instructionsDraftStatus(current.draft, current.base.text, warnBytes);
+  const changedElsewhere = current.changedElsewhere || failure?.kind === "conflict";
   const size = formatBytes(status.bytes, locale, m);
   const limit = formatBytes(warnBytes, locale, m);
 
@@ -194,7 +195,7 @@ function InstructionsDraft({
           </AlertDescription>
         </Alert>
       ) : null}
-      {failure?.kind === "conflict" ? (
+      {changedElsewhere ? (
         <Alert variant="warning" size="compact">
           <AlertTitle>
             <T>Changed somewhere else</T>

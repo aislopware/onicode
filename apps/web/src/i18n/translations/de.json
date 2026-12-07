@@ -23345,5 +23345,6 @@
   "c48c02c043578956": "Seine Dateien, Daten und gespeicherten Einstellungen werden hier gelöscht. Grok Build lädt weiterhin die Kopie, die Cursor installiert hat.",
   "d4dbe6f23e5c3171": "Onicode kopiert die Plugins, die Claude Code, Codex, Cursor und Antigravity installiert haben, und schaltet deren eigene Kopien aus, damit jeder Agent ein Plugin nur einmal lädt. Grok Build lädt weiterhin die eigenen Kopien von Cursor. Ihre Dateien bleiben unverändert.",
   "29f54ba3c12d29fe": "Du hast es hier deinstalliert. Grok Build lädt weiterhin seine eigene Kopie.",
-  "be384c59fbde19d3": "Ein anderes Plugin mit diesem Namen ist installiert. Grok Build lädt weiterhin seine eigene Kopie."
+  "be384c59fbde19d3": "Ein anderes Plugin mit diesem Namen ist installiert. Grok Build lädt weiterhin seine eigene Kopie.",
+  "4840e3c03b2e5103": "Dieser Verbindung fehlt die Berechtigung, Anbieter zu verwalten, die zum Genehmigen nötig ist."
 }

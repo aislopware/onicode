@@ -63,10 +63,14 @@ const layerEnvironment = (overrides: {
     ThreadCommandExecutor.layer,
     Layer.mock(McpSignIn.McpSignIn)({
       // Saves as settings would; sign-in cleanup is McpSignIn's own concern, tested there.
-      saveServer: ({ name, config }) =>
-        overrides.updateSettings === undefined
-          ? Effect.die("updateSettings not mocked")
-          : overrides.updateSettings({ mcpServers: { [name]: config } }),
+      saveServer: (input) =>
+        input.projectId !== undefined
+          ? overrides.updateProjectMcpServer === undefined
+            ? Effect.die("updateProjectMcpServer not mocked")
+            : overrides.updateProjectMcpServer(input.projectId, input.name, input.config)
+          : overrides.updateSettings === undefined
+            ? Effect.die("updateSettings not mocked")
+            : overrides.updateSettings({ mcpServers: { [input.name]: input.config } }),
     }),
     Layer.succeed(McpInvocationContext.McpInvocationContext, {
       environmentId,

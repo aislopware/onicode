@@ -100,6 +100,7 @@ import {
 } from "./plugins.ts";
 import { ThreadScriptState, ThreadScriptStateError } from "./codeMode.ts";
 import {
+  InstructionsChange,
   InstructionsError,
   InstructionsReadInput,
   InstructionsReadResult,
@@ -765,6 +766,7 @@ export const WS_METHODS = {
   threadScriptStateClear: "threadScriptState.clear",
   instructionsRead: "instructions.read",
   instructionsWrite: "instructions.write",
+  instructionsSubscribe: "instructions.subscribe",
   peerLinksLink: "peerLinks.link",
   peerLinksUnlink: "peerLinks.unlink",
   peerLinksAnswerRequest: "peerLinks.answerRequest",
@@ -1280,6 +1282,14 @@ const WsInstructionsWriteRpc = Rpc.make(WS_METHODS.instructionsWrite, {
   payload: InstructionsWriteInput,
   success: InstructionsWriteResult,
   error: Schema.Union([InstructionsError, EnvironmentAuthorizationError]),
+});
+
+/** A scope each time its instructions are saved, from Settings, an approved proposal or a promote. */
+const WsInstructionsSubscribeRpc = Rpc.make(WS_METHODS.instructionsSubscribe, {
+  payload: Schema.Struct({}),
+  success: InstructionsChange,
+  error: Schema.Union([InstructionsError, EnvironmentAuthorizationError]),
+  stream: true,
 });
 
 const WsThreadHandoffStartRpc = Rpc.make(WS_METHODS.threadHandoffStart, {
@@ -3187,6 +3197,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadScriptStateClearRpc,
   WsInstructionsReadRpc,
   WsInstructionsWriteRpc,
+  WsInstructionsSubscribeRpc,
   WsPeerLinksLinkRpc,
   WsPeerLinksUnlinkRpc,
   WsPeerLinksAnswerRequestRpc,

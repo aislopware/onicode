@@ -4,7 +4,7 @@ A plugin bundles skills, commands, subagents, hooks, rules and MCP servers into 
 installs plugins once per environment, and every agent there gets the parts its provider can use.
 Manage them in **Settings → Plugins** on desktop, or **Settings → Environments → your environment →
 Plugins** on mobile. Agents can list them, and can install, update or uninstall one after you approve
-it.
+it. Approving needs the same access as setting up providers.
 
 Onicode reads plugins written for Claude Code, Codex, Cursor and Antigravity, and the Agent Plugins
 format they share.

@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@onicode/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  AuthProvidersManageScope,
+  type ScopedThreadRef,
+} from "@onicode/contracts";
 import type { ChildThreadApproval } from "@onicode/client-runtime/state/thread-requests";
 import {
   isAtomCommandInterrupted,
@@ -18,6 +22,10 @@ import { PendingApprovalCard } from "./PendingApprovalCard";
 function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
   const gt = useGT();
   const canRespond = useEnvironmentScope(entry.thread.environmentId, AuthOrchestrationOperateScope);
+  const canManageProviders = useEnvironmentScope(
+    entry.thread.environmentId,
+    AuthProvidersManageScope,
+  );
   const respond = useAtomCommand(threadEnvironment.respondToApproval, { reportFailure: false });
   const [responding, setResponding] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -30,6 +38,7 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
       </AppText>
       <PendingApprovalCard
         canOperateThread={canRespond}
+        canManageProviders={canManageProviders}
         approval={entry.approval}
         respondingApprovalId={responding ? entry.approval.requestId : null}
         onRespond={async (requestId, decision) => {

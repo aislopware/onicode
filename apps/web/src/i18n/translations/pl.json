@@ -25132,5 +25132,6 @@
   "c48c02c043578956": "Jej pliki, dane i zapisane ustawienia zostaną tu usunięte. Grok Build nadal wczytuje kopię zainstalowaną przez Cursor.",
   "d4dbe6f23e5c3171": "Onicode kopiuje wtyczki zainstalowane przez Claude Code, Codex, Cursor i Antigravity oraz wyłącza ich własne kopie, aby każdy agent wczytał wtyczkę tylko raz. Grok Build nadal wczytuje własne kopie Cursor. Ich pliki pozostają bez zmian.",
   "29f54ba3c12d29fe": "Odinstalowano ją tutaj. Grok Build nadal wczytuje jej własną kopię.",
-  "be384c59fbde19d3": "Zainstalowano inną wtyczkę o tej nazwie. Grok Build nadal wczytuje jej własną kopię."
+  "be384c59fbde19d3": "Zainstalowano inną wtyczkę o tej nazwie. Grok Build nadal wczytuje jej własną kopię.",
+  "4840e3c03b2e5103": "Zatwierdzenie tego wymaga uprawnień do zarządzania dostawcami, których to połączenie nie ma."
 }

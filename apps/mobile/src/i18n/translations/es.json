@@ -14579,5 +14579,6 @@
   "284a2d579913a8cd": "Archivo binario",
   "2a89977f7a765293": "Demasiado grande para mostrarlo",
   "e65970975555d2f4": "No se pudo leer el .mcp.json del repositorio",
-  "91febac179da4bc9": "Estas instrucciones cambiaron en otro lugar desde que empezaste a editar. Recarga para verlas y descartar tus cambios, o conserva los tuyos para guardarlos encima."
+  "91febac179da4bc9": "Estas instrucciones cambiaron en otro lugar desde que empezaste a editar. Recarga para verlas y descartar tus cambios, o conserva los tuyos para guardarlos encima.",
+  "4840e3c03b2e5103": "Para aprobar esto se necesita permiso para gestionar proveedores, y esta conexión no lo tiene."
 }

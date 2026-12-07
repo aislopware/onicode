@@ -7,11 +7,13 @@ import {
   McpServerTransport,
   mcpServerTransportSummary,
   type ProjectId,
+  type ProviderMcpSignInError,
   type RepositoryMcpServer,
   RepositoryMcpServerError,
   type RepositoryMcpServers as RepositoryMcpServersResult,
   type RepositoryMcpServerTrustInput,
   type ServerSettings,
+  type ServerSettingsError,
   suggestMcpServerName,
 } from "@onicode/contracts";
 import * as Context from "effect/Context";
@@ -170,6 +172,22 @@ const settingsFailed = (operation: "read" | "save", error: unknown) =>
     { cause: error },
   );
 
+/**
+ * Saves one of a project's servers. Callers pass `McpSignIn.saveServer`, which also signs out of a
+ * grant only the old address used; this service sits below it, so it can't reach it itself.
+ */
+export type ProjectServerSave = (
+  projectId: ProjectId,
+  name: McpServerName,
+  server: McpServerProjectOverride | null,
+) => Effect.Effect<ServerSettings, ServerSettingsError | ProviderMcpSignInError>;
+
+/** A sign-out's own detail is safe to show; a settings failure gets a generic line. */
+const saveFailed = (message: string) => (error: ServerSettingsError | ProviderMcpSignInError) =>
+  error._tag === "ProviderMcpSignInError"
+    ? Effect.fail(failure(error.detail))
+    : settingsFailed("save", error).pipe(Effect.andThen(Effect.fail(failure(message))));
+
 export class RepositoryMcpServers extends Context.Service<
   RepositoryMcpServers,
   {
@@ -185,6 +203,7 @@ export class RepositoryMcpServers extends Context.Service<
     readonly trust: (
       input: RepositoryMcpServerTrustInput,
       root: string,
+      save: ProjectServerSave,
       actor?: RepositoryMcpActor,
     ) => Effect.Effect<ServerSettings, RepositoryMcpServerError>;
   }
@@ -300,17 +319,19 @@ const make = Effect.gen(function* () {
   });
 
   const trust = Effect.fn("RepositoryMcpServers.trust")(
-    function* (input: RepositoryMcpServerTrustInput, root: string, _actor?: RepositoryMcpActor) {
+    function* (
+      input: RepositoryMcpServerTrustInput,
+      root: string,
+      save: ProjectServerSave,
+      _actor?: RepositoryMcpActor,
+    ) {
       const settings = yield* readSettings;
       const pinned = pinnedEntry(settings, input.projectId, input.name);
       if (input.sha256 === null) {
         if (pinned === undefined) return settings;
-        return yield* settingsService
-          .updateProjectMcpServer(input.projectId, McpServerName.make(pinned[0]), null)
-          .pipe(
-            Effect.tapError((error) => settingsFailed("save", error)),
-            Effect.mapError(() => failure(`Couldn't remove ${input.name}.`)),
-          );
+        return yield* save(input.projectId, McpServerName.make(pinned[0]), null).pipe(
+          Effect.catch(saveFailed(`Couldn't remove ${input.name}.`)),
+        );
       }
       const listed = yield* entries(input.projectId, root);
       const server = listed.servers.find((candidate) => candidate.name === input.name);
@@ -328,18 +349,13 @@ const make = Effect.gen(function* () {
       if (sha256(entry.raw) !== input.sha256) {
         return yield* failure(`${input.name} changed in the repository. Review it again.`, true);
       }
-      return yield* settingsService
-        .updateProjectMcpServer(input.projectId, McpServerName.make(server.savedAs), {
-          enabled: pinned?.[1].enabled ?? true,
-          transport: entry.transport,
-          repository: { name: entry.name, sha256: input.sha256 },
-        })
-        .pipe(
-          Effect.tapError((error) => settingsFailed("save", error)),
-          Effect.mapError(() => failure(`Couldn't save ${input.name}.`)),
-        );
+      return yield* save(input.projectId, McpServerName.make(server.savedAs), {
+        enabled: pinned?.[1].enabled ?? true,
+        transport: entry.transport,
+        repository: { name: entry.name, sha256: input.sha256 },
+      }).pipe(Effect.catch(saveFailed(`Couldn't save ${input.name}.`)));
     },
-    (effect, input, _root, actor = "user") =>
+    (effect, input, _root, _save, actor = "user") =>
       effect.pipe(
         Effect.tap(() =>
           FeatureMetrics.count(FeatureMetrics.repositoryMcpTrust, {

@@ -23321,5 +23321,6 @@
   "c48c02c043578956": "Os arquivos, os dados e as configurações armazenadas dele são excluídos aqui. O Grok Build continua carregando a cópia que o Cursor instalou.",
   "d4dbe6f23e5c3171": "O Onicode copia os plugins que o Claude Code, Codex, Cursor e Antigravity instalaram e desativa as cópias deles para que cada agente carregue um plugin só uma vez. O Grok Build continua carregando as cópias do próprio Cursor. Os arquivos deles ficam como estão.",
   "29f54ba3c12d29fe": "Você o desinstalou aqui. O Grok Build continua carregando a cópia dele.",
-  "be384c59fbde19d3": "Outro plugin com este nome está instalado. O Grok Build continua carregando a cópia dele."
+  "be384c59fbde19d3": "Outro plugin com este nome está instalado. O Grok Build continua carregando a cópia dele.",
+  "4840e3c03b2e5103": "Aprovar isto exige permissão para gerenciar provedores, que esta conexão não tem."
 }

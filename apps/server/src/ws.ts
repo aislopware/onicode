@@ -3000,7 +3000,11 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.toolsRepositoryMcpServerTrust]: (input) =>
           repositoryMcp(input.projectId).pipe(
-            Effect.flatMap(({ service, root }) => service.trust(input, root)),
+            Effect.flatMap(({ service, root }) =>
+              service.trust(input, root, (projectId, name, config) =>
+                mcpSignIn.saveServer({ threadId: undefined, projectId, name, config }),
+              ),
+            ),
             Effect.asVoid,
           ),
         [WS_METHODS.toolsList]: Effect.fnUntraced(function* (input) {
@@ -3073,6 +3077,7 @@ export const layerWsRpc = (
         [WS_METHODS.threadScriptStateClear]: () => Effect.succeed({}),
         [WS_METHODS.instructionsRead]: (input) => instructions.read(input),
         [WS_METHODS.instructionsWrite]: (input) => instructions.write(input),
+        [WS_METHODS.instructionsSubscribe]: () => Stream.unwrap(instructions.subscribeChanges),
         [WS_METHODS.serverUpdateSettings]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* ({ patch, providerInstanceMutation }) {

@@ -14598,5 +14598,6 @@
   "284a2d579913a8cd": "Fichier binaire",
   "2a89977f7a765293": "Trop volumineux pour être affiché",
   "e65970975555d2f4": "Impossible de lire le .mcp.json du dépôt",
-  "91febac179da4bc9": "Ces instructions ont été modifiées ailleurs depuis que vous avez commencé. Rechargez pour les voir et abandonner vos modifications, ou gardez les vôtres pour les enregistrer par-dessus."
+  "91febac179da4bc9": "Ces instructions ont été modifiées ailleurs depuis que vous avez commencé. Rechargez pour les voir et abandonner vos modifications, ou gardez les vôtres pour les enregistrer par-dessus.",
+  "4840e3c03b2e5103": "Approuver ceci nécessite l’autorisation de gérer les fournisseurs, que cette connexion n’a pas."
 }

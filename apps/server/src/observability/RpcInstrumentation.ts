@@ -117,6 +117,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.threadScriptStateClear]: "threadScriptState",
   [WS_METHODS.instructionsRead]: "instructions",
   [WS_METHODS.instructionsWrite]: "instructions",
+  [WS_METHODS.instructionsSubscribe]: "instructions",
   [WS_METHODS.serverUpdateSettings]: "server",
   [WS_METHODS.serverSearchAcpRegistry]: "server",
   [WS_METHODS.serverPrepareAcpRegistryAgent]: "server",

@@ -67,7 +67,11 @@ describe("RPC authorization scopes", () => {
   });
 
   it("keeps user instructions, which every agent follows, behind providers:manage", () => {
-    for (const method of [WS_METHODS.instructionsRead, WS_METHODS.instructionsWrite]) {
+    for (const method of [
+      WS_METHODS.instructionsRead,
+      WS_METHODS.instructionsWrite,
+      WS_METHODS.instructionsSubscribe,
+    ]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthProvidersManageScope);
     }
   });

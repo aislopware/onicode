@@ -67,12 +67,16 @@ describe("instructions editor state", () => {
     expect(observeInstructionsEntry(state, second)).toEqual(initialInstructionsEditorState(second));
   });
 
-  it("keeps an edited draft and its base, so its save conflicts", () => {
+  it("keeps an edited draft and its base, flagged as changed elsewhere until it is reverted", () => {
     const edited = { ...initialInstructionsEditorState(first), draft: "Mine." };
     const next = observeInstructionsEntry(edited, second);
     expect(next.draft).toBe("Mine.");
     expect(next.base).toEqual(first);
+    expect(next.changedElsewhere).toBe(true);
     expect(observeInstructionsEntry(next, second)).toBe(next);
+    expect(observeInstructionsEntry({ ...next, draft: first.text }, second)).toEqual(
+      initialInstructionsEditorState(second),
+    );
   });
 
   it("does not fall back to the read it saved over while that read refreshes", () => {

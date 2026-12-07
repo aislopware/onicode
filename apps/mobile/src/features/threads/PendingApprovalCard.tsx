@@ -7,6 +7,7 @@ import type {
   RuntimeRequestId,
 } from "@onicode/contracts";
 import {
+  approvalDecisionBlocked,
   type ApprovalTextPart,
   approvalTextParts,
   CODE_MODE_APPROVAL_QUESTION,
@@ -32,6 +33,8 @@ import {
 
 export interface PendingApprovalCardProps {
   readonly canOperateThread: boolean;
+  /** Without `providers:manage`, approving an instructions or plugin card is blocked. */
+  readonly canManageProviders: boolean;
   readonly approval: PendingApproval;
   readonly respondingApprovalId: RuntimeRequestId | null;
   readonly onRespond: (
@@ -56,6 +59,8 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const canRespond = props.approval.responseCapability === "live";
   const disabled = !canRespond || props.respondingApprovalId === props.approval.requestId;
   const [explanationOpen, setExplanationOpen] = useState(false);
+  const blocked = (option: ProviderApprovalOption) =>
+    approvalDecisionBlocked(props.approval.requestId, option.decision, props.canManageProviders);
   // Onicode's own question reads as the app asking: a plain sentence, then what it names.
   const { codeMode, instructionsProposal } = props.approval;
   const hasPushHooks = (props.approval.pushHooks ?? props.approval.pushHooksByCwd) !== undefined;
@@ -148,7 +153,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
                   ? "danger"
                   : "secondary"
             }
-            disabled={disabled || !props.canOperateThread}
+            disabled={disabled || !props.canOperateThread || blocked(option)}
             onPress={() => void props.onRespond(props.approval.requestId, option.decision)}
             fullWidth
           />
@@ -157,6 +162,10 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
       {!props.canOperateThread ? (
         <Text className="font-sans text-xs text-foreground-muted">
           <T>This connection cannot respond to approvals.</T>
+        </Text>
+      ) : canRespond && options.some(blocked) ? (
+        <Text className="font-sans text-xs text-foreground-muted">
+          {gt`Approving this needs permission to manage providers, which this connection lacks.`}
         </Text>
       ) : null}
     </View>

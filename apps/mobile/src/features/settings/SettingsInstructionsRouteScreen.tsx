@@ -242,6 +242,8 @@ function InstructionsEditor(props: {
   const warnBytes = query.data?.warnBytes ?? INSTRUCTIONS_WARN_BYTES;
   const oversized = bytes > warnBytes;
   const removes = draft !== undefined && text.trim() === "" && saved.text !== "";
+  // A save from elsewhere refreshes the read; the edits stay and the choice is offered here.
+  const changedElsewhere = conflict || (draft !== undefined && saved.updatedAt !== draft.base);
 
   const save = async (overwrite: boolean) => {
     if (draft === undefined || saving) return;
@@ -334,7 +336,7 @@ function InstructionsEditor(props: {
             <T>Saving an empty text removes these instructions.</T>
           </Text>
         ) : null}
-        {conflict ? (
+        {changedElsewhere ? (
           <View className="gap-2">
             <Text className="text-xs leading-normal text-warning-foreground">
               <T>

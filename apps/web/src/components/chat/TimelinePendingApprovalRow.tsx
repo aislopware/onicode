@@ -6,10 +6,12 @@ import {
   PUSH_HOOKS_APPROVAL_LABEL,
   PUSH_HOOKS_APPROVAL_QUESTION,
 } from "@onicode/client-runtime/state/thread-requests";
+import { AuthProvidersManageScope } from "@onicode/contracts";
 import { msg, T, useMessages, type Msg } from "gt-react";
 import { ShieldIcon } from "~/icons";
 import { memo, use } from "react";
 import { type PendingApproval } from "../../session-logic";
+import { useEnvironmentScope } from "../../state/session";
 import { InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { ApprovalText } from "./ApprovalText";
@@ -57,7 +59,12 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
 }: {
   approval: PendingApproval;
 }) {
-  const { respondingRequestIds, canOperateThread, onRespondToApproval } = use(TimelineRowCtx);
+  const { respondingRequestIds, canOperateThread, onRespondToApproval, activeThreadEnvironmentId } =
+    use(TimelineRowCtx);
+  const canManageProviders = useEnvironmentScope(
+    activeThreadEnvironmentId,
+    AuthProvidersManageScope,
+  );
   const m = useMessages();
   const presentation = APPROVAL_PRESENTATION[approval.requestKind];
   // Onicode's own question reads as the app asking: a plain sentence, then what it names.
@@ -138,6 +145,7 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
                   <ComposerPendingApprovalActions
                     requestId={approval.requestId}
                     disabled={!canOperateThread}
+                    canManageProviders={canManageProviders}
                     isResponding={respondingRequestIds.includes(approval.requestId)}
                     canRespond={canRespond}
                     options={approval.options}

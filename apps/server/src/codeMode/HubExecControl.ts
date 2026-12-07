@@ -10,7 +10,7 @@ import {
   type RunId,
   type ThreadId,
 } from "@onicode/contracts";
-import { hasPendingBackgroundSubagent } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
+import { backgroundSubagentLiveRunId } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -109,12 +109,7 @@ export const threadClosedFrom = Effect.fn("HubExecControl.threadClosedFrom")(
     if (shell === null || shell.deletedAt !== null) return "delete" as const;
     if (shell.archivedAt !== null) return "archive" as const;
     if (runId === undefined) return undefined;
-    const live =
-      shell.activeRunId ??
-      (shell.providerInstanceId === providerInstanceId &&
-      hasPendingBackgroundSubagent(shell.pendingBackgroundTasks, providerInstanceId)
-        ? shell.latestRunId
-        : null);
+    const live = shell.activeRunId ?? backgroundSubagentLiveRunId(shell, providerInstanceId);
     if (live !== runId) return "stop" as const;
     return (yield* projections.hasRunInterruptRequest(threadId, runId))
       ? ("stop" as const)
