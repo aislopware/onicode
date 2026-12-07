@@ -9,9 +9,14 @@ set -euo pipefail
 cache=/Volumes/ci-cache
 
 if [[ ! -d "$cache" ]]; then
-  disk=$(diskutil list external physical | awk '/^\/dev\// { print $1; exit }')
-  [[ -n "$disk" ]] || { echo "No cache disk attached." >&2; exit 1; }
+  # tart attaches the cache disk as an internal disk; it is the physical one with no partitions.
+  disk=""
+  for candidate in $(diskutil list physical | awk '/^\/dev\// { print $1 }'); do
+    grep -qE '^ +[1-9][0-9]*:' <<< "$(diskutil list "$candidate")" || { disk=$candidate; break; }
+  done
+  [[ -n "$disk" ]] || { echo "No blank cache disk attached." >&2; exit 1; }
   sudo diskutil eraseDisk APFS ci-cache "$disk"
+  sudo chown "$USER:staff" "$cache"
 fi
 mkdir -p "$cache"/{_work,tmp,home}
 
@@ -44,6 +49,8 @@ link actions-runner actions-runner
 
 [[ -x "$HOME/.cargo/bin/rustup" ]] \
   || curl -sSf https://sh.rustup.rs | sh -s -- -y -q --profile minimal --no-modify-path
+# The runner starts from a login shell, which reads ~/.profile; hosted runners have cargo on PATH.
+grep -q '.cargo/bin' "$HOME/.profile" || echo "export PATH=\"$HOME/.cargo/bin:\$PATH\"" >> "$HOME/.profile"
 
 if [[ ! -x "$HOME/actions-runner/run.sh" ]]; then
   url=$(curl -fsSL https://api.github.com/repos/actions/runner/releases/latest \
