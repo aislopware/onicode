@@ -2,7 +2,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@onicode/contracts";
 import type { ChildThreadApproval } from "@onicode/client-runtime/state/thread-requests";
 import {
-  approvalOptions,
   CODE_MODE_APPROVAL_QUESTION,
   fullAccessOverrideExplanation,
   PUSH_HOOKS_APPROVAL_QUESTION,
@@ -52,7 +51,6 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
         <>
           <p className="mb-1">{messages(CODE_MODE_APPROVAL_QUESTION)}</p>
           <CodeModeApprovalDetails card={approval.codeMode} />
-          {approval.pushHooksByCwd ? <PushHooksApprovalDetails approval={approval} /> : null}
         </>
       ) : approval.pushHooks || approval.pushHooksByCwd ? (
         <>
@@ -80,7 +78,7 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
           isResponding={responding}
           canRespond={approval.responseCapability === "live"}
           disabled={!canRespond}
-          options={approvalOptions(approval, messages)}
+          options={approval.options}
           onRespondToApproval={async (requestId, decision) => {
             if (!canRespond || responding) return;
             setResponding(true);
