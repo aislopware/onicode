@@ -20,7 +20,11 @@ describe("buildRuntimeInstructions", () => {
   it("says when to link and watch PRs and leaves each op's contract to its typings", () => {
     const instructions = buildRuntimeInstructions({ harness: "Codex" });
 
-    assert.include(instructions, "Link each PR you create, take over or push to");
+    assert.include(instructions, "Link each PR you take over or push to");
+    assert.include(
+      instructions,
+      "`oni.pullRequests.create` pushes the branch and links its PR itself",
+    );
     assert.include(instructions, "as your next call");
     assert.include(instructions, "`oni.issues.link`");
     assert.include(instructions, "then end your turn");

@@ -515,7 +515,10 @@ const ReadPullRequestGuideTool = Tool.make("read_pull_request_guide", {
 
 export const ThreadPullRequestInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
-  number: Schema.optional(PositiveInt.annotate({ description: "Default: the branch's PR." })),
+  url: Schema.optional(TrimmedNonEmptyString),
+  number: Schema.optional(
+    PositiveInt.annotate({ description: "When no `url`. Default: the branch's PR." }),
+  ),
   repository: Schema.optional(TrimmedNonEmptyString),
 });
 export type ThreadPullRequestInput = typeof ThreadPullRequestInput.Type;

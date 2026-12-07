@@ -6,7 +6,12 @@ import {
 import { CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS } from "@onicode/provider-core/server/runtimeInstructions";
 
 import { CODE_MODE_COVERED_TOOLS, CODE_MODE_OP_CATALOGUE } from "../codeMode/codeModeCatalogue.ts";
-import { isOpWithheld, isWithheld, isWithheldForCodeMode } from "./McpToolExposure.ts";
+import {
+  hiddenOpHint,
+  isOpWithheld,
+  isWithheld,
+  isWithheldForCodeMode,
+} from "./McpToolExposure.ts";
 
 const CODE_MODE = new Set(["orchestration", "code-mode"]);
 
@@ -115,6 +120,12 @@ describe("isOpWithheld", () => {
         isOpWithheld(new Set(capabilities), { op, server, tool: op }),
         withheld,
         `${server} ${op} with ${capabilities.join(",")}`,
+      );
+      // A browser or device op hidden for its capability names the setting that grants it.
+      assert.strictEqual(
+        hiddenOpHint(new Set(capabilities), { op, server }) !== undefined,
+        withheld && (server === "browser" || op.startsWith("device.")),
+        `hint for ${server} ${op} with ${capabilities.join(",")}`,
       );
     }
   });

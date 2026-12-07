@@ -42,3 +42,15 @@ export const isOpWithheld = (
   // Not `isWithheld`: an op stays callable when code mode withholds the direct tool it replaces.
   return op.server === "onicode" && isWithheldForThread(capabilities, op.tool);
 };
+
+/** The setting behind an op `isOpWithheld` hides for a missing capability, as its direct tool names it. */
+export const hiddenOpHint = (
+  capabilities: ReadonlySet<string>,
+  op: { readonly op: string; readonly server: string },
+) => {
+  if (op.server === "browser" && !capabilities.has("browser-use"))
+    return "“Agents browse with obu” is off in Settings → Integrations; `oni.preview.*` works the Browser panel.";
+  if (op.op.startsWith("device.") && !capabilities.has("device"))
+    return "Agent device access is off. The user turns on the Device hub and Agent device access in Settings → Integrations → Devices; it applies when a session next starts, such as in a new thread.";
+  return undefined;
+};

@@ -626,11 +626,13 @@ const make = Effect.gen(function* () {
         ? undefined
         : (sourceControlDefinitions.repositorySelector(project.repositoryIdentity) ?? undefined);
     const named =
-      input.number !== undefined
-        ? { number: input.number, repository: input.repository ?? branchRepository }
-        : branchPullRequest === null
-          ? null
-          : { number: branchPullRequest.number, repository: branchPullRequest.repository };
+      input.url !== undefined
+        ? { url: input.url }
+        : input.number !== undefined
+          ? { number: input.number, repository: input.repository ?? branchRepository }
+          : branchPullRequest === null
+            ? null
+            : { number: branchPullRequest.number, repository: branchPullRequest.repository };
     if (named === null) return yield* new PullRequestBranchHasNoneError();
     const target = yield* resolveTarget(named, project);
     const ref: PullRequestRef = {
@@ -639,7 +641,12 @@ const make = Effect.gen(function* () {
       repository: target.repository,
       number: target.number,
     };
-    if (input.number === undefined && opened !== undefined && opened.snapshot === null) {
+    if (
+      input.url === undefined &&
+      input.number === undefined &&
+      opened !== undefined &&
+      opened.snapshot === null
+    ) {
       // Not synced yet, so only the host knows which branch it was opened from.
       const summary = yield* pullRequests.summary(ref).pipe(Effect.mapError(forgeFailure));
       if (summary.headBranch !== thread.branch) return yield* new PullRequestBranchHasNoneError();

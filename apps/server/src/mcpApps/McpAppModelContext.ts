@@ -133,7 +133,7 @@ export const forProvider = Effect.fn("McpAppModelContext.forProvider")(function*
       ? [
           {
             key: "code_mode_mcp_docs",
-            text: `The typings of your mcp.* servers are index.d.ts and the files it names in ${typings.value.dir(threadId)}.`,
+            text: UpstreamMcpTypings.mcpDocsNote(typings.value.dir(threadId)),
           },
         ]
       : []),

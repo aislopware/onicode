@@ -84,7 +84,7 @@ type ServerState =
   | { readonly kind: "failed"; readonly reason: string };
 
 /** The index, static per server set and state; never a timestamp, so unchanged lists rewrite nothing. */
-const indexTypings = (servers: ReadonlyArray<readonly [string, ServerState["kind"]]>) =>
+export const indexTypings = (servers: ReadonlyArray<readonly [string, ServerState["kind"]]>) =>
   [
     "// MCP servers this thread's scripts reach through `mcp`: mcp.<server>.<tool>(args).",
     "// Each server's tools are in the file named beside it; `mcp` itself is in the code mode typings.",
@@ -95,6 +95,10 @@ const indexTypings = (servers: ReadonlyArray<readonly [string, ServerState["kind
     ),
     "",
   ].join("\n");
+
+/** The turn note that names the folder holding a thread's `mcp.*` typings. */
+export const mcpDocsNote = (dir: string) =>
+  `The typings of your mcp.* servers are index.d.ts and the files it names in ${dir}.`;
 
 const digestOf = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
 

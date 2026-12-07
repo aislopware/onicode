@@ -27,7 +27,10 @@ describe("Onicode harness instructions", () => {
 
   it("let children delegate and the agent check its own visual edit", () => {
     assert.notInclude(TEXT, "do the work yourself");
-    assert.notInclude(TEXT, "background `Agent`");
+    // Restored after evals: agents backgrounded `Agent`, interrupted children and offered secrets in chat.
+    assert.include(TEXT, "never a background `Agent`");
+    assert.include(TEXT, "never `oni.threads.interrupt` a `childThreadId`");
+    assert.include(TEXT, "open `request_secret`'s private card at once");
     assert.notInclude(TEXT, "Never use your browser unasked");
     assert.include(TEXT, "a cheap look at your own visual change");
   });

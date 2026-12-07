@@ -82,7 +82,7 @@ describe("CodeModeDocs", () => {
     assert.include(index, "- `device`:");
     assert.include(index, "- `computer`:");
     assert.include(index, `${stateDir}/code-mode-docs/0123456789abcdef`);
-    assert.include(index, "`task_status`, means its op (`oni.tasks.status`)");
+    assert.include(index, "(`task_status` for a result: `oni.tasks.acknowledge`)");
     assert.include(index, "a direct tool such as `request_secret` has no op");
     assert.notInclude(index, "code-mode-mcp-docs");
     assert.strictEqual(

@@ -40,7 +40,14 @@ const deviceId = DeviceId.make("U1");
 const session = (id = deviceId) =>
   ({ threadId: testThreadId, hostId, deviceId: id, platform: "ios" }) as unknown as DeviceSession;
 
-const GROUPS = ["apps", "command", "interactions", "observability", "settings"] as const;
+const GROUPS = [
+  "apps",
+  "command",
+  "interactions",
+  "observability",
+  "recording",
+  "settings",
+] as const;
 
 interface Harness {
   readonly requests: Array<DaemonRequest>;
@@ -214,6 +221,7 @@ const COMMAND_ARGS: { readonly [K in keyof typeof DEVICE_COMMANDS]: ReadonlyArra
   swipe: [{ from: { x: 1, y: 2 }, to: { x: 1, y: 200 } }],
   pinch: [{ scale: 2 }],
   longPress: [{ x: 1, y: 2 }],
+  record: [{ action: "start", path: "/tmp/demo.mp4" }],
   back: [],
   home: [],
   rotate: [{ orientation: "landscape-left" }],
@@ -233,6 +241,7 @@ const COMMAND_METHODS: { readonly [K in keyof typeof DEVICE_COMMANDS]: string } 
   swipe: "interactions.swipe",
   pinch: "interactions.pinch",
   longPress: "interactions.longPress",
+  record: "recording.record",
   back: "command.back",
   home: "command.home",
   rotate: "command.orientation",

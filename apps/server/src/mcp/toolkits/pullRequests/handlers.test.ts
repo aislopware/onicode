@@ -1162,7 +1162,14 @@ describe("source control tools", () => {
         number: 123,
         url: "https://dev.azure.com/contoso/project/_git/repo/pullrequest/123",
       });
+      // The PR's URL names it as well as its number does.
+      expect(
+        yield* harness.call("pull_request_read", {
+          url: "https://dev.azure.com/contoso/project/_git/repo/pullrequest/123",
+        }),
+      ).toMatchObject({ repository: "contoso/project/_git/repo", number: 123 });
       expect(asked).toMatchObject([
+        { host: "dev.azure.com", repository: "contoso/project/_git/repo", number: 123 },
         { host: "dev.azure.com", repository: "contoso/project/_git/repo", number: 123 },
       ]);
     }),

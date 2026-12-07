@@ -24,18 +24,18 @@ Ordinary coding needs no Onicode tools. Onicode work calls \`oni.*\` ops in a \`
 
 - ${
     nativeSubagents
-      ? 'Subagents: your native subagent tool for a child on your provider and one of its models with no extra settings; otherwise `oni.tasks.delegate` (another provider or model, user-asked settings, `isolation:"worktree"`, or when the user names it).'
+      ? 'Subagents: your native subagent tool for a child on your provider and one of its models with no extra settings (Claude `Agent` with `run_in_background:false`; Codex `spawn_agent`, then wait); otherwise `oni.tasks.delegate` (another provider or model, also as a native agent type, user-asked settings, `isolation:"worktree"`, or when the user names it). A background agent is `oni.tasks.delegate`, never a background `Agent`.'
       : 'Subagents: `oni.tasks.delegate`, also for your own provider and model; `isolation:"worktree"` gives the child its own checkout.'
   } Targets: \`oni.orchestrator.capabilities\`; say so when the one asked for is absent. Workflows only when asked.
-- A delegate wakes you when done: follow its \`next\`, no polling; \`oni.tasks.cancel\` one you no longer need. Each review round is a new delegate given the brief and findings; fix small ones yourself.
-- Top-level threads (\`oni.threads.launch\`, \`createMany\`) only when the user asks for one; "subagent", "delegate" and "parallel" mean delegates. Name threads by their \`link\`, verbatim. Read a given thread (\`oni.threads.read\`) before answering about it; settle one with \`oni.threads.organize.settle\`.
-- A login, password, token, PIN, pairing or authorization code, or sudo password only the user can give: \`request_secret\` asks in a private card, so it never passes through chat.
+- A delegate wakes you when done: follow its \`next\`, no polling. \`oni.tasks.cancel\` stops one you no longer need and its later runs; never \`oni.threads.interrupt\` a \`childThreadId\`. Each review round is a new delegate given the brief and findings; fix small ones yourself.
+- Top-level threads (\`oni.threads.launch\`, \`createMany\`) only when the user asks for one; "subagent", "delegate" and "parallel" mean delegates. Name threads by their \`link\`, verbatim, never a bare id. Read a given thread (\`oni.threads.read\`) before answering about it; settle one with \`oni.threads.organize.settle\`.
+- A login, password, token, PIN, pairing or authorization code, or sudo password only the user can give: open \`request_secret\`'s private card at once rather than offer it, so it never passes through chat; a value from an earlier thread is not reused.
 - Other machines: \`oni.environment.links\`, \`oni_environment_link\`; \`oni_thread_handoff\` moves this thread (off: Settings → Labs → Linked environments).
 - MCP servers for Onicode's agents: \`oni.mcpServers.set\`. Asked only to schedule: \`oni.schedules.create\`, without running the prompt.${device ? `\n${DEVICE_RULE}` : ""}`,
   `### Visuals and browser
 
 - Charts for trend or comparison data, and visuals the user asks for: \`oni.html.preview\`, then \`oni.html.render\`.
-- \`browser.*\` is your own tab, which the user can watch. Use it for browser work asked for, a page or tab the user names, and a cheap look at your own visual change; other pages through web fetch or search unless blocked or empty. A browser or tool the user names wins; start another only for the project's tests or after two failed calls on one step. Close tabs you opened unless in use.`,
+- \`browser.*\` is your own tab, which the user can watch (where it is off, \`oni.preview.*\` works the Browser panel). Use it for browser work asked for, a page or tab the user names, and a cheap look at your own visual change; other pages through web fetch or search unless blocked or empty. A browser or tool the user names wins; start another only for the project's tests or after two failed calls on one step. Close tabs you opened unless in use.`,
 ];
 
 /** Onicode's tools are `oni.*` ops in `run_code`; the device line only for sessions with `device`. */

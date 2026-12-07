@@ -258,8 +258,21 @@ declare const browser: {
 interface Obu {
   /** obu \`see\` without \`url\`, \`block\` or \`clear\`. */
   see(args?: Record<string, unknown>): Promise<ObuResult>;
-  /** obu \`vision\` without \`url\` or \`path\`; the screenshot comes back in \`images\`. */
-  vision(args?: Record<string, unknown>): Promise<ObuResult>;
+  /** obu \`vision\`; the screenshot comes back in \`images\`, and \`Bun.write(path, await oni.images.bytes(ref))\` saves one. */
+  vision(args?: {
+    /** Viewport for this capture, \`WxH[@scale]\`, such as "1440x900@2". */
+    size?: string;
+    /** The whole page. */
+    full?: boolean;
+    format?: "png" | "jpeg" | "webp";
+    /** JPEG or WebP quality, 1-100. */
+    quality?: number;
+    /** Overlay numbered ref badges on visible controls. */
+    marks?: boolean;
+    /** Crop to an element ref or a CSS selector. */
+    ref?: string;
+    selector?: string;
+  }): Promise<ObuResult>;
   /** obu \`state\` reads: \`op\` "cookies", "ls", "ss", or "block" without \`classes\`/\`clear\`. */
   state(args: { op: "cookies" | "ls" | "ss" | "block" } & Record<string, unknown>): Promise<ObuResult>;
   /** obu \`state\` writes: set-cookie, del-cookie, set-ls, set-ss, rm-ls, rm-ss, clear-ls, clear-ss, or block with \`classes\`/\`clear\`. */
@@ -300,6 +313,7 @@ interface Page {
     down(key: string): Promise<void>;
     up(key: string): Promise<void>;
   };
+  /** \`Bun.write(path, await oni.images.bytes(ref))\` saves it to a file. */
   screenshot(options?: { fullPage?: boolean; type?: "png" | "jpeg"; quality?: number }): Promise<ImageRef>;
   getByRole(role: AriaRole, options?: RoleOptions): Locator;
   getByText(text: string | RegExp, options?: { exact?: boolean }): Locator;

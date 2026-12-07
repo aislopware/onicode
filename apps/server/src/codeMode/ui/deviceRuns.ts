@@ -144,6 +144,12 @@ const COMMAND_CALLS: {
       ...settleOf(args),
       signal,
     }),
+  record: (client, [args], signal) =>
+    client.recording.record({
+      action: args.action,
+      ...defined({ path: args.path, fps: args.fps, hideTouches: args.hideTouches }),
+      signal,
+    }),
   back: (client, _args, signal) => client.command.back({ signal }),
   home: (client, _args, signal) => client.command.home({ signal }),
   rotate: (client, [args], signal) =>

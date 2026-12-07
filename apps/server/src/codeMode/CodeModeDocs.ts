@@ -371,7 +371,7 @@ export const buildIndex = (dir: string, files: Readonly<Record<string, string>>)
     "",
     "The user approves a script as a whole, like a shell command; inside it, only ops whose typings mention a card, and MCP servers asking for input, ask the user.",
     "",
-    "A tool name in a note or result, such as `task_status`, means its op (`oni.tasks.status`); a direct tool such as `request_secret` has no op.",
+    "A tool name in a note or result means its op (`task_status` for a result: `oni.tasks.acknowledge`); a direct tool such as `request_secret` has no op.",
     "",
     ...namespaceLines(files),
     ...surfaceLines(),

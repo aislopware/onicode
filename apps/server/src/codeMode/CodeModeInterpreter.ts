@@ -11,7 +11,7 @@ import { McpSchema } from "effect/ai";
 import packageJson from "../../package.json" with { type: "json" };
 import * as McpClientInput from "../mcp/McpClientInput.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
-import { isOpWithheld } from "../mcp/McpToolExposure.ts";
+import { hiddenOpHint, isOpWithheld } from "../mcp/McpToolExposure.ts";
 import { PushHooksPolicy } from "../mcp/PushHooksPolicy.ts";
 import { type ExecContext, innerCallScope } from "./CodeModeContext.ts";
 import * as CodeModeLanes from "./CodeModeLanes.ts";
@@ -187,10 +187,11 @@ const make = Effect.gen(function* () {
     );
   };
 
-  const hidden = (op: string) =>
+  const hidden = (op: string, hint?: string) =>
     oniError("permission_denied", `${op} is not available in this thread.`, {
       reason: "hidden_in_thread",
       tool: op,
+      ...(hint === undefined ? {} : { hint }),
     });
 
   const toReply = Effect.fnUntraced(function* (
@@ -259,7 +260,7 @@ const make = Effect.gen(function* () {
       !(yield* enabledInThread(ctx, op)) ||
       isOpWithheld(ctx.capabilities(), op)
     ) {
-      return yield* hidden(call.op);
+      return yield* hidden(call.op, hiddenOpHint(ctx.capabilities(), op));
     }
     const decoded = yield* decoderOf(op)(call.args, {
       onExcessProperty: "error",

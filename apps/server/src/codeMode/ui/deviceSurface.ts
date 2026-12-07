@@ -138,6 +138,17 @@ export const DEVICE_COMMANDS = {
   swipe: { access: "write", input: withArgs(SwipeArgs) },
   pinch: { access: "write", input: withArgs(PinchArgs) },
   longPress: { access: "write", input: withArgs(LongPressArgs) },
+  record: {
+    access: "write",
+    input: withArgs(
+      Schema.Struct({
+        action: Schema.Literals(["start", "stop"]),
+        path: Opt(Schema.String),
+        fps: Opt(Schema.Int),
+        hideTouches: Opt(Schema.Boolean),
+      }),
+    ),
+  },
   back: { access: "write", input: noArgs },
   home: { access: "write", input: noArgs },
   rotate: {
@@ -330,6 +341,8 @@ declare const device: {
     swipe(args: { from: { x: number; y: number }; to: { x: number; y: number }; count?: number; pauseMs?: number; pattern?: "one-way" | "ping-pong" } & Settle, on?: DeviceOn): Promise<AgentDeviceResult>;
     pinch(args: { scale: number; x?: number; y?: number } & Settle, on?: DeviceOn): Promise<AgentDeviceResult>;
     longPress(args: ({ x: number; y: number } | { selector: string }) & { durationMs?: number } & Settle, on?: DeviceOn): Promise<AgentDeviceResult>;
+    /** A screen recording: \`start\` (to \`path\`, a .mp4 on the device's host), then \`stop\`, which answers its \`outPath\`. */
+    record(args: { action: "start" | "stop"; path?: string; fps?: number; hideTouches?: boolean }, on?: DeviceOn): Promise<AgentDeviceResult>;
     back(on?: DeviceOn): Promise<AgentDeviceResult>;
     home(on?: DeviceOn): Promise<AgentDeviceResult>;
     rotate(args: { orientation: "portrait" | "portrait-upside-down" | "landscape-left" | "landscape-right" | "auto" }, on?: DeviceOn): Promise<AgentDeviceResult>;
