@@ -33,6 +33,7 @@ import {
   failedEarly,
   gitStatus,
   makeSample,
+  onicodeMemoryIndex,
   onicodeMemoryTexts,
   turnContext,
   answerUserMcp,
@@ -665,7 +666,9 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runAgyInSandbox")(function* (
     modelCalls: requests.total(),
     cwd: base.environment.cwd,
     files: machine.files(),
-    ...(testCase.setup.memory === undefined ? {} : { memory: onicodeMemoryTexts(sample) }),
+    ...(testCase.setup.memory === undefined
+      ? {}
+      : { memory: onicodeMemoryTexts(sample), memoryIndex: onicodeMemoryIndex(sample) }),
     linked: [...sample.linked],
     ...(sample.devices ? { launchers: [...sample.devices.launchers] } : {}),
     usage: spent.usage,

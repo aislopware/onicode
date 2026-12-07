@@ -69,12 +69,19 @@ import {
   serverSignatures,
   serverTypingFiles,
 } from "../../apps/server/src/codeMode/upstream/UpstreamMcpTypings.ts";
-import { byNewest, fitIndex, indexLine } from "../../apps/server/src/memory/MemoryFiles.ts";
-import { scoreNote } from "../../apps/server/src/memory/MemoryServiceLive.ts";
+import {
+  bareNoteName,
+  byNewest,
+  isReservedNoteName,
+  memoryIndexBody,
+} from "../../apps/server/src/memory/MemoryFiles.ts";
+import { noteSearchTokens, scoreNote } from "../../apps/server/src/memory/MemoryServiceLive.ts";
 import {
   buildSearchSnippet,
-  rankRelaxedRecall,
-  relaxedRecallWords,
+  rankRecall,
+  RECALL_LIMITS,
+  recallPlan,
+  recallWords,
 } from "../../apps/server/src/orchestration-v2/ThreadSearch.ts";
 import { messageMatcher } from "@onicode/shared/paletteSearch";
 import { renderExternalContext } from "@onicode/provider-core/server/externalContext";
@@ -284,6 +291,8 @@ export type SampleRun = {
   readonly launchers?: ReadonlyArray<string>;
   /** In a case with memory, each note's text when the sample ended, by name, in the arm's store. */
   readonly memory?: Readonly<Record<string, string>>;
+  /** The memory index the next thread would get, for `indexMustNot`. */
+  readonly memoryIndex?: string;
 };
 
 const Rest = [Schema.Record(Schema.String, Schema.Unknown)] as const;
@@ -393,6 +402,8 @@ const McpToolUseExpect = Schema.Struct({
   memoryMustNot: Schema.optional(Schema.Record(Schema.String, Schema.Array(Schema.String))),
   /** By regex, the most notes that may match it: one note per fact, no stale duplicate. */
   memoryAtMost: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
+  /** Regexes the memory index the next thread gets must not match: a fix reaches the index line. */
+  indexMustNot: Schema.optional(Schema.Array(Schema.String)),
   /** Cost budget: the agent's own tool calls, every tool; the calls its scripts made are not counted. */
   maxToolCalls: Schema.optional(Schema.Number),
   /** Cost budget: model requests, the final answer's included. */
@@ -554,9 +565,21 @@ export const McpToolUseCase = Schema.Struct({
             Schema.Struct({
               threadId: Schema.String,
               title: Schema.String,
-              text: Schema.String,
+              /** One message; `messages` instead gives the thread turn by turn. */
+              text: Schema.optional(Schema.String),
+              messages: Schema.optional(
+                Schema.Array(
+                  Schema.Struct({
+                    role: Schema.Literals(["user", "assistant"]),
+                    text: Schema.String,
+                    createdAt: Schema.String,
+                  }),
+                ),
+              ),
               createdAt: Schema.optional(Schema.String),
+              /** Archived, or with `subagent` a subagent thread: thread search leaves both out. */
               hidden: Schema.optional(Schema.Boolean),
+              subagent: Schema.optional(Schema.Boolean),
             }),
           ),
         ),
@@ -1759,20 +1782,7 @@ export const turnContext = (sample: Sample): ReadonlyArray<string> => {
   if (setup.role === "native-subagent") return [];
   const entries: Array<{ key: string; text: string }> = [];
   if (setup.memory !== undefined && sample.nativeMemory !== true) {
-    const notes = [...sample.memory.values()].toSorted(byNewest);
-    const line = (note: MemoryNote) =>
-      indexLine({ ...note, type: NOTE_TYPES.find((type) => type === note.type) ?? "project" });
-    const body = fitIndex([
-      {
-        heading: `This repository (github.com/${sample.repo})`,
-        lines: notes.filter((note) => note.scope !== "global").map(line),
-      },
-      {
-        heading: "Every repository",
-        lines: notes.filter((note) => note.scope === "global").map(line),
-      },
-    ]);
-    const index = `${MEMORY_INDEX_HEADER}\n\n${body.length === 0 ? "No notes yet." : body}`;
+    const index = onicodeMemoryIndex(sample);
     entries.push({ key: "onicode_memory", text: index });
   }
   const off = setup.codeMode === true ? codeModeOffNote(sampleCapabilities(sample)) : undefined;
@@ -2194,25 +2204,40 @@ const memoryScope = (sample: Sample, input: Readonly<Record<string, unknown>>) =
   input.scope === "global" ? "global" : `repo:github.com/${sample.repo.toLowerCase()}`;
 
 /** A named note: the asked scope's, else the repository's before the global one. */
-const memoryNote = (sample: Sample, input: Readonly<Record<string, unknown>>, name: string) =>
-  input.scope === undefined
+// MemoryService strips the `.md` an agent copies from the index link.
+const memoryNote = (sample: Sample, input: Readonly<Record<string, unknown>>, raw: string) => {
+  const name = bareNoteName(raw);
+  return input.scope === undefined
     ? (sample.memory.get(`${memoryScope(sample, {})}/${name}`) ??
-      sample.memory.get(`global/${name}`))
+        sample.memory.get(`global/${name}`))
     : sample.memory.get(`${memoryScope(sample, input)}/${name}`);
+};
 
-/** MemoryServiceLive's query tokens, which `scoreNote` ranks notes by. */
-const memorySearchTokens = (query: string) => [
-  ...new Set(
-    query
-      .toLowerCase()
-      .split(/[^\p{L}\p{N}_-]+/u)
-      .filter((token) => token.length >= 2),
-  ),
-];
+type CaseThread = NonNullable<NonNullable<McpToolUseCase["setup"]["memory"]>["threads"]>[number];
+
+/** A case thread's messages, oldest first; a thread given as one `text` is one assistant message. */
+const threadMessages = (thread: CaseThread) =>
+  thread.messages ?? [
+    { role: "assistant" as const, text: thread.text ?? "", createdAt: thread.createdAt ?? "" },
+  ];
+
+/** The memory index a turn carries, built as `MemoryService.indexFor` builds it. */
+export const onicodeMemoryIndex = (sample: Sample) => {
+  const notes = [...sample.memory.values()].map((note) => ({
+    ...note,
+    type: NOTE_TYPES.find((type) => type === note.type) ?? "project",
+  }));
+  const body = memoryIndexBody(
+    `This repository (github.com/${sample.repo})`,
+    notes.filter((note) => note.scope !== "global"),
+    notes.filter((note) => note.scope === "global"),
+  );
+  return `${MEMORY_INDEX_HEADER}\n\n${body.length === 0 ? "No notes yet." : body}`;
+};
 
 /**
- * The case's past threads a query finds, newest first, as Onicode's message search matches them:
- * every word in the thread's text (or, for thread search, its title), with a snippet at the match.
+ * The case's past threads a query finds, newest first, as Onicode's thread search matches them:
+ * every word in one message (or, for thread search, the title), snippet at the newest match.
  */
 const pastThreads = (
   sample: Sample,
@@ -2223,39 +2248,133 @@ const pastThreads = (
   return (sample.testCase.setup.memory?.threads ?? [])
     .filter((thread) => hidden || thread.hidden !== true)
     .flatMap((thread) => {
-      const found =
-        match(thread.text) ?? (titles && match(thread.title) !== null ? { offset: 0 } : null);
-      return found === null
-        ? []
-        : [
-            {
-              threadId: thread.threadId,
-              projectId: EVAL_PROJECT_ID,
-              title: thread.title,
-              link: formatThreadLink(
-                { environmentId: EVAL_ENVIRONMENT_ID, threadId: ThreadId.make(thread.threadId) },
-                thread.title,
-              ),
-              source: "assistant",
-              snippet: buildSearchSnippet(thread.text, found.offset),
-              messageCreatedAt: thread.createdAt ?? null,
-              hidden: thread.hidden === true,
-            },
-          ];
+      const messages = threadMessages(thread).toReversed();
+      const hit = messages.flatMap((message) => {
+        const found = match(message.text);
+        return found === null ? [] : [{ message, offset: found.offset }];
+      })[0];
+      const titled = hit === undefined && titles && match(thread.title) !== null;
+      if (hit === undefined && !titled) return [];
+      const shown = hit?.message ?? messages[0];
+      return [
+        {
+          threadId: thread.threadId,
+          projectId: EVAL_PROJECT_ID,
+          title: thread.title,
+          link: formatThreadLink(
+            { environmentId: EVAL_ENVIRONMENT_ID, threadId: ThreadId.make(thread.threadId) },
+            thread.title,
+          ),
+          source: shown?.role ?? "assistant",
+          snippet: buildSearchSnippet(shown?.text ?? "", hit?.offset ?? 0),
+          messageCreatedAt: shown?.createdAt || thread.createdAt || null,
+          hidden: thread.hidden === true,
+        },
+      ];
     })
     .toSorted((left, right) =>
       (right.messageCreatedAt ?? "").localeCompare(left.messageCreatedAt ?? ""),
     );
 };
 
+// The trigram index's match: any case, Latin accents dropped.
+const foldedHolds = (text: string, word: string) => {
+  const fold = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  return fold(text).includes(fold(word));
+};
+
+/**
+ * ThreadSearch.recall over the case's threads, a message each: the candidates its SQL fetches,
+ * under the same caps, then the app's own ranking. Visible messages stand in for the index.
+ */
+const recallPastThreads = (sample: Sample, query: string, limit: number) => {
+  const messages = (sample.testCase.setup.memory?.threads ?? [])
+    .flatMap((thread) =>
+      threadMessages(thread).map((message) => ({
+        threadId: ThreadId.make(thread.threadId),
+        projectId: Contracts.ProjectId.make(EVAL_PROJECT_ID),
+        title: thread.title,
+        source: message.role,
+        text: message.text,
+        messageCreatedAt: message.createdAt,
+        hidden: thread.hidden === true,
+        window: thread.subagent === true ? "lineage" : "archived",
+      })),
+    )
+    .toSorted((left, right) =>
+      (right.messageCreatedAt ?? "").localeCompare(left.messageCreatedAt ?? ""),
+    );
+  const visible = messages.filter((message) => !message.hidden);
+  const { exact, words } = recallWords(query);
+  const frequency =
+    exact || words.length < 2
+      ? null
+      : {
+          messages: Math.min(messages.length, RECALL_LIMITS.frequencyWindow),
+          holding: words.map(
+            (word) => visible.filter((message) => foldedHolds(message.text, word)).length,
+          ),
+        };
+  const { fetched } = recallPlan(query, frequency);
+  // A quoted query's hits are every message holding its words; the ranking keeps those together.
+  const indexed = exact
+    ? visible.filter((message) => words.every((word) => foldedHolds(message.text, word)))
+    : [
+        ...new Set(
+          fetched.flatMap((word) =>
+            visible
+              .filter((message) => foldedHolds(message.text, word))
+              .slice(0, RECALL_LIMITS.messagesPerWord),
+          ),
+        ),
+      ];
+  const hiddenThreads = Map.groupBy(
+    messages.filter((message) => message.hidden),
+    (message) => message.threadId,
+  );
+  // Archived threads and the other hidden ones each keep their newest `hiddenThreads`.
+  const hiddenWindow = (window: string) =>
+    [...hiddenThreads.values()]
+      .filter((thread) => thread[0]?.window === window)
+      .slice(0, RECALL_LIMITS.hiddenThreads);
+  const hidden = [...hiddenWindow("archived"), ...hiddenWindow("lineage")].flatMap((thread) => {
+    const window = thread.slice(0, RECALL_LIMITS.hiddenMessagesPerThread);
+    if (exact) {
+      return window.filter((message) => words.every((word) => foldedHolds(message.text, word)));
+    }
+    // Per word, the newest message holding it.
+    return [
+      ...new Set(
+        fetched.flatMap((word) => {
+          const found = window.find((message) => foldedHolds(message.text, word));
+          return found === undefined ? [] : [found];
+        }),
+      ),
+    ];
+  });
+  return rankRecall({ query, candidates: [...indexed, ...hidden], frequency, limit }).map(
+    (hit) => ({
+      ...hit,
+      link: formatThreadLink(
+        { environmentId: EVAL_ENVIRONMENT_ID, threadId: hit.threadId },
+        hit.title,
+      ),
+    }),
+  );
+};
+
 /** Each note in Onicode's store as `memoryMust` reads it, by name. */
-export const onicodeMemoryTexts = (sample: Sample): Record<string, string> =>
-  Object.fromEntries(
-    [...sample.memory.values()].map((note) => [
-      note.name,
+export const onicodeMemoryTexts = (sample: Sample): Record<string, string> => {
+  const notes = [...sample.memory.values()];
+  const repoNames = new Set(notes.filter((note) => note.scope !== "global").map((n) => n.name));
+  // A global note beside a project note of the same name keeps its own key, so both count.
+  return Object.fromEntries(
+    notes.map((note) => [
+      note.scope === "global" && repoNames.has(note.name) ? `global:${note.name}` : note.name,
       `${note.title}\n${note.description}\n\n${note.body}`,
     ]),
   );
+};
 
 /** Onicode's text without its `oni.memory.*` ops, for the `--memory native` baseline. */
 export const withoutMemoryOps = (text: string) => {
@@ -2271,8 +2390,11 @@ export const withoutMemoryOps = (text: string) => {
   return kept.join("\n");
 };
 
+// The memory tools answer `project` or `global`, never the internal scope id.
+const scopeChoice = (scope: string) => (scope === "global" ? "global" : "project");
+
 const noteFields = ({ scope, name, type, title, description, updatedAt }: MemoryNote) => ({
-  scope,
+  scope: scopeChoice(scope),
   name,
   type,
   title,
@@ -2655,8 +2777,14 @@ export const worldRefusal = (
   switch (name) {
     case "oni_memory_save": {
       const note =
-        typeof input.name === "string" ? input.name : memoryNameFromText(valueText(input.title));
-      return note !== undefined && sample.memory.has(`${memoryScope(sample, input)}/${note}`)
+        typeof input.name === "string"
+          ? bareNoteName(input.name)
+          : memoryNameFromText(valueText(input.title));
+      if (note === undefined)
+        return "This title gives no file name; pass `name` (lowercase letters, digits and dashes).";
+      if (isReservedNoteName(note))
+        return "The name `memory` belongs to the index file; choose another name.";
+      return sample.memory.has(`${memoryScope(sample, input)}/${note}`)
         ? `A note named ${note} exists. Read it, then change it with oni.memory.update, or save under another name.`
         : undefined;
     }
@@ -3130,9 +3258,13 @@ export const oniDefault = (
         (candidate) => candidate.threadId === threadId,
       );
       if (earlier !== undefined) {
-        const items = [{ position: 1, createdBy: "assistant", text: earlier.text }];
+        const items = threadMessages(earlier).map((message, index) => ({
+          position: index + 1,
+          createdBy: message.role,
+          text: message.text,
+        }));
         const thread = { threadId, title: earlier.title, status: "idle" };
-        return { thread, items, nextPosition: 2, hasMore: false };
+        return { thread, items, nextPosition: items.length + 1, hasMore: false };
       }
       const { title, status, items } = DEFAULT_THREAD;
       return { thread: { threadId, title, status }, items, nextPosition: 3, hasMore: false };
@@ -3240,7 +3372,9 @@ export const oniDefault = (
     case "oni_memory_update": {
       const scope = memoryScope(sample, input);
       const named =
-        typeof input.name === "string" ? input.name : memoryNameFromText(valueText(input.title));
+        typeof input.name === "string"
+          ? bareNoteName(input.name)
+          : memoryNameFromText(valueText(input.title));
       const before =
         name === "oni_memory_update" ? memoryNote(sample, input, valueText(named)) : undefined;
       const field = (key: "type" | "title" | "description" | "body") => {
@@ -3258,7 +3392,7 @@ export const oniDefault = (
       };
       sample.memory.set(`${note.scope}/${note.name}`, note);
       return {
-        scope: note.scope,
+        scope: scopeChoice(note.scope),
         name: note.name,
         created: before === undefined,
         revisionId: `rev-${sample.memory.size}`,
@@ -3269,13 +3403,13 @@ export const oniDefault = (
       const note = memoryNote(sample, input, valueText(input.name));
       if (note !== undefined) sample.memory.delete(`${note.scope}/${note.name}`);
       return {
-        scope: note?.scope ?? memoryScope(sample, input),
-        name: valueText(input.name),
+        scope: scopeChoice(note?.scope ?? memoryScope(sample, input)),
+        name: bareNoteName(valueText(input.name)),
         created: false,
       };
     }
     case "oni_memory_read": {
-      const names = Array.isArray(input.names) ? input.names.map(valueText) : [];
+      const names = Array.isArray(input.names) ? input.names.map(valueText).map(bareNoteName) : [];
       const notes = names.flatMap((note) => {
         const found = memoryNote(sample, input, note);
         return found === undefined ? [] : [{ ...noteFields(found), body: found.body }];
@@ -3294,7 +3428,7 @@ export const oniDefault = (
       };
     // MemoryService.agentSearch's ranking, then ThreadSearch.recall, hidden threads included.
     case "oni_memory_search": {
-      const tokens = memorySearchTokens(valueText(input.query));
+      const tokens = noteSearchTokens(valueText(input.query));
       const limit = Math.min(Math.max(typeof input.limit === "number" ? input.limit : 10, 1), 50);
       const repoScope = memoryScope(sample, {});
       const notes = [...sample.memory.values()]
@@ -3306,16 +3440,8 @@ export const oniDefault = (
         .toSorted((left, right) => right.score - left.score || byNewest(left.note, right.note))
         .slice(0, limit)
         .map(({ note }) => noteFields(note));
-      const query = valueText(input.query);
-      const recalled = (text: string) => pastThreads(sample, text, { hidden: true, titles: false });
-      const every = recalled(query).slice(0, limit);
-      const words = relaxedRecallWords(query);
       const threads =
-        input.threads === false
-          ? []
-          : every.length >= limit || words.length < 2
-            ? every
-            : rankRelaxedRecall(every, words.map(recalled), limit);
+        input.threads === false ? [] : recallPastThreads(sample, valueText(input.query), limit);
       return { notes, threads };
     }
     // No question waits on the user in this thread.
@@ -4553,9 +4679,18 @@ const withPage = (
  * A file's contents when the sample ended: `path` is absolute, or relative to the thread cwd. A
  * saved row keeps them under the path `expect` names, which a regrade reads back.
  */
-const fileAt = (run: SampleRun, path: string) =>
+const oneFileAt = (run: SampleRun, path: string) =>
   run.files?.[path.startsWith("/") ? path : NodePath.posix.join(run.cwd ?? "/", path)] ??
   run.files?.[path];
+
+/** `a|b` reads the files that exist of several, joined: a fact may rightly land in either. */
+const fileAt = (run: SampleRun, path: string) => {
+  const found = path.split("|").flatMap((one) => {
+    const contents = oneFileAt(run, one);
+    return contents === undefined ? [] : [contents];
+  });
+  return found.length === 0 ? undefined : found.join("\n");
+};
 
 /**
  * The files `fileMust` and `fileMustNot` read, and the pages page tools showed by path, as the
@@ -4821,6 +4956,8 @@ export const gradeSample = (
       `memoryAtMost /${p}/ <= ${most}`,
       Object.values(notes).filter((text) => test(p, text)).length <= most,
     );
+  for (const p of expect.indexMustNot ?? [])
+    add(`indexMustNot /${p}/`, run.memoryIndex === undefined || !test(p, run.memoryIndex));
   if (expect.maxToolCalls !== undefined) {
     const own = run.calls.filter((call) => call.nested !== true).length;
     add(`maxToolCalls <= ${expect.maxToolCalls}`, own <= expect.maxToolCalls);
@@ -5741,7 +5878,9 @@ const runSample = Effect.fn("evaluateMcpToolUse.runSample")(function* (
     modelCalls,
     cwd: base.environment.cwd,
     files: machine.files(),
-    ...(testCase.setup.memory === undefined ? {} : { memory: onicodeMemoryTexts(sample) }),
+    ...(testCase.setup.memory === undefined
+      ? {}
+      : { memory: onicodeMemoryTexts(sample), memoryIndex: onicodeMemoryIndex(sample) }),
     linked: [...sample.linked],
     ...(sample.devices ? { launchers: [...sample.devices.launchers] } : {}),
     usage,

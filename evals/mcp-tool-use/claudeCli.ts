@@ -39,6 +39,7 @@ import {
   directToolText,
   failedEarly,
   makeSample,
+  onicodeMemoryIndex,
   onicodeMemoryTexts,
   pastedText,
   readsOnlyRealFiles,
@@ -964,6 +965,7 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runClaudeCliInSandbox")(funct
       : {
           memory:
             memoryDir === undefined ? onicodeMemoryTexts(sample) : readNativeMemory(memoryDir),
+          ...(memoryDir === undefined ? { memoryIndex: onicodeMemoryIndex(sample) } : {}),
         }),
     linked: [...sample.linked],
     ...(sample.devices ? { launchers: [...sample.devices.launchers] } : {}),

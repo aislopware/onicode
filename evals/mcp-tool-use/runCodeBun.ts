@@ -19,6 +19,8 @@ import {
   decodeRunCodeInput,
   ExecId,
   ImageRef,
+  type MemorySavedRef,
+  MemoryScopeId,
   type OniError,
   OniErrorCode,
   oniError,
@@ -54,6 +56,8 @@ import { mapStrings, type Sandbox, writeFiles } from "./cliSandbox.ts";
 import { describedImage, describedSize, renderPng } from "./screenRender.ts";
 
 /** What answers a script from the sample's world. Neither fails: a runner failure is a defect. */
+const MEMORY_WRITE_OPS = new Set(["oni.memory.save", "oni.memory.update", "oni.memory.delete"]);
+
 export interface ScriptHost {
   /** One Onicode op (`oni.*`, a surface's, or `mcp.*`), by name, with its decoded arguments. */
   readonly op: (op: string, input: unknown) => Effect.Effect<OpOutcome>;
@@ -683,6 +687,8 @@ export const makeMachine = Effect.fn("evaluateMcpToolUse.makeMachine")(function*
     const fields = Option.getOrUndefined(yield* Effect.option(decodeRunCodeInput(input)));
     const execId = ExecId.make(`exec-eval-${++execs}`);
     const images: Array<RunCodeImage> = [];
+    // CodeModeService adds a "Memory saved:" line for the notes a script wrote.
+    const memory: Array<MemorySavedRef> = [];
     let failure: Cause.Cause<never> | undefined;
     const guarded = <A>(effect: Effect.Effect<A>) =>
       effect.pipe(
@@ -797,6 +803,17 @@ export const makeMachine = Effect.fn("evaluateMcpToolUse.makeMachine")(function*
         return bytesOf(ref).pipe(Effect.map((value) => ({ _tag: "Bytes" as const, value })));
       }
       return guarded(host.op(message.op, mapStrings(message.args, fromMachine))).pipe(
+        Effect.tap((outcome) =>
+          Effect.sync(() => {
+            const saved = "value" in outcome && isRecord(outcome.value) ? outcome.value : undefined;
+            if (MEMORY_WRITE_OPS.has(message.op) && typeof saved?.name === "string") {
+              memory.push({
+                scope: MemoryScopeId.make(saved.scope === "global" ? "global" : "repo:eval"),
+                name: saved.name,
+              });
+            }
+          }),
+        ),
         Effect.tap((outcome) => {
           const value = "value" in outcome && isRecord(outcome.value) ? outcome.value : undefined;
           const first = Array.isArray(value?.images) ? value.images[0] : undefined;
@@ -913,6 +930,7 @@ export const makeMachine = Effect.fn("evaluateMcpToolUse.makeMachine")(function*
       provider: options.provider,
       result,
       images,
+      memory,
     }).pipe(Effect.provideContext(services), Effect.orDie);
     return mapStrings(replyOf(built.callToolResult), fromMachine) as RunCodeReply;
   });

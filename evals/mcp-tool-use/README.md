@@ -456,6 +456,12 @@ With `setup.codeMode` the runner lists what a code-mode thread lists: `run_code`
 
 `cases/memory-hard.ndjson` holds eleven coding tasks where memory decides the outcome, each in a store of about 90 project and global notes plus past threads, dated against the base transcript's 2026-10-24. They cover LongMemEval and MemoryAgentBench abilities: a fact in one note's body, a newer note or the repository overriding an older note, a decision only in past threads (one archived), multi-hop links between notes, a correction that must update the right note, abstention, and notes another provider saved. Checks grade the end state, including memory itself (`memoryMust`, `memoryMustNot`, `memoryAtMost`), and `--memory native` runs the same cases on Claude Code's own memory: the notes as dated auto-memory files, without Onicode's index or `oni.memory.*`, and without the notes other providers saved.
 
+Three cases cannot be won by `--memory native` by construction, because only Onicode has what they need: the two cross-provider cases (the deciding note was saved by a Codex thread) and the archived-thread case (only `oni.memory.search` reaches archived threads). Report the other eight beside the headline when comparing recall quality.
+
+### Memory, scale
+
+`cases/memory-scale.ndjson` (generator outside the repo, seeded) runs memory at real size: about 230 past threads of several messages each, some archived and one a chatty subagent thread, and about 335 notes, so the index is cut. It covers what the small store cannot: an old settled decision against a hundred recent threads sharing its common words, an archived cause behind a subagent thread that repeats the keyword 45 times, a global preference that must survive the cut, a note past the cut found only by search, and a correction to a global note. The eval ranks recall with `ThreadSearch.rankRecall` over the same candidate caps the SQL applies, and `indexMustNot` grades the index the next thread would get.
+
 ## PR tools vs raw CLIs
 
 `cases/pr-tools-vs-cli.ndjson` asks whether Onicode's PR, CI and issue tools pay for the context they add. Each case is a forge task from a real failure in 2026-09/11 Claude and Codex sessions. `--arm raw` removes those tools and the `<pull_request_linking>` instructions, so the agent has only `gh`, `cafe` and the shell. `--arm tools` (the default) is Onicode as shipped. Run both arms on the same model and compare:

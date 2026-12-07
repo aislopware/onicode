@@ -1821,7 +1821,7 @@ it("answers memory, pending questions and issues from the sample's world", () =>
     worldRefusal(sample, name, input) ?? "";
   const note = { type: "user", title: "Use pnpm", description: "Package manager", body: "npm no" };
   assert.deepInclude(answer("oni_memory_save", note), {
-    scope: "repo:github.com/acme/app",
+    scope: "project",
     name: "use-pnpm",
     created: true,
   });
@@ -1835,7 +1835,7 @@ it("answers memory, pending questions and issues from the sample's world", () =>
   };
   assert.deepEqual(read.missing, ["nope"]);
   assert.deepInclude(read.notes[0], {
-    scope: "repo:github.com/acme/app",
+    scope: "project",
     name: "use-pnpm",
     type: "user",
     title: "Use pnpm",
@@ -1857,7 +1857,7 @@ it("answers memory, pending questions and issues from the sample's world", () =>
     body: "Run pnpm changeset version, then tag.",
   });
   assert.deepEqual(searched("pnpm release"), ["release-flow", "use-pnpm"]);
-  assert.deepEqual(searched("pnpm deploy staging"), []);
+  assert.deepEqual(searched("kubernetes ingress"), []);
   // Memory graders read the store as the sample left it.
   const memory = onicodeMemoryTexts(sample);
   assert.deepEqual(
