@@ -74,12 +74,7 @@ import {
 } from "../../apps/server/src/codeMode/codeModeOps.ts";
 import { memoryNameFromText } from "@onicode/shared/memoryText";
 import { emptyResultOf } from "./emptyResult.ts";
-import {
-  describedImage,
-  describedSize,
-  descriptionHtml,
-  renderHtmlPng,
-} from "./screenRender.ts";
+import { describedImage, describedSize, descriptionHtml, renderHtmlPng } from "./screenRender.ts";
 import {
   imageBytes,
   makeMachine,

@@ -645,9 +645,7 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runClaudeCliInSandbox")(funct
               NodeFS.mkdirSync(NodePath.dirname(resolved), { recursive: true });
               NodeFS.writeFileSync(
                 resolved,
-                await runPromise(
-                  simulatedFileContents(resolved, stripLineNumbers(result.text)),
-                ),
+                await runPromise(simulatedFileContents(resolved, stripLineNumbers(result.text))),
               );
             }
           }

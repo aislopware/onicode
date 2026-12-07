@@ -73,10 +73,7 @@ export const mapStrings = (value: unknown, map: (text: string) => string): unkno
 };
 
 /** Writes files given by (already sandboxed) absolute path or a path relative to `cwd`. */
-export const writeFiles = (
-  cwd: string,
-  files: Readonly<Record<string, string | Uint8Array>>,
-) => {
+export const writeFiles = (cwd: string, files: Readonly<Record<string, string | Uint8Array>>) => {
   for (const [path, contents] of Object.entries(files)) {
     if (path.startsWith("~")) continue;
     const target = NodePath.resolve(cwd, path);

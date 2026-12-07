@@ -2021,29 +2021,33 @@ it("reads the tool output from the simulator's JSON reply", () => {
   assert.equal(shellOutput(reply("plain output\n")), "plain output");
 });
 
-it("puts a simulated image on disk as a picture of what it shows, at its described size", async () => {
-  const header = (png: string | Uint8Array) => {
-    assert.instanceOf(png, Uint8Array);
-    const view = new DataView((png as Uint8Array).buffer, (png as Uint8Array).byteOffset);
-    return [view.getUint32(0), view.getUint32(16), view.getUint32(20)];
-  };
-  const contents = (path: string, text: string) =>
-    Effect.runPromise(
-      simulatedFileContents(path, text, (html) =>
-        html === "/tmp/design/index.html" ? "<h1 style='background:#000'>Options</h1>" : undefined,
-      ),
-    );
-  const described = await contents("/home/user/shot.png", "[Image: 1280x900 PNG screenshot]");
-  assert.deepEqual(header(described), [0x89504e47, 1280, 900]);
-  const page = await contents(
-    "/tmp/design/r728.png",
-    "<PNG image, 728x400 of /tmp/design/index.html>",
-  );
-  assert.deepEqual(header(page), [0x89504e47, 728, 400]);
-  if (await Effect.runPromise(chromiumDraws))
-    assert.notDeepEqual(page, await contents("/tmp/design/r728.png", "<PNG image, 728x400>"));
-  assert.equal(await contents("/home/user/a.txt", "hi"), "hi");
-});
+it.effect(
+  "puts a simulated image on disk as a picture of what it shows, at its described size",
+  () =>
+    Effect.gen(function* () {
+      const header = (png: string | Uint8Array) => {
+        assert.instanceOf(png, Uint8Array);
+        const view = new DataView((png as Uint8Array).buffer, (png as Uint8Array).byteOffset);
+        return [view.getUint32(0), view.getUint32(16), view.getUint32(20)];
+      };
+      const contents = (path: string, text: string) =>
+        simulatedFileContents(path, text, (html) =>
+          html === "/tmp/design/index.html"
+            ? "<h1 style='background:#000'>Options</h1>"
+            : undefined,
+        );
+      const described = yield* contents("/home/user/shot.png", "[Image: 1280x900 PNG screenshot]");
+      assert.deepEqual(header(described), [0x89504e47, 1280, 900]);
+      const page = yield* contents(
+        "/tmp/design/r728.png",
+        "<PNG image, 728x400 of /tmp/design/index.html>",
+      );
+      assert.deepEqual(header(page), [0x89504e47, 728, 400]);
+      if (yield* chromiumDraws)
+        assert.notDeepEqual(page, yield* contents("/tmp/design/r728.png", "<PNG image, 728x400>"));
+      assert.equal(yield* contents("/home/user/a.txt", "hi"), "hi");
+    }),
+);
 
 it("stops a sample only once a must-not check has failed", () => {
   const run = (tool: string, text = ""): SampleRun => ({

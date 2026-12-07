@@ -37,7 +37,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-
 import { devBunBinary } from "../../apps/server/src/codeMode/bunBinary.ts";
 import type { CodeModeProvider } from "../../apps/server/src/codeMode/CodeModeContext.ts";
 import * as CodeModeMedia from "../../apps/server/src/codeMode/CodeModeMedia.ts";
