@@ -13,7 +13,6 @@ import {
   TurnItemId,
   type OrchestrationV2ThreadProjection,
 } from "@onicode/contracts";
-import { type M, mFallback } from "gt-i18n";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import * as Cause from "effect/Cause";
@@ -30,8 +29,6 @@ import {
   sendApprovalFeedback,
   approvalPushHooksRows,
   pushHooksApprovalRows,
-  approvalOptions,
-  codeModeApprovalRows,
   codeModeCardNotes,
   codeModeScriptPreview,
   makeThreadRequestsResolvedAnnouncer,
@@ -151,21 +148,7 @@ describe("a push hooks approval", () => {
   };
   const codeMode = {
     script: "const t = await oni.threads.read({ threadId });",
-    manifest: [
-      {
-        op: "oni.threads.read",
-        tool: "oni_thread_read",
-        access: "read" as const,
-        disposition: "allow" as const,
-      },
-      {
-        op: "oni.git.push",
-        tool: "oni_git_push",
-        access: "write" as const,
-        disposition: "ask" as const,
-        cwd: "/work/app",
-      },
-    ],
+    manifest: [],
   };
   const proposal = {
     scope: "environment" as const,
@@ -232,41 +215,7 @@ describe("a push hooks approval", () => {
     expect(other).not.toHaveProperty("instructionsProposal");
   });
 
-  it("names a script card's thread allow in the client's language", () => {
-    const options = [
-      { decision: "accept" as const, label: "Approve" },
-      { decision: "acceptForSession" as const, label: "Allow linear, sentry in this thread" },
-    ];
-    expect(approvalOptions({ options, codeMode })).toBe(options);
-    const resolve = ((message, options) => `[${mFallback(message, options)}]`) as M;
-    expect(
-      approvalOptions(
-        { options, codeMode: { ...codeMode, offerServers: ["linear", "sentry"] } },
-        resolve,
-      ),
-    ).toEqual([
-      { decision: "accept", label: "Approve" },
-      { decision: "acceptForSession", label: "[Allow linear, sentry in this thread]" },
-    ]);
-  });
-
-  it("lists a script's calls with what each does and where", () => {
-    expect(codeModeApprovalRows(codeMode)).toEqual([
-      { op: "oni.threads.read", access: "Reads", asks: false },
-      { op: "oni.git.push", access: "Changes", target: "/work/app", asks: true },
-    ]);
-    const newer = {
-      op: "oni.net.scan",
-      tool: "oni_net_scan",
-      access: "network",
-      disposition: "review",
-    };
-    expect(codeModeApprovalRows({ ...codeMode, manifest: [newer] })).toEqual([
-      { op: "oni.net.scan", access: "network", asks: false },
-    ]);
-  });
-
-  it("notes a script's saved state, packages, untrusted reads and background run", () => {
+  it("notes only a script's background run, whatever else an older server's card carries", () => {
     expect(codeModeCardNotes(codeMode)).toEqual([]);
     expect(
       codeModeCardNotes({
@@ -279,25 +228,9 @@ describe("a push hooks approval", () => {
         },
         packages: [{ name: "yaml", version: "2.9.1", integrity: "sha512-x" }],
         taint: { sources: ["oni.fetch"], sinks: ["oni.git.push"] },
+        offerServers: ["linear"],
       }),
-    ).toEqual([
-      { label: "Saved values", items: ["rows", "cfg"], detail: "from exec-7" },
-      { label: "Saved functions", items: ["parseRow"] },
-      { label: "npm packages", items: ["yaml@2.9.1"] },
-      {
-        label: "Untrusted content",
-        items: [],
-        detail: "Reads oni.fetch, then publishes with oni.git.push.",
-      },
-      { label: "Background", items: [], detail: "Runs for up to 6 hours after this turn." },
-    ]);
-  });
-
-  it("names the exec saved values come from by its place in the thread when the server knows it", () => {
-    const hydrated = { from: ExecId.make("exec-7"), names: ["rows"], declarations: [] };
-    expect(
-      codeModeCardNotes({ ...codeMode, hydrated: { ...hydrated, fromOrdinal: 3 } })[0]?.detail,
-    ).toBe("from #3");
+    ).toEqual([{ label: "Background", detail: "Runs for up to 6 hours after this turn." }]);
   });
 
   it("collapses a script past twenty lines until expanded", () => {

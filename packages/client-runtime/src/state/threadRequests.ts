@@ -363,132 +363,26 @@ export function approvalPushHooksRows(
 
 export const CODE_MODE_APPROVAL_LABEL = msg("Script approval");
 export const CODE_MODE_APPROVAL_QUESTION = msg("Run this script?");
-export const CODE_MODE_MANIFEST_TRUNCATED = msg("More calls are not shown.");
 const CODE_MODE_SCRIPT_COLLAPSED_LINES = 20;
-
-export interface CodeModeApprovalRow {
-  readonly op: string;
-  /** Whether the call reads, changes, or only plans. */
-  readonly access: string;
-  /** The checkout or site the call acts on. */
-  readonly target?: string;
-  /** This call is why the script asks. */
-  readonly asks: boolean;
-}
-
-/** The approval's options, with a script card's thread allow named in the client's language. */
-export function approvalOptions(
-  approval: Pick<ThreadPendingApproval, "options" | "codeMode">,
-  resolve: M = mFallback,
-): ReadonlyArray<ProviderApprovalOption> | undefined {
-  const servers = approval.codeMode?.offerServers;
-  if (approval.options === undefined || servers === undefined) return approval.options;
-  const label = resolve(
-    msg({
-      context: "an approval option; the names are MCP servers a script calls",
-    })`Allow ${{ servers: servers.join(", ") }} in this thread`,
-  );
-  return approval.options.map((option) =>
-    option.decision === "acceptForSession" ? { ...option, label } : option,
-  );
-}
-
-/** The calls a script's manifest names, in the order it lists them. */
-export function codeModeApprovalRows(
-  card: CodeModeCard,
-  resolve: M = mFallback,
-): ReadonlyArray<CodeModeApprovalRow> {
-  const access = new Map<string, string>([
-    ["read", resolve(msg({ context: "what a script's call does" })`Reads`)],
-    ["write", resolve(msg({ context: "what a script's call does" })`Changes`)],
-    ["plan_safe", resolve(msg({ context: "what a script's call does" })`Plans`)],
-  ]);
-  return card.manifest.map((entry) => {
-    const target = entry.cwd ?? entry.origin;
-    return {
-      op: entry.op,
-      // A kind from a newer server shows as it is named.
-      access: access.get(entry.access) ?? entry.access,
-      ...(target === undefined ? {} : { target }),
-      asks: entry.disposition === "ask",
-    };
-  });
-}
 
 export interface CodeModeCardNote {
   readonly label: string;
-  /** Names or packages, shown as code. */
-  readonly items: ReadonlyArray<string>;
-  readonly detail?: string;
+  readonly detail: string;
 }
 
-/** What a script runs with beyond its calls: saved state, packages, untrusted reads, background. */
+/** What a script runs with beyond its code: a background run. */
 export function codeModeCardNotes(
   card: CodeModeCard,
   resolve: M = mFallback,
 ): ReadonlyArray<CodeModeCardNote> {
-  const hydrated = card.hydrated;
-  const from = hydrated?.from;
-  return [
-    ...(hydrated === undefined || hydrated.names.length === 0
-      ? []
-      : [
-          {
-            label: resolve(msg`Saved values`),
-            items: hydrated.names,
-            ...(from === undefined
-              ? {}
-              : {
-                  detail:
-                    hydrated?.fromOrdinal === undefined
-                      ? resolve(
-                          msg({ context: "where saved values come from" })`from ${{ exec: from }}`,
-                        )
-                      : resolve(
-                          msg({
-                            context: "where saved values come from: the nth script of the thread",
-                          })`from #${{ ordinal: hydrated.fromOrdinal }}`,
-                        ),
-                }),
-          },
-        ]),
-    ...(hydrated === undefined || hydrated.declarations.length === 0
-      ? []
-      : [
-          {
-            label: resolve(msg`Saved functions`),
-            items: hydrated.declarations.map((declaration) => declaration.name),
-          },
-        ]),
-    ...(card.packages === undefined || card.packages.length === 0
-      ? []
-      : [
-          {
-            label: resolve(msg`npm packages`),
-            items: card.packages.map((entry) => `${entry.name}@${entry.version}`),
-          },
-        ]),
-    ...(card.taint === undefined
-      ? []
-      : [
-          {
-            label: resolve(msg`Untrusted content`),
-            items: [],
-            detail: resolve(
-              msg`Reads ${{ sources: card.taint.sources.join(", ") }}, then publishes with ${{ sinks: card.taint.sinks.join(", ") }}.`,
-            ),
-          },
-        ]),
-    ...(card.background === true
-      ? [
-          {
-            label: resolve(msg({ context: "a script that outlives the turn" })`Background`),
-            items: [],
-            detail: resolve(msg`Runs for up to 6 hours after this turn.`),
-          },
-        ]
-      : []),
-  ];
+  return card.background === true
+    ? [
+        {
+          label: resolve(msg({ context: "a script that outlives the turn" })`Background`),
+          detail: resolve(msg`Runs for up to 6 hours after this turn.`),
+        },
+      ]
+    : [];
 }
 
 /** A long script's first lines, and how many more it has, until the user expands it. */
