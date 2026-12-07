@@ -11,6 +11,7 @@ import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 import * as NodeZlib from "node:zlib";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -35,6 +36,8 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+
+import { chromium } from "playwright-core";
 
 import { devBunBinary } from "../../apps/server/src/codeMode/bunBinary.ts";
 import type { CodeModeProvider } from "../../apps/server/src/codeMode/CodeModeContext.ts";
@@ -310,10 +313,10 @@ const pngChunk = (type: string, data: Uint8Array) => {
 const imageBytes = (ref: {
   readonly mimeType: string;
   readonly bytes: number;
-  readonly width: number;
-  readonly height: number;
+  readonly width?: number;
+  readonly height?: number;
 }) => {
-  if (ref.mimeType === "image/png" && ref.width > 0 && ref.height > 0) {
+  if (ref.mimeType === "image/png" && ref.width && ref.height) {
     const header = Buffer.alloc(13);
     header.writeUInt32BE(ref.width, 0);
     header.writeUInt32BE(ref.height, 4);
@@ -337,6 +340,34 @@ const imageBytes = (ref: {
   bytes.set(SIGNATURES[ref.mimeType] ?? []);
   return bytes;
 };
+
+/**
+ * A script's HTML preview drawn by headless Chromium, so the PNG it saves shows the page: agents
+ * open what they save, and a blank capture reads as a broken preview tool.
+ */
+const renderPreview = (args: unknown, cwd: string) =>
+  Effect.tryPromise({
+    try: async () => {
+      const source = isRecord(args) ? args : {};
+      const path = typeof source.path === "string" ? NodePath.resolve(cwd, source.path) : undefined;
+      const html = typeof source.html === "string" ? source.html : undefined;
+      if (path === undefined && html === undefined) return undefined;
+      const browser = await chromium.launch();
+      try {
+        const page = await browser.newPage({
+          viewport: { width: typeof source.width === "number" ? source.width : 728, height: 560 },
+          colorScheme: source.appearance === "dark" ? "dark" : "light",
+        });
+        if (path === undefined) await page.setContent(html ?? "");
+        else await page.goto(NodeURL.pathToFileURL(path).href);
+        return new Uint8Array(await page.screenshot({ fullPage: true }));
+      } finally {
+        await browser.close();
+      }
+    },
+    // No Chromium here: the capture stays blank.
+    catch: () => "no_browser" as const,
+  }).pipe(Effect.orElseSucceed(() => undefined));
 
 /** A shell word, quoted only when it needs to be. */
 const shellQuote = (word: string) =>
@@ -712,15 +743,39 @@ export const makeMachine = Effect.fn("evaluateMcpToolUse.makeMachine")(function*
             }),
           );
         }
-        return Effect.succeed({ _tag: "Bytes", value: imageBytes(ref) });
+        return Effect.succeed({ _tag: "Bytes", value: sourceBytes.get(ref.id) ?? imageBytes(ref) });
       }
       return guarded(host.op(message.op, mapStrings(message.args, fromMachine))).pipe(
         Effect.flatMap((outcome) => {
           if ("value" in outcome) {
-            return Effect.succeed({
-              _tag: "Json" as const,
-              value: mapStrings(outcome.value, toMachine),
-            });
+            const value = mapStrings(outcome.value, toMachine);
+            const record = isRecord(value) ? value : undefined;
+            const image = isRecord(record?.image) ? record.image : undefined;
+            if (
+              message.op !== "oni.html.preview" ||
+              record === undefined ||
+              typeof image?.id !== "string"
+            ) {
+              return Effect.succeed({ _tag: "Json" as const, value });
+            }
+            const id = image.id;
+            return renderPreview(message.args, cwd).pipe(
+              Effect.map((png) => {
+                if (png === undefined) return { _tag: "Json" as const, value };
+                sourceBytes.set(id, png);
+                const view = new DataView(png.buffer, png.byteOffset);
+                const size = { width: view.getUint32(16), height: view.getUint32(20) };
+                return {
+                  _tag: "Json" as const,
+                  value: {
+                    ...record,
+                    capturedHeight: size.height,
+                    screenshot: { mimeType: "image/png", ...size },
+                    image: { ...image, ...size, bytes: png.byteLength },
+                  },
+                };
+              }),
+            );
           }
           const { error } = outcome;
           return Effect.fail(

@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient } from "effect/http";
 import { Tool } from "effect/ai";
+import { chromium } from "playwright-core";
 import { assert, expect, it } from "@effect/vitest";
 import {
   ComposerContextId,
@@ -550,13 +551,22 @@ it.live("records the Onicode tools an unmocked run_code script calls", () =>
     assert.isFalse(malformed.envelope?.ok);
     assert.match(malformed.text, /OniError invalid_arguments \(decode_failed\)/);
     assert.isEmpty(malformed.calls);
-    // As in Onicode, an HTML preview hands the script its capture as an ImageRef it can save.
+    // As in Onicode, an HTML preview hands the script its capture as an ImageRef it can save,
+    // drawn from the page where Chromium is installed (CI's packages job has none).
     const preview = yield* runScript(sample, {
-      code: `const { image } = await oni.html.preview({ html: "<p>Shipped</p>" });
+      code: `const { image } = await oni.html.preview({ html: '<body style="margin:0"><div style="height:900px">Shipped</div></body>' });
 await Bun.write("card.png", await oni.images.bytes(image));
-return [image.width, (await Bun.file("card.png").bytes())[1]];`,
+const png = await Bun.file("card.png").bytes();
+return [image.width, image.height, new DataView(png.buffer).getUint32(20)];`,
     });
-    assert.deepEqual(JSON.parse(returned(preview.envelope) ?? ""), [728, 0x50]);
+    const drawn = yield* Effect.promise(() =>
+      chromium.launch().then(
+        (browser) => browser.close().then(() => true),
+        () => false,
+      ),
+    );
+    const height = drawn ? 900 : 560;
+    assert.deepEqual(JSON.parse(returned(preview.envelope) ?? ""), [728, height, height]);
     assert.deepEqual(
       preview.calls.map((call) => call.tool),
       ["html_preview"],
