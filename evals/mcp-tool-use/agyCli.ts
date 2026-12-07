@@ -27,6 +27,7 @@ import {
   type Usage,
   answerToolCall,
   codeModeIndex,
+  directToolText,
   failedEarly,
   gitStatus,
   makeSample,
@@ -481,7 +482,7 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runAgyInSandbox")(function* (
     await peer.request("authenticate", { methodId: "oauth-personal" });
     const append = codeMode
       ? antigravityCodeModeSystemPrompt(codeModeIndex(toSandbox))
-      : CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS;
+      : directToolText(CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS);
     const session = await peer.request("session/new", {
       cwd,
       mcpServers: [],
@@ -521,7 +522,7 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runAgyInSandbox")(function* (
     ]
       .filter(Boolean)
       .join("\n\n");
-    const prompt = oniAcpPromptWithInstructions({
+    const withInstructions = oniAcpPromptWithInstructions({
       prompt: toSandbox(text),
       state: {
         interactionMode: "default",
@@ -529,6 +530,7 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runAgyInSandbox")(function* (
         hasDeviceTools: world?.deviceAgentAccess !== false,
       },
     });
+    const prompt = codeMode ? withInstructions : directToolText(withInstructions);
     const result = await peer.request("session/prompt", {
       sessionId,
       prompt: [{ type: "text", text: prompt }],

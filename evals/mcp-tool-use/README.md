@@ -394,7 +394,7 @@ After the change, the first reference to a file is an absolute link. The remaini
 
 ## Code mode cases
 
-`cases/code-mode.ndjson` checks how agents use `run_code`. Code mode is always on in Onicode, so `--code-mode always` (the default) sets `setup.codeMode` on every case; `--code-mode cases` keeps each case's own setting, and Claude and agy then run only the code-mode cases, as they have no direct-tool view. The runner lists `run_code` with the index Onicode builds from this checkout and answers a Read of the typings it names with the real `.d.ts` files. A shell command that names their folder runs for real on the machine, so it reads the real files, and a file that does not exist there is missing, not made up.
+`cases/code-mode.ndjson` checks how agents use `run_code`. Code mode is always on in Onicode, so `--code-mode always` (the default) sets `setup.codeMode` on every case; `--code-mode cases` keeps each case's own setting, and Claude and agy then run only the code-mode cases, as they have no direct-tool view. `--code-mode off` gives every case Onicode's tools directly, with no `run_code`: a baseline, not how Onicode runs, for comparing code mode's outcomes and cost on the same cases. The runner lists `run_code` with the index Onicode builds from this checkout and answers a Read of the typings it names with the real `.d.ts` files. A shell command that names their folder runs for real on the machine, so it reads the real files, and a file that does not exist there is missing, not made up.
 
 ### How a script runs
 

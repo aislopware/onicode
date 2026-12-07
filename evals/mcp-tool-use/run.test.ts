@@ -21,6 +21,7 @@ import { projectComposerContextForProvider } from "@onicode/shared/composerConte
 import {
   answerToolCall,
   buildBase,
+  directToolText,
   buildMessages,
   failedEarly,
   executeCodex,
@@ -1160,8 +1161,13 @@ it("rebuilds the template from this checkout and sends a child Onicode's task pr
   const system = base.system.map((block) => String(block.text));
   assert.deepEqual(system.slice(0, 2), [
     "You are Claude Code.",
-    `Main prompt.\n - Primary working directory: /home/user/app\n\n${oniSystemAppend("claude-sonnet-5-5")}`,
+    `Main prompt.\n - Primary working directory: /home/user/app\n\n${directToolText(oniSystemAppend("claude-sonnet-5-5"))}`,
   ]);
+  // Without code mode (the `--code-mode off` baseline) the same text names direct tools, not ops.
+  const direct = directToolText(oniSystemAppend("claude-sonnet-5-5"));
+  assert.notMatch(direct, /`oni\.|run_code|`browser\.\*`/);
+  assert.include(direct, "otherwise `delegate_task`");
+  assert.include(direct, "with `link_pull_request` as your next call");
   // Every Claude thread runs in code mode: Onicode work goes through run_code's index.
   assert.include(
     oniSystemAppend("claude-sonnet-5-5"),

@@ -934,10 +934,14 @@ export const buildBase = (
   const { model } = options;
   const append = options.nativeSubagent
     ? ""
-    : forArm(
-        oniSystemAppend(model, options.deviceAccess, options.browserAccess, options.codeMode),
-        options.arm,
-      );
+    : options.codeMode === true
+      ? forArm(
+          oniSystemAppend(model, options.deviceAccess, options.browserAccess, true),
+          options.arm,
+        )
+      : directToolText(
+          forArm(oniSystemAppend(model, options.deviceAccess, options.browserAccess), options.arm),
+        );
   const modelLine = `You are powered by the model named ${MODELS[model]}. The exact model ID is ${model}.`;
   const joined = systemTexts.join("\n");
   // The capture's home directory names its user. Cases use `/home/user` paths instead.
@@ -3789,6 +3793,28 @@ const callModel = (apiKey: string, body: unknown, proxy?: Config["proxy"]) =>
 /** A tool call as graded. Claude Code runs an `Agent` in the background unless told otherwise. */
 const OP_ROWS = new Map(CODE_MODE_OP_ROWS.map((row) => [row.op, row]));
 const CATALOGUED = new Map(CODE_MODE_OP_CATALOGUE.map((op) => [op.op, op]));
+
+/**
+ * Onicode's text, which names code-mode ops, with each op named by its direct tool instead: the
+ * `--code-mode off` baseline gets the same guidance, only the calling convention differs.
+ */
+export const directToolText = (text: string) =>
+  [
+    [
+      "Onicode work calls `oni.*` ops in a `run_code` script, as its index lists them; names without `oni.` here are direct tools.",
+      "Onicode work uses Onicode's MCP tools.",
+    ],
+    ["`oni.pullRequests.*`", "the `pull_request_*` tools"],
+    ["`oni.ci.*`", "the `ci_*` tools"],
+    ["`device.*`", "the `device_*` tools"],
+    ["`browser.*` is your own tab", "The browser tools (`act`, `see`, `vision`) are your own tab"],
+    ["`createMany`", "`create_threads`"],
+  ]
+    .reduce((out, [from, to]) => out.replaceAll(from ?? "", to ?? ""), text)
+    .replace(/`(oni(?:\.[A-Za-z]+)+)`/g, (whole, op: string) => {
+      const tool = CATALOGUED.get(op)?.tool;
+      return tool === undefined ? whole : `\`${tool}\``;
+    });
 const OP_INPUT_DECODERS = new Map(
   CODE_MODE_OP_CATALOGUE.map((op) => [
     op.op,
@@ -4446,7 +4472,7 @@ const Flags = Schema.Struct({
   "user-instructions": Schema.Literals(["keep", "drop"]),
   arm: Schema.Literals(ARMS),
   runner: Schema.Literals(RUNNERS),
-  "code-mode": Schema.Literals(["always", "cases"]),
+  "code-mode": Schema.Literals(["always", "cases", "off"]),
   "dry-run": Schema.Boolean,
   "stop-on-regression": Schema.Boolean,
   "full-runs": Schema.Boolean,
@@ -4492,7 +4518,8 @@ const main = Effect.gen(function* () {
       arm: { ...string, default: "tools" },
       // `claude-cli` and `agy` run the logged-in CLIs instead of the Messages API.
       runner: { ...string, default: "api" },
-      // Onicode runs every provider in code mode; `cases` keeps each case's own `codeMode`.
+      // Onicode runs every provider in code mode; `cases` keeps each case's own `codeMode`, and
+      // `off` gives every case Onicode's tools directly, as a baseline to compare code mode with.
       "code-mode": { ...string, default: "always" },
       "dry-run": { type: "boolean", default: false },
       "stop-on-regression": { type: "boolean", default: false },
@@ -4553,8 +4580,8 @@ const main = Effect.gen(function* () {
     ({ id, setup }) =>
       (wanted === undefined || wanted.includes(id)) &&
       (setup.harness === undefined || harnesses.includes(setup.harness)) &&
-      // Claude and agy threads have no direct-tool view; only Codex grades one.
-      (codex || flags["code-mode"] === "always" || setup.codeMode === true),
+      // Claude and agy threads have no direct-tool view; only Codex grades one, or `off` asks for it.
+      (codex || flags["code-mode"] !== "cases" || setup.codeMode === true),
   );
   if (selectedCases.length === 0) return yield* Effect.die(new Error("No case matches --case."));
   // The raw arm has no PR or issue tools, so a case whose prior turns call one cannot be replayed.
@@ -4593,6 +4620,7 @@ const main = Effect.gen(function* () {
           ...testCase.setup,
           priorTurns,
           ...(!codex && flags["code-mode"] === "always" ? { codeMode: true } : {}),
+          ...(flags["code-mode"] === "off" ? { codeMode: false } : {}),
         },
       };
     }),

@@ -28,15 +28,16 @@ import {
   type EvalConfig as Config,
   type McpToolUseCase,
   type Usage,
+  SHELL_REPLY_SCHEMA,
   answerToolCall,
   buildMessages,
   claudeQueryOptions,
+  directToolText,
   failedEarly,
   makeSample,
   pastedText,
   readsOnlyRealFiles,
   recordedCall,
-  SHELL_REPLY_SCHEMA,
   settle,
   stubTools,
   takeScriptCalls,
@@ -584,7 +585,9 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runClaudeCliInSandbox")(funct
     Array.isArray(systemPrompt) ||
     systemPrompt.type !== "preset"
       ? undefined
-      : systemPrompt.append;
+      : testCase.setup.codeMode === true || systemPrompt.append === undefined
+        ? systemPrompt.append
+        : directToolText(systemPrompt.append);
   const hooks = launch.hooks ?? {};
   const deadline = sampleDeadline();
   let finish: () => void = () => undefined;
