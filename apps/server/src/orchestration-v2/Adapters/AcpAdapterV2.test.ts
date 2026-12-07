@@ -31,6 +31,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
+  ProviderThreadId,
   RunId,
   ThreadId,
   type OrchestrationV2ProviderThread,
@@ -16202,6 +16203,184 @@ describe("AcpAdapterV2", () => {
         assert.isAbove(runtimeCount, 1);
         assert.match(postRestartTurn.prompt, tag("Updated Jira issue PROJ-43"));
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.live("restores ACP delivery after a restart and drops it after any compaction", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const selfInvocation = yield* resolveSelfInvocation();
+      const mockAgentPath = yield* bundledMockAgentPath;
+      type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+      let sessionUpdateHandler: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+      let duringNextPrompt: Effect.Effect<void, EffectAcpErrors.AcpError> = Effect.void;
+      let restartBeforeNextTurn = false;
+      let launches = 0;
+      const prompts: Array<string> = [];
+      const instanceId = ProviderInstanceId.make("acp-test-delivery-record");
+      const threadId = ThreadId.make("thread-acp-delivery-record");
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      // Each launch is a new adapter, as after an Onicode restart; only the persisted thread stays.
+      const launch = Effect.fnUntraced(function* (initialNativeThreadId?: string) {
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          selfInvocation,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            shouldRestartRuntimeBeforeTurn: () =>
+              Effect.sync(() => {
+                const restart = restartBeforeNextTurn;
+                restartBeforeNextTurn = false;
+                return restart;
+              }),
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner,
+              mockAgentPath,
+              wrapRuntime: (runtime) => ({
+                ...runtime,
+                handleSessionUpdate: (handler) =>
+                  Effect.sync(() => {
+                    sessionUpdateHandler = handler;
+                  }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+                prompt: (payload, promptOptions) =>
+                  Effect.gen(function* () {
+                    prompts.push(
+                      payload.prompt
+                        .flatMap((block) => (block.type === "text" ? [block.text] : []))
+                        .join("\n"),
+                    );
+                    if (promptOptions?.dispatched) {
+                      yield* Deferred.succeed(promptOptions.dispatched, undefined);
+                    }
+                    const during = duringNextPrompt;
+                    duringNextPrompt = Effect.void;
+                    yield* during;
+                    return { stopReason: "end_turn" as const };
+                  }),
+              }),
+            }),
+          },
+        });
+        return yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make(
+            `provider-session-acp-delivery-record-${++launches}`,
+          ),
+          modelSelection,
+          runtimePolicy,
+          ...(initialNativeThreadId === undefined ? {} : { initialNativeThreadId }),
+        });
+      });
+      type Runtime = Effect.Success<ReturnType<typeof launch>>;
+      const first = yield* launch();
+      const persisted = {
+        thread: yield* first.ensureThread({ threadId, modelSelection, runtimePolicy }),
+      };
+      const providerThreadId = persisted.thread.id;
+      const sessionId = persisted.thread.nativeThreadRef?.nativeId;
+      if (sessionId == null) return assert.fail("expected native session id");
+      let ordinal = 0;
+      const noteSetAt = "2026-11-23T14:02:17.000Z";
+      // What the prompt carried; the persisted thread follows provider_thread.updated.
+      const runTurn = Effect.fnUntraced(function* (
+        runtime: Runtime,
+        note: string,
+        providerThread = persisted.thread,
+      ) {
+        ordinal += 1;
+        yield* runtime.startTurn({
+          ...makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal,
+            messageText: `Turn ${ordinal}`,
+          }),
+          appContext: [{ key: "mcp_app_item-1", text: note, updatedAt: noteSetAt }],
+        });
+        const events = yield* runtime.events.pipe(
+          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.runCollect,
+        );
+        for (const event of events) {
+          if (
+            event.type === "provider_thread.updated" &&
+            event.providerThread.id === providerThreadId
+          ) {
+            persisted.thread = event.providerThread;
+          }
+        }
+        const prompt = prompts.at(-1) ?? "";
+        return {
+          note: /<external_mcp_app_item-1 [^>]*>([^<]*)</.exec(prompt)?.[1] ?? null,
+          instructions: prompt.includes("<oni_code_instructions>"),
+          runtime: prompt.includes("<runtime_info>"),
+        };
+      });
+      const restart = Effect.fnUntraced(function* () {
+        const runtime = yield* launch(sessionId);
+        persisted.thread = yield* runtime.resumeThread({
+          providerThread: persisted.thread,
+          modelSelection,
+          runtimePolicy,
+        });
+        return runtime;
+      });
+      const compaction = (compactionId: string) =>
+        Effect.suspend(() => {
+          assert.isDefined(sessionUpdateHandler);
+          return sessionUpdateHandler({
+            sessionId,
+            update: { sessionUpdate: "compaction_update", compactionId, status: "completed" },
+          });
+        });
+      const everything = (note: string) => ({ note, instructions: true, runtime: true });
+
+      assert.deepEqual(yield* runTurn(first, "PROJ-42 created"), everything("PROJ-42 created"));
+
+      // The reloaded session already holds what its record lists; only a changed note goes again.
+      const restarted = yield* restart();
+      assert.deepEqual(yield* runTurn(restarted, "PROJ-42 created"), {
+        note: null,
+        instructions: false,
+        runtime: false,
+      });
+      assert.deepEqual(yield* runTurn(restarted, "PROJ-43 updated"), {
+        note: "PROJ-43 updated",
+        instructions: false,
+        runtime: false,
+      });
+
+      // A compaction while another session's turn runs clears the persisted record.
+      duringNextPrompt = compaction("compact-while-another-session-runs");
+      yield* runTurn(restarted, "PROJ-43 updated", {
+        ...persisted.thread,
+        id: ProviderThreadId.make("provider-thread-acp-delivery-record-other"),
+        nativeThreadRef: {
+          driver: ACP_TEST_DRIVER,
+          nativeId: "other-session",
+          strength: "strong",
+        },
+        nativeMetadata: null,
+      });
+      assert.deepEqual(
+        yield* runTurn(yield* restart(), "PROJ-43 updated"),
+        everything("PROJ-43 updated"),
+      );
+
+      // A compaction before the session's first turn here outlives a runtime restart.
+      const idle = yield* restart();
+      yield* compaction("compact-before-any-turn");
+      restartBeforeNextTurn = true;
+      assert.deepEqual(yield* runTurn(idle, "PROJ-43 updated"), everything("PROJ-43 updated"));
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.live("sends an image to an agent without image prompts as a file path", () =>

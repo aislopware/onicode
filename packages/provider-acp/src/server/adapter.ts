@@ -239,8 +239,9 @@ function renderAcpAppContext(
 const acpDeliveryDigest = (text: string) =>
   NodeCrypto.createHash("sha256").update(text).digest("base64url");
 
+// The rendered text, not just the state: a new Onicode version's instructions must go again.
 const acpInstructionStateDigest = (state: OniAcpInstructionState) =>
-  acpDeliveryDigest(`${state.interactionMode}\n${state.hasOniMcp}\n${state.hasDeviceTools}`);
+  acpDeliveryDigest(oniAcpPromptWithInstructions({ prompt: "", state }));
 
 function mergeAcpAppContext(
   base: ReadonlyMap<string, string> | undefined,
@@ -3326,6 +3327,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const compactionMarkers = yield* Ref.make(new Map<string, symbol>());
         // ACP may patch a completed compaction again; each compaction id marks its session once.
         const completedCompactionIds = yield* Ref.make(new Set<string>());
+        // Sessions compacted since their saved delivery record. Unlike compactionMarkers, runtime
+        // restarts keep it, so a record the compaction outdated is never seeded again.
+        const compactedSinceRecord = yield* Ref.make(new Set<string>());
         // The next prompt in a compacted session resends Onicode's instructions and runtime notes.
         // Only root sessions get prompts, so a marker on a child session is never read.
         const markSessionCompacted = Effect.fn("AcpAdapterV2.markSessionCompacted")(function* (
@@ -3344,6 +3348,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           yield* Ref.update(compactionMarkers, (current) =>
             new Map(current).set(sessionId, Symbol()),
           );
+          yield* Ref.update(compactedSinceRecord, (current) => new Set(current).add(sessionId));
           yield* Ref.update(deliveredAppContext, (current) => {
             if (!current.has(sessionId)) return current;
             const updated = new Map(current);
@@ -3363,7 +3368,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               new Map(current).set(sessionId, rest),
             );
             if (currentTurn?.nativeThreadId === sessionId) currentTurn.nativeMetadata = rest;
-            else if (currentTurn === null) yield* publishProviderThreadState(sessionId, null);
+            else yield* publishProviderThreadState(sessionId, null);
           }
         });
         // The history the session holds from Onicode, kept in its metadata at the end of a turn
@@ -3384,6 +3389,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           ) {
             return metadata === null || _previous === undefined ? metadata : rest;
           }
+          yield* Ref.update(compactedSinceRecord, (current) => {
+            if (!current.has(sessionId)) return current;
+            const updated = new Set(current);
+            updated.delete(sessionId);
+            return updated;
+          });
           return {
             ...rest,
             acpDelivered: {
@@ -3410,7 +3421,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const { sessionId, record } = input;
           if (
             record?.sessionId !== sessionId ||
-            (yield* Ref.get(compactionMarkers)).has(sessionId) ||
+            (yield* Ref.get(compactedSinceRecord)).has(sessionId) ||
             (yield* Ref.get(deliveredAppContext)).has(sessionId) ||
             (yield* Ref.get(promptInstructionStates)).has(sessionId) ||
             (yield* Ref.get(promptRuntimeInstructions)).has(sessionId)

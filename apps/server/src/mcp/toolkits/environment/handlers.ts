@@ -421,7 +421,9 @@ const instructionsFailure = (error: InstructionsError) =>
         ? "not_found"
         : error.reason === "conflict"
           ? "conflict"
-          : "orchestration_error",
+          : error.reason === "too_large"
+            ? "invalid_request"
+            : "orchestration_error",
     message: error.message,
   });
 

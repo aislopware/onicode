@@ -151,7 +151,8 @@ const SITES: Readonly<Record<string, ReadonlyArray<readonly [string, SiteCode]>>
     ["${inspection.name} is already installed as ${inspec", "conflict"],
     ['code: error.changed === true ? "conflict" : "orchestration_error"', "orchestration_error"],
     [': error.reason === "conflict" ? "conflict"', "conflict"],
-    ['? "conflict" : "orchestration_error", message: error.message,', "conflict"],
+    ['? "conflict" : error.reason === "too_large"', "conflict"],
+    ['? "invalid_request" : "orchestration_error", message: error.message,', "invalid_request"],
     [': "orchestration_error", message: error.message, });', "orchestration_error"],
   ],
   "toolkits/environment/tools.ts": [
