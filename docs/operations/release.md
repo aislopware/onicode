@@ -175,7 +175,8 @@ The workflow passes the planned fingerprint to the native build as
 `EXPO_UPDATES_FINGERPRINT_OVERRIDE`, as EAS Build does. A build made by hand lets expo-updates
 compute it again during the native build; pass the same variable if the two must agree.
 
-macOS and iOS build on hosted `macos-26` runners. `release.yml` runs
+macOS and iOS build on a maintainer's MacBook while it reports in, and on hosted `macos-26`
+runners otherwise ([CI runners](../../infra/ci-runners/README.md)). `release.yml` runs
 `apps/mobile/modules/*/tests/run-ios.sh` before building an iOS release.
 
 Locally, from `apps/mobile`, whose `eas.json` holds the profiles:

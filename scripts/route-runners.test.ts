@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { HOSTED, OFFICE, overrideFor, plan } from "../.github/scripts/route-runners.cjs";
+import {
+  HOSTED,
+  MAC,
+  MAC_HOSTED,
+  OFFICE,
+  macRunsOn,
+  overrideFor,
+  plan,
+} from "../.github/scripts/route-runners.cjs";
 
 const repository = "aislopware/onicode";
 const pullRequest = (head: string | null, labels: ReadonlyArray<string> = []) => ({
@@ -42,6 +50,29 @@ describe("route-runners", () => {
     ["a push to main", "push", {}, undefined],
   ] as const)("routes %s", (_, eventName, event, expected) => {
     expect(overrideFor({ repository, eventName, event })).toBe(expected);
+  });
+
+  it.each([
+    ["a heartbeat a minute old", {}, MAC],
+    ["a heartbeat four minutes old", { heartbeat: "760" }, MAC_HOSTED],
+    ["no heartbeat", { heartbeat: undefined }, MAC_HOSTED],
+    ["a heartbeat that is not a number", { heartbeat: "soon" }, MAC_HOSTED],
+    ["a branch other than main", { ref: "refs/heads/fix" }, MAC_HOSTED],
+    ["a pull request", { eventName: "pull_request" }, MAC_HOSTED],
+    ["a push, which the agent does not watch for", { eventName: "push" }, MAC_HOSTED],
+    ["another repository", { repository: "someone/onicode" }, MAC_HOSTED],
+    ["a scheduled run", { eventName: "schedule" }, MAC],
+  ] as const)("sends Mac jobs with %s to %j", (_, change, expected) => {
+    expect(
+      macRunsOn({
+        repository,
+        ref: "refs/heads/main",
+        eventName: "workflow_dispatch",
+        heartbeat: "940",
+        now: 1000,
+        ...change,
+      }),
+    ).toEqual(expected);
   });
 
   it("keeps another repository off office-1", () => {

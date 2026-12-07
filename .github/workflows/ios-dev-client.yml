@@ -29,6 +29,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       hit: ${{ steps.cache.outputs.cache-hit }}
+      runners: ${{ steps.route.outputs.runners }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -57,11 +58,17 @@ jobs:
           key: ios-dev-client-${{ steps.fingerprint.outputs.fingerprint }}
           lookup-only: true
 
+      - name: Route the Mac job
+        id: route
+        env:
+          MAC_RUNNER_HEARTBEAT: ${{ vars.MAC_RUNNER_HEARTBEAT }}
+        run: node .github/scripts/route-runners.cjs --mac build
+
   build:
     name: Build the iOS dev client
     needs: lookup
     if: needs.lookup.outputs.hit != 'true'
-    runs-on: macos-26
+    runs-on: ${{ fromJSON(needs.lookup.outputs.runners).build }}
     timeout-minutes: 60
     env:
       # The shared client cache needs a login this job does not have; actions/cache stands in.
@@ -78,7 +85,9 @@ jobs:
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
 
+      # The MacBook keeps the client, CocoaPods and Metro's cache on its own cache disk.
       - name: Restore the dev client
+        if: runner.environment == 'github-hosted'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/onicode/native-clients/artifacts/ios
@@ -86,6 +95,7 @@ jobs:
           restore-keys: ios-dev-client-
 
       - name: Cache CocoaPods
+        if: runner.environment == 'github-hosted'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/Library/Caches/CocoaPods

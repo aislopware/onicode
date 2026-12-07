@@ -59,10 +59,28 @@ env:
   SENTRY_ORG: ${{ vars.SENTRY_ORG }}
 
 jobs:
+  # The MacBook takes the macOS and iOS builds while its agent reports in; hosted macOS otherwise.
+  route:
+    name: Route the Mac jobs
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      runners: ${{ steps.route.outputs.runners }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: /.github/scripts/route-runners.cjs
+          sparse-checkout-cone-mode: false
+      - id: route
+        env:
+          MAC_RUNNER_HEARTBEAT: ${{ vars.MAC_RUNNER_HEARTBEAT }}
+        run: node .github/scripts/route-runners.cjs --mac macos ios
+
   macos:
     name: Build macOS
+    needs: route
     if: github.ref == 'refs/heads/main' && inputs.desktop
-    runs-on: macos-26
+    runs-on: ${{ fromJSON(needs.route.outputs.runners).macos }}
     timeout-minutes: 90
     env:
       # The desktop build needs every workspace package but the mobile app, whose React Native
@@ -148,8 +166,9 @@ jobs:
 
   mobile:
     name: Ship ${{ matrix.platform }}
+    needs: route
     if: github.ref == 'refs/heads/main' && inputs.mobile != 'none'
-    runs-on: ${{ matrix.platform == 'android' && 'ubuntu-26.04' || 'macos-26' }}
+    runs-on: ${{ matrix.platform == 'android' && 'ubuntu-26.04' || fromJSON(needs.route.outputs.runners).ios }}
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -177,7 +196,8 @@ jobs:
       # every run, so compiler arguments repeat and ccache hits. React Native's iOS ccache wrapper
       # swaps in its own config file, so the cache directory and size go in the environment. It
       # also execs $CCACHE_BINARY, a build setting Xcode never exports to the compiler, so without
-      # it here clang runs uncached. ccache-action saves the directory.
+      # it here clang runs uncached. Hosted runners save the directory with ccache-action; the
+      # MacBook's runner sets CCACHE_DIR on its own cache disk.
       - name: Pin the staging base and ccache
         run: |
           {
@@ -185,9 +205,11 @@ jobs:
             echo "BETTER_UPDATE_BUILD_DIR=$RUNNER_TEMP/bu-build"
             echo "CCACHE_BASEDIR=$RUNNER_TEMP"
             echo "CCACHE_BINARY=ccache"
-            echo "CCACHE_DIR=$GITHUB_WORKSPACE/.ccache"
-            echo "CCACHE_MAXSIZE=5G"
           } >> "$GITHUB_ENV"
+          if [[ "$RUNNER_ENVIRONMENT" == github-hosted ]]; then
+            echo "CCACHE_DIR=$GITHUB_WORKSPACE/.ccache" >> "$GITHUB_ENV"
+            echo "CCACHE_MAXSIZE=5G" >> "$GITHUB_ENV"
+          fi
       # Verify Apple SDK swiftc module tests before installing or building an iOS release.
       - name: Test iOS native modules
         if: matrix.platform == 'ios'
@@ -293,7 +315,7 @@ jobs:
               || echo "::warning::Uploading the OTA source maps to Sentry failed."
           fi
 
-      - if: steps.plan.outputs.native == 'true'
+      - if: steps.plan.outputs.native == 'true' && runner.environment == 'github-hosted'
         uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2.26
         with:
           key: mobile-${{ matrix.platform }}
@@ -316,7 +338,7 @@ jobs:
           printf '%s\n' org.gradle.caching=true org.gradle.parallel=true >> ~/.gradle/gradle.properties
 
       - name: Cache CocoaPods
-        if: steps.plan.outputs.native == 'true' && matrix.platform == 'ios'
+        if: steps.plan.outputs.native == 'true' && matrix.platform == 'ios' && runner.environment == 'github-hosted'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/Library/Caches/CocoaPods
