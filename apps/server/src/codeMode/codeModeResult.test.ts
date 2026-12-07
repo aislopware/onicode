@@ -145,11 +145,12 @@ describe("buildRunCodeResult", () => {
       const built = yield* build(returned(undefined, log));
       const text = built.envelope.text ?? "";
       assert.isTrue(built.cut);
-      assert.isAtMost(text.length, 24_200);
       assert.isTrue(text.startsWith("[ok · 1.25 s]\nline 0\n"));
       assert.isTrue(text.endsWith("\nline 3999"));
       const note = /\n… (\d+) characters \((\d+) lines\) cut; full output: (.+)\n/.exec(text);
       assert.isNotNull(note);
+      // Head and tail share the budget; the note line comes on top.
+      assert.isAtMost(text.length - note![0].length, 24_000);
       assert.strictEqual(yield* fs.readFileString(note![3]!), `[ok · 1.25 s]\n${log}`);
 
       // Antigravity reads at most 8 KiB.

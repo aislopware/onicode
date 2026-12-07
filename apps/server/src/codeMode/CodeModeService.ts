@@ -120,7 +120,7 @@ const isOniErrorReason = Schema.is(OniErrorReason);
 const UI_ROOTS: ReadonlySet<string> = new Set(UI_SURFACES.map((surface) => surface.root));
 
 /** The `code_mode.op` namespace: `oni.<namespace>`, a UI surface's root, or `mcp`. */
-export const opNamespace = (op: string): string | undefined => {
+const opNamespace = (op: string): string | undefined => {
   if (isUpstreamName(op)) return "mcp";
   const [head, namespace] = op.split(".", 3);
   if (head !== undefined && UI_ROOTS.has(head)) return head;

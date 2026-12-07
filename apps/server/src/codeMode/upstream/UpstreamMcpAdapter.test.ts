@@ -16,6 +16,8 @@ import { HubApprovalRegistry, type HubInputAsk } from "../HubApprovalRegistry.ts
 import { HubExecControl } from "../HubExecControl.ts";
 import { UpstreamMcpAdapter, layer as adapterLayer } from "./UpstreamMcpAdapter.ts";
 import { type UpstreamCallInput, UpstreamMcpPool } from "./UpstreamMcpPool.ts";
+
+const isMcpClientError = Schema.is(McpClientError.McpClientError);
 import type { UpstreamListing } from "./UpstreamMcpTypings.ts";
 
 const tool = (name: string, annotations?: McpSchema.Tool["annotations"]) =>
@@ -555,7 +557,7 @@ const listingLayer = (
                 return Effect.succeed(current.tools);
               }
               const listed = servers[server]!;
-              if (Schema.is(McpClientError.McpClientError)(listed)) return Effect.fail(listed);
+              if (isMcpClientError(listed)) return Effect.fail(listed);
               const listing = { tools: [...listed], resources: false };
               listings.set(server, listing);
               return Effect.succeed(listing.tools);

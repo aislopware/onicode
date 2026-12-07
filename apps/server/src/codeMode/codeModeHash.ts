@@ -18,5 +18,3 @@ export const canonicalJson = (value: unknown): string => {
 
 export const sha256Hex = (text: string) =>
   NodeCrypto.createHash("sha256").update(text).digest("hex");
-
-export const runCodeSha256 = (input: RunCodeInput) => sha256Hex(input.code);

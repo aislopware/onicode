@@ -356,8 +356,13 @@ describe("CodeModeExecLauncher", () => {
       });
       yield* Effect.gen(function* () {
         const launcher = yield* CodeModeExecLauncher.CodeModeExecLauncher;
-        // Two background execs hold the background half of the memory pool.
-        const holders = [yield* controlled(true), yield* controlled(true)];
+        // Four background execs fill the thread's background slots.
+        const holders = [
+          yield* controlled(true),
+          yield* controlled(true),
+          yield* controlled(true),
+          yield* controlled(true),
+        ];
         for (const holder of holders) yield* launcher.run(holder.input);
         gated = true;
         const queued = yield* controlled(true);
@@ -379,7 +384,9 @@ describe("CodeModeExecLauncher", () => {
           ["started", queued.ctx.execId, true],
           ["progress", queued.ctx.execId, "running", 3],
         ]);
-        for (const exec of [holders[1]!, queued]) yield* Deferred.succeed(exec.release, "done");
+        for (const exec of [...holders.slice(1), queued]) {
+          yield* Deferred.succeed(exec.release, "done");
+        }
         yield* launcher.idle;
       }).pipe(Effect.provide(layer));
     }),

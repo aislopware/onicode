@@ -1,9 +1,9 @@
 // @effect-diagnostics nodeBuiltinImport:off - spawns Bun with a Node IPC channel and appends its log.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
-import * as NodeFs from "node:fs";
+import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import { StringDecoder } from "node:string_decoder";
+import * as NodeStringDecoder from "node:string_decoder";
 
 import { type ExecId, OniError, OniErrorCode, oniError, type ThreadId } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
@@ -36,11 +36,6 @@ import { UI_SURFACES } from "./UiSurfaceSpec.ts";
 export const FOREGROUND_WALL_MS = 60 * 60 * 1000;
 /** A background exec's deadline, from its arrival. */
 export const BACKGROUND_WALL_MS = 6 * 60 * 60 * 1000;
-/** Spec §2.3: raw bytes one run may record, and of those, overwritten history. */
-export const STATE_RUN_RAW_BYTES = 32 * 1024 * 1024;
-export const STATE_HISTORY_RAW_BYTES = 16 * 1024 * 1024;
-/** A call result larger than this is not recorded for `oni.exec.callResult`. */
-export const STATE_CALL_RESULT_BYTES = 2 * 1024 * 1024;
 /** Log plus value, in characters, above which the log is cut to its head and tail. */
 export const RESULT_TEXT_CHARS = 24_000;
 /** The log keeps at least this much when the value alone fills the result. */
@@ -296,8 +291,8 @@ const makeLogSink = (path: string) =>
   Effect.acquireRelease(
     Effect.try({
       try: () => {
-        NodeFs.mkdirSync(NodePath.dirname(path), { recursive: true });
-        return NodeFs.openSync(path, "w", 0o600);
+        NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
+        return NodeFS.openSync(path, "w", 0o600);
       },
       catch: (cause) =>
         oniError("internal", "The script's log could not be created.", {
@@ -311,7 +306,10 @@ const makeLogSink = (path: string) =>
         let tail = "";
         let total = 0;
         let lines = 0;
-        const decoders = { out: new StringDecoder("utf8"), err: new StringDecoder("utf8") };
+        const decoders = {
+          out: new NodeStringDecoder.StringDecoder("utf8"),
+          err: new NodeStringDecoder.StringDecoder("utf8"),
+        };
         const add = (text: string) => {
           if (text.length === 0) return;
           total += text.length;
@@ -328,7 +326,7 @@ const makeLogSink = (path: string) =>
           append: (stream: "out" | "err", chunk: Buffer) => {
             if (open) {
               try {
-                NodeFs.writeSync(fd, chunk);
+                NodeFS.writeSync(fd, chunk);
               } catch {
                 // A full disk loses the file copy; the in-memory head and tail still reach it.
               }
@@ -348,7 +346,7 @@ const makeLogSink = (path: string) =>
           close: () => {
             if (!open) return;
             open = false;
-            NodeFs.closeSync(fd);
+            NodeFS.closeSync(fd);
           },
         };
       }),
@@ -511,27 +509,27 @@ export const makeProcessRunner = Effect.fn("CodeModeRunner.make")(function* (
   /** Writes the preload once per build and drops other builds' runtimes. */
   const writeRuntime = Effect.try({
     try: () => {
-      NodeFs.mkdirSync(runtimeRoot, { recursive: true });
-      for (const entry of NodeFs.readdirSync(runtimeRoot)) {
+      NodeFS.mkdirSync(runtimeRoot, { recursive: true });
+      for (const entry of NodeFS.readdirSync(runtimeRoot)) {
         if (entry === buildHash || entry.startsWith(`${buildHash}.staging-`)) continue;
-        NodeFs.rmSync(NodePath.join(runtimeRoot, entry), { recursive: true, force: true });
+        NodeFS.rmSync(NodePath.join(runtimeRoot, entry), { recursive: true, force: true });
       }
-      if (NodeFs.existsSync(runtimeDir)) return;
+      if (NodeFS.existsSync(runtimeDir)) return;
       const staging = `${runtimeDir}.staging-${process.pid}`;
-      NodeFs.rmSync(staging, { recursive: true, force: true });
-      NodeFs.mkdirSync(staging, { recursive: true });
+      NodeFS.rmSync(staging, { recursive: true, force: true });
+      NodeFS.mkdirSync(staging, { recursive: true });
       for (const [name, text] of [
         ["preload.js", preload],
         ["bunfig.toml", BUNFIG],
       ] as const) {
-        NodeFs.writeFileSync(NodePath.join(staging, name), text);
+        NodeFS.writeFileSync(NodePath.join(staging, name), text);
       }
       try {
-        NodeFs.renameSync(staging, runtimeDir);
+        NodeFS.renameSync(staging, runtimeDir);
       } catch (error) {
         // Another server sharing this home published the same build first.
-        NodeFs.rmSync(staging, { recursive: true, force: true });
-        if (!NodeFs.existsSync(runtimeDir)) throw error;
+        NodeFS.rmSync(staging, { recursive: true, force: true });
+        if (!NodeFS.existsSync(runtimeDir)) throw error;
       }
     },
     catch: (cause) =>

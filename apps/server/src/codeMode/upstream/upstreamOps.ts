@@ -125,12 +125,4 @@ export const upstreamListingError = (
   );
 };
 
-/** The server a `mcp`-rooted name names; undefined for the bare root `mcp`. */
-export const upstreamServerOf = (name: string): string | undefined => {
-  if (!name.startsWith("mcp.")) return undefined;
-  const rest = name.slice(4);
-  const dot = rest.indexOf(".");
-  return dot === -1 ? rest : rest.slice(0, dot);
-};
-
 export const isUpstreamName = (name: string) => name === "mcp" || name.startsWith("mcp.");

@@ -163,6 +163,6 @@ it("pins one Bun for the devDependency and the download, on the three supported 
 it("finds the dev package's binary when the bun devDependency is installed", () => {
   const found = BunBinary.devBunBinary(platform, HostProcess.Architecture.defaultValue());
   if (BunBinary.bunPlatform(platform, HostProcess.Architecture.defaultValue()) !== null) {
-    expect(found).toMatch(/@oven[\\/]bun-[a-z0-9-]+[\\/]bin[\\/]bun(\.exe)?$/);
+    expect(found).toMatch(/(@oven[\\/]bun-[a-z0-9-]+|[\\/]bun)[\\/]bin[\\/]bun(\.exe)?$/);
   }
 });

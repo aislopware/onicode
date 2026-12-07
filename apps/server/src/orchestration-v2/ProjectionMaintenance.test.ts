@@ -472,9 +472,12 @@ it.effect("a deleted thread keeps only its tombstone", () =>
     yield* Effect.flatMap(
       SqlClient.SqlClient,
       (sql) => sql`
-        INSERT INTO code_mode_server_allows (thread_id, server, created_at)
-        VALUES (${deleted.id}, 'linear', ${DateTime.formatIso(now)}),
-          (${live.id}, 'linear', ${DateTime.formatIso(now)})
+        INSERT INTO code_mode_calls (thread_id, exec_id, run_id, commit_seq, seq, op, status,
+          size_bytes, started_at, completed_at)
+        VALUES (${deleted.id}, 'exec-1', 'run-1', 1, 1, 'oni.threads.list', 'ok', 2,
+            ${DateTime.formatIso(now)}, ${DateTime.formatIso(now)}),
+          (${live.id}, 'exec-2', 'run-2', 1, 1, 'oni.threads.list', 'ok', 2,
+            ${DateTime.formatIso(now)}, ${DateTime.formatIso(now)})
       `,
     );
     const liveProjection = yield* projections.getThreadProjection(live.id);
@@ -513,13 +516,13 @@ it.effect("a deleted thread keeps only its tombstone", () =>
     );
     assert.equal(leaked[0]?.count, 0);
     assert.deepEqual(yield* projections.getThreadProjection(live.id), liveProjection);
-    const liveAllows = yield* Effect.flatMap(
+    const liveCalls = yield* Effect.flatMap(
       SqlClient.SqlClient,
-      (sql) => sql<{ readonly server: string }>`
-        SELECT server FROM code_mode_server_allows WHERE thread_id = ${live.id}
+      (sql) => sql<{ readonly exec_id: string }>`
+        SELECT exec_id FROM code_mode_calls WHERE thread_id = ${live.id}
       `,
     );
-    assert.deepEqual(liveAllows, [{ server: "linear" }]);
+    assert.deepEqual(liveCalls, [{ exec_id: "exec-2" }]);
     assert.deepEqual(yield* maintenance.purgeDeletedThread(deleted.id), {
       purgedRowCount: 0,
       purged: true,

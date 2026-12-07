@@ -77,7 +77,11 @@ const run = Effect.fn("test.runBun")(function* (
 const failure = <A, R>(effect: Effect.Effect<A, OniError, R>) =>
   effect.pipe(
     Effect.flip,
-    Effect.map((error) => ({ ...error, data: error.data as Readonly<Record<string, unknown>> })),
+    Effect.map((error) => ({
+      ...error,
+      message: error.message,
+      data: error.data as Readonly<Record<string, unknown>>,
+    })),
   );
 
 it.layer(layer, { excludeTestServices: true })("CodeModeRunner with real Bun", (it) => {

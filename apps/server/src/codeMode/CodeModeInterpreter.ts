@@ -76,7 +76,7 @@ const recordedResult = (reply: GateReply): Uint8Array => {
 const decodeFailed = (op: string, message: string) =>
   oniError("invalid_arguments", message, { reason: "decode_failed", tool: op, data: { message } });
 
-export const laneOf = (
+const laneOf = (
   op: Pick<CodeModeRegistry.OpSpec, "op" | "server" | "tool">,
   args: unknown,
 ): CodeModeLanes.LaneKey | undefined => {

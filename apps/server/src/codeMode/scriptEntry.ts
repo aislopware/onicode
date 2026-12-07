@@ -5,7 +5,7 @@ import { type OniError, oniError } from "@onicode/contracts";
 import type * as OxcParser from "oxc-parser";
 
 /** The name a script's own positions are reported under. */
-export const SCRIPT_FILE = "script.ts";
+const SCRIPT_FILE = "script.ts";
 const OPEN = "globalThis.__oni.main(async () => {";
 const CLOSE = "\n});";
 const TOP_LEVEL_RETURN = "A 'return' statement can only be used within a function body.";

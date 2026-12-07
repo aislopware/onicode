@@ -16,8 +16,8 @@ import * as Schema from "effect/Schema";
 import * as ServerConfig from "../config.ts";
 import { codeModeThreadDirs } from "./codeModePaths.ts";
 
-export const SPILL_REPLY_MAX_BYTES = 12 * 1024 * 1024;
-export const SPILL_THREAD_MAX_BYTES = 64 * 1024 * 1024;
+const SPILL_REPLY_MAX_BYTES = 12 * 1024 * 1024;
+const SPILL_THREAD_MAX_BYTES = 64 * 1024 * 1024;
 /** A purged spill is overwritten with this line, so reading it as JSON says what happened. */
 export const spillTombstone = (bytes: number) =>
   `${JSON.stringify({ purged: true, bytes, reason: "spill_purged" })}\n`;

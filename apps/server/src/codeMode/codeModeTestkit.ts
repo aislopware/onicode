@@ -11,7 +11,6 @@ import {
   type RuntimeMode,
   ThreadId,
 } from "@onicode/contracts";
-import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -25,10 +24,8 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as RuntimePolicy from "../orchestration-v2/RuntimePolicy.ts";
 import { cellReaders, type ExecContext, makeCells } from "./CodeModeContext.ts";
 import * as CodeModeDirs from "./CodeModeDirs.ts";
-import { CodeModeInterpreter } from "./CodeModeInterpreter.ts";
 import * as CodeModeRegistry from "./CodeModeRegistry.ts";
 import { layerScripted } from "./codeModeRunnerTestkit.ts";
-import { CodeModeRunner, type ExecInput, type RunOutcome } from "./CodeModeRunner.ts";
 import * as HubExecControl from "./HubExecControl.ts";
 
 export const testThreadId = ThreadId.make("code-mode-thread");
@@ -147,77 +144,3 @@ export const inertClaudeCodeMode: Effect.Effect<ClaudeCodeMode> = Effect.gen(fun
     ),
   ),
 );
-
-/** The thread's mode as a background exec's live re-check reads it; tests flip it mid-exec. */
-export interface TestLiveThread {
-  runtimeMode: RuntimeMode;
-  interactionMode: ProviderInteractionMode;
-  /** A managed ceiling tightened below the thread's mode. */
-  aboveCeiling: boolean;
-  /** agy's live session mode, when it differs from what the runtime mode asks for. */
-  sessionMode?: string;
-}
-
-export const testLiveThread = (overrides: Partial<TestLiveThread> = {}): TestLiveThread => ({
-  runtimeMode: "full-access",
-  interactionMode: "default",
-  aboveCeiling: false,
-  ...overrides,
-});
-
-const liveThreadOf = (live: TestLiveThread): OrchestrationV2AppThread => {
-  const at = DateTime.makeUnsafe(0);
-  const instanceId = ProviderInstanceId.make("claude");
-  return {
-    id: testThreadId,
-    projectId: ProjectId.make("code-mode-project"),
-    title: "Code mode",
-    createdBy: "user",
-    creationSource: "web",
-    providerInstanceId: instanceId,
-    modelSelection: { instanceId, model: "claude-haiku-5-5" },
-    runtimeMode: live.runtimeMode,
-    interactionMode: live.interactionMode,
-    branch: null,
-    worktreePath: null,
-    activeProviderThreadId: null,
-    lineage: { rootThreadId: testThreadId, parentThreadId: null, relationshipToParent: null },
-    forkedFrom: null,
-    createdAt: at,
-    updatedAt: at,
-    archivedAt: null,
-    settledOverride: null,
-    settledAt: null,
-    lastVisitedAt: at,
-    deletedAt: null,
-    generatedTitle: null,
-  };
-};
-
-/** `ProjectionStoreV2.getThread` and `RuntimePolicyV2.resolve` over a mutable thread mode. */
-export const testLiveThreadLayer = (live: TestLiveThread = testLiveThread()) =>
-  Layer.mergeAll(
-    Layer.mock(ProjectionStore.ProjectionStoreV2)({
-      getThread: () => Effect.sync(() => liveThreadOf(live)),
-    }),
-    Layer.succeed(
-      RuntimePolicy.RuntimePolicyV2,
-      RuntimePolicy.RuntimePolicyV2.of({
-        resolve: Effect.fn("testLiveThread.resolve")(function* ({ thread }) {
-          if (live.aboveCeiling) {
-            return yield* new RuntimePolicy.RuntimePolicyAboveCeilingError({
-              threadId: thread.id,
-              runtimeMode: thread.runtimeMode,
-              maxRuntimeMode: "approval-required",
-              organization: "Test",
-            });
-          }
-          return {
-            runtimeMode: thread.runtimeMode,
-            interactionMode: thread.interactionMode,
-            cwd: "/workspace",
-          };
-        }),
-      }),
-    ),
-  );

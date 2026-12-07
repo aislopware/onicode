@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off - finds the dev `bun` package's platform binary by path.
-import * as NodeFs from "node:fs";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 import * as NodeModule from "node:module";
 
 import { type OniError, oniError } from "@onicode/contracts";
@@ -48,6 +49,8 @@ export const bunRelease = (
  * The `bun` devDependency's platform binary, present in dev and CI and absent from packaged
  * builds: resolved from this module, then through `bun`, which pnpm gives the platform package.
  */
+const DEV_BINARY_MIN_BYTES = 1024 * 1024;
+
 export const devBunBinary = (
   platform: NodeJS.Platform,
   arch: NodeJS.Architecture,
@@ -60,11 +63,14 @@ export const devBunBinary = (
   const candidates = [
     () => require.resolve(id),
     () => NodeModule.createRequire(require.resolve("bun/package.json")).resolve(id),
+    // `bun`'s install script moves the platform binary over `bin/bun.exe`, a small stub before it.
+    () => NodePath.join(NodePath.dirname(require.resolve("bun/package.json")), "bin", "bun.exe"),
   ];
   for (const candidate of candidates) {
     try {
       const path = candidate();
-      if (NodeFs.statSync(path).isFile()) return path;
+      const stat = NodeFS.statSync(path);
+      if (stat.isFile() && stat.size > DEV_BINARY_MIN_BYTES) return path;
     } catch {
       // Not installed this way; try the next.
     }

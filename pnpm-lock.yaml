@@ -961,9 +961,6 @@ importers:
       saxes:
         specifier: 6.0.0
         version: 6.0.0
-      semver:
-        specifier: 7.8.6
-        version: 7.8.6
       skills:
         specifier: 1.10.1
         version: 1.10.1
@@ -1046,9 +1043,6 @@ importers:
       '@types/proper-lockfile':
         specifier: ^4.1.4
         version: 4.1.4
-      '@types/semver':
-        specifier: 7.8.0
-        version: 7.8.0
       '@types/yauzl':
         specifier: ^3.4.0
         version: 3.4.0
@@ -7370,9 +7364,6 @@ packages:
 
   '@types/retry@0.12.5':
     resolution: {integrity: sha512-3xSjTp3v03X/lSQLkczaN9UIEwJMoMCA1+Nb5HfbJEQWogdeQIyVtTvxPXDQjZ5zws8rFQfVfRdz03ARihPJgw==}
-
-  '@types/semver@7.8.0':
-    resolution: {integrity: sha512-1mAINjtQCXXeLkJ9ehXkwOcBpqtLxiVtKhpUf83DdRNdQKV0iXZpaHYqRr7nj+wvxuJzoAmAwXI+sCNMv1CzLQ==}
 
   '@types/source-map@0.5.2':
     resolution: {integrity: sha512-++w4WmMbk3dS3UeHGzAG+xJOSz5Xqtjys/TBkqG3qp3SeWE7Wwezqe5eB7B51cxUyh4PW7bwVotpsLdBK0D8cw==}
@@ -16729,8 +16720,6 @@ snapshots:
       '@types/node': 26.6.11
 
   '@types/retry@0.12.5': {}
-
-  '@types/semver@7.8.0': {}
 
   '@types/source-map@0.5.2': {}
 

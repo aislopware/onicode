@@ -92,7 +92,6 @@ export const DELETED_THREAD_CONTENT_TABLES = [
   "mcp_app_model_context",
   // Script calls; thread delete also unlinks their blobs first, and the orphan sweep catches the rest.
   "code_mode_calls",
-  "code_mode_server_allows",
   "agent_instruction_deliveries",
   // A legacy thread's transcript source; deleting it means the importer has nothing to restore.
   "projection_thread_messages",
