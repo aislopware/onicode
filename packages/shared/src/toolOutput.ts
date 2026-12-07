@@ -144,8 +144,30 @@ function readResult(value: unknown, budget: ResultReadBudget, depth = 0): Result
   return { data: value, failed };
 }
 
+// `[ok · 1.25 s]`: the first line of a script's result text since scripts run on Bun.
+const RUN_CODE_STATUS_LINE = /^\[[^\]\n]{1,64} · \d+(?:\.\d+)? s\](?:\n|$)/;
+
 /**
- * A `run_code` envelope carries the script's return value as JSON in `text`, so the readers find a
+ * The JSON a script returned, out of its result text. That text is a status line, the script's
+ * output, then its value pretty-printed, so the value starts at the last unindented line that
+ * opens an object or array. Older results held only the value's JSON.
+ */
+function runCodeValueText(text: string): string {
+  const status = RUN_CODE_STATUS_LINE.exec(text);
+  if (status === null) return text;
+  const body = text.slice(status[0].length);
+  let lineEnd = body.length;
+  for (;;) {
+    const lineStart = lineEnd === 0 ? 0 : body.lastIndexOf("\n", lineEnd - 1) + 1;
+    const opening = body[lineStart];
+    if (opening === "{" || opening === "[") return body.slice(lineStart);
+    if (lineStart === 0) return "";
+    lineEnd = lineStart - 1;
+  }
+}
+
+/**
+ * A `run_code` envelope carries the script's return value in `text`, so the readers find a
  * returned tool result's fields there; `ok: false` is the script's failure.
  */
 function readToolResult(value: unknown, toolName: string | null | undefined, maxBytes: number) {
@@ -159,8 +181,8 @@ function readToolResult(value: unknown, toolName: string | null | undefined, max
   if (!runsCode || budget.exceeded || result.data === undefined) return { result, budget };
   const failed = result.failed || result.data.ok === false;
   const text = result.data.text;
-  const returned =
-    typeof text === "string" && !failed ? readResult(text, budget, 1).data : undefined;
+  const valueText = typeof text === "string" && !failed ? runCodeValueText(text) : "";
+  const returned = valueText === "" ? undefined : readResult(valueText, budget, 1).data;
   return {
     result: { ...(returned === undefined ? {} : { data: returned }), failed },
     budget,

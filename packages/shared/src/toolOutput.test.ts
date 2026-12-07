@@ -75,10 +75,44 @@ describe("compactDynamicToolOutput", () => {
     expect(
       sentMessageFromToolItem({ toolName: "mcp__onicode__run_code", output: failed }),
     ).toBeUndefined();
-    // Console output after the value is not JSON: nothing is read from it.
+    // Before Bun, console output followed the value and was not JSON: nothing is read from it.
     expect(
       compactDynamicToolOutput(envelope({ ok: true, text: '"x"\n\nConsole:\nlog' }), "run_code"),
     ).toBeUndefined();
+
+    // A Bun script's text: its status line, its output, then its value pretty-printed.
+    const value = JSON.stringify(
+      { sentMessage: "Sent", id: "thread-rec-2", nested: { a: [1] } },
+      null,
+      2,
+    );
+    const ran = envelope({
+      ok: true,
+      text: `[ok · 1.25 s]\n[info] start\n{"sentMessage":"From the log"}\ndone\n${value}`,
+    });
+    expect(sentMessageFromToolItem({ toolName: "mcp__onicode__run_code", output: ran })).toBe(
+      "Sent",
+    );
+    expect(previewRecordingIdFromToolItem({ toolName: "onicode.run_code", output: ran })).toBe(
+      "thread-rec-2",
+    );
+    for (const text of [
+      "[ok · 0.20 s]\nonly output",
+      "[ok · 0.20 s]",
+      '[ok · 0.20 s]\n{"sentMessage":"Logged"}\na string value',
+    ]) {
+      expect(compactDynamicToolOutput(envelope({ ok: true, text }), "run_code")).toBeUndefined();
+    }
+    expect(
+      compactDynamicToolOutput(
+        envelope({
+          ok: false,
+          text: `[exit 1 · 0.20 s]\n${value}\nError: boom\n    at script.ts:3:9`,
+          error: { code: "script_threw", message: "boom" },
+        }),
+        "run_code",
+      ),
+    ).toEqual({ isError: true });
   });
 
   it("keeps the memory notes a save, an update or a script wrote, and nothing else's", () => {
