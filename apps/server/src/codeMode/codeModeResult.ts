@@ -88,6 +88,51 @@ const failedStatus = (error: OniError) => {
   return "error";
 };
 
+/** The runner's cut line in a result text: where it is, and what it stands for in its log. */
+interface LogCut {
+  readonly start: number;
+  readonly end: number;
+  readonly chars: number;
+  readonly lines: number;
+  readonly path: string;
+}
+
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Status line, then log, then the rest, with where the log's cut line and the rest start. */
+const assemble = (
+  status: string,
+  log: { readonly text: string; readonly path?: unknown; readonly cut: boolean },
+  rest: string | undefined,
+) => {
+  const logText = withoutTrailingNewline(log.text);
+  let text = status;
+  let logCut: LogCut | undefined;
+  if (logText.length > 0) {
+    const logStart = text.length + 1;
+    text += `\n${logText}`;
+    const path = log.cut && typeof log.path === "string" ? log.path : undefined;
+    const line =
+      path === undefined
+        ? null
+        : new RegExp(
+            `\\n… (\\d+) characters \\((\\d+) lines\\) cut; full output: ${escapeRegExp(path)}(?:\\n|$)`,
+          ).exec(logText);
+    if (path !== undefined && line !== null) {
+      logCut = {
+        start: logStart + line.index,
+        end: logStart + line.index + line[0].length,
+        chars: Number(line[1]),
+        lines: Number(line[2]),
+        path,
+      };
+    }
+  }
+  const restStart = rest === undefined ? text.length : text.length + 1;
+  if (rest !== undefined) text += `\n${rest}`;
+  return { text, cut: log.cut, logCut, restStart };
+};
+
 /**
  * Spec v2 §7: the status and duration, then the script's interleaved stdout and stderr, then its
  * value, or its error with the stack at the script's own lines. The envelope's error keeps
@@ -95,34 +140,33 @@ const failedStatus = (error: OniError) => {
  */
 const scriptText = (
   result: ExecResult,
-): { readonly text: string; readonly cut: boolean; readonly error?: OniError | undefined } => {
+): ReturnType<typeof assemble> & { readonly error?: OniError | undefined } => {
   if (result._tag === "Returned") {
     const { outcome } = result;
-    const log = withoutTrailingNewline(outcome.log.text);
-    const parts = [`[ok · ${seconds(outcome.durationMs)}]`];
-    if (log.length > 0) parts.push(log);
-    if (outcome.value !== undefined) parts.push(valueText(outcome.value));
-    return { text: parts.join("\n"), cut: outcome.log.cut };
+    return assemble(
+      `[ok · ${seconds(outcome.durationMs)}]`,
+      outcome.log,
+      outcome.value === undefined ? undefined : valueText(outcome.value),
+    );
   }
   const { error } = result;
   const data = recordOf(error.data);
   // The runner adds the run's log (a `RunLog`) to a script error; `logTail` repeats its end.
   const log = recordOf(data.log);
-  const logText = log.text;
   const { stack } = data;
   const rest = Object.fromEntries(Object.entries(data).filter(([key]) => !SHOWN_IN_TEXT.has(key)));
-  const parts = [`[${failedStatus(error)} · ${seconds(result.durationMs ?? 0)}]`];
-  if (typeof logText === "string" && logText.length > 0) {
-    parts.push(withoutTrailingNewline(logText));
-  }
-  parts.push(
-    typeof stack === "string" && stack.length > 0
-      ? withoutTrailingNewline(stack)
-      : `${error.code}: ${error.message}`,
-  );
   return {
-    text: parts.join("\n"),
-    cut: log.cut === true,
+    ...assemble(
+      `[${failedStatus(error)} · ${seconds(result.durationMs ?? 0)}]`,
+      {
+        text: typeof log.text === "string" ? log.text : "",
+        path: log.path,
+        cut: log.cut === true,
+      },
+      typeof stack === "string" && stack.length > 0
+        ? withoutTrailingNewline(stack)
+        : `${error.code}: ${error.message}`,
+    ),
     error: oniError(error.code, error.message, {
       ...(error.reason === undefined ? {} : { reason: error.reason }),
       ...(error.tool === undefined ? {} : { tool: error.tool }),
@@ -132,22 +176,48 @@ const scriptText = (
   };
 };
 
+const newlines = (text: string) => text.split("\n").length - 1;
+
 /**
  * Head and tail on line boundaries within `maxChars` and `maxBytes`, joined by the line that
- * says what was cut and where the whole is.
+ * says what was cut and where the whole is. `inner`, an earlier cut line, always falls in what is
+ * cut, so the text shows one; with its counts, the new line counts what it stood for too.
  */
-export const cutText = (text: string, maxChars: number, maxBytes: number, fullPath: string) => {
+export const cutText = (
+  text: string,
+  maxChars: number,
+  maxBytes: number,
+  fullPath: string,
+  inner?: {
+    readonly start: number;
+    readonly end: number;
+    readonly chars?: number | undefined;
+    readonly lines?: number | undefined;
+  },
+) => {
+  const headMax = inner?.start ?? text.length;
+  const tailMin = inner?.end ?? 0;
   let budget = maxChars;
   for (;;) {
     const half = Math.floor(budget / 2);
-    const headEnd = text.lastIndexOf("\n", half);
-    const tailStart = text.indexOf("\n", text.length - half);
-    const head = text.slice(0, headEnd > 0 ? headEnd : half);
-    const tail = text.slice(tailStart > 0 ? tailStart + 1 : text.length - half);
+    const headEnd = text.lastIndexOf("\n", Math.min(half, headMax));
+    const tailStart = text.indexOf("\n", Math.max(text.length - half, tailMin - 1));
+    const head = text.slice(0, headEnd > 0 ? headEnd : Math.min(half, headMax));
+    const tail = text.slice(
+      tailStart > 0 ? tailStart + 1 : Math.max(text.length - half, tailMin, head.length),
+    );
     const middle = text.slice(head.length, text.length - tail.length);
-    const lines = middle.split("\n").length - 1;
-    const cut = `${head}\n… ${middle.length} characters (${lines} lines) cut; full output: ${fullPath}\n${tail}`;
-    if (byteLength(cut) <= maxBytes || budget < 64) return cut;
+    let chars = middle.length;
+    let lines = newlines(middle);
+    if (inner?.chars !== undefined && inner.lines !== undefined) {
+      const replaced = text.slice(inner.start, inner.end);
+      chars += inner.chars - replaced.length;
+      lines += inner.lines - newlines(replaced);
+    }
+    const cut = `${head}\n… ${chars} characters (${lines} lines) cut; full output: ${fullPath}\n${tail}`;
+    if (byteLength(cut) <= maxBytes || budget < 64) {
+      return { text: cut, tailStart: text.length - tail.length };
+    }
     budget = Math.floor(budget * 0.75);
   }
 };
@@ -174,15 +244,33 @@ export const buildRunCodeResult = Effect.fn("CodeMode.buildResult")(function* (i
   let text = script?.text;
   // The runner already cuts a long log to its head and tail.
   let cut = script?.cut ?? false;
-  if (text !== undefined && (text.length > RESULT_TEXT_CHARS || byteLength(text) > maxBytes)) {
-    const fullPath = yield* spills
-      .writeText({ threadId: input.threadId, execId: input.execId }, text)
-      .pipe(Effect.option);
-    if (fullPath._tag === "Some") {
-      text = cutText(text, RESULT_TEXT_CHARS, maxBytes, fullPath.value);
+  if (
+    script !== undefined &&
+    text !== undefined &&
+    (text.length > RESULT_TEXT_CHARS || byteLength(text) > maxBytes)
+  ) {
+    // Cut once more around the runner's cut, which then names the whole log; while the value or
+    // stack after the log stays whole, that log is the full output.
+    const { logCut, restStart } = script;
+    const merged =
+      logCut === undefined
+        ? undefined
+        : cutText(text, RESULT_TEXT_CHARS, maxBytes, logCut.path, logCut);
+    if (merged !== undefined && merged.tailStart <= restStart) {
+      text = merged.text;
       cut = true;
     } else {
-      text = cutText(text, RESULT_TEXT_CHARS, maxBytes, "(not saved)");
+      const fullPath = yield* spills
+        .writeText({ threadId: input.threadId, execId: input.execId }, text)
+        .pipe(Effect.option);
+      text = cutText(
+        text,
+        RESULT_TEXT_CHARS,
+        maxBytes,
+        fullPath._tag === "Some" ? fullPath.value : "(not saved)",
+        logCut === undefined ? undefined : { start: logCut.start, end: logCut.end },
+      ).text;
+      cut ||= fullPath._tag === "Some";
     }
   }
   let envelope: RunCodeEnvelope = {

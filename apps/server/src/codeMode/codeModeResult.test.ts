@@ -9,7 +9,7 @@ import * as ServerConfig from "../config.ts";
 import type { CodeModeProvider } from "./CodeModeContext.ts";
 import * as CodeModeMedia from "./CodeModeMedia.ts";
 import { buildRunCodeResult, cutText, type ExecResult } from "./codeModeResult.ts";
-import type { RunOutcome } from "./CodeModeRunner.ts";
+import { cutLog, logBudget, type RunOutcome } from "./CodeModeRunner.ts";
 import * as CodeModeSpills from "./CodeModeSpills.ts";
 import { testThreadId } from "./codeModeTestkit.ts";
 
@@ -159,12 +159,68 @@ describe("buildRunCodeResult", () => {
       assert.isTrue(agy.cut);
     }).pipe(Effect.provide(layer)),
   );
+
+  it.effect("a log the runner cut is cut once more around that cut, which names the log", () =>
+    Effect.gen(function* () {
+      const log = `${Array.from({ length: 10_000 }, (_, n) => `line ${n}`).join("\n")}\n`;
+      const value = { count: 2 };
+      const path = "/spills/exec-result.log";
+      const runnerCut = (budget: number) =>
+        cutLog({
+          head: log.slice(0, 24_000),
+          tail: log.slice(-48_000),
+          total: log.length,
+          lines: 10_000,
+          budget,
+          path,
+        });
+      const ranCut = (text: unknown): ExecResult => ({
+        _tag: "Returned",
+        outcome: {
+          _tag: "Returned",
+          value: text,
+          log: { ...runnerCut(logBudget(JSON.stringify(text, null, 2).length)), path },
+          exit: { code: 0, signal: null },
+          durationMs: 1_250,
+        },
+      });
+      const whole = `[ok · 1.25 s]\n${log}${JSON.stringify(value, null, 2)}`;
+      for (const [provider, maxBytes] of [
+        ["antigravity", 8 * 1024],
+        ["claude", 32 * 1024],
+      ] as const) {
+        const built = yield* build(ranCut(value), provider);
+        const text = built.envelope.text ?? "";
+        const notes = text.match(/\n… (\d+) characters \((\d+) lines\) cut; full output: (.+)\n/g);
+        assert.lengthOf(notes ?? [], 1, provider);
+        const note = /\n… (\d+) characters \((\d+) lines\) cut; full output: (.+)\n/.exec(text)!;
+        assert.strictEqual(note[3], path);
+        assert.isAtMost(new TextEncoder().encode(text).byteLength, maxBytes);
+        assert.isTrue(text.startsWith("[ok · 1.25 s]\nline 0\n"));
+        assert.isTrue(text.endsWith('\nline 9999\n{\n  "count": 2\n}'));
+        // What is shown and what the line counts add up to the whole output.
+        assert.strictEqual(text.length - note[0].length + Number(note[1]), whole.length);
+        assert.isTrue(built.cut);
+      }
+
+      // A value too long to stay whole is in a file of its own, which the one line names.
+      const fs = yield* FileSystem.FileSystem;
+      const long = { text: "y".repeat(9_000) };
+      const agy = yield* build(ranCut(long), "antigravity");
+      const text = agy.envelope.text ?? "";
+      assert.lengthOf(text.match(/ cut; full output: /g) ?? [], 1);
+      assert.isAtMost(new TextEncoder().encode(text).byteLength, 8 * 1024);
+      const full = /cut; full output: (.+)\n/.exec(text)![1]!;
+      assert.notStrictEqual(full, path);
+      assert.include(yield* fs.readFileString(full), JSON.stringify(long, null, 2));
+    }).pipe(Effect.provide(layer)),
+  );
 });
 
 describe("cutText", () => {
   it("keeps whole lines at both ends and counts what it cut", () => {
     const text = ["a".repeat(30), "b".repeat(30), "c".repeat(30), "d".repeat(30)].join("\n");
-    const cut = cutText(text, 70, 1_000, "/full.txt");
+    const cut = cutText(text, 70, 1_000, "/full.txt").text;
     assert.strictEqual(
       cut,
       `${"a".repeat(30)}\n… 63 characters (3 lines) cut; full output: /full.txt\n${"d".repeat(30)}`,

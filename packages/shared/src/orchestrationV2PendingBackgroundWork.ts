@@ -472,7 +472,7 @@ export function codeExecIdOfTurnItem(
 
 export interface ActiveCodeExec {
   readonly execId: string;
-  /** Waiting for a background slot or memory. */
+  /** Waiting for a background slot. */
   readonly queued: boolean;
   /** Refreshed at most every 30 s while the script runs; absent when the client holds no output. */
   readonly callCount?: number;

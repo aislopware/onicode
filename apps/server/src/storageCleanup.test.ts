@@ -965,10 +965,10 @@ describe("checkpoint ref cleanup", () => {
     ),
   );
 
-  it.live("removes code-mode files of deleted and unknown threads and reports them", () =>
+  it.live("removes code-mode files of deleted threads and older builds, and reports them", () =>
     runCleanupTest(
       Effect.gen(function* () {
-        const { service, fs, config, addThread } = yield* checkpointCleanupFixture();
+        const { service, fs, config, sql, addThread } = yield* checkpointCleanupFixture();
         yield* addThread("deleted", { deleted: true });
         yield* addThread("active");
         yield* addThread("archived", { archived: true });
@@ -990,15 +990,66 @@ describe("checkpoint ref cleanup", () => {
           yield* write(roots.mcpDocs, "active", "x"),
         ];
 
+        // Older builds: the type check's typings copy (left 0555), withdrawals and the npm cache.
+        const typecheck = `${config.stateDir}/code-mode-typecheck/0123abcd`;
+        yield* fs.makeDirectory(typecheck, { recursive: true });
+        yield* fs.writeFileString(`${typecheck}/oni.d.ts`, "12345");
+        yield* fs.chmod(`${typecheck}/oni.d.ts`, 0o444);
+        yield* fs.chmod(typecheck, 0o555);
+        const withdrawn = `${config.stateDir}/code-mode-withdrawn.json`;
+        yield* fs.writeFileString(withdrawn, "[]");
+        const npmCache = `${config.providerStatusCacheDir}/code-mode-npm`;
+        yield* fs.makeDirectory(`${npmCache}/zod`, { recursive: true });
+        yield* fs.writeFileString(`${npmCache}/zod/index.js`, "123");
+        // A recorded call's result blob, and a saved value no table references since state went.
+        const blobs = `${config.stateDir}/code-mode-state/blobs`;
+        const recorded = `ab${"0".repeat(62)}`;
+        const savedValue = `cd${"1".repeat(62)}`;
+        for (const [sha, body] of [
+          [recorded, "1234567"],
+          [savedValue, "1234"],
+        ] as const) {
+          yield* fs.makeDirectory(`${blobs}/${sha.slice(0, 2)}`, { recursive: true });
+          yield* fs.writeFileString(`${blobs}/${sha.slice(0, 2)}/${sha}`, body);
+        }
+        const timestamp = DateTime.formatIso(at(0));
+        yield* sql`INSERT INTO code_mode_calls ${sql.insert({
+          thread_id: "active",
+          exec_id: "exec-1",
+          run_id: "run-1",
+          commit_seq: 0,
+          seq: 0,
+          op: "oni.threads.read",
+          status: "ok",
+          result_blob_sha256: recorded,
+          blob_bytes: 7,
+          size_bytes: 7,
+          started_at: timestamp,
+          completed_at: timestamp,
+        })}`;
+
         const report = yield* service.runNow;
 
         for (const dir of [deletedSpills, deletedMedia, deletedMcpDocs, unknownSpills]) {
           expect(yield* fs.exists(dir)).toBe(false);
         }
         for (const dir of kept) expect(yield* fs.exists(dir)).toBe(true);
+        for (const leftover of [
+          `${config.stateDir}/code-mode-typecheck`,
+          withdrawn,
+          npmCache,
+          `${blobs}/cd/${savedValue}`,
+        ]) {
+          expect(yield* fs.exists(leftover)).toBe(false);
+        }
+        expect(yield* fs.exists(`${blobs}/ab/${recorded}`)).toBe(true);
         expect(report.codeModeSpills).toEqual({ bytes: 15, threads: 2, files: 4 });
-        expect(report.bytesFreed).toBe(15);
-        expect((yield* service.runNow).codeModeSpills).toBeUndefined();
+        expect(report.codeModeState).toEqual({ bytes: 7, threads: 1, blobs: 1 });
+        expect(report.bytesFreed).toBe(15 + 5 + 2 + 3 + 4);
+        const again = yield* service.runNow;
+        expect(again.codeModeSpills).toBeUndefined();
+        expect(again.bytesFreed).toBe(0);
+        expect(yield* fs.exists(`${blobs}/ab/${recorded}`)).toBe(true);
       }).pipe(Effect.provide(Sqlite.layerMemory)),
     ),
   );

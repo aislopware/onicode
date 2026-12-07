@@ -333,6 +333,79 @@ describe("ACP tool call content output", () => {
   });
 });
 
+describe("run_code output", () => {
+  const scriptItem = (output: unknown, toolName = "mcp__onicode__run_code") => ({
+    ...(toolItem(output) as Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>),
+    toolName,
+  });
+  const envelope = (fields: Record<string, unknown>) =>
+    JSON.stringify({ ok: true, execId: "exec-1", ...fields });
+
+  it("shows a script's result text and its images, not the envelope around them", () => {
+    const text = '[ok · 1.25 s]\nfetching\n{\n  "count": 2\n}';
+    expect(
+      turnItemOutputText(
+        scriptItem([
+          { type: "text", text: envelope({ text }) },
+          { type: "image", mimeType: "image/png" },
+        ]),
+      ),
+    ).toBe(text);
+    // agy reports ACP content entries; a background script's item holds the envelope itself.
+    expect(
+      turnItemOutputText(
+        scriptItem([{ type: "content", content: { type: "text", text: envelope({ text }) } }]),
+      ),
+    ).toBe(text);
+    expect(
+      turnItemOutputText(
+        scriptItem({ ok: true, execId: "exec-1", text, callCount: 3 }, "run_code"),
+      ),
+    ).toBe(text);
+  });
+
+  it("shows a failure's text, or its error when it has none, and an older result's JSON", () => {
+    const failure = "[exit 1 · 0.20 s]\nError: boom\n    at script.ts:3:9";
+    expect(
+      turnItemOutputText(
+        scriptItem({
+          content: [
+            {
+              type: "text",
+              text: envelope({
+                ok: false,
+                text: failure,
+                error: { code: "script_threw", message: "boom" },
+              }),
+            },
+          ],
+        }),
+      ),
+    ).toBe(failure);
+    expect(
+      turnItemOutputText(
+        scriptItem([
+          {
+            type: "text",
+            text: envelope({ ok: false, error: { code: "unavailable", message: "Stopped." } }),
+          },
+        ]),
+      ),
+    ).toBe("unavailable: Stopped.");
+    expect(
+      turnItemOutputText(
+        scriptItem([{ type: "text", text: envelope({ text: JSON.stringify({ count: 2 }) }) }]),
+      ),
+    ).toBe('{\n  "count": 2\n}');
+    // Another tool's envelope-shaped text stays as it was returned.
+    expect(
+      turnItemOutputText(
+        scriptItem([{ type: "text", text: envelope({ text: "[ok · 1.00 s]" }) }], "screenshots"),
+      ),
+    ).toBe(JSON.stringify({ ok: true, execId: "exec-1", text: "[ok · 1.00 s]" }, null, 2));
+  });
+});
+
 describe("MCP app tool output", () => {
   it("shows the tool result, not the app wrapper", () => {
     const text = "Notice\nview\tcount\n/home\t42";

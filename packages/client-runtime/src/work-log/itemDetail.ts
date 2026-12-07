@@ -3,7 +3,7 @@ import type {
   OrchestrationV2FileSearchResult,
   OrchestrationV2TurnItem,
 } from "@onicode/contracts";
-import { EnvironmentId, ThreadId } from "@onicode/contracts";
+import { EnvironmentId, RUN_CODE_TOOL_NAME, ThreadId } from "@onicode/contracts";
 import { commandItemOutput } from "@onicode/shared/commandOutput";
 import { MCP_APP_OUTPUT_KEY } from "@onicode/shared/mcpApp";
 import { viewedImagePreviewPath } from "@onicode/shared/mediaPreview";
@@ -332,11 +332,47 @@ export function turnItemNeedsDetailFetch(item: OrchestrationV2TurnItem): boolean
   }
 }
 
+/** What a `run_code` envelope shows: its result text, or its error when it has none. */
+function runCodeEnvelopeText(value: unknown): string | undefined {
+  const envelope = typeof value === "string" ? parseJson(value) : value;
+  if (
+    !isRecord(envelope) ||
+    typeof envelope.ok !== "boolean" ||
+    typeof envelope.execId !== "string"
+  ) {
+    return undefined;
+  }
+  if (typeof envelope.text === "string" && envelope.text.trim()) return envelope.text;
+  const error = isRecord(envelope.error) ? envelope.error : undefined;
+  if (typeof error?.message !== "string") return undefined;
+  return typeof error.code === "string" ? `${error.code}: ${error.message}` : error.message;
+}
+
+/** The script's output with each `run_code` envelope replaced by the text it carries. */
+function runCodeOutput(value: unknown, depth = 0): unknown {
+  if (depth > MAX_TEXT_BLOCK_DEPTH) return value;
+  const text = runCodeEnvelopeText(value);
+  if (text !== undefined) return text;
+  if (Array.isArray(value)) return value.map((block) => runCodeOutput(block, depth + 1));
+  if (!isRecord(value)) return value;
+  if (value.type === "text") {
+    const blockText = runCodeEnvelopeText(value.text);
+    return blockText === undefined ? value : { ...value, text: blockText };
+  }
+  if (value.type === "content" || (value.type === undefined && "content" in value)) {
+    return { ...value, content: runCodeOutput(value.content, depth + 1) };
+  }
+  return value;
+}
+
 // App calls store the provider result beside the app reference; its images get no preview.
 function dynamicToolOutputText(
   item: Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }>,
 ): string | null {
-  const output = item.output;
+  const output =
+    resolveOniMcpToolId(item.toolName) === RUN_CODE_TOOL_NAME
+      ? runCodeOutput(item.output)
+      : item.output;
   if (!isRecord(output) || !(MCP_APP_OUTPUT_KEY in output) || !("result" in output)) {
     return formatToolValue(output, viewedImagePreviewPath(item.viewedImagePath) !== undefined);
   }

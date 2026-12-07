@@ -306,6 +306,8 @@ const PUSH_HOOKS_UNCONFIRMED =
   "Onicode has no approval from the person for this repository's push hooks. Nothing was pushed and no PR was opened. Call again to ask.";
 const PUSH_HOOKS_KEPT_CHANGING =
   "This repository's push hooks kept changing while approval was asked. Nothing was pushed.";
+const PUSH_HOOKS_CHANGED_WHILE_PUSHING =
+  "This repository's push hooks changed twice as the push started. Nothing was pushed.";
 const LABELS_NOT_ADDED =
   "Its labels could not be added. Add them with pull_request_update, which says why if it fails.";
 const PUSH_HOOKS_SKIPPED =
@@ -1263,11 +1265,32 @@ const make = Effect.gen(function* () {
               });
             }
           });
-          // A script was approved whole, as a Bash `git push` is: its push runs the hooks unasked.
-          const runsHooks = fullAccess || (yield* PushHooksPolicy)._tag === "run";
-          const created = yield* runsHooks
+          // A script was approved whole, as a Bash `git push` is: its push runs the hooks it finds,
+          // unasked. The first attempt reads their digest and pushes nothing when there are any.
+          const createRunningHooks = Effect.gen(function* () {
+            let approvedDigest: string | null = null;
+            for (let changes = 0; ; changes++) {
+              const outcome:
+                | GitManager.GitCreatePullRequestResult
+                | GitManager.GitPushHooksUnapprovedError = yield* create({ approvedDigest }).pipe(
+                Effect.catchTags({
+                  GitPushHooksUnapprovedError: (unapproved) => Effect.succeed(unapproved),
+                }),
+              );
+              if (!isPushHooksUnapproved(outcome)) return outcome;
+              if (changes >= 2) {
+                return yield* new PullRequestForgeError({
+                  detail: PUSH_HOOKS_CHANGED_WHILE_PUSHING,
+                });
+              }
+              approvedDigest = outcome.digest;
+            }
+          });
+          const created = yield* fullAccess
             ? create().pipe(Effect.catchTags({ GitPushHooksUnapprovedError: forgeFailure }))
-            : createOnceApproved;
+            : (yield* PushHooksPolicy)._tag === "run"
+              ? createRunningHooks
+              : createOnceApproved;
           if (created.url === undefined) {
             return yield* new PullRequestForgeError({
               detail: `The host accepted the PR but does not list it yet. Find it with pull_request_list.${created.notDrafted === undefined ? "" : " It was not made a draft."}`,

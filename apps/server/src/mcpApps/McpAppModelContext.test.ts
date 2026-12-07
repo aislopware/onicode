@@ -226,7 +226,7 @@ layer("McpAppModelContext", (it) => {
             threadId,
             runId,
             cells: makeCells({ background: false, capabilities: new Set() }),
-            journal: () => ({ execId, rows: [], text: "1 oni.fs.read ok 3ms" }),
+            journal: () => ({ execId, rows: [], text: "1 oni.threads.read ok 3ms" }),
             threadClosed: Effect.undefined,
           },
           Effect.never,
@@ -238,7 +238,7 @@ layer("McpAppModelContext", (it) => {
         changes.push("linear", "sentry");
         const [journal, changed] = yield* forProvider;
         assert.equal(journal?.key, "code_mode_journal");
-        assert.include(journal?.text, "1 oni.fs.read ok 3ms");
+        assert.include(journal?.text, "1 oni.threads.read ok 3ms");
         assert.equal(changed?.key, "code_mode_mcp_typings");
         assert.include(changed?.text, "linear, sentry");
         assert.include(changed?.text, "/state/code-mode-mcp-docs/thread-context");

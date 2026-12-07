@@ -301,7 +301,8 @@ describe("htmlRenderFromToolItem", () => {
       ["html_render", result],
       // OpenCode 2 Code Mode reports a script's nested html_render call as one `execute` item.
       ["execute", JSON.stringify(result)],
-      // A run_code envelope carries the script's return value as JSON text, up to 32 KB.
+      // A run_code envelope carries the script's return value as text, up to 32 KB: before Bun
+      // its JSON alone, since then after a status line and the script's output.
       [
         "mcp__onicode__run_code",
         [
@@ -311,6 +312,19 @@ describe("htmlRenderFromToolItem", () => {
               ok: true,
               execId: "exec-1",
               text: JSON.stringify({ ...result, padding: "x".repeat(30_000) }),
+            }),
+          },
+        ],
+      ],
+      [
+        "mcp__onicode__run_code",
+        [
+          {
+            type: "text",
+            text: JSON.stringify({
+              ok: true,
+              execId: "exec-1",
+              text: `[ok · 2.40 s]\nrendered\n${JSON.stringify({ ...result, padding: "x".repeat(30_000) }, null, 2)}`,
             }),
           },
         ],

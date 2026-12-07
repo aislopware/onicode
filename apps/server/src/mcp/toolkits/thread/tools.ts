@@ -181,9 +181,12 @@ const ThreadConfigureTool = Tool.make("oni_thread_configure", {
     threadId: Schema.optional(ThreadId),
     modelSelection: Schema.optional(ModelSelection),
     toolOverrides: Schema.optional(ThreadToolOverrides),
-    // Accepted and ignored: scripts keep no state and the thread holds no server allows.
-    revokeServerAllows: Schema.optional(Schema.Array(Schema.String)),
-    clearScriptState: Schema.optional(Schema.Boolean),
+    revokeServerAllows: Schema.optional(
+      Schema.Array(Schema.String).annotate({ description: "Ignored; kept for older callers." }),
+    ),
+    clearScriptState: Schema.optional(
+      Schema.Boolean.annotate({ description: "Ignored; kept for older callers." }),
+    ),
   }),
   success: Schema.Union([threadConfiguration, OrchestrationV2DispatchCommandResult]),
   dependencies: [
