@@ -156,6 +156,7 @@ export function toolArgumentLanguage(
   if (
     key === "code" &&
     (isJavaScriptReplTool(tool?.toolName) ||
+      resolveOniMcpToolId(tool?.toolName) === RUN_CODE_TOOL_NAME ||
       (tool?.toolName === "execute" && tool.nativeItemRef?.driver === "opencode"))
   ) {
     return "typescript";

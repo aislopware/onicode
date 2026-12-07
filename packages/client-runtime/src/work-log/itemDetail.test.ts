@@ -56,6 +56,12 @@ it("highlights the code argument of OpenCode's execute tool", () => {
   expect(toolArgumentLanguage(codeArgument, tool)).toBe("typescript");
   expect(toolArgumentLanguage(codeArgument, { ...tool, nativeItemRef: null })).toBeNull();
   expect(toolArgumentLanguage({ ...codeArgument, key: "description" }, tool)).toBeNull();
+  // Onicode's run_code runs TypeScript under every provider's name for it.
+  for (const toolName of ["run_code", "mcp__onicode__run_code"]) {
+    expect(toolArgumentLanguage(codeArgument, { toolName, nativeItemRef: null })).toBe(
+      "typescript",
+    );
+  }
 });
 
 it("highlights JSON scalars inline and keeps structured JSON in blocks", () => {
