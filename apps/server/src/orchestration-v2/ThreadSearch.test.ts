@@ -463,6 +463,24 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         ],
       );
       assert.deepEqual(yield* search.recall({ query: "x", projectIds: [project], limit: 10 }), []);
+      // An agent's descriptive query: no message holds every word, so threads holding the most
+      // of them come back, and one holding a single word does not.
+      assert.deepEqual(
+        (yield* search.recall({
+          query: "weekly release cadence policy decision",
+          projectIds: [project],
+          limit: 10,
+        })).map((hit) => hit.threadId),
+        [live, archived, subagent],
+      );
+      assert.deepEqual(
+        yield* search.recall({
+          query: '"release cadence policy"',
+          projectIds: [project],
+          limit: 10,
+        }),
+        [],
+      );
       // Hidden threads fold case outside ASCII and accents as the index does.
       const accented = ThreadId.make("thread:recall-accented");
       yield* Effect.forEach(

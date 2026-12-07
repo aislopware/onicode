@@ -419,6 +419,44 @@ const RECALL_HIDDEN_THREAD_LIMIT = 300;
 const RECALL_HIDDEN_MESSAGES_PER_THREAD = 50;
 const RECALL_MAX_WORDS = 8;
 
+/**
+ * The words a recall that found too little retries one at a time: an agent describes what it
+ * wants, and those words rarely all sit in one message. A quoted query stays exact.
+ */
+export const relaxedRecallWords = (query: string) => {
+  const { long, exact } = messageSearchTokens(query);
+  return exact ? [] : [...new Set(long)].slice(0, RECALL_MAX_WORDS);
+};
+
+/**
+ * Hits for every word first, then threads that hold the most of the words (two at least, when
+ * there are two), each in the order its first word found it.
+ */
+export const rankRelaxedRecall = <Hit extends { readonly threadId: string }>(
+  every: ReadonlyArray<Hit>,
+  byWord: ReadonlyArray<ReadonlyArray<Hit>>,
+  limit: number,
+): ReadonlyArray<Hit> => {
+  const taken = new Set(every.map((hit) => hit.threadId));
+  const found = new Map<string, { readonly hit: Hit; words: number; readonly order: number }>();
+  for (const hits of byWord) {
+    const counted = new Set<string>();
+    hits.forEach((hit, order) => {
+      if (taken.has(hit.threadId) || counted.has(hit.threadId)) return;
+      counted.add(hit.threadId);
+      const entry = found.get(hit.threadId);
+      if (entry === undefined) found.set(hit.threadId, { hit, words: 1, order });
+      else entry.words += 1;
+    });
+  }
+  const least = Math.min(2, byWord.length);
+  const ranked = [...found.values()]
+    .filter((entry) => entry.words >= least)
+    .toSorted((left, right) => right.words - left.words || left.order - right.order)
+    .map((entry) => entry.hit);
+  return [...every, ...ranked].slice(0, limit);
+};
+
 const RecallRow = Schema.Struct({
   threadId: ThreadId,
   projectId: ProjectId,
@@ -973,12 +1011,11 @@ export const make = Effect.gen(function* () {
     return [...titleIds, ...messageCandidates.filter((id) => older.has(id))];
   });
 
-  const recall: ThreadSearch["Service"]["recall"] = Effect.fn("ThreadSearch.recall")(function* ({
+  const recallEvery = Effect.fn("ThreadSearch.recallEvery")(function* ({
     query,
     projectIds,
     limit,
-  }) {
-    if (projectIds.length === 0) return [];
+  }: Parameters<ThreadSearch["Service"]["recall"]>[0]) {
     const { matches } = yield* searchMessages({ query, limit, projectIds, picks: false });
     const titles =
       matches.length === 0
@@ -1032,6 +1069,21 @@ export const make = Effect.gen(function* () {
     const hiddenHits = [...hidden.values()].slice(0, Math.ceil(limit / 2));
     return [...indexed.slice(0, limit - hiddenHits.length), ...hiddenHits];
   });
+
+  const recall: ThreadSearch["Service"]["recall"] = Effect.fn("ThreadSearch.recall")(
+    function* (input) {
+      if (input.projectIds.length === 0) return [];
+      const every = yield* recallEvery(input);
+      const words = relaxedRecallWords(input.query);
+      if (every.length >= input.limit || words.length < 2) return every;
+      const byWord = yield* Effect.forEach(
+        words,
+        (word) => recallEvery({ ...input, query: word, limit: input.limit * 2 }),
+        { concurrency: 4 },
+      );
+      return rankRelaxedRecall(every, byWord, input.limit);
+    },
+  );
 
   return ThreadSearch.of({ search, searchThreads, searchOlderSettled, recall });
 });
