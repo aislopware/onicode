@@ -21,6 +21,7 @@ import * as CodeModeRegistry from "./CodeModeRegistry.ts";
 import type { GateMessage, GateReply } from "./CodeModeRunner.ts";
 import * as CodeModeSpills from "./CodeModeSpills.ts";
 import {
+  EXEC_RECORDED_CALLS,
   EXEC_RECORDED_RESULTS_BYTES,
   type RecordedCall,
   STATE_CALL_RESULT_BYTES,
@@ -301,6 +302,9 @@ const make = Effect.gen(function* () {
       startedAt: started,
       completedAt: ended,
     });
+    if (state.calls.length > EXEC_RECORDED_CALLS) {
+      state.recordedBytes -= state.calls.shift()?.result?.byteLength ?? 0;
+    }
     // One summary row per call, refusals included.
     record(state, {
       seq: call.seq,

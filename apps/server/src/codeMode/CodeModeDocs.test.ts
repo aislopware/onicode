@@ -104,7 +104,7 @@ describe("CodeModeDocs", () => {
       "The result is plain text: `[<status> · <seconds> s · <execId>]`",
       "Bun's stack trace at script line numbers",
       "`Images:`, `Memory saved:` and, after a failure, the last Onicode calls",
-      "Output over 24,000 characters is cut",
+      "Long output is cut to head and tail",
       "`image(pathOrBytesOrImageRef)`",
       "`background: true` answers `[running · <execId> · background]` at once",
       "within 6 hours",

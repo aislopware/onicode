@@ -125,10 +125,18 @@ describe("compactDynamicToolOutput", () => {
     // The CallToolResult, as Onicode's MCP server captures it.
     const result = {
       content: [{ type: "text", text }],
-      _meta: { [RUN_CODE_META_KEY]: { ok: true, execId: "exec-1", text, memory } },
+      _meta: { [RUN_CODE_META_KEY]: { ok: true, execId: "exec-1", text, memory, returned: true } },
     };
     expect(compactDynamicToolOutput(result, "run_code")).toEqual({
       sentMessage: "Sent",
+      memory: [{ scope: "global", name: "ci", revisionId: "r-3" }],
+    });
+    // A script that returned nothing: its last printed JSON is only output.
+    const logged = {
+      ...result,
+      _meta: { [RUN_CODE_META_KEY]: { ok: true, execId: "exec-1", text, memory } },
+    };
+    expect(compactDynamicToolOutput(logged, "run_code")).toEqual({
       memory: [{ scope: "global", name: "ci", revisionId: "r-3" }],
     });
     // The turn item: the envelope without its text, every image, and the failure flagged for
@@ -146,7 +154,7 @@ describe("compactDynamicToolOutput", () => {
         { type: "text", text },
         { type: "image", mimeType: "image/png", data: "AAAA" },
       ],
-      { ok: true, execId: "exec-1", memory, images: [image] },
+      { ok: true, execId: "exec-1", memory, images: [image], returned: true },
     );
     expect(toolOutputImages(item)).toEqual([
       { mimeType: "image/png", data: "iVBORw0KGgo=", attachmentId: "thread-1-shot" },
@@ -155,6 +163,7 @@ describe("compactDynamicToolOutput", () => {
       ok: true,
       execId: "exec-1",
       memory,
+      returned: true,
       images: [
         {
           type: "image",

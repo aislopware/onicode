@@ -350,6 +350,8 @@ export const RunCodeEnvelope = Schema.Struct({
   ),
   /** Memory notes the script saved or changed, for the transcript's Undo. */
   memory: Schema.optional(Schema.Array(MemorySavedRef)),
+  /** The script returned a value, whose JSON ends the text before its note lines. */
+  returned: Schema.optional(Schema.Literal(true)),
 });
 export type RunCodeEnvelope = typeof RunCodeEnvelope.Type;
 

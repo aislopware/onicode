@@ -391,6 +391,9 @@ export const buildRunCodeResult = Effect.fn("CodeMode.buildResult")(function* (i
     text,
     ...(failure === undefined ? {} : { error: failure }),
   };
+  if (input.result._tag === "Returned" && input.result.outcome.value !== undefined) {
+    envelope = { ...envelope, returned: true };
+  }
   if (input.journal !== undefined) envelope = { ...envelope, journal: input.journal };
   if (input.memory !== undefined && input.memory.length > 0) {
     envelope = { ...envelope, memory: input.memory };

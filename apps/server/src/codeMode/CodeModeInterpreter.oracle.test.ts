@@ -24,6 +24,7 @@ import * as CodeModeMedia from "./CodeModeMedia.ts";
 import type { OpSpec } from "./CodeModeRegistry.ts";
 import { CodeModeRunner } from "./CodeModeRunner.ts";
 import * as CodeModeSpills from "./CodeModeSpills.ts";
+import { EXEC_RECORDED_CALLS } from "./CodeModeStateStore.ts";
 import {
   testExecContext,
   testOp,
@@ -173,6 +174,14 @@ describe("CodeModeInterpreter", () => {
       assert.deepEqual(ok?.result?.[0], 0);
       assert.strictEqual(new TextDecoder().decode(ok?.result?.subarray(1)), `{"n":1}`);
       assert.isUndefined(refused?.result);
+      // A long-running script keeps only its newest calls.
+      yield* Effect.forEach(Array.from({ length: EXEC_RECORDED_CALLS }), (_, n) =>
+        call(ctx, "oni.test.echo", { n }),
+      );
+      const kept = interpreter.calls(ctx);
+      assert.strictEqual(kept.length, EXEC_RECORDED_CALLS);
+      assert.strictEqual(kept[0]!.seq, refused!.seq + 1);
+      assert.strictEqual(kept.at(-1)!.seq - kept[0]!.seq + 1, EXEC_RECORDED_CALLS);
     }).pipe(Effect.provide(layerFor(ops)));
   });
 

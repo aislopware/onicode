@@ -25,6 +25,8 @@ import { ServerConfig } from "../config.ts";
 
 /** A call result larger than this is not recorded for `oni.exec.callResult`. */
 export const STATE_CALL_RESULT_BYTES = 2 * 1024 * 1024;
+/** Calls one exec keeps in its journal; the oldest are dropped past it. */
+export const EXEC_RECORDED_CALLS = 10_000;
 /** Raw bytes of call results one exec may record in all. */
 export const EXEC_RECORDED_RESULTS_BYTES = 32 * 1024 * 1024;
 /** Compressed result blobs one thread keeps; the oldest are dropped past it. */

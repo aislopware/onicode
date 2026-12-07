@@ -9,7 +9,7 @@ context on work such as checking ten pull requests or filling a form across seve
 
 Every thread uses code mode, whatever its provider: Claude, Antigravity, Codex, OpenCode, Cursor,
 Grok Build, Pi, Kiro, fx, Muse Code, Command Code and ACP Registry agents. There is no switch. Claude
-needs Claude Code 2.1.317 or newer and Antigravity needs 1.5.25 or newer; with an older one, the
+needs Claude Code 2.1.98 or newer and Antigravity needs 1.5.25 or newer; with an older one, the
 provider shows an error asking you to update it, and a message to the thread is refused until you do.
 
 ## What agents get

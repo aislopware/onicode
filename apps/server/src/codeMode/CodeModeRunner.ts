@@ -286,13 +286,19 @@ export const cutLog = (input: {
   };
 };
 
-/** stdout and stderr in arrival order: the whole in a file, the head and tail in memory. */
+const LOG_FILE_MAX_BYTES = 16 * 1024 * 1024;
+const LOG_CAPPED_NOTE = Buffer.from(
+  `\n… the log file stops at ${LOG_FILE_MAX_BYTES / 1024 / 1024} MiB; later output is not saved.\n`,
+);
+
+/** stdout and stderr in arrival order: the whole in a file up to a cap, head and tail in memory. */
 const makeLogSink = (path: string) =>
   Effect.acquireRelease(
     Effect.try({
       try: () => {
         NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
-        return NodeFS.openSync(path, "w", 0o600);
+        // Append mode: when the spill quota rewrites a live log, later writes land at its new end.
+        return NodeFS.openSync(path, "a", 0o600);
       },
       catch: (cause) =>
         oniError("internal", "The script's log could not be created.", {
@@ -302,6 +308,7 @@ const makeLogSink = (path: string) =>
     }).pipe(
       Effect.map((fd) => {
         let open = true;
+        let written = 0;
         let head = "";
         let tail = "";
         let total = 0;
@@ -324,9 +331,13 @@ const makeLogSink = (path: string) =>
           path,
           fd: () => (open ? fd : undefined),
           append: (stream: "out" | "err", chunk: Buffer) => {
-            if (open) {
+            if (open && written <= LOG_FILE_MAX_BYTES) {
+              const room = LOG_FILE_MAX_BYTES - written;
+              written += chunk.byteLength;
               try {
-                NodeFS.writeSync(fd, chunk);
+                if (written <= LOG_FILE_MAX_BYTES) NodeFS.writeSync(fd, chunk);
+                else
+                  NodeFS.writeSync(fd, Buffer.concat([chunk.subarray(0, room), LOG_CAPPED_NOTE]));
               } catch {
                 // A full disk loses the file copy; the in-memory head and tail still reach it.
               }
@@ -539,13 +550,14 @@ export const makeProcessRunner = Effect.fn("CodeModeRunner.make")(function* (
       }),
   });
 
+  // Rechecked per run: a server of another build sharing this home removes this build's runtime.
   const ensureRuntime = Effect.suspend(() =>
-    runtimeReady
+    runtimeReady && NodeFS.existsSync(NodePath.join(runtimeDir, "preload.js"))
       ? Effect.succeed(runtimeDir)
       : runtimeLock
           .withPermit(
             Effect.suspend(() =>
-              runtimeReady
+              runtimeReady && NodeFS.existsSync(NodePath.join(runtimeDir, "preload.js"))
                 ? Effect.void
                 : writeRuntime.pipe(Effect.tap(() => Effect.sync(() => (runtimeReady = true)))),
             ),
@@ -562,12 +574,21 @@ export const makeProcessRunner = Effect.fn("CodeModeRunner.make")(function* (
         tool: "run_code",
       });
     }
-    const binary = yield* bun.executable;
-    const dir = yield* ensureRuntime;
-    const parent = yield* Effect.scope;
-    const scope = yield* Scope.fork(parent, "sequential");
+    if (!NodeFS.statSync(input.cwd, { throwIfNoEntry: false })?.isDirectory()) {
+      return yield* oniError(
+        "not_found",
+        `The thread's working directory ${input.cwd} does not exist.`,
+        { tool: "run_code" },
+      );
+    }
+    // Registered before the first-use install, so a detach during the download extends it.
     const cell = { endAt: input.endAt };
     deadlines.set(input.execId, cell);
+    const [binary, dir] = yield* Effect.all([bun.executable, ensureRuntime]).pipe(
+      Effect.onError(() => Effect.sync(() => deadlines.delete(input.execId))),
+    );
+    const parent = yield* Effect.scope;
+    const scope = yield* Scope.fork(parent, "sequential");
     const release = Effect.suspend(() => {
       deadlines.delete(input.execId);
       return Scope.close(scope, Exit.void);

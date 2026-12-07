@@ -167,7 +167,7 @@ and a thread already set to it asks about each action. See [Permission modes](pe
 ## Code mode
 
 Claude batches Onicode and MCP tool calls into one script with `run_code`; see
-[Code mode](./code-mode.md). It needs Claude Code 2.1.317 or newer. Claude Code approves a script as
+[Code mode](./code-mode.md). It needs Claude Code 2.1.98 or newer. Claude Code approves a script as
 it approves a Bash command: your permission rules, and those of plugins, apply to the script as a
 whole, and your `PreToolUse` hooks see the whole script, not each call inside it.
 

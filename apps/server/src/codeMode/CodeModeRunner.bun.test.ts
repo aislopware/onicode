@@ -160,6 +160,10 @@ it.layer(layer, { excludeTestServices: true })("CodeModeRunner with real Bun", (
         { cwd },
       );
       assert.deepEqual(outcome.value, { value: 42, cwd: yield* fs.realPath(cwd) });
+      // A checkout that is gone is named, not reported as a missing runtime.
+      const gone = yield* failure(run("1", { cwd: path.join(cwd, "removed") }));
+      assert.deepInclude(gone, { code: "not_found" });
+      assert.include(gone.message, "removed");
     }),
   );
 
@@ -278,6 +282,7 @@ it.layer(layer, { excludeTestServices: true })("CodeModeRunner with real Bun", (
       const outcome = yield* run(`
         for (let i = 0; i < 5000; i++) console.log("line " + String(i).padStart(5, "0"));
         console.error("to stderr");
+        process.stdout.write("y".repeat(1_000_000) + "\\nlast write\\n");
         "done"
       `);
       assert.strictEqual(outcome.value, "done");
@@ -287,13 +292,25 @@ it.layer(layer, { excludeTestServices: true })("CodeModeRunner with real Bun", (
         CodeModeRunner.RESULT_TEXT_CHARS + outcome.log.path.length + 100,
       );
       assert.include(outcome.log.text, "line 00000");
-      assert.include(outcome.log.text, "to stderr");
       assert.match(outcome.log.text, /… \d+ characters \(\d+ lines\) cut; full output: /);
       assert.include(outcome.log.text, outcome.log.path);
       assert.isTrue(outcome.log.path.endsWith(".log"));
       const whole = yield* fs.readFileString(outcome.log.path);
       assert.include(whole, "line 02500\n");
       assert.include(whole, "line 04999\n");
+      assert.include(whole, "to stderr\n");
+      assert.include(whole, "last write\n");
+    }),
+  );
+
+  it.effect("the log file stops at its cap and says so", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const outcome = yield* run(`process.stdout.write("z".repeat(17 * 1024 * 1024)); "done"`);
+      assert.strictEqual(outcome.value, "done");
+      const whole = yield* fs.readFileString(outcome.log.path);
+      assert.isBelow(whole.length, 16 * 1024 * 1024 + 200);
+      assert.match(whole, /stops at 16 MiB; later output is not saved\.\n$/);
     }),
   );
 

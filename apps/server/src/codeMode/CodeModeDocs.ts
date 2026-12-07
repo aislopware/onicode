@@ -355,7 +355,7 @@ export const buildIndex = (dir: string, files: Readonly<Record<string, string>>)
     "",
     `Globals: \`oni\` (Onicode), \`browser\`, \`device\`, \`computer\`, \`mcp\` (the user's MCP servers, \`mcp.<server>.<tool>(args)\`, typed in the folder your turn context names), \`image\`, \`OniError\`; also \`import { oni, image } from "onicode"\`. \`Object.keys(oni.ci)\` lists a namespace's functions. Typings with every return type: \`${dir}\`, one file per namespace below plus \`core.d.ts\` and \`index.d.ts\`.`,
     "",
-    "The result is plain text: `[<status> · <seconds> s · <execId>]`, stdout and stderr interleaved, then the JSON of a top-level `return` or trailing expression, or the error with Bun's stack trace at script line numbers; failed Onicode calls throw `OniError { code, reason?, tool?, hint?, data? }`. Then `Images:`, `Memory saved:` and, after a failure, the last Onicode calls. Output over 24,000 characters is cut to head and tail; the full text is in a file whose path is given.",
+    "The result is plain text: `[<status> · <seconds> s · <execId>]`, stdout and stderr interleaved, then the JSON of a top-level `return` or trailing expression, or the error with Bun's stack trace at script line numbers; failed Onicode calls throw `OniError { code, reason?, tool?, hint?, data? }`. Then `Images:`, `Memory saved:` and, after a failure, the last Onicode calls. Long output is cut to head and tail; the full text is in a file whose path is given.",
     "",
     "`image(pathOrBytesOrImageRef)` shows you a PNG, JPEG or WebP; screenshots arrive as `ImageRef`.",
     "",

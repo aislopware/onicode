@@ -185,7 +185,12 @@ const finish = (done) => {
   if (finished) return;
   finished = true;
   channel?.ref();
-  send({ t: "done", ...done }, () => process.exit(0));
+  // process.exit drops stdout writes still queued past the pipe buffer: let the loop drain, and
+  // exit only when handles the script left open would keep Bun alive.
+  send({ t: "done", ...done }, () => {
+    channel?.unref();
+    setTimeout(() => process.exit(0), 500).unref();
+  });
 };
 const settle = async (outcome) => {
   if (images.length > 0) await Promise.allSettled(images.map((entry) => entry.promise));

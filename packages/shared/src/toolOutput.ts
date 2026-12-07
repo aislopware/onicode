@@ -205,14 +205,24 @@ function runCodeResultOf(value: unknown, parsed?: Record<PropertyKey, unknown>) 
       ? value._meta[RUN_CODE_META_KEY]
       : undefined;
   if (isRunCodeEnvelope(meta)) {
-    return { envelope: meta, text: typeof meta.text === "string" ? meta.text : firstText(value) };
+    return {
+      envelope: meta,
+      text: typeof meta.text === "string" ? meta.text : firstText(value),
+      returned: meta.returned === true,
+    };
   }
   if (isRunCodeEnvelope(parsed)) {
-    return { envelope: parsed, text: typeof parsed.text === "string" ? parsed.text : undefined };
+    return {
+      envelope: parsed,
+      text: typeof parsed.text === "string" ? parsed.text : undefined,
+      returned: undefined,
+    };
   }
   const text = firstText(value);
   const envelope = text === undefined ? undefined : runCodeEnvelopeFromText(text);
-  return envelope === undefined ? undefined : { envelope: { ...envelope }, text };
+  return envelope === undefined
+    ? undefined
+    : { envelope: { ...envelope }, text, returned: undefined };
 }
 
 /** The envelope of a `run_code` result or turn item, by `_meta` or by its text's header. */
@@ -238,7 +248,11 @@ function readToolResult(value: unknown, toolName: string | null | undefined, max
   const failed = result.failed || found.envelope.ok === false;
   const { text } = found;
   if (text !== undefined && text.length > RUN_CODE_PARSED_BYTES) budget.exceeded = true;
-  const valueText = text !== undefined && !failed && !budget.exceeded ? runCodeValueText(text) : "";
+  // `_meta` says whether the script returned; a text-only result's last JSON block is a guess.
+  const valueText =
+    text !== undefined && !failed && !budget.exceeded && found.returned !== false
+      ? runCodeValueText(text)
+      : "";
   const returned = valueText === "" ? undefined : readResult(valueText, budget, 1).data;
   return {
     result: { ...(returned === undefined ? {} : { data: returned }), failed },

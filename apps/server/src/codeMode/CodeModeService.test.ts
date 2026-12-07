@@ -267,7 +267,7 @@ describe("CodeModeService.run", () => {
       assert.deepEqual(recorded, [
         {
           key: { execId: envelope.execId },
-          envelope: { ok: true, execId: envelope.execId, memory },
+          envelope: { ok: true, execId: envelope.execId, memory, returned: true },
         },
       ]);
       assert.deepEqual(

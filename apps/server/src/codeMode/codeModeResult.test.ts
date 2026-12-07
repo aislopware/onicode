@@ -72,7 +72,7 @@ describe("buildRunCodeResult", () => {
       // The model reads the text as it is; the envelope rides under `_meta`, encoded.
       assert.deepEqual(object.callToolResult.content, [{ type: "text", text }]);
       assert.deepEqual(object.callToolResult._meta, {
-        [RUN_CODE_META_KEY]: { ok: true, execId, text },
+        [RUN_CODE_META_KEY]: { ok: true, execId, text, returned: true },
       });
       assert.isUndefined(object.callToolResult.structuredContent);
       // A string is shown as it is; nothing returned shows nothing.
