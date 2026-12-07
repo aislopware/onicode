@@ -8531,6 +8531,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
+      const pendingWork = yield* Ref.make(false);
       const settings = yield* ServerSettings.ServerSettingsService.pipe(
         Effect.provide(ServerSettings.layerTest()),
       );
@@ -8600,7 +8601,12 @@ it.effect(
         });
         yield* reopen;
         assert.equal((yield* Ref.get(state)).openCount, 2);
+        // Pending work skips the restart; the next open with the runtime idle retries it.
+        yield* Ref.set(pendingWork, true);
         yield* settings.updateSettings({ disabledSkills: ["review"] });
+        yield* reopen;
+        assert.equal((yield* Ref.get(state)).openCount, 2);
+        yield* Ref.set(pendingWork, false);
         yield* reopen;
         assert.equal((yield* Ref.get(state)).openCount, 3);
         assert.equal((yield* Ref.get(state)).closeCount, 2);
@@ -8618,6 +8624,7 @@ it.effect(
             idleTimeoutMs: 1000,
             capabilities: ExclusiveCapabilities,
             serverSettingsLayer: Layer.succeed(ServerSettings.ServerSettingsService, settings),
+            hasPendingBackgroundWork: Ref.get(pendingWork),
           }),
         ),
       );

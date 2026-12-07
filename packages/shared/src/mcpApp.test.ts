@@ -250,6 +250,43 @@ describe("mcpAppFromToolItem", () => {
     expect(mcpAppFromToolItem({ toolName, output: compactDynamicToolOutput(stored) })).toEqual(app);
   });
 
+  it("reads a script's app and call from its envelope, never from the value it returned", async () => {
+    const {
+      compactDynamicToolOutput,
+      mcpAppFromToolItem,
+      mcpAppToolCallFromItem,
+      runCodeItemOutput,
+    } = await import("./toolOutput.ts");
+    const app = {
+      attachmentId: "thread-1-abc-html",
+      server: "weather",
+      tool: "get_weather",
+      resourceUri: "ui://weather/dashboard",
+    };
+    const call = { arguments: { city: "Hanoi" }, result: { content: [], structuredContent: {} } };
+    const text = (value: unknown) => `[ok · 0.10 s · exec-1]\n${JSON.stringify(value, null, 2)}`;
+    const envelope = { ok: true, execId: "exec-1", returned: true as const };
+    const toolName = "mcp__onicode__run_code";
+    const output = runCodeItemOutput([{ type: "text", text: text({ rows: 1 }) }], {
+      ...envelope,
+      mcpApp: { oniMcpApp: app, ...call },
+    });
+    expect(mcpAppFromToolItem({ toolName, output })).toEqual(app);
+    expect(
+      mcpAppFromToolItem({ toolName, output: compactDynamicToolOutput(output, toolName) }),
+    ).toEqual(app);
+    expect(mcpAppToolCallFromItem({ toolName, input: { code: "…" }, output })).toEqual(call);
+    // A background script's item holds the envelope itself.
+    const background = { ...envelope, mcpApp: { oniMcpApp: app, ...call }, callCount: 1 };
+    expect(mcpAppFromToolItem({ toolName: "run_code", output: background })).toEqual(app);
+    expect(mcpAppToolCallFromItem({ toolName: "run_code", output: background })).toEqual(call);
+    const returned = runCodeItemOutput(
+      [{ type: "text", text: text({ oniMcpApp: app }) }],
+      envelope,
+    );
+    expect(mcpAppFromToolItem({ toolName, output: returned })).toBeUndefined();
+  });
+
   it("ignores a reference naming a server or tool other than the item's own", async () => {
     const { mcpAppFromToolItem } = await import("./toolOutput.ts");
     const forged = {

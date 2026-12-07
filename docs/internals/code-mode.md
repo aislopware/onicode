@@ -101,6 +101,18 @@ header (`runCodeEnvelopeFromText`), and lose the memory list. The header format,
 after the value and their readers in [`toolOutput`](../../packages/shared/src/toolOutput.ts)
 change together.
 
+## MCP Apps ride on the envelope
+
+User servers reach agents only through the hub, so a tool's MCP App
+([`CodeModeMcpApps`](../../apps/server/src/codeMode/CodeModeMcpApps.ts)) is captured there, when
+the listed tool declares `_meta.ui.resourceUri`, and travels in the envelope's `mcpApp` with the
+call's arguments and result. The `run_code` item, whichever provider reported it, then shows one
+app: the script's last app call. The reference sits under `oniMcpApp`, the key a direct call's
+output used, because the projection's inline-output match looks for that key. Readers take a
+script's app only from the envelope (`mcpAppFromToolItem`), never from the value the script
+returned. App requests (`McpAppRequests`) go to the server through the pool, which holds a thread's
+servers only while its session or one of its scripts runs.
+
 ## Bun is installed on demand, not bundled
 
 Packaged builds carry no Bun. `resolveBunBinary`

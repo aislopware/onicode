@@ -33,6 +33,7 @@ import * as CodeExecRecorder from "./CodeExecRecorder.ts";
 import * as CodeModeExecLauncher from "./CodeModeExecLauncher.ts";
 import * as CodeModeInterpreter from "./CodeModeInterpreter.ts";
 import * as CodeModeLanes from "./CodeModeLanes.ts";
+import * as CodeModeMcpApps from "./CodeModeMcpApps.ts";
 import * as CodeModeMedia from "./CodeModeMedia.ts";
 import * as CodeModeService from "./CodeModeService.ts";
 import * as CodeModeSpills from "./CodeModeSpills.ts";
@@ -141,7 +142,9 @@ const setup = (options: Setup = {}) => {
   );
   const interpreter = CodeModeInterpreter.layer.pipe(
     Layer.provide(Layer.mergeAll(testRegistryLayer(ops), CodeModeLanes.layer)),
-    Layer.provideMerge(Layer.mergeAll(CodeModeSpills.layer, CodeModeMedia.layer)),
+    Layer.provideMerge(
+      Layer.mergeAll(CodeModeSpills.layer, CodeModeMedia.layer, CodeModeMcpApps.layer),
+    ),
   );
   const runtime = CodeModeExecLauncher.layer.pipe(
     Layer.provideMerge(testRunnerLayer(SCRIPTS)),

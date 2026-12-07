@@ -90,13 +90,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeUtil from "node:util";
 import { parseCliArgs } from "@onicode/shared/cliArgs";
 import { fromLenientJson } from "@onicode/shared/schemaJson";
-import {
-  claudeMcpToolName,
-  claudeMcpToolNamePart,
-  claudeMcpToolPrefix,
-  MCP_APP_OUTPUT_KEY,
-  mcpAppToolResourceUri,
-} from "@onicode/shared/mcpApp";
+import { MCP_APP_OUTPUT_KEY } from "@onicode/shared/mcpApp";
 import { AgentScope } from "@onicode/shared/AgentScope";
 import * as LaunchedChild from "../../process/launchedChild.ts";
 import * as ProviderProcesses from "../../process/providerProcesses.ts";
@@ -189,7 +183,6 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
-import { snapshotMcpApp } from "../../mcpApps/McpAppSnapshot.ts";
 import { resolveClaudeSdkExecutablePath } from "../../provider/Drivers/ClaudeExecutable.ts";
 import {
   claudeOutdatedBuild,
@@ -842,13 +835,6 @@ export interface ClaudeAgentSdkQuerySession {
     ReadonlyArray<ClaudeMcpServerStatus>,
     ClaudeAgentSdkQueryRunnerError
   >;
-  readonly readMcpResource: (input: {
-    readonly server: string;
-    readonly uri: string;
-  }) => Effect.Effect<
-    { readonly contents: ReadonlyArray<unknown> },
-    ClaudeAgentSdkQueryRunnerError
-  >;
   /** Starts an MCP server's sign-in. The CLI never opens a browser; null means none is needed. */
   readonly mcpAuthenticate: (
     server: string,
@@ -861,18 +847,6 @@ export interface ClaudeAgentSdkQuerySession {
   readonly reconnectMcpServer: (
     server: string,
   ) => Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
-  /** Runs an MCP tool without a model turn and returns the server's raw `CallToolResult`. */
-  readonly callMcpTool: (input: {
-    readonly tool: string;
-    readonly arguments: Record<string, unknown>;
-  }) => Effect.Effect<unknown, ClaudeAgentSdkQueryRunnerError>;
-  readonly listPermissionRules: Effect.Effect<
-    {
-      readonly rules: ReadonlyArray<ClaudePermissionRule>;
-      readonly managedOnly?: boolean | undefined;
-    },
-    ClaudeAgentSdkQueryRunnerError
-  >;
   readonly getContextUsage: Effect.Effect<
     SDKControlGetContextUsageResponse,
     ClaudeAgentSdkQueryRunnerError
@@ -1118,13 +1092,11 @@ function closeClaudeQuery(queryRuntime: ClaudeQuery) {
   });
 }
 
-// SDK 0.3.316 types `mcp_call` and `list_permission_rules` but has no Query method for them; its own readMcpResource sends control requests this way.
+// The SDK has no Query method for these control requests; its own readMcpResource sends them this way.
 async function sendClaudeControlRequest(
   queryRuntime: ClaudeQuery,
   request: {
     readonly subtype:
-      | "mcp_call"
-      | "list_permission_rules"
       | "mcp_authenticate"
       | "mcp_clear_auth"
       | "mcp_oauth_callback_url"
@@ -1150,76 +1122,10 @@ const decodeClaudeMcpAuthenticateReply = Schema.decodeUnknownEffect(
   }),
 );
 
-const ClaudePermissionRules = Schema.Struct({
-  state: Schema.Struct({
-    rules: Schema.Array(
-      Schema.Struct({
-        behavior: Schema.Literals(["allow", "deny", "ask"]),
-        rule: Schema.String,
-        notInEffect: Schema.optional(Schema.Boolean),
-        source: Schema.optional(Schema.String),
-      }),
-    ),
-    errors: Schema.optional(Schema.Array(Schema.Unknown)),
-    managedOnly: Schema.optional(Schema.Boolean),
-  }),
-});
-export type ClaudePermissionRule = (typeof ClaudePermissionRules.Type)["state"]["rules"][number];
-const decodeClaudePermissionRules = Schema.decodeUnknownEffect(ClaudePermissionRules);
-
-// Without these, tools carry no `_meta.ui` and a model-shaped result would reach the app.
-const CLAUDE_MCP_APP_CAPABILITIES = [
-  "mcp_tool_ui_meta_v1",
-  "mcp_read_resource_v1",
-  "mcp_call_result_not_for_model_v1",
-] as const;
-// Captured inline, unlike Codex's shared app-server: a slow read delays only this session's stream, and only this long.
-const CLAUDE_MCP_APP_CAPTURE_TIMEOUT = "20 seconds";
-
 // Older clients answer prompt_draft_activity with an unknown-subtype error, and no capability
 // advertises it.
 const CLAUDE_DRAFT_ACTIVITY_MIN_VERSION = "2.1.326";
 
-function claudeSupportsMcpApps(capabilities: ReadonlySet<string>): boolean {
-  return CLAUDE_MCP_APP_CAPABILITIES.every((capability) => capabilities.has(capability));
-}
-
-// Claude Code routes `mcp__a__b__tool` to server `a` even when `a__b` is connected, so either prefix is ambiguous.
-function claudeMcpServerPrefixOverlaps(
-  statuses: ReadonlyArray<ClaudeMcpServerStatus>,
-  server: string,
-): boolean {
-  const prefix = claudeMcpToolPrefix(server);
-  return statuses.some((status) => {
-    if (status.name === server) return false;
-    const other = claudeMcpToolPrefix(status.name);
-    return other.startsWith(prefix) || prefix.startsWith(other);
-  });
-}
-
-function findClaudeMcpTool(
-  statuses: ReadonlyArray<ClaudeMcpServerStatus>,
-  toolName: string,
-):
-  | { readonly server: string; readonly tool: NonNullable<ClaudeMcpServerStatus["tools"]>[number] }
-  | undefined {
-  const matches = statuses.flatMap((status) => {
-    if (status.status !== "connected") return [];
-    const prefix = claudeMcpToolPrefix(status.name);
-    if (!toolName.startsWith(prefix)) return [];
-    return (status.tools ?? [])
-      .filter((tool) => `${prefix}${claudeMcpToolNamePart(tool.name)}` === toolName)
-      .map((tool) => ({ server: status.name, tool }));
-  });
-  const [match, ...others] = matches;
-  return match === undefined ||
-    others.length > 0 ||
-    claudeMcpServerPrefixOverlaps(statuses, match.server)
-    ? undefined
-    : match;
-}
-
-// Only this adapter writes app references. Claude's normalised tool names cannot tie one in raw MCP output to its server.
 /**
  * §3.11: a `run_code` item shows every image the script attached, inline or not, in place of the
  * image blocks Claude kept, error result or not, and carries the envelope Claude drops.
@@ -1235,6 +1141,7 @@ function claudeRunCodeOutput(
   };
 }
 
+/** Onicode writes app references only into a script's envelope; a tool's own stays plain output. */
 function withoutForgedMcpApp(output: ClaudeNativeToolOutput): ClaudeNativeToolOutput {
   const value = claudeNativeToolOutputValue(output);
   return compactDynamicToolOutput(value)?.[MCP_APP_OUTPUT_KEY] === undefined
@@ -1242,30 +1149,6 @@ function withoutForgedMcpApp(output: ClaudeNativeToolOutput): ClaudeNativeToolOu
     : { type: "structured_tool_use_result", value: { result: value } };
 }
 
-/**
- * Deliberately broader than Claude's matcher: Claude also matches rules against server aliases Onicode
- * can't list, and an alias may contain `__`, so any `mcp__` rule or wildcard may cover any MCP tool.
- * A false match only refuses a card's call, or asks first.
- */
-function claudeRulesMayCoverMcpTools(
-  rules: ReadonlyArray<ClaudePermissionRule>,
-  behaviors: ReadonlyArray<ClaudePermissionRule["behavior"]>,
-): boolean {
-  return rules.some((entry) => {
-    const name = entry.rule.split("(", 1)[0] ?? entry.rule;
-    return (
-      behaviors.includes(entry.behavior) &&
-      entry.notInEffect !== true &&
-      (name.startsWith("mcp__") || name.includes("*"))
-    );
-  });
-}
-
-/**
- * Claude reports `annotations` as `readOnly`/`destructive`/`openWorld`; apps expect MCP's `*Hint` names.
- * Card calls skip Claude's permission check, so `readOnlyHint`, which skips Onicode's prompt, needs readable
- * rules (null when not) with no ask or deny rule that may cover the tool.
- */
 /** Claude's `/context` breakdown in the provider-neutral shape; the visual grid is dropped. */
 export function claudeContextUsage(usage: SDKControlGetContextUsageResponse): ProviderContextUsage {
   return {
@@ -1332,53 +1215,6 @@ export function claudeMcpServers(
         })),
       };
     });
-}
-
-function claudeMcpToolForApps(
-  tool: NonNullable<ClaudeMcpServerStatus["tools"]>[number],
-  rules: ReadonlyArray<ClaudePermissionRule> | null,
-) {
-  const annotations = tool.annotations ?? {};
-  const readOnlyHint =
-    annotations.readOnly !== true ||
-    (rules !== null && !claudeRulesMayCoverMcpTools(rules, ["ask", "deny"]))
-      ? annotations.readOnly
-      : undefined;
-  return {
-    name: tool.name,
-    ...(tool.description === undefined ? {} : { description: tool.description }),
-    // The CLI reports no input schemas; apps require one in `hostContext.toolInfo.tool`.
-    inputSchema: { type: "object" },
-    ...(tool._meta === undefined ? {} : { _meta: tool._meta }),
-    annotations: {
-      ...(readOnlyHint === undefined ? {} : { readOnlyHint }),
-      ...(annotations.destructive === undefined
-        ? {}
-        : { destructiveHint: annotations.destructive }),
-      ...(annotations.openWorld === undefined ? {} : { openWorldHint: annotations.openWorld }),
-    },
-  };
-}
-
-/** A model-turn MCP `tool_use_result` flattens text `content` to a string; app calls return MCP's raw `CallToolResult`. */
-function claudeMcpCallToolResult(
-  value: unknown,
-): ProviderAdapter.ProviderAdapterV2McpCallToolResult {
-  const record = Predicate.isObject(value) && !Array.isArray(value) ? value : undefined;
-  const content = record === undefined ? value : record.content;
-  return {
-    content:
-      typeof content === "string"
-        ? [{ type: "text", text: content }]
-        : Array.isArray(content)
-          ? content
-          : [],
-    ...(record?.structuredContent === undefined
-      ? {}
-      : { structuredContent: record.structuredContent }),
-    ...(record?.isError === true ? { isError: true } : {}),
-    ...(record?._meta === undefined ? {} : { _meta: record._meta }),
-  };
 }
 
 // Iterate Query itself: the raw generator's return() queues behind a pending CLI read and deadlocks interruption.
@@ -2412,11 +2248,6 @@ export const layerQueryRunner: Layer.Layer<
           try: () => queryRuntime.mcpServerStatus(),
           catch: (cause) => queryRunnerError(cause, "mcpServerStatus"),
         }),
-        readMcpResource: ({ server, uri }) =>
-          Effect.tryPromise({
-            try: () => queryRuntime.readMcpResource(server, uri),
-            catch: (cause) => queryRunnerError(cause, "readMcpResource"),
-          }),
         mcpAuthenticate: (server) =>
           Effect.tryPromise({
             try: () =>
@@ -2449,30 +2280,6 @@ export const layerQueryRunner: Layer.Layer<
             try: () => queryRuntime.reconnectMcpServer(server),
             catch: (cause) => queryRunnerError(cause, "reconnectMcpServer"),
           }),
-        callMcpTool: (call) =>
-          Effect.tryPromise({
-            try: () =>
-              sendClaudeControlRequest(queryRuntime, {
-                subtype: "mcp_call",
-                tool: call.tool,
-                arguments: call.arguments,
-                result_not_for_model: true,
-              }),
-            catch: (cause) => queryRunnerError(cause, "callMcpTool"),
-          }),
-        listPermissionRules: Effect.tryPromise({
-          try: () => sendClaudeControlRequest(queryRuntime, { subtype: "list_permission_rules" }),
-          catch: (cause) => queryRunnerError(cause, "listPermissionRules"),
-        }).pipe(
-          Effect.flatMap(decodeClaudePermissionRules),
-          // A settings file Claude couldn't parse was skipped, so its rules are missing from the list.
-          Effect.filterOrFail(
-            ({ state }) => (state.errors ?? []).length === 0,
-            ({ state }) => new Error(`Claude skipped ${state.errors?.length} settings file(s)`),
-          ),
-          Effect.map(({ state }) => ({ rules: state.rules, managedOnly: state.managedOnly })),
-          Effect.mapError((cause) => queryRunnerError(cause, "listPermissionRules")),
-        ),
         getContextUsage: Effect.tryPromise({
           try: () => queryRuntime.getContextUsage({ detail: "full" }),
           catch: (cause) => queryRunnerError(cause, "getContextUsage"),
@@ -10372,25 +10179,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           );
         };
 
-        // App requests never start a CLI; they reuse the live process that ran the tool.
-        const mcpAppQuery = Effect.fn("ClaudeAdapterV2.mcpAppQuery")(function* (
-          providerThread: OrchestrationV2ProviderThread,
-        ) {
-          const liveQuery = yield* Ref.get(queryContext);
-          if (!liveQueryServes(liveQuery, providerThread)) {
-            return yield* new ProviderAdapter.ProviderAdapterSessionStoppedError({
-              driver: CLAUDE_PROVIDER,
-            });
-          }
-          if (!claudeSupportsMcpApps(liveQuery.capabilities)) {
-            return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-              driver: CLAUDE_PROVIDER,
-              detail: "This Claude process does not support MCP Apps.",
-            });
-          }
-          return liveQuery;
-        });
-
         // Session views never start a CLI; a thread whose process is gone reports no session.
         const liveSessionContext = Effect.fn("ClaudeAdapterV2.liveSessionContext")(function* (
           providerThread: OrchestrationV2ProviderThread,
@@ -10453,84 +10241,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             detail,
             cause,
           });
-
-        // Servers can connect after capture, and a forged app reference can name a colliding server.
-        const mcpAppServerStatuses = Effect.fn("ClaudeAdapterV2.mcpAppServerStatuses")(function* (
-          providerThread: OrchestrationV2ProviderThread,
-          server: string,
-        ) {
-          const liveQuery = yield* mcpAppQuery(providerThread);
-          const statuses = yield* liveQuery.query.mcpServerStatus.pipe(
-            Effect.mapError(
-              (cause) =>
-                new ProviderAdapter.ProviderAdapterProtocolError({
-                  driver: CLAUDE_PROVIDER,
-                  detail: "Failed to list Claude MCP tools.",
-                  cause,
-                }),
-            ),
-          );
-          if (claudeMcpServerPrefixOverlaps(statuses, server)) {
-            return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-              driver: CLAUDE_PROVIDER,
-              detail: "Another MCP server's tool names overlap this app's server.",
-            });
-          }
-          return { liveQuery, statuses };
-        });
-
-        /** Reads an app tool's `ui://` document into an attachment; a plain tool row is the fallback. */
-        const captureClaudeMcpApp = Effect.fn("ClaudeAdapterV2.captureMcpApp")(
-          function* (input: {
-            readonly liveQuery: ClaudeLiveQueryContext;
-            readonly toolCall: ActiveClaudeToolCall;
-            readonly output: ClaudeNativeToolOutput;
-          }) {
-            const { liveQuery, toolCall } = input;
-            if (
-              !toolCall.toolName.startsWith("mcp__") ||
-              toolCall.toolName.startsWith("mcp__onicode__") ||
-              !claudeSupportsMcpApps(liveQuery.capabilities)
-            ) {
-              return undefined;
-            }
-            const match = findClaudeMcpTool(
-              yield* liveQuery.query.mcpServerStatus,
-              toolCall.toolName,
-            );
-            const resourceUri = mcpAppToolResourceUri(match?.tool._meta);
-            if (match === undefined || resourceUri === undefined) return undefined;
-            const { contents } = yield* liveQuery.query.readMcpResource({
-              server: match.server,
-              uri: resourceUri,
-            });
-            const reference = yield* snapshotMcpApp({
-              attachmentsDir,
-              threadId: toolCall.threadId,
-              server: match.server,
-              tool: match.tool.name,
-              resourceUri,
-              contents,
-            }).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
-            if (reference === undefined) return undefined;
-            return {
-              type: "structured_tool_use_result",
-              value: {
-                [MCP_APP_OUTPUT_KEY]: reference,
-                result: claudeMcpCallToolResult(claudeNativeToolOutputValue(input.output)),
-              },
-            } satisfies ClaudeNativeToolOutput;
-          },
-          Effect.timeout(CLAUDE_MCP_APP_CAPTURE_TIMEOUT),
-          Effect.catchCauseIf(
-            (cause) => !Cause.hasInterruptsOnly(cause),
-            (cause) =>
-              Effect.logWarning("Failed to capture an MCP app; showing a plain tool row.", {
-                cause,
-              }).pipe(Effect.as(undefined)),
-          ),
-          Effect.orDie,
-        );
 
         const settleToolCall = Effect.fnUntraced(function* (input: {
           readonly context: ActiveClaudeTurnContext | null;
@@ -14074,21 +13784,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 toolInput: EMPTY_CLAUDE_NATIVE_TOOL_INPUT,
                 parentToolUseId,
               }));
-            const appOutput =
-              parentToolUseId === null &&
-              toolCall.runId !== null &&
-              !isClaudeToolResultError(toolResult)
-                ? yield* captureClaudeMcpApp({ liveQuery, toolCall, output })
-                : undefined;
             const runCodeEnvelope =
               toolCall.toolName === CLAUDE_RUN_CODE_TOOL
                 ? yield* mcpSessions.takeRunCodeResult(context.input.threadId, {
                     toolUseId: toolResult.tool_use_id,
                   })
                 : undefined;
-            const settledOutput =
-              appOutput ??
-              (toolCall.toolName.startsWith("mcp__") ? withoutForgedMcpApp(output) : output);
+            const settledOutput = toolCall.toolName.startsWith("mcp__")
+              ? withoutForgedMcpApp(output)
+              : output;
             yield* settleToolCall({
               context,
               toolCall,
@@ -17613,87 +17317,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }),
           steerTurn,
           sendSteerNow,
-          mcpApps: {
-            listTools: Effect.fn("ClaudeAdapterV2.listMcpTools")(function* ({
-              providerThread,
-              server,
-            }) {
-              const { liveQuery, statuses } = yield* mcpAppServerStatuses(providerThread, server);
-              const status = statuses.find((candidate) => candidate.name === server);
-              const rules = yield* liveQuery.query.listPermissionRules.pipe(
-                Effect.map((state) => state.rules),
-                Effect.orElseSucceed(() => null),
-              );
-              return (status?.tools ?? []).map((tool) => claudeMcpToolForApps(tool, rules));
-            }),
-            callTool: Effect.fn("ClaudeAdapterV2.callMcpTool")(function* (call) {
-              const { liveQuery, statuses } = yield* mcpAppServerStatuses(
-                call.providerThread,
-                call.server,
-              );
-              const tool = claudeMcpToolName(call.server, call.tool);
-              const sameName = (
-                statuses.find((status) => status.name === call.server)?.tools ?? []
-              ).filter((candidate) => claudeMcpToolName(call.server, candidate.name) === tool);
-              // `refresh.weather` and `refresh_weather` reach Claude as one name, so the checked tool may not be the one run.
-              if (sameName.length > 1) {
-                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                  driver: CLAUDE_PROVIDER,
-                  detail: "Another tool on this MCP server has the same Claude tool name.",
-                });
-              }
-              // mcp_call skips Claude's permission check, so its deny rules are applied here.
-              const rules = yield* liveQuery.query.listPermissionRules.pipe(
-                Effect.map((state) => state.rules),
-                Effect.mapError(
-                  (cause) =>
-                    new ProviderAdapter.ProviderAdapterProtocolError({
-                      driver: CLAUDE_PROVIDER,
-                      detail: `Claude's permission rules could not be read, so ${tool} was not called.`,
-                      cause,
-                    }),
-                ),
-              );
-              if (claudeRulesMayCoverMcpTools(rules, ["deny"])) {
-                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                  driver: CLAUDE_PROVIDER,
-                  detail: `A Claude deny rule may cover ${tool}, so it was not called.`,
-                });
-              }
-              return claudeMcpCallToolResult(
-                yield* liveQuery.query
-                  .callMcpTool({
-                    tool,
-                    arguments: call.arguments,
-                  })
-                  .pipe(
-                    Effect.mapError(
-                      (cause) =>
-                        new ProviderAdapter.ProviderAdapterProtocolError({
-                          driver: CLAUDE_PROVIDER,
-                          detail: "Claude MCP tool call failed.",
-                          cause,
-                        }),
-                    ),
-                  ),
-              );
-            }),
-            readResource: Effect.fn("ClaudeAdapterV2.readMcpResource")(function* (read) {
-              const { liveQuery } = yield* mcpAppServerStatuses(read.providerThread, read.server);
-              return yield* liveQuery.query
-                .readMcpResource({ server: read.server, uri: read.uri })
-                .pipe(
-                  Effect.mapError(
-                    (cause) =>
-                      new ProviderAdapter.ProviderAdapterProtocolError({
-                        driver: CLAUDE_PROVIDER,
-                        detail: "Claude MCP resource read failed.",
-                        cause,
-                      }),
-                  ),
-                );
-            }),
-          },
           contextUsage: Effect.fn("ClaudeAdapterV2.contextUsage")(function* ({ providerThread }) {
             const liveQuery = yield* liveSessionContext(providerThread);
             const usage = yield* liveQuery.query.getContextUsage.pipe(

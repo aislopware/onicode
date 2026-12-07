@@ -2369,6 +2369,7 @@ export const layer: Layer.Layer<
                     ),
                   );
         yield* Effect.andThen(shouldStart, startTurn).pipe(
+          Effect.tap(() => McpAppModelContext.contextDelivered(input.run.threadId)),
           // Wait for acceptance so abandoned startup cannot leave a refresher
           // on the already-detached ingestion fiber.
           Effect.tap(() =>

@@ -7,6 +7,7 @@ import {
 } from "@onicode/contracts";
 import { hostPreviewMimeTypeFromExtension } from "@onicode/shared/filePreview";
 import { IMAGE_SIGNATURE_BYTES, imageMimeTypeFromBytes } from "@onicode/shared/image";
+import { graphemeCeil } from "@onicode/shared/String";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -86,7 +87,8 @@ const make = Effect.gen(function* () {
         { reason: "image_too_large" },
       );
     }
-    const name = path.basename(target).slice(-255);
+    const base = path.basename(target);
+    const name = base.slice(graphemeCeil(base, base.length - 255));
     const upload =
       imageMimeType === undefined
         ? {

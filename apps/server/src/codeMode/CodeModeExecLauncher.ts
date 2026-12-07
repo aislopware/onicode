@@ -147,6 +147,7 @@ const make = Effect.gen(function* () {
     cells: input.cells,
     journal: () => interpreter.journal(input.ctx),
     callCount: () => interpreter.callCount(input.ctx),
+    calls: () => interpreter.calls(input.ctx),
     scheduledTaskId: input.scheduledTaskId,
     threadClosed: input.threadClosed,
     onAdmitted: admittedProgress(input.ctx),

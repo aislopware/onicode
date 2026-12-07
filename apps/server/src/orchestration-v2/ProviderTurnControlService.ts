@@ -559,6 +559,7 @@ export const layer: Layer.Layer<
               },
             })
             .pipe(
+              Effect.tap(() => McpAppModelContext.contextDelivered(input.threadId)),
               Effect.catchTags({
                 ProviderAdapterSteerDeclinedError: (cause) =>
                   Effect.fail(

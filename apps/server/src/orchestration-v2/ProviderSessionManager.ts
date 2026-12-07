@@ -1066,6 +1066,8 @@ export const layerWithOptions = (
       });
       /** Each thread's {@link skillInputsKey} when its tools were last read. */
       const preparedSkillInputs = new Map<ThreadId, string>();
+      /** Exclusive runtimes still running skills or plugins their threads have since changed. */
+      const skillsRestartPending = new WeakSet<ProviderAdapter.ProviderAdapterV2SessionRuntime>();
       /** The parts of a session's tools a provider only reads when its process or thread starts. */
       const sessionSkillsKey = (tools: McpProviderSessionTools | undefined) =>
         JSON.stringify([
@@ -3260,31 +3262,36 @@ export const layerWithOptions = (
       ) {
         if (options.configureMcp === false) return;
         const known = preparedSkillInputs.get(threadId);
-        if (known === undefined || known === (yield* skillInputsKey)) return;
-        const changed = yield* mcpPrepareLock.withLock(
-          threadId,
-          Effect.gen(function* () {
-            const existing = yield* mcpSessions.read(threadId);
-            if (existing === undefined) return false;
-            const skillInputs = yield* skillInputsKey;
-            const providerInstanceId = entry.runtime.instanceId;
-            const { tools } = yield* agentAccessSettings(threadId, providerInstanceId);
-            const { direct, hub } = splitUserServers(tools);
-            yield* routeToHub(
-              threadId,
-              providerInstanceId,
-              entry.runtime.providerSession.cwd,
-              hub,
-              existing.providerSessionId,
-            );
-            const latest = yield* mcpSessions.read(threadId);
-            if (latest?.providerSessionId !== existing.providerSessionId) return false;
-            yield* mcpSessions.set({ ...latest, tools: direct });
-            preparedSkillInputs.set(threadId, skillInputs);
-            return sessionSkillsKey(existing.tools) !== sessionSkillsKey(direct);
-          }),
-        );
-        if (!changed || entry.supportsMultipleProviderThreads) return;
+        if (known !== undefined && known !== (yield* skillInputsKey)) {
+          const changed = yield* mcpPrepareLock.withLock(
+            threadId,
+            Effect.gen(function* () {
+              const existing = yield* mcpSessions.read(threadId);
+              if (existing === undefined) return false;
+              const skillInputs = yield* skillInputsKey;
+              const providerInstanceId = entry.runtime.instanceId;
+              const { tools } = yield* agentAccessSettings(threadId, providerInstanceId);
+              const { direct, hub } = splitUserServers(tools);
+              yield* routeToHub(
+                threadId,
+                providerInstanceId,
+                entry.runtime.providerSession.cwd,
+                hub,
+                existing.providerSessionId,
+              );
+              const latest = yield* mcpSessions.read(threadId);
+              if (latest?.providerSessionId !== existing.providerSessionId) return false;
+              yield* mcpSessions.set({ ...latest, tools: direct });
+              preparedSkillInputs.set(threadId, skillInputs);
+              return sessionSkillsKey(existing.tools) !== sessionSkillsKey(direct);
+            }),
+          );
+          if (changed && !entry.supportsMultipleProviderThreads) {
+            skillsRestartPending.add(entry.runtime);
+          }
+        }
+        // A restart skipped for pending work stays owed; each open retries it.
+        if (!skillsRestartPending.has(entry.runtime)) return;
         yield* releaseExclusiveWhenIdle(
           entry,
           "Skills or plugins changed; reopening the provider session.",

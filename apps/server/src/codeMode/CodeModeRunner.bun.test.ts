@@ -25,7 +25,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as ServerConfig from "../config.ts";
 import { AGENT_THREAD_ENV } from "../preview/PortScanner.ts";
 import { devBunBinary } from "./bunBinary.ts";
-import { codeModeThreadDirs } from "./codeModePaths.ts";
+import { codeModeThreadDirs, MCP_TOOLS_FILE } from "./codeModePaths.ts";
 import * as CodeModeRunner from "./CodeModeRunner.ts";
 import type { GateMessage, GateReply } from "./CodeModeRunner.ts";
 import { spillTombstone } from "./CodeModeSpills.ts";
@@ -92,6 +92,15 @@ const failure = <A, R>(effect: Effect.Effect<A, OniError, R>) =>
 it.layer(layer, { excludeTestServices: true })("CodeModeRunner with real Bun", (it) => {
   it.effect("answers calls over IPC with JSON and with bytes", () =>
     Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const config = yield* ServerConfig.ServerConfig;
+      const threadId = ThreadId.make("thread-bun-listed");
+      const docs = codeModeThreadDirs(config.stateDir, threadId).mcpDocs;
+      yield* fs.makeDirectory(docs, { recursive: true }).pipe(Effect.orDie);
+      yield* fs
+        .writeFileString(path.join(docs, MCP_TOOLS_FILE), JSON.stringify({ t: ["echo", "bytes"] }))
+        .pipe(Effect.orDie);
       const outcome = yield* run(
         `
         const echoed = await mcp.t.echo({ a: 1 });
@@ -99,9 +108,11 @@ it.layer(layer, { excludeTestServices: true })("CodeModeRunner with real Bun", (
         const fromModule = (await import("onicode")).mcp === mcp;
         const execs = [await oni.exec.status("exec-1"), await oni.exec.status({ execId: "exec-1" })];
         const hidden = [typeof oni.secrets, typeof oni.messages];
-        return { echoed, bytes: [...bytes], isBytes: bytes instanceof Uint8Array, fromModule, execs, hidden };
+        const listed = [Object.keys(mcp), Object.keys(mcp.t), typeof process.env.ONICODE_MCP_TOOLS];
+        return { echoed, bytes: [...bytes], isBytes: bytes instanceof Uint8Array, fromModule, execs, hidden, listed };
         `,
         {
+          threadId,
           gate: (message) =>
             message.op === "mcp.t.bytes"
               ? Effect.succeed({ _tag: "Bytes", value: new Uint8Array([1, 2, 255]) })
@@ -120,6 +131,8 @@ it.layer(layer, { excludeTestServices: true })("CodeModeRunner with real Bun", (
         ],
         // Direct-only ops, such as request_secret's, are not on `oni`.
         hidden: ["undefined", "undefined"],
+        // The thread's listed tools; the variable naming their file stays out of the script's env.
+        listed: [["t"], ["echo", "bytes"], "undefined"],
       });
       assert.deepEqual(outcome.exit, { code: 0, signal: null });
     }),

@@ -19,6 +19,7 @@ import {
   emitSplitNamespaceFiles,
   compactInput,
   compactResult,
+  SPLIT_TYPINGS_CHARS,
   type TypingOp,
 } from "./codeModeTypings.ts";
 import { UI_SHARED_TYPINGS } from "./ui/uiShared.ts";
@@ -431,8 +432,6 @@ const indexDts = (files: ReadonlyArray<string>) =>
     "",
   ].join("\n");
 
-const SPLIT_NAMESPACE_CHARS = 6_000;
-
 /**
  * The typings, one file per namespace and surface, a large namespace's split one per function;
  * the hash names their directory.
@@ -448,8 +447,7 @@ export const buildDocFiles = (): CodeModeDocFiles => {
   for (const [file, ops] of typingOps()) {
     const title = file.replace(/\.d\.ts$/, "");
     const whole = emitNamespaceFile(title, ops, escapeDoc);
-    // Models read a typings file whole; past this size most of it is other functions' types.
-    if (whole.length <= SPLIT_NAMESPACE_CHARS) files[file] = whole;
+    if (whole.length <= SPLIT_TYPINGS_CHARS) files[file] = whole;
     else Object.assign(files, emitSplitNamespaceFiles(title, ops, escapeDoc));
   }
   for (const surface of UI_SURFACES) files[`${surface.root}.d.ts`] = surface.typings;

@@ -10,6 +10,7 @@ import { McpClientError, McpSchema } from "effect/ai";
 
 import { McpSignInNotices } from "../../mcp/McpSignInNotices.ts";
 import type { ExecContext } from "../CodeModeContext.ts";
+import { CodeModeMcpApps, type McpAppCall } from "../CodeModeMcpApps.ts";
 import { CodeModeMedia } from "../CodeModeMedia.ts";
 import { testExecContext, testThreadId } from "../codeModeTestkit.ts";
 import { HubApprovalRegistry, type HubInputAsk } from "../HubApprovalRegistry.ts";
@@ -20,11 +21,16 @@ import { type UpstreamCallInput, UpstreamMcpPool } from "./UpstreamMcpPool.ts";
 const isMcpClientError = Schema.is(McpClientError.McpClientError);
 import type { UpstreamListing } from "./UpstreamMcpTypings.ts";
 
-const tool = (name: string, annotations?: McpSchema.Tool["annotations"]) =>
+const tool = (
+  name: string,
+  annotations?: McpSchema.Tool["annotations"],
+  _meta?: McpSchema.Tool["_meta"],
+) =>
   new McpSchema.Tool({
     name,
     inputSchema: { type: "object" },
     ...(annotations === undefined ? {} : { annotations }),
+    ...(_meta === undefined ? {} : { _meta }),
   });
 
 const LISTED = new Map<string, UpstreamListing>([
@@ -37,7 +43,16 @@ const LISTED = new Map<string, UpstreamListing>([
   ],
   [
     "docs",
-    { tools: [tool("search", { readOnlyHint: true, openWorldHint: false })], resources: true },
+    {
+      tools: [
+        tool(
+          "search",
+          { readOnlyHint: true, openWorldHint: false },
+          { ui: { resourceUri: "ui://docs/results" } },
+        ),
+      ],
+      resources: true,
+    },
   ],
 ]);
 
@@ -75,6 +90,7 @@ interface Harness {
   readonly detached: Array<unknown>;
   /** Each ask, with whether the exec was shown waiting meanwhile. */
   readonly askedWhileWaiting: Array<boolean>;
+  readonly apps: Array<McpAppCall>;
 }
 
 const makeLayer = (options: {
@@ -101,6 +117,7 @@ const makeLayer = (options: {
     announced: [],
     detached: [],
     askedWhileWaiting: [],
+    apps: [],
   };
   let waiting = false;
   const layer = adapterLayer.pipe(
@@ -127,6 +144,9 @@ const makeLayer = (options: {
               ? Effect.succeed(IMAGE)
               : Effect.fail(oniError("invalid_arguments", "unsupported image")),
           attachedPath: () => "/media/image.png",
+        }),
+        Layer.mock(CodeModeMcpApps)({
+          capture: (_ctx, call) => Effect.sync(() => void harness.apps.push(call)),
         }),
         Layer.mock(McpSignInNotices)({
           announce: (_threadId, server) =>
@@ -292,6 +312,46 @@ describe("UpstreamMcpAdapter ops", () => {
         assert.strictEqual(error?.code, testCase.expected.code);
         assert.deepEqual(error?.data, testCase.expected.data);
       }
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("a call to a tool that declares an MCP App hands the app its document and call", () => {
+    const html = "<p>hits</p>";
+    const { layer, harness } = makeLayer({
+      call: () =>
+        Effect.succeed(
+          new McpSchema.CallToolResult({ content: [], structuredContent: { hits: 1 } }),
+        ),
+      readResource: Effect.succeed({
+        contents: [
+          {
+            uri: "ui://docs/results",
+            mimeType: "text/html;profile=mcp-app",
+            blob: new TextEncoder().encode(html),
+          },
+        ],
+      } as McpSchema.ReadResourceResult),
+    });
+    return Effect.gen(function* () {
+      assert.deepEqual(yield* run("mcp.docs.search", { q: "x" }), { hits: 1 });
+      yield* run("mcp.linear.list_issues", {});
+      assert.deepEqual(harness.apps, [
+        {
+          server: "docs",
+          tool: "search",
+          resourceUri: "ui://docs/results",
+          // Blobs as base64, the way the app snapshot reads a `resources/read` answer.
+          contents: [
+            {
+              uri: "ui://docs/results",
+              mimeType: "text/html;profile=mcp-app",
+              blob: Buffer.from(html).toString("base64"),
+            },
+          ],
+          arguments: { q: "x" },
+          result: { content: [], structuredContent: { hits: 1 } },
+        },
+      ]);
     }).pipe(Effect.provide(layer));
   });
 
@@ -565,6 +625,7 @@ const listingLayer = (
             }),
         }),
         Layer.mock(CodeModeMedia)({ attachedPath: () => "" }),
+        Layer.mock(CodeModeMcpApps)({}),
         Layer.mock(McpSignInNotices)({
           announce: (_threadId, server) => Effect.sync(() => void announced.push(server)),
         }),

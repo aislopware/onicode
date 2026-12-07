@@ -72,7 +72,7 @@ import {
   oniOrchestrationSystemPrompt,
 } from "@onicode/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@onicode/provider-core/server/runtimeInstructions";
-import { appContextBlock } from "@onicode/provider-core/server/appContextPrefix";
+import { makeAppContextPrefix } from "@onicode/provider-core/server/appContextPrefix";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import { readableProviderErrorMessage } from "./providerErrorMessage.ts";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
@@ -321,8 +321,6 @@ interface ActiveOpenCodeTurn {
   readonly appThread: OrchestrationV2AppThread;
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
-  /** The root turn's app notes; its system prompt repeats them with every prompt. */
-  readonly appContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
   readonly providerTurnId: OrchestrationV2ProviderTurn["id"];
   readonly providerThreadId: OrchestrationV2ProviderTurn["providerThreadId"];
   readonly runOrdinal: number;
@@ -1244,6 +1242,8 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
         const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event, Cause.Done>();
         let nativeStreamFailure: OrchestrationV2ProviderFailure | null = null;
         const threads = new Map<string, OpenCodeThreadState>();
+        // App notes ride the prompt, keyed by session, so a changed note keeps the cached prefix.
+        const appNotes = makeAppContextPrefix();
         const variantCache: OpenCodeRuntime.OpenCodeVariantCache = new Map();
         // The last command list read; none yet means any leading `/name` may be listed.
         let listedCommands: ReadonlySet<string> | undefined;
@@ -3179,6 +3179,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               yield* handleAssistantCompleted(event, !historicalRoot);
               return;
             case "session.compacted": {
+              appNotes.forget(event.properties.sessionID);
               const state = threads.get(event.properties.sessionID);
               if (state?.activeTurn !== undefined && state.activeTurn !== null) {
                 state.activeTurn.contextOverflow = null;
@@ -3663,7 +3664,6 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 model: turn.modelSelection.model,
                 runtimePolicy: turn.runtimePolicy,
               }),
-              appContextBlock(turn.appContext),
             ]
               .filter(Boolean)
               .join("\n\n"),
@@ -3720,7 +3720,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               "session.promptAsync",
               payload,
               sendIfLive((signal) => client.session.promptAsync(payload, { signal })),
-            ).pipe(Effect.asVoid);
+            ).pipe(Effect.as("prompt" as const));
           }
           const receipt = Deferred.makeUnsafe<void>();
           commandReceipts.set(payload.messageID, receipt);
@@ -3783,6 +3783,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               },
             }),
           );
+          return "command" as const;
         });
 
         const runtimeSession: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
@@ -3974,7 +3975,6 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 appThread: turnInput.appThread,
                 modelSelection: turnInput.modelSelection,
                 runtimePolicy: turnInput.runtimePolicy,
-                ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),
                 providerTurnId,
                 providerThreadId: turnInput.providerThread.id,
                 runOrdinal: turnInput.runOrdinal,
@@ -4124,6 +4124,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                       { signal: AbortSignal.any([signal, admissionAbortController!.signal]) },
                     ),
                 ).pipe(
+                  Effect.tap(() => Effect.sync(() => appNotes.forget(sessionId))),
                   Effect.tap(() =>
                     turn.interrupted ||
                     turn.finalized ||
@@ -4144,7 +4145,10 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 );
                 return;
               }
-              yield* submitPrompt(
+              // A resumed turn sends no parts, so nothing would carry the notes.
+              const notes =
+                parts.length === 0 ? undefined : appNotes.take(sessionId, turnInput.appContext);
+              const delivered = yield* submitPrompt(
                 state,
                 turn,
                 {
@@ -4152,7 +4156,13 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                   messageID: turn.admissionMessageId!,
                   model: parsedModel,
                   ...turnPromptOptions(turn),
-                  parts,
+                  parts: [
+                    // Synthetic: the model reads it, the transcript does not show it.
+                    ...(notes === undefined || notes.prefix.length === 0
+                      ? []
+                      : [{ type: "text" as const, text: notes.prefix.trimEnd(), synthetic: true }]),
+                    ...parts,
+                  ],
                 },
                 admissionAbortController!,
                 turnInput.message.text,
@@ -4179,6 +4189,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 ),
               );
               if (turnIsLive(state, turn)) {
+                if (delivered === "prompt") notes?.commit();
                 const admissionAction = advanceOpenCodePromptAdmission(turn, "accepted");
                 if (admissionAction === "reconcile-idle") {
                   yield* reconcilePromptAdmission(state, turn);

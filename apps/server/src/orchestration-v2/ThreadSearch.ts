@@ -254,6 +254,32 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
   return `${start > 0 ? "…" : ""}${shown.slice(0, end)}${cut ? "…" : ""}`;
 }
 
+/** `messages` holds every token, folded as the index folds it; both search halves filter with it. */
+const holdsEveryToken = (
+  sql: SqlClient.SqlClient,
+  substrings: (typeof SearchRequest.Encoded)["substrings"],
+  shortSpellings: (typeof SearchRequest.Encoded)["shortSpellings"],
+) => sql`
+  NOT EXISTS (
+    -- The text read once, not once per check.
+    SELECT 1 FROM (SELECT ${unaccentedMessageSearchText(sql)} AS text) AS message,
+      json_each(${substrings}) AS substring
+    WHERE instr(lower(message.text), json_extract(substring.value, '$.token')) = 0
+      AND NOT (
+        (json_extract(substring.value, '$.accented') OR ${sql.literal(MESSAGE_HOLDS_ACCENTED_LATIN)})
+        AND message.text GLOB json_extract(substring.value, '$.accentInsensitive')
+      )
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM (SELECT ${unaccentedMessageSearchText(sql)} AS text) AS message,
+      json_each(${shortSpellings}) AS token
+    WHERE NOT EXISTS (
+      SELECT 1 FROM json_each(token.value) AS spelling
+      WHERE instr(message.text, spelling.value) > 0
+    )
+  )
+`;
+
 // Filter subagents, side chats and workflow steps before the hit limit; JS checks word starts.
 // Both paths narrow ASCII tokens with Latin-1 and Extended-A/B/Additional accent variants.
 // Without FTS5 trigrams, or for two-character CJK words, scan the same eligible messages;
@@ -349,24 +375,7 @@ export const messageHitsQuery = (
             )
           )
       )
-      AND NOT EXISTS (
-        -- The text read once, not once per check.
-        SELECT 1 FROM (SELECT ${unaccentedMessageSearchText(sql)} AS text) AS message,
-          json_each(${substrings}) AS substring
-        WHERE instr(lower(message.text), json_extract(substring.value, '$.token')) = 0
-          AND NOT (
-            (json_extract(substring.value, '$.accented') OR ${sql.literal(MESSAGE_HOLDS_ACCENTED_LATIN)})
-            AND message.text GLOB json_extract(substring.value, '$.accentInsensitive')
-          )
-      )
-      AND NOT EXISTS (
-        SELECT 1 FROM (SELECT ${unaccentedMessageSearchText(sql)} AS text) AS message,
-          json_each(${shortSpellings}) AS token
-        WHERE NOT EXISTS (
-          SELECT 1 FROM json_each(token.value) AS spelling
-          WHERE instr(message.text, spelling.value) > 0
-        )
-      )
+      AND ${holdsEveryToken(sql, substrings, shortSpellings)}
     -- The index's own rowid, so FTS5 returns hits newest first and stops at
     -- the limit; ordering by the messages table's rowid sorts every hit.
     ORDER BY ${match === null ? sql`messages.rowid` : sql`orchestration_v2_message_search.rowid`} DESC
@@ -607,9 +616,14 @@ export const make = Effect.gen(function* () {
   });
 
   const hiddenMessageHits = SqlSchema.findAll({
-    Request: Schema.Struct({ projectIds: TokenList, words: TokenList, hitLimit: Schema.Number }),
+    Request: Schema.Struct({
+      projectIds: TokenList,
+      substrings: SearchRequest.fields.substrings,
+      shortSpellings: SearchRequest.fields.shortSpellings,
+      hitLimit: Schema.Number,
+    }),
     Result: RecallRow,
-    execute: ({ projectIds, words, hitLimit }) => sql`
+    execute: ({ projectIds, substrings, shortSpellings, hitLimit }) => sql`
       WITH hidden AS MATERIALIZED (
         SELECT threads.thread_id, threads.project_id, threads.title
         FROM orchestration_v2_projection_threads AS threads
@@ -654,10 +668,7 @@ export const make = Effect.gen(function* () {
             AND COALESCE(json_extract(messages.payload_json, '$.createdBy'), 'user') = 'user'
           )
         )
-        AND NOT EXISTS (
-          SELECT 1 FROM json_each(${words}) AS word
-          WHERE instr(lower(json_extract(messages.payload_json, '$.text')), word.value) = 0
-        )
+        AND ${holdsEveryToken(sql, substrings, shortSpellings)}
       ORDER BY messages.created_at DESC
       LIMIT ${hitLimit}
     `,
@@ -986,26 +997,27 @@ export const make = Effect.gen(function* () {
       messageCreatedAt: match.messageCreatedAt ?? null,
       hidden: false,
     }));
-    const words = [
-      ...new Set(
-        query
-          .toLowerCase()
-          .split(/\s+/)
-          .filter((word) => word.length >= 2),
-      ),
-    ].slice(0, RECALL_MAX_WORDS);
+    // Folded as the indexed half folds them, so case outside ASCII and accents match alike.
+    const search = buildMessageSearch(query, false);
     const rows =
-      words.length === 0
+      search === null
         ? []
         : yield* read(
-            hiddenMessageHits({ projectIds: [...projectIds], words, hitLimit: limit * 4 }),
+            hiddenMessageHits({
+              projectIds: [...projectIds],
+              substrings: search.substrings.slice(0, RECALL_MAX_WORDS),
+              shortSpellings: search.shortSpellings,
+              hitLimit: limit * 4,
+            }),
           );
+    const words = search?.substrings.map(({ token }) => token) ?? [];
     // The newest matching message of each hidden thread.
     const hidden = new Map<ThreadId, ThreadRecallHit>();
     for (const row of rows) {
       if (hidden.has(row.threadId)) continue;
       const lower = row.text.toLowerCase();
-      const offset = Math.max(0, Math.min(...words.map((word) => lower.indexOf(word))));
+      const found = words.map((word) => lower.indexOf(word)).filter((index) => index >= 0);
+      const offset = found.length === 0 ? 0 : Math.min(...found);
       hidden.set(row.threadId, {
         threadId: row.threadId,
         projectId: row.projectId,

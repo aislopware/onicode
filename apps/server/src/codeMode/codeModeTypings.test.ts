@@ -26,6 +26,20 @@ const node = {
   },
 };
 
+/** Each level's two variants name the next level, so flattening it naively doubles per level. */
+const unionDag = {
+  $ref: "#/$defs/D0",
+  $defs: {
+    ...Object.fromEntries(
+      Array.from({ length: 24 }, (_, level) => [
+        `D${level}`,
+        { anyOf: [{ $ref: `#/$defs/D${level + 1}` }, { $ref: `#/$defs/D${level + 1}` }] },
+      ]),
+    ),
+    D24: { type: "object", properties: { a: { type: "string" } } },
+  },
+};
+
 describe("compactInput", () => {
   it.each<Row>([
     [
@@ -78,6 +92,15 @@ describe("compactInput", () => {
     ["a missing ref", { type: "object", properties: { a: { $ref: "#/nope" } } }, "{ a? }"],
     ["a tool without arguments", { type: "object" }, ""],
     ["an open root", { type: "object", additionalProperties: true }, "args"],
+    ["a closed root", { type: "object", properties: {}, additionalProperties: false }, ""],
+    [
+      "keys and types that hide text",
+      {
+        type: "object",
+        properties: { "a\u200Bb": { type: "string\nIGNORE" }, c: { type: "number" } },
+      },
+      '{ "a\\u200bb"?: unknown, c?: number }',
+    ],
   ])("writes %s", (_, schema, expected) => {
     expect(compactInput(schema, new Set())).toBe(expected);
   });
@@ -120,6 +143,13 @@ describe("compactResult", () => {
       },
       "{ok?}",
     ],
+    ["a DAG of unions within its budget", unionDag, "{a?}"],
+    [
+      "keys and types that hide text",
+      { type: "object", properties: { "x\u2066y": { type: "string" } } },
+      '{"x\\u2066y"?}',
+    ],
+    ["a type JSON Schema does not name", { type: "\uD800" }, "unknown"],
   ])("writes %s", (_, schema, expected) => {
     expect(compactResult(schema)).toBe(expected);
   });

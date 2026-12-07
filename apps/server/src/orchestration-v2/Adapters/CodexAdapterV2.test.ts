@@ -23,7 +23,6 @@ import {
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
-  type OrchestrationV2TurnItem,
   ProjectId,
   type ProviderApprovalDecision,
   ProviderInstanceId,
@@ -50,7 +49,6 @@ import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as FileSystem from "effect/FileSystem";
-import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@onicode/shared/mcpApp";
 import { toolOutputImages } from "@onicode/shared/toolOutput";
 import { resolveAttachmentPathById } from "../../attachmentStore.ts";
 import * as Fiber from "effect/Fiber";
@@ -849,9 +847,6 @@ function codexReplayPreamble(input: {
           capabilities: {
             experimentalApi: true,
             optOutNotificationMethods: ["turn/diff/updated"],
-            extensions: {
-              "io.modelcontextprotocol/ui": { mimeTypes: ["text/html;profile=mcp-app"] },
-            },
           },
         },
       },
@@ -12771,101 +12766,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
-  const MCP_APP_SCENARIO = "codex-mcp-app-capture";
-  const MCP_APP_NATIVE_THREAD = "native-codex-mcp-app-thread";
-  const MCP_APP_NATIVE_TURN = "native-codex-mcp-app-turn";
-  const MCP_APP_ITEM = "mcp-weather-call";
-  const MCP_APP_PROMPT = "Show the weather in Oslo.";
-  const MCP_APP_RESOURCE = "ui://weather/dashboard";
-  const MCP_APP_HTML = "<!doctype html><html><body><p>Weather</p><script>1</script></body></html>";
-  const mcpAppToolItem = (status: "inProgress" | "completed") => ({
-    type: "mcpToolCall",
-    id: MCP_APP_ITEM,
-    server: "weather",
-    tool: "get_weather",
-    status,
-    arguments: { city: "Oslo" },
-    mcpAppResourceUri: MCP_APP_RESOURCE,
-    ...(status === "completed"
-      ? { result: { content: [{ type: "text", text: "Sunny" }], structuredContent: { temp: 21 } } }
-      : {}),
-  });
-
-  const mcpAppTranscript = makeCodexReplayTranscript({
-    scenario: MCP_APP_SCENARIO,
-    entries: [
-      ...codexReplayPreamble({
-        nativeThreadId: MCP_APP_NATIVE_THREAD,
-        nativeTurnId: MCP_APP_NATIVE_TURN,
-        prompt: MCP_APP_PROMPT,
-      }),
-      {
-        type: "emit_inbound",
-        label: "item/started/app-tool",
-        frame: {
-          method: "item/started",
-          params: {
-            item: mcpAppToolItem("inProgress"),
-            threadId: MCP_APP_NATIVE_THREAD,
-            turnId: MCP_APP_NATIVE_TURN,
-            startedAtMs: 1782622440500,
-          },
-        },
-      },
-      {
-        type: "emit_inbound",
-        label: "item/completed/app-tool",
-        frame: {
-          method: "item/completed",
-          params: {
-            item: mcpAppToolItem("completed"),
-            threadId: MCP_APP_NATIVE_THREAD,
-            turnId: MCP_APP_NATIVE_TURN,
-            completedAtMs: 1782622441500,
-          },
-        },
-      },
-      {
-        type: "emit_inbound",
-        label: "turn/completed",
-        frame: {
-          method: "turn/completed",
-          params: {
-            threadId: MCP_APP_NATIVE_THREAD,
-            turn: makeCodexReplayTurn({ id: MCP_APP_NATIVE_TURN, status: "completed" }),
-          },
-        },
-      },
-      {
-        type: "expect_outbound",
-        label: "mcpServer/resource/read",
-        frame: {
-          id: 4,
-          method: "mcpServer/resource/read",
-          params: { threadId: MCP_APP_NATIVE_THREAD, server: "weather", uri: MCP_APP_RESOURCE },
-        },
-      },
-      {
-        type: "emit_inbound",
-        label: "mcpServer/resource/read",
-        frame: {
-          id: 4,
-          result: {
-            contents: [
-              {
-                uri: MCP_APP_RESOURCE,
-                mimeType: "text/html;profile=mcp-app",
-                text: MCP_APP_HTML,
-                _meta: { ui: { csp: { connectDomains: ["https://api.weather.test"] } } },
-              },
-            ],
-          },
-        },
-      },
-    ],
-  });
-
-  it.effect("resumes an unloaded native thread and retries an MCP resource read", () =>
+  it.effect("resumes an unloaded native thread and retries an MCP request", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const scenario = "mcp-resource-thread-recovery";
@@ -12876,15 +12777,10 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           prompt: "unused-prompt",
         }).slice(0, 5);
 
-        const resourceResult = {
-          contents: [
-            {
-              uri: MCP_APP_RESOURCE,
-              mimeType: "text/html;profile=mcp-app",
-              text: MCP_APP_HTML,
-              _meta: { ui: { csp: { connectDomains: ["https://api.weather.test"] } } },
-            },
-          ],
+        const statusRequest = {
+          serverName: "weather",
+          threadId: nativeThreadId,
+          detail: "toolsAndAuthOnly",
         };
 
         const transcript = makeCodexReplayTranscript({
@@ -12893,16 +12789,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             ...preamble,
             {
               type: "expect_outbound",
-              label: "initial MCP resource read",
-              frame: {
-                id: 3,
-                method: "mcpServer/resource/read",
-                params: {
-                  threadId: nativeThreadId,
-                  server: "weather",
-                  uri: MCP_APP_RESOURCE,
-                },
-              },
+              label: "initial MCP status read",
+              frame: { id: 3, method: "mcpServerStatus/list", params: statusRequest },
             },
             {
               type: "emit_inbound",
@@ -12980,21 +12868,27 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             },
             {
               type: "expect_outbound",
-              label: "retry MCP resource read",
-              frame: {
-                id: 7,
-                method: "mcpServer/resource/read",
-                params: {
-                  threadId: nativeThreadId,
-                  server: "weather",
-                  uri: MCP_APP_RESOURCE,
-                },
-              },
+              label: "retry MCP status read",
+              frame: { id: 7, method: "mcpServerStatus/list", params: statusRequest },
             },
             {
               type: "emit_inbound",
-              label: "MCP resource read succeeds",
-              frame: { id: 7, result: resourceResult },
+              label: "MCP status read succeeds",
+              frame: {
+                id: 7,
+                result: {
+                  data: [
+                    {
+                      name: "weather",
+                      runtimeStatus: "connected",
+                      authStatus: "oAuth",
+                      tools: {},
+                      resources: [],
+                      resourceTemplates: [],
+                    },
+                  ],
+                },
+              },
             },
           ],
         });
@@ -13008,16 +12902,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           }),
         );
         const configReadsBeforeRecovery = configReads.length;
-        const mcpApps = harness.runtime.mcpApps;
-        assert.ok(mcpApps, "Codex runtime should expose MCP apps");
-
-        const result = yield* mcpApps.readResource({
+        // A connected server needs no sign-in, so the status read is the whole request.
+        const result = yield* harness.runtime.mcpSignIn!.start({
           providerThread: harness.providerThread,
           server: "weather",
-          uri: MCP_APP_RESOURCE,
         });
 
-        assert.deepEqual(result, resourceResult);
+        assert.deepEqual(result, { authorizationUrl: null });
         // The shared app-server session's cwd and model belong to whichever thread opened it.
         // Codex must resume this thread with its own saved cwd, or it loads another
         // project's MCP servers and drops this project's.
@@ -13040,145 +12931,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             NodeServices.layer,
             NodeCrypto.layer,
           ),
-        ),
-      ),
-    ),
-  );
-
-  it.effect("captures an MCP app's resource and holds the turn open until it lands", () =>
-    Effect.gen(function* () {
-      const appCaptured = yield* Deferred.make<OrchestrationV2TurnItem>();
-      const harness = yield* makeCodexReplayHarness(mcpAppTranscript, (event) =>
-        event.type === "turn_item.updated" &&
-        event.turnItem.type === "dynamic_tool" &&
-        event.turnItem.status === "completed"
-          ? Deferred.succeed(appCaptured, event.turnItem)
-          : Effect.void,
-      );
-      const now = yield* DateTime.now;
-
-      yield* harness.runtime.startTurn(
-        makeCodexTestTurnInput({
-          threadId: harness.threadId,
-          providerThread: harness.providerThread,
-          now,
-          attemptId: RunAttemptId.make("attempt-codex-mcp-app"),
-          text: MCP_APP_PROMPT,
-        }),
-      );
-      const item = yield* Deferred.await(appCaptured);
-      assert.equal(harness.terminalEvents()[0]?.status, "completed");
-
-      const completedRows = harness.events.filter(
-        (event) =>
-          event.type === "turn_item.updated" &&
-          event.turnItem.type === "dynamic_tool" &&
-          event.turnItem.status === "completed",
-      );
-      assert.lengthOf(completedRows, 1);
-
-      assert.equal(item.type, "dynamic_tool");
-      const output = item.type === "dynamic_tool" ? (item.output as Record<string, unknown>) : {};
-      const reference = readMcpAppReference(output[MCP_APP_OUTPUT_KEY]);
-      assert.deepEqual(
-        { ...reference, attachmentId: undefined },
-        {
-          attachmentId: undefined,
-          server: "weather",
-          tool: "get_weather",
-          resourceUri: MCP_APP_RESOURCE,
-          csp: { connectDomains: ["https://api.weather.test"] },
-        },
-      );
-      assert.deepEqual(output.result, {
-        content: [{ type: "text", text: "Sunny" }],
-        structuredContent: { temp: 21 },
-      });
-
-      const fileSystem = yield* FileSystem.FileSystem;
-      const stored = yield* fileSystem.readFileString(
-        resolveAttachmentPathById({
-          attachmentsDir: harness.serverConfig.attachmentsDir,
-          attachmentId: reference!.attachmentId,
-        })!,
-      );
-      assert.include(stored, "connect-src https://api.weather.test");
-      assert.isBelow(stored.indexOf("Content-Security-Policy"), stored.indexOf("<script>"));
-      assert.isFalse(yield* harness.hasPendingBackgroundWork);
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
-        ),
-      ),
-    ),
-  );
-
-  const MCP_APP_DEFERRED_RESULT = {
-    content: [{ type: "text", text: "An interactive form is being shown to the user." }],
-    structuredContent: { status: "awaiting_user_submission" },
-  };
-  const mcpAppDeferredTranscript = makeCodexReplayTranscript({
-    scenario: MCP_APP_SCENARIO,
-    entries: mcpAppTranscript.entries.map((entry) =>
-      entry.type === "emit_inbound" && entry.label === "item/completed/app-tool"
-        ? {
-            ...entry,
-            frame: {
-              method: "item/completed",
-              params: {
-                item: {
-                  ...mcpAppToolItem("inProgress"),
-                  status: "failed",
-                  result: MCP_APP_DEFERRED_RESULT,
-                },
-                threadId: MCP_APP_NATIVE_THREAD,
-                turnId: MCP_APP_NATIVE_TURN,
-                completedAtMs: 1782622441500,
-              },
-            },
-          }
-        : entry,
-    ),
-  });
-
-  it.effect("captures the app of a tool call that defers to its form", () =>
-    Effect.gen(function* () {
-      const appCaptured = yield* Deferred.make<OrchestrationV2TurnItem>();
-      const harness = yield* makeCodexReplayHarness(mcpAppDeferredTranscript, (event) =>
-        event.type === "turn_item.updated" &&
-        event.turnItem.type === "dynamic_tool" &&
-        event.turnItem.status === "failed"
-          ? Deferred.succeed(appCaptured, event.turnItem)
-          : Effect.void,
-      );
-      const now = yield* DateTime.now;
-
-      yield* harness.runtime.startTurn(
-        makeCodexTestTurnInput({
-          threadId: harness.threadId,
-          providerThread: harness.providerThread,
-          now,
-          attemptId: RunAttemptId.make("attempt-codex-mcp-app-deferred"),
-          text: MCP_APP_PROMPT,
-        }),
-      );
-      const item = yield* Deferred.await(appCaptured);
-
-      const output = item.type === "dynamic_tool" ? (item.output as Record<string, unknown>) : {};
-      assert.equal(readMcpAppReference(output[MCP_APP_OUTPUT_KEY])?.resourceUri, MCP_APP_RESOURCE);
-      assert.deepEqual(output.result, { ...MCP_APP_DEFERRED_RESULT, isError: true });
-      assert.isFalse(yield* harness.hasPendingBackgroundWork);
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
         ),
       ),
     ),

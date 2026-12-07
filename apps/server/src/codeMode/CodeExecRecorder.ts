@@ -12,6 +12,7 @@ import {
   type ThreadId,
   TurnItemId,
 } from "@onicode/contracts";
+import { graphemeFloor } from "@onicode/shared/String";
 import { MAX_TOOL_OUTPUT_IMAGES } from "@onicode/shared/toolOutput";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -86,7 +87,10 @@ export const codeExecTitle = (code: string): string => {
     /\s+/g,
     " ",
   );
-  const short = text.length > TITLE_MAX_CHARS ? `${text.slice(0, TITLE_MAX_CHARS - 1)}…` : text;
+  const short =
+    text.length > TITLE_MAX_CHARS
+      ? `${text.slice(0, graphemeFloor(text, TITLE_MAX_CHARS - 1))}…`
+      : text;
   return `Script: ${short.length > 0 ? short : "background script"}`;
 };
 

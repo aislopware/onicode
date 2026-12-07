@@ -7,6 +7,7 @@ import * as NodeStringDecoder from "node:string_decoder";
 
 import { type ExecId, OniError, OniErrorCode, oniError, type ThreadId } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
+import { graphemeCeil, graphemeFloor } from "@onicode/shared/String";
 import { windowsSystem32Path } from "@onicode/shared/windowsSystem";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -30,8 +31,8 @@ import { type BunBinary, makeBunBinary } from "./bunBinary.ts";
 import { CODE_MODE_OP_CATALOGUE } from "./codeModeCatalogue.ts";
 import type { ExecContext } from "./CodeModeContext.ts";
 import * as CodeModeInterpreter from "./CodeModeInterpreter.ts";
-import { codeModeThreadDirs } from "./codeModePaths.ts";
-import { makeCodeModePreload } from "./codeModePreload.ts";
+import { codeModeThreadDirs, MCP_TOOLS_FILE } from "./codeModePaths.ts";
+import { MCP_TOOLS_ENV, makeCodeModePreload } from "./codeModePreload.ts";
 import { spillQuota } from "./CodeModeSpills.ts";
 import { mapScriptStack, scriptEntry, scriptPosition } from "./scriptEntry.ts";
 import { UI_SURFACES } from "./UiSurfaceSpec.ts";
@@ -300,8 +301,8 @@ export const cutLog = (input: {
   if (input.total <= input.budget) return { text: input.head, cut: false };
   const half = Math.floor(input.budget / 2);
   const headEnd = input.head.lastIndexOf("\n", half);
-  const head = input.head.slice(0, headEnd > 0 ? headEnd : half);
-  const tailSource = input.tail.slice(-half);
+  const head = input.head.slice(0, headEnd > 0 ? headEnd : graphemeFloor(input.head, half));
+  const tailSource = input.tail.slice(graphemeCeil(input.tail, input.tail.length - half));
   const tailStart = tailSource.indexOf("\n");
   const tail =
     tailStart >= 0 && tailStart < tailSource.length - 1
@@ -355,6 +356,7 @@ const makeLogSink = (
         let named = false;
         let written = 0;
         let head = "";
+        let headFull = false;
         let tail = "";
         let total = 0;
         let lines = 0;
@@ -366,11 +368,15 @@ const makeLogSink = (
           if (text.length === 0) return;
           total += text.length;
           lines += newlines(text);
-          if (head.length < RESULT_TEXT_CHARS) {
-            head += text.slice(0, RESULT_TEXT_CHARS - head.length);
+          if (!headFull) {
+            const room = RESULT_TEXT_CHARS - head.length;
+            headFull = text.length >= room;
+            head += headFull ? text.slice(0, graphemeFloor(text, room)) : text;
           }
           tail += text;
-          if (tail.length > 2 * RESULT_TEXT_CHARS) tail = tail.slice(-RESULT_TEXT_CHARS);
+          if (tail.length > 2 * RESULT_TEXT_CHARS) {
+            tail = tail.slice(graphemeCeil(tail, tail.length - RESULT_TEXT_CHARS));
+          }
         };
         return {
           path,
@@ -399,7 +405,7 @@ const makeLogSink = (
             return { text: mapScriptStack(cut.text, line1Offset, roots), path, cut: cut.cut };
           },
           tail: (chars: number, line1Offset: number) =>
-            mapScriptStack(tail.slice(-chars), line1Offset, roots),
+            mapScriptStack(tail.slice(graphemeCeil(tail, tail.length - chars)), line1Offset, roots),
           /** Whether the file stays: a cut view names it, and nothing else does. */
           close: () => {
             if (!open) return named;
@@ -728,7 +734,13 @@ export const makeProcessRunner = Effect.fn("CodeModeRunner.make")(function* (
         runtimeDir: dir,
         entry: entry.entry,
         cwd: input.cwd,
-        env: input.env,
+        env: {
+          ...input.env,
+          [MCP_TOOLS_ENV]: NodePath.join(
+            codeModeThreadDirs(config.stateDir, input.threadId).mcpDocs,
+            MCP_TOOLS_FILE,
+          ),
+        },
         log,
       }).pipe(Scope.provide(scope));
       const calls = yield* FiberMap.make<number>().pipe(Scope.provide(scope));

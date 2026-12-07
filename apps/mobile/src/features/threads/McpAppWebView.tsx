@@ -1,7 +1,12 @@
 import { Button } from "../../components/ui/Button";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import * as Dialog from "../../components/ui/Dialog";
-import type { EnvironmentId, ThreadId, TurnItemId } from "@onicode/contracts";
+import type {
+  EnvironmentId,
+  OrchestrationV2TurnItem,
+  ThreadId,
+  TurnItemId,
+} from "@onicode/contracts";
 import {
   makeMcpAppHost,
   McpAppHostRefusal,
@@ -20,6 +25,7 @@ import {
   mcpAppReferencesEqual,
   type McpAppReference,
 } from "@onicode/shared/mcpApp";
+import { mcpAppToolCallFromItem } from "@onicode/shared/toolOutput";
 import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
 import Constants from "expo-constants";
@@ -80,14 +86,12 @@ const confirm = (title: string, message: string, action: string) =>
 const MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024;
 
 // The feed omits tool input and output; the app needs both.
-function storedToolCall(
-  item: { readonly type: string; readonly input?: unknown; readonly output?: unknown } | null,
-) {
+function storedToolCall(item: OrchestrationV2TurnItem | null) {
   if (item?.type !== "dynamic_tool") return undefined;
-  const output = item.output as { readonly result?: unknown } | undefined;
+  const call = mcpAppToolCallFromItem(item);
   return {
-    arguments: item.input,
-    result: output?.result as McpAppCallToolResult | undefined,
+    arguments: call.arguments,
+    result: call.result as McpAppCallToolResult | undefined,
   };
 }
 

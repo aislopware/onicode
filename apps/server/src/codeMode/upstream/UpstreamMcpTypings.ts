@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - a synchronous digest of small generated files.
 // The typings of a thread's upstream MCP servers: `index.d.ts` and one `mcp-<server>.d.ts` per
-// server under `<stateDir>/code-mode-mcp-docs/<thread>/`, which the model reads.
+// server under `<stateDir>/code-mode-mcp-docs/<thread>/`, which the model reads. A large server's
+// file lists its tools, each typed in `mcp-<server>/<tool>.d.ts`.
 import * as NodeCrypto from "node:crypto";
 
 import type { ThreadId } from "@onicode/contracts";
@@ -11,10 +12,11 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../../config.ts";
-import { codeModeThreadDirs } from "../codeModePaths.ts";
-import { compactInput, compactResult } from "../codeModeTypings.ts";
+import { codeModeThreadDirs, MCP_TOOLS_FILE } from "../codeModePaths.ts";
+import { compactInput, compactResult, SPLIT_TYPINGS_CHARS } from "../codeModeTypings.ts";
 import {
   docComment,
   emitType,
@@ -26,6 +28,9 @@ import {
 
 const MCP_DOCS_INDEX = "index.d.ts";
 
+const encodeToolNames = Schema.encodeSync(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Array(Schema.String))),
+);
 /** What one listing of a server gave: its tools and whether `initialize` declared resources. */
 export interface UpstreamListing {
   readonly tools: ReadonlyArray<McpSchema.Tool>;
@@ -36,73 +41,175 @@ export interface UpstreamListing {
 export const serverFileName = (server: string): string =>
   `mcp-${server.replace(/[^a-z0-9_-]/g, (char) => `%${char.codePointAt(0)!.toString(16)}`)}.d.ts`;
 
+/** The folder a split server's per-tool files go in. */
+const serverDirName = (server: string): string => serverFileName(server).replace(/\.d\.ts$/, "");
+
 const RESOURCE_LIST_TYPE =
   "Promise<Array<{ uri: string; name: string; title?: string; description?: string; mimeType?: string } & { [key: string]: unknown }>>";
 const RESOURCE_READ_TYPE =
   "Promise<Array<{ uri: string; mimeType?: string; text?: string; blob?: string; image?: ImageRef } & { [key: string]: unknown }>>";
 
+const accessOf = (server: string) =>
+  propertyKey(server) === server ? `mcp.${server}` : `mcp[${quote(server)}]`;
+
+/** A tool as a member access: `.list_issues`, or `["list-issues"]`. */
+const memberOf = (name: string) => (propertyKey(name) === name ? `.${name}` : `[${quote(name)}]`);
+
+/** `name` with each character outside `[A-Za-z0-9_-]` hex-escaped, so it is safe in a file name. */
+const fileSafe = (name: string) =>
+  name.replace(/[^A-Za-z0-9_-]/gu, (char) => `%${char.codePointAt(0)!.toString(16)}`);
+
+const DESCRIPTION_MAX_CHARS = 160;
+
+/** A description's opening, cut at a sentence end where one fits. */
+const brief = (text: string) => {
+  const flat = Array.from(sanitizeDescription(text).replace(/\s+/g, " ").trim());
+  if (flat.length <= DESCRIPTION_MAX_CHARS) return flat.join("");
+  const cut = flat.slice(0, DESCRIPTION_MAX_CHARS).join("");
+  const end = cut.lastIndexOf(". ");
+  return end > 40 ? cut.slice(0, end + 1) : `${flat.slice(0, DESCRIPTION_MAX_CHARS - 1).join("")}…`;
+};
+
+const NO_OUTPUT_NOTE = [
+  "// A tool without an output schema returns unknown: its one text block, parsed as JSON when it is",
+  "// JSON, or else `{ content }` with each block as the server sent it and images as ImageRef.",
+];
+
+const resourceLines = (pad: string) => [
+  `${pad}readonly $resources: {`,
+  `${pad}  /** The server's resources. */`,
+  `${pad}  list(): ${RESOURCE_LIST_TYPE};`,
+  `${pad}  /** The contents of one resource: binary as base64 \`blob\`, an image as \`image\` for image(). */`,
+  `${pad}  read(uri: string): ${RESOURCE_READ_TYPE};`,
+  `${pad}};`,
+];
+
+/** A tool's declaration as a member four spaces in, the server file's depth. */
+const toolDeclaration = (tool: McpSchema.Tool) => {
+  const args = emitType(tool.inputSchema, "input", 2);
+  const optional = inputIsOptional(tool.inputSchema) ? "?" : "";
+  const output =
+    tool.outputSchema === undefined ? "unknown" : emitType(tool.outputSchema, "output", 2);
+  const doc = docComment(tool.description ?? tool.title, "    ");
+  return `${doc}    ${propertyKey(tool.name)}(args${optional}: ${args}): Promise<${output}>;`;
+};
+
+const leftOut = (tool: McpSchema.Tool) =>
+  `// ${quote(tool.name)} is left out: names starting with $ belong to Onicode.`;
+
+const requiredOf = (tool: McpSchema.Tool): ReadonlyArray<string> =>
+  Array.isArray(tool.inputSchema.required)
+    ? tool.inputSchema.required.filter((name): name is string => typeof name === "string")
+    : [];
+
+/** `create_issue(team, title)`, with names that are not identifiers quoted. */
+const callShape = (tool: McpSchema.Tool) =>
+  `${propertyKey(tool.name)}(${requiredOf(tool).map(propertyKey).join(", ")})`;
+
 /** One server's file: inputs exact, outputs as their schemas say, open to more keys. */
-export const serverTypings = (server: string, listing: UpstreamListing): string => {
-  const access = propertyKey(server) === server ? `mcp.${server}` : `mcp[${quote(server)}]`;
-  const lines: Array<string> = [
+export const serverTypings = (server: string, listing: UpstreamListing): string =>
+  serverTypingFiles(server, listing, Number.POSITIVE_INFINITY)[serverFileName(server)]!;
+
+/**
+ * One server's files by name: `mcp-<server>.d.ts` alone, or past `splitAt` characters a listing of
+ * the tools in it and one file per tool in `mcp-<server>/`, as Onicode's own large namespaces are.
+ */
+export const serverTypingFiles = (
+  server: string,
+  listing: UpstreamListing,
+  splitAt = SPLIT_TYPINGS_CHARS,
+): Readonly<Record<string, string>> => {
+  const file = serverFileName(server);
+  const access = accessOf(server);
+  const tools = listing.tools.map((tool) => ({
+    tool,
+    text: tool.name.startsWith("$") ? `    ${leftOut(tool)}` : toolDeclaration(tool),
+  }));
+  const header = [
     `// Tools of the MCP server ${quote(server)}: call them as ${access}.<tool>(args).`,
     "// Onicode rewrites this file when the server's tool list changes.",
-    ...(listing.tools.some((tool) => tool.outputSchema === undefined)
-      ? [
-          "// A tool without an output schema returns unknown: its one text block, parsed as JSON when it is",
-          "// JSON, or else `{ content }` with each block as the server sent it and images as ImageRef.",
-        ]
-      : []),
+    ...(listing.tools.some((tool) => tool.outputSchema === undefined) ? NO_OUTPUT_NOTE : []),
+  ];
+  const whole = [
+    ...header,
     "interface McpServers {",
     `  readonly ${propertyKey(server)}: {`,
-  ];
-  for (const tool of listing.tools) {
+    ...tools.map(({ text }) => text),
+    ...(listing.resources ? resourceLines("    ") : []),
+    "  };",
+    "}",
+    "",
+  ].join("\n");
+  if (whole.length <= splitAt) return { [file]: whole };
+  // One interface per server, which each tool's file adds to, so the files merge as one program.
+  const members = `McpTools_${fileSafe(server).replace(/[%-]/g, "$")}`;
+  const folder = serverDirName(server);
+  const files: Record<string, string> = {};
+  const listed: Array<string> = [];
+  const taken = new Set<string>();
+  for (const { tool, text } of tools) {
     if (tool.name.startsWith("$")) {
-      lines.push(
-        `    // ${quote(tool.name)} is left out: names starting with $ belong to Onicode.`,
-      );
+      listed.push(leftOut(tool));
       continue;
     }
-    const args = emitType(tool.inputSchema, "input", 2);
-    const optional = inputIsOptional(tool.inputSchema) ? "?" : "";
-    const output =
-      tool.outputSchema === undefined ? "unknown" : emitType(tool.outputSchema, "output", 2);
-    const doc = docComment(tool.description ?? tool.title, "    ");
-    lines.push(
-      `${doc}    ${propertyKey(tool.name)}(args${optional}: ${args}): Promise<${output}>;`,
-    );
+    // Case-insensitive file systems would merge `Foo` and `foo`.
+    const base = fileSafe(tool.name).slice(0, 100) || "%";
+    let stem = base;
+    for (let index = 2; taken.has(stem.toLowerCase()); index += 1) stem = `${base}~${index}`;
+    taken.add(stem.toLowerCase());
+    const toolFile = `${folder}/${stem}.d.ts`;
+    const about = tool.description ?? tool.title;
+    const doc = about === undefined ? "" : ` ${brief(about)}`;
+    listed.push(`// ${callShape(tool)} → ${toolFile}${doc}`);
+    files[toolFile] = [
+      `// ${access}${memberOf(tool.name)}: ${file} lists the server's other tools.`,
+      `interface ${members} {`,
+      text.replace(/^ {2}/gm, ""),
+      "}",
+      "",
+    ].join("\n");
   }
-  if (listing.resources) {
-    lines.push(
-      "    readonly $resources: {",
-      "      /** The server's resources. */",
-      `      list(): ${RESOURCE_LIST_TYPE};`,
-      "      /** The contents of one resource: binary as base64 `blob`, an image as `image` for image(). */",
-      `      read(uri: string): ${RESOURCE_READ_TYPE};`,
-      "    };",
-    );
-  }
-  lines.push("  };", "}", "");
-  return lines.join("\n");
+  files[file] = [
+    ...header,
+    `// One file per tool below, with its doc and types: read the one you call.`,
+    ...listed,
+    "interface McpServers {",
+    `  readonly ${propertyKey(server)}: ${members};`,
+    "}",
+    `interface ${members} {`,
+    ...(listing.resources ? resourceLines("  ") : []),
+    "}",
+    "",
+  ].join("\n");
+  return files;
 };
 
 export type ServerState =
   | { readonly kind: "loading" }
-  | { readonly kind: "listed"; readonly listing: UpstreamListing; readonly digest: string }
+  | {
+      readonly kind: "listed";
+      readonly listing: UpstreamListing;
+      readonly digest: string;
+      /** Whether its tools are typed one file each. */
+      readonly split?: boolean;
+      /** Its turn-note block, computed once per digest. */
+      readonly signatures?: string;
+    }
   | { readonly kind: "failed"; readonly reason: string };
 
 const TOOL_LINE_MAX = 600;
 
 /** A listed server's tools with their required arguments: `create_issue(team, title)`. */
 const toolSummary = (listing: UpstreamListing) => {
-  const line = listing.tools
-    .filter((tool) => !tool.name.startsWith("$"))
-    .map((tool) => {
-      const required = Array.isArray(tool.inputSchema.required) ? tool.inputSchema.required : [];
-      return `${tool.name}(${required.join(", ")})`;
-    })
-    .join(", ");
-  return line.length <= TOOL_LINE_MAX ? line : `${line.slice(0, TOOL_LINE_MAX - 1)}…`;
+  const line = Array.from(
+    listing.tools
+      .filter((tool) => !tool.name.startsWith("$"))
+      .map(callShape)
+      .join(", "),
+  );
+  return line.length <= TOOL_LINE_MAX
+    ? line.join("")
+    : `${line.slice(0, TOOL_LINE_MAX - 1).join("")}…`;
 };
 
 /** The index, static per server set and state; never a timestamp, so unchanged lists rewrite nothing. */
@@ -115,23 +222,14 @@ export const indexTypings = (servers: ReadonlyArray<readonly [string, ServerStat
       const file = serverFileName(server);
       if (state.kind === "loading") return `// ${server}: ${file} (loading)`;
       if (state.kind === "failed") return `// ${server}: ${file} (could not be listed)`;
-      return `// ${server}: ${file}: ${toolSummary(state.listing)}`;
+      const split = state.split === true ? ` (one file per tool in ${serverDirName(server)}/)` : "";
+      return `// ${server}: ${file}${split}: ${toolSummary(state.listing)}`;
     }),
     "",
   ].join("\n");
 
 const SIGNATURES_MAX_CHARS = 6000;
-const DESCRIPTION_MAX_CHARS = 160;
 const NO_KEYS: ReadonlySet<string> = new Set();
-
-/** A description's opening, cut at a sentence end where one fits. */
-const brief = (text: string) => {
-  const flat = Array.from(sanitizeDescription(text).replace(/\s+/g, " ").trim());
-  if (flat.length <= DESCRIPTION_MAX_CHARS) return flat.join("");
-  const cut = flat.slice(0, DESCRIPTION_MAX_CHARS).join("");
-  const end = cut.lastIndexOf(". ");
-  return end > 40 ? cut.slice(0, end + 1) : `${flat.slice(0, DESCRIPTION_MAX_CHARS - 1).join("")}…`;
-};
 
 /** A tool's input on one line; a schema the compact form can't read shows as `…`. */
 const toolInput = (tool: McpSchema.Tool) => {
@@ -151,6 +249,20 @@ const toolResult = (tool: McpSchema.Tool) => {
   }
 };
 
+/** One listed server's tools for the turn note, one line each. */
+const signatureBlock = (server: string, listing: UpstreamListing) =>
+  [
+    `${accessOf(server)}:`,
+    ...listing.tools
+      .filter((tool) => !tool.name.startsWith("$"))
+      .map((tool) => {
+        const name = memberOf(tool.name).replace(/^\./, "");
+        const about = tool.description ?? tool.title;
+        const doc = about === undefined ? "" : ` // ${brief(about)}`;
+        return `  ${name}(${toolInput(tool)})${toolResult(tool)}${doc}`;
+      }),
+  ].join("\n");
+
 /**
  * Listed servers' tools, one line each, so a script can be written without reading the files.
  * Servers past the budget, and those still loading, are left to their files.
@@ -164,16 +276,7 @@ export const serverSignatures = (servers: ReadonlyArray<readonly [string, Server
       omitted = true;
       continue;
     }
-    const access = propertyKey(server) === server ? `mcp.${server}` : `mcp[${quote(server)}]`;
-    const lines = state.listing.tools
-      .filter((tool) => !tool.name.startsWith("$"))
-      .map((tool) => {
-        const name = propertyKey(tool.name) === tool.name ? tool.name : `[${quote(tool.name)}]`;
-        const about = tool.description ?? tool.title;
-        const doc = about === undefined ? "" : ` // ${brief(about)}`;
-        return `  ${name}(${toolInput(tool)})${toolResult(tool)}${doc}`;
-      });
-    const block = [`${access}:`, ...lines].join("\n");
+    const block = state.signatures ?? signatureBlock(server, state.listing);
     if (size + block.length > SIGNATURES_MAX_CHARS) {
       omitted = true;
       continue;
@@ -194,7 +297,11 @@ export const mcpDocsNote = (
   return [
     `${where} Their tools, as input → result; a tool without a result type returns its text, parsed as JSON when it is JSON:`,
     signatures.text,
-    ...(signatures.omitted ? ["Read the files for servers not listed here."] : []),
+    ...(signatures.omitted
+      ? [
+          "Read the files for servers not listed here; a server with many tools lists them in its file, each typed in a file of its own.",
+        ]
+      : []),
   ].join("\n");
 };
 
@@ -204,6 +311,8 @@ interface ThreadState {
   readonly servers: Map<string, ServerState>;
   /** Servers whose typings changed since the model last heard, for the next turn's context. */
   readonly changes: Set<string>;
+  /** The entries of `changes` read for a turn or steer that has not been delivered yet. */
+  readonly offered: Set<string>;
   /** The first server set is no change: the turn context's standing entry names the folder. */
   primed: boolean;
 }
@@ -222,7 +331,7 @@ export class UpstreamMcpTypings extends Context.Service<
       threadId: ThreadId,
       servers: ReadonlyArray<string>,
     ) => Effect.Effect<void>;
-    /** Writes the server's file when its tools changed. */
+    /** Writes the server's files and the index when its tools changed. */
     readonly listed: (
       threadId: ThreadId,
       server: string,
@@ -232,11 +341,16 @@ export class UpstreamMcpTypings extends Context.Service<
     readonly failed: (threadId: ThreadId, server: string, reason: string) => Effect.Effect<void>;
     readonly forgetThread: (threadId: ThreadId) => Effect.Effect<void>;
     /**
-     * Servers whose typings changed since the last call, sorted, each with its current version or
-     * state; the call clears them. Claude drops a note it has seen word for word, so two changes
-     * of one server must never read the same.
+     * Servers whose typings changed since the model last heard, sorted, each with its current
+     * version or state. Claude drops a note it has seen word for word, so two changes of one
+     * server must never read the same.
      */
-    readonly takeChanges: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<string>>;
+    readonly pendingChanges: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<string>>;
+    /**
+     * The provider took the turn or steer that carried the pending changes: those it read are
+     * cleared, and a server that changed again since stays pending.
+     */
+    readonly changesDelivered: (threadId: ThreadId) => Effect.Effect<void>;
   }
 >()("onicode/codeMode/upstream/UpstreamMcpTypings") {}
 
@@ -252,7 +366,12 @@ const make = Effect.gen(function* () {
   const stateOf = (threadId: ThreadId) => {
     const known = threads.get(threadId);
     if (known !== undefined) return known;
-    const fresh: ThreadState = { servers: new Map(), changes: new Set(), primed: false };
+    const fresh: ThreadState = {
+      servers: new Map(),
+      changes: new Set(),
+      offered: new Set(),
+      primed: false,
+    };
     threads.set(threadId, fresh);
     return fresh;
   };
@@ -272,8 +391,55 @@ const make = Effect.gen(function* () {
       .pipe(Effect.onError(() => fs.remove(temporary, { force: true }).pipe(Effect.ignore)));
   });
 
-  const writeIndex = (threadId: ThreadId, state: ThreadState) =>
-    writeFile(threadId, MCP_DOCS_INDEX, indexTypings([...state.servers]));
+  /** The index, and the listed tool names that `Object.keys(mcp.<server>)` reads. */
+  const writeIndex = Effect.fn("UpstreamMcpTypings.writeIndex")(function* (
+    threadId: ThreadId,
+    state: ThreadState,
+  ) {
+    yield* writeFile(threadId, MCP_DOCS_INDEX, indexTypings([...state.servers]));
+    const names = [...state.servers].flatMap(([server, entry]) =>
+      entry.kind === "listed"
+        ? [
+            [
+              server,
+              entry.listing.tools.map((tool) => tool.name).filter((name) => !name.startsWith("$")),
+            ] as const,
+          ]
+        : [],
+    );
+    yield* writeFile(threadId, MCP_TOOLS_FILE, encodeToolNames(Object.fromEntries(names)));
+  });
+
+  /**
+   * A server's files: its per-tool folder is staged whole and swapped in, so no stale tool file
+   * outlives a listing, then its own file.
+   */
+  const writeServer = Effect.fn("UpstreamMcpTypings.writeServer")(function* (
+    threadId: ThreadId,
+    server: string,
+    files: Readonly<Record<string, string>>,
+  ) {
+    const folder = path.join(dir(threadId), serverDirName(server));
+    const nested = Object.entries(files).filter(([name]) => name.includes("/"));
+    if (nested.length === 0) {
+      yield* fs.remove(folder, { recursive: true, force: true });
+    } else {
+      const staging = `${folder}.${NodeCrypto.randomUUID()}.tmp`;
+      yield* Effect.gen(function* () {
+        yield* fs.makeDirectory(staging, { recursive: true });
+        for (const [name, text] of nested) {
+          yield* fs.writeFileString(path.join(staging, path.basename(name)), text, { mode: 0o444 });
+        }
+        yield* fs.remove(folder, { recursive: true, force: true });
+        yield* fs.rename(staging, folder);
+      }).pipe(
+        Effect.onError(() =>
+          fs.remove(staging, { recursive: true, force: true }).pipe(Effect.ignore),
+        ),
+      );
+    }
+    yield* writeFile(threadId, serverFileName(server), files[serverFileName(server)]!);
+  });
 
   const logFailure =
     (operation: string, threadId: ThreadId) =>
@@ -304,6 +470,10 @@ const make = Effect.gen(function* () {
             state.servers.delete(server);
             if (state.primed) state.changes.add(server);
             yield* fs.remove(path.join(dir(threadId), serverFileName(server)), { force: true });
+            yield* fs.remove(path.join(dir(threadId), serverDirName(server)), {
+              recursive: true,
+              force: true,
+            });
           }
           for (const server of servers) {
             if (state.servers.has(server)) continue;
@@ -330,13 +500,16 @@ const make = Effect.gen(function* () {
           const previous = state.servers.get(server);
           // A listing that lands after the server left the thread writes nothing.
           if (previous === undefined) return;
-          const text = serverTypings(server, listing);
-          const digest = digestOf(text);
-          state.servers.set(server, { kind: "listed", listing, digest });
+          const files = serverTypingFiles(server, listing);
+          // Built once per listing, not per turn note.
+          const signatures = signatureBlock(server, listing);
+          const digest = digestOf([...Object.entries(files).flat(), signatures].join("\0"));
           if (previous.kind === "listed" && previous.digest === digest) return;
+          const split = Object.keys(files).length > 1;
+          state.servers.set(server, { kind: "listed", listing, digest, split, signatures });
           if (previous.kind === "listed") state.changes.add(server);
-          yield* writeFile(threadId, serverFileName(server), text);
-          if (previous.kind !== "listed") yield* writeIndex(threadId, state);
+          yield* writeServer(threadId, server, files);
+          yield* writeIndex(threadId, state);
         }),
       )
       .pipe(logFailure("listed", threadId));
@@ -374,18 +547,30 @@ const make = Effect.gen(function* () {
       .pipe(logFailure("forgetThread", threadId));
   });
 
-  const takeChanges = (threadId: ThreadId) =>
+  const changeOf = (state: ThreadState, server: string) => {
+    const entry = state.servers.get(server);
+    if (entry === undefined) return `${server} (removed)`;
+    if (entry.kind === "listed") return `${server} (typings ${entry.digest.slice(0, 8)})`;
+    return `${server} (${entry.kind === "loading" ? "loading" : "could not be listed"})`;
+  };
+
+  const pendingChanges = (threadId: ThreadId) =>
     Effect.sync((): ReadonlyArray<string> => {
       const state = threads.get(threadId);
       if (state === undefined || state.changes.size === 0) return [];
-      const changed = [...state.changes].toSorted().map((server) => {
-        const entry = state.servers.get(server);
-        if (entry === undefined) return `${server} (removed)`;
-        if (entry.kind === "listed") return `${server} (typings ${entry.digest.slice(0, 8)})`;
-        return `${server} (${entry.kind === "loading" ? "loading" : "could not be listed"})`;
-      });
-      state.changes.clear();
+      const changed = [...state.changes].toSorted().map((server) => changeOf(state, server));
+      for (const change of changed) state.offered.add(change);
       return changed;
+    });
+
+  const changesDelivered = (threadId: ThreadId) =>
+    Effect.sync(() => {
+      const state = threads.get(threadId);
+      if (state === undefined) return;
+      for (const server of state.changes) {
+        if (state.offered.has(changeOf(state, server))) state.changes.delete(server);
+      }
+      state.offered.clear();
     });
 
   const hasServers = (threadId: ThreadId) =>
@@ -404,7 +589,8 @@ const make = Effect.gen(function* () {
     listed,
     failed,
     forgetThread,
-    takeChanges,
+    pendingChanges,
+    changesDelivered,
   });
 });
 

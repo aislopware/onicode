@@ -1,4 +1,5 @@
 import { type ExecJournal, type ExecJournalRow, OniError, oniError } from "@onicode/contracts";
+import { graphemeCeil, graphemeFloor } from "@onicode/shared/String";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -90,7 +91,8 @@ export const takesHint = (op: Pick<CodeModeRegistry.OpSpec, "op" | "inputSchema"
     );
     shapes.set(op.inputSchema, shape);
   }
-  return `${op.op} takes ${shape.length <= 600 ? shape : `${shape.slice(0, 599)}…`}`;
+  const cut = shape.length <= 600 ? shape : `${shape.slice(0, graphemeFloor(shape, 599))}…`;
+  return `${op.op} takes ${cut}`;
 };
 
 const laneOf = (
@@ -111,7 +113,9 @@ const journalText = (rows: ReadonlyArray<ExecJournalRow>, dropped: number) => {
   const lines = rows.map((row) => `${row.seq} ${row.op} ${row.outcome} ${row.ms}ms`);
   if (dropped > 0) lines.unshift(`${dropped} earlier calls not shown`);
   let text = lines.join("\n");
-  if (text.length > EXEC_JOURNAL_MAX_TEXT) text = text.slice(text.length - EXEC_JOURNAL_MAX_TEXT);
+  if (text.length > EXEC_JOURNAL_MAX_TEXT) {
+    text = text.slice(graphemeCeil(text, text.length - EXEC_JOURNAL_MAX_TEXT));
+  }
   return text;
 };
 

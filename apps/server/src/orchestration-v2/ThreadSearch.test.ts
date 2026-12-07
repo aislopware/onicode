@@ -463,6 +463,22 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         ],
       );
       assert.deepEqual(yield* search.recall({ query: "x", projectIds: [project], limit: 10 }), []);
+      // Hidden threads fold case outside ASCII and accents as the index does.
+      const accented = ThreadId.make("thread:recall-accented");
+      yield* Effect.forEach(
+        [
+          thread(accented, project, { title: "Accented", archivedAt: at(5) }),
+          message(accented, "recall-accented", "user", "Überweisung im Café fehlgeschlagen"),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+      assert.deepEqual(
+        (yield* search.recall({ query: "überweisung cafe", projectIds: [project], limit: 10 })).map(
+          (hit) => [hit.threadId, hit.hidden],
+        ),
+        [[accented, true]],
+      );
 
       const sql = yield* SqlClient.SqlClient;
       const recalled = () =>

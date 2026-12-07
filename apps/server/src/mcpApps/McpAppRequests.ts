@@ -19,14 +19,18 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
+import type { McpSchema } from "effect/ai";
 
+import { jsonNative } from "../codeMode/upstream/UpstreamMcpAdapter.ts";
+import { UpstreamMcpPool } from "../codeMode/upstream/UpstreamMcpPool.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import type * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
-import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as McpAppModelContext from "./McpAppModelContext.ts";
 
-/** Reports stopped sessions without starting them; app views must not spend provider turns. */
+/**
+ * Serves an app through code mode's connection to its server, which lasts while the app's thread
+ * has a provider session or a running script. Never starts one: app views must not spend turns.
+ */
 export class McpAppRequests extends Context.Service<
   McpAppRequests,
   {
@@ -48,28 +52,19 @@ export class McpAppRequests extends Context.Service<
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const utf8 = new TextEncoder();
 
-const readOnlyHint = (tool: ProviderAdapter.ProviderAdapterV2McpTool) =>
-  Predicate.isObject(tool.annotations) && tool.annotations.readOnlyHint === true;
-
-const toolTitle = (tool: ProviderAdapter.ProviderAdapterV2McpTool) =>
-  Predicate.isObject(tool.annotations) && typeof tool.annotations.title === "string"
-    ? tool.annotations.title
-    : undefined;
+const toolTitle = (tool: McpSchema.Tool) => tool.annotations?.title ?? tool.title;
 
 const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
-  const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const modelContext = yield* McpAppModelContext.McpAppModelContext;
+  // Provided below the runtime; graphs without it serve no app.
+  const pool = yield* Effect.serviceOption(UpstreamMcpPool);
 
   const fail = (threadId: ThreadId, reason: McpAppRequestError["reason"], cause?: unknown) =>
     new McpAppRequestError({ threadId, reason, ...(cause === undefined ? {} : { cause }) });
-  const adapterFailure = (threadId: ThreadId) => (cause: ProviderAdapter.ProviderAdapterV2Error) =>
-    fail(
-      threadId,
-      cause._tag === "ProviderAdapterSessionStoppedError" ? "session-stopped" : "request-failed",
-      cause,
-    );
+  const requestFailed = (threadId: ThreadId) => (cause: unknown) =>
+    fail(threadId, "request-failed", cause);
 
   const resolveApp = Effect.fn("McpAppRequests.resolveApp")(function* (input: {
     readonly threadId: ThreadId;
@@ -80,35 +75,21 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError((cause) => fail(input.threadId, "request-failed", cause)));
     const app: McpAppReference | undefined =
       item?.type === "dynamic_tool" ? mcpAppFromToolItem(item) : undefined;
-    if (item === null || app === undefined || item.providerThreadId === null) {
-      return yield* fail(input.threadId, "not-an-app");
-    }
-    return { app, providerThreadId: item.providerThreadId };
+    if (item === null || app === undefined) return yield* fail(input.threadId, "not-an-app");
+    return { app };
   });
 
   const resolve = Effect.fn("McpAppRequests.resolve")(function* (input: {
     readonly threadId: ThreadId;
     readonly itemId: TurnItemId;
   }) {
-    const { app, providerThreadId } = yield* resolveApp(input);
-    const projection = yield* threadManagement
-      .getThreadRecords(input.threadId, ["providerThreads"])
-      .pipe(Effect.mapError((cause) => fail(input.threadId, "request-failed", cause)));
-    const providerThread = projection.providerThreads.find(
-      (candidate) => candidate.id === providerThreadId,
-    );
-    if (providerThread?.providerSessionId == null) {
+    const { app } = yield* resolveApp(input);
+    if (Option.isNone(pool)) return yield* fail(input.threadId, "session-stopped");
+    // The thread holds its servers only while a session or script of it runs.
+    if (!(yield* pool.value.serversForThread(input.threadId)).includes(app.server)) {
       return yield* fail(input.threadId, "session-stopped");
     }
-    const runtime = Option.getOrUndefined(
-      yield* providerSessions
-        .get(providerThread.providerSessionId)
-        .pipe(Effect.mapError((cause) => fail(input.threadId, "request-failed", cause))),
-    );
-    if (runtime === undefined) return yield* fail(input.threadId, "session-stopped");
-    const mcpApps: ProviderAdapter.ProviderAdapterV2McpApps | undefined = runtime.mcpApps;
-    if (mcpApps === undefined) return yield* fail(input.threadId, "provider-unsupported");
-    return { app, providerThread, mcpApps };
+    return { app, pool: pool.value };
   });
 
   const findTool = Effect.fn("McpAppRequests.findTool")(function* (
@@ -116,9 +97,9 @@ const make = Effect.gen(function* () {
     resolved: Effect.Success<ReturnType<typeof resolve>>,
     name: string,
   ) {
-    const tools = yield* resolved.mcpApps
-      .listTools({ providerThread: resolved.providerThread, server: resolved.app.server })
-      .pipe(Effect.mapError(adapterFailure(threadId)));
+    const tools = yield* resolved.pool
+      .tools(threadId, resolved.app.server)
+      .pipe(Effect.mapError(requestFailed(threadId)));
     return tools.find((tool) => tool.name === name);
   });
 
@@ -128,9 +109,9 @@ const make = Effect.gen(function* () {
     const title = tool === undefined ? undefined : toolTitle(tool);
     return {
       callable: tool !== undefined && mcpAppToolCallableByApp(tool._meta),
-      readOnly: tool !== undefined && readOnlyHint(tool),
+      readOnly: tool?.annotations?.readOnlyHint === true,
       ...(title === undefined ? {} : { title }),
-      ...(tool === undefined ? {} : { tool }),
+      ...(tool === undefined ? {} : { tool: jsonNative(tool) }),
     } satisfies McpAppToolInfo;
   });
 
@@ -141,27 +122,32 @@ const make = Effect.gen(function* () {
     if (tool === undefined || !mcpAppToolCallableByApp(tool._meta)) {
       return yield* fail(input.threadId, "tool-not-callable");
     }
-    return yield* resolved.mcpApps
-      .callTool({
-        providerThread: resolved.providerThread,
+    const result = yield* resolved.pool
+      .call({
+        threadId: input.threadId,
         server: resolved.app.server,
         tool: input.name,
-        arguments: input.arguments,
+        args: input.arguments,
       })
-      .pipe(Effect.mapError(adapterFailure(input.threadId)));
+      .pipe(Effect.mapError(requestFailed(input.threadId)));
+    return {
+      content: result.content.map(jsonNative),
+      ...(result.structuredContent === undefined
+        ? {}
+        : { structuredContent: jsonNative(result.structuredContent) }),
+      ...(result.isError === undefined ? {} : { isError: result.isError }),
+      ...(result._meta === undefined ? {} : { _meta: jsonNative(result._meta) }),
+    } satisfies McpAppCallToolResult;
   });
 
   const readResource = Effect.fn("McpAppRequests.readResource")(function* (
     input: McpAppReadResourceInput,
   ) {
     const resolved = yield* resolve(input);
-    return yield* resolved.mcpApps
-      .readResource({
-        providerThread: resolved.providerThread,
-        server: resolved.app.server,
-        uri: input.uri,
-      })
-      .pipe(Effect.mapError(adapterFailure(input.threadId)));
+    const result = yield* resolved.pool
+      .readResource(input.threadId, resolved.app.server, input.uri)
+      .pipe(Effect.mapError(requestFailed(input.threadId)));
+    return { contents: result.contents.map(jsonNative) } satisfies McpAppReadResourceResult;
   });
 
   const descendsFrom = Effect.fn("McpAppRequests.descendsFrom")(function* (

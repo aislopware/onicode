@@ -9,19 +9,22 @@ const MAX_DESCRIPTION_CHARS = 512;
 const MAX_DEPTH = 12;
 /** Schema nodes one type may visit; a huge schema degrades to `unknown` rather than a huge file. */
 const NODE_BUDGET = 4_000;
+/** Characters one type may take: few nodes can still spell a huge type through shared `$ref`s. */
+const MAX_TYPE_CHARS = 8_000;
 const MAX_UNION_MEMBERS = 200;
 
-// Bidi controls, zero-width marks and Unicode tag characters can hide text from a reader while the
-// model still reads it; C0/C1 controls other than tab and newline break the comment.
+// Bidi controls, zero-width marks, fillers, variation selectors and Unicode tag characters can hide
+// text from a reader while the model still reads it; C0/C1 controls other than tab and newline
+// break the comment.
 const HIDDEN_CHARACTERS =
-  /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\u{e0000}-\u{e007f}]/gu;
+  /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\u3164\ufe00-\ufe0f\ufeff\uffa0\u{e0000}-\u{e007f}\u{e0100}-\u{e01ef}]/gu;
 
 const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
 
-// The hidden set (tag characters as their surrogate pairs) plus U+2028/U+2029, which end a
-// line inside a `//` comment.
+// The hidden set (tag characters and supplementary variation selectors as their surrogate pairs)
+// plus U+2028/U+2029, which end a line inside a `//` comment.
 const LITERAL_ESCAPES =
-  /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]|\udb40[\udc00-\udc7f]/g;
+  /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u180e\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\u2066-\u2069\u3164\ufe00-\ufe0f\ufeff\uffa0]|\udb40[\udc00-\udc7f\udd00-\uddef]/g;
 
 const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
@@ -45,7 +48,7 @@ export const sanitizeDescription = (text: string, max = MAX_DESCRIPTION_CHARS): 
   // Lone surrogates go first: removing a character between two halves would otherwise join
   // them into a hidden one. Removal repeats until nothing changes, as it can join `*` and `/`.
   let visible = text.replace(LONE_SURROGATE, "").replace(/\r\n?|[\u2028\u2029]/g, "\n");
-  for (let previous = ""; previous !== visible; ) {
+  for (let previous = ""; previous !== visible;) {
     previous = visible;
     visible = visible.replace(HIDDEN_CHARACTERS, "").replaceAll("*/", "* /");
   }
@@ -159,14 +162,22 @@ const hasTopLevelOperator = (type: string): boolean => {
   return false;
 };
 
-const TYPE_NAMES = new Set(["string", "number", "integer", "boolean", "null", "array", "object"]);
+export const JSON_TYPE_NAMES: ReadonlySet<unknown> = new Set([
+  "string",
+  "number",
+  "integer",
+  "boolean",
+  "null",
+  "array",
+  "object",
+]);
 
 const typesOf = (schema: JsonObject): ReadonlyArray<string> | undefined => {
   const declared = schema.type;
-  if (typeof declared === "string") return TYPE_NAMES.has(declared) ? [declared] : [];
+  if (typeof declared === "string") return JSON_TYPE_NAMES.has(declared) ? [declared] : [];
   if (Array.isArray(declared)) {
     return declared.filter(
-      (name): name is string => typeof name === "string" && TYPE_NAMES.has(name),
+      (name): name is string => typeof name === "string" && JSON_TYPE_NAMES.has(name),
     );
   }
   return undefined;
@@ -175,6 +186,11 @@ const typesOf = (schema: JsonObject): ReadonlyArray<string> | undefined => {
 const indentOf = (depth: number) => "  ".repeat(depth);
 
 const emitNode = (schema: unknown, context: Context, depth: number): string => {
+  const type = emitNodeUncapped(schema, context, depth);
+  return type.length > MAX_TYPE_CHARS ? "unknown" : type;
+};
+
+const emitNodeUncapped = (schema: unknown, context: Context, depth: number): string => {
   if (schema === true || schema === undefined) return "unknown";
   if (schema === false) return "never";
   if (!isObject(schema)) return "unknown";
@@ -298,13 +314,18 @@ const emitObject = (schema: JsonObject, context: Context, depth: number): string
     return `{ readonly [key: string]: ${free ? "unknown" : "never"} }`;
   }
   const inner = indentOf(depth + 1);
-  const lines = names.map((name) => {
+  const lines: Array<string> = [];
+  let size = 0;
+  for (const name of names) {
     const property = properties[name];
     const optional = required.has(name) ? "" : "?";
     const doc = isObject(property) ? docComment(property.description, inner) : "";
     const type = emitNode(property, context, depth + 1);
-    return `${doc}${inner}${prefix}${propertyKey(name)}${optional}: ${type};\n`;
-  });
+    const line = `${doc}${inner}${prefix}${propertyKey(name)}${optional}: ${type};\n`;
+    size += line.length;
+    if (size > MAX_TYPE_CHARS) return "unknown";
+    lines.push(line);
+  }
   const body = `{\n${lines.join("")}${indentOf(depth)}}`;
   return input ? body : `${body} & { [key: string]: any }`;
 };

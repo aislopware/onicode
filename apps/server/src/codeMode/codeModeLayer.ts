@@ -7,6 +7,7 @@ import { layerRuntimePolicy } from "../orchestration-v2/runtimeLayer.ts";
 import * as CodeModeExecLauncher from "./CodeModeExecLauncher.ts";
 import * as CodeModeInterpreter from "./CodeModeInterpreter.ts";
 import * as CodeModeLanes from "./CodeModeLanes.ts";
+import * as CodeModeMcpApps from "./CodeModeMcpApps.ts";
 import * as CodeModeMedia from "./CodeModeMedia.ts";
 import * as CodeModeRegistry from "./CodeModeRegistry.ts";
 import * as CodeModeRunner from "./CodeModeRunner.ts";
@@ -16,7 +17,11 @@ import { CodeModeWarmup } from "./CodeModeWarmup.ts";
 import * as OniAttachments from "./OniAttachments.ts";
 import * as UpstreamMcpAdapter from "./upstream/UpstreamMcpAdapter.ts";
 
-const layerLeaves = Layer.mergeAll(CodeModeSpills.layer, CodeModeMedia.layer);
+const layerLeaves = Layer.mergeAll(
+  CodeModeSpills.layer,
+  CodeModeMedia.layer,
+  CodeModeMcpApps.layer,
+);
 
 /** The `PendingUploadOwners` constant `BUILT_IN_DEPS` provides: staged and direct uploads share owners. */
 export const layerOniAttachments = OniAttachments.layer.pipe(

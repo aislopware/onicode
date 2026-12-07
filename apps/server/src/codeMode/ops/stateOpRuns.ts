@@ -4,7 +4,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import type { OpRuns } from "../CodeModeRegistry.ts";
-import { CodeModeStateStore } from "../CodeModeStateStore.ts";
+import { callResultIn, CodeModeStateStore, pageCalls } from "../CodeModeStateStore.ts";
+import { HubExecControl } from "../HubExecControl.ts";
 import { EXEC_CALLS_MAX, type ExecCallResultInput, type ExecCallsInput } from "./stateOps.ts";
 
 const textDecoder = new TextDecoder();
@@ -22,28 +23,37 @@ export const fromRecorded = (bytes: Uint8Array): unknown => {
 
 export const makeRuns = Effect.gen(function* () {
   const store = yield* CodeModeStateStore;
+  const hub = yield* HubExecControl;
   return {
-    "oni.exec.calls": (ctx, args) => {
+    "oni.exec.calls": Effect.fnUntraced(function* (ctx, args) {
       const input = args as ExecCallsInput;
-      return store.calls(ctx.threadId, ExecId.make(input.execId), {
-        cursor: input.cursor,
-        limit: input.limit ?? EXEC_CALLS_MAX,
-      });
-    },
-    "oni.exec.callResult": (ctx, args) => {
+      const execId = ExecId.make(input.execId);
+      const page = { cursor: input.cursor, limit: input.limit ?? EXEC_CALLS_MAX };
+      const live = yield* hub.liveCalls(ctx.threadId, execId);
+      if (live === undefined) return yield* store.calls(ctx.threadId, execId, page);
+      return { ...pageCalls(live, page), running: true };
+    }),
+    "oni.exec.callResult": Effect.fnUntraced(function* (ctx, args) {
       const input = args as ExecCallResultInput;
-      return store.callResult(ctx.threadId, ExecId.make(input.execId), input.seq).pipe(
-        Effect.flatMap((recorded) => {
-          const value = fromRecorded(recorded.bytes);
-          return value === undefined
-            ? Effect.fail(
-                oniError("not_found", "That call's result was recorded in an older format.", {
-                  reason: "not_recorded",
-                }),
-              )
-            : Effect.succeed(value);
-        }),
-      );
-    },
+      const execId = ExecId.make(input.execId);
+      const live = yield* hub.liveCalls(ctx.threadId, execId);
+      if (live !== undefined && !live.some((call) => call.seq === input.seq)) {
+        return yield* oniError(
+          "not_found",
+          `Call ${input.seq} of exec ${execId} has not finished; the exec is still running.`,
+          { reason: "not_recorded", data: { execId, seq: input.seq, running: true } },
+        );
+      }
+      const recorded = yield* live === undefined
+        ? store.callResult(ctx.threadId, execId, input.seq)
+        : callResultIn(live, execId, input.seq);
+      const value = fromRecorded(recorded.bytes);
+      if (value === undefined) {
+        return yield* oniError("not_found", "That call's result was recorded in an older format.", {
+          reason: "not_recorded",
+        });
+      }
+      return value;
+    }),
   } satisfies OpRuns;
 });

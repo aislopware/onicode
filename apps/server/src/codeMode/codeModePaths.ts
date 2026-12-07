@@ -20,6 +20,9 @@ export const codeModeRoots = (stateDir: string) => ({
   mcpDocs: NodePath.join(stateDir, "code-mode-mcp-docs"),
 });
 
+/** In a thread's `mcpDocs`: each listed server's tool names, which `Object.keys(mcp.<server>)` reads. */
+export const MCP_TOOLS_FILE = "tools.json";
+
 /**
  * What older builds wrote and nothing reads now: the pre-run type check's copy of the typings,
  * the list of withdrawn provider versions, and the npm module cache of the QuickJS runtime.

@@ -330,6 +330,18 @@ export type RunCodeState = typeof RunCodeState.Type;
 export const RunCodeWaitingOn = Schema.Struct({ server: Schema.String, tool: Schema.String });
 export type RunCodeWaitingOn = typeof RunCodeWaitingOn.Type;
 
+/**
+ * The MCP App of the script's last call to an app tool, with that call's arguments and result for
+ * the app view. `oniMcpApp` is an `McpAppReference`, under the key a direct call's item output
+ * uses, which the projection's inline-output match finds.
+ */
+export const RunCodeMcpApp = Schema.Struct({
+  oniMcpApp: Schema.Unknown,
+  arguments: Schema.optional(Schema.Unknown),
+  result: Schema.optional(Schema.Unknown),
+});
+export type RunCodeMcpApp = typeof RunCodeMcpApp.Type;
+
 export const RunCodeEnvelope = Schema.Struct({
   ok: Schema.Boolean,
   execId: ExecId,
@@ -356,6 +368,7 @@ export const RunCodeEnvelope = Schema.Struct({
   memory: Schema.optional(Schema.Array(MemorySavedRef)),
   /** The script returned a value: it ends the text before the note lines, raw if a string. */
   returned: Schema.optional(Schema.Literal(true)),
+  mcpApp: Schema.optional(RunCodeMcpApp),
 });
 export type RunCodeEnvelope = typeof RunCodeEnvelope.Type;
 

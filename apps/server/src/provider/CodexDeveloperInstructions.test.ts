@@ -1,6 +1,6 @@
 import * as NodeAssert from "node:assert/strict";
 
-import { describe, it } from "vite-plus/test";
+import { describe, it, vi } from "vite-plus/test";
 
 import {
   buildCodexAdditionalContext,
@@ -78,5 +78,15 @@ describe("codexContextParts", () => {
       NodeAssert.ok(!value.includes("\uFFFD"));
     }
     NodeAssert.equal(parts[0]?.[1], "line one\n");
+  });
+
+  it("encodes a long line once, not once per character", () => {
+    using encode = vi.spyOn(TextEncoder.prototype, "encode");
+    const parts = codexContextParts("memo", "&lt;".repeat(4_000));
+    NodeAssert.deepEqual(
+      parts.map(([, value]) => value.length),
+      [4_000, 4_000, 4_000, 4_000],
+    );
+    NodeAssert.ok(encode.mock.calls.length <= 2);
   });
 });

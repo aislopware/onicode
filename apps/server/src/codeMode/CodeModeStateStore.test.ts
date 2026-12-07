@@ -5,13 +5,20 @@ import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ExecId, RunId, ThreadId } from "@onicode/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { cleanupThreadState, make, type RecordedCall } from "./CodeModeStateStore.ts";
+import {
+  cleanupThreadState,
+  make,
+  type RecordedCall,
+  sweepOrphanBlobs,
+} from "./CodeModeStateStore.ts";
 import { fromRecorded } from "./ops/stateOpRuns.ts";
 
 const storeLayer = Layer.mergeAll(
@@ -80,6 +87,48 @@ describe("CodeModeStateStore call journal", () => {
       assert.isUndefined(fromRecorded(new Uint8Array([2, 0x7b])));
       const notKept = yield* store.callResult(threadId, execId, 2).pipe(Effect.flip);
       assert.equal(notKept.reason, "not_recorded");
+      // The store's scope outlives this layer's temp dir: let the write land before it goes.
+      yield* store.idle;
+    }).pipe(Effect.provide(storeLayer)),
+  );
+
+  it.effect("record returns while a sweep holds the blob gate; its calls read back meanwhile", () =>
+    Effect.gen(function* () {
+      const store = yield* make();
+      const sql = yield* SqlClient.SqlClient;
+      const fs = yield* FileSystem.FileSystem;
+      const holding = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      yield* sweepOrphanBlobs().pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          exists: () =>
+            Deferred.succeed(holding, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+              Effect.as(false),
+            ),
+        }),
+        Effect.forkChild,
+      );
+      yield* Deferred.await(holding);
+      const execId = ExecId.make("exec-gated");
+      yield* store.record({
+        threadId,
+        execId,
+        runId: RunId.make("run-1"),
+        calls: [call(1, json("kept"))],
+      });
+      assert.deepEqual(
+        (yield* store.calls(threadId, execId, { limit: 10 })).rows.map((row) => row.seq),
+        [1],
+      );
+      assert.deepEqual(fromRecorded((yield* store.callResult(threadId, execId, 1)).bytes), "kept");
+      yield* Deferred.succeed(release, undefined);
+      yield* store.idle;
+      const [landed] = yield* sql<{ readonly count: number }>`
+        SELECT COUNT(*) AS count FROM code_mode_calls WHERE exec_id = ${execId}
+      `;
+      assert.equal(landed?.count, 1);
     }).pipe(Effect.provide(storeLayer)),
   );
 
@@ -110,6 +159,7 @@ describe("CodeModeStateStore call journal", () => {
         runId: RunId.make("run-2"),
         calls: [call(1, shared)],
       });
+      yield* store.idle;
       assert.equal((yield* blobFiles).length, 2);
       yield* store.rollback(threadId, new Set(["run-1"]));
       const runs = yield* sql<{ readonly run_id: string }>`
@@ -144,6 +194,7 @@ describe("CodeModeStateStore call journal", () => {
         runId: RunId.make("run-9"),
         calls: [call(1, shared)],
       });
+      yield* store.idle;
       yield* cleanupThreadState(threadId);
       const error = yield* store
         .calls(threadId, ExecId.make("exec-1"), { limit: 10 })

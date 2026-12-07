@@ -286,6 +286,20 @@ describe("compactDynamicToolOutput", () => {
       "run_code",
     );
     expect(large?.memory).toEqual([saved]);
+
+    // A script that only read notes and returned them saved nothing.
+    const readText = JSON.stringify({ memory: [saved] });
+    expect(
+      compactDynamicToolOutput(
+        {
+          content: [{ type: "text", text: readText }],
+          _meta: {
+            [RUN_CODE_META_KEY]: { ok: true, execId: "exec-3", text: readText, returned: true },
+          },
+        },
+        "run_code",
+      )?.memory,
+    ).toBe(undefined);
   });
 
   it("keeps nested thread identity and scalar task IDs without result bodies", () => {
@@ -307,6 +321,17 @@ describe("compactDynamicToolOutput", () => {
       unlinkedCount: 1,
     });
     expect(output.thread.messages).toEqual(["Private message"]);
+    // What the plugin and skill work-log summaries read.
+    expect(
+      compactDynamicToolOutput({ status: "declined", plugin: { id: "acme", name: "Acme" } }),
+    ).toEqual({ status: "declined", plugin: { id: "acme" } });
+    expect(compactDynamicToolOutput({ status: "unchanged" })).toEqual({ status: "unchanged" });
+    expect(compactDynamicToolOutput({ installed: ["deploy", "review"] })).toEqual({
+      installed: ["deploy", "review"],
+    });
+    expect(compactDynamicToolOutput({ applied: true, files: ["SKILL.md"] })).toEqual({
+      applied: true,
+    });
   });
 
   it("keeps explicit envelope failure while dropping error text and arbitrary output", () => {

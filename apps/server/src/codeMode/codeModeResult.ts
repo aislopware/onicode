@@ -11,6 +11,7 @@ import {
   type ThreadId,
   waitingOnFlag,
 } from "@onicode/contracts";
+import { graphemeCeil, graphemeFloor } from "@onicode/shared/String";
 import { MAX_TOOL_OUTPUT_IMAGES } from "@onicode/shared/toolOutput";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -58,6 +59,7 @@ export interface ResultInput {
   readonly images: ReadonlyArray<RunCodeImage>;
   readonly journal?: ExecJournal | undefined;
   readonly memory?: RunCodeEnvelope["memory"] | undefined;
+  readonly mcpApp?: RunCodeEnvelope["mcpApp"] | undefined;
 }
 
 export interface BuiltResult {
@@ -270,9 +272,14 @@ export const cutText = (
     const half = Math.floor(budget / 2);
     const headEnd = text.lastIndexOf("\n", Math.min(half, headMax));
     const tailStart = text.indexOf("\n", Math.max(text.length - half, tailMin - 1));
-    const head = text.slice(0, headEnd > 0 ? headEnd : Math.min(half, headMax));
+    const head = text.slice(
+      0,
+      headEnd > 0 ? headEnd : graphemeFloor(text, Math.min(half, headMax)),
+    );
     const tail = text.slice(
-      tailStart > 0 ? tailStart + 1 : Math.max(text.length - half, tailMin, head.length),
+      tailStart > 0
+        ? tailStart + 1
+        : graphemeCeil(text, Math.max(text.length - half, tailMin, head.length)),
     );
     const middle = text.slice(head.length, text.length - tail.length);
     let chars = middle.length;
@@ -415,6 +422,7 @@ export const buildRunCodeResult = Effect.fn("CodeMode.buildResult")(function* (i
     envelope = { ...envelope, memory: input.memory };
   }
   if (input.images.length > 0) envelope = { ...envelope, images: input.images };
+  if (input.mcpApp !== undefined) envelope = { ...envelope, mcpApp: input.mcpApp };
 
   const inline: Array<{ readonly image: RunCodeImage; readonly bytes: Uint8Array }> = [];
   const offWire: Array<{ readonly image: RunCodeImage; readonly path: string }> = [];

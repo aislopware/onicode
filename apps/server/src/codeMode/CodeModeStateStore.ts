@@ -13,7 +13,10 @@ import {
 import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as FiberSet from "effect/FiberSet";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -66,19 +69,25 @@ export interface CodeModeStateUsage {
   readonly blobs: number;
 }
 
+interface CallsPage {
+  readonly rows: ReadonlyArray<CallRow>;
+  readonly nextCursor?: number;
+}
+
 /** The per-exec call journal `oni.exec.calls` and `oni.exec.callResult` read. */
 export class CodeModeStateStore extends Context.Service<
   CodeModeStateStore,
   {
-    readonly record: (input: RecordInput) => Effect.Effect<void, OniError>;
+    /**
+     * Keeps an ended exec's calls. Returns at once: the calls read back from memory until their
+     * write lands, so neither the exec's end nor a Stop waits on disk or the shared blob gate.
+     */
+    readonly record: (input: RecordInput) => Effect.Effect<void>;
     readonly calls: (
       threadId: ThreadId,
       execId: ExecId,
       page: { readonly cursor?: number | undefined; readonly limit: number },
-    ) => Effect.Effect<
-      { readonly rows: ReadonlyArray<CallRow>; readonly nextCursor?: number },
-      OniError
-    >;
+    ) => Effect.Effect<CallsPage, OniError>;
     /** A recorded call's result, with the op that returned it. */
     readonly callResult: (
       threadId: ThreadId,
@@ -90,8 +99,52 @@ export class CodeModeStateStore extends Context.Service<
       threadId: ThreadId,
       runIds: ReadonlySet<string>,
     ) => Effect.Effect<void, OniError>;
+    /** Resolves once every recorded journal has landed on disk; tests drain with it. */
+    readonly idle: Effect.Effect<void>;
   }
 >()("onicode/codeMode/CodeModeStateStore") {}
+
+const pageLimit = (limit: number) => Math.max(1, Math.min(limit, 500));
+
+/** A page of calls still in memory, as `calls` reads one from the table. */
+export const pageCalls = (
+  calls: ReadonlyArray<RecordedCall>,
+  page: { readonly cursor?: number | undefined; readonly limit: number },
+): CallsPage => {
+  const limit = pageLimit(page.limit);
+  const after = calls
+    .filter((call) => call.seq > (page.cursor ?? -1))
+    .toSorted((left, right) => left.seq - right.seq);
+  const rows = after.slice(0, limit).map((call): CallRow => ({
+    seq: call.seq,
+    op: call.op,
+    status: call.status,
+    bytes: call.result?.length ?? 0,
+    recorded: call.result !== undefined && call.result.length <= STATE_CALL_RESULT_BYTES,
+  }));
+  return after.length > limit ? { rows, nextCursor: rows.at(-1)!.seq } : { rows };
+};
+
+const noCall = (execId: ExecId, seq: number) =>
+  oniError("not_found", `Exec ${execId} has no call ${seq}.`, {
+    reason: "exec_not_found",
+    data: { execId, seq },
+  });
+
+const notRecorded = (execId: ExecId, seq: number, status: string) =>
+  oniError("not_found", `The result of call ${seq} was not kept (over 2 MiB, failed or evicted).`, {
+    reason: "not_recorded",
+    data: { execId, seq, status },
+  });
+
+/** A call result still in memory, as `callResult` reads one from disk. */
+export const callResultIn = (calls: ReadonlyArray<RecordedCall>, execId: ExecId, seq: number) => {
+  const call = calls.find((candidate) => candidate.seq === seq);
+  if (call === undefined) return Effect.fail(noCall(execId, seq));
+  return call.result === undefined || call.result.length > STATE_CALL_RESULT_BYTES
+    ? Effect.fail(notRecorded(execId, seq, call.status))
+    : Effect.succeed({ op: call.op, bytes: call.result });
+};
 
 // Blobs are shared across threads: every write and unlink of one goes through this gate, so a
 // cleanup never unlinks a blob a concurrent record is about to reference.
@@ -269,6 +322,18 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
   const sql = yield* SqlClient.SqlClient;
   const services = yield* Effect.context<FileSystem.FileSystem | Path.Path | ServerConfig>();
   const blobs = yield* blobFiles;
+  const writes = yield* FiberSet.make<void>();
+  // Runs before the set interrupts its fibers: a journal write in flight lands rather than racing
+  // the shutdown that removes its files.
+  yield* Effect.addFinalizer(() =>
+    FiberSet.awaitEmpty(writes).pipe(Effect.timeoutOption("5 seconds"), Effect.asVoid),
+  );
+  /** Recorded journals whose write has not landed yet, by thread and exec. */
+  const pending = new Map<
+    string,
+    { readonly input: RecordInput; readonly landed: Deferred.Deferred<void> }
+  >();
+  const pendingKey = (threadId: ThreadId, execId: ExecId) => `${threadId}\u0000${execId}`;
 
   const provideServices = <A, E>(
     effect: Effect.Effect<
@@ -328,7 +393,7 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
       ) AS deleted
     `.pipe(Effect.map(([row]) => row?.deleted === 1));
 
-  const record = Effect.fn("CodeModeStateStore.record")(
+  const write = Effect.fn("CodeModeStateStore.record")(
     function* (input: RecordInput) {
       // A stopped exec can end after its thread was deleted: it records nothing.
       if (input.calls.length === 0 || (yield* threadDeleted(input.threadId))) return;
@@ -379,13 +444,36 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
     }),
   );
 
+  const record = (input: RecordInput) =>
+    Effect.suspend(() => {
+      if (input.calls.length === 0) return Effect.void;
+      const key = pendingKey(input.threadId, input.execId);
+      const landed = Deferred.makeUnsafe<void>();
+      pending.set(key, { input, landed });
+      return write(input).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("code mode call journal write failed", { error: error.message }),
+        ),
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (pending.get(key)?.landed === landed) pending.delete(key);
+            Deferred.doneUnsafe(landed, Exit.void);
+          }),
+        ),
+        FiberSet.run(writes),
+        Effect.asVoid,
+      );
+    });
+
   const callsOf = Effect.fn("CodeModeStateStore.calls")(
     function* (
       threadId: ThreadId,
       execId: ExecId,
       page: { readonly cursor?: number | undefined; readonly limit: number },
     ) {
-      const limit = Math.max(1, Math.min(page.limit, 500));
+      const unsaved = pending.get(pendingKey(threadId, execId));
+      if (unsaved !== undefined) return pageCalls(unsaved.input.calls, page);
+      const limit = pageLimit(page.limit);
       const rows = yield* sql<{
         readonly seq: number;
         readonly op: string;
@@ -419,6 +507,8 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
 
   const callResult = Effect.fn("CodeModeStateStore.callResult")(
     function* (threadId: ThreadId, execId: ExecId, seq: number) {
+      const unsaved = pending.get(pendingKey(threadId, execId));
+      if (unsaved !== undefined) return yield* callResultIn(unsaved.input.calls, execId, seq);
       const [row] = yield* sql<{
         readonly op: string;
         readonly result_blob_sha256: string | null;
@@ -427,20 +517,10 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
         SELECT op, result_blob_sha256, status FROM code_mode_calls
         WHERE thread_id = ${threadId} AND exec_id = ${execId} AND seq = ${seq}
       `;
-      if (row === undefined) {
-        return yield* oniError("not_found", `Exec ${execId} has no call ${seq}.`, {
-          reason: "exec_not_found",
-          data: { execId, seq },
-        });
-      }
-      const notRecorded = oniError(
-        "not_found",
-        `The result of call ${seq} was not kept (over 2 MiB, failed or evicted).`,
-        { reason: "not_recorded", data: { execId, seq, status: row.status } },
-      );
-      if (row.result_blob_sha256 === null) return yield* notRecorded;
+      if (row === undefined) return yield* noCall(execId, seq);
+      if (row.result_blob_sha256 === null) return yield* notRecorded(execId, seq, row.status);
       const bytes = yield* blobs.read(row.result_blob_sha256).pipe(Effect.option);
-      if (bytes._tag === "None") return yield* notRecorded;
+      if (bytes._tag === "None") return yield* notRecorded(execId, seq, row.status);
       return { op: row.op, bytes: bytes.value };
     },
     (effect) => provideServices(effect),
@@ -450,6 +530,14 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
   const rollback = Effect.fn("CodeModeStateStore.rollback")(
     function* (threadId: ThreadId, runIds: ReadonlySet<string>) {
       if (runIds.size === 0) return;
+      // A journal of these runs still landing would write its rows back after the delete.
+      yield* Effect.forEach(
+        [...pending.values()].filter(
+          (unsaved) => unsaved.input.threadId === threadId && runIds.has(unsaved.input.runId),
+        ),
+        (unsaved) => Deferred.await(unsaved.landed),
+        { discard: true },
+      );
       const runs = [...runIds];
       yield* Effect.gen(function* () {
         const shas = (yield* sql<{ readonly sha: string }>`
@@ -469,7 +557,13 @@ export const make = Effect.fn("CodeModeStateStore.make")(function* (
     }),
   );
 
-  return CodeModeStateStore.of({ record, calls: callsOf, callResult, rollback });
+  return CodeModeStateStore.of({
+    record,
+    calls: callsOf,
+    callResult,
+    rollback,
+    idle: FiberSet.awaitEmpty(writes),
+  });
 });
 
 export const layer = Layer.effect(CodeModeStateStore, make());

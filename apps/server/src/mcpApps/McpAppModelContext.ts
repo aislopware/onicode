@@ -153,7 +153,8 @@ export const forProvider = Effect.fn("McpAppModelContext.forProvider")(function*
   ];
   const execs = yield* Effect.serviceOption(HubExecControl.HubExecControl);
   const journal = Option.isSome(execs) ? yield* execs.value.journal(threadId) : undefined;
-  const changed = Option.isSome(typings) ? yield* typings.value.takeChanges(threadId) : [];
+  // Pending until `contextDelivered`: a turn that never starts must not lose them.
+  const changed = Option.isSome(typings) ? yield* typings.value.pendingChanges(threadId) : [];
   if (journal === undefined && changed.length === 0) return [...notes, ...browser];
   const updatedAt = DateTime.formatIso(yield* DateTime.now);
   return [
@@ -178,6 +179,14 @@ export const forProvider = Effect.fn("McpAppModelContext.forProvider")(function*
           },
         ]),
   ];
+});
+
+/** The provider took the turn or steer `forProvider` built its notes for. */
+export const contextDelivered = Effect.fn("McpAppModelContext.contextDelivered")(function* (
+  threadId: ThreadId,
+) {
+  const typings = yield* Effect.serviceOption(UpstreamMcpTypings.UpstreamMcpTypings);
+  if (Option.isSome(typings)) yield* typings.value.changesDelivered(threadId);
 });
 
 export const layer = Layer.effect(

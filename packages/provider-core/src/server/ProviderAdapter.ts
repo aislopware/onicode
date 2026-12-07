@@ -730,39 +730,6 @@ export interface ProviderAdapterV2HistoricalContext {
   readonly context: string;
 }
 
-export interface ProviderAdapterV2McpTool {
-  readonly name: string;
-  // Apps reject a `hostContext.toolInfo.tool` without one.
-  readonly inputSchema: unknown;
-  readonly _meta?: unknown;
-  readonly annotations?: unknown;
-}
-
-export interface ProviderAdapterV2McpCallToolResult {
-  readonly content: ReadonlyArray<unknown>;
-  readonly structuredContent?: unknown;
-  readonly isError?: boolean;
-  readonly _meta?: unknown;
-}
-
-export interface ProviderAdapterV2McpApps {
-  readonly listTools: (input: {
-    readonly providerThread: OrchestrationV2ProviderThread;
-    readonly server: string;
-  }) => Effect.Effect<ReadonlyArray<ProviderAdapterV2McpTool>, ProviderAdapterV2Error>;
-  readonly callTool: (input: {
-    readonly providerThread: OrchestrationV2ProviderThread;
-    readonly server: string;
-    readonly tool: string;
-    readonly arguments: Record<string, unknown>;
-  }) => Effect.Effect<ProviderAdapterV2McpCallToolResult, ProviderAdapterV2Error>;
-  readonly readResource: (input: {
-    readonly providerThread: OrchestrationV2ProviderThread;
-    readonly server: string;
-    readonly uri: string;
-  }) => Effect.Effect<{ readonly contents: ReadonlyArray<unknown> }, ProviderAdapterV2Error>;
-}
-
 /** Native views over the live session; absent means the provider cannot report them. */
 export interface ProviderAdapterV2McpServers {
   readonly list: (input: {
@@ -976,7 +943,6 @@ export interface ProviderAdapterV2SessionRuntime {
     readonly reason?: string;
   }) => Effect.Effect<{ readonly feedbackId: string }, ProviderAdapterV2Error>;
   /** Absent means non-interactive apps with plain tool rows. */
-  readonly mcpApps?: ProviderAdapterV2McpApps;
   readonly contextUsage?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
   }) => Effect.Effect<ProviderContextUsage, ProviderAdapterV2Error>;

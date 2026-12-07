@@ -158,13 +158,25 @@ export const scriptEntry = (source: string): ScriptEntry | OniError => {
       case "ExportDefaultDeclaration": {
         const declaration = statement.declaration;
         if (declaration == null) return;
-        const inner = source.slice(declaration.start, declaration.end);
         const named =
-          (declaration.type === "FunctionDeclaration" || declaration.type === "ClassDeclaration") &&
-          declaration.id != null;
+          declaration.id != null &&
+          (declaration.type.endsWith("Declaration") || declaration.type === "TSDeclareFunction");
         if (named) {
           blankSpan({ start: statement.start, end: declaration.start });
-        } else if (trailing && !declaration.type.endsWith("Declaration")) {
+          return;
+        }
+        // An anonymous declared overload is types only.
+        if (declaration.type.startsWith("TS")) {
+          blankSpan(statement);
+          return;
+        }
+        // `abstract` only types a class; with it, an anonymous class is no expression.
+        const text = source.slice(declaration.start, declaration.end);
+        const inner =
+          declaration.type === "ClassDeclaration"
+            ? text.replace(/^abstract\b/, " ".repeat("abstract".length))
+            : text;
+        if (trailing && !declaration.type.endsWith("Declaration")) {
           replace(statement, `return (${inner});`);
         } else {
           replace(statement, `(${inner});`);

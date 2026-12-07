@@ -149,6 +149,17 @@ describe("emitType", () => {
     const emitted = emitType(schema, "input");
     expect(emitted).toContain("readonly next: unknown;");
     expect(emitted).not.toContain("string");
+    const wide = {
+      type: "object",
+      properties: Object.fromEntries(
+        Array.from({ length: 40 }, (_, index) => [
+          `p${index}`,
+          { type: "string", description: "d".repeat(300) },
+        ]),
+      ),
+    };
+    expect(emitType(wide, "input")).toBe("unknown");
+    expect(emitType({ type: "array", items: wide }, "output")).toBe("Array<unknown>");
   });
 });
 
@@ -156,6 +167,11 @@ describe("descriptions", () => {
   it("strips hidden characters and comment ends, and caps the length", () => {
     expect(sanitizeDescription("a\u202Eb\u{E0041}c */ d\u200B")).toBe("abc * / d");
     expect(sanitizeDescription("x\uDB40\u200B\uDC7Fy *\u200B/")).toBe("xy * /");
+    expect(
+      sanitizeDescription(
+        "a\u00AD\u034F\u115F\u1160\u180E\u3164\uFE00\uFE0F\uFFA0\u{E0100}\u{E01EF}b",
+      ),
+    ).toBe("ab");
     const long = sanitizeDescription("x".repeat(600));
     expect(Array.from(long)).toHaveLength(512);
     expect(long.endsWith("…")).toBe(true);
@@ -176,6 +192,7 @@ describe("names", () => {
     ["list-issues", '"list-issues"'],
     ["a.b/c", '"a.b/c"'],
     ["9lives", '"9lives"'],
+    ["a\u{E0100}\u00ADb", '"a\\udb40\\udd00\\u00adb"'],
   ])("%s", (name, key) => {
     expect(propertyKey(name)).toBe(key);
   });

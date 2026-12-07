@@ -71,7 +71,7 @@ import { readableProviderErrorMessage } from "../providerErrorMessage.ts";
 import * as McpProviderSession from "@onicode/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import { buildRuntimeInstructions } from "@onicode/provider-core/server/runtimeInstructions";
-import { appContextBlock } from "@onicode/provider-core/server/appContextPrefix";
+import { makeAppContextPrefix } from "@onicode/provider-core/server/appContextPrefix";
 import {
   hasDeviceAccess,
   oniOrchestrationSystemPrompt,
@@ -946,6 +946,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     };
     const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event, Cause.Done>();
     const threads = new Map<string, ThreadState>();
+    // App notes ride the prompt, keyed by session, so a changed note keeps the cached prefix.
+    const appNotes = makeAppContextPrefix();
     const childOwners = new Map<string, ThreadState>();
     const announced = new Map<string, EventOf<"session.created">["data"]>();
     const strays = new Map<string, ThreadState>();
@@ -3111,6 +3113,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           };
           return yield* emitCompaction(state, turn, "running");
         case "session.compaction.ended":
+          appNotes.forget(state.sessionId);
           return yield* emitCompaction(state, turn, "completed", event.data.text);
         case "session.compaction.failed":
           return yield* emitCompaction(state, turn, "failed");
@@ -4781,7 +4784,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         mcpAvailable
           ? 'To wait for a background shell you started (tests, a build), call `oni_background_wait` with `taskIds: ["<shellId>"]` before you end your turn. Do not mark work you leave running, or PRs.'
           : undefined,
-        appContextBlock(turnInput.appContext),
       ]
         .filter((part) => part !== undefined && part.length > 0)
         .join("\n\n");
@@ -5161,18 +5163,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const skills = yield* skillsMentioned(location, text);
       const files = yield* promptFiles(turnInput.message.attachments);
       const messageText = turnInput.resume ? "" : yield* promptText(turnInput);
+      const notes =
+        messageText.length === 0 ? undefined : appNotes.take(sessionId, turnInput.appContext);
       if (!sending()) return;
-      return yield* client.session
-        .prompt({
-          sessionID,
-          id,
-          text: messageText,
-          ...(files.length === 0 ? {} : { files }),
-          ...(skills.length === 0
-            ? {}
-            : { skills: skills.map((id) => ({ id: Skill.ID.make(id) })) }),
-        })
-        .pipe(Effect.asVoid);
+      yield* client.session.prompt({
+        sessionID,
+        id,
+        text: `${notes?.prefix ?? ""}${messageText}`,
+        ...(files.length === 0 ? {} : { files }),
+        ...(skills.length === 0 ? {} : { skills: skills.map((id) => ({ id: Skill.ID.make(id) })) }),
+      });
+      notes?.commit();
     });
 
     const runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {

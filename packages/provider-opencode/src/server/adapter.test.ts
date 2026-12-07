@@ -230,6 +230,7 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
     readonly options?: ReadonlyArray<ProviderOptionSelection>;
     readonly interactionMode?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["interactionMode"];
     readonly attachments?: ProviderAdapter.ProviderAdapterV2TurnInput["message"]["attachments"];
+    readonly appContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
   } = {},
 ) {
   const instanceId = ProviderInstanceId.make(`opencode-${suffix}`);
@@ -327,6 +328,7 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
       },
       modelSelection: { ...modelSelection, model: continuation?.model ?? modelSelection.model },
       runtimePolicy: turnPolicy,
+      ...(turnSettings.appContext === undefined ? {} : { appContext: turnSettings.appContext }),
     });
   return {
     ...trackProviderTurns(runtime),
@@ -4130,7 +4132,12 @@ describe("OpenCodeAdapterV2", () => {
   it.effect("steers with the turn's agent, reasoning variant and system instructions", () =>
     Effect.gen(function* () {
       const nativeEvents = asyncEventStream();
-      const promptInputs: Array<{ agent?: string; variant?: string; system?: string }> = [];
+      const promptInputs: Array<{
+        agent?: string;
+        variant?: string;
+        system?: string;
+        parts?: ReadonlyArray<{ type: string; text?: string; synthetic?: boolean }>;
+      }> = [];
       const harness = yield* makeOpenCodeRuntimeHarness(
         "steer-agent",
         "root",
@@ -4140,7 +4147,7 @@ describe("OpenCodeAdapterV2", () => {
             create: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
             get: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
             messages: async () => ({ data: [] }),
-            promptAsync: async (input: { agent?: string; variant?: string; system?: string }) => {
+            promptAsync: async (input: (typeof promptInputs)[number]) => {
               promptInputs.push(input);
               return { data: true };
             },
@@ -4149,7 +4156,11 @@ describe("OpenCodeAdapterV2", () => {
           },
         },
         {},
-        { options: [{ id: "variant", value: "high" }], interactionMode: "plan" },
+        {
+          options: [{ id: "variant", value: "high" }],
+          interactionMode: "plan",
+          appContext: [{ key: "onicode_memory", text: "Deploys go through staging." }],
+        },
       );
       yield* harness.startTurn();
       const turn = yield* harness.awaitLatestTurn();
@@ -4171,6 +4182,10 @@ describe("OpenCodeAdapterV2", () => {
       assert.equal(start?.agent, "plan");
       assert.equal(start?.variant, "high");
       assert.include(start?.system ?? "", "OpenCode");
+      // App notes ride the prompt, not the cached system prompt.
+      assert.notInclude(start?.system ?? "", "Deploys go through staging.");
+      assert.include(start?.parts?.[0]?.text ?? "", "Deploys go through staging.");
+      assert.equal(start?.parts?.[0]?.synthetic, true);
       assert.deepEqual(
         { agent: steer?.agent, variant: steer?.variant, system: steer?.system },
         { agent: start?.agent, variant: start?.variant, system: start?.system },

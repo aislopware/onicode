@@ -19,6 +19,7 @@ import {
   mcpAppFileName,
   type McpAppReference,
 } from "@onicode/shared/mcpApp";
+import { mcpAppToolCallFromItem } from "@onicode/shared/toolOutput";
 import { msg, T, useGT, Var } from "gt-react";
 import { Minimize2Icon } from "~/icons";
 import { useEffect, useRef, useState, type FocusEvent, type ToggleEvent } from "react";
@@ -148,15 +149,15 @@ export function McpAppFrame(props: {
   });
   const storedItem = detail.data?.item;
   // Keep tool-call identity stable for the host's delivery effect.
+  const storedCall =
+    storedItem?.type === "dynamic_tool" ? mcpAppToolCallFromItem(storedItem) : undefined;
   const toolCall =
-    storedItem?.type === "dynamic_tool"
-      ? {
-          arguments: storedItem.input,
-          result: (storedItem.output as { readonly result?: unknown } | undefined)?.result as
-            | McpAppCallToolResult
-            | undefined,
-        }
-      : undefined;
+    storedCall === undefined
+      ? undefined
+      : {
+          arguments: storedCall.arguments,
+          result: storedCall.result as McpAppCallToolResult | undefined,
+        };
 
   const callTool = useAtomCommand(mcpAppEnvironment.callTool, { reportFailure: false });
   const toolInfo = useAtomCommand(mcpAppEnvironment.toolInfo, { reportFailure: false });

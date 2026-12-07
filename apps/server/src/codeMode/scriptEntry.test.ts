@@ -51,6 +51,12 @@ describe("scriptEntry", () => {
     expect(bodyLines("export default function named() {}\n")[0]).toBe(
       "               function named() {}",
     );
+    expect(bodyLines("export default interface R { ok: boolean }")[0]).toBe(
+      "               interface R { ok: boolean }",
+    );
+    expect(bodyLines("export default abstract class { x = 1 }")[0]).toBe(
+      `(${" ".repeat(9)}class { x = 1 });`,
+    );
   });
 
   it("allows a top-level return and leaves directives and trailing declarations alone", () => {

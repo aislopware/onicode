@@ -391,4 +391,11 @@ describe("cutText", () => {
       `${"a".repeat(30)}\n… 63 characters (3 lines) cut; full output: /full.txt\n${"d".repeat(30)}`,
     );
   });
+
+  it("never cuts an emoji in half where no line break is near", () => {
+    const text = "😀".repeat(100);
+    assert.isTrue(cutText(text, 71, 1_000, "/full.txt").text.isWellFormed());
+    const log = cutLog({ head: text, tail: text, total: 200, lines: 0, budget: 71, path: "/l" });
+    assert.isTrue(log.text.isWellFormed());
+  });
 });

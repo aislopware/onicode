@@ -63,6 +63,7 @@ const launch = Effect.fnUntraced(function* (
       cells,
       scheduledTaskId: options.scheduledTaskId,
       journal: () => ({ execId, rows: [], text: `journal of ${execId}` }),
+      calls: () => [{ seq: 1, op: "oni.threads.read", status: "ok", startedAt: 0, completedAt: 1 }],
       onAdmitted: Deferred.succeed(admitted, undefined).pipe(Effect.asVoid),
       threadClosed: Effect.undefined,
       onWaiting: options.onWaiting,
@@ -282,6 +283,12 @@ describe("HubExecControl", () => {
         const missing = errorOf(yield* hub.status(threadB, exec.execId).pipe(Effect.exit));
         assert.strictEqual(missing.code, "not_found");
         assert.strictEqual(missing.reason, "exec_not_found");
+        // A running exec's calls so far read back; another thread's do not.
+        assert.deepEqual(
+          (yield* hub.liveCalls(threadA, exec.execId))?.map((call) => call.seq),
+          [1],
+        );
+        assert.isUndefined(yield* hub.liveCalls(threadB, exec.execId));
         const timedOut = yield* hub.wait(threadA, exec.execId, 1_000).pipe(Effect.forkChild);
         yield* TestClock.adjust(1_000);
         assert.strictEqual((yield* Fiber.join(timedOut)).status, "running");
@@ -303,6 +310,19 @@ describe("HubExecControl", () => {
         const settled = yield* Fiber.join(waiting);
         assert.strictEqual(settled.status, "completed");
         assert.deepEqual(settled.result, { ok: true, execId: exec.execId, text: "1" });
+        assert.isUndefined(yield* hub.liveCalls(threadA, exec.execId));
+        // A foreground result already reached the model: its status keeps no copy.
+        const foreground = yield* launch(hub);
+        yield* foreground.finish;
+        yield* foreground.join;
+        yield* hub.recordResult(foreground.execId, {
+          ok: true,
+          execId: foreground.execId,
+          text: "2",
+        });
+        const delivered = yield* hub.status(threadA, foreground.execId);
+        assert.strictEqual(delivered.status, "completed");
+        assert.isUndefined(delivered.result);
         // An archived or deleted thread's ended execs are let go; another thread's are kept.
         yield* hub.stopThread(threadB, "delete");
         assert.strictEqual((yield* hub.status(threadA, exec.execId)).status, "completed");

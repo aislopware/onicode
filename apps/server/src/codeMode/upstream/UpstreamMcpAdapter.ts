@@ -1,4 +1,5 @@
 import { type ImageRef, oniError, type OniError, type ThreadId } from "@onicode/contracts";
+import { mcpAppToolResourceUri } from "@onicode/shared/mcpApp";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -10,6 +11,7 @@ import type { McpClientError, McpSchema } from "effect/ai";
 
 import { McpSignInNotices } from "../../mcp/McpSignInNotices.ts";
 import type { ExecContext } from "../CodeModeContext.ts";
+import { CodeModeMcpApps } from "../CodeModeMcpApps.ts";
 import { CodeModeMedia } from "../CodeModeMedia.ts";
 import type { OpMeta, OpSpec } from "../CodeModeRegistry.ts";
 import { HubApprovalRegistry, unsupportedInputRequest } from "../HubApprovalRegistry.ts";
@@ -28,6 +30,8 @@ import {
 const ERROR_TEXT_MAX = 4_096;
 /** A server that answers every retry with another input request is broken, not slow. */
 const INPUT_ROUNDS_MAX = 16;
+/** Bounds the `ui://` read an app call adds to the script's call. */
+const MCP_APP_CAPTURE_TIMEOUT = "20 seconds";
 const decodeJsonText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 
 const textOf = (content: ReadonlyArray<McpSchema.ContentBlock>) =>
@@ -37,7 +41,7 @@ const textOf = (content: ReadonlyArray<McpSchema.ContentBlock>) =>
     .slice(0, ERROR_TEXT_MAX);
 
 /** Scripts get JSON: bytes the schema decoded go back as the base64 the server sent. */
-const jsonNative = (value: unknown): unknown => {
+export const jsonNative = (value: unknown): unknown => {
   if (value instanceof Uint8Array) return Base64.encode(value);
   if (Array.isArray(value)) return value.map(jsonNative);
   if (typeof value === "object" && value !== null) {
@@ -79,6 +83,7 @@ const make = Effect.gen(function* () {
   const hub = yield* Effect.serviceOption(HubExecControl);
   const notices = yield* Effect.serviceOption(McpSignInNotices);
   const media = yield* CodeModeMedia;
+  const mcpApps = yield* CodeModeMcpApps;
 
   const failure = (
     code: OniError["code"],
@@ -194,6 +199,42 @@ const make = Effect.gen(function* () {
     return { content };
   });
 
+  /** A tool that declares an MCP App (`_meta.ui.resourceUri`) puts its app on the script's item. */
+  const captureApp = (
+    ctx: ExecContext,
+    server: string,
+    tool: string,
+    args: unknown,
+    result: McpSchema.CallToolResult,
+  ): Effect.Effect<void> => {
+    if (Option.isNone(pool) || result.isError === true) return Effect.void;
+    const listed = pool.value.listed(ctx.threadId).get(server);
+    const resourceUri = mcpAppToolResourceUri(
+      listed?.tools.find((candidate) => candidate.name === tool)?._meta,
+    );
+    if (resourceUri === undefined) return Effect.void;
+    return pool.value.readResource(ctx.threadId, server, resourceUri).pipe(
+      Effect.timeout(MCP_APP_CAPTURE_TIMEOUT),
+      Effect.flatMap(({ contents }) =>
+        mcpApps.capture(ctx, {
+          server,
+          tool,
+          resourceUri,
+          contents: contents.map(jsonNative),
+          arguments: args,
+          result: jsonNative(result),
+        }),
+      ),
+      Effect.catch((cause) =>
+        Effect.logWarning("Failed to read an MCP app; the call keeps its plain result.", {
+          server,
+          resourceUri,
+          cause,
+        }),
+      ),
+    );
+  };
+
   const call = Effect.fnUntraced(function* (
     ctx: ExecContext,
     server: string,
@@ -218,7 +259,11 @@ const make = Effect.gen(function* () {
           ...(requestState === undefined ? {} : { requestState }),
         })
         .pipe(Effect.result);
-      if (attempt._tag === "Success") return yield* mapResult(ctx, server, tool, attempt.success);
+      if (attempt._tag === "Success") {
+        const value = yield* mapResult(ctx, server, tool, attempt.success);
+        yield* captureApp(ctx, server, tool, args, attempt.success);
+        return value;
+      }
       const reason = attempt.failure.reason;
       if (reason._tag !== "InputRequiredError" || Option.isNone(approvals)) {
         return yield* failWith(ctx, server, tool, attempt.failure);

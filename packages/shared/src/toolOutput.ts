@@ -59,7 +59,11 @@ interface CompactToolOutput {
   messageId?: string;
   taskId?: string;
   scheduledTaskId?: string;
-  status?: "rolled_back";
+  status?: "rolled_back" | "declined" | "unchanged";
+  /** A plugin tool's plugin, a confirmed skill install's slugs, an applied skill update. */
+  plugin?: { id: string };
+  installed?: string[];
+  applied?: true;
   htmlRender?: HtmlRenderReference;
   [MCP_APP_OUTPUT_KEY]?: McpAppReference;
   thread?: { threadId: string; title?: string; link?: string };
@@ -225,6 +229,11 @@ function runCodeResultOf(value: unknown, parsed?: Record<PropertyKey, unknown>) 
     : { envelope: { ...envelope }, text, returned: undefined };
 }
 
+const runCodeMcpAppOf = (envelope: Record<PropertyKey, unknown> | undefined) => {
+  const call = envelope?.mcpApp;
+  return Predicate.isObject(call) ? call : undefined;
+};
+
 /** The envelope of a `run_code` result or turn item, by `_meta` or by its text's header. */
 export function readRunCodeEnvelope(value: unknown): Record<PropertyKey, unknown> | undefined {
   return runCodeResultOf(value)?.envelope;
@@ -325,7 +334,8 @@ function readMemorySaved(entry: { readonly [key: string]: unknown }): MemorySave
 
 /**
  * The notes a direct save or update wrote, or those a script lists in its envelope; an
- * already-compacted output keeps them under `memory`.
+ * already-compacted output keeps them under `memory`. A script's `data` is the value it
+ * returned, which may list notes it only read.
  */
 function memorySavedOf(
   data: Record<PropertyKey, unknown> | undefined,
@@ -333,7 +343,7 @@ function memorySavedOf(
   toolName: string | null | undefined,
   failed: boolean,
 ): MemorySaved[] | undefined {
-  const listed = envelope?.memory ?? data?.memory;
+  const listed = envelope === undefined ? data?.memory : envelope.memory;
   if (listed !== undefined) return readEntries(listed, readMemorySaved);
   if (failed || data === undefined || !MEMORY_SAVE_TOOLS.has(resolveOniMcpToolId(toolName) ?? "")) {
     return undefined;
@@ -353,6 +363,12 @@ function boundedId(value: unknown): string | undefined {
     return undefined;
   }
   return Array.from(value).join("");
+}
+
+function readIds(value: unknown): string[] | undefined {
+  if (!Array.isArray(value) || value.length > MAX_PULL_REQUEST_ITEMS) return undefined;
+  const ids = value.map(boundedId);
+  return ids.every((id): id is string => id !== undefined) ? ids : undefined;
 }
 
 // All or nothing: a partial list would make the summary report wrong counts.
@@ -387,12 +403,25 @@ export function compactDynamicToolOutput(
       ? undefined
       : memorySavedOf(data, envelope, toolName, result.failed);
   if (memory !== undefined && memory.length > 0) output.memory = memory;
+  // A script's app comes from its envelope, never from the value it returned.
+  const mcpApp = readMcpAppReference(
+    (envelope === undefined ? data : runCodeMcpAppOf(envelope))?.[MCP_APP_OUTPUT_KEY],
+  );
+  if (mcpApp !== undefined) output[MCP_APP_OUTPUT_KEY] = mcpApp;
   if (data !== undefined) {
     for (const key of ["threadId", "messageId", "taskId", "scheduledTaskId"] as const) {
       const id = boundedId(data[key]);
       if (id !== undefined) output[key] = id;
     }
-    if (data.status === "rolled_back") output.status = "rolled_back";
+    const status = data.status;
+    if (status === "rolled_back" || status === "declined" || status === "unchanged") {
+      output.status = status;
+    }
+    const pluginId = boundedId(Predicate.isObject(data.plugin) ? data.plugin.id : undefined);
+    if (pluginId !== undefined) output.plugin = { id: pluginId };
+    const installed = readIds(data.installed);
+    if (installed !== undefined) output.installed = installed;
+    if (data.applied === true) output.applied = true;
     for (const key of ["linkedCount", "unlinkedCount"] as const) {
       const count = data[key];
       if (typeof count === "number" && Number.isSafeInteger(count)) output[key] = count;
@@ -420,8 +449,6 @@ export function compactDynamicToolOutput(
     }
     const htmlRender = readHtmlRenderReference(data.htmlRender);
     if (htmlRender !== undefined) output.htmlRender = htmlRender;
-    const mcpApp = readMcpAppReference(data[MCP_APP_OUTPUT_KEY]);
-    if (mcpApp !== undefined) output[MCP_APP_OUTPUT_KEY] = mcpApp;
     const thread = Predicate.isObject(data.thread) ? data.thread : undefined;
     const nestedThreadId = boundedId(thread?.threadId);
     if (nestedThreadId !== undefined) {
@@ -469,6 +496,7 @@ export function compactDynamicToolOutput(
     delete output.threads;
     delete output.threadId;
     delete output.status;
+    delete output.installed;
     delete output.guides;
     delete output.checks;
   }
@@ -545,17 +573,44 @@ export function compactOniMcpToolOutput(
   return compact === undefined ? undefined : { ...compact };
 }
 
-/** Accept app references only when server and tool match the item, so tools cannot impersonate another app source. */
+/**
+ * A script's app from its envelope, which only Onicode writes; a direct tool call's only when
+ * server and tool match the item, so tools cannot impersonate another app source.
+ */
 export function mcpAppFromToolItem(item: {
   readonly toolName: string | null | undefined;
   readonly output?: unknown;
 }): McpAppReference | undefined {
-  const app = compactDynamicToolOutput(item.output)?.[MCP_APP_OUTPUT_KEY];
+  const runsCode = resolveOniMcpToolId(item.toolName) === RUN_CODE_TOOL_NAME;
+  const app = compactDynamicToolOutput(item.output, runsCode ? item.toolName : undefined)?.[
+    MCP_APP_OUTPUT_KEY
+  ];
   return app !== undefined &&
-    (item.toolName === `${app.server}.${app.tool}` ||
+    (runsCode ||
+      item.toolName === `${app.server}.${app.tool}` ||
       item.toolName === claudeMcpToolName(app.server, app.tool))
     ? app
     : undefined;
+}
+
+/** The call an app view hands its app: the script's app call, or the item's own input and result. */
+export function mcpAppToolCallFromItem(item: {
+  readonly toolName: string | null | undefined;
+  readonly input?: unknown;
+  readonly output?: unknown;
+}): { readonly arguments: unknown; readonly result: unknown } {
+  if (resolveOniMcpToolId(item.toolName) === RUN_CODE_TOOL_NAME) {
+    // A background script's item holds its envelope as the output itself.
+    const { output } = item;
+    const call = runCodeMcpAppOf(
+      runCodeResultOf(output, isRunCodeEnvelope(output) ? output : undefined)?.envelope,
+    );
+    return { arguments: call?.arguments, result: call?.result };
+  }
+  return {
+    arguments: item.input,
+    result: Predicate.isObject(item.output) ? item.output.result : undefined,
+  };
 }
 
 // A superset of every needle below, so most outputs are rejected by this single scan.

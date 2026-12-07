@@ -23,6 +23,9 @@ const rootTrees = (opNames: ReadonlyArray<string>) => {
   return roots;
 };
 
+/** Names the file of the thread's listed MCP tools for a script's process; the preload unsets it. */
+export const MCP_TOOLS_ENV = "ONICODE_MCP_TOOLS";
+
 /** What the surface section closes over, passed in as its function's parameters, in this order. */
 export const UI_SURFACE_SECTION_PARAMS = ["call", "addTimer", "dateNow", "OniError"] as const;
 
@@ -59,6 +62,7 @@ export const makeCodeModePreload = (input: {
     input.opNames.filter((name) => !surfaceRoots.has(name.slice(0, name.indexOf(".")))),
   );
   return `// Onicode code mode runtime: generated, one per build.
+import { readFileSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
 
 const PRELOAD = import.meta.path;
@@ -253,29 +257,50 @@ const tree = (node, path) => {
   }
   return out;
 };
-// mcp.<server>.<tool>: the user's servers differ per thread, so names resolve on access. "then"
-// stays undefined so awaiting a namespace never calls a tool.
-const lazyNamespace = (make) => {
+// mcp.<server>.<tool>: the user's servers differ per thread, so names resolve on access, and
+// Object.keys lists the tools the host last listed. "then" stays undefined so awaiting a namespace
+// never calls a tool.
+const mcpToolsFile = process.env[${JSON.stringify(MCP_TOOLS_ENV)}];
+delete process.env[${JSON.stringify(MCP_TOOLS_ENV)}];
+let mcpListed;
+const listedTools = () => {
+  if (mcpListed === undefined) {
+    try { mcpListed = JSON.parse(readFileSync(mcpToolsFile, "utf8")); } catch { mcpListed = null; }
+    if (mcpListed === null || typeof mcpListed !== "object" || Array.isArray(mcpListed)) mcpListed = {};
+  }
+  return mcpListed;
+};
+const lazyNamespace = (make, names) => {
   const made = new Map();
+  const get = (key) => {
+    let value = made.get(key);
+    if (value === undefined) { value = make(key); made.set(key, value); }
+    return value;
+  };
+  const keys = () => [...new Set(names().filter((key) => typeof key === "string" && key !== "then"))];
   return new Proxy({}, {
-    get: (_target, key) => {
-      if (typeof key !== "string" || key === "then") return undefined;
-      let value = made.get(key);
-      if (value === undefined) { value = make(key); made.set(key, value); }
-      return value;
-    },
+    get: (_target, key) => (typeof key !== "string" || key === "then" ? undefined : get(key)),
+    ownKeys: () => keys(),
+    getOwnPropertyDescriptor: (_target, key) =>
+      typeof key === "string" && keys().includes(key)
+        ? { value: get(key), writable: false, enumerable: true, configurable: true }
+        : undefined,
   });
 };
 const mcpServer = (server) => {
   const base = "mcp." + server + ".";
   const resources = { list: leaf(base + "$resources.list"), read: { read: (uri) => call(base + "$resources.read", { uri }) }.read };
-  return lazyNamespace((tool) => (tool === "$resources" ? resources : leaf(base + tool)));
+  const tools = () => {
+    const listed = listedTools();
+    return Object.hasOwn(listed, server) && Array.isArray(listed[server]) ? listed[server] : [];
+  };
+  return lazyNamespace((tool) => (tool === "$resources" ? resources : leaf(base + tool)), tools);
 };
 
 const api = {};
 const roots = ${JSON.stringify(trees)};
 for (const root of Object.keys(roots)) api[root] = tree(roots[root], root);
-api.mcp = lazyNamespace(mcpServer);
+api.mcp = lazyNamespace(mcpServer, () => Object.keys(listedTools()));
 api.image = image;
 api.OniError = OniError;
 Object.assign(api, (function (${UI_SURFACE_SECTION_PARAMS.join(", ")}) {

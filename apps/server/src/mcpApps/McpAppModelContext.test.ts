@@ -210,16 +210,22 @@ layer("McpAppModelContext", (it) => {
         const execId = ExecId.make("exec-journal");
         const changes: Array<string> = [];
         let served = false;
-        const forProvider = McpAppModelContext.forProvider(store, threadId, runId, undefined).pipe(
-          Effect.provide(
-            Layer.mock(UpstreamMcpTypings.UpstreamMcpTypings)({
-              dir: () => "/state/code-mode-mcp-docs/thread-context",
-              hasServers: () => Effect.sync(() => served),
-              note: () =>
-                Effect.succeed("mcp.* typings are in /state/code-mode-mcp-docs/thread-context."),
-              takeChanges: () => Effect.sync(() => changes.splice(0)),
+        const typings = Layer.mock(UpstreamMcpTypings.UpstreamMcpTypings)({
+          dir: () => "/state/code-mode-mcp-docs/thread-context",
+          hasServers: () => Effect.sync(() => served),
+          note: () =>
+            Effect.succeed("mcp.* typings are in /state/code-mode-mcp-docs/thread-context."),
+          pendingChanges: () => Effect.sync(() => [...changes]),
+          changesDelivered: () =>
+            Effect.sync(() => {
+              changes.length = 0;
             }),
-          ),
+        });
+        const forProvider = McpAppModelContext.forProvider(store, threadId, runId, undefined).pipe(
+          Effect.provide(typings),
+        );
+        const delivered = McpAppModelContext.contextDelivered(threadId).pipe(
+          Effect.provide(typings),
         );
         const keys = forProvider.pipe(Effect.map((entries) => entries.map((entry) => entry.key)));
         const join = yield* execs.launch(
@@ -244,10 +250,14 @@ layer("McpAppModelContext", (it) => {
         assert.equal(changed?.key, "code_mode_mcp_typings");
         assert.include(changed?.text, "linear, sentry");
         assert.include(changed?.text, "/state/code-mode-mcp-docs/thread-context");
+        // A turn that never started delivered nothing: the change goes with the next one.
+        assert.deepEqual(yield* keys, ["code_mode_mcp_typings"]);
+        yield* delivered;
         assert.deepEqual(yield* keys, []);
 
         changes.push("linear");
         assert.deepEqual(yield* keys, ["code_mode_mcp_typings"]);
+        yield* delivered;
         assert.deepEqual(yield* keys, []);
 
         served = true;

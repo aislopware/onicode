@@ -44,6 +44,7 @@ import {
 } from "./CodeModeContext.ts";
 import * as CodeModeExecLauncher from "./CodeModeExecLauncher.ts";
 import { CodeModeInterpreter } from "./CodeModeInterpreter.ts";
+import { CodeModeMcpApps } from "./CodeModeMcpApps.ts";
 import * as CodeModeMedia from "./CodeModeMedia.ts";
 import {
   buildAnsweredResult,
@@ -170,6 +171,7 @@ const make = Effect.gen(function* () {
     CodeModeMedia.CodeModeMedia | CodeModeSpills.CodeModeSpills
   >();
   const media = yield* CodeModeMedia.CodeModeMedia;
+  const mcpApps = yield* CodeModeMcpApps;
   const memory = yield* MemoryService;
   const journal = yield* CodeModeStateStore;
   const approvals = yield* Effect.serviceOption(HubApprovalRegistry);
@@ -387,6 +389,7 @@ const make = Effect.gen(function* () {
       images,
       journal,
       memory: yield* memorySaved(ctx.execId),
+      mcpApp: yield* mcpApps.finish(ctx.execId),
     }).pipe(Effect.provide(resultServices));
   });
 
@@ -395,13 +398,12 @@ const make = Effect.gen(function* () {
     Effect.suspend(() => {
       const calls = interpreter.calls(ctx);
       if (calls.length === 0) return Effect.void;
-      return journal
-        .record({ threadId: ctx.threadId, execId: ctx.execId, runId: ctx.runId, calls })
-        .pipe(
-          Effect.catch((error) =>
-            Effect.logWarning("code mode call journal write failed", { error: error.message }),
-          ),
-        );
+      return journal.record({
+        threadId: ctx.threadId,
+        execId: ctx.execId,
+        runId: ctx.runId,
+        calls,
+      });
     });
 
   /** Once per script that ran: its calls, and a background script's own end. */
@@ -486,7 +488,9 @@ const make = Effect.gen(function* () {
           arrivedAt,
         }),
       envelopeOf: (built: BuiltResult) => built.envelope,
-      discard: media.finish(ctx.execId).pipe(Effect.asVoid),
+      discard: media
+        .finish(ctx.execId)
+        .pipe(Effect.andThen(mcpApps.discard(ctx.execId)), Effect.asVoid),
     });
     // A tier-2 detach can come while its card is unanswered: nothing has run yet.
     if (
@@ -632,6 +636,7 @@ const make = Effect.gen(function* () {
         result: { _tag: "Failed", error: executed.failure },
         images: yield* media.finish(execId),
         memory: yield* memorySaved(execId),
+        mcpApp: yield* mcpApps.finish(execId),
       }).pipe(Effect.provide(resultServices));
       yield* recordRun({
         entry,

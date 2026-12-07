@@ -27,6 +27,7 @@ import * as Stream from "effect/Stream";
 import type { McpCapability } from "../mcp/McpInvocationContext.ts";
 import type * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import type { ExecCells } from "./CodeModeContext.ts";
+import type { RecordedCall } from "./CodeModeStateStore.ts";
 
 export type ExecStopCause =
   | "interrupted"
@@ -57,6 +58,8 @@ export type HubExecEvent =
 const BACKGROUND_EXECS_PER_THREAD = 4;
 const BACKGROUND_EXECS_PER_ENVIRONMENT = 32;
 const ENDED_KEPT_PER_THREAD = 64;
+/** Ended execs kept across the environment; the oldest is forgotten past this. */
+const ENDED_KEPT = 1_024;
 
 export interface LaunchInput {
   readonly execId: ExecId;
@@ -67,6 +70,8 @@ export interface LaunchInput {
   readonly journal?: (() => ExecJournal) | undefined;
   /** Calls charged so far, for status. */
   readonly callCount?: (() => number) | undefined;
+  /** The calls made so far, for `oni.exec.calls` while the exec runs. */
+  readonly calls?: (() => ReadonlyArray<RecordedCall>) | undefined;
   /** Set for a background exec a scheduled run launched; one live exec per task. */
   readonly scheduledTaskId?: string | undefined;
   /** Runs in the exec's fiber when a queued background exec is admitted. */
@@ -132,6 +137,8 @@ interface ExecEntry {
 interface EndedExec {
   readonly execId: ExecId;
   readonly threadId: ThreadId;
+  /** Ran in the background, from launch or a detach: only then is its result kept. */
+  readonly background: boolean;
   status: "completed" | "failed" | "cancelled";
   readonly callCount: number;
   readonly startedAt: number;
@@ -159,6 +166,25 @@ const endCause = (
   if (Exit.isSuccess(exit)) return "completed";
   const error = Cause.findErrorOption(exit.cause);
   return Option.isSome(error) && error.value.reason === "exec_deadline" ? "deadline" : "completed";
+};
+
+/** A kept result without the returned value an exit-code failure also carries in its data. */
+const slimResult = (result: RunCodeEnvelope): RunCodeEnvelope => {
+  const { error } = result;
+  const data = error?.data;
+  if (error === undefined || typeof data !== "object" || data === null || !("value" in data)) {
+    return result;
+  }
+  const rest = Object.fromEntries(Object.entries(data).filter(([key]) => key !== "value"));
+  return {
+    ...result,
+    error: oniError(error.code, error.message, {
+      ...(error.reason === undefined ? {} : { reason: error.reason }),
+      ...(error.tool === undefined ? {} : { tool: error.tool }),
+      ...(error.hint === undefined ? {} : { hint: error.hint }),
+      data: rest,
+    }),
+  };
 };
 
 const execNotFound = (execId: string) =>
@@ -209,6 +235,11 @@ export class HubExecControl extends Context.Service<
     /** The final envelope, for `oni.exec.status` and `oni.exec.wait`. */
     readonly recordResult: (execId: ExecId, result: RunCodeEnvelope) => Effect.Effect<void>;
     readonly status: (threadId: ThreadId, execId: ExecId) => Effect.Effect<ExecStatus, OniError>;
+    /** A queued or running exec's calls so far; undefined once it ended or in another thread. */
+    readonly liveCalls: (
+      threadId: ThreadId,
+      execId: ExecId,
+    ) => Effect.Effect<ReadonlyArray<RecordedCall> | undefined>;
     /** The status once the exec has settled or `timeoutMs` passed, whichever is first. */
     readonly wait: (
       threadId: ThreadId,
@@ -247,6 +278,8 @@ const make = Effect.gen(function* () {
   const events = yield* PubSub.unbounded<HubExecEvent>();
   const entries = new Map<ExecId, ExecEntry>();
   const ended = new Map<ThreadId, Array<EndedExec>>();
+  /** The same records by exec id, oldest first. */
+  const endedById = new Map<ExecId, EndedExec>();
   const journals = new Map<ThreadId, ExecJournal>();
   const queue: Array<ExecEntry> = [];
   // One launch admits at a time and a thread stop takes its list under the same permit, so a
@@ -287,15 +320,27 @@ const make = Effect.gen(function* () {
     admitQueued();
   };
 
+  const forget = (record: EndedExec) => {
+    endedById.delete(record.execId);
+    const list = ended.get(record.threadId);
+    const index = list?.indexOf(record) ?? -1;
+    if (index !== -1) list!.splice(index, 1);
+    if (list?.length === 0) ended.delete(record.threadId);
+  };
+
   const remember = (record: EndedExec) => {
     const list = ended.get(record.threadId) ?? [];
     list.push(record);
-    if (list.length > ENDED_KEPT_PER_THREAD) list.shift();
     ended.set(record.threadId, list);
+    endedById.set(record.execId, record);
+    if (list.length > ENDED_KEPT_PER_THREAD) forget(list[0]!);
+    if (endedById.size > ENDED_KEPT) forget(endedById.values().next().value!);
   };
 
-  const endedOf = (threadId: ThreadId, execId: ExecId) =>
-    ended.get(threadId)?.find((record) => record.execId === execId);
+  const endedOf = (threadId: ThreadId, execId: ExecId) => {
+    const record = endedById.get(execId);
+    return record?.threadId === threadId ? record : undefined;
+  };
 
   const stop = Effect.fn("HubExecControl.stop")(function* (execId: ExecId, cause: ExecStopCause) {
     const entry = entries.get(execId);
@@ -321,6 +366,7 @@ const make = Effect.gen(function* () {
     yield* stopAll(yield* admission.withPermits(1)(Effect.sync(() => execsOf(threadId))), cause);
     // The thread left use: nothing reads its ended execs or journal again.
     if (cause === "archive" || cause === "delete") {
+      for (const record of ended.get(threadId) ?? []) endedById.delete(record.execId);
       ended.delete(threadId);
       journals.delete(threadId);
     }
@@ -408,6 +454,7 @@ const make = Effect.gen(function* () {
             remember({
               execId: input.execId,
               threadId: input.threadId,
+              background: input.cells.background.value,
               status:
                 entry.cause !== undefined
                   ? "cancelled"
@@ -610,9 +657,10 @@ const make = Effect.gen(function* () {
     recordResult: Effect.fn("HubExecControl.recordResult")((execId, result) =>
       Effect.sync(() => {
         const entry = entries.get(execId);
-        const record = [...ended.values()].flat().find((candidate) => candidate.execId === execId);
+        const record = endedById.get(execId);
         if (record !== undefined && record.status !== "cancelled") {
-          record.result = result;
+          // A foreground result already reached the model in its reply.
+          if (record.background) record.result = slimResult(result);
           record.status = result.ok ? "completed" : "failed";
         }
         const settled = entry?.settled ?? record?.settled;
@@ -620,6 +668,13 @@ const make = Effect.gen(function* () {
       }),
     ),
     status,
+    liveCalls: Effect.fn("HubExecControl.liveCalls")((threadId, execId) =>
+      Effect.sync(() => {
+        const entry = entries.get(execId);
+        if (entry === undefined || entry.input.threadId !== threadId) return undefined;
+        return entry.input.calls?.() ?? [];
+      }),
+    ),
     wait,
     narrow,
     hasForegroundExec: Effect.fn("HubExecControl.hasForegroundExec")((threadId) =>

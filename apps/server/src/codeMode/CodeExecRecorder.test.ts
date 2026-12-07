@@ -140,6 +140,7 @@ describe("CodeExecRecorder", () => {
       codeExecTitle(`return ${"a".repeat(80)};`),
       `Script: return ${"a".repeat(52)}…`,
     );
+    assert.isTrue(codeExecTitle("😀".repeat(40)).isWellFormed());
     assert.strictEqual(formatExecDuration(42_000), "42s");
     assert.strictEqual(formatExecDuration(95 * 60_000), "1h 35m");
   });
