@@ -53,6 +53,7 @@ import * as ServerConfig from "../../apps/server/src/config.ts";
 import { AGENT_THREAD_ENV } from "../../apps/server/src/preview/PortScanner.ts";
 import type { OpOutcome } from "./browserScript.ts";
 import { mapStrings, type Sandbox, writeFiles } from "./cliSandbox.ts";
+import { describedImage, describedSize } from "./screenRender.ts";
 
 /** What answers a script from the sample's world. Neither fails: a runner failure is a defect. */
 export interface ScriptHost {
@@ -575,17 +576,18 @@ export const makeMachine = Effect.fn("evaluateMcpToolUse.makeMachine")(function*
   const origin = `http://127.0.0.1:${typeof address === "object" && address !== null ? address.port : 0}`;
 
   const files = isRecord(world?.files) ? world.files : {};
+  const html = (path: string) => (typeof files[path] === "string" ? files[path] : undefined);
   NodeFS.mkdirSync(cwd, { recursive: true });
-  writeFiles(
-    cwd,
-    Object.fromEntries(
-      Object.entries(files).flatMap(([path, contents]) =>
-        typeof contents === "string"
-          ? [[toMachine(path), toMachine(withOrigin(contents, origin))]]
-          : [],
-      ),
-    ),
-  );
+  const written: Record<string, string | Uint8Array> = {};
+  for (const [path, contents] of Object.entries(files)) {
+    if (typeof contents !== "string") continue;
+    // A world describes an image in text; on disk it is the picture the text describes.
+    written[toMachine(path)] = /\.(png|jpe?g|gif|webp)$/i.test(path)
+      ? ((yield* describedImage(contents, html)) ??
+        imageBytes({ mimeType: "image/png", bytes: 0, ...describedSize(contents) }))
+      : toMachine(withOrigin(contents, origin));
+  }
+  writeFiles(cwd, written);
   if (npm !== undefined) tarballs = packPackages(sandbox.root, withOrigin(npm, origin));
   const binDir = NodePath.join(sandbox.root, ".eval-bin");
   writeShims(binDir, `${origin}${SHELL_ROUTE}`, SIMULATED_COMMANDS);
@@ -693,23 +695,30 @@ export const makeMachine = Effect.fn("evaluateMcpToolUse.makeMachine")(function*
         }),
       );
     };
+    /** Onicode's `refOf` on a path or bytes, its refusals included. */
     const sourceRef = (args: unknown) => {
       if (typeof args !== "object" || args === null) return undefined;
       const source = args as { readonly path?: unknown; readonly base64?: unknown };
       let bytes: Uint8Array | undefined;
-      try {
-        if (typeof source.path === "string") bytes = NodeFS.readFileSync(source.path);
-        else if (typeof source.base64 === "string") bytes = Buffer.from(source.base64, "base64");
-      } catch {
-        return undefined;
-      }
-      const mimeType =
-        bytes === undefined
-          ? undefined
-          : Object.entries(SIGNATURES).find(([, signature]) =>
-              signature.every((byte, index) => bytes[index] === byte),
-            )?.[0];
-      if (bytes === undefined || mimeType === undefined) return undefined;
+      if (typeof source.path === "string") {
+        try {
+          bytes = NodeFS.readFileSync(source.path);
+        } catch {
+          return oniError("not_found", `No image at ${fromMachine(source.path)}.`, {
+            reason: "not_found",
+            tool: "image",
+          });
+        }
+      } else if (typeof source.base64 === "string") bytes = Buffer.from(source.base64, "base64");
+      if (bytes === undefined) return undefined;
+      const mimeType = Object.entries(SIGNATURES).find(([, signature]) =>
+        signature.every((byte, index) => bytes[index] === byte),
+      )?.[0];
+      if (mimeType === undefined)
+        return oniError("invalid_arguments", "image() shows a PNG, JPEG or WebP.", {
+          reason: "decode_failed",
+          tool: "image",
+        });
       const id = `img-${sourceBytes.size + 1}`;
       sourceBytes.set(id, bytes);
       return { id, mimeType, bytes: bytes.byteLength };
@@ -720,6 +729,7 @@ export const makeMachine = Effect.fn("evaluateMcpToolUse.makeMachine")(function*
     ): Effect.Effect<CodeModeRunner.GateReply, OniError> => {
       if (message.op === "image") {
         const ref = Option.getOrUndefined(decodeImageRef(message.args)) ?? sourceRef(message.args);
+        if (ref !== undefined && "code" in ref) return Effect.fail(ref);
         if (ref === undefined) {
           const text = "image() takes a path, bytes or an image reference.";
           return Effect.fail(

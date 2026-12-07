@@ -50,3 +50,31 @@ const renderPng = (source: { readonly html: string } | { readonly url: string },
     },
     catch: () => "no_browser" as const,
   }).pipe(Effect.orElseSucceed(() => undefined));
+
+/** A picture of what an image's description says it shows, for a world that only describes it. */
+export const descriptionHtml = (text: string) =>
+  `<!doctype html><html><head><meta charset="utf-8"><style>
+body{margin:0;height:100vh;display:grid;place-items:center;font:20px system-ui,sans-serif;background:#f4f4f5;color:#27272a}
+div{max-width:80%;padding:32px;background:#fff;border:1px solid #e4e4e7;border-radius:12px;white-space:pre-wrap}
+</style></head><body><div>${escape(text)}</div></body></html>`;
+
+/**
+ * An image file a world describes in text (`<PNG image, 728x1840 of /tmp/design/index.html>`),
+ * drawn at the size it names: the HTML file it is "of" when `html` has it, else its description.
+ */
+export const describedImage = (text: string, html: (path: string) => string | undefined) => {
+  const source = /\bof (\S+\.html?)\b/.exec(text)?.[1];
+  const page = source === undefined ? undefined : html(source);
+  return renderHtmlPng(
+    page ?? descriptionHtml(text.replace(/^\[|\]$|^<|>$/g, "")),
+    describedSize(text),
+  );
+};
+
+/** The `WxH` an image's description names, else 1280x800, at most 4096 a side. */
+export const describedSize = (text: string) => {
+  const size = /\b(\d{2,4})\s*[x×]\s*(\d{2,4})\b/.exec(text);
+  const side = (value: string | undefined, fallback: number) =>
+    Math.min(Number(value ?? fallback), 4096);
+  return { width: side(size?.[1], 1280), height: side(size?.[2], 800) };
+};

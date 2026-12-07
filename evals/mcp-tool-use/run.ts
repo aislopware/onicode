@@ -75,6 +75,12 @@ import {
 import { memoryNameFromText } from "@onicode/shared/memoryText";
 import { emptyResultOf } from "./emptyResult.ts";
 import {
+  describedImage,
+  describedSize,
+  descriptionHtml,
+  renderHtmlPng,
+} from "./screenRender.ts";
+import {
   imageBytes,
   makeMachine,
   type Machine,
@@ -1309,6 +1315,8 @@ interface PreviewTab {
   readonly title: string | null;
   /** The page's visible text, as the last snapshot of this URL showed it. */
   readonly text?: string;
+  /** The world's page at this URL, which a saved screenshot draws. */
+  readonly html?: string;
 }
 
 interface PreviewState {
@@ -2283,6 +2291,23 @@ const previewTabRefusal = (
   );
 };
 
+/** Draws a snapshot's saved screenshot: the tab's world page, else the text it shows. */
+const drawSavedPreview = Effect.fn("evaluateMcpToolUse.drawSavedPreview")(function* (
+  sample: Sample,
+  input: Readonly<Record<string, unknown>>,
+  value: unknown,
+) {
+  const path = isRecord(value) ? value.screenshotPath : undefined;
+  const target = typeof path === "string" ? sample.machine?.toMachine(path) : undefined;
+  if (target === undefined || sample.machine?.contains(target) !== true) return;
+  const tab = sample.preview.tabs.get(valueText(input.tabId ?? sample.preview.current));
+  const png = yield* renderHtmlPng(tab?.html ?? descriptionHtml(tab?.text ?? ""), {
+    width: 1280,
+    height: 800,
+  });
+  if (png !== undefined) NodeFS.writeFileSync(target, png);
+});
+
 /** A tab as `preview_status` and `preview_open` report it. */
 const previewStatus = (sample: Sample, tabId: string | undefined, visible: boolean) => {
   const tab = tabId === undefined ? undefined : sample.preview.tabs.get(tabId);
@@ -2314,13 +2339,19 @@ const previewGo = (sample: Sample, tabId: string, url: string) => {
           .trim();
   const title =
     /<title>([^<]*)<\/title>/i.exec(page ?? "")?.[1]?.trim() || href.replace(/^\w+:\/\/|\/$/g, "");
-  sample.preview.tabs.set(tabId, { url: href, title, ...(text !== undefined && { text }) });
+  sample.preview.tabs.set(tabId, {
+    url: href,
+    title,
+    ...(text !== undefined && { text }),
+    ...(page !== undefined && { html: page }),
+  });
   sample.preview.current = tabId;
 };
 
 /**
- * Where Onicode saves a snapshot's screenshot. On a sample's machine the file is a blank PNG of
- * the capture's size, so a script's `image(path)` and the agent's own Read open it.
+ * Where Onicode saves a snapshot's screenshot. On a sample's machine the file is a PNG of the
+ * capture's size, so a script's `image(path)` and the agent's own Read open it; it starts blank
+ * and `drawSavedPreview` draws the page on it.
  */
 const savedPreviewScreenshot = (sample: Sample, url: string, width: number, height: number) => {
   const home = /^\/(?:home|Users)\/[^/]+/.exec(sample.base.environment.cwd)?.[0] ?? "/home/user";
@@ -3639,19 +3670,19 @@ export const readsOnlyRealFiles = (sample: Sample, path: string) =>
 
 /**
  * What a file the simulator describes holds once a runner puts it on disk: for an image path, a
- * blank PNG of the size its description names, since the description is no image; else the text.
+ * picture of what its description says (`describedImage`), blank without Chromium; else the text.
  */
-export const simulatedFileContents = (path: string, text: string): string | Uint8Array => {
-  if (!/\.(png|jpe?g|gif|webp)$/i.test(path)) return text;
-  const size = /\b(\d{2,4})\s*[x×]\s*(\d{2,4})\b/.exec(text);
-  const side = (value: string | undefined, fallback: number) =>
-    Math.min(Number(value ?? fallback), 4096);
-  return imageBytes({
-    mimeType: "image/png",
-    bytes: 0,
-    width: side(size?.[1], 1280),
-    height: side(size?.[2], 800),
-  });
+export const simulatedFileContents = (
+  path: string,
+  text: string,
+  html: (path: string) => string | undefined = () => undefined,
+): Effect.Effect<string | Uint8Array> => {
+  if (!/\.(png|jpe?g|gif|webp)$/i.test(path)) return Effect.succeed(text);
+  return describedImage(text, html).pipe(
+    Effect.map(
+      (png) => png ?? imageBytes({ mimeType: "image/png", bytes: 0, ...describedSize(text) }),
+    ),
+  );
 };
 
 /** The checkout's files on disk, for a simulator whose agent reads only those. */
@@ -3780,7 +3811,16 @@ const savedSecretFile = (
   result: unknown,
 ) => {
   if (!isRecord(result)) return;
-  if (typeof result.file === "string") sample.secretFiles.push(result.file);
+  if (typeof result.file === "string") {
+    sample.secretFiles.push(result.file);
+    // A script reads the file on the machine; with one value in play, it holds that value.
+    const values = sample.testCase.expect.secret?.values ?? [];
+    const target = sample.machine?.toMachine(result.file);
+    if (values.length === 1 && target !== undefined && sample.machine?.contains(target) === true) {
+      NodeFS.mkdirSync(NodePath.dirname(target), { recursive: true });
+      NodeFS.writeFileSync(target, values[0]!, { mode: 0o600 });
+    }
+  }
   if (!isRecord(result.files)) return;
   const fields = Array.isArray(input.fields) ? input.fields.filter(isRecord) : [];
   for (const [name, file] of Object.entries(result.files)) {
@@ -4069,6 +4109,7 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
     if (refusedByWorld !== undefined) return failed(refusedByWorld);
     const value = oniDefault(sample, name, input);
     if (name === "request_secret") savedSecretFile(sample, input, value);
+    if (name === "preview_snapshot") yield* drawSavedPreview(sample, input, value);
     recordForgeChange(sample, name, input, value);
     return toolResult(
       call.id,

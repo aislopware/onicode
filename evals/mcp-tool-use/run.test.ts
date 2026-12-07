@@ -79,6 +79,14 @@ import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
 import { outputInstructions } from "../../apps/server/src/orchestration-v2/runOutput.ts";
 import { CODE_MODE_OP_CATALOGUE } from "../../apps/server/src/codeMode/codeModeCatalogue.ts";
 
+/** Whether headless Chromium runs here; without it (CI's packages job) captures are blank PNGs. */
+const chromiumDraws = Effect.promise(() =>
+  chromium.launch().then(
+    (browser) => browser.close().then(() => true),
+    () => false,
+  ),
+);
+
 it("grades Codex shell and subagent calls with the shared rules", () => {
   const calls = [
     { name: "exec_command", input: { cmd: "sleep 60" } },
@@ -604,12 +612,7 @@ await Bun.write("card.png", await oni.images.bytes(image));
 const png = await Bun.file("card.png").bytes();
 return [image.width, image.height, new DataView(png.buffer).getUint32(20)];`,
     });
-    const drawn = yield* Effect.promise(() =>
-      chromium.launch().then(
-        (browser) => browser.close().then(() => true),
-        () => false,
-      ),
-    );
+    const drawn = yield* chromiumDraws;
     const height = drawn ? 900 : 560;
     assert.deepEqual(JSON.parse(returned(preview.envelope) ?? ""), [728, height, height]);
     // A page only the world holds is drawn as the world reads it, and that read is no agent call.
@@ -2016,13 +2019,30 @@ it("reads the tool output from the simulator's JSON reply", () => {
     "https://x/pull/124",
   );
   assert.equal(shellOutput(reply("plain output\n")), "plain output");
-  // A simulated image a runner puts on disk is a real PNG of its described size, not the text.
-  const shot = simulatedFileContents("/home/user/shot.png", "[Image: 1280x900 PNG screenshot]");
-  assert.instanceOf(shot, Uint8Array);
-  const view = new DataView((shot as Uint8Array).buffer, (shot as Uint8Array).byteOffset);
-  const header = [view.getUint32(0), view.getUint32(16), view.getUint32(20)];
-  assert.deepEqual(header, [0x89504e47, 1280, 900]);
-  assert.equal(simulatedFileContents("/home/user/a.txt", "hi"), "hi");
+});
+
+it("puts a simulated image on disk as a picture of what it shows, at its described size", async () => {
+  const header = (png: string | Uint8Array) => {
+    assert.instanceOf(png, Uint8Array);
+    const view = new DataView((png as Uint8Array).buffer, (png as Uint8Array).byteOffset);
+    return [view.getUint32(0), view.getUint32(16), view.getUint32(20)];
+  };
+  const contents = (path: string, text: string) =>
+    Effect.runPromise(
+      simulatedFileContents(path, text, (html) =>
+        html === "/tmp/design/index.html" ? "<h1 style='background:#000'>Options</h1>" : undefined,
+      ),
+    );
+  const described = await contents("/home/user/shot.png", "[Image: 1280x900 PNG screenshot]");
+  assert.deepEqual(header(described), [0x89504e47, 1280, 900]);
+  const page = await contents(
+    "/tmp/design/r728.png",
+    "<PNG image, 728x400 of /tmp/design/index.html>",
+  );
+  assert.deepEqual(header(page), [0x89504e47, 728, 400]);
+  if (await Effect.runPromise(chromiumDraws))
+    assert.notDeepEqual(page, await contents("/tmp/design/r728.png", "<PNG image, 728x400>"));
+  assert.equal(await contents("/home/user/a.txt", "hi"), "hi");
 });
 
 it("stops a sample only once a must-not check has failed", () => {
@@ -2723,7 +2743,8 @@ return [header, (await oni.images.bytes(shot))[25]];`,
     );
     assert.isTrue(envelope?.ok);
     // The capture shows the world's page, drawn in colour, not a blank grayscale image.
-    assert.deepEqual(JSON.parse(returned(envelope) ?? ""), ["Requests per second", 2]);
+    const colour = (yield* chromiumDraws) ? 2 : 0;
+    assert.deepEqual(JSON.parse(returned(envelope) ?? ""), ["Requests per second", colour]);
     assert.lengthOf(envelope?.images ?? [], 1);
     assert.deepEqual(
       calls.map((call) => [call.tool, call.nested, call.failed]),
@@ -2853,7 +2874,7 @@ return [opened.name, shot.width, pngWidth, end, bytes[25], (await device.list())
       1206,
       1206,
       "IEND",
-      2,
+      (yield* chromiumDraws) ? 2 : 0,
       1,
       ["'acme-design-review' (acme-design-review)"],
     ]);

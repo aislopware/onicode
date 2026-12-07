@@ -512,7 +512,10 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runAgyInSandbox")(function* (
             const text = await runPromise(worldFileText(sample, config, fromSandbox(path)));
             if (text === undefined) continue;
             NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
-            NodeFS.writeFileSync(path, simulatedFileContents(path, toSandbox(text)));
+            NodeFS.writeFileSync(
+              path,
+              await runPromise(simulatedFileContents(path, toSandbox(text))),
+            );
           }
         }
         const pick =
