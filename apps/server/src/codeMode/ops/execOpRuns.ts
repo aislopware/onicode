@@ -12,7 +12,11 @@ export const makeRuns = Effect.gen(function* () {
       hub.status(ctx.threadId, ExecId.make((args as ExecRefInput).execId)),
     "oni.exec.wait": (ctx, args) => {
       const input = args as ExecWaitInput;
-      return hub.wait(ctx.threadId, ExecId.make(input.execId), input.timeoutMs ?? EXEC_WAIT_MAX_MS);
+      return hub.wait(
+        ctx.threadId,
+        ExecId.make(input.execId),
+        Math.min(input.timeoutMs ?? EXEC_WAIT_MAX_MS, EXEC_WAIT_MAX_MS),
+      );
     },
     "oni.exec.stop": Effect.fnUntraced(function* (ctx, args) {
       const execId = ExecId.make((args as ExecRefInput).execId);

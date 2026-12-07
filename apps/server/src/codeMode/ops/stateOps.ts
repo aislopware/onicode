@@ -9,9 +9,8 @@ export const EXEC_CALLS_MAX = 500;
 export const ExecCallsInput = Schema.Struct({
   execId: Schema.String,
   cursor: Schema.optional(NonNegativeInt),
-  limit: Schema.optional(
-    Schema.Int.check(Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(EXEC_CALLS_MAX)),
-  ),
+  // Past the cap it pages, not fails: `nextCursor` carries on.
+  limit: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
 });
 export type ExecCallsInput = typeof ExecCallsInput.Type;
 export const ExecCallResultInput = Schema.Struct({ execId: Schema.String, seq: NonNegativeInt });

@@ -9,12 +9,8 @@ export type ExecRefInput = typeof ExecRefInput.Type;
 
 export const ExecWaitInput = Schema.Struct({
   execId: Schema.String,
-  timeoutMs: Schema.optional(
-    Schema.Int.check(
-      Schema.isGreaterThanOrEqualTo(0),
-      Schema.isLessThanOrEqualTo(EXEC_WAIT_MAX_MS),
-    ),
-  ),
+  // A longer wait is clamped, not rejected: the model asks again when the exec is still running.
+  timeoutMs: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
 });
 export type ExecWaitInput = typeof ExecWaitInput.Type;
 
