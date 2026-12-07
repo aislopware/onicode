@@ -17287,102 +17287,68 @@ describe("AcpAdapterV2", () => {
         },
       },
     ];
-    const approvalRequired = (execId: string, data?: Record<string, unknown>) => ({
-      ok: false,
-      execId,
-      error: {
-        code: "permission_denied",
-        reason: "approval_required",
-        message: "The script needs approval before it runs.",
-        ...(data === undefined ? {} : { data }),
-      },
-    });
 
-    it.effect(
-      "shows a script's stored images, one error notice for a withdrawal, and one unclaimed warning",
-      () =>
-        Effect.gen(function* () {
-          const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-          yield* mcpSessions.recordRunCodeImages(threadId, { execId: ExecId.make("exec-ok") }, [
-            image("exec-ok"),
-          ]);
-          yield* mcpSessions.recordRunCodeImages(threadId, { execId: ExecId.make("exec-gone") }, [
-            image("exec-gone"),
-          ]);
-          const withdrawn =
-            "The script did not run: Onicode does not recognise Antigravity 1.2.3's approval requests. Update Antigravity and try again.";
-          const updates = [
-            ...runCodeUpdates("call-ok", "completed", { ok: true, execId: "exec-ok", text: "1" }),
-            ...runCodeUpdates("call-gone", "failed", {
-              ok: false,
-              execId: "exec-gone",
-              error: { code: "unavailable", reason: "code_mode_withdrawn", message: withdrawn },
+    it.effect("shows a script's stored images whether it ran or failed, with no notice", () =>
+      Effect.gen(function* () {
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        yield* mcpSessions.recordRunCodeImages(threadId, { execId: ExecId.make("exec-ok") }, [
+          image("exec-ok"),
+        ]);
+        yield* mcpSessions.recordRunCodeImages(threadId, { execId: ExecId.make("exec-gone") }, [
+          image("exec-gone"),
+        ]);
+        const updates = [
+          ...runCodeUpdates("call-ok", "completed", { ok: true, execId: "exec-ok", text: "1" }),
+          ...runCodeUpdates("call-gone", "failed", {
+            ok: false,
+            execId: "exec-gone",
+            error: {
+              code: "internal",
+              reason: "script_threw",
+              message: "Error: boom\n    at script.ts:1:7",
+            },
+          }),
+        ];
+        const { runtime, providerThread } = yield* openScripted({
+          prompt: (handler) =>
+            Effect.gen(function* () {
+              for (const update of updates) yield* handler({ sessionId: "mock-session-1", update });
+              return { stopReason: "end_turn" as const };
             }),
-            ...runCodeUpdates(
-              "call-unclaimed-1",
-              "failed",
-              approvalRequired("exec-u1", { unclaimed: true }),
-            ),
-            ...runCodeUpdates(
-              "call-unclaimed-2",
-              "failed",
-              approvalRequired("exec-u2", { unclaimed: true }),
-            ),
-            ...runCodeUpdates("call-claimed", "failed", approvalRequired("exec-c")),
-          ];
-          const { runtime, providerThread } = yield* openScripted({
-            prompt: (handler) =>
-              Effect.gen(function* () {
-                for (const update of updates)
-                  yield* handler({ sessionId: "mock-session-1", update });
-                return { stopReason: "end_turn" as const };
-              }),
-          });
-          yield* runtime.startTurn(
-            makeTurnInput({
-              threadId,
-              providerThread,
-              instanceId,
-              runtimePolicy,
-              now: yield* DateTime.now,
-              ordinal: 1,
-            }),
+        });
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 1,
+          }),
+        );
+        const items = Array.from(
+          yield* runtime.events.pipe(
+            Stream.takeUntil((event) => event.type === "turn.terminal"),
+            Stream.runCollect,
+          ),
+        ).flatMap((event) => (event.type === "turn_item.updated" ? [event.turnItem] : []));
+        const outputs = new Map(
+          items.flatMap((item) =>
+            "output" in item && typeof item.nativeItemRef?.nativeId === "string"
+              ? [[item.nativeItemRef.nativeId, item.output] as const]
+              : [],
+          ),
+        );
+        const imagesOf = (toolCallId: string) =>
+          [...outputs].flatMap(([nativeId, output]) =>
+            nativeId.endsWith(toolCallId)
+              ? toolOutputImages(output).map((block) => block.attachmentId)
+              : [],
           );
-          const items = Array.from(
-            yield* runtime.events.pipe(
-              Stream.takeUntil((event) => event.type === "turn.terminal"),
-              Stream.runCollect,
-            ),
-          ).flatMap((event) => (event.type === "turn_item.updated" ? [event.turnItem] : []));
-          const outputs = new Map(
-            items.flatMap((item) =>
-              "output" in item && typeof item.nativeItemRef?.nativeId === "string"
-                ? [[item.nativeItemRef.nativeId, item.output] as const]
-                : [],
-            ),
-          );
-          const imagesOf = (toolCallId: string) =>
-            [...outputs].flatMap(([nativeId, output]) =>
-              nativeId.endsWith(toolCallId)
-                ? toolOutputImages(output).map((block) => block.attachmentId)
-                : [],
-            );
-          assert.deepEqual(imagesOf("call-ok"), ["run-code-exec-ok"]);
-          assert.deepEqual(imagesOf("call-gone"), ["run-code-exec-gone"]);
-          assert.deepEqual(
-            items.flatMap((item) =>
-              item.type === "system_notice" ? [{ level: item.level, message: item.message }] : [],
-            ),
-            [
-              { level: "error", message: withdrawn },
-              {
-                level: "warning",
-                message:
-                  "Antigravity ran a script that needs approval without asking. Scripts that need approval run in a mode other than auto.",
-              },
-            ],
-          );
-        }).pipe(Effect.provide(layerTest), Effect.scoped),
+        assert.deepEqual(imagesOf("call-ok"), ["run-code-exec-ok"]);
+        assert.deepEqual(imagesOf("call-gone"), ["run-code-exec-gone"]);
+        assert.isFalse(items.some((item) => item.type === "system_notice"));
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
     );
 
     it.effect("Send now stops the script once and never sends the steer again", () =>

@@ -1,9 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- workflow fixtures use files and the fake Claude CLI uses Node streams
-import * as CodeModeBoundary from "../../codeMode/CodeModeBoundary.ts";
-import { runCodeInputDigest, runCodeSha256 } from "../../codeMode/codeModeHash.ts";
 import * as HubExecControl from "../../codeMode/HubExecControl.ts";
-import * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
-import * as ClaudeRuleCache from "./ClaudeRuleCache.ts";
 import * as ClaudeCodeMode from "./ClaudeCodeMode.ts";
 import * as CodeModeTestkit from "../../codeMode/codeModeTestkit.ts";
 import * as NodeEvents from "node:events";
@@ -7366,72 +7362,31 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       CodeModeTestkit.driverServicesLayer,
     );
 
-    /**
-     * The real boundary, its verdict forced to `Ask` where a row needs a card, offering a thread
-     * allow for `offer`; `allowed` records the servers a thread allow saves.
-     */
-    const makeCodeMode = (forced: {
-      readonly ask: boolean;
-      readonly offer?: ReadonlyArray<string>;
-    }) =>
-      Effect.gen(function* () {
-        const boundary = yield* CodeModeBoundary.CodeModeBoundary;
-        const fileSystem = yield* FileSystem.FileSystem;
-        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-claude-cm-" });
-        const stops: Array<string> = [];
-        const allowed: Array<string> = [];
-        const liveModes: Array<string> = [];
-        const hub = yield* HubExecControl.HubExecControl;
-        const codeMode: ClaudeCodeMode.ClaudeCodeMode = {
-          cliVersion: Effect.undefined,
-          boundary: {
-            card: boundary.card,
-            allowServers: (_threadId, decision) =>
-              Effect.sync(() => void allowed.push(...(decision.offerServers ?? []))),
-            decide: (input) =>
-              boundary.decide(input).pipe(
-                Effect.tap(() => Effect.sync(() => void liveModes.push(input.liveMode))),
-                Effect.map((decision): CodeModeBoundary.BoundaryDecision =>
-                  forced.ask
-                    ? {
-                        ...decision,
-                        _tag: "Ask",
-                        entries: decision.entries.map((entry) => ({
-                          ...entry,
-                          disposition: "ask",
-                        })),
-                        ...(forced.offer === undefined ? {} : { offerServers: forced.offer }),
-                      }
-                    : decision,
-                ),
-              ),
-          },
-          grants: yield* CodeModeGrants.CodeModeGrants,
-          hub: {
-            ...hub,
-            stopForeground: (_threadId, cause) => Effect.sync(() => void stops.push(cause)),
-          },
-          rules: yield* ClaudeRuleCache.ClaudeRuleCache,
-          dirs: {
-            forThread: () =>
-              Effect.succeed({
-                docs: `${root}/docs`,
-                spills: `${root}/spills`,
-                media: `${root}/media`,
-                mcpDocs: `${root}/mcp-docs`,
-                index: "",
-              }),
-            cleanupThread: () => Effect.void,
-          },
-        };
-        return { codeMode, root, stops, allowed, liveModes };
-      });
+    /** Code mode with real directories under a scoped temp root. */
+    const makeCodeMode = Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-claude-cm-" });
+      const codeMode: ClaudeCodeMode.ClaudeCodeMode = {
+        cliVersion: Effect.undefined,
+        hub: yield* HubExecControl.HubExecControl,
+        dirs: {
+          forThread: () =>
+            Effect.succeed({
+              docs: `${root}/docs`,
+              spills: `${root}/spills`,
+              media: `${root}/media`,
+              mcpDocs: `${root}/mcp-docs`,
+              index: "",
+            }),
+          cleanupThread: () => Effect.void,
+        },
+      };
+      return { codeMode, root };
+    });
 
     const openCodeModeTurn = Effect.fn("openCodeModeTurn")(function* (input: {
       readonly codeMode: ClaudeCodeMode.ClaudeCodeMode;
       readonly runtimePolicy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
-      readonly interactionMode?: "plan";
-      readonly rulesRead?: { count: number };
     }) {
       const harness = yield* makeWakeHarnessWithOptions({
         codeMode: input.codeMode,
@@ -7439,12 +7394,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           mcpServerStatus: Effect.succeed([]),
           readMcpResource: () => Effect.die("unexpected MCP resource read"),
           callMcpTool: () => Effect.die("unexpected MCP tool call"),
-          listPermissionRules: Effect.sync(() => {
-            if (input.rulesRead !== undefined) input.rulesRead.count += 1;
-            return {
-              rules: [{ behavior: "deny" as const, rule: "Bash(rm:*)", source: "userSettings" }],
-            };
-          }),
         },
       });
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
@@ -7481,29 +7430,27 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       return { harness, opened: opened!, canUseTool: opened!.canUseTool!, mcpSessions };
     });
 
-    const grantFor = (
-      codeMode: ClaudeCodeMode.ClaudeCodeMode,
-      threadId: ThreadId,
-      toolUseId: string,
+    const askRunCode = (
+      canUseTool: ClaudeSdk.CanUseTool,
+      toolUseID: string,
+      signal: AbortSignal = new AbortController().signal,
     ) =>
-      codeMode.grants.peek({
-        threadId,
-        toolUseId,
-        codeSha256: runCodeSha256({ code: READ }),
-        inputDigest: runCodeInputDigest({ code: READ }),
-      });
+      Effect.promise(() =>
+        canUseTool(
+          ClaudeCodeMode.CLAUDE_RUN_CODE_TOOL,
+          { code: READ },
+          { signal, toolUseID, requestId: toolUseID },
+        ),
+      );
 
     it.effect(
-      "launches with the run_code guard, every other Onicode tool named, and read-only dirs",
+      "launches with every Onicode tool but run_code named, read-only dirs and no run_code hook",
       () =>
         Effect.gen(function* () {
-          const { codeMode, root, liveModes } = yield* makeCodeMode({ ask: false });
-          const rulesRead = { count: 0 };
-          const { harness, opened } = yield* openCodeModeTurn({ codeMode, rulesRead });
-          const [guard] = opened.hooks?.PreToolUse ?? [];
-          assert.strictEqual(guard?.matcher, ClaudeCodeMode.CLAUDE_RUN_CODE_TOOL);
-          assert.strictEqual(guard?.onFailure, "block");
-          assert.isDefined(opened.hooks?.ConfigChange);
+          const { codeMode, root } = yield* makeCodeMode;
+          const { opened } = yield* openCodeModeTurn({ codeMode });
+          assert.isUndefined(opened.hooks?.PreToolUse);
+          assert.isUndefined(opened.hooks?.ConfigChange);
           assert.isDefined(opened.hooks?.PreCompact);
           const allowedTools = opened.allowedTools ?? [];
           assert.include(allowedTools, "mcp__onicode__oni_thread_read");
@@ -7517,67 +7464,14 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           const settings =
             typeof opened.settings === "string" ? opened.settings : JSON.stringify(opened.settings);
           assert.include(settings, `Write(/${root}/spills/**)`);
-          // Rules are read at turn start, so the hook below decides on readable rules.
-          assert.strictEqual(rulesRead.count, 1);
-          assert.isArray(codeMode.rules.get(harness.threadId));
-
-          const output = yield* Effect.promise(() =>
-            guard!.hooks[0]!(
-              {
-                hook_event_name: "PreToolUse",
-                tool_name: ClaudeCodeMode.CLAUDE_RUN_CODE_TOOL,
-                tool_input: { code: READ },
-                tool_use_id: "toolu_guard",
-                session_id: WAKE_NATIVE_SESSION,
-                transcript_path: "/transcript.jsonl",
-                cwd: "/workspace",
-                permission_mode: "default",
-              },
-              "toolu_guard",
-              { signal: new AbortController().signal },
-            ),
-          );
-          assert.deepEqual(output, {
-            hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" },
-          });
-          const grant = yield* grantFor(codeMode, harness.threadId, "toolu_guard");
-          assert.strictEqual(grant?.source, "parity");
-
-          // A hook input without the mode decides under the session's live one, not the launch's.
-          yield* harness.offerAndWait(
-            claudeSdkFrame({
-              type: "system",
-              subtype: "status",
-              status: null,
-              permissionMode: "acceptEdits",
-              uuid: "code-mode-live-mode",
-              session_id: WAKE_NATIVE_SESSION,
-            }),
-          );
-          yield* Effect.promise(() =>
-            guard!.hooks[0]!(
-              {
-                hook_event_name: "PreToolUse",
-                tool_name: ClaudeCodeMode.CLAUDE_RUN_CODE_TOOL,
-                tool_input: { code: READ },
-                tool_use_id: "toolu_guard_live",
-                session_id: WAKE_NATIVE_SESSION,
-                transcript_path: "/transcript.jsonl",
-                cwd: "/workspace",
-              },
-              "toolu_guard_live",
-              { signal: new AbortController().signal },
-            ),
-          );
-          assert.deepEqual(liveModes, ["default", "acceptEdits"]);
         }).pipe(Effect.scoped, Effect.provide(codeModeLayers)),
     );
 
-    it.effect("refuses a turn with Onicode's tools on a CLI too old to guard run_code", () =>
+    it.effect("refuses a turn with Onicode's tools on a CLI too old for run_code", () =>
       Effect.gen(function* () {
-        const { codeMode } = yield* makeCodeMode({ ask: false });
+        const { codeMode } = yield* makeCodeMode;
         const exit = yield* Effect.exit(
-          openCodeModeTurn({ codeMode: { ...codeMode, cliVersion: Effect.succeed("2.1.316") } }),
+          openCodeModeTurn({ codeMode: { ...codeMode, cliVersion: Effect.succeed("2.1.97") } }),
         );
         assert.isTrue(Exit.isFailure(exit));
         const failure = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined;
@@ -7585,16 +7479,16 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         assert.instanceOf(error, ClaudeAdapterV2.ClaudeCodeTooOldError);
         assert.include(
           isClaudeCodeTooOld(error) ? error.message : "",
-          `Claude Code 2.1.316 cannot guard Onicode's run_code tool. Update it to ${ClaudeCodeMode.CLAUDE_RUN_CODE_MIN_VERSION} or newer`,
+          `Claude Code 2.1.97 is too old for Onicode's run_code tool. Update it to ${ClaudeCodeMode.CLAUDE_RUN_CODE_MIN_VERSION} or newer`,
         );
       }).pipe(Effect.scoped, Effect.provide(codeModeLayers)),
     );
 
     it.effect(
-      "a run_code card goes out after held output, offers no session grant and allows without updatedInput",
+      "a run_code card goes out after held output, shows the script, offers no session grant and allows without updatedInput",
       () =>
         Effect.gen(function* () {
-          const { codeMode } = yield* makeCodeMode({ ask: true });
+          const { codeMode } = yield* makeCodeMode;
           const { harness } = yield* openCodeModeTurn({ codeMode });
           const toolUseId = "toolu_run_code_card";
           const stamp = (frame: SDKMessage) =>
@@ -7659,17 +7553,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             ),
             "the tool call was not held for the prompt echo",
           );
-          const permission = yield* Effect.promise(() =>
-            canUseTool(
-              ClaudeCodeMode.CLAUDE_RUN_CODE_TOOL,
-              { code: READ },
-              {
-                signal: new AbortController().signal,
-                toolUseID: toolUseId,
-                requestId: "request-run-code",
-              },
-            ),
-          ).pipe(Effect.forkScoped);
+          const permission = yield* askRunCode(canUseTool, toolUseId).pipe(Effect.forkScoped);
           const request = yield* Queue.take(harness.runtimeRequestReceipts);
           assert.strictEqual(request.runtimeRequest.kind, "permission");
           const requestIndex = harness.events.indexOf(request);
@@ -7689,7 +7573,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             card?.type === "turn_item.updated" && card.turnItem.type === "approval_request"
               ? card.turnItem
               : undefined;
-          assert.strictEqual(item?.codeMode?.script, READ);
+          assert.deepEqual(item?.codeMode, { script: READ, manifest: [] });
+          assert.include(item?.prompt ?? "", READ);
+          assert.isUndefined(item?.pushHooksByCwd);
           assert.deepEqual(
             item?.options?.map((option) => option.decision),
             ["decline", "accept"],
@@ -7699,83 +7585,34 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             requestId: request.runtimeRequest.id,
             decision: "accept",
           });
-          const result = yield* Fiber.join(permission);
-          assert.deepEqual(result, {
-            behavior: "allow",
-            toolUseID: toolUseId,
-            decisionClassification: "user_temporary",
-          });
-          assert.strictEqual(
-            (yield* grantFor(codeMode, harness.threadId, toolUseId))?.source,
-            "user_card",
-          );
-          // The turn's end drops a grant its call never used.
-          yield* Queue.offer(
-            harness.sdkMessages,
-            claudeSdkFrame({
-              ...makeResultFrame({ uuid: "00000000-0000-4000-8000-000000000983", result: "Done." }),
-              user_message_uuid: harness.promptUuid(1),
-            }),
-          );
-          yield* harness.awaitTerminal(2);
-          assert.isUndefined(yield* grantFor(codeMode, harness.threadId, toolUseId));
-        }).pipe(Effect.scoped, Effect.provide(codeModeLayers)),
-    );
-
-    it.effect(
-      "a thread allow on a run_code card saves the servers in Onicode, never as a CLI rule",
-      () =>
-        Effect.gen(function* () {
-          const { codeMode, allowed } = yield* makeCodeMode({ ask: true, offer: ["linear"] });
-          const { harness, canUseTool } = yield* openCodeModeTurn({ codeMode });
-          const toolUseId = "toolu_run_code_thread_allow";
-          const permission = yield* Effect.promise(() =>
-            canUseTool(
-              ClaudeCodeMode.CLAUDE_RUN_CODE_TOOL,
-              { code: READ },
-              { signal: new AbortController().signal, toolUseID: toolUseId, requestId: toolUseId },
-            ),
-          ).pipe(Effect.forkScoped);
-          const request = yield* Queue.take(harness.runtimeRequestReceipts);
-          const card = harness.events.findLast(
-            (event) =>
-              event.type === "turn_item.updated" && event.turnItem.type === "approval_request",
-          );
-          assert.deepEqual(
-            card?.type === "turn_item.updated" && card.turnItem.type === "approval_request"
-              ? card.turnItem.options
-              : undefined,
-            [
-              { decision: "decline", label: "Decline" },
-              { decision: "accept", label: "Approve" },
-              { decision: "acceptForSession", label: "Allow linear in this thread" },
-            ],
-          );
-          yield* harness.runtime.respondToRuntimeRequest({
-            requestId: request.runtimeRequest.id,
-            decision: "acceptForSession",
-          });
-          // No `updatedPermissions`: the CLI never learns a rule that would skip the next card.
           assert.deepEqual(yield* Fiber.join(permission), {
             behavior: "allow",
             toolUseID: toolUseId,
             decisionClassification: "user_temporary",
           });
-          assert.strictEqual(
-            (yield* grantFor(codeMode, harness.threadId, toolUseId))?.source,
-            "user_card",
-          );
-          assert.deepEqual(allowed, ["linear"]);
         }).pipe(Effect.scoped, Effect.provide(codeModeLayers)),
     );
 
     it.effect(
-      "a thread allow that races the call's abort runs nothing and leaves no rule or allow",
+      "a stale session answer approves the one script without a CLI rule; one the abort overtook runs nothing",
       () =>
         Effect.gen(function* () {
-          const { codeMode, allowed } = yield* makeCodeMode({ ask: true, offer: ["linear"] });
+          const { codeMode } = yield* makeCodeMode;
           const { harness, canUseTool } = yield* openCodeModeTurn({ codeMode });
-          const toolUseId = "toolu_run_code_aborted_allow";
+          const session = yield* askRunCode(canUseTool, "toolu_run_code_session").pipe(
+            Effect.forkScoped,
+          );
+          const sessionRequest = yield* Queue.take(harness.runtimeRequestReceipts);
+          yield* harness.runtime.respondToRuntimeRequest({
+            requestId: sessionRequest.runtimeRequest.id,
+            decision: "acceptForSession",
+          });
+          assert.deepEqual(yield* Fiber.join(session), {
+            behavior: "allow",
+            toolUseID: "toolu_run_code_session",
+            decisionClassification: "user_temporary",
+          });
+
           // The abort lands after the answer won the race, before the answer is read.
           let aborted = false;
           const signal = {
@@ -7785,68 +7622,62 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             addEventListener: () => undefined,
             removeEventListener: () => undefined,
           } as unknown as AbortSignal;
-          const permission = yield* Effect.promise(() =>
-            canUseTool(
-              ClaudeCodeMode.CLAUDE_RUN_CODE_TOOL,
-              { code: READ },
-              { signal, toolUseID: toolUseId, requestId: toolUseId },
-            ),
-          ).pipe(Effect.forkScoped);
+          const raced = yield* askRunCode(canUseTool, "toolu_run_code_aborted", signal).pipe(
+            Effect.forkScoped,
+          );
           const request = yield* Queue.take(harness.runtimeRequestReceipts);
           aborted = true;
           yield* harness.runtime.respondToRuntimeRequest({
             requestId: request.runtimeRequest.id,
-            decision: "acceptForSession",
+            decision: "accept",
           });
-          const result = yield* Fiber.join(permission);
+          const result = yield* Fiber.join(raced);
           assert.strictEqual(result?.behavior, "deny");
           assert.notProperty(result, "updatedPermissions");
-          assert.isUndefined(yield* grantFor(codeMode, harness.threadId, toolUseId));
-          assert.deepEqual(allowed, []);
         }).pipe(Effect.scoped, Effect.provide(codeModeLayers)),
     );
 
-    it.effect("a plan read runs without a card; with approvals off an ask denies without one", () =>
+    it.effect.each([
+      {
+        name: "plan asks on the card",
+        card: true,
+        policy: { runtimeMode: "auto", interactionMode: "plan" },
+      },
+      {
+        name: "approvals off deny without a card",
+        card: false,
+        policy: { runtimeMode: "approval-required", approvalPolicy: "never" },
+      },
+      {
+        name: "a read-only sandbox denies without a card",
+        card: false,
+        policy: { runtimeMode: "approval-required", sandboxPolicy: { type: "readOnly" } },
+      },
+    ] as const)("run_code: $name", ({ card, policy }) =>
       Effect.gen(function* () {
-        const forced = { ask: false };
-        const { codeMode } = yield* makeCodeMode(forced);
-        const plan = yield* openCodeModeTurn({
+        const { codeMode } = yield* makeCodeMode;
+        const { harness, canUseTool } = yield* openCodeModeTurn({
           codeMode,
           runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-            runtimeMode: "auto",
-            interactionMode: "plan",
-            cwd: "/workspace",
-          }),
-        });
-        const ask = (canUseTool: typeof plan.canUseTool, toolUseID: string) =>
-          Effect.promise(() =>
-            canUseTool(
-              ClaudeCodeMode.CLAUDE_RUN_CODE_TOOL,
-              { code: READ },
-              { signal: new AbortController().signal, toolUseID, requestId: toolUseID },
-            ),
-          );
-        assert.deepEqual(yield* ask(plan.canUseTool, "toolu_plan_read"), {
-          behavior: "allow",
-          toolUseID: "toolu_plan_read",
-        });
-
-        forced.ask = true;
-        const never = yield* openCodeModeTurn({
-          codeMode,
-          runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-            runtimeMode: "approval-required",
             interactionMode: "default",
-            approvalPolicy: "never",
             cwd: "/workspace",
+            ...policy,
           }),
         });
-        const denied = yield* ask(never.canUseTool, "toolu_never");
-        assert.strictEqual(denied?.behavior, "deny");
-        assert.isFalse(
-          never.harness.events.some((event) => event.type === "runtime_request.updated"),
-        );
-        assert.isUndefined(yield* grantFor(codeMode, never.harness.threadId, "toolu_never"));
+        const toolUseId = "toolu_run_code_mode";
+        if (!card) {
+          const denied = yield* askRunCode(canUseTool, toolUseId);
+          assert.strictEqual(denied?.behavior, "deny");
+          assert.isFalse(harness.events.some((event) => event.type === "runtime_request.updated"));
+          return;
+        }
+        const permission = yield* askRunCode(canUseTool, toolUseId).pipe(Effect.forkScoped);
+        const request = yield* Queue.take(harness.runtimeRequestReceipts);
+        yield* harness.runtime.respondToRuntimeRequest({
+          requestId: request.runtimeRequest.id,
+          decision: "decline",
+        });
+        assert.strictEqual((yield* Fiber.join(permission))?.behavior, "deny");
       }).pipe(Effect.scoped, Effect.provide(codeModeLayers)),
     );
 
@@ -7854,7 +7685,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       "a run_code result carries every image the script attached (error: $isError)",
       ({ isError }) =>
         Effect.gen(function* () {
-          const { codeMode } = yield* makeCodeMode({ ask: false });
+          const { codeMode } = yield* makeCodeMode;
           const { harness, mcpSessions } = yield* openCodeModeTurn({ codeMode });
           const toolUseId = `toolu_run_code_images_${isError}`;
           const image = {
