@@ -40,7 +40,11 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { parse as parseYaml } from "yaml";
 
-import { codeModeRoots, codeModeThreadSegment } from "./codeMode/codeModePaths.ts";
+import {
+  codeModeOldBuildPaths,
+  codeModeRoots,
+  codeModeThreadSegment,
+} from "./codeMode/codeModePaths.ts";
 import {
   archivedThreadsWithState,
   cleanupThreadState,
@@ -2236,6 +2240,32 @@ const make = Effect.gen(function* () {
     return threads.size === 0 ? undefined : { ...total, threads: threads.size };
   });
 
+  const makeWritable = Effect.fn("StorageCleanup.makeWritable")(function* (
+    target: string,
+  ): Effect.fn.Return<void, PlatformError> {
+    const stat = yield* fs.lstat(target);
+    if (stat.type !== "Directory") return;
+    yield* fs.chmod(target, 0o755);
+    for (const name of yield* fs.readDirectory(target)) {
+      yield* makeWritable(path.join(target, name));
+    }
+  });
+
+  // Builds before #967 left their typings directories 0555, which a recursive remove cannot empty.
+  const cleanCodeModeOldBuilds = Effect.fn("StorageCleanup.cleanCodeModeOldBuilds")(function* () {
+    const total = { files: 0, bytes: 0 };
+    for (const target of codeModeOldBuildPaths({
+      stateDir: config.stateDir,
+      cacheDir: config.providerStatusCacheDir,
+    })) {
+      if (!(yield* fs.exists(target))) continue;
+      yield* makeWritable(target);
+      yield* measureFiles(target, total);
+      yield* fs.remove(target, { recursive: true, force: true });
+    }
+    return total;
+  });
+
   const reportRef = yield* SubscriptionRef.make<StorageCleanupReport | null>(null);
   // Only deleted threads' worktrees wait on session stops: any stop while one waits, or a stop inside one kept for another reason.
   // A deletion stays pending until a sweep that started after it finishes.
@@ -2250,8 +2280,8 @@ const make = Effect.gen(function* () {
     for (const threadId of yield* archivedThreadsWithState(archivedBefore)) {
       yield* cleanupThreadState(threadId);
     }
-    yield* sweepOrphanBlobs();
-    return yield* codeModeStateUsage();
+    const orphans = yield* sweepOrphanBlobs();
+    return { usage: yield* codeModeStateUsage(), freedBytes: orphans.bytes };
   });
 
   const sweep = Effect.fn("StorageCleanup.sweep")(function* (
@@ -2365,15 +2395,23 @@ const make = Effect.gen(function* () {
         Effect.logWarning("code mode file cleanup failed", { error }).pipe(Effect.as(undefined)),
       ),
     );
-    const codeModeState = yield* sweepScriptState(now).pipe(
-      Effect.provide(stateContext),
-      Effect.map((usage) => ({ codeModeState: usage })),
+    const codeModeOldBuilds = yield* cleanCodeModeOldBuilds().pipe(
       Effect.catch((error) =>
-        Effect.logWarning("script state cleanup failed", { error }).pipe(Effect.as({})),
+        Effect.logWarning("old code mode files were not removed", { error }).pipe(
+          Effect.as({ files: 0, bytes: 0 }),
+        ),
       ),
     );
+    const scriptState = yield* sweepScriptState(now).pipe(
+      Effect.provide(stateContext),
+      Effect.catch((error) =>
+        Effect.logWarning("script state cleanup failed", { error }).pipe(Effect.as(undefined)),
+      ),
+    );
+    const codeModeState = scriptState === undefined ? {} : { codeModeState: scriptState.usage };
     const counts = { removed: 0, kept: 0, failed: 0 };
-    let bytesFreed = codeModeSpills?.bytes ?? 0;
+    let bytesFreed =
+      (codeModeSpills?.bytes ?? 0) + codeModeOldBuilds.bytes + (scriptState?.freedBytes ?? 0);
     for (const entry of entries) {
       counts[entry.outcome]++;
       if (entry.outcome !== "kept") bytesFreed += entry.bytes ?? 0;
