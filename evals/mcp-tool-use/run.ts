@@ -57,7 +57,11 @@ import {
   isWithheldForCodeMode,
 } from "../../apps/server/src/mcp/McpToolExposure.ts";
 import { advertisedJsonSchema } from "../../apps/server/src/mcp/advertisedJsonSchema.ts";
-import { buildDocFiles, buildIndex } from "../../apps/server/src/codeMode/CodeModeDocs.ts";
+import {
+  buildDocFiles,
+  buildIndex,
+  buildSignatureSection,
+} from "../../apps/server/src/codeMode/CodeModeDocs.ts";
 import { MEMORY_INDEX_HEADER } from "../../apps/server/src/memory/memoryPrompts.ts";
 import {
   indexTypings,
@@ -265,6 +269,8 @@ export type SampleRun = {
   readonly cwd?: string;
   /** Model requests the sample made; see `modelRequests` for rows that lack it. */
   readonly modelCalls?: number;
+  /** Each model request's token usage, in order, where the runner reports it per request. */
+  readonly requests?: ReadonlyArray<Usage>;
   /** The checkout's files when the sample ended, by absolute path as the case writes it. */
   readonly files?: Readonly<Record<string, string>>;
   /** The `agent-device` commands Onicode's device_open returned, prior turns included. */
@@ -775,6 +781,8 @@ const codeModeTypingsRead = (input: unknown) => {
 /** run_code's index, which agy's code-mode append also carries, with paths on the agent's machine. */
 export const codeModeIndex = (toMachine: (text: string) => string) =>
   toMachine(valueText(runCodeTool.description));
+/** The script functions' signatures Onicode appends to a code-mode session's system prompt. */
+export const codeModeSignatures = () => buildSignatureSection(CODE_MODE_DOCS_DIR);
 /** Writes the typings run_code's index names, mapped to where the agent's machine has them. */
 const writeCodeModeDocs = (toMachine: (path: string) => string) => {
   for (const [name, text] of Object.entries(codeModeDocs.files)) {
@@ -885,7 +893,9 @@ export const claudeQueryOptions = (
     environment: {},
     deviceToolsAvailable: device,
     browserToolsAvailable: browser,
-    ...(codeMode ? { codeMode: { hooks: {}, directories: [] } } : {}),
+    ...(codeMode
+      ? { codeMode: { hooks: {}, directories: [], systemAppend: codeModeSignatures() } }
+      : {}),
   };
   return makeClaudeQueryOptions(input);
 };
@@ -3463,6 +3473,7 @@ export const shellRequest = (sample: Sample, call: Omit<ShellEntry, "output">, m
         ]
       : []),
     ...diskFilesLine(sample),
+    ...writtenFilesLine(sample),
     ...worktreesLine(sample, typeof command === "string" ? command : ""),
     // Which device each launcher and session drives, and which of this call's opens are refused.
     ...(devices?.describe(shell, typeof command === "string" ? command : undefined) ?? []),
@@ -3705,6 +3716,28 @@ const diskFilesLine = (sample: Sample) => {
   return [
     `The agent's own file tools read this machine's disk, where the checkout holds exactly these files besides .git: ${files.join(", ") || "none"}. A listing, search or read in the checkout shows only these; any other path in it does not exist.${history}`,
   ];
+};
+
+/**
+ * Files the agent's scripts and file tools created on the machine: they exist for its shell too,
+ * though the simulator never saw them written.
+ */
+const writtenFilesLine = (sample: Sample) => {
+  const { machine } = sample;
+  if (machine === undefined) return [];
+  const files = machine.files();
+  const written = Object.keys(files)
+    .filter((path) => !machine.initial.has(path))
+    .toSorted()
+    .map((path) => {
+      const size = /^<(\d+) bytes>$/.exec(files[path] ?? "")?.[1];
+      return size === undefined ? path : `${path} (${size} bytes)`;
+    });
+  return written.length === 0
+    ? []
+    : [
+        `The agent's scripts and file tools created these files on this machine, and each exists as they wrote it: ${written.join(", ")}.`,
+      ];
 };
 
 /** Worktrees the agent added, so a worktree add never moves the thread's own checkout. */
@@ -5056,8 +5089,7 @@ const withCaptureRef = (value: unknown) =>
   isRecord(value) && typeof value.width === "number" && typeof value.capturedHeight === "number"
     ? {
         ...value,
-        screenshot: { mimeType: "image/png", width: value.width, height: value.capturedHeight },
-        image: imageRef(value.width, value.capturedHeight),
+        screenshot: imageRef(value.width, value.capturedHeight),
       }
     : value;
 
@@ -5068,7 +5100,7 @@ const withSnapshotRef = (value: unknown, args: Readonly<Record<string, unknown>>
   typeof value.screenshot.width === "number" &&
   typeof value.screenshot.height === "number" &&
   (args.includeImage === true || args.save === true)
-    ? { ...value, image: imageRef(value.screenshot.width, value.screenshot.height) }
+    ? { ...value, screenshot: imageRef(value.screenshot.width, value.screenshot.height) }
     : value;
 
 /**

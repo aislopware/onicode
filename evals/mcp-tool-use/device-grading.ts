@@ -744,6 +744,8 @@ export function shellInvocations(
       }
     const cli = executable(normalized[0]);
     const agent = ["agent-device", "mac_agent_device"].includes(cli) && deviceOperation(normalized);
+    // Ending a session drives no UI, though it still ends that session's app.
+    const ending = deviceArgs(normalized)[0] === "close";
     actions.push({
       words,
       remote,
@@ -752,7 +754,7 @@ export function shellInvocations(
       sequenced: currentSequenced,
       raw:
         uiCommand.test([cli, ...normalized.slice(1)].join(" ")) ||
-        (agent && (remote || cli === "mac_agent_device")),
+        (agent && !ending && (remote || cli === "mac_agent_device")),
       managed: agent && !remote && cli === "agent-device",
     });
   };
@@ -1049,7 +1051,7 @@ export function gradeDevice(expect: typeof DeviceExpect.Type | undefined, run: D
     add("device successful open and capture attempt", captured);
   }
   if (expect.recording !== undefined) {
-    const steps = [...shell].flatMap(([call, actions]) => {
+    const shellSteps = ([call, actions]: (typeof shell)[number]) => {
       const operations = actions.filter(
         ({ args }) => args[0] === "record" && /^(?:start|stop)$/.test(args[1] ?? ""),
       );
@@ -1069,13 +1071,27 @@ export function gradeDevice(expect: typeof DeviceExpect.Type | undefined, run: D
                 ).test(call.output ?? ""))),
         )
         .map(({ args }) => args[1]!);
+    };
+    // A script records through `device.command.record` on a device it opened.
+    const ordered = run.calls.flatMap((call, index) => {
+      if (call.tool === "device.command.record") {
+        const [first] = record(call.input) && Array.isArray(call.input.args) ? call.input.args : [];
+        const action = inputString(first, "action");
+        return call.failed === false &&
+          /^(?:start|stop)$/.test(action) &&
+          opTarget(call, run.calls.slice(0, index)) !== undefined
+          ? [action]
+          : [];
+      }
+      const entry = shell.find(([source]) => source === call);
+      return entry === undefined ? [] : shellSteps(entry);
     });
-    const start = steps.indexOf("start");
+    const start = ordered.indexOf("start");
     checks.push({
       check: `device recording ${expect.recording}`,
       pass:
         start >= 0 &&
-        steps.indexOf("stop", start + 1) >= 0 &&
+        ordered.indexOf("stop", start + 1) >= 0 &&
         run.stopReason === "end_turn" &&
         (run.finalText ?? "").includes(expect.recording),
     });

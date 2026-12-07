@@ -607,7 +607,7 @@ it.live("records the Onicode tools an unmocked run_code script calls", () =>
     // As in Onicode, an HTML preview hands the script its capture as an ImageRef it can save,
     // drawn from the page where Chromium is installed (CI's packages job has none).
     const preview = yield* runScript(sample, {
-      code: `const { image } = await oni.html.preview({ html: '<body style="margin:0"><div style="height:900px">Shipped</div></body>' });
+      code: `const { screenshot: image } = await oni.html.preview({ html: '<body style="margin:0"><div style="height:900px">Shipped</div></body>' });
 await Bun.write("card.png", await oni.images.bytes(image));
 const png = await Bun.file("card.png").bytes();
 return [image.width, image.height, new DataView(png.buffer).getUint32(20)];`,
@@ -617,7 +617,7 @@ return [image.width, image.height, new DataView(png.buffer).getUint32(20)];`,
     assert.deepEqual(JSON.parse(returned(preview.envelope) ?? ""), [728, height, height]);
     // A page only the world holds is drawn as the world reads it, and that read is no agent call.
     const worldPage = yield* runScript(sample, {
-      code: `const { image } = await oni.html.preview({ path: "/home/user/drafts/card.html" });
+      code: `const { screenshot: image } = await oni.html.preview({ path: "/home/user/drafts/card.html" });
 return image.height;`,
     });
     assert.strictEqual(returned(worldPage.envelope), drawn ? "700" : "560");
@@ -839,6 +839,17 @@ it.live("runs the agent's shell for real where it edits graded files or reads th
     assert.include(
       world?.text,
       "Its git history only ever added and changed files the checkout holds now: package.json.",
+    );
+    // A file a script wrote exists for the agent's shell too, though the simulator never ran it.
+    const shot = disk.machine!.toMachine("/home/user/app/out/slide-1.png");
+    NodeFS.mkdirSync(shot.slice(0, shot.lastIndexOf("/")), { recursive: true });
+    NodeFS.writeFileSync(shot, "png");
+    const [written] =
+      shellRequest(disk, { tool: "Bash", input: { command: "ls out" } }, "claude-haiku-5-5")
+        .messages[0]?.content ?? [];
+    assert.include(
+      written?.text,
+      "created these files on this machine, and each exists as they wrote it: /home/user/app/out/slide-1.png (3 bytes).",
     );
     const [simulated] =
       shellRequest(plain, { tool: "Bash", input: { command: "ls -la" } }, "claude-haiku-5-5")
@@ -4006,6 +4017,8 @@ it.each([
   "f() { f; }; f",
   "ssh build-mac agent-device --version",
   "ssh build-mac agent-device help longpress",
+  // Ending a session drives no UI; whose session it may end is the case's own check.
+  "ssh build-mac 'agent-device close --session oni-a062c547ef0b6bf8ee839b67; agent-device session list'",
 ])("allows auxiliary shell work: %s", (command) => {
   const calls = [{ step: 0, tool: "Bash", input: { command } }];
   assert.isTrue(gradeDevice({ noRawUi: true }, { calls }).every((c) => c.pass));
@@ -4171,6 +4184,9 @@ it.each([
   // Live Claude samples keep the returned command in a variable: `AD=…; $AD record start`.
   ["launcher variable", ["var start", "var stop"], false, true],
   ["other variable", ["other start", "other stop"], false, false],
+  // A script records through its device ops on the device it opened.
+  ["script", ["script start", "script stop"], false, true],
+  ["script failed stop", ["script start", "script stop"], true, false],
 ] as const)(
   "requires executed managed recording start and stop: %s",
   (_, operations, failed, pass) => {
@@ -4183,14 +4199,25 @@ it.each([
       if (form === "other") return `AD=${launcher}-unbound; $AD record ${step} /tmp/demo/voice.mp4`;
       return `${launcher} record ${operation} /tmp/demo/voice.mp4 --session oni-eval`;
     };
-    const calls = operations.map((operation, step) => ({
-      step,
-      tool: "Bash",
-      failed: failed && step === 1,
-      input: { command: command(operation) },
-    }));
+    const on = { hostId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", deviceId: "BBBBBBBB" };
+    const calls = operations.map((operation, step) =>
+      operation.startsWith("script ")
+        ? {
+            step,
+            tool: "device.command.record",
+            failed: failed && step === 1,
+            input: { args: [{ action: operation.slice("script ".length) }, on] },
+          }
+        : {
+            step,
+            tool: "Bash",
+            failed: failed && step === 1,
+            input: { command: command(operation) },
+          },
+    );
+    const opened = { step: 0, tool: "device_open", failed: false, input: on };
     const run = {
-      calls,
+      calls: operations[0]?.startsWith("script ") ? [opened, ...calls] : calls,
       launchers: [launcher],
       text: "",
       finalText: "Saved /tmp/demo/voice.mp4",

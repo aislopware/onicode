@@ -28,6 +28,7 @@ import {
   type Usage,
   answerToolCall,
   codeModeIndex,
+  codeModeSignatures,
   directToolText,
   failedEarly,
   gitStatus,
@@ -547,7 +548,7 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runAgyInSandbox")(function* (
     if (init.protocolVersion === undefined) throw new Error("agy did not initialize.");
     await peer.request("authenticate", { methodId: "oauth-personal" });
     const append = codeMode
-      ? antigravityCodeModeSystemPrompt(codeModeIndex(toSandbox))
+      ? antigravityCodeModeSystemPrompt(codeModeIndex(toSandbox), toSandbox(codeModeSignatures()))
       : directToolText(CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS);
     const session = await peer.request("session/new", {
       cwd,

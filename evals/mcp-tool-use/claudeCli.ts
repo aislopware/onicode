@@ -809,6 +809,7 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runClaudeCliInSandbox")(funct
   let lastMessageId: string | undefined;
   let lastTexts: Array<string> = [];
   let step = -1;
+  const requests: Array<Usage> = [];
   const run = () =>
     consume().catch((cause: unknown) => {
       // The SDK throws after the max-turns result; the sample ends there and is graded as is.
@@ -823,6 +824,9 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runClaudeCliInSandbox")(funct
           lastMessageId = message.message.id;
           lastTexts = [];
           step++;
+          const request = { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 };
+          addResultUsage(request, message.message);
+          requests.push(request);
         }
         for (const block of content) {
           if (block.type === "text" && typeof block.text === "string") {
@@ -914,6 +918,7 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runClaudeCliInSandbox")(funct
     stopReason,
     finalText,
     modelCalls: step + 1,
+    requests,
     cwd: base.environment.cwd,
     files: machine.files(),
     linked: [...sample.linked],

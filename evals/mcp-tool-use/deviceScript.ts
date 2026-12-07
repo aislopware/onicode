@@ -146,7 +146,7 @@ const appIds = (data: unknown): Array<string> => {
   return list.flatMap((entry) => {
     if (typeof entry === "string") return [entry];
     if (!isRecord(entry)) return [];
-    const id = entry.id ?? entry.bundleId ?? entry.packageName ?? entry.package;
+    const id = entry.id ?? entry.appId ?? entry.bundleId ?? entry.packageName ?? entry.package;
     return typeof id === "string" ? [id] : [];
   });
 };

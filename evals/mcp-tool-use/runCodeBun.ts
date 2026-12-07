@@ -95,6 +95,8 @@ export interface Machine {
   readonly files: () => Readonly<Record<string, string>>;
   /** Adds an absolute file, as the case writes it, for `files` to read too, such as a page shown. */
   readonly track: (path: string) => void;
+  /** The paths `files` held when the machine was built, before the agent wrote anything. */
+  readonly initial: ReadonlySet<string>;
 }
 
 /**
@@ -810,7 +812,7 @@ export const makeMachine = Effect.fn("evaluateMcpToolUse.makeMachine")(function*
           if ("value" in outcome) {
             const value = mapStrings(outcome.value, toMachine);
             const record = isRecord(value) ? value : undefined;
-            const image = isRecord(record?.image) ? record.image : undefined;
+            const image = isRecord(record?.screenshot) ? record.screenshot : undefined;
             if (
               message.op !== "oni.html.preview" ||
               record === undefined ||
@@ -854,8 +856,7 @@ export const makeMachine = Effect.fn("evaluateMcpToolUse.makeMachine")(function*
                     width: size.width,
                     contentHeight: size.height,
                     capturedHeight: size.height,
-                    screenshot: { mimeType: "image/png", ...size },
-                    image: { ...image, ...size, bytes: png.byteLength },
+                    screenshot: { ...image, ...size, bytes: png.byteLength },
                   },
                 };
               }),
@@ -1013,5 +1014,6 @@ export const makeMachine = Effect.fn("evaluateMcpToolUse.makeMachine")(function*
     shell,
     files: snapshot,
     track: (path) => void absolute.add(path),
+    initial: new Set(Object.keys(snapshot())),
   } satisfies Machine;
 });
