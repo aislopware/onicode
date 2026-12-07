@@ -36,7 +36,10 @@ import * as Schema from "effect/Schema";
 import { devBunBinary } from "../../apps/server/src/codeMode/bunBinary.ts";
 import type { CodeModeProvider } from "../../apps/server/src/codeMode/CodeModeContext.ts";
 import * as CodeModeMedia from "../../apps/server/src/codeMode/CodeModeMedia.ts";
-import { buildRunCodeResult, type ExecResult } from "../../apps/server/src/codeMode/codeModeResult.ts";
+import {
+  buildRunCodeResult,
+  type ExecResult,
+} from "../../apps/server/src/codeMode/codeModeResult.ts";
 import * as CodeModeRunner from "../../apps/server/src/codeMode/CodeModeRunner.ts";
 import * as CodeModeSpills from "../../apps/server/src/codeMode/CodeModeSpills.ts";
 import * as ServerConfig from "../../apps/server/src/config.ts";
@@ -49,7 +52,9 @@ export interface ScriptHost {
   /** One Onicode op (`oni.*`, a surface's, or `mcp.*`), by name, with its decoded arguments. */
   readonly op: (op: string, input: unknown) => Effect.Effect<OpOutcome>;
   /** A command a shim on the script's PATH forwarded, as one shell command line. */
-  readonly shell: (command: string) => Effect.Effect<{ readonly stdout: string; readonly code: number }>;
+  readonly shell: (
+    command: string,
+  ) => Effect.Effect<{ readonly stdout: string; readonly code: number }>;
 }
 
 export interface Machine {
@@ -165,7 +170,9 @@ const replyOf = (result: {
   readonly _meta?: Readonly<Record<string, unknown>> | undefined;
 }): RunCodeReply => ({
   content: result.content.flatMap((block) =>
-    block.type === "text" && block.text !== undefined ? [{ type: "text" as const, text: block.text }] : [],
+    block.type === "text" && block.text !== undefined
+      ? [{ type: "text" as const, text: block.text }]
+      : [],
   ),
   ...(result._meta === undefined ? {} : { _meta: result._meta }),
 });
@@ -192,19 +199,24 @@ const evalMedia = CodeModeMedia.CodeModeMedia.of({
   allocateSlot: unused,
   ingestFile: unused,
   ingestBytes: unused,
+  refOf: unused,
   bytes: unused,
   attach: unused,
-  finish: () => Effect.succeed([]),
+  finish: Effect.fn("evalMedia.finish")(function* () {
+    return [];
+  }),
   attachedBytes: unused,
   attachedPath: () => "",
-  cleanupThread: () => Effect.void,
+  cleanupThread: Effect.fn("evalMedia.cleanupThread")(function* () {}),
 });
 /** No case result is long enough to spill; one that is reads as unsaved. */
 const unsavedSpills = CodeModeSpills.CodeModeSpills.of({
   admit: CodeModeSpills.admitReply,
   spill: unused,
-  writeText: () => Effect.fail(oniError("unavailable", "The eval saves no spills.")),
-  purge: () => Effect.void,
+  writeText: Effect.fn("evalSpills.writeText")(function* () {
+    return yield* oniError("unavailable", "The eval saves no spills.");
+  }),
+  purge: Effect.fn("evalSpills.purge")(function* () {}),
 });
 
 /**
@@ -269,13 +281,17 @@ const shellQuote = (word: string) =>
 
 /** Replaces `{{origin}}` in every string of a case with the machine's address. */
 export const withOrigin = <A>(value: A, origin: string) =>
-  mapStrings(value, (text) => (text.includes(ORIGIN) ? text.replaceAll(ORIGIN, origin) : text)) as A;
+  mapStrings(value, (text) =>
+    text.includes(ORIGIN) ? text.replaceAll(ORIGIN, origin) : text,
+  ) as A;
 
 /** The world's `http` routes: a string is served as text, any other value as JSON. */
 const routeReply = (value: unknown) =>
   typeof value === "string"
     ? {
-        type: value.trimStart().startsWith("<") ? "text/html; charset=utf-8" : "text/plain; charset=utf-8",
+        type: value.trimStart().startsWith("<")
+          ? "text/html; charset=utf-8"
+          : "text/plain; charset=utf-8",
         body: value,
       }
     : { type: "application/json", body: JSON.stringify(value) };
@@ -290,7 +306,10 @@ interface Tarball {
 }
 
 /** Packs each `npm` package of the world as the registry tarball Bun installs. */
-const packPackages = (root: string, packages: Readonly<Record<string, Readonly<Record<string, string>>>>) =>
+const packPackages = (
+  root: string,
+  packages: Readonly<Record<string, Readonly<Record<string, string>>>>,
+) =>
   Object.entries(packages).map(([name, files]): Tarball => {
     const source = NodePath.join(root, ".eval-npm", name.replaceAll("/", "__"));
     const own = files["package.json"];
@@ -353,7 +372,11 @@ export const makeMachine = Effect.fn("evaluateMcpToolUse.makeMachine")(function*
   const cwd = toMachine(options.cwd);
   const home = toMachine(/^\/(?:home|Users)\/[^/]+/.exec(options.cwd)?.[0] ?? "/home/user");
   const scope = yield* Effect.scope;
-  const bunPath = devBunBinary(HostProcess.Platform.defaultValue(), HostProcess.Architecture.defaultValue());
+  const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
+  const bunPath = devBunBinary(
+    HostProcess.Platform.defaultValue(),
+    HostProcess.Architecture.defaultValue(),
+  );
   if (bunPath === undefined) {
     return yield* Effect.die(
       new Error("The bun devDependency of apps/server is not installed; run `vp i`."),
@@ -378,17 +401,26 @@ export const makeMachine = Effect.fn("evaluateMcpToolUse.makeMachine")(function*
           response.end(body);
         };
         if (url.pathname === SHELL_ROUTE && request.method === "POST") {
-          void readBody(request).then(async (body) => {
-            const message = JSON.parse(body) as { readonly command?: string; readonly cwd?: string };
-            const at = fromMachine(message.cwd ?? cwd);
-            const line = message.command ?? "";
-            const command = at === options.cwd ? line : `cd ${shellQuote(at)} && ${line}`;
-            const reply =
-              shellHost === undefined
-                ? { stdout: `${line.split(" ")[0]}: command not found\n`, code: 127 }
-                : await Effect.runPromise(shellHost(command));
-            send(200, "application/json", JSON.stringify({ ...reply, stdout: toMachine(reply.stdout) }));
-          }).catch(() => send(500, "application/json", JSON.stringify({ stdout: "", code: 1 })));
+          void readBody(request)
+            .then(async (body) => {
+              const message = JSON.parse(body) as {
+                readonly command?: string;
+                readonly cwd?: string;
+              };
+              const at = fromMachine(message.cwd ?? cwd);
+              const line = message.command ?? "";
+              const command = at === options.cwd ? line : `cd ${shellQuote(at)} && ${line}`;
+              const reply =
+                shellHost === undefined
+                  ? { stdout: `${line.split(" ")[0]}: command not found\n`, code: 127 }
+                  : await runPromise(shellHost(command));
+              send(
+                200,
+                "application/json",
+                JSON.stringify({ ...reply, stdout: toMachine(reply.stdout) }),
+              );
+            })
+            .catch(() => send(500, "application/json", JSON.stringify({ stdout: "", code: 1 })));
           return;
         }
         if (url.pathname.startsWith(NPM_ROUTE)) {
@@ -467,16 +499,17 @@ export const makeMachine = Effect.fn("evaluateMcpToolUse.makeMachine")(function*
   const attached = new Map<string, Uint8Array>();
   const attachmentsDir = NodePath.join(sandbox.root, ".eval-attachments");
   const attachedPath = (image: RunCodeImage) =>
-    NodePath.join(attachmentsDir, `${image.attachmentId}.${IMAGE_EXTENSIONS[image.mimeType] ?? "png"}`);
+    NodePath.join(
+      attachmentsDir,
+      `${image.attachmentId}.${IMAGE_EXTENSIONS[image.mimeType] ?? "png"}`,
+    );
   const media = CodeModeMedia.CodeModeMedia.of({
     ...evalMedia,
-    attachedBytes: (image) =>
-      Effect.suspend(() => {
-        const bytes = attached.get(image.attachmentId);
-        return bytes === undefined
-          ? Effect.fail(oniError("not_found", "The image is not attached."))
-          : Effect.succeed(bytes);
-      }),
+    attachedBytes: Effect.fn("evalMedia.attachedBytes")(function* (image: RunCodeImage) {
+      const bytes = attached.get(image.attachmentId);
+      if (bytes === undefined) return yield* oniError("not_found", "The image is not attached.");
+      return bytes;
+    }),
     attachedPath,
   });
   const services = yield* Layer.build(
@@ -508,13 +541,37 @@ export const makeMachine = Effect.fn("evaluateMcpToolUse.makeMachine")(function*
       );
     shellHost = (command) => guarded(host.shell(command));
 
+    // image(path | bytes) attaches the script's own bytes, as CodeModeMedia.refOf does.
+    const sourceBytes = new Map<string, Uint8Array>();
+    const sourceRef = (args: unknown) => {
+      if (typeof args !== "object" || args === null) return undefined;
+      const source = args as { readonly path?: unknown; readonly base64?: unknown };
+      let bytes: Uint8Array | undefined;
+      try {
+        if (typeof source.path === "string") bytes = NodeFS.readFileSync(source.path);
+        else if (typeof source.base64 === "string") bytes = Buffer.from(source.base64, "base64");
+      } catch {
+        return undefined;
+      }
+      const mimeType =
+        bytes === undefined
+          ? undefined
+          : Object.entries(SIGNATURES).find(([, signature]) =>
+              signature.every((byte, index) => bytes[index] === byte),
+            )?.[0];
+      if (bytes === undefined || mimeType === undefined) return undefined;
+      const id = `img-${sourceBytes.size + 1}`;
+      sourceBytes.set(id, bytes);
+      return { id, mimeType, bytes: bytes.byteLength };
+    };
+
     const gate = (
       message: CodeModeRunner.GateMessage,
     ): Effect.Effect<CodeModeRunner.GateReply, OniError> => {
       if (message.op === "image") {
-        const ref = Option.getOrUndefined(decodeImageRef(message.args));
+        const ref = Option.getOrUndefined(decodeImageRef(message.args)) ?? sourceRef(message.args);
         if (ref === undefined) {
-          const text = "image() takes an image reference.";
+          const text = "image() takes a path, bytes or an image reference.";
           return Effect.fail(
             oniError("invalid_arguments", text, {
               reason: "decode_failed",
@@ -530,7 +587,7 @@ export const makeMachine = Effect.fn("evaluateMcpToolUse.makeMachine")(function*
           name: `${ref.id}.${IMAGE_EXTENSIONS[ref.mimeType] ?? "png"}`,
           sizeBytes: ref.bytes,
         };
-        const bytes = imageBytes(ref.mimeType, ref.bytes);
+        const bytes = sourceBytes.get(ref.id) ?? imageBytes(ref.mimeType, ref.bytes);
         attached.set(image.attachmentId, bytes);
         NodeFS.mkdirSync(attachmentsDir, { recursive: true });
         NodeFS.writeFileSync(attachedPath(image), bytes);

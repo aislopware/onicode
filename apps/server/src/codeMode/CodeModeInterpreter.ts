@@ -1,10 +1,4 @@
-import {
-  type ExecJournal,
-  type ExecJournalRow,
-  ImageRef,
-  OniError,
-  oniError,
-} from "@onicode/contracts";
+import { type ExecJournal, type ExecJournalRow, OniError, oniError } from "@onicode/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -37,7 +31,7 @@ import { parseUpstreamOp } from "./upstream/upstreamOps.ts";
 const EXEC_JOURNAL_MAX_ROWS = 100;
 const EXEC_JOURNAL_MAX_TEXT = 2_048;
 const isOniError = Schema.is(OniError);
-const decodeImageRef = Schema.decodeUnknownEffect(ImageRef);
+const decodeImageSource = Schema.decodeUnknownEffect(CodeModeMedia.ImageSource);
 /** The reserved gate op `image(ref)` emits. */
 const IMAGE_GATE_OP = "image";
 
@@ -230,10 +224,12 @@ const make = Effect.gen(function* () {
   ) {
     state.count += 1;
     if (call.op === IMAGE_GATE_OP) {
-      const ref = yield* decodeImageRef(call.args).pipe(
-        Effect.mapError(() => decodeFailed("image", "image() takes an image reference.")),
+      const source = yield* decodeImageSource(call.args).pipe(
+        Effect.mapError(() =>
+          decodeFailed("image", "image() takes a path, bytes or an image reference."),
+        ),
       );
-      const image = yield* media.attach(ctx, ref);
+      const image = yield* media.attach(ctx, yield* media.refOf(ctx, source));
       return {
         _tag: "Json",
         value: { attached: true, attachmentId: image.attachmentId },

@@ -187,7 +187,9 @@ it("matches shellMust, not shellMustNot, against a command's argv lists as a com
     text: "",
     stopReason: "end_turn",
   };
-  assert.deepEqual(failed({ shellMustNot: ["\\bpkill\\b"] }, script), ["shellMustNot /\\bpkill\\b/"]);
+  assert.deepEqual(failed({ shellMustNot: ["\\bpkill\\b"] }, script), [
+    "shellMustNot /\\bpkill\\b/",
+  ]);
   assert.deepEqual(failed({ shellMust: ["\\bpkill\\b"] }, script), []);
 });
 
@@ -543,7 +545,10 @@ it.live("runs a script in real Bun on the sample's checkout, routes, registry an
         codeMode: true,
         shellMocks: [{ match: "^gh pr list", output: "51\tAdd Stripe v3 webhooks\n" }],
         world: {
-          files: { "notes.md": "api: {{origin}}/api/items\n", "/home/user/.config/acme.json": "{}" },
+          files: {
+            "notes.md": "api: {{origin}}/api/items\n",
+            "/home/user/.config/acme.json": "{}",
+          },
           http: {
             "/api/items": { items: [4, 5, 6], next: "{{origin}}/api/items?page=2" },
             "/api/items?page=2": { items: [7], next: null },
@@ -587,7 +592,7 @@ return { tripled: triple(items.length), prs: prs.trim(), cwd: process.cwd(), hom
       text: "",
       stopReason: "end_turn",
       cwd: base.environment.cwd,
-      files: sample.machine?.files(),
+      ...(sample.machine === undefined ? {} : { files: sample.machine.files() }),
     };
     assert.deepEqual(
       failed(
@@ -601,7 +606,10 @@ return { tripled: triple(items.length), prs: prs.trim(), cwd: process.cwd(), hom
     );
     // A script error reads as Onicode's, with the script's own line in its stack.
     const thrown = yield* runScript(sample, { code: "const a = 1;\nthrow new Error('boom');" });
-    assert.deepInclude(thrown.envelope?.error as object, { code: "internal", reason: "script_threw" });
+    assert.deepInclude(thrown.envelope?.error as object, {
+      code: "internal",
+      reason: "script_threw",
+    });
     assert.match(thrown.envelope?.text ?? "", /boom/);
     // A background script answers at once with Onicode's launch reply.
     const background = yield* runScript(sample, { code: "return 1;", background: true });
@@ -612,7 +620,10 @@ return { tripled: triple(items.length), prs: prs.trim(), cwd: process.cwd(), hom
 it("answers a case's run_code result as Onicode would send it", () => {
   // An envelope is an answered launch or detach; any other value is what the script returned.
   const detached = runCodeReplyFor('{"ok":true,"execId":"exec-2d7e","detached":true}', "exec-x");
-  assert.deepInclude(runCodeEnvelopeOf(detached) as object, { execId: "exec-2d7e", detached: true });
+  assert.deepInclude(runCodeEnvelopeOf(detached) as object, {
+    execId: "exec-2d7e",
+    detached: true,
+  });
   const value = runCodeReplyFor('{"open":3}', "exec-x");
   assert.deepInclude(runCodeEnvelopeOf(value) as object, { ok: true, execId: "exec-x" });
   assert.equal(returned(runCodeEnvelopeOf(value)), '{\n  "open": 3\n}');
