@@ -199,6 +199,16 @@ it.layer(layer, { excludeTestServices: true })("CodeModeRunner with real Bun", (
       assert.include(error.data, { line: 3 });
       assert.include(String(error.data.stack), "script.ts:3:");
       assert.notInclude(String(error.data.stack), "[stdin]");
+      // The script's own OniError with data JSON cannot carry still ends the run.
+      const own = yield* failure(
+        run(
+          'const data = { n: 1 };\ndata.self = data;\nthrow new OniError({ code: "conflict", message: "taken", data });',
+          {
+            endAt: 20_000,
+          },
+        ),
+      );
+      assert.include(own, { code: "conflict" });
     }),
   );
 

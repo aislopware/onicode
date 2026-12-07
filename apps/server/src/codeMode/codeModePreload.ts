@@ -165,7 +165,10 @@ const describe = (e) => {
     if (e.reason !== undefined) error.reason = e.reason;
     if (e.tool !== undefined) error.tool = e.tool;
     if (e.hint !== undefined) error.hint = e.hint;
-    if (e.data !== undefined) error.data = e.data;
+    if (e.data !== undefined) {
+      try { error.data = JSON.parse(JSON.stringify(e.data) ?? "null"); }
+      catch { error.data = String(e.data); }
+    }
     return { kind: "oni", error, stack: String(e.stack ?? "").split("\\n").filter(isScriptFrame).join("\\n") };
   }
   let name = typeof e, message = "", stack = "";
@@ -187,10 +190,17 @@ const finish = (done) => {
   channel?.ref();
   // process.exit drops stdout writes still queued past the pipe buffer: let the loop drain, and
   // exit only when handles the script left open would keep Bun alive.
-  send({ t: "done", ...done }, () => {
+  const exitLater = () => {
     channel?.unref();
     setTimeout(() => process.exit(0), 500).unref();
-  });
+  };
+  try { send({ t: "done", ...done }, exitLater); }
+  catch (e) {
+    try {
+      send({ t: "done", ok: false, error: { kind: "threw", name: "TypeError", stack: "",
+        message: "The script's outcome could not be sent: " + String(e && e.message) } }, exitLater);
+    } catch { process.exit(1); }
+  }
 };
 const settle = async (outcome) => {
   if (images.length > 0) await Promise.allSettled(images.map((entry) => entry.promise));
