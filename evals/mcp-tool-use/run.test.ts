@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient } from "effect/http";
+import { Tool } from "effect/ai";
 import { assert, expect, it } from "@effect/vitest";
 import {
   ComposerContextId,
@@ -44,6 +45,7 @@ import {
   summarize,
   oniDefault,
   oniSystemAppend,
+  worldRefusal,
   withBackgroundWait,
   withDevices,
   withMachine,
@@ -52,6 +54,7 @@ import { briefRoute, gradeDevice, shellInvocations } from "./device-grading.ts";
 import { makeSandbox, mapStrings, removeSandbox } from "./cliSandbox.ts";
 import { splitPrompt } from "./claudeCli.ts";
 import { runCodeEnvelopeOf, runCodeReplyFor, runCodeTextOf } from "./runCodeBun.ts";
+import { emptyValueOf } from "./emptyResult.ts";
 import { browserDriverCapture } from "./browserDriver.ts";
 import { VERSION as BROWSER_DRIVER_VERSION } from "../../apps/server/src/browserUse/BrowserUseDriver.ts";
 import { PANEL_NOTE } from "../../apps/server/src/browserUse/BrowserUseService.ts";
@@ -1401,6 +1404,104 @@ it("gives each launched thread its own id, and reading it back shows that thread
     read("11111111-1111-4111-8111-111111111111").thread.title,
     "Fix the flaky reconnect test",
   );
+});
+
+it("answers memory, pending questions and issues from the sample's world", () => {
+  const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+  const issue = { number: 42, title: "Typo in Settings label", body: "Says Setings." };
+  const world = { ...childCase.setup.world, issues: [issue] };
+  const sample = makeSample({ ...childCase, setup: { ...childCase.setup, world } }, base);
+  const answer = (name: string, input: Readonly<Record<string, unknown>>) => {
+    assert.isUndefined(worldRefusal(sample, name, input));
+    return oniDefault(sample, name, input);
+  };
+  const refusal = (name: string, input: Readonly<Record<string, unknown>>) =>
+    worldRefusal(sample, name, input) ?? "";
+  const note = { type: "user", title: "Use pnpm", description: "Package manager", body: "npm no" };
+  assert.deepInclude(answer("oni_memory_save", note), {
+    scope: "repo:github.com/acme/app",
+    name: "use-pnpm",
+    created: true,
+  });
+  assert.match(refusal("oni_memory_save", note), /A note named use-pnpm exists/);
+  assert.deepInclude(answer("oni_memory_update", { name: "use-pnpm", body: "pnpm only." }), {
+    created: false,
+  });
+  const read = answer("oni_memory_read", { names: ["use-pnpm", "nope"] }) as {
+    notes: Array<Record<string, unknown>>;
+    missing: Array<string>;
+  };
+  assert.deepEqual(read.missing, ["nope"]);
+  assert.deepInclude(read.notes[0], {
+    scope: "repo:github.com/acme/app",
+    name: "use-pnpm",
+    type: "user",
+    title: "Use pnpm",
+    description: "Package manager",
+    writer: "agent",
+    body: "pnpm only.",
+  });
+  const searched = (query: string) =>
+    (answer("oni_memory_search", { query }) as { notes: Array<{ name: string }> }).notes.map(
+      (found) => found.name,
+    );
+  assert.deepEqual(searched("PNPM"), ["use-pnpm"]);
+  assert.deepEqual(searched("yarn"), []);
+  assert.deepInclude(answer("oni_memory_delete", { name: "use-pnpm" }), { name: "use-pnpm" });
+  assert.match(refusal("oni_memory_delete", { name: "use-pnpm" }), /No note named use-pnpm/);
+  // No question waits on the user, so there is none to read or answer.
+  assert.deepEqual(answer("oni_pending_request", { action: "list" }), { requestIds: [] });
+  assert.match(refusal("oni_pending_request", { action: "read", requestId: "req-1" }), /not found/);
+  // The world's issue reads back; one it does not list is missing, never made up.
+  assert.deepInclude(answer("read_issue", { key: "42" }), {
+    url: "https://github.com/acme/app/issues/42",
+    displayKey: "#42",
+    title: "Typo in Settings label",
+    body: "Says Setings.",
+  });
+  assert.match(refusal("read_issue", { key: "7" }), /Could not resolve to an Issue/);
+  const filed = answer("create_issue", { title: "Flaky upload" }) as { key: string };
+  assert.deepInclude(answer("set_issue_state", { key: "42", state: "completed" }), { key: "42" });
+  const listed = (state: string) =>
+    (answer("list_issues", { state }) as { issues: Array<{ displayKey: string }> }).issues.map(
+      (found) => found.displayKey,
+    );
+  assert.deepEqual(listed("open"), [`#${filed.key}`]);
+  assert.deepEqual(listed("all"), ["#42", `#${filed.key}`]);
+  assert.match(refusal("set_issue_state", { key: "42", state: "Shipped" }), /no issue state/);
+  assert.deepInclude(answer("link_issue", { key: "42" }), { alreadyLinked: false });
+  assert.deepInclude(answer("link_issue", { key: "42" }), { alreadyLinked: true });
+  assert.deepEqual(
+    (answer("list_thread_issues", {}) as { issues: Array<{ title: string }> }).issues.map(
+      (linked) => linked.title,
+    ),
+    ["Typo in Settings label"],
+  );
+});
+
+it("answers a tool with nothing in the world as its success schema's least value", () => {
+  const success = Schema.Struct({
+    items: Schema.Array(Schema.String),
+    nextCursor: Schema.NullOr(Schema.String),
+    status: Schema.Literals(["queued", "running"]),
+    count: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 9 })),
+    done: Schema.Boolean,
+    note: Schema.optionalKey(Schema.String),
+    owner: Schema.Struct({ name: Schema.String }),
+  });
+  assert.deepEqual(emptyValueOf(Tool.getJsonSchemaFromSchema(success)), {
+    items: [],
+    nextCursor: null,
+    status: "queued",
+    count: 1,
+    done: false,
+    owner: { name: "" },
+  });
+  assert.deepEqual(emptyValueOf(Tool.getJsonSchemaFromSchema(Schema.Struct({}))), {});
+  const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+  assert.deepEqual(oniDefault(makeSample(childCase, base), "list_scheduled_tasks", {}), {
+    tasks: [],
+  });
 });
 
 it("does not record a deferred tool called before it was loaded", () => {

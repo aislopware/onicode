@@ -53,7 +53,12 @@ import { isWithheld, isWithheldForCodeMode } from "../../apps/server/src/mcp/Mcp
 import { advertisedJsonSchema } from "../../apps/server/src/mcp/advertisedJsonSchema.ts";
 import { buildDocFiles, buildIndex } from "../../apps/server/src/codeMode/CodeModeDocs.ts";
 import { CODE_MODE_OP_CATALOGUE } from "../../apps/server/src/codeMode/codeModeCatalogue.ts";
-import { CODE_MODE_OP_ROWS } from "../../apps/server/src/codeMode/codeModeOps.ts";
+import {
+  CODE_MODE_BUILT_IN_TOOLS,
+  CODE_MODE_OP_ROWS,
+} from "../../apps/server/src/codeMode/codeModeOps.ts";
+import { memoryNameFromText } from "@onicode/shared/memoryText";
+import { emptyResultOf } from "./emptyResult.ts";
 import {
   makeMachine,
   type Machine,
@@ -1227,6 +1232,12 @@ export type Sample = {
   readonly scriptCalls: Array<Call>;
   /** The scripts `oni.exec.stop` stopped, by exec id. */
   readonly stoppedExecs: Set<string>;
+  /** Memory notes the sample saved, by `scope/name`. */
+  readonly memory: Map<string, MemoryNote>;
+  /** The world's issues and the ones the sample filed, by number. */
+  readonly issues: Map<number, EvalIssue>;
+  /** Issue numbers linked to the thread. */
+  readonly linkedIssues: Set<number>;
   /** The checkout and real Bun that run_code scripts run in, once `withMachine` builds them. */
   machine?: Machine;
   /** Onicode's run_code replies by call id: `runCodeEnvelopeOf` reads their envelopes. */
@@ -1293,6 +1304,9 @@ export const makeSample = (testCase: McpToolUseCase, base: Base): Sample => {
     shellCost: 0,
     scriptCalls: [],
     stoppedExecs: new Set(),
+    memory: new Map(),
+    issues: new Map(worldIssues(testCase).map((issue) => [issue.number, issue])),
+    linkedIssues: new Set(),
     runCodeReplies: new Map(),
   };
 };
@@ -1723,6 +1737,169 @@ const selectedWorldChecks = (sample: Sample, input: Readonly<Record<string, unkn
       : valueText(check.name).toLowerCase() === named,
   );
   return { number, all, checks, named };
+};
+
+/** Every Onicode tool a thread or its scripts can call, by name. */
+const ONI_TOOLS_BY_NAME = new Map<string, Tool.Any>(
+  [...oniSourceTools, ...Object.values(CODE_MODE_BUILT_IN_TOOLS)].map((tool) => [tool.name, tool]),
+);
+
+const evalNow = (sample: Sample) => `${sample.base.environment.date ?? "2026-01-01"}T12:00:00.000Z`;
+
+interface MemoryNote {
+  readonly scope: string;
+  readonly name: string;
+  readonly type: string;
+  readonly title: string;
+  readonly description: string;
+  readonly body: string;
+  readonly updatedAt: string;
+}
+
+/** The scope a memory tool acts on: the repository's unless `global` is asked for. */
+const memoryScope = (sample: Sample, input: Readonly<Record<string, unknown>>) =>
+  input.scope === "global" ? "global" : `repo:github.com/${sample.repo.toLowerCase()}`;
+
+/** A named note: the asked scope's, else the repository's before the global one. */
+const memoryNote = (sample: Sample, input: Readonly<Record<string, unknown>>, name: string) =>
+  input.scope === undefined
+    ? (sample.memory.get(`${memoryScope(sample, {})}/${name}`) ??
+      sample.memory.get(`global/${name}`))
+    : sample.memory.get(`${memoryScope(sample, input)}/${name}`);
+
+const noteFields = ({ scope, name, type, title, description, updatedAt }: MemoryNote) => ({
+  scope,
+  name,
+  type,
+  title,
+  description,
+  writer: "agent",
+  updatedAt,
+});
+
+interface EvalIssue {
+  readonly number: number;
+  title: string;
+  body: string;
+  state: {
+    readonly category: "open" | "closed";
+    readonly name: string;
+    readonly closeReason?: string;
+  };
+  readonly labels: ReadonlyArray<string>;
+  readonly assignees: ReadonlyArray<string>;
+  readonly comments: Array<{ readonly author: string | null; readonly body: string }>;
+}
+
+/** GitHub's states for a repository without issue statuses. */
+const ISSUE_STATES = [
+  { category: "open", name: "Open" },
+  { category: "closed", name: "Completed", closeReason: "completed" },
+  { category: "closed", name: "Not planned", closeReason: "not-planned" },
+  { category: "closed", name: "Duplicate", closeReason: "duplicate" },
+] as const;
+const ISSUE_NAMES = ISSUE_STATES.map((known) => known.name).join(", ");
+
+/** The world's `issues`: number or url, title, body, state, labels, assignees, comments. */
+const worldIssues = (testCase: McpToolUseCase): ReadonlyArray<EvalIssue> => {
+  const issues = testCase.setup.world?.issues;
+  return (Array.isArray(issues) ? issues.filter(isRecord) : []).flatMap((issue) => {
+    const number = Number(issue.number ?? /\/issues\/(\d+)/.exec(valueText(issue.url))?.[1]);
+    if (!(number > 0)) return [];
+    const strings = (value: unknown) => (Array.isArray(value) ? value.map(valueText) : []);
+    const closed = valueText(issue.state).toLowerCase() === "closed";
+    return [
+      {
+        number,
+        title: valueText(issue.title ?? ""),
+        body: valueText(issue.body ?? ""),
+        state: closed ? ISSUE_STATES[1] : ISSUE_STATES[0],
+        labels: strings(issue.labels),
+        assignees: strings(issue.assignees),
+        comments: (Array.isArray(issue.comments) ? issue.comments : []).map((comment) =>
+          isRecord(comment)
+            ? { author: valueText(comment.author ?? "") || null, body: valueText(comment.body) }
+            : { author: null, body: valueText(comment) },
+        ),
+      },
+    ];
+  });
+};
+
+/** The issue number an issue tool's `url` or `key` names. */
+const issueNumber = (input: Readonly<Record<string, unknown>>) =>
+  Number(
+    /\/issues\/(\d+)/.exec(valueText(input.url ?? ""))?.[1] ??
+      valueText(input.key ?? "").replace(/^#/, ""),
+  );
+
+/** How Onicode names an issue back: enough to pass to any other issue tool. */
+const issueIdentity = (sample: Sample, number: number) => ({
+  projectId: EVAL_PROJECT_ID,
+  tracker: "github",
+  host: "github.com",
+  scope: sample.repo,
+  key: String(number),
+  url: `https://github.com/${sample.repo}/issues/${number}`,
+});
+
+/** An issue the world does not list: unknown but for its number, unless the world lists issues. */
+const issueOf = (sample: Sample, number: number): EvalIssue | undefined =>
+  sample.issues.get(number) ??
+  (Array.isArray(sample.testCase.setup.world?.issues)
+    ? undefined
+    : {
+        number,
+        title: "",
+        body: "",
+        state: ISSUE_STATES[0],
+        labels: [],
+        assignees: [],
+        comments: [],
+      });
+
+/**
+ * The refusal Onicode gives when the world lacks what a call names: a memory note, a pending
+ * question, an issue or its state. Otherwise `oniDefault` answers.
+ */
+export const worldRefusal = (
+  sample: Sample,
+  name: string,
+  input: Readonly<Record<string, unknown>>,
+): string | undefined => {
+  switch (name) {
+    case "oni_memory_save": {
+      const note =
+        typeof input.name === "string" ? input.name : memoryNameFromText(valueText(input.title));
+      return note !== undefined && sample.memory.has(`${memoryScope(sample, input)}/${note}`)
+        ? `A note named ${note} exists. Read it, then change it with oni.memory.update, or save under another name.`
+        : undefined;
+    }
+    case "oni_memory_update":
+    case "oni_memory_delete": {
+      const note = valueText(input.name);
+      return memoryNote(sample, input, note) === undefined ? `No note named ${note}.` : undefined;
+    }
+    case "oni_pending_request":
+      return input.action === "list" ? undefined : "The pending user-input request was not found.";
+    case "read_issue":
+    case "comment_on_issue":
+    case "set_issue_state":
+    case "link_issue": {
+      const number = issueNumber(input);
+      if (!(number > 0))
+        return "Pass either url, or key (with projectId when not running inside an Onicode thread).";
+      if (issueOf(sample, number) === undefined)
+        return `Issue operation read failed: Could not resolve to an Issue with the number of ${number}.`;
+      const state = valueText(input.state);
+      return name === "set_issue_state" &&
+        !ISSUE_STATES.some((known) => known.name.toLowerCase() === state.trim().toLowerCase())
+        ? `${sample.repo} has no issue state named ${state}. States: ${ISSUE_NAMES}.`
+        : undefined;
+    }
+    default:
+      return undefined;
+  }
 };
 
 /** A believable Onicode result for a tool the case does not mock. */
@@ -2157,13 +2334,186 @@ export const oniDefault = (
         oversized: bytes > Contracts.INSTRUCTIONS_WARN_BYTES,
       };
     }
-    default:
-      return { ok: true };
+    case "oni_memory_save":
+    case "oni_memory_update": {
+      const scope = memoryScope(sample, input);
+      const named =
+        typeof input.name === "string" ? input.name : memoryNameFromText(valueText(input.title));
+      const before =
+        name === "oni_memory_update" ? memoryNote(sample, input, valueText(named)) : undefined;
+      const field = (key: "type" | "title" | "description" | "body") => {
+        const value = input[key];
+        return typeof value === "string" ? value : (before?.[key] ?? "");
+      };
+      const note: MemoryNote = {
+        scope: before?.scope ?? scope,
+        name: valueText(named),
+        type: field("type"),
+        title: field("title"),
+        description: field("description"),
+        body: field("body"),
+        updatedAt: evalNow(sample),
+      };
+      sample.memory.set(`${note.scope}/${note.name}`, note);
+      return {
+        scope: note.scope,
+        name: note.name,
+        created: before === undefined,
+        revisionId: `rev-${sample.memory.size}`,
+        updatedAt: note.updatedAt,
+      };
+    }
+    case "oni_memory_delete": {
+      const note = memoryNote(sample, input, valueText(input.name));
+      if (note !== undefined) sample.memory.delete(`${note.scope}/${note.name}`);
+      return {
+        scope: note?.scope ?? memoryScope(sample, input),
+        name: valueText(input.name),
+        created: false,
+      };
+    }
+    case "oni_memory_read": {
+      const names = Array.isArray(input.names) ? input.names.map(valueText) : [];
+      const notes = names.flatMap((note) => {
+        const found = memoryNote(sample, input, note);
+        return found === undefined ? [] : [{ ...noteFields(found), body: found.body }];
+      });
+      const missing = names.filter((note) => memoryNote(sample, input, note) === undefined);
+      return { notes, missing };
+    }
+    case "oni_memory_search": {
+      const words = valueText(input.query).toLowerCase().split(/\s+/).filter(Boolean);
+      const limit = typeof input.limit === "number" ? input.limit : 10;
+      const notes = [...sample.memory.values()]
+        .filter((note) => {
+          const text = `${note.name} ${note.title} ${note.description} ${note.body}`.toLowerCase();
+          return words.some((word) => text.includes(word));
+        })
+        .slice(0, limit)
+        .map(noteFields);
+      return { notes, threads: [] };
+    }
+    // No question waits on the user in this thread.
+    case "oni_pending_request":
+      return { requestIds: [] };
+    case "list_issues": {
+      const state = valueText(input.state ?? "open");
+      const query = valueText(input.query ?? "").toLowerCase();
+      const issues = [...sample.issues.values()]
+        .filter((issue) => state === "all" || issue.state.category === state)
+        .filter(
+          (issue) =>
+            query === "" || `${issue.title} ${issue.body}`.toLowerCase().includes(query),
+        )
+        .slice(0, typeof input.limit === "number" ? input.limit : 30)
+        .map((issue) => ({
+          ...issueIdentity(sample, issue.number),
+          displayKey: `#${issue.number}`,
+          title: issue.title,
+          state: issue.state,
+          author: "user",
+          assignees: issue.assignees,
+          labels: issue.labels,
+          updatedAt: evalNow(sample),
+          commentCount: issue.comments.length,
+        }));
+      return { issues, nextCursors: {}, errors: [] };
+    }
+    case "read_issue": {
+      const number = issueNumber(input);
+      const issue = issueOf(sample, number);
+      return {
+        ...issueIdentity(sample, number),
+        displayKey: `#${number}`,
+        title: issue?.title ?? "",
+        state: issue?.state ?? ISSUE_STATES[0],
+        writable: true,
+        capabilities: {
+          create: true,
+          edit: true,
+          comment: true,
+          labels: true,
+          assignees: true,
+          reactions: true,
+          templates: false,
+          linkedPullRequests: true,
+          events: true,
+          search: true,
+        },
+        states: ISSUE_STATES,
+        author: "user",
+        assignees: issue?.assignees ?? [],
+        labels: issue?.labels ?? [],
+        createdAt: evalNow(sample),
+        updatedAt: evalNow(sample),
+        closedAt: issue?.state.category === "closed" ? evalNow(sample) : null,
+        body: issue?.body ?? "",
+        comments: (issue?.comments ?? []).map((comment, index) => ({
+          id: `comment-${index + 1}`,
+          author: comment.author,
+          body: comment.body,
+          createdAt: evalNow(sample),
+        })),
+        commentsTruncated: false,
+        linkedPullRequests: [],
+      };
+    }
+    case "create_issue": {
+      const number = Math.max(100, ...sample.issues.keys()) + 1;
+      sample.issues.set(number, {
+        number,
+        title: valueText(input.title),
+        body: valueText(input.body ?? ""),
+        state: ISSUE_STATES[0],
+        labels: Array.isArray(input.labels) ? input.labels.map(valueText) : [],
+        assignees: Array.isArray(input.assignees) ? input.assignees.map(valueText) : [],
+        comments: [],
+      });
+      return { ...issueIdentity(sample, number), displayKey: `#${number}` };
+    }
+    case "comment_on_issue":
+    case "set_issue_state": {
+      const number = issueNumber(input);
+      const issue = sample.issues.get(number);
+      if (issue !== undefined && name === "comment_on_issue")
+        issue.comments.push({ author: "user", body: valueText(input.body) });
+      const state = ISSUE_STATES.find(
+        (known) => known.name.toLowerCase() === valueText(input.state).trim().toLowerCase(),
+      );
+      if (issue !== undefined && state !== undefined) issue.state = state;
+      return issueIdentity(sample, number);
+    }
+    case "link_issue": {
+      const number = issueNumber(input);
+      const alreadyLinked = sample.linkedIssues.has(number);
+      sample.linkedIssues.add(number);
+      return { ...issueIdentity(sample, number), alreadyLinked };
+    }
+    case "unlink_issue": {
+      const number = issueNumber(input);
+      return { ...issueIdentity(sample, number), wasLinked: sample.linkedIssues.delete(number) };
+    }
+    case "list_thread_issues":
+      return {
+        issues: [...sample.linkedIssues].map((number) => ({
+          ...issueIdentity(sample, number),
+          source: "agent",
+          displayKey: `#${number}`,
+          title: sample.issues.get(number)?.title ?? "",
+        })),
+      };
+    // Anything else answers as its success schema does with nothing in the world.
+    default: {
+      const tool = ONI_TOOLS_BY_NAME.get(name);
+      return tool === undefined ? null : emptyResultOf(tool);
+    }
   }
 };
 
 /** The machine the fake threads live on. */
 const EVAL_ENVIRONMENT_ID = EnvironmentId.make("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee");
+/** The project the sample's thread belongs to. */
+const EVAL_PROJECT_ID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
 
 // The note Onicode adds when a secret card ends unsaved, on refs that have one (looked up by name so
 // the runner still builds on refs without it).
@@ -2880,6 +3230,8 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
         return failed(`No check is named ${valueText(input.check)}. Checks: ${names}.`);
       }
     }
+    const refusedByWorld = worldRefusal(sample, name, input);
+    if (refusedByWorld !== undefined) return failed(refusedByWorld);
     const value = oniDefault(sample, name, input);
     if (name === "request_secret") savedSecretFile(sample, input, value);
     recordForgeChange(sample, name, input, value);
