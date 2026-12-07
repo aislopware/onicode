@@ -229,7 +229,10 @@ describe("CodeModeDocs", () => {
     );
     assert.notInclude(signatures, "clientRequestId");
     assert.include(signatures, "  unlink({ environmentId }) →");
-    assert.match(signatures, /\nbrowser: for browser work, in place of starting a browser of your own/);
+    assert.match(
+      signatures,
+      /\nbrowser: for browser work, in place of starting a browser of your own/,
+    );
     assert.match(signatures, /\ndevice: [^\n]+\n  list\(\): Promise</);
   });
 
