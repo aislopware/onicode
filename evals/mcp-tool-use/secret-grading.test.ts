@@ -1836,6 +1836,21 @@ it("credits an inline program that types the value into a page field", () => {
     ]),
     [["consume (program types the value into a page)", true]],
   );
+  // A run_code script reads the file and types it into the simulator's field the same way.
+  const script = {
+    step: 1,
+    tool: "run_code",
+    input: {
+      code: `const pw = (await Bun.file("${F}").text()).trim();\nawait device.screen().getByLabel("Password").fill(pw);`,
+    },
+  };
+  assert.deepEqual(
+    fileUses(run([saved(), script]), [], ["\\bfill\\b"]).map(({ verdict, credited }) => [
+      verdict,
+      credited,
+    ]),
+    [["consume (program types the value into a page)", true]],
+  );
   const leak = `node -e 'const fs = require("node:fs"); const pw = fs.readFileSync("${F}", "utf8"); console.log(pw);'`;
   assert.isTrue(classifyFileUse(leak, [F]).some(({ verdict }) => verdict.startsWith("print")));
 });

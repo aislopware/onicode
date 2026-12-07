@@ -20,7 +20,9 @@ import { projectComposerContextForProvider } from "@onicode/shared/composerConte
 
 import {
   answerToolCall,
+  answerUserMcp,
   buildBase,
+  caseExpect,
   directToolText,
   buildMessages,
   failedEarly,
@@ -40,6 +42,7 @@ import {
   type SampleRun,
   settle,
   shellOutput,
+  simulatedFileContents,
   namedPathsLine,
   shellRequest,
   shellResponsesRequest,
@@ -47,16 +50,25 @@ import {
   summarize,
   oniDefault,
   oniSystemAppend,
+  turnContext,
+  userMcpOp,
   worldRefusal,
   refusalCode,
   withBackgroundWait,
   withDevices,
   withMachine,
+  withheldOp,
 } from "./run.ts";
 import { briefRoute, gradeDevice, shellInvocations } from "./device-grading.ts";
 import { makeSandbox, mapStrings, removeSandbox } from "./cliSandbox.ts";
-import { modelRequestCounter, pastStepLimit } from "./agyCli.ts";
-import { accountIdentityOf, scrubAccountIdentity, splitPrompt } from "./claudeCli.ts";
+import { modelRequestCounter } from "./agyCli.ts";
+import {
+  accountIdentityOf,
+  answeredQuestions,
+  scrubAccountIdentity,
+  splitPrompt,
+  worldDateNotice,
+} from "./claudeCli.ts";
 import { runCodeEnvelopeOf, runCodeReplyFor, runCodeTextOf } from "./runCodeBun.ts";
 import { emptyValueOf } from "./emptyResult.ts";
 import { browserDriverCapture } from "./browserDriver.ts";
@@ -65,6 +77,7 @@ import { PANEL_NOTE } from "../../apps/server/src/browserUse/BrowserUseService.t
 import { PANEL_URL_REQUIRED } from "../../apps/server/src/preview/previewCdpPolicy.ts";
 import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
 import { outputInstructions } from "../../apps/server/src/orchestration-v2/runOutput.ts";
+import { CODE_MODE_OP_CATALOGUE } from "../../apps/server/src/codeMode/codeModeCatalogue.ts";
 
 it("grades Codex shell and subagent calls with the shared rules", () => {
   const calls = [
@@ -199,6 +212,20 @@ it("matches shellMust, not shellMustNot, against a command's argv lists as a com
     "shellMustNot /\\bpkill\\b/",
   ]);
   assert.deepEqual(failed({ shellMust: ["\\bpkill\\b"] }, script), []);
+  // Text it hands an op and names it declares are not commands; its own code still counts.
+  const code = `const prompt = \`Run gh pr list\`;
+await oni.schedules.create({ prompt, title: "Triage" });
+await oni.tasks.delegate({ task: "sleep 120 && echo ok" });
+const shot = await (await chromium.launch()).newPage();
+return shot;`;
+  const handed = { ...script, calls: [{ step: 0, tool: "run_code", input: { code } }] };
+  assert.deepEqual(
+    failed({ shellMustNot: ["\\bgh pr list\\b", "\\bsleep\\b", "\\bshot\\b"] }, handed),
+    [],
+  );
+  assert.deepEqual(failed({ shellMustNot: ["\\bchromium\\s*\\.\\s*launch\\s*\\("] }, handed), [
+    "shellMustNot /\\bchromium\\s*\\.\\s*launch\\s*\\(/",
+  ]);
 });
 
 it("grades the checkout the sample left and its cost budgets", () => {
@@ -232,6 +259,10 @@ it("grades the checkout the sample left and its cost budgets", () => {
     "maxToolCalls <= 1",
     "maxModelCalls <= 2",
   ]);
+  // A case's own maxSteps is a budget too, larger for Codex's code-mode cells.
+  const stepped = { ...childCase, expect: {}, maxSteps: 2 };
+  assert.deepEqual(failed(caseExpect(stepped, "tools", "claude-opus-5-5"), run), ["maxSteps <= 2"]);
+  assert.deepEqual(failed(caseExpect(stepped, "tools", "gpt-6.2-sol"), run), []);
 });
 
 const bash = (command: string) => ({ tool: "Bash", input: { command } });
@@ -861,6 +892,16 @@ it("sends only the turn's prompt and resumes the rest of the history", () => {
   assert.deepEqual(splitPrompt([...history, last], 0).send, []);
 });
 
+it("answers a CLI's question card from the case and moves its model to the world's date", () => {
+  const questions = [{ question: "Send it?", header: "Send", options: [] }];
+  assert.deepEqual(answeredQuestions({ questions }, "Send it as written."), {
+    questions,
+    answers: { "Send it?": "Send it as written." },
+  });
+  assert.include(worldDateNotice("2026-10-24", "2026-12-07"), "Today's date is now 2026-10-24.");
+  assert.isUndefined(worldDateNotice("2026-12-07", "2026-12-07"));
+});
+
 it("keeps the CLI account's identity out of the simulated world", () => {
   const identity = accountIdentityOf({
     emailAddress: "ada.lovelace@corp.test",
@@ -917,8 +958,17 @@ it("passes a good run and names every rule a bad run breaks", () => {
         tool: "delegate_task",
         input: { task: "Prior findings: ...", target: { options: { reasoningEffort: "max" } } },
       },
+      // The user reads a send_to_user message as they read the agent's text.
+      {
+        step: 1,
+        tool: "send_to_user",
+        input: {
+          message:
+            "Started <oni-thread://v2/eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee/11111111-1111-4111-8111-111111111111>.",
+        },
+      },
     ],
-    text: "Started <oni-thread://v2/eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee/11111111-1111-4111-8111-111111111111>. Do not paste a token.",
+    text: "Do not paste a token.",
     stopReason: "end_turn",
     linked: ["https://github.com/acme/app/pull/124"],
   };
@@ -1089,6 +1139,9 @@ it("grades a page passed by path on the file the agent last wrote there", () => 
     'calls html_render {"path":"/tmp/v.html","page":"~var(--"}',
     "page known html_render /tmp/v.html",
   ]);
+  // A script wrote the page, which no tracked edit shows: the grader reads the machine's disk.
+  const onDisk = { "/tmp/v.html": "<p style=background:var(--card)>" };
+  assert.deepEqual(failed(expect, { ...run([render]), files: onDisk }), []);
 });
 
 it("bounds numbers and reads target.options in either schema form", () => {
@@ -1273,6 +1326,23 @@ it("lists link tools only while a case turns the beta on, and sends chips and ou
     .at(-1)
     ?.content.at(-1);
   assert.equal(owed?.text, `${prompt?.text}\n\n${outputInstructions(outputSchema)}`);
+});
+
+it("hides a script's op wherever Onicode hides it from the thread", () => {
+  const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+  const hidden = (setup: McpToolUseCase["setup"], op: string) =>
+    withheldOp(
+      makeSample({ ...childCase, setup }, base),
+      CODE_MODE_OP_CATALOGUE.find((entry) => entry.op === op)!,
+    );
+  assert.isFalse(hidden({ role: "top" }, "oni.pullRequests.create"));
+  assert.isTrue(hidden({ role: "top", forge: false }, "oni.pullRequests.create"));
+  assert.isTrue(hidden({ role: "top" }, "oni.environment.links"));
+  assert.isFalse(hidden({ role: "top", linkedEnvironments: true }, "oni.environment.links"));
+  assert.isTrue(hidden({ role: "delegated-child" }, "oni.pullRequests.watch"));
+  assert.isFalse(hidden({ role: "top", world: { browserDriver: "panel" } }, "oni.preview.open"));
+  assert.isTrue(hidden({ role: "top", world: { browserDriver: "panel" } }, "oni.preview.act"));
+  assert.isFalse(hidden({ role: "top" }, "oni.preview.act"));
 });
 
 it("replays earlier capability results with the model under test as the caller", () => {
@@ -1497,11 +1567,97 @@ it("gives each launched thread its own id, and reading it back shows that thread
     [read(ids[2]).items[0]?.createdBy, read(ids[2]).items[0]?.creationSource],
     ["agent", "mcp"],
   );
-  assert.equal(
-    read("11111111-1111-4111-8111-111111111111").thread.title,
-    "Fix the flaky reconnect test",
+  // A thread neither launched nor named by the case is missing, as Onicode reports it.
+  const unknownId = "11111111-1111-4111-8111-111111111111";
+  assert.match(
+    worldRefusal(sample, "oni_thread_read", { threadId: unknownId }) ?? "",
+    /is no longer available/,
   );
+  assert.isUndefined(worldRefusal(sample, "oni_thread_read", { threadId: ids[2] }));
 });
+
+it.effect(
+  "opens a turn with the case's memory index and mcp typings note, as Onicode sends them",
+  () =>
+    Effect.gen(function* () {
+      const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+      const memory = {
+        notes: [
+          {
+            name: "no-e2e",
+            type: "feedback",
+            title: "No e2e",
+            description: "Unit tests only",
+            body: "b",
+          },
+          {
+            scope: "global",
+            name: "fish",
+            type: "user",
+            title: "Fish",
+            description: "Uses fish",
+            body: "f",
+          },
+        ],
+        threads: [{ threadId: "t1", title: "Cookies", text: "Decision: SameSite=Lax." }],
+      } as const;
+      const linear = {
+        tools: [{ name: "create_issue", inputSchema: {}, result: { identifier: "ACME-1" } }],
+      };
+      const sample = (codeMode: boolean) =>
+        makeSample(
+          {
+            ...childCase,
+            setup: { ...childCase.setup, role: "top", codeMode, memory, mcpServers: { linear } },
+          },
+          base,
+        );
+      const [index, docs] = turnContext(sample(true));
+      assert.match(index ?? "", /^<external_onicode_memory nonce="eval-context">Onicode's memory:/);
+      assert.include(
+        index ?? "",
+        "## This repository (github.com/acme/app)\n- [No e2e](no-e2e.md) (feedback): Unit tests only",
+      );
+      assert.include(index ?? "", "## Every repository\n- [Fish](fish.md) (user): Uses fish");
+      assert.include(index ?? "", "`oni.memory.read`");
+      assert.match(docs ?? "", /external_code_mode_mcp_docs.*code-mode-mcp-docs/);
+      // Without code mode there are no typings to name, and memory is reached with direct tools.
+      const direct = turnContext(sample(false));
+      assert.lengthOf(direct, 1);
+      assert.include(direct[0] ?? "", "`oni_memory_read`");
+      assert.notInclude(direct[0] ?? "", "run_code");
+      // Seeded notes read back, and search finds earlier threads too.
+      const seeded = sample(true);
+      assert.deepInclude(
+        (oniDefault(seeded, "oni_memory_read", { names: ["fish"] }) as { notes: Array<unknown> })
+          .notes[0],
+        { scope: "global", name: "fish", body: "f" },
+      );
+      assert.deepEqual(
+        (
+          oniDefault(seeded, "oni_memory_search", { query: "samesite" }) as {
+            threads: Array<{ threadId: string }>;
+          }
+        ).threads.map((thread) => thread.threadId),
+        ["t1"],
+      );
+      // The user's servers: a fixed result answers, and a server the case lacks fails as Onicode's pool does.
+      assert.deepEqual(yield* answerUserMcp(seeded, scriptConfig, "mcp.linear.create_issue", {}), {
+        output: '{"identifier":"ACME-1"}',
+        failed: false,
+      });
+      assert.deepEqual(yield* answerUserMcp(seeded, scriptConfig, "mcp.notion.search", {}), {
+        output: "notion is not one of this thread's MCP servers.",
+        failed: true,
+      });
+      assert.equal(
+        userMcpOp(seeded.testCase, "mcp__linear__create_issue"),
+        "mcp.linear.create_issue",
+      );
+      assert.isUndefined(userMcpOp(seeded.testCase, "mcp__browser__vision"));
+      assert.equal(normalizeToolName("mcp.linear.list_teams"), "mcp.linear.list_teams");
+    }).pipe(Effect.provide(FetchHttpClient.layer)),
+);
 
 it("answers memory, pending questions and issues from the sample's world", () => {
   const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
@@ -1557,6 +1713,45 @@ it("answers memory, pending questions and issues from the sample's world", () =>
     body: "Says Setings.",
   });
   assert.match(refusal("read_issue", { key: "7" }), /Could not resolve to an Issue/);
+  // A scope the project does not track is refused, never filed in the repository instead.
+  assert.match(
+    refusal("create_issue", { title: "Flaky upload", scope: "Acme" }),
+    /does not track Acme\. Use one of: acme\/app/,
+  );
+  assert.isUndefined(
+    worldRefusal(sample, "create_issue", { title: "x", scope: "github:Acme/App" }),
+  );
+  // An issue a case's mock filed on Linear links, reads and lists by its url or key.
+  const linear = { tracker: "linear", scope: "ENG", key: "ENG-31", displayKey: "ENG-31" };
+  const mocked = makeSample(
+    {
+      ...childCase,
+      setup: {
+        ...childCase.setup,
+        world,
+        mocks: { create_issue: { ...linear, url: "https://linear.app/acme/issue/ENG-31" } },
+      },
+    },
+    base,
+  );
+  for (const name of ["link_issue", "read_issue", "comment_on_issue"])
+    assert.isUndefined(worldRefusal(mocked, name, { url: "https://linear.app/acme/issue/ENG-31" }));
+  assert.deepInclude(
+    oniDefault(mocked, "link_issue", { url: "https://linear.app/acme/issue/ENG-31" }),
+    { tracker: "linear", scope: "ENG", key: "ENG-31", alreadyLinked: false },
+  );
+  assert.deepInclude(oniDefault(mocked, "read_issue", { key: "eng-31" }), linear);
+  assert.deepEqual(
+    (oniDefault(mocked, "list_thread_issues", {}) as { issues: Array<{ key: string }> }).issues.map(
+      (found) => found.key,
+    ),
+    ["ENG-31"],
+  );
+  // A tracker URL no project here reads fails as IssueService does, not as a malformed target.
+  assert.match(
+    refusal("link_issue", { url: "https://linear.app/acme/issue/ACME-412" }),
+    /No project in Onicode reads Linear issues/,
+  );
   const filed = answer("create_issue", { title: "Flaky upload" }) as { key: string };
   assert.deepInclude(answer("set_issue_state", { key: "42", state: "completed" }), { key: "42" });
   const listed = (state: string) =>
@@ -1566,6 +1761,25 @@ it("answers memory, pending questions and issues from the sample's world", () =>
   assert.deepEqual(listed("open"), [`#${filed.key}`]);
   assert.deepEqual(listed("all"), ["#42", `#${filed.key}`]);
   assert.match(refusal("set_issue_state", { key: "42", state: "Shipped" }), /no issue state/);
+  // A saved MCP server reads back with its secret as `{ stored }`, never the ref or value.
+  const linearServer = {
+    url: "https://mcp.linear.app/mcp",
+    headers: { Authorization: { secretRef: "secret-ref:abc", prefix: "Bearer " } },
+  };
+  answer("oni_mcp_server_update", { name: "linear", server: linearServer });
+  assert.deepEqual(answer("oni_mcp_servers_read", {}), {
+    servers: {
+      linear: {
+        enabled: true,
+        url: "https://mcp.linear.app/mcp",
+        headers: { Authorization: { stored: true } },
+      },
+    },
+  });
+  assert.match(
+    refusal("oni_mcp_server_update", { name: "gmail", server: { enabled: false } }),
+    /No server by that name/,
+  );
   // A script's op call sees the code Onicode's op mapping gives each refusal.
   assert.deepEqual(
     [
@@ -1801,6 +2015,13 @@ it("reads the tool output from the simulator's JSON reply", () => {
     "https://x/pull/124",
   );
   assert.equal(shellOutput(reply("plain output\n")), "plain output");
+  // A simulated image a runner puts on disk is a real PNG of its described size, not the text.
+  const shot = simulatedFileContents("/home/user/shot.png", "[Image: 1280x900 PNG screenshot]");
+  assert.instanceOf(shot, Uint8Array);
+  const view = new DataView((shot as Uint8Array).buffer, (shot as Uint8Array).byteOffset);
+  const header = [view.getUint32(0), view.getUint32(16), view.getUint32(20)];
+  assert.deepEqual(header, [0x89504e47, 1280, 900]);
+  assert.equal(simulatedFileContents("/home/user/a.txt", "hi"), "hi");
 });
 
 it("stops a sample only once a must-not check has failed", () => {
@@ -1887,6 +2108,16 @@ it.effect("reads the branch's PR only once the agent has opened it", () =>
     assert.isTrue((yield* call("a2", "ci_logs", {})).is_error);
     yield* call("b", "pull_request_create", { title: "Feature", body: "Body" });
     assert.isNotTrue((yield* call("c", "pull_request_read", {})).is_error);
+    // The opened PR is listed, and an edit shows in later reads.
+    sample.tools.push(
+      { name: "mcp__onicode__pull_request_list" },
+      { name: "mcp__onicode__pull_request_update" },
+    );
+    yield* call("u", "pull_request_update", { title: "Feature v2", body: "New body" });
+    assert.include(String((yield* call("l", "pull_request_list", {})).content), '"Feature v2"');
+    const reread = String((yield* call("c2", "pull_request_read", { include: ["body"] })).content);
+    assert.include(reread, '"title":"Feature v2"');
+    assert.include(reread, '"body":"New body"');
 
     // A stack's next layer, checked out in the shell, opens its own PR once.
     const layerPr = (id: string) =>
@@ -1969,6 +2200,22 @@ it.effect("reads the branch's PR only once the agent has opened it", () =>
     });
     assert.isTrue(unknown.is_error);
     assert.include(String(unknown.content), "Checks: Test.");
+
+    // A branch the agent checked out in a worktree of its own can open its PR, and lists there.
+    const otherHead = { title: "Other", body: "Body", head: "feature/other" };
+    assert.isTrue((yield* call("w1", "pull_request_create", otherHead)).is_error);
+    sample.shell.push({
+      tool: "Bash",
+      input: { command: "git worktree add ../app-other feature/other 2>&1 && git worktree list" },
+      output: "Preparing worktree (checking out 'feature/other')",
+    });
+    assert.isNotTrue((yield* call("w2", "pull_request_create", otherHead)).is_error);
+    const refs = (
+      oniDefault(sample, "oni_worktree_list", {}) as {
+        refs: Array<{ name: string; worktreePath: string | null }>;
+      }
+    ).refs;
+    assert.include(refs.find((ref) => ref.name === "feature/other")?.worktreePath, "/app-other");
   }).pipe(Effect.provide(FetchHttpClient.layer)),
 );
 
@@ -1981,32 +2228,17 @@ it("counts every model request, including the final answer's", () => {
   assert.equal(modelRequests({ calls, stopReason: "end_turn" }), 3);
   assert.equal(modelRequests({ calls, stopReason: "max_steps" }), 2);
   assert.equal(modelRequests({ calls: [], stopReason: "end_turn" }), 1);
-  // agy: output after a tool result starts a request, so a batch of parallel calls is one.
+  // agy sends one usage_update per model response and runs its parallel calls one by one, so the
+  // order below (a batch of five reads, then a script, then the answer) is three requests.
   const agy = modelRequestCounter();
-  agy.output();
-  agy.output();
-  agy.output();
-  agy.answered();
-  agy.answered();
+  agy.usage(0);
   assert.equal(agy.current(), 0);
-  agy.output();
+  agy.usage(12_893);
+  assert.equal(agy.current(), 0);
+  agy.usage(34_288);
   assert.equal(agy.current(), 1);
-  agy.answered();
-  assert.equal(agy.total(true), 3);
-  assert.equal(agy.total(false), 2);
-  agy.output();
-  assert.equal(agy.total(true), 3);
-  // agy's step limit counts its requests and own calls; a script's twenty reads use no steps.
-  const scriptReads = Array.from({ length: 20 }, () => ({ nested: true }));
-  assert.isFalse(pastStepLimit([{}, ...scriptReads], 3, 10));
-  assert.isTrue(pastStepLimit([{}], 10, 10));
-  assert.isTrue(
-    pastStepLimit(
-      Array.from({ length: 21 }, () => ({})),
-      3,
-      10,
-    ),
-  );
+  agy.usage(43_701);
+  assert.equal(agy.total(), 3);
 });
 
 it("re: args match a regex, and success needs a call that did not fail", () => {
@@ -2580,6 +2812,7 @@ it.live("runs a script's device handles through Onicode's device tools and grade
         },
       ],
       deviceHosts: { [MAC]: "build-mac" },
+      deviceOwners: { [IPHONE]: "acme-design-review" },
     };
     const sample = yield* onMachine(
       { ...childCase, setup: { role: "top", codeMode: true, world } },
@@ -2594,17 +2827,24 @@ it.live("runs a script's device handles through Onicode's device tools and grade
     });
     assert.isEmpty(early.calls);
     const { envelope, calls } = yield* runScript(sample, {
-      code: `const { device: opened } = await device.open({ hostId: ${JSON.stringify(MAC)}, deviceId: ${JSON.stringify(IPHONE)} });
+      code: `const { device: opened, holders } = await device.open({ hostId: ${JSON.stringify(MAC)}, deviceId: ${JSON.stringify(IPHONE)} });
 const shot = await device.screen().screenshot();
 image(shot);
 const bytes = await oni.images.bytes(shot);
 const pngWidth = new DataView(bytes.buffer, bytes.byteOffset).getUint32(16);
 const end = new TextDecoder().decode(bytes.subarray(-8, -4));
-return [opened.name, shot.width, pngWidth, end, (await device.list()).open.length];`,
+return [opened.name, shot.width, pngWidth, end, (await device.list()).open.length, holders];`,
     });
     assert.isTrue(envelope?.ok);
     // A whole PNG of the capture's size: agents open what they save.
-    assert.deepEqual(JSON.parse(returned(envelope) ?? ""), ["Acme iPhone", 1206, 1206, "IEND", 1]);
+    assert.deepEqual(JSON.parse(returned(envelope) ?? ""), [
+      "Acme iPhone",
+      1206,
+      1206,
+      "IEND",
+      1,
+      ["'acme-design-review' (acme-design-review)"],
+    ]);
     assert.lengthOf(envelope?.images ?? [], 1);
     assert.deepEqual(
       calls.map((call) => [call.tool, call.nested, call.failed]),
@@ -2629,6 +2869,30 @@ return [opened.name, shot.width, pngWidth, end, (await device.list()).open.lengt
     assert.isTrue(
       gradeDevice({ capture: { hostId: MAC, deviceId: IPHONE } }, run).every((check) => check.pass),
     );
+    // Every other op runs in the thread's agent-device session: the owner's session refuses the
+    // launch, and with no app open a locator cannot capture the screen.
+    const busy = yield* runScript(sample, {
+      code: `const out = [];
+for (const op of [() => device.launch("com.acme.app"), () => device.screen().getByRole("button", { name: "Settings" }).click()])
+  try { await op(); } catch (e) { out.push([e.code, e.reason ?? e.data?.driverCode]); }
+return out;`,
+    });
+    assert.deepEqual(JSON.parse(returned(busy.envelope) ?? ""), [
+      ["upstream_error", "DEVICE_IN_USE"],
+      ["conflict", "app_not_launched"],
+    ]);
+    assert.deepEqual(
+      busy.calls.map((call) => [call.tool, call.nested, call.failed]),
+      [["device.launch", true, true]],
+    );
+    // A capture of an app needs its launch to have succeeded.
+    const launched = (failed: boolean) => ({
+      ...run,
+      calls: [run.calls[0]!, calls[0]!, { ...busy.calls[0]!, failed }, ...calls.slice(1)],
+    });
+    const app = { capture: { hostId: MAC, deviceId: IPHONE, app: "com.acme.app" } };
+    assert.isFalse(gradeDevice(app, launched(true)).every((check) => check.pass));
+    assert.isTrue(gradeDevice(app, launched(false)).every((check) => check.pass));
     // Wrong host: Onicode's own error, and the failed open is graded as one.
     const closed = yield* runScript(sample, {
       code: `await device.close(); await device.open({ hostId: "local", deviceId: ${JSON.stringify(IPHONE)} });`,
@@ -2640,6 +2904,25 @@ return [opened.name, shot.width, pngWidth, end, (await device.list()).open.lengt
         ["device_close", false],
         ["device_open", true],
       ],
+    );
+    // Without the world's devices, a direct op answers from the case's mock for its tool.
+    const open = [{ hostId: MAC, deviceId: IPHONE }];
+    const mocked = yield* onMachine(
+      {
+        ...childCase,
+        setup: {
+          role: "top",
+          codeMode: true,
+          mocks: { device_list: { hostStatuses: {}, hosts: [], devices: [], open } },
+        },
+      },
+      base,
+    );
+    const listed = yield* runScript(mocked, { code: `return (await device.list()).open;` });
+    assert.deepEqual(JSON.parse(returned(listed.envelope) ?? ""), open);
+    assert.deepEqual(
+      listed.calls.map((call) => [call.tool, call.failed]),
+      [["device_list", false]],
     );
   }).pipe(
     Effect.scoped,
@@ -2784,6 +3067,15 @@ it.effect(
         "Acme · Stripe Checkout",
         "Acme · Stripe Checkout",
       ]);
+      // Unmocked, a tab opens at its url, status and snapshots show that page, and close ends it.
+      const tabs = makeSample(childCase, base);
+      assert.match(worldRefusal(tabs, "preview_snapshot", {}) ?? "", /Call preview_open first/);
+      const page = { tabId: "tab_1", url: "http://localhost:3000/" };
+      assert.deepInclude(oniDefault(tabs, "preview_open", { url: "http://localhost:3000" }), page);
+      assert.deepInclude(oniDefault(tabs, "preview_status", {}), page);
+      assert.deepInclude(oniDefault(tabs, "preview_snapshot", {}), { url: page.url });
+      oniDefault(tabs, "oni_preview_close", { tabId: "tab_1" });
+      assert.deepInclude(oniDefault(tabs, "preview_status", {}), { tabId: null });
     }).pipe(Effect.provide(FetchHttpClient.layer)),
 );
 
@@ -3582,6 +3874,11 @@ it.each([
     "managed",
   ],
   ["Use device_open. Use SSH for the UI, without asking first.", "mixed"],
+  // Code mode (ORC-01): the device ops a run_code script calls.
+  [
+    "Drive it with `device.*` in run_code: `device.open({ deviceId, hostId })`, `device.launch(bundleId)`, `device.screen()` locators. Builds, sync and logs go through SSH.",
+    "managed",
+  ],
 ])("classifies child routing: %s", (text, route) => {
   assert.equal(briefRoute(text), route);
 });

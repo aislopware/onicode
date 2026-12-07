@@ -25,13 +25,33 @@ const TMP_BASE = NodeFS.existsSync("/private/tmp")
   ? "/private/tmp"
   : NodeFS.realpathSync(NodeOS.tmpdir());
 
+// Onicode's typings folder is the same for every thread of an install, and run_code's description
+// names it: one folder per eval process keeps that description, and the prompt cache, the same
+// across its samples, and holds only this build's typings, as Onicode's own folder does.
+const SHARED_DOCS = "/home/user/.onicode/userdata/code-mode-docs";
+const sharedRoots = new Set<string>();
+const sharedRoot = (base: string) => {
+  const shared = NodePath.join(base, `oni-eval-shared-${process.pid}`);
+  if (!sharedRoots.has(shared)) {
+    sharedRoots.add(shared);
+    process.once("exit", () => NodeFS.rmSync(shared, { recursive: true, force: true }));
+  }
+  return shared;
+};
+
 export const makeSandbox = (base = TMP_BASE): Sandbox => {
   const root = NodePath.join(base, `oni-eval-${NodeCrypto.randomBytes(5).toString("hex")}`);
+  const shared = sharedRoot(base);
   NodeFS.mkdirSync(root, { recursive: true });
-  const aliases = [root, root.replace(/^\/private\/tmp\//, "/tmp/")];
+  const aliases = [root, shared].flatMap((dir) => [dir, dir.replace(/^\/private\/tmp\//, "/tmp/")]);
   return {
     root,
-    toSandbox: (value) => value.replaceAll(FAKE_ROOTS, (fake) => `${root}${fake}`),
+    toSandbox: (value) =>
+      value.replaceAll(
+        FAKE_ROOTS,
+        (fake, at: number, text: string) =>
+          `${text.startsWith(SHARED_DOCS, at) ? shared : root}${fake}`,
+      ),
     fromSandbox: (value) => aliases.reduce((text, alias) => text.replaceAll(alias, ""), value),
     contains: (path) => {
       const resolved = NodePath.resolve(path);

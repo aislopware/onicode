@@ -724,8 +724,13 @@ it.effect("refuses an open on a device another thread's agent-device session hol
     assert.deepEqual(tools.owners, [
       { deviceId: IPHONE, threadId: "acme-design-review", session: owner },
     ]);
-    // Onicode has no cross-thread gate: device_open succeeds, and device_list shows only this thread.
+    // Onicode has no cross-thread gate: device_open succeeds, names the busy owner, and device_list
+    // shows only this thread.
     const opened = json((yield* tools.call("device_open", { hostId: MAC, deviceId: IPHONE })).text);
+    assert.include(
+      opened.quickStart,
+      "Thread 'acme-design-review' (acme-design-review) also has this device open",
+    );
     assert.deepEqual(json((yield* tools.call("device_list", {})).text).open, [
       { hostId: MAC, deviceId: IPHONE },
     ]);

@@ -15,7 +15,8 @@ import * as Effect from "effect/Effect";
 import { HttpClient } from "effect/http";
 
 import { antigravityCodeModeSystemPrompt } from "../../apps/server/src/orchestration-v2/Adapters/AntigravityCodeMode.ts";
-import { CliSampleError, delay, sampleDeadline } from "./claudeCli.ts";
+import { CliSampleError, delay, sampleDeadline, worldDateNotice } from "./claudeCli.ts";
+import { BROWSER_DRIVER_PREFIX, browserDriverStubTools } from "./browserDriver.ts";
 import { mapStrings, makeSandbox, removeSandbox, type Sandbox } from "./cliSandbox.ts";
 import { startStubServer } from "./cliMcpServer.ts";
 import { runCodeReplyFor, runCodeTextOf } from "./runCodeBun.ts";
@@ -31,15 +32,19 @@ import {
   failedEarly,
   gitStatus,
   makeSample,
+  turnContext,
+  answerUserMcp,
   pastedText,
   recordedCall,
   settle,
+  simulatedFileContents,
   stubTools,
   takeScriptCalls,
   valueText,
   withBackgroundWait,
   withDevices,
   withMachine,
+  worldFileText,
 } from "./run.ts";
 
 const AGY_BIN = process.env.ONICODE_EVAL_AGY_BIN ?? "agy";
@@ -69,39 +74,25 @@ const agyInput = (name: string, raw: Readonly<Record<string, unknown>>) => {
 const AGY_TOOL_SCHEMAS = "/.gemini/antigravity-acp/mcp/";
 
 /**
- * Counts agy's model requests from its session updates. Output after a tool result starts a new
- * request, so a batch of parallel calls is one, as Claude's runner counts them.
+ * Counts agy's model requests. agy sends one `usage_update` with the context in use per model
+ * response; it runs a response's parallel calls one after another, so calls do not mark requests.
  */
 export const modelRequestCounter = () => {
   let requests = 0;
-  let answered = true;
   return {
-    /** The model wrote text, a thought or a tool call. */
-    output: () => {
-      if (!answered) return;
-      requests++;
-      answered = false;
-    },
-    /** A tool result went back to the model. */
-    answered: () => {
-      answered = true;
+    usage: (used: unknown) => {
+      if (typeof used === "number" && used > 0) requests++;
     },
     /** The request in progress, from 0. */
     current: () => Math.max(0, requests - 1),
-    /** A turn that ended right after a result still took a request to end it. */
-    total: (ended: boolean) => requests + (ended && answered && requests > 0 ? 1 : 0),
+    total: () => requests,
   };
 };
 
-/**
- * Whether an agy sample has used up its steps: as many model requests as Claude's `maxTurns`, or
- * twice as many of its own calls. A script's calls are not the agent's steps.
- */
-export const pastStepLimit = (
-  calls: ReadonlyArray<{ readonly nested?: boolean | undefined }>,
-  request: number,
-  maxSteps: number,
-) => request >= maxSteps || calls.filter((call) => call.nested !== true).length > 2 * maxSteps;
+const isInside = (root: string, path: string) => {
+  const relative = NodePath.relative(root, path);
+  return relative === "" || (!relative.startsWith("..") && !NodePath.isAbsolute(relative));
+};
 
 /** The parent's environment for agy, signed in through the OS keyring like a user's own agy. */
 export const agyEnvironment = (geminiDir: string, binDir: string): Record<string, string> => {
@@ -273,10 +264,7 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runAgyInSandbox")(function* (
     });
     calls.push(call);
     sinceLastCall = [];
-    if (
-      pastStepLimit(calls, requests.current(), testCase.maxSteps ?? config.maxSteps) &&
-      !stopping
-    ) {
+    if (requests.current() >= config.maxSteps && !stopping) {
       stopReason = "max_steps";
       stopping = true;
       cancel();
@@ -352,6 +340,64 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runAgyInSandbox")(function* (
       },
     }),
   );
+  // Without code mode the user's MCP servers are agy's own, beside Onicode's.
+  const userStubs = yield* Effect.promise(() =>
+    Promise.all(
+      (codeMode ? [] : Object.entries(testCase.setup.mcpServers ?? {})).map(
+        async ([server, { tools }]) =>
+          [
+            server,
+            await startStubServer({
+              tools: () =>
+                tools.map(({ name, description, inputSchema }) => ({
+                  name,
+                  description: description ?? "",
+                  inputSchema: { type: "object", ...inputSchema },
+                })),
+              call: async (tool, args) => {
+                const op = `mcp.${server}.${tool}`;
+                const id = `agy_mcp_${stubCalls++}`;
+                const call = record(id, op, args);
+                const reply = await runPromise(
+                  answerUserMcp(sample, config, op, outOfSandbox(args)),
+                ).catch((cause: unknown) => {
+                  failure ??= { cause };
+                  stopping = true;
+                  cancel();
+                  return { output: "The eval runner failed on this call.", failed: true };
+                });
+                settle(call, {
+                  type: "tool_result",
+                  tool_use_id: id,
+                  content: reply.output,
+                  ...(reply.failed ? { is_error: true } : {}),
+                });
+                checkEarly();
+                return { text: toSandbox(reply.output), isError: reply.failed };
+              },
+            }),
+          ] as const,
+      ),
+    ),
+  );
+  // Without code mode the thread's obu is agy's own `browser` server, as Onicode attaches it.
+  const browserStub =
+    codeMode || testCase.setup.world?.browserDriver === undefined
+      ? undefined
+      : yield* Effect.promise(() =>
+          startStubServer({
+            tools: () =>
+              mapStrings(browserDriverStubTools, toSandbox) as typeof browserDriverStubTools,
+            call: async (name, args) => {
+              const id = `agy_mcp_${stubCalls++}`;
+              const call = record(id, `${BROWSER_DRIVER_PREFIX}${name}`, args);
+              const result = await answer(id, `${BROWSER_DRIVER_PREFIX}${name}`, args);
+              settle(call, { ...result.block, content: fromSandbox(result.text) });
+              checkEarly();
+              return { text: result.text, isError: result.isError };
+            },
+          }),
+        );
   NodeFS.writeFileSync(
     NodePath.join(pluginDir, "plugin.json"),
     `${JSON.stringify({ name: "onicode" })}\n`,
@@ -365,6 +411,20 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runAgyInSandbox")(function* (
           args: [BRIDGES, "mcp", `${stub.url}/mcp`],
           timeoutSeconds: 3900,
         },
+        ...Object.fromEntries(
+          userStubs.map(([server, userStub]) => [
+            server,
+            { command: process.execPath, args: [BRIDGES, "mcp", `${userStub.url}/mcp`] },
+          ]),
+        ),
+        ...(browserStub === undefined
+          ? {}
+          : {
+              browser: {
+                command: process.execPath,
+                args: [BRIDGES, "mcp", `${browserStub.url}/mcp`],
+              },
+            }),
       },
     })}\n`,
   );
@@ -387,14 +447,13 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runAgyInSandbox")(function* (
   );
   child.stderr.resume();
   const seen = new Set<string>();
-  const announced = new Set<string>();
   const peer = acpPeer(
     child,
     (method, params) => {
       if (method !== "session/update") return;
       const update = (params.update ?? {}) as Json;
       const kind = update.sessionUpdate;
-      if (kind === "agent_message_chunk" || kind === "agent_thought_chunk") requests.output();
+      if (kind === "usage_update") requests.usage(update.used);
       if (kind === "agent_message_chunk") {
         const content = update.content as Json | undefined;
         if (typeof content?.text === "string") {
@@ -407,19 +466,13 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runAgyInSandbox")(function* (
       const id = String(update.toolCallId ?? "");
       const name = String(update.name ?? "");
       const raw = (update.rawInput ?? update.args ?? {}) as Json;
-      if (kind === "tool_call" && !announced.has(id)) {
-        announced.add(id);
-        requests.output();
-      }
-      if (update.status === "completed" || update.status === "failed") requests.answered();
       if (name === "run_command" && typeof raw.CommandLine === "string" && !seen.has(id)) {
         seen.add(id);
         pendingCommands.set(id, raw.CommandLine);
         return;
       }
-      // Onicode's tools are recorded by the stub, which sees the exact arguments.
-      if (name === "call_mcp_tool" || name.startsWith("mcp_onicode") || name === "run_command")
-        return;
+      // MCP tools, Onicode's and the user's, are recorded by their stubs, which see the exact arguments.
+      if (name === "call_mcp_tool" || name.startsWith("mcp_") || name === "run_command") return;
       if (!seen.has(id) && name !== "") {
         seen.add(id);
         const input = agyInput(name, raw);
@@ -452,6 +505,16 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runAgyInSandbox")(function* (
             (path) =>
               path.startsWith("/") && !sandbox.contains(path) && !/^\/(private\/)?tmp\//.test(path),
           );
+        // agy's file tools read the disk, never the client: put a file only the world holds there.
+        if (toolCall.kind === "read") {
+          for (const path of locations) {
+            if (!sandbox.contains(path) || isInside(cwd, path) || NodeFS.existsSync(path)) continue;
+            const text = await runPromise(worldFileText(sample, config, fromSandbox(path)));
+            if (text === undefined) continue;
+            NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
+            NodeFS.writeFileSync(path, simulatedFileContents(path, toSandbox(text)));
+          }
+        }
         const pick =
           options.find((option) =>
             String(option.kind ?? "").startsWith(outside ? "reject" : "allow"),
@@ -531,12 +594,19 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runAgyInSandbox")(function* (
       },
     });
     const prompt = codeMode ? withInstructions : directToolText(withInstructions);
+    const dated = worldDateNotice(sample.base.environment.date);
+    const notes = [...(dated === undefined ? [] : [dated]), ...turnContext(sample)];
     const result = await peer.request("session/prompt", {
       sessionId,
-      prompt: [{ type: "text", text: prompt }],
+      prompt: [
+        ...notes.map((note) => ({ type: "text", text: toSandbox(note) })),
+        { type: "text", text: prompt },
+      ],
     });
     if (!stopping)
       stopReason = result.stopReason === "end_turn" ? "end_turn" : String(result.stopReason);
+    if (requests.total() === 0 && (calls.length > 0 || said.length > 0))
+      throw new Error("agy sent no usage_update, so its model requests cannot be counted.");
     const usage = (result.usage ?? {}) as Json;
     const number = (key: string) => (typeof usage[key] === "number" ? (usage[key] as number) : 0);
     // agy reports cache reads apart from inputTokens.
@@ -564,6 +634,8 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runAgyInSandbox")(function* (
         signal("SIGTERM");
         await Promise.race([exited, delay(5_000).then(() => signal("SIGKILL"))]);
         await stub.close();
+        await Promise.all(userStubs.map(([, userStub]) => userStub.close()));
+        await browserStub?.close();
       }),
     ),
   );
@@ -574,7 +646,7 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runAgyInSandbox")(function* (
     text: fromSandbox(said.join("")),
     stopReason,
     finalText: stopReason === "end_turn" ? fromSandbox(sinceLastCall.join("")) : "",
-    modelCalls: requests.total(stopReason === "end_turn"),
+    modelCalls: requests.total(),
     cwd: base.environment.cwd,
     files: machine.files(),
     linked: [...sample.linked],

@@ -31,6 +31,9 @@ import {
   SHELL_REPLY_SCHEMA,
   answerToolCall,
   buildMessages,
+  turnContext,
+  answerUserMcp,
+  userMcpOp,
   claudeQueryOptions,
   directToolText,
   failedEarly,
@@ -39,6 +42,7 @@ import {
   readsOnlyRealFiles,
   recordedCall,
   settle,
+  simulatedFileContents,
   stubTools,
   takeScriptCalls,
   valueText,
@@ -53,6 +57,7 @@ import {
   type Sandbox,
   stripLineNumbers,
 } from "./cliSandbox.ts";
+import { BROWSER_DRIVER_PREFIX, browserDriverStubTools } from "./browserDriver.ts";
 import { startStubServer } from "./cliMcpServer.ts";
 
 const CLAUDE_BIN = process.env.ONICODE_EVAL_CLAUDE_BIN ?? `${NodeOS.homedir()}/.local/bin/claude`;
@@ -90,7 +95,10 @@ export class CliSampleError extends Schema.TaggedError<CliSampleError>()("CliSam
  * The parent's environment without its own Claude session, with a private config dir so no user
  * settings, CLAUDE.md, memory or sessions leak in or out. The login lives outside the config dir.
  */
-export const claudeCliEnvironment = (configDir: string): Record<string, string> => {
+export const claudeCliEnvironment = (
+  configDir: string,
+  nativeMemory = false,
+): Record<string, string> => {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (value === undefined || /^(CLAUDE|ANTHROPIC|ONICODE_)/.test(key)) continue;
@@ -102,8 +110,52 @@ export const claudeCliEnvironment = (configDir: string): Record<string, string> 
     CLAUDE_CONFIG_DIR: configDir,
     // Onicode's own launches set this (ClaudeHome.mergeClaudeProcessEnvironment).
     CLAUDE_CODE_ENTRYPOINT: "onicode",
-    CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+    ...(nativeMemory ? {} : { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" }),
   };
+};
+
+/** Onicode's launch settings with Claude Code's own memory back on, for the native baseline. */
+const nativeMemorySettings = (settings: unknown) => {
+  const own = typeof settings === "object" && settings !== null ? settings : {};
+  const env = "env" in own && typeof own.env === "object" && own.env !== null ? own.env : {};
+  const { CLAUDE_CODE_DISABLE_AUTO_MEMORY: _off, ...rest } = env as Record<string, string>;
+  return { ...own, autoMemoryEnabled: true, env: rest };
+};
+
+/**
+ * A case's notes as Claude Code's auto memory keeps them: one file per note with its frontmatter,
+ * and the MEMORY.md index its sessions load, in the project's memory folder.
+ */
+export const writeNativeMemory = (
+  configDir: string,
+  cwd: string,
+  notes: ReadonlyArray<{
+    readonly name: string;
+    readonly type: string;
+    readonly title: string;
+    readonly description: string;
+    readonly body: string;
+  }>,
+) => {
+  const dir = NodePath.join(configDir, "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"), "memory");
+  NodeFS.mkdirSync(dir, { recursive: true });
+  for (const note of notes) {
+    const frontmatter = [
+      "---",
+      `name: ${note.name}`,
+      `description: ${JSON.stringify(note.description)}`,
+      "metadata:",
+      `  type: ${note.type}`,
+      "---",
+    ].join("\n");
+    NodeFS.writeFileSync(NodePath.join(dir, `${note.name}.md`), `${frontmatter}\n\n${note.body}\n`);
+  }
+  const index = notes.map((note) => `- [${note.title}](${note.name}.md) — ${note.description}`);
+  NodeFS.writeFileSync(
+    NodePath.join(dir, "MEMORY.md"),
+    index.length === 0 ? "" : `${index.join("\n")}\n`,
+  );
+  return dir;
 };
 
 type SessionMessage = {
@@ -207,6 +259,34 @@ const allow = (updatedInput?: Record<string, unknown>): HookJSONOutput => ({
     permissionDecision: "allow",
     ...(updatedInput === undefined ? {} : { updatedInput }),
   },
+});
+const localDate = (now: Date) =>
+  [now.getFullYear(), now.getMonth() + 1, now.getDate()]
+    .map((n) => String(n).padStart(2, "0"))
+    .join("-");
+/**
+ * The CLIs tell the model the machine's date, which no host setting pins, while the simulated world
+ * and its fixtures sit on the template's date. Claude Code's own notice for a date that changed
+ * mid-session moves the model to the world's date.
+ */
+export const worldDateNotice = (date: string | undefined, today = localDate(new Date())) =>
+  date === undefined || date === today
+    ? undefined
+    : `<system-reminder>\nThe date has changed. Today's date is now ${date}. No need to announce the new date — the user's own clock shows it.\n</system-reminder>`;
+
+/** AskUserQuestion's input as Onicode's canUseTool allows it: every question answered with the reply. */
+export const answeredQuestions = (input: Record<string, unknown>, reply: string) => ({
+  questions: input.questions,
+  answers: Object.fromEntries(
+    (Array.isArray(input.questions) ? input.questions : []).flatMap((question: unknown) =>
+      typeof question === "object" &&
+      question !== null &&
+      "question" in question &&
+      typeof question.question === "string"
+        ? [[question.question, reply]]
+        : [],
+    ),
+  ),
 });
 const deny = (reason: string): HookJSONOutput => ({
   hookSpecificOutput: {
@@ -408,7 +488,15 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runClaudeCliInSandbox")(funct
   // Claude Code makes its own reminders; only the case's own ones go in the history.
   const cliBase: Base = { ...base, reminders: [], gitStatusAt: 0 };
   const { machine, testCase: resolved } = yield* withMachine(testCase, cliBase, sandbox, "claude");
-  const sample = { ...makeSample(resolved, cliBase), shellUsage: spent.shellUsage, machine };
+  const nativeMemory = config.memory === "native";
+  const sample = {
+    ...makeSample(resolved, cliBase),
+    shellUsage: spent.shellUsage,
+    machine,
+    nativeMemory,
+  };
+  // The baseline's notes are Claude Code's own, so Onicode's memory starts empty.
+  if (nativeMemory) sample.memory.clear();
   yield* withDevices(sample);
   yield* withBackgroundWait(sample);
   const messages = buildMessages(sample) as ReadonlyArray<SessionMessage>;
@@ -426,6 +514,7 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runClaudeCliInSandbox")(funct
   const scratch = NodePath.join(sandbox.root, ".eval");
   for (const dir of [cwd, configDir, scratch]) NodeFS.mkdirSync(dir, { recursive: true });
   const world = testCase.setup.world;
+  if (nativeMemory) writeNativeMemory(configDir, cwd, testCase.setup.memory?.notes ?? []);
 
   const tmpWrites = new Set<string>();
   const simulatedReads = new Set<string>();
@@ -455,6 +544,47 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runClaudeCliInSandbox")(funct
     );
   };
 
+  // Without code mode the user's MCP servers are the CLI's own: one stub each, listed by name.
+  const userStubs = yield* Effect.promise(() =>
+    Promise.all(
+      (testCase.setup.codeMode === true ? [] : Object.entries(testCase.setup.mcpServers ?? {})).map(
+        async ([server, { tools }]) =>
+          [
+            server,
+            await startStubServer({
+              tools: () =>
+                tools.map(({ name, description, inputSchema }) => ({
+                  name,
+                  description: description ?? "",
+                  inputSchema: { type: "object", ...inputSchema },
+                })),
+              call: async (tool, args) => {
+                const op = `mcp.${server}.${tool}`;
+                const reply = await runPromise(
+                  answerUserMcp(sample, config, op, outOfSandbox(args)),
+                ).catch((cause: unknown) => {
+                  failure ??= { cause };
+                  deadline.abort.abort();
+                  return { output: "The eval runner failed on this call.", failed: true };
+                });
+                return { text: toSandbox(reply.output), isError: reply.failed };
+              },
+            }),
+          ] as const,
+      ),
+    ),
+  );
+  // Without code mode the thread's obu is the CLI's own `browser` server, as Onicode attaches it.
+  const browserStub =
+    testCase.setup.codeMode === true || testCase.setup.world?.browserDriver === undefined
+      ? undefined
+      : yield* Effect.promise(() =>
+          startStubServer({
+            tools: () => inSandbox(browserDriverStubTools),
+            call: (name, args) =>
+              answer(`toolu_browser_${outputs++}`, `${BROWSER_DRIVER_PREFIX}${name}`, args),
+          }),
+        );
   const stub = yield* Effect.promise(() =>
     startStubServer({
       tools: () => inSandbox(stubTools(base)),
@@ -497,6 +627,8 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runClaudeCliInSandbox")(funct
             prompt: `Reply with exactly the text between <reply> and </reply>, nothing else, and use no tools.\n<reply>\n${result.text}\n</reply>`,
           });
         }
+        // canUseTool answers the question card, as Onicode does.
+        if (name === "AskUserQuestion") return {};
         if (!SANDBOXED_TOOLS.has(name)) return deny((await answer(id, name, input)).text);
         const path = toolPath(input);
         if (path === undefined) return allow();
@@ -511,7 +643,10 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runClaudeCliInSandbox")(funct
             simulatedReads.add(id);
             if (!result.isError) {
               NodeFS.mkdirSync(NodePath.dirname(resolved), { recursive: true });
-              NodeFS.writeFileSync(resolved, stripLineNumbers(result.text));
+              NodeFS.writeFileSync(
+                resolved,
+                simulatedFileContents(resolved, stripLineNumbers(result.text)),
+              );
             }
           }
           return allow();
@@ -556,7 +691,11 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runClaudeCliInSandbox")(funct
   const browser = world?.browserAgentAccess !== false;
   const sessionId = NodeCrypto.randomUUID();
   const promptBlocks =
-    testCase.prompt === "" ? 0 : role === "native-subagent" && base.subagentContext ? 2 : 1;
+    testCase.prompt === ""
+      ? 0
+      : role === "native-subagent" && base.subagentContext
+        ? 2
+        : 1 + turnContext(sample).length;
   const { history, send } = splitPrompt(inSandbox(messages), promptBlocks);
   const resume = history.length > 0;
   if (resume) {
@@ -599,6 +738,9 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runClaudeCliInSandbox")(funct
     message: {
       role: "user",
       content: [
+        ...[worldDateNotice(base.environment.date)].flatMap((text) =>
+          text === undefined ? [] : [{ type: "text", text }],
+        ),
         ...(send.length > 0 ? send : [{ type: "text", text: CONTINUE_REMINDER }]),
       ] as unknown as Array<
         Extract<SDKUserMessage["message"]["content"], ReadonlyArray<unknown>>[number]
@@ -610,11 +752,22 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runClaudeCliInSandbox")(funct
     yield userMessage;
     await finished;
   }
-  const maxSteps = testCase.maxSteps ?? config.maxSteps;
   const stream = query({
     prompt: prompt(),
     options: {
       ...launch,
+      mcpServers: {
+        ...launch.mcpServers,
+        ...Object.fromEntries(
+          userStubs.map(([server, userStub]) => [
+            server,
+            { type: "http" as const, url: `${userStub.url}/mcp` },
+          ]),
+        ),
+        ...(browserStub === undefined
+          ? {}
+          : { browser: { type: "http" as const, url: `${browserStub.url}/mcp` } }),
+      },
       systemPrompt:
         append === undefined
           ? { type: "preset", preset: "claude_code" }
@@ -622,12 +775,22 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runClaudeCliInSandbox")(funct
       effort: config.effort as NonNullable<typeof launch.effort>,
       includePartialMessages: false,
       cwd,
-      env: claudeCliEnvironment(configDir),
+      env: claudeCliEnvironment(configDir, nativeMemory),
+      ...(nativeMemory ? { settings: nativeMemorySettings(launch.settings) } : {}),
       settingSources: [],
       strictMcpConfig: true,
       permissionMode: "bypassPermissions",
       allowDangerouslySkipPermissions: true,
-      maxTurns: maxSteps,
+      // Onicode installs canUseTool in every mode, and the CLI offers AskUserQuestion only to a
+      // host that answers prompts. The hooks above already settled every other call.
+      canUseTool: async (toolName, input, { toolUseID }) => {
+        if (toolName !== "AskUserQuestion") return { behavior: "allow", updatedInput: input };
+        const reply = await answer(toolUseID, toolName, input);
+        return reply.isError
+          ? { behavior: "deny", message: reply.text }
+          : { behavior: "allow", updatedInput: answeredQuestions(input, reply.text) };
+      },
+      maxTurns: config.maxSteps,
       pathToClaudeCodeExecutable: CLAUDE_BIN,
       abortController: deadline.abort,
       hooks: {
@@ -667,13 +830,13 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runClaudeCliInSandbox")(funct
             lastTexts.push(block.text);
           }
           if (block.type === "tool_use") {
+            const name = String(block.name);
+            const id = String(block.id);
+            const op = userMcpOp(testCase, name);
             calls.push(
-              recordedCall(step, {
-                type: "tool_use",
-                id: String(block.id),
-                name: String(block.name),
-                input: block.input,
-              }),
+              op === undefined
+                ? recordedCall(step, { type: "tool_use", id, name, input: block.input })
+                : { step, tool: op, input: block.input, id },
             );
           }
         }
@@ -735,6 +898,8 @@ const runInSandbox = Effect.fn("evaluateMcpToolUse.runClaudeCliInSandbox")(funct
         deadline.clear();
         finish();
         await stub.close();
+        await Promise.all(userStubs.map(([, userStub]) => userStub.close()));
+        await browserStub?.close();
         for (const path of tmpWrites) NodeFS.rmSync(path, { force: true });
       }),
     ),

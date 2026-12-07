@@ -11,6 +11,7 @@ import * as NodeUtil from "node:util";
 import * as Schema from "effect/Schema";
 
 import {
+  caseExpect,
   gradeSample,
   McpToolUseCase,
   modelRequests,
@@ -50,6 +51,7 @@ type Row = {
   stopReason?: string;
   calls?: ReadonlyArray<Call>;
   modelCalls?: number;
+  model?: string;
   shellModel?: string;
   usage: Usage;
   shellUsage: Usage;
@@ -88,7 +90,7 @@ const graded = positionals.flatMap((file) =>
     .map((row) => {
       const testCase = cases.get(row.id);
       if (testCase === undefined) return undefined;
-      const expect = row.arm === "raw" ? (testCase.expectRaw ?? testCase.expect) : testCase.expect;
+      const expect = caseExpect(testCase, row.arm, row.model ?? values.model);
       const checks = gradeSample(
         expect,
         row as unknown as Parameters<typeof gradeSample>[1],

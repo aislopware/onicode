@@ -90,6 +90,8 @@ export interface Machine {
   ) => Effect.Effect<{ readonly output: string; readonly exitCode: number }>;
   /** Every file under the checkout, plus the world's absolute files, by the case's path. */
   readonly files: () => Readonly<Record<string, string>>;
+  /** Adds an absolute file, as the case writes it, for `files` to read too, such as a page shown. */
+  readonly track: (path: string) => void;
 }
 
 /**
@@ -315,7 +317,7 @@ const pngChunk = (type: string, data: Uint8Array) => {
  * The eval keeps no pixels. A PNG is a valid blank image of the ref's size, since agents open
  * what they save and take a broken file for a broken tool; other formats are signature and zeros.
  */
-const imageBytes = (ref: {
+export const imageBytes = (ref: {
   readonly mimeType: string;
   readonly bytes: number;
   readonly width?: number;
@@ -905,7 +907,7 @@ export const makeMachine = Effect.fn("evaluateMcpToolUse.makeMachine")(function*
       }),
     );
 
-  const absolute = Object.keys(files).filter((path) => path.startsWith("/"));
+  const absolute = new Set(Object.keys(files).filter((path) => path.startsWith("/")));
   const snapshot = () => {
     const out: Record<string, string> = {};
     let count = 0;
@@ -950,5 +952,6 @@ export const makeMachine = Effect.fn("evaluateMcpToolUse.makeMachine")(function*
     runCode,
     shell,
     files: snapshot,
+    track: (path) => void absolute.add(path),
   } satisfies Machine;
 });

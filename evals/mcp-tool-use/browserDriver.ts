@@ -44,6 +44,13 @@ export const browserDriverTools = browserDriverCapture.tools.map((tool) => ({
   name: `${BROWSER_DRIVER_PREFIX}${tool.name}`,
 }));
 
+/** The driver's tools as its own MCP server lists them, for a CLI runner's stub. */
+export const browserDriverStubTools = browserDriverCapture.tools.map((tool) => ({
+  name: tool.name,
+  description: tool.description,
+  inputSchema: tool.input_schema,
+}));
+
 export const isBrowserDriverTool = (name: string) => name.startsWith(BROWSER_DRIVER_PREFIX);
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>

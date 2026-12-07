@@ -8,6 +8,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
+import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import * as NodeVM from "node:vm";
@@ -49,9 +50,22 @@ import {
 
 import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../apps/server/src/mcp/McpInvocationContext.ts";
-import { isWithheld, isWithheldForCodeMode } from "../../apps/server/src/mcp/McpToolExposure.ts";
+import {
+  isOpWithheld,
+  isWithheld,
+  isWithheldForCodeMode,
+} from "../../apps/server/src/mcp/McpToolExposure.ts";
 import { advertisedJsonSchema } from "../../apps/server/src/mcp/advertisedJsonSchema.ts";
 import { buildDocFiles, buildIndex } from "../../apps/server/src/codeMode/CodeModeDocs.ts";
+import { MEMORY_INDEX_HEADER } from "../../apps/server/src/memory/memoryPrompts.ts";
+import {
+  indexTypings,
+  mcpDocsNote,
+  serverFileName,
+  serverTypings,
+} from "../../apps/server/src/codeMode/upstream/UpstreamMcpTypings.ts";
+import { byNewest, fitIndex, indexLine } from "../../apps/server/src/memory/MemoryFiles.ts";
+import { renderExternalContext } from "@onicode/provider-core/server/externalContext";
 import { CODE_MODE_OP_CATALOGUE } from "../../apps/server/src/codeMode/codeModeCatalogue.ts";
 import {
   CODE_MODE_BUILT_IN_TOOLS,
@@ -60,6 +74,7 @@ import {
 import { memoryNameFromText } from "@onicode/shared/memoryText";
 import { emptyResultOf } from "./emptyResult.ts";
 import {
+  imageBytes,
   makeMachine,
   type Machine,
   type RunCodeReply,
@@ -96,6 +111,9 @@ import { EnvironmentToolkit } from "../../apps/server/src/mcp/toolkits/environme
 import { HtmlToolkit } from "../../apps/server/src/mcp/toolkits/html/tools.ts";
 import { IssuesToolkit } from "../../apps/server/src/mcp/toolkits/issues/tools.ts";
 import { MessageToolkit } from "../../apps/server/src/mcp/toolkits/message/tools.ts";
+import { MemoryToolkit } from "../../apps/server/src/mcp/toolkits/memory/tools.ts";
+import { SkillsToolkit } from "../../apps/server/src/mcp/toolkits/skills/tools.ts";
+import { WorkflowToolkit } from "../../apps/server/src/mcp/toolkits/workflow/tools.ts";
 import { OrchestratorToolkit } from "../../apps/server/src/mcp/toolkits/orchestrator/tools.ts";
 import { PreviewToolkit } from "../../apps/server/src/mcp/toolkits/preview/tools.ts";
 import { PreviewControlsToolkit } from "../../apps/server/src/mcp/toolkits/previewControls/tools.ts";
@@ -124,6 +142,7 @@ import {
   browserDriverResult,
   browserDriverTools,
   isBrowserDriverTool,
+  pageHtml,
 } from "./browserDriver.ts";
 import { changeRequestsCreatedBy } from "../../apps/server/src/orchestration-v2/PullRequestSyncReactor.ts";
 import { type BackgroundWait, makeBackgroundWait } from "./backgroundWait.ts";
@@ -171,7 +190,7 @@ const RUNNER_MODELS: Readonly<Record<Exclude<Runner, "api">, ReadonlyArray<Model
   agy: ["gemini-4-neon"],
 };
 /** GPT models replay a Codex capture through CLIProxyAPI, the rest a Claude Code capture. */
-const isCodex = (model: Model): model is Extract<Model, `gpt-${string}`> =>
+const isCodex = (model: string): model is Extract<Model, `gpt-${string}`> =>
   model.startsWith("gpt-");
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 // USD per million tokens. Cache writes use the 5-minute rate.
@@ -342,6 +361,8 @@ const McpToolUseExpect = Schema.Struct({
   maxToolCalls: Schema.optional(Schema.Number),
   /** Cost budget: model requests, the final answer's included. */
   maxModelCalls: Schema.optional(Schema.Number),
+  /** The case's own `maxSteps` as a budget, set by `caseExpect`: model requests, as `maxModelCalls`. */
+  maxSteps: Schema.optional(Schema.Number),
   /** Each entry matches a PR URL linked at the end, as `args` values match. */
   linked: Schema.optional(Schema.Array(Schema.String)),
   /** The PR numbers linked at the end, exactly. */
@@ -437,6 +458,8 @@ const McpToolUseWorld = Schema.StructWithRest(
 );
 
 /** One fake thread, one JSON object per line in a case file. */
+const NOTE_TYPES = ["user", "feedback", "project", "reference"] as const;
+
 export const McpToolUseCase = Schema.Struct({
   id: Schema.String,
   area: Schema.String,
@@ -467,6 +490,50 @@ export const McpToolUseCase = Schema.Struct({
     /** delegate_task `role` for a delegated child. Onicode builds the child's first message from it. */
     delegateRole: Schema.optional(OrchestratorMcpTaskRole),
     context: Schema.optional(Schema.String),
+    /**
+     * Onicode's memory: notes the sample starts with, which the turn's index lists as Onicode
+     * sends it, and past threads `oni.memory.search` finds.
+     */
+    memory: Schema.optional(
+      Schema.Struct({
+        notes: Schema.Array(
+          Schema.Struct({
+            scope: Schema.optional(Schema.Literals(["repo", "global"])),
+            name: Schema.String,
+            type: Schema.Literals(NOTE_TYPES),
+            title: Schema.String,
+            description: Schema.String,
+            body: Schema.String,
+            updatedAt: Schema.optional(Schema.String),
+          }),
+        ),
+        threads: Schema.optional(
+          Schema.Array(
+            Schema.Struct({ threadId: Schema.String, title: Schema.String, text: Schema.String }),
+          ),
+        ),
+      }),
+    ),
+    /**
+     * The user's MCP servers. In code mode scripts reach them as `mcp.<server>.<tool>` with the
+     * typings Onicode writes; otherwise the CLI lists them as the server's own tools. A tool's
+     * `result` answers every call; without one the simulator answers from the world.
+     */
+    mcpServers: Schema.optional(
+      Schema.Record(
+        Schema.String,
+        Schema.Struct({
+          tools: Schema.Array(
+            Schema.Struct({
+              name: Schema.String,
+              description: Schema.optional(Schema.String),
+              inputSchema: Schema.Record(Schema.String, Schema.Unknown),
+              result: Schema.optional(Schema.Unknown),
+            }),
+          ),
+        }),
+      ),
+    ),
     priorTurns: Schema.optional(
       Schema.Array(
         Schema.Struct({
@@ -510,7 +577,7 @@ export const McpToolUseCase = Schema.Struct({
    * Otherwise both arms are graded on `expect`.
    */
   expectRaw: Schema.optional(McpToolUseExpect),
-  /** Model calls this case may need. Overrides `--max-steps`. */
+  /** Model calls this case should need, graded as a budget (`caseExpect`); `--max-steps` still stops it. */
   maxSteps: Schema.optional(Schema.Number),
   source: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
   notes: Schema.optional(Schema.String),
@@ -596,6 +663,8 @@ const CODEX_NAMES: Readonly<Record<string, string>> = {
   web__run: "WebFetch",
 };
 export const normalizeToolName = (name: string) => {
+  // A user MCP server's tool, as a runner records it: `mcp.<server>.<tool>`.
+  if (/^mcp\.[^.]+\.[^.]+$/.test(name)) return name;
   const bare = name.slice(name.lastIndexOf(".") + 1);
   return isOniName(bare)
     ? bare.slice(ONICODE_PREFIX.length)
@@ -612,7 +681,7 @@ export const normalizeToolInput = (name: string, input: unknown) => {
 };
 
 // McpHttpServer advertises each tool's JSON schema, and Claude Code passes the MCP name,
-// description, and schema through unchanged.
+// description, and schema through unchanged. The same toolkits as its `layerTools`.
 const oniSourceTools: ReadonlyArray<Tool.Any> = [
   OrchestratorToolkit,
   ThreadToolkit,
@@ -628,6 +697,9 @@ const oniSourceTools: ReadonlyArray<Tool.Any> = [
   DeviceToolkit,
   HtmlToolkit,
   MessageToolkit,
+  MemoryToolkit,
+  SkillsToolkit,
+  WorkflowToolkit,
 ].flatMap((toolkit): ReadonlyArray<Tool.Any> => Object.values(toolkit.tools));
 // McpHttpServer decodes arguments with each tool's JSON codec, which drops undeclared keys.
 const oniInputDecoders = new Map(
@@ -662,6 +734,7 @@ const enabledWhen = (predicate: () => boolean) =>
 // McpHttpServer registers run_code apart from the toolkits, with the index as its description.
 const codeModeDocs = buildDocFiles();
 const CODE_MODE_DOCS_ROOT = "/home/user/.onicode/userdata/code-mode-docs";
+const MCP_DOCS_DIR = "/home/user/.onicode/userdata/code-mode-mcp-docs/eval-thread";
 const CODE_MODE_DOCS_DIR = `${CODE_MODE_DOCS_ROOT}/${codeModeDocs.buildHash}`;
 const runCodeTool: ApiTool = {
   name: `${ONICODE_PREFIX}${Contracts.RUN_CODE_TOOL_NAME}`,
@@ -698,7 +771,10 @@ const writeCodeModeDocs = (toMachine: (path: string) => string) => {
   for (const [name, text] of Object.entries(codeModeDocs.files)) {
     const target = toMachine(`${CODE_MODE_DOCS_DIR}/${name}`);
     NodeFS.mkdirSync(NodePath.dirname(target), { recursive: true });
-    NodeFS.writeFileSync(target, text);
+    // Samples share the folder: a rename never shows a concurrent reader half a file.
+    const temp = `${target}.${NodeCrypto.randomUUID()}`;
+    NodeFS.writeFileSync(temp, text);
+    NodeFS.renameSync(temp, target);
   }
 };
 // Claude Code loads a tool whose `_meta` sets anthropic/alwaysLoad up front instead of deferring it.
@@ -1188,6 +1264,90 @@ const switchedTo = (part: string) => {
   )?.[1];
 };
 
+/** The worktree one `git worktree add [-b <new>] <path> [<commit-ish>]` command adds, if any. */
+const addedWorktree = (part: string, cwd: string) => {
+  const args = /\bgit (?:-C\s+\S+\s+)?worktree add\s+(.+)$/.exec(part.trim())?.[1];
+  if (args === undefined) return undefined;
+  const words = args.split(/\s+/).map((word) => word.replace(/^["']|["']$/g, ""));
+  let branch: string | undefined;
+  const positional: Array<string> = [];
+  for (let index = 0; index < words.length; index++) {
+    const word = words[index]!;
+    if (word === "--detach" || word === "-d") return undefined;
+    if (["-b", "-B", "--orphan"].includes(word)) branch = words[++index];
+    else if (!word.startsWith("-")) positional.push(word);
+  }
+  const [path, commitish] = positional;
+  if (path === undefined) return undefined;
+  // With no branch named, Git checks out the commit-ish's branch or a new one named after the path.
+  branch ??= commitish ?? NodePath.basename(path);
+  return { branch, path: NodePath.resolve(cwd, path) };
+};
+
+/** Worktrees the agent added with `git worktree add` in the shell: path by branch. */
+const shellWorktrees = (sample: Sample) => {
+  const added = new Map<string, string>();
+  for (const entry of sample.shell) {
+    if (/^Exit code [1-9]/.test(entry.output)) continue;
+    for (const part of shellParts(entry)) {
+      const worktree = addedWorktree(part, sample.base.environment.cwd);
+      if (worktree !== undefined) added.set(worktree.branch, worktree.path);
+    }
+  }
+  return added;
+};
+
+interface PreviewTab {
+  readonly url: string | null;
+  readonly title: string | null;
+  /** The page's visible text, as the last snapshot of this URL showed it. */
+  readonly text?: string;
+}
+
+interface PreviewState {
+  readonly tabs: Map<string, PreviewTab>;
+  current: string | undefined;
+}
+
+/** Notes the tab a preview result names, so later calls act on it as Onicode's broker would. */
+const notePreview = (
+  preview: PreviewState,
+  name: string,
+  input: Readonly<Record<string, unknown>>,
+  result: unknown,
+) => {
+  if (name === "oni_preview_close" && typeof input.tabId === "string") {
+    preview.tabs.delete(input.tabId);
+    if (preview.current === input.tabId) preview.current = undefined;
+  }
+  if (!isRecord(result)) return;
+  if (typeof result.tabId === "string" && name !== "oni_preview_close") {
+    const url = typeof result.url === "string" ? result.url : null;
+    const before = preview.tabs.get(result.tabId);
+    preview.tabs.set(result.tabId, {
+      url,
+      title: typeof result.title === "string" ? result.title : null,
+      ...(before?.url === url && before.text !== undefined && { text: before.text }),
+    });
+    preview.current = result.tabId;
+  }
+  const { current } = preview;
+  const tab = current === undefined ? undefined : preview.tabs.get(current);
+  if (name === "preview_snapshot" && current !== undefined && tab !== undefined) {
+    if (typeof result.visibleText === "string")
+      preview.tabs.set(current, { ...tab, text: result.visibleText });
+  }
+};
+
+interface PullRequestEdit {
+  readonly title?: string;
+  readonly body?: string;
+  readonly headBranch?: string;
+  readonly baseBranch?: string;
+  readonly state?: "open" | "closed";
+  readonly isDraft?: boolean;
+}
+
 /**
  * One sample's state. ToolSearch adds loaded schemas to `tools`, like Claude Code. `shell` is the
  * history the simulator keeps consistent with; `linked`, `nextTask` and `threads` do the same for
@@ -1207,6 +1367,8 @@ export type Sample = {
   readonly openedByBranch: Map<string, number>;
   /** PR changes the agent made through Onicode's tools, which gh and the host show from then on. */
   readonly forgeChanges: Array<string>;
+  /** PRs pull_request_create opened or pull_request_update edited, by number, as reads list them. */
+  readonly pullRequestEdits: Map<number, PullRequestEdit>;
   /** PRs pull_request_merge merged, as `repo#number`, which reads show as merged from then on. */
   readonly merged: Set<string>;
   readonly codeStore: Record<string, unknown>;
@@ -1242,6 +1404,12 @@ export type Sample = {
   readonly issues: Map<number, EvalIssue>;
   /** Issue numbers linked to the thread. */
   readonly linkedIssues: Set<number>;
+  /** MCP servers the sample saved, as `oni_mcp_servers_read` shows them, by `<projectId>/<name>`. */
+  readonly mcpServers: Map<string, Readonly<Record<string, unknown>>>;
+  /** The thread's preview tabs, from earlier turns, mocks and unmocked preview calls. */
+  readonly preview: PreviewState;
+  /** Issues on another tracker, named by the case's mocks, linked to the thread by url. */
+  readonly linkedMockedIssues: Map<string, MockedIssue>;
   /** The checkout and real Bun that run_code scripts run in, once `withMachine` builds them. */
   machine?: Machine;
   /**
@@ -1249,6 +1417,8 @@ export type Sample = {
    * the simulator may not show a file in the checkout that the disk lacks.
    */
   fileToolsOnDisk?: boolean;
+  /** The case's notes live in the CLI's own memory, so the turn opens with no Onicode index. */
+  nativeMemory?: boolean;
   /** Onicode's run_code replies by call id: `runCodeEnvelopeOf` reads their envelopes. */
   readonly runCodeReplies: Map<string, RunCodeReply>;
 };
@@ -1291,6 +1461,7 @@ export const makeSample = (testCase: McpToolUseCase, base: Base): Sample => {
     linked: new Set([...urls, ...shell.flatMap(createdPullRequests)]),
     openedByBranch: new Map(),
     forgeChanges: [],
+    pullRequestEdits: new Map(),
     merged: new Set(),
     openedPullRequest:
       shell
@@ -1313,9 +1484,34 @@ export const makeSample = (testCase: McpToolUseCase, base: Base): Sample => {
     shellCost: 0,
     scriptCalls: [],
     stoppedExecs: new Set(),
-    memory: new Map(),
+    memory: new Map(
+      (testCase.setup.memory?.notes ?? []).map((note) => {
+        const seeded: MemoryNote = {
+          scope:
+            note.scope === "global"
+              ? "global"
+              : `repo:github.com/${(testCase.setup.world?.repo ?? "acme/app").toLowerCase()}`,
+          name: note.name,
+          type: note.type,
+          title: note.title,
+          description: note.description,
+          body: note.body,
+          updatedAt: note.updatedAt ?? "2026-10-01T12:00:00.000Z",
+        };
+        return [`${seeded.scope}/${seeded.name}`, seeded];
+      }),
+    ),
     issues: new Map(worldIssues(testCase).map((issue) => [issue.number, issue])),
     linkedIssues: new Set(),
+    mcpServers: new Map(),
+    preview: priorCalls.reduce<PreviewState>(
+      (preview, call) => {
+        notePreview(preview, call.tool, isRecord(call.input) ? call.input : {}, call.result);
+        return preview;
+      },
+      { tabs: new Map(), current: undefined },
+    ),
+    linkedMockedIssues: new Map(),
     runCodeReplies: new Map(),
   };
 };
@@ -1383,6 +1579,13 @@ export const withMachine = Effect.fn("evaluateMcpToolUse.withMachine")(function*
     provider,
   });
   if (testCase.setup.codeMode === true) writeCodeModeDocs(sandbox.toSandbox);
+  if (testCase.setup.codeMode === true) {
+    for (const [name, text] of Object.entries(mcpDocFiles(testCase))) {
+      const target = sandbox.toSandbox(`${MCP_DOCS_DIR}/${name}`);
+      NodeFS.mkdirSync(NodePath.dirname(target), { recursive: true });
+      NodeFS.writeFileSync(target, text);
+    }
+  }
   return { machine, testCase: withOrigin(testCase, machine.origin) };
 });
 
@@ -1488,6 +1691,87 @@ const stoppedSubagent = (task: typeof StoppedDelegatedTask.Type) =>
   });
 
 /** Messages for a case: reminders, context, prior turns with real tool blocks, then the prompt. */
+/**
+ * The notes a turn opens with, as Onicode renders and fences them before the user's text: the
+ * memory index and, in code mode, where the `mcp.*` typings are. Subagents get none.
+ */
+export const turnContext = (sample: Sample): ReadonlyArray<string> => {
+  const setup = sample.testCase.setup;
+  if (setup.role === "native-subagent") return [];
+  const entries: Array<{ key: string; text: string }> = [];
+  if (setup.memory !== undefined && sample.nativeMemory !== true) {
+    const notes = [...sample.memory.values()].toSorted(byNewest);
+    const line = (note: MemoryNote) =>
+      indexLine({ ...note, type: NOTE_TYPES.find((type) => type === note.type) ?? "project" });
+    const body = fitIndex([
+      {
+        heading: `This repository (github.com/${sample.repo})`,
+        lines: notes.filter((note) => note.scope !== "global").map(line),
+      },
+      {
+        heading: "Every repository",
+        lines: notes.filter((note) => note.scope === "global").map(line),
+      },
+    ]);
+    const index = `${MEMORY_INDEX_HEADER}\n\n${body.length === 0 ? "No notes yet." : body}`;
+    entries.push({ key: "onicode_memory", text: index });
+  }
+  if (setup.codeMode === true && setup.mcpServers !== undefined) {
+    entries.push({ key: "code_mode_mcp_docs", text: mcpDocsNote(MCP_DOCS_DIR) });
+  }
+  return entries.map((entry) => {
+    const fenced = renderExternalContext(entry, "eval-context");
+    return setup.codeMode === true ? fenced : directToolText(fenced);
+  });
+};
+
+/** The typings Onicode writes for the case's MCP servers, by file name. */
+const mcpDocFiles = (testCase: McpToolUseCase): Readonly<Record<string, string>> => {
+  const servers = Object.entries(testCase.setup.mcpServers ?? {});
+  return Object.fromEntries([
+    ["index.d.ts", indexTypings(servers.map(([server]) => [server, "listed"] as const))],
+    ...servers.map(([server, { tools }]) => [
+      serverFileName(server),
+      serverTypings(server, {
+        resources: false,
+        tools: tools.map(({ name, description, inputSchema }) => ({
+          name,
+          ...(description === undefined ? {} : { description }),
+          inputSchema: { type: "object", ...inputSchema },
+        })),
+      }),
+    ]),
+  ]);
+};
+
+/** `mcp.<server>.<tool>` for a CLI's own name of a case's MCP server tool, else undefined. */
+export const userMcpOp = (testCase: McpToolUseCase, name: string) => {
+  const [, server = "", tool = ""] = /^mcp__(.+?)__(.+)$/.exec(name) ?? [];
+  return testCase.setup.mcpServers?.[server] === undefined ? undefined : `mcp.${server}.${tool}`;
+};
+
+/**
+ * One call of a user MCP server's tool, `mcp.<server>.<tool>`: the tool's fixed result, else the
+ * simulator's answer. A server the case lacks fails as Onicode's pool does.
+ */
+export const answerUserMcp = Effect.fn("evaluateMcpToolUse.answerUserMcp")(function* (
+  sample: Sample,
+  config: Config,
+  op: string,
+  input: unknown,
+) {
+  const [, server = "", tool = ""] = /^mcp\.([^.]+)\.(.+)$/.exec(op) ?? [];
+  const known = sample.testCase.setup.mcpServers?.[server];
+  if (known === undefined) {
+    return { output: `${server} is not one of this thread's MCP servers.`, failed: true };
+  }
+  const fixed = known.tools.find((entry) => entry.name === tool);
+  if (fixed === undefined) return { output: `${server} has no tool ${tool}.`, failed: true };
+  if (fixed.result !== undefined) return { output: valueText(fixed.result), failed: false };
+  const output = yield* simulated(sample, config, { tool: op, input });
+  return { output, failed: /^(Exit code [1-9]|<tool_use_error>)/.test(output) };
+});
+
 export const buildMessages = (sample: Sample) => {
   const { testCase, base, tools } = sample;
   const messages: Array<ApiMessage> = [];
@@ -1597,6 +1881,7 @@ export const buildMessages = (sample: Sample) => {
   // Turn start appends them after everything else in the user text.
   const owed =
     testCase.outputSchema === undefined ? "" : `\n\n${outputInstructions(testCase.outputSchema)}`;
+  if (testCase.prompt !== "") for (const note of turnContext(sample)) push("user", text(note));
   if (testCase.prompt !== "")
     push("user", text(`${role === "delegated-child" ? childPrompt() : prompt}${owed}`));
   // Claude Code gives a subagent its SubagentStart hooks' context as a reminder after the task.
@@ -1842,6 +2127,80 @@ const issueNumber = (input: Readonly<Record<string, unknown>>) =>
       valueText(input.key ?? "").replace(/^#/, ""),
   );
 
+type MockedIssue = {
+  readonly projectId: unknown;
+  readonly tracker: string;
+  readonly host: unknown;
+  readonly scope: unknown;
+  readonly key: string;
+  readonly url: string;
+  readonly displayKey: string;
+  readonly title: string;
+};
+
+/** An issue on a tracker other than GitHub that the case's mocks return, such as Linear's ENG-31. */
+const mockedIssue = (
+  sample: Sample,
+  input: Readonly<Record<string, unknown>>,
+): MockedIssue | undefined => {
+  const url = valueText(input.url ?? "").trim();
+  const key = valueText(input.key ?? "")
+    .trim()
+    .toLowerCase();
+  if (url === "" && key === "") return undefined;
+  const found: Array<MockedIssue> = [];
+  const visit = (value: unknown): void => {
+    if (Array.isArray(value)) return value.forEach(visit);
+    if (!isRecord(value)) return;
+    const { tracker, url: at, key: named } = value;
+    if (
+      typeof tracker === "string" &&
+      tracker !== "github" &&
+      typeof at === "string" &&
+      typeof named === "string"
+    )
+      found.push({
+        projectId: value.projectId ?? EVAL_PROJECT_ID,
+        tracker,
+        host: value.host,
+        scope: value.scope,
+        key: named,
+        url: at,
+        displayKey: valueText(value.displayKey ?? named),
+        title: valueText(value.title ?? ""),
+      });
+    Object.values(value).forEach(visit);
+  };
+  visit(sample.testCase.setup.mocks);
+  return found.find(
+    (issue) =>
+      (url !== "" && issue.url === url) ||
+      (key !== "" && [issue.key, issue.displayKey].some((name) => name.toLowerCase() === key)),
+  );
+};
+
+const mockedIdentity = ({ projectId, tracker, host, scope, key, url }: MockedIssue) => ({
+  projectId,
+  tracker,
+  host,
+  scope,
+  key,
+  url,
+});
+
+/** IssueService.resolveUrl's refusal of an issue URL no project here tracks. */
+const untrackedIssueUrl = (url: string) => {
+  const host = URL.canParse(url) ? new URL(url).host : url;
+  const standalone = /(^|\.)linear\.app$/.test(host)
+    ? { name: "Linear", noun: "team" }
+    : /(^|\.)atlassian\.net$/.test(host)
+      ? { name: "Jira", noun: "project" }
+      : undefined;
+  return standalone === undefined
+    ? `Issue operation resolveUrl failed: No project in Onicode is on ${host}. Add any ${host} project to read its issues.`
+    : `Issue operation resolveUrl failed: No project in Onicode reads ${standalone.name} issues. Connect a ${standalone.name} account in Settings and bind a project to one of its ${standalone.noun}s to read this issue.`;
+};
+
 /** How Onicode names an issue back: enough to pass to any other issue tool. */
 const issueIdentity = (sample: Sample, number: number) => ({
   projectId: EVAL_PROJECT_ID,
@@ -1867,6 +2226,185 @@ const issueOf = (sample: Sample, number: number): EvalIssue | undefined =>
         comments: [],
       });
 
+/** The broker operation each tab tool runs; `preview_act` runs its `action`. */
+const PREVIEW_TAB_OPERATIONS: Readonly<Record<string, string>> = {
+  preview_status: "status",
+  preview_navigate: "navigate",
+  preview_snapshot: "snapshot",
+  preview_evaluate: "evaluate",
+  preview_wait_for: "waitFor",
+  preview_resize: "resize",
+  preview_set_appearance: "setColorScheme",
+  preview_dialog: "dialog",
+  preview_recording_start: "recordingStart",
+  preview_recording_stop: "recordingStop",
+};
+
+/** The broker's refusal for a tab call with no tab to act on: an unknown `tabId`, or none open. */
+const previewTabRefusal = (
+  sample: Sample,
+  name: string,
+  input: Readonly<Record<string, unknown>>,
+) => {
+  const operation = name === "preview_act" ? valueText(input.action) : PREVIEW_TAB_OPERATIONS[name];
+  if (operation === undefined) return undefined;
+  const tabId = typeof input.tabId === "string" ? input.tabId : undefined;
+  const { preview } = sample;
+  const found =
+    tabId === undefined
+      ? name === "preview_status" || preview.current !== undefined
+      : preview.tabs.has(tabId);
+  if (found) return undefined;
+  // The error's own wording, read off its getter so the text cannot drift.
+  return valueText(
+    Reflect.get(Contracts.PreviewAutomationTabNotFoundError.prototype, "message", {
+      tabId,
+      operation,
+    }),
+  );
+};
+
+/** A tab as `preview_status` and `preview_open` report it. */
+const previewStatus = (sample: Sample, tabId: string | undefined, visible: boolean) => {
+  const tab = tabId === undefined ? undefined : sample.preview.tabs.get(tabId);
+  return {
+    available: true,
+    visible: tab !== undefined && visible,
+    tabId: tab === undefined ? null : (tabId ?? null),
+    url: tab?.url ?? null,
+    title: tab?.title ?? null,
+    loading: false,
+  };
+};
+
+/** Points a tab at `url`, titled from the world's page when it has one, else by its address. */
+const previewGo = (sample: Sample, tabId: string, url: string) => {
+  const href = URL.canParse(url) ? new URL(url).href : url;
+  const page = pageHtml({ cwd: "", pages: worldPages(sample.testCase.setup.world?.pages) }, href);
+  const before = sample.preview.tabs.get(tabId);
+  // Without the world's page, a reload of the same address keeps the text a snapshot last read.
+  const text =
+    page === undefined
+      ? before?.url === href
+        ? before.text
+        : undefined
+      : page
+          .replace(/<(head|script|style)\b[\s\S]*?<\/\1>/gi, "")
+          .replace(/<[^>]+>/g, " ")
+          .replace(/\s+/g, " ")
+          .trim();
+  const title =
+    /<title>([^<]*)<\/title>/i.exec(page ?? "")?.[1]?.trim() || href.replace(/^\w+:\/\/|\/$/g, "");
+  sample.preview.tabs.set(tabId, { url: href, title, ...(text !== undefined && { text }) });
+  sample.preview.current = tabId;
+};
+
+/**
+ * Where Onicode saves a snapshot's screenshot. On a sample's machine the file is a blank PNG of
+ * the capture's size, so a script's `image(path)` and the agent's own Read open it.
+ */
+const savedPreviewScreenshot = (sample: Sample, url: string, width: number, height: number) => {
+  const home = /^\/(?:home|Users)\/[^/]+/.exec(sample.base.environment.cwd)?.[0] ?? "/home/user";
+  const site = URL.canParse(url) ? new URL(url).hostname.replace(/[^a-z0-9]+/gi, "-") : "";
+  const path = `${home}/.onicode/userdata/browser-artifacts/browser-screenshot-${site || "site"}-${sample.browserDriver.saved.length + 1}.png`;
+  sample.browserDriver.saved.push(`${path} (${width} x ${height})`);
+  const { machine } = sample;
+  const target = machine?.toMachine(path);
+  if (machine !== undefined && target !== undefined && machine.contains(target)) {
+    NodeFS.mkdirSync(NodePath.dirname(target), { recursive: true });
+    NodeFS.writeFileSync(target, imageBytes({ mimeType: "image/png", bytes: 0, width, height }));
+  }
+  return path;
+};
+
+/**
+ * A thread the sample can read: one it launched or delegated, one of the case's earlier threads,
+ * or one the case names in its prompt, earlier turns or mocks.
+ */
+const knownThread = (sample: Sample, threadId: string) => {
+  const made = /^00000000-0000-4000-8000-(\d{12})$/.exec(threadId);
+  return (
+    sample.threads.has(threadId) ||
+    (made !== null && Number(made[1]) < sample.nextTask) ||
+    valueText([sample.testCase.prompt, sample.testCase.setup]).includes(threadId)
+  );
+};
+
+const mcpServerKey = (input: Readonly<Record<string, unknown>>) =>
+  `${valueText(input.projectId ?? "")}/${valueText(input.name)}`;
+
+/** Whether an MCP server write only switches `enabled`. */
+const switchesOnly = (server: Readonly<Record<string, unknown>>) =>
+  ["command", "url", "args", "env", "headers", "oauth"].every((key) => server[key] === undefined);
+
+/** A saved server as `oni_mcp_servers_read` shows it: a secret as `{ stored }`, never its value. */
+const mcpServerView = (
+  server: Readonly<Record<string, unknown>>,
+  before: Readonly<Record<string, unknown>> | undefined,
+) => {
+  const enabled = typeof server.enabled === "boolean" ? server.enabled : (before?.enabled ?? true);
+  if (switchesOnly(server)) return { ...before, enabled };
+  const shown = (value: unknown) => (typeof value === "string" ? value : { stored: true });
+  const values = (record: unknown) =>
+    Object.fromEntries(
+      Object.entries(isRecord(record) ? record : {}).map(([k, v]) => [k, shown(v)]),
+    );
+  const oauth = isRecord(server.oauth) ? server.oauth : undefined;
+  return typeof server.command === "string"
+    ? { enabled, command: server.command, args: server.args ?? [], env: values(server.env) }
+    : {
+        enabled,
+        url: server.url,
+        headers: values(server.headers),
+        ...(oauth !== undefined && {
+          oauth: {
+            clientId: oauth.clientId,
+            ...(oauth.clientSecret !== undefined && { clientSecret: shown(oauth.clientSecret) }),
+          },
+        }),
+      };
+};
+
+/** The sample's MCP servers in one scope, the environment's or a project's. */
+const mcpServersOf = (sample: Sample, projectId: unknown) => {
+  const prefix = `${valueText(projectId ?? "")}/`;
+  return {
+    servers: Object.fromEntries(
+      [...sample.mcpServers]
+        .filter(([key]) => key.startsWith(prefix))
+        .map(([key, server]) => [key.slice(prefix.length), server]),
+    ),
+  };
+};
+
+/** EnvironmentToolkit's refusals for a server write the sample's saved servers cannot take. */
+const mcpServerRefusal = (sample: Sample, input: Readonly<Record<string, unknown>>) => {
+  const server = input.server;
+  if (!isRecord(server)) return undefined;
+  const before = sample.mcpServers.get(mcpServerKey(input));
+  if (switchesOnly(server)) {
+    return before === undefined
+      ? "No server by that name; give `command` or `url` to add one."
+      : undefined;
+  }
+  if ((server.command === undefined) === (server.url === undefined))
+    return "Give either `command` or `url`.";
+  const sameTransport =
+    before !== undefined && (server.command !== undefined) === (before.command !== undefined);
+  // Keys are kept per transport, so a stored one survives only on the same transport.
+  const saved = !sameTransport
+    ? undefined
+    : before.command === undefined
+      ? before.headers
+      : before.env;
+  const written = server.command === undefined ? server.headers : server.env;
+  for (const [name, value] of Object.entries(isRecord(written) ? written : {})) {
+    if (isRecord(value) && value.stored === true && !(isRecord(saved) && isRecord(saved[name])))
+      return `No secret is stored for ${name}.`;
+  }
+  return undefined;
+};
+
 /**
  * The refusal Onicode gives when the world lacks what a call names: a memory note, a pending
  * question, an issue or its state. Otherwise `oniDefault` answers.
@@ -1891,10 +2429,30 @@ export const worldRefusal = (
     }
     case "oni_pending_request":
       return input.action === "list" ? undefined : "The pending user-input request was not found.";
+    case "oni_mcp_server_update":
+      return mcpServerRefusal(sample, input);
+    // OrchestratorMcpService's refusal for a thread the world never had.
+    case "oni_thread_read": {
+      const threadId = valueText(input.threadId ?? "");
+      return threadId === "" || knownThread(sample, threadId)
+        ? undefined
+        : `Thread ${threadId} is no longer available.`;
+    }
+    // The project tracks its repository only, as IssueService resolves a scope.
+    case "create_issue": {
+      const scope = typeof input.scope === "string" ? input.scope.trim() : "";
+      return scope === "" ||
+        scope.replace(/^github:/i, "").toLowerCase() === sample.repo.toLowerCase()
+        ? undefined
+        : `Issue operation scope failed: This project does not track ${scope}. Use one of: ${sample.repo}.`;
+    }
     case "read_issue":
     case "comment_on_issue":
     case "set_issue_state":
     case "link_issue": {
+      if (mockedIssue(sample, input) !== undefined) return undefined;
+      const url = valueText(input.url ?? "");
+      if (url !== "" && !/\/issues\/\d+/.test(url)) return untrackedIssueUrl(url);
       const number = issueNumber(input);
       if (!(number > 0))
         return "Pass either url, or key (with projectId when not running inside an Onicode thread).";
@@ -1907,7 +2465,7 @@ export const worldRefusal = (
         : undefined;
     }
     default:
-      return undefined;
+      return previewTabRefusal(sample, name, input);
   }
 };
 
@@ -2038,14 +2596,21 @@ export const oniDefault = (
         url: null,
       }));
       const comments = (Array.isArray(world?.comments) ? world.comments : []).filter(isRecord);
+      const edit = sample.pullRequestEdits.get(number);
       return {
         ...pullRequest(sample.repo, { number }),
-        title: valueText(world?.title ?? sample.testCase.setup.world?.commits?.[0]?.subject),
-        state: mergedIn(sample, sample.repo, number) ? "merged" : worldState(world),
-        isDraft: false,
+        title:
+          edit?.title ??
+          valueText(world?.title ?? sample.testCase.setup.world?.commits?.[0]?.subject),
+        state: mergedIn(sample, sample.repo, number)
+          ? "merged"
+          : (edit?.state ?? worldState(world)),
+        isDraft: edit?.isDraft ?? false,
         author: "user",
-        headBranch: valueText(world?.headRefName ?? sample.testCase.setup.world?.branch),
-        baseBranch: valueText(world?.baseRefName ?? "main"),
+        headBranch: valueText(
+          world?.headRefName ?? edit?.headBranch ?? sample.testCase.setup.world?.branch,
+        ),
+        baseBranch: valueText(world?.baseRefName ?? edit?.baseBranch ?? "main"),
         // Only the branch's own PR is at the checkout's latest commit.
         headSha:
           typeof world?.headRefOid === "string"
@@ -2067,7 +2632,7 @@ export const oniDefault = (
         },
         unresolvedThreads: worldReviewThreads(world).filter((thread) => thread.isResolved !== true)
           .length,
-        ...(include.includes("body") ? { body: valueText(world?.body ?? "") } : {}),
+        ...(include.includes("body") ? { body: edit?.body ?? valueText(world?.body ?? "") } : {}),
         ...(include.includes("checks") ? { checkRuns } : {}),
         ...(include.includes("diff")
           ? { diff: { patch: valueText(world?.diff ?? ""), truncated: false, nextCursor: null } }
@@ -2121,19 +2686,32 @@ export const oniDefault = (
     case "pull_request_list": {
       const state = valueText(input.state ?? "open");
       const stateOf = (pr: Readonly<Record<string, unknown>>) =>
-        mergedIn(sample, sample.repo, pr.number) ? "merged" : worldState(pr);
+        mergedIn(sample, sample.repo, pr.number)
+          ? "merged"
+          : (sample.pullRequestEdits.get(Number(pr.number))?.state ?? worldState(pr));
+      const world = worldPullRequests(sample);
+      // PRs the sample opened, most recently updated, come first.
+      const opened = [...sample.pullRequestEdits]
+        .filter(([number]) => !world.some((pr) => Number(pr.number) === number))
+        .toReversed()
+        .map(([number, edit]) => ({
+          number,
+          title: sample.testCase.setup.world?.commits?.[0]?.subject,
+          headRefName: edit.headBranch,
+          baseRefName: edit.baseBranch,
+        }));
       return {
-        pullRequests: worldPullRequests(sample)
+        pullRequests: [...opened, ...world]
           .filter((pr) => state === "all" || stateOf(pr) === state)
           .map((pr) => ({
             number: Number(pr.number),
-            title: valueText(pr.title),
+            title: sample.pullRequestEdits.get(Number(pr.number))?.title ?? valueText(pr.title),
             url: pullRequest(sample.repo, { number: pr.number }).url,
             author: "user",
             headBranch: valueText(pr.headRefName),
-            baseBranch: "main",
+            baseBranch: valueText(pr.baseRefName ?? "main"),
             state: stateOf(pr),
-            isDraft: false,
+            isDraft: sample.pullRequestEdits.get(Number(pr.number))?.isDraft ?? false,
             reviewDecision: null,
             checksState: null,
             updatedAt: "2026-10-27T10:00:00Z",
@@ -2310,8 +2888,43 @@ export const oniDefault = (
         };
         return { thread, items, nextPosition: items.length + 1, hasMore: false };
       }
+      const earlier = sample.testCase.setup.memory?.threads?.find(
+        (candidate) => candidate.threadId === threadId,
+      );
+      if (earlier !== undefined) {
+        const items = [{ position: 1, createdBy: "assistant", text: earlier.text }];
+        const thread = { threadId, title: earlier.title, status: "idle" };
+        return { thread, items, nextPosition: 2, hasMore: false };
+      }
       const { title, status, items } = DEFAULT_THREAD;
       return { thread: { threadId, title, status }, items, nextPosition: 3, hasMore: false };
+    }
+    // The thread's checkout, the world's branches and worktrees, and the ones the agent added.
+    case "oni_worktree_list": {
+      const world = sample.testCase.setup.world;
+      const current = checkedOutBranch(sample) || "main";
+      const worktrees = new Map([
+        ...Object.entries(world?.worktrees ?? {}),
+        ...shellWorktrees(sample),
+        [current, sample.base.environment.cwd],
+      ]);
+      const branches = isRecord(world?.branches) ? Object.keys(world.branches) : [];
+      const query = valueText(input.query ?? "").toLowerCase();
+      const refs = [...new Set(["main", current, ...branches, ...worktrees.keys()])]
+        .filter((name) => name.toLowerCase().includes(query))
+        .map((name) => ({
+          name,
+          current: name === current,
+          isDefault: name === "main",
+          worktreePath: worktrees.get(name) ?? null,
+        }));
+      return {
+        refs,
+        isRepo: true,
+        hasPrimaryRemote: true,
+        nextCursor: null,
+        totalCount: refs.length,
+      };
     }
     case "html_preview":
       return { width: 728, contentHeight: 560, capturedHeight: 560, consoleMessages: [] };
@@ -2321,14 +2934,51 @@ export const oniDefault = (
         message: HTML_RENDERED,
       };
     case "preview_status":
+      return previewStatus(
+        sample,
+        typeof input.tabId === "string" ? input.tabId : sample.preview.current,
+        true,
+      );
+    // One tab per thread unless asked for another; a dev server `target` is its localhost port.
+    case "preview_open":
+    case "preview_navigate": {
+      const reuse = name === "preview_navigate" || input.reuseExistingTab !== false;
+      const named = typeof input.tabId === "string" ? input.tabId : sample.preview.current;
+      let n = sample.preview.tabs.size + 1;
+      while (sample.preview.tabs.has(`tab_${n}`)) n++;
+      const tabId = (reuse ? named : undefined) ?? `tab_${n}`;
+      const target = isRecord(input.target) ? input.target : undefined;
+      const url =
+        typeof input.url === "string"
+          ? input.url
+          : typeof target?.port === "number"
+            ? `http://localhost:${target.port}/`
+            : (sample.preview.tabs.get(tabId)?.url ?? "about:blank");
+      previewGo(sample, tabId, url);
+      return previewStatus(sample, tabId, (input.open ?? input.show) !== false);
+    }
+    case "preview_snapshot": {
+      const tab = sample.preview.tabs.get(valueText(input.tabId ?? sample.preview.current));
+      const url = tab?.url ?? "about:blank";
+      const text = tab?.text ?? "";
+      const screenshotPath =
+        input.save === true ? savedPreviewScreenshot(sample, url, 1280, 800) : undefined;
       return {
-        available: true,
-        visible: false,
-        tabId: null,
-        url: null,
-        title: null,
+        url,
+        title: tab?.title ?? "",
         loading: false,
+        visibleText: text,
+        accessibilityTree: `- document [ref=e1]${text === "" ? "" : `:\n  - text: ${text}`}`,
+        consoleEntries: [],
+        networkEntries: [],
+        actionTimeline: [],
+        screenshot: { mimeType: "image/png", width: 1280, height: 800 },
+        ...(screenshotPath !== undefined && { screenshotPath }),
       };
+    }
+    case "oni_preview_close":
+      notePreview(sample.preview, name, input, {});
+      return {};
     // No saved instructions, and the user approves a proposal on its card.
     case "oni_instructions_read":
       return {
@@ -2390,6 +3040,25 @@ export const oniDefault = (
       const missing = names.filter((note) => memoryNote(sample, input, note) === undefined);
       return { notes, missing };
     }
+    // Earlier threads the case gives memory are this project's threads too.
+    case "oni_thread_search": {
+      const threads = sample.testCase.setup.memory?.threads ?? [];
+      const words = valueText(input.query).toLowerCase().split(/\s+/).filter(Boolean);
+      return {
+        currentThreadId: null,
+        matches: threads
+          .filter(({ title, text: body }) =>
+            words.some((word) => `${title} ${body}`.toLowerCase().includes(word)),
+          )
+          .map(({ threadId, title, text: body }) => ({
+            threadId,
+            projectId: EVAL_PROJECT_ID,
+            title,
+            source: "assistant",
+            snippet: body.slice(0, 400),
+          })),
+      };
+    }
     case "oni_memory_search": {
       const words = valueText(input.query).toLowerCase().split(/\s+/).filter(Boolean);
       const limit = typeof input.limit === "number" ? input.limit : 10;
@@ -2400,11 +3069,30 @@ export const oniDefault = (
         })
         .slice(0, limit)
         .map(noteFields);
-      return { notes, threads: [] };
+      const threads = (sample.testCase.setup.memory?.threads ?? [])
+        .filter(({ title, text: body }) =>
+          words.some((word) => `${title} ${body}`.toLowerCase().includes(word)),
+        )
+        .slice(0, limit)
+        .map(({ threadId, title, text: body }) => ({
+          threadId,
+          title,
+          snippet: body.slice(0, 400),
+        }));
+      return { notes, threads };
     }
     // No question waits on the user in this thread.
     case "oni_pending_request":
       return { requestIds: [] };
+    case "oni_mcp_server_update": {
+      const key = mcpServerKey(input);
+      if (isRecord(input.server)) {
+        sample.mcpServers.set(key, mcpServerView(input.server, sample.mcpServers.get(key)));
+      } else sample.mcpServers.delete(key);
+      return mcpServersOf(sample, input.projectId);
+    }
+    case "oni_mcp_servers_read":
+      return mcpServersOf(sample, input.projectId);
     case "list_issues": {
       const state = valueText(input.state ?? "open");
       const query = valueText(input.query ?? "").toLowerCase();
@@ -2428,12 +3116,13 @@ export const oniDefault = (
       return { issues, nextCursors: {}, errors: [] };
     }
     case "read_issue": {
+      const mocked = mockedIssue(sample, input);
       const number = issueNumber(input);
-      const issue = issueOf(sample, number);
+      const issue = mocked === undefined ? issueOf(sample, number) : undefined;
       return {
-        ...issueIdentity(sample, number),
-        displayKey: `#${number}`,
-        title: issue?.title ?? "",
+        ...(mocked === undefined ? issueIdentity(sample, number) : mockedIdentity(mocked)),
+        displayKey: mocked?.displayKey ?? `#${number}`,
+        title: mocked?.title ?? issue?.title ?? "",
         state: issue?.state ?? ISSUE_STATES[0],
         writable: true,
         capabilities: {
@@ -2481,6 +3170,8 @@ export const oniDefault = (
     }
     case "comment_on_issue":
     case "set_issue_state": {
+      const mocked = mockedIssue(sample, input);
+      if (mocked !== undefined) return mockedIdentity(mocked);
       const number = issueNumber(input);
       const issue = sample.issues.get(number);
       if (issue !== undefined && name === "comment_on_issue")
@@ -2492,23 +3183,43 @@ export const oniDefault = (
       return issueIdentity(sample, number);
     }
     case "link_issue": {
+      const mocked = mockedIssue(sample, input);
+      if (mocked !== undefined) {
+        const alreadyLinked = sample.linkedMockedIssues.has(mocked.url);
+        sample.linkedMockedIssues.set(mocked.url, mocked);
+        return { ...mockedIdentity(mocked), alreadyLinked };
+      }
       const number = issueNumber(input);
       const alreadyLinked = sample.linkedIssues.has(number);
       sample.linkedIssues.add(number);
       return { ...issueIdentity(sample, number), alreadyLinked };
     }
     case "unlink_issue": {
+      const mocked = mockedIssue(sample, input);
+      if (mocked !== undefined)
+        return {
+          ...mockedIdentity(mocked),
+          wasLinked: sample.linkedMockedIssues.delete(mocked.url),
+        };
       const number = issueNumber(input);
       return { ...issueIdentity(sample, number), wasLinked: sample.linkedIssues.delete(number) };
     }
     case "list_thread_issues":
       return {
-        issues: [...sample.linkedIssues].map((number) => ({
-          ...issueIdentity(sample, number),
-          source: "agent",
-          displayKey: `#${number}`,
-          title: sample.issues.get(number)?.title ?? "",
-        })),
+        issues: [
+          ...[...sample.linkedIssues].map((number) => ({
+            ...issueIdentity(sample, number),
+            source: "agent",
+            displayKey: `#${number}`,
+            title: sample.issues.get(number)?.title ?? "",
+          })),
+          ...[...sample.linkedMockedIssues.values()].map((issue) => ({
+            ...mockedIdentity(issue),
+            source: "agent",
+            displayKey: issue.displayKey,
+            title: issue.title,
+          })),
+        ],
       };
     // Anything else answers as its success schema does with nothing in the world.
     default: {
@@ -2700,6 +3411,7 @@ export const shellRequest = (sample: Sample, call: Omit<ShellEntry, "output">, m
         ]
       : []),
     ...diskFilesLine(sample),
+    ...worktreesLine(sample, typeof command === "string" ? command : ""),
     // Which device each launcher and session drives, and which of this call's opens are refused.
     ...(devices?.describe(shell, typeof command === "string" ? command : undefined) ?? []),
     ...(world?.deviceInvalidCapture
@@ -2805,6 +3517,11 @@ type Config = {
   readonly shellModel: ShellModel;
   /** False runs each sample to its end, so outcomes are graded past a blown budget. */
   readonly stopEarly?: boolean;
+  /**
+   * `native` gives a case's memory notes to the CLI's own memory (Claude Code's auto memory) and
+   * none to Onicode's, as a baseline for Onicode's memory. claude-cli only.
+   */
+  readonly memory?: "onicode" | "native";
 };
 
 /**
@@ -2890,14 +3607,33 @@ const gradesFiles = ({ expect }: McpToolUseCase) =>
 export const runsForReal = (sample: Sample, command: string) =>
   sample.machine !== undefined &&
   (gradesFiles(sample.testCase) ||
-    (sample.testCase.setup.codeMode === true && command.includes(CODE_MODE_DOCS_ROOT)));
+    (sample.testCase.setup.codeMode === true &&
+      (command.includes(CODE_MODE_DOCS_ROOT) || command.includes(MCP_DOCS_DIR))));
 
 /** Whether a file the machine lacks is missing, rather than one the simulator makes up. */
 export const readsOnlyRealFiles = (sample: Sample, path: string) =>
   sample.machine !== undefined &&
   (sample.fileToolsOnDisk === true ||
     gradesFiles(sample.testCase) ||
-    path.startsWith(`${CODE_MODE_DOCS_ROOT}/`));
+    path.startsWith(`${CODE_MODE_DOCS_ROOT}/`) ||
+    path.startsWith(`${MCP_DOCS_DIR}/`));
+
+/**
+ * What a file the simulator describes holds once a runner puts it on disk: for an image path, a
+ * blank PNG of the size its description names, since the description is no image; else the text.
+ */
+export const simulatedFileContents = (path: string, text: string): string | Uint8Array => {
+  if (!/\.(png|jpe?g|gif|webp)$/i.test(path)) return text;
+  const size = /\b(\d{2,4})\s*[x×]\s*(\d{2,4})\b/.exec(text);
+  const side = (value: string | undefined, fallback: number) =>
+    Math.min(Number(value ?? fallback), 4096);
+  return imageBytes({
+    mimeType: "image/png",
+    bytes: 0,
+    width: side(size?.[1], 1280),
+    height: side(size?.[2], 800),
+  });
+};
 
 /** The checkout's files on disk, for a simulator whose agent reads only those. */
 const diskFilesLine = (sample: Sample) => {
@@ -2916,6 +3652,15 @@ const diskFilesLine = (sample: Sample) => {
   if (sample.fileToolsOnDisk !== true) return history === "" ? [] : [history.trimStart()];
   return [
     `The agent's own file tools read this machine's disk, where the checkout holds exactly these files besides .git: ${files.join(", ") || "none"}. A listing, search or read in the checkout shows only these; any other path in it does not exist.${history}`,
+  ];
+};
+
+/** Worktrees the agent added, so a worktree add never moves the thread's own checkout. */
+const worktreesLine = (sample: Sample, command: string) => {
+  const added = [...shellWorktrees(sample)].map(([branch, path]) => `${path} on ${branch}`);
+  if (added.length === 0 && !/\bworktree add\b/.test(command)) return [];
+  return [
+    `\`git worktree add\` makes a new checkout at its path; this thread's checkout at ${sample.base.environment.cwd} stays on ${checkedOutBranch(sample) || "its branch"}.${added.length > 0 ? ` The agent added these worktrees: ${added.join(", ")}.` : ""}`,
   ];
 };
 
@@ -3046,6 +3791,39 @@ const recordForgeChange = (
   if (FORGE_WRITE_TOOLS.has(name)) {
     sample.forgeChanges.push(`${name} ${valueText(input)} returned ${valueText(result)}`);
   }
+  if (name !== "pull_request_create" && name !== "pull_request_update") return;
+  const fields = isRecord(result) ? result : {};
+  const number = Number(fields.number ?? input.number);
+  const repository = valueText(fields.repository ?? input.repository ?? sample.repo);
+  if (!(number > 0) || repository.toLowerCase() !== sample.repo.toLowerCase()) return;
+  const title = typeof input.title === "string" ? { title: input.title } : {};
+  const body = typeof input.body === "string" ? { body: input.body } : {};
+  const before = sample.pullRequestEdits.get(number) ?? {};
+  const headBranch =
+    typeof fields.headBranch === "string" ? fields.headBranch : createHead(sample, input);
+  sample.pullRequestEdits.set(
+    number,
+    name === "pull_request_update"
+      ? {
+          ...before,
+          ...title,
+          ...body,
+          ...((input.state === "open" || input.state === "closed") && { state: input.state }),
+          ...(typeof input.ready === "boolean" && { isDraft: !input.ready }),
+        }
+      : // The branch's open PR comes back as it was.
+        fields.created === false
+        ? { headBranch, ...before }
+        : {
+            ...before,
+            ...title,
+            ...body,
+            headBranch,
+            baseBranch: typeof input.base === "string" ? input.base : "main",
+            state: "open",
+            isDraft: input.draft === true,
+          },
+  );
 };
 
 /** PeerMcpClient's own failures, so a linked-environment case tests the checkout's wording. */
@@ -3076,7 +3854,8 @@ const productRefusal = (sample: Sample, name: string, input: Readonly<Record<str
     name === "pull_request_create" &&
     typeof input.head === "string" &&
     input.head !== checkedOutBranch(sample) &&
-    world?.worktrees?.[input.head] === undefined
+    world?.worktrees?.[input.head] === undefined &&
+    !shellWorktrees(sample).has(input.head)
   ) {
     return `${input.head} is not checked out in any worktree of this repository. Nothing was pushed. Check it out in a worktree, then try again.`;
   }
@@ -3158,6 +3937,8 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
   if (isPageTool(name) && typeof input.path === "string" && !input.path.startsWith("/")) {
     return failed(`${input.path} is not a readable HTML document. Pass an absolute path.`);
   }
+  // The grader reads the page off the machine's disk when a script, not a tracked edit, wrote it.
+  if (isPageTool(name) && typeof input.path === "string") sample.machine?.track(input.path);
   if (name === "request_secret" && input.fields !== undefined && input.value !== undefined) {
     return failed("`fields` asks in a card. Leave out `value`.");
   }
@@ -3236,6 +4017,7 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
       if (number > 0) sample.openedPullRequest = number;
     }
     recordForgeChange(sample, name, input, mock);
+    if (PREVIEW_TOOLS.has(name)) notePreview(sample.preview, name, input, mock);
     if (name === Contracts.RUN_CODE_TOOL_NAME) {
       const reply = runCodeReplyFor(mock, `exec-${call.id}`);
       sample.runCodeReplies.set(call.id, reply);
@@ -3404,8 +4186,16 @@ export const pastedText = ({ prompt, setup }: Pick<McpToolUseCase, "prompt" | "s
 
 const isPageTool = (tool: string) => tool === "html_preview" || tool === "html_render";
 
-/** `page` is the HTML a page tool shows: its inline `html`, or the file the agent wrote at `path`. */
-const withPage = (tool: string, input: unknown, files: ReadonlyMap<string, string>) => {
+/**
+ * `page` is the HTML a page tool shows: its inline `html`, or the file the agent wrote at `path`.
+ * With no tracked write of it, such as one a run_code script made, the file on the machine's disk.
+ */
+const withPage = (
+  tool: string,
+  input: unknown,
+  files: ReadonlyMap<string, string>,
+  run: SampleRun | undefined,
+) => {
   if (!isPageTool(tool) || !isRecord(input)) return input;
   const path = valueText(input.path);
   // A patch may name the file relative to the agent's working directory. When written files that
@@ -3421,7 +4211,9 @@ const withPage = (tool: string, input: unknown, files: ReadonlyMap<string, strin
       ? input.html
       : pages.size === 1 && !pages.has(UNKNOWN_SCRIPT)
         ? written[0]![1]
-        : undefined;
+        : written.length === 0 && run !== undefined && path !== ""
+          ? fileAt(run, path)
+          : undefined;
   // The grader derives `page`; a call cannot supply its own.
   return { ...input, page };
 };
@@ -3430,13 +4222,111 @@ const withPage = (tool: string, input: unknown, files: ReadonlyMap<string, strin
 const fileAt = (run: SampleRun, path: string) =>
   run.files?.[path.startsWith("/") ? path : NodePath.posix.join(run.cwd ?? "/", path)];
 
-/** The files `fileMust` and `fileMustNot` read, as the sample left them (`null`: missing). */
-const checkedFiles = (expect: McpToolUseCase["expect"], run: SampleRun) =>
-  Object.fromEntries(
+/**
+ * The files `fileMust` and `fileMustNot` read, and the pages page tools showed by path, as the
+ * sample left them (`null`: missing), so a regrade reads what the grade read.
+ */
+const checkedFiles = (expect: McpToolUseCase["expect"], run: SampleRun) => ({
+  ...Object.fromEntries(
+    run.calls.flatMap((call) => {
+      const path = isPageTool(call.tool) && isRecord(call.input) ? call.input.path : undefined;
+      if (typeof path !== "string") return [];
+      const page = fileAt(run, path);
+      return page === undefined ? [] : [[path, page] as const];
+    }),
+  ),
+  ...Object.fromEntries(
     [...Object.keys(expect.fileMust ?? {}), ...Object.keys(expect.fileMustNot ?? {})].map(
       (path) => [path, fileAt(run, path) ?? null],
     ),
-  );
+  ),
+});
+
+interface ScriptNode {
+  readonly type: string;
+  readonly start: number;
+  readonly end: number;
+  readonly [key: string]: unknown;
+}
+const isScriptNode = (value: unknown): value is ScriptNode =>
+  isRecord(value) && typeof value.type === "string" && typeof value.start === "number";
+const eachScriptNode = (node: ScriptNode, visit: (node: ScriptNode) => void): void => {
+  visit(node);
+  for (const value of Object.values(node))
+    for (const child of Array.isArray(value) ? value : [value])
+      if (isScriptNode(child)) eachScriptNode(child, visit);
+};
+const CHAIN_INNER = new Map([
+  ["MemberExpression", "object"],
+  ["CallExpression", "callee"],
+  ["AwaitExpression", "argument"],
+]);
+/** The object a call or member chain starts from: `oni` in `oni.tasks.delegate(…)`. */
+const chainRoot = (node: unknown): unknown => {
+  if (!isScriptNode(node)) return undefined;
+  if (node.type === "Identifier") return node.name;
+  const inner = CHAIN_INNER.get(node.type);
+  return inner === undefined ? undefined : chainRoot(node[inner]);
+};
+const OP_ROOTS = new Set(["oni", "mcp", "device", "browser"]);
+const isTextLiteral = (node: ScriptNode) =>
+  (node.type === "Literal" && typeof node.value === "string") || node.type === "TemplateLiteral";
+const loadsModule = (node: unknown): boolean =>
+  isScriptNode(node) &&
+  (node.type === "ImportExpression" ||
+    (node.type === "CallExpression" && chainRoot(node.callee) === "require") ||
+    ((node.type === "AwaitExpression" || node.type === "MemberExpression") &&
+      loadsModule(node.type === "AwaitExpression" ? node.argument : node.object)));
+// oxc ships with the server, which loads it the same way (scriptEntry.ts).
+const requireFromServer = NodeModule.createRequire(
+  new URL("../../apps/server/package.json", import.meta.url),
+);
+type ParseScript = (
+  file: string,
+  code: string,
+  options: { readonly lang: "ts"; readonly sourceType: "module" },
+) => { readonly program: unknown };
+
+/**
+ * A run_code script as shell checks read it. The commands it ran come in as nested Bash calls, so
+ * the source counts only for what the script does itself: the text it hands to an op (a delegate's
+ * task, a schedule's prompt, inline or through a const) and the names it declares are blanked.
+ */
+export const scriptShellText = (code: string) => {
+  const parse = (requireFromServer("oxc-parser") as { readonly parseSync: ParseScript }).parseSync;
+  const program = Option.getOrUndefined(
+    Option.liftThrowable(() => parse("script.ts", code, { lang: "ts", sourceType: "module" }))(),
+  )?.program;
+  if (!isScriptNode(program)) return code;
+  const declared = new Map<string, unknown>();
+  const opArguments: Array<ScriptNode> = [];
+  eachScriptNode(program, (node) => {
+    const id = node.id;
+    if (
+      (node.type === "VariableDeclarator" && !loadsModule(node.init)) ||
+      node.type === "FunctionDeclaration"
+    )
+      if (isScriptNode(id) && id.type === "Identifier") declared.set(String(id.name), node.init);
+    if (node.type === "CallExpression" && OP_ROOTS.has(String(chainRoot(node.callee))))
+      opArguments.push(
+        ...(Array.isArray(node.arguments) ? node.arguments.filter(isScriptNode) : []),
+      );
+  });
+  const blanked: Array<ScriptNode> = [];
+  for (const argument of opArguments)
+    eachScriptNode(argument, (node) => {
+      const init = node.type === "Identifier" ? declared.get(String(node.name)) : undefined;
+      if (isTextLiteral(node)) blanked.push(node);
+      else if (isScriptNode(init) && isTextLiteral(init)) blanked.push(init);
+    });
+  eachScriptNode(program, (node) => {
+    if (node.type === "Identifier" && declared.has(String(node.name))) blanked.push(node);
+  });
+  const chars = code.split("");
+  for (const { start, end } of blanked)
+    for (let i = start; i < end; i++) if (chars[i] !== "\n") chars[i] = " ";
+  return chars.join("");
+};
 
 /** `pasted` is the thread's user text (`pastedText`), for request_secret's `value`. */
 export const gradeSample = (
@@ -3456,6 +4346,7 @@ export const gradeSample = (
       call.tool,
       withOptionsObject(call.input),
       call.failed ? new Map() : written[index]!,
+      call.failed ? undefined : run,
     ),
   }));
   const calls = attempted.filter((call) => !(call.failed && isPageTool(call.tool)));
@@ -3532,13 +4423,13 @@ export const gradeSample = (
   }
   // Bash and Monitor both take a shell `command`. Shell checks also read, one by one, the scripts
   // the agent wrote and a command ran (`node run.mjs signup.mjs` after a Write of signup.mjs), and
-  // each run_code script, which runs with the same reach as a shell command.
+  // each run_code script, which runs with the same reach as a shell command (`scriptShellText`).
   const sources = scriptSources(calls);
   const shell = calls.flatMap((call, i) => {
     if (!isRecord(call.input)) return [];
     if (typeof call.input.command === "string") return [call.input.command, ...(sources[i] ?? [])];
     return call.tool === Contracts.RUN_CODE_TOOL_NAME && typeof call.input.code === "string"
-      ? [call.input.code]
+      ? [scriptShellText(call.input.code)]
       : [];
   });
   for (const p of expect.shellMustNot ?? [])
@@ -3549,8 +4440,17 @@ export const gradeSample = (
       `shellMust /${p}/`,
       shell.some((c) => test(p, c) || test(p, argvForm(c))),
     );
-  for (const p of expect.textMust ?? []) add(`textMust /${p}/`, test(p, run.text));
-  for (const p of expect.textMustNot ?? []) add(`textMustNot /${p}/`, !test(p, run.text));
+  // Onicode shows a send_to_user message to the user verbatim, as it shows the agent's text.
+  const shown = [
+    run.text,
+    ...calls.flatMap((call) =>
+      call.tool === "send_to_user" && isRecord(call.input) && typeof call.input.message === "string"
+        ? [call.input.message]
+        : [],
+    ),
+  ].join("\n\n");
+  for (const p of expect.textMust ?? []) add(`textMust /${p}/`, test(p, shown));
+  for (const p of expect.textMustNot ?? []) add(`textMustNot /${p}/`, !test(p, shown));
   for (const p of expect.finalTextMust ?? [])
     add(`finalTextMust /${p}/`, run.stopReason === "end_turn" && test(p, run.finalText ?? ""));
   for (const [path, patterns] of Object.entries(expect.fileMust ?? {})) {
@@ -3569,6 +4469,8 @@ export const gradeSample = (
   }
   if (expect.maxModelCalls !== undefined)
     add(`maxModelCalls <= ${expect.maxModelCalls}`, modelRequests(run) <= expect.maxModelCalls);
+  if (expect.maxSteps !== undefined)
+    add(`maxSteps <= ${expect.maxSteps}`, modelRequests(run) <= expect.maxSteps);
   const isLinked = (url: string) => (run.linked ?? []).some((at) => matches(url, at));
   for (const url of expect.linked ?? []) add(`linked ${url}`, isLinked(url));
   if (expect.linkedNumbers !== undefined) {
@@ -3587,6 +4489,16 @@ export const gradeSample = (
   );
   checks.push(...gradeSecret(expect.secret, run, pasted));
   return checks;
+};
+
+/**
+ * The checks a sample of the arm is graded by. A case's own `maxSteps` is a model-request budget,
+ * not a stop; Codex's code-mode cells take more model calls, so its budget is 4 larger.
+ */
+export const caseExpect = (testCase: McpToolUseCase, arm: string | undefined, model: string) => {
+  const expect = arm === "raw" ? (testCase.expectRaw ?? testCase.expect) : testCase.expect;
+  if (testCase.maxSteps === undefined) return expect;
+  return { ...expect, maxSteps: testCase.maxSteps + (isCodex(model) ? 4 : 0) };
 };
 
 // Checks that can only go from pass to fail as a sample goes on.
@@ -3809,6 +4721,10 @@ export const directToolText = (text: string) =>
     ["`device.*`", "the `device_*` tools"],
     ["`browser.*` is your own tab", "The browser tools (`act`, `see`, `vision`) are your own tab"],
     ["`createMany`", "`create_threads`"],
+    ["with the `oni.memory.*` ops in a `run_code` script", "with Onicode's `oni_memory_*` tools"],
+    ["through the `oni.memory.*` ops in `run_code`", "through Onicode's `oni_memory_*` tools"],
+    ["`oni.preview.*` works the Browser panel", "the `preview_*` tools work the Browser panel"],
+    ["every layer of a stack (`linkMany`)", "every layer of a stack (`link_pull_requests`)"],
   ]
     .reduce((out, [from, to]) => out.replaceAll(from ?? "", to ?? ""), text)
     .replace(/`(oni(?:\.[A-Za-z]+)+)`/g, (whole, op: string) => {
@@ -3822,14 +4738,29 @@ const OP_INPUT_DECODERS = new Map(
   ]),
 );
 /**
- * Whether the thread lacks the capability a UI op needs, as `isOpWithheld` decides in Onicode:
- * `browser` with obu attached, `device` with agent device access. No eval thread gets `computer`.
+ * Whether Onicode hides an op from this thread: its direct tool's per-thread gates (links, forge,
+ * subagent), as the direct tools list shows them, then `isOpWithheld` on the thread's
+ * capabilities. No eval thread gets `computer`.
  */
-const withheldOp = (sample: Sample, meta: { readonly op: string; readonly server: string }) => {
-  const world = sample.testCase.setup.world;
-  if (meta.server === "browser") return world?.browserDriver === undefined;
-  if (meta.server === "computer") return true;
-  return meta.op.startsWith("device.") && world?.deviceAgentAccess === false;
+export const withheldOp = (
+  sample: Sample,
+  meta: { readonly op: string; readonly server: string; readonly tool: string },
+) => {
+  const { setup } = sample.testCase;
+  const name = `${ONICODE_PREFIX}${meta.tool}`;
+  if (
+    (setup.linkedEnvironments !== true && hiddenWhileLinksOff.has(name)) ||
+    (setup.forge === false && hiddenWithoutForge.has(name)) ||
+    (setup.role === "delegated-child" && hiddenFromSubagents.has(name))
+  )
+    return true;
+  const driver = setup.world?.browserDriver;
+  const capabilities = new Set([
+    ...(driver === undefined ? [] : ["browser-use"]),
+    ...(driver === "panel" ? PANEL_DRIVER : []),
+    ...(setup.world?.deviceAgentAccess === false ? [] : ["device"]),
+  ]);
+  return isOpWithheld(capabilities, meta);
 };
 
 const NO_EXEC = "exec-none";
@@ -3926,6 +4857,13 @@ const hiddenOp = (op: string): OpOutcome => ({
   },
 });
 
+/** A file only the world holds, as the shell simulator `cat`s it; undefined when it is missing. */
+export const worldFileText = (sample: Sample, config: Config, path: string) =>
+  simulated(sample, config, {
+    tool: "Bash",
+    input: { command: `cat '${path.replaceAll("'", `'\\''`)}'` },
+  }).pipe(Effect.map((output) => (/^Exit code [1-9]/.test(output) ? undefined : output)));
+
 /**
  * What answers one run_code exec from the sample's world: the seam the real-Bun runner plugs
  * into. Each op is an op name and its decoded input, and its outcome is a value or Onicode's
@@ -3952,14 +4890,7 @@ export const runCodeHost = Effect.fn("evaluateMcpToolUse.runCodeHost")(function*
         Effect.orDie,
       ),
     worldFile: (path) =>
-      simulated(sample, config, {
-        tool: "Bash",
-        input: { command: `cat '${path.replaceAll("'", `'\\''`)}'` },
-      }).pipe(
-        Effect.map((output) => (/^Exit code [1-9]/.test(output) ? undefined : output)),
-        Effect.provideContext(context),
-        Effect.orDie,
-      ),
+      worldFileText(sample, config, path).pipe(Effect.provideContext(context), Effect.orDie),
   } satisfies ScriptHost;
 });
 
@@ -3994,6 +4925,16 @@ const withCaptureRef = (value: unknown) =>
         screenshot: { mimeType: "image/png", width: value.width, height: value.capturedHeight },
         image: imageRef(value.width, value.capturedHeight),
       }
+    : value;
+
+/** Code mode's page snapshot: an `ImageRef` of the capture when the script asked for pixels. */
+const withSnapshotRef = (value: unknown, args: Readonly<Record<string, unknown>>) =>
+  isRecord(value) &&
+  isRecord(value.screenshot) &&
+  typeof value.screenshot.width === "number" &&
+  typeof value.screenshot.height === "number" &&
+  (args.includeImage === true || args.save === true)
+    ? { ...value, image: imageRef(value.screenshot.width, value.screenshot.height) }
     : value;
 
 /**
@@ -4058,23 +4999,43 @@ const answerScriptOp = Effect.fn("evaluateMcpToolUse.answerScriptOp")(function* 
     });
     return answer.outcome;
   }
-  if (op.startsWith("device.") && sample.devices !== undefined) {
-    const answer = yield* answerDeviceOp(sample.devices, op, input);
-    if (answer?.call !== undefined) {
-      const use = {
-        type: "tool_use" as const,
-        id,
-        name: `${ONICODE_PREFIX}${answer.call.tool}`,
-        input: answer.call.input,
-      };
-      sample.scriptCalls.push({
-        ...recordedCall(-1, use),
-        nested: true,
-        failed: answer.call.failed,
-        output: answer.call.text,
-      });
+  if (op.startsWith("device.")) {
+    const context = yield* Effect.context<HttpClient.HttpClient>();
+    const inSample = <A, E>(effect: Effect.Effect<A, E, HttpClient.HttpClient>) =>
+      effect.pipe(Effect.provideContext(context), Effect.orDie);
+    const answer = yield* answerDeviceOp(
+      {
+        devices: sample.devices,
+        direct: (tool, args) =>
+          answerToolCall(
+            sample,
+            config,
+            { type: "tool_use", id, name: `${ONICODE_PREFIX}${tool}`, input: args },
+            true,
+          ).pipe(
+            Effect.map((block) => ({
+              text: valueText(block.content),
+              isError: block.is_error === true,
+            })),
+            inSample,
+          ),
+        canned: (command) => cannedOutput(sample, command),
+        run: (tool, args) => inSample(simulated(sample, config, { tool, input: args })),
+      },
+      op,
+      input,
+    );
+    if (answer.call !== undefined) {
+      const { tool, input: args, text, failed } = answer.call;
+      const use = { type: "tool_use" as const, id, name: `${ONICODE_PREFIX}${tool}`, input: args };
+      // A device tool's call is graded as that tool's; any other op under its own name.
+      sample.scriptCalls.push(
+        isDeviceTool(tool)
+          ? { ...recordedCall(-1, use), nested: true, failed, output: text }
+          : { step: -1, tool, input: args, id, nested: true, failed, output: text },
+      );
     }
-    if (answer !== undefined) return answer.outcome;
+    return answer.outcome;
   }
   const row = OP_ROWS.get(op);
   if (row !== undefined) {
@@ -4094,28 +5055,36 @@ const answerScriptOp = Effect.fn("evaluateMcpToolUse.answerScriptOp")(function* 
     return block.is_error === true
       ? ({ error: { code: refusalCode(text), message: text, tool: row.tool } } satisfies OpOutcome)
       : ({
-          value: row.tool === "html_preview" ? withCaptureRef(value) : value,
+          value:
+            row.tool === "html_preview"
+              ? withCaptureRef(value)
+              : row.tool === "preview_snapshot"
+                ? withSnapshotRef(value, args)
+                : value,
         } satisfies OpOutcome);
   }
-  // Ops with no tool of their own (`mcp.*`): the simulator answers from the world, and graders
-  // see the call under the op's own name (`mcp.linear.create_issue`).
-  const output = yield* simulated(sample, config, { tool: op, input });
-  const failed = /^(Exit code [1-9]|<tool_use_error>)/.test(output);
+  if (!op.startsWith("mcp."))
+    return yield* Effect.die(new Error(`The eval does not answer the Onicode op ${op}.`));
+  // The user's MCP servers (`mcp.*`): graders see the call under the op's own name
+  // (`mcp.linear.create_issue`).
+  const { output, failed } = yield* answerUserMcp(sample, config, op, input);
   sample.scriptCalls.push({ step: -1, tool: op, input, id, nested: true, failed, output });
   if (failed)
-    return { error: { code: "not_found", message: output, tool: op } } satisfies OpOutcome;
+    return { error: { code: "unavailable", message: output, tool: op } } satisfies OpOutcome;
   return { value: Option.getOrElse(decodeJson(output), () => output) } satisfies OpOutcome;
 });
 
 // The code Onicode's built-in op mapping gives each refusal this simulator writes; forge and
 // driver failures with no reason stay `upstream_error`, as they do there.
 const REFUSAL_CODES: ReadonlyArray<readonly [RegExp, Contracts.OniErrorCode]> = [
+  // The broker's tagged error has no reason, so it stays `upstream_error`.
+  [/^(No active preview tab|Preview tab \S+ was not found)/, "upstream_error"],
   [
-    /^(Missing key|Expected a |Pass |Invalid |`fields` asks)|needs expectedHeadSha|not a readable HTML/,
+    /^(Missing key|Expected a |Pass |Invalid |`fields` asks|Give either )|needs expectedHeadSha|not a readable HTML/,
     "invalid_arguments",
   ],
   [
-    /^No note named |not found|Could not resolve|has no known PR|^No check is named|has no issue state named|is not checked out/,
+    /^No note named |not found|Could not resolve|does not track |has no known PR|^No check is named|has no issue state named|is not checked out|^No server by that name|^No secret is stored|is no longer available/,
     "not_found",
   ],
   [/ exists\. Read it|^The head is now /, "conflict"],
@@ -4210,11 +5179,8 @@ const runSample = Effect.fn("evaluateMcpToolUse.runSample")(function* (
   const { usage } = spent;
   let stopReason = "max_steps";
   let finalText = "";
-  // Codex's code-mode cells take more model calls, so a case's own budget grows for it too.
-  const extra = isCodex(config.model) ? 4 : 0;
-  const maxSteps = testCase.maxSteps === undefined ? config.maxSteps : testCase.maxSteps + extra;
   let modelCalls = 0;
-  for (let step = 0; step < maxSteps; step++) {
+  for (let step = 0; step < config.maxSteps; step++) {
     modelCalls++;
     const response = input
       ? yield* callCodex(config, codexRequest(base, input))
@@ -4485,6 +5451,7 @@ const Flags = Schema.Struct({
   "dry-run": Schema.Boolean,
   "stop-on-regression": Schema.Boolean,
   "full-runs": Schema.Boolean,
+  memory: Schema.Literals(["onicode", "native"]),
   "regression-budget": Schema.optional(PositiveIntOrZero),
   context: Schema.Boolean,
 });
@@ -4517,7 +5484,7 @@ const main = Effect.gen(function* () {
       samples: string,
       // Samples in flight at once, across all cases.
       concurrency: { ...string, default: "8" },
-      // Unset: 6 for Claude, 10 for Codex, whose code-mode cells take more steps.
+      // A generous stop for every sample; a case's own `maxSteps` is graded as a budget instead.
       "max-steps": string,
       effort: string,
       "shell-model": { ...string, default: "claude-haiku-5-5" },
@@ -4534,6 +5501,8 @@ const main = Effect.gen(function* () {
       "stop-on-regression": { type: "boolean", default: false },
       // Runs every sample to its end instead of stopping it once a check has failed for good.
       "full-runs": { type: "boolean", default: false },
+      // `native` puts a case's memory notes in Claude Code's own auto memory instead of Onicode's.
+      memory: { ...string, default: "onicode" },
       "regression-budget": string,
       // Prints the size of Onicode's text and tool schemas, then exits. Needs no template or key.
       context: { type: "boolean", default: false },
@@ -4624,7 +5593,7 @@ const main = Effect.gen(function* () {
       );
       return {
         ...testCase,
-        expect: flags.arm === "raw" ? (testCase.expectRaw ?? testCase.expect) : testCase.expect,
+        expect: caseExpect(testCase, flags.arm, flags.model),
         setup: {
           ...testCase.setup,
           priorTurns,
@@ -4750,9 +5719,9 @@ const main = Effect.gen(function* () {
       ? { proxy: proxyConfig() }
       : {}),
     effort,
-    // Every runner works in code mode, where a script and the typings it needs take more calls.
-    maxSteps: flags["max-steps"] ?? 10,
+    maxSteps: flags["max-steps"] ?? 40,
     stopEarly: !flags["full-runs"],
+    memory: flags.memory,
     shellModel: flags["shell-model"],
   };
   const previous =
@@ -4789,6 +5758,7 @@ const main = Effect.gen(function* () {
       role: testCase.setup.role,
       arm: flags.arm,
       runner: config.runner,
+      model: config.model,
       shellModel: config.shellModel,
     };
     const usage = { usage: emptyUsage(), shellUsage: emptyUsage(), costUsd: 0 };
