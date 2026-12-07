@@ -11,6 +11,8 @@ import { rpcClient, runPromise } from "./onicode.ts";
 
 test("Mobile Usage formats costs in German", IOS, async ({ onicode, app, screen, device }) => {
   const project = await onicode.project("demo");
+  // The Chats list shows threads, not projects, so a seeded thread marks the environment as synced.
+  await onicode.thread({ project, title: "Usage work", messages: ["hello"] });
   const piInstanceId = ProviderInstanceId.make("pi");
   const serverOrigin = `http://127.0.0.1:${MOBILE.serverPort}`;
   let switchedLanguage = false;
@@ -65,7 +67,7 @@ test("Mobile Usage formats costs in German", IOS, async ({ onicode, app, screen,
 
     await app.clearState().catch(() => {});
     await onicode.open();
-    await screen.getByText("demo", { exact: false }).first().waitFor({ timeout: 120_000 });
+    await screen.getByText("Usage work", { exact: false }).first().waitFor({ timeout: 120_000 });
     await device.openLink(`${SCHEME}://settings/language`, { app: APP_ID });
     await device.alert("accept").catch(() => {});
     switchedLanguage = true;
