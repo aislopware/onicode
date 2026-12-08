@@ -7142,3 +7142,4 @@ be34aa792e	take	used shownWhenIdle in subagentChainIds/omitIdleSubagentShellsWit
 c6837d14f6	take	Applied cleanly with ONICODE_OPENCODE_PROBE_TIMEOUT_MS rebrand; driver.test.ts 43/43 passed
 4d0cab8041	take	Renumbered migration 132->150_DropCommandReceiptSequenceIndex.ts, omitted absent AgentAwarenessRelay.ts, preserved compactions/runScheduledSession/null runIds in ProjectionStore and Onicode tests; 251/251 tests passed
 3416f10248	take	Applied cleanly with oni-doctor-space- prefix; doctor and DatabaseMaintenance tests passed
+1d26e2e6fc	skip	flaky test already omitted when porting #1410 in Wave 38 commit 833e3ad73a8
