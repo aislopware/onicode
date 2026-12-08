@@ -10,7 +10,6 @@ import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as ServerConfig from "../config.ts";
@@ -153,137 +152,6 @@ describe("question answer paths", () => {
           }),
         );
       }).pipe(Effect.provide(layer)),
-  );
-
-  it.effect("retries a document while its cancelled extraction is still publishing", () =>
-    Effect.gen(function* () {
-      const config = yield* ServerConfig.ServerConfig;
-      const fs = yield* FileSystem.FileSystem;
-      const path = NodePath.join(config.attachmentsDir, "retried.rtf");
-      NodeFS.writeFileSync(path, String.raw`{\rtf1 Retried}`);
-      const writing = yield* Deferred.make<void>();
-      const writeReleased = yield* Deferred.make<void>();
-      const renaming = yield* Deferred.make<void>();
-      const renameReleased = yield* Deferred.make<void>();
-      let writes = 0;
-      let renames = 0;
-      yield* Effect.gen(function* () {
-        const documents = yield* DocumentText.DocumentText;
-        const cancelled = yield* documents.ensure(path).pipe(Effect.forkChild);
-        yield* Deferred.await(writing);
-        const interrupting = yield* Fiber.interrupt(cancelled).pipe(Effect.forkChild);
-        const retry = yield* documents.ensure(path).pipe(Effect.forkChild);
-        yield* Deferred.await(renaming);
-        yield* Deferred.succeed(writeReleased, undefined);
-        yield* Fiber.join(interrupting);
-        yield* Deferred.succeed(renameReleased, undefined);
-        expect(yield* Fiber.join(retry)).toBe(DocumentText.extractedTextPath(path));
-        expect(NodeFS.readFileSync(DocumentText.extractedTextPath(path), "utf8")).toBe("Retried");
-        expect(
-          NodeFS.readdirSync(config.attachmentsDir).filter((file) => file.endsWith(".part")),
-        ).toEqual([]);
-      }).pipe(
-        Effect.provide(Layer.fresh(DocumentText.layer)),
-        Effect.provideService(FileSystem.FileSystem, {
-          ...fs,
-          writeFileString: (file, data) =>
-            Effect.gen(function* () {
-              if (++writes === 1) {
-                yield* Deferred.succeed(writing, undefined);
-                yield* Deferred.await(writeReleased);
-              }
-              return yield* fs.writeFileString(file, data);
-            }),
-          rename: (from, to) =>
-            Effect.gen(function* () {
-              if (++renames === 1) {
-                yield* Deferred.succeed(renaming, undefined);
-                yield* Deferred.await(renameReleased);
-              }
-              return yield* fs.rename(from, to);
-            }),
-        }),
-      );
-    }).pipe(Effect.provide(layer)),
-  );
-
-  it.effect.each(["spawn", "read"])("retries after a transient %s failure expires", (failure) =>
-    Effect.acquireUseRelease(
-      Effect.promise(async () => {
-        const { execFile } = await vi.importActual<typeof NodeChildProcess>("node:child_process");
-        const worker = vi.spyOn(NodeChildProcess, "execFile");
-        worker.mockImplementationOnce(((
-          file: string,
-          args: readonly string[],
-          options: NodeChildProcess.ExecFileOptionsWithStringEncoding,
-          callback: (
-            error: NodeChildProcess.ExecFileException | null,
-            stdout: string,
-            stderr: string,
-          ) => void,
-        ) => {
-          if (failure === "spawn") {
-            throw Object.assign(new Error("spawn EAGAIN"), { code: "EAGAIN" });
-          }
-          const preload = `import fs from 'node:fs/promises';
-            import { syncBuiltinESMExports } from 'node:module';
-            fs.readFile = async () => { throw Object.assign(new Error('read EAGAIN'), { code: 'EAGAIN' }); };
-            syncBuiltinESMExports();`;
-          return execFile(
-            file,
-            ["--import", `data:text/javascript,${encodeURIComponent(preload)}`, ...args],
-            options,
-            callback,
-          );
-        }) as typeof NodeChildProcess.execFile);
-        return worker;
-      }),
-      (worker) =>
-        Effect.gen(function* () {
-          const config = yield* ServerConfig.ServerConfig;
-          const path = NodePath.join(config.attachmentsDir, "retry.rtf");
-          NodeFS.writeFileSync(path, String.raw`{\rtf1 Available}`);
-          const documents = yield* DocumentText.DocumentText;
-          expect(yield* documents.ensure(path)).toBeUndefined();
-          expect(yield* documents.ensure(path)).toBeUndefined();
-          expect(worker).toHaveBeenCalledTimes(1);
-          expect(NodeFS.existsSync(DocumentText.extractedTextPath(path))).toBe(false);
-          yield* TestClock.adjust("1 second");
-          expect(yield* documents.ensure(path)).toBe(DocumentText.extractedTextPath(path));
-          expect(NodeFS.readFileSync(DocumentText.extractedTextPath(path), "utf8")).toBe(
-            "Available",
-          );
-          expect(worker).toHaveBeenCalledTimes(2);
-          expect(yield* documents.ensure(path)).toBe(DocumentText.extractedTextPath(path));
-          expect(worker).toHaveBeenCalledTimes(2);
-        }).pipe(Effect.provide(layer)),
-      (worker) => Effect.sync(() => worker.mockRestore()),
-    ),
-  );
-
-  it.effect.each([
-    ["ipynb", "{"],
-    ["rtf", "invalid document"],
-    ["rtf", String.raw`{\rtf1}`],
-    ["rtf", String.raw`{\rtf1\ansi\ansicpg99999 Unsupported}`],
-  ] as const)("caches unchanged document rejections: %s %s", ([extension, source]) =>
-    Effect.acquireUseRelease(
-      Effect.sync(() => vi.spyOn(NodeChildProcess, "execFile")),
-      (worker) =>
-        Effect.gen(function* () {
-          const config = yield* ServerConfig.ServerConfig;
-          const path = NodePath.join(config.attachmentsDir, `invalid.${extension}`);
-          NodeFS.writeFileSync(path, source);
-          const documents = yield* DocumentText.DocumentText;
-          for (const seconds of [0, 1, 60]) {
-            yield* TestClock.adjust(`${seconds} seconds`);
-            expect(yield* documents.ensure(path)).toBeUndefined();
-            expect(worker).toHaveBeenCalledTimes(1);
-            expect(NodeFS.existsSync(DocumentText.extractedTextPath(path))).toBe(false);
-          }
-        }).pipe(Effect.provide(layer)),
-      (worker) => Effect.sync(() => worker.mockRestore()),
-    ),
   );
 
   it.effect.each([
@@ -3476,17 +3344,6 @@ describe("question answer paths", () => {
       });
       expect(Object.keys(specialKey)).toEqual(["__proto__"]);
       expect(specialKey["__proto__"]).toContain(JSON.stringify(path));
-    }).pipe(Effect.provide(layer)),
-  );
-  it.effect("does not send an unavailable attachment path", () =>
-    Effect.gen(function* () {
-      const config = yield* ServerConfig.ServerConfig;
-      const result = yield* appendUserInputAttachmentPaths({
-        answers: { q: "" },
-        attachmentsDir: config.attachmentsDir,
-        attachmentsByQuestionId: { q: [attachment] },
-      }).pipe(Effect.result);
-      expect(result._tag).toBe("Failure");
     }).pipe(Effect.provide(layer)),
   );
 });

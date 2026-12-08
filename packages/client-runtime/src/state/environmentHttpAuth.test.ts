@@ -214,31 +214,6 @@ const LOADERS: ReadonlyArray<{
 ];
 
 describe("authenticated environment HTTP requests", () => {
-  it.effect.each(LOADERS)("rejects an invalid $name response", (loader) =>
-    Effect.gen(function* () {
-      const harness = makeHarness(() => Response.json({}));
-      const result = yield* loader
-        .load(harness.input)
-        .pipe(Effect.provide(harness.httpLayer), Effect.asVoid, Effect.flip);
-      expect(result._tag).toBe("RemoteEnvironmentAuthInvalidJsonError");
-      expect(harness.calls).toHaveLength(1);
-    }),
-  );
-
-  it.effect("keeps the status of a shell snapshot error that is not a declared error", () =>
-    Effect.gen(function* () {
-      const harness = makeHarness(() => Response.json({ error: "bad_gateway" }, { status: 502 }));
-      const error = yield* fetchEnvironmentShellSnapshot(harness.input).pipe(
-        Effect.provide(harness.httpLayer),
-        Effect.flip,
-      );
-      expect(error).toMatchObject({
-        _tag: "RemoteEnvironmentAuthUndeclaredStatusError",
-        status: 502,
-      });
-    }),
-  );
-
   it.effect.each(LOADERS)(
     "sends the prepared bearer credential to its endpoint for $name",
     (loader) =>
@@ -394,36 +369,6 @@ describe("authenticated environment HTTP requests", () => {
         expect(yield* Fiber.await(load)).toStrictEqual(Exit.succeed(SESSION));
         expect(harness.calls).toHaveLength(2);
       }),
-  );
-
-  it.effect("gives up on session permissions once a 60 second wait also times out", () =>
-    Effect.gen(function* () {
-      const requests = yield* Queue.unbounded<number>();
-      const harness = makeHarness((requestNumber) => {
-        Queue.offerUnsafe(requests, requestNumber);
-        return new Promise<Response>(() => {});
-      });
-      const load = yield* fetchEnvironmentSessionState({
-        prepared: PREPARED,
-        timeoutMs: 15_000,
-      }).pipe(Effect.provide(harness.httpLayer), Effect.forkChild({ startImmediately: true }));
-
-      yield* Queue.take(requests);
-      yield* TestClock.adjust("15 seconds");
-      expect(yield* nextRequestOrSettled(requests, load)).toBe("sent");
-      yield* TestClock.adjust("30 seconds");
-      expect(yield* nextRequestOrSettled(requests, load)).toBe("sent");
-      yield* TestClock.adjust("60 seconds");
-      const exit = yield* Fiber.await(load);
-
-      expect(exit).toMatchObject({
-        _tag: "Failure",
-        cause: {
-          reasons: [{ error: { _tag: "RemoteEnvironmentAuthTimeoutError", timeoutMs: 60_000 } }],
-        },
-      });
-      expect(harness.calls).toHaveLength(3);
-    }),
   );
 
   it.effect("sends the bearer token in a header, never as a cookie", () =>

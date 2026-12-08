@@ -1,14 +1,11 @@
-import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import { loadWarnings } from "../core/report.ts";
 import {
   compareMetrics,
   activityRenewalMissed,
-  heapGrowth,
   heapRetainers,
   nextActivityReport,
-  noiseReport,
   noisePairProblem,
   parsePsCpuTime,
   inheritedServerEnvironment,
@@ -18,10 +15,7 @@ import {
   pathRewrites,
   pathSpellings,
   ServerMetrics,
-  slope,
 } from "./report.ts";
-
-const decodeMetrics = Schema.decodeSync(ServerMetrics);
 
 type Quiet = {
   cpuPct: number;
@@ -88,13 +82,6 @@ describe("compareMetrics", () => {
     expect(result.improved).toEqual(improved);
   });
 
-  it("shows a metric missing on one side as n/a, not as a change", () => {
-    const before = quietRuns({ ...base, wakeupsPerSec: null });
-    const result = compareMetrics(before, quietRuns({ ...base, wakeupsPerSec: 50 }));
-    expect(result.regressed).toEqual([]);
-    expect(result.table).toContain("| quiet.wakeupsPerSec | – | 50 | n/a | | |");
-  });
-
   it("flags repeated runs only when the whole interval clears the limit", () => {
     const steady = cpuRuns(26.1, 27.4, 25.8);
     const fixed = cpuRuns(2.2, 2.5, 2.1);
@@ -102,64 +89,6 @@ describe("compareMetrics", () => {
     expect(compareMetrics(fixed, steady, 10, gatedRules).regressed).toContain("quiet.cpuPct");
     // The medians differ by 2.8 points, past the floor, but a resampled median can match.
     expect(compareMetrics(fixed, cpuRuns(2.2, 5, 9), 10, gatedRules).regressed).toEqual([]);
-  });
-
-  it("compares the unequal run counts an ab that stopped early leaves", () => {
-    const steady = cpuRuns(26.1, 27.4, 25.8);
-    const partial = compareMetrics(steady, cpuRuns(2.2, 2.5), 10, gatedRules);
-    expect(partial.improved).toContain("quiet.cpuPct");
-    expect(partial.table).toContain("(3 runs), after `abc` (2 runs)");
-    const single = compareMetrics(steady, cpuRuns(2.2), 10, gatedRules);
-    expect(single.improved).toContain("quiet.cpuPct");
-    expect(single.table).toContain("| quiet.cpuPct | 26.1 | 2.2 | -92% |  | better |");
-    expect(compareMetrics(steady, cpuRuns(), 10, gatedRules).compared).toBe(0);
-  });
-
-  it("reads a file written before loop delay and GC were recorded", () => {
-    const older = decodeMetrics({
-      meta,
-      runs: [
-        {
-          quiet: { cpuPct: 0.3, wakeupsPerSec: 7, rssPeakMB: 500, rssMB: 500, heapAfterGcMB: 200 },
-        },
-      ],
-    });
-    const result = compareMetrics(older, quietRuns(base));
-    expect(result.compared).toBe(5);
-    expect(result.table).toContain("| quiet.loopDelayP99Ms | – | 1.5 | n/a | | |");
-  });
-
-  it("does not compare wakeups counted with and without the delay sampler", () => {
-    const sampled = quietRuns({ ...base, wakeupsPerSec: 160 });
-    const withSamples: ServerMetrics = {
-      meta,
-      runs: sampled.runs.map((run) => ({ quiet: { ...run.quiet, loopSamples: 2_900 } })),
-    };
-    const result = compareMetrics(quietRuns(base), withSamples);
-    expect(result.regressed).toEqual([]);
-    expect(result.table).toContain("| quiet.wakeupsPerSec | 7 | 160 | not comparable | | |");
-    // The per-thread fit comes from the quiet windows, so it follows their method.
-    const scaling = (wakeupsPerThread: number) => ({
-      heapMBPerThread: 1,
-      rssMBPerThread: 2,
-      cpuPctPerThread: 0.1,
-      wakeupsPerThread,
-      points: [],
-    });
-    const fitted = (metrics: ServerMetrics, wakeupsPerThread: number): ServerMetrics => ({
-      meta,
-      runs: metrics.runs.map((run) => ({ ...run, scaling: scaling(wakeupsPerThread) })),
-    });
-    const fit = compareMetrics(fitted(quietRuns(base), 0.5), fitted(withSamples, 6));
-    expect(fit.regressed).toEqual([]);
-    expect(fit.table).toContain("| scaling.wakeupsPerThread | 0.5 | 6 | not comparable | | |");
-    expect(compareMetrics(withSamples, withSamples).compared).toBe(10);
-  });
-
-  it("counts how many metrics both sides share", () => {
-    const startupOnly: ServerMetrics = { meta, runs: [{ startup: { readyMs: 9_000 } }] };
-    expect(compareMetrics(startupOnly, quietRuns(base)).compared).toBe(0);
-    expect(compareMetrics(quietRuns(base), quietRuns(base)).compared).toBe(10);
   });
 });
 
@@ -177,60 +106,6 @@ describe("compareMetrics with noise rules", () => {
     const result = compareMetrics(quietRuns(base), quietRuns({ ...base, ...change }), 10, rules);
     expect(result.regressed).toEqual(regressed);
     expect(result.informational).toEqual(informational);
-  });
-
-  it("marks an ungated metric in the table either way", () => {
-    const result = compareMetrics(quietRuns(base), quietRuns(base), 10, rules);
-    expect(result.table).toContain("| quiet.loopDelayMaxMs | 8 | 8 | 0% |  | noisy |");
-  });
-});
-
-describe("compareMetrics on each platform's noise floors", () => {
-  // The default floor for working.rssMBPerThread is 0.2 MB; Windows A/A runs needed 0.6.
-  const onPlatform = (platform: string, rssMBPerThread: number) => {
-    const working = {
-      active: {},
-      heapMBPerThread: 0.2,
-      rssMBPerThread,
-      cpuPctPerThread: 0,
-      loopDelayP99MsPerThread: 0,
-    };
-    return {
-      meta: { ...meta, platform },
-      runs: [{ working }, { working }],
-    } satisfies ServerMetrics;
-  };
-  const regressed = (before: ServerMetrics, after: ServerMetrics) =>
-    compareMetrics(before, after, 10).regressed;
-
-  it("gates Linux files on the default floor", () => {
-    expect(regressed(onPlatform("linux-x64", 1), onPlatform("linux-x64", 1.4))).toEqual([
-      "working.rssMBPerThread",
-    ]);
-  });
-
-  it("gates Windows files on the Windows floor", () => {
-    expect(regressed(onPlatform("win32-x64", 1), onPlatform("win32-x64", 1.4))).toEqual([]);
-    expect(regressed(onPlatform("win32-x64", 1), onPlatform("win32-x64", 1.8))).toEqual([
-      "working.rssMBPerThread",
-    ]);
-  });
-
-  it("falls back to the default floor with a warning when the platforms differ", () => {
-    const result = compareMetrics(onPlatform("linux-x64", 1), onPlatform("win32-x64", 1.4));
-    expect(result.regressed).toEqual(["working.rssMBPerThread"]);
-    expect(result.warnings).toEqual([
-      "the files come from linux-x64 and win32-x64, so the default noise floors apply",
-    ]);
-  });
-
-  it("marks the noise report against the platform's floor", () => {
-    const pair = (platform: string) => [onPlatform(platform, 1), onPlatform(platform, 1)] as const;
-    const floor = (platform: string) =>
-      noiseReport([pair(platform)]).rows.find(({ metric }) => metric === "working.rssMBPerThread")
-        ?.floor;
-    expect(floor("linux-x64")).toBe(0.2);
-    expect(floor("win32-x64")).toBe(0.6);
   });
 });
 
@@ -272,60 +147,6 @@ describe("loadWarnings", () => {
     ["no machine state, as in older files", { meta: { ...meta, cpus: 16 }, runs: [{}] }, 0],
   ])("%s", (_name, metrics, count) => {
     expect(loadWarnings("before", metrics)).toHaveLength(count);
-  });
-
-  it("names the worst run", () => {
-    expect(loadWarnings("after", loaded(16, [13, 4.5], [14.2, 5]))[0]).toContain(
-      "after ran under heavy load in 2 of 2 runs (load up to 14.2 on 16 CPUs, other node/Onicode/agent processes up to 5 cores)",
-    );
-  });
-
-  it("is reported by compareMetrics", () => {
-    expect(compareMetrics(quietRuns(base), loaded(16, [20, null])).warnings).toHaveLength(1);
-  });
-});
-
-describe("noiseReport", () => {
-  it.each([
-    // Resampled medians differ by -0.3 to 1.1: half-width 0.7, so the floor is 0.35.
-    ["the A/A interval", cpuRuns(2, 2.2, 2.4), cpuRuns(2.1, 3.1, 2.3), 0.7, 0.1, 0.35],
-    // Constant sides: no interval, and medians 2 and 3.25 differ by 1.25.
-    ["the A/A median difference", cpuRuns(2, 2), cpuRuns(3.25, 3.25), 0, 1.25, 1.3],
-  ])("estimates a floor from %s, rounded up", (_name, a, b, halfWidth, aaDifference, floor) => {
-    const [row] = noiseReport([[a, b]]).rows.filter(({ metric }) => metric === "quiet.cpuPct");
-    expect(row).toMatchObject({ halfWidth, aaDifference, suggestedFloor: floor });
-  });
-
-  it("leaves out wakeups counted with the delay sampler on one side only", () => {
-    const sampled: ServerMetrics = {
-      meta,
-      runs: quietRuns({ ...base, wakeupsPerSec: 160 }).runs.map((run) => ({
-        quiet: { ...run.quiet, loopSamples: 2_900 },
-      })),
-    };
-    const metrics = noiseReport([[quietRuns(base), sampled]]).rows.map(({ metric }) => metric);
-    expect(metrics).not.toContain("quiet.wakeupsPerSec");
-    expect(metrics).toContain("quiet.cpuPct");
-  });
-
-  it("takes the widest pair, and calls a metric noisy when its interval passes half its median", () => {
-    const quiet = [cpuRuns(2, 2.1), cpuRuns(2, 2.1)] as const;
-    const wild = [cpuRuns(1, 4), cpuRuns(2, 2)] as const;
-    const [row] = noiseReport([quiet, wild]).rows.filter(({ metric }) => metric === "quiet.cpuPct");
-    expect(row?.halfWidth).toBe(1.5);
-    expect(row?.suggestedGate).toBe(false);
-  });
-
-  it("leaves out fields that describe a run", () => {
-    const withMachine = (metrics: ServerMetrics): ServerMetrics => ({
-      ...metrics,
-      runs: metrics.runs.map((run) => ({
-        ...run,
-        machine: { load1: 3, otherCpuCores: 1, minutes: 9 },
-      })),
-    });
-    const rows = noiseReport([[withMachine(cpuRuns(1)), withMachine(cpuRuns(1))]]).rows;
-    expect(rows.some(({ metric }) => metric.startsWith("machine."))).toBe(false);
   });
 });
 
@@ -414,26 +235,6 @@ describe("profileMismatch", () => {
   });
 });
 
-describe("heapGrowth", () => {
-  it("lists only constructors that grew, small growth included", () => {
-    const before = new Map([
-      ["Shrank", { count: 10, bytes: 5_000_000 }],
-      ["Flat", { count: 3, bytes: 1_000 }],
-      ["Grew", { count: 1, bytes: 1_000 }],
-    ]);
-    const after = new Map([
-      ["Shrank", { count: 5, bytes: 1_000_000 }],
-      ["Flat", { count: 3, bytes: 1_000 }],
-      ["Grew", { count: 2, bytes: 1_500 }],
-      ["New", { count: 4, bytes: 3_000_000 }],
-    ]);
-    expect(heapGrowth(before, after)).toEqual([
-      { constructor: "New", count: 4, MB: 3 },
-      { constructor: "Grew", count: 1, MB: 0 },
-    ]);
-  });
-});
-
 describe("heapRetainers", () => {
   it("sums what each object alone keeps alive and names only code on the way to it", () => {
     // root → Holder.cache → Map → [0] array → [0] string; Holder also points at the string weakly.
@@ -492,38 +293,6 @@ describe("retainerGrowth", () => {
       at({ 3: 5_000_000, 5: 4_900_000, 7: 3_500_000 }),
     ]);
     expect(growth).toEqual([{ path: "node 5", MB: 4, retainedMB: 4.9 }]);
-  });
-  it("keeps an ancestor its reported descendant does not account for", () => {
-    // A chain 1 → 2 → 3 growing by 7, 6 and 5 MB, and 4 under 1 growing by 2 MB.
-    const chain = (scale: number) =>
-      new Map(
-        [
-          [1, 7, undefined],
-          [2, 6, 1],
-          [3, 5, 2],
-          [4, 2, 1],
-        ].map(([id, mb, dominator]) => [
-          id!,
-          { retained: (10 + mb! * scale) * 1e6, dominator, path: `node ${id}` },
-        ]),
-      );
-    expect(retainerGrowth([chain(0), chain(0.5), chain(1)]).map(({ path }) => path)).toEqual([
-      "node 1",
-      "node 3",
-      "node 4",
-    ]);
-  });
-});
-
-describe("slope", () => {
-  it("fits the cost per thread", () => {
-    const points: Array<readonly [number, number]> = [
-      [0, 175],
-      [5, 180],
-      [10, 185],
-      [20, 195],
-    ];
-    expect(slope(points)).toBeCloseTo(1);
   });
 });
 

@@ -516,7 +516,9 @@ const layerGit = Layer.empty.pipe(
 const layerGitWorkflow = GitWorkflowService.layer.pipe(
   Layer.provide(
     SharedCheckoutGuard.layer.pipe(
-      Layer.provide(Layer.merge(ProjectionStoreV2.layer, ProjectStore.layer)),
+      Layer.provide(
+        Layer.mergeAll(ProjectionStoreV2.layer, ProjectStore.layer, TaskFolderStore.layer),
+      ),
     ),
   ),
   Layer.provideMerge(layerVcsDriverRegistry),

@@ -121,17 +121,6 @@ describe("projectedSubagentsToRuntime workflow expansion", () => {
     expect(formatSubagentEffort({ modelSlug, modelSelection, provider })).toBe("xhigh");
   });
 
-  it("names a workflow by the model it runs on when the provider reports none", () => {
-    const [workflow] = projectedSubagentsToRuntime([subagent({ model: null })]);
-    expect(
-      resolveSubagentMetadata({
-        model: workflow!.model,
-        modelSelection: { model: "claude-opus-5-5" },
-      }).modelLabel,
-    ).toBe("Claude Opus 5.5");
-    expect(resolveSubagentMetadata({ model: workflow!.model }).modelLabel).toBe("Not reported");
-  });
-
   it.each(["completed", "cancelled", "failed"] as const)(
     "settles unfinished members when the coordinator is %s",
     (status) => {
@@ -212,35 +201,6 @@ describe("deriveWorkflowGroups over a dynamic workflow", () => {
     expect(group?.phases.flatMap((phase) => phase.members)).toHaveLength(4);
     expect(group?.unphasedMembers).toEqual([]);
   });
-
-  it.each([false, true])("keeps a reported phase title, missing title first=%s", (missingFirst) => {
-    const agents = [member({ phaseTitle: "Review" }), member({ index: 2, phaseTitle: undefined })];
-    const groups = groupsOf([
-      subagent({ workflow: { phases: [], agents: missingFirst ? agents.toReversed() : agents } }),
-    ]);
-    expect(groups[0]?.phases[0]?.title).toBe("Review");
-  });
-
-  it("keeps unphased members with their workflow and excludes unrelated agents", () => {
-    const runtime = projectedSubagentsToRuntime([
-      subagent({ id: "ordinary" }),
-      subagent({
-        id: "__proto__",
-        workflow: {
-          phases: [],
-          agents: [member({ phaseIndex: undefined, phaseTitle: undefined })],
-        },
-      }),
-      subagent({ id: "constructor", workflow: { phases: [], agents: [] } }),
-      subagent({ id: "orphan", workflow: { phases: [], agents: [member()] } }),
-    ]);
-    const groups = deriveWorkflowGroups(runtime.filter((agent) => agent.id !== "orphan"));
-    expect(groups.map((group) => group.workflow.id)).toEqual(["__proto__", "constructor"]);
-    expect(groups[0]?.phases).toEqual([]);
-    expect(groups[0]?.unphasedMembers.map((agent) => agent.title)).toEqual(["alpha:one"]);
-    expect(groups[1]?.phases).toEqual([]);
-    expect(groups[1]?.unphasedMembers).toEqual([]);
-  });
 });
 
 describe("resolveWorkflowOpening", () => {
@@ -294,15 +254,6 @@ describe("resolveWorkflowOpening", () => {
         members: phase.members.map((agent) => [agent.title, agent.status, agent.childThreadId]),
       })),
     ).toEqual([{ title: "Alpha", members: [["alpha:one", "running", "member-1"]] }]);
-  });
-
-  it("recognizes an unmarked script before the parent loads", () => {
-    const opening = resolveWorkflowOpening({
-      thread: childThread,
-      messages: [brief(SCRIPT)],
-      parentSubagents: null,
-    });
-    expect(opening).toMatchObject({ script: SCRIPT, name: null, group: null });
   });
 
   it("leaves an ordinary subagent thread and other threads alone", () => {

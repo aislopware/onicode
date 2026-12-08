@@ -66,17 +66,15 @@ export const PullRequestTargetInput = Schema.Struct({
   threadId: Schema.optional(
     ThreadId.pipe(Schema.annotateEncoded({ description: "Thread. Default: this thread." })),
   ),
-  url: Schema.optional(TrimmedNonEmptyString),
-  repository: Schema.optional(
+  url: Schema.optional(
     TrimmedNonEmptyString.pipe(
-      Schema.annotateEncoded({ description: "With `number`, when no `url`." }),
+      Schema.annotateEncoded({
+        description: "Custom HTTP(S) URLs also need repository and number.",
+      }),
     ),
   ),
-  number: Schema.optional(
-    PositiveInt.annotate({
-      description: "With `repository`, when no `url`.",
-    }),
-  ),
+  repository: Schema.optional(TrimmedNonEmptyString),
+  number: Schema.optional(PositiveInt),
   host: Schema.optional(
     TrimmedNonEmptyString.pipe(
       Schema.annotateEncoded({ description: "Default: this project's host." }),

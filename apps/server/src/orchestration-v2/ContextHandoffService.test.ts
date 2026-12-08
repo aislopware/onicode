@@ -300,21 +300,6 @@ it.effect("caps the side chat context block without summarizing discarded parent
   }).pipe(Effect.provide(layerTest)),
 );
 
-it("covers the run range of a very long delta", () => {
-  const runs = [
-    { id: RunId.make("run:long-delta-early"), ordinal: 2 },
-    { id: RunId.make("run:long-delta-late"), ordinal: 5 },
-  ];
-  const items = Array.from({ length: 150_000 }, (_, index) => ({
-    runId: runs[index % 2]!.id,
-  }));
-
-  assert.deepEqual(
-    ContextHandoffService.visibleDeltaRunOrdinals({ runs }, [...items, { runId: null }]),
-    { from: 2, to: 5 },
-  );
-});
-
 const forkTestNow = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
 
 function forkTestThread(

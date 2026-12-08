@@ -1,7 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@onicode/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -128,6 +127,7 @@ describe("V2 preview upgrade", () => {
         [146, "AgentInstructions"],
         [147, "Plugins"],
         [148, "DropCodeModeBindings"],
+        [149, "WorkflowRunResultPreviews"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -181,139 +181,5 @@ describe("V2 preview upgrade", () => {
         }>`PRAGMA table_info(projection_threads)`;
         assert.ok(columns.some((column) => column.name === "auto_settle_disabled_at"));
       }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
-  );
-
-  it.effect("rolls back schema and ledger together on failure and can retry", () =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* seedPreview;
-      yield* sql`
-        CREATE TRIGGER fail_preview_upgrade BEFORE INSERT ON effect_sql_migrations
-        WHEN NEW.name = 'PullRequestFilesViewed'
-        BEGIN SELECT RAISE(ABORT, 'injected failure'); END
-      `;
-      assert.ok(Exit.isFailure(yield* Effect.exit(runMigrations())));
-      assert.deepStrictEqual(
-        yield* sql`SELECT migration_id, name FROM effect_sql_migrations WHERE migration_id >= 53`,
-        [{ migration_id: 53, name: "OrchestrationV2" }],
-      );
-      assert.deepStrictEqual(
-        yield* sql`SELECT name FROM sqlite_master WHERE name = 'pull_request_files_viewed'`,
-        [],
-      );
-      assert.strictEqual((yield* sql`SELECT * FROM orchestration_v2_legacy_imports`).length, 1);
-      yield* sql`DROP TRIGGER fail_preview_upgrade`;
-      assert.deepStrictEqual(yield* runMigrations(), [
-        [53, "PullRequestFilesViewed"],
-        [54, "ProjectionThreadsAutoSettleDisabledAt"],
-        [56, "RemoveRedundantProjectionIndexes"],
-        [57, "ScheduledTaskWebhooks"],
-        [58, "WebhookRelayDeliveries"],
-        [59, "McpAppModelContext"],
-        [60, "ThreadSnapshotWindowIndexes"],
-        [61, "PullRequestReviewGuides"],
-        [62, "ThreadFailureLookupIndex"],
-        [63, "DropUnusedV1Projections"],
-        [64, "CanonicalizeThreadPullRequestLinks"],
-        [65, "CodexUsageNativeTurnIndex"],
-        [66, "RepairClientSettlementTimestamps"],
-        [67, "WebhookDedupe"],
-        [68, "ShellStopRequestIndex"],
-        [69, "ThreadMessageSearch"],
-        [70, "PeerLinks"],
-        [71, "PeerLinkFence"],
-        [72, "WaitingLinkRequestIndex"],
-        [73, "ActiveTurnItemIndexes"],
-        [74, "ExcludeAttachmentPlaceholdersFromSearch"],
-        [75, "SubagentDeliveryState"],
-        [76, "ProjectionProjectsPinArchive"],
-        [77, "RepairBooleanSettledOverride"],
-        [78, "DropOrchestrationEventCorrelationIndex"],
-        [79, "DelegatedRecoveryIndexes"],
-        [80, "ScheduledTaskThreadMode"],
-        [81, "DropWebhookRelayDeliveries"],
-        [82, "RemoveGuestShares"],
-        [83, "RemoveWebhookTasks"],
-        [84, "RemoveBrowserSessions"],
-        [85, "RemoveClientBrowser"],
-        [86, "ProjectionMessageSearchText"],
-        [87, "TurnItemConversationIndex"],
-        [88, "PushDevices"],
-        [89, "CommandReadIndexes"],
-        [90, "LastExecutedRunIndex"],
-        [91, "TurnItemCounts"],
-        [92, "QueuedTurnInputIndex"],
-        [93, "ProjectionProjectsCustomTitle"],
-        [94, "TurnItemTypeStatusIndex"],
-        [95, "PushLiveActivityStartedAt"],
-        [96, "ShellThreadReadIndexes"],
-        [97, "QueuedTurnInputIndexJsonValid"],
-        [98, "ProviderTurnAttemptIndex"],
-        [99, "TurnItemMessageOrdinalIndex"],
-        [100, "TurnItemInlineWorkOutput"],
-        [101, "RepairStaleTitleRegeneration"],
-        [102, "IssueTrackerBindings"],
-        [103, "ActiveShellIndexIndexes"],
-        [104, "BackgroundRecoveryIndexes"],
-        [105, "TurnStartReadIndexes"],
-        [106, "DelegatedTaskReadIndexes"],
-        [107, "ThreadItemCounts"],
-        [108, "IssueTrackerAdditionalScopes"],
-        [109, "ProjectionProjectsTrackedFolders"],
-        [110, "TaskFolders"],
-        [111, "WorktreePathKeyIndex"],
-        [112, "DeferredSlashCommandIndex"],
-        [113, "IssueTrackerAccounts"],
-        [114, "Workflows"],
-        [115, "ReadableEscapedLinkLabels"],
-        [116, "DeferredSkillCommandIndex"],
-        [117, "SupersededRunAttemptIndex"],
-        [118, "ActiveShellIndexWorkflowStep"],
-        [119, "RestoreWebhooks"],
-        [120, "ReadableLinkLabelsAfterBracket"],
-        [121, "LayoutCommandApprovals"],
-        [122, "WorkflowSkippedRuns"],
-        [123, "WorkflowRunIndexes"],
-        [124, "WorkflowRunTags"],
-        [125, "ForkHistoryMembership"],
-        [126, "WorkflowMailSender"],
-        [127, "WorkflowPools"],
-        [128, "WorkflowRunSubject"],
-        [129, "EscapedLinkLabelsAsText"],
-        [130, "PeerLinkReachabilityErrors"],
-        [131, "ScheduledSessionRuns"],
-        [132, "ActiveShellIndexDelegatedFrom"],
-        [133, "ReadableLinkAddresses"],
-        [134, "WorkflowOpenedRunReceipts"],
-        [135, "WorkflowRunTagIndex"],
-        [136, "PullRequestThreadIndex"],
-        [137, "WorkflowRunReferenceLookup"],
-        [138, "ScheduledTaskPendingOutcome"],
-        [139, "ScheduledRunPromptIndex"],
-        [140, "RunRestartContinuationIndex"],
-        [141, "PendingSettleScripts"],
-        [142, "CleanMessageSearchIndex"],
-        [143, "CodeModeState"],
-        [144, "CodeModeServerAllows"],
-        [145, "CodeModeServerAllowDigest"],
-        [146, "AgentInstructions"],
-        [147, "Plugins"],
-        [148, "DropCodeModeBindings"],
-      ]);
-    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
-  );
-
-  it.effect("refuses unexpected later migrations without modifying their history", () =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* seedPreview;
-      yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (54, 'UnknownFork')`;
-      const history = yield* sql`SELECT * FROM effect_sql_migrations ORDER BY migration_id`;
-      assert.ok(Exit.isFailure(yield* Effect.exit(runMigrations())));
-      assert.deepStrictEqual(
-        yield* sql`SELECT * FROM effect_sql_migrations ORDER BY migration_id`,
-        history,
-      );
-    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 });

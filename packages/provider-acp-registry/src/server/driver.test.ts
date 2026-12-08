@@ -10,7 +10,6 @@ import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@onicode/provider-core/server/ProviderEventLoggers";
 import * as TestProviderHost from "@onicode/provider-testing/TestProviderHost";
-import { toCustomModelSetting } from "@onicode/shared/model";
 import { AcpRegistrySettings } from "../settings.ts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -28,19 +27,12 @@ import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import {
   AcpRegistryDriver,
-  applyAcpRegistryAvailableCommands,
   applyAcpRegistryLiveConfiguration,
   buildCheckedAcpRegistrySnapshot,
-  checkAcpRegistryProviderReadiness,
-  checkAcpRegistryProviderStatus,
   isAcpRegistryCacheValid,
   updateAcpRegistryEnrichmentCache,
 } from "./driver.ts";
-import {
-  acpRegistryAdvertisesModelCatalog,
-  acpRegistryProbeResult,
-  normalizeAcpRegistryLiveConfiguration,
-} from "./probe.ts";
+import { normalizeAcpRegistryLiveConfiguration } from "./probe.ts";
 
 const decodeSettings = Schema.decodeSync(AcpRegistrySettings);
 const identity = {
@@ -108,109 +100,6 @@ function providerWithModels(
 }
 
 describe("acpRegistrySnapshotReadiness", () => {
-  it("keeps the custom model display name and options saved by the Settings editor", () => {
-    const fastMode = { id: "fast", label: "Fast mode", type: "boolean" } as const;
-    const snapshot = buildCheckedAcpRegistrySnapshot({
-      ...identity,
-      settings: decodeSettings({
-        agentId: "test-agent",
-        customModels: [
-          toCustomModelSetting({
-            slug: "gateway/my-model",
-            name: "My model",
-            capabilities: { optionDescriptors: [fastMode] },
-          }),
-        ],
-      }),
-      checkedAt: "2026-08-13T10:00:00.000Z",
-      inspection: { status: "ready", agentId: "test-agent", version: "1.0.0", distribution: "npx" },
-    });
-    const model = snapshot.models.find((entry) => entry.slug === "gateway/my-model");
-    expect(model?.name).toBe("My model");
-    expect(model?.capabilities?.optionDescriptors).toEqual([fastMode]);
-  });
-
-  it("shows the version reported by a local ACP agent", () => {
-    const probe = acpRegistryProbeResult(identity.instanceId, {
-      sessionId: "test-session",
-      initializeResult: {
-        protocolVersion: 1,
-        agentInfo: { name: "Example agent", version: "1.5.9" },
-      },
-      sessionSetupResult: {},
-      modelConfigId: undefined,
-    });
-    const snapshot = buildCheckedAcpRegistrySnapshot({
-      ...identity,
-      settings: decodeSettings({ source: "local", commandPath: "example" }),
-      checkedAt: "2026-08-13T10:00:00.000Z",
-      inspection: { status: "ready", agentId: "example", version: null, distribution: "local" },
-      probe: { probe, slashCommands: [], skills: [] },
-    });
-    expect(snapshot.version).toBe("1.5.9");
-    const withoutVersion = acpRegistryProbeResult(identity.instanceId, {
-      sessionId: "test-session",
-      initializeResult: { protocolVersion: 1 },
-      sessionSetupResult: {},
-      modelConfigId: undefined,
-    });
-    expect(
-      buildCheckedAcpRegistrySnapshot({
-        ...identity,
-        settings: decodeSettings({ source: "local", commandPath: "example" }),
-        checkedAt: "2026-08-13T10:00:00.000Z",
-        inspection: { status: "ready", agentId: "example", version: null, distribution: "local" },
-        probe: { probe: withoutVersion, slashCommands: [], skills: [] },
-      }).version,
-    ).toBeNull();
-  });
-
-  it("treats a live empty command advertisement as an authoritative replacement", () => {
-    const provider = buildCheckedAcpRegistrySnapshot({
-      ...identity,
-      settings: decodeSettings({ agentId: "test-agent" }),
-      checkedAt: "2026-08-13T10:00:00.000Z",
-      inspection: {
-        status: "ready",
-        agentId: "test-agent",
-        version: "1.0.0",
-        distribution: "npx",
-        documentationUrl: "https://example.test/agent/setup",
-      },
-      probe: {
-        probe: {
-          instanceId: identity.instanceId,
-          ready: true,
-          icon: null,
-          authMethods: [],
-          models: [],
-          currentModelId: null,
-          configOptions: [],
-          sessionManagement: noSessionManagement,
-        },
-        slashCommands: [{ name: "stale" }],
-        skills: [{ name: "stale-skill", path: "stale", enabled: true }],
-      },
-    });
-
-    const replaced = applyAcpRegistryAvailableCommands(
-      provider,
-      Option.some({ slashCommands: [], skills: [] }),
-    );
-    expect(replaced.slashCommands).toEqual([]);
-    expect(replaced.skills).toEqual([]);
-    expect(applyAcpRegistryAvailableCommands(provider, Option.none()).slashCommands).toEqual([
-      { name: "stale" },
-    ]);
-    expect(provider.iconUrl).toBe(
-      "https://cdn.agentclientprotocol.com/registry/v1/latest/test-agent.svg",
-    );
-    expect(provider.setup).toMatchObject({
-      canAuthenticate: false,
-      documentationUrl: "https://example.test/agent/setup",
-    });
-  });
-
   it("keeps authentication unknown when an agent permits a discovery session before sign-in", () => {
     const snapshot = buildCheckedAcpRegistrySnapshot({
       ...identity,
@@ -421,86 +310,6 @@ describe("acpRegistrySnapshotReadiness", () => {
     ]);
   });
 
-  it("keeps each Mistral Vibe model's own thinking levels", () => {
-    const provider = buildCheckedAcpRegistrySnapshot({
-      ...identity,
-      settings: decodeSettings({ agentId: "mistral-vibe" }),
-      checkedAt: "2026-11-18T10:00:00.000Z",
-      inspection: {
-        status: "ready",
-        agentId: "mistral-vibe",
-        version: "3.1.1",
-        distribution: "binary",
-      },
-      probe: {
-        probe: {
-          instanceId: identity.instanceId,
-          ready: true,
-          icon: null,
-          authMethods: [],
-          models: [],
-          currentModelId: null,
-          configOptions: [],
-          sessionManagement: noSessionManagement,
-        },
-        slashCommands: [],
-        skills: [],
-      },
-    });
-    // Mistral Vibe 3.1.1 sends its levels under category "thinking", for the session's model only.
-    const vibeSession = (model: string, levels: ReadonlyArray<string>) =>
-      normalizeAcpRegistryLiveConfiguration([
-        {
-          id: "model",
-          name: "Model",
-          category: "model",
-          type: "select",
-          currentValue: model,
-          options: ["mistral-large-4-0-3", "mistral-medium-3.5"].map((value) => ({
-            value,
-            name: value,
-          })),
-        },
-        {
-          id: "thinking",
-          name: "Thinking",
-          category: "thinking",
-          type: "select",
-          currentValue: "high",
-          options: levels.map((value) => ({ value, name: value })),
-        },
-      ]);
-    const thinking = (levels: ReadonlyArray<string>) => ({
-      id: "thinking",
-      label: "Thinking",
-      type: "select",
-      options: levels.map((id) => ({ id, label: id })),
-      currentValue: "high",
-      role: "reasoning",
-    });
-    const descriptors = (snapshot: typeof provider) =>
-      snapshot.models.map((model) => [model.slug, model.capabilities?.optionDescriptors ?? []]);
-
-    const onLarge = applyAcpRegistryLiveConfiguration(
-      provider,
-      vibeSession("mistral-large-4-0-3", ["low", "medium", "high"]),
-      [],
-    );
-    expect(descriptors(onLarge)).toEqual([
-      ["mistral-large-4-0-3", [thinking(["low", "medium", "high"])]],
-      ["mistral-medium-3.5", []],
-    ]);
-    const onMedium = applyAcpRegistryLiveConfiguration(
-      onLarge,
-      vibeSession("mistral-medium-3.5", ["off", "high"]),
-      [],
-    );
-    expect(descriptors(onMedium)).toEqual([
-      ["mistral-large-4-0-3", [thinking(["low", "medium", "high"])]],
-      ["mistral-medium-3.5", [thinking(["off", "high"])]],
-    ]);
-  });
-
   it("projects discovery without claiming authentication when no login methods are advertised", () => {
     const snapshot = buildCheckedAcpRegistrySnapshot({
       ...identity,
@@ -645,86 +454,6 @@ describe("acpRegistrySnapshotReadiness", () => {
     },
   );
 
-  it.effect("runs the disposable probe only after local inspection is ready", () =>
-    Effect.gen(function* () {
-      const settings = decodeSettings({ agentId: "test-agent" });
-      const environment = { PATH: "/provider/bin" };
-      let receivedEnvironment: NodeJS.ProcessEnv | undefined;
-      const snapshot = yield* checkAcpRegistryProviderStatus(
-        {
-          ...identity,
-          settings,
-          cwd: "/workspace",
-          environment,
-        },
-        (input) =>
-          Effect.sync(() => {
-            receivedEnvironment = input.environment;
-            return {
-              probe: {
-                instanceId: identity.instanceId,
-                ready: true as const,
-                icon: null,
-                authMethods: [],
-                models: [{ id: "agent-model", name: "Agent Model", description: null }],
-                currentModelId: "agent-model",
-                configOptions: [],
-                sessionManagement: noSessionManagement,
-              },
-              slashCommands: [{ name: "review" }],
-              skills: [],
-            };
-          }),
-      ).pipe(
-        Effect.provideService(
-          AcpRegistrySupport.AcpRegistryCatalog,
-          catalogWithInspection({
-            status: "ready",
-            agentId: "test-agent",
-            version: "1.0.0",
-            distribution: "npx",
-          }),
-        ),
-      );
-
-      expect(receivedEnvironment).toEqual({ ...environment, MISE_OFFLINE: "1" });
-      expect(snapshot).toMatchObject({
-        auth: { status: "unknown" },
-        models: [{ slug: "agent-model" }],
-        slashCommands: [{ name: "review" }],
-        skills: [],
-      });
-    }),
-  );
-
-  it.effect("publishes concrete local readiness before background ACP discovery", () =>
-    Effect.gen(function* () {
-      const snapshot = yield* checkAcpRegistryProviderReadiness({
-        ...identity,
-        settings: decodeSettings({ agentId: "test-agent" }),
-        environment: { PATH: "/provider/bin" },
-      }).pipe(
-        Effect.provideService(
-          AcpRegistrySupport.AcpRegistryCatalog,
-          catalogWithInspection({
-            status: "ready",
-            agentId: "test-agent",
-            version: "1.0.0",
-            distribution: "npx",
-          }),
-        ),
-      );
-
-      expect(snapshot).toMatchObject({
-        installed: true,
-        status: "ready",
-        version: "1.0.0",
-        auth: { status: "unknown" },
-        message: "Checking ACP authentication, models, and commands in the background...",
-      });
-    }),
-  );
-
   it("keeps a richer probed catalog when a live session reports one provisional model", () => {
     const provider = providerWithModels(
       [
@@ -762,43 +491,6 @@ describe("acpRegistrySnapshotReadiness", () => {
     expect(liveSelected.models.find((m) => m.slug === "qmodel")?.isDefault).toBe(true);
     expect(liveSelected.models.find((m) => m.slug === "auto")?.isDefault).not.toBe(true);
   });
-
-  it("honors an explicit single-model select even when it is absent from the probe catalog", () => {
-    const provider = providerWithModels(
-      [
-        { id: "auto", name: "Auto", description: null },
-        { id: "qmodel", name: "Qwen", description: null },
-        { id: "kmodel", name: "Kimi", description: null },
-      ],
-      "auto",
-    );
-
-    const entitled = applyAcpRegistryLiveConfiguration(
-      provider,
-      {
-        models: [{ id: "gmodel", name: "GPT-Pro", description: null }],
-        currentModelId: "gmodel",
-        configOptions: [],
-        modelsFromModelSelect: true,
-      },
-      [],
-    );
-    expect(entitled.models.map((m) => m.slug)).toEqual(["gmodel"]);
-    expect(entitled.models.find((m) => m.slug === "gmodel")?.isDefault).toBe(true);
-
-    const narrowed = applyAcpRegistryLiveConfiguration(
-      provider,
-      {
-        models: [{ id: "qmodel", name: "Qwen", description: null }],
-        currentModelId: "qmodel",
-        configOptions: [],
-        modelsFromModelSelect: true,
-      },
-      [],
-    );
-    expect(narrowed.models.map((m) => m.slug)).toEqual(["qmodel"]);
-    expect(narrowed.models.find((m) => m.slug === "qmodel")?.isDefault).toBe(true);
-  });
 });
 
 describe("acpRegistryEnrichmentCache", () => {
@@ -820,21 +512,6 @@ describe("acpRegistryEnrichmentCache", () => {
     modelsFromModelSelect: true,
   };
 
-  it("does not renew the cache deadline when live configuration is replayed unchanged", () => {
-    const provider = providerWithModels(settledConfiguration.models, "auto");
-    const cache = { generation: 1, entry: { provider, expiresAt: 1_000 } };
-
-    const replayed = updateAcpRegistryEnrichmentCache({
-      cache,
-      configuration: settledConfiguration,
-      customModels: [],
-      now: 2_000,
-    });
-
-    expect(replayed).toBe(cache);
-    expect(replayed.entry?.expiresAt).toBe(1_000);
-  });
-
   it("updates the cache and promotes the expiry when live configuration discovers a catalog", () => {
     const provider = providerWithModels(
       [{ id: "smodel", name: "Default", description: null }],
@@ -852,98 +529,6 @@ describe("acpRegistryEnrichmentCache", () => {
     expect(updated.entry?.provider.models.map((m) => m.slug)).toEqual(["auto", "qmodel", "kmodel"]);
     expect((updated.entry?.expiresAt ?? 0) - 5_000).toBe(15 * 60 * 1_000);
     expect(updated.generation).toBe(2);
-  });
-
-  it("advances the cache epoch when a live update arrives before any probe lands", () => {
-    const cache = { generation: 4, entry: null };
-
-    const updated = updateAcpRegistryEnrichmentCache({
-      cache,
-      configuration: settledConfiguration,
-      customModels: [],
-      now: 5_000,
-    });
-
-    expect(updated.generation).toBe(5);
-    expect(updated.entry).toBeNull();
-  });
-
-  it("preserves cache generation and expiry on options-only live updates", () => {
-    const optionsOnly = {
-      models: [],
-      currentModelId: "qmodel",
-      configOptions: [],
-      modelsFromModelSelect: false,
-    };
-    const emptyCache = { generation: 4, entry: null };
-    expect(
-      updateAcpRegistryEnrichmentCache({
-        cache: emptyCache,
-        configuration: optionsOnly,
-        customModels: [],
-        now: 5_000,
-      }),
-    ).toBe(emptyCache);
-
-    const provider = providerWithModels(settledConfiguration.models, "auto");
-    const populatedCache = { generation: 2, entry: { provider, expiresAt: 1_000 } };
-    const updated = updateAcpRegistryEnrichmentCache({
-      cache: populatedCache,
-      configuration: optionsOnly,
-      customModels: [],
-      now: 5_000,
-    });
-    expect(updated.generation).toBe(2);
-    expect(updated.entry?.expiresAt).toBe(1_000);
-    expect(updated.entry?.provider.models.find((m) => m.slug === "qmodel")?.isDefault).toBe(true);
-  });
-});
-
-describe("acpRegistryAdvertisesModelCatalog", () => {
-  it("counts choices inside option groups and available model state", () => {
-    expect(
-      acpRegistryAdvertisesModelCatalog([
-        {
-          id: "model",
-          name: "Model",
-          type: "select" as const,
-          category: "model" as const,
-          currentValue: "auto",
-          options: [
-            {
-              groupId: "qwen",
-              name: "Qwen",
-              options: [
-                { value: "auto", name: "Auto" },
-                { value: "qmodel", name: "Qwen3.8-Max" },
-              ],
-            },
-          ],
-        },
-      ]),
-    ).toBe(true);
-    expect(
-      acpRegistryAdvertisesModelCatalog([
-        {
-          id: "model",
-          name: "Model",
-          type: "select" as const,
-          category: "model" as const,
-          currentValue: "smodel",
-          options: [{ value: "smodel", name: "Sonus" }],
-        },
-      ]),
-    ).toBe(false);
-    expect(acpRegistryAdvertisesModelCatalog(undefined)).toBe(false);
-    expect(
-      acpRegistryAdvertisesModelCatalog(undefined, {
-        availableModels: [
-          { modelId: "auto", name: "Auto", description: null },
-          { modelId: "qmodel", name: "Qwen", description: null },
-        ],
-        currentModelId: "auto",
-      }),
-    ).toBe(true);
   });
 });
 

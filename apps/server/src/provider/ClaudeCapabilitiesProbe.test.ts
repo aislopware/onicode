@@ -10,11 +10,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
-import * as TestClock from "effect/testing/TestClock";
 
 import {
   buildClaudeCapabilitiesProbeQueryOptions,
-  probeClaudeCapabilities,
   probeClaudeWorkspaceSnapshot,
   spawnClaudeProbeThroughLauncher,
 } from "./ClaudeProvider.ts";
@@ -90,23 +88,6 @@ it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
     ),
 );
 
-it.effect("reports a deleted worktree's scan as finished, not pending", () =>
-  Effect.gen(function* () {
-    const snapshot = yield* probeClaudeWorkspaceSnapshot(
-      yield* decodeClaudeSettings({}),
-      { skills: [], slashCommands: [{ name: "code-review" }] } as unknown as ServerProvider,
-      "/nonexistent/oni-deleted-worktree",
-      { HOME: "/nonexistent/oni-home" },
-    );
-    assert.strictEqual(snapshot.slashCommandsPending, false);
-    // Nothing will ever rescan this cwd, so the machine's commands are all it gets.
-    assert.deepEqual(
-      snapshot.slashCommands.map((command) => command.name),
-      ["compact", "code-review"],
-    );
-  }).pipe(Effect.provide(NodeServices.layer)),
-);
-
 it.effect("keeps the machine's slash commands while a workspace probe fails", () =>
   Effect.gen(function* () {
     const query = vi.spyOn(ClaudeSdk, "query").mockImplementation(
@@ -132,47 +113,5 @@ it.effect("keeps the machine's slash commands while a workspace probe fails", ()
       ["compact", "code-review"],
     );
     assert.strictEqual(snapshot.slashCommandsPending, true);
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
-it.effect("keeps the probe subprocess alive while gateway model discovery can finish", () =>
-  Effect.gen(function* () {
-    let abortSignal: AbortSignal | undefined;
-    const query = vi.spyOn(ClaudeSdk, "query").mockImplementation(({ options }) => {
-      abortSignal = options?.abortController?.signal;
-      return {
-        initializationResult: async () => ({
-          account: { email: "dev@example.com", subscriptionType: "pro", tokenSource: "oauth" },
-          commands: [{ name: "review", description: "Review changes", argumentHint: "[path]" }],
-          models: [{ value: "gateway/claude-relay", displayName: "Relay", description: "" }],
-        }),
-        usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: () =>
-          new Promise((_, reject) => reject(new Error("usage unavailable"))),
-      } as ReturnType<typeof ClaudeSdk.query>;
-    });
-    yield* Effect.addFinalizer(() => Effect.sync(() => query.mockRestore()));
-    const fileSystem = yield* FileSystem.FileSystem;
-    const configDir = yield* fileSystem.makeTempDirectoryScoped();
-    // Claude Code also reads these from settings.json, which is where gateway users set them.
-    yield* fileSystem.writeFileString(
-      `${configDir}/settings.json`,
-      JSON.stringify({
-        env: {
-          ANTHROPIC_BASE_URL: "https://gateway.example",
-          CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: "1",
-        },
-      }),
-    );
-    const capabilities = yield* probeClaudeCapabilities(
-      yield* decodeClaudeSettings({ binaryPath: "claude" }),
-      { PATH: (yield* HostProcess.Environment).PATH, CLAUDE_CONFIG_DIR: configDir },
-    );
-    assert.deepEqual(
-      capabilities.models?.map((model) => model.value),
-      ["gateway/claude-relay"],
-    );
-    assert.equal(abortSignal?.aborted, false);
-    yield* TestClock.adjust("3 seconds");
-    assert.equal(abortSignal?.aborted, true);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

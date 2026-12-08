@@ -7904,6 +7904,10 @@
   "f24e1d71b62d1ed7": "Akcje multimedialne",
   "646ebaacca16926c": "Ponów wideo",
   "9fb98cdaf4b1fde3": "Ładowanie wideo",
+  "206e7ded56e57bd0": "Zapisano w Zdjęciach",
+  "c8e72948aaef7156": "Zapisano",
+  "3d7f0127e2fee356": "Zapisywanie…",
+  "d7607321ec3bd1a8": "Zapisz",
   "ea076b9ec2c7dd1b": ["Wideo niedostępne. ", ["detail"]],
   "7695b309fcb3dad0": "Wideo niedostępne",
   "144142ac0ee6dd52": ["Odtwórz ", ["name"]],
@@ -8754,6 +8758,7 @@
   "629d11d746318d75": "Już aktualne",
   "2376abb5040f2fe6": ["Pobrano najnowsze na ", ["branch"]],
   "9ca21d8f7622f31a": "Załączniki nie są gotowe",
+  "42e35a6d1296e101": "Za dużo załączników",
   "e8e508394f9ae7ab": "Poczekaj, aż wysyłki się zakończą, albo ponów nieudane wysyłki.",
   "477da4673de3dc5d": "Za dużo elementów kontekstu",
   "b8e9427dcf37abec": "Usuń część kontekstu ze szkicu i spróbuj ponownie.",
@@ -8797,7 +8802,6 @@
   "023ea5007bca3f66": "Przed zapisaniem poczekaj na zakończenie zmian w wersji roboczej.",
   "452f59906fb9d03b": "Dodaj wiadomość",
   "bbc3826324ee9807": "Wiadomość w kolejce nie może zostać pusta.",
-  "42e35a6d1296e101": "Za dużo załączników",
   "f080d6e3b4b5fd44": ["Usuń załączniki, aż będzie ich co najwyżej ", ["max"], "."],
   "84c79b5ed7054100": "Wiadomość w kolejce nie została zaktualizowana",
   "d73ffe0a484114e2": [
@@ -8904,7 +8908,6 @@
   "ee904ce2d9eb12e8": "Nie udało się wczytać tego obrazu.",
   "0b069aa27d11360d": "Spróbuj ponownie",
   "9e3bae01069d2c82": "Zapisz w Zdjęciach",
-  "206e7ded56e57bd0": "Zapisano w Zdjęciach",
   "2d73953823ca7484": [["position"], " z ", ["total"]],
   "29da24ca262f08fb": "Podgląd",
   "0a58171324dc365f": "Nie udało się otworzyć podglądu",
@@ -9501,12 +9504,7 @@
   "f26b63f0c80051e0": "Przygotowywanie podglądu…",
   "4999654db9f660b2": "Wróć do dokumentu",
   "5957c075ecbc3906": "Podgląd nie powiódł się",
-  "c93f1b3dfbe58a92": "Za duży, aby przeglądać tutaj",
-  "c1d2d725cc63205d": [
-    "Przeglądanie działa do ",
-    ["size"],
-    ". Zapisz ZIP, aby otworzyć go w innej aplikacji."
-  ],
+  "ff043b6f11a3c75e": "Ten plik jest za duży, aby wyświetlić podgląd.",
   "af8f2a96e9672196": [["error"], " Zapisz ZIP, aby otworzyć go w innej aplikacji."],
   "ea130b171ebcb8cd": "Pobieranie anulowane",
   "bde787813659d239": "ZIP nie został pobrany. Spróbuj ponownie, aby wyświetlić listę jego plików.",
@@ -9526,6 +9524,7 @@
     " na tym połączeniu."
   ],
   "38c6c6f018794713": "Pobieranie ZIP-a, aby można było wyświetlić listę jego plików.",
+  "20bcb51b72f81d18": "Wczytaj mimo to",
   "d54c1e5dcbd19298": "Filtruj pliki w ZIP-ie",
   "1b3dad9b33723237": [
     [
@@ -9638,8 +9637,8 @@
   "55ea72d3bd6f2b84": ["Wymuszone zatrzymanie kończy procesy ", ["name"], " i jego turę."],
   "59e5d2811cc6d5c8": "Wymuś zatrzymanie",
   "88f29e56d5447e8d": "Zatrzymywanie...",
-  "847ec2ad5b53f900": "Pamięć spowalnia agentów",
-  "4da3405f90f44f9a": ["Pamięć spowalnia agentów na ", ["name"]],
+  "a5f1381358ff85c4": "Mało pamięci",
+  "17cd422cc04c96ad": [["name"], " ma mało pamięci"],
   "73c1c19ec2b2398d": "Prawie brak miejsca na dysku",
   "ac73cf5a2fe2e009": ["Na ", ["name"], " prawie brak miejsca na dysku"],
   "d931ea4a823c5243": "Maszyna przeciążona",
@@ -9665,13 +9664,15 @@
       }
     ]
   ],
-  "3525064e6cf55976": [
+  "dbf65348c52b51c2": [
     [
       "count",
       "plural",
       {
-        "one": ["Pamięć spowalnia agentów na ", ["count"], " maszynie"],
-        "other": ["Pamięć spowalnia agentów na ", ["count"], " maszynach"]
+        "few": [["count"], " maszyny mają mało pamięci"],
+        "many": [["count"], " maszyn ma mało pamięci"],
+        "one": [["count"], " maszyna ma mało pamięci"],
+        "other": [["count"], " maszyny mają mało pamięci"]
       }
     ]
   ],
@@ -9844,7 +9845,6 @@
   "bd9638c8c6126488": "Odpowiedz klientowi",
   "133d7c7d7e275e56": "Edytuj tytuł",
   "5409427d66947407": "Edytuj opis",
-  "3d7f0127e2fee356": "Zapisywanie…",
   "3ae8121f7b01bef0": "Tytuł zgłoszenia",
   "5339ba60011cc1f8": "Opis zgłoszenia",
   "a08dc15d5a75f0af": "Tytuł",
@@ -11827,6 +11827,7 @@
   "6982ffd9055d1cfb": ["Przejrzyj zmianę w ", ["server"]],
   "dd69de5086eb59eb": ["Zaufaj ", ["server"]],
   "56823ab3c486d355": ["Cofnij zaufanie do ", ["server"]],
+  "e65970975555d2f4": "Nie udało się odczytać pliku .mcp.json repozytorium",
   "921a3802f5c33865": "Plik .mcp.json repozytorium nie wymienia żadnego, który Onicode może odczytać.",
   "b752d257b98e76e8": "Repozytorium Git",
   "bf3283f05a785a2d": "Folder",
@@ -12067,10 +12068,12 @@
   "b447d6cc43e835b5": "Włączone",
   "30744965b7824336": "Wyłączone",
   "bcd686aaf7e5f5ee": "Zainstalowane przez Twoich agentów",
+  "580361b77736b777": "Onicode kopiuje wtyczki zainstalowane przez Claude Code, Codex, Cursor i Antigravity oraz wyłącza ich własne kopie, aby każdy agent wczytał wtyczkę tylko raz. Grok Build nadal wczytuje własne kopie Cursor. Ich pliki pozostają bez zmian.",
   "c7a733f1cb056742": ["Importuj ", ["name"]],
   "a2f1549af9666a0f": ["Spróbuj ponownie: ", ["name"]],
   "29aa685875f7469e": "Szukaj ponownie",
   "99857a9215e7e0e7": ["Odinstalować ", ["name"], "?"],
+  "1c57b40402c94ab6": "Jej pliki, dane i zapisane ustawienia zostaną tu usunięte. Grok Build nadal wczytuje kopię zainstalowaną przez Cursor.",
   "14750d0d9adc7da7": "Jej pliki, dane i zapisane ustawienia zostaną tu usunięte. Kopia zainstalowana przez dostawcę pozostanie wyłączona, dopóki znowu jej nie zaimportujesz.",
   "1b64074801513b55": "Jej pliki, dane i zapisane ustawienia zostaną usunięte.",
   "07b773573e17e28a": "Odinstaluj",
@@ -12113,12 +12116,17 @@
   "00170ec99e166656": "Zainstaluj",
   "7c16da895b8f6c2a": "Zaktualizuj",
   "06ab196fd8ea86c5": "Co dostaje każdy agent",
+  "ee819c5cb1514dca": "Zostanie usunięte po zapisaniu.",
   "d9df2280899265d0": "Zapisano. Zostaw puste, aby zachować.",
+  "6a4c5919eb120287": "Zachowaj zapisaną wartość",
+  "3ec5fb24a1d31358": "Wyczyść",
   "9bd836962df8fce4": "Zapisano.",
   "4081299c6229e7e8": "Wrażliwe wartości są przechowywane w magazynie sekretów tego środowiska.",
   "cca4965d5969b5ef": "Zapisz ustawienia",
   "fa006f8bb5e1662f": ["Z ", ["provider"], "."],
+  "57d08ec13b7a03de": "Odinstalowano ją tutaj. Grok Build nadal wczytuje jej własną kopię.",
   "83260e6d83150408": "Odinstalowano ją tutaj, więc jej własna kopia pozostaje wyłączona.",
+  "51fae4ceb60ac325": "Zainstalowano inną wtyczkę o tej nazwie. Grok Build nadal wczytuje jej własną kopię.",
   "de3046751ad380d9": "Zainstalowana jest inna wtyczka o tej nazwie, więc jej własna kopia pozostaje wyłączona.",
   "09a8d622e10913e3": "Nie udało się jej odczytać.",
   "aa07a42dcd6d22f0": ["Zaimportowano z ", ["provider"]],
@@ -12145,12 +12153,15 @@
   "cf7eb15265d8a8d3": ["Nie udało się usunąć ", ["skill"], "."],
   "16c4b007eece55ab": ["Nie udało się przełączyć ", ["skill"], "."],
   "69b0c42cbcbb05f0": ["Opcje ", ["skill"]],
+  "0a4ece0fe481382c": ["Inne pliki: ", ["files"]],
   "d8920884153c6c0f": ["Nie udało się zaktualizować ", ["skill"], "."],
   "8a3f73d91ae1fd8b": ["Zaktualizuj ", ["skill"]],
   "20d57da7072f1927": "Nic się nie zmieni, dopóki tego nie zastosujesz.",
   "b0f0be52066c2cda": ["Dodano: ", ["file"]],
   "4d48bfff2d6b53e0": ["Usunięto: ", ["file"]],
   "421c7ec3240b7ae2": ["Zmieniono: ", ["file"]],
+  "284a2d579913a8cd": "Plik binarny",
+  "2a89977f7a765293": "Za duży, by go pokazać",
   "e3e21f8bced5f037": "Zastosuj aktualizację",
   "f5cbb9e4542a8f10": "Nie udało się odczytać tego źródła.",
   "31755886df350b36": "Nie udało się przeszukać skills.sh.",
@@ -12208,6 +12219,7 @@
   "0f93db0c5f2c1e27": "Wczytaj ponownie",
   "a37b2009443dec49": "Agenci otrzymują te instrukcje na początku rozmowy. Instrukcje projektu uzupełniają instrukcje dla wszystkich projektów.",
   "dfed3855773ac92f": "Zapisanie pustego tekstu usuwa te instrukcje.",
+  "91febac179da4bc9": "Te instrukcje zmieniły się w innym miejscu, odkąd zacząłeś edycję. Wczytaj je ponownie, aby je zobaczyć i odrzucić swoje zmiany, albo zachowaj swoje, aby je nadpisać.",
   "6ed1f6ebea9e3f63": "Wyślij wiadomość",
   "8470a9e904d9ecd6": [
     ["returnKey"],
@@ -13549,6 +13561,7 @@
   "22061afc7cad5f74": "Adres strony, którą otworzyła przeglądarka",
   "08ace06c89b1257e": "Dokończ logowanie",
   "8aecbd38f1facf71": "Zatwierdź dostęp w przeglądarce. Następnie otworzy się strona, która może się nie wczytać: skopiuj adres tej strony i wklej go tutaj.",
+  "03f491b712fb39ed": "Nie udało się cofnąć zapisania w pamięci",
   "92f054f38fa2f11d": "Cofnij zapisanie w pamięci",
   "eb2762ced90b31fa": "Cofnięto",
   "f510356291976f4f": "Cofnij",
@@ -13723,6 +13736,7 @@
     ],
     " Tekst kończy się na:"
   ],
+  "4840e3c03b2e5103": "Zatwierdzenie tego wymaga uprawnień do zarządzania dostawcami, których to połączenie nie ma.",
   "3554fbab5a8480ce": "Wymagane zatwierdzenie",
   "a5060e6a344b5097": "Proces dostawcy dla tego żądania nie jest już dostępny. Przerwij lub uruchom ponownie, aby kontynuować.",
   "72eea7fa7943b0d7": "To połączenie nie może odpowiadać na zatwierdzenia.",
@@ -14040,7 +14054,6 @@
   "00a81a460be9ba18": ["Otwórz zatwierdzenie od ", ["title"]],
   "dbfac68a98ec122a": ["Otwórz pytanie od ", ["title"]],
   "3f4ff0cbfbaa6f2b": "Wznów cel",
-  "3ec5fb24a1d31358": "Wyczyść",
   "38333eaa6421616f": "Wyczyść cel",
   "b502327429c3d723": "Feedback zatwierdzenia",
   "95954cda3130bded": "Wyślij feedback zatwierdzenia bez załączników ani dodanego kontekstu.",
@@ -14210,10 +14223,10 @@
   "195408eb265c7db4": "Zamknij pliki",
   "5f0a36b3db7db055": "Otwórz pliki",
   "e24e37b097fc521a": ["Otwórz w ", ["editor"]],
-  "d2332b6459392f0d": [
+  "0470729a34dd357e": [
     "Zajmuje ",
     ["usage"],
-    ", gdy pamięć spowalnia agentów. Zatrzymanie go pomoże pozostałym."
+    ", gdy tej maszynie brakuje pamięci. Zatrzymanie go pomoże pozostałym."
   ],
   "1b5ae1eb8c0df5a5": [
     "Zajmuje ",
@@ -15823,18 +15836,5 @@
   "729aee320c60dae6": "Ukryj wszystko",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Wywołania narzędzi na czacie",
-  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne.",
-  "ee819c5cb1514dca": "Zostanie usunięte po zapisaniu.",
-  "6a4c5919eb120287": "Zachowaj zapisaną wartość",
-  "03f491b712fb39ed": "Nie udało się cofnąć zapisania w pamięci",
-  "1c57b40402c94ab6": "Jej pliki, dane i zapisane ustawienia zostaną tu usunięte. Grok Build nadal wczytuje kopię zainstalowaną przez Cursor.",
-  "580361b77736b777": "Onicode kopiuje wtyczki zainstalowane przez Claude Code, Codex, Cursor i Antigravity oraz wyłącza ich własne kopie, aby każdy agent wczytał wtyczkę tylko raz. Grok Build nadal wczytuje własne kopie Cursor. Ich pliki pozostają bez zmian.",
-  "57d08ec13b7a03de": "Odinstalowano ją tutaj. Grok Build nadal wczytuje jej własną kopię.",
-  "51fae4ceb60ac325": "Zainstalowano inną wtyczkę o tej nazwie. Grok Build nadal wczytuje jej własną kopię.",
-  "0a4ece0fe481382c": ["Inne pliki: ", ["files"]],
-  "284a2d579913a8cd": "Plik binarny",
-  "2a89977f7a765293": "Za duży, by go pokazać",
-  "e65970975555d2f4": "Nie udało się odczytać pliku .mcp.json repozytorium",
-  "91febac179da4bc9": "Te instrukcje zmieniły się w innym miejscu, odkąd zacząłeś edycję. Wczytaj je ponownie, aby je zobaczyć i odrzucić swoje zmiany, albo zachowaj swoje, aby je nadpisać.",
-  "4840e3c03b2e5103": "Zatwierdzenie tego wymaga uprawnień do zarządzania dostawcami, których to połączenie nie ma."
+  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne."
 }

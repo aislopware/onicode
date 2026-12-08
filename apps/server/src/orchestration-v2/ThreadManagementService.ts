@@ -1441,6 +1441,7 @@ const make = Effect.gen(function* () {
     "orchestrationV2.threadManagement.settleAfterRun",
   )(function* (input) {
     const requestedAt = yield* DateTime.now;
+    const requestedSequence = yield* orchestrator.getThreadEventSequence(input.threadId);
     const { run } = yield* waitForThread({ ...input, timeoutMs: SETTLE_AFTER_RUN_WAIT_MS });
     if (run?.status !== "completed") return;
     // A message steered into this run supersedes the request when read after it, or when never
@@ -1464,6 +1465,24 @@ const make = Effect.gen(function* () {
     const trySettle = Effect.gen(function* () {
       const sequence = yield* orchestrator.getThreadEventSequence(input.threadId);
       const records = yield* getProjectThreadRecords(input, ["runs"]);
+      // An explicit unsettle after the request cancels it, even on an active thread. A new run's
+      // dispatch also emits thread.unsettled, but clears the override instead of pinning it active.
+      const unsettled = yield* orchestrator
+        .streamStoredEventsFrom({
+          threadId: input.threadId,
+          afterSequence: requestedSequence,
+          throughSequence: sequence,
+          eventType: "thread.unsettled",
+        })
+        .pipe(
+          Stream.filter(
+            (stored) =>
+              stored.event.type === "thread.unsettled" &&
+              stored.event.payload.settledOverride === "active",
+          ),
+          Stream.runHead,
+        );
+      if (Option.isSome(unsettled)) return true;
       // Settling ends every watch; one the agent started after asking to settle must outlive it.
       if (
         threadPullRequestsOf(records.thread).some(
@@ -1694,14 +1713,14 @@ const make = Effect.gen(function* () {
       const { killed, retired } = yield* Effect.gen(function* () {
         // Under the thread lock no new run can be created between the check and the kill. The
         // settlement below dispatches, which takes that lock itself, so it runs after release.
-        const { records, target, killed, retired } = yield* threadDispatch.withLock(
+        const { providerTurn, target, killed, retired } = yield* threadDispatch.withLock(
           input.threadId,
           Effect.gen(function* () {
-            const records = yield* orchestrator.getThreadRecords(input.threadId, [
-              "runs",
-              "providerThreads",
-              "providerTurns",
-            ]);
+            const records = yield* orchestrator.getThreadRecords(
+              input.threadId,
+              ["runs", "providerThreads"],
+              { stopRunIds: [] },
+            );
             // The run Force stop acts on: the active one, else the last that ran, as Stop picks it.
             // Messages that never ran neither count as targets nor supersede the request.
             const target = latestActiveRun(records) ?? latestExecutedRun(records.runs) ?? undefined;
@@ -1711,6 +1730,14 @@ const make = Effect.gen(function* () {
                 reason: "superseded",
               });
             }
+            const providerTurn =
+              target === undefined
+                ? undefined
+                : (yield* orchestrator.getThreadRecords(input.threadId, ["providerTurns"], {
+                    providerTurnAttemptId: target.activeAttemptId,
+                  })).providerTurns.findLast(
+                    (turn) => !isActiveRun(target) || turn.status === "running",
+                  );
             // Shared scopes are not tracked per thread, so this only kills the thread's own agent.
             const killed = yield* agentScope.kill(input.threadId);
             // Retired before the settlement can promote a follow-up, so that one starts on a new
@@ -1724,17 +1751,13 @@ const make = Effect.gen(function* () {
               detail: FORCE_STOP_REASON,
               after: Deferred.await(settled),
             });
-            return { records, target, killed, retired };
+            return { providerTurn, target, killed, retired };
           }),
         );
         // A run that already ended may still hold background work; settling is a no-op otherwise.
         const run = target;
         if (run !== undefined) {
           const active = isActiveRun(run);
-          const providerTurn = records.providerTurns.findLast(
-            (turn) =>
-              turn.runAttemptId === run.activeAttemptId && (!active || turn.status === "running"),
-          );
           const commandId = CommandId.make(
             `server:force-stop:${run.id}:${yield* Clock.currentTimeMillis}`,
           );
@@ -1747,6 +1770,7 @@ const make = Effect.gen(function* () {
                   threadId: input.threadId,
                   runId: run.id,
                   reason: FORCE_STOP_REASON,
+                  allowAlreadySettled: true,
                 })
               : orchestrator.dispatch({
                   type: "thread.background-work.settle",

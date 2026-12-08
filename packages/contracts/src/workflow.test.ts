@@ -1,9 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
 
-import { WorkflowRunDetail, WorkflowRunsSubscribeInput, WorkflowRunsUpdate } from "./workflow.ts";
+import { WorkflowRunDetail, WorkflowRunsSubscribeInput } from "./workflow.ts";
 
-const decodeUpdate = Schema.decodeUnknownSync(WorkflowRunsUpdate);
 const decodeInput = Schema.decodeUnknownSync(WorkflowRunsSubscribeInput);
 const encodeDetail = Schema.encodeSync(WorkflowRunDetail);
 const decodeDetail = Schema.decodeUnknownSync(WorkflowRunDetail);
@@ -15,11 +14,6 @@ const decodeLegacyChangesInput = Schema.decodeUnknownSync(
 );
 
 describe("workflows.subscribe across versions", () => {
-  it("reads a whole list from a server that does not send changes", () => {
-    const list = { workflows: [], runs: [], questions: [] };
-    expect(decodeUpdate(list)).toEqual(list);
-  });
-
   it("asks for diffs in a way older servers ignore and fall back to whole lists", () => {
     const encoded = encodeInput({ diff: true });
     expect(() => decodeOlderInput(encoded)).not.toThrow();

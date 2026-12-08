@@ -74,7 +74,10 @@ get branch and diff controls.
 In the desktop app, press `Cmd+Enter` on macOS or `Ctrl+Enter`
 on Windows and Linux to start a new thread and immediately open another draft. The
 next draft keeps the workspace mode and base branch you selected. With **New
-worktree**, each background submission creates its own worktree.
+worktree**, each background submission creates its own worktree. Press the same
+shortcut in an existing idle thread to send and open the next thread in the list
+(or open a new thread after the last one; add `Shift` if your send shortcut
+already requires `Cmd/Ctrl+Enter`).
 
 To send the same prompt to several models on desktop, **Shift-click** models
 in a new thread's model picker to add or remove them. A regular click returns to a

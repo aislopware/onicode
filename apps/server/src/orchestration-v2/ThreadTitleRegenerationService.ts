@@ -39,7 +39,6 @@ import * as ThreadManagementService from "./ThreadManagementService.ts";
 import { boundedRedactedText } from "@onicode/provider-core/server/failure";
 import { formatThreadTitleContext } from "@onicode/provider-core/server/threadTitleContext";
 import { NEW_THREAD_TITLE } from "@onicode/shared/threadTitles";
-export { formatThreadTitleContext } from "@onicode/provider-core/server/threadTitleContext";
 
 // A queued message that had not started by the fork never joined its conversation, whether it
 // was cancelled, rewound or is still held.

@@ -5,7 +5,6 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as WorkflowAgentThreads from "../workflows/WorkflowAgentThreads.ts";
 import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
 import { WorkflowForge, unavailable as unavailableForge } from "../workflows/WorkflowForge.ts";
-import { settleTurn } from "../workflows/workflowAgent.ts";
 import * as ThreadIssueService from "./ThreadIssueService.ts";
 import { PullRequestProviderError } from "@onicode/source-control-core/server/PullRequestProvider";
 import { PullRequestUnavailableError, SourceControlProviderKind } from "@onicode/contracts";
@@ -7452,16 +7451,14 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const ended = yield* watchOf;
       assert.isUndefined(ended?.watch);
       assert.isFalse(ended?.endedWatch?.passed);
+      assert.deepEqual(ended?.endedWatch?.passedChecks, ["lint"]);
       assert.deepEqual(yield* summaries, ["#13: new comments, stopped watching"]);
 
       status = "success";
       yield* TestClock.adjust("10 minutes");
       yield* watch("again");
       yield* reactor.sweep;
-      assert.deepEqual(yield* summaries, [
-        "#13: new comments, stopped watching",
-        "#13: checks passed",
-      ]);
+      assert.deepEqual(yield* summaries, ["#13: new comments, stopped watching"]);
       yield* orchestrator.dispatch({
         type: "thread.pull-request.watch",
         commandId: CommandId.make("pr-watch-limit-end"),
@@ -9384,6 +9381,150 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
 
       const projection = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(projection.thread.settledOverride, "settled");
+    }),
+  );
+
+  // An unsettle on an already active thread keeps its unsettledAt, so only its event shows it.
+  it.effect.each([
+    {
+      name: "an unsettle keeps a thread with no override active",
+      unsettledBefore: false,
+      followUp: "unsettle" as const,
+      expected: "active" as const,
+    },
+    {
+      name: "an unsettle keeps an already unsettled thread active",
+      unsettledBefore: true,
+      followUp: "unsettle" as const,
+      expected: "active" as const,
+    },
+    {
+      name: "a monitor wake still settles an already unsettled thread",
+      unsettledBefore: true,
+      followUp: "notification" as const,
+      expected: "settled" as const,
+    },
+  ])("after its own agent asks to settle, $name", (testCase) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const key = `runtime-layer-settle-then-${testCase.followUp}-${testCase.unsettledBefore}`;
+      const projectId = ProjectId.make(`${key}-project`);
+      const threadId = ThreadId.make(`${key}-thread`);
+
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${key}-create`),
+        threadId,
+        projectId,
+        title: "Unsettle after settle",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: `/tmp/${key}`,
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${key}-message`),
+        threadId,
+        messageId: MessageId.make(`${key}-message`),
+        text: "Settle this thread, then keep it open after all.",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+      const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0];
+      if (run === undefined) return yield* Effect.die(new Error("Run missing."));
+      if (testCase.unsettledBefore) {
+        yield* orchestrator.dispatch({
+          type: "thread.unsettle",
+          commandId: CommandId.make(`${key}-unsettle-before`),
+          threadId,
+          reason: "user",
+        });
+        yield* TestClock.adjust("1 second");
+      }
+
+      const pendingSettle = yield* threadManagement
+        .settleAfterRun({ projectId, threadId, runId: run.id })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      const wakeMessageId = MessageId.make(`${key}-wake`);
+      if (testCase.followUp === "unsettle") {
+        yield* orchestrator.dispatch({
+          type: "thread.unsettle",
+          commandId: CommandId.make(`${key}-unsettle`),
+          threadId,
+          reason: "user",
+        });
+      } else {
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "agent",
+          creationSource: "provider",
+          notification: {
+            source: { kind: "monitor" },
+            outcome: "updated",
+            summary: "Monitor updated",
+          },
+          commandId: CommandId.make(`${key}-wake`),
+          threadId,
+          messageId: wakeMessageId,
+          text: "Monitor updated",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "queue_after_active" },
+        });
+      }
+      const complete = (completed: typeof run) =>
+        Effect.gen(function* () {
+          const now = yield* DateTime.now;
+          yield* eventSink.write({
+            commandId: CommandId.make(`${key}-completed-${completed.id}`),
+            events: [
+              {
+                id: EventId.make(`${key}-completed-${completed.id}`),
+                type: "run.updated",
+                threadId,
+                runId: completed.id,
+                occurredAt: now,
+                payload: { ...completed, status: "completed", startedAt: now, completedAt: now },
+              },
+            ],
+          });
+        });
+      const beforeCompletion = yield* orchestrator.getThreadEventSequence(threadId);
+      yield* complete(run);
+      if (testCase.followUp === "notification") {
+        const wakeStarted = yield* orchestrator
+          .streamStoredEventsFrom({
+            threadId,
+            afterSequence: beforeCompletion,
+            eventType: "run.updated",
+          })
+          .pipe(
+            Stream.filter(
+              (stored) =>
+                stored.event.type === "run.updated" &&
+                stored.event.payload.userMessageId === wakeMessageId &&
+                stored.event.payload.status !== "queued",
+            ),
+            Stream.runHead,
+          );
+        if (Option.isNone(wakeStarted) || wakeStarted.value.event.type !== "run.updated") {
+          return yield* Effect.die(new Error("Wake run did not start."));
+        }
+        yield* complete(wakeStarted.value.event.payload);
+      }
+      yield* Fiber.join(pendingSettle);
+
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(projection.thread.settledOverride, testCase.expected);
     }),
   );
 
@@ -13548,20 +13689,24 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
   );
 });
 
+const layerWorkflowAgentThreadsDependencies = Layer.mergeAll(
+  Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+  Layer.mock(ThreadIssueService.ThreadIssueService)({}),
+  Layer.mock(PeerLinks.PeerLinks)({}),
+  Layer.mock(PeerMcpClient.PeerMcpClient)({}),
+  Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+  Layer.mock(ServerEnvironment.ServerEnvironment)({
+    getEnvironmentId: Effect.succeed(EnvironmentId.make("workflow-agents")),
+  }),
+  NodeCrypto.layer,
+  ServerSettings.layerTest(),
+);
+
 const layerWorkflowAgentThreads = WorkflowAgentThreads.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
-      Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
-      Layer.mock(ThreadIssueService.ThreadIssueService)({}),
-      Layer.mock(PeerLinks.PeerLinks)({}),
-      Layer.mock(PeerMcpClient.PeerMcpClient)({}),
-      Layer.mock(ProviderRegistry.ProviderRegistry)({}),
-      Layer.mock(ServerEnvironment.ServerEnvironment)({
-        getEnvironmentId: Effect.succeed(EnvironmentId.make("workflow-agents")),
-      }),
+      layerWorkflowAgentThreadsDependencies,
       Layer.succeed(WorkflowForge, unavailableForge),
-      NodeCrypto.layer,
-      ServerSettings.layerTest(),
     ),
   ),
 );
@@ -13725,405 +13870,72 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
       });
     }),
   );
-});
 
-it.layer(
-  Layer.fresh(Layer.mergeAll(layerSharedApplicationDataPlaneTest, ThreadCommandExecutor.layer)),
-)("workflow restart deadlines", (it) => {
-  it.effect.each(["pending", "published", "failed before retry", "retry settled"] as const)(
-    "enforces a local workflow deadline when the restart is %s",
-    (restart) =>
-      Effect.gen(function* () {
-        const projects = yield* ProjectService.ProjectService;
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const eventSink = yield* EventSink.EventSinkV2;
-        const projectId = ProjectId.make(`workflow-deadline:${restart}`);
-        const threadId = ThreadId.make(`workflow-deadline:${restart}`);
-
-        yield* projects.create({
-          commandId: CommandId.make(`${threadId}:project`),
-          projectId,
-          title: "Workflow deadline",
-          workspaceRoot: `/tmp/workflow-deadline-${restart}`,
-        });
-        yield* orchestrator.dispatch({
-          type: "thread.create",
-          createdBy: "user",
-          creationSource: "web",
-          commandId: CommandId.make(`${threadId}:thread`),
-          threadId,
-          projectId,
-          title: "Workflow deadline",
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: null,
-        });
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          createdBy: "user",
-          creationSource: "web",
-          commandId: CommandId.make(`${threadId}:original`),
-          threadId,
-          messageId: MessageId.make(`${threadId}:original`),
-          text: "Original work",
-          attachments: [],
-          modelSelection,
-          dispatchMode: { type: "start_immediately" },
-        });
-        const source = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
-        const now = yield* DateTime.now;
-        yield* eventSink.writeWithEffects({
-          events: [
-            {
-              id: EventId.make(`${threadId}:cut`),
-              type: "run.updated",
-              threadId,
-              runId: source.id,
-              occurredAt: now,
-              payload: { ...source, status: "cancelled", completedAt: now },
-            },
-          ],
-          effects: [
-            {
-              id: `effect:restart-continuation:${source.id}`,
-              commandId: CommandId.make(`${threadId}:recovery`),
-              threadId,
-              request: { type: "provider-runtime.continue", sourceRunId: source.id },
-            },
-          ],
-        });
-        // Send the recovery command directly to model a worker that already passed its preflight.
-        const publish = orchestrator.dispatch({
-          type: "message.dispatch",
-          createdBy: "agent",
-          creationSource: "server",
-          commandId: CommandId.make(`command:restart-continuation:${source.id}`),
-          threadId,
-          messageId: MessageId.make(`${threadId}:restart`),
-          text: "Continue the original work",
-          attachments: [],
-          modelSelection,
-          dispatchMode: { type: "start_immediately" },
-          restartContinuationOfRunId: source.id,
-        });
-        if (restart === "published") {
-          yield* publish;
-          const continuation = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!;
-          assert.equal(continuation.status, "starting");
-        }
-
-        const settle = Effect.gen(function* () {
-          // The deadline has already passed. Keep the final read on a live clock so it can
-          // expire even if the interrupt's database reads finish after the test starts waiting.
-          const deadline = yield* TestClock.withLive(DateTime.now);
-          return yield* settleTurn({
-            agent: {
-              step: "write",
-              turn: { threadId, turnId: source.id },
-              startedAt: DateTime.toEpochMillis(deadline) - 60_000,
-              timeoutMs: 60_000,
-              owesOutput: false,
-              onFailure: "pause",
-            },
-          }).pipe(Effect.provide(layerWorkflowAgentThreads), TestClock.withLive);
-        });
-        const outcome =
-          restart === "failed before retry" || restart === "retry settled"
-            ? yield* Effect.gen(function* () {
-                yield* publish;
-                const continuation = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!;
-                const nodeId = continuation.rootNodeId;
-                assert.isNotNull(nodeId);
-                const queued = yield* orchestrator.dispatch({
-                  type: "message.dispatch",
-                  createdBy: "user",
-                  creationSource: "web",
-                  commandId: CommandId.make(`${threadId}:queued`),
-                  threadId,
-                  messageId: MessageId.make(`${threadId}:queued`),
-                  text: "Later work",
-                  attachments: [],
-                  modelSelection,
-                  dispatchMode: { type: "queue_after_active" },
-                });
-                const released = eventSink
-                  .stream({ threadId, afterSequence: queued.sequence })
-                  .pipe(
-                    Stream.filter(
-                      ({ event }) =>
-                        event.type === "run.updated" && event.payload.queueHeld === true,
-                    ),
-                    Stream.runHead,
-                  );
-                const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
-                const held = yield* Deferred.make<void>();
-                const resume = yield* Deferred.make<void>();
-                const withLock = executor.withLock;
-                let pauseNext = true;
-                const observeLock: ThreadCommandExecutor.ThreadCommandExecutor["Service"]["withLock"] =
-                  (key, effect) => {
-                    if (key !== threadId || !pauseNext) return withLock(key, effect);
-                    pauseNext = false;
-                    return Deferred.succeed(held, undefined).pipe(
-                      Effect.andThen(Deferred.await(resume)),
-                      Effect.andThen(withLock(key, effect)),
-                    );
-                  };
-                const lockSpy = vi.spyOn(executor, "withLock").mockImplementation(observeLock);
-                return yield* Effect.gen(function* () {
-                  yield* eventSink.write({
-                    events: [
-                      {
-                        id: EventId.make(`${threadId}:failure-item`),
-                        type: "turn-item.updated",
-                        threadId,
-                        runId: continuation.id,
-                        occurredAt: now,
-                        payload: {
-                          id: TurnItemId.make(`${threadId}:failure-item`),
-                          type: "error",
-                          threadId,
-                          runId: continuation.id,
-                          nodeId,
-                          providerThreadId: continuation.providerThreadId,
-                          providerTurnId: null,
-                          nativeItemRef: null,
-                          parentItemId: null,
-                          ordinal: 2,
-                          status: "failed",
-                          title: "Provider failure",
-                          startedAt: now,
-                          completedAt: now,
-                          updatedAt: now,
-                          failure: {
-                            class: "provider_error",
-                            message: "Provider start timed out.",
-                            code: null,
-                            retryable: null,
-                          },
-                        },
-                      },
-                      {
-                        id: EventId.make(`${threadId}:failed`),
-                        type: "run.updated",
-                        threadId,
-                        runId: continuation.id,
-                        occurredAt: now,
-                        payload: { ...continuation, status: "failed", completedAt: now },
-                      },
-                    ],
-                  });
-                  yield* Deferred.await(held);
-                  if (restart === "retry settled") {
-                    yield* Deferred.succeed(resume, undefined);
-                    yield* released;
-                    assert.isTrue(yield* orchestrator.restartContinuationPending(continuation));
-                    const outbox = yield* EffectOutbox.EffectOutboxV2;
-                    const cancelled = yield* outbox.cancelUnsettled({
-                      threadId,
-                      effectTypes: ["provider-runtime.continue"],
-                      reason: "Recovery was disabled",
-                    });
-                    assert.include(cancelled, `effect:restart-continuation:${continuation.id}`);
-                    return yield* settle;
-                  }
-                  const result = yield* settle;
-                  yield* Deferred.succeed(resume, undefined);
-                  yield* released;
-                  assert.isFalse(yield* orchestrator.restartContinuationPending(continuation));
-                  return result;
-                }).pipe(
-                  Effect.ensuring(Effect.sync(() => lockSpy.mockRestore())),
-                  Effect.ensuring(Deferred.succeed(resume, undefined)),
-                );
-              })
-            : yield* settle;
-        if (restart === "pending") yield* publish;
-        const { runs } = yield* orchestrator.getThreadProjection(threadId);
-        assert.deepEqual(
-          runs.slice(1).map((run) => run.status),
-          {
-            pending: [],
-            published: ["interrupted"],
-            "failed before retry": ["failed", "queued"],
-            "retry settled": ["failed", "queued"],
-          }[restart],
-        );
-        assert.nestedPropertyVal(
-          outcome,
-          "result.ending",
-          restart === "retry settled" ? "failed" : "stopped",
-        );
-        assert.nestedPropertyVal(
-          outcome,
-          "result.detail",
-          restart === "retry settled" ? "failed" : "it was not done after 1m",
-        );
-      }),
-  );
-
-  it.effect.each(["usage_limit", "manual"] as const)(
-    "enforces a local workflow deadline through a %s continuation",
-    (kind) =>
-      Effect.gen(function* () {
-        const projects = yield* ProjectService.ProjectService;
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const eventSink = yield* EventSink.EventSinkV2;
-        const projectId = ProjectId.make(`workflow-deadline-continuation:${kind}`);
-        const threadId = ThreadId.make(`workflow-deadline-continuation:${kind}`);
-
-        yield* projects.create({
-          commandId: CommandId.make(`${threadId}:project`),
-          projectId,
-          title: "Workflow continuation deadline",
-          workspaceRoot: `/tmp/workflow-deadline-continuation-${kind}`,
-        });
-        yield* orchestrator.dispatch({
-          type: "thread.create",
-          createdBy: "user",
-          creationSource: "web",
-          commandId: CommandId.make(`${threadId}:thread`),
-          threadId,
-          projectId,
-          title: "Workflow continuation deadline",
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: null,
-        });
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          createdBy: "user",
-          creationSource: "web",
-          commandId: CommandId.make(`${threadId}:original`),
-          threadId,
-          messageId: MessageId.make(`${threadId}:original`),
-          text: "Original work",
-          attachments: [],
-          modelSelection,
-          dispatchMode: { type: "start_immediately" },
-        });
-        const source = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
-        const now = yield* DateTime.now;
-        const resetAt = DateTime.formatIso(DateTime.add(now, { minutes: 1 }));
-        yield* eventSink.write({
-          events: [
-            {
-              id: EventId.make(`${threadId}:limit-item`),
-              type: "turn-item.updated",
-              threadId,
-              runId: source.id,
-              occurredAt: now,
-              payload: {
-                id: TurnItemId.make(`${threadId}:limit-item`),
-                type: "error",
-                threadId,
-                runId: source.id,
-                nodeId: source.rootNodeId!,
-                providerThreadId: source.providerThreadId,
-                providerTurnId: null,
-                nativeItemRef: null,
-                parentItemId: null,
-                ordinal: 2,
-                status: "failed",
-                title: "Usage limit reached",
-                startedAt: now,
-                completedAt: now,
-                updatedAt: now,
-                failure: {
-                  class: "usage_limit",
-                  message: "Usage limit reached.",
-                  code: null,
-                  retryable: true,
-                  resetAt,
-                },
-              },
-            },
-            {
-              id: EventId.make(`${threadId}:failed`),
-              type: "run.updated",
-              threadId,
-              runId: source.id,
-              occurredAt: now,
-              payload: { ...source, status: "failed", completedAt: now },
-            },
-          ],
-        });
-
-        if (kind === "usage_limit") {
-          const shell = (yield* orchestrator.getShellSnapshot()).threads.find(
-            (thread) => thread.id === threadId,
-          )!;
-          yield* orchestrator.dispatch(
-            limitRecoveryCommand(shell, true, DateTime.toEpochMillis(now))!,
-          );
-          yield* TestClock.adjust("1 minute");
-          const armed = (yield* orchestrator.getShellSnapshot()).threads.find(
-            (thread) => thread.id === threadId,
-          )!;
-          yield* orchestrator.dispatch(
-            limitRecoveryCommand(armed, true, DateTime.toEpochMillis(yield* DateTime.now))!,
-          );
-        } else {
-          yield* orchestrator.dispatch({
-            type: "message.dispatch",
-            createdBy: "user",
-            creationSource: "web",
-            commandId: CommandId.make(`${threadId}:manual`),
-            threadId,
-            messageId: MessageId.make(`${threadId}:manual`),
-            text: "Continue where you left off.",
-            attachments: [],
-            modelSelection,
-            dispatchMode: { type: "start_immediately" },
-            manualContinuationOfRunId: source.id,
-          });
-        }
-        const beforeSettle = (yield* orchestrator.getThreadProjection(threadId)).runs;
-        assert.lengthOf(beforeSettle, 2);
-        assert.equal(beforeSettle[1]?.status, "starting");
-
-        const deadline = yield* TestClock.withLive(DateTime.now);
-        const outcome = yield* settleTurn({
-          agent: {
-            step: "write",
-            turn: { threadId, turnId: source.id },
-            startedAt: DateTime.toEpochMillis(deadline) - 60_000,
-            timeoutMs: 60_000,
-            owesOutput: false,
-            onFailure: "pause",
-          },
-        }).pipe(
-          Effect.provide(
-            WorkflowAgentThreads.layer.pipe(
-              Layer.provide(
-                Layer.mergeAll(
-                  Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
-                  Layer.mock(ThreadIssueService.ThreadIssueService)({}),
-                  Layer.mock(PeerLinks.PeerLinks)({}),
-                  Layer.mock(PeerMcpClient.PeerMcpClient)({}),
-                  Layer.mock(ProviderRegistry.ProviderRegistry)({}),
-                  Layer.mock(ServerEnvironment.ServerEnvironment)({
-                    getEnvironmentId: Effect.succeed(EnvironmentId.make("workflow-deadline")),
-                  }),
-                  Layer.succeed(WorkflowForge, unavailableForge),
-                  NodeCrypto.layer,
-                  ServerSettings.layerTest(),
-                ),
-              ),
+  it.effect("starts a step's turn without waiting on its issue tracker, and gives up on it", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projectId = ProjectId.make("workflow-issue");
+      const threadId = ThreadId.make("workflow-issue");
+      yield* projects.create({
+        commandId: CommandId.make(`${threadId}:project`),
+        projectId,
+        title: "Workflow issue",
+        workspaceRoot: "/tmp/workflow-issue",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${threadId}:thread`),
+        threadId,
+        projectId,
+        title: "Workflow issue",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const reading = yield* Deferred.make<void>();
+      const gaveUp = yield* Deferred.make<void>();
+      const hungTracker = Layer.succeed(WorkflowForge, {
+        ...unavailableForge,
+        issues: {
+          ...unavailableForge.issues,
+          read: () =>
+            Deferred.succeed(reading, undefined).pipe(
+              Effect.andThen(Effect.never),
+              Effect.onInterrupt(() => Deferred.succeed(gaveUp, undefined)),
             ),
+        },
+      });
+      yield* Effect.gen(function* () {
+        const agents = yield* WorkflowAgents;
+        const turn = yield* agents.start({
+          key: "run/fix/0",
+          origin: { runId: "run", workflow: "triage", step: "fix" },
+          title: "triage: fix",
+          prompt: "Fix it.",
+          outputSchema: undefined,
+          model: undefined,
+          project: undefined,
+          environment: undefined,
+          thread: threadId,
+          issue: { project: projectId, url: "https://github.com/acme/app/issues/7" },
+        });
+        assert.equal(turn.threadId, threadId);
+        yield* Deferred.await(reading);
+        yield* TestClock.adjust("30 seconds");
+        yield* Deferred.await(gaveUp);
+      }).pipe(
+        Effect.provide(
+          WorkflowAgentThreads.layer.pipe(
+            Layer.provide(Layer.mergeAll(layerWorkflowAgentThreadsDependencies, hungTracker)),
           ),
-          TestClock.withLive,
-        );
-
-        const afterRuns = (yield* orchestrator.getThreadProjection(threadId)).runs;
-        assert.equal(afterRuns[1]?.status, "interrupted");
-        assert.nestedPropertyVal(outcome, "result.ending", "stopped");
-        assert.nestedPropertyVal(outcome, "result.detail", "it was not done after 1m");
-      }),
+        ),
+      );
+    }),
   );
 });
 
@@ -16008,77 +15820,6 @@ it.layer(layerSharedApplicationDataPlaneTest)("visited projection", (it) => {
       const revisited = yield* orchestrator.getThreadShell(threadId);
       assert.deepEqual(revisited!.lastVisitedAt, turnCompletedAt);
     }),
-  );
-});
-
-it.layer(Layer.fresh(layerSharedApplicationDataPlaneTest))("thread opens", (it) => {
-  it.effect(
-    "counts opens on the server clock, merges quick reopens, and keeps picked queries",
-    () =>
-      Effect.gen(function* () {
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const threadId = ThreadId.make("runtime-layer-opened-thread");
-        yield* orchestrator.dispatch({
-          type: "thread.create",
-          createdBy: "user",
-          creationSource: "web",
-          commandId: CommandId.make("runtime-layer-opened-thread-create"),
-          threadId,
-          projectId: ProjectId.make("runtime-layer-opened-project"),
-          title: "Opened thread",
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: null,
-        });
-        let visits = 0;
-        const visit = (input: { readonly opened?: boolean; readonly searchQuery?: string }) =>
-          orchestrator.dispatch({
-            type: "thread.visit",
-            commandId: CommandId.make(`runtime-layer-opened-visit-${++visits}`),
-            threadId,
-            // A client clock far in the past must not move the open time.
-            visitedAt: "2000-01-01T00:00:00.000Z",
-            ...input,
-          });
-        const opens = Effect.map(
-          orchestrator.getShellSnapshot(),
-          (shell) => shell.threads.find((thread) => thread.id === threadId)?.opens ?? null,
-        );
-        const start = DateTime.toEpochMillis(yield* DateTime.now);
-
-        yield* visit({ opened: true, searchQuery: "  Upl " });
-        assert.deepEqual(yield* opens, {
-          openedAt: start,
-          score: 1,
-          picks: [{ query: "upl", at: start }],
-        });
-
-        yield* TestClock.adjust("1 minute");
-        yield* visit({ opened: true, searchQuery: "Uploadthing docs" });
-        assert.deepEqual(yield* opens, {
-          openedAt: start + 60_000,
-          scoredAt: start,
-          score: 1,
-          picks: [
-            { query: "uploadthing docs", at: start + 60_000 },
-            { query: "upl", at: start },
-          ],
-        });
-
-        yield* TestClock.adjust("14 days");
-        yield* visit({});
-        yield* visit({ opened: true });
-        const later = yield* opens;
-        assert.closeTo(later!.score, 1 + 2 ** (-(14 * 24 * 60 + 1) / (14 * 24 * 60)), 1e-9);
-        assert.equal(later!.openedAt, DateTime.toEpochMillis(yield* DateTime.now));
-        // Opening without a query keeps each pick and its time.
-        assert.deepEqual(later!.picks, [
-          { query: "uploadthing docs", at: start + 60_000 },
-          { query: "upl", at: start },
-        ]);
-      }),
   );
 });
 

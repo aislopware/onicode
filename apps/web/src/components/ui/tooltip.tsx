@@ -33,6 +33,8 @@ function TooltipProvider({
   return <TooltipPrimitive.Provider delay={delay} timeout={timeout} {...props} />;
 }
 
+export type TooltipVariant = "default" | "glass" | "code" | "path";
+
 type TooltipActionsRef = RefObject<TooltipPrimitive.Root.Actions | null>;
 
 // The compiler freezes context values; update hovered tooltips through calls instead of shared ref writes.
@@ -151,6 +153,18 @@ function TooltipPositioner({
   );
 }
 
+function TooltipPath({ children }: { children: string }) {
+  return (
+    <span dir="ltr" className="whitespace-pre-wrap">
+      {Array.from(children.matchAll(/[^\\/]*[\\/]+|[^\\/]+/gu), (segment) => (
+        <span key={segment.index} className="inline-block max-w-full align-top">
+          {segment[0]}
+        </span>
+      ))}
+    </span>
+  );
+}
+
 function TooltipPopup({
   className,
   align = "center",
@@ -169,7 +183,7 @@ function TooltipPopup({
   collisionAvoidance?: TooltipPrimitive.Positioner.Props["collisionAvoidance"];
   side?: TooltipPrimitive.Positioner.Props["side"];
   sideOffset?: TooltipPrimitive.Positioner.Props["sideOffset"];
-  variant?: "default" | "glass" | "code";
+  variant?: TooltipVariant;
   anchor?: TooltipPrimitive.Positioner.Props["anchor"];
   /** The key combination for the action, shown as a key chip after the label. */
   shortcut?: string | null | undefined;
@@ -194,9 +208,12 @@ function TooltipPopup({
             variant === "glass"
               ? "dropdown-glass shadow-popup dark:shadow-popup-dark"
               : "border border-border-2 bg-popover shadow-popup dark:shadow-popup-dark",
-            variant === "code"
-              ? "max-w-120 wrap-anywhere text-left font-mono text-2xs leading-relaxed"
+            variant === "code" || variant === "path"
+              ? "wrap-anywhere text-left font-mono text-2xs leading-relaxed"
               : "max-w-80 wrap-anywhere whitespace-normal text-balance leading-snug",
+            variant === "code" && "max-w-120",
+            variant === "path" &&
+              "max-w-[min(30rem,var(--available-width))] data-open:pointer-events-auto",
             description !== undefined && "max-w-64",
             className,
           )}
@@ -210,11 +227,19 @@ function TooltipPopup({
               description !== undefined && "py-1.5 text-left",
             )}
           >
-            {shortcut || description !== undefined ? (
-              <span className="min-w-0">{children}</span>
-            ) : (
-              children
-            )}
+            {(() => {
+              const content =
+                variant === "path" && typeof children === "string" ? (
+                  <TooltipPath>{children}</TooltipPath>
+                ) : (
+                  children
+                );
+              return shortcut || description !== undefined ? (
+                <span className="min-w-0">{content}</span>
+              ) : (
+                content
+              );
+            })()}
             {shortcut ? <Kbd className="-me-1 h-4 min-w-4 shrink-0">{shortcut}</Kbd> : null}
             {description !== undefined ? (
               <TooltipDescription>{description}</TooltipDescription>
@@ -284,6 +309,7 @@ export {
   TooltipTrigger,
   TooltipPopup,
   TooltipDescription,
+  TooltipPath,
   TooltipRow,
   TooltipScrollDismissArea,
   useTooltipHoldPositionOnExit,

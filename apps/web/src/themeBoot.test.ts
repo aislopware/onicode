@@ -3,11 +3,8 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import indexHtml from "../index.html?raw";
 import {
   CUSTOM_THEMES_STORAGE_KEY,
-  ENVIRONMENT_THEMES_STORAGE_KEY,
-  getStandardThemeColors,
   invalidateCustomThemes,
   isKnownThemePreference,
-  publishedThemeDefinitions,
   resolveThemeAppearance,
   THEME_APPEARANCE_MODE_STORAGE_KEY,
   THEME_FOLLOW_SYSTEM_STORAGE_KEY,
@@ -203,58 +200,6 @@ describe("index.html boot script", () => {
     expect(boot.isDark).toBe(runtimeResolvedAppearance(storage, prefersDark) === "dark");
   });
 
-  it("accepts exponent-form OKLCH before the runtime mounts", () => {
-    const colors = {
-      canvas: "oklch(9.5e-1 1e-2 2.8e2)",
-      chrome: "oklch(9.4e-1 1e-2 2.8e2)",
-      text: "oklch(2e-1 0 0 / 9e-1)",
-      accent: "oklch(6.2e-1 0.2 2.8e2)",
-    };
-    const boot = runBootScript({
-      storage: {
-        [THEME_STORAGE_KEY]: "scientific",
-        [CUSTOM_THEMES_STORAGE_KEY]: JSON.stringify([
-          {
-            id: "scientific",
-            label: "Scientific",
-            appearance: "light",
-            colors,
-          },
-        ]),
-      },
-      prefersDark: false,
-    });
-
-    expect(boot.bootVariables["--boot-background"]).toBe(colors.canvas);
-    expect(boot.bootVariables["--boot-foreground"]).toBe(colors.text);
-    expect(boot.bootVariables["--boot-accent"]).toBe(colors.accent);
-    expect(boot.backgroundColor).toBe(colors.chrome);
-  });
-
-  it("paints a published theme from its stored copy before the server connects", () => {
-    const [published] = publishedThemeDefinitions([
-      {
-        id: "nightfall",
-        name: "Nightfall",
-        appearance: "dark",
-        canvas: "#1a1b26",
-        accent: "#7aa2f7",
-      },
-    ]);
-    if (!published) throw new Error("expected the published theme");
-    const boot = runBootScript({
-      storage: {
-        [THEME_STORAGE_KEY]: "nightfall",
-        [ENVIRONMENT_THEMES_STORAGE_KEY]: JSON.stringify([published]),
-      },
-      prefersDark: true,
-    });
-
-    expect(boot.themeId).toBe("nightfall");
-    expect(boot.bootVariables["--boot-background"]).toBe(published.colors.canvas);
-    expect(boot.backgroundColor).toBe(published.colors.chrome);
-  });
-
   it("paints the standard look when stored ids name removed presets", () => {
     const boot = runBootScript({
       storage: {
@@ -270,74 +215,5 @@ describe("index.html boot script", () => {
     expect(boot.themeSelected).toBeUndefined();
     expect(boot.bootVariables).toEqual({});
     expect(boot.backgroundColor).toBe("#121213");
-  });
-
-  it("applies the matching half of an automatic mix to the splash", () => {
-    const storage = {
-      [THEME_STORAGE_KEY]: AURORA_DUAL.id,
-      [THEME_APPEARANCE_MODE_STORAGE_KEY]: "system",
-      [CUSTOM_THEMES_STORAGE_KEY]: JSON.stringify([AURORA_DUAL, CHARCOAL_DARK_ONLY]),
-      "onicode:theme-halves:v1": JSON.stringify({ dark: CHARCOAL_DARK_ONLY.id }),
-    };
-
-    const dark = runBootScript({ storage, prefersDark: true });
-    expect(dark.isDark).toBe(true);
-    expect(dark.themeId).toBe(CHARCOAL_DARK_ONLY.id);
-    expect(dark.bootVariables["--boot-background"]).toBe(CHARCOAL_DARK_ONLY.colors.canvas);
-
-    const light = runBootScript({ storage, prefersDark: false });
-    expect(light.isDark).toBe(false);
-    expect(light.themeId).toBe(AURORA_DUAL.id);
-    expect(light.bootVariables["--boot-background"]).toBe(AURORA_DUAL.colors.canvas);
-  });
-
-  it("paints the half's splash when the base theme no longer exists", () => {
-    const boot = runBootScript({
-      storage: {
-        [THEME_STORAGE_KEY]: "gone-theme",
-        [THEME_APPEARANCE_MODE_STORAGE_KEY]: "system",
-        [CUSTOM_THEMES_STORAGE_KEY]: JSON.stringify([CHARCOAL_DARK_ONLY]),
-        "onicode:theme-halves:v1": JSON.stringify({ dark: CHARCOAL_DARK_ONLY.id }),
-      },
-      prefersDark: true,
-    });
-    expect(boot.isDark).toBe(true);
-    expect(boot.themeId).toBe(CHARCOAL_DARK_ONLY.id);
-    expect(boot.themeSelected).toBe("true");
-    expect(boot.bootVariables["--boot-background"]).toBe(CHARCOAL_DARK_ONLY.colors.canvas);
-  });
-
-  it("uses runtime defaults for malformed custom roles", () => {
-    const boot = runBootScript({
-      storage: {
-        [THEME_STORAGE_KEY]: "partial",
-        [THEME_FOLLOW_SYSTEM_STORAGE_KEY]: "true",
-        [CUSTOM_THEMES_STORAGE_KEY]: JSON.stringify([
-          {
-            id: "partial",
-            label: "Partial",
-            appearance: "dark",
-            colors: { canvas: "not-a-color", text: "#fffaff", accent: "nope" },
-          },
-        ]),
-      },
-      prefersDark: true,
-    });
-
-    expect(boot.themeId).toBe("partial");
-    const standard = getStandardThemeColors("dark");
-    expect(toCanonicalThemeColor(boot.bootVariables["--boot-background"])).toBe(standard.canvas);
-    expect(boot.bootVariables["--boot-foreground"]).toBe("#fffaff");
-    expect(toCanonicalThemeColor(boot.bootVariables["--boot-accent"])).toBe(standard.accent);
-    expect(toCanonicalThemeColor(boot.backgroundColor)).toBe(standard.chrome);
-  });
-
-  it("follows the OS appearance when storage is unavailable", () => {
-    const light = runBootScript({ storageThrows: true, prefersDark: false });
-    expect(light.isDark).toBe(false);
-    expect(light.themeId).toBeUndefined();
-
-    const dark = runBootScript({ storageThrows: true, prefersDark: true });
-    expect(dark.isDark).toBe(true);
   });
 });

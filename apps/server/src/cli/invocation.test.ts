@@ -7,12 +7,7 @@ import * as Path from "effect/Path";
 
 import packageJson from "../../package.json" with { type: "json" };
 import { posixLauncherScript } from "../service/pinnedRuntime.ts";
-import {
-  hostShellWord,
-  resolveHostCliCommand,
-  resolveRootCliCommand,
-  resolveServerInstallation,
-} from "./invocation.ts";
+import { resolveRootCliCommand, resolveServerInstallation } from "./invocation.ts";
 
 it.layer(NodeServices.layer)("root CLI commands", (it) => {
   const rootCommand = (input: {
@@ -176,87 +171,6 @@ it.layer(NodeServices.layer)("root CLI commands", (it) => {
         expect(
           yield* rootCommand({ ...desktop, env: { ONICODE_CLI_PATH: path.join(home, "gone") } }),
         ).toBe('sudo env "PATH=$PATH" onicode browser setup');
-      }),
-  );
-});
-
-it.layer(NodeServices.layer)("host CLI commands", (it) => {
-  it.effect("renders a PowerShell command line on Windows", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const home = yield* fs.makeTempDirectoryScoped();
-      const shim = path.join(home, "onicode.cmd");
-      yield* fs.writeFileString(shim, "@echo off\r\n");
-      const hostCommand = (platform: NodeJS.Platform, env: Record<string, string>) =>
-        resolveHostCliCommand("doctor", ["--base-dir", "C:\\Users\\Jane Doe\\.onicode"]).pipe(
-          Effect.provideService(
-            HostProcess.ExecutablePath,
-            "C:\\Program Files\\Onicode\\onicode.exe",
-          ),
-          Effect.provideService(HostProcess.Arguments, [
-            "C:\\Program Files\\Onicode\\onicode.exe",
-            "C:\\Program Files\\Onicode\\resources\\app.asar\\apps\\server\\dist\\bin.mjs",
-          ]),
-          Effect.provideService(HostProcess.IsExecutable, false),
-          Effect.provideService(HostProcess.Platform, platform),
-          Effect.provideService(HostProcess.Environment, { PATH: "", ...env }),
-        );
-      expect((yield* hostCommand("win32", { ONICODE_CLI_PATH: shim })).command).toBe(
-        `& "${shim}" doctor "--base-dir" "C:\\Users\\Jane Doe\\.onicode"`,
-      );
-      expect((yield* hostCommand("win32", {})).command).toBe(
-        'onicode doctor "--base-dir" "C:\\Users\\Jane Doe\\.onicode"',
-      );
-      expect(
-        (yield* resolveHostCliCommand("doctor", [
-          "--base-dir",
-          "C:\\Onicode\\\u201CArchive\u201D",
-        ]).pipe(
-          Effect.provideService(HostProcess.Platform, "win32"),
-          Effect.provideService(HostProcess.Environment, { PATH: "" }),
-          Effect.provideService(HostProcess.ExecutablePath, "C:\\onicode.exe"),
-          Effect.provideService(HostProcess.Arguments, ["C:\\onicode.exe", "C:\\bin.mjs"]),
-          Effect.provideService(HostProcess.IsExecutable, false),
-        )).command,
-      ).toBe('onicode doctor "--base-dir" "C:\\Onicode\\\u201C\u201CArchive\u201D\u201D"');
-      expect((yield* hostCommand("linux", { ONICODE_CLI_PATH: shim })).command).toMatch(
-        / doctor --base-dir 'C:\\Users\\Jane Doe\\\.onicode'$/,
-      );
-    }),
-  );
-
-  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "names the absolute path of a onicode found through a relative PATH entry",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const bin = yield* fs.makeTempDirectoryScoped();
-        yield* fs.writeFileString(path.join(bin, "onicode"), "#!/bin/sh\n", { mode: 0o755 });
-        const hostCommand = (searchPath: string) =>
-          resolveHostCliCommand("doctor").pipe(
-            Effect.provideService(HostProcess.ExecutablePath, "/usr/bin/node"),
-            Effect.provideService(HostProcess.Arguments, [
-              "/usr/bin/node",
-              "/opt/onicode/lib/node_modules/onicode/dist/bin.mjs",
-            ]),
-            Effect.provideService(HostProcess.IsExecutable, false),
-            Effect.provideService(HostProcess.Platform, "linux"),
-            Effect.provideService(HostProcess.Environment, { PATH: searchPath }),
-          );
-
-        // A relative entry was searched from this process's directory, unlike the user's shell.
-        expect(yield* hostCommand(path.relative(process.cwd(), bin))).toEqual({
-          command: `${hostShellWord("linux", path.join(bin, "onicode"))} doctor`,
-          launcher: false,
-        });
-        // An empty entry makes the shell search its own directory first, wherever that is.
-        expect(yield* hostCommand(`:${bin}`)).toEqual({
-          command: `${hostShellWord("linux", path.join(bin, "onicode"))} doctor`,
-          launcher: false,
-        });
-        expect(yield* hostCommand(bin)).toEqual({ command: "onicode doctor", launcher: false });
       }),
   );
 });

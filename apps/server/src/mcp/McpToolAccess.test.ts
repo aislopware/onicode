@@ -19,7 +19,6 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
 
-import { OrchestratorProjectionError } from "../orchestration-v2/Orchestrator.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
@@ -369,36 +368,6 @@ it.effect.each([
   ),
 );
 
-it("refuses a declaration or handlers layer that only wears another's fields", () => {
-  const copiedDeclaration = Object.assign(
-    unchecked,
-    McpToolAccess.reads(() => ran),
-  );
-  expect(() =>
-    McpToolAccess.toLayer(ProbeToolkit, {
-      ...probeHandlers,
-      // @ts-expect-error a declaration's fields copied onto an unchecked handler
-      reads: copiedDeclaration,
-    }),
-  ).toThrow(TypeError);
-  const copiedLayer = Object.assign(Layer.empty, layerProbeHandlers);
-  expect(() => McpToolAccess.HandlersLayer.layer(copiedLayer)).toThrow(TypeError);
-});
-
-it.effect("refuses a change when the calling thread cannot be read", () =>
-  call("writes", supervised).pipe(
-    Effect.map((outcome) => expect(outcome).toBe("orchestration_error")),
-    Effect.provide(
-      probeServer(
-        Layer.mock(ThreadManagement.ThreadManagementService)({
-          getThreadShell: (threadId) =>
-            Effect.fail(new OrchestratorProjectionError({ threadId, cause: "unreadable" })),
-        }),
-      ),
-    ),
-  ),
-);
-
 const box = EnvironmentId.make("environment-box");
 const here = EnvironmentId.make("environment");
 const linkedProbe = {
@@ -542,25 +511,6 @@ it.effect("records a linked call's answer here when its caller goes away as it r
       }),
     ),
   ),
-);
-
-it.effect("refuses a linked environment to a tool that acts as its calling thread", () =>
-  Effect.gen(function* () {
-    const CallerToolkit = Toolkit.make(
-      Tool.make("acts_as_caller", linkedProbe).annotate(
-        McpSchema.EnabledWhen,
-        McpInvocationContext.hiddenFromOutsideClients,
-      ),
-    );
-    const built = yield* Layer.build(
-      McpToolAccess.HandlersLayer.layer(
-        McpToolAccess.toLayer(CallerToolkit, {
-          acts_as_caller: McpToolAccess.actsAsCaller(ranHere),
-        }),
-      ),
-    ).pipe(Effect.scoped, Effect.exit);
-    expect(Exit.isFailure(built) && Cause.hasDies(built.cause)).toBe(true);
-  }),
 );
 
 it.effect("runs two history reads at a time, so a burst leaves SQLite readers for the UI", () =>

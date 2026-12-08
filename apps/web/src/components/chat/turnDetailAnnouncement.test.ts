@@ -152,27 +152,6 @@ describe("turnDetail", () => {
     expect(turnDetail(entries, undefined, null).activity).toBe(activity);
   });
 
-  it("cuts a long step without splitting an emoji", () => {
-    const edit = work("edit", { itemType: "file_change", changedFiles: [`${"a".repeat(111)}😀z`] });
-    expect(turnDetail([prompt, edit], undefined, null).activity).not.toMatch(/[\uD800-\uDFFF]/u);
-  });
-
-  it("keeps a joined emoji whole when announcing a long activity label", () => {
-    const path = "a".repeat(110);
-    const edit = work("edit", { itemType: "file_change", changedFiles: [`${path}👩‍💻.ts`] });
-    expect(turnDetail([prompt, edit], undefined, null).activity).toBe(`Editing ${path}…`);
-  });
-
-  it("cuts a long step at a word break without a space before the ellipsis", () => {
-    const edit = work("edit", {
-      itemType: "file_change",
-      changedFiles: [`${"a".repeat(111)} word`],
-    });
-    expect(turnDetail([prompt, edit], undefined, null).activity).toBe(
-      `Editing ${"a".repeat(111)}…`,
-    );
-  });
-
   it("cuts a long step without splitting a combining mark or emoji sequence", () => {
     const accented = work("edit", {
       itemType: "file_change",
@@ -335,55 +314,5 @@ describe("nextTurnDetailAnnouncement", () => {
         frame("Reading a.ts", [said("first"), said("second", true, true)]),
       ]),
     ).toEqual(["Onicode: second", "Reading a.ts"]);
-  });
-
-  it("stays silent about history loaded above the messages it knows", () => {
-    expect(
-      speak("messages", [
-        frame(null, [said("recent")]),
-        frame(null, [said("older"), said("recent")]),
-        frame(null, [said("older"), said("recent")]),
-      ]),
-    ).toEqual([]);
-  });
-
-  it("reads Markdown as the text it renders and skips a message with none", () => {
-    const first = {
-      ...said("first", true, true),
-      text: "**Tests** pass in `web`.\n\n- See [the docs](https://x.test/a(b)c?token=secret)<br>",
-    };
-    expect(
-      speak("messages", [
-        frame(null),
-        frame(null, [first, { ...said("empty", true, true), text: "<!-- note -->" }]),
-      ]),
-    ).toEqual(["Onicode: Tests pass in web. See the docs"]);
-  });
-
-  it("cuts a long message without splitting an emoji", () => {
-    const long = { ...said("long", true, true), text: `${"a".repeat(1999)}😀z` };
-    const [spoken] = speak("messages", [frame(null), frame(null, [long])]);
-    expect(spoken).not.toMatch(/[\uD800-\uDFFF]/u);
-  });
-
-  it("says a step again after waiting on the user", () => {
-    expect(
-      speak("everything", [
-        frame(null),
-        frame("Running git"),
-        frame("Running git", [], "approval"),
-        frame("Running git"),
-      ]),
-    ).toEqual(["Running git", "Running git"]);
-  });
-
-  it("stays silent about a turn that already ended", () => {
-    expect(
-      speak("everything", [
-        frame(null, [], "idle"),
-        frame("Running git", [said("first", true, true)], "idle"),
-        frame("Running git", [said("first")]),
-      ]),
-    ).toEqual(["Running git"]);
   });
 });

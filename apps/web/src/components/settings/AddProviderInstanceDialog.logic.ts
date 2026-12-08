@@ -44,7 +44,7 @@ export function deriveDraftInstanceId(driver: string, ...labels: ReadonlyArray<s
   return driver === "acpRegistry" ? `${driver}_custom` : driver;
 }
 
-export function getProviderIdentityDraft(
+function getProviderIdentityDraft(
   drafts: Readonly<Record<string, ProviderIdentityDraft>>,
   driver: string,
 ): ProviderIdentityDraft {

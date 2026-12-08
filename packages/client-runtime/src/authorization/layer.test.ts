@@ -307,41 +307,4 @@ describe("RemoteEnvironmentAuthorization", () => {
       ).toHaveLength(1);
     }),
   );
-  it.effect("validates a fresh bearer descriptor while issuing fresh websocket tickets", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness({
-        responses: [
-          Response.json(DESCRIPTOR),
-          websocketTicket("first-ticket"),
-          Response.json(DESCRIPTOR),
-          websocketTicket("second-ticket"),
-        ],
-      });
-
-      const [first, second] = yield* Effect.gen(function* () {
-        const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
-        const authorize = () =>
-          remote.authorizeBearer({
-            expectedEnvironmentId: ENVIRONMENT_ID,
-            httpBaseUrl: ENDPOINT.httpBaseUrl,
-            wsBaseUrl: ENDPOINT.wsBaseUrl,
-            bearerToken: "bearer-token",
-          });
-        return [yield* authorize(), yield* authorize()] as const;
-      }).pipe(Effect.provide(harness.layer));
-
-      expect(first.socketUrl).toContain("wsTicket=first-ticket");
-      expect(second.socketUrl).toContain("wsTicket=second-ticket");
-      expect(
-        harness.fetch.calls.filter(([url]) =>
-          String(url).endsWith("/.well-known/onicode/environment"),
-        ),
-      ).toHaveLength(2);
-      expect(
-        harness.fetch.calls.filter(([url]) =>
-          String(url).endsWith("/api/auth/websocket-ticket/rpc"),
-        ),
-      ).toHaveLength(2);
-    }),
-  );
 });

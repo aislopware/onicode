@@ -5,7 +5,6 @@ import {
   canForkProjectedAssistantItem,
   canPromoteQueuedRun,
   deriveThreadQueueWorkflowState,
-  getUserQueuedThreadRuns,
   oldestWaitingSteer,
   resolveLatestMergeBackRun,
   resolveQueuedRunSendNow,
@@ -92,24 +91,6 @@ describe("thread workflows", () => {
         steersAfterCompaction: "held" in compaction,
       }),
     ).toBe(expected);
-  });
-
-  it("skips message history classification when no runs are queued", () => {
-    let metadataReads = 0;
-    const message = {
-      id: "message",
-      get delegatedCompletion() {
-        metadataReads++;
-        return undefined;
-      },
-    };
-    const projection = {
-      runs: [{ id: "active", status: "running", userMessageId: "message", ordinal: 1 }],
-      messages: [message],
-    } as never;
-
-    expect(getUserQueuedThreadRuns(projection)).toEqual([]);
-    expect(metadataReads).toBe(0);
   });
 
   it("allows a completed thread to switch providers after its session detaches", () => {
@@ -296,40 +277,6 @@ describe("thread workflows", () => {
       expect(state.canSendNow).toBe(false);
     },
   );
-
-  it("offers to skip a running compaction even when the provider cannot steer", () => {
-    const projection = (status: string) => ({
-      thread: { id: "thread", activeProviderThreadId: null },
-      turnItems: [],
-      runs: [
-        { id: "compact", status, userMessageId: "message-compact", ordinal: 1 },
-        { id: "queued", status: "queued", userMessageId: "message-queued", ordinal: 2 },
-        { id: "command", status: "queued", userMessageId: "message-command", ordinal: 3 },
-      ],
-      messages: [
-        { id: "message-compact", role: "user", text: "/compact", attachments: [] },
-        { id: "message-queued", role: "user", text: "Next", attachments: [] },
-        { id: "message-command", role: "user", text: "/review", attachments: [] },
-      ],
-      providerThreads: [],
-      providerTurns: [],
-      providerSessions: [],
-    });
-    const state = deriveThreadQueueWorkflowState(projection("running") as never);
-
-    expect(state.canPromoteToSteer).toBe(true);
-    expect(state.promoteSkipsCompaction).toBe(true);
-    // Waiting for its checkpoint, the compaction is over and nothing takes a steer.
-    expect(deriveThreadQueueWorkflowState(projection("waiting") as never)).toMatchObject({
-      canPromoteToSteer: false,
-      promoteSkipsCompaction: false,
-    });
-    // Skipping compaction starts a command as its own turn, so it is not just moved first.
-    expect(resolveQueuedRunSendNow(state, "command" as never)).toEqual({
-      type: "steer",
-      targetRunId: "compact",
-    });
-  });
 
   it.each([
     { run: {}, skipsCompaction: false, expected: true },

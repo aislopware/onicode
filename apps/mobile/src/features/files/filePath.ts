@@ -1,6 +1,10 @@
 import type { FilesystemEntryMetadata } from "@onicode/contracts";
 import { filePreviewDelimiter } from "@onicode/shared/delimitedPreview";
-import { joinPath, resolvePathLinkTarget } from "@onicode/shared/fileLinks";
+import {
+  joinPath,
+  resolveMarkdownLinkPath,
+  resolvePathLinkTarget,
+} from "@onicode/shared/fileLinks";
 import {
   filePreviewKind,
   isWorkspaceAudioPreviewPath,
@@ -78,7 +82,7 @@ export function resolveMarkdownFileLinkPath(
   if (targetPath.startsWith("~/") || targetPath.startsWith("~\\")) {
     return resolveFileLinkPath(workspaceRoot, targetPath);
   }
-  return resolveWorkspaceFilePath(markdownDirectory, targetPath);
+  return resolveMarkdownLinkPath(targetPath, markdownDirectory);
 }
 
 export function resolveWorkspaceRelativeFilePath(

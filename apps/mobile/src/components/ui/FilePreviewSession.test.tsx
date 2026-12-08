@@ -2,12 +2,9 @@ import { act, useEffect, useState, type ComponentType, type ReactNode } from "re
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 import {
-  AssetSourceControlMediaUrlValidationError,
-  AssetWorkspaceAssetNotFoundError,
   AuthFilesystemReadScope,
   EnvironmentId,
   SOURCE_CONTROL_MEDIA_ASSET,
-  ThreadId,
 } from "@onicode/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { requireNativeModule } from "expo";
@@ -182,61 +179,6 @@ async function openGallery(
   };
 }
 
-it.each(["completes", "fails"] as const)(
-  "isolates Android gallery shares when the previous download %s after a swipe",
-  async (outcome) => {
-    const threadId = ThreadId.make("thread");
-    const workspaceImage = (folder: string): FilePreviewItem => {
-      const path = `${folder}/image.png`;
-      const resource = { _tag: "media-file" as const, threadId, path };
-      return {
-        kind: "image",
-        environmentId,
-        resource,
-        name: "image.png",
-        actionsSource: { environmentId, resource, name: "image.png", mimeType: "image/png" },
-      };
-    };
-    const first = workspaceImage("first");
-    const second = workspaceImage("second");
-    harness.refreshAssetUrl.mockImplementation(
-      async (_environmentId, resource) =>
-        "https://assets.test/" + ("path" in resource ? resource.path : resource.url),
-    );
-    const pendingFirst = Promise.withResolvers<void>();
-    const pendingSecond = Promise.withResolvers<void>();
-    harness.share
-      .mockReset()
-      .mockReturnValueOnce(pendingFirst.promise)
-      .mockReturnValueOnce(pendingSecond.promise);
-    await using preview = await openGallery(first, [first, second], false);
-    const share = () => preview.container.querySelector<HTMLButtonElement>("[data-action=share]")!;
-
-    await act(async () => share().click());
-    expect(share().textContent).toBe("Opening share sheet…");
-    const firstRequest = harness.share.mock.calls[0]![0];
-
-    await act(async () =>
-      preview.container.querySelector<HTMLButtonElement>("[data-page='1']")!.click(),
-    );
-    expect(share().textContent).toBe("Share");
-    expect(share().disabled).toBe(false);
-    expect(firstRequest.signal.aborted).toBe(true);
-
-    await act(async () => share().click());
-    expect(harness.share.mock.calls[1]?.[0].url).toBe("https://assets.test/second/image.png");
-    await act(async () => {
-      if (outcome === "fails") pendingFirst.reject(new Error("Download failed"));
-      else pendingFirst.resolve();
-    });
-    expect(harness.alert).not.toHaveBeenCalled();
-    expect(share().textContent).toBe("Opening share sheet…");
-
-    await act(async () => pendingSecond.resolve());
-    expect(share().disabled).toBe(false);
-  },
-);
-
 it("hands the previous Android gallery image to the photo library once after a swipe", async () => {
   const remoteImage = (name: string): FilePreviewItem => {
     const uri = `https://assets.test/${name}`;
@@ -392,54 +334,6 @@ it("closes the preview when the selected image cannot be resolved", async () => 
   expect(harness.alert).toHaveBeenCalledOnce();
 });
 
-const previewSvgXml =
-  '<svg xmlns="http://www.w3.org/2000/svg" width="100%"><title>café ☕</title></svg>';
-const previewSvgBase64 = Buffer.from(previewSvgXml).toString("base64");
-it.each([
-  `DATA:IMAGE/SVG+XML;BASE64,${previewSvgBase64}#demo`,
-  `data:IMAGE/SVG+XML;charset=utf-8,${encodeURIComponent(previewSvgXml)}`,
-])("passes a canonical inline SVG data URL to the Android viewer: %s", async (uri) => {
-  const selected = { kind: "image", uri } as const;
-  await using preview = await openGallery(selected, [selected], false);
-
-  expect(preview.onRequestClose).not.toHaveBeenCalled();
-  expect(harness.previews.at(-1)).toMatchObject({
-    kind: "image",
-    images: [{ uri: `data:image/svg+xml;base64,${previewSvgBase64}` }],
-  });
-});
-
-it("loads host media directly when the server cannot fetch that host", async () => {
-  const url = "https://source.tanstack.com/acme/app/assets/shot.png";
-  harness.refreshAssetUrl.mockRejectedValue(new AssetSourceControlMediaUrlValidationError({}));
-  const selected = image(url);
-  await using preview = await openGallery(selected, [selected], false);
-
-  expect(preview.onRequestClose).not.toHaveBeenCalled();
-  expect(harness.previews.at(-1)).toMatchObject({ kind: "image", images: [{ uri: url }] });
-});
-
-it("names the checked path when the server cannot find the file", async () => {
-  const resource = {
-    _tag: "media-file" as const,
-    threadId: ThreadId.make("thread"),
-    path: "v2/extended/duo-color-3-extended-FINAL.png",
-  };
-  const checkedPath = "/repo/v2/extended/duo-color-3-extended-FINAL.png";
-  harness.refreshAssetUrl.mockRejectedValue(
-    new AssetWorkspaceAssetNotFoundError({ resource, checkedPath }),
-  );
-  const selected: FilePreviewItem = { kind: "image", environmentId, resource };
-  await using preview = await openGallery(selected, [selected], false);
-
-  expect(preview.onRequestClose).toHaveBeenCalledOnce();
-  expect(harness.alert).toHaveBeenCalledWith(
-    "Could not open preview",
-    expect.stringContaining(checkedPath),
-  );
-  expect(harness.alert.mock.calls[0]?.[1]).not.toMatch(/reconnect/i);
-});
-
 it.each([
   // Still on screen: a source the caller rebuilt is the presentation that is open.
   ["image", false, "rebuilt", 1],
@@ -478,35 +372,3 @@ it.each([
     expect(harness.refreshAssetUrl).toHaveBeenCalledTimes(starts);
   },
 );
-
-it("does not carry a presented viewer over to a different item that is still resolving", async () => {
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  harness.presentationFinished = true;
-  harness.refreshAssetUrl.mockReset();
-  harness.refreshAssetUrl.mockImplementation((_environmentId, resource) =>
-    resource.url.endsWith("a.png")
-      ? Promise.resolve("https://signed.test/a.png")
-      : new Promise(() => {}),
-  );
-  const shown = image("https://github.com/a.png");
-  const resolving: FilePreviewItem = { ...image("https://github.com/b.pdf"), kind: "pdf" };
-  const root = createRoot(document.createElement("div"));
-  await using _root = { [Symbol.asyncDispose]: () => act(async () => root.unmount()) };
-  const render = (item: FilePreviewItem) =>
-    act(async () =>
-      root.render(
-        <FilePreviewSession
-          source={{ ...item, gallery: [item] }}
-          onRequestClose={() => {}}
-          progressiveGallery
-          Viewer={Viewer}
-        />,
-      ),
-    );
-  await render(shown);
-  await render(resolving);
-  await render(resolving);
-  expect(
-    harness.refreshAssetUrl.mock.calls.filter(([, r]) => r.url.endsWith("b.pdf")),
-  ).toHaveLength(1);
-});

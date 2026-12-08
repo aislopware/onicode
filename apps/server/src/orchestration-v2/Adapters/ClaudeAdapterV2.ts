@@ -247,6 +247,7 @@ import {
   makeSharedProcessDescendantPoll,
   parseProcessTable,
   readNativeProcessTable,
+  type ProcessTableRow,
 } from "@onicode/provider-core/server/processDescendants";
 import { signalProcessGroup } from "@onicode/provider-core/server/processGroup";
 import {
@@ -559,6 +560,8 @@ const CLAUDE_LIVE_SELECTION_TIMEOUT_MS = 10_000;
 const CLAUDE_STDERR_TAIL_LENGTH = 2_048;
 // The process group is killed on exit, so its stderr closes promptly.
 const CLAUDE_STDERR_DRAIN_TIMEOUT = Duration.seconds(1);
+// Names one CLI in the environment of every process it starts, so a detached job is found by it.
+const CLAUDE_CLI_MARKER_ENV = "ONICODE_CLAUDE_CLI";
 const CLAUDE_FORKED_SKILL_TRANSCRIPT_POLL = "1 second";
 // Claude Code's refusal of bypassPermissions as root, which it explains only on stderr.
 const CLAUDE_ROOT_REFUSAL =
@@ -1699,7 +1702,7 @@ const CLAUDE_CAN_USE_TOOL_SHADOWED_WARNING = "CLAUDE_SDK_CAN_USE_TOOL_SHADOWED";
 
 // query() warns when canUseTool meets bypassPermissions or bare allowedTools. Onicode installs
 // canUseTool in every mode on purpose (AskUserQuestion, ask rules), so it is per-session noise.
-export function withoutClaudeCanUseToolShadowedWarning<A>(run: () => A): A {
+function withoutClaudeCanUseToolShadowedWarning<A>(run: () => A): A {
   const emitWarning = process.emitWarning;
   process.emitWarning = function (this: NodeJS.Process, ...args: Parameters<typeof emitWarning>) {
     const [, options] = args;
@@ -1719,6 +1722,7 @@ export const layerQueryRunner: Layer.Layer<
   ClaudeAgentSdkQueryRunner,
   never,
   | ChildProcessSpawner.ChildProcessSpawner
+  | FileSystem.FileSystem
   | SecureRandom.SecureRandom
   | Path.Path
   | PortScanner.PortDiscovery
@@ -1727,6 +1731,7 @@ export const layerQueryRunner: Layer.Layer<
   ClaudeAgentSdkQueryRunner,
   Effect.gen(function* () {
     const random = yield* SecureRandom.SecureRandom;
+    const fileSystem = yield* FileSystem.FileSystem;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const path = yield* Path.Path;
     const layerScope = yield* Effect.scope;
@@ -1761,8 +1766,47 @@ export const layerQueryRunner: Layer.Layer<
     // re-parented once the CLI exits. So the CLI's tree is recorded while it runs, and what is
     // still the same process (pid and start time) is stopped after it exits.
     const descendantPoll = makeSharedProcessDescendantPoll(readProcessTable, runFork);
-    const trackDescendants = (cliPid: number) => {
-      const tracker = descendantPoll.track(cliPid);
+    /** Which rows still carry `marker` (`NAME=value`) in their launch environment. */
+    const withMarker = (rows: ReadonlyArray<ProcessTableRow>, marker: string) => {
+      if (rows.length === 0) return Effect.succeed([]);
+      if (platform === "linux") {
+        return Effect.forEach(
+          rows,
+          (row) =>
+            fileSystem.readFileString(`/proc/${row.pid}/environ`).pipe(
+              Effect.map((environ) => (environ.split("\0").includes(marker) ? [row] : [])),
+              Effect.orElseSucceed(() => []),
+            ),
+          { concurrency: 16 },
+        ).pipe(Effect.map((marked) => marked.flat()));
+      }
+      // macOS `ps -E` appends each process's launch environment to its argv with spaces.
+      return processRunner
+        .run({
+          command: "ps",
+          args: ["-E", "-ww", "-o", "pid=,command=", "-p", rows.map((row) => row.pid).join(",")],
+          timeout: "5 seconds",
+          maxOutputBytes: 8 * 1024 * 1024,
+        })
+        .pipe(
+          Effect.map((result) => {
+            const marked = new Set(
+              result.stdout.split("\n").flatMap((line) => {
+                const [pid, ...words] = line.trim().split(/\s+/);
+                return words.includes(marker) ? [Number(pid)] : [];
+              }),
+            );
+            return rows.filter((row) => marked.has(row.pid));
+          }),
+          Effect.orElseSucceed(() => []),
+        );
+    };
+    const trackDescendants = (cliPid: number, marker: string) => {
+      // A detached job (`nohup … &`) can leave the tree before a poll sees it and sit in its dead
+      // shell's group, so what started since the CLI is also checked for the CLI's marker.
+      const tracker = descendantPoll.track(cliPid, undefined, (startedSince) =>
+        withMarker(startedSince, marker),
+      );
       let turnRunning = false;
       // Background agents, shells and workflows keep starting jobs after the turn's result.
       let backgroundRunning = false;
@@ -1841,6 +1885,11 @@ export const layerQueryRunner: Layer.Layer<
           // inherited from the host or instance environment.
           CLAUDE_CODE_RESUME_INTERRUPTED_TURN: "0",
           [PortScanner.AGENT_THREAD_ENV]: input.threadId,
+          // Claude keys task lists by session, so /clear would start an empty one.
+          CLAUDE_CODE_TASK_LIST_ID: claudeTaskListId(
+            sdkOptions.env ?? hostEnvironment,
+            input.threadId,
+          ),
         },
       };
       // The SDK can prepend a scope wrapper to native binaries; script entries run through node.
@@ -1884,8 +1933,11 @@ export const layerQueryRunner: Layer.Layer<
             // Node can report "exit" before it has read the stderr the CLI wrote.
             let stderrDone = () => {};
             stderrClosed = new Promise((resolve) => (stderrDone = resolve));
+            const cliId = NodeCrypto.randomUUID();
             const child = spawnClaudeProcessGroup(
-              spawnOptions,
+              unit === undefined
+                ? { ...spawnOptions, env: { ...spawnOptions.env, [CLAUDE_CLI_MARKER_ENV]: cliId } }
+                : spawnOptions,
               stopScope,
               appendStderr,
               stderrDone,
@@ -1894,7 +1946,7 @@ export const layerQueryRunner: Layer.Layer<
             );
             if (unit === undefined) {
               const track = (pid: number) => {
-                const tracker = trackDescendants(pid);
+                const tracker = trackDescendants(pid, `${CLAUDE_CLI_MARKER_ENV}=${cliId}`);
                 child.once("exit", () => runFork(tracker.stop));
                 descendants = tracker;
               };
@@ -2604,7 +2656,7 @@ export function claudeQueryEnvironment(
 
 // Claude Code's auto tool search sends every MCP schema in full while they fit under a share of the
 // context window, which Onicode's tools do on 1M models. auto:0 already means on and auto:100 off.
-export function claudeToolSearchOverride(value: string | undefined): "true" | undefined {
+function claudeToolSearchOverride(value: string | undefined): "true" | undefined {
   if (value === undefined) return undefined;
   if (value === "auto") return "true";
   if (!value.startsWith("auto:")) return undefined;
@@ -5500,7 +5552,7 @@ function toSessionPermissionUpdates(
   ];
 }
 
-export const awaitClaudeApprovalDecision = Effect.fn("awaitClaudeApprovalDecision")(function* (
+const awaitClaudeApprovalDecision = Effect.fn("awaitClaudeApprovalDecision")(function* (
   decision: Deferred.Deferred<ClaudeApprovalResponse>,
   signal: AbortSignal,
 ) {
@@ -6256,6 +6308,7 @@ interface ClaudeLiveQueryContext {
   readonly launchArgSettings: ClaudeSdkSettings | undefined;
   readonly query: ClaudeAgentSdkQuerySession;
   readonly queryPolicyKey: string;
+  readonly queryPolicyKeyWithoutWorkspace: string;
   selection: CompiledClaudeModelSelection;
   // A model change made during a turn; applied when the turn settles, before a wake can start.
   pendingSelection: CompiledClaudeModelSelection | undefined;
@@ -6441,9 +6494,7 @@ type PendingClaudeRuntimeRequest =
       readonly answers: Deferred.Deferred<ProviderUserInputAnswers, never>;
     };
 
-export function claudeUserInputQuestions(
-  input: unknown,
-): ReadonlyArray<OrchestrationV2UserInputQuestion> {
+function claudeUserInputQuestions(input: unknown): ReadonlyArray<OrchestrationV2UserInputQuestion> {
   const value =
     typeof input === "object" && input !== null && Reflect.get(input, "type") === "record"
       ? Reflect.get(input, "value")
@@ -6491,7 +6542,7 @@ export function claudeUserInputQuestions(
   });
 }
 
-export function claudeSdkUserInputAnswers(
+function claudeSdkUserInputAnswers(
   answers: ProviderUserInputAnswers,
 ): NonNullable<AskUserQuestionInput["answers"]> {
   return Object.fromEntries(
@@ -6651,20 +6702,59 @@ const decodeClaudeTaskFile = Schema.decodeUnknownOption(
   ),
 );
 
+function claudeTaskListId(environment: NodeJS.ProcessEnv, threadId: ThreadId): string {
+  return environment.CLAUDE_CODE_TASK_LIST_ID?.trim() || threadId;
+}
+
+const claudeTaskListDirectory = Effect.fnUntraced(function* (
+  environment: NodeJS.ProcessEnv,
+  cwd: string | null | undefined,
+  listId: string,
+) {
+  const path = yield* Path.Path;
+  const configDirOverride = environment.CLAUDE_CONFIG_DIR?.trim();
+  const configDir = configDirOverride
+    ? path.resolve(cwd ?? ".", configDirOverride)
+    : yield* resolveClaudeHomePath({ homePath: "" });
+  return path.join(configDir, "tasks", listId.replace(/[^a-zA-Z0-9_-]/g, "-"));
+});
+
+// Sessions started before Onicode set CLAUDE_CODE_TASK_LIST_ID keep their tasks under the session id.
+const adoptClaudeSessionTaskList = Effect.fnUntraced(
+  function* (input: {
+    readonly environment: NodeJS.ProcessEnv;
+    readonly cwd: string | null | undefined;
+    readonly threadId: ThreadId;
+    readonly resumedSessionId: string;
+  }) {
+    if (input.environment.CLAUDE_CODE_TASK_LIST_ID?.trim()) return;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const target = yield* claudeTaskListDirectory(input.environment, input.cwd, input.threadId);
+    if (yield* fileSystem.exists(target)) return;
+    const source = yield* claudeTaskListDirectory(
+      input.environment,
+      input.cwd,
+      input.resumedSessionId,
+    );
+    if (!(yield* fileSystem.exists(source))) return;
+    yield* fileSystem.copy(source, target);
+  },
+  (effect) => Effect.ignore(effect),
+);
+
 const readClaudeTaskList = Effect.fnUntraced(
   function* (input: {
     readonly environment: NodeJS.ProcessEnv;
     readonly cwd: string | null | undefined;
-    readonly nativeThreadId: string;
+    readonly threadId: ThreadId;
   }) {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const configDirOverride = input.environment.CLAUDE_CONFIG_DIR?.trim();
-    const configDir = configDirOverride
-      ? path.resolve(input.cwd ?? ".", configDirOverride)
-      : yield* resolveClaudeHomePath({ homePath: "" });
-    const listId = input.environment.CLAUDE_CODE_TASK_LIST_ID?.trim() || input.nativeThreadId;
-    const directory = path.join(configDir, "tasks", listId.replace(/[^a-zA-Z0-9_-]/g, "-"));
+    const directory = yield* claudeTaskListDirectory(
+      input.environment,
+      input.cwd,
+      claudeTaskListId(input.environment, input.threadId),
+    );
     const tasks = new Map<string, Omit<OrchestrationV2PlanStep, "id">>();
     const names = (yield* fileSystem.readDirectory(directory))
       .filter((name) => /^\d+\.json$/.test(name))
@@ -13967,7 +14057,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   ? yield* readClaudeTaskList({
                       environment: adapterOptions.environment,
                       cwd: context.input.runtimePolicy.cwd,
-                      nativeThreadId: liveQuery.nativeThreadId,
+                      threadId: context.input.threadId,
                     }).pipe(
                       Effect.provideService(FileSystem.FileSystem, fileSystem),
                       Effect.provideService(Path.Path, path),
@@ -15641,10 +15731,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             Effect.provideService(FileSystem.FileSystem, fileSystem),
             Effect.provideService(Path.Path, path),
           )).map((view) => view.dir);
-          const queryPolicyKey = claudeEffectiveQueryPolicyKey(
+          const openedQueryPolicyKey = claudeEffectiveQueryPolicyKey(
             queryPolicy,
             mcpOverrides,
             turnInput.runtimePolicy.workspace,
+            pluginViews,
+          );
+          const queryPolicyKeyWithoutWorkspace = claudeEffectiveQueryPolicyKey(
+            queryPolicy,
+            mcpOverrides,
+            undefined,
             pluginViews,
           );
           const resumeSessionAt = yield* getNativeConversationHeadId(turnInput.providerThread);
@@ -15673,6 +15769,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
             return existing;
           }
+          // A changed folder list alone must not end background work; a later process picks it up.
+          const queryPolicyKey =
+            existing !== null &&
+            existing.nativeThreadId === nativeThreadId &&
+            !existing.stopping &&
+            existing.queryPolicyKey !== openedQueryPolicyKey &&
+            existing.queryPolicyKeyWithoutWorkspace === queryPolicyKeyWithoutWorkspace &&
+            (yield* liveProcessRunsBackgroundWork(existing))
+              ? existing.queryPolicyKey
+              : openedQueryPolicyKey;
           const reuseLaunchSettings =
             existing !== null &&
             existing.nativeThreadId === nativeThreadId &&
@@ -15960,6 +16066,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ),
             { provider: "claudeAgent", part: "system_append" },
           );
+          if (shouldResume) {
+            yield* adoptClaudeSessionTaskList({
+              environment: adapterOptions.environment,
+              cwd: turnInput.runtimePolicy.cwd,
+              threadId: turnInput.threadId,
+              resumedSessionId: nativeThreadId,
+            }).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+            );
+          }
           const resolvedTurnCwd = yield* fileSystem
             .realPath(turnInput.runtimePolicy.cwd ?? ".")
             .pipe(Effect.orElseSucceed(() => turnInput.runtimePolicy.cwd));
@@ -16022,7 +16139,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             settingsCwd: turnInput.runtimePolicy.cwd,
             launchArgSettings,
             query: querySession,
-            queryPolicyKey,
+            queryPolicyKey: openedQueryPolicyKey,
+            queryPolicyKeyWithoutWorkspace,
             selection: compiledSelection,
             pendingSelection: undefined,
             closed,

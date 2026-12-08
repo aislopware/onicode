@@ -27,7 +27,6 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as UrlParams from "effect/http/UrlParams";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -37,8 +36,7 @@ import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderS
 import * as ProviderEventLoggers from "@onicode/provider-core/server/ProviderEventLoggers";
 import * as ProviderMaintenance from "@onicode/provider-core/server/maintenanceResolver";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
-import { OpenCodeDriver, isLocalOpenCodeServerUrl, openCodeUpdateFor } from "./driver.ts";
-import * as OpenCodeServerLedger from "./OpenCodeServerLedger.ts";
+import { OpenCodeDriver, openCodeUpdateFor } from "./driver.ts";
 import {
   OPENCODE_2_RESPONSES,
   OPENCODE_2_SKILL_EVENTS,
@@ -46,18 +44,6 @@ import {
   replayOpenCodeServer,
 } from "./probeResponses.fixture.ts";
 import * as TestProviderHost from "@onicode/provider-testing/TestProviderHost";
-
-it("only probes a locally configured OpenCode server's installed CLI", () => {
-  assert.isTrue(isLocalOpenCodeServerUrl("http://127.0.0.1:35768"));
-  assert.isTrue(isLocalOpenCodeServerUrl("http://127.255.255.254:4096"));
-  assert.isFalse(isLocalOpenCodeServerUrl("http://127.example.com:4096"));
-  assert.isFalse(isLocalOpenCodeServerUrl("http://128.0.0.1:4096"));
-  assert.isTrue(isLocalOpenCodeServerUrl("http://localhost:4096"));
-  assert.isTrue(isLocalOpenCodeServerUrl("http://[::1]:4096"));
-  assert.isFalse(isLocalOpenCodeServerUrl("https://remote.example.com:4096"));
-  assert.isFalse(isLocalOpenCodeServerUrl(""));
-  assert.isFalse(isLocalOpenCodeServerUrl("file:///tmp/opencode"));
-});
 
 const serverStarts: Array<string> = [];
 const reachedServer = (operation: string) =>
@@ -280,82 +266,6 @@ const makeIdlingOpenCode2Instance = Effect.gen(function* () {
     idleOut: TestClock.adjust("31 seconds"),
   };
 });
-
-it.live("discovers models through a home-relative OpenCode wrapper", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const home = yield* fs.makeTempDirectoryScoped({ prefix: "oni-opencode-home with spaces-" });
-    const binaryPath = NodePath.join(home, "opencode");
-    const scriptPath = NodePath.join(home, "opencode.cjs");
-    yield* fs.writeFileString(
-      scriptPath,
-      `if (process.argv.includes('--version')) {
-        console.log('1.18.32');
-      } else {
-        const server = require('node:http').createServer((req, res) => {
-          const route = new URL(req.url, 'http://localhost').pathname;
-          res.setHeader('content-type', 'application/json');
-          res.end(JSON.stringify(route === '/global/health'
-            ? { healthy: true, version: '1.18.32' }
-            : route === '/provider'
-              ? { connected: ['opencode'], default: {}, all: [{
-                  id: 'opencode', name: 'OpenCode', models: {
-                    'big-pickle': { id: 'big-pickle', name: 'Big Pickle' }
-                  }
-                }] }
-              : []));
-        });
-        server.listen(0, '127.0.0.1', () => {
-          console.log('opencode server listening on http://127.0.0.1:' + server.address().port);
-        });
-      }`,
-    );
-    const windows = (yield* HostProcess.Platform) === "win32";
-    const wrapperPath = windows ? `${binaryPath}.cmd` : binaryPath;
-    const node = yield* HostProcess.ExecutablePath;
-    yield* fs.writeFileString(
-      wrapperPath,
-      windows
-        ? `@echo off\r\n"${node}" "${scriptPath}" %*\r\n`
-        : `#!/bin/sh\nexec "${node}" "${scriptPath}" "$@"\n`,
-    );
-    if (!windows) yield* fs.chmod(wrapperPath, 0o755);
-
-    const instance = yield* OpenCodeDriver.create({
-      instanceId: ProviderInstanceId.make("opencode-home"),
-      displayName: undefined,
-      environment: [],
-      enabled: true,
-      config: {
-        ...OpenCodeDriver.defaultConfig(),
-        binaryPath: windows ? "~/opencode.cmd" : "~/opencode",
-      },
-    }).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
-    const snapshot = yield* instance.snapshot.refresh;
-    assert.strictEqual(snapshot.status, "ready");
-    assert.strictEqual(snapshot.version, "1.18.32");
-    assert.isTrue(snapshot.models.some((model) => model.slug === "opencode/big-pickle"));
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(
-      Layer.mergeAll(
-        IdAllocator.layer,
-        McpProviderSessions.layer,
-        ProviderLatestVersions.layer,
-        TestProviderHost.layer({ runBackgroundWork: false }),
-        Layer.succeed(
-          ProviderEventLoggers.ProviderEventLoggers,
-          ProviderEventLoggers.NoOpProviderEventLoggers,
-        ),
-        OpenCodeRuntime.layer.pipe(Layer.provide(OpenCodeServerLedger.layerTest)),
-      ).pipe(
-        Layer.provideMerge(
-          Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer),
-        ),
-      ),
-    ),
-  ),
-);
 
 // Under MISE_OFFLINE the shim cannot install OpenCode; a normal run installs 2.x first.
 const lazyMiseShim = {

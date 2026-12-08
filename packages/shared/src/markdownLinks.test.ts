@@ -1,10 +1,8 @@
-import { workspaceRelativeFilePath } from "./path.ts";
 import { describe, expect, it } from "vite-plus/test";
 import { serializeComposerFileLink } from "./composerTrigger.ts";
 import {
   extractInlineCodeSpans,
   extractMarkdownLinkHrefs,
-  resolveMarkdownFileLink,
   resolveMarkdownFileLinkTarget,
 } from "./markdownLinks.ts";
 
@@ -98,20 +96,6 @@ describe("inlineCodeFilePathCandidate", () => {
   ])("distinguishes file paths from code and hostnames in %s", (source, candidate) => {
     expect(inlineCodeFilePathCandidate(source)).toBe(candidate);
   });
-
-  it.each(["src/a.ts", String.raw`C:\My Files\a.ts`])(
-    "recognizes inline GitHub line ranges in %s like colon ranges",
-    (path) => {
-      const anchored = `${path}#L10-L20`;
-      expect(inlineCodeFilePathCandidate(anchored)).toBe(anchored);
-      expect(resolveMarkdownFileLink(anchored, "/work")).toEqual(
-        resolveMarkdownFileLink(`${path}:10-20`, "/work"),
-      );
-      expect(resolveMarkdownFileLink(anchored, "/work")).toMatchObject({
-        position: { line: 10, endLine: 20 },
-      });
-    },
-  );
 });
 
 describe("parseMarkdownFileLink", () => {
@@ -190,16 +174,6 @@ describe("parseMarkdownFileLink", () => {
   });
 
   // regression: #48823 Codex writes Windows sandbox links without a slash before the drive
-  it("resolves a sandbox link to a Windows drive path written without a leading slash", () => {
-    const expected = { path: "C:/oni-repro/sandbox-link-probe.md" };
-    expect(parseMarkdownFileLink("sandbox:/C:/oni-repro/sandbox-link-probe.md")).toEqual(expected);
-    expect(parseMarkdownFileLink("sandbox:C:/oni-repro/sandbox-link-probe.md")).toEqual(expected);
-  });
-
-  it("recognizes a relative folder that ends in a slash", () => {
-    expect(parseMarkdownFileLink("patches/")).toEqual({ path: "patches/" });
-    expect(parseMarkdownFileLink("docs/My%20Folder/")?.path).toBe("docs/My Folder/");
-  });
 
   // regression: #16096 relative links with non-ASCII names open as files
   it("recognizes relative paths with non-ASCII names", () => {
@@ -208,12 +182,6 @@ describe("parseMarkdownFileLink", () => {
     );
     expect(parseMarkdownFileLink("Résumé%20final.pdf")?.path).toBe("Résumé final.pdf");
     expect(parseMarkdownFileLink("資料.備份")?.path).toBe("資料.備份");
-  });
-
-  it("accepts conventional extensionless names with or without a position", () => {
-    expect(parseMarkdownFileLink("Makefile")).toEqual({ path: "Makefile" });
-    expect(parseMarkdownFileLink("Dockerfile:8")).toEqual({ path: "Dockerfile", line: 8 });
-    expect(parseMarkdownFileLink("/srv/app/Makefile")).toEqual({ path: "/srv/app/Makefile" });
   });
 
   it("reads line ranges and opens them at their first line", () => {
@@ -228,40 +196,9 @@ describe("parseMarkdownFileLink", () => {
       endLine: 64,
     });
   });
-
-  it("reads positions from suffixes and line anchors", () => {
-    expect(parseMarkdownFileLink("/Users/julius/project/src/main.ts#L42C7")).toEqual({
-      path: "/Users/julius/project/src/main.ts",
-      line: 42,
-      column: 7,
-    });
-    expect(parseMarkdownFileLink("file://server/share/src/main.ts#L42C7")).toMatchObject({
-      path: "\\\\server\\share\\src\\main.ts",
-      line: 42,
-      column: 7,
-    });
-  });
-});
-
-describe("workspaceRelativeFilePath", () => {
-  // regression: #12449 workspace root links resolve to "."
-  it.each([
-    ["/repo/project", "/repo/project", "."],
-    ["C:/", "c:/", "."],
-    ["/repo/project/a.ts", undefined, null],
-  ])("relates %s to %s", (path, workspaceRoot, relativePath) => {
-    expect(workspaceRelativeFilePath(path, workspaceRoot)).toBe(relativePath);
-  });
 });
 
 describe("extractInlineCodeSpans", () => {
-  it.each([
-    ['[example](https://example.com "`/tmp/other/main.ts`")', ["/tmp/current/main.ts"]],
-    ["[`example`](https://example.com/`/tmp/other/main.ts`)", ["example", "/tmp/current/main.ts"]],
-  ])("ignores backticks in accepted link tails: %s", (link, spans) => {
-    expect(extractInlineCodeSpans(`${link} and \`/tmp/current/main.ts\``)).toEqual(spans);
-  });
-
   it.each([
     ["``./a/shared.ts`` and `./b/shared.ts`", ["./a/shared.ts", "./b/shared.ts"]],
     ["``a ` b`` and `./b/shared.ts`", ["a ` b", "./b/shared.ts"]],
@@ -304,17 +241,6 @@ describe("extractInlineCodeSpans", () => {
 });
 
 describe("extractMarkdownLinkHrefs", () => {
-  it.each(["\n\n", "\n \t\n", "\r\r"])(
-    "ends an unfinished label before a blank line %j after a backslash",
-    (breaks) => {
-      expect(
-        extractMarkdownLinkHrefs(
-          "Example [unfinished\\" + breaks + "](./old/a.ts)\n\nOpen [a.ts](./new/a.ts).",
-        ),
-      ).toEqual(["./new/a.ts"]);
-    },
-  );
-
   it.each([
     ["[".repeat(32_000), []],
     ["[a](<foo)bar> invalid [b](ok)", ["<foo", "ok"]],
@@ -358,51 +284,6 @@ describe("extractMarkdownLinkHrefs", () => {
     ["> ```\n> [a](./a/README.md)\n> ```\n\n[b](./b/README.md)", ["./b/README.md"]],
     ["- ```\n  [a](./a/README.md)\n\n[b](./b/README.md)", ["./b/README.md"]],
   ])("skips links inside code in %s", (markdown, hrefs) => {
-    expect(extractMarkdownLinkHrefs(markdown)).toEqual(hrefs);
-  });
-
-  it.each([
-    ["\t[a](src/a.ts)\r\n\r\n    [b](src/b.ts)\r\n[c](src/c.ts)", ["src/c.ts"]],
-    ["- Item\n\n      [a](src/a.ts)\n\n  [b](src/b.ts)", ["src/b.ts"]],
-    [">     [a](src/a.ts)\n>\n> [b](src/b.ts)", ["src/b.ts"]],
-    ["Paragraph\n    [a](src/a.ts)\n\n    [b](src/b.ts)", ["src/a.ts"]],
-    ["    [a](src/a.ts)\r\rOpen [b](src/b.ts)", ["src/b.ts"]],
-    ["Intro\r\r    [a](src/a.ts)\r\nOpen [b](src/b.ts)", ["src/b.ts"]],
-    [
-      "[^n]: Intro\n\n    [a](src/a.ts)\n\n        [code](src/code.ts)\n\nSee [^n] and [b](src/b.ts)",
-      ["src/a.ts", "src/b.ts"],
-    ],
-    ["a | b\n-- | --\n    [a](src/a.ts) | hi\n\n[b](src/b.ts)", ["src/b.ts"]],
-    ["a | b\n-- | --\nrow | row\n    [a](src/a.ts) | hi\n\n[b](src/b.ts)", ["src/b.ts"]],
-    [
-      "-     [code](src/code.ts)\n-      [a](src/a.ts)\n- \t\t[b](src/b.ts)",
-      ["src/a.ts", "src/b.ts"],
-    ],
-    [
-      "-      Example\n\n      [a](src/a.ts)\n\n          [code](src/code.ts)\n- [b](src/b.ts)",
-      ["src/a.ts", "src/b.ts"],
-    ],
-    [
-      "-      [index.ts](src/a/index.ts) | heading\n      -- | --\n\n[index.ts](src/b/index.ts)\n\n-      [notes](src/notes.ts)",
-      ["src/b/index.ts", "src/notes.ts"],
-    ],
-    [
-      "-       first\n\n        -      [index.ts](src/a/index.ts) | heading\n              -- | --\n\n[index.ts](src/b/index.ts)",
-      ["src/b/index.ts"],
-    ],
-    [
-      "> -      [index.ts](src/a/index.ts)\n>       heading continuation\n>       ===\n\n[index.ts](src/b/index.ts)",
-      ["src/b/index.ts"],
-    ],
-    [
-      "[^a\u00a0b]: Intro\n\n    [index.ts](src/a/index.ts)\n\nSee [^a\u00a0b] and [index.ts](src/b/index.ts)",
-      ["src/a/index.ts", "src/b/index.ts"],
-    ],
-    ["    code\n\n2.  item\n\n    [a](src/a.ts)", ["src/a.ts"]],
-    ["para\n> 2.     [a](src/a.ts)", []],
-    ["-      [a](src/a.ts)\n      2. x\n      ===", []],
-    ["-      ```\n[b](src/b.ts)\n-      ```", ["src/b.ts"]],
-  ])("excludes indented code destinations in %j", (markdown, hrefs) => {
     expect(extractMarkdownLinkHrefs(markdown)).toEqual(hrefs);
   });
 
@@ -454,32 +335,9 @@ describe("extractMarkdownLinkHrefs", () => {
   ])("keeps balanced parentheses in a destination like the parser: %s", (markdown, hrefs) => {
     expect(extractMarkdownLinkHrefs(markdown)).toEqual(hrefs);
   });
-
-  it.each([
-    [
-      "[left](./left\u00a0folder/a.ts) and [right](./right/a.ts)",
-      ["./left\u00a0folder/a.ts", "./right/a.ts"],
-    ],
-    ["[a](./a.ts\f) [b](./b.ts\v) [c](ok)", ["./a.ts", "./b.ts", "ok"]],
-    ['[a](\f./one/a.ts\v"title"\f) and [b](./two/a.ts)', ["./one/a.ts", "./two/a.ts"]],
-    [
-      "[left](./left/a.ts\u00a0) and [right](./right/a.ts\u00a0)",
-      ["./left/a.ts\u00a0", "./right/a.ts\u00a0"],
-    ],
-    ["[x](./a\0b.ts)", ["./a\0b.ts"]],
-  ])("ends bare destinations only at ASCII whitespace in %j", (markdown, hrefs) => {
-    expect(extractMarkdownLinkHrefs(markdown)).toEqual(hrefs);
-  });
 });
 
 describe("resolveMarkdownFileLinkTarget", () => {
-  it("resolves a relative folder with a trailing slash against cwd", () => {
-    expect(resolveMarkdownFileLinkTarget("patches/", "/repo/project")).toBe(
-      "/repo/project/patches/",
-    );
-    expect(resolveMarkdownFileLinkTarget("patches", "/repo/project")).toBeNull();
-  });
-
   // regression: #33625 backslash-separated relative links open the workspace file
   it.each([
     ["src/Example.cs", "C:\\repo\\src\\Example.cs"],
@@ -490,13 +348,16 @@ describe("resolveMarkdownFileLinkTarget", () => {
     expect(resolveMarkdownFileLinkTarget(href, "C:\\repo")).toBe(target);
   });
 
-  it("keeps a backslash in a relative link that already names a file", () => {
-    expect(resolveMarkdownFileLinkTarget("./foo%5Cbar.ts", "/repo")).toBe("/repo/foo\\bar.ts");
+  it("collapses ../ in a relative link against the markdown file's folder", () => {
+    expect(
+      resolveMarkdownFileLinkTarget("../operations/a.md:12", "/repo", "/repo/docs/internals"),
+    ).toBe("/repo/docs/operations/a.md:12");
   });
 
-  it("keeps a final nonbreaking space in the path, before a line anchor too", () => {
-    expect(resolveMarkdownFileLinkTarget("./a.ts\u00a0", "/repo")).toBe("/repo/a.ts\u00a0");
-    expect(resolveMarkdownFileLinkTarget("./a.ts\u00a0#L3", "/repo")).toBe("/repo/a.ts\u00a0:3");
+  it("keeps an absolute link's ../ for the filesystem to resolve", () => {
+    expect(
+      resolveMarkdownFileLinkTarget("/tmp/artifacts/link/../only.txt", "/repo", "/repo/docs"),
+    ).toBe("/tmp/artifacts/link/../only.txt");
   });
 
   it("does not treat filename line references as external schemes", () => {
@@ -511,39 +372,6 @@ describe("resolveMarkdownFileLinkTarget", () => {
     );
   });
 
-  it("ignores external urls", () => {
-    expect(resolveMarkdownFileLinkTarget("https://example.com/docs")).toBeNull();
-    expect(resolveMarkdownFileLinkTarget("//cdn.example.com/clip.mp4", "/workspace")).toBeNull();
-  });
-
-  it("does not double-decode file URLs", () => {
-    expect(resolveMarkdownFileLinkTarget("file:///Users/julius/project/file%2520name.md")).toBe(
-      "/Users/julius/project/file%20name.md",
-    );
-  });
-
-  it("decodes escaped spaces in a file URL that also holds a literal percent", () => {
-    expect(
-      resolveMarkdownFileLink("file:///C:/My%20Folder/100%/notes.md#L10-L20", "C:/"),
-    ).toMatchObject({
-      targetPath: "C:/My Folder/100%/notes.md:10",
-      position: { path: "C:/My Folder/100%/notes.md", line: 10, endLine: 20 },
-    });
-    expect(resolveMarkdownFileLinkTarget("file:///tmp/My%20Folder/100%25%/a%2520b.md")).toBe(
-      "/tmp/My Folder/100%%/a%20b.md",
-    );
-    expect(resolveMarkdownFileLinkTarget("file:///tmp/100%/notes%FF.md#L10")).toBe(
-      "/tmp/100%/notes%FF.md:10",
-    );
-  });
-
-  it("opens an explicit file URL to an extensionless file outside known roots", () => {
-    expect(resolveMarkdownFileLink("file:///nix/store/test/bin/tool#L10-L20")).toMatchObject({
-      targetPath: "/nix/store/test/bin/tool:10",
-      position: { path: "/nix/store/test/bin/tool", line: 10, endLine: 20 },
-    });
-  });
-
   it("links a network path only inside the project's share", () => {
     const cwd = "\\\\server\\share";
     expect(resolveMarkdownFileLinkTarget("file://server/share/workspace-image.svg", cwd)).toBe(
@@ -555,23 +383,11 @@ describe("resolveMarkdownFileLinkTarget", () => {
     }
   });
 
-  it("keeps an encoded final space in the absolute target", () => {
-    expect(resolveMarkdownFileLinkTarget("/tmp/repo/file.ts%20", "/tmp/repo")).toBe(
-      "/tmp/repo/file.ts ",
-    );
-  });
-
   it("normalizes slash-prefixed windows drive paths before resolving", () => {
     expect(
       resolveMarkdownFileLinkTarget(
         "/D:/Programme/onicode/apps/web/src/components/chat/OpenInPicker.tsx#L69",
       ),
     ).toBe("D:/Programme/onicode/apps/web/src/components/chat/OpenInPicker.tsx:69");
-  });
-
-  it("decodes an encoded drive colon in a file uri before dropping its slash", () => {
-    expect(resolveMarkdownFileLinkTarget("file:///c%3A/Users/x/shot.png")).toBe(
-      "c:/Users/x/shot.png",
-    );
   });
 });

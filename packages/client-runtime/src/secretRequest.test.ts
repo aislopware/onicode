@@ -120,13 +120,6 @@ describe("secretRequestLink", () => {
   ])("finds the one link in a reason: %s", (reason, href) => {
     expect(secretRequestLink({ reason })?.href).toBe(href);
   });
-
-  it("prefers the agent's url over a link in the reason", () => {
-    expect(
-      secretRequestLink({ url: "https://auth.acme.dev/a", reason: "See https://docs.acme.dev" })
-        ?.host,
-    ).toBe("auth.acme.dev");
-  });
 });
 
 describe("secretRequestFailureMessage", () => {

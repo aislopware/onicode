@@ -32,7 +32,7 @@ import { applyThemeCss } from "./themeCss";
 import { setAppliedThemeSyntax } from "./themeSyntaxState";
 import { themeServerEnvironmentThemesAtom } from "./state/server";
 
-export { getAppliedThemeSyntax, subscribeToThemeSyntax } from "./themeSyntaxState";
+export { subscribeToThemeSyntax } from "./themeSyntaxState";
 export { THEME_COLOR_ROLES };
 export type { ThemeAppearance, ThemeColorRole, ThemeColors, ThemeDefinition, ThemeVariants };
 
@@ -41,7 +41,7 @@ export const CUSTOM_THEMES_STORAGE_KEY = "onicode:themes:v1";
 export const THEME_FOLLOW_SYSTEM_STORAGE_KEY = "onicode:theme-follow-system";
 export const THEME_APPEARANCE_MODE_STORAGE_KEY = "onicode:theme-appearance-mode";
 export const THEME_HALVES_STORAGE_KEY = "onicode:theme-halves:v1";
-export const ENVIRONMENT_THEMES_STORAGE_KEY = "onicode:environment-themes:v1";
+const ENVIRONMENT_THEMES_STORAGE_KEY = "onicode:environment-themes:v1";
 
 export const ThemePreference = Schema.String;
 export type ThemePreference = typeof ThemePreference.Type;
@@ -478,7 +478,7 @@ const STANDARD_WEB_PAINTED_COLORS: Record<ThemeAppearance, Partial<ThemeColors>>
 };
 
 /** The standard theme as index.css paints it, for solves that measure the page. */
-export function getStandardPaintedThemeColors(appearance: ThemeAppearance): ThemeColors {
+function getStandardPaintedThemeColors(appearance: ThemeAppearance): ThemeColors {
   return { ...getStandardThemeColors(appearance), ...STANDARD_WEB_PAINTED_COLORS[appearance] };
 }
 

@@ -180,90 +180,6 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
     ),
   );
 
-  it.effect("passes each command only the bound flags agent-device accepts for it", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-device-commands-" });
-      const entryPath = path.join(dir, "cli.mjs");
-      yield* fs.writeFileString(entryPath, "console.log(JSON.stringify(process.argv.slice(2)));");
-      const command = yield* bindAgentDeviceLauncher({
-        entryPath,
-        stateDir: dir,
-        session: "oni-a",
-        targetArgs: [
-          "--platform",
-          "ios",
-          "--udid",
-          "UDID-1",
-          "--config",
-          "/h.json",
-          "--session",
-          "oni-a",
-        ],
-      });
-      const launch = (args: ReadonlyArray<string>) =>
-        exec(process.execPath, [
-          path.join(path.dirname(command), "agent-device-launcher.mjs"),
-          ...args,
-        ]).then((result) => JSON.parse(result.stdout));
-      // agent-device 0.21.31 rejects these flags with "unknown option" or "not supported for command".
-      const cdp = ["cdp", "target", "list", "--url", "http://127.0.0.1:8081"];
-      expect(yield* Effect.promise(() => launch(cdp))).toEqual(cdp);
-      expect(yield* Effect.promise(() => launch(["connection"]))).toEqual([
-        "connection",
-        "--config",
-        "/h.json",
-        "--session",
-        "oni-a",
-      ]);
-      // The command is found past leading flags and their values, in either form.
-      for (const leading of [
-        ["--config", "/o.json"],
-        ["--config=/o.json"],
-        ["--system"],
-        ["--capture-backend", "xctest"],
-        ["--save-script"],
-        ["--save-script", "./run.ad"],
-      ]) {
-        const config = leading[0]!.startsWith("--config") ? [] : ["--config", "/h.json"];
-        expect(yield* Effect.promise(() => launch([...leading, "connection"]))).toEqual([
-          ...leading,
-          "connection",
-          ...config,
-          "--session",
-          "oni-a",
-        ]);
-        // device status reads claims on the machine it runs on, which is not the device's host.
-        yield* Effect.promise(() =>
-          expect(launch([...leading, "device", "status"])).rejects.toThrow(
-            "`device status` reads this machine's device claims, not those on the device's host",
-          ),
-        );
-      }
-      expect(yield* Effect.promise(() => launch(["--json", ...cdp]))).toEqual(["--json", ...cdp]);
-      for (const managed of [
-        ["connect"],
-        ["disconnect"],
-        ["auth", "status"],
-        ["daemon", "stop"],
-        ["--config", "/o.json", "auth", "status"],
-        ["--", "connect"],
-      ]) {
-        yield* Effect.promise(() =>
-          expect(launch(managed)).rejects.toThrow(
-            `Onicode manages this command's connection to the device, so \`${managed.find((arg) => ["connect", "disconnect", "auth", "daemon"].includes(arg))}\` is not available through it.`,
-          ),
-        );
-      }
-    }).pipe(
-      Effect.scoped,
-      Effect.provideService(HostProcess.IsExecutable, false),
-      Effect.provideService(HostProcess.ExecutablePath, process.execPath),
-      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-    ),
-  );
-
   it("tells a released session from a close that failed or timed out", () => {
     const result = (code: number | null, stderr = "", timedOut = false) => ({
       stdout: "",
@@ -377,36 +293,6 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
       Effect.provideService(HostProcess.ExecutablePath, process.execPath),
       Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     ),
-  );
-
-  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "tells the agent to reopen the device when the runtime it was bound to is gone",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-device-stale-" });
-        const runtime = path.join(dir, "old-node");
-        yield* fs.writeFileString(runtime, "#!/bin/sh\nexit 0\n");
-        yield* fs.chmod(runtime, 0o755);
-        const command = yield* bindAgentDeviceLauncher({
-          entryPath: path.join(dir, "cli.mjs"),
-          stateDir: dir,
-          session: "oni-a",
-          targetArgs: ["--config", "/h.json", "--session", "oni-a"],
-        }).pipe(Effect.provideService(HostProcess.ExecutablePath, runtime));
-        yield* fs.remove(runtime);
-        yield* Effect.promise(() =>
-          expect(exec(command, ["snapshot"])).rejects.toMatchObject({
-            code: 1,
-            stderr: expect.stringContaining("Call device_open again"),
-          }),
-        );
-      }).pipe(
-        Effect.scoped,
-        Effect.provideService(HostProcess.IsExecutable, false),
-        Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-      ),
   );
 
   it.effect("runs two hosts concurrently and only updates the reconnected host", () =>

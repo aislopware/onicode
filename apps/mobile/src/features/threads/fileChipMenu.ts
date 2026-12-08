@@ -52,28 +52,47 @@ export function resolveFileChipTarget(
   };
 }
 
-/**
- * Any file downloads as an attachment, whatever its type; a folder does not. Use literal resolved
- * paths so encoded filename characters are not decoded twice.
- */
-export function fileChipShareSource(target: FileChipTarget, threadId: ThreadId) {
+function fileChipMetadata(target: FileChipTarget) {
   const path = target.fullPath ?? target.relativePath;
   if (!path || target.folder) return null;
   const name = fileBasename(path);
   const dot = name.lastIndexOf(".");
   return {
+    path,
     name,
     mimeType:
       (dot < 0 ? null : hostPreviewMimeTypeFromExtension(name.slice(dot))) ??
       "application/octet-stream",
-    resource: { _tag: "media-file" as const, threadId, path, disposition: "attachment" as const },
   };
+}
+
+/**
+ * Any file downloads as an attachment, whatever its type; a folder does not. Use literal resolved
+ * paths so encoded filename characters are not decoded twice.
+ */
+export function fileChipShareSource(target: FileChipTarget, threadId: ThreadId) {
+  const metadata = fileChipMetadata(target);
+  return metadata
+    ? {
+        name: metadata.name,
+        mimeType: metadata.mimeType,
+        resource: {
+          _tag: "media-file" as const,
+          threadId,
+          path: metadata.path,
+          disposition: "attachment" as const,
+        },
+      }
+    : null;
 }
 
 export function fileChipMenu(
   target: FileChipTarget,
   resolve: MessageResolver = m,
+  resolveLibraryKind?: (mimeType: string) => "image" | "video" | null,
 ): MarkdownFileContextMenu {
+  const metadata = fileChipMetadata(target);
+  const libraryKind = metadata ? (resolveLibraryKind?.(metadata.mimeType) ?? null) : null;
   return {
     title: target.fullPath ?? target.relativePath ?? "",
     actions: [
@@ -82,7 +101,26 @@ export function fileChipMenu(
         ? [{ id: "copy-relative-path", title: resolve(msg("Copy relative path")) }]
         : []),
       { id: "open-file", title: resolve(msg("Open in file viewer")) },
-      ...(target.folder ? [] : [{ id: "save", title: resolve(msg("Save or share")) }]),
+      ...(libraryKind !== null
+        ? [
+            {
+              id: "save-to-library",
+              title:
+                libraryKind === "video" ? resolve(msg("Save video")) : resolve(msg("Save image")),
+            },
+          ]
+        : []),
+      ...(metadata
+        ? [
+            {
+              id: "save",
+              title:
+                libraryKind !== null
+                  ? resolve(msg({ context: "verb, opens the system share sheet" })`Share`)
+                  : resolve(msg("Save or share")),
+            },
+          ]
+        : []),
     ],
   };
 }

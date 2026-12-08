@@ -104,25 +104,10 @@ An empty database is a bad test. Seed your worktree's `.onicode` with a copy of 
 
 ## Verifying
 
-- Before you push, run `vp run check:changed`. It runs CI's fast checks for changed files: format, lint, knip, typecheck of affected packages and dependents, tests beside changes, and the cross-file checks those miss. CI still runs the full test suites.
-- While you iterate, run `vp test run <files>`. For big files, add `-t "<name>"`.
-- Use `vp run typecheck`; it caches per package. Each package runs `effect-tsgo tsrs --noEmit`, the Rust TypeScript 7 checker with Effect's diagnostics built in. There is no `typescript` package to run.
-- Run `node -e` snippets from `apps/server` or the owning package. `effect` does not resolve from the repo root.
-- **Do not run repo-wide checks.** No `vp check`, no `vp run -r test`, no `vp run -r typecheck` unless I ask. CI owns the full suite.
-- Before writing or reviewing a test, read [Testing](docs/internals/15_testing.md): what to test, which tests CI runs, waiting for work, and browser and end-to-end tests. Lint enforces much of it. The rules that matter most:
-  - Test behavior that can break; leave out what types already guarantee, trivial logic, copy text, smoke runs, mock-call mirrors, and props rendered to static markup.
-  - Extend before you add: a row or an assertion in an existing case beats a new `it`. Test at one layer, the lowest one that fails on `main`.
-  - Prefer deterministic lower-layer tests (DST with `TestClock`, `*.oracle.test.ts`, `*.fuzz.test.ts`, unit tests beside the logic) over browser tests and Electron scenarios. Write a browser test only for behavior that needs a real browser.
-  - Backend behavior changes ship with focused tests. A logic, data, state, or protocol bug gets a failing test first, then the fix; a purely visual bug gets before/after captures and no test.
-  - The server is event-sourced: drain the effect worker or await the persisted event or `Deferred`. Never sleep, poll, retry, add a per-test timeout, or measure wall-clock time.
-  - Web browser tests render with `await using screen = await render(...)` (or `renderApp`) and assert through `expect.element` or `vi.waitFor`.
-- Pull request CI is all Linux. Apple SDK tests and iOS scenarios run nightly, on `workflow_dispatch`, and before iOS releases.
-
-- User-visible frontend changes should get one integrated pass in a real client: `test-oni-app` for desktop, `test-oni-mobile` for mobile. The primary agent does this once after integrating. Subagents do not launch their own dev servers. Inspect the rendered result and walk the flow as a user would, checking layout, visual hierarchy, and ergonomics, and fix anything rough before handing back.
-
-- Real agent turns cost money. To watch a turn stream through the pipeline and UI, use the free `Replay (dev)` provider that `vp run dev` registers; [test-oni-app](.agents/skills/test-oni-app/SKILL.md) shows how to start one. Use a real provider only when the change depends on that provider's behavior, and then pick its cheapest model, such as Haiku for Claude or Luna for Codex.
-
-For mobile verification, a missing or outdated native client is an install step, not a blocker. Run `vp run mobile:install <ios|android> [device-id]` on the device host before starting Metro; it targets the only booted simulator or connected Android device when the id is omitted. It installs the dev client for this checkout's native fingerprint from the shared cache in seconds and builds only when no machine has built it yet, so prefer it over `expo run:*`, `xcodebuild`, or `gradlew`, which rebuild from scratch. Its stdout is one JSON line; build output goes to the log it names. See `test-oni-mobile` for the full workflow.
+- Before you push, run `vp run check:changed`. **Do not run repo-wide checks** (`vp check`, `vp run -r test`, `vp run -r typecheck`) unless asked—CI owns the full suite.
+- Iterate with `vp test run <files>` (add `-t "<name>"` for large files) and `vp run typecheck` (`effect-tsgo tsrs --noEmit`). Run `node -e` snippets from the owning package (`effect` does not resolve from repo root).
+- Proof of a fix is not automatically a permanent test: commit a new test only when it clears the keep bar in [15_testing.md](docs/internals/15_testing.md) (zero new tests is valid, and almost never add a new standalone test file for a single bug fix). Follow [15_testing.md](docs/internals/15_testing.md) for DST/oracles (`vp run test:oracles`, `vp run oracles:gaps`), parser fuzzing (`vp run test:fuzz`), draining async work (no sleeps/polling), web browser tests (`await using screen = await render(...)`), 2-tier Linux PR CI, and real-app [Scenarios](docs/operations/scenarios.md) (`vp run scenarios:prove`).
+- Give user-visible frontend changes one integrated pass in a real client: `test-oni-app` for desktop, `test-oni-mobile` for mobile (primary agent only; subagents do not launch dev servers). Inspect the rendered result and walk the flow as a user using the feature—checking layout, visual hierarchy, and ergonomics—and fix anything rough until you are satisfied before handing back. Use the free `Replay (dev)` provider unless the change depends on a real provider (then pick its cheapest model, e.g. Haiku or Luna). On mobile, run `vp run mobile:install <ios|android> [device-id]` before Metro rather than rebuilding from scratch.
 
 ## Evals
 
@@ -132,11 +117,10 @@ For mobile verification, a missing or outdated native client is an install step,
 
 - Never make a PR unless the developer explicitly asks you to do so.
 - Conventional commit titles, plain language: `fix(web): new threads no longer spike CPU`.
-- Body: the problem in a sentence or two, then how you fixed it. End with the model and harness that did the work.
-- UI changes need before/after images. Motion or timing needs a short video.
-- Upload PR evidence to GitHub. Never commit PR-only screenshots or assets such as `.github/pr-assets/`.
-- One request is one PR. Split it only when the maintainer asks.
-- When babysitting: call `watch_pull_request` and end your turn. Onicode wakes you on checks, comments, or conflicts. Do not poll or sleep. Verify each bot finding against the source, fix real ones, dismiss false positives with a written reason. Stay quiet when nothing is new. Stop when the bots are green on the latest commit.
+- Body: the problem in a sentence or two, then how you fixed it. In Verification, list your proof (including ephemeral repro output or captures); `Tests kept: none` is normal when a fix does not clear the keep bar. End with the model and harness that did the work.
+- UI changes need before/after images; motion or timing needs a short video. Upload PR evidence to GitHub—never commit PR-only screenshots or assets.
+- One request is one PR. Split only when asked.
+- When babysitting: call `watch_pull_request` and end your turn. Onicode wakes you on checks, comments, or conflicts. Do not poll or sleep. Verify each bot finding against the source, fix real ones, dismiss false positives with a written reason. Stay quiet when nothing is new; stop when bots are green on the latest commit.
 
 ## Documentation
 

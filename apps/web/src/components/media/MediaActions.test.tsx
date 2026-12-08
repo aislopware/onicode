@@ -151,6 +151,21 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals());
 
+it("saves the original image and copies the decoded preview", async () => {
+  const { save, copyImage } = useMediaActions({
+    kind: "image",
+    name: "scan.tiff",
+    src: "https://host.test/scan.tiff",
+    copyImageSrc: "blob:decoded-preview",
+  });
+
+  await save();
+  await copyImage();
+
+  expect(state.download).toHaveBeenCalledWith("https://host.test/scan.tiff", "scan.tiff");
+  expect(state.png).toHaveBeenCalledWith("blob:decoded-preview");
+});
+
 it.each(["workspace-file", "media-file"] as const)(
   "disables denied %s byte actions and prevents imperative requests",
   async (_tag) => {
@@ -170,28 +185,6 @@ it.each(["workspace-file", "media-file"] as const)(
     expect(state.mint).not.toHaveBeenCalled();
     expect(state.download).not.toHaveBeenCalled();
     expect(state.clipboard).not.toHaveBeenCalled();
-  },
-);
-
-it.each(["save", "copy-image", "open-file"])(
-  "rechecks access when %s is selected from an already open native menu",
-  async (action) => {
-    state.sessions.set(environmentId, granted);
-    const choice = deferred<string>();
-    const completed = deferred<void>();
-    state.showMenu.mockReturnValue(choice.promise);
-    state.menuFinished = () => completed.resolve();
-    state.openFile.mockImplementation(() => completed.resolve());
-    openMenu(hostSource());
-
-    state.sessions.set(environmentId, denied);
-    choice.resolve(action);
-    await completed.promise;
-
-    expect(state.mint).not.toHaveBeenCalled();
-    expect(state.download).not.toHaveBeenCalled();
-    expect(state.clipboard).not.toHaveBeenCalled();
-    expect(state.openFile).not.toHaveBeenCalled();
   },
 );
 

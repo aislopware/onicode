@@ -100,7 +100,6 @@ const lazyPreviewDependencies = [
   "parse5",
   "entities",
   "dompurify",
-  "heic-to/csp",
   "fflate",
   "pdfjs-dist",
   "sql.js",

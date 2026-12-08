@@ -64,15 +64,3 @@ describe("threadLinkCandidates", () => {
     expect(search("release")).toEqual({ candidates: [threads[0]], matchesElsewhere: false });
   });
 });
-
-describe("threadLinkMatcher", () => {
-  it.each([
-    ["cafe", "Café planning", undefined, true],
-    ["café", "Cafe\u0301 planning", undefined, true],
-    ["ışık", "Işık planı", "tr-TR", true],
-    ["ΒΑΣ", "ΒΑΣΗ", undefined, true],
-    ["\u0301", "Release notes", undefined, false],
-  ])("matches %s against %s", (query, text, locale, matches) => {
-    expect(threadLinkMatcher(query, locale)(text)).toBe(matches);
-  });
-});

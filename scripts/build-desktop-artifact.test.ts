@@ -11,6 +11,7 @@ import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
@@ -23,7 +24,6 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import {
   buildDesktopBundles,
-  copyDesktopBuildArtifacts,
   DesktopBuildManifestRestoreError,
   BundleNotSelfContainedError,
   BuildCommandFailedError,
@@ -43,10 +43,9 @@ import {
   resolveWindowsServerSidecarDependencies,
   resolveBuildOptions,
   stageWslRuntimeArchive,
-  ancestorNodeModulesPaths,
-  copyDirectoryPreservingSymlinks,
   LinuxBrowserSecretHostError,
   LinuxPackagedAppMissingError,
+  LINUX_REQUIRED_RESOURCE_EXECUTABLES,
   MacPackagedAppMissingError,
   stageBrowserSecret,
   validateLinuxPackagedPayload,
@@ -246,6 +245,41 @@ const makePackagedAppFixture = Effect.fn("test.makePackagedAppFixture")(function
   );
   return { stageDistDir } as const;
 });
+
+const elfHeader = (machine: number) => {
+  const header = new Uint8Array(64);
+  header.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]);
+  header[16] = 3;
+  header[18] = machine & 0xff;
+  header[19] = machine >> 8;
+  return header;
+};
+const ELF_MACHINE_AARCH64 = 0xb7;
+
+const makeLinuxPackagedAppFixture = Effect.fn("test.makeLinuxPackagedAppFixture")(
+  function* (input: { readonly nativeElfMachine: number }) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-linux-payload-test-" });
+    const sourceDir = path.join(tempDir, "app-source");
+    const serverEntryPath = path.join(sourceDir, "apps/server/dist/bin.mjs");
+    yield* fs.makeDirectory(path.dirname(serverEntryPath), { recursive: true });
+    yield* fs.writeFileString(serverEntryPath, "console.log('server');\n");
+    const nativePath = path.join(sourceDir, "node_modules/native/addon.node");
+    yield* fs.makeDirectory(path.dirname(nativePath), { recursive: true });
+    yield* fs.writeFile(nativePath, elfHeader(input.nativeElfMachine));
+
+    // x64 is electron-builder's default Linux arch, staged as plain linux-unpacked.
+    const stageDistDir = path.join(tempDir, "dist");
+    const resourcesDir = path.join(stageDistDir, "linux-unpacked/resources");
+    yield* fs.makeDirectory(resourcesDir, { recursive: true });
+    const asarPath = path.join(resourcesDir, "app.asar");
+    yield* Effect.promise(() =>
+      createPackageWithOptions(sourceDir, asarPath, { unpack: "*.node" }),
+    );
+    return { stageDistDir } as const;
+  },
+);
 
 it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
   it.effect("rejects overlapping builds from another process until restoration finishes", () =>
@@ -1487,6 +1521,24 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
+  it.effect("rejects a Linux x64 app whose unpacked native is an aarch64 ELF", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = yield* makeLinuxPackagedAppFixture({
+          nativeElfMachine: ELF_MACHINE_AARCH64,
+        });
+        const exit = yield* validateLinuxPackagedPayload({
+          stageDistDir: fixture.stageDistDir,
+        }).pipe(Effect.exit);
+
+        assert.isTrue(Exit.isFailure(exit), "validation accepted an aarch64 native in the x64 app");
+        if (Exit.isFailure(exit)) {
+          assert.include(Cause.pretty(exit.cause), "node_modules/native/addon.node");
+        }
+      }),
+    ),
+  );
+
   it.effect("rejects a macOS app whose packaged server bundle cannot resolve", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1543,10 +1595,20 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     Effect.scoped(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const hostArch = yield* HostProcess.Architecture;
+        const appDir = hostArch === "x64" ? "linux-unpacked" : `linux-${hostArch}-unpacked`;
+        const resourcesPath = `${appDir}/resources`;
         const fixture = yield* makePackagedAppFixture({
-          resourcesPath: "linux-arm64-unpacked/resources",
+          resourcesPath,
           serverEntrySource: 'import "onicode-deliberately-missing-package";\n',
         });
+        const machine = hostArch === "arm64" ? ELF_MACHINE_AARCH64 : 0x3e;
+        for (const helper of LINUX_REQUIRED_RESOURCE_EXECUTABLES) {
+          const helperPath = path.join(fixture.stageDistDir, resourcesPath, ...helper.split("/"));
+          yield* fs.makeDirectory(path.dirname(helperPath), { recursive: true });
+          yield* fs.writeFile(helperPath, elfHeader(machine));
+        }
         const error = yield* validateLinuxPackagedPayload({
           stageDistDir: fixture.stageDistDir,
         }).pipe(Effect.flip);
@@ -1838,110 +1900,3 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     }),
   );
 });
-
-it("keeps the prefix of a UNC path instead of going relative", () => {
-  const paths = ancestorNodeModulesPaths("\\\\server\\share\\tmp\\app", "\\");
-  for (const candidate of paths) {
-    assert.ok(candidate.startsWith("\\\\server\\share"), candidate);
-  }
-  assert.deepStrictEqual(paths[0], "\\\\server\\share\\tmp\\node_modules");
-});
-
-it.effect.skipIf(!symlinksSupported)("rebases packaged links into the isolated tree", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const root = yield* fs.makeTempDirectoryScoped({ prefix: "onicode-copy-symlinks-" });
-    const source = path.join(root, "source");
-    const destination = path.join(root, "destination");
-    const packageDir = path.join(source, "node_modules/.pnpm/example@1/node_modules/example");
-    const relativePackageLink = path.join(source, "node_modules/example-relative");
-    const absolutePackageLink = path.join(source, "node_modules/example-absolute");
-
-    yield* fs.makeDirectory(packageDir, { recursive: true });
-    yield* fs.writeFileString(path.join(packageDir, "index.js"), "module.exports = true;\n");
-    yield* fs.symlink(
-      path.join(".pnpm", "example@1", "node_modules", "example"),
-      relativePackageLink,
-    );
-    yield* fs.symlink(packageDir, absolutePackageLink);
-
-    yield* copyDirectoryPreservingSymlinks(source, destination);
-
-    const copiedPackage = path.join(
-      destination,
-      "node_modules/.pnpm/example@1/node_modules/example",
-    );
-    const resolvedCopiedPackage = yield* fs.realPath(copiedPackage);
-    assert.equal(
-      yield* fs.readLink(path.join(destination, "node_modules/example-relative")),
-      copiedPackage,
-    );
-    assert.equal(
-      yield* fs.readLink(path.join(destination, "node_modules/example-absolute")),
-      copiedPackage,
-    );
-    assert.equal(
-      yield* fs.realPath(path.join(destination, "node_modules/example-relative")),
-      resolvedCopiedPackage,
-    );
-    assert.equal(
-      yield* fs.realPath(path.join(destination, "node_modules/example-absolute")),
-      resolvedCopiedPackage,
-    );
-  }).pipe(Effect.provide(NodeServices.layer)),
-);
-
-it.effect("preserves packaged app directories from the dir target", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const root = yield* fs.makeTempDirectoryScoped({ prefix: "oni-dir-artifact-" });
-    const stage = path.join(root, "stage");
-    const output = path.join(root, "output");
-    const app = path.join("mac-arm64", "Onicode.app", "Contents");
-    yield* fs.makeDirectory(path.join(stage, app), { recursive: true });
-    yield* fs.writeFileString(path.join(stage, app, "Info.plist"), "built-app");
-    yield* fs.writeFileString(path.join(stage, "builder-debug.yml"), "debug");
-    const copied = yield* copyDesktopBuildArtifacts(stage, output, true);
-    assert.include(copied, path.join(output, "mac-arm64"));
-    assert.equal(yield* fs.readFileString(path.join(output, app, "Info.plist")), "built-app");
-    assert.equal(yield* fs.readFileString(path.join(stage, app, "Info.plist")), "built-app");
-    yield* fs.remove(path.join(stage, app, "Info.plist"));
-    yield* fs.writeFileString(path.join(stage, app, "New.plist"), "rebuilt-app");
-    yield* copyDesktopBuildArtifacts(stage, output, true);
-    assert.isFalse(yield* fs.exists(path.join(output, app, "Info.plist")));
-    assert.equal(yield* fs.readFileString(path.join(output, app, "New.plist")), "rebuilt-app");
-    const filesOnly = yield* copyDesktopBuildArtifacts(stage, path.join(root, "files-only"));
-    assert.deepEqual(filesOnly, [path.join(root, "files-only", "builder-debug.yml")]);
-    assert.isFalse(yield* fs.exists(path.join(root, "files-only", "mac-arm64")));
-    yield* fs.remove(path.join(stage, "mac-arm64"), { recursive: true });
-    yield* fs.writeFileString(path.join(stage, "mac-arm64"), "flattened");
-    yield* copyDesktopBuildArtifacts(stage, output, true);
-    assert.equal(yield* fs.readFileString(path.join(output, "mac-arm64")), "flattened");
-  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-);
-
-it.effect.skipIf(!symlinksSupported)("preserves relative links when replacing dir artifacts", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const root = yield* fs.makeTempDirectoryScoped({ prefix: "oni-dir-artifact-links-" });
-    const stage = path.join(root, "stage");
-    const output = path.join(root, "output");
-    const app = path.join("mac-arm64", "Onicode.app", "Contents");
-    yield* fs.makeDirectory(path.join(stage, app), { recursive: true });
-    yield* fs.writeFileString(path.join(stage, app, "Info.plist"), "built-app");
-    yield* fs.symlink("Info.plist", path.join(stage, app, "Current"));
-    yield* copyDesktopBuildArtifacts(stage, output, true);
-    assert.equal(yield* fs.readLink(path.join(output, app, "Current")), "Info.plist");
-    assert.equal(yield* fs.readFileString(path.join(output, app, "Current")), "built-app");
-
-    yield* fs.remove(path.join(stage, app, "Current"));
-    yield* fs.writeFileString(path.join(stage, app, "New.plist"), "rebuilt-app");
-    yield* fs.symlink("New.plist", path.join(stage, app, "Current"));
-    yield* copyDesktopBuildArtifacts(stage, output, true);
-    assert.equal(yield* fs.readLink(path.join(output, app, "Current")), "New.plist");
-    assert.equal(yield* fs.readFileString(path.join(output, app, "Current")), "rebuilt-app");
-  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-);

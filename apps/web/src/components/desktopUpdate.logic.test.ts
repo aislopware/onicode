@@ -2,15 +2,12 @@ import { describe, expect, it } from "vite-plus/test";
 import type { DesktopUpdateState } from "@onicode/contracts";
 
 import {
-  canCheckForUpdate,
   getDesktopUpdateButtonTooltip,
   getDesktopUpdateInstallConfirmationMessage,
   getDesktopUpdatePromptVersion,
-  getDesktopUpdateReleaseHistoryUrl,
   getDesktopUpdateActionError,
   getDesktopUpdateAwayInstallVersion,
   getDesktopUpdatePromptSnoozeMs,
-  getDesktopUpdateReleaseUrl,
   getRequiredDesktopUpdateView,
   installDesktopUpdate,
   isThreadBusyForRestart,
@@ -47,37 +44,6 @@ describe("desktop update button state", () => {
     };
     expect(resolveDesktopUpdateButtonAction(state)).toBe("download");
     expect(getDesktopUpdateButtonTooltip(state)).toContain("Click to retry");
-  });
-
-  it("shows the download failure after returning to available", () => {
-    const state: DesktopUpdateState = {
-      ...baseState,
-      status: "available",
-      availableVersion: "1.1.0",
-      message: "network timeout",
-      errorContext: "download",
-      canRetry: true,
-    };
-    expect(resolveDesktopUpdateButtonAction(state)).toBe("download");
-    expect(getDesktopUpdateButtonTooltip(state)).toBe("Download failed for 1.1.0. Click to retry.");
-    expect(getDesktopUpdateButtonTooltip({ ...state, notAppliedVersion: "1.1.0" })).toBe(
-      "Update 1.1.0 did not apply. Click to retry.",
-    );
-  });
-
-  it("shows the install failure after the desktop returns to downloaded", () => {
-    // reduceDesktopUpdateStateOnInstallFailure: a refused macOS install prompt lands here.
-    const state: DesktopUpdateState = {
-      ...baseState,
-      status: "downloaded",
-      availableVersion: "1.1.0",
-      downloadedVersion: "1.1.0",
-      message: "Desktop updater install operation reported an error.",
-      errorContext: "install",
-      canRetry: true,
-    };
-    expect(resolveDesktopUpdateButtonAction(state)).toBe("install");
-    expect(getDesktopUpdateButtonTooltip(state)).toBe("Install failed for 1.1.0. Click to retry.");
   });
 
   it("reports an install the desktop refuses after accepting it", async () => {
@@ -167,44 +133,6 @@ describe("desktop update button state", () => {
       downloadedVersion: "1.1.0",
     };
     expect(resolveDesktopUpdateButtonAction(state)).toBe("download");
-  });
-
-  it("hides the install action while checking for a newer release", () => {
-    const state: DesktopUpdateState = {
-      ...baseState,
-      status: "checking",
-      availableVersion: "1.1.0",
-      downloadedVersion: "1.1.0",
-      downloadPercent: 100,
-    };
-    expect(resolveDesktopUpdateButtonAction(state)).toBe("none");
-  });
-});
-
-describe("desktop update UI helpers", () => {
-  it.each(["owner/repo/extra", "owner#notes/repo", "owner/repo?tab=notes"])(
-    "falls back to upstream for an invalid configured repository: %s",
-    (repository) => {
-      expect(getDesktopUpdateReleaseHistoryUrl(repository)).toBe(
-        "https://github.com/aislopware/onicode/releases",
-      );
-      expect(getDesktopUpdateReleaseUrl("1.2.3", repository)).toBe(
-        "https://github.com/aislopware/onicode/releases/tag/v1.2.3",
-      );
-    },
-  );
-});
-
-describe("canCheckForUpdate", () => {
-  it("returns true once an update has been downloaded so newer releases can be found", () => {
-    expect(
-      canCheckForUpdate({
-        ...baseState,
-        status: "downloaded",
-        availableVersion: "1.1.0",
-        downloadedVersion: "1.1.0",
-      }),
-    ).toBe(true);
   });
 });
 

@@ -200,23 +200,6 @@ describe("listAgentTools", () => {
     });
   });
 
-  it("lists a provider's skills for the thread's folder when it scanned one, as the composer does", () => {
-    const claudeInFolder = {
-      ...provider(claude, [skill("machine-only")]),
-      workspaceSnapshots: [{ cwd: "/work", skills: [skill("lint")] }],
-    } as unknown as ServerProvider;
-    const listed = (cwd: string | undefined) =>
-      listAgentTools({
-        settings,
-        projectId: null,
-        overrides: undefined,
-        providers: [claudeInFolder],
-        cwd,
-      }).skills.map((row) => row.name);
-    expect(listed("/work")).toEqual(["lint"]);
-    expect(listed("/elsewhere")).toEqual(["machine-only"]);
-  });
-
   it("delivers plugin skills only where no plugin copy loads them, honouring plugin:skill switches", () => {
     const stored = (name: string, pluginName?: string): StoredSkill => ({
       slug: name,

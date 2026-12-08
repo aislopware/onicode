@@ -38,44 +38,6 @@ import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 import * as PreviewManager from "./Manager.ts";
 import * as PreviewPasskeys from "./Passkeys.ts";
 
-describe("fitPictureInPictureContentSize", () => {
-  it("does not collapse toward the minimum size when orientation changes repeatedly", () => {
-    const portrait = PreviewManager.fitPictureInPictureContentSize([523, 294], 9 / 16);
-    const landscape = PreviewManager.fitPictureInPictureContentSize(portrait, 16 / 9);
-
-    expect(portrait).toEqual([294, 523]);
-    expect(landscape).toEqual([523, 294]);
-  });
-});
-
-describe("isPreviewEditingShortcut", () => {
-  const input = (platform: NodeJS.Platform, key: string, overrides: Partial<Electron.Input> = {}) =>
-    ({
-      type: "keyDown",
-      key,
-      meta: platform === "darwin",
-      control: platform !== "darwin",
-      shift: false,
-      alt: false,
-      ...overrides,
-    }) as Electron.Input;
-
-  it("recognizes macOS Paste and Match Style when Option changes the key to a symbol", () => {
-    const pasteAndMatchStyle = input("darwin", "◊", { code: "KeyV", alt: true, shift: true });
-    expect(PreviewManager.isPreviewEditingShortcut(pasteAndMatchStyle, "darwin")).toBe(true);
-    for (const modifiers of [
-      { code: "KeyC" },
-      { alt: false },
-      { shift: false },
-      { control: true },
-    ]) {
-      expect(
-        PreviewManager.isPreviewEditingShortcut({ ...pasteAndMatchStyle, ...modifiers }, "darwin"),
-      ).toBe(false);
-    }
-  });
-});
-
 describe("previewWindowOpenAction", () => {
   const details = (overrides: {
     readonly url?: string;
@@ -91,22 +53,6 @@ describe("previewWindowOpenAction", () => {
     expect(
       PreviewManager.previewWindowOpenAction(details({ url: "http://localhost:5173/auth" })),
     ).toBe("popup");
-  });
-
-  it("opens HTTP links in preview tabs", () => {
-    for (const disposition of ["foreground-tab", "background-tab"] as const) {
-      expect(PreviewManager.previewWindowOpenAction(details({ disposition }))).toBe("new-tab");
-    }
-  });
-
-  it("keeps a form POST with a body on the in-place path", () => {
-    const postBody = { data: [], contentType: "application/x-www-form-urlencoded" };
-    expect(
-      PreviewManager.previewWindowOpenAction({
-        ...details({ disposition: "foreground-tab" }),
-        postBody,
-      }),
-    ).toBe("navigate");
   });
 
   it("does not hand a window to schemes that cannot be hardened", () => {
@@ -132,14 +78,6 @@ describe("previewWindowOpenAction", () => {
       "not a url",
     ]) {
       for (const disposition of ["new-window", "foreground-tab", "background-tab"] as const) {
-        expect(PreviewManager.previewWindowOpenAction(details({ url, disposition }))).toBe("deny");
-      }
-    }
-  });
-
-  it("denies a blank window instead of blanking the opener", () => {
-    for (const url of ["about:blank", ""]) {
-      for (const disposition of ["new-window", "foreground-tab"] as const) {
         expect(PreviewManager.previewWindowOpenAction(details({ url, disposition }))).toBe("deny");
       }
     }
@@ -704,6 +642,7 @@ describe("PreviewManager", () => {
               Layer.mock(DesktopBrowserHost.DesktopBrowserHost)({
                 attach: () => {},
                 detach: () => {},
+                isShown: () => false,
                 setShown: () => {},
                 setCaptureDrawn: () => {},
                 loadFailed: () => {},

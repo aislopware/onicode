@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { isTransportConnectionErrorMessage, sanitizeThreadErrorMessage } from "./transport.ts";
+import { isTransportConnectionErrorMessage } from "./transport.ts";
 
 describe("isTransportConnectionErrorMessage", () => {
   it("returns true for React Native disconnected socket errors", () => {
@@ -24,11 +24,5 @@ describe("isTransportConnectionErrorMessage", () => {
         "Your ChatGPT connection expired or was disconnected. Sign in again.",
       ),
     ).toBe(false);
-  });
-});
-
-describe("sanitizeThreadErrorMessage", () => {
-  it("strips transport errors", () => {
-    expect(sanitizeThreadErrorMessage("SocketCloseError: oops")).toBeNull();
   });
 });

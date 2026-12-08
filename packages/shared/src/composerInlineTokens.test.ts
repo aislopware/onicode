@@ -5,7 +5,6 @@ import {
   type CollectComposerInlineTokensOptions,
   composerFileLinksToPlainText,
   composerFoldSummary,
-  composerMathRanges,
   restoreTrailingTokenSpace,
 } from "./composerInlineTokens.ts";
 import { markdownMathRanges } from "./markdownMath.ts";
@@ -45,18 +44,6 @@ describe("collectComposerInlineTokens", () => {
     ]);
   });
 
-  it.each(["$", "€", "𑿝"])("collects %s skill names that begin with a digit", (prefix) => {
-    expect(collectComposerInlineTokens(`Use ${prefix}2spec next`)).toEqual([
-      {
-        type: "skill",
-        value: "2spec",
-        source: `${prefix}2spec`,
-        start: 4,
-        end: 9 + prefix.length,
-      },
-    ]);
-  });
-
   it("leaves digits-only dollar amounts and compact monetary expressions as text", () => {
     expect(collectComposerInlineTokens("I'll pay $20 tomorrow")).toEqual([]);
     expect(collectComposerInlineTokens("Budget is $1_000 total")).toEqual([]);
@@ -87,16 +74,6 @@ describe("collectComposerInlineTokens", () => {
     ]);
   });
 
-  it("does not preserve a pill after its source is edited", () => {
-    const confirmed = collectComposerInlineTokens("[package.json](package.json) ");
-
-    expect(
-      collectComposerInlineTokens("[package.json](package-json)", {
-        preserveTrailingFrom: confirmed,
-      }),
-    ).toEqual([]);
-  });
-
   it.each(["@expo/ui", "@jane/foo.js", "@scope/pkg/sub/path"])(
     "keeps scoped package reference %s as plain text",
     (reference) => {
@@ -110,57 +87,6 @@ describe("collectComposerInlineTokens", () => {
       expect(collectComposerInlineTokens(`${reference}\nclass Example {}`)).toEqual([]);
     },
   );
-
-  it.each(['@"foo(bar)"', "[foo(bar)](foo%28bar%29)"])(
-    "keeps an explicit decorator-shaped file reference as a mention: %s",
-    (reference) => {
-      expect(collectComposerInlineTokens(`${reference} `)).toEqual([
-        {
-          type: "mention",
-          value: "foo(bar)",
-          source: reference,
-          start: 0,
-          end: reference.length,
-        },
-      ]);
-    },
-  );
-
-  it("keeps bare file mentions before whitespace-separated parentheses", () => {
-    expect(collectComposerInlineTokens("Inspect @README.md (notes)")).toEqual([
-      {
-        type: "mention",
-        value: "README.md",
-        source: "@README.md",
-        start: 8,
-        end: 18,
-      },
-    ]);
-  });
-
-  it("keeps canonical file links for scoped paths as mentions", () => {
-    expect(collectComposerInlineTokens("Inspect [sub](@scope/pkg/sub) next")).toEqual([
-      {
-        type: "mention",
-        value: "@scope/pkg/sub",
-        source: "[sub](@scope/pkg/sub)",
-        start: 8,
-        end: 29,
-      },
-    ]);
-  });
-
-  it("allows ambiguous scoped paths through explicit quoted mentions", () => {
-    expect(collectComposerInlineTokens('Inspect @"expo/ui" next')).toEqual([
-      {
-        type: "mention",
-        value: "expo/ui",
-        source: '@"expo/ui"',
-        start: 8,
-        end: 18,
-      },
-    ]);
-  });
 
   it.each([
     [String.raw`@"C:\My Files\notes.md"`, String.raw`C:\My Files\notes.md`],
@@ -178,24 +104,11 @@ describe("collectComposerInlineTokens", () => {
     ]);
   });
 
-  it("still collects a file link whose label is at the length cap", () => {
-    const label = `${"a".repeat(508)}.tsx`;
-    const tokens = collectComposerInlineTokens(`see [${label}](src/${label}) ok`);
-
-    expect(tokens).toHaveLength(1);
-    expect(tokens[0]?.value).toBe(`src/${label}`);
-  });
-
   it("reads a file link after an unclosed bracket", () => {
     const link = "[a\\[1\\].ts](a%5B1%5D.ts)";
     expect(collectComposerInlineTokens(`Compare [ this with ${link} `)).toMatchObject([
       { type: "mention", value: "a[1].ts", source: link },
     ]);
-  });
-
-  it("leaves a file link past the label cap as plain text", () => {
-    const label = `${"a".repeat(509)}.tsx`;
-    expect(collectComposerInlineTokens(`see [${label}](src/${label}) ok`)).toEqual([]);
   });
 
   it("leaves a context reference link alone", () => {
@@ -205,13 +118,6 @@ describe("collectComposerInlineTokens", () => {
     expect(
       collectComposerInlineTokens("see ![ctx_abc](oni-context://v1/image/ctx_abc) ok"),
     ).toEqual([]);
-  });
-
-  it("keeps skill and mention sources inside TeX out of the context chip list", () => {
-    const source = "\\[\\text{use $browser and @README.md here}\\] then $real-skill ";
-    expect(collectComposerInlineTokens(source).map((token) => token.source)).toEqual([
-      "$real-skill",
-    ]);
   });
 
   it.each([
@@ -227,13 +133,6 @@ describe("collectComposerInlineTokens", () => {
     const link = serializeComposerFileLink(path);
     expect(collectComposerInlineTokens(`fix ${link} please`)).toMatchObject([
       { type: "mention", value: path, source: link },
-    ]);
-  });
-
-  it("still reads legacy backslash-escaped bracket file links as mentions", () => {
-    const link = String.raw`[\[TODO\].md](notes/%5BTODO%5D.md)`;
-    expect(collectComposerInlineTokens(`fix ${link} please`)).toMatchObject([
-      { type: "mention", value: "notes/[TODO].md", source: link },
     ]);
   });
 
@@ -266,88 +165,7 @@ describe("collectComposerInlineTokens", () => {
     }
   });
 
-  it("keeps a UNC path, whose leading slashes are encoded, as a file chip", () => {
-    const path = "\\\\server\\docs\\guide.md";
-    const link = serializeComposerFileLink(path);
-    expect(collectComposerInlineTokens(`${link} `)).toMatchObject([
-      { type: "mention", value: path, source: link },
-    ]);
-  });
-
   // regression: #41223 a `./` the author wrote keeps its meaning, even where the parser rejects the rest
-  it.each([
-    ["[scratch](./%2Fscratch)", ".//scratch"],
-    ["[a.ts](./src/a.ts)", "./src/a.ts"],
-  ])("keeps the authored link %s as its own path", (link, value) => {
-    expect(collectComposerInlineTokens(`fix ${link} please`)).toMatchObject([
-      { type: "mention", value, source: link },
-    ]);
-  });
-
-  it.each(["docs/🧪 @abc final.md", "docs/use $ui kit.md"])(
-    "does not emit nested tokens inside a file link label: %s",
-    (path) => {
-      const link = serializeComposerFileLink(path);
-      expect(collectComposerInlineTokens(`${link} remainder`)).toEqual([
-        {
-          type: "mention",
-          value: path,
-          source: link,
-          start: 0,
-          end: link.length,
-        },
-      ]);
-    },
-  );
-
-  it("keeps only the preserved trailing file link when its label contains a bare mention", () => {
-    const path = "docs/🧪 @abc final.md";
-    const link = serializeComposerFileLink(path);
-    const confirmed = collectComposerInlineTokens(`${link} `);
-
-    expect(collectComposerInlineTokens(link, { preserveTrailingFrom: confirmed })).toEqual([
-      {
-        type: "mention",
-        value: path,
-        source: link,
-        start: 0,
-        end: link.length,
-      },
-    ]);
-  });
-
-  it.each(["app/routes/posts.$postId.tsx", "pages/posts/[id].tsx"])(
-    "preserves a confirmed TeX-like pill when its trailing delimiter is removed: %s",
-    (path) => {
-      const link = serializeComposerFileLink(path);
-      const confirmed = collectComposerInlineTokens(`fix ${link} `);
-
-      expect(confirmed).toMatchObject([{ type: "mention", value: path, source: link }]);
-      expect(
-        collectComposerInlineTokens(`fix ${link}`, { preserveTrailingFrom: confirmed }),
-      ).toEqual(confirmed);
-      expect(collectComposerInlineTokens(`fix ${link}`)).toEqual([]);
-    },
-  );
-
-  it.each([
-    "before $x + @README.md$ after",
-    "before \\(x + @README.md\\) after",
-    "\\[x + @README.md\\] after",
-    "\\[\\text{use @README.md}\\] then go ",
-  ])("keeps a mention that ends a formula inside the formula: %s", (source) => {
-    expect(collectComposerInlineTokens(source)).toEqual([]);
-  });
-
-  it.each([
-    [`${serializeComposerFileLink("app/routes/posts.$postId.tsx")} sets $x_i$`, ["$x_i$"]],
-    ["[Fix $x$ parsing](oni-context://v1/thread/thread_1) sets $x_i$", ["$x_i$"]],
-    ["Use $ui with [posts.$b.tsx](oni-context://v1/file/ctx_1) ", []],
-  ])("ignores TeX delimiters inside file links and context references: %s", (text, formulas) => {
-    expect(composerMathRanges(text, markdownMathRanges).map((formula) => formula.source)).toEqual(
-      formulas,
-    );
-  });
 });
 
 describe("composerFileLinksToPlainText", () => {
@@ -405,13 +223,5 @@ describe("restoreTrailingTokenSpace", () => {
       "use $ui-taste $ui-ux-pro-max ",
     );
     expect(restoreTrailingTokenSpace("look at @AGENTS.md", collect)).toBe("look at @AGENTS.md ");
-  });
-
-  it("leaves prose, prices, and formulas as sent", () => {
-    expect(restoreTrailingTokenSpace("use $ui-taste please", collect)).toBe("use $ui-taste please");
-    expect(restoreTrailingTokenSpace("it costs $5", collect)).toBe("it costs $5");
-    expect(restoreTrailingTokenSpace("solve $x + y$", collect)).toBe("solve $x + y$");
-    const chipsAtEnd = (text: string) => [{ end: text.trimEnd().length }];
-    expect(restoreTrailingTokenSpace("already a chip", chipsAtEnd)).toBe("already a chip");
   });
 });

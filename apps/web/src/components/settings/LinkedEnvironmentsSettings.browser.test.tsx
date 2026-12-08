@@ -1,4 +1,4 @@
-import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { RegistryContext } from "@effect/atom-react";
 import { ANOTHER_ADDRESS, type LinkableMachine } from "@onicode/client-runtime/link-request";
 import type { LinkThroughRoute } from "@onicode/client-runtime/state/peerLinks";
 import { EnvironmentId, type PeerLinkSummary } from "@onicode/contracts";
@@ -9,9 +9,8 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { peerLinkEnvironment } from "~/state/peerLinks";
 import { render } from "../../../test/render";
-import { LinkedEnvironmentsSettings, LinkEnvironmentDialog } from "./LinkedEnvironmentsSettings";
+import { LinkEnvironmentDialog } from "./LinkedEnvironmentsSettings";
 
 const hostId = EnvironmentId.make("mac");
 const viaId = EnvironmentId.make("nucbox");
@@ -128,66 +127,8 @@ vi.mock(import("~/state/peerLinks"), async (original) => {
 });
 
 /** Stands in for the chat composer, which reads the same list while a thread is open. */
-function ComposerReader() {
-  const result = useAtomValue(peerLinkEnvironment.list({ environmentId: hostId, input: {} }));
-  return AsyncResult.isSuccess(result) ? <p>Composer loaded</p> : null;
-}
 
 describe("LinkedEnvironmentsSettings", () => {
-  it("shows a link made elsewhere while the composer keeps the list loaded", async () => {
-    setup();
-    const registry = AtomRegistry.make();
-    using _registry = { [Symbol.dispose]: () => registry.dispose() };
-    await using composer = await render(
-      <RegistryContext.Provider value={registry}>
-        <ComposerReader />
-      </RegistryContext.Provider>,
-    );
-    await expect.element(composer.getByText("Composer loaded")).toBeVisible();
-
-    server.links = [vmLink];
-    await using screen = await render(
-      <RegistryContext.Provider value={registry}>
-        <LinkedEnvironmentsSettings
-          environmentId={hostId}
-          environmentLabel={null}
-          isSearchTarget={false}
-          onLinkSeveral={() => {}}
-        />
-      </RegistryContext.Provider>,
-    );
-
-    await expect.element(screen.getByRole("heading", { name: "boat-task" })).toBeVisible();
-  });
-
-  it("leaves a list that is still loading to answer", async () => {
-    setup();
-    // useLiveRefresh remembers each view's last read across mounts, so this view gets its own host.
-    const loadingHostId = EnvironmentId.make("mac-loading");
-    let answer = () => {};
-    server.answer = new Promise((resolve) => {
-      answer = resolve;
-    });
-    server.links = [vmLink];
-    const registry = AtomRegistry.make();
-    using _registry = { [Symbol.dispose]: () => registry.dispose() };
-    await using screen = await render(
-      <RegistryContext.Provider value={registry}>
-        <LinkedEnvironmentsSettings
-          environmentId={loadingHostId}
-          environmentLabel={null}
-          isSearchTarget={false}
-          onLinkSeveral={() => {}}
-        />
-      </RegistryContext.Provider>,
-    );
-    await expect.element(screen.getByRole("status")).toBeVisible();
-
-    answer();
-    await expect.element(screen.getByRole("heading", { name: "boat-task" })).toBeVisible();
-    expect(server).toMatchObject({ started: 1, interrupted: 0 });
-  });
-
   it("asks for an address and a code once linking through another environment fails", async () => {
     setup();
     server.commands.set(

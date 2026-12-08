@@ -19,7 +19,7 @@ To search, click into a diff and press `mod+f`. The search covers every loaded f
 
 Open files from an agent's file links, the file picker, or the Diff pane to read or edit them beside the conversation. Editing over a remote connection needs the `filesystem:write` permission.
 
-- Code and JSON are highlighted; Markdown, HTML, CSV, and TSV have rendered and raw views; PDFs preview, and you can browse ZIP archives.
+- Code and JSON are highlighted; Markdown, HTML, CSV, and TSV have rendered and raw views; PDFs preview, and you can browse ZIP archives. Large files open automatically when the app and environment run on the same machine. If a remote file exceeds the preview download limit, select **Load anyway**.
 - Files outside the workspace open read-only.
 
 ## Review comments

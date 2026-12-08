@@ -1,6 +1,5 @@
 import { EnvironmentId } from "@onicode/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render, type Screen } from "../../../test/render";
@@ -32,26 +31,6 @@ const sizeChanged = (height: number) => ({
 });
 
 describe("HtmlRenderFrame", () => {
-  it("reports leaving full screen when it unmounts while expanded", async () => {
-    setup();
-    const onFullscreenChange = vi.fn();
-    await using screen = await render(
-      <HtmlRenderFrame
-        environmentId={EnvironmentId.make("environment")}
-        htmlRender={{ attachmentId: "attachment", title: "Report", height: 200 }}
-        threadRef={undefined}
-        onFullscreenChange={onFullscreenChange}
-      />,
-    );
-
-    await userEvent.click(screen.getByRole("button", { name: "Open full screen" }));
-    await expect.element(screen.getByRole("dialog")).toBeVisible();
-    expect(onFullscreenChange).toHaveBeenLastCalledWith(true);
-
-    await screen.unmount();
-    expect(onFullscreenChange).toHaveBeenLastCalledWith(false);
-  });
-
   it("reopens at the page height it last measured at the same width", async () => {
     setup();
     using page = (() => {

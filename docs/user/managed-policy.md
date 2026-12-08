@@ -137,6 +137,12 @@ with its default.
 
 A few settings need care:
 
+- Locking `linkedEnvironmentsEnabled` to `false` also disables existing links. Onicode stops
+  reading, waiting on, or interrupting threads through those links and stops checking whether linked
+  machines are reachable. You can still unlink and revoke access. Saved links work again after
+  removing the policy and restarting Onicode if the links are still valid and linked environments are
+  enabled.
+
 - A default cannot add an entry, such as a provider instance, because users could never remove it.
   Lock the entry instead, or set provider fields with [`providers.instances`](#providers).
 - A setting that can be empty, such as `defaultModelSelection`, is managed as a whole. You cannot

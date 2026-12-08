@@ -1,4 +1,6 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
+import { promptLinkSourceControl } from "@onicode/client-runtime/prompt-links";
+import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
 import type { EnvironmentProject } from "@onicode/client-runtime/state/shell";
 import {
   isAttachmentOnlyBootstrapPrompt,
@@ -11,7 +13,6 @@ import {
 } from "@onicode/contracts";
 import {
   buildNewThreadLink,
-  parsePromptLinkRepository,
   PROMPT_LINK_MAX_PROMPT_LENGTH,
   promptLinkDeepLink,
   type PromptLinkRepository,
@@ -47,10 +48,8 @@ export function promptLinkRepositoryOf(
 ): PromptLinkRepository | null {
   const identity = project?.repositoryIdentity;
   if (identity == null) return null;
-  const key = repositoryGroupingKeyOf(identity);
-  return key.startsWith("github.com/")
-    ? parsePromptLinkRepository(key.slice("github.com/".length))
-    : null;
+  const key = sourceControlClients.canonicalRepositoryKey(repositoryGroupingKeyOf(identity));
+  return promptLinkSourceControl.repository(`https://${key}`);
 }
 
 export function composerPromptLink(input: {

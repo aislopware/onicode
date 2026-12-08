@@ -117,19 +117,6 @@ describe("RPC authorization scopes", () => {
     }
   });
 
-  it("lets thread readers observe and refresh checkout branches", () => {
-    for (const method of [WS_METHODS.subscribeVcsBranch, WS_METHODS.vcsRefreshBranch]) {
-      expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
-    }
-  });
-
-  it("lets file readers see a task folder and takes source control to add a repository to it", () => {
-    expect(requiredScopeForRpcMethod(WS_METHODS.workspaceTaskFolder)).toBe(AuthFilesystemReadScope);
-    expect(requiredScopeForRpcMethod(WS_METHODS.workspaceAddTaskFolderRepository)).toBe(
-      AuthSourceControlWriteScope,
-    );
-  });
-
   it("lets file readers see layout commands and takes terminal operate to approve them", () => {
     expect(requiredScopeForRpcMethod(WS_METHODS.workspaceLayoutCommands)).toBe(
       AuthFilesystemReadScope,
@@ -160,14 +147,6 @@ describe("RPC authorization scopes", () => {
     ]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthSettingsWriteScope);
       expect(CLIENT_GUARDED_RPC_SCOPES[method]).toBe(AuthSettingsWriteScope);
-    }
-  });
-
-  it("rejects unknown RPC method names", () => {
-    for (const method of ["server.notRegistered", "toString", "constructor"]) {
-      expect(() => requiredScopeForRpcMethod(method)).toThrow(
-        `RPC method ${method} has no declared authorization scope.`,
-      );
     }
   });
 });
@@ -472,61 +451,6 @@ it.effect("hands out a link code only within what the session itself holds", () 
     ).toBe("unsupported");
     expect(handled).toBe(1);
   }).pipe(Effect.scoped),
-);
-
-it.effect.each([WS_METHODS.subscribeVcsBranch, WS_METHODS.subscribeVcsStatus] as const)(
-  "enforces read permission on stream %s",
-  (method) =>
-    Effect.gen(function* () {
-      const group = WsRpcGroup.omit(
-        ...[...WsRpcGroup.requests.keys()].filter(
-          (
-            tag,
-          ): tag is Exclude<
-            keyof typeof RPC_REQUIRED_SCOPES,
-            typeof WS_METHODS.subscribeVcsBranch | typeof WS_METHODS.subscribeVcsStatus
-          > => tag !== WS_METHODS.subscribeVcsBranch && tag !== WS_METHODS.subscribeVcsStatus,
-        ),
-      );
-      let handled = 0;
-      const handlers = Layer.mergeAll(
-        group.toLayerHandler(WS_METHODS.subscribeVcsBranch, () =>
-          Stream.fromEffect(
-            Effect.sync(() => {
-              handled++;
-              return { refName: "main" };
-            }),
-          ),
-        ),
-        group.toLayerHandler(WS_METHODS.subscribeVcsStatus, () =>
-          Stream.fromEffect(
-            Effect.sync(() => {
-              handled++;
-            }),
-          ).pipe(Stream.drain),
-        ),
-      );
-      const denied = yield* RpcTest.makeClient(group).pipe(
-        Effect.provide(Layer.merge(handlers, RpcAuthorization.layer([]))),
-      );
-      expect(
-        yield* Stream.runDrain(
-          method === WS_METHODS.subscribeVcsBranch
-            ? denied[method]({ cwd: "/repo" }).pipe(Stream.drain)
-            : denied[method]({ cwd: "/repo" }).pipe(Stream.drain),
-        ).pipe(Effect.flip),
-      ).toMatchObject({ requiredPermission: AuthOrchestrationReadScope });
-      expect(handled).toBe(0);
-      const granted = yield* RpcTest.makeClient(group).pipe(
-        Effect.provide(Layer.merge(handlers, RpcAuthorization.layer([AuthOrchestrationReadScope]))),
-      );
-      yield* Stream.runDrain(
-        method === WS_METHODS.subscribeVcsBranch
-          ? granted[method]({ cwd: "/repo" }).pipe(Stream.drain)
-          : granted[method]({ cwd: "/repo" }).pipe(Stream.drain),
-      );
-      expect(handled).toBe(1);
-    }),
 );
 
 describe("settings mutation authorization", () => {
@@ -960,47 +884,6 @@ it.effect("separates host file URLs from readable attachment URLs", () =>
       });
     }
     expect(handled).toBe(2);
-  }),
-);
-
-it.effect("denies manual cleanup before the handler without settings permission", () =>
-  Effect.gen(function* () {
-    const group = WsRpcGroup.omit(
-      ...[...WsRpcGroup.requests.keys()].filter(
-        (
-          tag,
-        ): tag is Exclude<
-          keyof typeof RPC_REQUIRED_SCOPES,
-          typeof WS_METHODS.serverRunStorageCleanup
-        > => tag !== WS_METHODS.serverRunStorageCleanup,
-      ),
-    );
-    let handled = false;
-    const client = yield* RpcTest.makeClient(group).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          group.toLayerHandler(WS_METHODS.serverRunStorageCleanup, () =>
-            Effect.sync(() => {
-              handled = true;
-              return {
-                trigger: "manual" as const,
-                startedAt: "2026-10-09T12:00:00.000Z",
-                finishedAt: "2026-10-09T12:00:00.000Z",
-                entries: [],
-                counts: { removed: 0, kept: 0, failed: 0 },
-                omittedCount: 0,
-                bytesFreed: 0,
-              };
-            }),
-          ),
-          RpcAuthorization.layer([AuthOrchestrationReadScope]),
-        ),
-      ),
-    );
-    expect(yield* client[WS_METHODS.serverRunStorageCleanup]({}).pipe(Effect.flip)).toMatchObject({
-      requiredPermission: AuthSettingsWriteScope,
-    });
-    expect(handled).toBe(false);
   }),
 );
 

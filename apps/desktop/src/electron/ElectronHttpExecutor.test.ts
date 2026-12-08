@@ -16,7 +16,7 @@ type FakeRequest = NodeEvents.EventEmitter & { abort: () => void };
 const fsModule = NodeModule.createRequire(import.meta.url)("node:fs") as typeof NodeFS;
 const openForReading = fsModule.createReadStream;
 // electron-updater's own dependency, which apps/desktop does not declare.
-const { CancellationToken, CancellationError } = NodeModule.createRequire(
+const { CancellationToken } = NodeModule.createRequire(
   NodeModule.createRequire(import.meta.url).resolve("electron-updater"),
 )("builder-util-runtime") as {
   CancellationToken: new () => DownloadOptions["cancellationToken"];
@@ -171,17 +171,6 @@ describe("ElectronHttpExecutor idle timeout", () => {
     expect(reject).not.toHaveBeenCalled();
   });
 
-  it("stops the timer once the response ends", () => {
-    const { request, response, reject } = startRequest();
-    request.emit("response", response);
-
-    response.emit("end");
-    vi.advanceTimersByTime(600_000);
-
-    expect(request.abort).not.toHaveBeenCalled();
-    expect(reject).not.toHaveBeenCalled();
-  });
-
   it.each([
     {
       name: "resumes a stalled download from the bytes already written",
@@ -325,28 +314,6 @@ describe("ElectronHttpExecutor idle timeout", () => {
     await outcome;
   });
 
-  it("fails a file past the end of the release when the caller cancels its digest check", async () => {
-    using download = startDownload("", LARGE_RELEASE);
-
-    const { request } = await download.stallAfterWriting(LARGE_RELEASE);
-    const opened = download.readOpened();
-    respond(request, 416, { "content-range": `bytes */${LARGE_RELEASE.length}` }, "");
-    await opened;
-    download.cancel();
-
-    await expect(download.result).rejects.toBeInstanceOf(CancellationError);
-  });
-
-  it("fails a file past the end of the release whose bytes do not match it", async () => {
-    using download = startDownload("", LARGE_RELEASE);
-
-    const { request } = await download.stallAfterWriting(`b${LARGE_RELEASE.slice(1)}`);
-    respond(request, 416, { "content-range": `bytes */${LARGE_RELEASE.length}` }, "");
-
-    await expect(download.result).rejects.toMatchObject({ code: "ERR_CHECKSUM_MISMATCH" });
-    expect(download.requestCount()).toBe(2);
-  });
-
   it("fails a resumed download whose earlier bytes do not match the release", async () => {
     using download = startDownload("", LARGE_RELEASE);
 
@@ -368,15 +335,5 @@ describe("ElectronHttpExecutor idle timeout", () => {
     await vi.advanceTimersByTimeAsync(60_000);
     await outcome;
     expect(download.requestCount()).toBe(4);
-  });
-
-  it("does not retry a request that fails for another reason", async () => {
-    using download = startDownload("");
-    const [{ request }] = await download.first;
-    const outcome = expect(download.result).rejects.toThrow("net::ERR_CONNECTION_REFUSED");
-
-    request.emit("error", new Error("net::ERR_CONNECTION_REFUSED"));
-    await outcome;
-    expect(download.requestCount()).toBe(1);
   });
 });

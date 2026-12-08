@@ -4004,53 +4004,68 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect("finishes a workspace command that never starts an execution", () =>
-    Effect.gen(function* () {
-      // A plugin command whose handler skips the model returns 204 and emits no execution events.
-      const { runtime, thread } = yield* resumed(
-        [
-          out("command.list", "<any>"),
-          reply("command.list", { location: { directory: WORK }, data: [{ name: "noop" }] }),
-          out("message.list", { sessionID: SESSION, order: "desc", limit: "1" }),
-          reply("message.list", {
-            data: [
-              { id: "msg_idle_before", time: { created: 1 }, type: "idle", outcome: "succeeded" },
-            ],
-            cursor: {},
-          }),
-          out("session.command", { sessionID: SESSION, name: "noop", text: "" }),
-          reply("session.command", null),
-          out("session.active"),
-          replyData("session.active", {}),
-          out("message.list", { sessionID: SESSION, order: "desc", limit: "1" }),
-          reply("message.list", {
-            data: [
-              { id: "msg_idle_before", time: { created: 1 }, type: "idle", outcome: "succeeded" },
-            ],
-            cursor: {},
-          }),
-        ],
-        { version: "2.2.6" },
-      );
-      const runsAsCommand = (text: string, cwd: string | null = WORK) =>
-        runtime.runsAsNativeCommand!({ text, attachments: [] }, { cwd });
-      // Before a turn reads the directory's command list, any `/name` may be listed.
-      assert.isTrue(runsAsCommand("/unlisted"));
-      const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
-      yield* runtime.startTurn({
-        ...turnInput(thread),
-        message: { ...turnInput(thread).message, text: "/noop" },
-      });
-      assert.equal((yield* Fiber.join(terminal))?.status, "completed");
-      assert.isTrue(runsAsCommand("/noop"));
-      assert.isFalse(runsAsCommand("/unlisted"));
-      // The adapter handles these itself; a `/goal` it passes on still needs a listed command.
-      assert.isTrue(runsAsCommand("/compact"));
-      assert.isFalse(runsAsCommand("/compact now"));
-      assert.isTrue(runsAsCommand("/goal"));
-      assert.isFalse(runsAsCommand("/goal ship it"));
-      assert.isTrue(runsAsCommand("/unlisted", "/work/other"));
-    }).pipe(Effect.scoped),
+  it.effect.each([200, 503])(
+    "finishes a workspace command with no execution after an HTTP %s status check",
+    (status) =>
+      Effect.gen(function* () {
+        // A plugin command whose handler skips the model returns 204 and emits no execution events.
+        const { runtime, thread } = yield* resumed(
+          [
+            out("command.list", "<any>"),
+            reply("command.list", { location: { directory: WORK }, data: [{ name: "noop" }] }),
+            out("message.list", { sessionID: SESSION, order: "desc", limit: "1" }),
+            reply("message.list", {
+              data: [
+                { id: "msg_idle_before", time: { created: 1 }, type: "idle", outcome: "succeeded" },
+              ],
+              cursor: {},
+            }),
+            out("session.command", { sessionID: SESSION, name: "noop", text: "" }),
+            reply("session.command", null),
+            out("session.active"),
+            ...(status === 200
+              ? [
+                  replyData("session.active", {}),
+                  out("message.list", { sessionID: SESSION, order: "desc", limit: "1" }),
+                  reply("message.list", {
+                    data: [
+                      {
+                        id: "msg_idle_before",
+                        time: { created: 1 },
+                        type: "idle",
+                        outcome: "succeeded",
+                      },
+                    ],
+                    cursor: {},
+                  }),
+                ]
+              : [
+                  reply("session.active", { status, body: { message: "Temporarily unavailable" } }),
+                ]),
+          ],
+          { version: "2.2.6" },
+        );
+        const runsAsCommand = (text: string, cwd: string | null = WORK) =>
+          runtime.runsAsNativeCommand!({ text, attachments: [] }, { cwd });
+        // Before a turn reads the directory's command list, any `/name` may be listed.
+        assert.isTrue(runsAsCommand("/unlisted"));
+        const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+        yield* runtime.startTurn({
+          ...turnInput(thread),
+          message: { ...turnInput(thread).message, text: "/noop" },
+        });
+        assert.notEqual(runtime.providerSession.status, "running");
+        const ended = yield* Fiber.join(terminal);
+        assert.equal(ended?.status, status === 200 ? "completed" : "failed");
+        assert.isTrue(runsAsCommand("/noop"));
+        assert.isFalse(runsAsCommand("/unlisted"));
+        // The adapter handles these itself; a `/goal` it passes on still needs a listed command.
+        assert.isTrue(runsAsCommand("/compact"));
+        assert.isFalse(runsAsCommand("/compact now"));
+        assert.isTrue(runsAsCommand("/goal"));
+        assert.isFalse(runsAsCommand("/goal ship it"));
+        assert.isTrue(runsAsCommand("/unlisted", "/work/other"));
+      }).pipe(Effect.scoped),
   );
 
   it.effect("returns from a plugin command that waits on its own question", () =>

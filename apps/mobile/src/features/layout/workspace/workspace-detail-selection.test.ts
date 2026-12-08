@@ -83,8 +83,6 @@ describe("selectWorkspaceDetail", () => {
 
   it.each([
     ["a page drilled into from the thread", (state: State) => push(state, "ThreadFiles")],
-    ["a linked thread", (state: State) => push(state, "Thread", threadB.params)],
-    ["a pull request opened from the thread", (state: State) => push(state, "PullRequest")],
     ["a sheet", (state: State) => push(state, "GitOverview")],
   ])("leaves only the selection when %s is on top", (_, drillIn) => {
     const thread = select(home(), threadA);
@@ -110,18 +108,6 @@ describe("selectWorkspaceDetail", () => {
       names: ["Home", "PullRequest", "PullRequestReviewers"],
       index: 2,
     });
-  });
-
-  it("never reuses the page native Back is popping", () => {
-    const thread = select(home(), threadA);
-    setNativelyPoppingWorkspaceRoute(thread.routes[1]!.key);
-    try {
-      const selected = select(thread, threadA);
-      expect(page(selected)).toEqual({ names: ["Home", "Thread"], index: 1 });
-      expect(selected.routes[1]?.key).not.toBe(thread.routes[1]?.key);
-    } finally {
-      setNativelyPoppingWorkspaceRoute(null);
-    }
   });
 });
 

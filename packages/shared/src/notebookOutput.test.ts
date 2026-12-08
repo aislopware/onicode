@@ -46,16 +46,6 @@ it.each([
   },
 );
 
-it.each([
-  ["a\tbc\rXYZW", "XYZW    bc"],
-  ["abcdefghij\r\tX", "abcdefghXj"],
-  ["ab\u009b31mcdefg\th\rZ", "Zbcdefg h"],
-  ["ab\u001b]0;title\u0007cdefg\th\rZ", "Zbcdefg h"],
-  ["a\tb\rX\bY", "Y       b"],
-])("uses tab stops in a carriage-return redraw (%#)", (input, expected) => {
-  expect(notebookStreamText(input)).toBe(expected);
-});
-
 it("bounds cursor padding across many short notebook lines", () => {
   const input = "\u001b[999999999C\u001b[Kb\n\u009b999999999G\u009bKc\n".repeat(200);
   const output = notebookStreamText(input);

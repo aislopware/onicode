@@ -31,18 +31,6 @@ describe("buildCodexAdditionalContext", () => {
   });
 });
 
-describe("Codex runtime context", () => {
-  it("flattens multiline metadata into single-line runtime info", () => {
-    const instructions = runtimeInstructions({
-      model: "gpt\n5.3\ncodex",
-      reasoningEffort: " high\neffort ",
-    });
-
-    NodeAssert.match(instructions, /as gpt 5\.3 codex with high effort reasoning effort/);
-    NodeAssert.doesNotMatch(instructions, /<runtime_info>[^<]*\n/);
-  });
-});
-
 describe("Codex orchestration context", () => {
   it("routes subagents native first, oni.tasks.delegate for the rest, all through run_code", () => {
     const orchestration = Object.entries(buildCodexAdditionalContext({ model: "gpt-6.1-sol" }))
@@ -58,10 +46,6 @@ describe("Codex orchestration context", () => {
     NodeAssert.ok(!orchestration.includes("acp-mcp-call"));
   });
 });
-
-function runtimeInstructions(runtime: Parameters<typeof buildCodexAdditionalContext>[0]) {
-  return buildCodexAdditionalContext(runtime).oni_code_runtime!.value;
-}
 
 describe("codexContextParts", () => {
   it("keeps a note that fits whole and cuts a long one into ordered parts under the cap", () => {

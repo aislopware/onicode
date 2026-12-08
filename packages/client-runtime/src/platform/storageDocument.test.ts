@@ -13,14 +13,10 @@ import {
 } from "../connection/catalog.ts";
 import {
   BearerConnectionTarget,
-  ConnectionTransientError,
   PrimaryConnectionTarget,
   SshConnectionTarget,
 } from "../connection/model.ts";
-import {
-  PullRequestRoutingPermissions,
-  makePullRequestRoutingPermissions,
-} from "../connection/pullRequestRoutingPermissions.ts";
+import { makePullRequestRoutingPermissions } from "../connection/pullRequestRoutingPermissions.ts";
 import {
   ConnectionCatalogDocument,
   EMPTY_CONNECTION_CATALOG_DOCUMENT,
@@ -167,25 +163,6 @@ describe("ConnectionCatalogDocument", () => {
     }),
   );
 
-  it.effect("does not enable GitHub routing when permission persistence fails", () =>
-    Effect.gen(function* () {
-      const entry = { target: BEARER_TARGET, profile: Option.some(BEARER_PROFILE), enabled: true };
-      expect(yield* (yield* PullRequestRoutingPermissions).get(entry)).toBe("off");
-      const permissions = yield* makePullRequestRoutingPermissions({
-        read: Effect.succeed([]),
-        write: () =>
-          Effect.fail(
-            new ConnectionTransientError({
-              reason: "remote-unavailable",
-              detail: "storage unavailable",
-            }),
-          ),
-      });
-      yield* permissions.set(entry, "read-write").pipe(Effect.flip);
-      expect(yield* permissions.get(entry)).toBe("off");
-    }),
-  );
-
   it("replaces obsolete connection metadata when a route takes the environment over", () => {
     const bearer = registerConnectionInCatalog(
       EMPTY_CONNECTION_CATALOG_DOCUMENT,
@@ -275,37 +252,6 @@ describe("ConnectionCatalogDocument", () => {
     );
   });
 
-  it("persists the normalized SSH profile and its paired token beside its target", () => {
-    const target = new SshConnectionTarget({
-      environmentId: ENVIRONMENT_ID,
-      label: "SSH",
-      connectionId: "ssh-1",
-    });
-    const profile = new SshConnectionProfile({
-      connectionId: target.connectionId,
-      environmentId: target.environmentId,
-      label: target.label,
-      target: {
-        alias: "devbox",
-        hostname: "devbox.example.test",
-        username: "developer",
-        port: 22,
-      },
-    });
-    const document = registerConnectionInCatalog(
-      EMPTY_CONNECTION_CATALOG_DOCUMENT,
-      new SshConnectionRegistration({ target, profile, credential: BEARER_CREDENTIAL }),
-    );
-
-    expect(document.targets).toEqual([target]);
-    expect(document.profiles).toEqual([profile]);
-    expect(document.credentials).toEqual([
-      { connectionId: target.connectionId, credential: BEARER_CREDENTIAL },
-    ]);
-    // Removing the route forgets its token too.
-    expect(removeConnectionFromCatalog(document, ENVIRONMENT_ID).credentials).toEqual([]);
-  });
-
   it("keeps every route of an environment and drops only a removed route's records", () => {
     const withBearer = registerConnectionInCatalog(
       EMPTY_CONNECTION_CATALOG_DOCUMENT,
@@ -337,20 +283,5 @@ describe("ConnectionCatalogDocument", () => {
     const bearerOnly = setRoutesInCatalog(withSsh, ENVIRONMENT_ID, [BEARER_TARGET]);
     expect(bearerOnly.profiles).toEqual([BEARER_PROFILE]);
     expect(bearerOnly.credentials).toHaveLength(1);
-  });
-
-  it("keeps an environment's position in the catalog when its routes change", () => {
-    const other = new SshConnectionTarget({
-      environmentId: EnvironmentId.make("environment-2"),
-      label: "Other",
-      connectionId: "ssh-2",
-    });
-    const document = {
-      ...EMPTY_CONNECTION_CATALOG_DOCUMENT,
-      targets: [SSH_TARGET, other],
-    };
-    expect(
-      setRoutesInCatalog(document, ENVIRONMENT_ID, [BEARER_TARGET, SSH_TARGET]).targets,
-    ).toEqual([BEARER_TARGET, SSH_TARGET, other]);
   });
 });

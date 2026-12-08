@@ -1057,7 +1057,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
   // then. A pick of null means the filter left no file to hold.
   const [pick, setPick] = useState<{ readonly path: string | null } | null>(null);
   const pickedPath = pick?.path ?? null;
-  const includePath = linkPath ?? (route.params.focus ? route.params.path : undefined);
+  const includePath = linkPath ?? (route.params.path || undefined);
   const filter = usePullRequestFileFilter(
     result.parsed,
     viewed,

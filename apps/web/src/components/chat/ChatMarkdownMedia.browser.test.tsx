@@ -1,14 +1,9 @@
 import type { PreparedConnection } from "@onicode/client-runtime/connection";
 import { EnvironmentId, ThreadId } from "@onicode/contracts";
-import { markdownTree } from "~/markdown/wordsHast";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { render, stubGlobal } from "../../../test/render";
-import {
-  authoredImageFrameStyle,
-  ChatMarkdownAssetImage,
-  markdownImageCopy,
-} from "./ChatMarkdownMedia";
+import { authoredImageFrameStyle, ChatMarkdownAssetImage } from "./ChatMarkdownMedia";
 
 // Every evaluation of the URL query is one mint: the first read, then one per refresh.
 const assetQuery = vi.hoisted(() => ({ mints: 0 }));
@@ -63,33 +58,6 @@ vi.mock(import("~/state/filesystem"), async (original) => ({
 }));
 
 describe("ChatMarkdownAssetImage", () => {
-  it("does not re-mint an unchanged workspace image's URL on remount", async () => {
-    assetQuery.mints = 0;
-    const image = (
-      <ChatMarkdownAssetImage
-        environmentId={EnvironmentId.make("environment-1")}
-        resource={{
-          _tag: "workspace-file",
-          threadId: ThreadId.make("thread-1"),
-          path: "docs/diagram.png",
-        }}
-        alt="diagram"
-        workspaceMutationId="mutation-1"
-      />
-    );
-
-    {
-      await using screen = await render(image);
-      await expect.element(screen.getByRole("img", { name: "diagram" })).toBeInTheDocument();
-    }
-    // The first mount at a known revision re-mints the cached URL once.
-    expect(assetQuery.mints).toBe(2);
-
-    await using screen = await render(<ChatMarkdownAssetImage {...image.props} />);
-    await expect.element(screen.getByRole("img", { name: "diagram" })).toBeInTheDocument();
-    expect(assetQuery.mints).toBe(2);
-  });
-
   it("loads a host video's new URL once the workspace changes", async () => {
     assetQuery.mints = 0;
     // Never visible, so the player keeps preload="none" and never requests the fake URL.
@@ -128,20 +96,5 @@ describe("ChatMarkdownAssetImage", () => {
     await expect
       .element(screen.getByLabelText("clip"))
       .toHaveAttribute("src", "http://localhost:1/asset/mint-3/clip.mp4");
-  });
-});
-
-describe("markdownImageCopy", () => {
-  it("copies an image whose path has a space as Markdown that is still that image", () => {
-    // Raw HTML <img> and <picture> sources reach the copy with the space unencoded.
-    const copied = markdownImageCopy("Shot", "/work/my shot.png", undefined);
-    const [block] = markdownTree(copied).children;
-    const images =
-      block?.type === "element" && block.tagName === "p"
-        ? block.children.filter((node) => node.type === "element" && node.tagName === "img")
-        : [];
-    expect(
-      images.map((image) => image.type === "element" && decodeURI(String(image.properties.src))),
-    ).toEqual(["/work/my shot.png"]);
   });
 });

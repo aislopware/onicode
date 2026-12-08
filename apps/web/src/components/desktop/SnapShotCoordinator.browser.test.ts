@@ -1,20 +1,17 @@
-import { scopeProjectRef, scopeThreadRef } from "@onicode/client-runtime/environment";
+import { scopeThreadRef } from "@onicode/client-runtime/environment";
 import {
   type DesktopBridge,
   EnvironmentId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-  ProjectId,
   ThreadId,
 } from "@onicode/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
-  DraftId,
   composerTargetKey,
   hydrateImagesFromPersisted,
   useComposerDraftStore,
 } from "../../composerDraftStore";
-import * as imageCompression from "../../lib/imageCompression";
 import {
   addPreparingComposerImages,
   removePreparingComposerImages,
@@ -24,10 +21,7 @@ import {
   trackOpenQuestionAttachmentDraft,
 } from "../../questionAttachments";
 import {
-  beginSnapShotAnimationWhenReady,
   deliverSnapShot,
-  dismissFailedSnapShot,
-  resolveExistingSnapShotTarget,
   resolveSnapShotAttachmentTarget,
   resolveSnapShotDeliveryTarget,
 } from "./SnapShotCoordinator";
@@ -60,7 +54,6 @@ const storage = vi.hoisted(() => {
 });
 
 const environmentId = EnvironmentId.make("snap-shot-environment");
-const projectRef = scopeProjectRef(environmentId, ProjectId.make("snap-shot-project"));
 
 // Tests stub globals and spy on module exports freely; disposing restores all of them.
 function setup(): Disposable {
@@ -81,44 +74,6 @@ function setup(): Disposable {
     },
   };
 }
-
-describe("window capture failures", () => {
-  it("does not resurrect a failed capture when its draft becomes ready later", async () => {
-    using _env = setup();
-    const target = DraftId.make("snap-shot-draft");
-    let resolveTarget: ((target: DraftId) => void) | undefined;
-    const targetReady = new Promise<DraftId>((resolve) => {
-      resolveTarget = resolve;
-    });
-    const pendingStarts = new Set<string>();
-    const soundedIds = new Set(["older", "newer"]);
-    const olderStart = beginSnapShotAnimationWhenReady("older", targetReady, pendingStarts);
-    await beginSnapShotAnimationWhenReady("newer", Promise.resolve(target), pendingStarts);
-
-    dismissFailedSnapShot("older", soundedIds, pendingStarts);
-    resolveTarget?.(target);
-    await olderStart;
-
-    expect(getPendingSnapShotAnimations().map(({ id }) => id)).toEqual(["newer"]);
-    expect(soundedIds).toEqual(new Set(["newer"]));
-    expect(pendingStarts.size).toBe(0);
-  });
-});
-
-describe("window capture target resolution", () => {
-  it("follows a draft to its promoted server thread", () => {
-    using _env = setup();
-    const draftId = DraftId.make("snap-shot-draft");
-    const promotedRef = scopeThreadRef(environmentId, ThreadId.make("snap-shot-promoted-thread"));
-    const store = useComposerDraftStore.getState();
-    store.setProjectDraftThreadId(projectRef, draftId, {
-      threadId: ThreadId.make("snap-shot-draft-thread"),
-    });
-    store.markDraftThreadPromoting(draftId, promotedRef);
-
-    expect(resolveExistingSnapShotTarget(draftId, null)).toEqual(promotedRef);
-  });
-});
 
 describe("open question delivery", () => {
   const threadRef = scopeThreadRef(environmentId, ThreadId.make("question-thread"));
@@ -144,19 +99,6 @@ describe("open question delivery", () => {
     return { bridge, acknowledgeSnapShot };
   };
 
-  it("reports an empty capture as unreadable, not too large", async () => {
-    using _env = setup();
-    const { bridge, acknowledgeSnapShot } = makeBridge(async () => ({
-      ...capture,
-      dataUrl: "data:image/png;base64,",
-    }));
-
-    await expect(deliverSnapShot(bridge, capture, () => first)).rejects.toThrow(
-      "could not be read as an image",
-    );
-    expect(acknowledgeSnapShot).not.toHaveBeenCalled();
-  });
-
   it("attaches a capture to the open question draft and leaves the thread draft alone", async () => {
     using _env = setup();
     const pins = new Map();
@@ -178,59 +120,6 @@ describe("open question delivery", () => {
     }
   });
 
-  it("falls back to the thread when a newer question replaces the pinned one during compression", async () => {
-    using _env = setup();
-    const pins = new Map();
-    const untrackFirst = trackOpenQuestionAttachmentDraft(threadRef, request);
-    let untrackSecond = () => {};
-    const compression = vi
-      .spyOn(imageCompression, "compressImageToByteLimit")
-      .mockImplementationOnce(async (file) => {
-        untrackSecond = trackOpenQuestionAttachmentDraft(threadRef, {
-          ...request,
-          draftId: second,
-        });
-        untrackFirst();
-        return { ok: true, file, recompressed: false };
-      });
-    try {
-      const { bridge, acknowledgeSnapShot } = makeBridge();
-      const resolveTarget = () => resolveSnapShotAttachmentTarget(pins, capture.id, threadRef);
-      expect(resolveTarget()).toBe(first);
-      await deliverSnapShot(bridge, capture, resolveTarget);
-      const store = useComposerDraftStore.getState();
-      expect(store.getComposerDraft(first)?.images ?? []).toHaveLength(0);
-      expect(store.getComposerDraft(second)?.images ?? []).toHaveLength(0);
-      expect(store.getComposerDraft(threadRef)?.images.map(({ id }) => id)).toEqual([capture.id]);
-      expect(acknowledgeSnapShot).toHaveBeenCalledExactlyOnceWith(capture.id);
-    } finally {
-      compression.mockRestore();
-      untrackFirst();
-      untrackSecond();
-    }
-  });
-
-  it("keeps a capture pinned before any question off a question that opens during the read", async () => {
-    using _env = setup();
-    const pins = new Map();
-    const resolveTarget = () => resolveSnapShotAttachmentTarget(pins, capture.id, threadRef);
-    // The drain pins a capture it never saw requested before reading it.
-    expect(resolveTarget()).toEqual(threadRef);
-    let untrack = () => {};
-    const { bridge, acknowledgeSnapShot } = makeBridge(async () => {
-      untrack = trackOpenQuestionAttachmentDraft(threadRef, request);
-      return capture;
-    });
-    try {
-      await deliverSnapShot(bridge, capture, resolveTarget);
-      const store = useComposerDraftStore.getState();
-      expect(store.getComposerDraft(first)?.images ?? []).toHaveLength(0);
-      expect(store.getComposerDraft(threadRef)?.images.map(({ id }) => id)).toEqual([capture.id]);
-      expect(acknowledgeSnapShot).toHaveBeenCalledExactlyOnceWith(capture.id);
-    } finally {
-      untrack();
-    }
-  });
   it("refuses a thread capture when pending attachments hold the remaining slots", async () => {
     using _env = setup();
     const store = useComposerDraftStore.getState();

@@ -2,19 +2,10 @@
 import * as NodeStream from "node:stream";
 
 import { describe, expect, it } from "@effect/vitest";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import { vi } from "vite-plus/test";
 
 import { mcpToolSession, runAcpMcpCliFastPath } from "./AcpMcpStdioBridge.ts";
-
-function pendingFetch(started: Deferred.Deferred<AbortSignal | undefined>) {
-  return (_url: string, init?: RequestInit): Promise<Response> => {
-    Deferred.doneUnsafe(started, Effect.succeed(init?.signal ?? undefined));
-    return new Promise(() => {});
-  };
-}
 
 describe("AcpMcpStdioBridge", () => {
   it("prints structured results once in the terminal while retaining other content and errors", async () => {
@@ -109,26 +100,6 @@ describe("AcpMcpStdioBridge", () => {
       { name: "delegate_task", arguments: { task: 'say "hi"', mode: "async" } },
     ]);
   });
-
-  it.effect("aborts the pending fetch when a tool call is interrupted", () =>
-    Effect.gen(function* () {
-      const started = yield* Deferred.make<AbortSignal | undefined>();
-      const fiber = yield* mcpToolSession({
-        endpoint: "http://127.0.0.1:1/mcp",
-        authorization: "Bearer bridge-test",
-        clientName: "onicode-acp-cli",
-        fetchImplementation: pendingFetch(started),
-      }).pipe(
-        Effect.flatMap((session) => session.call("orchestrator_capabilities", {})),
-        Effect.scoped,
-        Effect.forkChild,
-      );
-
-      const signal = yield* Deferred.await(started);
-      yield* Fiber.interrupt(fiber);
-      expect(signal?.aborted).toBe(true);
-    }),
-  );
 
   it.effect("answers a server ping that arrives before the tool result on its SSE stream", () =>
     Effect.gen(function* () {

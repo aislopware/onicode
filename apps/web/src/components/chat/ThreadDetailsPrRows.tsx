@@ -16,12 +16,7 @@ import {
 } from "@onicode/client-runtime/thread-pull-requests";
 import { T, useMessages, Var } from "gt-react";
 import { ChevronDownIcon, ChevronUpIcon } from "~/icons";
-import {
-  useContext,
-  useState,
-  type ComponentProps,
-  type MouseEvent as ReactMouseEvent,
-} from "react";
+import { useContext, type ComponentProps, type MouseEvent as ReactMouseEvent } from "react";
 
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
 import {
@@ -34,6 +29,7 @@ import { useSeenOnce } from "~/hooks/useSeenOnce";
 import { useProjects, useQuietThreadShell } from "~/state/entities";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { setThreadDetailsExpanded, useThreadDetailsExpanded } from "~/threadDetailsExpandedStore";
 
 import { useOpenPrLink } from "../../lib/openPullRequestLink";
 import {
@@ -108,7 +104,7 @@ function ThreadDetailsPrRows({
   currentLink: ThreadPullRequestLink | null;
   onOpenLink: (event: ReactMouseEvent<HTMLElement>, url: string) => void;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const expanded = useThreadDetailsExpanded(threadRef, "pullRequests");
   const watch = useAtomCommand(threadEnvironment.watchPullRequest, { reportFailure: true });
   const registry = useContext(RegistryContext);
   const stopWatching = (link: ThreadPullRequestLink | null) =>
@@ -165,7 +161,8 @@ function ThreadDetailsPrRows({
       <ThreadDetailsControl
         variant="ghost"
         size="sm"
-        onClick={() => setExpanded(!expanded)}
+        aria-expanded={expanded}
+        onClick={() => setThreadDetailsExpanded(threadRef, "pullRequests", !expanded)}
         part="row"
         tone="muted"
         className="w-full [&:active:not([aria-haspopup])]:scale-100"

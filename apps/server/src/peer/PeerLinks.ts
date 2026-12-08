@@ -5,6 +5,8 @@ import {
   EnvironmentHttpApi,
   EnvironmentId,
   type ExecutionEnvironmentCapabilities,
+  isManagedSettingPath,
+  managedPolicyDeniedMessage,
   MCP_PEER_LINK_SOFTWARE_ID,
   type PeerLink,
   type PeerLinkCreateInput,
@@ -64,7 +66,7 @@ const LIST_PROBE_TIMEOUT = Duration.seconds(3);
 const REACHED_WRITE_INTERVAL_MS = 30_000;
 
 /** Node's TLS verification code in a failed request's cause chain, if any. */
-export const certificateErrorCode = (error: unknown) => {
+const certificateErrorCode = (error: unknown) => {
   let current = error;
   for (let depth = 0; depth < 6 && Predicate.isObject(current); depth++) {
     if (
@@ -280,6 +282,16 @@ const make = Effect.gen(function* () {
     recordedOutcomes.delete(environmentId);
     recordedExpiries.delete(environmentId);
   };
+
+  const policy = serverSettings.managedPolicy;
+  const policyDenial =
+    policy !== undefined && isManagedSettingPath(policy, "linkedEnvironmentsEnabled")
+      ? enabled.pipe(
+          Effect.map((on) =>
+            on ? undefined : managedPolicyDeniedMessage(policy.organization, "linked environments"),
+          ),
+        )
+      : Effect.undefined;
 
   /** A fresh name for one link's token; the row records it. */
   const newSecretName = random.randomBytes(16).pipe(
@@ -725,6 +737,14 @@ const make = Effect.gen(function* () {
   const list: PeerLinks["Service"]["list"] = Effect.gen(function* () {
     const links = yield* Effect.forEach(yield* readRows, toLink);
     const now = yield* DateTime.now;
+    const denial = yield* policyDenial;
+    if (denial !== undefined) {
+      return links.map((link) => ({
+        ...link,
+        status: DateTime.isLessThanOrEqualTo(link.expiresAt, now) ? "expired" : "unreachable",
+        lastError: denial,
+      }));
+    }
     return yield* Effect.forEach(links, (link) => statusOf(link, now), {
       concurrency: "unbounded",
     });
@@ -843,6 +863,10 @@ const make = Effect.gen(function* () {
 
   const resolve: PeerLinks["Service"]["resolve"] = Effect.fn("PeerLinks.resolve")(
     function* (environmentId) {
+      const denial = yield* policyDenial;
+      if (denial !== undefined) {
+        return yield* new PeerLinkError({ reason: "disabled", message: denial });
+      }
       const notLinked = new PeerLinkError({
         reason: "unknown_link",
         message: `This environment is not linked to ${environmentId}. oni_environment_links lists the linked ones.`,

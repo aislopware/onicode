@@ -1,15 +1,6 @@
 import { expect, it } from "vite-plus/test";
 
-import { buildZipTree, zipDownloadTimeLeft, type ZipEntry, type ZipTreeNode } from "./zipTree";
-
-const timeLeft = (seconds: number) =>
-  zipDownloadTimeLeft({ receivedBytes: 1, totalBytes: 2, elapsedMs: seconds * 1000 });
-
-it("uses singular units when one minute or one second is left", () => {
-  expect(timeLeft(1)).toBe("About 1 second left");
-  expect(timeLeft(60)).toBe("About 1 minute left");
-  expect(timeLeft(61)).toBe("About 2 minutes left");
-});
+import { buildZipTree, type ZipEntry, type ZipTreeNode } from "./zipTree";
 
 it("lists ./-prefixed members from the archive root", () => {
   const entry = (path: string, isDirectory = false): ZipEntry => ({

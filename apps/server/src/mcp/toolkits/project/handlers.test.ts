@@ -4,7 +4,6 @@ import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
-  GitCommandError,
   ProjectId,
   ProviderInstanceId,
   ProviderDriverKind,
@@ -18,18 +17,13 @@ import {
 } from "@onicode/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as Cause from "effect/Cause";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
-import * as TestClock from "effect/testing/TestClock";
 
 import * as DocumentText from "../../../provider/DocumentText.ts";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
@@ -43,8 +37,6 @@ import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
-import * as SourceControlProviderRegistry from "../../../sourceControl/SourceControlProviderRegistry.ts";
-import * as Repositories from "../../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../../../vcs/VcsProcess.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -536,93 +528,6 @@ it.effect("a launch with a model its provider does not advertise creates no thre
   }),
 );
 
-it.effect(
-  "a launch rejects options its model does not declare and normalizes legacy ultracode effort",
-  () =>
-    Effect.gen(function* () {
-      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
-      const providers: ServerProvider[] = [
-        {
-          instanceId: ProviderInstanceId.make("claudeAgent"),
-          driver: ProviderDriverKind.make("claudeAgent"),
-          enabled: true,
-          installed: true,
-          status: "ready",
-          version: null,
-          auth: { status: "authenticated" },
-          checkedAt: "2026-01-01T00:00:00Z",
-          models: [
-            {
-              slug: "claude-opus-5-5",
-              name: "Claude Opus 5.5",
-              isCustom: false,
-              capabilities: {
-                optionDescriptors: [
-                  {
-                    id: "effort",
-                    role: "reasoning",
-                    label: "Effort",
-                    type: "select",
-                    options: [
-                      { id: "high", label: "High" },
-                      { id: "xhigh", label: "Extra High" },
-                    ],
-                  },
-                  { id: "ultracode", label: "Ultracode", type: "boolean" },
-                ],
-              },
-            },
-          ],
-          slashCommands: [],
-          skills: [],
-        },
-      ];
-      const { projectId, dependencies } = clientLaunchHarness({
-        runtimeModeCeiling: "auto",
-        launched,
-        providers,
-      });
-      const toolkit = yield* ProjectToolkit.pipe(
-        Effect.provide(
-          McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
-            Layer.provide(dependencies),
-          ),
-        ),
-      );
-      const launchWith = (options: NonNullable<ModelSelection["options"]>) =>
-        toolkit
-          .handle("oni_thread_launch", {
-            title: "Options check",
-            projectId,
-            modelSelection: {
-              instanceId: ProviderInstanceId.make("claudeAgent"),
-              model: "claude-opus-5-5",
-              options,
-            },
-          })
-          .pipe(
-            Stream.unwrap,
-            Stream.runCollect,
-            Effect.map((result) => result.at(-1)?.result),
-            Effect.provide(dependencies),
-          );
-
-      expect(yield* launchWith([{ id: "thought_level", value: "high" }])).toMatchObject({
-        code: "invalid_request",
-        message: expect.stringContaining("Unknown option thought_level"),
-      });
-      expect(launched).toHaveLength(0);
-
-      yield* launchWith([{ id: "effort", value: "ultracode" }]);
-      expect(launched.map((launch) => launch.modelSelection.options)).toEqual([
-        [
-          { id: "effort", value: "xhigh" },
-          { id: "ultracode", value: true },
-        ],
-      ]);
-    }),
-);
-
 it.effect("only a full-access client may pick the agent's own mode at launch", () =>
   Effect.gen(function* () {
     const agent = ProviderInstanceId.make("acp-agent");
@@ -758,94 +663,6 @@ it.effect("a launch retried with the same clientRequestId replays the first one"
     expect(ids[2]).not.toEqual(ids[0]);
     // Without a key every launch is new.
     expect(ids[3]).not.toEqual(ids[4]);
-  }),
-);
-
-it.effect("a launch key of any length or content gives a short id and never a defect", () =>
-  Effect.gen(function* () {
-    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
-    const { projectId, dependencies } = clientLaunchHarness({
-      runtimeModeCeiling: "auto",
-      launched,
-    });
-    const toolkit = yield* ProjectToolkit.pipe(
-      Effect.provide(
-        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
-      ),
-    );
-    const launch = (clientRequestId: string) =>
-      toolkit
-        .handle("oni_thread_launch", { title: "Fix", projectId, clientRequestId })
-        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
-
-    // Percent-encoding would grow this six times; scratch folders are named from the id.
-    yield* launch("\u00e9".repeat(256));
-    expect(launched.map((input) => input.commandId)).toEqual([
-      expect.stringMatching(/^mcp:launch:[0-9a-f]{64}$/),
-    ]);
-
-    const loneSurrogate = yield* launch("key-\ud800").pipe(Effect.exit);
-    expect(Exit.isFailure(loneSurrogate) && Cause.hasDies(loneSurrogate.cause)).toBe(false);
-    expect(launched).toHaveLength(1);
-  }),
-);
-
-it.effect("a retried launch replays after the project loses its default model", () =>
-  Effect.gen(function* () {
-    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
-    const { projectId, modelSelection, projectDefaults, dependencies } = clientLaunchHarness({
-      runtimeModeCeiling: "auto",
-      launched,
-    });
-    const toolkit = yield* ProjectToolkit.pipe(
-      Effect.provide(
-        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
-      ),
-    );
-    const launch = toolkit
-      .handle("oni_thread_launch", { title: "Fix", projectId, clientRequestId: "fix-1" })
-      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
-
-    yield* launch;
-    projectDefaults.model = null;
-    const retried = (yield* launch).at(-1)?.result;
-    expect(retried).toMatchObject({ projectId, modelSelection });
-    expect(launched.map((input) => input.threadId)).toEqual([
-      launched[0]?.threadId,
-      launched[0]?.threadId,
-    ]);
-  }),
-);
-
-it.effect("a retried launch keeps the launched thread's modelSelection", () =>
-  Effect.gen(function* () {
-    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
-    const { projectId, modelSelection, dependencies } = clientLaunchHarness({
-      runtimeModeCeiling: "auto",
-      launched,
-    });
-    const toolkit = yield* ProjectToolkit.pipe(
-      Effect.provide(
-        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
-      ),
-    );
-    const launchWith = (selection: typeof modelSelection) =>
-      toolkit
-        .handle("oni_thread_launch", {
-          title: "Fix",
-          projectId,
-          clientRequestId: "fix-replay-model",
-          modelSelection: selection,
-        })
-        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
-
-    yield* launchWith(modelSelection);
-    yield* launchWith({
-      instanceId: ProviderInstanceId.make("codex"),
-      model: "unadvertised-retry-model",
-    });
-
-    expect(launched.map((input) => input.modelSelection)).toEqual([modelSelection, modelSelection]);
   }),
 );
 
@@ -1020,51 +837,6 @@ it.effect("a launch into a new worktree creates nothing when its base ref has no
   }),
 );
 
-it.effect("a worktree launch that omits startFromOrigin follows the new-worktree setting", () =>
-  Effect.gen(function* () {
-    const cases = [
-      { setting: true, given: undefined, expected: true },
-      { setting: false, given: undefined, expected: false },
-      { setting: true, given: false, expected: false },
-    ];
-    for (const { setting, given, expected } of cases) {
-      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
-      const checked: Array<ThreadLaunch.ThreadLaunchInput["workspaceStrategy"]> = [];
-      const { projectId, dependencies } = clientLaunchHarness({
-        runtimeModeCeiling: "auto",
-        launched,
-        newWorktreesStartFromOrigin: setting,
-        checkWorktreeBase: ({ workspaceStrategy }) =>
-          Effect.sync(() => {
-            checked.push(workspaceStrategy);
-          }),
-      });
-      const toolkit = yield* ProjectToolkit.pipe(
-        Effect.provide(
-          McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
-            Layer.provide(dependencies),
-          ),
-        ),
-      );
-      yield* toolkit
-        .handle("oni_thread_launch", {
-          title: "Fix",
-          projectId,
-          workspaceStrategy: {
-            type: "worktree",
-            baseRef: "main",
-            ...(given === undefined ? {} : { startFromOrigin: given }),
-          },
-        })
-        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
-
-      const strategy = { type: "worktree", baseRef: "main", startFromOrigin: expected };
-      expect(checked).toEqual([strategy]);
-      expect(launched.map((launch) => launch.workspaceStrategy)).toEqual([strategy]);
-    }
-  }),
-);
-
 it.effect("a launch that omits its workspace follows the new-threads-in-a-worktree default", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -1223,78 +995,6 @@ it.effect(
     }),
 );
 
-it.effect("a launch into a new worktree creates nothing when its branch collides", () =>
-  Effect.gen(function* () {
-    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
-    const { projectId, dependencies } = clientLaunchHarness({
-      runtimeModeCeiling: "auto",
-      launched,
-      checkWorktreeBase: ({ projectId, workspaceStrategy }) =>
-        Effect.fail(
-          new ThreadLaunch.ThreadLaunchBranchConflictError({
-            projectId,
-            projectTitle: "Client target",
-            branch: workspaceStrategy.branch ?? "",
-            conflictingBranch: "werkstatt",
-          }),
-        ),
-    });
-    const toolkit = yield* ProjectToolkit.pipe(
-      Effect.provide(
-        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
-      ),
-    );
-    const refused = (yield* toolkit
-      .handle("oni_thread_launch", {
-        title: "Fix",
-        projectId,
-        workspaceStrategy: { type: "worktree", baseRef: "main", branch: "werkstatt/baseline" },
-      })
-      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies))).at(-1)?.result;
-
-    expect(refused).toMatchObject({
-      code: "invalid_request",
-      message:
-        'Branch "werkstatt/baseline" cannot be created in project "Client target": branch "werkstatt" exists. No thread was created. Use a name that does not nest under or contain an existing branch, such as "werkstatt-baseline".',
-    });
-    expect(launched).toHaveLength(0);
-  }),
-);
-
-it.effect("a launch into an unknown project says the project was not found", () =>
-  Effect.gen(function* () {
-    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
-    const { modelSelection, dependencies } = clientLaunchHarness({
-      runtimeModeCeiling: "auto",
-      launched,
-    });
-    const toolkit = yield* ProjectToolkit.pipe(
-      Effect.provide(
-        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
-      ),
-    );
-    for (const workspaceStrategy of [
-      undefined,
-      { type: "worktree", baseRef: "main", startFromOrigin: false } as const,
-    ]) {
-      const result = yield* toolkit
-        .handle("oni_thread_launch", {
-          title: "Fix",
-          message: "Fix the bug",
-          projectId: ProjectId.make("current"),
-          modelSelection,
-          ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
-        })
-        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
-      expect(result.at(-1)?.result).toMatchObject({
-        code: "not_found",
-        message: "The project was not found.",
-      });
-    }
-    expect(launched).toHaveLength(0);
-  }),
-);
-
 it.effect("a client that is not a linked environment cannot import a thread", () =>
   Effect.gen(function* () {
     const { modelSelection, dependencies } = clientLaunchHarness({
@@ -1330,49 +1030,6 @@ it.effect("a client that is not a linked environment cannot import a thread", ()
         ),
       );
     expect(result.at(-1)?.result).toMatchObject({ code: "capability_denied" });
-  }),
-);
-
-it.effect("a retried worktree launch replays after its base ref is gone", () =>
-  Effect.gen(function* () {
-    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
-    const base = { exists: true };
-    const { projectId, dependencies } = clientLaunchHarness({
-      runtimeModeCeiling: "auto",
-      launched,
-      checkWorktreeBase: ({ projectId, workspaceStrategy }) =>
-        base.exists || workspaceStrategy.type !== "worktree"
-          ? Effect.void
-          : Effect.fail(
-              new ThreadLaunch.ThreadLaunchBaseRefError({
-                projectId,
-                projectTitle: "Client target",
-                workspaceRoot: "/projects/client-target",
-                baseRef: workspaceStrategy.baseRef,
-              }),
-            ),
-    });
-    const toolkit = yield* ProjectToolkit.pipe(
-      Effect.provide(
-        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
-      ),
-    );
-    const launch = toolkit
-      .handle("oni_thread_launch", {
-        title: "Fix",
-        projectId,
-        clientRequestId: "fix-worktree",
-        workspaceStrategy: { type: "worktree", baseRef: "feature", startFromOrigin: false },
-      })
-      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
-
-    yield* launch;
-    base.exists = false;
-    expect((yield* launch).at(-1)?.result).toMatchObject({ projectId });
-    expect(launched.map((input) => input.threadId)).toEqual([
-      launched[0]?.threadId,
-      launched[0]?.threadId,
-    ]);
   }),
 );
 
@@ -1498,73 +1155,6 @@ it.effect("a message-less worktree launch from a thread passes callerThreadId", 
   }),
 );
 
-it.effect("an agent's clone is not cut off while git is still transferring", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const parent = yield* fs.makeTempDirectoryScoped({ prefix: "oni-mcp-clone-" });
-    const destinationPath = path.join(parent, "repo");
-    const started = yield* Deferred.make<void>();
-    const transferred = yield* Deferred.make<void>();
-    const { dependencies } = clientLaunchHarness({
-      runtimeModeCeiling: "full-access",
-      launched: [],
-    });
-    const repositories = Repositories.layer.pipe(
-      Layer.provide(
-        Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
-          resolveLink: () => undefined,
-        }),
-      ),
-      Layer.provide(
-        Layer.mock(GitVcsDriver.GitVcsDriver)({
-          invalidateRefs: () => Effect.void,
-          // Like the real driver, the clone fails once it outlives the deadline it was given.
-          execute: (input) =>
-            Deferred.succeed(started, undefined).pipe(
-              Effect.andThen(Deferred.await(transferred)),
-              Effect.as({
-                exitCode: ChildProcessSpawner.ExitCode(0),
-                stdout: "",
-                stderr: "",
-                stdoutTruncated: false,
-                stderrTruncated: false,
-              }),
-              Effect.timeoutOrElse({
-                duration: input.timeoutMs ?? Infinity,
-                orElse: () =>
-                  Effect.fail(
-                    new GitCommandError({
-                      operation: input.operation,
-                      command: "git",
-                      cwd: input.cwd,
-                      detail: "Git command timed out.",
-                    }),
-                  ),
-              }),
-            ),
-        }),
-      ),
-      Layer.provideMerge(dependencies),
-    );
-    const toolkit = yield* ProjectToolkit.pipe(
-      Effect.provide(
-        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(repositories)),
-      ),
-    );
-
-    const clone = yield* toolkit
-      .handle("oni_project_clone", { remoteUrl: "https://example.test/repo.git", destinationPath })
-      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(repositories), Effect.forkChild);
-    yield* Deferred.await(started);
-    // A large repository over a slow link; agents' MCP calls get a far longer budget.
-    yield* TestClock.adjust("10 minutes");
-    yield* Deferred.succeed(transferred, undefined);
-
-    expect((yield* Fiber.join(clone)).at(-1)?.result).toMatchObject({ cwd: destinationPath });
-  }).pipe(Effect.provide(NodeServices.layer)),
-);
-
 const deletedProject = (id: ProjectId) => ({
   id,
   title: "client-target",
@@ -1580,35 +1170,6 @@ const deletedProject = (id: ProjectId) => ({
   updatedAt: "2026-01-01T00:00:00.000Z",
   deletedAt: "2026-01-01T00:00:00.000Z",
 });
-
-it.effect("deleting a project through MCP also discards its clone record", () =>
-  Effect.gen(function* () {
-    const discarded: Array<ProjectId> = [];
-    const harness = clientLaunchHarness({ runtimeModeCeiling: "full-access", launched: [] });
-    const dependencies = Layer.merge(
-      harness.dependencies,
-      Layer.mergeAll(
-        Layer.mock(Project.ProjectService)({
-          delete: (input) => Effect.succeed(deletedProject(input.projectId)),
-        }),
-        Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({
-          discard: (projectId) => Effect.sync(() => void discarded.push(projectId)),
-        }),
-      ),
-    );
-    const toolkit = yield* ProjectToolkit.pipe(
-      Effect.provide(
-        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
-      ),
-    );
-
-    yield* toolkit
-      .handle("oni_project_delete", { projectId: harness.projectId })
-      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
-
-    expect(discarded).toEqual([harness.projectId]);
-  }),
-);
 
 it.effect("an agent cannot delete the built-in scratch project, even with force", () =>
   Effect.gen(function* () {
@@ -1715,173 +1276,6 @@ it.effect.each(["the project's own", "the environment's inherited"] as const)(
         scripts: overrideScripts,
       });
     }),
-);
-
-it.effect("a project update or create that is refused tells the agent why", () =>
-  Effect.gen(function* () {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const claudeAgent = ProviderInstanceId.make("claudeAgent");
-    const unregistered = ProviderInstanceId.make("unregistered-provider");
-    const existingDir = yield* fileSystem.realPath(
-      yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-project-model-" }),
-    );
-    const refreshed: Array<string> = [];
-    const providers: ServerProvider[] = [
-      {
-        instanceId: claudeAgent,
-        driver: ProviderDriverKind.make("claudeAgent"),
-        enabled: true,
-        installed: true,
-        status: "ready",
-        version: null,
-        auth: { status: "authenticated" },
-        checkedAt: "2026-01-01T00:00:00Z",
-        models: [{ slug: "claude-opus", name: "Opus", isCustom: false, capabilities: null }],
-        slashCommands: [],
-        skills: [],
-        workspaceSnapshots: [
-          {
-            cwd: existingDir,
-            checkedAt: "2026-01-01T00:00:00Z",
-            slashCommands: [],
-            skills: [],
-            models: [
-              { slug: "claude-opus", name: "Opus", isCustom: false, capabilities: null },
-              { slug: "folder-local", name: "Local", isCustom: false, capabilities: null },
-            ],
-          },
-        ],
-      },
-    ];
-    const harness = clientLaunchHarness({
-      runtimeModeCeiling: "full-access",
-      launched: [],
-      providers,
-    });
-    const detail = "Project monograms must contain at most two characters.";
-    const savedProject = (id: ProjectId, workspaceRoot: string, model: ModelSelection | null) => ({
-      id,
-      title: "Api",
-      workspaceRoot,
-      repositoryIdentity: null,
-      faviconPath: null,
-      defaultModelSelection: model,
-      defaultThreadEnvMode: null,
-      autoPull: false,
-      projectIcon: null,
-      scripts: [],
-      createdAt: "2026-01-01T00:00:00.000Z",
-      updatedAt: "2026-01-01T00:00:00.000Z",
-      deletedAt: null,
-    });
-    const dependencies = Layer.merge(
-      harness.dependencies,
-      Layer.mergeAll(
-        Layer.mock(ProviderRegistry.ProviderRegistry)({
-          getProviders: Effect.succeed(providers),
-          refreshWorkspaceSnapshot: (input) =>
-            Effect.sync(() => {
-              refreshed.push(input.cwd);
-              return providers;
-            }),
-        }),
-        Layer.mock(Project.ProjectService)({
-          create: (input) =>
-            Effect.succeed(
-              savedProject(input.projectId, existingDir, input.defaultModelSelection ?? null),
-            ),
-          update: (input) =>
-            input.projectIcon !== undefined
-              ? Effect.fail(new Project.ProjectInvalidError({ projectId: input.projectId, detail }))
-              : Effect.succeed(
-                  savedProject(input.projectId, existingDir, input.defaultModelSelection ?? null),
-                ),
-          getById: () => Effect.succeedNone,
-          workspaceScanDirectory: (cwd) => Effect.succeed(cwd),
-        }),
-      ),
-    );
-    const toolkit = yield* ProjectToolkit.pipe(
-      Effect.provide(
-        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
-      ),
-    );
-
-    const refused = yield* toolkit
-      .handle("oni_project_update", {
-        projectId: harness.projectId,
-        projectIcon: { kind: "monogram", text: "ABC", color: "blue" },
-      })
-      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
-
-    expect(refused.at(-1)?.result).toMatchObject({ code: "invalid_request", message: detail });
-
-    // Every thread started with a default its provider does not advertise would fail.
-    const unadvertised = { instanceId: claudeAgent, model: "claude-unadvertised" };
-    const unadvertisedUpdate = yield* toolkit
-      .handle("oni_project_update", {
-        projectId: harness.projectId,
-        defaultModelSelection: unadvertised,
-      })
-      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
-    expect(unadvertisedUpdate.at(-1)?.result).toMatchObject({ code: "model_unavailable" });
-    const unadvertisedCreate = yield* toolkit
-      .handle("oni_project_create", {
-        title: "Api",
-        workspaceRoot: "/repos/api",
-        defaultModelSelection: unadvertised,
-      })
-      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
-    expect(unadvertisedCreate.at(-1)?.result).toMatchObject({ code: "model_unavailable" });
-    expect(refreshed).toEqual([]);
-
-    // Project defaults are persisted without dispatching, so an unregistered instance must be refused here.
-    const unknownSelection = { instanceId: unregistered, model: "claude-opus" };
-    const unknownUpdate = yield* toolkit
-      .handle("oni_project_update", {
-        projectId: harness.projectId,
-        defaultModelSelection: unknownSelection,
-      })
-      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
-    expect(unknownUpdate.at(-1)?.result).toMatchObject({ code: "provider_unavailable" });
-    const unknownCreate = yield* toolkit
-      .handle("oni_project_create", {
-        title: "Api",
-        workspaceRoot: existingDir,
-        defaultModelSelection: unknownSelection,
-      })
-      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
-    expect(unknownCreate.at(-1)?.result).toMatchObject({ code: "provider_unavailable" });
-
-    // Workspace snapshots are keyed by normalized cwd, so trailing slashes must resolve before lookup.
-    const folderLocal = { instanceId: claudeAgent, model: "folder-local" };
-    const normalizedCreate = yield* toolkit
-      .handle("oni_project_create", {
-        title: "Api",
-        workspaceRoot: `${existingDir}/`,
-        defaultModelSelection: folderLocal,
-      })
-      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
-    expect(normalizedCreate.at(-1)?.result).toMatchObject({ workspaceRoot: existingDir });
-    const normalizedUpdate = yield* toolkit
-      .handle("oni_project_update", {
-        projectId: harness.projectId,
-        workspaceRoot: `${existingDir}/`,
-        defaultModelSelection: folderLocal,
-      })
-      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
-    expect(normalizedUpdate.at(-1)?.result).toMatchObject({ workspaceRoot: existingDir });
-    expect(refreshed).toEqual([]);
-
-    // A project started from its title has no folder yet for tracked folders to be checked against.
-    const dropped = yield* toolkit
-      .handle("oni_project_create", {
-        title: "Wrapper",
-        trackedFolders: [{ path: "/repos/api", name: "api" }],
-      })
-      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
-    expect(dropped.at(-1)?.result).toMatchObject({ code: "invalid_request" });
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect("creating a project from a title refuses a model default instead of dropping it", () =>

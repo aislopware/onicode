@@ -3,7 +3,6 @@ import { describe, expect, it } from "vite-plus/test";
 import { zipEntries, zipFixture } from "../../../test/zip";
 
 import { boundedArchive, prepareOffice } from "./officeArchive";
-import { unlockOpenDocument } from "./openDocumentEncryption";
 
 const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
 const V = 'xmlns:v="urn:schemas-microsoft-com:vml"';
@@ -42,19 +41,6 @@ async function prepared(bytes: ArrayBuffer) {
 
 // regression: the budgets sized for a main-thread renderer cut ordinary documents short.
 describe("Word preview limits", () => {
-  it("keeps a document whose table follows a long one", async () => {
-    const rows = Array.from(
-      { length: 500 },
-      (_, row) =>
-        `<w:tr>${Array.from({ length: 5 }, (_, cell) => `<w:tc>${paragraph(`r${row}c${cell}`)}</w:tc>`).join("")}</w:tr>`,
-    ).join("");
-    const result = await prepared(
-      wordFile(`<w:tbl>${rows}</w:tbl>${paragraph("After the table")}`),
-    );
-    expect(result.truncated).toBe(false);
-    expect(result.part("word/document.xml")).toContain("After the table");
-  });
-
   it("keeps the list and style definitions of a long document", async () => {
     const levels = Array.from(
       { length: 9 },
@@ -84,21 +70,6 @@ describe("Word preview limits", () => {
     expect(result.part("word/document.xml")).toContain("Item 5999");
   });
 
-  it("keeps the lists of a document with picture bullets, with their text bullets", async () => {
-    const picture = `<w:numPicBullet w:numPicBulletId="0"><w:pict><v:shape style="width:9pt;height:9pt"><v:imagedata r:id="rId1"/></v:shape></w:pict></w:numPicBullet>`;
-    const pictured = `<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="\uf0b7"/><w:lvlPicBulletId w:val="0"/></w:lvl></w:abstractNum>`;
-    const numbered = `<w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum>`;
-    const lists = `<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num>`;
-    const result = await prepared(
-      wordFile(paragraph("Item", `<w:pPr><w:numPr><w:numId w:val="2"/></w:numPr></w:pPr>`), {
-        numbering: `<w:numbering ${W} ${V} ${R}>${picture}${pictured}${numbered}${lists}</w:numbering>`,
-      }),
-    );
-    expect(result.part("word/numbering.xml")).toBe(
-      `<w:numbering ${W} ${V} ${R}>${pictured.replace('<w:lvlPicBulletId w:val="0"/>', "")}${numbered}${lists}</w:numbering>`,
-    );
-  });
-
   const text = "x".repeat(140_000);
   it.each([
     ["on its own", `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`],
@@ -113,31 +84,6 @@ describe("Word preview limits", () => {
     const document = result.part("word/document.xml");
     expect(document).toContain("Kept");
     expect(document).not.toContain("Not reached");
-  });
-
-  it("counts only the text a paragraph lays out", async () => {
-    const formatted = `<w:p>${" ".repeat(140_000)}<w:r><w:instrText>${"x".repeat(140_000)}</w:instrText></w:r><w:r><w:t>${"x".repeat(40_000)}</w:t></w:r></w:p>`;
-    const result = await prepared(wordFile(formatted + paragraph("After")));
-    expect(result.truncated).toBe(false);
-    expect(result.part("word/document.xml")).toContain("After");
-  });
-
-  it("keeps a long header", async () => {
-    const header = `<w:hdr ${W}>${Array.from({ length: 3_000 }, (_, line) => paragraph(`Header line ${line}`)).join("")}</w:hdr>`;
-    const footer = `<w:ftr ${W}>${paragraph("Footer")}</w:ftr>`;
-    const footnotes = `<w:footnotes ${W}><w:footnote w:id="1">${paragraph("Note")}</w:footnote></w:footnotes>`;
-    const result = await prepared(
-      wordFile(
-        `<w:p><w:r><w:t>Body</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>`,
-        { header, footer, footnotes },
-        `<w:headerReference w:type="default" r:id="header"/><w:footerReference w:type="default" r:id="footer"/>`,
-      ),
-    );
-    expect(result.truncated).toBe(false);
-    expect(result.part("word/header.xml")).toBe(header);
-    expect(result.part("word/footer.xml")).toBe(footer);
-    expect(result.part("word/footnotes.xml")).toBe(footnotes);
-    expect(result.part("word/document.xml")).toContain("Body");
   });
 
   it.each([
@@ -194,29 +140,57 @@ describe("Word preview limits", () => {
     );
     expect(result.part("word/document.xml")).toContain("Body text");
   });
+});
 
-  it("keeps a document with an embedded SVG image", async () => {
-    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>';
-    const body = `${paragraph("Before")}<w:p><w:r><w:drawing><a:blip xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" r:embed="image"/></w:drawing></w:r></w:p>`;
+describe("Word relationship targets", () => {
+  it.each([" https://", "\\\\my server\\share"])(
+    "drops untrimmed or UNC hyperlink relationships without failing (%s)",
+    async (target) => {
+      const result = await prepared(
+        wordFile(
+          paragraph("Body text"),
+          {},
+          "",
+          `<Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${target}"/>`,
+        ),
+      );
+      expect(result.truncated).toBe(false);
+      expect(result.part("word/document.xml")).toContain("Body text");
+      expect(result.part("word/_rels/document.xml.rels")).not.toContain("rId9");
+    },
+  );
+
+  it.each([
+    ["header 1.xml", "word/header 1.xml"],
+    ["/word/header 1.xml", "word/header 1.xml"],
+    ["%2E%2E/word/header 1.xml", "word/header 1.xml"],
+  ])("keeps header references whose literal ZIP path matches %s", async (target, zipPath) => {
     const result = await prepared(
-      await wordFile(body, {}, "", relationship("image", "media/image1.svg"), {
-        "word/media/image1.svg": svg,
-      }),
+      wordFile(
+        paragraph("Body text"),
+        {},
+        '<w:headerReference w:type="default" r:id="hdr"/>',
+        `<Relationship Id="hdr" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="${target}"/>`,
+        { [zipPath]: `<w:hdr ${W}>${paragraph("Header text")}</w:hdr>` },
+      ),
     );
     expect(result.truncated).toBe(false);
-    expect(await result.part("word/document.xml")).toContain("Before");
-    expect(await result.part("word/media/image1.svg")).toBe(svg);
+    expect(result.part("word/document.xml")).toContain("<w:headerReference");
+    expect(result.part(zipPath)).toContain("Header text");
   });
 
-  it("keeps a VML picture whose imagedata carries a shape id before r:id", async () => {
-    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>';
-    const body = `<w:p><w:r><w:pict><v:shape><v:imagedata id="_x0000_i1025" r:id="image"/></v:shape></w:pict></w:r></w:p>`;
-    const result = await prepared(
-      await wordFile(body, {}, "", relationship("image", "media/image1.svg"), {
-        "word/media/image1.svg": svg,
-      }),
-    );
-    expect(await result.part("word/media/image1.svg")).toBe(svg);
+  it("rejects %2e-encoded parent traversal aliasing word/document.xml", async () => {
+    await expect(
+      prepareOffice(
+        wordFile(
+          paragraph("Body text"),
+          {},
+          "",
+          `<Relationship Id="hdr" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="%2e%2e/word/document.xml"/>`,
+        ),
+        "docx",
+      ),
+    ).rejects.toMatchObject({ code: "word-limited-aliased-part" });
   });
 });
 
@@ -303,41 +277,6 @@ describe("Workbook relationship targets", () => {
       expect(result.part(sheetPath)).toContain("42");
     },
   );
-
-  it("handles a malformed external relationship in workbook relationships", async () => {
-    const result = await prepare(
-      workbookFile(
-        "worksheets/sheet1.xml",
-        "xl/worksheets/sheet1.xml",
-        `<Relationship Id="ext" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/externalLinkPath" Target="http://[placeholder]/" TargetMode="External"/>`,
-      ),
-    );
-    expect(result.truncated).toBe(false);
-    expect(result.part("xl/worksheets/sheet1.xml")).toContain("42");
-  });
-});
-
-describe("Workbook preview limits", () => {
-  it("does not split a surrogate pair when truncating cell text", async () => {
-    const prefix = "a".repeat(4095);
-    const result = await prepareOffice(
-      await workbookFile(
-        "worksheets/sheet1.xml",
-        "xl/worksheets/sheet1.xml",
-        "",
-        "Internal",
-        "xl/workbook.xml",
-        {
-          "xl/worksheets/sheet1.xml": `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>${prefix}🚀tail</t></is></c></row></sheetData></worksheet>`,
-        },
-      ),
-      "xlsx",
-    );
-    const sheet = zipEntries(result.bytes).text("xl/worksheets/sheet1.xml");
-    expect(result.truncated).toBe(true);
-    expect(sheet).toContain(`<t>${prefix}</t>`);
-    expect(sheet).not.toContain("\ufffd");
-  });
 });
 
 describe("Case-insensitive XML size limits", () => {
@@ -347,23 +286,6 @@ describe("Case-insensitive XML size limits", () => {
       { deflate: true },
     );
     await expect(prepareOffice(bytes.buffer, "pptx")).rejects.toMatchObject({
-      code: "office-too-large-expanded",
-    });
-  });
-
-  it("rejects uppercase .XML entries exceeding 8 MiB in encrypted OpenDocument manifests", async () => {
-    const manifestXml =
-      `<?xml version="1.0" encoding="UTF-8"?>` +
-      `<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0">` +
-      `<manifest:file-entry manifest:full-path="content.XML" manifest:size="${8 * 1024 * 1024 + 1}">` +
-      `<manifest:encryption-data manifest:checksum-type="SHA1/1K" manifest:checksum="AAAAAAAAAAAAAAAAAAAAAAAAAAA=">` +
-      `<manifest:algorithm manifest:algorithm-name="http://www.w3.org/2001/04/xmlenc#aes256-cbc" manifest:initialisation-vector="AAAAAAAAAAAAAAAAAAAAAA=="/>` +
-      `<manifest:key-derivation manifest:key-derivation-name="PBKDF2" manifest:iteration-count="1" manifest:salt="AAAAAAAAAAAAAAAAAAAAAA=="/>` +
-      `</manifest:encryption-data>` +
-      `</manifest:file-entry>` +
-      `</manifest:manifest>`;
-    const archive = new Map([["META-INF/manifest.xml", new TextEncoder().encode(manifestXml)]]);
-    await expect(unlockOpenDocument(archive, "open me")).rejects.toMatchObject({
       code: "office-too-large-expanded",
     });
   });

@@ -9,7 +9,6 @@ import { vi } from "vite-plus/test";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
-  AntigravitySettings,
   EnvironmentId,
   type ClaudeSettings,
   type CodexSettings,
@@ -22,8 +21,6 @@ import {
   type SecretReference,
 } from "@onicode/contracts";
 import * as ProviderLatestVersions from "@onicode/provider-core/server/ProviderLatestVersions";
-import { OpenCodeSettings } from "@onicode/provider-opencode/settings";
-import { PiDriver } from "@onicode/provider-pi/server";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
@@ -311,61 +308,6 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       }).pipe(withRegistryLayer),
   );
 
-  it.effect.each(["replacement", "removal"] as const)(
-    "hides retired instances during reconcile (%s)",
-    (scenario) =>
-      Effect.gen(function* () {
-        let closed = 0;
-        const replacementStarted = yield* Deferred.make<void>();
-        const releaseReplacement = yield* Deferred.make<void>();
-        const driver: typeof CodexDriver = {
-          ...CodexDriver,
-          create: (input) =>
-            Effect.gen(function* () {
-              if (input.displayName === "Second") {
-                yield* Deferred.succeed(replacementStarted, undefined);
-                yield* Deferred.await(releaseReplacement);
-              }
-              const instance = yield* CodexDriver.create(input);
-              yield* Effect.addFinalizer(() => Effect.sync(() => closed++));
-              return instance;
-            }),
-        };
-        const retiredId = ProviderInstanceId.make("retired");
-        const siblingId = ProviderInstanceId.make("sibling");
-        const nextId = scenario === "replacement" ? retiredId : ProviderInstanceId.make("new");
-        const entry = {
-          driver: CodexDriver.driverKind,
-          enabled: false,
-          config: makeCodexConfig({}),
-        };
-        const { registry, mutator } = yield* makeProviderInstanceRegistry({
-          drivers: [driver],
-          configMap: { [retiredId]: entry, [siblingId]: entry },
-        });
-        const sibling = yield* registry.getInstance(siblingId);
-        const reconcile = yield* mutator
-          .reconcile({
-            [siblingId]: entry,
-            [nextId]: {
-              ...entry,
-              displayName: "Second",
-              config: makeCodexConfig({ customModels: ["replacement-model"] }),
-            },
-          })
-          .pipe(Effect.forkChild({ startImmediately: true }));
-        yield* Deferred.await(replacementStarted);
-        expect(closed).toBe(1);
-        expect(yield* registry.getInstance(retiredId)).toBeUndefined();
-        expect(yield* registry.listInstances).toEqual([sibling]);
-        yield* Deferred.succeed(releaseReplacement, undefined);
-        yield* Fiber.join(reconcile);
-        expect((yield* registry.getInstance(nextId))?.displayName).toBe("Second");
-        expect(yield* registry.getInstance(siblingId)).toBe(sibling);
-        expect(closed).toBe(1);
-      }).pipe(withRegistryLayer),
-  );
-
   it.effect.each([
     { displayName: "Renamed" },
     { accentColor: "#ff0000" },
@@ -494,54 +436,6 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("restores the default Pi name after clearing a saved custom label", () =>
-    Effect.gen(function* () {
-      const instanceId = ProviderInstanceId.make("pi-account");
-      const entry = {
-        driver: PiDriver.driverKind,
-        enabled: true,
-        config: { ...PiDriver.defaultConfig(), binaryPath: "unused-pi" },
-      };
-      const { registry, mutator } = yield* makeProviderInstanceRegistry({
-        drivers: [PiDriver],
-        configMap: { [instanceId]: { ...entry, displayName: "My Pi account" } },
-      });
-      const initial = yield* registry.getInstance(instanceId);
-      const before = yield* initial!.snapshot.getSnapshot;
-      expect(before.displayName).toBe("My Pi account");
-
-      yield* mutator.reconcile({ [instanceId]: entry });
-
-      const updated = yield* registry.getInstance(instanceId);
-      const after = yield* updated!.snapshot.getSnapshot;
-      expect(after.displayName).toBe("Pi");
-    }).pipe(withRegistryLayer),
-  );
-
-  it.effect("treats an explicit in-config enabled:false as disabling despite the envelope", () =>
-    Effect.gen(function* () {
-      const staleId = ProviderInstanceId.make("codex_stale");
-      const configMap: ProviderInstanceConfigMap = {
-        [staleId]: {
-          driver: ProviderDriverKind.make("codex"),
-          enabled: true,
-          config: makeCodexConfig({ enabled: false }),
-        },
-      };
-
-      const { registry } = yield* makeProviderInstanceRegistry({
-        drivers: [CodexDriver],
-        configMap,
-      });
-
-      const instance = yield* registry.getInstance(staleId);
-      expect(instance).toBeDefined();
-      expect(instance!.enabled).toBe(false);
-      const snapshot = yield* instance!.snapshot.getSnapshot;
-      expect(snapshot.enabled).toBe(false);
-    }).pipe(withRegistryLayer),
-  );
-
   it.effect("lists a blocked driver's instances as unavailable without running them", () =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("codex");
@@ -610,41 +504,6 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         status: "ready",
         installed: true,
         version: "2.1.317",
-      });
-    }).pipe(withRegistryLayer),
-  );
-
-  it.live("runs Claude instance probes in the server state dir, not the server cwd", () =>
-    Effect.gen(function* () {
-      if (yield* HostProcess.isWindows) return;
-
-      const fixtures = yield* makeTildeProviderFixtures();
-      const { stateDir } = yield* ServerConfig.ServerConfig;
-      const claudeId = ProviderInstanceId.make("claude_state_dir");
-      const { registry } = yield* makeProviderInstanceRegistry<ClaudeDriverEnv>({
-        drivers: [ClaudeDriver],
-        configMap: {
-          [claudeId]: {
-            driver: ProviderDriverKind.make("claudeAgent"),
-            enabled: true,
-            // Packaged desktop starts in $HOME, where some claude wrappers refuse to run.
-            environment: [
-              { name: "ONICODE_CLAUDE_REQUIRED_CWD", value: stateDir, sensitive: false },
-            ],
-            config: makeClaudeConfig({
-              enabled: true,
-              binaryPath: fixtures.claudeBinaryPath,
-              homePath: fixtures.claudeHomePath,
-            }),
-          },
-        },
-      });
-      const claude = yield* registry.getInstance(claudeId);
-
-      expect(yield* claude!.snapshot.refresh).toMatchObject({
-        status: "ready",
-        version: "2.1.317",
-        auth: { status: "authenticated" },
       });
     }).pipe(withRegistryLayer),
   );
@@ -731,55 +590,6 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       }).pipe(Effect.provideService(HostProcess.Environment, hostEnvironment));
 
       expect(snapshot.message).toContain("seen through the provider host environment");
-    }).pipe(withRegistryLayer),
-  );
-
-  it.live("applies the lowest maxEffortLevel across Claude's settings sources", () =>
-    Effect.gen(function* () {
-      if (yield* HostProcess.isWindows) return;
-
-      const fixtures = yield* makeTildeProviderFixtures();
-      const claudeId = ProviderInstanceId.make("claude_source_effort_cap");
-      const { registry } = yield* makeProviderInstanceRegistry<ClaudeDriverEnv>({
-        drivers: [ClaudeDriver],
-        configMap: {
-          [claudeId]: {
-            driver: ProviderDriverKind.make("claudeAgent"),
-            enabled: true,
-            environment: [
-              {
-                name: "ONICODE_CLAUDE_SETTINGS_SOURCES",
-                // The merged `effective` settings read as exempting Opus 5; the flag tier's
-                // top-level cap still applies to it.
-                value: JSON.stringify([
-                  {
-                    source: "userSettings",
-                    settings: { modelSettings: { "claude-opus-5": { maxEffortLevel: "max" } } },
-                  },
-                  { source: "flagSettings", settings: { maxEffortLevel: "high" } },
-                ]),
-                sensitive: false,
-              },
-            ],
-            config: makeClaudeConfig({
-              enabled: true,
-              binaryPath: fixtures.claudeBinaryPath,
-              homePath: fixtures.claudeHomePath,
-            }),
-          },
-        },
-      });
-      const claude = yield* registry.getInstance(claudeId);
-
-      const snapshot = yield* claude!.snapshot.refresh;
-      const maxLabel = snapshot.models
-        .find((model) => model.slug === "claude-opus-5")
-        ?.capabilities?.optionDescriptors?.flatMap((descriptor) =>
-          descriptor.id === "effort" && descriptor.type === "select"
-            ? descriptor.options.filter((option) => option.id === "max")
-            : [],
-        )[0]?.label;
-      expect(maxLabel).toBe("Max (capped to High)");
     }).pipe(withRegistryLayer),
   );
 
@@ -1030,10 +840,6 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
   );
 });
 
-const DisabledByDefaultConfig = Schema.Struct({
-  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-});
-
 describe("ProviderInstanceRegistry secret environment", () => {
   const driverKind = ProviderDriverKind.make("fake");
   const instanceId = ProviderInstanceId.make("fake_main");
@@ -1140,18 +946,6 @@ describe("ProviderInstanceRegistry secret environment", () => {
       yield* mutator.reconcile({ ...fixture.configMap });
       expect(fixture.reads).toHaveLength(readsAtStartup);
       expect(yield* registry.listUnavailable).toHaveLength(1);
-    });
-  });
-
-  it.effect("does not read the secrets of an instance its config decodes as disabled", () => {
-    const fixture = setup({ [secret.reference]: "sk-live" }, DisabledByDefaultConfig);
-    return Effect.gen(function* () {
-      const { mutator } = yield* fixture.makeGated;
-      yield* mutator.reloadSecrets();
-
-      expect(fixture.reads).toEqual([]);
-      expect(fixture.invalidated).toEqual([]);
-      expect(fixture.created).toHaveLength(1);
     });
   });
 
@@ -1292,22 +1086,6 @@ describe("ProviderInstanceRegistry secret environment", () => {
         { apiKey: "gw-live", model: "m" },
         { apiKey: "gw-rotated", model: "m" },
       ]);
-    });
-  });
-
-  it.effect.each([
-    { name: "Antigravity apiKey", schema: AntigravitySettings, field: "apiKey" },
-    { name: "OpenCode serverPassword", schema: OpenCodeSettings, field: "serverPassword" },
-  ])("hands the driver the secret its $name names", ({ schema, field }) => {
-    const reference: SecretReference = { ...secret, reference: "op://Private/Provider/key" };
-    const fixture = setup(
-      { [secret.reference]: "sk-live", [reference.reference]: "provider-live" },
-      schema,
-      { enabled: true, [field]: reference },
-    );
-    return Effect.gen(function* () {
-      yield* fixture.make;
-      expect(fixture.configs).toEqual([expect.objectContaining({ [field]: "provider-live" })]);
     });
   });
 

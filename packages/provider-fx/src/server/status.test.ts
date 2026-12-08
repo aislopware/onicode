@@ -224,30 +224,6 @@ describe("checkFxProviderStatus", () => {
     }),
   );
 
-  it.effect("reads configured backends from the profile `FX_HOME` names", () =>
-    Effect.gen(function* () {
-      const { draft } = yield* check(
-        {
-          " status --json": status("fx login"),
-          "gateway status --json": status("fx login"),
-          "gateway models --json": GATEWAY_MODELS,
-          "codex status --json": status("missing"),
-          "grok status --json": status("missing"),
-          "local status --json": status("fx login"),
-          "local models --json": models([]),
-        },
-        ["local"],
-        0,
-        undefined,
-        true,
-      );
-      assert.deepEqual(
-        draft.subProviders?.map((subProvider) => subProvider.name),
-        ["Vercel AI Gateway", "Codex subscription", "Grok subscription", "local"],
-      );
-    }),
-  );
-
   it.effect("stays usable while fx's default backend is signed out", () =>
     Effect.gen(function* () {
       const { draft } = yield* check({

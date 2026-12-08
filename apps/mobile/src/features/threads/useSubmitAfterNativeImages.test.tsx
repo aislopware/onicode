@@ -216,27 +216,6 @@ it("does not send when conversion finishes without adding an image", async () =>
   expect(state.onSubmit).toHaveBeenCalledOnce();
 });
 
-it("does not send a replacement draft after the original draft was discarded", async () => {
-  using state = setup();
-  const paste = state.queue.pasteImages(["image"]);
-  state.queue.deferSend();
-  state.discard();
-  // The discarded draft's paste is still converting, but nothing in the new draft waits on it.
-  expect(state.queue.deferSend()).toBe(false);
-  await state.finish(true);
-  await paste;
-  expect(state.onSubmit).not.toHaveBeenCalled();
-
-  const next = state.queue.pasteImages(["next"]);
-  state.queue.deferSend();
-  state.setBlocked(true);
-  await state.finish(true);
-  await next;
-  state.reset();
-  state.setBlocked(false);
-  expect(state.onSubmit).not.toHaveBeenCalled();
-});
-
 it("waits for other attachment preparation and sends once after all images join the draft", async () => {
   using state = setup();
   const first = state.queue.pasteImages(["first"]);

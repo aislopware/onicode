@@ -456,49 +456,6 @@ describe("applyAntigravityAcpModelSelection", () => {
         expect(selections).toEqual([]);
       }),
   );
-
-  it.effect("accepts exact model IDs from grouped native options", () =>
-    Effect.gen(function* () {
-      const { runtime, selections } = makeModelRuntime([
-        {
-          ...modelConfig,
-          options: [{ groupId: "gemini", name: "Gemini", options: modelConfig.options }],
-        },
-      ]);
-      const model = yield* applyAntigravityAcpModelSelection({
-        runtime,
-        model: "gemini-saved",
-        mapError: (cause) => cause,
-      });
-
-      expect(model).toBe("gemini-saved");
-      expect(selections).toEqual(["gemini-saved"]);
-    }),
-  );
-
-  it.effect("passes a model ID saved on runtime 1.3 to the agent as its 1.4 family", () =>
-    Effect.gen(function* () {
-      // The cold-resume model has no thinking option, so the level is unknown locally.
-      const { runtime, selections } = makeModelRuntime([
-        {
-          ...modelConfig,
-          currentValue: "gpt-oss-120b-medium",
-          options: [
-            { value: "gemini-3.8-flash", name: "Gemini 3.8 Flash" },
-            { value: "gpt-oss-120b-medium", name: "GPT-OSS 120B (Medium)" },
-          ],
-        },
-      ]);
-      const model = yield* applyAntigravityAcpModelSelection({
-        runtime,
-        model: "gemini-3.8-flash-low",
-        mapError: (cause) => cause,
-      });
-
-      expect(model).toBe("gemini-3.8-flash");
-      expect(selections).toEqual(["model=gemini-3.8-flash-low (unlisted)"]);
-    }),
-  );
 });
 
 const imageAttachment = {

@@ -16,6 +16,7 @@ import { speechModelDownloadPercent } from "@onicode/shared/speech";
 import { AsyncResult } from "effect/reactivity";
 import { type ReactNode, useEffect, useState } from "react";
 import { Platform, Text as NativeText, View } from "react-native";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { m } from "../../i18n/messages";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -25,7 +26,6 @@ import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { Progress } from "../../components/ui/Progress";
-import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { formatBytes } from "@onicode/client-runtime/byteSize";
 import { useEnvironmentScope } from "../../state/session";
 import {
@@ -135,6 +135,7 @@ function ModelStats(props: { readonly model: EnvironmentSpeechModel; readonly la
   const locale = useLocale();
   const formattingLocale = useFormattingLocale();
   const resolve = useMessages();
+  const decimal = new Intl.NumberFormat(formattingLocale, { maximumFractionDigits: 2 });
   const data = model.benchmark;
   const code = !data
     ? undefined
@@ -152,7 +153,7 @@ function ModelStats(props: { readonly model: EnvironmentSpeechModel; readonly la
               <Text className="font-oni-medium text-foreground">
                 <Var>{score.grade}</Var>
               </Text>{" "}
-              (<Var>{score.errorPercent}</Var>% error)
+              (<Var>{decimal.format(score.errorPercent)}</Var>% error)
             </T>,
           ],
         ] as const)
@@ -163,7 +164,7 @@ function ModelStats(props: { readonly model: EnvironmentSpeechModel; readonly la
             "speed",
             <>
               <Text className="font-oni-medium text-foreground">
-                {Number(data.secondsPer30s.accelerated.toFixed(2))} s
+                {decimal.format(data.secondsPer30s.accelerated)} s
               </Text>{" "}
               / 30 s
             </>,

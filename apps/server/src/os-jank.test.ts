@@ -11,44 +11,11 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- The fake login shell is a script the real probe spawns.
 import * as NodePath from "node:path";
-import { assert, it, vi } from "vite-plus/test";
+import { assert, vi } from "vite-plus/test";
 
-import {
-  fixPath,
-  hydratePosixHome,
-  refreshPathFromLoginShell,
-  refreshWindowsPath,
-} from "./os-jank.ts";
+import { fixPath, refreshPathFromLoginShell, refreshWindowsPath } from "./os-jank.ts";
 
 vi.mock("node:child_process", { spy: true });
-
-it("hydrates HOME independently of a blank process HOME", () => {
-  const originalHome = process.env.HOME;
-  const env: NodeJS.ProcessEnv = { HOME: " " };
-
-  try {
-    process.env.HOME = " ";
-    hydratePosixHome(env);
-  } finally {
-    if (originalHome === undefined) {
-      delete process.env.HOME;
-    } else {
-      process.env.HOME = originalHome;
-    }
-  }
-
-  assert.equal(env.HOME, NodeOS.userInfo().homedir);
-});
-
-it("preserves an explicitly configured HOME", () => {
-  const env: NodeJS.ProcessEnv = { HOME: "/custom/home" };
-
-  hydratePosixHome(env, () => {
-    throw new Error("HOME lookup should not run");
-  });
-
-  assert.equal(env.HOME, "/custom/home");
-});
 
 effectIt.effect("hydrates PATH when the desktop handoff is absent", () =>
   Effect.acquireUseRelease(

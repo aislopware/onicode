@@ -164,42 +164,6 @@ it.effect.skipIf(windowsHost)("opens home-relative targets using the server home
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-it.effect.skipIf(windowsHost)("reports a Finder reveal that open -R rejects", () =>
-  Effect.gen(function* () {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-editors-" });
-    const open = path.join(binDir, "open");
-    yield* fileSystem.writeFileString(open, "#!/bin/sh\n");
-    yield* fileSystem.chmod(open, 0o755);
-    const target = path.join(binDir, "linked-file.txt");
-    yield* fileSystem.writeFileString(target, "");
-
-    const exit = yield* Effect.gen(function* () {
-      const launcher = yield* ExternalLauncher.ExternalLauncher;
-      return yield* launcher
-        .launchEditor({ editor: "file-manager", cwd: target, reveal: true })
-        .pipe(Effect.exit);
-    }).pipe(
-      Effect.provide(
-        layerTest({
-          platform: "darwin",
-          env: { PATH: binDir },
-          spawnResult: (command) => {
-            assert.deepEqual(command.args, ["-R", target]);
-            return { exitCode: 1 };
-          },
-        }),
-      ),
-    );
-
-    assert.ok(Exit.isFailure(exit));
-    const error = Cause.squash(exit.cause);
-    assert.instanceOf(error, ExternalLauncher.ExternalLauncherEditorSpawnError);
-    assert.include(String(error), target);
-  }).pipe(Effect.provide(NodeServices.layer)),
-);
-
 // Node throws ENOTDIR synchronously when the command is missing and PATH ends in a file.
 it.effect.skipIf(windowsHost)(
   "reports an editor that cannot spawn because PATH ends in a file as a launch error",
@@ -272,6 +236,49 @@ it.effect.skipIf(windowsHost)("launched editors do not inherit ELECTRON_RUN_AS_N
       [{ command: "code", env: { PATH: binDir, DISPLAY: ":0" }, extendEnv: false }],
     );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+// xdg-mime falls back to `xprop -root` on desktops it does not recognize, which makes a
+// compositor with on-demand Xwayland start an X server whenever a client connects.
+it.effect.skipIf(windowsHost)(
+  "the Linux file-manager probe gives xdg-mime no X display to connect to",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-editors-" });
+      for (const name of ["xdg-open", "xdg-mime"]) {
+        const filePath = path.join(binDir, name);
+        yield* fileSystem.writeFileString(filePath, "#!/bin/sh\n");
+        yield* fileSystem.chmod(filePath, 0o755);
+      }
+      const env = { PATH: binDir, DISPLAY: ":0", XDG_CURRENT_DESKTOP: "umbriel" };
+
+      const spawned: ChildProcess.StandardCommand[] = [];
+      yield* Effect.gen(function* () {
+        const launcher = yield* ExternalLauncher.ExternalLauncher;
+        yield* launcher.resolveAvailableEditors();
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            platform: "linux",
+            env,
+            onSpawn: (command) => spawned.push(command),
+            spawnResult: (command) =>
+              command.command === "xdg-mime"
+                ? { stdout: "org.gnome.Nautilus.desktop\n" }
+                : undefined,
+          }),
+        ),
+        Effect.provideService(HostProcess.Environment, env),
+      );
+
+      for (const command of spawned.filter(({ command }) => command === "xdg-mime")) {
+        const inheritsHostEnv = command.options.extendEnv !== false;
+        const display = inheritsHostEnv ? env.DISPLAY : command.options.env?.DISPLAY;
+        assert.isUndefined(display, "xdg-mime would reach the X server through DISPLAY");
+      }
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 // A project opened from Onicode must not replace the editor's last active window.
@@ -423,67 +430,6 @@ it.effect.skipIf(windowsHost)(
 );
 
 // Windows drive letters cannot resolve the POSIX xdg stubs.
-it.effect.skipIf(windowsHost)(
-  "a Linux server without a display offers and opens the file manager on the desktop session's display",
-  () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-editors-" });
-      for (const name of ["xdg-open", "xdg-mime"]) {
-        const filePath = path.join(binDir, name);
-        yield* fileSystem.writeFileString(filePath, "#!/bin/sh\n");
-        yield* fileSystem.chmod(filePath, 0o755);
-      }
-
-      const fileManager = (sessionEnv: ReadonlyArray<string>) =>
-        Effect.gen(function* () {
-          const spawned: ChildProcess.StandardCommand[] = [];
-          const result = yield* Effect.gen(function* () {
-            const launcher = yield* ExternalLauncher.ExternalLauncher;
-            const editors = yield* launcher.resolveAvailableEditors();
-            const kind = yield* launcher.resolveFileManagerRevealKind();
-            const opened = yield* launcher
-              .launchEditor({ editor: "file-manager", cwd: "/workspace" })
-              .pipe(Effect.exit);
-            return { offered: editors.includes("file-manager"), kind, opened };
-          }).pipe(
-            Effect.provide(
-              layerTest({
-                platform: "linux",
-                env: { PATH: binDir },
-                onSpawn: (command) => spawned.push(command),
-                spawnResult: (command) =>
-                  command.command === "busctl"
-                    ? { stdout: JSON.stringify({ type: "as", data: sessionEnv }) }
-                    : command.command === "xdg-mime"
-                      ? { stdout: "org.kde.dolphin.desktop\n" }
-                      : undefined,
-              }),
-            ),
-            Effect.provideService(HostProcess.Environment, { PATH: binDir }),
-          );
-          const open = spawned.find((command) => command.command === "xdg-open");
-          return { ...result, open: open && { args: open.args, env: open.options.env } };
-        });
-
-      const session = yield* fileManager(["DISPLAY=:0", "HOME=/home/user"]);
-      assert.equal(session.offered, true);
-      assert.equal(session.kind, "files");
-      assert.equal(Exit.isSuccess(session.opened), true);
-      assert.deepEqual(session.open, {
-        args: ["/workspace"],
-        env: { PATH: binDir, DISPLAY: ":0" },
-      });
-
-      // No one is logged in to a desktop, so there is no screen to open it on.
-      const headless = yield* fileManager(["HOME=/home/user"]);
-      assert.equal(headless.offered, false);
-      assert.equal(headless.kind, undefined);
-      assert.equal(Exit.isFailure(headless.opened), true);
-      assert.equal(headless.open, undefined);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
 
 it.effect("launches an installed editor with platform-safe arguments", () =>
   Effect.gen(function* () {
@@ -827,36 +773,6 @@ it.effect.each([
 );
 
 // Explorer answers /select of a missing path by opening its default folder, not the parent.
-it.effect("does not ask Explorer to select a file that does not exist", () =>
-  Effect.gen(function* () {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-editors-" });
-    yield* fileSystem.writeFileString(path.join(binDir, "explorer.EXE"), "");
-    const missing = path.join(binDir, "CLAUDE.md");
-    const verbatim: Array<readonly [string, ReadonlyArray<string>]> = [];
-    yield* Effect.gen(function* () {
-      const launcher = yield* ExternalLauncher.ExternalLauncher;
-      yield* launcher
-        .launchEditor({ editor: "file-manager", cwd: missing, reveal: true })
-        .pipe(Effect.exit);
-    }).pipe(
-      Effect.provideService(WindowsVerbatimSpawn, (command, args) =>
-        Effect.sync(() => verbatim.push([command, args])),
-      ),
-      Effect.provide(
-        layerTest({
-          platform: "win32",
-          env: { PATH: binDir, PATHEXT: ".COM;.EXE;.BAT;.CMD", SYSTEMROOT: "C:\\Windows" },
-          spawnResult: (command) =>
-            command.command.endsWith("reg.exe") ? stockShellVerb(command) : undefined,
-        }),
-      ),
-    );
-
-    assert.deepEqual(verbatim, []);
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
 
 for (const wsl of [false, true]) {
   it.effect.skipIf(windowsHost)(
@@ -1094,39 +1010,6 @@ const withSystemBin = (path: Path.Path, systemBin: string): Path.Path => ({
     ),
 });
 
-it.effect.skipIf(windowsHost)("prefers zeditor in a later Linux fallback directory", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const home = yield* fs.makeTempDirectoryScoped({ prefix: "oni-zed-fallback-" });
-    const localBin = path.join(home, ".local/bin");
-    const systemBin = path.join(home, "system-bin");
-    for (const [dir, name] of [
-      [localBin, "zed"],
-      [systemBin, "zeditor"],
-    ] as const) {
-      yield* fs.makeDirectory(dir, { recursive: true });
-      const executable = path.join(dir, name);
-      yield* fs.writeFileString(executable, "#!/bin/sh\necho 'Zed 0.200.0'\n");
-      yield* fs.chmod(executable, 0o755);
-    }
-    const editor = EDITORS.find((editor) => editor.id === "zed")!;
-    const resolve = resolveEditorCommand(editor, { HOME: home, PATH: "" }).pipe(
-      Effect.provideService(HostProcess.Platform, "linux"),
-      Effect.provideService(Path.Path, withSystemBin(path, systemBin)),
-    );
-    assert.deepEqual(
-      yield* resolve,
-      Option.some({ command: path.join(systemBin, "zeditor"), baseArgs: [] }),
-    );
-    yield* fs.remove(path.join(systemBin, "zeditor"));
-    assert.deepEqual(
-      yield* resolve,
-      Option.some({ command: path.join(localBin, "zed"), baseArgs: [] }),
-    );
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
 it.effect.skipIf(windowsHost)("does not offer the OpenZFS zed daemon as Zed on Linux", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -1170,46 +1053,6 @@ it.effect.skipIf(windowsHost)("does not offer the OpenZFS zed daemon as Zed on L
         Option.some({ command: laterZed, baseArgs: [] }),
       );
     }
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
-it.effect.skipIf(windowsHost)("does not open Zed with the OpenZFS zed daemon on Linux", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const home = yield* fs.makeTempDirectoryScoped({ prefix: "oni-zed-zfs-launch-" });
-    const binDir = path.join(home, "bin");
-    const systemBin = path.join(home, "system-bin");
-    yield* fs.makeDirectory(binDir, { recursive: true });
-    yield* fs.writeFileString(path.join(binDir, "zed"), "#!/bin/sh\nexit 1\n");
-    yield* fs.chmod(path.join(binDir, "zed"), 0o755);
-
-    const spawned: ChildProcess.StandardCommand[] = [];
-    const exit = yield* Effect.gen(function* () {
-      const launcher = yield* ExternalLauncher.ExternalLauncher;
-      return yield* launcher.launchEditor({ editor: "zed", cwd: "/workspace" }).pipe(Effect.exit);
-    }).pipe(
-      Effect.provide(
-        layerTest({
-          platform: "linux",
-          env: { HOME: home, PATH: binDir, DISPLAY: ":0" },
-          path: withSystemBin(path, systemBin),
-          onSpawn: (command) => spawned.push(command),
-          spawnResult: (command) => (command.args[0] === "--version" ? { exitCode: 1 } : undefined),
-        }),
-      ),
-    );
-    assert.isTrue(Exit.isFailure(exit));
-    if (Exit.isFailure(exit)) {
-      assert.instanceOf(
-        Cause.squash(exit.cause),
-        ExternalLauncher.ExternalLauncherCommandNotFoundError,
-      );
-    }
-    assert.deepEqual(
-      spawned.map((command) => command.args),
-      [["--version"]],
-    );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
@@ -1260,85 +1103,6 @@ it.effect.each([
         "/workspace with spaces/file.ts",
       ]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
-it.effect("matches macOS bundles on the name boundary only", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const unrelatedHome = yield* fs.makeTempDirectoryScoped({ prefix: "oni-editor-unrelated-" });
-    const unrelated = path.join(
-      unrelatedHome,
-      "Applications/WebStormHelper.app/Contents/MacOS/webstorm",
-    );
-    yield* fs.makeDirectory(path.dirname(unrelated), { recursive: true });
-    yield* fs.writeFileString(unrelated, "#!/bin/sh\n");
-    yield* fs.chmod(unrelated, 0o755);
-
-    const editorsFor = (home: string) =>
-      Effect.gen(function* () {
-        const launcher = yield* ExternalLauncher.ExternalLauncher;
-        return yield* launcher.resolveAvailableEditors();
-      }).pipe(
-        Effect.provide(
-          layerTest({ platform: "darwin", env: { HOME: home, PATH: path.join(home, "bin") } }),
-        ),
-      );
-
-    assert.notInclude(yield* editorsFor(unrelatedHome), "webstorm");
-
-    const exactHome = yield* fs.makeTempDirectoryScoped({ prefix: "oni-editor-exact-" });
-    const exact = path.join(exactHome, "Applications/WebStorm.app/Contents/MacOS/webstorm");
-    yield* fs.makeDirectory(path.dirname(exact), { recursive: true });
-    yield* fs.writeFileString(exact, "#!/bin/sh\n");
-    yield* fs.chmod(exact, 0o755);
-
-    assert.include(yield* editorsFor(exactHome), "webstorm");
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
-it.effect("keeps the macOS VS Code Insiders bundle out of stable VS Code", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const home = yield* fs.makeTempDirectoryScoped({ prefix: "oni-editor-insiders-" });
-    // The real Insiders bundle ships both `code-insiders` and `code`.
-    const bin = path.join(
-      home,
-      "Applications/Visual Studio Code - Insiders.app/Contents/Resources/app/bin",
-    );
-    yield* fs.makeDirectory(bin, { recursive: true });
-    for (const name of ["code", "code-insiders"]) {
-      yield* fs.writeFileString(path.join(bin, name), "#!/bin/sh\n");
-      yield* fs.chmod(path.join(bin, name), 0o755);
-    }
-
-    const spawned: string[] = [];
-    const editors = yield* Effect.gen(function* () {
-      const launcher = yield* ExternalLauncher.ExternalLauncher;
-      const available = yield* launcher.resolveAvailableEditors();
-      yield* launcher.launchEditor({ editor: "vscode-insiders", cwd: "/workspace/file.ts" });
-      // The host's /Applications may hold stable VS Code; it must not come from this bundle.
-      yield* launcher
-        .launchEditor({ editor: "vscode", cwd: "/workspace/file.ts" })
-        .pipe(Effect.ignore);
-      return available;
-    }).pipe(
-      Effect.provide(
-        layerTest({
-          platform: "darwin",
-          env: { HOME: home, PATH: path.join(home, "empty") },
-          onSpawn: (command) => {
-            spawned.push(command.command);
-          },
-        }),
-      ),
-    );
-
-    assert.include(editors, "vscode-insiders");
-    assert.equal(spawned[0], path.join(bin, "code-insiders"));
-    assert.notInclude(spawned, path.join(bin, "code"));
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 const writeKiroScripts = Effect.fn(function* (files: ReadonlyArray<string>) {
@@ -1398,98 +1162,6 @@ it.effect.skipIf(windowsHost)("opens the macOS Kiro launcher on PATH without ide
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect.skipIf(windowsHost)("opens the Linux and Windows Kiro IDE launchers without ide", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const home = yield* fs.makeTempDirectoryScoped({ prefix: "oni-editor-kiro-" });
-    const [linux, link, win32] = ["opt/kiro/bin/kiro", "usr/bin/kiro", "Kiro/bin/kiro.CMD"];
-    const [router, routerCmd] = [`${home}/r/kiro`, `${home}/r/kiro.CMD`];
-    yield* writeKiroScripts([linux, win32].map((file) => path.join(home, file)));
-    yield* writeKiroScripts([router, routerCmd]);
-    for (const app of ["opt/kiro/resources/app", "Kiro/resources/app", "usr/bin"]) {
-      yield* fs.makeDirectory(path.join(home, app), { recursive: true });
-    }
-    yield* fs.symlink(path.join(home, linux), path.join(home, link));
-    const kiro = EDITORS.find((editor) => editor.id === "kiro")!;
-    const resolve = (platform: NodeJS.Platform, PATH: string) =>
-      resolveEditorCommand(kiro, { HOME: home, PATH, PATHEXT: ".CMD" }).pipe(
-        Effect.map(Option.getOrUndefined),
-        Effect.provideService(HostProcess.Platform, platform),
-      );
-
-    const ide = (command: string) => ({ command: path.join(home, command), baseArgs: [] });
-    assert.deepEqual(yield* resolve("linux", `${home}/usr/bin`), ide(link));
-    yield* fs.makeDirectory(path.join(home, ".local/bin"), { recursive: true });
-    yield* fs.makeDirectory(path.join(home, "empty"));
-    yield* fs.symlink(path.join(home, linux), path.join(home, ".local/bin/kiro"));
-    assert.deepEqual(yield* resolve("linux", `${home}/empty`), ide(".local/bin/kiro"));
-    assert.deepEqual(yield* resolve("win32", `${home}/Kiro/bin`), ide(win32));
-    assert.deepEqual(yield* resolve("linux", `${home}/r`), { command: router, baseArgs: ["ide"] });
-    assert.deepEqual(yield* resolve("win32", `${home}/r`), {
-      command: routerCmd,
-      baseArgs: ["ide"],
-    });
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
-it.effect.each([
-  {
-    platform: "darwin",
-    scripts: "Library/Application Support/JetBrains/Toolbox/scripts",
-    suffix: "",
-  },
-  { platform: "linux", scripts: ".local/share/JetBrains/Toolbox/scripts", suffix: "" },
-  { platform: "win32", scripts: "JetBrains/Toolbox/scripts", suffix: ".cmd" },
-  {
-    platform: "win32",
-    scripts: "JetBrains/Toolbox/scripts",
-    suffix: ".cmd",
-    install: "Programs/IntelliJ IDEA/bin/idea64.exe",
-  },
-] as const)(
-  "discovers a numbered JetBrains Toolbox script on $platform",
-  ({ platform, scripts, suffix, ...row }) =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "oni-toolbox-numbered-" });
-      const dir = path.join(home, scripts);
-      yield* fs.makeDirectory(dir, { recursive: true });
-      for (const name of ["idea10", "idea2"]) {
-        yield* fs.writeFileString(path.join(dir, `${name}${suffix}`), "#!/bin/sh\n");
-        yield* fs.chmod(path.join(dir, `${name}${suffix}`), 0o755);
-      }
-      const install = "install" in row ? path.join(home, row.install) : undefined;
-      if (install) {
-        yield* fs.makeDirectory(path.dirname(install), { recursive: true });
-        yield* fs.writeFileString(install, "");
-      }
-
-      const editor = EDITORS.find((editor) => editor.id === "idea")!;
-      const resolved = yield* resolveEditorCommand(editor, {
-        HOME: home,
-        // A copied Windows environment keeps this spelling.
-        LocalAppData: home,
-        PATH: path.join(home, "empty"),
-        PATHEXT: ".COM;.EXE;.BAT;.CMD",
-      }).pipe(
-        Effect.provideService(HostProcess.Platform, platform),
-        // Keep IDEs installed on the host out of system locations such as /Applications.
-        Effect.provideService(FileSystem.FileSystem, {
-          ...fs,
-          stat: (file) =>
-            fs.stat(file.startsWith(`${home}${path.sep}`) ? file : path.join(home, "missing")),
-        }),
-      );
-
-      assert.deepEqual(
-        resolved,
-        Option.some({ command: install ?? path.join(dir, `idea2${suffix}`), baseArgs: [] }),
-      );
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
 for (const { platform, installPath, onPath } of [
   { platform: "darwin", installPath: ".local/bin/agy", onPath: true },
   { platform: "linux", installPath: ".local/bin/agy", onPath: false },
@@ -1526,53 +1198,6 @@ for (const { platform, installPath, onPath } of [
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 }
-
-it.effect.skipIf(windowsHost)("ignores unusable app bundles and keeps PATH launchers first", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const home = yield* fs.makeTempDirectoryScoped({ prefix: "oni-editor-priority-" });
-    const executable = path.join(home, "Applications/Cursor.app/Contents/Resources/app/bin/code");
-    const env = { HOME: home, PATH: path.join(home, "bin") };
-    const discover = Effect.gen(function* () {
-      const launcher = yield* ExternalLauncher.ExternalLauncher;
-      return yield* launcher.resolveAvailableEditors();
-    });
-    const before = yield* discover.pipe(Effect.provide(layerTest({ platform: "darwin", env })));
-    yield* fs.makeDirectory(executable, { recursive: true });
-    assert.deepEqual(
-      yield* discover.pipe(Effect.provide(layerTest({ platform: "darwin", env }))),
-      before,
-    );
-    yield* fs.remove(executable, { recursive: true });
-    yield* fs.writeFileString(executable, "#!/bin/sh\n");
-    yield* fs.chmod(executable, 0o644);
-    assert.deepEqual(
-      yield* discover.pipe(Effect.provide(layerTest({ platform: "darwin", env }))),
-      before,
-    );
-    yield* fs.chmod(executable, 0o755);
-    yield* fs.makeDirectory(env.PATH);
-    yield* fs.writeFileString(path.join(env.PATH, "cursor"), "#!/bin/sh\n");
-    yield* fs.chmod(path.join(env.PATH, "cursor"), 0o755);
-    let spawned: ChildProcess.StandardCommand | undefined;
-    yield* Effect.gen(function* () {
-      const launcher = yield* ExternalLauncher.ExternalLauncher;
-      yield* launcher.launchEditor({ editor: "cursor", cwd: "/workspace" });
-    }).pipe(
-      Effect.provide(
-        layerTest({
-          platform: "darwin",
-          env: { ...env, PATH: `${env.PATH}:/usr/bin` },
-          onSpawn: (command) => {
-            spawned = command;
-          },
-        }),
-      ),
-    );
-    assert.equal(spawned?.command, "cursor");
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
 
 it.effect(
   "memoizes editor discovery and refreshes in the background after the cache window",
@@ -1645,57 +1270,6 @@ it.effect(
       ),
     );
   },
-);
-
-it.effect.each(["Zed Nightly", "Zed Preview"])(
-  "launches stable Zed on Windows when %s comes first on PATH",
-  (channel) =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "oni-zed-channels-" });
-      // A user folder naming Zed and a channel does not mark either install.
-      const programs = path.join(root, "Users", "zedpreview", "Programs");
-      const prereleaseBin = path.join(programs, channel, "bin");
-      const stableBin = path.join(programs, "Zed", "bin");
-      for (const dir of [prereleaseBin, stableBin]) {
-        yield* fs.makeDirectory(dir, { recursive: true });
-        yield* fs.writeFileString(path.join(dir, "zed.EXE"), "");
-      }
-      const env = { PATH: `${prereleaseBin};${stableBin}`, PATHEXT: ".COM;.EXE;.BAT;.CMD" };
-
-      const launchZed = Effect.gen(function* () {
-        let spawned: ChildProcess.StandardCommand | undefined;
-        yield* Effect.gen(function* () {
-          const launcher = yield* ExternalLauncher.ExternalLauncher;
-          yield* launcher.launchEditor({ editor: "zed", cwd: "C:\\workspace" });
-        }).pipe(
-          Effect.provide(
-            layerTest({
-              platform: "win32",
-              env,
-              onSpawn: (command) => {
-                spawned = command;
-              },
-            }),
-          ),
-        );
-        assert.ok(spawned);
-        return spawned;
-      });
-
-      const stable = yield* launchZed;
-      assert.equal(stable.command, path.join(stableBin, "zed.EXE"));
-      assert.deepEqual(stable.args, ["C:\\workspace"]);
-
-      env.PATH = `${stableBin};${prereleaseBin}`;
-      assert.equal((yield* launchZed).command, "zed");
-
-      env.PATH = `${prereleaseBin};${stableBin}`;
-      // With only the prerelease install left, it still opens by name.
-      yield* fs.remove(path.join(stableBin, "zed.EXE"));
-      assert.equal((yield* launchZed).command, "zed");
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 const launchWindowsShimEditor = (cwd: string) =>

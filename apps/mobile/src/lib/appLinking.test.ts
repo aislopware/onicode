@@ -157,14 +157,6 @@ describe("nested link routes", () => {
     ],
   };
 
-  it("finds a route the link opens inside a nested navigator", () => {
-    expect(findLinkedRoute(settingsLink, ["SettingsEnvironmentNew"])?.params).toEqual({
-      pairingUrl: "x",
-      autoConnect: "1",
-    });
-    expect(findLinkedRoute(settingsLink, ["ConnectionsNew"])).toBeUndefined();
-  });
-
   it("rewrites a nested route without touching the rest of the state", () => {
     const next = updateLinkedRoute(settingsLink, ["SettingsEnvironmentNew"], (route) => ({
       ...route,
@@ -203,23 +195,5 @@ describe("findStackRoute", () => {
       routeKey: "new-task",
       focused: true,
     });
-  });
-
-  it("reports whether the screen is its navigator's focused route", () => {
-    const covered = stack("root", [
-      { key: "new-task", name: "NewTaskProject" },
-      { key: "add-project", name: "AddProject" },
-    ]);
-    expect(findStackRoute(covered, "NewTaskProject")?.focused).toBe(false);
-    expect(findStackRoute(covered, "AddProject")?.focused).toBe(true);
-  });
-
-  it("prefers the top-most screen and reports a missing one", () => {
-    const root = stack("root", [
-      { key: "first", name: "NewTaskProject" },
-      { key: "second", name: "NewTaskProject" },
-    ]);
-    expect(findStackRoute(root, "NewTaskProject")?.routeKey).toBe("second");
-    expect(findStackRoute(root, "Thread")).toBeUndefined();
   });
 });

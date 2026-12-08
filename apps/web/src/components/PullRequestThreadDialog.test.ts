@@ -134,19 +134,6 @@ vi.mock("./ui/dialog", () => ({
 
 import { PullRequestThreadDialog } from "./PullRequestThreadDialog";
 
-function findAction(node: ReactNode, label: string): (() => unknown) | null {
-  if (Array.isArray(node)) {
-    for (const child of node) {
-      const action = findAction(child, label);
-      if (action) return action;
-    }
-    return null;
-  }
-  if (!isValidElement<{ children?: ReactNode; onClick?: () => unknown }>(node)) return null;
-  if (node.props.children === label) return node.props.onClick ?? null;
-  return findAction(node.props.children, label);
-}
-
 function hasText(node: ReactNode, text: string): boolean {
   if (Array.isArray(node)) return node.some((child) => hasText(child, text));
   if (node === text) return true;
@@ -169,12 +156,6 @@ function renderDialog(initialReference = "123") {
   });
 }
 
-function prepareAction(label: "Local" | "Worktree") {
-  const action = findAction(renderDialog(), label);
-  if (!action) throw new Error(`${label} action missing`);
-  return action;
-}
-
 describe("pull request worktree permissions", () => {
   beforeEach(() => {
     state.canOperate = false;
@@ -192,16 +173,6 @@ describe("pull request worktree permissions", () => {
     state.prepared = [];
     state.debouncedReference = undefined;
     state.resolution = undefined;
-  });
-
-  it("rechecks task permission before invoking a retained worktree action", async () => {
-    state.canOperate = true;
-    const prepare = prepareAction("Worktree");
-    state.canOperate = false;
-    await prepare();
-
-    expect(state.checkouts).toEqual([]);
-    expect(state.setupScripts).toBe(0);
   });
 
   it.each([

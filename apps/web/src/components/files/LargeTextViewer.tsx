@@ -9,11 +9,12 @@ import { formatAttachmentSize } from "@onicode/client-runtime/state/attachments"
 import { useClientSettings } from "~/hooks/useSettings";
 import { FileSurfaceFailure, FileSurfaceLoading, FileSurfaceNotice } from "./fileSurfaceChrome";
 import {
+  LARGE_TEXT_MAX_BYTES,
   LARGE_TEXT_MAX_COLUMNS,
   PREVIEW_PAGE_ROWS,
   type TextPreviewResult,
 } from "./largeTextProtocol";
-import { previewFailureError } from "./previewFailureMessages";
+import { previewFailureError, previewFailureText } from "./previewFailureMessages";
 import VirtualTablePreview from "./VirtualTablePreview";
 
 const FIRST_SCREEN_BYTES = 16 * 1024;
@@ -76,6 +77,7 @@ export default function LargeTextViewer(props: {
   readonly text?: string;
   readonly truncated?: boolean;
   readonly sizeBytes?: number;
+  readonly isLocalFile?: boolean;
   readonly onRetry?: () => void;
   readonly copyContents?: RefObject<(() => Promise<string>) | null>;
   readonly delimiter: "," | "\t" | null;
@@ -93,7 +95,11 @@ export default function LargeTextViewer(props: {
   });
   const [meta, setMeta] = useState<Meta | null>(initial?.meta ?? null);
   const [pages, setPages] = useState(initial?.pages ?? new Map<number, string[][]>());
-  const [error, setError] = useState<Error | null>(null);
+  const [error, setError] = useState<Extract<TextPreviewResult, { type: "error" }> | Error | null>(
+    null,
+  );
+  const [loadAnyway, setLoadAnyway] = useState(false);
+  const allowLargeFile = props.isLocalFile === true || loadAnyway;
   const worker = useRef<Worker | null>(null);
   const workerReady = useRef(false);
   const clipboardSession = useRef<{ writing: boolean; staged?: string }>({ writing: false });
@@ -141,7 +147,7 @@ export default function LargeTextViewer(props: {
         } else if (result.type === "error") {
           copyPending.current?.reject(previewFailureError(result));
           copyPending.current = null;
-          if (result.operation !== "copy") setError(previewFailureError(result));
+          if (result.operation !== "copy") setError(result);
         } else if (result.type === "meta") {
           indexed = true;
           if (result.complete && !workerReady.current) {
@@ -195,6 +201,7 @@ export default function LargeTextViewer(props: {
           text: props.text,
           truncated: props.truncated,
           sizeBytes: props.sizeBytes,
+          allowLargeFile,
           delimiter: props.delimiter,
         },
         [],
@@ -207,7 +214,10 @@ export default function LargeTextViewer(props: {
     // Only this bounded prefix is parsed on the main thread. Indexing the full
     // file and fetching later pages remain in the worker.
     const cached = props.src === undefined ? undefined : recentFirstScreens.get(props.src);
-    if (props.sizeBytes === 0) {
+    if (
+      props.sizeBytes === 0 ||
+      (!allowLargeFile && (props.sizeBytes ?? 0) > LARGE_TEXT_MAX_BYTES)
+    ) {
       startWorker();
     } else if (cached) {
       paintFirstScreen(cached.text, cached.complete);
@@ -262,7 +272,7 @@ export default function LargeTextViewer(props: {
       clipboardSession.current = { writing: false };
       pending.current.clear();
     };
-  }, [props.src, props.text, props.truncated, props.delimiter, props.sizeBytes]);
+  }, [props.src, props.text, props.truncated, props.delimiter, props.sizeBytes, allowLargeFile]);
   const readContents = (waitForIndex: boolean) =>
     new Promise<string>((resolve, reject) => {
       if (!worker.current && !waitForIndex) {
@@ -322,13 +332,23 @@ export default function LargeTextViewer(props: {
     }
     session.writing = false;
   };
-  if (error)
+  if (error) {
+    const isTooLarge = !(error instanceof Error) && error.code === "document-too-large";
     return (
       <FileSurfaceFailure
-        message={thrownErrorMessage(error, messages) ?? error.message}
-        {...(props.onRetry ? { onRetry: props.onRetry } : {})}
+        message={
+          error instanceof Error
+            ? (thrownErrorMessage(error, messages) ?? error.message)
+            : previewFailureText(error, messages)
+        }
+        onRetry={isTooLarge ? undefined : props.onRetry}
+        downloadSize={
+          error instanceof Error ? undefined : { src: props.src, sizeBytes: error.sizeBytes }
+        }
+        onLoadAnyway={isTooLarge && !allowLargeFile ? () => setLoadAnyway(true) : undefined}
       />
     );
+  }
   if (!meta || (meta.count > 0 && !pages.has(0))) return <FileSurfaceLoading />;
   const header = props.delimiter ? pages.get(0)?.[0] : undefined;
   const rowCount = Math.max(0, meta.count - 1);

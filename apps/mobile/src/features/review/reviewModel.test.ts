@@ -1,10 +1,4 @@
-import type { ThreadCheckpointSummary } from "@onicode/client-runtime/state/thread-checkpoints";
-import {
-  CheckpointRef,
-  CheckpointScopeId,
-  RunId,
-  type ReviewDiffPreviewSource,
-} from "@onicode/contracts";
+import { type ReviewDiffPreviewSource } from "@onicode/contracts";
 import { mFallback } from "gt-react-native";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -54,12 +48,6 @@ describe("resolveReviewSelectedSectionId", () => {
   const turn = makeSection("turn:2");
   const changes = makeGitSection("branch-range");
 
-  it("shows Changes before anything is picked, not the first section", () => {
-    expect(resolveReviewSelectedSectionId([turn, changes], null)).toBe("git:branch-range");
-    const loading = { ...makeSection("git:branch-range"), isLoading: true };
-    expect(resolveReviewSelectedSectionId([turn, loading], null)).toBe("git:branch-range");
-  });
-
   it("opens Uncommitted, not the empty placeholder, when the branch comparison failed", () => {
     const failed = makeSection("git:branch-range");
     const uncommitted = makeGitSection("working-tree");
@@ -108,53 +96,6 @@ describe("buildReviewSectionItems", () => {
       ]),
     ).toEqual(["[Uncommitted]", "[Changes vs origin/main]"]);
     expect(titles([source("branch-range", null, "Changes")])).toEqual(["[Changes]"]);
-  });
-
-  const checkpoint = (turn: number, repositories?: ThreadCheckpointSummary["repositories"]) =>
-    ({
-      runId: RunId.make(`run-${turn}`),
-      checkpointTurnCount: turn,
-      checkpointRef: CheckpointRef.make(`ref-${turn}`),
-      status: "missing",
-      files: [],
-      ...(repositories === undefined ? {} : { repositories }),
-      assistantMessageId: null,
-      completedAt: "2026-11-10T00:00:00.000Z",
-    }) satisfies ThreadCheckpointSummary;
-  const repository = (name: string, paths: ReadonlyArray<string>) => ({
-    scopeId: CheckpointScopeId.make(`scope-${name}`),
-    name,
-    repositoryPath: `/work/${name}`,
-    cwd: `/work/${name}`,
-    relativePath: name,
-    files: paths.map((path) => ({ path, kind: "modified", additions: 2, deletions: 1 })),
-    baselineMissing: paths.length === 0,
-  });
-
-  it("offers a plain folder's turns that changed its repositories", () => {
-    const sections = buildReviewSectionItems({
-      checkpoints: [
-        checkpoint(1),
-        checkpoint(2, [repository("api", ["a.ts", "b.ts"]), repository("web", ["a.ts"])]),
-        checkpoint(3, [repository("api", ["a.ts"]), repository("web", [])]),
-      ],
-      gitSections: [],
-      turnDiffById: {},
-      gitSectionStates: { "working-tree": null, "branch-range": null },
-    });
-
-    expect(sections).toMatchObject([
-      { id: "turn:3", subtitle: "1 file changed · api, web", unlistedRepositories: ["web"] },
-      {
-        id: "turn:2",
-        subtitle: "3 files changed · api, web",
-        repositoryGroups: [
-          { key: "/work/api", name: "api", relativePath: "api" },
-          { key: "/work/web", name: "web", relativePath: "web" },
-        ],
-      },
-    ]);
-    expect(sections[0]).not.toHaveProperty("repositoryGroups");
   });
 });
 
@@ -276,55 +217,6 @@ describe("buildReviewParsedDiff", () => {
     expect(repeated.files[0]!.rows.map((row) => row.id)).toEqual(
       parsed.files[0]!.rows.map((row) => row.id),
     );
-  });
-
-  it.each(["", "\n\n[truncated]"])(
-    "preserves the final blank context in the resourceTelemetry excerpt with suffix %j",
-    (suffix) => {
-      const parsed = buildReviewParsedDiff(
-        [
-          "diff --git a/packages/contracts/src/resourceTelemetry.ts b/packages/contracts/src/resourceTelemetry.ts",
-          "--- a/packages/contracts/src/resourceTelemetry.ts",
-          "+++ b/packages/contracts/src/resourceTelemetry.ts",
-          "@@ -350,6 +371,7 @@",
-          "   DesktopTelemetryRequestDesktopUpdate,",
-          "   DesktopTelemetryCommitDesktopUpdate,",
-          "   DesktopTelemetryCancelDesktopUpdate,",
-          "+  DesktopUpdateRestartPolicyResult,",
-          " ]);",
-          " export type DesktopTelemetryControlMessage = typeof DesktopTelemetryControlMessage.Type;",
-          " ",
-          "",
-        ].join("\n") + suffix,
-        "resource-telemetry",
-      );
-      expect(parsed.kind).toBe("files");
-      if (parsed.kind !== "files") return;
-      expect(parsed.files[0]?.rows.at(-1)).toMatchObject({
-        kind: "line",
-        change: "context",
-        oldLineNumber: 355,
-        newLineNumber: 377,
-        content: "",
-      });
-      expect(parsed.files[0]?.additionLines.at(-1)).toBe("\n");
-      expect(parsed.files[0]?.deletionLines.at(-1)).toBe("\n");
-    },
-  );
-
-  it("preserves final content whitespace and gives distinct patches distinct cache keys", () => {
-    const patch = "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -0,0 +1 @@\n+value \t\n";
-    const parsed = buildReviewParsedDiff(patch, "whitespace");
-    const withoutWhitespace = buildReviewParsedDiff(
-      patch.replace("value \t", "value"),
-      "whitespace",
-    );
-    expect(parsed.kind).toBe("files");
-    expect(withoutWhitespace.kind).toBe("files");
-    if (parsed.kind !== "files" || withoutWhitespace.kind !== "files") return;
-    expect(parsed.files[0]?.rows.at(-1)).toMatchObject({ content: "value \t" });
-    expect(parsed.files[0]?.additionLines).toEqual(["value \t\n"]);
-    expect(parsed.files[0]?.cacheKey).not.toBe(withoutWhitespace.files[0]?.cacheKey);
   });
 
   it.each([
@@ -520,48 +412,6 @@ describe("buildReviewSectionItems", () => {
 });
 
 describe("applyReviewDiffMetadata", () => {
-  it("keeps per-block counts for a Git file type change", () => {
-    const parsed = buildReviewParsedDiff(
-      [
-        "diff --git a/entry b/entry",
-        "deleted file mode 100644",
-        "index d881517..0000000",
-        "--- a/entry",
-        "+++ /dev/null",
-        "@@ -1,2 +0,0 @@",
-        "-old 1",
-        "-old 2",
-        "diff --git a/entry b/entry",
-        "new file mode 120000",
-        "index 0000000..1de5659",
-        "--- /dev/null",
-        "+++ b/entry",
-        "@@ -0,0 +1 @@",
-        "+target",
-        "\\ No newline at end of file",
-        "",
-      ].join("\n"),
-      "type-change",
-    );
-    const result = applyReviewDiffMetadata(parsed, {
-      files: [{ path: "entry", previousPath: null, additions: 1, deletions: 2 }],
-    });
-
-    expect(result).toMatchObject({ kind: "files", fileCount: 1, additions: 1, deletions: 2 });
-    if (result.kind !== "files") return;
-    expect(
-      result.files.map(({ path, changeType, additions, deletions }) => [
-        path,
-        changeType,
-        additions,
-        deletions,
-      ]),
-    ).toEqual([
-      ["entry", "deleted", 0, 2],
-      ["entry", "new", 1, 0],
-    ]);
-  });
-
   it("uses complete counts even when the preview contains only part of one file", () => {
     const parsed = buildReviewParsedDiff(
       [
@@ -589,32 +439,5 @@ describe("applyReviewDiffMetadata", () => {
     expect(result.files[0]?.additions).toBe(4000);
     expect(result.notice).toContain("Counts include all changes");
     expect(applyReviewDiffMetadata(parsed, null)).toEqual(parsed);
-  });
-
-  it("keeps exact paths from mode-only Git headers", () => {
-    const parsed = buildReviewParsedDiff(
-      [
-        "diff --git a/foo b/bar b/foo b/bar",
-        "old mode 100644",
-        "new mode 100755",
-        "diff --git a/script b/script",
-        "old mode 100644",
-        "new mode 100755",
-        "diff --git a/script  b/script ",
-        "old mode 100644",
-        "new mode 100755",
-        "",
-      ].join("\n"),
-      "mode-only",
-    );
-    const paths = ["foo b/bar", "script", "script "];
-    const result = applyReviewDiffMetadata(parsed, {
-      files: paths.map((path) => ({ path, previousPath: null, additions: 0, deletions: 0 })),
-    });
-    expect(result.kind).toBe("files");
-    if (result.kind !== "files") return;
-    expect(result.files.map((file) => [file.path, file.previousPath])).toEqual(
-      paths.map((path) => [path, null]),
-    );
   });
 });

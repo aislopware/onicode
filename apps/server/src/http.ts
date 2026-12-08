@@ -13,6 +13,8 @@ import {
 import {
   FILE_PREVIEW_SCROLL_SCRIPT,
   findStoredHtmlRenderBootstrap,
+  HTML_RENDER_ESCAPE_SCRIPT,
+  HTML_RENDER_FULLSCREEN_PARAM,
 } from "@onicode/shared/htmlRender";
 import { hostPreviewMimeTypeFromExtension } from "@onicode/shared/filePreview";
 import {
@@ -188,6 +190,7 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     readonly file?: OpenMediaFile;
     readonly renderIntent?: "mcp-app" | "file-preview" | "html-render";
     readonly mcpAppDocumentProof?: string;
+    readonly forwardHtmlEscape?: boolean;
   },
   rangeHeader?: string,
   ifRangeHeader?: string,
@@ -261,16 +264,38 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
       const whole = head.byteLength < HTML_RENDER_BOOTSTRAP_SCAN_BYTES;
       const size = whole ? head.byteLength : Number((yield* fs.stat(asset.path)).size);
       const current = Buffer.from(stored.current);
-      headers["Content-Length"] = String(size - (stored.end - stored.start) + current.byteLength);
+      const escapeSuffix = asset.forwardHtmlEscape
+        ? new TextEncoder().encode(HTML_RENDER_ESCAPE_SCRIPT)
+        : undefined;
+      headers["Content-Length"] = String(
+        size - (stored.end - stored.start) + current.byteLength + (escapeSuffix?.byteLength ?? 0),
+      );
       if (method === "HEAD") return HttpServerResponse.empty({ status: 200, headers });
       const swapped = Stream.succeed(
         Buffer.concat([head.subarray(0, stored.start), current, head.subarray(stored.end)]),
       );
-      const body = whole
+      let body = whole
         ? swapped
         : Stream.concat(swapped, fs.stream(asset.path, { offset: head.byteLength }));
+      if (escapeSuffix !== undefined) {
+        body = Stream.concat(body, Stream.make(escapeSuffix));
+      }
       return HttpServerResponse.stream(body, { headers });
     }
+  }
+  if (
+    asset.forwardHtmlEscape &&
+    !asset.download &&
+    headers["Content-Type"] === "text/html; charset=utf-8"
+  ) {
+    if (method === "HEAD") return HttpServerResponse.empty({ status: 200, headers });
+    const fs = yield* FileSystem.FileSystem;
+    return HttpServerResponse.stream(
+      fs
+        .stream(asset.path)
+        .pipe(Stream.concat(Stream.make(new TextEncoder().encode(HTML_RENDER_ESCAPE_SCRIPT)))),
+      { headers },
+    );
   }
   const mediaFile = asset.file;
   const mediaInfo = mediaFile ? yield* statMediaFile(asset.path, mediaFile) : undefined;
@@ -597,7 +622,7 @@ export const layerAssetRoute = HttpRouter.add(
       );
     }
     return yield* assetFileResponse(
-      asset,
+      { ...asset, forwardHtmlEscape: url.value.searchParams.has(HTML_RENDER_FULLSCREEN_PARAM) },
       request.method === "GET" ? request.headers.range : undefined,
       request.headers["if-range"],
       request.method === "HEAD" ? "HEAD" : "GET",

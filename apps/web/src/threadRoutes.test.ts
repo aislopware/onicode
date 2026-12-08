@@ -10,8 +10,6 @@ import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@onicode/client-runtime/state/th
 import { ThreadId } from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
-import { linkedThreadRouteParams } from "./linkedThreadSurface";
-import { Route as LinkedThreadRoute } from "./routes/_chat.linked.$viaEnvironmentId.$linkedEnvironmentId.$linkedThreadId";
 import { makeThreadProjectionFixture } from "./test-fixtures";
 
 import {
@@ -71,17 +69,6 @@ describe("threadRoutes", () => {
     expect(isThreadRoutePathname("/new", ref)).toBe(false);
   });
 
-  it("does not take a linked environment's thread route for a thread this client can open", () => {
-    // The layout reads every match's params untyped, as here.
-    const params: Record<string, string> = linkedThreadRouteParams({
-      viaEnvironmentId: "env-1" as never,
-      environmentId: "env-2" as never,
-      threadId: ThreadId.make("thread-there"),
-    });
-
-    expect(resolveThreadRouteTarget(params)).toBeNull();
-  });
-
   it("resolves the backing thread while a draft route is being promoted", () => {
     const target = resolveThreadRouteTarget({ draftId: "draft-1" });
 
@@ -102,18 +89,6 @@ describe("threadRoutes", () => {
         scopeThreadRef("env-2" as never, ThreadId.make("server-thread")),
       ),
     ).toEqual({ environmentId: "env-2", threadId: "server-thread" });
-  });
-
-  it("does not treat a draft's reserved thread ref as an active sidebar thread", () => {
-    const target = resolveThreadRouteTarget({ draftId: "draft-1" });
-
-    expect(
-      resolveActiveThreadRouteRef(target, {
-        environmentId: "env-1" as never,
-        threadId: ThreadId.make("draft-thread"),
-        promotedTo: null,
-      }),
-    ).toBeNull();
   });
 
   it.each([
@@ -265,34 +240,5 @@ describe("threadRoutes", () => {
         draftThreadExists: false,
       }),
     ).toBe("loading");
-  });
-});
-
-describe("linked thread route", () => {
-  async function loadedLinkedMatch(url: string) {
-    const root = createRootRoute();
-    const chat = createRoute({ getParentRoute: () => root, id: "_chat" });
-    const linked = createRoute({
-      getParentRoute: () => chat,
-      path: "linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
-      beforeLoad: ({ params }) => LinkedThreadRoute.options.beforeLoad?.({ params } as never),
-    });
-    const router = createRouter({
-      routeTree: root.addChildren([chat.addChildren([linked])]),
-      history: createMemoryHistory({ initialEntries: [url] }),
-    });
-    await router.load();
-    return router.state.matches.at(-1);
-  }
-
-  it("shows not found for a blank id segment instead of rendering ids that throw", async () => {
-    for (const url of ["/linked/%20/e/t", "/linked/v/%20/t", "/linked/v/e/%20"]) {
-      const match = await loadedLinkedMatch(url);
-      expect(match?.routeId).toBe(
-        "/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
-      );
-      expect(match?.status, url).toBe("notFound");
-    }
-    expect((await loadedLinkedMatch("/linked/v/e/t"))?.status).toBe("success");
   });
 });

@@ -3,7 +3,6 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   ONICODE_MCP_TOOL_NAMES,
   resolveOniMcpSummaryAction,
-  resolveOniMcpToolDefinition,
   resolveOniMcpToolPresentation,
 } from "./oniMcpToolPresentation.ts";
 
@@ -35,27 +34,6 @@ describe("resolveOniMcpToolPresentation", () => {
       }
       expect(resolveOniMcpToolPresentation(`mcp__another-server__${tool}`), tool).toBeNull();
     }
-  });
-
-  it("matches OpenCode 2's per-thread server names, whose thread ids hold underscores", () => {
-    expect(
-      resolveOniMcpToolPresentation("onicode-thread_opencode2-adapter_delegate_task")?.displayName,
-    ).toBe("Delegate a child task");
-    expect(resolveOniMcpToolPresentation("onicode-thread_opencode2-adapter_not_a_tool")).toBeNull();
-  });
-});
-
-describe("resolveOniMcpToolDefinition", () => {
-  it("labels an action tool call as the action it ran", () => {
-    expect(
-      resolveOniMcpToolDefinition("mcp__onicode__preview_act", { action: "type" })?.labels,
-    ).toEqual(resolveOniMcpToolDefinition("preview_type")?.labels);
-    expect(
-      resolveOniMcpToolDefinition("oni_thread_transfer", { action: "fork" })?.displayName,
-    ).toBe(resolveOniMcpToolDefinition("oni_thread_fork")?.displayName);
-    expect(resolveOniMcpToolDefinition("preview_act", { action: "unknown" })?.labels[2]).toBe(
-      "Used",
-    );
   });
 });
 

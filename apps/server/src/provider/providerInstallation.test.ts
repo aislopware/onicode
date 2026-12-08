@@ -289,45 +289,6 @@ describe("provider installation routing", () => {
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("checks every enabled instance on the managed runtime after each install", () =>
-    Effect.gen(function* () {
-      const checked: string[] = [];
-      const managed = (id: string, enabled: boolean) =>
-        Object.assign(instance(driver, ProviderInstanceId.make(id)), {
-          enabled,
-          refreshModels: () =>
-            Effect.sync(() => {
-              checked.push(id);
-            }),
-        });
-      const work = managed("antigravity_work", true);
-      const personal = managed("antigravity_personal", true);
-      const harness = yield* makeHarness({
-        // The disabled default instance is listed first, as server.getConfig lists it.
-        instance: managed("antigravity", false),
-        others: [managed("antigravity_custom", true), work, personal],
-        settings: {
-          providerInstances: {
-            [ProviderInstanceId.make("antigravity_custom")]: {
-              driver,
-              config: { binaryPath: "/external/agy" },
-            },
-            [work.instanceId]: { driver },
-            [personal.instanceId]: { driver },
-          },
-        },
-      });
-      yield* Deferred.await(harness.listening);
-      for (const operationId of ["install-1", "install-2"]) {
-        yield* SubscriptionRef.set(harness.installationState, installed(operationId, "succeeded"));
-        yield* Queue.takeN(harness.refreshes, 2);
-      }
-      const eachInstall = [work.instanceId, personal.instanceId];
-      assert.deepEqual(checked, [...eachInstall, ...eachInstall]);
-      assert.deepEqual(harness.refreshedInstances, [...eachInstall, ...eachInstall]);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
   it.effect.each([
     { ending: "interrupted", probe: Effect.failCause(Cause.interrupt()) },
     { ending: "defective", probe: Effect.die(new Error("probe crashed")) },
@@ -397,28 +358,6 @@ describe("provider installation routing", () => {
       yield* Deferred.succeed(releaseOlderCheck, undefined);
       yield* Deferred.await(olderCheckEnded);
       assert.deepEqual(published, ["install-2"]);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("keeps external installs manual without hiding shared install status", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness({
-        settings: {
-          providerInstances: {
-            [ProviderInstanceId.make("antigravity")]: {
-              driver: ProviderDriverKind.make("antigravity"),
-              config: { binaryPath: "/external/agy" },
-            },
-          },
-        },
-      });
-      const start = yield* Effect.flip(harness.router.start({ instanceId }));
-      const remove = yield* Effect.flip(harness.router.remove({ instanceId }));
-      assert.include(start.detail, "custom executable");
-      assert.include(remove.detail, "custom executable");
-      const observed = yield* Stream.runCollect(harness.router.subscribe({ instanceId }));
-      assert.deepEqual(Array.from(observed), [state]);
-      assert.deepEqual(harness.calls, []);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

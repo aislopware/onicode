@@ -663,7 +663,6 @@ function tracebackLines(value: unknown): unknown {
   );
 }
 export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
-  if (bytes.byteLength > 8 * 1024 * 1024) throw new PreviewError({ code: "notebook-too-large" });
   const notebook = record(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
   if (notebook.nbformat !== 4 || !Array.isArray(notebook.cells) || notebook.cells.length > 500)
     throw new PreviewError({ code: "notebook-unsupported" });
@@ -782,7 +781,6 @@ const rtfCodePage = (value: number) =>
   )[value] ?? `windows-${value}`;
 
 export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
-  if (bytes.byteLength > 8 * 1024 * 1024) throw new PreviewError({ code: "rtf-too-large" });
   // Keep byte offsets intact for binary destinations and multibyte code pages.
   const input = new Uint8Array(bytes);
   let source = "";

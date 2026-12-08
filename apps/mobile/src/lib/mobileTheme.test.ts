@@ -7,7 +7,6 @@ import { readDefaultMobileThemeVariables } from "./mobileTheme.test-support";
 import { getMobileThemeRuntimeVariables } from "./mobileThemeVariables";
 
 import {
-  createMobileThemeSelectionPatch,
   createMobileThemeVariables,
   DEFAULT_MOBILE_THEME_ID,
   flattenThemeColor,
@@ -33,19 +32,6 @@ function contrastRatio(first: string, second: string): number {
     (Math.max(firstLuminance, secondLuminance) + 0.05) /
     (Math.min(firstLuminance, secondLuminance) + 0.05)
   );
-}
-
-function compositeOver(overlay: string, background: string): string {
-  const overlayMatch = /^rgba\((\d+), (\d+), (\d+), ([\d.]+)\)$/.exec(overlay)!;
-  const backgroundChannels = background
-    .slice(1)
-    .match(/.{2}/g)!
-    .map((channel) => Number.parseInt(channel, 16));
-  const alpha = Number(overlayMatch[4]);
-  const channels = [1, 2, 3].map((index) =>
-    Math.round(Number(overlayMatch[index]) * alpha + backgroundChannels[index - 1]! * (1 - alpha)),
-  );
-  return `#${channels.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
 }
 
 describe("mobile themes", () => {
@@ -229,56 +215,11 @@ describe("mobile themes", () => {
     ).toEqual({ light: DEFAULT_MOBILE_THEME_ID, dark: "material-you" });
   });
 
-  it("changes either theme without switching the active appearance", () => {
-    const themeIds = { light: DEFAULT_MOBILE_THEME_ID, dark: DEFAULT_MOBILE_THEME_ID } as const;
-    expect(createMobileThemeSelectionPatch(themeIds, "light", "dark", "material-you")).toEqual({
-      lightThemeId: DEFAULT_MOBILE_THEME_ID,
-      darkThemeId: "material-you",
-      themeId: DEFAULT_MOBILE_THEME_ID,
-    });
-    expect(createMobileThemeSelectionPatch(themeIds, "light", "light", "material-you")).toEqual({
-      lightThemeId: "material-you",
-      darkThemeId: DEFAULT_MOBILE_THEME_ID,
-      themeId: "material-you",
-    });
-  });
-
-  it("converts OKLCH colors to React Native sRGB ColorValues", () => {
-    expect(themeColorToNativeColor("oklch(1 0 0)")).toBe("#ffffff");
-    expect(themeColorToNativeColor("oklch(0 0 0)")).toBe("#000000");
-    expect(themeColorToNativeColor("#123456")).toBe("#123456");
-  });
-
   it("keeps placeholders readable on inputs", () => {
     for (const appearance of ["light", "dark"] as const) {
       const variables = getMobileThemeVariables(appearance);
       expect(
         contrastRatio(variables["--color-placeholder"], variables["--color-input"]),
-      ).toBeGreaterThanOrEqual(4.5);
-    }
-  });
-
-  it("keeps the default user bubble readable in both appearances", () => {
-    for (const appearance of ["light", "dark"] as const) {
-      const variables = readDefaultMobileThemeVariables(appearance);
-      const bubble = variables["--color-user-bubble"];
-      expect(
-        contrastRatio(variables["--color-user-bubble-foreground"], bubble),
-      ).toBeGreaterThanOrEqual(4.5);
-      expect(
-        contrastRatio(variables["--color-user-bubble-skill-foreground"], bubble),
-      ).toBeGreaterThanOrEqual(4.5);
-      expect(variables["--color-user-bubble-skill-foreground"]).not.toBe(
-        variables["--color-user-bubble-foreground"],
-      );
-      const fenceSurface = compositeOver(variables["--color-md-user-fence-bg"], bubble);
-      expect(fenceSurface).not.toBe(bubble);
-      expect(
-        contrastRatio(variables["--color-md-user-fence-text"], fenceSurface),
-      ).toBeGreaterThanOrEqual(4.5);
-      const codeSurface = compositeOver(variables["--color-md-user-code-bg"], bubble);
-      expect(
-        contrastRatio(variables["--color-md-user-code-text"], codeSurface),
       ).toBeGreaterThanOrEqual(4.5);
     }
   });

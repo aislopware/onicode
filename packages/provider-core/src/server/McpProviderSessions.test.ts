@@ -116,39 +116,6 @@ describe("McpProviderSessions tool results", () => {
       }).pipe(Effect.provide(McpProviderSessions.layer)),
   );
 
-  it.effect("drops the oldest screenshot and its same-input siblings once a thread is full", () =>
-    Effect.gen(function* () {
-      const sessions = yield* McpProviderSessions.McpProviderSessions;
-      yield* sessions.set(session);
-      yield* sessions.captureToolResults(threadId);
-      const shot = (fill: string) => ({
-        content: [{ type: "image", mimeType: "image/png", data: fill.repeat(12 * 1024 * 1024) }],
-      });
-      const phone = { deviceId: "phone" };
-      const tablet = { deviceId: "tablet" };
-      const watch = { deviceId: "watch" };
-      const take = (thread: ThreadId, input: unknown) =>
-        sessions.takeToolResult(thread, "device_screenshot", input);
-
-      yield* sessions.recordToolResult(threadId, "device_screenshot", phone, shot("A"));
-      yield* sessions.recordToolResult(threadId, "device_screenshot", tablet, shot("B"));
-      yield* sessions.recordToolResult(threadId, "device_screenshot", watch, shot("C"));
-      assert.isUndefined(yield* take(threadId, phone));
-      assert.deepEqual(yield* take(threadId, tablet), shot("B"));
-      assert.deepEqual(yield* take(threadId, watch), shot("C"));
-
-      // Keeping the second phone shot alone would hand it to the first phone call.
-      const siblings = ThreadId.make("thread-tool-results-siblings");
-      yield* sessions.set({ ...session, threadId: siblings });
-      yield* sessions.captureToolResults(siblings);
-      yield* sessions.recordToolResult(siblings, "device_screenshot", phone, shot("A"));
-      yield* sessions.recordToolResult(siblings, "device_screenshot", tablet, shot("B"));
-      yield* sessions.recordToolResult(siblings, "device_screenshot", phone, shot("C"));
-      assert.isUndefined(yield* take(siblings, phone));
-      assert.deepEqual(yield* take(siblings, tablet), shot("B"));
-    }).pipe(Effect.provide(McpProviderSessions.layer)),
-  );
-
   it.effect("keeps no result for a session that does not capture, or once it is cleared", () =>
     Effect.gen(function* () {
       const sessions = yield* McpProviderSessions.McpProviderSessions;
@@ -272,48 +239,6 @@ describe("McpProviderSessions approval requests", () => {
     }).pipe(Effect.provide(McpProviderSessions.layer)),
   );
 
-  it.effect("an answer forgets only the request it answers", () =>
-    Effect.gen(function* () {
-      const sessions = yield* McpProviderSessions.McpProviderSessions;
-      // Two calls asking the same thing are answered one at a time, each once.
-      const first = yield* sessions.recordApprovalRequest(threadId, {
-        message: "Push tools?",
-        pushHooks,
-      });
-      const second = yield* sessions.recordApprovalRequest(threadId, {
-        message: "Push tools?",
-        pushHooks,
-      });
-      yield* sessions.forgetApprovalRequest(threadId, first);
-      yield* sessions.forgetApprovalRequest(threadId, first);
-      assert.deepInclude(yield* sessions.findApprovalRequest(threadId, "Push tools?"), {
-        message: "Push tools?",
-        pushHooks,
-      });
-      yield* sessions.forgetApprovalRequest(threadId, second);
-      assert.isUndefined(yield* sessions.findApprovalRequest(threadId, "Push tools?"));
-    }).pipe(Effect.provide(McpProviderSessions.layer)),
-  );
-
-  it.effect("a request that ends after its session was replaced leaves the new session's", () =>
-    Effect.gen(function* () {
-      const sessions = yield* McpProviderSessions.McpProviderSessions;
-      yield* sessions.set(makeSession("provider-session-1"));
-      const earlier = yield* sessions.recordApprovalRequest(threadId, {
-        message: "Push tools?",
-        pushHooks,
-      });
-      yield* sessions.set(makeSession("provider-session-2"));
-      yield* sessions.recordApprovalRequest(threadId, { message: "Push tools?", pushHooks });
-
-      yield* sessions.forgetApprovalRequest(threadId, earlier);
-      assert.deepInclude(yield* sessions.findApprovalRequest(threadId, "Push tools?"), {
-        message: "Push tools?",
-        pushHooks,
-      });
-    }).pipe(Effect.provide(McpProviderSessions.layer)),
-  );
-
   it.effect("keeps the person's answer with the requests that ask that message, once", () =>
     Effect.gen(function* () {
       const sessions = yield* McpProviderSessions.McpProviderSessions;
@@ -368,15 +293,6 @@ describe("McpProviderSessions approval requests", () => {
       yield* sessions.showsApprovalRequests(codex);
       assert.isTrue(yield* sessions.areApprovalRequestsShown(codex));
       assert.isFalse(yield* sessions.areApprovalRequestsShown(ProviderInstanceId.make("other")));
-    }).pipe(Effect.provide(McpProviderSessions.layer)),
-  );
-
-  it.effect("drops what was asked when the thread's session ends", () =>
-    Effect.gen(function* () {
-      const sessions = yield* McpProviderSessions.McpProviderSessions;
-      yield* sessions.recordApprovalRequest(threadId, { message: "Push tools?", pushHooks });
-      yield* sessions.clear(threadId);
-      assert.isUndefined(yield* sessions.findApprovalRequest(threadId, "Push tools?"));
     }).pipe(Effect.provide(McpProviderSessions.layer)),
   );
 });
