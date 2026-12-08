@@ -14441,5 +14441,14 @@
   "729aee320c60dae6": "Dölj alla",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Verktygsanrop i chatten",
-  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid."
+  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid.",
+  "305873990baf4738": "Gruppera trådar i sidofältet i projektmappar. Fästa trådar ligger överst, och Snoozade och Klara ligger under mapparna.",
+  "ccc1e5c173b087a2": "Enkelt sidofält (gruppera per projekt)",
+  "d8869422c5aa73ba": "enkelt sidofält",
+  "389e6062b31e2e28": "gruppera per projekt",
+  "d9de4536f5f3e2f0": "projektmappar",
+  "84efc629c189806a": [["project"], ", behöver dig"],
+  "0b27c2ea7684e0ce": [["project"], ", misslyckades"],
+  "14f5d6a341385b4b": [["project"], ", klar"],
+  "330909a8f9f827e3": [["project"], ", arbetar"]
 }
