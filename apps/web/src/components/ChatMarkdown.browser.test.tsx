@@ -238,6 +238,9 @@ it("paints the block and the repeated word being read aloud, and clears them on 
     provider: "system",
   });
   await vi.waitFor(() => expect(readAloudController.getSnapshot().status).toBe("playing"));
+  // The read-aloud ::highlight rules match only under this marker, set before the first word.
+  const marked = () => document.documentElement.hasAttribute("data-read-aloud-highlights");
+  expect(marked()).toBe(true);
   const spoken = readAloudText(markdown, true);
   const second = spoken.indexOf("cat nap");
   await act(() => readAloudWords.emit({ start: second, end: second + 3 }));
@@ -250,6 +253,7 @@ it("paints the block and the repeated word being read aloud, and clears them on 
   expect(painted("oni-read-aloud-block")).toEqual(["The cat saw the cat nap."]);
   readAloudController.stop();
   await reading;
+  expect(marked()).toBe(false);
   expect(painted("oni-read-aloud-word")).toEqual([]);
   expect(painted("oni-read-aloud-block")).toEqual([]);
 });
