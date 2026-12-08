@@ -6,14 +6,28 @@ import {
   worstHostPressureLevel,
 } from "@onicode/contracts";
 import { useGT, useMessages, plural, part } from "gt-react";
+import { use, useSyncExternalStore } from "react";
 
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { formatBytes } from "@onicode/client-runtime/byteSize";
 import { environmentPresentations, hostPressuresAtom } from "../../state/presentation";
 import { useEnvironmentQuerySelector } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
+import { HiddenThreadContext } from "./backgroundThread";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { UsageRow, type UsageTone } from "./ThreadDetailsUsage";
+
+function subscribeDocumentVisibility(onStoreChange: () => void): () => void {
+  if (typeof document === "undefined") return () => {};
+  document.addEventListener("visibilitychange", onStoreChange);
+  return () => document.removeEventListener("visibilitychange", onStoreChange);
+}
+
+function readDocumentVisible(): boolean {
+  return typeof document === "undefined" || document.visibilityState !== "hidden";
+}
+
+const readServerDocumentVisible = () => true;
 
 const toneOf = (level: HostPressureLevel | undefined): UsageTone =>
   level === "severe" ? "error" : level === "elevated" ? "warning" : null;
@@ -29,14 +43,21 @@ export function ThreadDetailsMachineLoad({
   const gt = useGT();
   const messages = useMessages();
   const locale = useFormattingLocale();
+  const hiddenThread = use(HiddenThreadContext);
+  const documentVisible = useSyncExternalStore(
+    subscribeDocumentVisibility,
+    readDocumentVisible,
+    readServerDocumentVisible,
+  );
   const connected = useAtomValue(
     environmentPresentations.connectionPhaseAtom(environmentId),
     (phase) => phase === "connected",
   );
+  const pollingActive = connected && !hiddenThread && documentVisible;
   const pressure = useAtomValue(hostPressuresAtom, (pressures) => pressures.get(environmentId));
-  // Unread while disconnected, the query drops its last sample, so a reconnect never shows it.
+  // Unread while disconnected, hidden, or backgrounded, the query drops its last sample and pauses polling.
   const snapshot = useEnvironmentQuerySelector(
-    connected ? serverEnvironment.liveHostResources({ environmentId, input: {} }) : null,
+    pollingActive ? serverEnvironment.liveHostResources({ environmentId, input: {} }) : null,
     selectEnvironmentQueryData,
   );
   if (!connected || snapshot === null) return null;
