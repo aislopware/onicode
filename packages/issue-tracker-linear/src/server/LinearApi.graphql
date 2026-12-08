@@ -133,6 +133,12 @@ query OniIssues($first: Int!, $after: String, $filter: IssueFilter!, $orderBy: P
 query OniIssue($id: String!, $comments: Int!) {
   issue(id: $id) {
     ...LinearIssue
+    # Linear's cursor over an issue's labels repeats labels, so read them as one page.
+    allLabels: labels(first: 250) {
+      nodes {
+        ...LinearLabel
+      }
+    }
     team {
       states(first: 100) {
         nodes {

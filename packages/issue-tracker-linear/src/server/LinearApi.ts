@@ -80,7 +80,7 @@ export interface LinearTemplate extends Omit<Template, "templateData"> {
 }
 
 type LinearTeamDetail = OniTeam.Result["teams"]["nodes"][number];
-type LinearIssueDetail = NonNullable<OniIssue.Result["issue"]>;
+type LinearIssueDetail = Omit<NonNullable<OniIssue.Result["issue"]>, "allLabels">;
 type LinearIssueRow = NonNullable<OniIssueSummary.Result["issue"]>;
 
 /** The team with the workspace-wide labels that any of its issues may also carry. */
@@ -356,7 +356,8 @@ export const make = Effect.gen(function* () {
 
   const getIssue: LinearApi["Service"]["getIssue"] = (identifier, comments) =>
     call("getIssue", (linear) => linear.OniIssue({ id: identifier, comments })).pipe(
-      Effect.map((data) => data.issue),
+      // Label edits replace the whole set, so the detail carries every label, not the first 50.
+      Effect.map(({ issue: { allLabels, ...issue } }) => ({ ...issue, labels: allLabels })),
       missingAsNull,
     );
 
