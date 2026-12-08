@@ -7231,3 +7231,4 @@ c8a037d465	take	fix(server): a refused retry of a thread move fails it instead o
 9dbc6e9341	take	fix(server): a retried thread move no longer fails on the ref an interrupted try left (#49970)
 03b9305d5a	take	fix(server): threads a renamed environment delegates show its current name (LINK_LABEL_HEADER=oni-link-label, kept McpHttpServer without agentFeedback, Onicode · Laptop/Desk)
 16b7ca4428	skip	mobile-nitro only (PullRequestDiffScreen.tsx absent; classic apps/mobile PullRequestRouteScreen already guards via unfiltered requestedFile)
+8d3f3225fa	take	fix(server): check only blobs under 1 KiB for Git LFS pointers when moving a thread (#49963)
