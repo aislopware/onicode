@@ -9222,11 +9222,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         dispatchMode = { type: "queue_after_active" };
       }
     }
-    // Steer mailbox deliveries, delegated task questions, and command notices
-    // into an active goal under the thread lock: queued behind a long turn or a
-    // goal run, they are never seen. Never interrupt/restart a turn for one.
+    // Deliver background results to a running goal under the thread lock so it
+    // can act on them before it ends. Never interrupt or restart a turn for one.
     const noticeKind = command.notification?.source.kind;
-    const commandNotice = noticeKind === "command" && command.creationSource === "server";
+    const goalNotice =
+      command.creationSource === "server" &&
+      (noticeKind === "command" ||
+        (command.notification?.source.kind === "monitor" &&
+          command.notification.source.pullRequest !== undefined));
     if (
       !freshContext &&
       // Steering refuses a command, so a notice that reads like one stays queued.
@@ -9236,7 +9239,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (id) =>
               projection.subagents.find((task) => task.id === id)?.completionWake === "always",
           )
-        : noticeKind === "delegated_task" || commandNotice)
+        : noticeKind === "delegated_task" || goalNotice)
     ) {
       const active = projection.runs.find((run) => run.status === "running");
       const providerThread = projection.providerThreads.find(
@@ -9258,7 +9261,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection.runs.find((run) => run.id === command.steerFollowUpOfRunId)?.status !==
           "cancelled" &&
         providerThread?.providerSessionId != null &&
-        (!commandNotice || providerThread.goal?.status === "active") &&
+        (!goalNotice || providerThread.goal?.status === "active") &&
         (activeMessage === undefined || !isNativeMaintenanceCommand(activeMessage)) &&
         // A scheduled fresh session and the main conversation never read each other's results.
         runInWokenConversation(
@@ -9275,8 +9278,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           session.value.providerSession.capabilities.turns.supportsActiveSteering &&
           session.value.providerSession.capabilities.turns.activeSteeringInterruptsTools !== true &&
           !(yield* stopReachedRun(command, command.threadId, active.id)) &&
-          // A steer aborts a compaction; only a goal's command notice is worth that.
-          (commandNotice ||
+          // A steer aborts a compaction; only a goal's background notice is worth that.
+          (goalNotice ||
             !(yield* compactionHoldsSteer(projection, active).pipe(mapDispatchError(command))))
         ) {
           dispatchMode = { type: "steer_active", targetRunId: active.id };
