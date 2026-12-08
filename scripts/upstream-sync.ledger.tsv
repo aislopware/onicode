@@ -7049,3 +7049,4 @@ e85320e519	take	Preserved displayedPlanMarkdown import in threadFindText.ts
 7133374305	take	Renumbered migration 131 to 149_WorkflowRunResultPreviews.ts (next_free_migration=150), preserved step threadModel enrichment in WorkflowEngine.ts and legacy diff test in Workflows.test.ts
 7b490195ab	take	Kept Onicode SharedCheckoutGuard service and injected TaskFolderStore (avoiding TaskFolders layer cycle) + wired TaskFolderStore.layer in server.ts
 a2220575ae	take	fix(web): only capture keybindings while recording a SnapShot shortcut (#49489)
+8ab9412720	take	fix(web): ignore extra modifiers on workflow editor save shortcut (#49506)
