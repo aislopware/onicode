@@ -84,6 +84,7 @@ import {
   antigravitySessionMode,
   legacyAntigravityFamily,
   makeAntigravityAcpRuntime,
+  readAntigravityProfileMcpNames,
   type AntigravityAcpRuntimeInput,
 } from "../acp/AntigravityAcpSupport.ts";
 import * as AcpSessionRuntime from "@onicode/provider-acp/server/AcpSessionRuntime";
@@ -662,6 +663,7 @@ export const AntigravityDriver: ProviderDriver<
         readonly isolated?: boolean;
         readonly includeDefaultCustomizations?: boolean;
         readonly addDirs?: ReadonlyArray<string>;
+        readonly profileMcpLogFile?: string;
       },
     ): Effect.fn.Return<
       {
@@ -712,6 +714,21 @@ export const AntigravityDriver: ProviderDriver<
             : cause,
         ),
       );
+      const logFile =
+        options?.profileMcpLogFile === undefined
+          ? undefined
+          : yield* readAntigravityProfileMcpNames(targetProfileDirectory).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+              Effect.flatMap((names) =>
+                names.length === 0
+                  ? Effect.undefined
+                  : fileSystem
+                      .makeDirectory(path.dirname(options.profileMcpLogFile!), { recursive: true })
+                      .pipe(Effect.as(options.profileMcpLogFile)),
+              ),
+              Effect.orElseSucceed(() => undefined),
+            );
       return {
         executable,
         spawn: buildAntigravityAcpSpawnInput({
@@ -724,6 +741,7 @@ export const AntigravityDriver: ProviderDriver<
             ? {}
             : { includeDefaultCustomizations: options.includeDefaultCustomizations }),
           ...(options?.addDirs === undefined ? {} : { addDirs: options.addDirs }),
+          logFile,
         }),
       };
     });
@@ -803,6 +821,7 @@ export const AntigravityDriver: ProviderDriver<
         isolated,
         includeDefaultCustomizations,
         addDirs,
+        profileMcpLogFile,
         ...runtimeInput
       } = input;
       const { executable, spawn } = yield* prepareSpawn(
@@ -817,6 +836,7 @@ export const AntigravityDriver: ProviderDriver<
           ...(isolated === undefined ? {} : { isolated }),
           ...(includeDefaultCustomizations === undefined ? {} : { includeDefaultCustomizations }),
           ...(addDirs === undefined ? {} : { addDirs }),
+          ...(profileMcpLogFile === undefined ? {} : { profileMcpLogFile }),
         },
       );
       const buildAtSpawn = yield* AntigravityInstallation.readAntigravityExecutableBuild(

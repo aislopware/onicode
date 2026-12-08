@@ -685,6 +685,7 @@ export function buildAntigravityAcpSpawnInput(input: {
   readonly includeDefaultCustomizations?: boolean;
   /** Folders agy adds to the workspace, such as Onicode's skill view for the thread. */
   readonly addDirs?: ReadonlyArray<string>;
+  readonly logFile?: string | undefined;
 }): AcpSessionRuntime.AcpSpawnInput {
   return {
     command: input.installation.executablePath,
@@ -699,6 +700,7 @@ export function buildAntigravityAcpSpawnInput(input: {
         ? ["--include-default-customizations=false"]
         : []),
       ...(input.addDirs ?? []).flatMap((directory) => ["--add-dir", directory]),
+      ...(input.logFile === undefined ? [] : ["--log-file", input.logFile]),
     ],
     cwd: input.cwd,
     env: antigravityEnvironment(

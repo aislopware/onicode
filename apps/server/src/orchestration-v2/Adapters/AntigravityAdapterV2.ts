@@ -10,7 +10,6 @@ import {
 } from "@onicode/contracts";
 import type { SelfInvocation } from "@onicode/shared/nodeRuntime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -138,6 +137,7 @@ export type AntigravityAdapterV2RuntimeInput = Omit<
   readonly processEnvironment?: NodeJS.ProcessEnv;
   /** Onicode's skill view for the thread, passed to agy as `--add-dir`. */
   readonly addDirs?: ReadonlyArray<string>;
+  readonly profileMcpLogFile?: string;
 };
 
 export interface AntigravityAdapterV2Options {
@@ -469,7 +469,6 @@ export function makeAntigravityAcpAdapterFlavor(
   const makeRuntime = Effect.fn("AntigravityAdapterV2.makeRuntime")(
     function* (input: AcpAdapterV2RuntimeInput) {
       const scope = yield* Scope.fork(yield* Effect.scope);
-      const spawnedAt = yield* Clock.currentTimeMillis;
       // Approved reads last as long as this session.
       const approved = new Set<string>();
       approvedReads.set(input.threadId, approved);
@@ -479,7 +478,16 @@ export function makeAntigravityAcpAdapterFlavor(
           if (approvedReads.get(input.threadId) === approved) approvedReads.delete(input.threadId);
         }),
       );
-      let profileMcpChecked = profileDirectory === undefined;
+      const profileMcpLogFile =
+        profileDirectory === undefined
+          ? undefined
+          : options.path.join(
+              profileDirectory,
+              "antigravity-acp",
+              "log",
+              `acp-server-oni-${yield* randomUuidV4}.log`,
+            );
+      let profileMcpChecked = false;
       let stopProfileMcpWait: Deferred.Deferred<void> | undefined;
       const pluginRoute =
         profileDirectory === undefined
@@ -547,6 +555,7 @@ export function makeAntigravityAcpAdapterFlavor(
                     ONICODE_ACP_MCP_GENERATION: pluginRoute.generation,
                   },
                 }),
+            ...(profileMcpLogFile === undefined ? {} : { profileMcpLogFile }),
             clientFileReads: true,
             sessionSystemPromptAppend: yield* sessionSystemPromptAppend(input),
             addDirs: yield* skillAddDirs(input.threadId),
@@ -628,12 +637,16 @@ export function makeAntigravityAcpAdapterFlavor(
               yield* options.revokeProviderSession(replaced);
             }
           }
-          if (!profileMcpChecked && profileDirectory !== undefined) {
+          if (
+            !profileMcpChecked &&
+            profileDirectory !== undefined &&
+            profileMcpLogFile !== undefined
+          ) {
             const stopped = yield* Deferred.make<void>();
             stopProfileMcpWait = stopped;
             const ready = yield* waitForAntigravityProfileMcpServers(
               profileDirectory,
-              spawnedAt,
+              profileMcpLogFile,
             ).pipe(
               Effect.provideService(FileSystem.FileSystem, options.fileSystem),
               Effect.provideService(Path.Path, options.path),
