@@ -7658,3 +7658,4 @@ c2c02575a1	take	fix(server): deleting a thread keeps a worktree another thread u
 5613d5b3a3	take	kept onicode@ in ServerUpdateAction.tsx and Relay-free clearBlock in outdatedHostUpdate.ts; updated test 1 assertion
 6bc709e7f0	take	kept Onicode locale formatDiffCount/formatCompactDiffCount, text-diff-*-foreground, and Unicode minus with aria-label/sr-only
 3738d509f7	take	fix(server): compacted reasoning previews keep flags, joined emoji, and combining marks whole (#50815)
+a8bcb12917	skip	adopt-vs-keep: kept Onicode centralized canPromoteQueuedRun/resolveQueuedRunSendNow in threadWorkflows.{ts,test.ts} across all 3 UIs; 4th file is removed mobile-nitro
