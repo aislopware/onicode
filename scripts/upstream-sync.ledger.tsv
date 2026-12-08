@@ -7703,3 +7703,4 @@ d84a48efe6	take	take-adapted: quoted image paths in non-style HTML attrs preserv
 d7589c5753	take	fix(web): long idle Claude threads offer Compact and send while commands load (#50818)
 2306a1f2ec	take	take-adapted: onicode doctor settings.json rejection keeping service/bootService.ts and Onicode serverSettings decode pipeline
 3794f6820d	take	take-adapted: Claude auto-memory rollback adapted to Onicode claudeProjectsDir(cwd) and locateClaudeTranscript(Pick<ClaudeLiveQueryContext,...>)
+df85d7e59c	take	fix(web): terminal Markdown links open their local destination when the label is a URL (#50951)
