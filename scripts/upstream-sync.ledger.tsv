@@ -7343,3 +7343,4 @@ c0ab571f17	take	kept Onicode wordCutEnd(kept, limit) while comparing against nor
 a7ed469c9a	take	added CLAUDE_PROJECT_TITLE_PREAMBLE branch while keeping Onicode shortenTitle and VISIBLE_CHARACTER
 8ba60a41bb	take	Preserved Onicode envSplitStringWords, windowsArgumentTokens, and shifted redirections in env -S
 5e2cbe22b1	take	fix(server): Claude status check no longer crashes on a non-string argument hint (#50299)
+a76ce545ba	take	Kept Onicode useFormattingLocale import and dropped unused MessageResolver import in ScheduledTasksSettings.tsx
