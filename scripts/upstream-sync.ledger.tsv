@@ -7744,3 +7744,4 @@ cf13534fdb	take	take-adapted: combine upstream lazy EPUB package loading with On
 2250b38be8	take	take-adapted: raise Antigravity inbox/child caps with O_NOFOLLOW streaming while preserving Onicode JSON.parse unknown-shape skipping, reportedChildId idle check, and childAtWorkSinceReport
 3f337f7141	take	take-adapted: kept Onicode's stricter service/serviceLauncherClient.ts directory-only realPath check (already handles symlinked Onicode home from e90d520d3b5) and added symlinked-home test case to service/serviceLauncherClient.test.ts
 f55f7541b2	take	fix(web): scheduled task edits survive their machine disconnecting (#51330)
+aa70a7a312	take	fix(server): background polls no longer rewrite an unchanged remote HEAD (#51270)
