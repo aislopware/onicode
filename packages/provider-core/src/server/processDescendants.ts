@@ -33,6 +33,14 @@ export interface ProcessDescendantTracker {
   readonly settle: Effect.Effect<void>;
   /** Reads the table after the root process exited: what it left that is still the same process. */
   readonly leftovers: Effect.Effect<ReadonlyArray<ProcessTableRow>>;
+  /**
+   * Reads the table after the root process exited: what it left that is still the same process,
+   * and what else started since the root did, which a job that left its tree may be among.
+   */
+  readonly leftoversWithStartedSince: Effect.Effect<{
+    readonly tracked: ReadonlyArray<ProcessTableRow>;
+    readonly startedSince: ReadonlyArray<ProcessTableRow>;
+  }>;
 }
 
 export interface ProcessDescendantPoll {
@@ -56,6 +64,9 @@ export interface SharedProcessDescendantPoll {
   readonly track: (
     rootPid: number,
     signal?: (pid: number, signal: NodeJS.Signals) => void,
+    findDetached?: (
+      startedSince: ReadonlyArray<ProcessTableRow>,
+    ) => Effect.Effect<ReadonlyArray<ProcessTableRow>>,
   ) => SharedProcessDescendantTracker;
   readonly hasLive: () => boolean;
 }
@@ -170,10 +181,12 @@ function processDescendants(
 /** What one root process started, validated by pid and start time on every successful read. */
 function makeProcessDescendantTracker(rootPid: number) {
   const tracked = new Map<number, ProcessTableRow>();
+  let rootStartSeconds: number | undefined;
   // After exit the root's pid may belong to an unrelated process, so only tracked jobs are roots.
   const record = (table: ProcessTable, rootRunning: boolean) => {
     // `ps -A` lists itself, so an empty table is a failed read. Keep what was tracked for a later one.
     if (table.byPid.size === 0) return;
+    if (rootRunning) rootStartSeconds ??= table.byPid.get(rootPid)?.startTimeSeconds;
     const roots = rootRunning ? [rootPid] : [];
     for (const [pid, row] of tracked) {
       const current = table.byPid.get(pid);
@@ -195,7 +208,20 @@ function makeProcessDescendantTracker(rootPid: number) {
     }
     for (const row of processDescendants(table, roots)) tracked.set(row.pid, row);
   };
-  return { tracked: tracked as ReadonlyMap<number, ProcessTableRow>, record };
+  return {
+    tracked: tracked as ReadonlyMap<number, ProcessTableRow>,
+    record,
+    /** Processes the table lists that started no earlier than the root, other than its tree. */
+    startedSince: (table: ProcessTable) =>
+      rootStartSeconds === undefined
+        ? []
+        : [...table.byPid.values()].filter(
+            (row) =>
+              row.pid !== rootPid &&
+              !tracked.has(row.pid) &&
+              row.startTimeSeconds >= rootStartSeconds!,
+          ),
+  };
 }
 
 /**
@@ -243,6 +269,22 @@ export function makeProcessDescendantPoll(
               if (!exited) tracker.record(table, true);
             }),
       );
+      const leftoversWithStartedSince = Effect.sync(() => {
+        exited = true;
+        live.delete(tracker);
+      }).pipe(
+        Effect.andThen(
+          read((table) => {
+            tracker.record(table, false);
+            return table.byPid.size === 0
+              ? { tracked: [], startedSince: [] }
+              : {
+                  tracked: [...tracker.tracked.values()],
+                  startedSince: tracker.startedSince(table),
+                };
+          }),
+        ),
+      );
       return {
         tracked: tracker.tracked,
         refresh,
@@ -253,17 +295,8 @@ export function makeProcessDescendantPoll(
           live.delete(tracker);
           return exited ? Effect.void : refresh;
         }),
-        leftovers: Effect.sync(() => {
-          exited = true;
-          live.delete(tracker);
-        }).pipe(
-          Effect.andThen(
-            read((table) => {
-              tracker.record(table, false);
-              return table.byPid.size === 0 ? [] : [...tracker.tracked.values()];
-            }),
-          ),
-        ),
+        leftovers: leftoversWithStartedSince.pipe(Effect.map((result) => result.tracked)),
+        leftoversWithStartedSince,
       };
     },
     hasLive: () => live.size > 0,
@@ -322,16 +355,22 @@ export function makeSharedProcessDescendantPoll(
   return {
     poll: descendantPoll.poll,
     hasLive: descendantPoll.hasLive,
-    track: (rootPid, signal) => {
+    track: (rootPid, signal, findDetached) => {
       const tracker = descendantPoll.track(rootPid);
       let mode: "idle" | "watch" | "work" | "stopped" = "idle";
       const stop = Effect.suspend(() => {
         mode = "stopped";
         working.delete(tracker);
-        return tracker.leftovers;
+        return tracker.leftoversWithStartedSince;
       }).pipe(
-        Effect.map((rows) => {
-          for (const row of rows) killProcessDescendant(row, signal);
+        Effect.flatMap(({ tracked, startedSince }) => {
+          for (const row of tracked) killProcessDescendant(row, signal);
+          if (findDetached === undefined) return Effect.void;
+          return findDetached(startedSince).pipe(
+            Effect.map((detached) => {
+              for (const row of detached) killProcessDescendant(row, signal);
+            }),
+          );
         }),
       );
       return {

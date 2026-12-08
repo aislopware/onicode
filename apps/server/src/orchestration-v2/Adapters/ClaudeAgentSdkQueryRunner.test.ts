@@ -655,7 +655,39 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
     }),
   );
 
-  // Live clock: the job is found by polling while the CLI runs, and the CLI exits on its own.
+  // A Bash call's shell leads its own group and exits at once, so its `nohup … &` job is
+  // re-parented, in the dead shell's group, before a poll records it.
+  // Use `process.execPath` rather than `/bin/sleep`: on macOS SIP strips env from Apple system binaries.
+  it.effect("stops a job the CLI detached before a poll saw it when the session closes", () =>
+    Effect.gen(function* () {
+      const cli = fakeClaudeCli(
+        [
+          'dir=$(dirname "$0")',
+          `perl -e 'setpgrp(0, 0); exec @ARGV' sh -c '"$2" -e "setTimeout(() => {}, 600_000)" > "$1/alive" & echo $! > "$1/leftover.pid"' sh "$dir" ${JSON.stringify(process.execPath)}`,
+          "cat > /dev/null",
+        ].join("\n"),
+      );
+      const dir = NodePath.dirname(cli);
+      NodeChildProcess.execFileSync("mkfifo", [NodePath.join(dir, "alive")]);
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          try {
+            process.kill(Number(NodeFS.readFileSync(NodePath.join(dir, "leftover.pid"), "utf8")));
+          } catch {}
+          NodeFS.rmSync(dir, { recursive: true, force: true });
+        }),
+      );
+      const alive = NodeFS.createReadStream(NodePath.join(dir, "alive"));
+      const leftoverStarted = new Promise<void>((resolve) => alive.once("open", () => resolve()));
+      const leftoverStopped = new Promise<void>((resolve) => alive.once("close", () => resolve()));
+      alive.resume();
+
+      const session = yield* openFakeCli(cli).pipe(Effect.provide(realQueryRunner));
+      yield* Effect.promise(() => leftoverStarted);
+      yield* session.close;
+      yield* Effect.promise(() => leftoverStopped);
+    }),
+  );
 
   const processRow = (pid: number, ppid: number, startedSecond: number) => ({
     pid,
@@ -691,7 +723,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         yield* tracker.refresh;
         yield* tracker.refresh;
         assert.deepStrictEqual(
-          (yield* tracker.leftovers).map((row) => row.pid),
+          (yield* tracker.leftoversWithStartedSince).tracked.map((row) => row.pid),
           [1300],
         );
       });
@@ -782,7 +814,12 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
           Effect.gen(function* () {
             const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
             return ChildProcessSpawner.make((command) => {
-              if (command._tag === "StandardCommand" && command.command === "ps") listings += 1;
+              if (
+                command._tag === "StandardCommand" &&
+                command.command === "ps" &&
+                command.args[0] === "-A"
+              )
+                listings += 1;
               return spawner.spawn(command);
             });
           }),
