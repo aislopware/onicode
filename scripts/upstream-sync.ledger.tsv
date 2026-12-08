@@ -7588,3 +7588,4 @@ d6b0620d0f	take	fix(client-runtime): cmd commands with unquoted relative paths k
 3ae7a6cfdf	take	fix(server): Back turns off when a Browser page fails or crashes (omitted removed apps/mobile-nitro/src/state/preview.ts)
 d3f63529b5	take	fix(server): thread moves carry Git LFS repositories and subagent work (kept toolOverrides & Onicode handoff refs/prefix/docs)
 128fdfd476	take	fix(server): a stash no longer blocks moving a thread from a clean submodule checkout (#50614)
+5c90723ab3	take	feat(workflows): page runs() and onicode workflow list past 500 runs (remapped skills/oni-workflows/SKILL.md; kept Schema.toType(WorkflowStep) & lastResult helper)
