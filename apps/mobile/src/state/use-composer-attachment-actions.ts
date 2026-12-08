@@ -14,6 +14,7 @@ import {
   createPastedTextComposerAttachment,
   pickComposerFiles,
   pickComposerMedia,
+  type ComposerMediaSource,
   removePersistedComposerAttachmentFile,
   type DraftComposerAttachment,
 } from "../lib/composerImages";
@@ -101,7 +102,7 @@ export function useComposerAttachmentActions(props: {
     ];
     if (problems.length) Dialog.alert(title, problems.join("\n\n"));
   };
-  const onPickDraftMedia = async () => {
+  const onPickDraftMedia = async (source: ComposerMediaSource) => {
     const key = props.draftKey;
     if (!key || props.locked) return;
     await pickIntoDraft(
@@ -110,6 +111,7 @@ export function useComposerAttachmentActions(props: {
       (existingCount, acceptSelection) =>
         pickComposerMedia({
           existingCount,
+          source,
           maxVideoBytes: capabilities?.fileAttachments?.maxUploadBytes,
           acceptSelection,
         }),

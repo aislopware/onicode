@@ -64,7 +64,7 @@ it("holds a send while a picked photo lands, and drops it when the pick fails", 
   const picked = Promise.withResolvers<{ attachments: unknown[]; error: string | null }>();
   mocks.pickComposerMedia.mockReturnValueOnce(picked.promise);
 
-  const pick = state.actions.onPickDraftMedia();
+  const pick = state.actions.onPickDraftMedia("library");
   // While the picker is open nothing is held yet.
   expect(nativeImagePastePending(key)).toBe(false);
   const { acceptSelection } = mocks.pickComposerMedia.mock.calls[0]![0];
@@ -81,7 +81,7 @@ it("holds a send while a picked photo lands, and drops it when the pick fails", 
     acceptSelection();
     return { attachments: [], error: "Too large" };
   });
-  await state.actions.onPickDraftMedia();
+  await state.actions.onPickDraftMedia("camera");
   expect(state.settled).toHaveBeenLastCalledWith(key, true);
   expect(mocks.alert).toHaveBeenCalledOnce();
 });
