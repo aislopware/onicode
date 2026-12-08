@@ -7657,3 +7657,4 @@ fd42bd080f	take	kept scheduledSessionProviderThreadIds alongside attempts in con
 c2c02575a1	take	fix(server): deleting a thread keeps a worktree another thread uses inside it (#50790)
 5613d5b3a3	take	kept onicode@ in ServerUpdateAction.tsx and Relay-free clearBlock in outdatedHostUpdate.ts; updated test 1 assertion
 6bc709e7f0	take	kept Onicode locale formatDiffCount/formatCompactDiffCount, text-diff-*-foreground, and Unicode minus with aria-label/sr-only
+3738d509f7	take	fix(server): compacted reasoning previews keep flags, joined emoji, and combining marks whole (#50815)
