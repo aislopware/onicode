@@ -7535,3 +7535,4 @@ e462b035b2	skip	apps/mobile-nitro/ and patches/nitro-ui-navigation@0.4.0.patch o
 705d96b723	take	verified __oniRecorder preserved across all call sites; kept remember() alongside Page.frameResized in CdpRelay.ts
 0708252364	take	fix(pi): idle Pi threads stay open long enough to refresh the prompt cache (#50837)
 6f037a7d91	skip	infra/relay/ only (removed in Onicode)
+7fe2ee3edd	take	fix(server): moving a thread keeps unstaged edits to force-added files (#50859)
