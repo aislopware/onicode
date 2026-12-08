@@ -25638,5 +25638,12 @@
     ]
   ],
   "af6b4f3907152a1f": "Garde ensemble dans la liste des fils les fils liés d'une machine, avec des fils d'autres projets et machines. Ses agents peuvent lire et modifier les groupes. Activez-le pour chaque machine. Créez et modifiez les groupes sur le Web ou sur ordinateur.",
-  "2f50aa20dc2b1bf0": "Groupes de fils"
+  "2f50aa20dc2b1bf0": "Groupes de fils",
+  "45ec8af7ad5160ba": "Impossible de charger les modèles de transcription",
+  "7ee572efc5170f66": [
+    [
+      "environment"
+    ],
+    " n’a pas renvoyé sa liste de modèles."
+  ]
 }

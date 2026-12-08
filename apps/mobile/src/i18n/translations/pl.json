@@ -32228,5 +32228,12 @@
     ]
   ],
   "af6b4f3907152a1f": "Trzymaj powiązane wątki komputera razem na liście wątków, z wątkami z innych projektów i komputerów. Jego agenci mogą odczytywać i zmieniać grupy. Włącz to dla każdego komputera. Grupy twórz i edytuj w wersji internetowej lub na komputerze.",
-  "2f50aa20dc2b1bf0": "Grupy wątków"
+  "2f50aa20dc2b1bf0": "Grupy wątków",
+  "45ec8af7ad5160ba": "Nie udało się wczytać modeli transkrypcji",
+  "7ee572efc5170f66": [
+    [
+      "environment"
+    ],
+    " nie zwróciło listy modeli."
+  ]
 }

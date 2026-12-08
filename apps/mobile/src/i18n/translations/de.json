@@ -25615,5 +25615,12 @@
     " werden beobachtet"
   ],
   "af6b4f3907152a1f": "Hält zusammengehörige Threads eines Rechners in der Thread-Liste zusammen, auch mit Threads aus anderen Projekten und von anderen Rechnern. Seine Agenten können Gruppen lesen und ändern. Schalte es für jeden Rechner ein. Gruppen erstellst und bearbeitest du im Web oder auf dem Desktop.",
-  "2f50aa20dc2b1bf0": "Thread-Gruppen"
+  "2f50aa20dc2b1bf0": "Thread-Gruppen",
+  "45ec8af7ad5160ba": "Transkriptionsmodelle konnten nicht geladen werden",
+  "7ee572efc5170f66": [
+    [
+      "environment"
+    ],
+    " hat seine Modellliste nicht zurückgegeben."
+  ]
 }

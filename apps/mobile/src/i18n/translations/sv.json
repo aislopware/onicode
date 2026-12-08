@@ -25732,5 +25732,12 @@
     ]
   ],
   "af6b4f3907152a1f": "Håll en dators relaterade trådar samlade i trådlistan, med trådar från andra projekt och datorer. Dess agenter kan läsa och ändra grupper. Slå på det för varje dator. Skapa och redigera grupper på webben eller datorn.",
-  "2f50aa20dc2b1bf0": "Trådgrupper"
+  "2f50aa20dc2b1bf0": "Trådgrupper",
+  "45ec8af7ad5160ba": "Det gick inte att läsa in transkriberingsmodeller",
+  "7ee572efc5170f66": [
+    [
+      "environment"
+    ],
+    " returnerade inte sin modellista."
+  ]
 }

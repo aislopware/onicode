@@ -7626,3 +7626,4 @@ aa164b7092	take	fix(mobile): searching transcription models by language name fin
 e4a411e4aa	take	fix(web): clearing a cache price no longer asks for prices on environments using automatic pricing (#50685)
 ad292400a2	take	fix(shared): count Indic and Sinhala conjuncts as one grapheme in project monogram validation (#50730)
 ed985c5854	take	kept useProjectIconFallbacksByKey with hoisted hasSearchQuery
+260504fbb0	take	omitted removed mobile-nitro VoiceScreens.tsx; merged +2 mobile i18n keys

@@ -25785,5 +25785,12 @@
     ]
   ],
   "af6b4f3907152a1f": "Mantén juntos en la lista de hilos los hilos relacionados de una máquina, con hilos de otros proyectos y máquinas. Sus agentes pueden leer y cambiar los grupos. Actívalo en cada máquina. Crea y edita los grupos en la web o en el escritorio.",
-  "2f50aa20dc2b1bf0": "Grupos de hilos"
+  "2f50aa20dc2b1bf0": "Grupos de hilos",
+  "45ec8af7ad5160ba": "No se pudieron cargar los modelos de transcripción",
+  "7ee572efc5170f66": [
+    [
+      "environment"
+    ],
+    " no devolvió su lista de modelos."
+  ]
 }
