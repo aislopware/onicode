@@ -22,7 +22,7 @@ const initialRouteLoad = router.load();
 if (window.desktopBridge !== undefined) {
   // Preload the /_chat route chunk while Electron's root check waits on the local server.
   const chatRoute = router.routesById["/_chat"];
-  const { matchedRoutes } = router.getMatchedRoutes(router.state.location.pathname);
+  const [matchedRoutes] = router.getMatchedRoutes(router.state.location.pathname);
   if (matchedRoutes.includes(chatRoute)) {
     void router.loadRouteChunk(chatRoute)?.catch(() => undefined);
   }

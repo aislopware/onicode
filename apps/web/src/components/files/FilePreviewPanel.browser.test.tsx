@@ -542,7 +542,7 @@ describe("source file focus", () => {
   });
 
   it("drops a comment draft whose line a reload from disk removed, so lines can be commented again", async () => {
-    using _settings = setup();
+    await using _settings = setup();
     await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
     const file = (contents: string) => {
       state.file = {

@@ -362,7 +362,7 @@ const MAX_IN_FLIGHT_OPTIONAL_PROBES = 1;
 export interface DiscoveredMount {
   readonly mount: string;
   readonly label?: string;
-  readonly isOniStorage: boolean;
+  readonly isOnicodeStorage: boolean;
 }
 
 const LINUX_STORAGE_FS_TYPES = new Set([
@@ -521,7 +521,7 @@ export function parseLinuxMounts(
 
   return [...kept.values()].map((entry) => ({
     mount: entry.mount,
-    isOniStorage: oniKeys.has(entry.key),
+    isOnicodeStorage: oniKeys.has(entry.key),
   }));
 }
 
@@ -601,7 +601,7 @@ export function parseDarwinMounts(
     return {
       mount: entry.mount,
       ...(volumeName ? { label: volumeName } : {}),
-      isOniStorage: oniKeys.has(entry.key),
+      isOnicodeStorage: oniKeys.has(entry.key),
     };
   });
 }
@@ -630,7 +630,7 @@ function parseWindowsDrives(
     kept.set(letter, {
       mount: `${letter}:\\`,
       ...(rawLabel ? { label: rawLabel } : {}),
-      isOniStorage: oniLetters.has(letter),
+      isOnicodeStorage: oniLetters.has(letter),
     });
   }
   return [...kept.values()];
@@ -967,7 +967,9 @@ const make = Effect.fn("makeHostResources")(function* () {
   const discoverMounts = Effect.gen(function* () {
     if (platform === "linux") {
       // Read Linux mountinfo fresh so unmounted drives disappear immediately instead of probing their parent.
-      const resolvedDirs = yield* Effect.forEach(oniDiskDirs, resolveStorageDir, { concurrency: 1 });
+      const resolvedDirs = yield* Effect.forEach(oniDiskDirs, resolveStorageDir, {
+        concurrency: 1,
+      });
       return parseLinuxMounts(yield* readFile("/proc/self/mountinfo"), resolvedDirs);
     }
     return yield* Cache.get(subprocessMountCache, "mounts");
@@ -979,15 +981,17 @@ const make = Effect.fn("makeHostResources")(function* () {
       concurrency: MAX_IN_FLIGHT_PRIMARY_PROBES,
     });
     const disk = pickWorstDiskSpace(previous, primaryStats);
-    const statsByPath = new Map(oniDiskDirs.map((dir, index) => [dir, primaryStats[index] ?? null]));
+    const statsByPath = new Map(
+      oniDiskDirs.map((dir, index) => [dir, primaryStats[index] ?? null]),
+    );
     let mounts: ReadonlyArray<DiscoveredMount> = [];
     // Reserve primary slots strictly for `oniDiskDirs`; run all optional discovery and mount probes
     // (Onicode-first) under one shared deadline so slow drives never starve pressure checks or the 5 s RPC.
     yield* Effect.gen(function* () {
       const discovered = yield* discoverMounts;
       mounts = [
-        ...discovered.filter((entry) => entry.isOniStorage),
-        ...discovered.filter((entry) => !entry.isOniStorage),
+        ...discovered.filter((entry) => entry.isOnicodeStorage),
+        ...discovered.filter((entry) => !entry.isOnicodeStorage),
       ].slice(0, MAX_REPORTED_DISKS);
       const optionalMounts = mounts
         .filter((entry) => !statsByPath.has(entry.mount))
@@ -1014,11 +1018,12 @@ const make = Effect.fn("makeHostResources")(function* () {
         ...(entry.label ? { label: entry.label } : {}),
         freeBytes: stats.free,
         totalBytes: stats.total,
-        ...(entry.isOniStorage ? { isOniStorage: true } : {}),
+        ...(entry.isOnicodeStorage ? { isOnicodeStorage: true } : {}),
       });
     }
     disks.sort((left, right) => {
-      const oniDelta = Number(right.isOniStorage === true) - Number(left.isOniStorage === true);
+      const oniDelta =
+        Number(right.isOnicodeStorage === true) - Number(left.isOnicodeStorage === true);
       if (oniDelta !== 0) return oniDelta;
       if (right.totalBytes !== left.totalBytes) return right.totalBytes - left.totalBytes;
       return left.mount.localeCompare(right.mount);

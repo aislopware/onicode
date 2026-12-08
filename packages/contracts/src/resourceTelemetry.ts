@@ -106,7 +106,7 @@ export const HostDiskSnapshot = Schema.Struct({
   freeBytes: NonNegativeInt,
   totalBytes: NonNegativeInt,
   /** True when Onicode keeps its data or worktrees on this volume. */
-  isOniStorage: Schema.optionalKey(Schema.Boolean),
+  isOnicodeStorage: Schema.optionalKey(Schema.Boolean),
 });
 export type HostDiskSnapshot = typeof HostDiskSnapshot.Type;
 

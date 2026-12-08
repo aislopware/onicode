@@ -22,7 +22,7 @@ interface HostDiskEntry {
   readonly usedBytes: number;
   readonly totalBytes: number;
   readonly usedPercent: number;
-  readonly isOniStorage: boolean;
+  readonly isOnicodeStorage: boolean;
 }
 
 export interface HostStorageSummary {
@@ -61,7 +61,7 @@ export function summarizeHostStorage(
       usedBytes,
       totalBytes: entry.totalBytes,
       usedPercent: percentUsed(usedBytes, entry.totalBytes),
-      isOniStorage: entry.isOniStorage === true,
+      isOnicodeStorage: entry.isOnicodeStorage === true,
     });
   }
   const usedAllBytes = Math.max(0, totalAllBytes - freeAllBytes);

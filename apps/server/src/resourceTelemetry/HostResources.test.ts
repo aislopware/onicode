@@ -54,9 +54,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       host.failStat
         ? Promise.reject(new Error("EIO"))
         : Promise.resolve({
-            dev:
-              volumeOf(path)?.dev ??
-              (path.endsWith("/worktrees") && host.worktreesDisk ? 2 : 1),
+            dev: volumeOf(path)?.dev ?? (path.endsWith("/worktrees") && host.worktreesDisk ? 2 : 1),
           }),
     realpath: (path: string) => {
       host.realpathCalls++;
@@ -79,7 +77,11 @@ vi.mock("node:fs/promises", async (importOriginal) => {
         ? { ...volume.disk }
         : exact
           ? { ...exact }
-          : { ...(path.endsWith("/worktrees") && host.worktreesDisk ? host.worktreesDisk : host.disk) };
+          : {
+              ...(path.endsWith("/worktrees") && host.worktreesDisk
+                ? host.worktreesDisk
+                : host.disk),
+            };
       if (host.deferredStatfs.has(path)) {
         return new Promise<typeof resolved>((resolve) => {
           host.deferredStatfs.set(path, () => resolve(resolved));
@@ -296,43 +298,45 @@ describe("HostResources.layer", () => {
     }).pipe(Effect.provide(linuxHost(unlimitedCgroup))),
   );
 
-  it.effect("reports deduplicated local storage disks sorted with symlinked Onicode storage first", () =>
-    Effect.gen(function* () {
-      setup();
-      const config = yield* Config.ServerConfig;
-      const workDisk = { bavail: 750 * 1024 * 1024, blocks: 1500 * 1024 * 1024, bsize: 1024 };
-      host.disksByPath = {
-        "/": { bavail: 20 * 1024 * 1024, blocks: 100 * 1024 * 1024, bsize: 1024 },
-        "/work": workDisk,
-        [config.baseDir]: workDisk,
-        "/run/media/theo/Backup": {
-          bavail: 1000 * 1024 * 1024,
-          blocks: 2000 * 1024 * 1024,
-          bsize: 1024,
-        },
-      };
-      host.realPaths = {
-        [config.baseDir]: "/work/.onicode",
-        [config.worktreesDir]: "/work/.onicode/worktrees",
-      };
-      const mountInfo = [
-        "34 48 0:30 / /run rw,nosuid,nodev - tmpfs tmpfs rw",
-        "48 1 252:0 / / rw,relatime - ext4 /dev/mapper/vg-root rw",
-        "54 48 259:2 / /boot rw,relatime - ext4 /dev/nvme0n1p2 rw",
-        "67 48 252:4 / /work rw,noatime - xfs /dev/mapper/vg-work rw",
-        "410 48 259:3 / /run/media/theo/Backup rw,noatime - exfat /dev/nvme1n1p1 rw",
-      ].join("\n");
+  it.effect(
+    "reports deduplicated local storage disks sorted with symlinked Onicode storage first",
+    () =>
+      Effect.gen(function* () {
+        setup();
+        const config = yield* Config.ServerConfig;
+        const workDisk = { bavail: 750 * 1024 * 1024, blocks: 1500 * 1024 * 1024, bsize: 1024 };
+        host.disksByPath = {
+          "/": { bavail: 20 * 1024 * 1024, blocks: 100 * 1024 * 1024, bsize: 1024 },
+          "/work": workDisk,
+          [config.baseDir]: workDisk,
+          "/run/media/theo/Backup": {
+            bavail: 1000 * 1024 * 1024,
+            blocks: 2000 * 1024 * 1024,
+            bsize: 1024,
+          },
+        };
+        host.realPaths = {
+          [config.baseDir]: "/work/.onicode",
+          [config.worktreesDir]: "/work/.onicode/worktrees",
+        };
+        const mountInfo = [
+          "34 48 0:30 / /run rw,nosuid,nodev - tmpfs tmpfs rw",
+          "48 1 252:0 / / rw,relatime - ext4 /dev/mapper/vg-root rw",
+          "54 48 259:2 / /boot rw,relatime - ext4 /dev/nvme0n1p2 rw",
+          "67 48 252:4 / /work rw,noatime - xfs /dev/mapper/vg-work rw",
+          "410 48 259:3 / /run/media/theo/Backup rw,noatime - exfat /dev/nvme1n1p1 rw",
+        ].join("\n");
 
-      const snapshot = yield* read.pipe(
-        Effect.provide(linuxHost({ ...unlimitedCgroup, "/proc/self/mountinfo": [mountInfo] })),
-      );
+        const snapshot = yield* read.pipe(
+          Effect.provide(linuxHost({ ...unlimitedCgroup, "/proc/self/mountinfo": [mountInfo] })),
+        );
 
-      expect(snapshot.disks).toEqual([
-        { mount: "/work", freeBytes: 750 * GiB, totalBytes: 1500 * GiB, isOniStorage: true },
-        { mount: "/run/media/theo/Backup", freeBytes: 1000 * GiB, totalBytes: 2000 * GiB },
-        { mount: "/", freeBytes: 20 * GiB, totalBytes: 100 * GiB },
-      ]);
-    }).pipe(Effect.provide(layerConfig)),
+        expect(snapshot.disks).toEqual([
+          { mount: "/work", freeBytes: 750 * GiB, totalBytes: 1500 * GiB, isOnicodeStorage: true },
+          { mount: "/run/media/theo/Backup", freeBytes: 1000 * GiB, totalBytes: 2000 * GiB },
+          { mount: "/", freeBytes: 20 * GiB, totalBytes: 100 * GiB },
+        ]);
+      }).pipe(Effect.provide(layerConfig)),
   );
 
   it.effect("bounds total in-flight native FS probes when realpath and statfs stall", () =>
@@ -391,7 +395,7 @@ describe("HostResources.layer", () => {
       const snapshot = yield* Fiber.join(sampleFiber);
       expect(snapshot.diskFreeBytes).toBe(2 * GiB);
       expect(snapshot.disks).toEqual([
-        { mount: "/", freeBytes: 256 * GiB, totalBytes: 512 * GiB, isOniStorage: true },
+        { mount: "/", freeBytes: 256 * GiB, totalBytes: 512 * GiB, isOnicodeStorage: true },
       ]);
       const pressure = yield* hostResources.readPressure;
       expect(pressure).toMatchObject({ disk: "severe", diskFreeBytes: 2 * GiB });
@@ -518,13 +522,16 @@ describe("host mount parsers", () => {
     ].join("\n");
 
     expect(
-      HostResources.parseLinuxMounts(mountInfo, ["/home/theo/.onicode", "/home/theo/.onicode/worktrees"]),
+      HostResources.parseLinuxMounts(mountInfo, [
+        "/home/theo/.onicode",
+        "/home/theo/.onicode/worktrees",
+      ]),
     ).toEqual([
-      { mount: "/", isOniStorage: false },
-      { mount: "/work", isOniStorage: true },
-      { mount: "/run/media/theo/My Drive", isOniStorage: false },
-      { mount: "/mnt/btrfs", isOniStorage: false },
-      { mount: "/mnt/c", isOniStorage: false },
+      { mount: "/", isOnicodeStorage: false },
+      { mount: "/work", isOnicodeStorage: true },
+      { mount: "/run/media/theo/My Drive", isOnicodeStorage: false },
+      { mount: "/mnt/btrfs", isOnicodeStorage: false },
+      { mount: "/mnt/c", isOnicodeStorage: false },
     ]);
   });
 
@@ -545,8 +552,8 @@ describe("host mount parsers", () => {
         "/Volumes/Samsung T7/worktrees",
       ]),
     ).toEqual([
-      { mount: "/", isOniStorage: true },
-      { mount: "/Volumes/Samsung T7", label: "Samsung T7", isOniStorage: true },
+      { mount: "/", isOnicodeStorage: true },
+      { mount: "/Volumes/Samsung T7", label: "Samsung T7", isOnicodeStorage: true },
     ]);
   });
 });
