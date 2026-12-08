@@ -7705,3 +7705,4 @@ d7589c5753	take	fix(web): long idle Claude threads offer Compact and send while 
 3794f6820d	take	take-adapted: Claude auto-memory rollback adapted to Onicode claudeProjectsDir(cwd) and locateClaudeTranscript(Pick<ClaudeLiveQueryContext,...>)
 df85d7e59c	take	fix(web): terminal Markdown links open their local destination when the label is a URL (#50951)
 6242f8283b	take	fix(web): opening an accented phrase from the palette selects the whole phrase (#50949)
+33f5ac244c	take	fix(server): worktree setup progress details and log tails keep flags, joined emoji, and combining marks whole (#50904)
