@@ -193,6 +193,8 @@ const ACP_OPEN_REPLY_QUIET_LIMIT: Duration.Input = "2 minutes";
 const ACP_BUSY_PROMPT_RETRY_INTERVAL: Duration.Input = "1 second";
 // Agents such as omp advertise a loaded session's commands shortly after answering session/load.
 const ACP_LOADED_COMMANDS_WAIT: Duration.Input = "2 seconds";
+// Context use only grows within a session, so a drop past this share of it is a compaction.
+const ACP_COMPACTION_USAGE_DROP = 0.7;
 const ACP_PROMPT_INACTIVITY_SLICE_MILLIS = 60_000;
 const ACP_HOST_SLEEP_TOLERANCE_MILLIS = 10_000;
 
@@ -825,6 +827,11 @@ export interface AcpAdapterV2Flavor {
   readonly supportsCompaction?: boolean;
   /** Sends `/compact` as a prompt, only to sessions whose advertised commands include `compact`. */
   readonly compactViaAdvertisedCommand?: boolean;
+  /**
+   * The agent sends no `compaction_update`, for its own compactions or `/compact`, and its
+   * `usage_update` reports the context's current size, so a sharp drop marks a compaction.
+   */
+  readonly reportsCompactionAsUsageDrop?: boolean;
   /**
    * Native steering: `send` queues a message into the running turn and returns the
    * agent's id for it, which `injectedSteerId` reads from the update that delivers it.
@@ -3330,6 +3337,27 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         // Sessions compacted since their saved delivery record. Unlike compactionMarkers, runtime
         // restarts keep it, so a record the compaction outdated is never seeded again.
         const compactedSinceRecord = yield* Ref.make(new Set<string>());
+        // Context use per session, for agents that report compactions only as a drop in it.
+        const usageBaselines = yield* Ref.make(new Map<string, number>());
+        // A reloaded session must not take the record for history a compaction removed. Saved at
+        // once, so an Onicode restart before the session's next turn cannot seed it again.
+        const dropDeliveryRecord = Effect.fnUntraced(function* (sessionId: string) {
+          const recorded =
+            (yield* Ref.get(nativeMetadataBySessionId)).get(sessionId) ??
+            (yield* Ref.get(providerThreadByNativeSessionId)).get(sessionId)?.nativeMetadata;
+          if (recorded?.acpDelivered === undefined) return;
+          const { acpDelivered: _compacted, ...rest } = recorded;
+          yield* Ref.update(nativeMetadataBySessionId, (current) =>
+            new Map(current).set(sessionId, rest),
+          );
+          const currentTurn = yield* Ref.get(activeTurn);
+          if (currentTurn?.nativeThreadId === sessionId) {
+            currentTurn.nativeMetadata = rest;
+            yield* publishProviderThreadState(sessionId, currentTurn);
+          } else {
+            yield* publishProviderThreadState(sessionId, null);
+          }
+        });
         // The next prompt in a compacted session resends Onicode's instructions and runtime notes.
         // Only root sessions get prompts, so a marker on a child session is never read.
         const markSessionCompacted = Effect.fn("AcpAdapterV2.markSessionCompacted")(function* (
@@ -3360,16 +3388,20 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             currentTurn.appContextOffered = undefined;
             currentTurn.appContextCommittedSequence.clear();
           }
-          // A reloaded session must not take the record for history the compaction removed.
-          const recorded = (yield* Ref.get(nativeMetadataBySessionId)).get(sessionId);
-          if (recorded?.acpDelivered !== undefined) {
-            const { acpDelivered: _compacted, ...rest } = recorded;
-            yield* Ref.update(nativeMetadataBySessionId, (current) =>
-              new Map(current).set(sessionId, rest),
-            );
-            if (currentTurn?.nativeThreadId === sessionId) currentTurn.nativeMetadata = rest;
-            else yield* publishProviderThreadState(sessionId, null);
+          yield* Ref.update(usageBaselines, (current) => {
+            if (!current.has(sessionId)) return current;
+            const updated = new Map(current);
+            updated.delete(sessionId);
+            return updated;
+          });
+          yield* dropDeliveryRecord(sessionId);
+        });
+        const noteContextUsage = Effect.fnUntraced(function* (sessionId: string, used: number) {
+          const previous = (yield* Ref.get(usageBaselines)).get(sessionId);
+          if (previous !== undefined && used < previous * ACP_COMPACTION_USAGE_DROP) {
+            yield* markSessionCompacted(sessionId);
           }
+          yield* Ref.update(usageBaselines, (current) => new Map(current).set(sessionId, used));
         });
         // The history the session holds from Onicode, kept in its metadata at the end of a turn
         // that completed; none while a compaction waits for its resend.
@@ -8323,6 +8355,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             );
             if (stateEvent === undefined) return;
             if (stateEvent._tag === "UsageUpdated") {
+              if (flavor.reportsCompactionAsUsageDrop === true) {
+                yield* noteContextUsage(notification.sessionId, stateEvent.usage.usedTokens);
+              }
               yield* Ref.update(contextUsageBySessionId, (current) =>
                 new Map(current).set(notification.sessionId, stateEvent.usage),
               );
@@ -12673,13 +12708,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const rememberedNativeMetadata = (yield* Ref.get(nativeMetadataBySessionId)).get(
               requestedSessionId,
             );
-            const initialNativeMetadata =
+            const mergedNativeMetadata =
               rememberedNativeMetadata === undefined
                 ? (turnInput.providerThread.nativeMetadata ?? null)
                 : {
                     ...turnInput.providerThread.nativeMetadata,
                     ...rememberedNativeMetadata,
                   };
+            const initialNativeMetadata =
+              mergedNativeMetadata?.acpDelivered !== undefined &&
+              (yield* Ref.get(compactedSinceRecord)).has(requestedSessionId)
+                ? (({ acpDelivered: _compacted, ...rest }) => rest)(mergedNativeMetadata)
+                : mergedNativeMetadata;
             if (initialNativeMetadata !== null) {
               yield* Ref.update(nativeMetadataBySessionId, (current) =>
                 new Map(current).set(requestedSessionId, initialNativeMetadata),
@@ -13575,12 +13615,26 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     yield* Ref.set(activeInteractionMode, nextRuntimePolicy.interactionMode);
                   }
                   const now = yield* DateTime.now;
-                  return {
+                  const resumed = {
                     ...threadInput.providerThread,
                     providerSessionId: input.providerSessionId,
                     status: "idle" as const,
                     updatedAt: now,
                   };
+                  // Known before its first turn, so a compaction while idle saves its record's drop.
+                  yield* Ref.update(providerThreadByNativeSessionId, (current) =>
+                    current.has(sessionId) ? current : new Map(current).set(sessionId, resumed),
+                  );
+                  const recorded = resumed.nativeMetadata;
+                  if (
+                    recorded?.acpDelivered === undefined ||
+                    !(yield* Ref.get(compactedSinceRecord)).has(sessionId)
+                  ) {
+                    return resumed;
+                  }
+                  yield* dropDeliveryRecord(sessionId);
+                  const { acpDelivered: _compacted, ...rest } = recorded;
+                  return { ...resumed, nativeMetadata: rest };
                 }),
               );
             },

@@ -16232,6 +16232,7 @@ describe("AcpAdapterV2", () => {
           flavor: {
             driver: ACP_TEST_DRIVER,
             capabilities: AcpProviderCapabilitiesV2,
+            reportsCompactionAsUsageDrop: true,
             shouldRestartRuntimeBeforeTurn: () =>
               Effect.sync(() => {
                 const restart = restartBeforeNextTurn;
@@ -16341,7 +16342,16 @@ describe("AcpAdapterV2", () => {
             update: { sessionUpdate: "compaction_update", compactionId, status: "completed" },
           });
         });
+      const usage = (used: number) =>
+        Effect.suspend(() => {
+          assert.isDefined(sessionUpdateHandler);
+          return sessionUpdateHandler({
+            sessionId,
+            update: { sessionUpdate: "usage_update", used, size: 1_000_000 },
+          });
+        });
       const everything = (note: string) => ({ note, instructions: true, runtime: true });
+      const nothing = { note: null, instructions: false, runtime: false };
 
       assert.deepEqual(yield* runTurn(first, "PROJ-42 created"), everything("PROJ-42 created"));
 
@@ -16380,6 +16390,35 @@ describe("AcpAdapterV2", () => {
       yield* compaction("compact-before-any-turn");
       restartBeforeNextTurn = true;
       assert.deepEqual(yield* runTurn(idle, "PROJ-43 updated"), everything("PROJ-43 updated"));
+
+      // One there is saved at once, so an Onicode restart before the next turn cannot seed it.
+      const waiting = yield* restart();
+      yield* compaction("compact-before-onicode-restart");
+      const saved = yield* waiting.events.pipe(
+        Stream.filter(
+          (event) =>
+            event.type === "provider_thread.updated" &&
+            event.providerThread.id === providerThreadId &&
+            event.providerThread.nativeMetadata?.acpDelivered === undefined,
+        ),
+        Stream.runHead,
+      );
+      if (Option.isNone(saved) || saved.value.type !== "provider_thread.updated") {
+        return assert.fail("expected the dropped record to be saved");
+      }
+      persisted.thread = saved.value.providerThread;
+      const reloaded = yield* restart();
+      assert.deepEqual(yield* runTurn(reloaded, "PROJ-43 updated"), everything("PROJ-43 updated"));
+
+      // Context use that only grows is no compaction; a sharp drop is one, also after a restart.
+      duringNextPrompt = usage(80_000).pipe(Effect.andThen(usage(90_000)));
+      assert.deepEqual(yield* runTurn(reloaded, "PROJ-43 updated"), nothing);
+      duringNextPrompt = usage(900_000).pipe(Effect.andThen(usage(60_000)));
+      assert.deepEqual(yield* runTurn(reloaded, "PROJ-43 updated"), nothing);
+      assert.deepEqual(
+        yield* runTurn(yield* restart(), "PROJ-43 updated"),
+        everything("PROJ-43 updated"),
+      );
     }).pipe(Effect.provide(layerTest)),
   );
 
