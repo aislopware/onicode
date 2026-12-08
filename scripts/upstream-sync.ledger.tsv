@@ -7449,3 +7449,4 @@ fd8f7120d9	skip	apps/mobile-nitro/ only (removed in Onicode)
 603c39f5f6	skip	apps/mobile-nitro/ only; 2 mobile-nitro-only i18n keys omitted to keep i18n:check green
 16236561c9	take	fix(web): older preview annotation chips keep their marked regions and drawings (#50498)
 1a77ea0fe2	take	fix(web): keep line breaks inside underlined headings (#50490)
+71d4bd4ce3	take	omitted removed Guest HostImageUrlContext test hunk; kept media-file case in MediaActions.test.tsx
