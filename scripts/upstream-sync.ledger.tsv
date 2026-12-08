@@ -6990,3 +6990,4 @@ c4c0b716c2	take	test: delete 21k low-value tests; kept #966-#976 & Onicode-only 
 5ac9a6885e	skip	already applied on Onicode (AcpSessionRuntime.ts:1525 has identical catchCauseIf Cause.hasInterruptsOnly -> terminationErrorRef)
 d33052b012	skip	Blacksmith apt mirror action (.github/actions/setup-apt-mirrors/action.yml) absent on Onicode
 3f1c1722f3	take	fix(web): wrap file path tooltips at directory separators (preserved Onicode TooltipViewport/shadow-popup/shortcut/description, WorkspaceEntryIcon locale-before-messages, #968 shared-tooltip safePolygon)
+f851cd3e2a	skip	removed T3 nightly/desktop release pipeline (check-nightly-release, release-desktop.yml absent)
