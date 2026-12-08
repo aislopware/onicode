@@ -7600,3 +7600,4 @@ f6f34811f1	take	fix(desktop): freehand annotations follow the pointer after the 
 8533e7f05b	skip	apps/mobile-nitro/ only (removed); classic RN new-task-flow-provider.tsx already guards mode === worktree
 7d7e99398f	take	fix(server): Codex hook warnings now show in the chat
 fa816b363b	take	fix(server): a move confirms after its source checkout is removed (#50625)
+85a1dfb2b1	take	fix(server): a Browser popup that loads before it is adopted shows Refresh
