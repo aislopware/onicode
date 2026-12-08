@@ -1,5 +1,7 @@
 # Onicode
 
+<!-- Keep this file under 24,000 bytes: Antigravity drops everything after that. -->
+
 Onicode is a minimal GUI for coding agents. A Node WebSocket server wraps provider CLIs and agents (Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Pi, Muse Code, fx) and serves desktop and mobile clients.
 
 It is an open source "bring-your-own-subscription" alternative to apps like Claude Desktop, Codex App, Cursor Glass and Conductor. Onicode is maintained by [aislopware](https://github.com/aislopware/onicode).
@@ -106,43 +108,15 @@ An empty database is a bad test. Seed your worktree's `.onicode` with a copy of 
 - While you iterate, run `vp test run <files>`. For big files, add `-t "<name>"`.
 - Use `vp run typecheck`; it caches per package. Each package runs `effect-tsgo tsrs --noEmit`, the Rust TypeScript 7 checker with Effect's diagnostics built in. There is no `typescript` package to run.
 - Run `node -e` snippets from `apps/server` or the owning package. `effect` does not resolve from the repo root.
-- Test behavior that can break, such as orchestration and event-sourcing, provider protocol translation, auth and permission guards, persistence and migrations, external-format parsing, race fixes, and the logic a bug fix changed. Leave out tests for what types already guarantee, trivial logic, copy text, smoke runs, mock-call mirrors, callback wiring, and props rendered to static markup.
-- Extend before you add. When an existing test or table covers the behavior, add a row or an assertion there. Write a new `it` only when no case fits.
-- Test at one layer: the lowest one that fails on `main`. Do not repeat the case in a wrapper test, at each call site, or in web and mobile copies of the same logic.
-- Prefer fast, deterministic lower-layer verification over adding new Electron E2E scenarios: stateful Deterministic Simulation Testing (DST) with `TestClock` and independent reference models for orchestration, schema/property tests (`effect/Arbitrary` / `@tanstack/oracles`) for contracts and invariants, differential/metamorphic checks and seeded fuzz corpora for parsers and text utilities, and Vitest Browser Mode for UI + RPC flows. Reserve `scripts/scenarios/` for real Electron shell/IPC, OS boundary, Git/PTY, and multi-environment flows.
-- Behavioral oracles live beside their targets as `*.oracle.test.ts` (using `@tanstack/oracles` + `fast-check`, plus `effect/Arbitrary` for contract schemas). Run all oracle suites with `vp run test:oracles`, scale history budgets via `ORACLE_RUNS_MULTIPLIER=<n>`, and audit mutation coverage with `vp run oracles:gaps` (see `node_modules/@tanstack/oracles/skills/oracles-{explore,design,review}/SKILL.md`).
-- Deterministic parser fuzz suites live beside untrusted binary and text parsers as `*.fuzz.test.ts` (using `@onicode/shared/testing/fuzz`), plus boundary fuzz tests inside the native Rust crates. Run all JS parser fuzz suites with `vp run test:fuzz`, and override budgets or seeds via `FUZZ_ITERATIONS=<n>` and `FUZZ_SEED=<n>`.
-- Pull request CI is 100% Linux (`ubuntu-26.04`): mobile native lint (`swiftlint`, `ktlint`, `detekt`) and Android Robolectric tests run on Linux, while Apple SDK `swiftc` module tests (`run-ios.sh`), `ios-dev-client.yml`, and `iOS scenarios` run nightly (`schedule`), via `workflow_dispatch`, and (`run-ios.sh`) before iOS releases. Desktop E2E on PRs runs the 2-tier selection (Tier 1 in `scripts/scenarios/tier1-pr.json` + PR-changed and feature-area-matched scenarios via `scripts/lib/scenario-selection.ts`); nightly and pre-release `suite=full` runs execute the full desktop + iOS suites, and `.github/workflows/nightly-quality.yml` runs extended Linux oracles, parser fuzzing, and `oracles:gaps` mutation reporting.
-- Write a browser test only for behavior that needs a real browser: layout and scrolling, focus and pointer input, real workers, or a component wired to its hooks. Logic a component calls gets a unit test beside it (`*.logic.test.ts`). A browser test file spends seconds in CI loading its module graph before its first test runs; a unit test takes milliseconds.
-- [Testing](docs/internals/15_testing.md) carries these same test rules, plus review guidance, for review bots. Change both together.
 - **Do not run repo-wide checks.** No `vp check`, no `vp run -r test`, no `vp run -r typecheck` unless I ask. CI owns the full suite.
-- Backend behavior changes ship with focused tests for that behavior.
-- Proof for a bug fix depends on the bug. Logic, data, state, and protocol bugs get a failing test first (the fewest that fail on `main` for that reason, in an existing case of the module's test file where one fits), then the fix. Purely visual bugs (spacing, colour, alignment, a layout shift) get before/after captures as their proof and no test: do not add UI tests for nitpicks, and do not ask for one in review when a capture already shows it. A server-only fix with no visible surface ships the test plus a short runtime transcript. For a bug a user can reproduce in the desktop app, `vp run scenarios:prove` shows it failing on base and passing on the fix in the real app; see [Scenarios](docs/operations/scenarios.md).
-- The server is event-sourced, and side effects run after the command commits. In tests, drain the effect worker (`OrchestrationEffectWorkerV2.drain`) or await the specific persisted event or `Deferred` that marks the milestone. Never wait on sleeps or polling. A test that needs a timeout to pass is wrong. Concretely:
-  - `it.effect` runs on a `TestClock`; `Effect.sleep` only advances through `TestClock.adjust`. `it.live` is wall-clock and only for subprocess or network fixtures.
-  - No `yieldNow` or `sleep` polling loops. Await the `Deferred`, take from the `Queue`, or drain the worker.
-  - No per-test timeout argument or `retry`. The project timeout is the ceiling, and flaky tests are fixed, not retried.
-  - No `performance.now()` or `Date.now()` deltas. Assert on events and counts, not elapsed time.
-  - Browser tests assert through `expect.element` or `vi.waitFor`, never `requestAnimationFrame` or `transitionend`.
-  - `vi.mock` factories must not spread a real module that pulls in Shiki or the diff workers.
-  - `it.skip` and friends need a tracking issue on the line above: `// quarantine: #1234 <why>`.
-  - Lint enforces this: `onicode/no-test-timeout-or-unreasoned-skip`, `onicode/no-frame-waits-in-browser-tests`, `onicode/no-wall-clock-in-tests`, `onicode/no-real-time-wait-in-tests`, `onicode/no-polling-loop-in-tests`.
-- Web browser tests are `*.browser.test.tsx` or `*.browser.test.ts` and render with `await using screen = await render(...)` from `apps/web/test/render.tsx`. For full-app UI + RPC flows (routing, command palette, composer dispatch, connection drops), use `await using app = await renderApp(...)` from `apps/web/test/appHarness.tsx`. `onicode/require-disposable-render` errors on the old patterns.
-  - Acquire what the test drives after mounting (fake timers it advances, spies it sets up after mounting) after the render, so it disposes before the unmount. Anything the first render reads comes before it.
-  - A test that times out never reaches its `using` disposals, so `render` and the other shared browser-test helpers also end with their test. A test-scoped helper of your own does the same through `disposeWithTest` or `asyncDisposeWithTest`.
-  - `rerender` needs a fresh element on every call.
-  - No lifecycle hooks and no module-level mutable state. Shared mock state that `vi.mock` factories read is reset by a `setup()` call at the top of the test.
-  - `router` is on by default. Pass `router: false` only with a one-line comment saying why.
-
-  ```tsx
-  it("saves on Enter", async () => {
-    const onSave = vi.fn();
-    using _now = vi.spyOn(Date, "now").mockReturnValue(0);
-    await using screen = await render(<TitleEditor onSave={onSave} />, { router: "/threads/1" });
-    await userEvent.type(screen.getByRole("textbox"), "Title{Enter}");
-    expect(onSave).toHaveBeenCalledWith("Title");
-  });
-  ```
+- Before writing or reviewing a test, read [Testing](docs/internals/15_testing.md): what to test, which tests CI runs, waiting for work, and browser and end-to-end tests. Lint enforces much of it. The rules that matter most:
+  - Test behavior that can break; leave out what types already guarantee, trivial logic, copy text, smoke runs, mock-call mirrors, and props rendered to static markup.
+  - Extend before you add: a row or an assertion in an existing case beats a new `it`. Test at one layer, the lowest one that fails on `main`.
+  - Prefer deterministic lower-layer tests (DST with `TestClock`, `*.oracle.test.ts`, `*.fuzz.test.ts`, unit tests beside the logic) over browser tests and Electron scenarios. Write a browser test only for behavior that needs a real browser.
+  - Backend behavior changes ship with focused tests. A logic, data, state, or protocol bug gets a failing test first, then the fix; a purely visual bug gets before/after captures and no test.
+  - The server is event-sourced: drain the effect worker or await the persisted event or `Deferred`. Never sleep, poll, retry, add a per-test timeout, or measure wall-clock time.
+  - Web browser tests render with `await using screen = await render(...)` (or `renderApp`) and assert through `expect.element` or `vi.waitFor`.
+- Pull request CI is all Linux. Apple SDK tests and iOS scenarios run nightly, on `workflow_dispatch`, and before iOS releases.
 
 - User-visible frontend changes should get one integrated pass in a real client: `test-oni-app` for desktop, `test-oni-mobile` for mobile. The primary agent does this once after integrating. Subagents do not launch their own dev servers. Inspect the rendered result and walk the flow as a user would, checking layout, visual hierarchy, and ergonomics, and fix anything rough before handing back.
 
