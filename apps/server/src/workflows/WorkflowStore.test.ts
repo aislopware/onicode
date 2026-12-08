@@ -16,6 +16,7 @@ import WorkflowsMigration from "../persistence/Migrations/114_Workflows.ts";
 import WorkflowSkippedRunsMigration from "../persistence/Migrations/122_WorkflowSkippedRuns.ts";
 import WorkflowRunIndexesMigration from "../persistence/Migrations/123_WorkflowRunIndexes.ts";
 import WorkflowRunTagsMigration from "../persistence/Migrations/124_WorkflowRunTags.ts";
+import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/149_WorkflowRunResultPreviews.ts";
 import WorkflowMailSenderMigration from "../persistence/Migrations/126_WorkflowMailSender.ts";
 import WorkflowPoolsMigration from "../persistence/Migrations/127_WorkflowPools.ts";
 import WorkflowRunSubjectMigration from "../persistence/Migrations/128_WorkflowRunSubject.ts";
@@ -47,6 +48,7 @@ const withStore = <A, E>(
         Effect.andThen(WorkflowRunSubjectMigration),
         Effect.andThen(WorkflowOpenedRunReceiptsMigration),
         Effect.andThen(WorkflowRunTagIndexMigration),
+        Effect.andThen(WorkflowRunResultPreviewsMigration),
       ),
     );
     return yield* Effect.provide(
