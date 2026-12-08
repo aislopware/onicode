@@ -20,7 +20,10 @@ import type {
   PromptLinkResult,
   PromptLinkSourceControl,
 } from "@onicode/shared/promptLinks";
-import { parseNewThreadLink as parseNewThreadLinkWith } from "@onicode/shared/promptLinksCopy";
+import {
+  type PromptLinkFormatOptions,
+  parseNewThreadLink as parseNewThreadLinkWith,
+} from "@onicode/shared/promptLinksCopy";
 import { mFallback, type M } from "gt-i18n";
 import { sourceControlClients } from "./sourceControlClients.ts";
 import {
@@ -104,8 +107,9 @@ export const promptLinkSourceControl: PromptLinkSourceControl = {
 export function parseNewThreadLink(
   search: string,
   resolve: M = mFallback,
+  options?: PromptLinkFormatOptions,
 ): PromptLinkResult<NewThreadLink> {
-  return parseNewThreadLinkWith(search, promptLinkSourceControl, resolve);
+  return parseNewThreadLinkWith(search, promptLinkSourceControl, resolve, options);
 }
 
 // GitCafe syncs a repository two-way with GitHub under the same path, so a checkout cloned from

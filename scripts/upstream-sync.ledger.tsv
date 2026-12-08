@@ -7272,3 +7272,4 @@ d8e049f9ed	take	kept ServerActivation import alongside TaskFolders/projectFolder
 ca82379a01	take	preserved process-launcher.ts, CODE_MODE_RUNTIME_DEPENDENCIES, #1543 read-aloud externals, and codeModeVersions
 1c8b5ec4d5	take	kept Onicode splitLayout wrapper, recycleItems={false}, and landingFallback guard in ThreadFeed.tsx
 41e55be630	take	test(mobile): mock the keyboard controller in the file preview test (#50154)
+ef18c80d5d	take	omitted absent HostedPromptLinkLanding.tsx; kept 'so Onicode did not open it.' in promptLinksCopy.ts
