@@ -37,7 +37,7 @@ it("reproduces the bundled registry byte for byte without upstream requests", as
       supportsTranslation: source.capabilities.translate,
     });
   }
-  const parakeet = catalog.models[0]!;
+  const parakeet = catalog.models.find((entry) => entry.id === "parakeet-unified-en-0.6b")!;
   const withoutFrenchOrSpeed = generateSpeechCatalog(
     {
       ...catalog.data,
@@ -45,13 +45,16 @@ it("reproduces the bundled registry byte for byte without upstream requests", as
       results: { [parakeet.id]: { accuracy: { en: { error: 3.99 } }, performance: {} } },
     },
     "0.2.3",
-    "0.5.2",
+    "0.6.0",
   );
   expect(withoutFrenchOrSpeed.models[0]?.benchmark).toEqual({
     accuracy: { en: { grade: "A-", errorPercent: 3.99 } },
     secondsPer30s: { cpu: null, accelerated: null },
   });
-  expect(generate().models[0]?.benchmark.secondsPer30s.accelerated).toBeCloseTo(1.19, 2);
+  expect(
+    generate().models.find((entry) => entry.id === parakeet.repository)?.benchmark.secondsPer30s
+      .accelerated,
+  ).toBeCloseTo(1.19, 2);
   for (const performance of [{ cpu: 2 }, { accelerated: 10 }, { cpu: 2, accelerated: 10 }]) {
     const result = generateSpeechCatalog(
       {
@@ -60,7 +63,7 @@ it("reproduces the bundled registry byte for byte without upstream requests", as
         results: { [parakeet.id]: { accuracy: { en: { error: 3.99 } }, performance } },
       },
       "0.2.3",
-      "0.5.2",
+      "0.6.0",
     );
     expect(result.models[0]?.benchmark.secondsPer30s).toEqual({
       cpu: performance.cpu ? Number((30 / performance.cpu).toFixed(2)) : null,
@@ -105,8 +108,8 @@ it("filters restricted licenses, unsupported roles, engines, architectures and f
     { license: "cc-by-nc" },
     { license: "CC BY-NC 4.0" },
     { license: "custom_NC" },
-    { minEngine: "0.5.3" },
-    { minEngine: "0.6.0" },
+    { minEngine: "0.6.1" },
+    { minEngine: "0.7.0" },
     { family: "future_arch" },
     ...[
       "nested/model.gguf",
@@ -152,8 +155,8 @@ it("rejects missing defaults, unpinned or corrupt metadata, collisions, and unre
   expect(() => generate([model, { ...model, repository: "handy-computer/another" }])).toThrow(
     /Duplicate/,
   );
-  expect(() => generateSpeechCatalog(catalog.data, "0.2.3", "0.5.3")).toThrow(/loader support/);
+  expect(() => generateSpeechCatalog(catalog.data, "0.2.3", "0.6.1")).toThrow(/loader support/);
   expect(() =>
-    generateSpeechCatalog({ ...catalog.data, schema: 3 as 2 }, "0.2.3", "0.5.2"),
+    generateSpeechCatalog({ ...catalog.data, schema: 3 as 2 }, "0.2.3", "0.6.0"),
   ).toThrow(/schema/);
 });
