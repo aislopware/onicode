@@ -7499,3 +7499,4 @@ c56d38ff89	take	fix(mobile): Thread settings stages a model pick until the check
 ede75ee851	skip	infra/relay/ only (removed in Onicode)
 745c8f540c	skip	apps/mobile-nitro/ only (removed in Onicode)
 bbafdb8155	take	fix(server): log why agent scopes are off when XDG_RUNTIME_DIR or systemd tools are missing (#50726)
+3c34fac937	take	fix(mobile): a rejected mode change returns the message instead of staying Pending (#50676)
