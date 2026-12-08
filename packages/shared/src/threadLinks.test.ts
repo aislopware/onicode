@@ -294,7 +294,8 @@ describe("thread links", () => {
       [`[${autolink}](<https://example.com/a b> "Title")`],
       [`[${autolink}]( https://example.com "Example")`],
       [`[${autolink}](\n<https://example.com>)`],
-      [`[${autolink}]( "two words")`],
+      [`[${autolink}](<> "two words")`],
+      [`[${autolink}]( "two words")`, `[${relabeled}]( "two words")`],
       [`[${autolink}](<https://example.com/a\\>b>)`],
       [
         `[${autolink}]( https://example.com/a(b(c))) ${autolink}`,
