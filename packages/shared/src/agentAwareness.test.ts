@@ -297,6 +297,31 @@ describe("projectThreadAwarenessV2", () => {
       }),
     ).toMatchObject({ phase: "running", headline: "Agent is working" });
   });
+
+  it.each(["completed", "failed"] as const)(
+    "uses latestRunCompletedAt for %s threads so later metadata edits do not resurrect them",
+    (status) => {
+      const completedAt = DateTime.subtract(updatedAt, { hours: 6 });
+      const projected = projectThreadAwarenessV2({
+        environmentId: "env-1" as EnvironmentId,
+        project,
+        thread: {
+          ...v2Thread({ status, latestRunCompletedAt: completedAt }),
+          latestRunId: "run-42" as never,
+        },
+      });
+      expect(projected?.updatedAt).toBe(DateTime.formatIso(completedAt));
+      expect(projected?.latestRunId).toBe("run-42");
+
+      // Legacy threads without latestRunCompletedAt fall back to thread.updatedAt.
+      const fallback = projectThreadAwarenessV2({
+        environmentId: "env-1" as EnvironmentId,
+        project,
+        thread: v2Thread({ status, latestRunCompletedAt: null }),
+      });
+      expect(fallback?.updatedAt).toBe(DateTime.formatIso(updatedAt));
+    },
+  );
 });
 
 describe("childThreadRequest", () => {

@@ -9,6 +9,7 @@ import {
   type PushDevice,
   type PushDeviceId,
   type PushActivityRelayRequest,
+  PushRelayedThread,
   type PushGrant,
   type PushRegisterDeviceRequest,
   type PushRegistrationInfo,
@@ -28,11 +29,15 @@ import {
   turnItemCanChangeUserWait,
 } from "@onicode/shared/agentAwareness";
 import { makeDrainableWorker } from "@onicode/shared/DrainableWorker";
-import { turnItemUpdateCanEndBackgroundWork } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
+import {
+  turnItemUpdateCanEndBackgroundWork,
+  turnItemUpdateCanStartBackgroundWork,
+} from "@onicode/shared/orchestrationV2PendingBackgroundWork";
 import {
   PUSH_ACTIVITY_KEEPALIVE_MS,
   PUSH_ACTIVITY_KEEPALIVE_RETRY_MS,
   PUSH_ANDROID_ACTIVITY_KEEPALIVE_MS,
+  PUSH_TERMINAL_DISPLAY_MS,
   pushActivityIdentity,
   pushActivityCounts,
   pushActivityShownStates,
@@ -42,6 +47,7 @@ import {
   pushAlertKind,
   pushNotificationForState,
 } from "@onicode/shared/pushActivity";
+import { graphemeFloor } from "@onicode/shared/String";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -71,6 +77,8 @@ import * as PushSigningKey from "./PushSigningKey.ts";
 
 // A run can end moments before its continuation starts; wait before calling it finished.
 const CONFIRM_DELAY_MS = 5_000;
+// Lets a watching client emit `thread.visit-recorded` so a phone does not buzz for a failure in view.
+const FAILED_CONFIRM_DELAY_MS = 2_000;
 // iOS ends a Live Activity eight hours after it starts, whatever its work is doing. A start may
 // take the gateway's five minutes to reach the phone, and a replacement that arrived before the
 // old card ended would make two live ones.
@@ -78,8 +86,30 @@ const LIVE_ACTIVITY_LIFETIME_MS = 8 * 60 * 60_000 + 5 * 60_000;
 // An environment that shows its agents on another's card resends them this often while it has
 // any, and they leave that card once it has been silent for longer than the lease.
 const RELAY_REFRESH_MS = 4 * 60_000;
+const RELAY_RETRY_BASE_MS = 15_000;
 const RELAY_LEASE_MS = 10 * 60_000;
+const RELAY_MAX_DEVICES = 32;
 const RELAY_MAX_THREADS = 200;
+const isRelayedThread = Schema.is(PushRelayedThread);
+
+const fitRelayText = (value: string, maxLength: number): string =>
+  value.length <= maxLength ? value : `${value.slice(0, graphemeFloor(value, maxLength - 1))}…`;
+
+function toRelayedThread(state: AgentAwarenessState): PushRelayedThread | null {
+  const candidate = {
+    environmentId: state.environmentId,
+    threadId: state.threadId,
+    projectTitle: fitRelayText(state.projectTitle, 512),
+    threadTitle: fitRelayText(state.threadTitle, 512),
+    phase: state.phase,
+    headline: fitRelayText(state.headline, 512),
+    ...(state.detail === undefined ? {} : { detail: fitRelayText(state.detail, 2048) }),
+    modelTitle: fitRelayText(state.modelTitle, 512),
+    updatedAt: state.updatedAt.slice(0, 40),
+    deepLink: state.deepLink,
+  };
+  return isRelayedThread(candidate) ? candidate : null;
+}
 
 export class PushGatewayNotAllowedError extends Schema.TaggedError<PushGatewayNotAllowedError>()(
   "PushGatewayNotAllowedError",
@@ -172,6 +202,11 @@ const TRACKED_EVENTS: ReadonlySet<string> = new Set([
   "thread.deleted",
   "thread.metadata-updated",
   "thread.settled",
+  "thread.unsettled",
+  "thread.snoozed",
+  "thread.unsnoozed",
+  "thread.pull-request-synced",
+  "thread.pull-request-link-updated",
   "thread.visited",
   "thread.visit-recorded",
   "thread.marked-unread",
@@ -179,21 +214,11 @@ const TRACKED_EVENTS: ReadonlySet<string> = new Set([
   "thread.provider-switched",
   "run.created",
   "run.updated",
+  "run.background-work-cancelled",
   "runtime-request.updated",
   "subagent.updated",
   "provider-thread.updated",
 ] satisfies ReadonlyArray<OrchestrationV2DomainEvent["type"]>);
-
-/** Whether an event can change what a phone shows for its thread. */
-function changesPushActivity(event: OrchestrationV2DomainEvent): boolean {
-  if (event.type === "turn-item.updated") {
-    return (
-      turnItemUpdateCanEndBackgroundWork(event.payload) || turnItemCanChangeUserWait(event.payload)
-    );
-  }
-  if (event.type === "thread.created" && event.payload.historyOrigin === "v1_import") return false;
-  return TRACKED_EVENTS.has(event.type);
-}
 
 /** The origin a gateway is addressed by, or null for a URL no delivery may go to. */
 export function pushGatewayOrigin(value: string): string | null {
@@ -204,8 +229,12 @@ export function pushGatewayOrigin(value: string): string | null {
   return url.origin;
 }
 
+const isTerminal = (phase: AgentAwarenessState["phase"]) =>
+  phase === "completed" || phase === "failed";
 const isLive = (state: AgentAwarenessState | undefined) =>
-  state !== undefined && state.phase !== "completed" && state.phase !== "failed";
+  state !== undefined && !isTerminal(state.phase);
+const isExpiredTerminal = (state: AgentAwarenessState, now: number) =>
+  isTerminal(state.phase) && now - Date.parse(state.updatedAt) > PUSH_TERMINAL_DISPLAY_MS;
 
 // Checked at completion time, so a completion processed after the wake stays silent too.
 function snoozedCompletion(thread: AgentAwarenessThread, state: AgentAwarenessState): boolean {
@@ -221,7 +250,13 @@ function snoozedCompletion(thread: AgentAwarenessThread, state: AgentAwarenessSt
 const shownAs = (state: AgentAwarenessState | undefined | null) =>
   state == null || state.seen
     ? null
-    : [state.phase, state.threadTitle, state.projectTitle, state.modelTitle].join("\n");
+    : [
+        state.phase,
+        state.threadTitle,
+        state.projectTitle,
+        state.modelTitle,
+        isTerminal(state.phase) ? (state.latestRunId ?? state.updatedAt) : "",
+      ].join("\n");
 
 type Work =
   | { readonly _tag: "thread"; readonly threadId: ThreadId }
@@ -230,6 +265,18 @@ type Work =
    * `noCard` when that device just registered showing no card of this environment.
    */
   | { readonly _tag: "sync"; readonly deviceId?: PushDeviceId; readonly noCard?: boolean }
+  /** Save a device's Live Activity update grant in worker order so a prior sync cannot wipe it. */
+  | {
+      readonly _tag: "registerLiveActivity";
+      readonly deviceId: PushDeviceId;
+      readonly grant: PushGrant;
+    }
+  /** Apply a peer environment's relayed activity update inside the worker queue. */
+  | {
+      readonly _tag: "relay";
+      readonly sender: AuthSessionId;
+      readonly entry: Relayed | null;
+    }
   /** Publish again because time passed, not because a thread changed. */
   | { readonly _tag: "refresh" }
   /** Take the activity off a device that was just removed. */
@@ -262,9 +309,15 @@ const hubOf = (device: PushDevices.PushDeviceRecord) =>
 interface Hub {
   /** The devices it shows this environment's threads for; null until it first answers. */
   covered: ReadonlySet<PushDeviceId> | null;
-  /** What it was last sent, without what moves on every step. */
+  /** What the hub last accepted, without what moves on every step. */
   sent: string;
   sentAt: number;
+  /** What the latest attempt tried to send, so a changed state bypasses failure backoff. */
+  attemptedSent: string;
+  /** Whether the hub may currently hold non-empty threads from this environment. */
+  holdingThreads: boolean;
+  retryAt: number | undefined;
+  retryAttempts: number;
   inFlight: boolean;
   /** Something changed while a report was on its way. */
   again: boolean;
@@ -320,7 +373,11 @@ const make = Effect.gen(function* () {
   /** What each thread shown under another asks, and the listed thread that shows it. */
   const childRequests = new Map<
     ThreadId,
-    { readonly listed: ThreadId; readonly request: ChildThreadRequest }
+    {
+      readonly listed: ThreadId;
+      readonly request: ChildThreadRequest;
+      readonly requestId: string;
+    }
   >();
   /** The activity each device last received, to skip what would look the same. */
   const delivered = new Map<PushDeviceId, Activity>();
@@ -329,6 +386,12 @@ const make = Effect.gen(function* () {
    * its card, or to send a start that had to wait.
    */
   const refreshDueAt = new Map<PushDeviceId, number>();
+  /** When an iOS device's paced Live Activity push can land in the next integer second. */
+  const paceDueAt = new Map<PushDeviceId, number>();
+  /** Wall-clock integer second of the last delivered iOS Live Activity push per device. */
+  const lastIosActivitySentSec = new Map<PushDeviceId, number>();
+  /** Strictly increasing APNs timestampSeconds last delivered per iOS device. */
+  const lastIosActivityTimestampSec = new Map<PushDeviceId, number>();
   const hubs = new Map<EnvironmentId, Hub>();
   const relays = yield* FiberSet.make<void>();
   /** By the link session that sent them. */
@@ -337,22 +400,54 @@ const make = Effect.gen(function* () {
   let relayDueAt: number | undefined;
   /** Set while thread changes wait for the queue to empty before the activity is published. */
   let activityStale = false;
+  const pendingAlerts: Array<Alert> = [];
   let expiry: Fiber.Fiber<void> | undefined;
   let keepalive: Fiber.Fiber<void> | undefined;
 
   const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
+
+  const nextIosTimestampSec = (deviceId: PushDeviceId, now: number): number => {
+    const nowSec = Math.floor(now / 1000);
+    const previous = lastIosActivityTimestampSec.get(deviceId);
+    return previous === undefined ? nowSec : Math.max(nowSec, previous + 1);
+  };
+
+  const recordIosActivitySent = (deviceId: PushDeviceId, now: number, timestampSec: number) => {
+    lastIosActivitySentSec.set(deviceId, Math.floor(now / 1000));
+    lastIosActivityTimestampSec.set(deviceId, timestampSec);
+  };
+
+  const changesPushActivity = (event: OrchestrationV2DomainEvent): boolean => {
+    if (event.type === "turn-item.updated") {
+      return (
+        turnItemUpdateCanEndBackgroundWork(event.payload) ||
+        (!isLive(states.get(event.threadId)) &&
+          turnItemUpdateCanStartBackgroundWork(event.payload)) ||
+        turnItemCanChangeUserWait(event.payload)
+      );
+    }
+    if (event.type === "thread.created" && event.payload.historyOrigin === "v1_import")
+      return false;
+    return TRACKED_EVENTS.has(event.type);
+  };
 
   const project = Effect.fn("PushNotifications.project")(function* (thread: AgentAwarenessThread) {
     const owner = yield* projects.getById(thread.projectId);
     if (Option.isNone(owner)) return null;
     const asked = [...childRequests.values()]
       .filter((child) => child.listed === thread.id)
-      .map((child) => child.request);
+      .sort(
+        (a, b) =>
+          (a.request === "approval" ? 0 : 1) - (b.request === "approval" ? 0 : 1) ||
+          a.requestId.localeCompare(b.requestId),
+      );
+    const topChild = asked[0];
     const state = projectThreadAwarenessV2({
       environmentId,
       project: owner.value,
       thread,
-      childRequest: asked.includes("approval") ? "approval" : (asked[0] ?? null),
+      childRequest: topChild?.request ?? null,
+      childRequestId: topChild?.requestId ?? null,
     });
     return state === null || snoozedCompletion(thread, state) ? null : state;
   });
@@ -372,11 +467,15 @@ const make = Effect.gen(function* () {
     const before = childRequests.get(threadId);
     const request =
       thread === undefined || thread.archivedAt !== null ? null : childThreadRequest(thread);
-    if (thread === undefined || request === null) {
+    const requestId =
+      request === null || thread === undefined
+        ? null
+        : `${threadId}:${thread.pendingRuntimeRequest?.id ?? request}`;
+    if (thread === undefined || request === null || requestId === null) {
       childRequests.delete(threadId);
       return before?.listed ?? null;
     }
-    if (before?.request === request) return null;
+    if (before?.request === request && before?.requestId === requestId) return null;
     let listed = before?.listed ?? null;
     const seen = new Set([threadId]);
     let parentId = thread.lineage.parentThreadId;
@@ -388,7 +487,7 @@ const make = Effect.gen(function* () {
       parentId = parent.lineage.parentThreadId;
     }
     if (listed === null) return null;
-    childRequests.set(threadId, { listed, request });
+    childRequests.set(threadId, { listed, request, requestId });
     return listed;
   });
 
@@ -418,10 +517,14 @@ const make = Effect.gen(function* () {
     childRequests.clear();
     delivered.clear();
     refreshDueAt.clear();
+    paceDueAt.clear();
+    lastIosActivitySentSec.clear();
+    lastIosActivityTimestampSec.clear();
     hubs.clear();
     relayed.clear();
     relayDueAt = undefined;
     activityStale = false;
+    pendingAlerts.length = 0;
   });
 
   const send = Effect.fn("PushNotifications.send")(function* (
@@ -495,7 +598,10 @@ const make = Effect.gen(function* () {
       pushAlertAllowed(device.preferences, input.alert.kind)
         ? input.alert.notification
         : undefined;
-    if (!device.preferences.activity) refreshDueAt.delete(deviceId);
+    if (!device.preferences.activity) {
+      refreshDueAt.delete(deviceId);
+      paceDueAt.delete(deviceId);
+    }
     const refreshDue = refreshDueAt.get(deviceId);
     const overdue = refreshDue !== undefined && now >= refreshDue;
     const activity =
@@ -529,8 +635,9 @@ const make = Effect.gen(function* () {
         else refreshDueAt.delete(deviceId);
       } else if (activity !== undefined && result.outcome === "failed") {
         // Nothing later publishes what failed: work going on unchanged, or the end of it.
-        if (working || result.retryable) refreshDueAt.set(deviceId, now);
-        else {
+        if (working || result.retryable) {
+          refreshDueAt.set(deviceId, now + PUSH_ACTIVITY_KEEPALIVE_RETRY_MS);
+        } else {
           refreshDueAt.delete(deviceId);
           // The phone still shows what was last delivered; the next change sends again.
           delivered.delete(deviceId);
@@ -548,31 +655,39 @@ const make = Effect.gen(function* () {
     const startedAt = device.liveActivityStartedAt;
     // Nothing a start put on screen outlives it, so past that age the start holds nothing back.
     const outlived = startedAt !== null && now - startedAt >= LIVE_ACTIVITY_LIFETIME_MS;
-    // The card is over once it has nothing left to show, so the next work may start one again.
-    // Until then it stays up with the results, and work that comes back updates it in place.
-    if (startedAt !== null && (state === null || outlived)) {
+    if (startedAt !== null && outlived) {
       yield* devices.setLiveActivityStartedAt({ deviceId, at: null });
     }
-    // APNs keeps accepting updates for a card iOS has ended, so its age is what says it is gone.
-    const replacing = working && outlived && device.liveActivityUpdateGrant !== null;
+    // APNs keeps accepting updates for a card iOS has ended, so clear its grant even while lingering.
+    const replacing = outlived && device.liveActivityUpdateGrant !== null;
     if (replacing) yield* devices.setGrant({ deviceId, kind: "liveActivityUpdate", grant: null });
     const updateGrant = replacing
       ? null
       : usable(device.liveActivityUpdateGrant, device.liveActivityUpdateGrantExpiresAt, now);
+    const nowSec = Math.floor(now / 1000);
+    const lastSentSec = lastIosActivitySentSec.get(deviceId);
     if (updateGrant !== null) {
+      if (lastSentSec !== undefined && nowSec <= lastSentSec) {
+        paceDueAt.set(deviceId, (lastSentSec + 1) * 1000);
+        return;
+      }
+      paceDueAt.delete(deviceId);
       // APNs holds a low-priority update back, sometimes for minutes: a count would lag, and a
       // keepalive would arrive after the card had already called itself out of date.
       const urgent = overdue || delivered.get(deviceId)?.counts !== activity.counts;
       // Results come with the time they stop being worth showing, which keeps the card up.
       const lingers = !working && activity.expiresAt !== undefined;
+      const timestampSeconds = nextIosTimestampSec(deviceId, now);
       const result = yield* send(device, "liveActivityUpdate", updateGrant, {
         activity: {
           state,
+          timestampSeconds,
           ...(lingers ? { expiresAt: activity.expiresAt } : {}),
           ...(urgent ? { urgent } : {}),
         },
       });
       if (result.outcome === "delivered") {
+        recordIosActivitySent(deviceId, now, timestampSeconds);
         delivered.set(deviceId, activity);
         if (working) {
           // One iOS may hold back does not move the card's out-of-date time when it is sent.
@@ -581,24 +696,31 @@ const make = Effect.gen(function* () {
           }
         } else {
           refreshDueAt.delete(deviceId);
-          // Unless results keep it up, the gateway ended the activity, so its token is spent.
+          // Unless results keep it up, the gateway ended the activity, so its token and start are spent.
           if (!lingers) {
             yield* devices.setGrant({ deviceId, kind: "liveActivityUpdate", grant: null });
+            if (startedAt !== null && !outlived) {
+              yield* devices.setLiveActivityStartedAt({ deviceId, at: null });
+            }
           }
         }
       } else if (result.outcome === "failed") {
         // Nothing later publishes what failed: work going on unchanged, or the end of it.
-        if (working || result.retryable) refreshDueAt.set(deviceId, now);
-        else {
+        if (working || result.retryable) {
+          refreshDueAt.set(deviceId, now + PUSH_ACTIVITY_KEEPALIVE_RETRY_MS);
+        } else {
           refreshDueAt.delete(deviceId);
           // The phone still shows what was last delivered; the next change sends again.
           delivered.delete(deviceId);
         }
+      } else if (state === null && startedAt !== null && !outlived) {
+        yield* devices.setLiveActivityStartedAt({ deviceId, at: null });
       }
       // A card swiped away is gone, and its start goes on holding back another one below.
       if (result.outcome !== "unregistered") return;
     }
     // With no card, nothing is shown to match, so every publish comes back here.
+    paceDueAt.delete(deviceId);
     refreshDueAt.delete(deviceId);
     delivered.delete(deviceId);
     if (!working) {
@@ -618,14 +740,22 @@ const make = Effect.gen(function* () {
       refreshDueAt.set(deviceId, startedAt + LIVE_ACTIVITY_LIFETIME_MS);
       return;
     }
-    const result = yield* send(device, "liveActivityStart", startGrant, { activity: { state } });
+    if (lastSentSec !== undefined && nowSec <= lastSentSec) {
+      paceDueAt.set(deviceId, (lastSentSec + 1) * 1000);
+      return;
+    }
+    const timestampSeconds = nextIosTimestampSec(deviceId, now);
+    const result = yield* send(device, "liveActivityStart", startGrant, {
+      activity: { state, timestampSeconds },
+    });
     if (result.outcome === "delivered") {
       // Read again: the gateway counts the push's five minutes from when it took the push.
       const at = yield* Clock.currentTimeMillis;
+      recordIosActivitySent(deviceId, at, timestampSeconds);
       yield* devices.setLiveActivityStartedAt({ deviceId, at });
       refreshDueAt.set(deviceId, at + LIVE_ACTIVITY_LIFETIME_MS);
     } else if (result.outcome === "failed") {
-      refreshDueAt.set(deviceId, now);
+      refreshDueAt.set(deviceId, now + PUSH_ACTIVITY_KEEPALIVE_RETRY_MS);
     }
     // Otherwise iOS has retired the token: it started nothing, so the app's next one may.
   });
@@ -636,17 +766,29 @@ const make = Effect.gen(function* () {
   ) {
     delivered.delete(device.deviceId);
     refreshDueAt.delete(device.deviceId);
+    paceDueAt.delete(device.deviceId);
     const now = yield* Clock.currentTimeMillis;
     const grant =
       device.platform === "android"
         ? usable(device.notificationGrant, device.notificationGrantExpiresAt, now)
         : usable(device.liveActivityUpdateGrant, device.liveActivityUpdateGrantExpiresAt, now);
+    const timestampSeconds =
+      device.platform === "ios" ? nextIosTimestampSec(device.deviceId, now) : undefined;
+    lastIosActivitySentSec.delete(device.deviceId);
+    lastIosActivityTimestampSec.delete(device.deviceId);
     if (grant === null) return;
     yield* gateway
       .deliver({
         gatewayUrl: device.gatewayUrl,
         grant,
-        message: { deviceId: device.deviceId, environmentId, activity: { state: null } },
+        message: {
+          deviceId: device.deviceId,
+          environmentId,
+          activity: {
+            state: null,
+            ...(timestampSeconds === undefined ? {} : { timestampSeconds }),
+          },
+        },
       })
       .pipe(
         Effect.catch((error) =>
@@ -675,21 +817,26 @@ const make = Effect.gen(function* () {
     now: number,
   ) {
     const { label } = yield* serverEnvironment.getDescriptor;
+    for (const [threadId, state] of states) {
+      if (isExpiredTerminal(state, now)) states.delete(threadId);
+    }
     const own = [...states.values()];
     const shown = pushActivityState({ title: label, states: own, nowMs: now });
     for (const [sender, entry] of relayed) {
       if (entry.expiresAt <= now) relayed.delete(sender);
     }
-    let soonest = shown?.expiresAt ?? Infinity;
+    let soonest = shown?.nextRefreshAt ?? Infinity;
     const merged = new Map<string, Activity>();
     /** What a device that chose this environment's card sees: every environment it was sent. */
     const forHub = (deviceId: PushDeviceId) => {
       const sources = [
-        { label, threads: own },
-        ...[...relayed.values()].filter((entry) => entry.devices.has(deviceId)),
+        { id: "own", label, threads: own },
+        ...[...relayed.entries()]
+          .filter(([, entry]) => entry.devices.has(deviceId))
+          .map(([sender, entry]) => ({ id: sender, label: entry.label, threads: entry.threads })),
       ].filter((source) => pushActivityShownStates(source.threads, now).length > 0);
-      if (sources.every((source) => source.threads === own)) return toActivity(shown);
-      const key = sources.map((source) => source.label).join("\n");
+      if (sources.every((source) => source.id === "own")) return toActivity(shown);
+      const key = sources.map((source) => source.id).join("\n");
       const known = merged.get(key);
       if (known !== undefined) return known;
       const combined = pushActivityState({
@@ -697,7 +844,7 @@ const make = Effect.gen(function* () {
         states: sources.flatMap((source) => source.threads),
         nowMs: now,
       });
-      soonest = Math.min(soonest, combined?.expiresAt ?? Infinity);
+      soonest = Math.min(soonest, combined?.nextRefreshAt ?? Infinity);
       const activity = toActivity(combined);
       merged.set(key, activity);
       return activity;
@@ -741,46 +888,88 @@ const make = Effect.gen(function* () {
     relayDueAt = undefined;
     if (wanted.size === 0) return;
     const { label } = yield* serverEnvironment.getDescriptor;
-    const threads = shown.slice(0, RELAY_MAX_THREADS).map(({ seen: _seen, ...thread }) => thread);
-    for (const [hubId, deviceIds] of wanted) {
-      deviceIds.sort();
-      const sent = relayKey(label, deviceIds, threads);
+    const relayLabel = fitRelayText(label, 120);
+    const threads = shown
+      .map(toRelayedThread)
+      .filter((thread): thread is PushRelayedThread => thread !== null)
+      .slice(0, RELAY_MAX_THREADS);
+    for (const [hubId, rawDeviceIds] of wanted) {
+      const deviceIds = [...rawDeviceIds].sort().slice(0, RELAY_MAX_DEVICES);
+      const sent = relayKey(relayLabel, deviceIds, threads);
       let hub = hubs.get(hubId);
       if (hub === undefined) {
-        hub = { covered: null, sent: "", sentAt: 0, inFlight: false, again: false };
+        hub = {
+          covered: null,
+          sent: "",
+          sentAt: 0,
+          attemptedSent: "",
+          holdingThreads: false,
+          retryAt: undefined,
+          retryAttempts: 0,
+          inFlight: false,
+          again: false,
+        };
         hubs.set(hubId, hub);
       }
-      const due = sent !== hub.sent || (threads.length > 0 && now >= hub.sentAt + RELAY_REFRESH_MS);
+      const changed = sent !== hub.sent;
+      const inBackoff =
+        hub.retryAt !== undefined && sent === hub.attemptedSent && now < hub.retryAt;
+      const due =
+        (changed && !inBackoff) ||
+        (threads.length > 0 && now >= hub.sentAt + RELAY_REFRESH_MS && !inBackoff);
       if (due && hub.inFlight) hub.again = true;
       else if (due) {
         const current = hub;
         current.inFlight = true;
-        current.sent = sent;
-        current.sentAt = now;
-        yield* relay.report(hubId, { label, deviceIds, threads }).pipe(
-          Effect.map((covered) => new Set(covered)),
+        current.attemptedSent = sent;
+        yield* relay.report(hubId, { label: relayLabel, deviceIds, threads }).pipe(
+          Effect.map((covered) => ({ ok: true as const, covered: new Set(covered) })),
           Effect.catch((error) =>
             Effect.logDebug("push activity could not be shown on a linked environment's card", {
               hub: hubId,
               reason: error.reason,
-            }).pipe(Effect.as(new Set<PushDeviceId>())),
+            }).pipe(Effect.as({ ok: false as const, covered: new Set<PushDeviceId>() })),
           ),
-          Effect.flatMap((covered) =>
-            Effect.suspend(() => {
-              if (hubs.get(hubId) !== current) return Effect.void;
-              const changed = current.covered === null || !sameDevices(current.covered, covered);
+          Effect.flatMap((outcome) =>
+            Effect.gen(function* () {
+              if (hubs.get(hubId) !== current) return;
+              const finishedAt = yield* Clock.currentTimeMillis;
+              const coveredChanged =
+                current.covered === null || !sameDevices(current.covered, outcome.covered);
               const again = current.again;
-              current.covered = covered;
+              current.covered = outcome.covered;
               current.inFlight = false;
               current.again = false;
-              return changed || again ? enqueue({ _tag: "refresh" }) : Effect.void;
+              let scheduleRetry = false;
+              if (outcome.ok) {
+                current.sent = sent;
+                current.sentAt = finishedAt;
+                current.holdingThreads = threads.length > 0 && outcome.covered.size > 0;
+                current.retryAt = undefined;
+                current.retryAttempts = 0;
+              } else if (threads.length > 0 || current.holdingThreads) {
+                const delay = Math.min(
+                  RELAY_REFRESH_MS,
+                  RELAY_RETRY_BASE_MS * 2 ** current.retryAttempts,
+                );
+                current.retryAttempts += 1;
+                current.retryAt = finishedAt + delay;
+                scheduleRetry = true;
+              }
+              if (coveredChanged || again || scheduleRetry) {
+                yield* enqueue({ _tag: "refresh" });
+              }
             }),
           ),
           FiberSet.run(relays),
         );
       }
-      if (threads.length > 0) {
-        relayDueAt = Math.min(relayDueAt ?? Infinity, hub.sentAt + RELAY_REFRESH_MS);
+      if (!hub.inFlight) {
+        if (hub.retryAt !== undefined) {
+          relayDueAt = Math.min(relayDueAt ?? Infinity, hub.retryAt);
+        } else if (threads.length > 0) {
+          relayDueAt = Math.min(relayDueAt ?? Infinity, hub.sentAt + RELAY_REFRESH_MS);
+        }
       }
     }
   });
@@ -813,10 +1002,18 @@ const make = Effect.gen(function* () {
     };
     // A device whose session ended is no longer listed, and must not keep the keepalive awake.
     const known = new Set(registered.map((device) => device.deviceId));
-    for (const deviceId of [...refreshDueAt.keys(), ...delivered.keys()]) {
+    for (const deviceId of [
+      ...refreshDueAt.keys(),
+      ...paceDueAt.keys(),
+      ...delivered.keys(),
+      ...lastIosActivitySentSec.keys(),
+    ]) {
       if (known.has(deviceId)) continue;
       refreshDueAt.delete(deviceId);
+      paceDueAt.delete(deviceId);
       delivered.delete(deviceId);
+      lastIosActivitySentSec.delete(deviceId);
+      lastIosActivityTimestampSec.delete(deviceId);
     }
 
     yield* Effect.forEach(
@@ -838,15 +1035,15 @@ const make = Effect.gen(function* () {
     if (keepalive !== undefined) yield* Fiber.interrupt(keepalive);
     const nextRefresh = Math.min(
       ...refreshDueAt.values(),
+      ...paceDueAt.values(),
       relayDueAt ?? Infinity,
-      ...[...relayed.values()].map((entry) => entry.expiresAt),
+      ...[...relayed.values()]
+        .filter((entry) => entry.expiresAt > now)
+        .map((entry) => entry.expiresAt),
     );
     keepalive = !Number.isFinite(nextRefresh)
       ? undefined
-      : yield* Effect.sleep(
-          // A delivery that keeps failing must not turn this into a tight loop.
-          Math.max(PUSH_ACTIVITY_KEEPALIVE_RETRY_MS, nextRefresh - now),
-        ).pipe(
+      : yield* Effect.sleep(Math.max(0, nextRefresh - now)).pipe(
           Effect.andThen(Effect.suspend(() => enqueue({ _tag: "refresh" }))),
           Effect.forkIn(scope),
         );
@@ -868,14 +1065,26 @@ const make = Effect.gen(function* () {
       found = yield* readThread(listed);
     }
     const thread = found === undefined || found.archivedAt !== null ? undefined : found;
-    const next = thread === undefined ? null : yield* project(thread);
+    const projected = thread === undefined ? null : yield* project(thread);
+    const next = projected !== null && isExpiredTerminal(projected, now) ? null : projected;
     const previous = states.get(threadId);
+    const runStatus = thread === undefined ? null : (thread.activityRunStatus ?? thread.status);
+    // Delay actual run completions (continuation grace) and unseen failures (watching-client visit grace);
+    // stops, interrupts, cancels, archives and deletes apply immediately.
+    const confirmDelayMs =
+      thread === undefined || thread.latestRunStopRequested === true
+        ? 0
+        : runStatus === "completed" && (next === null || next.phase === "completed")
+          ? CONFIRM_DELAY_MS
+          : runStatus === "failed" && (next === null || (next.phase === "failed" && !next.seen))
+            ? FAILED_CONFIRM_DELAY_MS
+            : 0;
 
-    if (isLive(previous) && (next === null || next.phase === "completed")) {
+    if (isLive(previous) && confirmDelayMs > 0) {
       const deadline = confirmDeadlines.get(threadId);
       if (deadline === undefined) {
-        confirmDeadlines.set(threadId, now + CONFIRM_DELAY_MS);
-        yield* Effect.sleep(CONFIRM_DELAY_MS).pipe(
+        confirmDeadlines.set(threadId, now + confirmDelayMs);
+        yield* Effect.sleep(confirmDelayMs).pipe(
           Effect.andThen(Effect.suspend(() => enqueue({ _tag: "thread", threadId }))),
           Effect.forkIn(scope),
         );
@@ -892,14 +1101,31 @@ const make = Effect.gen(function* () {
         : null;
     // A result someone was there to see finish needs no alert: clients record a visit only
     // while a person is at them.
-    const result = next ?? (settled?.phase === "completed" ? settled : null);
+    const result =
+      next ?? (settled?.phase === "completed" || settled?.phase === "failed" ? settled : null);
     const news = result?.seen === true ? null : result;
+    const runChanged =
+      previous !== undefined &&
+      news !== null &&
+      ((news.latestRunId !== undefined &&
+        previous.latestRunId !== undefined &&
+        news.latestRunId !== previous.latestRunId) ||
+        (isTerminal(previous.phase) &&
+          isTerminal(news.phase) &&
+          news.updatedAt !== previous.updatedAt));
+    const requestChanged =
+      previous !== undefined &&
+      news !== null &&
+      news.pendingRequestId !== undefined &&
+      previous.pendingRequestId !== news.pendingRequestId;
     const kind =
       news === null
         ? null
         : pushAlertKind({
             previous: previous?.phase ?? null,
             next: news.phase,
+            runChanged,
+            requestChanged,
             endedAtMs:
               thread?.latestRunCompletedAt == null
                 ? null
@@ -917,26 +1143,62 @@ const make = Effect.gen(function* () {
         : pushNotificationForState(
             news,
             NodeCrypto.createHash("sha256")
-              .update(`${threadId}.${news.phase}.${now}`)
+              .update(`${threadId}.${news.phase}.${news.pendingRequestId ?? ""}.${now}`)
               .digest("base64url"),
           );
     return kind === null || notification === null ? null : { kind, notification };
   });
 
   const queuedThreads = new Set<ThreadId>();
+  const flushPendingAlerts = Effect.gen(function* () {
+    while (pendingAlerts.length > 1) {
+      const alert = pendingAlerts.shift()!;
+      yield* publish(alert, true);
+    }
+    const lastAlert = pendingAlerts.shift() ?? null;
+    if (lastAlert !== null || activityStale) {
+      yield* publish(lastAlert, false);
+    }
+  });
   const worker = yield* makeDrainableWorker((work: Work) =>
     Effect.gen(function* () {
       switch (work._tag) {
         case "thread": {
           queuedThreads.delete(work.threadId);
           const alert = yield* processThread(work.threadId);
+          if (alert !== null) pendingAlerts.push(alert);
           // Threads that change together cost each device one activity update, not one each.
-          const alertOnly = queuedThreads.size > 0;
-          if (alert === null && (alertOnly || !activityStale)) return;
-          return yield* publish(alert, alertOnly);
+          if (queuedThreads.size > 0) return;
+          return yield* flushPendingAlerts;
         }
         case "end":
           return yield* endActivity(work.device);
+        case "registerLiveActivity": {
+          const now = yield* Clock.currentTimeMillis;
+          const current = yield* devices.get({ deviceId: work.deviceId, now: yield* nowIso });
+          if (Option.isNone(current)) return;
+          yield* devices.setGrant({
+            deviceId: work.deviceId,
+            kind: "liveActivityUpdate",
+            grant: work.grant,
+          });
+          const startedAt = current.value.liveActivityStartedAt;
+          if (startedAt === null || now - startedAt >= LIVE_ACTIVITY_LIFETIME_MS) {
+            yield* devices.setLiveActivityStartedAt({ deviceId: work.deviceId, at: now });
+          }
+          delivered.delete(work.deviceId);
+          if (!tracking) yield* seed().pipe(Effect.tapCause(() => stopTracking));
+          return yield* publish(null);
+        }
+        case "relay": {
+          if (work.entry === null) relayed.delete(work.sender);
+          else relayed.set(work.sender, work.entry);
+          if (!tracking) {
+            if (work.entry === null) return;
+            yield* seed().pipe(Effect.tapCause(() => stopTracking));
+          }
+          return yield* publish(null);
+        }
         case "sync":
           if (work.deviceId !== undefined) delivered.delete(work.deviceId);
           if (work.deviceId !== undefined && work.noCard) {
@@ -996,6 +1258,7 @@ const make = Effect.gen(function* () {
     }).pipe(Effect.withSpan("PushNotifications.alertsOnInput")),
 
     listDevices: Effect.fn("PushNotifications.listDevices")(function* (caller) {
+      const now = yield* Clock.currentTimeMillis;
       const registered = yield* devices.list(yield* nowIso);
       const visible = caller.seesAllDevices
         ? registered
@@ -1005,7 +1268,7 @@ const make = Effect.gen(function* () {
         platform: device.platform,
         label: device.label,
         preferences: device.preferences,
-        alerts: device.notificationGrant !== null,
+        alerts: usable(device.notificationGrant, device.notificationGrantExpiresAt, now) !== null,
         registeredAt: device.registeredAt,
         lastDeliveredAt: device.lastDeliveredAt,
         lastFailure: device.lastFailure,
@@ -1047,13 +1310,11 @@ const make = Effect.gen(function* () {
       if (Option.isNone(device)) {
         return yield* new PushDeviceNotFoundError({ deviceId: input.deviceId });
       }
-      const known = yield* devices.setGrant({
+      yield* enqueue({
+        _tag: "registerLiveActivity",
         deviceId: input.deviceId,
-        kind: "liveActivityUpdate",
         grant: input.grant,
       });
-      if (!known) return yield* new PushDeviceNotFoundError({ deviceId: input.deviceId });
-      yield* enqueue({ _tag: "sync", deviceId: input.deviceId });
     }),
 
     unregisterDevice: Effect.fn("PushNotifications.unregisterDevice")(function* (input) {
@@ -1098,16 +1359,16 @@ const make = Effect.gen(function* () {
           .map((device) => device.deviceId),
       );
       const covered = request.deviceIds.filter((deviceId) => chose.has(deviceId));
-      if (covered.length === 0 || request.threads.length === 0) relayed.delete(sender);
-      else {
-        relayed.set(sender, {
-          label: request.label,
-          threads: request.threads,
-          devices: new Set(covered),
-          expiresAt: now + RELAY_LEASE_MS,
-        });
-      }
-      yield* enqueue({ _tag: "refresh" });
+      const entry: Relayed | null =
+        covered.length === 0 || request.threads.length === 0
+          ? null
+          : {
+              label: request.label,
+              threads: request.threads,
+              devices: new Set(covered),
+              expiresAt: now + RELAY_LEASE_MS,
+            };
+      yield* enqueue({ _tag: "relay", sender, entry });
       return covered;
     }),
 

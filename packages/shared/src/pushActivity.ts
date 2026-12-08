@@ -5,6 +5,7 @@ import {
   type PushActivityState,
   PushNotification,
 } from "@onicode/contracts/pushGateway";
+import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
 import type { AgentAwarenessPhase, AgentAwarenessState } from "./agentAwareness.ts";
@@ -122,15 +123,21 @@ export function pushActivityState(input: {
   readonly title: string;
   readonly states: ReadonlyArray<AgentAwarenessState>;
   readonly nowMs: number;
-}): { readonly state: PushActivityState; readonly expiresAt: number | undefined } | null {
+}): {
+  readonly state: PushActivityState;
+  readonly expiresAt: number | undefined;
+  readonly nextRefreshAt: number | undefined;
+} | null {
   const shown = pushActivityShownStates(input.states, input.nowMs);
   const active = shown.filter((state) => !isTerminal(state.phase));
   const finished = shown.filter((state) => isTerminal(state.phase)).sort(newestFirst);
-  const newest = [...shown].sort(newestFirst)[0];
-  if (newest === undefined) return null;
+  if (shown.length === 0) return null;
 
   const count = active.length;
   const failed = finished.filter((state) => state.phase === "failed").length;
+  const finishedExpiries = finished.map(
+    (state) => Date.parse(state.updatedAt) + PUSH_TERMINAL_DISPLAY_MS,
+  );
   return {
     state: {
       title: fit(input.title, "Onicode"),
@@ -144,13 +151,13 @@ export function pushActivityState(input: {
       attentionCount: Math.min(active.filter((state) => isAttention(state.phase)).length, 9999),
       failedCount: Math.min(failed, 9999),
       doneCount: Math.min(finished.length - failed, 9999),
-      updatedAt: newest.updatedAt,
+      // Stamp publish time so duplicate-card tie-breaks are monotonic even for older terminal rows.
+      updatedAt: DateTime.formatIso(DateTime.makeUnsafe(input.nowMs)),
       activities: shown.map(row).filter(isRow).slice(0, PUSH_ACTIVITY_MAX_ROWS),
     },
     expiresAt:
-      count > 0 || finished[0] === undefined
-        ? undefined
-        : Date.parse(finished[0].updatedAt) + PUSH_TERMINAL_DISPLAY_MS,
+      count > 0 || finishedExpiries.length === 0 ? undefined : Math.max(...finishedExpiries),
+    nextRefreshAt: finishedExpiries.length === 0 ? undefined : Math.min(...finishedExpiries),
   };
 }
 
@@ -165,8 +172,8 @@ export function pushActivityIdentity(state: PushActivityState | null): string {
 }
 
 /**
- * The counts a card shows and the threads waiting for someone. A row that only connected or was
- * renamed changes none of it.
+ * Everything on a card whose change must reach the phone at once: counts, visible thread order,
+ * and each visible row's phase. Pure title, project, or model renames stay low-priority.
  */
 export function pushActivityCounts(state: PushActivityState | null): string {
   if (state === null) return "null";
@@ -175,7 +182,7 @@ export function pushActivityCounts(state: PushActivityState | null): string {
     state.attentionCount,
     state.failedCount,
     state.doneCount,
-    ...state.activities.flatMap((row) => (isAttention(row.phase) ? [row.threadId, row.phase] : [])),
+    ...state.activities.flatMap((row) => [row.environmentId, row.threadId, row.phase]),
   ].join(" ");
 }
 
@@ -186,15 +193,25 @@ export function pushActivityCounts(state: PushActivityState | null): string {
 export function pushAlertKind(input: {
   readonly previous: AgentAwarenessPhase | null;
   readonly next: AgentAwarenessPhase;
+  /** True when `next` comes from a newer run than `previous` (e.g. a fast re-completion). */
+  readonly runChanged?: boolean;
+  /** True when an attention phase (`waiting_for_approval` / `waiting_for_input`) names a new request id. */
+  readonly requestChanged?: boolean;
   /** When the thread's latest run ended, for terminal phases. */
   readonly endedAtMs: number | null;
   readonly nowMs: number;
 }): PushAlertKind | null {
-  const { previous, next } = input;
-  if (previous === next) return null;
+  const { previous, next, runChanged = false, requestChanged = false } = input;
+  if (
+    previous === next &&
+    !(runChanged && isTerminal(next)) &&
+    !(requestChanged && isAttention(next))
+  ) {
+    return null;
+  }
   if (next === "waiting_for_approval") return "approval";
   if (next === "waiting_for_input") return "input";
-  if (!isTerminal(next) || (previous !== null && isTerminal(previous))) return null;
+  if (!isTerminal(next) || (!runChanged && previous !== null && isTerminal(previous))) return null;
   // Unarchiving or unsettling an old result brings it back without anything having just ended.
   if (input.endedAtMs === null || input.nowMs - input.endedAtMs > PUSH_TERMINAL_ALERT_FRESH_MS) {
     return null;
