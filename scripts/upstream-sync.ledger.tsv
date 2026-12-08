@@ -7063,3 +7063,4 @@ ad9ec812aa	take	clean port
 e7a610766f	take	resolved mobile/web import conflicts and kept Onicode's threadOutboxManager.load shape + 3-kind replace-file test
 2311ab24a4	take	clean port preserving #966/#968 pullRequests/handlers.ts
 8c768ea35d	take	fix(server): creating a missing workflow helper makes its workflow load (#49562)
+842c2ef60b	take	fix(github): accept YAML scalars and empty keys in issue templates (#49558)
