@@ -7116,3 +7116,4 @@ efffe1bde5	take	preserved comparisonBase and workspace recording in check-change
 d5a1b0c0b1	take	kept Onicode's #968 single Code Mode Codex MCP server registration (omitted 4 MCP_DIRECT_TOOLS_HEADER/layerDeferredListing files); exported CHECKPOINT_REFS_PREFIX=refs/onicode/orchestration-v2/checkpoints; took terminal replay, CdpRelay, CommandOutputHub, and checkpoint-ref filtering optimizations
 dacdfb1013	skip	kept Onicode's #968 Antigravity extraRoots + full-policy clientFileSystem.readTextFile (already passes policy.workspace?.extraRoots, canonicalizes symlink roots, covered by AntigravityAdapterV2.test.ts:7421)
 aaa233c009	take	preserved #966 DeviceService/handlers exports, !listed.booted guard, and Pixel_11 test
+4be5c8b524	take	fix(server): moving a thread outside git is refused instead of leaving its files behind (#49679)
