@@ -7096,3 +7096,4 @@ be521199aa	take	fix(mobile): pull request diffs no longer mix revisions after re
 e9b004e024	take	preserved markThroughFailed alongside linkFailureToast and kept toast reset test
 5261a02976	take	kept Onicode's Git comment and omitted unrelated adoptPrivateObjects from conflict context
 21db3ef3cd	take	fix(web): MCP servers whose URL comes from a variable can be edited in Settings (#49646)
+7d1122630c	take	preserved Onicode heredoc body branch alongside here-string branch

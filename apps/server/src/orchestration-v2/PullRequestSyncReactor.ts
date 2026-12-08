@@ -345,6 +345,10 @@ function carriedText(script: string): ReadonlyArray<CarriedText> {
         index = end;
       }
       wordStart = false;
+    } else if (script.startsWith("<<<", index)) {
+      // A here-string, not a heredoc whose tag starts after its second `<`.
+      index += 3;
+      wordStart = false;
     } else {
       const arithmetic = script.startsWith("((", index)
         ? constructEnd(script, index, ends)
