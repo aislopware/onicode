@@ -7677,3 +7677,4 @@ ec4afc4a9d	take	fix(server): changing project folders keeps a pending Claude bac
 8a2ae443ff	skip	Onicode release.yml has no server test job; ci.yml and nightly-quality.yml already have Playwright cache + ldd install-deps
 c1584b8dfc	take	fix(server): retrying an interrupted empty worktree launch finishes its worktree (#50836)
 671cf9b7cf	take	fix(shared): a lone Tibetan stack no longer doubles in the project monogram (#50843)
+cbc465cadc	take	fix(server): reverting a message on an ACP thread keeps the agent's dev servers running (wrapped newSession in AntigravityAdapterV2.ts for #973 recordActiveModel; added sessionDeliveryGeneration guard + runtimeCallbackPermit in startFreshSession so late prompts from rolled-back sessions never clobber newSession delivery state; preserved both AcpAdapterV2.test.ts rollback tests)

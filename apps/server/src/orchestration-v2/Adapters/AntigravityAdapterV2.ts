@@ -709,6 +709,16 @@ export function makeAntigravityAcpAdapterFlavor(
               );
             }),
           ),
+        newSession: (activationOptions) =>
+          runtime
+            .newSession(activationOptions)
+            .pipe(
+              Effect.tap((started) =>
+                Effect.sync(() =>
+                  recordActiveModel(wrapped, currentAntigravityModelId(started.sessionSetupResult)),
+                ),
+              ),
+            ),
         loadSession: (sessionId, activationOptions) =>
           runtime
             .loadSession(sessionId, activationOptions)
