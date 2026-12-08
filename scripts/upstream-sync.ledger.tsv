@@ -7724,3 +7724,4 @@ dd25836557	take	take-adapted: workflowChip firstGraphemes uses Intl.Segmenter ov
 127a8af75e	take	fix(client-runtime): open threads rewrite the offline cache at most every two minutes (#51328)
 e625fb7107	take	fix(web): dev server lowers using so Safari can load the app (#51063)
 0e3f6e7af1	take	fix(client-runtime): label commands prefixed with the POSIX pipeline negation operator ! (#51027)
+42ac72efe7	take	take-adapted: viewport height after CSS comment/slash preserving Onicode escaped-paren unquoted url() pattern
