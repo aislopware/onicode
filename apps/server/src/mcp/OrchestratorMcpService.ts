@@ -89,6 +89,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -188,6 +189,15 @@ const THREAD_PULL_REQUEST_PREVIEW_LIMIT = 5;
 // Claude Code saves MCP results over ~25k tokens to a file instead of showing them. Bytes, not
 // chars: CJK text runs near one token per char, which a char budget lets through at 30k tokens.
 const THREAD_READ_RESULT_MAX_BYTES = 30_000;
+
+// Usage this old may predate an early reset, so it is re-read before a refusal or listing relies on it.
+const USAGE_TRUSTED_FOR_MS = 5 * 60_000;
+const USAGE_REFRESH_WAIT = Duration.seconds(10);
+
+function usageIsStale(usage: ServerProvider["usageLimits"], now: number): boolean {
+  if (usage === undefined || usage.windows.length === 0) return false;
+  return !(Date.parse(usage.checkedAt) >= now - USAGE_TRUSTED_FOR_MS);
+}
 
 interface ResolvedTarget {
   readonly modelSelection: ModelSelection;
@@ -1897,36 +1907,78 @@ const make = Effect.gen(function* () {
       })
       .pipe(Effect.mapError(threadManagementFailure));
 
-  const resolveTargetRechecking = (
-    input: Parameters<typeof resolveTarget>[0] & { readonly cwd: string | undefined },
-  ) => {
-    const instanceId =
-      input.target?.providerInstanceId ??
-      (input.target?.driverKind === undefined
-        ? input.parent.thread.modelSelection.instanceId
-        : undefined);
-    const resolved = resolveTarget({
-      ...input,
-      providers: withWorkspaceModels(input.providers, input.cwd),
-    });
-    if (instanceId === undefined) return resolved;
-    return resolved.pipe(
-      Effect.catchIf(
-        (error) => error.code === "provider_unavailable" || error.code === "model_unavailable",
-        () =>
-          (input.cwd === undefined
-            ? providerRegistry.refreshInstance(instanceId)
-            : providerRegistry
-                .refreshInstance(instanceId)
-                .pipe(Effect.andThen(scanWorkspace(instanceId, input.cwd)))
-          ).pipe(
-            Effect.flatMap((providers) =>
-              resolveTarget({ ...input, providers: withWorkspaceModels(providers, input.cwd) }),
+  const resolveTargetRechecking = Effect.fn("OrchestratorMcpService.resolveTargetRechecking")(
+    function* (input: Parameters<typeof resolveTarget>[0] & { readonly cwd: string | undefined }) {
+      const instanceId =
+        input.target?.providerInstanceId ??
+        (input.target?.driverKind === undefined
+          ? input.parent.thread.modelSelection.instanceId
+          : undefined);
+      const resolved = resolveTarget({
+        ...input,
+        providers: withWorkspaceModels(input.providers, input.cwd),
+      });
+      const target = yield* instanceId === undefined
+        ? resolved
+        : resolved.pipe(
+            Effect.catchIf(
+              (error) =>
+                error.code === "provider_unavailable" || error.code === "model_unavailable",
+              () =>
+                (input.cwd === undefined
+                  ? providerRegistry.refreshInstance(instanceId)
+                  : providerRegistry
+                      .refreshInstance(instanceId)
+                      .pipe(Effect.andThen(scanWorkspace(instanceId, input.cwd)))
+                ).pipe(
+                  Effect.flatMap((providers) =>
+                    resolveTarget({
+                      ...input,
+                      providers: withWorkspaceModels(providers, input.cwd),
+                    }),
+                  ),
+                ),
             ),
-          ),
+          );
+      if (input.replaysAcceptedCommand !== true) yield* refuseUsedUpModel(target.modelSelection);
+      return target;
+    },
+  );
+
+  /** Waits a bounded time; a slower refresh keeps running and lands for the next read. */
+  const refreshUsageWithin = (refresh: Effect.Effect<void>) =>
+    Effect.forkDetach(refresh).pipe(
+      Effect.flatMap((fiber) => Fiber.await(fiber).pipe(Effect.timeoutOption(USAGE_REFRESH_WAIT))),
+      Effect.asVoid,
+    );
+
+  const refuseUsedUpModel = Effect.fn("OrchestratorMcpService.refuseUsedUpModel")(function* (
+    selection: ModelSelection,
+  ) {
+    const loadProvider = loadProviders.pipe(
+      Effect.map((providers) =>
+        providers.find((candidate) => candidate.instanceId === selection.instanceId),
       ),
     );
-  };
+    let provider = yield* loadProvider;
+    let now = yield* Clock.currentTimeMillis;
+    if (provider === undefined || !exhaustedUsageWindow(provider, now, selection.model)) return;
+    if (usageIsStale(provider.usageLimits, now)) {
+      yield* Effect.annotateCurrentSpan({ "usage.rechecked": true });
+      yield* refreshUsageWithin(providerRegistry.refreshUsageLimits(selection.instanceId));
+      provider = yield* loadProvider;
+      now = yield* Clock.currentTimeMillis;
+      // Unconfirmed usage gets the benefit of the doubt; a usage_limit failure re-reads it.
+      if (provider === undefined || usageIsStale(provider.usageLimits, now)) return;
+    }
+    const exhausted = exhaustedUsageWindow(provider, now, selection.model);
+    if (exhausted === undefined) return;
+    yield* Effect.annotateCurrentSpan({ "usage.window": exhausted.label });
+    return yield* failure(
+      "model_unavailable",
+      `${provider.displayName ?? selection.instanceId}'s ${exhausted.label} usage limit is used up${exhausted.resetsAt === undefined ? "" : ` until ${exhausted.resetsAt}`}. If the user left the choice to you, pick a provider or model with headroom from orchestrator_capabilities; otherwise tell the user.`,
+    );
+  });
 
   const resolveTarget = Effect.fn("OrchestratorMcpService.resolveTarget")(function* (input: {
     readonly parent: Pick<OrchestrationV2ThreadProjection, "thread">;
@@ -2033,15 +2085,6 @@ const make = Effect.gen(function* () {
         : modelCatalogSwitchedByOptions(provider, model, input.target?.options);
     if (requestedModel !== undefined && optionCatalogModel === undefined) {
       yield* requireAdvertisedModel(provider, model);
-    }
-    if (input.replaysAcceptedCommand !== true) {
-      const exhausted = exhaustedUsageWindow(provider, yield* Clock.currentTimeMillis, model);
-      if (exhausted !== undefined) {
-        return yield* failure(
-          "model_unavailable",
-          `${provider.displayName ?? instanceId}'s ${exhausted.label} usage limit is used up${exhausted.resetsAt === undefined ? "" : ` until ${exhausted.resetsAt}`}. If the user left the choice to you, pick a provider or model with headroom from orchestrator_capabilities; otherwise tell the user.`,
-        );
-      }
     }
     const advertised = advertisedModel(provider, model);
     const descriptors = (advertised ?? optionCatalogModel)?.capabilities?.optionDescriptors;
@@ -3123,6 +3166,7 @@ const make = Effect.gen(function* () {
       const { parent, limits } = yield* loadCaller(scope, []);
       const cwd = parent === undefined ? undefined : yield* parentWorkspaceCwd(parent);
       const machineProviders = yield* loadProviders;
+      const startedAt = yield* Clock.currentTimeMillis;
       const unscanned =
         cwd === undefined
           ? []
@@ -3131,14 +3175,28 @@ const make = Effect.gen(function* () {
                 provider.enabled &&
                 !provider.workspaceSnapshots?.some((snapshot) => snapshot.cwd === cwd),
             );
-      if (cwd !== undefined && unscanned.length > 0) {
-        yield* Effect.forEach(unscanned, (provider) => scanWorkspace(provider.instanceId, cwd), {
-          concurrency: "unbounded",
-          discard: true,
-        });
-      }
+      const staleUsage = machineProviders.filter(
+        (provider) => provider.enabled && usageIsStale(provider.usageLimits, startedAt),
+      );
+      yield* Effect.all(
+        [
+          cwd === undefined
+            ? Effect.void
+            : Effect.forEach(unscanned, (provider) => scanWorkspace(provider.instanceId, cwd), {
+                concurrency: "unbounded",
+                discard: true,
+              }),
+          Effect.forEach(
+            staleUsage,
+            (provider) =>
+              refreshUsageWithin(providerRegistry.refreshUsageLimits(provider.instanceId)),
+            { concurrency: "unbounded", discard: true },
+          ),
+        ],
+        { concurrency: "unbounded", discard: true },
+      );
       const providers = withWorkspaceModels(
-        unscanned.length > 0 ? yield* loadProviders : machineProviders,
+        unscanned.length > 0 || staleUsage.length > 0 ? yield* loadProviders : machineProviders,
         cwd,
       );
       const orchestrationCapableInstanceIds = yield* loadOrchestrationCapableInstanceIds();
