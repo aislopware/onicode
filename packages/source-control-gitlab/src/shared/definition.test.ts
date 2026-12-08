@@ -89,7 +89,6 @@ describe("GitLab change request URLs", () => {
       expect(definition.changeRequestUrl({ host, repository, number: 4 }), repository).toBeNull();
     }
   });
-
 });
 
 describe("GitLab remotes", () => {
@@ -110,7 +109,6 @@ describe("GitLab remotes", () => {
       "https://gitlab.example.com",
     );
   });
-
 });
 
 describe("GitLab repository keys", () => {
@@ -137,5 +135,4 @@ describe("GitLab repository keys", () => {
     ).toBe(true);
     expect(registry.changeRequestHost({ canonicalKey }, "gitlab")).toBe("gitlab.com");
   });
-
 });

@@ -1023,5 +1023,4 @@ describe("DesktopBrowserHost", () => {
       expect(refusals).toEqual([10, 11, 12]);
     }).pipe(Effect.scoped),
   );
-
 });

@@ -10,17 +10,36 @@ import {
   threadDropLifecycle,
   reconcilePendingThreadOrder,
   type PendingThreadOrder,
-  type ThreadMoveAvailability,
 } from "./threadOrder";
 import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/shell";
-import { CommandId, EnvironmentId, MessageId, OrchestrationV2ThreadShell, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@onicode/contracts";
+import {
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  OrchestrationV2ThreadShell,
+  ProjectId,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+} from "@onicode/contracts";
 import type { MenuAction } from "@react-native-menu/menu";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import { makeRawThreadShell, makeThreadShellFixture } from "../../test-fixtures";
 import { threadJumpTarget } from "../keyboard/threadKeyboardShortcuts";
-import { buildThreadListV2Items, buildThreadListV2ListItems, getThreadListV2OrderedSection, layoutThreadListV2RowMenuActions, resolveThreadListV2SnoozePresets, resolveThreadListV2RowStatus, resolveThreadListV2Status, resolveThreadListV2WokeAt, threadListV2ListItemsAreEqual, threadHasUnseenCompletion, type ThreadListV2ListItem } from "./threadListV2";
+import {
+  buildThreadListV2Items,
+  buildThreadListV2ListItems,
+  getThreadListV2OrderedSection,
+  layoutThreadListV2RowMenuActions,
+  resolveThreadListV2SnoozePresets,
+  resolveThreadListV2RowStatus,
+  resolveThreadListV2Status,
+  resolveThreadListV2WokeAt,
+  threadListV2ListItemsAreEqual,
+  threadHasUnseenCompletion,
+} from "./threadListV2";
 
 const environmentId = EnvironmentId.make("environment-1");
 const decodeThreadShell = Schema.decodeUnknownSync(OrchestrationV2ThreadShell);
@@ -37,7 +56,6 @@ function makeThread(
 const NOW = "2026-06-02T00:00:00.000Z";
 
 describe("resolveThreadListV2SnoozePresets", () => {
-
   it.each([
     { locale: "de-DE", is24Hour: undefined, hourCycle: undefined },
     { locale: "en", is24Hour: true, hourCycle: "h23" },
@@ -119,7 +137,6 @@ describe("layoutThreadListV2RowMenuActions", () => {
 });
 
 describe("resolveThreadListV2Status", () => {
-
   it.each(["failed", "completed", "cancelled", "interrupted"] as const)(
     "preserves a cached %s outcome while disconnected",
     (status) => {
@@ -559,8 +576,6 @@ describe("buildThreadListV2Items settled paging", () => {
 });
 
 describe("buildThreadListV2Items settled sort reuse", () => {
-  const otherEnvironmentId = EnvironmentId.make("environment-2");
-
   function makeSettled(
     id: string,
     settledAt: string,
@@ -613,7 +628,6 @@ describe("buildThreadListV2Items settled sort reuse", () => {
       `${environmentId}:middle`,
     ]);
   });
-
 });
 
 function makePendingTask(id: string): PendingNewTask {
@@ -713,7 +727,6 @@ describe("buildThreadListV2ListItems", () => {
       ),
     ).toEqual([true, true, true, false, null, false]);
   });
-
 });
 
 describe("pending mobile thread moves", () => {
@@ -805,7 +818,6 @@ describe("pending mobile thread moves", () => {
     );
     expect(layout(settled, pending)).toEqual(layout(settled, null));
   });
-
 });
 
 describe("thread drag destinations", () => {
@@ -866,7 +878,6 @@ describe("thread drag destinations", () => {
       ).toBeNull();
     },
   );
-
 });
 
 describe("cross-section thread drops", () => {
@@ -962,51 +973,6 @@ const BASE_MS = Date.parse(NOW);
 const isoAt = (ms: number) => new Date(ms).toISOString();
 const MINUTE_MS = 60_000;
 
-function buildTickList(
-  threads: ReadonlyArray<EnvironmentThreadShell>,
-  clockMs: number,
-  pendingTasks: ReadonlyArray<PendingNewTask>,
-  options?: {
-    readonly snoozeEnvironmentIds?: ReadonlySet<EnvironmentId>;
-    readonly queuedThreadKeys?: ReadonlySet<string>;
-    readonly moveAvailability?: ReadonlyMap<string, ThreadMoveAvailability>;
-    readonly shelfPreferencesLoading?: boolean;
-  },
-): ThreadListV2ListItem[] {
-  const now = isoAt(clockMs);
-  const layout = buildThreadListV2Items({
-    threads,
-    environmentId: null,
-    searchQuery: "",
-    now,
-    snoozedShelfExpanded: true,
-  });
-  return buildThreadListV2ListItems({
-    items: layout.items,
-    pendingTasks,
-    snoozedCount: layout.snoozedCount,
-    snoozedShelfExpanded: true,
-    snoozedShelfHeaderIndex: layout.snoozedShelfHeaderIndex,
-    settledCount: layout.settledCount,
-    settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
-    snoozeLabelNow: now,
-    ...(options?.snoozeEnvironmentIds
-      ? { snoozeEnvironmentIds: options.snoozeEnvironmentIds }
-      : {}),
-    ...(options?.queuedThreadKeys ? { queuedThreadKeys: options.queuedThreadKeys } : {}),
-    ...(options?.moveAvailability ? { moveAvailability: options.moveAvailability } : {}),
-    ...(options?.shelfPreferencesLoading !== undefined
-      ? { shelfPreferencesLoading: options.shelfPreferencesLoading }
-      : {}),
-  });
-}
-
-function itemsByThreadKey(items: ReadonlyArray<ThreadListV2ListItem>) {
-  const byKey = new Map<string, ThreadListV2ListItem>();
-  for (const item of items) byKey.set(item.key, item);
-  return byKey;
-}
-
 describe("threadListV2ListItemsAreEqual", () => {
   const thread = makeThread({
     id: ThreadId.make("eq"),
@@ -1036,7 +1002,6 @@ describe("threadListV2ListItemsAreEqual", () => {
       expect(threadListV2ListItemsAreEqual(first[index]!, second[index]!)).toBe(true);
     }
   });
-
 });
 
 describe("thread list Woke marker", () => {
@@ -1065,7 +1030,6 @@ describe("thread list Woke marker", () => {
       wokeAt,
     );
   });
-
 });
 
 describe("Working section beta", () => {
@@ -1136,7 +1100,6 @@ describe("Working section beta", () => {
     expect(ids(off)).toContain("working");
     expect(off.workingCount).toBe(0);
   });
-
 });
 
 describe("thread list search filtering and multi-environment metadata", () => {

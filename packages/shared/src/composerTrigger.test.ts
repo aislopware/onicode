@@ -141,7 +141,6 @@ describe("detectComposerTrigger", () => {
 });
 
 describe("serializeComposerFileLink", () => {
-
   it("encodes markdown-sensitive destination characters", () => {
     expect(serializeComposerFileLink("docs/My File (draft).md")).toBe(
       "[My File (draft).md](docs/My%20File%20%28draft%29.md)",
@@ -166,7 +165,6 @@ describe("serializeComposerFileLink", () => {
   ])("renders the mention of %j with its file name as the label", (path, basename) => {
     expect(parsedLinkLabel(serializeComposerFileLink(path))).toBe(basename);
   });
-
 });
 
 describe("parseSideChatCommand", () => {
@@ -190,5 +188,4 @@ describe("parseSideChatCommand", () => {
     expect(parseSideChatCommand(`${terminal} ask /side later`)).toBeNull();
     expect(parseSideChatCommand("[notes](https://example.com) /side why?")).toBeNull();
   });
-
 });

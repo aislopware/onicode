@@ -43,7 +43,6 @@ const stagePendingUpload = Effect.fn("test.stagePendingUpload")(function* (input
 });
 
 describe("AttachmentClaims", () => {
-
   it.effect("claims a pending upload into the thread store and rewrites the id", () =>
     Effect.gen(function* () {
       const pending = yield* stagePendingUpload({
@@ -104,5 +103,4 @@ describe("AttachmentClaims", () => {
       expect(claimedFiles).toHaveLength(0);
     }).pipe(Effect.provide(layerTest)),
   );
-
 });

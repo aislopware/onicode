@@ -1,7 +1,11 @@
 import { EnvironmentId, ProviderInstanceId, ThreadId } from "@onicode/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { createInboxReturnTracker, isThreadWorking, sortInboxThreadsByReturn } from "./threadInbox.ts";
+import {
+  createInboxReturnTracker,
+  isThreadWorking,
+  sortInboxThreadsByReturn,
+} from "./threadInbox.ts";
 import { resolveThreadListStatus } from "./threadStatus.ts";
 
 const environmentId = EnvironmentId.make("environment-1");
@@ -131,7 +135,6 @@ describe("createInboxReturnTracker", () => {
       "a",
     ]);
   });
-
 });
 
 describe("resolveThreadListStatus", () => {
@@ -192,4 +195,3 @@ describe("resolveThreadListStatus", () => {
     ).toBe("waiting");
   });
 });
-

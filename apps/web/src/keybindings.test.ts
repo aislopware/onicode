@@ -11,7 +11,20 @@ import {
   type KeybindingWhenNode,
   type ResolvedKeybindingsConfig,
 } from "@onicode/contracts";
-import { formatShortcutLabel, formatShortcutModifierLabel, isRichTextBoldShortcut, isSidebarToggleShortcut, isTerminalNewShortcut, isTerminalSplitShortcut, matchesCommandModifierState, resolveChatShortcutCommand, resolveShortcutCommand, shortcutLabelForCommand, terminalNavigationShortcutData, type ShortcutEventLike } from "./keybindings";
+import {
+  formatShortcutLabel,
+  formatShortcutModifierLabel,
+  isRichTextBoldShortcut,
+  isSidebarToggleShortcut,
+  isTerminalNewShortcut,
+  isTerminalSplitShortcut,
+  matchesCommandModifierState,
+  resolveChatShortcutCommand,
+  resolveShortcutCommand,
+  shortcutLabelForCommand,
+  terminalNavigationShortcutData,
+  type ShortcutEventLike,
+} from "./keybindings";
 
 function event(overrides: Partial<ShortcutEventLike> = {}): ShortcutEventLike {
   return {
@@ -265,7 +278,6 @@ describe("model picker navigation helpers", () => {
 });
 
 describe("chat/editor shortcuts", () => {
-
   it("preserves a user-configured thread panel shortcut instead of its default", () => {
     const bindings = mergeWithDefaultKeybindings(
       compile([
@@ -330,7 +342,6 @@ describe("cross-command precedence", () => {
       "chat.new",
     );
   });
-
 });
 
 describe("resolveChatShortcutCommand", () => {
@@ -367,11 +378,9 @@ describe("resolveChatShortcutCommand", () => {
       }),
     );
   });
-
 });
 
 describe("resolveShortcutCommand", () => {
-
   it("matches punctuation shortcuts by physical key across keyboard layouts", () => {
     const keybindings = compile([
       { shortcut: modShortcut("'", { shiftKey: true }), command: "diff.toggle" },
@@ -431,12 +440,9 @@ describe("resolveShortcutCommand", () => {
       "diff.toggle",
     );
   });
-
 });
 
 describe("isRichTextBoldShortcut", () => {
-  const selected = { isCollapsed: false };
-
   it("leaves the chord to the sidebar toggle when no text is selected", () => {
     const modB = event({ key: "b", metaKey: true });
     assert.isFalse(isRichTextBoldShortcut(modB, { isCollapsed: true }));
@@ -514,7 +520,6 @@ describe("isSidebarToggleShortcut", () => {
 });
 
 describe("composer and pull request shortcuts", () => {
-
   it.each(["MacIntel", "Win32", "Linux"])(
     "reserves the alternate send chord for the focused composer on %s",
     (platform) => {
@@ -586,7 +591,6 @@ describe("composer and pull request shortcuts", () => {
       );
     }
   });
-
 });
 
 describe("Usage shortcuts", () => {

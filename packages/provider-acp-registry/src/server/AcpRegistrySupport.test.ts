@@ -426,7 +426,6 @@ describe("AcpRegistrySupport", () => {
         ),
       );
     });
-
   });
 
   it.effect("installs into Onicode home a package and launches its exposed command", () => {

@@ -18,7 +18,6 @@ import {
   ProviderTurnId,
   RuntimeRequestId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
-  ScheduledTaskId,
   ThreadId,
   TurnItemId,
   type ModelSelection,
@@ -4493,75 +4492,6 @@ it.effect.each([
 
 // Queues a scheduled delivery behind the Codex turn, stops that turn (Stop holds the queue), then
 // switches the thread to Claude: a thread changes instance only while no run is active.
-const scheduledDeliveryAfterClaudeSwitch = (name: string, text: string) =>
-  Effect.gen(function* () {
-    const harness = yield* nextTurnSelectionHarness(
-      name,
-      false,
-      true,
-      Effect.void,
-      true,
-      undefined,
-      undefined,
-      [claudeAdapter],
-    );
-    const queueAndSwitch = Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const threadId = yield* harness.startFirstTurn;
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make("scheduled"),
-        threadId,
-        messageId: MessageId.make("message:scheduled"),
-        scheduledTaskId: ScheduledTaskId.make("task:scheduled"),
-        text,
-        attachments: [],
-        dispatchMode: { type: "queue_after_active" },
-        createdBy: "user",
-        creationSource: "web",
-      });
-      const queuedRun = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
-        (run) => run.status === "queued",
-      )!;
-      assert.equal(queuedRun.providerInstanceId, instanceId);
-      // A prompt pinned to the Codex instance waits behind it.
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make("pinned"),
-        threadId,
-        messageId: MessageId.make("message:pinned"),
-        text: "pinned",
-        attachments: [],
-        modelSelection: runSelection,
-        dispatchMode: { type: "queue_after_active" },
-        createdBy: "user",
-        creationSource: "web",
-      });
-      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-      const first = harness.started[0]!;
-      yield* orchestrator.dispatch({
-        type: "run.interrupt",
-        commandId: CommandId.make("stop"),
-        threadId,
-        runId: first.runId,
-        holdQueue: true,
-      });
-      yield* worker.drain();
-      const stopped = (yield* orchestrator.getThreadProjection(threadId)).runs;
-      assert.equal(stopped.find((run) => run.id === first.runId)?.status, "interrupted");
-      const held = stopped.find((run) => run.id === queuedRun.id);
-      assert.equal(held?.status, "queued");
-      assert.isTrue(held?.queueHeld);
-      yield* orchestrator.dispatch({
-        type: "thread.model-selection.set",
-        commandId: CommandId.make("select-claude"),
-        threadId,
-        modelSelection: claudeSelection,
-      });
-      return { threadId, queuedRun };
-    });
-    return { ...harness, queueAndSwitch };
-  });
 
 // regression: #32891 a restart that Stop already reached is lost
 it.effect.each([false, true])(

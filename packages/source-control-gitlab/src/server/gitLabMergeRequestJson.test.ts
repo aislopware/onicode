@@ -1,7 +1,20 @@
 import * as Result from "effect/Result";
 import { describe, expect, it } from "vite-plus/test";
 
-import { decodeAwardEmojiJson, decodeGraphqlListSupportJson, decodeMergeRequestGraphqlListJson, decodeMergeRequestDetailJson, decodeMergeRequestDiffsJson, decodeMergeRequestListJson, decodeMergeRequestWatchFingerprintJson, decodeReferenceCandidatesJson, decodeNotesJson, decodeListStatesJson, decodeTriggerJobChecksJson, decodePipelineStageChecksJson } from "./gitLabMergeRequestJson.ts";
+import {
+  decodeAwardEmojiJson,
+  decodeGraphqlListSupportJson,
+  decodeMergeRequestGraphqlListJson,
+  decodeMergeRequestDetailJson,
+  decodeMergeRequestDiffsJson,
+  decodeMergeRequestListJson,
+  decodeMergeRequestWatchFingerprintJson,
+  decodeReferenceCandidatesJson,
+  decodeNotesJson,
+  decodeListStatesJson,
+  decodeTriggerJobChecksJson,
+  decodePipelineStageChecksJson,
+} from "./gitLabMergeRequestJson.ts";
 
 function listJson(entries: ReadonlyArray<Record<string, unknown>>): string {
   return JSON.stringify(
@@ -78,7 +91,6 @@ describe("decodeMergeRequestListJson", () => {
       { name: "bug", color: "#E24329", description: "Something is broken" },
     ]);
   });
-
 });
 
 describe("decodeMergeRequestDetailJson", () => {
@@ -157,7 +169,6 @@ describe("decodeMergeRequestDetailJson", () => {
     expect(armed({ merge_when_pipeline_succeeds: false })).toBe(false);
     expect(armed({})).toBeUndefined();
   });
-
 });
 
 describe("decodePipelineStageChecksJson", () => {
@@ -256,7 +267,6 @@ describe("decodePipelineStageChecksJson", () => {
     ]);
     expect(checks?.[0]?.description).toBe("passed");
   });
-
 });
 
 describe("decodeNotesJson", () => {
@@ -307,11 +317,9 @@ describe("decodeNotesJson", () => {
 
     expect(notes.comments[0]).toMatchObject({ kind: "review-comment", path: "src/app.ts" });
   });
-
 });
 
 describe("decodeMergeRequestDiffsJson", () => {
-
   it("assembles a unified patch GitLab does not return", () => {
     const result = expectSuccess(
       decodeMergeRequestDiffsJson(
@@ -365,7 +373,6 @@ describe("decodeMergeRequestDiffsJson", () => {
     expect(result.patch).toContain("deleted file mode 100644");
     expect(result.patch).toContain("+++ /dev/null");
   });
-
 });
 
 describe("decodeTriggerJobChecksJson", () => {
@@ -458,7 +465,6 @@ describe("decodeAwardEmojiJson", () => {
     expect([...result.botLogins]).toEqual(["project_278964_bot_89f97e2c"]);
     expect(result.nextCursor).toBeNull();
   });
-
 });
 
 describe("decodeListStatesJson", () => {
@@ -584,7 +590,6 @@ describe("decodeListStatesJson", () => {
       ]).toEqual([[7, { reviewDecision: null, checksState }]]);
     },
   );
-
 });
 
 describe("decodeReferenceCandidatesJson", () => {
@@ -679,7 +684,6 @@ describe("decodeMergeRequestGraphqlListJson", () => {
     ]);
     expect(page).toMatchObject({ rawCount: 2, hasNextPage: true, endCursor: "eyJpZCI6IjcifQ" });
   });
-
 });
 
 describe("decodeGraphqlListSupportJson", () => {
@@ -784,5 +788,4 @@ describe("decodeMergeRequestWatchFingerprintJson", () => {
   });
 
   // Only the REST read asks GitLab to recheck mergeability, and only for viewers who can update.
-
 });

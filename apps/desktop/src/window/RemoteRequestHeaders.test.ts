@@ -11,13 +11,6 @@ const packagedPolicy: MainWindowRequestHeaderPolicy = {
   isDevelopment: false,
 };
 
-const devPolicy: MainWindowRequestHeaderPolicy = {
-  desktopOrigin: "onicode-dev://app",
-  mainWebContentsId: 42,
-  devServerOrigin: "http://devbox.internal:5733",
-  isDevelopment: true,
-};
-
 describe("RemoteRequestHeaders", () => {
   it.each([
     "https://remote.example.com/.well-known/onicode/environment",

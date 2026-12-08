@@ -273,4 +273,3 @@ it("sends the autocorrection the Send tap accepted, and its late event cannot re
   });
   expect(getComposerDraftSnapshot(DRAFT_KEY).text).toBe("");
 });
-

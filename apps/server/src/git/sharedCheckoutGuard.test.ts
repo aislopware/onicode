@@ -107,9 +107,7 @@ const guardLayer = (input: {
           findContaining: (target) => {
             const folder = input.taskFolders?.[target] ?? null;
             return Effect.succeed(
-              folder === null
-                ? null
-                : ({ root: target, projectPath: folder.projectPath } as never),
+              folder === null ? null : ({ root: target, projectPath: folder.projectPath } as never),
             );
           },
         }),

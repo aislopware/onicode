@@ -50,7 +50,6 @@ describe("acpMcpContext", () => {
 });
 
 describe("acpUnnamedTextEndsInsideCode", () => {
-
   it("treats closed code and plain text as safe to split", () => {
     expect(acpUnnamedTextEndsInsideCode("Let me check `config.json`.")).toBe(false);
     expect(acpUnnamedTextEndsInsideCode("Use \\`escaped\\` ticks.")).toBe(false);

@@ -79,7 +79,7 @@ import { I18nProvider } from "~/i18n/I18nProvider";
 import VirtualTablePreview from "./VirtualTablePreview";
 import { MermaidFilePreview } from "./MermaidFilePreview";
 import { testLocale } from "../../../test/locale";
-import { zipEntries, zipFixture } from "../../../test/zip";
+import { zipFixture } from "../../../test/zip";
 import BinaryViewer from "./BinaryViewer";
 import type { TextPreviewResult } from "./largeTextProtocol";
 import type { ReactElement } from "react";
@@ -88,7 +88,6 @@ import type { OfficeWorkerRequest, OfficeWorkerResult } from "./officePreviewPro
 // Real worker imports and WASM initialization can exceed waitFor's default second
 // when the full browser project runs concurrently on CI.
 describe("bounded binary previews", () => {
-
   it("names archive folders whose paths have leading slashes, repeated slashes or ./", async () => {
     const bytes = new Uint8Array(3584);
     const write = (offset: number, value: string) =>
@@ -263,7 +262,6 @@ describe("bounded binary previews", () => {
     );
     expect(arrayBuffer).toHaveBeenCalledTimes(2);
   });
-
 });
 
 describe("large text preview recovery", () => {
@@ -899,7 +897,6 @@ describe("large text preview recovery", () => {
       expect(status(csv)).toMatch(/^1,234 rows · 1,024 columns/);
     }, 10_000);
   });
-
 });
 describe("standalone Mermaid previews", () => {
   it.each([
@@ -923,11 +920,9 @@ describe("standalone Mermaid previews", () => {
     expect(imageSource).not.toHaveBeenCalled();
     expect(screen.container.querySelector("svg")).toBeNull();
   });
-
 });
 
 describe("document output sanitization", () => {
-
   it("preserves table content and raster data while removing scripts and network resources", () => {
     const wrapped = "data:image/png;base64,iVBORw0K\nGgo=\n";
     const html = sanitizeDocumentHtml(
@@ -945,7 +940,6 @@ describe("document output sanitization", () => {
     expect(doc.querySelector("script,style,iframe,a,[onerror]")).toBeNull();
     expect(html).not.toContain("https://");
   });
-
 });
 it("keeps an attachment URL when the parent passes a fresh asset object for the same attachment", async () => {
   const url = URL.createObjectURL(new Blob(["%PDF-1.4"], { type: "application/pdf" }));
@@ -1312,7 +1306,7 @@ it("keeps an unchanged workspace HTML page loaded across commands and renews its
   await screen.rerender(preview("fifth"));
   await act(() => vi.advanceTimersByTime(60 * 60_000));
   expect(screen.container.querySelector("iframe")).toBeNull();
-  expect(screen.getByText("Unable to load file preview.")).toBeInTheDocument();
+  expect(screen.getByText("This file is unavailable.")).toBeInTheDocument();
 });
 
 it("shows a manual refresh's failure while the loaded page's grant renews", async () => {
@@ -1348,7 +1342,7 @@ it("shows a manual refresh's failure while the loaded page's grant renews", asyn
   // Refreshing the workspace files asks for the file again, so its failure is the file's.
   await screen.rerender(preview(1));
   expect(screen.container.querySelector("iframe")).toBeNull();
-  expect(screen.getByText("Unable to load file preview.")).toBeInTheDocument();
+  expect(screen.getByText("This file is unavailable.")).toBeInTheDocument();
 });
 
 function planningPdf(

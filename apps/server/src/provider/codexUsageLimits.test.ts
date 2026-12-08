@@ -4,12 +4,17 @@ import { exhaustedUsageWindow } from "@onicode/shared/usageLimits";
 import * as CodexErrors from "effect-codex-app-server/errors";
 import { describe, expect, it } from "vite-plus/test";
 
-import { codexMessageResetAt, codexRateLimitsFailureMessage, codexRateLimitsToLimits, codexRateLimitsToUpdate, mergeCodexRateLimits } from "./codexUsageLimits.ts";
+import {
+  codexMessageResetAt,
+  codexRateLimitsFailureMessage,
+  codexRateLimitsToLimits,
+  codexRateLimitsToUpdate,
+  mergeCodexRateLimits,
+} from "./codexUsageLimits.ts";
 
 const checkedAt = "2026-07-18T10:00:00.000Z";
 
 describe("codexRateLimitsToLimits", () => {
-
   it("keeps a seat-based workspace with a zero credit cap usable while its plan windows have room", () => {
     const usageLimits = codexRateLimitsToLimits({
       checkedAt,
@@ -103,11 +108,9 @@ describe("codexRateLimitsToLimits", () => {
       },
     ]);
   });
-
 });
 
 describe("codexRateLimitsToUpdate", () => {
-
   it("carries only the windows the notification names", () => {
     expect(
       codexRateLimitsToUpdate({
@@ -154,7 +157,6 @@ describe("codexRateLimitsToUpdate", () => {
 });
 
 describe("codexRateLimitsFailureMessage", () => {
-
   it("names an exit that refused the request before it was sent", () => {
     expect(
       codexRateLimitsFailureMessage(
@@ -262,6 +264,4 @@ describe("codexMessageResetAt", () => {
       );
     }
   });
-
 });
-

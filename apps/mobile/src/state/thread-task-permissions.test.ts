@@ -261,7 +261,6 @@ import {
   questionAttachmentDraftKey,
   questionAttachmentPreparationAtom,
 } from "./question-attachments";
-import { queuedEditDraftKey } from "./queued-edit-draft-key";
 import { composerDraftsAtom, type ComposerSendPress } from "./use-composer-drafts";
 
 const NO_SIDE_CHATS = { startSideChat: async () => false };
@@ -317,7 +316,6 @@ beforeEach(() => {
 });
 
 describe("mobile task permissions", () => {
-
   it("consumes an approval reply without queueing a parent message", async () => {
     state.grantedEnvironments.add("secondary");
     const composer = useThreadComposerState(NO_SIDE_CHATS);

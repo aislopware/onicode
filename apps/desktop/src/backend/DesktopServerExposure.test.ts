@@ -153,7 +153,6 @@ const withHarness = <A, E, R>(
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped);
 
 describe("DesktopServerExposure", () => {
-
   it.effect("falls back to local-only without losing the requested network preference", () =>
     withHarness(
       emptyNetworkInterfaces,
@@ -472,5 +471,4 @@ describe("DesktopServerExposure", () => {
       );
     },
   );
-
 });

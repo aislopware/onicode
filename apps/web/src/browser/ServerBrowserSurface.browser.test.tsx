@@ -80,7 +80,6 @@ async function renderSurface(controller: PreviewStreamControl["controller"]) {
 const keys = () => mocks.sent.filter((input) => input.type === "key");
 
 describe("ServerBrowserSurface clipboard commands", () => {
-
   it("sends a keyboard Copy or Cut once and leaves menu Copy working after any shortcut", async () => {
     setup();
     const { screen, input, canvas } = await renderSurface("you");
@@ -118,14 +117,7 @@ describe("ServerBrowserSurface clipboard commands", () => {
       ]);
     }
   });
-
 });
-
-const mouseUp = (canvas: HTMLCanvasElement, button: number) => {
-  const event = new MouseEvent("mouseup", { button, bubbles: true, cancelable: true });
-  canvas.dispatchEvent(event);
-  return event;
-};
 
 describe("ServerBrowserSurface frames", () => {
   it("reports a connected stream that never delivers a frame until one arrives", async () => {

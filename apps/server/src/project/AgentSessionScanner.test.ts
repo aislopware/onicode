@@ -26,7 +26,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -220,31 +219,6 @@ const decodeImportSource = Schema.decodeUnknownSync(AgentSessionImportSource);
 
 const encodeTranscriptRecord = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 
-function makeRecordLimitTranscript(cwd: string, overflow: boolean): string {
-  const records =
-    [
-      encodeTranscriptRecord({
-        type: "session_meta",
-        payload: { id: "record-limit-session", cwd },
-      }),
-      encodeTranscriptRecord({
-        type: "event_msg",
-        payload: { type: "user_message", message: "First prompt" },
-      }),
-    ].join("\n") +
-    "\n" +
-    "{}\n".repeat(99_998);
-  return overflow
-    ? records +
-        "\n" +
-        encodeTranscriptRecord({
-          type: "event_msg",
-          payload: { type: "user_message", message: "Overflow prompt" },
-        }) +
-        "\n"
-    : records;
-}
-
 // Pi retains every entry, keeping tool results as links outside the history budget.
 function makePiToolResultTranscript(sessionId: string, cwd: string, recordCount: number): string {
   const entry = (id: number, message: { readonly role: string; readonly content: string }) =>
@@ -385,24 +359,6 @@ const awaitGateReader = (gatePath: string) =>
  * deadline fires for every read still in flight, so a test must wait for the
  * unblocked reads before it moves the clock.
  */
-const layerReportingProcessRunner = (
-  filePaths: ReadonlySet<string>,
-  finished: Queue.Queue<string>,
-) =>
-  Layer.effect(
-    ProcessRunner.ProcessRunner,
-    Effect.gen(function* () {
-      const runner = yield* ProcessRunner.ProcessRunner;
-      return ProcessRunner.ProcessRunner.of({
-        run: (input) => {
-          const filePath = input.args.at(-1) ?? "";
-          return filePaths.has(filePath)
-            ? runner.run(input).pipe(Effect.ensuring(Queue.offer(finished, filePath)))
-            : runner.run(input);
-        },
-      });
-    }),
-  ).pipe(Layer.provide(ProcessRunner.layer), Layer.provide(NodeServices.layer));
 
 it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
   describe("scan", () => {
@@ -3705,12 +3661,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
           yield* fileSystem.readFileString(transcriptPath);
         }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     );
-
   },
 );
 
 describe("parseAgentSessionTranscript", () => {
-
   it.each([199, 200, 201, 205])(
     "counts only omitted conversation messages for a %s-message Claude transcript",
     (count) => {
@@ -3833,20 +3787,6 @@ describe("parseAgentSessionTranscript", () => {
       ],
     });
   });
-
-  const parseClaudeUserTurns = (userTurns: ReadonlyArray<string>) =>
-    AgentSessionScanner.parseAgentSessionTranscript({
-      contents: [
-        ...userTurns.map((content) => ({ type: "user", message: { role: "user", content } })),
-        { type: "assistant", message: { role: "assistant", content: "Here is what happened." } },
-      ]
-        .map((record) => encodeTranscriptRecord(record))
-        .join("\n"),
-      source: "claudeAgent",
-      providerInstanceId: ProviderInstanceId.make("claudeAgent"),
-      fallbackSessionId: "62c057bb-b316-4b29-be2c-140090d71254",
-      lastActiveAtMs: Date.parse("2026-08-24T12:00:00.000Z"),
-    });
 
   it("uses the canonical Codex event when its turn has generated response context", () => {
     const thread = AgentSessionScanner.parseAgentSessionTranscript({
@@ -4062,5 +4002,4 @@ describe("parseAgentSessionTranscript", () => {
         : { title: thread.title, texts: thread.messages.map((message) => message.text) },
     ).toEqual(expected);
   });
-
 });

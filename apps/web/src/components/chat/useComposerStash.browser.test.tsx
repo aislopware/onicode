@@ -1,5 +1,5 @@
 import { EnvironmentId, PROVIDER_SEND_TURN_MAX_ATTACHMENTS, ThreadId } from "@onicode/contracts";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -13,13 +13,17 @@ import {
 import { removeLocalStorageItem } from "../../hooks/useLocalStorage";
 import { isInSideChatPane } from "../../lib/sideChatPane";
 import { isMacPlatform } from "../../lib/utils";
-import { PROMPT_STASH_STORAGE_KEY, usePromptStashStore, writePromptStashStorageForTest } from "../../promptStashStore";
+import {
+  PROMPT_STASH_STORAGE_KEY,
+  usePromptStashStore,
+  writePromptStashStorageForTest,
+} from "../../promptStashStore";
 import { BackgroundThreadContext } from "./backgroundThread";
 import { composerFloatingLayerProps } from "./composerEventScope";
-import { addPreparingComposerImages, removePreparingComposerImages } from "./preparingComposerImages";
-import { ComposerCodeBlockLanguagePicker } from "./ComposerCodeBlockLanguagePicker";
-import { useChatShortcuts } from "./useChatShortcuts";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import {
+  addPreparingComposerImages,
+  removePreparingComposerImages,
+} from "./preparingComposerImages";
 import { ToastProvider } from "../ui/toast";
 import { type QueuedMessageStashMove, useComposerStash } from "./useComposerStash";
 import type { ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
@@ -232,51 +236,6 @@ it("matches reattach markers in the draft it restores into, not an open answer's
 });
 
 // The side chat's shortcut hook, which records the pane whose composer opened a portalled popup.
-function SideChatPane(props: { input: StashInput }) {
-  const [composerElement, setComposerElement] = useState<HTMLElement | null>(null);
-  useChatShortcuts({
-    enabled: true,
-    embedded: true,
-    composerElement,
-    keybindings: [],
-    scriptKeybindings: [],
-    getShortcutContext: () => ({
-      terminalFocus: false,
-      terminalOpen: false,
-      previewFocus: false,
-      previewOpen: false,
-      modelPickerOpen: false,
-    }),
-    threadFindActive: false,
-    composerRef: { current: null },
-    branchToolbarRef: { current: null },
-    closeThreadFind: () => {},
-    commands: {},
-    fallback: () => undefined,
-  });
-  return (
-    <BackgroundThreadContext value>
-      <div data-side-chat-pane="stash-side-thread">
-        <Menu>
-          <MenuTrigger>Side chat actions</MenuTrigger>
-          <MenuPopup>
-            <MenuItem>Copy</MenuItem>
-          </MenuPopup>
-        </Menu>
-        <div ref={setComposerElement}>
-          <textarea aria-label="Side chat composer" data-testid="composer-editor" />
-          <ComposerCodeBlockLanguagePicker
-            language="text"
-            theme="light"
-            disabled={false}
-            onChange={() => {}}
-          />
-        </div>
-        <Harness input={props.input} />
-      </div>
-    </BackgroundThreadContext>
-  );
-}
 
 it("stashes the side chat's prompt when Mod+S is pressed inside its portaled popover", async () => {
   const mainTarget = DraftId.make("stash-main-chat-portal");
@@ -581,18 +540,3 @@ it("leaves the composer draft alone on Mod+S while a file editor outside the com
     ]);
   });
 });
-
-const fileCases = [
-  { state: "attached", expired: false },
-  { state: "waiting to be reattached", expired: true },
-];
-
-const attachmentLimitCases = [
-  { state: "attached images", preparing: 0, staleRefs: false },
-  {
-    state: "a just-finished paste the composer has yet to see and one still preparing",
-    preparing: 1,
-    staleRefs: true,
-  },
-];
-

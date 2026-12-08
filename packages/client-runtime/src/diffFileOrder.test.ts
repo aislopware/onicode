@@ -150,5 +150,4 @@ describe("orderDiffFilesForReview", () => {
       "src/theme.test.ts",
     ]);
   });
-
 });

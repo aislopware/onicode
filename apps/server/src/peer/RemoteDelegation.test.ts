@@ -52,7 +52,6 @@ import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import type * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
-import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@onicode/provider-core/server/ProviderContinuationRequests";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
@@ -922,72 +921,6 @@ const makeLaptop = (
   });
 
 /** The box's own real orchestration (its own in-memory SQLite), with no provider process. */
-const makeBoxState = Effect.gen(function* () {
-  const boxAdapter = {
-    ...adapter,
-    openSession: (input) =>
-      Effect.gen(function* () {
-        const now = yield* DateTime.now;
-        return {
-          instanceId,
-          driver,
-          providerSessionId: input.providerSessionId,
-          providerSession: {
-            id: input.providerSessionId,
-            driver,
-            providerInstanceId: instanceId,
-            status: "ready",
-            cwd: input.runtimePolicy.cwd ?? process.cwd(),
-            model: modelSelection.model,
-            capabilities: CodexProviderCapabilitiesV2,
-            createdAt: now,
-            updatedAt: now,
-            lastError: null,
-          },
-          events: Stream.never,
-          ensureThread: () => Effect.die("unused"),
-          resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
-          startTurn: () => Effect.void,
-          steerTurn: () => Effect.void,
-          interruptTurn: () => Effect.void,
-          respondToRuntimeRequest: () => Effect.void,
-          readThreadSnapshot: () => Effect.die("unused"),
-          rollbackThread: () => Effect.die("unused"),
-          forkThread: () => Effect.die("unused"),
-        };
-      }),
-  } satisfies ProviderAdapter.ProviderAdapterV2["Service"];
-  const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
-  const layerDatabase = Layer.succeedContext(database);
-  const layerOrchestrator = Layer.mergeAll(
-    layerDatabase,
-    ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer), Layer.provide(layerDatabase)),
-    ProviderReplayHarness.layerWithRegistry(
-      { name: "remote-delegation-box" },
-      ProviderAdapterRegistry.layerFromAdapters([boxAdapter]),
-      { databaseLayer: layerDatabase, runEffectWorker: false },
-    ),
-  ).pipe(
-    Layer.provide(
-      Layer.succeed(ProviderContinuationRequests.ProviderContinuationRequests, {
-        offer: () => Effect.void,
-        take: Effect.never,
-      }),
-    ),
-  );
-  const state = yield* ThreadManagement.layer.pipe(
-    Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
-    Layer.provideMerge(Layer.merge(layerOrchestrator, ServerSettings.layerTest())),
-    Layer.fresh,
-    Layer.build,
-  );
-  return {
-    threads: Context.get(state, ThreadManagement.ThreadManagementService),
-    orchestrator: Context.get(state, Orchestrator.OrchestratorV2),
-    sink: Context.get(state, EventSink.EventSinkV2),
-    sessions: Context.get(state, ProviderSessionManager.ProviderSessionManagerV2),
-  };
-});
 
 const parentThreadId = ThreadId.make("thread:laptop-parent");
 const parentRunId = RunId.make("run:laptop-parent");
@@ -2816,4 +2749,3 @@ it.effect("a task cancelled while the box is unreachable is stopped there after 
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
-

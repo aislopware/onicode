@@ -125,5 +125,4 @@ describe("discardComposerDraft", () => {
     await expect(fetch(oldPreview.image.previewUrl)).rejects.toThrow();
     expect(await (await fetch(newPreview.image.previewUrl)).text()).toBe("image bytes");
   });
-
 });

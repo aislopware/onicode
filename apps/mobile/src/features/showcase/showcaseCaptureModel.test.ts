@@ -1,17 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { showcaseSceneOnScreen, type ShowcaseReadinessInput } from "./showcaseCaptureModel";
-
-const ready: ShowcaseReadinessInput = {
-  scene: "thread",
-  requestedScene: "thread",
-  hasFixture: true,
-  orientationSettled: true,
-  themeApplied: true,
-  themeId: "onicode",
-  renderSignal: null,
-  renderReports: 0,
-};
+import { showcaseSceneOnScreen } from "./showcaseCaptureModel";
 
 describe("showcaseSceneOnScreen", () => {
   it("maps routes to scenes", () => {
@@ -20,4 +9,3 @@ describe("showcaseSceneOnScreen", () => {
     expect(showcaseSceneOnScreen("/threads/env/thread/review?x=1")).toBe("review");
   });
 });
-

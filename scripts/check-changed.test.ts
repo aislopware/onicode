@@ -4,29 +4,22 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { expect } from "vite-plus/test";
-import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as Option from "effect/Option";
 import { afterAll, assert, describe, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
 
 import {
   changedInputCategories,
   compactStepOutput,
-  comparisonBase,
   runSteps,
   type InputCategoryDigests,
   type Step,
 } from "./check-changed.ts";
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 
-const GiB = 1024 ** 3;
-
 describe("check:changed", () => {
-
   it("leaves docs, readme assets, and runner host setup inert", () => {
     const packages = readWorkspace();
     assert.deepStrictEqual(decide(["docs/user/install.md"], packages, false).affected, []);
@@ -169,7 +162,6 @@ describe("check:changed", () => {
     }
     assert.deepStrictEqual([...missed], []);
   });
-
 });
 
 // Hooks export GIT_DIR and GIT_INDEX_FILE, and user config or the default
@@ -200,54 +192,6 @@ const env = {
 };
 
 // History A -> B -> C, with HEAD at C. Each remote's main points at A or B.
-function fixture(remotes: Record<string, "A" | "B">) {
-  const root = NodeFS.realpathSync(
-    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "oni-check-changed-")),
-  );
-  const commits: Record<string, string> = {};
-  try {
-    const write = (file: string, content: string) => {
-      const path = NodePath.join(root, file);
-      NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
-      NodeFS.writeFileSync(path, content);
-    };
-    const git = (...args: Array<string>) =>
-      NodeChildProcess.execFileSync("git", args, { cwd: root, encoding: "utf8", env }).trim();
-    git("init");
-    for (const name of ["A", "B", "C"]) {
-      write(`${name}.txt`, name);
-      git("add", ".");
-      git("commit", "-m", name);
-      commits[name] = git("rev-parse", "HEAD");
-    }
-    for (const [remote, commit] of Object.entries(remotes)) {
-      git("remote", "add", remote, NodePath.join(root, "missing"));
-      git("update-ref", `refs/remotes/${remote}/main`, commits[commit]!);
-    }
-  } catch (error) {
-    NodeFS.rmSync(root, { recursive: true, force: true });
-    throw error;
-  }
-  return {
-    commits,
-    root,
-    [Symbol.dispose]() {
-      NodeFS.rmSync(root, { recursive: true, force: true });
-    },
-  };
-}
-
-const inFixture = <A, E>(effect: Effect.Effect<A, E, ChildProcessSpawner.ChildProcessSpawner>) =>
-  Effect.gen(function* () {
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    return yield* effect.pipe(
-      Effect.provideService(
-        ChildProcessSpawner.ChildProcessSpawner,
-        ChildProcessSpawner.make((command) => spawner.spawn(ChildProcess.setEnv(command, env))),
-      ),
-    );
-  }).pipe(Effect.provide(NodeServices.layer), Effect.runPromise);
-const compare = (root: string, ref: Option.Option<string>) => inFixture(comparisonBase(root, ref));
 
 function launcherFixture() {
   const root = NodeFS.realpathSync(

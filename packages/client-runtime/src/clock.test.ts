@@ -34,7 +34,6 @@ describe("deadlineStore", () => {
     unsubscribeFirst();
     unsubscribeSecond();
   });
-
 });
 
 describe("secondTick", () => {
@@ -55,7 +54,6 @@ describe("secondTick", () => {
     unsubscribe();
     expect(vi.getTimerCount()).toBe(0);
   });
-
 });
 
 describe("server clock", () => {

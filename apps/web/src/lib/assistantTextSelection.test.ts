@@ -306,7 +306,6 @@ describe("createAssistantTextSelector", () => {
       end: "Inserted paragraph. ".length + end,
     });
   });
-
 });
 
 describe("findAssistantCitationText", () => {
@@ -360,5 +359,4 @@ describe("findAssistantCitationText", () => {
       ),
     ).toEqual({ start: 9, end: 30 });
   });
-
 });

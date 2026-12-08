@@ -6,7 +6,51 @@ import * as NodeHttp from "node:http";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { AuthAccessReadScope, AuthEnvironmentScope, AuthOrchestrationOperateScope, AuthOrchestrationReadScope, AuthProvidersManageScope, type ManagedPolicySummary, type WorkflowRun, type WorkflowStep, AuthSessionId, AuthSourceControlWriteScope, CommandId, AuthTerminalOperateScope, ORCHESTRATION_PROTOCOL_VERSION, ORCHESTRATION_V2_WS_METHODS, ORCHESTRATION_PROTOCOL_QUERY_PARAM, EnvironmentId, EventId, GitManagerError, VcsProcessSpawnError, MessageId, mcpClientScopes, ProjectId, ThreadId, TurnItemId, ProviderDriverKind, ProviderInstanceId, ProviderThreadId, RunId, WS_METHODS, WsRpcGroup, WsServerRefreshProvidersRpc, WsSubscribeServerConfigRpc, type AuthAccessStreamEvent, type OrchestrationV2AppThread, type OrchestrationV2DomainEvent, type OrchestrationV2StoredEvent, type OrchestrationV2ThreadShell, type PullRequestDetail, type PullRequestSummary, type OrchestrationProjectShell, type ServerConfig, type ServerConfigStreamEvent, type ServerProvider } from "@onicode/contracts";
+import {
+  AuthAccessReadScope,
+  AuthEnvironmentScope,
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  AuthProvidersManageScope,
+  type ManagedPolicySummary,
+  type WorkflowRun,
+  type WorkflowStep,
+  AuthSessionId,
+  AuthSourceControlWriteScope,
+  CommandId,
+  AuthTerminalOperateScope,
+  ORCHESTRATION_PROTOCOL_VERSION,
+  ORCHESTRATION_V2_WS_METHODS,
+  ORCHESTRATION_PROTOCOL_QUERY_PARAM,
+  EnvironmentId,
+  EventId,
+  GitManagerError,
+  VcsProcessSpawnError,
+  MessageId,
+  mcpClientScopes,
+  ProjectId,
+  ThreadId,
+  TurnItemId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ProviderThreadId,
+  RunId,
+  WS_METHODS,
+  WsRpcGroup,
+  WsServerRefreshProvidersRpc,
+  WsSubscribeServerConfigRpc,
+  type AuthAccessStreamEvent,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2StoredEvent,
+  type OrchestrationV2ThreadShell,
+  type PullRequestDetail,
+  type PullRequestSummary,
+  type OrchestrationProjectShell,
+  type ServerConfig,
+  type ServerConfigStreamEvent,
+  type ServerProvider,
+} from "@onicode/contracts";
 import { SOCKET_FRAME_PARTS_QUERY_PARAM } from "@onicode/shared/socketFrameParts";
 import * as Deferred from "effect/Deferred";
 import type { ProviderInstance } from "@onicode/provider-core/server/driver";
@@ -166,16 +210,16 @@ import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ProjectEnrichment from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
-import { layerWsRpc, subscribeOrchestrationV2Shell, subscribeOrchestrationV2Thread, WS_RPC_SERVER_OPTIONS, withLateConfigDiscovery } from "./ws.ts";
+import {
+  layerWsRpc,
+  subscribeOrchestrationV2Shell,
+  subscribeOrchestrationV2Thread,
+  WS_RPC_SERVER_OPTIONS,
+  withLateConfigDiscovery,
+} from "./ws.ts";
 
 const snapshotConfig = (fields: Partial<ServerConfig>) =>
   ({ availableEditors: [], settings: {}, ...fields }) as unknown as ServerConfig;
-
-const settingsUpdated = (settings: object): ServerConfigStreamEvent => ({
-  version: 1,
-  type: "settingsUpdated",
-  payload: { settings: settings as ServerConfig["settings"] },
-});
 
 it.effect(
   "sends an editorsUpdated delta instead of a second snapshot when the client opts in",

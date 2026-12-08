@@ -2,7 +2,24 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type * as EffectAcpSchema from "effect-acp/compat";
 
-import { decideToolCallUpdateEmission, applyAcpAgentTerminalUpdate, acpContentBlockDisplayText, extractMcpToolCallIdentity, isOnicodeRunCodeRequest, mergeToolCallState, parsePermissionRequest, parseSessionModeState, parseSessionUpdateEvent, sessionUpdateCountsAsLoadReplayActivity, syntheticLoadSessionResponseFromInitialize, toolCallProgressLength, withTrackedChangedPaths, withTrackedPermissionToolCall, withUnknownChangedPaths, type AcpToolCallState } from "./runtimeModel.ts";
+import {
+  decideToolCallUpdateEmission,
+  applyAcpAgentTerminalUpdate,
+  acpContentBlockDisplayText,
+  extractMcpToolCallIdentity,
+  isOnicodeRunCodeRequest,
+  mergeToolCallState,
+  parsePermissionRequest,
+  parseSessionModeState,
+  parseSessionUpdateEvent,
+  sessionUpdateCountsAsLoadReplayActivity,
+  syntheticLoadSessionResponseFromInitialize,
+  toolCallProgressLength,
+  withTrackedChangedPaths,
+  withTrackedPermissionToolCall,
+  withUnknownChangedPaths,
+  type AcpToolCallState,
+} from "./runtimeModel.ts";
 import { acpChangedPathsOfToolCall } from "./clientPolicy.ts";
 
 describe("AcpRuntimeModel", () => {
@@ -680,7 +697,6 @@ describe("AcpRuntimeModel", () => {
       const emittedIndices = emissions.flatMap((emitted, index) => (emitted ? [index + 1] : []));
       expect(emittedIndices).toEqual([1, 11]);
     });
-
   });
 
   it("preserves message identity, usage, metadata, and non-text output", () => {
@@ -1610,6 +1626,4 @@ describe("extractMcpToolCallIdentity", () => {
       extractMcpToolCallIdentity(toolCall, { embeddedTerminalCommands: ["bash -lc ls"] }),
     ).toBeUndefined();
   });
-
 });
-

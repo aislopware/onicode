@@ -369,8 +369,6 @@ const SUBSCRIPTION_USAGE = {
 } satisfies MuseSubscriptionUsage;
 const QUOTA_MESSAGE =
   "API error 429: Subscription quota exhausted. Your usage window resets soon. (rate_limit_error)";
-const RELAYED_QUOTA_MESSAGE =
-  "API error 429: All credentials for model muse-wonder-1.0-contributor are cooling down (last error: rate_limit_exceeded: Subscription quota exhausted. Your usage window resets at 2026-10-13T10:45:52Z.) (after 10 provider attempts)";
 
 const approval = (turnId: string) => ({
   approvalId: "approval-1",
@@ -1620,5 +1618,4 @@ describe("MuseAdapterV2", () => {
       ]);
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
-
 });

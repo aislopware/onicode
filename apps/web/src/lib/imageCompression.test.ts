@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { compressImageForStash, compressImageToByteLimit, MAX_COMPRESSIBLE_SOURCE_BYTES, MAX_STASH_IMAGE_DATA_URL_CHARS, prepareImageForAttachment } from "./imageCompression";
+import {
+  compressImageForStash,
+  compressImageToByteLimit,
+  MAX_COMPRESSIBLE_SOURCE_BYTES,
+  MAX_STASH_IMAGE_DATA_URL_CHARS,
+  prepareImageForAttachment,
+} from "./imageCompression";
 
 import type { SnapShotSource } from "@onicode/contracts";
 import { hydrateImagesFromPersisted } from "../composerDraftStore";
@@ -239,7 +245,6 @@ describe("compressImageForStash", () => {
 });
 
 describe("HEIC attachment preparation", () => {
-
   it("converts a HEIC photo with a missing MIME type into a named JPEG", async () => {
     const original = makeHeicFile({
       name: "IMG_1234.HEIC",
@@ -287,7 +292,6 @@ describe("HEIC attachment preparation", () => {
     expect(result.ok).toBe(true);
     expect([...new Set(colorSpaces)]).toEqual([colorSpace]);
   });
-
 });
 
 describe("attachment max edge", () => {
@@ -473,4 +477,3 @@ describe("snapshot coordinates after compression", () => {
     },
   );
 });
-

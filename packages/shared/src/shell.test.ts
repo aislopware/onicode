@@ -17,7 +17,33 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { applyShellEnvironment, pathSetupCommand, CommandAvailability, CommandResolutionCache, makePathDirectoryListings, PathDirectoryListings, type CommandAvailabilityChecker, gitForWindowsBash, isCommandAvailable, listLoginShellCandidates, mergePathEntries, mergePathValues, npmShimExecutable, preferGitForWindowsBinary, readEnvironmentFromLoginShell, readEnvironmentFromWindowsShell, resolveCommandPath, resolveSpawnCommand, resolveWindowsEnvironment, runsGitWithoutConsole, windowsEnvironmentValueCommand, SpawnExecutableResolution, WindowsShellEnvironment, type WindowsShellEnvironmentReader, XcodeGitLocation } from "./shell.ts";
+import {
+  applyShellEnvironment,
+  pathSetupCommand,
+  CommandAvailability,
+  CommandResolutionCache,
+  makePathDirectoryListings,
+  PathDirectoryListings,
+  type CommandAvailabilityChecker,
+  gitForWindowsBash,
+  isCommandAvailable,
+  listLoginShellCandidates,
+  mergePathEntries,
+  mergePathValues,
+  npmShimExecutable,
+  preferGitForWindowsBinary,
+  readEnvironmentFromLoginShell,
+  readEnvironmentFromWindowsShell,
+  resolveCommandPath,
+  resolveSpawnCommand,
+  resolveWindowsEnvironment,
+  runsGitWithoutConsole,
+  windowsEnvironmentValueCommand,
+  SpawnExecutableResolution,
+  WindowsShellEnvironment,
+  type WindowsShellEnvironmentReader,
+  XcodeGitLocation,
+} from "./shell.ts";
 
 const decodeDesktopHostMessage = Schema.decodeUnknownSync(DesktopHostTelemetryMessage);
 const base64 = (value: string) => Buffer.from(value, "utf8").toString("base64");
@@ -81,7 +107,6 @@ describe("readEnvironmentFromLoginShell", () => {
       stdio: ["ignore", "pipe", "ignore"],
     });
   });
-
 });
 
 describe("listLoginShellCandidates", () => {
@@ -105,7 +130,6 @@ describe("mergePathEntries", () => {
 });
 
 describe("windowsEnvironmentValueCommand", () => {
-
   it("reads non-PATH variables from Process, then User, then Machine", () => {
     const command = windowsEnvironmentValueCommand("FNM_DIR");
     const processAt = command.indexOf("[Environment]::GetEnvironmentVariable('FNM_DIR','Process')");
@@ -400,7 +424,6 @@ describe("mergePathValues", () => {
       "C:\\Users\\testuser\\AppData\\Roaming\\npm;C:\\Program Files\\nodejs;C:\\Windows\\System32",
     );
   });
-
 });
 
 effectIt.layer(NodeServices.layer)("resolveCommandPath", (it) => {
@@ -1174,7 +1197,6 @@ describe("preferGitForWindowsBinary", () => {
       ),
     ).toBe("C:\\Program Files\\Git\\clangarm64\\bin\\git.exe");
   });
-
 });
 
 describe("gitForWindowsBash", () => {
@@ -1188,7 +1210,6 @@ describe("gitForWindowsBash", () => {
   ])("finds Git Bash from %s", (git) => {
     expect(gitForWindowsBash(git, isBash)).toBe(bash);
   });
-
 });
 
 // Byte for byte what `npm install -g opencode-ai` writes as `opencode.cmd`.
@@ -1236,7 +1257,6 @@ describe("npmShimExecutable", () => {
       ),
     ).toBeUndefined();
   });
-
 });
 
 effectIt.layer(NodeServices.layer)("resolveSpawnCommand", (it) => {
@@ -1771,5 +1791,4 @@ describe("pathSetupCommand", () => {
   ] as const)("%s with %s on %s", (directory, shell, platform, expected) => {
     expect(pathSetupCommand({ directory, home: "/Users/theo", shell, platform })).toBe(expected);
   });
-
 });

@@ -207,7 +207,6 @@ describe("AntigravityAdapterV2 flavor", () => {
       ),
     );
   });
-
 });
 
 describe("AntigravityAdapterV2 reads outside the thread's folders", () => {
@@ -5507,7 +5506,6 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
     }).pipe(Effect.provide(layerSession)),
   );
-
 });
 
 describe("AntigravityAdapterV2 executed model", () => {

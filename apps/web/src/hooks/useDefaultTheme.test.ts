@@ -29,7 +29,12 @@ import { BUILT_IN_THEME_ID } from "@onicode/shared/themePalettes";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { THEME_APPEARANCE_MODE_STORAGE_KEY } from "../themePalette";
-import { defaultThemeGeneration, defaultThemeSelection, defaultThemeToApply, startDefaultThemeAdoption } from "./useDefaultTheme";
+import {
+  defaultThemeGeneration,
+  defaultThemeSelection,
+  defaultThemeToApply,
+  startDefaultThemeAdoption,
+} from "./useDefaultTheme";
 import { getThemeSnapshot, refreshTheme } from "./useTheme";
 
 const BASE = {
@@ -107,5 +112,4 @@ describe("adopting both defaults together", () => {
   ])("$name", ({ expected, name: _name, ...defaults }) => {
     expect(adopt({ ...defaults, defaultThemeSetAt: "2026-11-13T10:00:00.000Z" })).toEqual(expected);
   });
-
 });

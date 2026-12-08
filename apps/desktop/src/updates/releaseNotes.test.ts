@@ -103,5 +103,4 @@ describe("normalizeDesktopUpdateReleaseNotes", () => {
       undefined,
     ]);
   });
-
 });

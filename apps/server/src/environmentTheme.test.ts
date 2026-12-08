@@ -61,11 +61,6 @@ const silenceNodeWatchesUnder = (root: string, onWatch: (watchedDir: string) => 
 
 const encodeThemeFile = Schema.encodeSync(Schema.fromJsonString(EnvironmentThemeFile));
 /** Writes non-ASCII characters as `\uXXXX` escapes, as encoders such as Python's json.dumps do. */
-const encodeThemeFileEscaped = (theme: EnvironmentThemeFile) =>
-  encodeThemeFile(theme).replace(
-    /[\u0080-\uffff]/g,
-    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
-  );
 
 const NIGHTFALL_THEME: EnvironmentThemeFile = {
   name: "Nightfall",
@@ -539,7 +534,6 @@ describe("environment theme", () => {
         );
       }),
   );
-
 });
 
 it("sends long theme CSS only to clients that decode it", () => {

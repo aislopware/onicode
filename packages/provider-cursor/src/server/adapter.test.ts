@@ -40,7 +40,12 @@ import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import * as ProviderContinuationRequests from "@onicode/provider-core/server/ProviderContinuationRequests";
-import { cursorMcpServers, cursorRuntimeAgentPolicy, makeCursorAgentOptions, makeCursorAdapterV2 } from "./adapter.ts";
+import {
+  cursorMcpServers,
+  cursorRuntimeAgentPolicy,
+  makeCursorAgentOptions,
+  makeCursorAdapterV2,
+} from "./adapter.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import * as CursorSdk from "./CursorSdk.ts";
 import { loadCursorSdk } from "./sdk.ts";
@@ -57,7 +62,7 @@ const cursorBackendUrl = await vi.hoisted(async () => {
   return url;
 });
 
-const { Agent, ConfigurationError } = loadCursorSdk();
+const { Agent } = loadCursorSdk();
 
 describe("CursorAdapterV2", () => {
   it.effect.each([
@@ -3599,7 +3604,6 @@ describe("CursorAdapterV2", () => {
       ),
     ),
   );
-
 });
 
 type CursorTaskUpdate = Extract<

@@ -4,17 +4,16 @@ import remarkParse from "remark-parse";
 
 import { remarkKeepWindowsPaths } from "./markdownWindowsPaths.ts";
 
-it.each([[String.raw`C:\R&D folder\.onicode\shot.png`, String.raw`C:\R&D folder\.onicode\shot.png`]])(
-  "preserves separators and decodes references once in %s",
-  (authored, expected) => {
-    const parser = unified().use(remarkParse).use(remarkKeepWindowsPaths);
-    for (const prefix of ["", "!"]) {
-      expect(parser.parse(`${prefix}[shot](<${authored}>)`)).toMatchObject({
-        children: [{ children: [{ url: expected }] }],
-      });
-    }
-    expect(parser.parse(`[shot]: <${authored}>`)).toMatchObject({
-      children: [{ type: "definition", url: expected }],
+it.each([
+  [String.raw`C:\R&D folder\.onicode\shot.png`, String.raw`C:\R&D folder\.onicode\shot.png`],
+])("preserves separators and decodes references once in %s", (authored, expected) => {
+  const parser = unified().use(remarkParse).use(remarkKeepWindowsPaths);
+  for (const prefix of ["", "!"]) {
+    expect(parser.parse(`${prefix}[shot](<${authored}>)`)).toMatchObject({
+      children: [{ children: [{ url: expected }] }],
     });
-  },
-);
+  }
+  expect(parser.parse(`[shot]: <${authored}>`)).toMatchObject({
+    children: [{ type: "definition", url: expected }],
+  });
+});

@@ -137,4 +137,3 @@ it("moves a model shown in place past its visible neighbour", async () => {
     "model-e",
   ]);
 });
-

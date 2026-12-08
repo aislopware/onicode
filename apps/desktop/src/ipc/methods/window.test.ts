@@ -26,7 +26,14 @@ import * as DesktopAppSettings from "../../settings/DesktopAppSettings.ts";
 import * as DesktopWslEnvironment from "../../wsl/DesktopWslEnvironment.ts";
 import * as ElectronDialog from "../../electron/ElectronDialog.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
-import { getLocalEnvironmentBootstraps, pickFolder, probeRemoteEditors, readMedia, syncHtmlFullscreen, toLocalBackendPath } from "./window.ts";
+import {
+  getLocalEnvironmentBootstraps,
+  pickFolder,
+  probeRemoteEditors,
+  readMedia,
+  syncHtmlFullscreen,
+  toLocalBackendPath,
+} from "./window.ts";
 
 const readyWslConfig: DesktopBackendManager.DesktopBackendStartConfig = {
   executablePath: "wsl.exe",
@@ -142,7 +149,6 @@ describe("getLocalEnvironmentBootstraps", () => {
       ),
     ),
   );
-
 });
 
 describe("pickFolder", () => {
@@ -355,7 +361,6 @@ describe("syncHtmlFullscreen", () => {
       assert.strictEqual(setFullScreen.mock.calls.length, 0);
     }).pipe(Effect.provide(layer));
   });
-
 });
 
 it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
@@ -388,4 +393,3 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       assert.include(editors, "webstorm");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
-

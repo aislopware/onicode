@@ -1,6 +1,4 @@
 // @effect-diagnostics nodeBuiltinImport:off -- The integration fixture binds the same platform socket or named pipe as the CLI.
-import * as NodeChildProcess from "node:child_process";
-import * as NodeEvents from "node:events";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
@@ -16,30 +14,10 @@ import * as NetService from "@onicode/shared/Net";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Schema from "effect/Schema";
 import { Command } from "effect/cli";
 import { describe, expect } from "vite-plus/test";
 
 import { cli } from "../binCli.ts";
-import { PersistedServerRuntimeState } from "../serverRuntimeState.ts";
-
-const liveProcess = Effect.acquireRelease(
-  Effect.promise(async () => {
-    const child = NodeChildProcess.spawn(process.execPath, ["-e", "process.stdin.resume()"], {
-      stdio: ["pipe", "ignore", "ignore"],
-    });
-    await NodeEvents.EventEmitter.once(child, "spawn");
-    return child;
-  }),
-  (child) =>
-    Effect.promise(async () => {
-      const exited = NodeEvents.EventEmitter.once(child, "exit");
-      child.kill();
-      await exited;
-    }),
-);
-
-const encodeRuntimeState = Schema.encodeEffect(Schema.fromJsonString(PersistedServerRuntimeState));
 
 // Node reads this variable itself, so the test must set the real process environment.
 const setProcessEnv = (name: string, value: string) => {
@@ -179,7 +157,6 @@ describe("onicode server command safety", () => {
       }),
     ),
   );
-
 });
 
 describe("onicode app", () => {
@@ -266,5 +243,4 @@ describe("onicode app", () => {
       }).pipe(Effect.provideService(HostProcess.HomeDirectory, root), Effect.scoped),
     ),
   );
-
 });

@@ -175,7 +175,6 @@ describe("resolveBoundEndpoints", () => {
       ).toEqual([{ kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3773/" }]);
     }
   });
-
 });
 
 const TAILSCALE_STATUS_JSON = JSON.stringify({

@@ -1,7 +1,22 @@
 /// <reference types="node" />
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
-import { DEFAULT_MAX_TERMINAL_BUFFER_BYTES, EnvironmentId, type IssueListInput, type IssueListResult, ORCHESTRATION_V2_WS_METHODS, type OrchestrationV2ArchivedShellSnapshot, ThreadId, type ReviewDiffPreviewInput, type PreviewEvent, type TerminalAttachInput, type TerminalAttachStreamEvent, type TerminalMetadataStreamEvent, type TerminalSummary, WS_METHODS } from "@onicode/contracts";
+import {
+  DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
+  EnvironmentId,
+  type IssueListInput,
+  type IssueListResult,
+  ORCHESTRATION_V2_WS_METHODS,
+  type OrchestrationV2ArchivedShellSnapshot,
+  ThreadId,
+  type ReviewDiffPreviewInput,
+  type PreviewEvent,
+  type TerminalAttachInput,
+  type TerminalAttachStreamEvent,
+  type TerminalMetadataStreamEvent,
+  type TerminalSummary,
+  WS_METHODS,
+} from "@onicode/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -12,7 +27,6 @@ import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
-import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import type { HttpClient } from "effect/http";
@@ -38,7 +52,14 @@ import type { QueryPersistence } from "./queryPersistence.ts";
 import type { EnvironmentShellState } from "./shell.ts";
 import { v2Now, v2Project, v2ThreadId, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { createTerminalEnvironmentAtoms } from "./terminal.ts";
-import { createAtomCommandScheduler, createEnvironmentQueryAtomFamily, selectEnvironmentQueryData, createEnvironmentSubscriptionAtomFamily, createRuntimeCommand, type QueryAnswerHandler } from "./runtime.ts";
+import {
+  createAtomCommandScheduler,
+  createEnvironmentQueryAtomFamily,
+  selectEnvironmentQueryData,
+  createEnvironmentSubscriptionAtomFamily,
+  createRuntimeCommand,
+  type QueryAnswerHandler,
+} from "./runtime.ts";
 
 const QUERY_ENVIRONMENT = new PrimaryConnectionTarget({
   environmentId: EnvironmentId.make("query-environment"),
@@ -47,13 +68,7 @@ const QUERY_ENVIRONMENT = new PrimaryConnectionTarget({
   wsBaseUrl: "wss://query.example.test",
 });
 
-const decodeNumber = Schema.decodeUnknownEffect(Schema.Number);
-
 const QUERY_RPC_SESSION = {} as RpcSession.RpcSession;
-
-class TestQueryError extends Schema.TaggedError<TestQueryError>()("TestQueryError", {
-  message: Schema.String,
-}) {}
 
 const OFFLINE_QUERY_FAILURE = new ConnectionTransientError({
   reason: "transport",
@@ -1266,7 +1281,6 @@ describe("runtime command runner", () => {
 });
 
 describe("persisted environment queries", () => {
-
   it.effect(
     "restores cached data in a new registry while offline, then refreshes on reconnect",
     () =>
@@ -1299,5 +1313,4 @@ describe("persisted environment queries", () => {
         expect(yield* Queue.take(saves)).toBe("updated");
       }),
   );
-
 });

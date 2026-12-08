@@ -1,10 +1,27 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { Atom } from "effect/reactivity";
 import { formatComposerContextReference } from "@onicode/shared/composerContextReferences";
-import { ChatAttachmentId, ComposerContextId, MessageId, RunId, type ChatAttachment, type ComposerContextRecord, type OrchestrationMessageContext } from "@onicode/contracts";
+import {
+  ChatAttachmentId,
+  ComposerContextId,
+  MessageId,
+  RunId,
+  type ChatAttachment,
+  type ComposerContextRecord,
+  type OrchestrationMessageContext,
+} from "@onicode/contracts";
 
 import { appAtomRegistry } from "./atom-registry";
-import { beginQueuedRunEdit, composerDraftKeyForThread, endQueuedRunEdit, getQueuedRunEdit, queuedEditDraftKey, removeQueuedRunEditAttachment, resolveQueuedEditPayload, type QueuedRunEdit } from "./queued-run-edit";
+import {
+  beginQueuedRunEdit,
+  composerDraftKeyForThread,
+  endQueuedRunEdit,
+  getQueuedRunEdit,
+  queuedEditDraftKey,
+  removeQueuedRunEditAttachment,
+  resolveQueuedEditPayload,
+  type QueuedRunEdit,
+} from "./queued-run-edit";
 import { threadComposerErrorsAtom } from "./thread-composer-error";
 import {
   flushComposerDrafts,
@@ -128,11 +145,9 @@ describe("resolveQueuedEditPayload", () => {
     expect(payload.attachments.map((attachment) => attachment.id)).toEqual(["kept"]);
     expect(payload.context?.records).toEqual([expect.objectContaining({ attachmentId: "kept" })]);
   });
-
 });
 
 describe("beginQueuedRunEdit", () => {
-
   it("silently drops an untouched edit when its run starts", () => {
     const threadKey = "env-exit:thread-untouched";
     const runId = RunId.make("run-1");
@@ -234,7 +249,6 @@ describe("beginQueuedRunEdit", () => {
     expect(records?.map((record) => record.contextId)).toEqual([annotationId]);
     expect(records?.[0]).not.toHaveProperty("screenshotContextId");
   });
-
 });
 
 describe("composerDraftKeyForThread", () => {
@@ -253,4 +267,3 @@ describe("composerDraftKeyForThread", () => {
     expect(composerDraftKeyForThread(threadKey)).toBe(threadKey);
   });
 });
-

@@ -1,7 +1,11 @@
 import { act, useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
-import { AuthFilesystemReadScope, EnvironmentId, SOURCE_CONTROL_MEDIA_ASSET } from "@onicode/contracts";
+import {
+  AuthFilesystemReadScope,
+  EnvironmentId,
+  SOURCE_CONTROL_MEDIA_ASSET,
+} from "@onicode/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { requireNativeModule } from "expo";
 import type {
@@ -330,10 +334,6 @@ it("closes the preview when the selected image cannot be resolved", async () => 
   expect(harness.alert).toHaveBeenCalledOnce();
 });
 
-const previewSvgXml =
-  '<svg xmlns="http://www.w3.org/2000/svg" width="100%"><title>café ☕</title></svg>';
-const previewSvgBase64 = Buffer.from(previewSvgXml).toString("base64");
-
 it.each([
   // Still on screen: a source the caller rebuilt is the presentation that is open.
   ["image", false, "rebuilt", 1],
@@ -372,4 +372,3 @@ it.each([
     expect(harness.refreshAssetUrl).toHaveBeenCalledTimes(starts);
   },
 );
-

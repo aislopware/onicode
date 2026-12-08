@@ -4,7 +4,7 @@ import type { TaskListPlan } from "@onicode/client-runtime/state/task-list";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
-import { selectThreadPanelOpen, useRightPanelStore } from "../../rightPanelStore";
+import { useRightPanelStore } from "../../rightPanelStore";
 import { PopoverCreateHandle } from "../ui/popover";
 import { ChatCanvasContext } from "./ChatCanvasContext";
 import { resolveChatCanvasLayout } from "./chatCanvasLayout";
@@ -16,10 +16,6 @@ vi.mock(import("~/state/query"), async (original) => ({
   useEnvironmentQuery: () => ({ data: null, error: null }) as never,
 }));
 
-const threadA: ScopedThreadRef = {
-  environmentId: EnvironmentId.make("environment"),
-  threadId: ThreadId.make("thread-a"),
-};
 const threadB: ScopedThreadRef = {
   environmentId: EnvironmentId.make("environment"),
   threadId: ThreadId.make("thread-b"),
@@ -37,13 +33,6 @@ function setup() {
     [Symbol.dispose]: () => anchor.remove(),
   };
 }
-
-const popoverOpen = (threadRef: ScopedThreadRef) =>
-  selectThreadPanelOpen(
-    useRightPanelStore.getState().threadPanelVisibilityByThreadKey,
-    threadRef,
-    "popover",
-  );
 
 function Card({
   threadRef,
@@ -191,4 +180,3 @@ it("counts the task shown collapsed toward density while the list is expanded", 
     .element(page.getByRole("region", { name: "Thread details" }))
     .toHaveAttribute("data-density", "compact");
 });
-

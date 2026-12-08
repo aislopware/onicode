@@ -1,9 +1,27 @@
-
 import { SourceControlProviderKind } from "@onicode/contracts";
 import * as Stream from "effect/Stream";
-import { EventId, MessageId, ProjectId, ProviderInstanceId, PullRequestOperationError, RunId, ThreadId, TurnItemId, type OrchestrationV2Command as OrchestrationCommand, type OrchestrationV2InternalCommand, type OrchestrationV2DomainEvent, type OrchestrationV2Run, type OrchestrationProjectShell, type PullRequestRef, type PullRequestStack, type PullRequestSummary, type ThreadPullRequestKey, type ThreadPullRequestLink, type ThreadPullRequestSnapshot } from "@onicode/contracts";
+import {
+  EventId,
+  MessageId,
+  ProjectId,
+  ProviderInstanceId,
+  PullRequestOperationError,
+  RunId,
+  ThreadId,
+  TurnItemId,
+  type OrchestrationV2Command as OrchestrationCommand,
+  type OrchestrationV2InternalCommand,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
+  type OrchestrationProjectShell,
+  type PullRequestRef,
+  type PullRequestStack,
+  type PullRequestSummary,
+  type ThreadPullRequestKey,
+  type ThreadPullRequestLink,
+  type ThreadPullRequestSnapshot,
+} from "@onicode/contracts";
 import { assert, describe, it } from "@effect/vitest";
-import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -408,88 +426,10 @@ function applySync(
   };
 }
 
-const stackLayer = (number: number) => ({
-  number,
-  headBranch: `layer-${number}`,
-  state: "open" as const,
-});
-
 /**
  * Stack 80 starts as #18 and #20; `grow` pushes #83 on top. `cachedRead` behaves like
  * `PullRequestReadCache`: a read is kept for 60 s and invalidating the reference drops it.
  */
-function makeGrowingStack() {
-  let layers = [stackLayer(18), stackLayer(20)];
-  const entries = new Map<number, { readonly layers: typeof layers; expiresAt: number }>();
-  const invalidated: Array<number> = [];
-  const stackOf = (stackLayers: typeof layers): PullRequestStack => ({
-    id: "stack-80",
-    number: 80,
-    url: "https://github.com/owner/repository/stack/80",
-    base: "main",
-    layers: stackLayers,
-  });
-  return {
-    invalidated,
-    grow: () => {
-      layers = [...layers, stackLayer(83)];
-    },
-    read: () => Effect.sync(() => stackOf(layers)),
-    invalidate: (({ reference }) =>
-      Effect.sync(() => {
-        invalidated.push(reference?.number ?? -1);
-        entries.delete(reference?.number ?? -1);
-      })) satisfies PullRequestService.PullRequestService["Service"]["invalidate"],
-    cachedRead: (input: PullRequestRef) =>
-      Clock.currentTimeMillis.pipe(
-        Effect.map((now) => {
-          let entry = entries.get(input.number);
-          if (entry === undefined || entry.expiresAt <= now) {
-            entry = { layers, expiresAt: now + 60_000 };
-            entries.set(input.number, entry);
-          }
-          return stackOf(entry.layers);
-        }),
-      ),
-  };
-}
-
-const applyRecordedSyncs = (fixture: Harness) =>
-  Ref.get(fixture.syncCommands).pipe(
-    Effect.flatMap((commands) =>
-      Ref.update(fixture.snapshots, (snapshot) => applySync(snapshot, commands)),
-    ),
-  );
-
-const linkPullRequest83 = (fixture: Harness) =>
-  Ref.update(fixture.snapshots, (snapshot) => ({
-    ...snapshot,
-    threads: snapshot.threads.map((thread) => ({
-      ...thread,
-      pullRequests: [...thread.pullRequests, makeLink(83)],
-    })),
-  }));
-
-const storedStackLayers = (fixture: Harness) =>
-  Ref.get(fixture.snapshots).pipe(
-    Effect.map((snapshot) =>
-      snapshot.threads[0]!.pullRequests.map((link) => [
-        link.number,
-        link.stack?.layers.map((layer) => layer.number),
-      ]),
-    ),
-  );
-
-const requestAndApply = Effect.fn("requestPullRequestSyncHarness")(function* (
-  fixture: Harness,
-  reactor: PullRequestSyncReactor.PullRequestSyncReactor["Service"],
-  number: number,
-) {
-  yield* reactor.requestSync({ host: "github.com", repository: "owner/repository", number });
-  yield* Queue.take(fixture.snapshotReads);
-  yield* reactor.drain;
-  yield* applyRecordedSyncs(fixture);
-});
 
 /** A thread with an open pull request whose merge command marks the end of earlier events. */
 const MERGING_THREAD = ThreadId.make("merging");
@@ -515,7 +455,6 @@ const mergingSnapshot = () =>
   makeSnapshot([makeThread(MERGING_THREAD, { pullRequests: [makeLink(7, { state: "open" })] })]);
 
 describe("PullRequestSyncReactor", () => {
-
   it.effect("snapshots an unsynced link once and writes it to the thread", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse(NOW));

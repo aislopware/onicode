@@ -17,7 +17,6 @@ import { SECRET_REDACTED } from "../settingsSecrets.ts";
 import * as TextGenerators from "./TextGenerators.ts";
 
 const ID = ProviderInstanceId.make("router");
-const decodeTextGeneratorConfig = Schema.decodeUnknownEffect(TextGeneratorConfig);
 
 const layer = (generator: Partial<TextGeneratorConfig>, policy?: ManagedPolicySummary) =>
   Layer.effect(TextGenerators.TextGenerators, TextGenerators.make).pipe(
@@ -191,4 +190,3 @@ it.effect("checks unsaved settings, keeping the saved key behind a redaction mar
     expect(seen).toHaveLength(requestsBefore);
   }),
 );
-

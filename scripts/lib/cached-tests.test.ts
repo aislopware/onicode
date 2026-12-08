@@ -9,7 +9,6 @@ import * as NodeURL from "node:url";
 import { cachedTestTasks, readRunSummary, weightPriorityPrefix } from "./cached-tests.ts";
 
 describe("cachedTestTasks", () => {
-
   it("prefixes heavier tests in descending lexical order while keeping cache keys stable", () => {
     expect(weightPriorityPrefix(0.4)).toBe("");
     expect(weightPriorityPrefix(5)).toBe("p1-");

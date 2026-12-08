@@ -3,12 +3,16 @@ import { scopeThreadRef } from "@onicode/client-runtime/environment";
 import { describe, expect, it } from "vite-plus/test";
 import type { ComposerThreadDraftState } from "../../composerDraftStore";
 import { threadContextRecord } from "@onicode/shared/composerContextReferences";
-import { composerDraftContentChanged, composerDraftHoldsOnlyText, composerHoldsNoAttachedContext, composerPanelCommand, multipleModelSendBlock } from "./composerSend.logic";
+import {
+  composerDraftContentChanged,
+  composerDraftHoldsOnlyText,
+  composerHoldsNoAttachedContext,
+  composerPanelCommand,
+  multipleModelSendBlock,
+} from "./composerSend.logic";
 
 const local = EnvironmentId.make("local");
-const remote = EnvironmentId.make("remote");
 const localThread = threadContextRecord(scopeThreadRef(local, ThreadId.make("a")), "Local");
-const remoteThread = threadContextRecord(scopeThreadRef(remote, ThreadId.make("b")), "Remote");
 
 it("detects draft edits during upload preparation without treating upload metadata as an edit", () => {
   const image = {
@@ -157,4 +161,3 @@ describe("composerPanelCommand", () => {
     ).toBeNull();
   });
 });
-

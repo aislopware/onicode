@@ -112,7 +112,6 @@ describe("new thread commands", () => {
 });
 
 describe("preview commands", () => {
-
   it("zooms the preview from a custom chord without browser focus, leaving app zoom alone", () => {
     const draftId = DraftId.make("draft-1");
     useComposerDraftStore
@@ -153,5 +152,4 @@ describe("preview commands", () => {
     zoomIn(press({ key: ")", code: "Digit0", metaKey: mac, ctrlKey: !mac, shiftKey: true }));
     expect(dispatch).toHaveBeenCalledTimes(2);
   });
-
 });

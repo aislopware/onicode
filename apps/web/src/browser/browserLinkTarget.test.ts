@@ -10,8 +10,6 @@ vi.mock("~/hooks/useSettings", () => ({
   getClientSettings: () => settings,
 }));
 
-const click = { metaKey: false, ctrlKey: false };
-
 describe("canonicalLinkUrl", () => {
   it("spells a loose web link the way the system browser reads it", () => {
     // The preview's own normalizer would read `http:/localhost:5173` as a host named `http`.
@@ -21,4 +19,3 @@ describe("canonicalLinkUrl", () => {
     expect(canonicalLinkUrl("magnet:?xt=urn:btih:abc")).toBe("magnet:?xt=urn:btih:abc");
   });
 });
-

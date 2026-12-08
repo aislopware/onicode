@@ -47,10 +47,6 @@ describe("Codex orchestration context", () => {
   });
 });
 
-function runtimeInstructions(runtime: Parameters<typeof buildCodexAdditionalContext>[0]) {
-  return buildCodexAdditionalContext(runtime).oni_code_runtime!.value;
-}
-
 describe("codexContextParts", () => {
   it("keeps a note that fits whole and cuts a long one into ordered parts under the cap", () => {
     NodeAssert.deepEqual(codexContextParts("memo", "short"), [["memo", "short"]]);

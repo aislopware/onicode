@@ -8,7 +8,20 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import { serializeAssistantCitation } from "./assistantCitations.ts";
-import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT, collectComposerContextReferences, formatComposerContextHref, isImageReferencesOnly, parseComposerContextHref, projectComposerContextForProvider, restoreAttachmentOnlyBootstrapPrompt, stripAttachmentOnlyBootstrapPrompt, threadContextRecord, threadContextsOutsideEnvironment, threadLinkContextReferences, toComposerContextId } from "./composerContextReferences.ts";
+import {
+  ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+  collectComposerContextReferences,
+  formatComposerContextHref,
+  isImageReferencesOnly,
+  parseComposerContextHref,
+  projectComposerContextForProvider,
+  restoreAttachmentOnlyBootstrapPrompt,
+  stripAttachmentOnlyBootstrapPrompt,
+  threadContextRecord,
+  threadContextsOutsideEnvironment,
+  threadLinkContextReferences,
+  toComposerContextId,
+} from "./composerContextReferences.ts";
 
 const ctx = (value: string) => value as ComposerContextId;
 
@@ -18,11 +31,9 @@ describe("href codec", () => {
     expect(href).toBe("oni-context://v1/review-comment/ctx_1");
     expect(parseComposerContextHref(href)).toEqual({ kind: "review-comment", contextId: "ctx_1" });
   });
-
 });
 
 describe("labels and reference links", () => {
-
   it("collects occurrences in document order with offsets, sharing a payload", () => {
     const text =
       // A `!` before a reference other than an image is the text's own.
@@ -366,7 +377,6 @@ describe("provider projection", () => {
       threeSpaceCloser,
     );
   });
-
 });
 
 describe("threadContextsOutsideEnvironment", () => {
@@ -526,5 +536,4 @@ describe("threadLinkContextReferences", () => {
       threadContextRecord(thread("env-2", "onicode"), "Written"),
     ]);
   });
-
 });

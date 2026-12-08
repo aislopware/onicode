@@ -3,7 +3,16 @@ import type {
   DeleteProjectInput,
   UpdateProjectInput,
 } from "@onicode/client-runtime/state/projects";
-import { AuthOrchestrationOperateScope, AuthSettingsWriteScope, DEFAULT_SERVER_SETTINGS, EnvironmentId, ProjectId, ProviderInstanceId, type AuthEnvironmentScope, type AuthSessionState } from "@onicode/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  AuthSettingsWriteScope,
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  type AuthEnvironmentScope,
+  type AuthSessionState,
+} from "@onicode/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@onicode/contracts/settings";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@onicode/shared/keybindings";
 import {
@@ -517,10 +526,6 @@ describe("project settings permissions", () => {
 });
 
 describe("project settings scope", () => {
-  const environmentMenu = () => page.getByRole("button", { name: /^Environment scope:/ });
-  const primaryOption = () => page.getByRole("menuitemradio", { name: /^primary/ });
-  const remoteOption = () => page.getByRole("menuitemradio", { name: /^remote/ });
-
   it("lists only the selected environment's projects and keeps it when one is opened", async () => {
     setup();
     const [primaryProject, remoteProject] = state.projects;
@@ -577,6 +582,4 @@ describe("project settings scope", () => {
       expect(screen.router.state.location.search).toEqual({ project: key, machine: primaryId }),
     );
   });
-
 });
-

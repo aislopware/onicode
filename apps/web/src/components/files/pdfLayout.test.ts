@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
-import { currentPdfPage, pdfFindIncludes, pdfFindMatchRuns, pdfPageOffsets, pdfPageScrollTop, visiblePdfPages } from "./pdfLayout";
+import {
+  currentPdfPage,
+  pdfFindIncludes,
+  pdfFindMatchRuns,
+  pdfPageOffsets,
+  pdfPageScrollTop,
+  visiblePdfPages,
+} from "./pdfLayout";
 
 describe("mixed-height page layout", () => {
   // A short banner page, a letter page, then a page half as tall as it is wide.
@@ -27,7 +34,6 @@ describe("mixed-height page layout", () => {
     expect(indexes(700, 100)).toEqual([1, 2]);
     expect(visiblePdfPages(ratios, offsets, 0, 100)[0]).toEqual({ index: 0, ratio: ratios[0] });
   });
-
 });
 
 describe("pdfFindMatchRuns", () => {
@@ -49,5 +55,4 @@ describe("pdfFindMatchRuns", () => {
     expect(pdfFindIncludes("ΟΣ", "οσ")).toBe(true);
     expect(pdfFindMatchRuns(["Ο", "Σ"], "ΟΣ")).toEqual([true, true]);
   });
-
 });

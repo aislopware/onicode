@@ -19,7 +19,26 @@ import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import * as Cause from "effect/Cause";
 import { applyOrchestrationV2ProjectionEvent } from "./orchestrationV2Projection.ts";
 import { v2Now, v2Projection, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
-import { createQuestionHistoryProjector, createChildThreadApprovalsAtom, type PendingThreadRequests, derivePendingThreadRequests, approvalTextParts, declinePendingApprovals, sendApprovalFeedback, approvalDecisionBlocked, codeModeCardNotes, codeModeScriptPreview, makeThreadRequestsResolvedAnnouncer, onThreadRequestsResolved, pruneResolvedUserInputDrafts, seedUserInputDraftAnswers, userInputDraftKey, type ApprovalResponder, type ThreadRequestsResolved, type ThreadPendingApproval } from "./threadRequests.ts";
+import {
+  createQuestionHistoryProjector,
+  createChildThreadApprovalsAtom,
+  type PendingThreadRequests,
+  derivePendingThreadRequests,
+  approvalTextParts,
+  declinePendingApprovals,
+  sendApprovalFeedback,
+  approvalDecisionBlocked,
+  codeModeCardNotes,
+  codeModeScriptPreview,
+  makeThreadRequestsResolvedAnnouncer,
+  onThreadRequestsResolved,
+  pruneResolvedUserInputDrafts,
+  seedUserInputDraftAnswers,
+  userInputDraftKey,
+  type ApprovalResponder,
+  type ThreadRequestsResolved,
+  type ThreadPendingApproval,
+} from "./threadRequests.ts";
 
 const requestId = RuntimeRequestId.make("async-question");
 const nodeId = NodeId.make("async-question-node");
@@ -98,7 +117,6 @@ describe("declining approvals before sending", () => {
     );
     expect(respond.mock.calls).toEqual([[approval.requestId, "decline", "Safer please."]]);
   });
-
 });
 
 describe("approving a card that needs providers:manage", () => {
@@ -221,7 +239,6 @@ describe("a push hooks approval", () => {
     });
     expect(codeModeScriptPreview(lines.join("\n"), true).hiddenLines).toBe(0);
   });
-
 });
 
 describe("pruning resolved user input drafts", () => {
@@ -243,7 +260,6 @@ describe("pruning resolved user input drafts", () => {
       [otherEnvironment]: 4,
     });
   });
-
 });
 
 describe("announcing resolved thread requests", () => {
@@ -325,7 +341,6 @@ describe("initial user input drafts", () => {
       customAnswer: "  Proposed commit\n\n",
     });
   });
-
 });
 const projection: OrchestrationV2ThreadProjection = {
   ...v2Projection,
@@ -399,7 +414,6 @@ describe("pending v2 questions", () => {
       },
     ]);
   });
-
 });
 
 type QuestionItem = Extract<
@@ -673,4 +687,3 @@ it("shows the beginning and the end of approval text that passes its limit", () 
     expect(`${read(parts)}|${read(tail)}`).not.toMatch(/\p{Cs}/u);
   }
 });
-

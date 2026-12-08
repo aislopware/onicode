@@ -3,7 +3,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import {
-  OrchestratorMcpRequestSecretInput,
   ProjectId,
   type OrchestrationV2ServerCommand,
   SecretProviderId,
@@ -33,8 +32,6 @@ import * as SecretRequests from "./SecretRequests.ts";
 const threadId = ThreadId.make("thread-orchestrator");
 const turnItemId = TurnItemId.make("turn-item:secret-request:1");
 const projectId = ProjectId.make("project-1");
-const decodeSecretInput = Schema.decodeUnknownEffect(OrchestratorMcpRequestSecretInput);
-const decodeSecretInputExit = Schema.decodeUnknownExit(OrchestratorMcpRequestSecretInput);
 
 const FAKE_KIND = SecretProviderKind.make("fake");
 const vault = SecretProviderId.make("vault");
@@ -775,4 +772,3 @@ it.effect("a pasted secret goes straight to an owner-only file, with no card", (
     assert.isFalse(yield* fs.exists(file));
   }).pipe(Effect.provide(NodeServices.layer)),
 );
-

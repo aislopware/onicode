@@ -10,7 +10,17 @@ import {
   type ServerSettings,
 } from "@onicode/contracts";
 
-import { buildModelOptions, describeUnavailableModelSelection, groupByProvider, noModelReason, isModelSelectionUnavailable, resolveDefaultableModelSelection, resolveNewTaskModelSelection, resolveSelectableModelSelection, type ModelOption } from "./modelOptions";
+import {
+  buildModelOptions,
+  describeUnavailableModelSelection,
+  groupByProvider,
+  noModelReason,
+  isModelSelectionUnavailable,
+  resolveDefaultableModelSelection,
+  resolveNewTaskModelSelection,
+  resolveSelectableModelSelection,
+  type ModelOption,
+} from "./modelOptions";
 
 describe("mobile model options", () => {
   it("reuses options for the same config and rebuilds them for a pushed one", () => {
@@ -380,7 +390,6 @@ describe("mobile model options", () => {
       expect(noModelReason(configWith(settings), projectId)).toBe("project");
       expect(noModelReason(configWith(settings), null)).toBe(null);
     });
-
   });
 });
 

@@ -1,31 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off - A separate Node process stands in for another server.
-import * as NodeChildProcess from "node:child_process";
-import * as NodeModule from "node:module";
-import * as NodeUtil from "node:util";
 import { assert, it } from "@effect/vitest";
-import * as Effect from "effect/Effect";
 import { machineLockFile } from "./providerMaintenanceCommandCoordinator.ts";
-
-const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
-const lockModule = NodeModule.createRequire(import.meta.url).resolve("proper-lockfile");
-const probe = (file: string) =>
-  Effect.promise(async () => {
-    const { stdout } = await execFile(process.execPath, [
-      "-e",
-      `
-    const { lock } = require(process.argv[1]);
-    lock(process.argv[2], { realpath: false }).then(async release => {
-      await release(); process.stdout.write('acquired');
-    }, error => {
-      if (error.code === 'ELOCKED') process.stdout.write('blocked');
-      else { console.error(error); process.exitCode = 1; }
-    });
-  `,
-      lockModule,
-      file,
-    ]);
-    return stdout;
-  });
 
 it("servers started with different temp directories share one update lock", () => {
   const previous = process.env.TMPDIR;

@@ -11,7 +11,6 @@ const project = (title: string, projectIcon?: ProjectIconOverride) => ({
 
 describe("resolveProjectChipIcon", () => {
   const favicon = () => "https://env.example/favicon.png";
-  const noFavicon = () => null;
 
   it("prefers a custom icon over the favicon", () => {
     expect(
@@ -32,6 +31,4 @@ describe("resolveProjectChipIcon", () => {
       ),
     ).toEqual({ kind: "monogram", text: "LP", color: "emerald" });
   });
-
 });
-

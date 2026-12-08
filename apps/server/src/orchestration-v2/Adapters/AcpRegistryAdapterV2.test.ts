@@ -57,7 +57,10 @@ import {
 } from "./AcpAdapterV2.testkit.ts";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import { AcpRegistryAdapterV2Driver } from "@onicode/provider-acp-registry/server";
-import { ACP_REGISTRY_PROVIDER, makeAcpRegistryAdapterV2 } from "@onicode/provider-acp-registry/testing";
+import {
+  ACP_REGISTRY_PROVIDER,
+  makeAcpRegistryAdapterV2,
+} from "@onicode/provider-acp-registry/testing";
 
 const decodeAcpRegistryAdapterSettings = Schema.decodeUnknownEffect(
   AcpRegistryAdapterV2Driver.configSchema,
@@ -1247,43 +1250,6 @@ describe("AcpRegistryAdapterV2", () => {
         );
       }).pipe(Effect.provide(layerTest)),
     );
-    const modelOptions = [
-      { id: "fast", name: "Fast", category: "model", type: "boolean", currentValue: false },
-      {
-        id: " ",
-        name: "Unnamed",
-        category: "model",
-        type: "select",
-        currentValue: "unaddressable",
-        options: [{ value: "unaddressable", name: "Unaddressable" }],
-      },
-      {
-        id: "provider",
-        name: "Provider",
-        category: "model",
-        type: "select",
-        currentValue: "gateway",
-        options: [
-          {
-            group: "hosted",
-            name: "Hosted",
-            options: [
-              { value: "gateway", name: "Gateway" },
-              { value: "codex", name: "Codex" },
-            ],
-          },
-        ],
-      },
-      {
-        id: "model",
-        name: "Model",
-        category: "model",
-        type: "select",
-        currentValue: "later-model",
-        options: [{ value: "later-model", name: "Later model" }],
-      },
-    ] as const;
-
   });
 
   // regression: #21618 Claude Agent needs ACP v2 for native background lifecycle

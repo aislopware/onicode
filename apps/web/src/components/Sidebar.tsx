@@ -1748,11 +1748,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Snapshot navigation before partition mutation; background parks use a null plan.
   // Stable across thread switches: row callbacks call it, and it reads the open row's anchor.
   const planForwardNavigation = useStableCallback(
-    (
-      threadKey: string,
-      coParkingKeys?: ReadonlySet<string>,
-      wrap = true,
-    ): (() => void) | null => {
+    (threadKey: string, coParkingKeys?: ReadonlySet<string>, wrap = true): (() => void) | null => {
       if (readRouteThreadKey(router) !== threadKey) return null;
       const shell = threadByKeyRef.current.get(threadKey);
       const orderedKeys = orderedThreadKeysRef.current;

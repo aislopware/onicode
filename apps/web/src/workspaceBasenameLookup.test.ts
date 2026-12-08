@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { agentWorkingDirectories, findAgentDirectoryMatch, pickProjectLinkMatch, pickWorkspaceBasenameMatch, pickWorkspaceLinkMatch } from "@onicode/client-runtime/workspace-basename-lookup";
+import {
+  agentWorkingDirectories,
+  findAgentDirectoryMatch,
+  pickProjectLinkMatch,
+  pickWorkspaceBasenameMatch,
+  pickWorkspaceLinkMatch,
+} from "@onicode/client-runtime/workspace-basename-lookup";
 
 describe("pickWorkspaceBasenameMatch", () => {
   const entries = [
@@ -15,7 +21,6 @@ describe("pickWorkspaceBasenameMatch", () => {
   });
 
   // regression: #6297 a bare filename resolves to a file, never a same-named directory
-
 });
 
 describe("chat file links an agent shortened", () => {
@@ -124,7 +129,6 @@ describe("agentWorkingDirectories", () => {
       "/work/repo-b",
     ]);
   });
-
 });
 
 // regression: #35337 a bare file name the agent cited from a subfolder of an unregistered checkout
@@ -148,5 +152,4 @@ describe("findAgentDirectoryMatch", () => {
       ),
     ).toBe("/work/repo-b/server/config.test.yaml");
   });
-
 });

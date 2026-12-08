@@ -2,13 +2,27 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildReviewSubmission, referenceSearchQuery, toRepositoryReferences, toPullRequestWatchFingerprint, decodePullRequestFilesJson, decodePullRequestStacksJson, LenientPullRequestList, reviewThreadConversation, toLabelCandidates, toPullRequestActivityPage, toPullRequestCore, toPullRequestFilesViewedPage, toPullRequestRows, toReviewerCandidates, toReviewThreadCommentsPage, toReviewThreadPage, toViewerPermissions } from "./gitHubPullRequestJson.ts";
+import {
+  buildReviewSubmission,
+  referenceSearchQuery,
+  toRepositoryReferences,
+  toPullRequestWatchFingerprint,
+  decodePullRequestFilesJson,
+  decodePullRequestStacksJson,
+  LenientPullRequestList,
+  reviewThreadConversation,
+  toPullRequestActivityPage,
+  toPullRequestCore,
+  toPullRequestRows,
+  toReviewerCandidates,
+  toReviewThreadCommentsPage,
+  toReviewThreadPage,
+  toViewerPermissions,
+} from "./gitHubPullRequestJson.ts";
 import { PullRequestWatchFingerprint } from "./pullRequestBatches.graphql.ts";
 import {
-  LabelCandidates,
   PullRequestActivity,
   PullRequestCore,
-  PullRequestFilesViewed,
   ReviewerCandidates,
   ViewerPermissions,
 } from "./pullRequestReads.graphql.ts";
@@ -189,12 +203,7 @@ const decodeReviewThreadsJson = (raw: string) =>
 const decodeReviewThreadCommentsJson = (raw: string) =>
   through(ReviewThreadComments.result, toReviewThreadCommentsPage)(withReviewDefaults(raw));
 const decodeViewerPermissionsJson = through(ViewerPermissions.result, toViewerPermissions);
-const decodeLabelCandidatesJson = through(LabelCandidates.result, toLabelCandidates);
 const decodeReviewerCandidatesJson = through(ReviewerCandidates.result, toReviewerCandidates);
-const decodePullRequestFilesViewedJson = through(
-  PullRequestFilesViewed.result,
-  toPullRequestFilesViewedPage,
-);
 
 function listJson(entries: ReadonlyArray<Record<string, unknown>>): string {
   return JSON.stringify({
@@ -244,7 +253,6 @@ function expectSuccess<A>(result: Result.Result<A, unknown>): A {
 }
 
 describe("pull request list decoding", () => {
-
   it("takes the verdict from the latest reviews when GitHub summarizes none, as for a bot's approval", () => {
     const batch = expectSuccess(
       decodePullRequestListJson(
@@ -713,7 +721,6 @@ describe("pull request detail decoding", () => {
 
     expect(detail.comments.map((comment) => comment.id)).toEqual(["c1", "r5"]);
   });
-
 });
 
 describe("review thread decoding", () => {
@@ -724,24 +731,6 @@ describe("review thread decoding", () => {
   ): string =>
     JSON.stringify({
       data: { repository: { pullRequest: { reviewThreads: { totalCount, pageInfo, nodes } } } },
-    });
-
-  const reviewJson = (input: {
-    readonly requested?: ReadonlyArray<unknown>;
-    readonly reviewed?: ReadonlyArray<unknown>;
-  }): string =>
-    JSON.stringify({
-      data: {
-        repository: {
-          pullRequest: {
-            reviewThreads: { totalCount: 0, nodes: [] },
-            reviewRequests: {
-              nodes: (input.requested ?? []).map((r) => ({ requestedReviewer: r })),
-            },
-            latestReviews: { nodes: (input.reviewed ?? []).map((a) => ({ author: a })) },
-          },
-        },
-      },
     });
 
   it("carries every reply, not only the remark each thread opened with", () => {
@@ -873,7 +862,6 @@ describe("viewer permission decoding", () => {
       canDeleteBranch: false,
     });
   });
-
 });
 
 describe("review thread decoding", () => {
@@ -960,7 +948,6 @@ describe("review thread decoding", () => {
       reviewThreadConversation(reviewThreads.threads.map((entry) => entry.thread))[0]?.editedAt,
     ).toBe("2026-07-02T00:00:00Z");
   });
-
 });
 
 describe("ReviewThreads", () => {
@@ -1035,7 +1022,6 @@ describe("reviewer candidate decoding", () => {
     ]);
     expect(list.truncated).toBe(false);
   });
-
 });
 
 describe("review submission payload", () => {
@@ -1102,7 +1088,6 @@ describe("review submission payload", () => {
 });
 
 describe("decodePullRequestFilesJson", () => {
-
   it("points an added file at /dev/null on the left and a removed one on the right", () => {
     const result = expectSuccess(
       decodePullRequestFilesJson(
@@ -1183,7 +1168,6 @@ describe("decodePullRequestFilesJson", () => {
     expect(result.truncated).toBe(true);
     expect(result.rawCount).toBe(2);
   });
-
 });
 
 describe("host-native stack decoding", () => {

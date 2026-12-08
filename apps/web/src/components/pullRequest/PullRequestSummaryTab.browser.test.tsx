@@ -196,6 +196,3 @@ it("ticks a description checkbox placed after an attachment and edits from the t
   );
   expect(screen.container.querySelector("textarea")!.value).toBe(ticked);
 });
-
-let resolvedConversationAttempt = 0;
-

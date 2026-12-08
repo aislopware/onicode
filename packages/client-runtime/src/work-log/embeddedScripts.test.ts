@@ -267,7 +267,6 @@ describe("embeddedScripts", () => {
   ])("finds nothing for %s", (_case, command) => {
     expect(scriptsOf(command)).toEqual([]);
   });
-
 });
 
 describe("withEmbeddedScripts", () => {

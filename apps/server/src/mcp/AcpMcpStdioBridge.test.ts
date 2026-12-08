@@ -2,18 +2,10 @@
 import * as NodeStream from "node:stream";
 
 import { describe, expect, it } from "@effect/vitest";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import { vi } from "vite-plus/test";
 
 import { mcpToolSession, runAcpMcpCliFastPath } from "./AcpMcpStdioBridge.ts";
-
-function pendingFetch(started: Deferred.Deferred<AbortSignal | undefined>) {
-  return (_url: string, init?: RequestInit): Promise<Response> => {
-    Deferred.doneUnsafe(started, Effect.succeed(init?.signal ?? undefined));
-    return new Promise(() => {});
-  };
-}
 
 describe("AcpMcpStdioBridge", () => {
   it("prints structured results once in the terminal while retaining other content and errors", async () => {

@@ -13,7 +13,16 @@ import * as Cause from "effect/Cause";
 import { resolveWorktreeCleanup } from "@onicode/shared/projectSettings";
 
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
-import { createScopedSettingsWriter, persistScopedSettingsPatch, planScopedSettingsClear, planScopedSettingsPatch, resolveScopedSettingsTargets, scopedSettingsAreMixed, scopedSettingsSource, selectScopedSettingsEnvironments } from "./scopedSettings";
+import {
+  createScopedSettingsWriter,
+  persistScopedSettingsPatch,
+  planScopedSettingsClear,
+  planScopedSettingsPatch,
+  resolveScopedSettingsTargets,
+  scopedSettingsAreMixed,
+  scopedSettingsSource,
+  selectScopedSettingsEnvironments,
+} from "./scopedSettings";
 import { resolveSettingsScope } from "./settingsScope";
 
 function environment(
@@ -134,7 +143,6 @@ describe("scoped settings targets", () => {
     expect(scopedSettingsSource(targets, ["enableProviderUpdateChecks"])).toBe("environment");
     expect(scopedSettingsAreMixed(targets, ["defaultAutoPull"])).toBe(true);
   });
-
 });
 
 describe("scoped settings writes", () => {
@@ -247,7 +255,6 @@ describe("scoped settings writes", () => {
         ),
       ).toEqual({ saved: [laptop.label, server.label], failed: [] });
     });
-
   });
 
   it("persists client keys locally at any scope alongside server keys", async () => {
@@ -691,5 +698,4 @@ describe("model selection patches at project scope", () => {
       textGenerationModelSelection: { instanceId: claude, model: "claude-sonnet-4-6" },
     });
   });
-
 });

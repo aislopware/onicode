@@ -560,4 +560,3 @@ it.effect.each([true, false])(
       expect(inputs).toEqual(supported ? [{ cwd: "/repo" }] : []);
     }),
 );
-

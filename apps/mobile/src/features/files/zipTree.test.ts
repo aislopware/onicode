@@ -1,9 +1,6 @@
 import { expect, it } from "vite-plus/test";
 
-import { buildZipTree, zipDownloadTimeLeft, type ZipEntry, type ZipTreeNode } from "./zipTree";
-
-const timeLeft = (seconds: number) =>
-  zipDownloadTimeLeft({ receivedBytes: 1, totalBytes: 2, elapsedMs: seconds * 1000 });
+import { buildZipTree, type ZipEntry, type ZipTreeNode } from "./zipTree";
 
 it("lists ./-prefixed members from the archive root", () => {
   const entry = (path: string, isDirectory = false): ZipEntry => ({

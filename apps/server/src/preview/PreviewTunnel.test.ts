@@ -292,4 +292,3 @@ it.effect("closes an open tunnel when the setting turns it off", () =>
     yield* Effect.promise(() => Promise.all([clientClosed, upstreamClosed.promise]));
   }),
 );
-

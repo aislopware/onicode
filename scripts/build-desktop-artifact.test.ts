@@ -22,7 +22,49 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { buildDesktopBundles, DesktopBuildManifestRestoreError, BundleNotSelfContainedError, BuildCommandFailedError, parseWslRuntimeArchiveMembers, readWorkspaceConfig, createBuildConfig, DESKTOP_FILE_EXCLUSIONS, UnsupportedDesktopBuildArchitectureError, MacPasskeySigningConfigurationResolutionError, packWindowsServerAsar, preflightWindowsDesktopBuild, renderMacPasskeyEntitlements, resolveMacFileExclusions, resolveMacWebAuthnEntitlements, resolveMacPasskeySigningConfiguration, resolveMergedStageDependencies, resolveWindowsServerSidecarDependencies, resolveBuildOptions, stageWslRuntimeArchive, LinuxBrowserSecretHostError, LinuxPackagedAppMissingError, LINUX_REQUIRED_RESOURCE_EXECUTABLES, MacPackagedAppMissingError, stageBrowserSecret, validateLinuxPackagedPayload, validateMacPackagedPayload, validateWindowsPackagedPayload, verifyPackagedBundleIsSelfContained, WindowsPrimaryNativeProbeError, WindowsDesktopBuildPrerequisitesMissingError, WindowsPackagedPayloadValidationError, stageCursorSdkPlatformPackages, WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT, WINDOWS_SERVER_ASAR_IGNORE_GLOBS, WINDOWS_SERVER_ASAR_RESOURCE, WSL_RUNTIME_ARCHIVE_EXTRA_RESOURCE, WSL_RUNTIME_ARCHIVE_HASH_EXTRA_RESOURCE, WSL_RUNTIME_ARCHIVE_HASH_NAME, WSL_RUNTIME_ARCHIVE_NAME, wslRuntimeArchiveStem } from "./build-desktop-artifact.ts";
+import {
+  buildDesktopBundles,
+  DesktopBuildManifestRestoreError,
+  BundleNotSelfContainedError,
+  BuildCommandFailedError,
+  parseWslRuntimeArchiveMembers,
+  readWorkspaceConfig,
+  createBuildConfig,
+  DESKTOP_FILE_EXCLUSIONS,
+  UnsupportedDesktopBuildArchitectureError,
+  MacPasskeySigningConfigurationResolutionError,
+  packWindowsServerAsar,
+  preflightWindowsDesktopBuild,
+  renderMacPasskeyEntitlements,
+  resolveMacFileExclusions,
+  resolveMacWebAuthnEntitlements,
+  resolveMacPasskeySigningConfiguration,
+  resolveMergedStageDependencies,
+  resolveWindowsServerSidecarDependencies,
+  resolveBuildOptions,
+  stageWslRuntimeArchive,
+  LinuxBrowserSecretHostError,
+  LinuxPackagedAppMissingError,
+  LINUX_REQUIRED_RESOURCE_EXECUTABLES,
+  MacPackagedAppMissingError,
+  stageBrowserSecret,
+  validateLinuxPackagedPayload,
+  validateMacPackagedPayload,
+  validateWindowsPackagedPayload,
+  verifyPackagedBundleIsSelfContained,
+  WindowsPrimaryNativeProbeError,
+  WindowsDesktopBuildPrerequisitesMissingError,
+  WindowsPackagedPayloadValidationError,
+  stageCursorSdkPlatformPackages,
+  WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT,
+  WINDOWS_SERVER_ASAR_IGNORE_GLOBS,
+  WINDOWS_SERVER_ASAR_RESOURCE,
+  WSL_RUNTIME_ARCHIVE_EXTRA_RESOURCE,
+  WSL_RUNTIME_ARCHIVE_HASH_EXTRA_RESOURCE,
+  WSL_RUNTIME_ARCHIVE_HASH_NAME,
+  WSL_RUNTIME_ARCHIVE_NAME,
+  wslRuntimeArchiveStem,
+} from "./build-desktop-artifact.ts";
 import {
   ReleasePackageManifestError,
   releasePackageFiles,
@@ -1858,4 +1900,3 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     }),
   );
 });
-

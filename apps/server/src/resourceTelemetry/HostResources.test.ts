@@ -253,7 +253,6 @@ describe("HostResources.layer", () => {
       assert.strictEqual(snapshot.diskTotalBytes, null);
     }).pipe(Effect.provide(linuxHost(unlimitedCgroup))),
   );
-
 });
 
 const quiet: HostResources.PressureSample = {
@@ -292,7 +291,6 @@ const levels = (overrides: Partial<HostResources.PressureLevels>) => ({
 });
 
 describe("pressure levels", () => {
-
   it.each([
     { name: "a quiet host", previous: {}, sample: quiet, expected: {} },
     {
@@ -684,7 +682,6 @@ describe("HostResources pressure on Linux", () => {
       ),
     ),
   );
-
 });
 
 const answersOnce = (level: number) => {

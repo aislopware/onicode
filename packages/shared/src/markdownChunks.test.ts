@@ -7,7 +7,18 @@ import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
 import { unified } from "unified";
 
-import { buildMarkdownFootnotesSection, cutSourceLines, extendMarkdownSplit, findFootnoteRefChunkIndex, githubHeadingSlug, LARGE_MARKDOWN_CHUNK_MAX_CHARS, markdownHeadingPiece, prepareMarkdownChunk, splitMarkdown, withMarkdownDefinitions } from "./markdownChunks.ts";
+import {
+  buildMarkdownFootnotesSection,
+  cutSourceLines,
+  extendMarkdownSplit,
+  findFootnoteRefChunkIndex,
+  githubHeadingSlug,
+  LARGE_MARKDOWN_CHUNK_MAX_CHARS,
+  markdownHeadingPiece,
+  prepareMarkdownChunk,
+  splitMarkdown,
+  withMarkdownDefinitions,
+} from "./markdownChunks.ts";
 import { maskMarkdownFrontmatter } from "./markdownFrontmatter.ts";
 import { taskListMarkerOffset } from "./markdownTaskEdits.ts";
 
@@ -526,7 +537,6 @@ describe("splitMarkdown", () => {
       );
     },
   );
-
 });
 
 const footnoteFiller = "# Section\n\nparagraph text\n\n";
@@ -815,11 +825,9 @@ describe("withMarkdownDefinitions", () => {
     expect(rewound.chunks.length).toBeGreaterThan(1);
     expect(rewound.definitions).toBe("[after]: </kept>");
   });
-
 });
 
 describe("chunked Markdown footnotes", () => {
-
   it("collects footnote definitions and per-chunk references across pieces", () => {
     const paragraphs = Array.from(
       { length: 60 },
@@ -1028,7 +1036,6 @@ describe("chunked Markdown footnotes", () => {
     const text = `${filler}${body}\n\n${filler}[^1]: note\n[^2]: other\n`;
     expect(splitMarkdown(text, 100, { math: false }).footnotes?.chunkRefs.flat()).toEqual(refs);
   });
-
 });
 
 describe("githubHeadingSlug", () => {

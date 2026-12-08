@@ -13,7 +13,11 @@ import {
 } from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
 
-import { resolveSubagentRowPresentation, resolveSubagentStopTarget, workflowRail } from "./threadAgentsPresentation";
+import {
+  resolveSubagentRowPresentation,
+  resolveSubagentStopTarget,
+  workflowRail,
+} from "./threadAgentsPresentation";
 
 const base = {
   title: null,
@@ -24,7 +28,6 @@ const base = {
 };
 
 describe("resolveSubagentRowPresentation", () => {
-
   it("leads with the result once the agent has settled", () => {
     const row = resolveSubagentRowPresentation({
       ...base,
@@ -37,7 +40,6 @@ describe("resolveSubagentRowPresentation", () => {
     expect(row.tone).toBe("completed");
     expect(row.statusLabel).toBe("Completed");
   });
-
 });
 
 type WorkflowAgent = OrchestrationV2SubagentWorkflow["agents"][number];
@@ -100,7 +102,6 @@ describe("workflowRail", () => {
       ["Other", "queued", 1],
     ]);
   });
-
 });
 
 const stopAgent = {

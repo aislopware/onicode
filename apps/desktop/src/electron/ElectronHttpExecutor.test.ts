@@ -16,7 +16,7 @@ type FakeRequest = NodeEvents.EventEmitter & { abort: () => void };
 const fsModule = NodeModule.createRequire(import.meta.url)("node:fs") as typeof NodeFS;
 const openForReading = fsModule.createReadStream;
 // electron-updater's own dependency, which apps/desktop does not declare.
-const { CancellationToken, CancellationError } = NodeModule.createRequire(
+const { CancellationToken } = NodeModule.createRequire(
   NodeModule.createRequire(import.meta.url).resolve("electron-updater"),
 )("builder-util-runtime") as {
   CancellationToken: new () => DownloadOptions["cancellationToken"];
@@ -336,5 +336,4 @@ describe("ElectronHttpExecutor idle timeout", () => {
     await outcome;
     expect(download.requestCount()).toBe(4);
   });
-
 });

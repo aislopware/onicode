@@ -111,4 +111,3 @@ it("refreshes an expired remote favicon URL once on load error and recovers afte
     harness.imageProps = null;
   }
 });
-

@@ -23,7 +23,6 @@ import { ChildProcessSpawner } from "effect/process";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { SpawnExecutableResolution } from "@onicode/shared/shell";
 
-
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 import * as ModelManifest from "./ModelManifest.ts";
@@ -277,23 +276,6 @@ const makeTestRunner = (
       ),
     ),
   ).pipe(Effect.map(Context.get(ProviderMaintenanceRunner.ProviderMaintenanceRunner)));
-
-function layerFailingLatestLookupAfterFirst() {
-  let lookups = 0;
-  return Layer.succeed(ProviderLatestVersions.ProviderLatestVersions, {
-    cached: (_key, lookup) =>
-      Effect.gen(function* () {
-        lookups += 1;
-        if (lookups > 1) {
-          return yield* Effect.die("latest lookup failed");
-        }
-        return yield* lookup;
-      }),
-    lastKnown: () => Effect.succeed(null),
-    invalidate: () => Effect.void,
-    invalidateAll: Effect.void,
-  });
-}
 
 describe("providerMaintenanceRunner", () => {
   it.effect("runs the allowlisted provider update command and records success", () => {

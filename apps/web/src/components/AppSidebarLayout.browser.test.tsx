@@ -1,9 +1,7 @@
-import { Outlet } from "@tanstack/react-router";
 import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../test/render";
-import { usePanelAnimationSettings, usePanelNavigationSuppression } from "../panelAnimations";
 
 vi.mock(import("../state/server"), async (original) => {
   const actual = await original();
@@ -99,42 +97,4 @@ describe("workspace focus F6", () => {
   });
 });
 
-function PanelAnimationReader() {
-  return (
-    <output data-panel-animation-reader="">{String(usePanelAnimationSettings().active)}</output>
-  );
-}
-
-function SuppressionProbe(props: { readonly navigationKey: string; readonly animated: boolean }) {
-  return (
-    <output>{String(usePanelNavigationSuppression(props.navigationKey, props.animated))}</output>
-  );
-}
-
-function ShellRoute() {
-  return (
-    <AppSidebarLayout>
-      <PanelAnimationReader />
-      <Outlet />
-    </AppSidebarLayout>
-  );
-}
-
 /** Every value `read` took on after this call, in order; frames may pass between assertions. */
-function recordChanges(target: Element, read: () => string | null) {
-  const seen: Array<string | null> = [];
-  let last = read();
-  const observer = new MutationObserver(() => {
-    const next = read();
-    if (next !== last) seen.push(next);
-    last = next;
-  });
-  observer.observe(target, {
-    attributes: true,
-    characterData: true,
-    childList: true,
-    subtree: true,
-  });
-  return { seen, [Symbol.dispose]: () => observer.disconnect() };
-}
-

@@ -17,19 +17,30 @@ import {
   scopeThreadRef,
 } from "@onicode/client-runtime/environment";
 import { DEFAULT_UNIFIED_SETTINGS } from "@onicode/contracts/settings";
-import { defaultInstanceIdForDriver, DEFAULT_MODEL_BY_PROVIDER, EnvironmentId, ProjectId, ProviderDriverKind, ProviderInstanceId, PROVIDER_SEND_TURN_MAX_ATTACHMENTS, RunId, ThreadId, type OrchestrationV2ThreadShell, type OrchestrationV2ShellSnapshot, type ModelSelection, type PreviewAnnotationPayload, type ProviderOptionSelection, type ScopedThreadRef, type ServerProvider } from "@onicode/contracts";
+import {
+  defaultInstanceIdForDriver,
+  DEFAULT_MODEL_BY_PROVIDER,
+  EnvironmentId,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  RunId,
+  ThreadId,
+  type OrchestrationV2ThreadShell,
+  type OrchestrationV2ShellSnapshot,
+  type ModelSelection,
+  type PreviewAnnotationPayload,
+  type ProviderOptionSelection,
+  type ScopedThreadRef,
+  type ServerProvider,
+} from "@onicode/contracts";
 import { createModelSelection } from "@onicode/shared/model";
 
 const CODEX_INSTANCE = ProviderInstanceId.make("codex");
-const CODEX_SECONDARY_INSTANCE = ProviderInstanceId.make("codex_secondary");
 const CLAUDE_AGENT_INSTANCE = ProviderInstanceId.make("claudeAgent");
-const CURSOR_INSTANCE = ProviderInstanceId.make("cursor");
 const CODEX_DRIVER = ProviderDriverKind.make("codex");
 const CLAUDE_AGENT_DRIVER = ProviderDriverKind.make("claudeAgent");
-const CURSOR_DRIVER = ProviderDriverKind.make("cursor");
-
-type ProviderOptionSelectionBag = ReadonlyArray<ProviderOptionSelection>;
-type ProviderOptionSelectionsByProvider = Partial<Record<string, ProviderOptionSelectionBag>>;
 
 function toSelections(
   options: Record<string, string | boolean | undefined> | undefined,
@@ -44,21 +55,31 @@ function toSelections(
   return result;
 }
 
-function selectionsByProvider(
-  options: Partial<Record<ProviderDriverKind, Record<string, string | boolean | undefined>>>,
-): ProviderOptionSelectionsByProvider {
-  const result: ProviderOptionSelectionsByProvider = {};
-  for (const [provider, bag] of Object.entries(options) as Array<
-    [ProviderDriverKind, Record<string, string | boolean | undefined>]
-  >) {
-    result[provider] = toSelections(bag);
-  }
-  return result;
-}
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { createMemoryStorage } from "./lib/storage";
 
-import { COMPOSER_DRAFT_STORAGE_KEY, subscribeComposerDraftModelReconciliation, deriveEffectiveComposerModelState, checkoutPullRequestUrlToLink, clearComposerDraftsEnvironment, beginBackgroundDraftSubmissionByRef, clearBackgroundDraftSubmissionByRef, isComposerDraftPromoted, markPromotedDraftThreadByRef, queuedRunEditDraftId, resolveDraftPromotionNavigationTarget, restoreFailedDraftThread, subscribeDraftThreadPromotion, type ComposerFileAttachment, type ComposerImageAttachment, composerFileNeedsReattach, hydrateImagesFromPersisted, partializeComposerDraftStoreState, useComposerDraftStore, DraftId } from "./composerDraftStore";
+import {
+  COMPOSER_DRAFT_STORAGE_KEY,
+  subscribeComposerDraftModelReconciliation,
+  deriveEffectiveComposerModelState,
+  checkoutPullRequestUrlToLink,
+  clearComposerDraftsEnvironment,
+  beginBackgroundDraftSubmissionByRef,
+  clearBackgroundDraftSubmissionByRef,
+  isComposerDraftPromoted,
+  markPromotedDraftThreadByRef,
+  queuedRunEditDraftId,
+  resolveDraftPromotionNavigationTarget,
+  restoreFailedDraftThread,
+  subscribeDraftThreadPromotion,
+  type ComposerFileAttachment,
+  type ComposerImageAttachment,
+  composerFileNeedsReattach,
+  hydrateImagesFromPersisted,
+  partializeComposerDraftStoreState,
+  useComposerDraftStore,
+  DraftId,
+} from "./composerDraftStore";
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
 import { insertInlineContextReference } from "./lib/composerContextReferences";
 import {
@@ -158,12 +179,6 @@ function modelSelection(
   options?: Record<string, string | boolean | undefined>,
 ): ModelSelection {
   return createModelSelection(defaultInstanceIdForDriver(provider), model, toSelections(options));
-}
-
-function providerModelOptions(
-  options: Partial<Record<string, Record<string, string | boolean | undefined>>>,
-): ProviderOptionSelectionsByProvider {
-  return selectionsByProvider(options);
 }
 
 const TEST_ENVIRONMENT_ID = EnvironmentId.make("environment-local");
@@ -675,7 +690,6 @@ describe("composerDraftStore environment contexts", () => {
       },
     ]);
   });
-
 });
 
 describe("composerDraftStore project draft thread mapping", () => {
@@ -688,7 +702,6 @@ describe("composerDraftStore project draft thread mapping", () => {
   const otherThreadId = ThreadId.make("thread-b");
   const draftId = DraftId.make("draft-a");
   const otherDraftId = DraftId.make("draft-b");
-  const sharedDraftId = DraftId.make("draft-shared");
   const localDraftId = DraftId.make("draft-local");
   const remoteDraftId = DraftId.make("draft-remote");
 
@@ -948,7 +961,6 @@ describe("composerDraftStore project draft thread mapping", () => {
       expect(file && composerFileNeedsReattach(file)).toBe(true);
     },
   );
-
 });
 
 function modelReconciliationHarness(
@@ -1507,7 +1519,6 @@ describe("composerDraftStore modelSelection", () => {
       });
     });
   });
-
 });
 
 describe("composerDraftStore per-model sticky options", () => {
@@ -1541,7 +1552,6 @@ describe("composerDraftStore per-model sticky options", () => {
       },
     );
   });
-
 });
 
 describe("composerDraftStore sticky composer settings", () => {
@@ -1692,7 +1702,6 @@ describe("composerDraftStore model seed migration", () => {
       vi.useRealTimers();
     }
   });
-
 });
 
 function createMockStorage() {
@@ -1751,19 +1760,6 @@ describe("composerDraftStore inline context references", () => {
     diff: "const x = 1;",
   };
   const reviewLink = "[b.ts L4](oni-context://v1/review-comment/review-comment_rc-1)";
-  const annotation = {
-    id: "ann-1",
-    pageUrl: "http://localhost:3000/",
-    pageTitle: "Home",
-    comment: "Bigger",
-    elements: [],
-    regions: [],
-    strokes: [],
-    styleChanges: [],
-    screenshot: null,
-    createdAt: "2026-01-01T00:00:00.000Z",
-  };
-  const annotationLink = "[Bigger](oni-context://v1/preview-annotation/preview-annotation_ann-1)";
 
   beforeEach(() => {
     resetComposerDraftStore();
@@ -1779,7 +1775,6 @@ describe("composerDraftStore inline context references", () => {
     store.removeReviewComment(threadRef, "rc-1");
     expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.prompt).toBe("look");
   });
-
 });
 
 describe("composerDraftStore attachment references", () => {
@@ -1815,13 +1810,11 @@ describe("composerDraftStore attachment references", () => {
     store.removeFile(threadRef, "file-1");
     expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.prompt).toBe("see and ok");
   });
-
 });
 
 describe("composerDraftStore checkout pull request", () => {
   const projectId = ProjectId.make("project-checkout");
   const projectRef = scopeProjectRef(TEST_ENVIRONMENT_ID, projectId);
-  const otherProjectRef = scopeProjectRef(TEST_ENVIRONMENT_ID, ProjectId.make("project-other"));
   const threadId = ThreadId.make("thread-checkout");
   const draftId = DraftId.make("draft-checkout");
   const url = "https://github.com/acme/widgets/pull/42";
@@ -1873,5 +1866,4 @@ describe("composerDraftStore checkout pull request", () => {
 
     expect(toLink()).toBeNull();
   });
-
 });

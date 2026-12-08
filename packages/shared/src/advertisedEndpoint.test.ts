@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { createAdvertisedEndpoint, type CreateAdvertisedEndpointInput } from "./advertisedEndpoint.ts";
+import {
+  createAdvertisedEndpoint,
+  type CreateAdvertisedEndpointInput,
+} from "./advertisedEndpoint.ts";
 
 describe("createAdvertisedEndpoint", () => {
   const input = {

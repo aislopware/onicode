@@ -182,5 +182,4 @@ describe("V2 preview upgrade", () => {
         assert.ok(columns.some((column) => column.name === "auto_settle_disabled_at"));
       }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
-
 });

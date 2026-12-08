@@ -295,5 +295,4 @@ describe("DesktopObservability", () => {
       ),
     );
   });
-
 });

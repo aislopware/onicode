@@ -59,7 +59,6 @@ describe("shouldBundleCliDependency", () => {
       { "@oxc-project/types": "0.161.0", "oxc-parser": "0.161.0" },
     );
   });
-
 });
 
 it.layer(NodeServices.layer)("external package dependency closure", (it) => {

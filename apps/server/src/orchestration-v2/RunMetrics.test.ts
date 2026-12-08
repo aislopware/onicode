@@ -145,7 +145,6 @@ describe("makeRunOutcomeRecorder", () => {
       assert.deepStrictEqual(Object.fromEntries(counts), { completed: 2, interrupted: 1 });
     }),
   );
-
 });
 
 describe("EventSink run outcomes", () => {

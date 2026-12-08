@@ -1,4 +1,9 @@
-import { EnvironmentId, ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@onicode/contracts";
+import {
+  EnvironmentId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerProvider,
+} from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import { buildSubscriptionUsageSnapshot } from "./subscriptionUsageSnapshot";
 
@@ -100,4 +105,3 @@ describe("subscription widget snapshots", () => {
     expect(snapshot.providers[0]?.windows[0]?.remaining).toBe(20);
   });
 });
-

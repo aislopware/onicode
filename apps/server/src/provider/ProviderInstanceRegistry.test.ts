@@ -8,7 +8,18 @@ import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId, type ClaudeSettings, type CodexSettings, ProviderDriverKind, type ProviderInstanceConfigMap, type ResolvedProviderInstanceEnvironment, ProviderInstanceId, SecretProviderId, SettingsSecretValue, type SecretReference } from "@onicode/contracts";
+import {
+  EnvironmentId,
+  type ClaudeSettings,
+  type CodexSettings,
+  ProviderDriverKind,
+  type ProviderInstanceConfigMap,
+  type ResolvedProviderInstanceEnvironment,
+  ProviderInstanceId,
+  SecretProviderId,
+  SettingsSecretValue,
+  type SecretReference,
+} from "@onicode/contracts";
 import * as ProviderLatestVersions from "@onicode/provider-core/server/ProviderLatestVersions";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@onicode/shared/HostProcess";
@@ -827,10 +838,6 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         expect(ghost.unavailableReason).toMatch(/ghostDriver/);
       }).pipe(withRegistryLayer),
   );
-});
-
-const DisabledByDefaultConfig = Schema.Struct({
-  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
 });
 
 describe("ProviderInstanceRegistry secret environment", () => {

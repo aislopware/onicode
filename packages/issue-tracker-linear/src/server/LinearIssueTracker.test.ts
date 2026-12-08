@@ -140,7 +140,6 @@ function fakeLinear(
 const target = { cwd: "/w/web", host: "linear.app", scope: "ENG" };
 
 describe("LinearIssueTracker", () => {
-
   it.effect(
     "cancels the in-flight viewer read when the issue is missing or in another workspace",
     () =>
@@ -579,5 +578,4 @@ describe("LinearIssueTracker", () => {
       expect(updates.map((update) => update.id)).toEqual(["iss_ENG-1", "iss_ENG-1"]);
     }),
   );
-
 });

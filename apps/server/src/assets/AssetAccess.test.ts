@@ -180,7 +180,6 @@ const layerTest = Layer.mergeAll(
 
 describe("AssetAccess", () => {
   describe("readMcpAppHtml", () => {
-
     it.effect("rejects snapshots one byte past the limit and much larger files", () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -1813,5 +1812,4 @@ describe("AssetAccess", () => {
       }
     }).pipe(Effect.provide(layerTest)),
   );
-
 });

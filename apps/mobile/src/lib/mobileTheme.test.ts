@@ -6,7 +6,15 @@ import {
 import { readDefaultMobileThemeVariables } from "./mobileTheme.test-support";
 import { getMobileThemeRuntimeVariables } from "./mobileThemeVariables";
 
-import { createMobileThemeVariables, DEFAULT_MOBILE_THEME_ID, flattenThemeColor, getMobileThemeVariables, resolveMobileThemeIds, themeColorWithAlpha, themeColorToNativeColor } from "./mobileTheme";
+import {
+  createMobileThemeVariables,
+  DEFAULT_MOBILE_THEME_ID,
+  flattenThemeColor,
+  getMobileThemeVariables,
+  resolveMobileThemeIds,
+  themeColorWithAlpha,
+  themeColorToNativeColor,
+} from "./mobileTheme";
 
 function relativeLuminance(hex: string): number {
   const channels = hex
@@ -24,19 +32,6 @@ function contrastRatio(first: string, second: string): number {
     (Math.max(firstLuminance, secondLuminance) + 0.05) /
     (Math.min(firstLuminance, secondLuminance) + 0.05)
   );
-}
-
-function compositeOver(overlay: string, background: string): string {
-  const overlayMatch = /^rgba\((\d+), (\d+), (\d+), ([\d.]+)\)$/.exec(overlay)!;
-  const backgroundChannels = background
-    .slice(1)
-    .match(/.{2}/g)!
-    .map((channel) => Number.parseInt(channel, 16));
-  const alpha = Number(overlayMatch[4]);
-  const channels = [1, 2, 3].map((index) =>
-    Math.round(Number(overlayMatch[index]) * alpha + backgroundChannels[index - 1]! * (1 - alpha)),
-  );
-  return `#${channels.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
 }
 
 describe("mobile themes", () => {
@@ -228,5 +223,4 @@ describe("mobile themes", () => {
       ).toBeGreaterThanOrEqual(4.5);
     }
   });
-
 });

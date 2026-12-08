@@ -324,7 +324,6 @@ describe("tool text output formatting", () => {
   ])("keeps %j as returned when parsing would change a number", (text) => {
     expect(turnItemOutputText(toolItem({ content: [{ type: "text", text }] }))).toBe(text);
   });
-
 });
 
 describe("ACP tool call content output", () => {
@@ -443,7 +442,6 @@ describe("MCP app tool output", () => {
     });
     expect(turnItemOutputText(item)).toBe(text);
   });
-
 });
 
 describe("file search output text", () => {
@@ -493,8 +491,4 @@ describe("file search output text", () => {
       "a.ts\nb.ts",
     );
   });
-
-  const ripgrepError =
-    "rg: src/cycle: Too many levels of symbolic links (os error 62)\nrg: src/missing: No such file or directory (os error 2)";
-
 });

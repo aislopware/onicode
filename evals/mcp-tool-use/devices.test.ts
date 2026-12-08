@@ -8,8 +8,18 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { AGENT_DEVICE_SHELL, agentDeviceSessionError, agentDeviceSessions, deviceFailure, type LauncherTarget, makeDeviceTools, type ShellCall } from "./devices.ts";
-import { buildBase, buildMessages, directToolText, makeSample, McpToolUseCase, shellRequest, oniSubagentContext, oniSystemAppend, withDevices } from "./run.ts";
+import { AGENT_DEVICE_SHELL, deviceFailure, makeDeviceTools, type ShellCall } from "./devices.ts";
+import {
+  buildBase,
+  buildMessages,
+  directToolText,
+  makeSample,
+  McpToolUseCase,
+  shellRequest,
+  oniSubagentContext,
+  oniSystemAppend,
+  withDevices,
+} from "./run.ts";
 import { DeviceOperationError } from "@onicode/contracts";
 
 const MAC = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -290,33 +300,6 @@ it.effect("answers the returned launcher as agent-device does before and after o
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-const shared = (session: string): LauncherTarget => ({
-  command: "/home/user/.onicode/userdata/device/bin/agent-device",
-  session,
-  bound: false,
-  deviceId: IPHONE,
-  ios: true,
-  iosSimulator: true,
-});
-const boundTarget: LauncherTarget = {
-  command: "/home/user/.onicode/userdata/device/targets/oni-bound/agent-device",
-  session: "oni-bound",
-  bound: true,
-  deviceId: IPHONE,
-  ios: true,
-  iosSimulator: true,
-};
-const bash = (command: string, output = "OK"): ShellCall => ({
-  tool: "Bash",
-  input: { command },
-  output,
-});
-const errorCode = (
-  targets: ReadonlyArray<LauncherTarget>,
-  history: ReadonlyArray<ShellCall>,
-  command: string,
-) => agentDeviceSessionError(targets, agentDeviceSessions(targets, {}, history), command)?.code;
-
 const SPARE_MAC = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 const SPARE_PHONE = "DDDDDDDD-DDDD-4DDD-8DDD-DDDDDDDDDDDD";
 const twoMacs = {
@@ -413,13 +396,4 @@ it.effect("reports an unreadable capture as Onicode does: a successful 0×0 scre
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-type Opened = { command: string; targetArgs: Array<string>; session?: string };
 /** This ref's command line for a launcher: a bound one needs no flags; the shared one takes them. */
-const commandLine = (opened: Opened, args: string, session?: string) => {
-  const own = opened.session ?? opened.targetArgs[opened.targetArgs.indexOf("--session") + 1];
-  if (opened.session !== undefined)
-    return `${opened.command} ${args}${session === undefined ? "" : ` --session ${session}`}`;
-  const flags = opened.targetArgs.map((arg) => (arg === own && session ? session : arg));
-  return `${opened.command} ${args} ${flags.join(" ")}`;
-};
-

@@ -103,5 +103,4 @@ describe("ElectronProtocol", () => {
       assert.deepEqual(unhandleMock.mock.calls, [["onicode-dev"]]);
     }).pipe(Effect.provide(layerProtocol)),
   );
-
 });

@@ -1,9 +1,26 @@
 import { describe, expect, it } from "vite-plus/test";
-import { DEFAULT_SERVER_SETTINGS, type ServerConfig, ProviderInstanceId, ProjectId, ScheduledTaskId, ThreadId, type ScheduledTask } from "@onicode/contracts";
-import { changeDraftProject, editDraft, hasScheduledTaskDraftChanges, moveDraftToThread, rebaseScheduledTaskDraft, scheduledTaskDefaultModel, DEFAULT_SCHEDULE, scheduleDraftForTask, scheduleFromDraft } from "./scheduledTaskDraft";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  type ServerConfig,
+  ProviderInstanceId,
+  ProjectId,
+  ScheduledTaskId,
+  ThreadId,
+  type ScheduledTask,
+} from "@onicode/contracts";
+import {
+  changeDraftProject,
+  editDraft,
+  hasScheduledTaskDraftChanges,
+  moveDraftToThread,
+  rebaseScheduledTaskDraft,
+  scheduledTaskDefaultModel,
+  DEFAULT_SCHEDULE,
+  scheduleDraftForTask,
+  scheduleFromDraft,
+} from "./scheduledTaskDraft";
 
 describe("scheduleDraftForTask", () => {
-
   it("round-trips dedupe settings and rejects invalid keys and windows", () => {
     const dedupe = {
       replayKey: "{{headers.delivery-id}}",

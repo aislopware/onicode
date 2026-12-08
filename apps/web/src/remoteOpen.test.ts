@@ -1,4 +1,9 @@
-import { BearerConnectionTarget, PrimaryConnectionTarget, SshConnectionProfile, SshConnectionTarget } from "@onicode/client-runtime/connection";
+import {
+  BearerConnectionTarget,
+  PrimaryConnectionTarget,
+  SshConnectionProfile,
+  SshConnectionTarget,
+} from "@onicode/client-runtime/connection";
 import { buildRemoteOpenUrl, EnvironmentId } from "@onicode/contracts";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
@@ -151,7 +156,6 @@ describe("resolveRemoteOpenState", () => {
 });
 
 describe("buildRemoteOpenUrl", () => {
-
   it("adds a file position only for confirmed VS Code-family file targets", () => {
     const targets = [
       ["vscode", true, "vscode://vscode-remote/ssh-remote+sol/tmp/my%20file.md:1:1"],

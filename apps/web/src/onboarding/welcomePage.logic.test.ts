@@ -1,7 +1,18 @@
-import { type ManagedPolicySummary, ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@onicode/contracts";
+import {
+  type ManagedPolicySummary,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerProvider,
+} from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { cliTerminalStep, codexCardProvider, codexNeedsSetup, groupWelcomeAgents, welcomeOffersPhone } from "./welcomePage.logic";
+import {
+  cliTerminalStep,
+  codexCardProvider,
+  codexNeedsSetup,
+  groupWelcomeAgents,
+  welcomeOffersPhone,
+} from "./welcomePage.logic";
 
 function provider(name: string, overrides: Partial<ServerProvider> = {}): ServerProvider {
   return {
@@ -47,7 +58,6 @@ describe("groupWelcomeAgents", () => {
     expect(groups.checking).toBe(true);
     expect(groups.readyCount).toBe(2);
   });
-
 });
 
 describe("cliTerminalStep", () => {

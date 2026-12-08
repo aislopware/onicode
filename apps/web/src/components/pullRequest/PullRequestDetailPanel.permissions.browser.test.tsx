@@ -347,4 +347,3 @@ it("stops a detail-panel checkout handoff when its loading toast is dismissed", 
     );
   });
 });
-

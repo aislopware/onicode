@@ -362,7 +362,6 @@ describe("GitHubSourceControlProvider repository resolution", () => {
       assert.deepStrictEqual(hosts, ["github.com repos/acme/web", "github.com repos/acme/web"]);
     }).pipe(Effect.provide(layer));
   });
-
 });
 
 describe("GitHubSourceControlProvider change request lookups by head", () => {
@@ -1069,4 +1068,3 @@ it.effect.each([
     );
   },
 );
-

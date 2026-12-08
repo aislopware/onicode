@@ -10,7 +10,6 @@ describe("resolveFileChipTarget", () => {
       relativePath: "src/app.ts",
     });
   });
-
 });
 
 describe("file chip downloads", () => {

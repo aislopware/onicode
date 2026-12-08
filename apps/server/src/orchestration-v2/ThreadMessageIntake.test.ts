@@ -8,17 +8,12 @@ import {
   ChatAttachmentId,
   CommandId,
   MessageId,
-  EventId,
   RunId,
   RuntimeRequestId,
   ThreadId,
-  TurnItemId,
   type OrchestrationV2Command,
   type OrchestrationV2ServerCommand,
-  type OrchestrationV2StoredEvent,
-  type UserInputAttachments,
 } from "@onicode/contracts";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import {
@@ -66,49 +61,6 @@ const layerFailingDispatch = (captured: OrchestrationV2ServerCommand[]) =>
     hasReceipt: () => Effect.succeed(false),
     getThreadRecords: noPendingRuntimeRequests,
   });
-
-const NOW = DateTime.makeUnsafe("2026-09-13T00:00:00.000Z");
-
-const answeredRespondEvents = (input: {
-  readonly threadId: ThreadId;
-  readonly requestId: string;
-  readonly attachmentsByQuestionId: UserInputAttachments;
-}): OrchestrationV2StoredEvent[] => [
-  {
-    sequence: 1,
-    commandId: null,
-    event: {
-      id: EventId.make("evt-recorded-answer"),
-      type: "turn-item.updated",
-      threadId: input.threadId,
-      occurredAt: NOW,
-      payload: {
-        id: TurnItemId.make("item-recorded-answer"),
-        type: "user_input_request",
-        threadId: input.threadId,
-        runId: null,
-        nodeId: null,
-        providerThreadId: null,
-        providerTurnId: null,
-        nativeItemRef: null,
-        parentItemId: null,
-        ordinal: 1,
-        status: "completed",
-        title: null,
-        startedAt: null,
-        completedAt: NOW,
-        updatedAt: NOW,
-        requestId: RuntimeRequestId.make(input.requestId),
-        questions: [],
-        questionAnswer: {
-          requestId: input.requestId,
-          answers: {},
-          attachmentsByQuestionId: input.attachmentsByQuestionId,
-        },
-      },
-    },
-  },
-];
 
 it.effect("claims question uploads and passes readable paths through the V2 request command", () =>
   Effect.gen(function* () {

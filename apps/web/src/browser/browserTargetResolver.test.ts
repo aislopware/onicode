@@ -120,5 +120,4 @@ describe("browser target resolver", () => {
       } as unknown as Parameters<typeof tunnelsEnvironmentLoopback>[0]),
     ).toBe(true);
   });
-
 });

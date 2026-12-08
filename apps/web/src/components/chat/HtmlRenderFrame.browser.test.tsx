@@ -31,7 +31,6 @@ const sizeChanged = (height: number) => ({
 });
 
 describe("HtmlRenderFrame", () => {
-
   it("reopens at the page height it last measured at the same width", async () => {
     setup();
     using page = (() => {

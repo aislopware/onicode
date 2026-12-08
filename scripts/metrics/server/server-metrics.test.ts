@@ -1,10 +1,21 @@
-import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import { loadWarnings } from "../core/report.ts";
-import { compareMetrics, activityRenewalMissed, heapRetainers, nextActivityReport, noisePairProblem, parsePsCpuTime, inheritedServerEnvironment, profileMismatch, parseRunSelection, retainerGrowth, pathRewrites, pathSpellings, ServerMetrics } from "./report.ts";
-
-const decodeMetrics = Schema.decodeSync(ServerMetrics);
+import {
+  compareMetrics,
+  activityRenewalMissed,
+  heapRetainers,
+  nextActivityReport,
+  noisePairProblem,
+  parsePsCpuTime,
+  inheritedServerEnvironment,
+  profileMismatch,
+  parseRunSelection,
+  retainerGrowth,
+  pathRewrites,
+  pathSpellings,
+  ServerMetrics,
+} from "./report.ts";
 
 type Quiet = {
   cpuPct: number;
@@ -79,7 +90,6 @@ describe("compareMetrics", () => {
     // The medians differ by 2.8 points, past the floor, but a resampled median can match.
     expect(compareMetrics(fixed, cpuRuns(2.2, 5, 9), 10, gatedRules).regressed).toEqual([]);
   });
-
 });
 
 describe("compareMetrics with noise rules", () => {
@@ -97,7 +107,6 @@ describe("compareMetrics with noise rules", () => {
     expect(result.regressed).toEqual(regressed);
     expect(result.informational).toEqual(informational);
   });
-
 });
 
 describe("noisePairProblem", () => {
@@ -139,7 +148,6 @@ describe("loadWarnings", () => {
   ])("%s", (_name, metrics, count) => {
     expect(loadWarnings("before", metrics)).toHaveLength(count);
   });
-
 });
 
 describe("compareMetrics on working throughput", () => {

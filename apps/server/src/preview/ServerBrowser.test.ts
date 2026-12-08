@@ -7,7 +7,16 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { it } from "@effect/vitest";
-import { EnvironmentId, PreviewTabId, ProviderInstanceId, ThreadId, type PreviewAutomationLoadError, type PreviewAutomationResizeResult, type PreviewAutomationSnapshot, type PreviewAutomationStatus } from "@onicode/contracts";
+import {
+  EnvironmentId,
+  PreviewTabId,
+  ProviderInstanceId,
+  ThreadId,
+  type PreviewAutomationLoadError,
+  type PreviewAutomationResizeResult,
+  type PreviewAutomationSnapshot,
+  type PreviewAutomationStatus,
+} from "@onicode/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -3429,4 +3438,3 @@ it.effect("a driver's captures of a desktop tab take their turn with its size ch
     }),
   ).pipe(Effect.ensuring(Effect.sync(() => vi.useRealTimers())), Effect.provide(layer)),
 );
-

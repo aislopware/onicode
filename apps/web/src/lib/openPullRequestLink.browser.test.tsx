@@ -38,12 +38,9 @@ vi.mock("../state/server", async (original) => {
 import { DEFAULT_CLIENT_SETTINGS } from "@onicode/contracts/settings";
 import { __setClientSettingsForTests } from "../hooks/useSettings";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
-import { ISSUES_PANEL_REF, useRightPanelStore } from "../rightPanelStore";
+import { useRightPanelStore } from "../rightPanelStore";
 import { useDiffPanelStore } from "../diffPanelStore";
-import {
-  startDeferredChangeRequestLinkOpen,
-  useOpenChangeRequestLink,
-} from "./openPullRequestLink";
+import { useOpenChangeRequestLink } from "./openPullRequestLink";
 
 const environmentId = EnvironmentId.make("local");
 const threadRef = scopeThreadRef(environmentId, ThreadId.make("thread"));
@@ -64,7 +61,6 @@ const project = {
 };
 const commitUrl = `https://github.com/Effect-TS/effect/commit/${"a".repeat(40)}?plain=1#diff-original`;
 const pullRequestUrl = "https://github.com/Effect-TS/effect/pull/86";
-const pullRequestCommitUrl = `https://github.com/Effect-TS/effect/pull/1/commits/${"a".repeat(40)}`;
 
 function CommitLink({
   url = commitUrl,
@@ -81,36 +77,12 @@ function CommitLink({
   );
 }
 
-function IssuesPagePullRequestLink() {
-  const open = useOpenChangeRequestLink(undefined, ISSUES_PANEL_REF);
-  return (
-    <a
-      href={pullRequestUrl}
-      onClick={(event) => open(event, pullRequestUrl, undefined, environmentId)}
-    >
-      Pull request
-    </a>
-  );
-}
-
 function ThreadPullRequestLink() {
   const open = useOpenChangeRequestLink(threadRef);
   return (
     <a href={pullRequestUrl} onClick={(event) => open(event, pullRequestUrl)}>
       Pull request
     </a>
-  );
-}
-
-function DeferredThreadLink({
-  label,
-  onStart,
-}: {
-  label: string;
-  onStart: (isCurrent: () => boolean) => void;
-}) {
-  return (
-    <button onClick={() => onStart(startDeferredChangeRequestLinkOpen(threadRef))}>{label}</button>
   );
 }
 
@@ -186,4 +158,3 @@ it("opens a thread's pull request beside it only when its remote-less project tr
   expect(defaults).toEqual([false]);
   expect(useRightPanelStore.getState().byThreadKey).toEqual({});
 });
-

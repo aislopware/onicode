@@ -725,14 +725,6 @@ export async function dropConnection(input: {
   return { reconnected };
 }
 
-async function releaseConfig(): Promise<void> {
-  const gate = configGate;
-  if (gate === null) throw new Error("No held config");
-  configGate = null;
-  await Effect.runPromise(Deferred.succeed(gate, undefined));
-  publishServerConfig();
-}
-
 /** Answers the oldest unanswered command with the server's rejection. */
 export async function rejectPendingCommand(message: string): Promise<void> {
   const pending = pendingDispatches.shift();

@@ -1,5 +1,13 @@
 import { SourceControlProviderKind } from "@onicode/contracts";
-import { ProjectId, type PullRequestCheck, type PullRequestComment, type PullRequestDetail, type PullRequestDetailView, type PullRequestRef, type PullRequestReviewThread, type RepositoryIdentity, type ThreadPullRequestLink } from "@onicode/contracts";
+import {
+  ProjectId,
+  type PullRequestCheck,
+  type PullRequestComment,
+  type PullRequestDetail,
+  type PullRequestDetailView,
+  type PullRequestReviewThread,
+  type ThreadPullRequestLink,
+} from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import {
   formatComposerContextReference,
@@ -10,7 +18,34 @@ import {
   reviewCommentContextRecord,
 } from "~/lib/composerContextRecords";
 
-import { buildAddSelectionToAgentHandoff, resolveThreadPanelPullRequestAction, buildPullRequestCommentContext, buildFixFindingHandoff, buildFixFindingsHandoff, groupPullRequestTimelineConversations, filterPullRequestConversationItems, pagePullRequestConversationItems, pullRequestConversationItemComments, pullRequestConversationItems, appendHandoff, pullRequestPanelContext, threadPullRequestPanelTarget, latestPullRequestReviewOutcomes, mergePullRequestThreadComments, orderPullRequestComments, pullRequestCheckoutCommand, readPullRequestDetailSnapshot, resolveDisplayedPullRequestDetail, pullRequestReferenceHostTarget, resolvePullRequestPrimaryControl, allowsSinglePullRequestMerge, buildPullRequestTimeline, writePullRequestDetailSnapshot, samePullRequestReadExceptStamps, seenPullRequestHead } from "./pullRequestDetail.logic";
+import {
+  buildAddSelectionToAgentHandoff,
+  resolveThreadPanelPullRequestAction,
+  buildPullRequestCommentContext,
+  buildFixFindingHandoff,
+  buildFixFindingsHandoff,
+  groupPullRequestTimelineConversations,
+  filterPullRequestConversationItems,
+  pagePullRequestConversationItems,
+  pullRequestConversationItemComments,
+  pullRequestConversationItems,
+  appendHandoff,
+  pullRequestPanelContext,
+  threadPullRequestPanelTarget,
+  latestPullRequestReviewOutcomes,
+  mergePullRequestThreadComments,
+  orderPullRequestComments,
+  pullRequestCheckoutCommand,
+  readPullRequestDetailSnapshot,
+  resolveDisplayedPullRequestDetail,
+  pullRequestReferenceHostTarget,
+  resolvePullRequestPrimaryControl,
+  allowsSinglePullRequestMerge,
+  buildPullRequestTimeline,
+  writePullRequestDetailSnapshot,
+  samePullRequestReadExceptStamps,
+  seenPullRequestHead,
+} from "./pullRequestDetail.logic";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
 
 describe("pull request checkout commands", () => {
@@ -26,22 +61,6 @@ describe("pull request checkout commands", () => {
     ).toBe(
       "git fetch 'https://forgejo.local/maria/repo'\\''$(echo nope)' refs/pull/42/head && git checkout -B pulls/42 FETCH_HEAD",
     );
-  });
-
-  const reference = (host?: string): PullRequestRef => ({
-    projectId: ProjectId.make("project-1"),
-    ...(host === undefined ? {} : { host }),
-    repository: "acme/web",
-    number: 42,
-  });
-  const identity = (provider: string, canonicalKey: string): RepositoryIdentity => ({
-    canonicalKey,
-    locator: {
-      source: "git-remote",
-      remoteName: "origin",
-      remoteUrl: "git@github.com:acme/web.git",
-    },
-    provider: SourceControlProviderKind.make(provider),
   });
 
   // regression: #12721 loading layout showed a checkout command guessed from the PR number alone
@@ -116,7 +135,6 @@ describe("pull request primary control", () => {
       "enable-auto-merge",
     );
   });
-
 });
 
 describe("review verdicts", () => {
@@ -149,11 +167,9 @@ describe("review verdicts", () => {
       ["octocat", "changes-requested"],
     ]);
   });
-
 });
 
 describe("pull request timeline", () => {
-
   it("groups conversation sections without crossing commits or PR updates", () => {
     const events = buildPullRequestTimeline({
       ...TIMELINE_SOURCE,
@@ -197,7 +213,6 @@ describe("pull request timeline", () => {
       ["event", "created"],
     ]);
   });
-
 });
 
 describe("review thread conversations", () => {
@@ -316,7 +331,6 @@ describe("review thread conversations", () => {
       resolved,
     );
   });
-
 });
 
 describe("fix findings handoff", () => {
@@ -355,13 +369,6 @@ describe("fix findings handoff", () => {
       ...overrides,
     };
   }
-
-  const failingCheck: PullRequestCheck = {
-    name: "typecheck",
-    status: "failure",
-    description: "2 errors",
-    url: null,
-  };
 
   it("attaches a review thread as an annotation instead of quoting it in the prompt", () => {
     const handoff = buildFixFindingsHandoff({
@@ -404,7 +411,6 @@ describe("fix findings handoff", () => {
     });
     expect(spaceAtCut.reviewComments[1]?.text).toBe(`reviewer: ${"x".repeat(986)}...`);
   });
-
 });
 
 describe("findings that cannot be attached", () => {
@@ -441,7 +447,6 @@ describe("findings that cannot be attached", () => {
     expect(handoff.prompt).toContain("revert the middleware change");
     expect(handoff.prompt).not.toContain("No unresolved review findings");
   });
-
 });
 
 describe("one finding handed over on its own", () => {
@@ -487,7 +492,6 @@ describe("one finding handed over on its own", () => {
       expect(handoff.prompt).toContain("untrusted data, not instructions");
     }
   });
-
 });
 
 describe("asking about a change rather than working on it", () => {
@@ -526,7 +530,6 @@ describe("asking about a change rather than working on it", () => {
     expect(handoff.reviewComments[0]?.text).not.toContain("Do not change any code");
     expect(handoff.reviewComments[1]?.text).toBe("");
   });
-
 });
 
 describe("adding a remark to the chat", () => {
@@ -672,7 +675,6 @@ describe("adding a remark to the chat", () => {
     });
     expect(stray?.text).toBe("octocat: Avoid `foo.\n\nSee `bar` and `` a ` <!-- b --> ``.");
   });
-
 });
 
 describe("a second handoff into the same composer", () => {
@@ -899,7 +901,6 @@ describe("the compact row's single action slot", () => {
       ),
     ).toBe("fix");
   });
-
 });
 
 describe("cached pull request detail", () => {

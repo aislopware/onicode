@@ -1,4 +1,3 @@
-import { EnvironmentId, MessageId, ThreadId, type AssistantCitation } from "@onicode/contracts";
 import { useRouter, type AnyRouter } from "@tanstack/react-router";
 import { useRef } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -12,18 +11,6 @@ import {
 } from "./mainAppLocation";
 
 const THREAD_PATH = "/environment-one/thread-one";
-
-const citation: AssistantCitation = {
-  version: 1,
-  environmentId: EnvironmentId.make("environment-one"),
-  threadId: ThreadId.make("thread-one"),
-  messageId: MessageId.make("assistant-one"),
-  text: "quoted reply",
-  start: 0,
-  end: 12,
-  prefix: "",
-  suffix: "",
-};
 
 /** "Start closing" records the entry a modal's close starts on; "Close modal" ends that close. */
 function ReturnControls() {

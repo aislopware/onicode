@@ -331,18 +331,7 @@ describe("device targeting across hosts", () => {
     platform,
     openedAt: "2026-09-08T00:00:00.000Z",
   });
-  const thisMachine = { id: "local", label: "This machine" };
-  const macMini = { id: macHost.id, label: macHost.label };
   // DeviceService's lookup errors; DeviceService.test.ts covers when each arises.
-  const onTwoHosts = new DeviceService.DeviceHostAmbiguousError({
-    deviceId: DeviceId.make("Pixel_10"),
-    hosts: [thisMachine, macMini],
-  });
-  const onTheMac = new DeviceService.DeviceOnOtherHostError({
-    deviceId: DeviceId.make("MAC-UDID"),
-    host: thisMachine,
-    hosts: [macMini],
-  });
 
   const run = <A, E>(
     sessions: ReadonlyArray<ReturnType<typeof session>>,

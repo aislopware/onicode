@@ -100,23 +100,6 @@ function makeSlowProcess(
   });
 }
 
-function makeHungProcess(): ChildProcessSpawner.ChildProcessHandle {
-  return ChildProcessSpawner.makeHandle({
-    pid: ChildProcessSpawner.ProcessId(124),
-    stdout: Stream.never,
-    stderr: Stream.never,
-    all: Stream.never,
-    exitCode: Effect.never,
-    exitStatus: Effect.never,
-    isRunning: Effect.succeed(true),
-    kill: () => Effect.never,
-    stdin: Sink.drain,
-    getInputFd: () => Sink.drain,
-    getOutputFd: () => Stream.empty,
-    unref: Effect.succeed(Effect.void),
-  });
-}
-
 function withProcessEnv<A, E, R>(
   env: NodeJS.ProcessEnv,
   effect: Effect.Effect<A, E, R>,

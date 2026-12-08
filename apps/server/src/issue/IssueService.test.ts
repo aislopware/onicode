@@ -220,7 +220,6 @@ function makeService(input: {
 }
 
 describe("IssueService", () => {
-
   it.effect("reads another repository on the same host but refuses to write to it", () =>
     Effect.gen(function* () {
       const writes: string[] = [];
@@ -624,7 +623,6 @@ describe("IssueService", () => {
 });
 
 describe("IssueService with a standalone tracker", () => {
-
   it.effect("reads each project's team as the account it is bound with", () =>
     Effect.gen(function* () {
       const asWhom = Effect.map(IssueTrackerAccount, (account) => account ?? "first");
@@ -1061,5 +1059,4 @@ describe("IssueService with a standalone tracker", () => {
       });
     }),
   );
-
 });

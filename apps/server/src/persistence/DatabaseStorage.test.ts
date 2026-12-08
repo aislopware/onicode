@@ -71,29 +71,6 @@ it.effect("a new database returns freed pages online without losing data", () =>
   }).pipe(Effect.provide(storageLayer(testConfig))),
 );
 
-const compactionLayer = (
-  pruneEventStore: ProjectionMaintenance.ProjectionMaintenanceV2["Service"]["pruneEventStore"],
-) =>
-  DatabaseStorage.layer.pipe(
-    Layer.provide(
-      Layer.succeed(ProjectionMaintenance.ProjectionMaintenanceV2, {
-        pruneEventStore,
-        purgeDeletedThread: () => Effect.succeed({ purgedRowCount: 0, purged: true }),
-        clearDeletedThreadRuns: () => Effect.void,
-      }),
-    ),
-    Layer.provide(Sqlite.layerMemory),
-  );
-
-const minute = 60_000;
-const startupTime = Date.UTC(2026, 9, 19);
-const emptyCompaction = {
-  deletedEventCount: 0,
-  deletedReceiptCount: 0,
-  purgedRowCount: 0,
-  reclaimableBytes: 0,
-};
-
 // NONE is a database from before automatic shrinking, which the repair converts.
 const reclaimLayer = (
   restart: Effect.Effect<void> | null,
@@ -162,4 +139,3 @@ it.effect(
       yield* Deferred.await(restarted);
     }).pipe(Effect.provide(testConfig.pipe(Layer.provideMerge(NodeServices.layer)))),
 );
-

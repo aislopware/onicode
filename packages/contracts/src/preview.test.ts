@@ -1,15 +1,6 @@
-import { Schema } from "effect";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { truncatePreviewTitle } from "./preview.ts";
-import { PreviewAutomationHost, PreviewAutomationPressInput, PreviewAutomationStatus, PreviewAutomationUploadInput, PreviewAutomationWaitForInput } from "./previewAutomation.ts";
-
-const decodeAutomationHost = Schema.decodeUnknownSync(PreviewAutomationHost);
-const decodeAutomationStatus = Schema.decodeUnknownSync(PreviewAutomationStatus);
-const decodePressInput = Schema.decodeUnknownSync(PreviewAutomationPressInput);
-const decodeUploadInput = Schema.decodeUnknownSync(PreviewAutomationUploadInput);
-const decodeWaitForInput = Schema.decodeUnknownSync(PreviewAutomationWaitForInput);
-const encodeWaitForInput = Schema.encodeSync(PreviewAutomationWaitForInput);
 
 describe("truncatePreviewTitle", () => {
   const flag = "\uD83C\uDDEF\uD83C\uDDF5";

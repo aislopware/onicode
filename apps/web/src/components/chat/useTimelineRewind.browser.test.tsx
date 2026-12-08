@@ -37,7 +37,6 @@ const environmentId = EnvironmentId.make("fork-environment");
 const sourceThreadId = ThreadId.make("source");
 const otherThreadId = ThreadId.make("other");
 const sourcePath = `/${environmentId}/${sourceThreadId}`;
-const otherPath = `/${environmentId}/${otherThreadId}`;
 
 function ForkButton({ onFinished }: { onFinished: () => void }) {
   // Like ChatView, the rendered thread follows the committed match, not a pending navigation.

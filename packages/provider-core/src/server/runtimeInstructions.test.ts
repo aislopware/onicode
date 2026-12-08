@@ -6,7 +6,6 @@ import {
 } from "./runtimeInstructions.ts";
 
 describe("buildRuntimeInstructions", () => {
-
   it("says when to link and watch PRs and leaves each op's contract to its typings", () => {
     const instructions = buildRuntimeInstructions({ harness: "Codex" });
 

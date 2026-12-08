@@ -201,7 +201,6 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
 });
 
 describe("Antigravity model catalog", () => {
-
   it("flattens native option groups without combining distinct model IDs", () => {
     const models = buildAntigravityModelsFromSession({
       configOptions: [
@@ -268,7 +267,6 @@ describe("Antigravity model catalog", () => {
     expect(thinkingOf("plain")).toBeUndefined();
     expect(thinkingOf("unseen")).toBeUndefined();
   });
-
 });
 
 it.layer(layerTest)("Antigravity provider snapshots", (it) => {

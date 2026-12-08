@@ -186,4 +186,3 @@ it("keeps the following word whole when typing after a citation saved mid-text",
       `See ${serializeAssistantCitation(withAssistantCitationComment(citation, "note"))}x world`,
     );
 });
-

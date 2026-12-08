@@ -60,25 +60,6 @@ const setup = (deniedScope?: string, sourceControl?: unknown, isBrowsePending = 
   scopes.isBrowsePending = isBrowsePending;
   scopes.findDirectories = false;
 };
-const githubAvailable = {
-  versionControlSystems: [],
-  sourceControlProviders: [
-    {
-      kind: "github",
-      label: "GitHub",
-      status: "available",
-      version: { _tag: "None" },
-      installHint: "Install GitHub CLI",
-      detail: { _tag: "None" },
-      auth: {
-        status: "authenticated",
-        account: { _tag: "Some", value: "demo" },
-        host: { _tag: "None" },
-        detail: { _tag: "None" },
-      },
-    },
-  ],
-};
 
 vi.mock("@effect/atom-react", async (original) => ({
   ...(await original<typeof import("@effect/atom-react")>()),
@@ -399,4 +380,3 @@ it.each([
     expect.objectContaining({ environmentId, projectId: opened?.input.projectId }),
   );
 });
-

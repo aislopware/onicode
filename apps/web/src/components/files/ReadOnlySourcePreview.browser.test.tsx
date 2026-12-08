@@ -170,5 +170,4 @@ describe("ReadOnlySourcePreview", () => {
     document.getSelection()!.setBaseAndExtent(firstText, 4, pre, pre.childNodes.length);
     expect(copiedText(rows()[0]!)).toBeNull();
   });
-
 });

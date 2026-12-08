@@ -1,5 +1,13 @@
 import { vi } from "vite-plus/test";
-import { EnvironmentId, AuthSourceControlWriteScope, WS_METHODS, type VcsListRefsInput, type VcsListRefsResult, type VcsStatusResult, type ServerConfig } from "@onicode/contracts";
+import {
+  EnvironmentId,
+  AuthSourceControlWriteScope,
+  WS_METHODS,
+  type VcsListRefsInput,
+  type VcsListRefsResult,
+  type VcsStatusResult,
+  type ServerConfig,
+} from "@onicode/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -255,7 +263,6 @@ describe("status subscriptions", () => {
 });
 
 describe("cached VCS refs", () => {
-
   it.effect("bypasses the server ref snapshot when a mounted list is invalidated", () =>
     Effect.gen(function* () {
       const requests = yield* Queue.unbounded<VcsListRefsInput>();

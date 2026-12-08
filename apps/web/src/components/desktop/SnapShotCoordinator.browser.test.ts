@@ -1,14 +1,17 @@
-import { scopeProjectRef, scopeThreadRef } from "@onicode/client-runtime/environment";
+import { scopeThreadRef } from "@onicode/client-runtime/environment";
 import {
   type DesktopBridge,
   EnvironmentId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-  ProjectId,
   ThreadId,
 } from "@onicode/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { composerTargetKey, hydrateImagesFromPersisted, useComposerDraftStore } from "../../composerDraftStore";
+import {
+  composerTargetKey,
+  hydrateImagesFromPersisted,
+  useComposerDraftStore,
+} from "../../composerDraftStore";
 import {
   addPreparingComposerImages,
   removePreparingComposerImages,
@@ -17,7 +20,11 @@ import {
   questionAttachmentDraftId,
   trackOpenQuestionAttachmentDraft,
 } from "../../questionAttachments";
-import { deliverSnapShot, resolveSnapShotAttachmentTarget, resolveSnapShotDeliveryTarget } from "./SnapShotCoordinator";
+import {
+  deliverSnapShot,
+  resolveSnapShotAttachmentTarget,
+  resolveSnapShotDeliveryTarget,
+} from "./SnapShotCoordinator";
 import {
   beginSnapShotAnimation,
   dismissAllSnapShotAnimations,
@@ -47,7 +54,6 @@ const storage = vi.hoisted(() => {
 });
 
 const environmentId = EnvironmentId.make("snap-shot-environment");
-const projectRef = scopeProjectRef(environmentId, ProjectId.make("snap-shot-project"));
 
 // Tests stub globals and spy on module exports freely; disposing restores all of them.
 function setup(): Disposable {

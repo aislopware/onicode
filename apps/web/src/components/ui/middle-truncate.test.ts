@@ -9,5 +9,4 @@ describe("splitForMiddleTruncate", () => {
       tail: "ui-polish",
     });
   });
-
 });

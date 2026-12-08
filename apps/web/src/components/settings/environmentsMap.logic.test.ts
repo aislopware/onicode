@@ -2,7 +2,21 @@ import { EnvironmentId, type PeerLinkSummary } from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildFleetGraph, FLEET_CLIENT_NODE_ID, fleetEnvironmentNodeId, FLEET_STACK_SHOWN_MAX, fleetLinkAction, fleetLinkOffer, fleetSearch, fleetStacks, isRouteEdge, layoutFleetGraph, type FleetEnvironmentInput, type FleetLayout, type FleetRect } from "./environmentsMap.logic";
+import {
+  buildFleetGraph,
+  FLEET_CLIENT_NODE_ID,
+  fleetEnvironmentNodeId,
+  FLEET_STACK_SHOWN_MAX,
+  fleetLinkAction,
+  fleetLinkOffer,
+  fleetSearch,
+  fleetStacks,
+  isRouteEdge,
+  layoutFleetGraph,
+  type FleetEnvironmentInput,
+  type FleetLayout,
+  type FleetRect,
+} from "./environmentsMap.logic";
 
 const now = DateTime.makeUnsafe("2026-11-19T12:00:00.000Z");
 const id = (value: string) => EnvironmentId.make(value);
@@ -92,73 +106,10 @@ const largeSetup = () =>
   ]);
 
 /** The brief's setup: two hosts share three machines, one has three more and links to the other. */
-const sharedSetup = () =>
-  build([
-    environment("nucbox", [
-      link("fs-1", { access: "full-access" }),
-      link("fs-2", { access: "auto" }),
-      link("fs-3", { access: "read-only" }),
-    ]),
-    environment("mbp", "unknown", { phase: "reconnecting" }),
-    environment("cups", [
-      link("fs-1", { access: "full-access" }),
-      link("fs-2", { access: "full-access" }),
-      link("fs-3", { access: "auto" }),
-      link("fs-4", { access: "auto-accept-edits" }),
-      link("fs-5"),
-      link("fs-6", { access: "read-only" }),
-      link("nucbox", { access: "auto" }),
-    ]),
-  ]);
 
 /** Twenty environments, five of them folding by state, and 1000 machines two hosts both link to. */
-const hugeSetup = () =>
-  build([
-    environment("nucbox", [...vms(1000, "vm", { access: "full-access" }), link("cups")]),
-    environment("cups", vms(1000, "vm", { access: "full-access" })),
-    environment("mbp", [link("nucbox", { access: "auto" })]),
-    ...Array.from({ length: 5 }, (_, index) => environment(`gpu-${index + 1}`)),
-    ...Array.from({ length: 6 }, (_, index) =>
-      environment(`lab-${index + 1}`, "unknown", { phase: "offline" }),
-    ),
-    ...Array.from({ length: 4 }, (_, index) =>
-      environment(`old-${index + 1}`, "unknown", { enabled: false, phase: "available" }),
-    ),
-    ...Array.from({ length: 2 }, (_, index) =>
-      environment(`legacy-${index + 1}`, "unknown", { phase: "unsupported" }),
-    ),
-  ]);
 
 /** Points along a path the layout wrote: absolute M, H, V, Q and C only. */
-function samplePath(d: string): Array<{ x: number; y: number }> {
-  const points: Array<{ x: number; y: number }> = [];
-  let x = 0;
-  let y = 0;
-  const curve = (controls: ReadonlyArray<number>) => {
-    const xs = [x, ...controls.filter((_, index) => index % 2 === 0)];
-    const ys = [y, ...controls.filter((_, index) => index % 2 === 1)];
-    const at = (values: ReadonlyArray<number>, t: number): number =>
-      values.length === 1
-        ? values[0]!
-        : at(
-            values.slice(1).map((value, index) => values[index]! * (1 - t) + value * t),
-            t,
-          );
-    for (let step = 1; step <= 24; step += 1) {
-      points.push({ x: at(xs, step / 24), y: at(ys, step / 24) });
-    }
-    x = xs.at(-1)!;
-    y = ys.at(-1)!;
-  };
-  for (const [, command, rest] of d.matchAll(/([MHVQC])([^MHVQC]*)/g)) {
-    const values = rest!.trim().split(/[ ,]+/).map(Number);
-    if (command === "M") points.push({ x: (x = values[0]!), y: (y = values[1]!) });
-    else if (command === "H") curve([values[0]!, y]);
-    else if (command === "V") curve([x, values[0]!]);
-    else curve(values);
-  }
-  return points;
-}
 
 const overlaps = (a: FleetRect, b: FleetRect) =>
   a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
@@ -239,7 +190,6 @@ describe("buildFleetGraph", () => {
       ["f", "loaded", "forbidden", null],
     ]);
   });
-
 });
 
 describe("fleetStacks", () => {
@@ -267,7 +217,6 @@ describe("fleetStacks", () => {
     // An open stack draws its first machines; the rest stay in the details.
     expect(open!.shownIds).toEqual(open!.memberIds.slice(0, FLEET_STACK_SHOWN_MAX));
   });
-
 });
 
 describe("fleetLinkOffer", () => {
@@ -386,7 +335,6 @@ describe("fleetLinkOffer", () => {
       ]),
     ).toMatchObject(["through-link", { addresses: ["https://vm.lan"], saved: true }]);
   });
-
 });
 
 describe("fleetLinkAction", () => {
@@ -413,18 +361,15 @@ describe("fleetLinkAction", () => {
       batch(["cups", "mbp"]),
     );
   });
-
 });
 
 describe("selecting and finding machines", () => {
-
   it("finds machines by name wherever they are drawn, in name order", () => {
     const graph = largeSetup();
     expect(fleetSearch(graph, " FS-1 ").slice(0, 3)).toEqual(["fs-1", "fs-10", "fs-11"].map(node));
     expect(fleetSearch(graph, "")).toEqual([]);
     expect(fleetSearch(graph, "this device")).toEqual([]);
   });
-
 });
 
 describe("layoutFleetGraph", () => {
@@ -448,6 +393,4 @@ describe("layoutFleetGraph", () => {
       "targets",
     ]);
   });
-
 });
-

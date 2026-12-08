@@ -1,9 +1,22 @@
 // @effect-diagnostics nodeBuiltinImport:off - The retention test forces garbage collection in Node.
-import { EnvironmentId, IssueTrackerKind, ProjectId, type IssueComment, type IssueCommentsPage, type IssueListEntry, type IssueListResult } from "@onicode/contracts";
+import {
+  EnvironmentId,
+  IssueTrackerKind,
+  ProjectId,
+  type IssueComment,
+  type IssueCommentsPage,
+  type IssueListEntry,
+  type IssueListResult,
+} from "@onicode/contracts";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "@effect/vitest";
 
-import { createIssueCommentPager, createMergedIssueListAtoms, mergeIssueListPage, type IssueListTarget } from "./issues.ts";
+import {
+  createIssueCommentPager,
+  createMergedIssueListAtoms,
+  mergeIssueListPage,
+  type IssueListTarget,
+} from "./issues.ts";
 
 function entry(overrides: Partial<IssueListEntry> & { key: string }): IssueListEntry {
   return {
@@ -47,7 +60,6 @@ describe("mergeIssueListPage", () => {
     expect(merged[0]?.title).toBe("New title");
     expect(merged[0]?.state.category).toBe("closed");
   });
-
 });
 
 const comment = (id: string): IssueComment => ({
@@ -59,7 +71,6 @@ const comment = (id: string): IssueComment => ({
 });
 
 describe("createIssueCommentPager", () => {
-
   it("drops older pages once a refresh lands, including one still loading, and pauses paging until it ends", async () => {
     // The refreshed detail hands back the same cursor, so only the refresh itself can tell pages apart.
     const detail = Atom.make(
@@ -108,7 +119,6 @@ describe("createIssueCommentPager", () => {
       registry.dispose();
     }
   });
-
 });
 
 describe("createMergedIssueListAtoms", () => {
@@ -155,6 +165,4 @@ describe("createMergedIssueListAtoms", () => {
       registry.dispose();
     }
   });
-
 });
-

@@ -103,66 +103,67 @@ const SYSFS_NET = "/sys/class/net";
  * under any name. A host bridge like `br0` enslaves the NIC, directly or
  * through a bond or VLAN, and stays listed.
  */
-const readIsolatedLinuxBridges = Effect.fn("DirectEndpoints.readIsolatedLinuxBridges")(
-  function* (names: ReadonlyArray<string>, root = SYSFS_NET) {
-    const fs = yield* FileSystem.FileSystem;
-    const exists = (path: string) => fs.exists(path).pipe(Effect.orElseSucceed(() => false));
-    const deviceExists = (path: string) =>
-      fs.exists(path).pipe(
-        Effect.catchIf(
-          (error) => error.reason._tag === "NotFound",
-          () => Effect.succeed(false),
-        ),
-        Effect.orElseSucceed(() => true),
+const readIsolatedLinuxBridges = Effect.fn("DirectEndpoints.readIsolatedLinuxBridges")(function* (
+  names: ReadonlyArray<string>,
+  root = SYSFS_NET,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const exists = (path: string) => fs.exists(path).pipe(Effect.orElseSucceed(() => false));
+  const deviceExists = (path: string) =>
+    fs.exists(path).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeed(false),
+      ),
+      Effect.orElseSucceed(() => true),
+    );
+  const readDirOrEmptyOnMissing = (path: string) =>
+    fs.readDirectory(path).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeed<ReadonlyArray<string>>([]),
+      ),
+      Effect.option,
+    );
+  const reachesHardware: (name: string, depth: number) => Effect.Effect<boolean> =
+    Effect.fnUntraced(function* (name: string, depth: number) {
+      if (yield* deviceExists(`${root}/${name}/device`)) return true;
+      if (depth === 0) return false;
+      const entries = yield* readDirOrEmptyOnMissing(`${root}/${name}`);
+      if (Option.isNone(entries)) return true;
+      const lowers = entries.value.flatMap((entry) =>
+        entry.startsWith("lower_") ? [entry.slice("lower_".length)] : [],
       );
-    const readDirOrEmptyOnMissing = (path: string) =>
-      fs.readDirectory(path).pipe(
-        Effect.catchIf(
-          (error) => error.reason._tag === "NotFound",
-          () => Effect.succeed<ReadonlyArray<string>>([]),
-        ),
-        Effect.option,
-      );
-    const reachesHardware: (name: string, depth: number) => Effect.Effect<boolean> =
-      Effect.fnUntraced(function* (name: string, depth: number) {
-        if (yield* deviceExists(`${root}/${name}/device`)) return true;
-        if (depth === 0) return false;
-        const entries = yield* readDirOrEmptyOnMissing(`${root}/${name}`);
-        if (Option.isNone(entries)) return true;
-        const lowers = entries.value.flatMap((entry) =>
-          entry.startsWith("lower_") ? [entry.slice("lower_".length)] : [],
-        );
-        for (const lower of lowers) {
-          if (yield* reachesHardware(lower, depth - 1)) return true;
-        }
-        return false;
-      });
-    const isBaseBridgeIsolated = Effect.fnUntraced(function* (base: string) {
-      if (!(yield* exists(`${root}/${base}/bridge`))) return false;
-      const ports = yield* readDirOrEmptyOnMissing(`${root}/${base}/brif`);
-      // Unreadable brif (e.g. EACCES) cannot prove the bridge has no uplink.
-      if (Option.isNone(ports)) return false;
-      for (const port of ports.value) {
-        if (yield* reachesHardware(port, 3)) return false;
+      for (const lower of lowers) {
+        if (yield* reachesHardware(lower, depth - 1)) return true;
       }
-      return true;
+      return false;
     });
-    const baseIsolated = new Map<string, boolean>();
-    const isolated = new Set<string>();
-    for (const name of names) {
-      // Labeled IPv4 aliases like `br0:0` share the base interface's sysfs entry.
-      const base = name.split(":", 1)[0] ?? "";
-      if (base === "") continue;
-      let isIsolated = baseIsolated.get(base);
-      if (isIsolated === undefined) {
-        isIsolated = yield* isBaseBridgeIsolated(base);
-        baseIsolated.set(base, isIsolated);
-      }
-      if (isIsolated) isolated.add(name);
+  const isBaseBridgeIsolated = Effect.fnUntraced(function* (base: string) {
+    if (!(yield* exists(`${root}/${base}/bridge`))) return false;
+    const ports = yield* readDirOrEmptyOnMissing(`${root}/${base}/brif`);
+    // Unreadable brif (e.g. EACCES) cannot prove the bridge has no uplink.
+    if (Option.isNone(ports)) return false;
+    for (const port of ports.value) {
+      if (yield* reachesHardware(port, 3)) return false;
     }
-    return isolated;
-  },
-);
+    return true;
+  });
+  const baseIsolated = new Map<string, boolean>();
+  const isolated = new Set<string>();
+  for (const name of names) {
+    // Labeled IPv4 aliases like `br0:0` share the base interface's sysfs entry.
+    const base = name.split(":", 1)[0] ?? "";
+    if (base === "") continue;
+    let isIsolated = baseIsolated.get(base);
+    if (isIsolated === undefined) {
+      isIsolated = yield* isBaseBridgeIsolated(base);
+      baseIsolated.set(base, isIsolated);
+    }
+    if (isIsolated) isolated.add(name);
+  }
+  return isolated;
+});
 
 /**
  * AWS, GCP, Azure, DigitalOcean, Hetzner, Linode, Vultr, and Oracle all serve

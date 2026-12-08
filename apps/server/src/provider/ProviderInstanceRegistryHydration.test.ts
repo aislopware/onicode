@@ -15,7 +15,10 @@ import * as Stream from "effect/Stream";
 import { describe, expect, it } from "vite-plus/test";
 
 import { ServerSettingsService } from "../serverSettings.ts";
-import { deriveProviderInstanceConfigMap, layerSettingsWatcher } from "./ProviderInstanceRegistryHydration.ts";
+import {
+  deriveProviderInstanceConfigMap,
+  layerSettingsWatcher,
+} from "./ProviderInstanceRegistryHydration.ts";
 import { ProviderInstanceRegistryMutator } from "./ProviderInstanceRegistryMutator.ts";
 
 const projectId = ProjectId.make("project-a");
@@ -122,4 +125,3 @@ describe("layerSettingsWatcher", () => {
       }).pipe(Effect.scoped, Effect.provide(ServerSettingsService.layerTest())),
   );
 });
-

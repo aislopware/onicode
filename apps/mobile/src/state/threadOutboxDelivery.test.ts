@@ -3,10 +3,16 @@ import {
   pruneCaughtUpAcknowledgedThreadMessages,
 } from "./acknowledged-thread-messages";
 import * as Effect from "effect/Effect";
-import { CommandId, EnvironmentId, MessageId, ProjectId, ProviderInstanceId, ThreadId } from "@onicode/contracts";
+import {
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+} from "@onicode/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import { afterEach, beforeEach, vi } from "vite-plus/test";
-
 
 const harness = vi.hoisted(() => ({
   canOperate: true,
@@ -162,7 +168,11 @@ import type { QueuedThreadMessage } from "./thread-outbox-model";
 import * as composerDrafts from "./use-composer-drafts";
 import { recoverFailedThreadDraft } from "./recover-failed-thread-draft";
 import { editingQueuedMessageIdsAtom } from "./use-thread-outbox";
-import { completeQueuedMessageDelivery, type DeliveryRetry, prepareQueuedMessageAttachments, restoreRejectedQueuedMessage } from "./threadOutboxDelivery";
+import {
+  completeQueuedMessageDelivery,
+  prepareQueuedMessageAttachments,
+  restoreRejectedQueuedMessage,
+} from "./threadOutboxDelivery";
 
 function queuedMessage(input: {
   readonly messageId: string;
@@ -191,24 +201,6 @@ function queuedMessage(input: {
   };
 }
 
-function withReusedFileUpload(
-  message: QueuedThreadMessage,
-  attachmentId: string,
-): QueuedThreadMessage {
-  return {
-    ...message,
-    attachments: message.attachments.map((attachment) =>
-      attachment.type === "file"
-        ? {
-            ...attachment,
-            uploadedAttachmentId: attachmentId,
-            uploadEnvironmentId: message.environmentId,
-          }
-        : attachment,
-    ),
-  };
-}
-
 function remainingMessages(): ReadonlyArray<QueuedThreadMessage> {
   return Object.values(appAtomRegistry.get(harness.manager.queuedMessagesByThreadKeyAtom)).flat();
 }
@@ -233,11 +225,8 @@ afterEach(() => {
 });
 
 /** True once a delivery step handled its message, false when it asks to retry. */
-const handled = (step: Effect.Effect<void, DeliveryRetry>) =>
-  step.pipe(Effect.as(true), Effect.catchTags({ DeliveryRetry: () => Effect.succeed(false) }));
 
 describe("thread outbox attachment preparation", () => {
-
   it.effect("uses the known next revision after persisting uploaded references", () =>
     Effect.gen(function* () {
       const message = queuedMessage({
@@ -296,7 +285,6 @@ describe("thread outbox attachment preparation", () => {
 });
 
 describe("thread outbox drain delivery cleanup", () => {
-
   it.effect(
     "drops an acknowledged row once the open thread catches up, so a reload cannot resurrect it",
     () =>
@@ -368,7 +356,6 @@ describe("thread outbox drain delivery cleanup", () => {
       expect(appAtomRegistry.get(acknowledgedThreadMessagesAtom)).toEqual([message]);
     }),
   );
-
 });
 
 describe("thread outbox recovery rollback", () => {

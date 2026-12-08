@@ -1,7 +1,16 @@
 import { ThreadId } from "@onicode/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { markThreadUnread, markThreadVisited, parsePersistedState, PERSISTED_STATE_KEY, type PersistedUiState, persistState, reorderProjects, type UiState } from "./uiStateStore";
+import {
+  markThreadUnread,
+  markThreadVisited,
+  parsePersistedState,
+  PERSISTED_STATE_KEY,
+  type PersistedUiState,
+  persistState,
+  reorderProjects,
+  type UiState,
+} from "./uiStateStore";
 
 function makeUiState(overrides: Partial<UiState> = {}): UiState {
   return {
@@ -88,7 +97,6 @@ describe("parsePersistedState", () => {
         .defaultAdvertisedEndpointKey,
     ).toBe("vpn-ip:100.81.22.33");
   });
-
 });
 
 function createLocalStorageStub(): Storage {
@@ -158,5 +166,4 @@ describe("uiStateStore persistence", () => {
       ...state,
     });
   });
-
 });

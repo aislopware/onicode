@@ -1,7 +1,15 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import indexHtml from "../index.html?raw";
-import { CUSTOM_THEMES_STORAGE_KEY, invalidateCustomThemes, isKnownThemePreference, resolveThemeAppearance, THEME_APPEARANCE_MODE_STORAGE_KEY, THEME_FOLLOW_SYSTEM_STORAGE_KEY, toCanonicalThemeColor } from "./themePalette";
+import {
+  CUSTOM_THEMES_STORAGE_KEY,
+  invalidateCustomThemes,
+  isKnownThemePreference,
+  resolveThemeAppearance,
+  THEME_APPEARANCE_MODE_STORAGE_KEY,
+  THEME_FOLLOW_SYSTEM_STORAGE_KEY,
+  toCanonicalThemeColor,
+} from "./themePalette";
 
 const THEME_STORAGE_KEY = "onicode:theme";
 
@@ -208,5 +216,4 @@ describe("index.html boot script", () => {
     expect(boot.bootVariables).toEqual({});
     expect(boot.backgroundColor).toBe("#121213");
   });
-
 });

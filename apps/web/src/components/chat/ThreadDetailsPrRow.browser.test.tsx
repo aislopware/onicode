@@ -414,4 +414,3 @@ it("names a linked issue row by its kind, number and title, not its URL", async 
   });
   expect(externalClick.defaultPrevented).toBe(false);
 });
-

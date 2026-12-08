@@ -1,8 +1,14 @@
 import { describe, expect, it } from "vite-plus/test";
 import { mFallback, type Msg } from "gt-react";
 
-
-import { filterAvailableSettingsSearchItems, searchSettings, settingsNavGroups, SETTINGS_NAV_LABELS, SETTINGS_SECTION_LABELS, type SettingsSearchItem } from "./settingsSearch";
+import {
+  filterAvailableSettingsSearchItems,
+  searchSettings,
+  settingsNavGroups,
+  SETTINGS_NAV_LABELS,
+  SETTINGS_SECTION_LABELS,
+  type SettingsSearchItem,
+} from "./settingsSearch";
 
 const ITEMS: ReadonlyArray<SettingsSearchItem> = [
   {
@@ -152,6 +158,4 @@ describe("searchSettings", () => {
       to: "/settings/keybindings",
     });
   });
-
 });
-

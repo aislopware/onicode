@@ -275,7 +275,6 @@ function setup() {
 }
 
 describe("PreviewView", () => {
-
   const savedCapture = (kind: "screenshot" | "recording", sizeBytes = 3) => {
     const artifact =
       kind === "screenshot"
@@ -409,5 +408,4 @@ describe("PreviewView", () => {
     await userEvent.keyboard("{Escape}");
     await expect.element(find).toHaveValue("readに");
   });
-
 });

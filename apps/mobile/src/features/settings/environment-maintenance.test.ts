@@ -127,5 +127,4 @@ describe("environment release checks", () => {
     expect(await findEnvironmentUpdate("1.0.0", signal)).toBe("1.0.1");
     expect(await findEnvironmentUpdate("1.0.1", signal)).toBeNull();
   });
-
 });

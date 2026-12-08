@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 import { serializeComposerFileLink } from "./composerTrigger.ts";
-import { extractInlineCodeSpans, extractMarkdownLinkHrefs, resolveMarkdownFileLinkTarget } from "./markdownLinks.ts";
+import {
+  extractInlineCodeSpans,
+  extractMarkdownLinkHrefs,
+  resolveMarkdownFileLinkTarget,
+} from "./markdownLinks.ts";
 
 import {
   inlineCodeFilePathCandidate,
@@ -92,7 +96,6 @@ describe("inlineCodeFilePathCandidate", () => {
   ])("distinguishes file paths from code and hostnames in %s", (source, candidate) => {
     expect(inlineCodeFilePathCandidate(source)).toBe(candidate);
   });
-
 });
 
 describe("parseMarkdownFileLink", () => {
@@ -193,11 +196,9 @@ describe("parseMarkdownFileLink", () => {
       endLine: 64,
     });
   });
-
 });
 
 describe("extractInlineCodeSpans", () => {
-
   it.each([
     ["``./a/shared.ts`` and `./b/shared.ts`", ["./a/shared.ts", "./b/shared.ts"]],
     ["``a ` b`` and `./b/shared.ts`", ["a ` b", "./b/shared.ts"]],
@@ -240,7 +241,6 @@ describe("extractInlineCodeSpans", () => {
 });
 
 describe("extractMarkdownLinkHrefs", () => {
-
   it.each([
     ["[".repeat(32_000), []],
     ["[a](<foo)bar> invalid [b](ok)", ["<foo", "ok"]],
@@ -335,11 +335,9 @@ describe("extractMarkdownLinkHrefs", () => {
   ])("keeps balanced parentheses in a destination like the parser: %s", (markdown, hrefs) => {
     expect(extractMarkdownLinkHrefs(markdown)).toEqual(hrefs);
   });
-
 });
 
 describe("resolveMarkdownFileLinkTarget", () => {
-
   // regression: #33625 backslash-separated relative links open the workspace file
   it.each([
     ["src/Example.cs", "C:\\repo\\src\\Example.cs"],
@@ -392,5 +390,4 @@ describe("resolveMarkdownFileLinkTarget", () => {
       ),
     ).toBe("D:/Programme/onicode/apps/web/src/components/chat/OpenInPicker.tsx:69");
   });
-
 });

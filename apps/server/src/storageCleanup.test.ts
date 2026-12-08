@@ -1028,7 +1028,6 @@ describe("checkpoint ref cleanup", () => {
       }).pipe(Effect.provide(Sqlite.layerMemory)),
     ),
   );
-
 });
 
 it.live.each(["repository", "uppercase", "bare"] as const)(
@@ -2165,7 +2164,6 @@ describe("deleted thread worktrees", () => {
 });
 
 describe("orphan worktree reports", () => {
-
   it.live.each(["nested", "direct", "annexed"] as const)(
     "reports a linked orphan's size without removing its files (%s)",
     (location) =>
@@ -2364,7 +2362,6 @@ describe("orphan worktree reports", () => {
       }),
     ),
   );
-
 });
 
 describe("storage cleanup reports and local file policies", () => {
@@ -3339,4 +3336,3 @@ describe("settled worktree rechecks", () => {
       ),
   );
 });
-

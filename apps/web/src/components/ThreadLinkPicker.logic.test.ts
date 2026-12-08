@@ -64,4 +64,3 @@ describe("threadLinkCandidates", () => {
     expect(search("release")).toEqual({ candidates: [threads[0]], matchesElsewhere: false });
   });
 });
-

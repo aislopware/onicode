@@ -10,18 +10,6 @@ class HiddenIntersectionObserver {
   disconnect() {}
 }
 
-class VisibleIntersectionObserver {
-  constructor(private readonly callback: IntersectionObserverCallback) {}
-  observe(target: Element) {
-    this.callback(
-      [{ target, isIntersecting: true } as IntersectionObserverEntry],
-      this as unknown as IntersectionObserver,
-    );
-  }
-  unobserve() {}
-  disconnect() {}
-}
-
 function expectVideoSrc(screen: Screen, src: string) {
   return expect.element(screen.getByLabelText("clip")).toHaveAttribute("src", src);
 }
@@ -79,5 +67,4 @@ describe("MediaVideoPlayer", () => {
     await expect.element(screen.getByRole("button", { name: "Retry video" })).toBeVisible();
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
-
 });

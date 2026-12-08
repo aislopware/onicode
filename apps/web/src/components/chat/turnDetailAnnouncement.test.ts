@@ -315,5 +315,4 @@ describe("nextTurnDetailAnnouncement", () => {
       ]),
     ).toEqual(["Onicode: second", "Reading a.ts"]);
   });
-
 });

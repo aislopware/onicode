@@ -29,7 +29,6 @@ import { useComposerSend } from "./useComposerSend";
 import { useDraftEnvironmentRouting } from "./useDraftEnvironmentRouting";
 import { appAtomRegistry, AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 import { draftFanoutSelectionsAtom } from "./draftFanoutSelections";
-import { readProjects } from "../../state/entities";
 import type { ChatComposerHandle } from "./ChatComposer";
 
 const resources = vi.hoisted(() => ({

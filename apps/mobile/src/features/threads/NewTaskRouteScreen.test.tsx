@@ -166,15 +166,6 @@ function renderWithSavedDraft() {
   };
 }
 
-const appDraftSelection = [
-  [
-    {
-      name: "Thread",
-      params: { draft: { environmentId, projectId: regular.id, draftId: "existing-draft" } },
-    },
-  ],
-];
-
 it("does not open the draft when the picker was dismissed while the draft was retargeting", async () => {
   using screen = renderWithSavedDraft();
   const retargeting = Promise.withResolvers<boolean>();

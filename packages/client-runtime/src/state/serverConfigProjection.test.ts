@@ -1,6 +1,5 @@
-import { ServerSettings, type ServerConfig, type ServerConfigStreamEvent } from "@onicode/contracts";
+import { type ServerConfig, type ServerConfigStreamEvent } from "@onicode/contracts";
 import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -8,9 +7,6 @@ import {
   expandServerConfigStreamEvent,
   reuseUnchanged,
 } from "./serverConfigProjection.ts";
-
-const encodeSettings = Schema.encodeSync(ServerSettings);
-const decodeSettings = Schema.decodeSync(ServerSettings);
 
 describe("reuseUnchanged", () => {
   const provider = (checkedAt: string, skills: ReadonlyArray<string>) => ({

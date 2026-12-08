@@ -182,7 +182,6 @@ function setup({ retryFails = false, holdRetry = false } = {}) {
 }
 
 describe("resource monitor retry", () => {
-
   it("shows a manual refresh as pending until the resubscribed stream yields a snapshot", async () => {
     using fixture = setup();
     let releaseReplacement = () => {};
@@ -214,6 +213,4 @@ describe("resource monitor retry", () => {
     await act(() => releaseReplacement());
     await expect.element(refreshButton).toBeEnabled();
   });
-
 });
-

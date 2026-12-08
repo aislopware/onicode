@@ -95,7 +95,6 @@ describe("buildFileLinkParentSuffixByPath", () => {
   ])("preserves suffixes for $paths", ({ paths, suffixes }) => {
     expect([...buildFileLinkParentSuffixByPath(paths)]).toEqual(suffixes);
   });
-
 });
 
 describe("parseFileUrlHref", () => {
@@ -121,7 +120,6 @@ describe("parseFileUrlHref", () => {
   ])("parses %s", (href, path, hash, localHostname?: string) => {
     expect(parseFileUrlHref(href, localHostname)).toEqual({ path, hash });
   });
-
 });
 
 describe("splitFilePathPosition", () => {

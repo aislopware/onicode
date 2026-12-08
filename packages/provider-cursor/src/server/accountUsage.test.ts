@@ -81,7 +81,6 @@ const readAccountUsage = (
   );
 
 describe("Cursor account history", () => {
-
   it.effect(
     "reads paginated Cursor account history including headless calls with separate cache tokens",
     () =>

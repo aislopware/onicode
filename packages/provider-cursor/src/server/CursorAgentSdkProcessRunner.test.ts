@@ -242,7 +242,6 @@ describe("CursorAgentSdkWorkerProtocol", () => {
     const restoredNullProto = deserializeWorkerError(serializeWorkerError(nullProto));
     assert.equal(restoredNullProto.message, "[Unserializable error]");
   });
-
 });
 
 describe("CursorAgentSdkProcessRunner", () => {

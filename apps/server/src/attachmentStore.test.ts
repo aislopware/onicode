@@ -5,7 +5,15 @@ import * as NodePath from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
 
-import { chatAttachmentStableKey, createAttachmentId, createDeterministicAttachmentId, planAttachmentClaim, parseThreadSegmentFromAttachmentId, sweepStalePendingAttachments, threadHtmlRenderAttachmentIds } from "./attachmentStore.ts";
+import {
+  chatAttachmentStableKey,
+  createAttachmentId,
+  createDeterministicAttachmentId,
+  planAttachmentClaim,
+  parseThreadSegmentFromAttachmentId,
+  sweepStalePendingAttachments,
+  threadHtmlRenderAttachmentIds,
+} from "./attachmentStore.ts";
 
 describe("attachmentStore", () => {
   it("derives stable attachment ids for idempotent message retries", () => {

@@ -388,7 +388,6 @@ describe.each([
 
     expect(testState.draftStore.setDraftThreadContext).not.toHaveBeenCalled();
   });
-
 });
 
 describe("useNewThreadHandler", () => {
@@ -514,7 +513,6 @@ describe("useNewThreadHandler", () => {
     testState.draftStore.getDraftSession.mockReturnValueOnce(null as never);
     expect(detachedDraftSendState(draftId, "worktree")).toBe("gone");
   });
-
 });
 
 describe("default project selection", () => {

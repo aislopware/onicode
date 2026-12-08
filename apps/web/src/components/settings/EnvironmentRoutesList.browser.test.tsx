@@ -50,7 +50,6 @@ function direct(id: string, httpBaseUrl: string): ConnectionRoute {
 
 const LAN = direct("lan", "http://192.168.1.10:3773/");
 const TAILNET = direct("tailnet", "https://desk.tail1234.ts.net/");
-const PUBLIC = direct("public", "https://desk.example.com/");
 
 function routesList(routes: ReadonlyArray<ConnectionRoute>) {
   const [first, ...rest] = routes;

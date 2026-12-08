@@ -3,7 +3,14 @@ import { describe, expect, it } from "vite-plus/test";
 import type { EnvironmentProject } from "@onicode/client-runtime/state/models";
 import { EnvironmentId, ProjectId, SourceControlProviderKind } from "@onicode/contracts";
 
-import { issueListTargets, issueProjectKeys, issueRowHidden, issueSurfaceTargetFromSearch, issuesSearchFromUrl, selectedIssueHost } from "./issuesSearch.logic";
+import {
+  issueListTargets,
+  issueProjectKeys,
+  issueRowHidden,
+  issueSurfaceTargetFromSearch,
+  issuesSearchFromUrl,
+  selectedIssueHost,
+} from "./issuesSearch.logic";
 
 describe("issueListTargets", () => {
   it("leaves hidden projects out and skips an environment with every project hidden", () => {

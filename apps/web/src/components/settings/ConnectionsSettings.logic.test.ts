@@ -1,7 +1,15 @@
-import { type DesktopWslState, EnvironmentId } from "@onicode/contracts";
+import { EnvironmentId } from "@onicode/contracts";
 import { createAdvertisedEndpoint } from "@onicode/shared/advertisedEndpoint";
 import { describe, expect, it } from "vite-plus/test";
-import { canRevokeOtherClients, formatAccessTimestamp, endpointDefaultPreferenceKey, isServerNetworkAccessible, resolveAccessEnvironmentId, selectQrEndpointOption, togglePairingScopeSelection } from "./ConnectionsSettings.logic";
+import {
+  canRevokeOtherClients,
+  formatAccessTimestamp,
+  endpointDefaultPreferenceKey,
+  isServerNetworkAccessible,
+  resolveAccessEnvironmentId,
+  selectQrEndpointOption,
+  togglePairingScopeSelection,
+} from "./ConnectionsSettings.logic";
 
 describe("togglePairingScopeSelection", () => {
   it.each([
@@ -79,19 +87,7 @@ describe("formatAccessTimestamp", () => {
       }).format(new Date(value)),
     );
   });
-
-  const afternoon = new Date(2026, 0, 2, 13, 5).toISOString();
-
 });
-
-const baseWslState: DesktopWslState = {
-  enabled: false,
-  distro: null,
-  available: true,
-  wslOnly: true,
-  distros: [],
-  preflightError: null,
-};
 
 describe("selectQrEndpointOption", () => {
   const options = [

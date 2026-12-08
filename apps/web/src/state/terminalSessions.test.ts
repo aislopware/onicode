@@ -3,7 +3,11 @@ import { EnvironmentId, ThreadId, type TerminalSummary } from "@onicode/contract
 import { selectRunningSubprocessTerminalIds } from "@onicode/client-runtime/state/terminal";
 import { AsyncResult, AtomRegistry } from "effect/reactivity";
 
-import { selectKnownTerminalSessions, terminalLabelsFamily, threadHasKnownTerminal } from "./terminalSessions";
+import {
+  selectKnownTerminalSessions,
+  terminalLabelsFamily,
+  threadHasKnownTerminal,
+} from "./terminalSessions";
 
 const attachCalls = vi.hoisted(() => [] as unknown[]);
 const metadataAtom = await vi.hoisted(async () => {
@@ -127,4 +131,3 @@ describe("terminalLabelsFamily", () => {
     unsubscribe();
   });
 });
-

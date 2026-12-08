@@ -1,14 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
+import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, SPEECH_MAX_OPTIONS_BYTES } from "@onicode/contracts";
+
 import {
-  DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-  SPEECH_MAX_OPTIONS_BYTES,
-  SpeechTranscriptionOptions,
-} from "@onicode/contracts";
-import { Schema } from "effect";
-
-import { chooseSetupSpeechModel, recommendSpeechModels, decodeSpeechPcmRequest, encodeSpeechPcmRequest, resolveSpeechVocabulary } from "./speech.ts";
-
-const isSpeechTranscriptionOptions = Schema.is(SpeechTranscriptionOptions);
+  chooseSetupSpeechModel,
+  recommendSpeechModels,
+  decodeSpeechPcmRequest,
+  encodeSpeechPcmRequest,
+  resolveSpeechVocabulary,
+} from "./speech.ts";
 
 describe("speech PCM request framing", () => {
   it("round-trips options and unaligned PCM without changing audio bytes", () => {
@@ -167,7 +166,6 @@ describe("chooseSetupSpeechModel", () => {
     });
     expect(choice && { id: choice.model.id, language: choice.language }).toEqual(expected);
   });
-
 });
 
 describe("recommendSpeechModels", () => {
@@ -257,5 +255,4 @@ describe("recommendSpeechModels", () => {
       ["slow", "accurate"],
     ]);
   });
-
 });

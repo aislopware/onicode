@@ -140,7 +140,6 @@ function setup(
 }
 
 describe("useProjectScriptSettings", () => {
-
   it.each(["project", "environment"] as const)(
     "preserves the shortcut for %s action name and command edits",
     async (scope) => {
@@ -179,5 +178,4 @@ describe("useProjectScriptSettings", () => {
     });
     expect(commands.updateSettings).toHaveBeenCalledOnce();
   });
-
 });

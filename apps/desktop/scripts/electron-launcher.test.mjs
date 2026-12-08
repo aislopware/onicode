@@ -7,7 +7,6 @@ import * as NodeVM from "node:vm";
 
 import { assert, it } from "vite-plus/test";
 
-
 // Supply inert imports so the real startup runs without launching Electron or signalling processes.
 async function runDevElectronStartup({
   desktopDir = "/repo/apps/desktop",

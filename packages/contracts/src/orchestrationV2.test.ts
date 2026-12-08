@@ -12,7 +12,20 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./index.ts";
-import { latestProviderTurnForAttempt, OrchestrationV2CheckpointFileSummary, repositoryRewindCheckpoint, OrchestrationV2ProviderCapabilities, OrchestrationV2ProviderThread, OrchestrationV2ProviderThreadJson, OrchestrationV2RpcSchemas, OrchestrationV2RuntimeRequest, OrchestrationV2Subagent, OrchestrationV2ThreadShell, OrchestrationV2SubagentJson, OrchestrationV2ThreadHistoryPage, OrchestrationV2TurnItem, OrchestrationV2TurnItemJson, withMessageSenderNote } from "./orchestrationV2.ts";
+import {
+  latestProviderTurnForAttempt,
+  repositoryRewindCheckpoint,
+  OrchestrationV2ProviderCapabilities,
+  OrchestrationV2ProviderThread,
+  OrchestrationV2ProviderThreadJson,
+  OrchestrationV2RpcSchemas,
+  OrchestrationV2RuntimeRequest,
+  OrchestrationV2ThreadShell,
+  OrchestrationV2ThreadHistoryPage,
+  OrchestrationV2TurnItem,
+  OrchestrationV2TurnItemJson,
+  withMessageSenderNote,
+} from "./orchestrationV2.ts";
 import { OniError } from "./codeMode.ts";
 import { ProviderMcpServer } from "./providerSession.ts";
 
@@ -21,9 +34,6 @@ const now = DateTime.makeUnsafe("2026-04-20T00:00:00.000Z");
 const decodeOrchestrationV2TurnItemJson = Schema.decodeUnknownSync(OrchestrationV2TurnItemJson);
 const decodeOniError = Schema.decodeSync(OniError);
 const encodeOrchestrationV2TurnItemJson = Schema.encodeSync(OrchestrationV2TurnItemJson);
-const decodeOrchestrationV2Subagent = Schema.decodeUnknownSync(OrchestrationV2Subagent);
-const decodeCheckpointFileSummary = Schema.decodeSync(OrchestrationV2CheckpointFileSummary);
-const encodeOrchestrationV2SubagentJson = Schema.encodeSync(OrchestrationV2SubagentJson);
 const decodeOrchestrationV2ProviderThreadJson = Schema.decodeUnknownSync(
   OrchestrationV2ProviderThreadJson,
 );
@@ -44,7 +54,6 @@ const decodeMcpServerBeforeCodeMode = Schema.decodeUnknownSync(
 );
 
 describe("orchestration V2 contracts", () => {
-
   it("decodes thread event types from a newer server as skippable items", () => {
     const decodeWireItems = Schema.decodeUnknownSync(
       Schema.toCodecJson(Schema.Array(OrchestrationV2RpcSchemas.subscribeThread.output)),

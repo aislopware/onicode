@@ -2,7 +2,6 @@ import { describe, expect, it } from "vite-plus/test";
 import { effectiveHiddenNavigationTabs, visibleNavigationTabs } from "./navigation-tab-order";
 
 describe("navigation tab order", () => {
-
   it("keeps the other shared entry available when its remembered holder is hidden", () => {
     const hidden = effectiveHiddenNavigationTabs(
       ["usage", "pullRequests"],
@@ -27,5 +26,4 @@ describe("navigation tab order", () => {
       visibleNavigationTabs(undefined, effectiveHiddenNavigationTabs([], "threads", "issues")),
     ).toEqual(["threads", "issues", "workflows", "usage"]);
   });
-
 });

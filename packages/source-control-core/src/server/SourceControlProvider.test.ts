@@ -1,6 +1,9 @@
 import { assert, it } from "@effect/vitest";
 
-import { repositoryPathFromRemoteUrl, transportSafeSourceControlErrorValue } from "./SourceControlProvider.ts";
+import {
+  repositoryPathFromRemoteUrl,
+  transportSafeSourceControlErrorValue,
+} from "./SourceControlProvider.ts";
 
 it("removes URL credentials, query parameters, and fragments from error transport values", () => {
   assert.strictEqual(

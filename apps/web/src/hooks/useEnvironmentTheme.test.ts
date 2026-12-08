@@ -28,7 +28,6 @@ afterEach(() => {
 });
 
 describe("environment themes", () => {
-
   it("keeps seeds, partial palettes, and usable alternate appearances", () => {
     const theme = { name: "Shared", appearance: "dark" } as const;
     const definitions = publishedThemeDefinitions([
@@ -61,5 +60,4 @@ describe("environment themes", () => {
     appAtomRegistry.set(publishedThemes.atom, [{ ...NIGHTFALL_THEME, name: "Nightfall 2" }]);
     expect(getThemeDefinition("nightfall")?.label).toBe("Nightfall 2");
   });
-
 });

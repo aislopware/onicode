@@ -11,14 +11,6 @@ vi.mock(import("../../lib/desktopSnapShot"), async (original) => ({
 
 import { useSnapShotShortcutRecorder } from "./useSnapShotShortcutRecorder";
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
-
 const recorded = vi.fn();
 const error = vi.fn();
 
@@ -40,8 +32,7 @@ function setup() {
 }
 async function renderRecorder(props: Parameters<typeof Recorder>[0] = {}) {
   const screen = await render(<Recorder {...props} />);
-  const button = () =>
-    screen.container.querySelector<HTMLButtonElement>("[data-keybinding-capture]")!;
+  const button = () => screen.container.querySelector<HTMLButtonElement>("button[aria-pressed]")!;
   // aria-pressed mirrors the hook's recording state, which flips once suppression resolves.
   const expectRecording = (recording: boolean) =>
     expect.element(screen.getByRole("button")).toHaveAttribute("aria-pressed", String(recording));

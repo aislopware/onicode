@@ -27,10 +27,16 @@ import {
 import type { TurnDiffSummary } from "../../types";
 import { describe, expect, it } from "vite-plus/test";
 import { MessageId, RunId } from "@onicode/contracts";
-import { computeStableMessagesTimelineRows, deriveMessagesTimelineRows, liveAnswerPreview, deriveMessagesTimelineRowsWithState, type MessagesTimelineRow, workEntryDisplayLabel } from "./MessagesTimeline.logic";
+import {
+  computeStableMessagesTimelineRows,
+  deriveMessagesTimelineRows,
+  liveAnswerPreview,
+  deriveMessagesTimelineRowsWithState,
+  type MessagesTimelineRow,
+  workEntryDisplayLabel,
+} from "./MessagesTimeline.logic";
 
 describe("deriveMessagesTimelineRows", () => {
-
   it.each(["waiting", "completed"] as const)(
     "groups approval and user-input requests with commands without expanding them when %s",
     (status) => {
@@ -1287,7 +1293,6 @@ describe("deriveMessagesTimelineRows", () => {
     expect(failedRows.filter((row) => row.id === "live-activity-row")).toHaveLength(1);
     expect(declinedRows.filter((row) => row.id === "live-activity-row")).toHaveLength(1);
   });
-
 });
 
 describe("v2 run and attempt history", () => {
@@ -1481,8 +1486,6 @@ describe("v2 run and attempt history", () => {
     const summary =
       "Closed #25391, #24213, and #16016 as fixed, plus #16252 since it no longer occurs, each with a reason comment; #25623 was already closed, and #25632 is now updated with main merged in at 0a511f7.";
     // Long enough to be kept when nothing but housekeeping follows it.
-    const plan =
-      "Round 2 scope covers the fold guard in client-runtime, the web and mobile timeline mappers, and the ACP closing-segment narration filter. Both reviewers get the same brief before we open the pull request.";
 
     it("keeps the answer before a sign-off that only housekeeping tools separate", () => {
       const entries = [
@@ -1500,7 +1503,6 @@ describe("v2 run and attempt history", () => {
       ]);
       expect(rowIds(entries, "zen")).toEqual(["user-1", "assistant-summary", "assistant-final"]);
     });
-
   });
 
   it("hides tool calls or everything but the final answer", () => {
@@ -2801,7 +2803,6 @@ describe("linked timeline resources", () => {
       "assistant-meta:final",
     ]);
   });
-
 });
 
 it.each([true, false])(
@@ -3404,7 +3405,6 @@ describe("live subagents after their parent turn settles", () => {
       subagents: [{ item: { id: "done" } }, { item: { id: "live" } }],
     });
   });
-
 });
 
 describe("parent run waiting on foreground subagents", () => {
@@ -3512,6 +3512,4 @@ describe("parent run waiting on foreground subagents", () => {
     };
     expect(liveRow([todo])).toEqual({ ...thinking, label: "Waiting on 2 subagents" });
   });
-
 });
-

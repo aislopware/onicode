@@ -123,7 +123,6 @@ describe("HTML in native Markdown", () => {
   ])("reads tags the way the browser does after %s", (_name, markdown) => {
     expect(markdownWithHtml(markdown)).toContain("[go](<https://x.test>)");
   });
-
 });
 
 describe("file embeds in native thread and file Markdown", () => {
@@ -238,7 +237,6 @@ describe("file embeds in native thread and file Markdown", () => {
     expect(converted.fileHrefs.size).toBe(0);
     expect(resolveMarkdownMediaPreview("./sound.mp3", input)?.kind).toBe("audio");
   });
-
 });
 
 describe("Windows paths in native Markdown", () => {

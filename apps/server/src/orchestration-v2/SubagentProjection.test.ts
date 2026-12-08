@@ -1,22 +1,34 @@
 import { assert, it } from "@effect/vitest";
-import { type ModelSelection, NodeId, RunId, RunAttemptId, MessageId, EventId, TurnItemId, type OrchestrationV2Run, type OrchestrationV2AppThread, ProjectId, ProviderInstanceId, ProviderThreadId, ThreadId } from "@onicode/contracts";
+import {
+  type ModelSelection,
+  NodeId,
+  RunId,
+  RunAttemptId,
+  MessageId,
+  EventId,
+  TurnItemId,
+  type OrchestrationV2Run,
+  type OrchestrationV2AppThread,
+  ProjectId,
+  ProviderInstanceId,
+  ProviderThreadId,
+  ThreadId,
+} from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
 
-import { delegatedTaskProgress, subagentResultForRun, makeSubagentConversationArtifacts } from "@onicode/provider-core/server/subagentProjection";
+import {
+  delegatedTaskProgress,
+  subagentResultForRun,
+  makeSubagentConversationArtifacts,
+} from "@onicode/provider-core/server/subagentProjection";
 
 import * as ProjectionStore from "./ProjectionStore.ts";
 
 const parentThreadId = ThreadId.make("thread:subagent-snoozed-parent");
-const childThreadId = ThreadId.make("thread:subagent-awake-child");
 const parentProviderInstanceId = ProviderInstanceId.make("codex");
-const childProviderInstanceId = ProviderInstanceId.make("claude");
 const parentModelSelection = {
   instanceId: parentProviderInstanceId,
   model: "gpt-5.4",
-} satisfies ModelSelection;
-const childModelSelection = {
-  instanceId: childProviderInstanceId,
-  model: "claude-opus-4-1",
 } satisfies ModelSelection;
 const parentCreatedAt = DateTime.makeUnsafe("2026-07-24T09:00:00.000Z");
 const snoozedAt = DateTime.makeUnsafe("2026-07-24T09:05:00.000Z");
@@ -388,4 +400,3 @@ it("orders a task's assistant messages by turn item, not by timestamps", () => {
     "Requested model gpt-5.4; the provider reported running gpt-5.4-mini.\n\nAll steps passed.",
   );
 });
-

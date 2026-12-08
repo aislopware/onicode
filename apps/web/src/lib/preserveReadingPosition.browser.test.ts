@@ -70,4 +70,3 @@ it("keeps the reader's line through a resize that lands before the first layout 
 
   await vi.waitFor(() => expect(Math.abs(markerTop() - before)).toBeLessThan(2));
 });
-

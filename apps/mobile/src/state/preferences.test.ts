@@ -32,14 +32,6 @@ import { createMobilePreferencesState } from "./preferences";
 import { useAtomCommand } from "./use-atom-command";
 import * as MobilePreferences from "../persistence/mobile-preferences";
 
-function deferred<A>() {
-  let resolve!: (value: A) => void;
-  const promise = new Promise<A>((resume) => {
-    resolve = resume;
-  });
-  return { promise, resolve } as const;
-}
-
 function makePreferencesState(
   service: Omit<MobilePreferences.MobilePreferencesStore["Service"], "update"> &
     Partial<Pick<MobilePreferences.MobilePreferencesStore["Service"], "update">>,
@@ -64,7 +56,6 @@ function makePreferencesState(
 }
 
 describe("mobile preferences state", () => {
-
   it.effect("keeps both favorites when the React command sends updates before a render", () =>
     Effect.gen(function* () {
       let persisted: MobilePreferences.Preferences = { modelFavorites: [] };

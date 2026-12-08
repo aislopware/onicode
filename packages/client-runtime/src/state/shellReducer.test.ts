@@ -19,15 +19,6 @@ const repositoryIdentity = {
   },
 };
 
-const otherIdentity = {
-  canonicalKey: "github.com/example/other",
-  locator: {
-    source: "git-remote" as const,
-    remoteName: "origin",
-    remoteUrl: "https://github.com/example/other.git",
-  },
-};
-
 describe("applyShellStreamEvent", () => {
   it("ignores stale project updates without mutating the snapshot", () => {
     const snapshotWithProject = {
@@ -154,7 +145,6 @@ describe("applyShellStreamEvent", () => {
     expect(next.projects[0]?.repositoryIdentityPending).toBeUndefined();
     expect(next.projects[1]?.repositoryIdentityPending).toBe(true);
   });
-
 });
 
 describe("reuseUnchangedThreadShells", () => {
@@ -184,7 +174,6 @@ describe("reuseUnchangedThreadShells", () => {
     expect(next.threads[1]).not.toBe(other);
     expect(next.threads[1]?.title).toBe("Renamed");
   });
-
 });
 
 describe("applyShellStreamEvents", () => {
@@ -267,5 +256,4 @@ describe("applyShellStreamEvents", () => {
     expect(applyShellStreamEvents(seed, [remove(3, a), update(4, b)])).toBe(seed);
     expect(applyShellStreamEvents(seed, [])).toBe(seed);
   });
-
 });

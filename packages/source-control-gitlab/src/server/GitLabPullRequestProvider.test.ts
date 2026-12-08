@@ -414,7 +414,6 @@ describe("getChangeRequest base freshness", () => {
       expect(changeRequest.behindBy).toBe(3);
     }),
   );
-
 });
 
 describe("merge request reads", () => {
@@ -835,7 +834,6 @@ describe("optional activity reads", () => {
       });
     }),
   );
-
 });
 
 describe("review decisions", () => {

@@ -71,12 +71,9 @@ describe("resolveUserMessageFileCards", () => {
       }),
     ).toBeNull();
   });
-
 });
 
 describe("resolveUserMessagePresentation", () => {
-  const legacyText = "[Triggered by schedule task: Daily audit]\n\nCheck for crashes.\n";
-
   it("attributes older server-sent restart continuations to Onicode, not another agent", () => {
     const text = "Note: the Onicode server restarted.";
     expect(
@@ -93,5 +90,4 @@ describe("resolveUserMessagePresentation", () => {
       ).toMatchObject({ attribution: "agent" });
     }
   });
-
 });

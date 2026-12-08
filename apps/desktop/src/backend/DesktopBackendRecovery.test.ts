@@ -101,7 +101,6 @@ async function checkPortIsFree(port: number) {
 describe.runIf(NodeProcess.platform === "darwin" || NodeProcess.platform === "linux")(
   "desktop backend recovery",
   () => {
-
     it("releases a frozen orphan's port and leaves a backend with a live launcher running", async () => {
       await using cleanup = new AsyncDisposableStack();
       const appDataDirectory = await NodeFSP.mkdtemp(
@@ -159,6 +158,5 @@ describe.runIf(NodeProcess.platform === "darwin" || NodeProcess.platform === "li
       await checkPortIsFree(orphan.port);
       assert.equal(native.read(live.pid), live.token);
     });
-
   },
 );

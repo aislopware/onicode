@@ -105,5 +105,4 @@ describe("renderTablePng", () => {
     const done = table.querySelectorAll("td")[1]!.getBoundingClientRect();
     expect(pixels.hasInk(new DOMRect(done.left, done.top, 20, done.height))).toBe(false);
   });
-
 });

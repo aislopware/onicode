@@ -91,7 +91,6 @@ describe("preview stream control", () => {
     expect(client.send({ type: "dialog", accept: false })).toBe(false);
     client.stop();
   });
-
 });
 
 describe("preview stream downloads", () => {
@@ -123,4 +122,3 @@ describe("preview stream downloads", () => {
     });
   });
 });
-

@@ -371,7 +371,6 @@ const diagnose = (
   );
 
 describe("Android SDK availability", () => {
-
   // regression: #30629 connected phones were hidden on hosts without emulator tooling
   it.effect("supports connected Android devices with only Platform-Tools installed", () =>
     Effect.gen(function* () {

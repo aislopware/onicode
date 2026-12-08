@@ -361,7 +361,6 @@ describe("reference links around lifted media", () => {
   ])("resolves a reference defined across a video: %s", (_case, body) => {
     expect(referenceLinks(body)).toEqual([["the docs", "https://example.com/docs"]]);
   });
-
 });
 
 describe("media on custom hosts", () => {
@@ -505,7 +504,6 @@ describe("media tables", () => {
       });
     }
   });
-
 });
 
 describe("change request reference autolinks", () => {

@@ -196,7 +196,11 @@ vi.mock("../../state/use-composer-drafts", () => ({
   setComposerDraftText: () => {},
 }));
 
-import { AddProjectDestinationScreen, AddProjectLocalFolderScreen, AddProjectSourceScreen } from "./AddProjectScreen";
+import {
+  AddProjectDestinationScreen,
+  AddProjectLocalFolderScreen,
+  AddProjectSourceScreen,
+} from "./AddProjectScreen";
 
 function findAction(
   node: ReactNode,
@@ -280,7 +284,6 @@ describe("clone project permissions", () => {
     expect(NodeFS.existsSync(NodePath.join(state.baseDirectory, "repo"))).toBe(false);
     expect(state.projects).toEqual([]);
   });
-
 });
 
 function mountProjectFlow(
@@ -437,7 +440,6 @@ describe("add project source environment", () => {
       state.environments = [{ environmentId: "environment", environmentLabel: "Environment" }];
     }
   });
-
 });
 
 describe("local project navigation", () => {
@@ -533,4 +535,3 @@ describe("local project navigation", () => {
     },
   );
 });
-

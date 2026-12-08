@@ -30,7 +30,12 @@ import {
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 
-import { injectMcpAppCsp, injectMcpAppCookieBootstrap, injectMcpAppDocumentBootstrap, injectMcpAppThemeBootstrap } from "@onicode/shared/mcpApp";
+import {
+  injectMcpAppCsp,
+  injectMcpAppCookieBootstrap,
+  injectMcpAppDocumentBootstrap,
+  injectMcpAppThemeBootstrap,
+} from "@onicode/shared/mcpApp";
 import {
   AuthOrchestrationOperateScope,
   AuthSessionId,
@@ -149,7 +154,6 @@ describe("MCP app asset responses", () => {
       }
     }).pipe(Effect.provide(layerFileResponse)),
   );
-
 });
 
 describe("workspace page preview responses", () => {
@@ -183,7 +187,6 @@ describe("workspace page preview responses", () => {
       expect(yield* read({ path: style, renderIntent: "file-preview" })).toBe("body{}");
     }).pipe(Effect.provide(layerFileResponse)),
   );
-
 });
 
 describe("HTML render responses", () => {
@@ -434,7 +437,6 @@ describe("untraced requests", () => {
       expect(loggedUrls).toHaveLength(3);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
-
 });
 
 describe("browser trace export", () => {
@@ -554,13 +556,11 @@ describe("desktop readiness proof", () => {
       expect((yield* get(`?challenge=${"a".repeat(129)}`)).status).toBe(404);
     }).pipe(Effect.scoped, Effect.provide(NodeCrypto.layerMac)),
   );
-
 });
 
 const layerFileResponse = Layer.mergeAll(NodeHttpPlatform.layer, NodeServices.layer);
 
 describe("video asset byte ranges", () => {
-
   it.effect("streams exactly the requested bytes and leaves full downloads intact", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -626,7 +626,6 @@ describe("video asset byte ranges", () => {
       }
     }).pipe(Effect.provide(layerFileResponse)),
   );
-
 });
 
 describe("assetResponseHeaders", () => {
@@ -722,5 +721,4 @@ describe("downloadContentDisposition", () => {
     expect(downloadContentDisposition("report.pdf")).toBe('attachment; filename="report.pdf"');
     expect(downloadContentDisposition('we"ird\n.pdf')).toBe('attachment; filename="we_ird_.pdf"');
   });
-
 });

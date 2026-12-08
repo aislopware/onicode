@@ -91,18 +91,7 @@ function press(value: string, spec: string, caret?: number) {
   };
 }
 
-const BLOCK_CHORDS = [
-  "Mod-Shift-8",
-  "Mod-Shift-7",
-  "Mod-Shift-9",
-  "Mod-Shift-b",
-  "Mod-Alt-c",
-  "Mod-Alt-1",
-  "Mod-Alt-3",
-];
-
 describe("modified Backspace in a list", () => {
-
   it("joins a line after a numbered list into its last item, like Backspace", () => {
     // Position 8 is the start of "b", below the list.
     expect(press("1. a\n\nb", "Backspace", 8).value).toBe("1. ab");
@@ -122,7 +111,6 @@ describe("modified Delete in a list", () => {
 });
 
 describe("composer list normalization", () => {
-
   it.each([
     ["- a\nb\n- c", "- "],
     ["* a\nb", "* "],
@@ -245,5 +233,4 @@ describe("composer list normalization", () => {
     expect(editor.state.doc.firstChild?.type.name).toBe("paragraph");
     expect(editor.state.doc.textContent).toBe(marker);
   });
-
 });

@@ -39,8 +39,6 @@ describe("terminalOutputCollapseRedraws", () => {
 });
 
 describe("appendTerminalOutput", () => {
-  const red = "\u001b[0;31mX\u001b[0m";
-
   it("keeps only the latest frame of a carriage-return progress bar", () => {
     expect(feed(["[1/3]", "\r[2/3]", "\r[3/3] done\nnext"]).text).toBe("[3/3] done\nnext");
   });
@@ -122,7 +120,6 @@ describe("appendTerminalOutput", () => {
 });
 
 describe("appendTerminalOutput under adversarial output", () => {
-
   it("drops escape sequences with intermediate bytes without printing their final byte", () => {
     for (const sequence of ["#8", "#6", "%G", " F", "-A", ".A", "(%5", "(B"]) {
       const input = `a\u001b${sequence}b`;
@@ -176,7 +173,6 @@ describe("terminalOutputResumeText", () => {
 });
 
 describe("terminalOutputResumeText with a saved cursor or trimmed output", () => {
-
   it("stays on the right line when early output was trimmed away", () => {
     const lines = Array.from({ length: 40 }, (_, index) => `line ${index}`).join("\n");
     const source = feed([lines, "\u001b[1A\rLINE"], 120);
@@ -187,7 +183,6 @@ describe("terminalOutputResumeText with a saved cursor or trimmed output", () =>
     );
     expect(viewer.text).toBe(appendTerminalOutput(source, " edited", 120).text);
   });
-
 });
 
 describe("appendTerminalOutputScreen and formatTerminalOutput", () => {
@@ -215,5 +210,4 @@ describe("terminalOutputSpans", () => {
     expect(spans.at(-1)?.style).toBeNull();
     expect(spans.map((span) => span.text).join("")).toBe("xy".repeat(50));
   });
-
 });

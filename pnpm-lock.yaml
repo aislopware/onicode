@@ -1927,15 +1927,9 @@ importers:
         specifier: 4.2.1
         version: 4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686)
     devDependencies:
-      '@effect/platform-node':
-        specifier: 4.2.1
-        version: 4.2.1(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(redis@6.4.0(@opentelemetry/api@1.10.0))
       '@effect/vitest':
         specifier: 4.2.1
         version: 4.2.1(patch_hash=6f62cbf57f01e2a1f35646a49f8c608bcca106b3c8e6de4bec3476223541b11f)(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))(jiti@2.7.0)(jsdom@31.0.1(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.65.2)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
-      '@onicode/provider-testing':
-        specifier: workspace:*
-        version: link:../provider-testing
       '@types/node':
         specifier: 26.6.11
         version: 26.6.11

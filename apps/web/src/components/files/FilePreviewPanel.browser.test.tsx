@@ -11,9 +11,9 @@ import {
 import { AsyncResult } from "effect/reactivity";
 import { StrictMode, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { cdp, page, userEvent } from "vite-plus/test/browser";
+import { cdp, userEvent } from "vite-plus/test/browser";
 import { loadSharedHighlighter } from "../../../test/highlighter";
-import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import { DraftId, queuedRunEditDraftId, useComposerDraftStore } from "~/composerDraftStore";
 import appCss from "~/index.css?inline";
 import { isMacPlatform } from "~/lib/utils";
@@ -207,7 +207,6 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
 }));
 
 import FilePreviewPanel from "./FilePreviewPanel";
-import type { WordPageSize, WordSpan } from "./office/word-protocol";
 import { PREVIEW_PAGE_ROWS } from "./largeTextProtocol";
 import { PreviewPositionKey } from "./previewPosition";
 import VirtualTablePreview from "./VirtualTablePreview";
@@ -541,7 +540,6 @@ describe("source file focus", () => {
     await vi.waitFor(() => expect(editor()?.textContent).toContain("port = 3"));
     expect(state.optimistic).toBeNull();
   });
-
 });
 
 describe("source file scroll", () => {
@@ -1318,7 +1316,6 @@ describe("workspace large file preview refresh", () => {
 });
 
 describe("save file", () => {
-
   it("keeps a file's save busy until it lands, after showing other files", async () => {
     await using _settings = setup();
     const saved = Promise.withResolvers<void>();
@@ -1350,7 +1347,6 @@ describe("save file", () => {
 });
 
 describe("rendered Markdown select all", () => {
-
   it("copies the whole chunked file with its own line endings", async () => {
     await using _settings = setup();
     const contents = `first\r\r# ${"x\r\r# ".repeat(2_000)}end`;
@@ -1377,48 +1373,7 @@ describe("rendered Markdown select all", () => {
     document.execCommand("copy");
     expect(copied).toBe(contents);
   });
-
 });
-
-function stubWordDocumentWorker(pages: readonly WordPageSize[], spans: readonly WordSpan[]) {
-  const RealWorker = globalThis.Worker;
-  class StubWordWorker extends EventTarget {
-    private terminated = false;
-    onerror: Worker["onerror"] = null;
-    onmessage: Worker["onmessage"] = null;
-    onmessageerror: Worker["onmessageerror"] = null;
-
-    postMessage(message: { id?: number; method?: string; cancel?: number }) {
-      if (this.terminated || typeof message.id !== "number") return;
-      const value =
-        message.method === "open"
-          ? { pages, loading: false }
-          : message.method === "text"
-            ? spans
-            : undefined;
-      queueMicrotask(() => {
-        if (this.terminated) return;
-        this.dispatchEvent(
-          new MessageEvent("message", {
-            data: { id: message.id, ok: true, value, transferred: [] },
-          }),
-        );
-      });
-    }
-
-    terminate() {
-      this.terminated = true;
-    }
-  }
-
-  return stubGlobal(
-    "Worker",
-    function WorkerStub(scriptURL: string | URL, options?: WorkerOptions) {
-      if (String(scriptURL).includes("document.worker")) return new StubWordWorker();
-      return new RealWorker(scriptURL, options);
-    },
-  );
-}
 
 describe("rendered Markdown relative images", () => {
   it.each([
@@ -1480,21 +1435,6 @@ describe("rendered Markdown image refresh", () => {
   );
 });
 
-function withAppCss() {
-  const style = document.createElement("style");
-  style.textContent = appCss;
-  document.head.append(style);
-  return { [Symbol.dispose]: () => style.remove() };
-}
-
-function sized(children: ReactNode) {
-  return (
-    <div style={{ width: 500, height: 400, display: "flex", flexDirection: "column" }}>
-      {children}
-    </div>
-  );
-}
-
 function withPreviewAppCss() {
   const style = document.createElement("style");
   style.textContent = appCss;
@@ -1551,61 +1491,4 @@ describe("large text scroll position", () => {
     await using _screen = await render(opened("vast.log", log(10_000_000)));
     await vi.waitFor(() => expect(firstVisibleRow()).toBe(3));
   });
-
-  const wrappedLog = (
-    count: number,
-    { missingPage = -1, indexing = false, wrap = true, wide = false } = {},
-  ) => (
-    <VirtualTablePreview
-      name="wrapped.log"
-      count={count}
-      indexing={indexing}
-      columns={wide ? 8 : 1}
-      source={!wide}
-      wrap={wrap}
-      getRows={(page) =>
-        page === missingPage
-          ? undefined
-          : Array.from({ length: PREVIEW_PAGE_ROWS }, (_, local) => {
-              const index = page * PREVIEW_PAGE_ROWS + local;
-              return [
-                `entry ${index}: ${index >= 80 ? "wrapped content ".repeat(wide && index >= 96 ? 2 : 60) : ""}`,
-              ];
-            })
-      }
-    />
-  );
-  const row = (index: number) =>
-    scroller().querySelector<HTMLElement>(`[data-preview-row="${index}"]`);
-  const waitForRowLayout = (index: number) =>
-    new Promise<void>((resolve) => {
-      const observer = new ResizeObserver(() => {
-        observer.disconnect();
-        resolve();
-      });
-      observer.observe(row(index)!);
-    });
-  const atEnd = (index: number) =>
-    Math.abs(
-      (row(index)?.getBoundingClientRect().bottom ?? 0) - scroller().getBoundingClientRect().bottom,
-    ) < 2;
-  const scrollToEnd = async () => {
-    await vi.waitFor(() => expect(firstVisibleRow()).toBe(0));
-    await act(() =>
-      scroller().dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true })),
-    );
-    await vi.waitFor(() => expect(atEnd(99)).toBe(true));
-    await act(() => scroller().dispatchEvent(new Event("scroll")));
-  };
-  const scrollToRow = async (index: number) => {
-    const viewport = scroller();
-    await act(() => {
-      viewport.scrollTop +=
-        row(index)!.getBoundingClientRect().top - viewport.getBoundingClientRect().top + 2;
-      viewport.dispatchEvent(new Event("scroll"));
-    });
-    await vi.waitFor(() => expect(firstVisibleRow()).toBe(index));
-  };
-
 });
-

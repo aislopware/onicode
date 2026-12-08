@@ -3,7 +3,13 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { appAtomRegistry } from "../../state/atom-registry";
 import { createDraft } from "./scheduledTaskDraft";
-import { readScheduledTaskEditor, scheduledTaskEditorSessionAtom, startScheduledTaskEditor, takeScheduledTaskNewLink, updateScheduledTaskEditor } from "./scheduled-task-editor-state";
+import {
+  readScheduledTaskEditor,
+  scheduledTaskEditorSessionAtom,
+  startScheduledTaskEditor,
+  takeScheduledTaskNewLink,
+  updateScheduledTaskEditor,
+} from "./scheduled-task-editor-state";
 
 afterEach(() => appAtomRegistry.set(scheduledTaskEditorSessionAtom, null));
 
@@ -30,7 +36,6 @@ describe("scheduled task voice draft", () => {
     expect(readScheduledTaskEditor(ownerKey, null)?.draft.prompt).toBe("spoken prompt");
     expect(appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.initial).toBe(editor);
   });
-
 });
 
 describe("new scheduled task link", () => {
@@ -56,5 +61,4 @@ describe("new scheduled task link", () => {
     expect(takeScheduledTaskNewLink(newTaskLink)).toBe(newTaskLink);
     expect(appAtomRegistry.get(scheduledTaskEditorSessionAtom)).toBeNull();
   });
-
 });

@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { serializeRenderedMarkdownFragment, serializeTableElementForChat, serializeTableElementToCsv, serializeTableElementToHtml, serializeTableElementToMarkdown } from "./markdown-clipboard";
+import {
+  serializeRenderedMarkdownFragment,
+  serializeTableElementForChat,
+  serializeTableElementToCsv,
+  serializeTableElementToHtml,
+  serializeTableElementToMarkdown,
+} from "./markdown-clipboard";
 import type { Element as HastElement, ElementContent, Root } from "hast";
 
 import { markdownTree } from "./markdown/wordsHast";
@@ -156,7 +162,6 @@ function renderedCodeBlock(lines: ReadonlyArray<string>): FakeElement {
 }
 
 describe("serializeRenderedMarkdownFragment", () => {
-
   beforeEach(() => {
     vi.stubGlobal("Node", { TEXT_NODE, ELEMENT_NODE });
   });
@@ -467,7 +472,6 @@ describe("serializeRenderedMarkdownFragment", () => {
       "> Note:\n>\n> import os\n>\n>\n> def main():",
     );
   });
-
 });
 
 function renderedFormula(tex: string): FakeElement {
@@ -544,7 +548,6 @@ describe("copying a table as HTML", () => {
       ].join("\n"),
     );
   });
-
 });
 
 describe("copying a table as CSV", () => {
@@ -616,5 +619,4 @@ describe("copying a table as CSV", () => {
     expect(text).toBe(`\`\`\`\`\n${aligned}\n\`\`\`\``);
     expect(html).toBe(`<meta charset="utf-8"><pre>${aligned}</pre>`);
   });
-
 });

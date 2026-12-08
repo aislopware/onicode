@@ -7,10 +7,17 @@ import {
   resolveSelectedNavigationTab,
   visibleNavigationTabs,
 } from "./navigation-tab-order";
-import { initialWorkspaceTabsState, workspaceTabsReducer, moveListedTab, resolveWorkspaceHiddenTabs, resolveWorkspaceTabOrder, type WorkspaceTab, type WorkspaceTabsState } from "./workspace-tabs-state";
+import {
+  initialWorkspaceTabsState,
+  workspaceTabsReducer,
+  moveListedTab,
+  resolveWorkspaceHiddenTabs,
+  resolveWorkspaceTabOrder,
+  type WorkspaceTab,
+  type WorkspaceTabsState,
+} from "./workspace-tabs-state";
 
 describe("workspace root navigation", () => {
-
   it("lists Workflows only while a server has them on, and leaves the tab when they turn off", () => {
     const order = resolveWorkspaceTabOrder(undefined);
     const hidden = (workflowsEnabled: boolean) =>
@@ -72,7 +79,6 @@ describe("workspace root navigation", () => {
       searchMode: "active",
     });
   });
-
 });
 
 const mocks = vi.hoisted(() => ({
@@ -186,4 +192,3 @@ it("Back from the Pulls tab returns to Threads instead of leaving the app", asyn
   expect(pressBack()).toBe(true);
   expect(opened).toEqual(["threads"]);
 });
-

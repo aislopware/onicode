@@ -214,7 +214,6 @@ const LOADERS: ReadonlyArray<{
 ];
 
 describe("authenticated environment HTTP requests", () => {
-
   it.effect.each(LOADERS)(
     "sends the prepared bearer credential to its endpoint for $name",
     (loader) =>

@@ -46,7 +46,16 @@ import { isLostTransportCause } from "../rpc/client.ts";
 import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import { v2Now, v2Projection, v2ThreadId } from "../state/orchestrationV2TestFixtures.ts";
-import { forkSideChat, interruptThreadTurn, moveQueuedRunFirst, promoteQueuedRun, revertThreadCheckpoint, resumeThreadQueue, sendSteerNow, startThreadTurn } from "./commands.ts";
+import {
+  forkSideChat,
+  interruptThreadTurn,
+  moveQueuedRunFirst,
+  promoteQueuedRun,
+  revertThreadCheckpoint,
+  resumeThreadQueue,
+  sendSteerNow,
+  startThreadTurn,
+} from "./commands.ts";
 
 const layerTestRandom = Layer.succeed(
   SecureRandom.SecureRandom,

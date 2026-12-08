@@ -211,7 +211,6 @@ describe("native pasted image cleanup", () => {
     expect(files.get(uri)?.deleted).toBe(true);
     expect(files.get(gif)?.deleted).toBe(true);
   });
-
 });
 
 describe("createComposerImageAttachment", () => {
@@ -290,5 +289,4 @@ describe("composerStripAttachments", () => {
     ]);
     expect(strip({ status: "ready" })).toEqual(["img-1"]);
   });
-
 });

@@ -524,7 +524,6 @@ function awaitConnectionState(
 }
 
 describe("EnvironmentRegistry", () => {
-
   it.effect("starts persisted environments independently", () =>
     Effect.gen(function* () {
       const bothLoadsStarted = yield* Deferred.make<void>();
@@ -1772,5 +1771,4 @@ describe("EnvironmentRegistry routes", () => {
       }).pipe(Effect.provide(harness.layer), Effect.scoped);
     }),
   );
-
 });

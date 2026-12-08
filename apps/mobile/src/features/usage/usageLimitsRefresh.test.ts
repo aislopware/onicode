@@ -66,4 +66,3 @@ it("skips an automatic refresh inside the throttle window without touching the o
   await refreshEnvironmentLimits(registry, a);
   expect(failures([a])).toEqual([]);
 });
-

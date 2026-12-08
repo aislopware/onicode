@@ -1,7 +1,15 @@
 import { EnvironmentId, type ServerSelfUpdateCapability } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { collectServerUpdateTargets, describeUpdateCapsule, describeUpdateEverything, resolveRestoredRetry, runUpdateEverything, type UpdateEverythingMachine, type UpdateRunMachine } from "./updateEverything.logic";
+import {
+  collectServerUpdateTargets,
+  describeUpdateCapsule,
+  describeUpdateEverything,
+  resolveRestoredRetry,
+  runUpdateEverything,
+  type UpdateEverythingMachine,
+  type UpdateRunMachine,
+} from "./updateEverything.logic";
 
 function machine(
   id: string,
@@ -87,7 +95,6 @@ describe("collectServerUpdateTargets", () => {
       ["wsl-backend", "update Onicode on that machine"],
     ]);
   });
-
 });
 
 describe("runUpdateEverything", () => {
@@ -106,7 +113,6 @@ describe("runUpdateEverything", () => {
     expect(calls).toEqual(["providers", "servers"]);
     expect(result.localReady).toBe(false);
   });
-
 });
 
 describe("describeUpdateEverything", () => {
@@ -250,5 +256,4 @@ describe("resolveRestoredRetry", () => {
       "dismiss",
     );
   });
-
 });

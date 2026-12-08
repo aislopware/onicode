@@ -37,7 +37,15 @@ import {
   stateDirOwned,
   writeServiceState,
 } from "./serviceLauncher.ts";
-import { compareExactServiceVersions, decodeServiceUnit, disabledServiceTask, SERVICE_ENV_FILE, SERVICE_LAUNCHER_PROTOCOL, SERVICE_RESTART_PENDING_FILE, SERVICE_STOP_MARKER_FILE } from "./service/serviceProtocol.ts";
+import {
+  compareExactServiceVersions,
+  decodeServiceUnit,
+  disabledServiceTask,
+  SERVICE_ENV_FILE,
+  SERVICE_LAUNCHER_PROTOCOL,
+  SERVICE_RESTART_PENDING_FILE,
+  SERVICE_STOP_MARKER_FILE,
+} from "./service/serviceProtocol.ts";
 
 const spawnedChildren = vi.hoisted((): Array<NodeChildProcess.ChildProcess> => []);
 const spawnHook = vi.hoisted(() => ({

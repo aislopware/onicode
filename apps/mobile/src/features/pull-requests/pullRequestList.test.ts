@@ -1,6 +1,26 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, SourceControlProviderKind, type PullRequestListEntry, type PullRequestListResult } from "@onicode/contracts";
-import { appendPullRequestListPage, DEFAULT_PR_LIST_CONTROLS, EMPTY_PULL_REQUEST_STATS_CACHE, filterPullRequestList, mergePullRequestListEntries, mergeEnvironmentPullRequestPages, nextPullRequestListInput, PR_LIST_PAGE_SIZE, pullRequestListHead, pullRequestListInput, scopedPullRequestListKey, withAnsweredPullRequestStats, withListedPullRequests, withShownPullRequestStats } from "./pullRequestList";
+import {
+  EnvironmentId,
+  SourceControlProviderKind,
+  type PullRequestListEntry,
+  type PullRequestListResult,
+} from "@onicode/contracts";
+import {
+  appendPullRequestListPage,
+  DEFAULT_PR_LIST_CONTROLS,
+  EMPTY_PULL_REQUEST_STATS_CACHE,
+  filterPullRequestList,
+  mergePullRequestListEntries,
+  mergeEnvironmentPullRequestPages,
+  nextPullRequestListInput,
+  PR_LIST_PAGE_SIZE,
+  pullRequestListHead,
+  pullRequestListInput,
+  scopedPullRequestListKey,
+  withAnsweredPullRequestStats,
+  withListedPullRequests,
+  withShownPullRequestStats,
+} from "./pullRequestList";
 
 function entry(number: number, patch: Partial<PullRequestListEntry> = {}): PullRequestListEntry {
   return {
@@ -210,10 +230,6 @@ describe("shown PR diff stats", () => {
     additions,
     deletions,
   });
-  const rows = [
-    { ...entry(1), environmentId: cups },
-    { ...entry(2, { additions: 4, deletions: 1 }), environmentId: cups },
-  ];
 
   it("fills a repository's mirror on another host with that host's counts", () => {
     const mirrors = [
@@ -234,7 +250,6 @@ describe("shown PR diff stats", () => {
       [9, 9],
     ]);
   });
-
 });
 
 describe("cached PR diff stats", () => {
@@ -264,5 +279,4 @@ describe("cached PR diff stats", () => {
     expect(answered.stats.size).toBe(2);
     expect(withListedPullRequests(answered, mirrors)).toEqual({ cache: answered, refresh: [] });
   });
-
 });

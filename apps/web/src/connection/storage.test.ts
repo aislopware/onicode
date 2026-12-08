@@ -113,7 +113,6 @@ describe("ConnectionStorage.makeCatalogBackend", () => {
       expect(resetToast.show).toHaveBeenCalledOnce();
     }),
   );
-
 });
 
 describe("IndexedDB connection recovery", () => {

@@ -4,49 +4,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import type { ReactNode } from "react";
 
 import { act, fakeTimers, render } from "../../../test/render";
-import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { ThemeEditorPanel } from "./ThemeEditorPanel";
-
-function dragHeader(panel: HTMLElement, toX: number, toY: number) {
-  const header = panel.querySelector<HTMLElement>("h2")!.closest<HTMLElement>(".cursor-grab")!;
-  const rect = panel.getBoundingClientRect();
-  const start = { clientX: rect.left + 40, clientY: rect.top + 10 };
-  const init = { bubbles: true, button: 0, pointerId: 1 };
-  header.dispatchEvent(new PointerEvent("pointerdown", { ...init, ...start }));
-  header.dispatchEvent(
-    new PointerEvent("pointermove", { ...init, clientX: toX + 40, clientY: toY + 10 }),
-  );
-  header.dispatchEvent(new PointerEvent("pointerup", init));
-}
-
-function dragResizeHandle(panel: HTMLElement, byX: number) {
-  const handle = panel.querySelector<HTMLElement>(".cursor-se-resize")!;
-  const rect = handle.getBoundingClientRect();
-  const init = { bubbles: true, button: 0, pointerId: 2 };
-  const start = { clientX: rect.left + 4, clientY: rect.top + 4 };
-  handle.dispatchEvent(new PointerEvent("pointerdown", { ...init, ...start }));
-  handle.dispatchEvent(
-    new PointerEvent("pointermove", {
-      ...init,
-      clientX: start.clientX + byX,
-      clientY: start.clientY,
-    }),
-  );
-  handle.dispatchEvent(new PointerEvent("pointerup", init));
-}
-
-function pointerAt(target: HTMLElement, type: string, xFraction: number) {
-  const rect = target.getBoundingClientRect();
-  target.dispatchEvent(
-    new PointerEvent(type, {
-      bubbles: true,
-      button: 0,
-      pointerId: 3,
-      clientX: rect.left + rect.width * xFraction,
-      clientY: rect.top + rect.height / 2,
-    }),
-  );
-}
 
 async function renderPanel(appContent?: ReactNode) {
   await page.viewport(1280, 900);
@@ -82,72 +40,10 @@ async function renderPanel(appContent?: ReactNode) {
 }
 
 // The editor floats beside the Settings dialog, whose Esc handler sits on the document.
-async function renderBesideSettings() {
-  const onSettingsOpenChange = vi.fn();
-  const onEditorOpenChange = vi.fn();
-  await using stack = new AsyncDisposableStack();
-  stack.use(
-    await render(
-      <>
-        <Dialog onOpenChange={onSettingsOpenChange} open>
-          <DialogPopup>
-            <DialogTitle>Settings</DialogTitle>
-          </DialogPopup>
-        </Dialog>
-        <ThemeEditorPanel
-          open
-          onOpenChange={onEditorOpenChange}
-          onSaved={() => true}
-          editingTheme={null}
-          initialAppearance="light"
-          restoreTheme={() => {}}
-        />
-      </>,
-    ),
-  );
-  // Settings moves focus in on a later frame; landing after the test focuses the editor, it steals it.
-  await expect.element(page.getByRole("button", { name: "Close" })).toHaveFocus();
-  const screen = stack.move();
-  return {
-    onSettingsOpenChange,
-    onEditorOpenChange,
-    [Symbol.asyncDispose]: () => screen.disposeAsync(),
-  };
-}
-
-const IME_ESCAPE_229 = { key: "Escape", keyCode: 229, bubbles: true, cancelable: true };
-
-async function pressImeEscapes(target: HTMLElement) {
-  // The bare 229 goes first, before a compositionend opens Base UI's own composition window.
-  for (const { compositionEnd, ...composition } of [
-    { key: "Escape", isComposing: false, keyCode: 229, compositionEnd: false },
-    { key: "Escape", isComposing: true, keyCode: 27, compositionEnd: false },
-    // Safari ends the composition just before the Escape keydown.
-    { key: "Escape", isComposing: false, keyCode: 229, compositionEnd: true },
-  ]) {
-    const keydown = new KeyboardEvent("keydown", {
-      ...composition,
-      bubbles: true,
-      cancelable: true,
-    });
-    await act(() => {
-      if (compositionEnd)
-        target.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
-      target.dispatchEvent(keydown);
-    });
-    expect(keydown.defaultPrevented).toBe(false);
-  }
-}
 
 // The modal Settings dialog marks the editor inert, hiding it from role queries and pointer input.
-async function editorElement(selector: string) {
-  const query = () => document.querySelector<HTMLElement>(`[data-theme-editor-panel] ${selector}`);
-  await expect.poll(query).toBeTruthy();
-  return query()!;
-}
 
 describe("ThemeEditorPanel", () => {
-
   it("previews typed CSS after a pause instead of on each keystroke", async () => {
     await using _view = await renderPanel();
     await userEvent.click(page.getByRole("button", { name: "Custom CSS" }));
@@ -180,5 +76,4 @@ describe("ThemeEditorPanel", () => {
     });
     expect(replaceSync.mock.calls).toEqual([["body { color: red; }"]]);
   });
-
 });

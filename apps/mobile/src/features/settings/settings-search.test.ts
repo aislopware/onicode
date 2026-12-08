@@ -68,5 +68,4 @@ describe("filterSettingsSections", () => {
   ])("$query", ({ query, expected }) => {
     expect(visible(query)).toEqual(expected);
   });
-
 });

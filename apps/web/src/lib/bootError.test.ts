@@ -23,7 +23,6 @@ describe("resolveTriageCommand", () => {
       resolveTriageCommand(desktopWith(async () => notOnPath("/home/me/.onicode/bin/onicode"))),
     ).resolves.toBe("/home/me/.onicode/bin/onicode triage");
   });
-
 });
 
 const environment: BootErrorEnvironment = {
@@ -52,6 +51,4 @@ describe("buildErrorReport", () => {
     expect(report).toContain("Caused by: Error: /ws closed, main-a.js");
     expect(report).toContain("Version: 0.1.3");
   });
-
 });
-

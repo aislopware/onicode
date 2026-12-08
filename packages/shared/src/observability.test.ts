@@ -14,7 +14,14 @@ import * as References from "effect/References";
 import * as Schema from "effect/Schema";
 import * as Tracer from "effect/Tracer";
 
-import { compactTraceAttributes, errorTag, makeLocalFileTracer, makeTraceSink, type TraceRecord, OtlpHeadersFromString } from "./observability.ts";
+import {
+  compactTraceAttributes,
+  errorTag,
+  makeLocalFileTracer,
+  makeTraceSink,
+  type TraceRecord,
+  OtlpHeadersFromString,
+} from "./observability.ts";
 
 describe("errorTag", () => {
   it("reports structural tags without retaining arbitrary values", () => {

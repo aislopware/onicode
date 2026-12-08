@@ -687,5 +687,4 @@ describe("ThreadFeed previews", () => {
       await act(async () => root.unmount());
     }
   });
-
 });

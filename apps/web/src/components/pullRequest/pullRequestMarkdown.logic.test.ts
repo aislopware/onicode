@@ -40,31 +40,7 @@ function links(markdown: string) {
   return found;
 }
 
-function renderFootnoteSegment(segment: ReturnType<typeof splitPullRequestBody>[number]) {
-  if (segment.kind !== "markdown") return [];
-  const tree = wordsHast(segment.text, {
-    math: false,
-    breaks: false,
-    escapeHtml: false,
-    insights: false,
-    extensions: segment.footnotes
-      ? pullRequestFootnoteExtensions(undefined, segment.footnotes)
-      : {},
-  });
-  const anchors: Array<[unknown, unknown]> = [];
-  const visit = (node: Root | Element) => {
-    for (const child of node.children) {
-      if (child.type !== "element") continue;
-      if (child.tagName === "a") anchors.push([child.properties.id, child.properties.href]);
-      visit(child);
-    }
-  };
-  visit(tree);
-  return anchors;
-}
-
 describe("splitPullRequestBody", () => {
-
   it("numbers footnotes across lifted video once, from one trailing section", () => {
     const body = [
       "See[^a].",
@@ -125,7 +101,6 @@ describe("splitPullRequestBody", () => {
       after?.kind === "markdown" ? after.sourceOffset + after.text.indexOf("Also") : -1;
     expect(offset).toBe(body.indexOf("Also"));
   });
-
 });
 
 describe("pullRequestMarkdownExtensions", () => {

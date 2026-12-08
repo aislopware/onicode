@@ -97,7 +97,13 @@ vi.mock("expo-image-manipulator", () => ({
 }));
 vi.mock("./uuid", () => ({ uuidv4: () => "attachment-id" }));
 
-import { isComposerImageAttachment, pickComposerFiles, pickComposerImages, pickComposerMedia, removePersistedComposerAttachmentFile } from "./composerImages";
+import {
+  isComposerImageAttachment,
+  pickComposerFiles,
+  pickComposerImages,
+  pickComposerMedia,
+  removePersistedComposerAttachmentFile,
+} from "./composerImages";
 import { isForegroundHandoffActive } from "./foreground-handoff";
 
 const STORED = "file:///documents/oni-composer-attachments/attachment-id";
@@ -360,7 +366,6 @@ describe("composer file attachments", () => {
         }
       },
     );
-
   });
 
   describe("images chosen through the file picker", () => {
@@ -540,7 +545,6 @@ describe("composer file attachments", () => {
       expect(imageFiles.get(`${STORED}-photo.png`)).toBe(oversized ? original : "YWJj");
       expect(mocks.delete).toHaveBeenCalledWith("file:///cache/fitted.png");
     });
-
   });
 
   it("copies picked files into app-owned storage without loading their contents", async () => {
@@ -716,5 +720,4 @@ describe("composer file attachments", () => {
       [`${mocks.documentUri}/oni-composer-attachments/${fileName}`],
     ]);
   });
-
 });

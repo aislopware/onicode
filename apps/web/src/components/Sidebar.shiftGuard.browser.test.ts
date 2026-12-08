@@ -38,13 +38,6 @@ function mountList(container: HTMLElement, names: readonly string[]) {
 }
 
 // userEvent cannot hold the mouse, so `act` runs inside the real press, after the guard saw it.
-function duringPress(act: () => void) {
-  const listener = () => act();
-  window.addEventListener("pointerdown", listener, { capture: true, once: true });
-  return {
-    [Symbol.dispose]: () => window.removeEventListener("pointerdown", listener, { capture: true }),
-  };
-}
 
 describe("sidebar shift guard", () => {
   it("drops a press on a row that slid up on its own, then accepts it after the delay", async () => {
@@ -85,5 +78,4 @@ describe("sidebar shift guard", () => {
     await userEvent.click(list.button("B"));
     expect(list.pressed).toEqual(["A", "B"]);
   });
-
 });

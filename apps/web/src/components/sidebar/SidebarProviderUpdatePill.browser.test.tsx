@@ -61,5 +61,4 @@ describe("SidebarProviderUpdatePill exit", () => {
     await advance(200);
     expect(screen.container.textContent).toBe("");
   });
-
 });

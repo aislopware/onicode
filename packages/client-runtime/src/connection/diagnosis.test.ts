@@ -76,5 +76,4 @@ describe("presentConnectionDiagnosis", () => {
     expect(diagnose(backoff(failure))?.headline).toBe("Could not connect to Onicode on Mac mini");
     expect(diagnose(backoff(failure))?.steps.join(" ")).not.toContain("running");
   });
-
 });

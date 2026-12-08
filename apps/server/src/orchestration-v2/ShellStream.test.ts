@@ -15,7 +15,21 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
-import { bufferShellLiveStream, coalesceShellApplicationEvents, composeShellStreamWithEnrichment, dedupeShellEnrichment, omitIdleSubagentShells, omitOlderSettledShells, shellStreamItemFromEnrichmentRefresh, shellStreamItemFromThreadShell, shellStreamItemsFromInitialSnapshot, shellStreamItemsFromResumeSnapshot, shouldPublishShellApplicationEvent, skipUnchangedThreadShells, toShellApplicationEvent } from "./ShellStream.ts";
+import {
+  bufferShellLiveStream,
+  coalesceShellApplicationEvents,
+  composeShellStreamWithEnrichment,
+  dedupeShellEnrichment,
+  omitIdleSubagentShells,
+  omitOlderSettledShells,
+  shellStreamItemFromEnrichmentRefresh,
+  shellStreamItemFromThreadShell,
+  shellStreamItemsFromInitialSnapshot,
+  shellStreamItemsFromResumeSnapshot,
+  shouldPublishShellApplicationEvent,
+  skipUnchangedThreadShells,
+  toShellApplicationEvent,
+} from "./ShellStream.ts";
 
 const emptyShellSnapshot = {
   schemaVersion: 1,
@@ -216,7 +230,6 @@ describe("omitIdleSubagentShells", () => {
       "working-step",
     ]);
   });
-
 });
 
 describe("omitOlderSettledShells", () => {
@@ -413,7 +426,6 @@ describe("enrichment snapshot frames", () => {
 });
 
 describe("composeShellStreamWithEnrichment", () => {
-
   it.effect("keeps a merged shell batch charged while the client withholds its ACK", () =>
     Effect.gen(function* () {
       const update = yield* Deferred.make<void>();
@@ -582,7 +594,6 @@ describe("dedupeShellEnrichment", () => {
       ).toEqual(values);
     }),
   );
-
 });
 
 describe("skipUnchangedThreadShells", () => {

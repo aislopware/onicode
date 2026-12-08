@@ -4,7 +4,11 @@ import * as Rpc from "effect/rpc/Rpc";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { type PullRequestDetail, PullRequestDiffInput, PullRequestListResult, resolvePullRequestAuthorFilter } from "./pullRequest.ts";
+import {
+  type PullRequestDetail,
+  PullRequestListResult,
+  resolvePullRequestAuthorFilter,
+} from "./pullRequest.ts";
 import { WS_METHODS, WsRpcGroup } from "./rpc.ts";
 
 // Clients decode the detail inside the RPC's Exit, as the JSON serialization does.
@@ -81,8 +85,6 @@ describe("PullRequestListResult", () => {
   });
 });
 
-const decodePullRequestDiffInput = Schema.decodeSync(PullRequestDiffInput);
-
 describe("PullRequestCapabilities", () => {
   const base = {
     diff: true,
@@ -145,5 +147,4 @@ describe("resolvePullRequestAuthorFilter", () => {
     expect(resolvePullRequestAuthorFilter("me", "bilal")).toBe("bilal");
     expect(resolvePullRequestAuthorFilter(" @Me ", "bilal")).toBe("bilal");
   });
-
 });

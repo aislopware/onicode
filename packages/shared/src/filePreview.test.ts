@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { filePreviewKind, decodeFilePreviewText, hostPreviewMimeTypeFromExtension, isWorkspaceFontPreviewPath, isWorkspaceImagePreviewPath, isWorkspacePreviewEntryPath, mediaKindFromPath, officePreviewKind } from "./filePreview.ts";
+import {
+  filePreviewKind,
+  decodeFilePreviewText,
+  hostPreviewMimeTypeFromExtension,
+  isWorkspaceFontPreviewPath,
+  isWorkspaceImagePreviewPath,
+  isWorkspacePreviewEntryPath,
+  mediaKindFromPath,
+  officePreviewKind,
+} from "./filePreview.ts";
 
 describe("workspace file previews", () => {
   it.each([

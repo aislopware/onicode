@@ -15,10 +15,6 @@ vi.mock(import("pdfjs-dist/build/pdf.worker.min.mjs?url"), async () => {
 
 // Holds one page's Find text until the test opens it, so a scan can be observed mid-flight.
 const findGate = vi.hoisted(() => ({ page: 0, open: () => {}, opened: Promise.resolve() }));
-function setup(page: number) {
-  findGate.page = page;
-  findGate.opened = new Promise((resolve) => (findGate.open = resolve));
-}
 // Holds one page's load until the test opens it, so the page measures late.
 const loadGate = vi.hoisted(() => ({ page: 0, opened: Promise.resolve() }));
 function holdPageLoad(page: number) {
@@ -39,17 +35,6 @@ const closeGate = vi.hoisted(() => ({
   reopening: () => {},
   racedOpens: 0,
 }));
-function holdClose() {
-  closeGate.held = true;
-  closeGate.racedOpens = 0;
-  closeGate.released = new Promise((resolve) => {
-    closeGate.release = () => {
-      closeGate.held = false;
-      resolve();
-    };
-  });
-  return new Promise<void>((resolve) => (closeGate.reopening = resolve));
-}
 // Counts each page's loads and link annotation reads by page number.
 const pageReads = vi.hoisted(() => ({
   loads: new Map<number, number>(),

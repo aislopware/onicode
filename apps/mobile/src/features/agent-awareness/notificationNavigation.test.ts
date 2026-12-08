@@ -131,5 +131,4 @@ describe("routeAgentNotificationResponseOnce", () => {
     routeAgentNotificationResponseOnce({ handledResponseIds, response, navigate });
     expect(navigate).toHaveBeenCalledTimes(2);
   });
-
 });

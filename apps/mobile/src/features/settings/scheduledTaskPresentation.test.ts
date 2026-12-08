@@ -12,7 +12,6 @@ function clock(hourCycle: "h12" | "h23", hour: number, minute: number) {
 }
 
 describe("formatNextScheduledTaskRun", () => {
-
   it("names a later day's run time in the system clock", () => {
     const now = new Date(2026, 10, 3, 10, 0, 0).getTime();
     const tomorrow = new Date(2026, 10, 4, 17, 30);

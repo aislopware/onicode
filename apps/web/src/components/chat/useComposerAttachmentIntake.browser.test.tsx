@@ -1,12 +1,21 @@
 import { useEffect } from "react";
-import { EnvironmentId, PROVIDER_SEND_TURN_MAX_ATTACHMENTS, RuntimeRequestId, ThreadId } from "@onicode/contracts";
+import {
+  EnvironmentId,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  RuntimeRequestId,
+  ThreadId,
+} from "@onicode/contracts";
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
 import { makeThreadRequestsResolvedAnnouncer } from "@onicode/client-runtime/state/thread-requests";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
-import { type ComposerImageAttachment, DraftId, composerTargetKey, useComposerDraftStore } from "../../composerDraftStore";
-import { showThreadUndoNotice } from "../../hooks/showThreadUndoNotice";
+import {
+  type ComposerImageAttachment,
+  DraftId,
+  composerTargetKey,
+  useComposerDraftStore,
+} from "../../composerDraftStore";
 import { questionAttachmentDraftId } from "../../questionAttachments";
 import { readComposerImageBytes } from "./composerAttachmentFiles";
 import {
@@ -299,4 +308,3 @@ it("prepares a repeated paste without a tile, and still keeps a different image"
 
 // The thread row's discard runs after the composer left that thread; a draft session's discard
 // unmounts its composer afterwards.
-

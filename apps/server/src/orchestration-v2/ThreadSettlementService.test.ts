@@ -1,7 +1,28 @@
 import { SourceControlProviderKind } from "@onicode/contracts";
 import { assert, describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
-import { DEFAULT_SERVER_SETTINGS, GitManagerError, ProjectId, EventId, ProviderInstanceId, MessageId, RuntimeRequestId, RunId, type OrchestrationV2Run, ThreadId, TurnItemId, type OrchestrationProjectShell, type OrchestrationV2AppThread, type OrchestrationV2Command, type OrchestrationV2DomainEvent, type OrchestrationV2ShellSnapshot, type OrchestrationV2ThreadShell, type PullRequestSummary, type ServerSettings as ContractServerSettings, type ServerSettingsPatch } from "@onicode/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  GitManagerError,
+  ProjectId,
+  EventId,
+  ProviderInstanceId,
+  MessageId,
+  RuntimeRequestId,
+  RunId,
+  type OrchestrationV2Run,
+  ThreadId,
+  TurnItemId,
+  type OrchestrationProjectShell,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2Command,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2ShellSnapshot,
+  type OrchestrationV2ThreadShell,
+  type PullRequestSummary,
+  type ServerSettings as ContractServerSettings,
+  type ServerSettingsPatch,
+} from "@onicode/contracts";
 import { normalizeProjectPathForComparison } from "@onicode/shared/path";
 import { applyServerSettingsPatch } from "@onicode/shared/serverSettings";
 import { visibleThreadPullRequests } from "@onicode/shared/threadPullRequests";
@@ -346,7 +367,6 @@ describe("resolveAutoSettlementAt", () => {
       }),
     ).toEqual(shell().createdAt);
   });
-
 });
 
 const NOW = "2026-08-28T12:00:00.000Z";
@@ -2425,7 +2445,6 @@ describe("ThreadSettlementServiceV2 terminals", () => {
       }).pipe(Effect.provide(fixture.layer));
     }),
   );
-
 });
 
 describe("isSnoozed", () => {

@@ -121,7 +121,6 @@ describe("claudeUsageResponseToLimits", () => {
       monthlyWindow,
     ]);
   });
-
 });
 
 describe("claudeRateLimitEventToUpdate", () => {
@@ -149,5 +148,4 @@ describe("claudeRateLimitEventToUpdate", () => {
       ],
     });
   });
-
 });

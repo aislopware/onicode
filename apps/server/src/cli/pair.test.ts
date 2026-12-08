@@ -821,11 +821,9 @@ describe("auth scope options", () => {
         assert.deepEqual(listed[0]?.scopes, issued.scopes);
       }),
   );
-
 });
 
 describe("auth pairing create --base-url", () => {
-
   it.effect.each(["http://192.168.1.5:3773", "https://example.com", "http:localhost:3773"])(
     "prints a pair URL for %s",
     (baseUrl) =>
@@ -854,4 +852,3 @@ describe("auth pairing create --base-url", () => {
       }),
   );
 });
-

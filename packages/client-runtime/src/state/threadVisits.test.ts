@@ -206,4 +206,3 @@ it("retries rejected opens only once per connection generation", async () => {
   await vi.advanceTimersByTimeAsync(3 * VISIT_DISPATCH_THROTTLE_MS);
   expect(t.attempts).toHaveLength(2);
 });
-

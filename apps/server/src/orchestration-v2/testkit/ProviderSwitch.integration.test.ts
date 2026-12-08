@@ -1,6 +1,23 @@
 import { vi } from "vite-plus/test";
 import { assert, describe, it } from "@effect/vitest";
-import { CommandId, type ChatAttachment, EventId, MessageId, type ModelSelection, type OrchestrationV2DomainEvent, type OrchestrationV2ProviderThread, type OrchestrationV2ThreadProjection, ProjectId, ProviderInstanceId, ProviderSessionId, ProviderThreadId, ProviderTurnId, RunId, ThreadId, TurnItemId } from "@onicode/contracts";
+import {
+  CommandId,
+  type ChatAttachment,
+  EventId,
+  MessageId,
+  type ModelSelection,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2ThreadProjection,
+  ProjectId,
+  ProviderInstanceId,
+  ProviderSessionId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+} from "@onicode/contracts";
 import { derivePendingBackgroundWork } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";

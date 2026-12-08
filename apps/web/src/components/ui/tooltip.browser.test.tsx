@@ -109,14 +109,6 @@ it("narrows a tooltip whose text wraps to its widest line, so both sides keep th
   expect(Math.abs(end - start)).toBeLessThanOrEqual(1);
 });
 
-function positionTransitions() {
-  return document
-    .getAnimations()
-    .filter((animation) => animation instanceof CSSTransition)
-    .map((transition) => transition.transitionProperty)
-    .filter((property) => ["top", "left", "right", "bottom", "transform"].includes(property));
-}
-
 it("opens the trigger waiting behind an open tooltip's safe polygon when that tooltip's trigger is disabled", async () => {
   const tree = (firstDisabled: boolean) => (
     <SharedTooltipProvider>
@@ -192,4 +184,3 @@ it("closes a nested tooltip when exiting both nested and enclosing triggers dire
   await userEvent.hover(screen.getByRole("button", { name: "Outside" }));
   await expect.element(page.getByText("Settle thread")).not.toBeInTheDocument();
 });
-

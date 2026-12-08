@@ -21,11 +21,42 @@ import type {
   SpawnedProcess,
   SpawnOptions,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { TaskCreateInput, TaskCreateOutput, TaskListOutput, TaskUpdateInput, TaskUpdateOutput } from "@anthropic-ai/claude-agent-sdk/sdk-tools";
+import type {
+  TaskCreateInput,
+  TaskCreateOutput,
+  TaskListOutput,
+  TaskUpdateInput,
+  TaskUpdateOutput,
+} from "@anthropic-ai/claude-agent-sdk/sdk-tools";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { readRunCodeEnvelope, toolOutputImages } from "@onicode/shared/toolOutput";
-import { ChatAttachmentId, type ChatAttachment, ChatFileAttachment, ChatImageAttachment, CheckpointId, ClaudeSettings, EnvironmentId, MessageId, type ModelSelection, NodeId, type OrchestrationV2AppThread, type OrchestrationV2PendingBackgroundTask, OrchestrationV2ProviderThread, McpServerName, OrchestrationV2ProviderTurnTokenUsage, ProjectId, ProviderInstanceId, type ResolvedProviderInstanceEnvironment, ProviderDriverKind, ProviderSessionId, ProviderTurnId, RunAttemptId, RunId, ThreadId } from "@onicode/contracts";
+import {
+  ChatAttachmentId,
+  type ChatAttachment,
+  ChatFileAttachment,
+  ChatImageAttachment,
+  CheckpointId,
+  ClaudeSettings,
+  EnvironmentId,
+  MessageId,
+  type ModelSelection,
+  NodeId,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2PendingBackgroundTask,
+  OrchestrationV2ProviderThread,
+  McpServerName,
+  OrchestrationV2ProviderTurnTokenUsage,
+  ProjectId,
+  ProviderInstanceId,
+  type ResolvedProviderInstanceEnvironment,
+  ProviderDriverKind,
+  ProviderSessionId,
+  ProviderTurnId,
+  RunAttemptId,
+  RunId,
+  ThreadId,
+} from "@onicode/contracts";
 import { mcpAppFromToolItem } from "@onicode/shared/toolOutput";
 import { assert, describe, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
@@ -75,7 +106,12 @@ import { ThreadToolkit } from "../../mcp/toolkits/thread/tools.ts";
 import { OrchestratorToolkit } from "../../mcp/toolkits/orchestrator/tools.ts";
 import { ClaudeExecutableFileCheck } from "../../provider/Drivers/ClaudeExecutable.ts";
 import { makeZip } from "../../provider/Drivers/ClaudeSkills.testkit.ts";
-import { BUNDLED_CLAUDE_MODEL_CATALOG, type ClaudeModelCatalog, resolveClaudeModelCatalog, withClaudeCodeModelRoutes } from "../../provider/ClaudeModelCatalog.ts";
+import {
+  BUNDLED_CLAUDE_MODEL_CATALOG,
+  type ClaudeModelCatalog,
+  resolveClaudeModelCatalog,
+  withClaudeCodeModelRoutes,
+} from "../../provider/ClaudeModelCatalog.ts";
 import { resolveProviderCatalog } from "../../provider/ModelManifest.ts";
 import * as ProviderEventLoggers from "@onicode/provider-core/server/ProviderEventLoggers";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
@@ -104,28 +140,6 @@ beforeEach(() => {
 const DEFAULT_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({});
 const AUTO_COMPACT_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({
   autoCompactWindow: "300000",
-});
-const CUSTOM_MODEL_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({
-  customModels: [
-    "opus",
-    {
-      slug: "claude-custom-tuned",
-      name: "Tuned",
-      capabilities: {
-        optionDescriptors: [
-          {
-            id: "effort",
-            label: "Reasoning",
-            type: "select",
-            options: [
-              { id: "gentle", label: "Gentle", isDefault: true },
-              { id: "brutal", label: "Brutal" },
-            ],
-          },
-        ],
-      },
-    },
-  ],
 });
 const ALIAS_CUSTOM_MODEL_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({
   customModels: ["haiku", "sonnet"],
@@ -327,7 +341,6 @@ describe("ClaudeAdapterV2 native resume history", () => {
 });
 
 describe("ClaudeAdapterV2 runtime query policy", () => {
-
   it.each([
     ["--permission-mode acceptEdits", "acceptEdits"],
     ["--dangerously-skip-permissions", "bypassPermissions"],
@@ -1326,7 +1339,6 @@ describe("ClaudeAdapterV2 approval presentation", () => {
       ],
     });
   });
-
 });
 
 describe("ClaudeAdapterV2 forwarded ask policy", () => {
@@ -1668,7 +1680,6 @@ describe("ClaudeAdapterV2 asks Claude Code forwards", () => {
       ),
     ),
   );
-
 });
 
 describe("ClaudeAdapterV2 append-system-prompt-file launch argument", () => {
@@ -4535,7 +4546,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           ),
         ),
     );
-
   });
 
   it.effect.each([false, true])(
@@ -5818,7 +5828,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           ),
         ),
     );
-
   });
 
   describe("Plan-mode tool approval", () => {
@@ -6008,7 +6017,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           ),
         ),
     );
-
   });
 
   describe("Claude code mode", () => {
@@ -6526,37 +6534,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
     ),
   );
-
-  const autoModeNotices = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) =>
-    events.flatMap((event) =>
-      event.type === "turn_item.updated" && event.turnItem.type === "system_notice"
-        ? [event.turnItem.message]
-        : [],
-    );
-  const autoTurnInput = (
-    harness: {
-      readonly threadId: ThreadId;
-      readonly providerThread: OrchestrationV2ProviderThread;
-    },
-    ordinal: number,
-    providerThread = harness.providerThread,
-  ) => {
-    const input = makeClaudeTestTurnInput({
-      threadId: harness.threadId,
-      providerThread,
-      now: DateTime.makeUnsafe(0),
-      attemptId: RunAttemptId.make(`attempt-claude-auto-notice-${ordinal}`),
-      text: "Run git status.",
-      attachments: [],
-      providerTurnOrdinal: ordinal,
-      runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-        runtimeMode: "auto",
-        interactionMode: "default",
-        cwd: "/workspace",
-      }),
-    });
-    return { ...input, appThread: { ...input.appThread, runtimeMode: "auto" as const } };
-  };
 
   it.effect("carries earlier user-only skill instructions on sends with attachments", () =>
     Effect.gen(function* () {
@@ -8731,7 +8708,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         );
       }).pipe(Effect.scoped, Effect.provide(testLayer)),
     );
-
   });
 
   it.effect(
@@ -19763,82 +19739,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
-  const makeStopFixture = (options?: Parameters<typeof makeWakeHarnessWithOptions>[0]) =>
-    Effect.gen(function* () {
-      const requests = yield* Queue.unbounded<void>();
-      const harness = yield* makeWakeHarnessWithOptions({
-        ...options,
-        stopTask: (id) =>
-          Queue.offer(requests, undefined).pipe(
-            Effect.andThen(options?.stopTask?.(id) ?? Effect.void),
-          ),
-      });
-      let sequence = 4500;
-      const uuid = () => `00000000-0000-4000-8000-${String(++sequence).padStart(12, "0")}`;
-      const startTurn = (continuation = false) =>
-        harness.runtime.startTurn(
-          makeClaudeTestTurnInput({
-            threadId: harness.threadId,
-            providerThread: harness.providerThread,
-            now: DateTime.makeUnsafe(0),
-            attemptId: RunAttemptId.make(`attempt-stop-${continuation ? 2 : 1}`),
-            providerTurnOrdinal: continuation ? 2 : 1,
-            text: "Run an audit.",
-            attachments: [],
-            ...(continuation
-              ? { messageCreatedBy: "agent" as const, messageCreationSource: "provider" as const }
-              : {}),
-          }),
-        );
-      const start = (toolUseId = "toolu-stop-agent") =>
-        harness.offerAndWait(
-          makeSubagentTaskStartedFrame({
-            taskId: "stop-agent",
-            toolUseId,
-            uuid: uuid(),
-          }),
-        );
-      const notify = (
-        status: "completed" | "failed" | "stopped",
-        summary = "Native outcome.",
-        toolUseId = "toolu-stop-agent",
-      ) =>
-        harness.offerAndWait(
-          claudeSdkFrame({
-            ...makeSubagentNotificationFrame({
-              taskId: "stop-agent",
-              toolUseId,
-              summary,
-              uuid: uuid(),
-            }),
-            status,
-          }),
-        );
-      const stop = (requestedAt?: DateTime.Utc) =>
-        harness.runtime.stopSubagent!({
-          providerThread: harness.providerThread,
-          nativeTaskId: "stop-agent",
-          ...(requestedAt === undefined ? {} : { requestedAt }),
-        });
-      const finishParent = () =>
-        harness
-          .offerAndWait(makeResultFrame({ uuid: uuid(), result: "Launched." }))
-          .pipe(Effect.andThen(Queue.take(harness.terminalReceipts)));
-      yield* startTurn();
-      yield* start();
-      yield* Queue.take(harness.subagentReceipts);
-      return {
-        ...harness,
-        start,
-        notify,
-        stop,
-        finishParent,
-        replay: () => startTurn(true),
-        uuid,
-        requests,
-      };
-    });
-
   it.effect.each([
     [false, "stopped"],
     [true, "stopped"],
@@ -22366,7 +22266,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         ),
       ),
     );
-
   });
 });
 

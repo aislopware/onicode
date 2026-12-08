@@ -1,6 +1,19 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { findSearchTokenRanges, foldSearchQuery, projectSearchPathTerm, rankMessageMatches, rankSearchGroups, rankSearchItems, recordThreadOpen, messageMatcher, scoreSearchTerms, scoreThreadSearch, SEARCH_RECENCY_HALF_LIFE_MS, type ThreadSearchSubject } from "./paletteSearch.ts";
+import {
+  findSearchTokenRanges,
+  foldSearchQuery,
+  projectSearchPathTerm,
+  rankMessageMatches,
+  rankSearchGroups,
+  rankSearchItems,
+  recordThreadOpen,
+  messageMatcher,
+  scoreSearchTerms,
+  scoreThreadSearch,
+  SEARCH_RECENCY_HALF_LIFE_MS,
+  type ThreadSearchSubject,
+} from "./paletteSearch.ts";
 
 const NOW = Date.UTC(2026, 9, 23);
 const scoreMessageMatch = (text: string, query: string) => messageMatcher(query)(text);
@@ -359,7 +372,6 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
 });
 
 describe("scoreThreadSearch with heavy use and loose input", () => {
-
   it("reads a word and the start of the next typed together, highlighting each part", () => {
     const threads = [thread("Fix sidebar lag"), thread("Unrelated work")];
     expect(rankTitles("fixsid", threads)).toEqual(["Fix sidebar lag"]);
@@ -554,7 +566,6 @@ describe("recordThreadOpen", () => {
       { query: "uploadthing", at: NOW + 60_000 },
     ]);
   });
-
 });
 
 describe("findSearchTokenRanges", () => {
@@ -565,7 +576,6 @@ describe("findSearchTokenRanges", () => {
       { start: 8, end: 14 },
     ]);
   });
-
 });
 
 describe("scoreMessageMatch", () => {
@@ -683,5 +693,4 @@ describe("scoreMessageMatch", () => {
     expect(scoreMessageMatch("Upgrade pnpm 123 today", "pnpm 12")?.quality).toBe(1);
     expect(scoreMessageMatch("Rename the file to index.ts", ".ts")?.quality).toBe(1);
   });
-
 });

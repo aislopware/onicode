@@ -50,5 +50,4 @@ describe("Android workspace navigation colors", () => {
       expect(variables).toEqual(snapshot);
     }
   });
-
 });

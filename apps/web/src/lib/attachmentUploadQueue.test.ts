@@ -83,7 +83,17 @@ vi.mock("../state/session", () => ({
   readPreparedConnection: mocks.readPreparedConnection,
 }));
 
-import { awaitAttachmentUploads, getUploadedAttachments, readAttachmentUpload, refreshExpiredAttachmentUploads, releaseAttachmentUpload, releaseDraftAttachments, retryAttachmentUpload, startAttachmentUpload, useAttachmentUploadStore } from "./attachmentUploadQueue";
+import {
+  awaitAttachmentUploads,
+  getUploadedAttachments,
+  readAttachmentUpload,
+  refreshExpiredAttachmentUploads,
+  releaseAttachmentUpload,
+  releaseDraftAttachments,
+  retryAttachmentUpload,
+  startAttachmentUpload,
+  useAttachmentUploadStore,
+} from "./attachmentUploadQueue";
 
 type ProgressListener = (event: {
   readonly lengthComputable: boolean;

@@ -19,4 +19,3 @@ it("translates Git LFS clone progress from its bytes, not the server's English d
     "[fr] Checking out files · 50% · Downloading Git LFS objects: 1.5 MiB in progress",
   );
 });
-

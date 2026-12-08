@@ -14,7 +14,16 @@ import { beforeEach, expect, it, vi } from "vite-plus/test";
 import { useComposerDraftStore } from "./composerDraftStore";
 import { formatInlineContextReference } from "./lib/composerContextReferences";
 import { threadContextReference } from "./lib/composerContextRecords";
-import { captureQuestionAnswerSend, questionAttachmentDraftId, changeQuestionAttachmentPreparation, clearQuestionAttachmentDraft, onUnrestoredQuestionAttachments, usePendingUserInputAnswers, usePendingUserInputQuestionIndex, useQuestionAttachmentPreparation } from "./questionAttachments";
+import {
+  captureQuestionAnswerSend,
+  questionAttachmentDraftId,
+  changeQuestionAttachmentPreparation,
+  clearQuestionAttachmentDraft,
+  onUnrestoredQuestionAttachments,
+  usePendingUserInputAnswers,
+  usePendingUserInputQuestionIndex,
+  useQuestionAttachmentPreparation,
+} from "./questionAttachments";
 
 const { release, startUpload, awaitUploads } = vi.hoisted(() => ({
   release: vi.fn(),

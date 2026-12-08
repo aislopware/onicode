@@ -17,7 +17,13 @@ import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import type { BackgroundScope, VcsStatusLocalResult, VcsStatusRemoteResult, VcsStatusResult, VcsStatusStreamEvent } from "@onicode/contracts";
+import type {
+  BackgroundScope,
+  VcsStatusLocalResult,
+  VcsStatusRemoteResult,
+  VcsStatusResult,
+  VcsStatusStreamEvent,
+} from "@onicode/contracts";
 import { GitCommandError, GitManagerError } from "@onicode/contracts";
 import { applyGitStatusStreamEvent } from "@onicode/shared/git";
 
@@ -2001,7 +2007,6 @@ describe("VcsStatusBroadcaster", () => {
       assert.equal(state.remoteStatusCalls, 3);
     }).pipe(Effect.provide(layerTestFor(state)));
   });
-
 });
 
 const newState = (): Parameters<typeof layerTestFor>[0] => ({
@@ -2044,4 +2049,3 @@ it.effect("publishes overlapping branch reads in checkout order", () => {
     ]);
   }).pipe(Effect.provide(layerTestFor(state)));
 });
-

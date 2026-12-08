@@ -45,7 +45,6 @@ const provider = {
 } satisfies ServerProvider;
 
 describe("getProviderSkillsForSlashMenu", () => {
-
   it("keeps an enabled skill when a disabled duplicate appears first", () => {
     const enabledSkill = {
       name: "babysit-pr",
@@ -290,5 +289,4 @@ describe("provider workspace snapshot refresh atom", () => {
     expect(isProviderWorkspaceSnapshotScanning(registry.get(atom))).toBe(false);
     unmount();
   });
-
 });

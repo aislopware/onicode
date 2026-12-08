@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { findProjectByPath, inferProjectTitleFromPath, listedBrowseDirectoryPath, resolveProjectPathForDispatch } from "./projects.ts";
+import {
+  findProjectByPath,
+  inferProjectTitleFromPath,
+  listedBrowseDirectoryPath,
+  resolveProjectPathForDispatch,
+} from "./projects.ts";
 
 describe("findProjectByPath", () => {
   it("leaves a folder whose name ends in a space to itself, not its neighbour", () => {
@@ -18,7 +23,6 @@ describe("listedBrowseDirectoryPath", () => {
 });
 
 describe("resolveProjectPathForDispatch", () => {
-
   it("collapses dot segments in a typed absolute path so the project is not named ..", () => {
     const path = resolveProjectPathForDispatch("/home/me/code/app/..", null, "Linux");
     expect(path).toBe("/home/me/code");
@@ -35,5 +39,4 @@ describe("resolveProjectPathForDispatch", () => {
     expect(inferProjectTitleFromPath("//server/share")).toBe("share");
     expect(resolveProjectPathForDispatch("///home/me/../other", null, "Linux")).toBe("/home/other");
   });
-
 });

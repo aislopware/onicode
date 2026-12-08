@@ -1,7 +1,20 @@
 import { RUN_CODE_META_KEY } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { compactDynamicToolOutput, compactOniMcpToolOutput, memorySavedOfToolOutput, mcpToolResultOutput, omitToolOutputImageData, previewRecordingIdFromToolItem, readRunCodeEnvelope, runCodeItemOutput, SEND_TO_USER_MAX_LENGTH, sentMessageFromToolItem, toolOutputImages, toolOutputIndicatesFailure } from "./toolOutput.ts";
+import {
+  compactDynamicToolOutput,
+  compactOniMcpToolOutput,
+  memorySavedOfToolOutput,
+  mcpToolResultOutput,
+  omitToolOutputImageData,
+  previewRecordingIdFromToolItem,
+  readRunCodeEnvelope,
+  runCodeItemOutput,
+  SEND_TO_USER_MAX_LENGTH,
+  sentMessageFromToolItem,
+  toolOutputImages,
+  toolOutputIndicatesFailure,
+} from "./toolOutput.ts";
 
 describe("compactDynamicToolOutput", () => {
   it("extracts IDs through the MCP result envelopes used by Onicode summaries", () => {
@@ -341,7 +354,6 @@ describe("compactDynamicToolOutput", () => {
       threadId: "known",
     });
   });
-
 });
 
 describe("toolOutputIndicatesFailure", () => {
@@ -431,5 +443,4 @@ describe("toolOutputImages", () => {
       ]),
     ).toEqual([]);
   });
-
 });

@@ -81,7 +81,6 @@ function exchange(address: string, payload: DesktopAppActivationRequest) {
 }
 
 describe("desktop app control server", () => {
-
   it.effect("keeps a newer app's socket when an older app on the same state dir quits", () =>
     Effect.gen(function* () {
       const platform = yield* HostProcess.Platform;
@@ -123,5 +122,4 @@ describe("desktop app control server", () => {
       });
     }),
   );
-
 });

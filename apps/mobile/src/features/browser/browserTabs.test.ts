@@ -45,4 +45,3 @@ describe("tunnelReaches", () => {
     expect(tunnelReaches("https://example.com/", "android")).toBe(false);
   });
 });
-

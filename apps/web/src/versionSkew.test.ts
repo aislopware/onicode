@@ -3,7 +3,6 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 const branding = vi.hoisted(() => ({ APP_VERSION: "0.0.34" }));
 vi.mock("./branding", () => branding);
 
-import { APP_VERSION } from "./branding";
 import { manualServerUpdateCommand, resolveVersionMismatch } from "./versionSkew";
 
 const MISMATCH_HINT =
@@ -57,5 +56,4 @@ describe("versionSkew", () => {
   it("treats a server past the client as ahead, not skew", () => {
     expect(resolveVersionMismatch("0.0.100")).toBeNull();
   });
-
 });

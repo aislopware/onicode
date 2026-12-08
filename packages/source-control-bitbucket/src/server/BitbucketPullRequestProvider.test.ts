@@ -236,7 +236,6 @@ it.effect("serves only Bitbucket Cloud hosts unless an API base url is configure
 );
 
 describe("bitbucketViewerPermissions", () => {
-
   it("keeps merge from credentials that can only read the repository", () => {
     expect(bitbucketViewerPermissions({ canWrite: false })).toEqual({
       actions: ["close"],

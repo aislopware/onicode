@@ -24,7 +24,6 @@ describe("sanitizeLinkedPrompt", () => {
       hiddenCharacters: 0,
     });
   });
-
 });
 
 const noSourceControl: PromptLinkSourceControl = {

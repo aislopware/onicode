@@ -6,7 +6,6 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
 
-const url = "https://github.com/owner/repo/issues/7";
 const detail = vi.hoisted(() => ({
   tracker: "github",
   host: "github.com",
@@ -162,7 +161,6 @@ function setComments(comments: IssueDetail["comments"]) {
 }
 
 describe("IssueDetailPanel", () => {
-
   it("returns focus to Edit title after submitting the title", async () => {
     setComments([]);
     state.update.mockClear();
@@ -276,5 +274,4 @@ describe("IssueDetailPanel", () => {
       expect.objectContaining({ input: expect.objectContaining({ body, audience: "public" }) }),
     );
   });
-
 });

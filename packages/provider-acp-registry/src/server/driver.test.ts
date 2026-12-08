@@ -25,7 +25,13 @@ import * as Stream from "effect/Stream";
 
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
-import { AcpRegistryDriver, applyAcpRegistryLiveConfiguration, buildCheckedAcpRegistrySnapshot, isAcpRegistryCacheValid, updateAcpRegistryEnrichmentCache } from "./driver.ts";
+import {
+  AcpRegistryDriver,
+  applyAcpRegistryLiveConfiguration,
+  buildCheckedAcpRegistrySnapshot,
+  isAcpRegistryCacheValid,
+  updateAcpRegistryEnrichmentCache,
+} from "./driver.ts";
 import { normalizeAcpRegistryLiveConfiguration } from "./probe.ts";
 
 const decodeSettings = Schema.decodeSync(AcpRegistrySettings);
@@ -94,7 +100,6 @@ function providerWithModels(
 }
 
 describe("acpRegistrySnapshotReadiness", () => {
-
   it("keeps authentication unknown when an agent permits a discovery session before sign-in", () => {
     const snapshot = buildCheckedAcpRegistrySnapshot({
       ...identity,
@@ -486,7 +491,6 @@ describe("acpRegistrySnapshotReadiness", () => {
     expect(liveSelected.models.find((m) => m.slug === "qmodel")?.isDefault).toBe(true);
     expect(liveSelected.models.find((m) => m.slug === "auto")?.isDefault).not.toBe(true);
   });
-
 });
 
 describe("acpRegistryEnrichmentCache", () => {
@@ -526,7 +530,6 @@ describe("acpRegistryEnrichmentCache", () => {
     expect((updated.entry?.expiresAt ?? 0) - 5_000).toBe(15 * 60 * 1_000);
     expect(updated.generation).toBe(2);
   });
-
 });
 
 const fakeAgentSource = `

@@ -1,4 +1,9 @@
-import { AuthFilesystemReadScope, EnvironmentId, ThreadId, type AuthSessionState } from "@onicode/contracts";
+import {
+  AuthFilesystemReadScope,
+  EnvironmentId,
+  ThreadId,
+  type AuthSessionState,
+} from "@onicode/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 

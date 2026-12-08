@@ -1,8 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { type HostPowerSnapshot, RESOURCE_MONITOR_PROTOCOL_VERSION } from "@onicode/contracts";
+import { RESOURCE_MONITOR_PROTOCOL_VERSION } from "@onicode/contracts";
 import { expect, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import * as DateTime from "effect/DateTime";
 import * as TestClock from "effect/testing/TestClock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -14,19 +13,6 @@ import { ChildProcessSpawner } from "effect/process";
 import * as Config from "../config.ts";
 import { layer as nativeTelemetryLayer, NativeTelemetryClient } from "./NativeTelemetryClient.ts";
 import * as ResourceMonitorBinary from "./ResourceMonitorBinary.ts";
-
-const basePower: HostPowerSnapshot = {
-  source: "electron-main",
-  idle: "false",
-  idleSeconds: 0,
-  locked: "false",
-  suspended: false,
-  onBattery: "false",
-  lowPowerMode: "false",
-  thermalState: "nominal",
-  stale: false,
-  updatedAt: DateTime.makeUnsafe("2026-06-17T12:00:00.000Z"),
-};
 
 it.effect("does not ask a monitor built before memory pressure for it", () => {
   const written: Array<string> = [];

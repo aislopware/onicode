@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { formatDateTimeTimestamp, formatDayAwareTimestamp, formatUpcomingTimestamp } from "./timestampFormat";
+import {
+  formatDateTimeTimestamp,
+  formatDayAwareTimestamp,
+  formatUpcomingTimestamp,
+} from "./timestampFormat";
 
 // Node re-resolves the default zone when TZ is assigned, like a renderer after the OS zone changes.
 function useTimeZone(timeZone: string): Disposable {
@@ -34,17 +38,6 @@ describe("timestamps in an explicit time zone", () => {
 
 describe("timestamps after the system time zone changes", () => {
   // Built fresh with an explicit zone, so expectations follow the host locale but not a stale zone.
-  const timeIn = (iso: string, timeZone: string) =>
-    new Intl.DateTimeFormat(undefined, {
-      hour: "numeric",
-      minute: "2-digit",
-      hour12: true,
-      timeZone,
-    }).format(new Date(iso));
-  const dayIn = (iso: string, timeZone: string) =>
-    new Intl.DateTimeFormat(undefined, { month: "numeric", day: "numeric", timeZone }).format(
-      new Date(iso),
-    );
 
   it("renders a date and time in the new zone", () => {
     const monthEnd = "2026-10-31T20:00:00.000Z";

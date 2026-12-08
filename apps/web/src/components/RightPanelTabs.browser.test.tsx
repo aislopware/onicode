@@ -16,56 +16,6 @@ vi.mock("../navigationHistory", () => ({ canNavigateHistory: () => true, navigat
 
 // Chromium starts a gesture scroll, and Electron reports its begin, only for a
 // wheel event the page did not preventDefault; it then scrolls the latched scroller.
-function trackpad() {
-  const begin = new Set<() => void>();
-  const end = new Set<() => void>();
-  const subscribe = (listeners: Set<() => void>) => (listener: () => void) => {
-    listeners.add(listener);
-    return () => listeners.delete(listener);
-  };
-  let scrolling = false;
-  return {
-    bridge: {
-      onTrackpadScrollBegin: subscribe(begin),
-      onTrackpadScrollEnd: subscribe(end),
-      onMenuAction: () => () => {},
-    },
-    scroll(target: Element, deltas: readonly number[]) {
-      let scroller: Element | null = target;
-      while (
-        scroller &&
-        (scroller.scrollWidth <= scroller.clientWidth ||
-          !/auto|scroll/.test(getComputedStyle(scroller).overflowX))
-      ) {
-        scroller = scroller.parentElement;
-      }
-      for (const deltaX of deltas) {
-        const event = new WheelEvent("wheel", {
-          deltaX,
-          bubbles: true,
-          cancelable: true,
-          composed: true,
-        });
-        target.dispatchEvent(event);
-        if (event.defaultPrevented) continue;
-        if (scroller) scroller.scrollLeft += deltaX;
-        if (scrolling) continue;
-        scrolling = true;
-        for (const listener of begin) listener();
-      }
-      if (scrolling) for (const listener of end) listener();
-      scrolling = false;
-    },
-  };
-}
-
-const surfaces: RightPanelSurface[] = Array.from({ length: 16 }, (_, index) => ({
-  id: `terminal:${index}`,
-  kind: "terminal",
-  resourceId: `${index}`,
-  terminalIds: [`${index}`],
-  activeTerminalId: `${index}`,
-}));
 
 const BROWSER_SURFACE: RightPanelSurface = {
   id: "browser:tab-1",
@@ -150,7 +100,6 @@ function releaseThumbButton(
 const STAYS_PUT = { focusMoved: false, routerMoved: false };
 
 describe("right panel thumb buttons", () => {
-
   it("go back and forward in the active browser tab instead of the app router", async () => {
     const actions: string[] = [];
     using _subscription = { [Symbol.dispose]: subscribePreviewAction((a) => actions.push(a)) };
@@ -170,12 +119,6 @@ describe("right panel thumb buttons", () => {
   });
 });
 
-const DEVICE_SURFACE: RightPanelSurface = {
-  id: "device:host:phone",
-  kind: "device",
-  target: { hostId: "host", deviceId: "phone", platform: "ios", name: "Phone" },
-};
-
 async function pressModT() {
   const event = new KeyboardEvent("keydown", {
     key: "t",
@@ -190,7 +133,6 @@ async function pressModT() {
 }
 
 describe("add surface launcher", () => {
-
   it("keeps menu focus and surface shortcuts working when Mod+T is pressed again while the Add menu is open", async () => {
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     const onAddFiles = vi.fn();

@@ -70,7 +70,6 @@ function setup() {
 }
 
 describe("WorktreeBaseBranchPicker", () => {
-
   it("does not offer a non-matching retained ref while a search is pending", async () => {
     setup();
     const onValueChange = vi.fn();
@@ -122,5 +121,4 @@ describe("WorktreeBaseBranchPicker", () => {
     await userEvent.keyboard("{Enter}");
     expect(onValueChange).toHaveBeenCalledExactlyOnceWith("main");
   });
-
 });

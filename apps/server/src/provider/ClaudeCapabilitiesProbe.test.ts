@@ -11,7 +11,11 @@ import * as Layer from "effect/Layer";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
 
-import { buildClaudeCapabilitiesProbeQueryOptions, probeClaudeWorkspaceSnapshot, spawnClaudeProbeThroughLauncher } from "./ClaudeProvider.ts";
+import {
+  buildClaudeCapabilitiesProbeQueryOptions,
+  probeClaudeWorkspaceSnapshot,
+  spawnClaudeProbeThroughLauncher,
+} from "./ClaudeProvider.ts";
 import * as LaunchedChild from "../process/launchedChild.ts";
 import * as NonBlockingSpawner from "../process/NonBlockingSpawner.ts";
 
@@ -111,4 +115,3 @@ it.effect("keeps the machine's slash commands while a workspace probe fails", ()
     assert.strictEqual(snapshot.slashCommandsPending, true);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
-

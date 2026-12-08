@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
-import { applyPullRequestFilterChange, combinePullRequestFilters, parsePullRequestQuery, pullRequestMenuFilters } from "./pullRequestQuery.ts";
+import {
+  applyPullRequestFilterChange,
+  combinePullRequestFilters,
+  parsePullRequestQuery,
+  pullRequestMenuFilters,
+} from "./pullRequestQuery.ts";
 
 describe("reading qualifiers out of a typed query", () => {
   it("keeps quoted values whole and separates negation", () => {
@@ -131,7 +136,6 @@ describe("reading qualifiers out of a typed query", () => {
       excludedLabels: ["team::a", "team::b"],
     });
   });
-
 });
 
 describe("colon-namespaced labels typed as a search", () => {
@@ -148,7 +152,6 @@ describe("colon-namespaced labels typed as a search", () => {
     expect(parsed.filters.labels).toBeUndefined();
     expect(parsed.text).toBe("https://github.com/aislopware/onicode/pull/1");
   });
-
 });
 
 describe("changing a menu filter after typing its qualifier", () => {
@@ -203,5 +206,4 @@ describe("combining the menu filters with a typed query", () => {
     });
     expect(combinePullRequestFilters({ draft: "hide" }, {})).toEqual({ draft: "hide" });
   });
-
 });

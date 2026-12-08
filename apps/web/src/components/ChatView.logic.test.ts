@@ -6,12 +6,28 @@ import {
   threadContextReference,
 } from "../lib/composerContextRecords";
 import { threadContextRecord } from "@onicode/shared/composerContextReferences";
-import { planComposerTurn, deriveAvailableRevertTurnCounts, deriveThreadPendingBackgroundTasks, presentThreadShellFromProjection } from "./ChatView.logic";
+import {
+  planComposerTurn,
+  deriveAvailableRevertTurnCounts,
+  deriveThreadPendingBackgroundTasks,
+  presentThreadShellFromProjection,
+} from "./ChatView.logic";
 import { resolveThreadErrorBanner } from "./ChatView.logic";
 import { ProviderDriverKind, type ServerProvider } from "@onicode/contracts";
 import { deriveProviderInstanceEntries } from "../providerInstances";
 import { ensureInlineContextReferences } from "../lib/composerContextReferences";
-import { CommandId, EnvironmentId, MessageId, ProjectId, ProviderInstanceId, ProviderSessionId, ProviderThreadId, ThreadId, RunId, TurnItemId } from "@onicode/contracts";
+import {
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  ProviderInstanceId,
+  ProviderSessionId,
+  ProviderThreadId,
+  ThreadId,
+  RunId,
+  TurnItemId,
+} from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -22,7 +38,18 @@ import { environmentThreadDetails } from "../state/threads";
 import type { Thread } from "../types";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { makeThreadFixture, makeThreadProjectionFixture } from "../test-fixtures";
-import { getAntigravitySendBlockReason, resolveComposerProviderSelection, peekRememberedThreadTimeline, rememberReadyThreadTimeline, resetHeldThreadTimeline, resolveThreadSwitchTimeline, createLocalDispatchSnapshot, deriveLockedProvider, hasServerAcknowledgedLocalDispatch, waitForRevertedMessage } from "./ChatView.logic";
+import {
+  getAntigravitySendBlockReason,
+  resolveComposerProviderSelection,
+  peekRememberedThreadTimeline,
+  rememberReadyThreadTimeline,
+  resetHeldThreadTimeline,
+  resolveThreadSwitchTimeline,
+  createLocalDispatchSnapshot,
+  deriveLockedProvider,
+  hasServerAcknowledgedLocalDispatch,
+  waitForRevertedMessage,
+} from "./ChatView.logic";
 
 const environmentId = EnvironmentId.make("environment-local");
 const projectId = ProjectId.make("project-1");
@@ -229,7 +256,6 @@ describe("resolveThreadSwitchTimeline", () => {
       }),
     ).toEqual(["a1", "a2"]);
   });
-
 });
 
 describe("resolveComposerProviderSelection", () => {
@@ -343,7 +369,6 @@ describe("resolveComposerProviderSelection", () => {
     expect(selection.selectedProviderEntry).toBeUndefined();
     expect(selection.unavailableProviderInstanceId).toBe(missingInstanceId);
   });
-
 });
 
 describe("waitForRevertedMessage", () => {
@@ -587,7 +612,6 @@ describe("waitForRevertedMessage", () => {
       }
     },
   );
-
 });
 
 describe("planComposerTurn", () => {
@@ -759,7 +783,6 @@ describe("deriveAvailableRevertTurnCounts", () => {
     );
     expect([...available].toSorted()).toEqual([0, 1, 3]);
   });
-
 });
 
 describe("deriveThreadPendingBackgroundTasks", () => {
@@ -828,7 +851,6 @@ describe("deriveThreadPendingBackgroundTasks", () => {
       ).toEqual([{ taskId: "shell-1", description: "sleep 600", kind: "command" }]);
     },
   );
-
 });
 
 describe("presentThreadShellFromProjection queuedUserRun", () => {

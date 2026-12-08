@@ -1,7 +1,3 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off - The HTTPS test server needs certificate bytes.
-import * as NodeFS from "node:fs";
-// @effect-diagnostics-next-line nodeBuiltinImport:off - A peer with a certificate this machine does not trust.
-import * as NodeHttps from "node:https";
 import { NodeHttpServer } from "@effect/platform-node";
 import { type ExecutionEnvironmentDescriptor, OrchestratorMcpFailure } from "@onicode/contracts";
 import { expect, it } from "@effect/vitest";
@@ -40,7 +36,6 @@ import {
   type ServedPeer,
 } from "./PeerLinks.testkit.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
-
 
 /** What B's probe saw: the calling client and the modes it may start work with. */
 const Probe = Schema.Struct({ caller: Schema.String, modes: Schema.String });
@@ -693,22 +688,3 @@ it.live("linking an address with nothing listening says so, unlike one that is n
 );
 
 /** An https listener whose certificate this machine does not trust. */
-const serveUntrusted = Layer.build(
-  Layer.fresh(
-    NodeHttpServer.layerServer(
-      () =>
-        NodeHttps.createServer({
-          key: NodeFS.readFileSync(new URL("./fixtures/localhost-key.pem", import.meta.url)),
-          cert: NodeFS.readFileSync(new URL("./fixtures/localhost-cert.pem", import.meta.url)),
-        }),
-      { port: 0, host: "127.0.0.1" },
-    ),
-  ),
-).pipe(
-  Effect.map((server) => {
-    const address = Context.get(server, HttpServer.HttpServer).address;
-    if (address._tag === "UnixPathAddress") throw new Error("expected a TCP address");
-    return `https://127.0.0.1:${address.port}`;
-  }),
-);
-

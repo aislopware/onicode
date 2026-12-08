@@ -3,7 +3,6 @@ import { describe, expect, it } from "vite-plus/test";
 import { markdownFileLinkParentSuffixes, resolveMarkdownLinkPresentation } from "./markdownLinks";
 
 describe("resolveMarkdownLinkPresentation", () => {
-
   it.each([
     ["file:///Users/julius/project/src/main.ts#L42C7", "/Users/julius/project/src/main.ts"],
     ["file://server/share/src/main.ts#L42C7", "\\\\server\\share\\src\\main.ts"],
@@ -61,5 +60,4 @@ describe("resolveMarkdownLinkPresentation", () => {
       { kind: "external" },
     ]);
   });
-
 });

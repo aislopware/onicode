@@ -6,7 +6,6 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as AuthPairingLinks from "./AuthPairingLinks.ts";
-import * as AuthSessions from "./AuthSessions.ts";
 import * as PersistenceErrors from "./Errors.ts";
 import * as SqlitePersistence from "./Sqlite.ts";
 import * as ProviderSessionRuntime from "./ProviderSessionRuntime.ts";
@@ -16,7 +15,6 @@ const expiresAt = DateTime.makeUnsafe("2027-06-20T00:00:00.000Z");
 const now = DateTime.makeUnsafe("2026-06-21T00:00:00.000Z");
 const scopes: ReadonlyArray<AuthEnvironmentScope> = ["access:read"];
 
-const layerAuthSession = AuthSessions.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
 const layerAuthPairingLink = AuthPairingLinks.layer.pipe(
   Layer.provideMerge(SqlitePersistence.layerMemory),
 );
@@ -25,7 +23,6 @@ const layerProviderSessionRuntime = ProviderSessionRuntime.layer.pipe(
 );
 
 describe("persistence error correlation", () => {
-
   it.effect("correlates pairing-link create and revoke failures by id only", () =>
     Effect.gen(function* () {
       const pairingLinks = yield* AuthPairingLinks.AuthPairingLinkRepository;

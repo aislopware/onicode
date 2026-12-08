@@ -1,11 +1,23 @@
 import { assert, describe, expect, it } from "vite-plus/test";
 import { type ResolvedKeybindingsConfig } from "@onicode/contracts";
-import { compileResolvedKeybindingsConfig, parseKeybindingShortcut } from "@onicode/shared/keybindings";
-
+import {
+  compileResolvedKeybindingsConfig,
+  parseKeybindingShortcut,
+} from "@onicode/shared/keybindings";
 
 import { resolveShortcutCommand } from "../../keybindings";
 
-import { buildKeybindingRows, buildWhenVariableOptions, filterKeybindingRows, keybindingConflictLabels, keybindingFromKeyboardEvent, parseWhenExpressionDraft, shortcutToKeybindingInput, unknownWhenVariables, whenAstToExpression } from "./KeybindingsSettings.logic";
+import {
+  buildKeybindingRows,
+  buildWhenVariableOptions,
+  filterKeybindingRows,
+  keybindingConflictLabels,
+  keybindingFromKeyboardEvent,
+  parseWhenExpressionDraft,
+  shortcutToKeybindingInput,
+  unknownWhenVariables,
+  whenAstToExpression,
+} from "./KeybindingsSettings.logic";
 
 describe("KeybindingsSettings.logic", () => {
   it("finds a shortcut by the label its row shows", () => {
@@ -268,5 +280,4 @@ describe("KeybindingsSettings.logic", () => {
       }),
     ).toEqual(["Chat: New Local"]);
   });
-
 });

@@ -5,14 +5,21 @@ import { describe, expect, it } from "vite-plus/test";
 import { BearerConnectionProfile } from "./connection/catalog.ts";
 import { BearerConnectionTarget, SshConnectionTarget } from "./connection/model.ts";
 import type { EnvironmentPresentation } from "./connection/presentation.ts";
-import { ANOTHER_ADDRESS, linkableMachines, linkedEnvironmentNames, linkNamesQuery, linkRequestAnswerInput, linkRequestFailureMessage, linkRequestTarget, linkRequestTargetName } from "./linkRequest.ts";
+import {
+  ANOTHER_ADDRESS,
+  linkableMachines,
+  linkedEnvironmentNames,
+  linkNamesQuery,
+  linkRequestAnswerInput,
+  linkRequestFailureMessage,
+  linkRequestTarget,
+  linkRequestTargetName,
+} from "./linkRequest.ts";
 
 const item = {
   id: TurnItemId.make("turn-item:link-request:1"),
   threadId: ThreadId.make("thread-1"),
 };
-const asked = { url: "https://box.example.ts.net", label: "Box" };
-const accessLabel = (access: string) => `<${access}>`;
 
 describe("linkRequestAnswerInput", () => {
   const vps = {
@@ -43,7 +50,6 @@ describe("linkRequestAnswerInput", () => {
       }),
     ).toMatchObject({ answer: { urls: ["https://box.ts.net"] } });
   });
-
 });
 
 const presentation = (

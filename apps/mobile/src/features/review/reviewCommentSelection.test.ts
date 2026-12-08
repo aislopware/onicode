@@ -1,8 +1,17 @@
 import { describe, expect, it } from "vite-plus/test";
 import { upgradeLegacyContextMessage } from "@onicode/shared/composerContextLegacy";
 
-
-import { formatReviewCommentContext, getReviewCommentSelection, reviewCommentSelectionScope, selectReviewCommentSelection, setReviewCommentTarget, parseReviewCommentMessageSegments, reviewCommentComposerDraft, parseReviewInlineComments, type ReviewCommentTarget } from "./reviewCommentSelection";
+import {
+  formatReviewCommentContext,
+  getReviewCommentSelection,
+  reviewCommentSelectionScope,
+  selectReviewCommentSelection,
+  setReviewCommentTarget,
+  parseReviewCommentMessageSegments,
+  reviewCommentComposerDraft,
+  parseReviewInlineComments,
+  type ReviewCommentTarget,
+} from "./reviewCommentSelection";
 
 function makeTarget(): ReviewCommentTarget {
   return {
@@ -43,7 +52,6 @@ function makeTarget(): ReviewCommentTarget {
 }
 
 describe("review comment serialization", () => {
-
   it("reads an added review comment after the composer upgrades it to a context chip", () => {
     const upgraded = reviewCommentComposerDraft(makeTarget(), "Please keep this configurable.");
     const comments = parseReviewInlineComments(upgraded.text, {
@@ -131,7 +139,6 @@ describe("review comment serialization", () => {
       }),
     );
   });
-
 });
 
 describe("review comment selection store", () => {
@@ -142,14 +149,6 @@ describe("review comment selection store", () => {
     content: "diff",
   })!;
   const target = makeTarget();
-  const pending = {
-    sectionId: target.sectionId,
-    sectionTitle: target.sectionTitle,
-    filePath: target.filePath,
-    lines: target.lines,
-    lineIndex: 0,
-    rowId: "row-1",
-  };
 
   it("reads as empty from another thread or section", () => {
     setReviewCommentTarget(scope, target);
@@ -158,5 +157,4 @@ describe("review comment selection store", () => {
     expect(selectReviewCommentSelection(getReviewCommentSelection(), otherScope).target).toBeNull();
     expect(selectReviewCommentSelection(getReviewCommentSelection(), null).target).toBeNull();
   });
-
 });

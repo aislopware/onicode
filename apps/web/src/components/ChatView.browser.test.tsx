@@ -4,7 +4,18 @@ import {
   ConnectionTransientError,
 } from "@onicode/client-runtime/connection";
 import { scopeProjectRef, scopeThreadRef } from "@onicode/client-runtime/environment";
-import { IssueTrackerKind, ORCHESTRATION_V2_WS_METHODS, RunId, SourceControlProviderKind, ThreadId, WS_METHODS, type IssueDetail, type IssueSummary, type IssueRef, type ThreadIssueLink } from "@onicode/contracts";
+import {
+  IssueTrackerKind,
+  ORCHESTRATION_V2_WS_METHODS,
+  RunId,
+  SourceControlProviderKind,
+  ThreadId,
+  WS_METHODS,
+  type IssueDetail,
+  type IssueSummary,
+  type IssueRef,
+  type ThreadIssueLink,
+} from "@onicode/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@onicode/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
@@ -37,7 +48,24 @@ import { getRouter } from "~/router";
 import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
 import { getProjectFileQueryAtom } from "~/components/files/projectFilesQueryState";
 import { environmentThreadDetails } from "~/state/threads";
-import { CODEX_PROVIDER, ENVIRONMENT_ID, PROJECT_ID, answerRpc, assistantItem, dispatchedCommands, dropConnection, emitProjectRepositoryIdentity, emitShellThread, emitThreadEvent, installFakeEnvironment, projectionOf, rejectPendingCommand, threadFamily, threadWithHistory, type FakeDriver } from "../../test/fakeEnvironment";
+import {
+  CODEX_PROVIDER,
+  ENVIRONMENT_ID,
+  PROJECT_ID,
+  answerRpc,
+  assistantItem,
+  dispatchedCommands,
+  dropConnection,
+  emitProjectRepositoryIdentity,
+  emitShellThread,
+  emitThreadEvent,
+  installFakeEnvironment,
+  projectionOf,
+  rejectPendingCommand,
+  threadFamily,
+  threadWithHistory,
+  type FakeDriver,
+} from "../../test/fakeEnvironment";
 import { act, disposeWithTest, render } from "../../test/render";
 
 const PNG = Uint8Array.from(
@@ -691,8 +719,6 @@ it.each([
     );
   },
 );
-
-const PASTED_PICTURE = '<img src="https://example.com/shot.png">';
 
 it.each([
   "new",
@@ -1444,36 +1470,6 @@ it("a send held for onicode.json says it was not sent once the user leaves its d
   );
 });
 
-async function renderRunningThread(name: string) {
-  await using stack = new AsyncDisposableStack();
-  await page.viewport(1400, 900);
-  const thread = threadWithHistory(name, 1);
-  stack.use(installFakeEnvironment([thread], { acceptCommands: true }));
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
-  );
-  await router.load();
-  stack.use(
-    await render(<AppRoot router={router} />, {
-      // AppRoot brings its own router.
-      router: false,
-    }),
-  );
-  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
-  const running = { ...thread.runs[0]!, status: "running" as const, completedAt: null };
-  await act(() => emitThreadEvent(thread.id, { type: "run.updated", payload: running }));
-  await expect.element(page.getByRole("button", { name: "Stop generation" })).toBeVisible();
-  const owned = stack.move();
-  return {
-    editor: page.getByTestId("composer-editor"),
-    [Symbol.asyncDispose]: () => owned.disposeAsync(),
-  };
-}
-
 it("a queued-message edit neither offers, shows nor saves /clear", async () => {
   await page.viewport(1400, 900);
   const name = "clear-queued-edit";
@@ -1529,4 +1525,3 @@ it("a queued-message edit neither offers, shows nor saves /clear", async () => {
     .toBeVisible();
   expect(dispatchedCommands().map((command) => command.type)).not.toContain("queued-run.edit");
 });
-

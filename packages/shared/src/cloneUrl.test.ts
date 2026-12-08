@@ -9,7 +9,6 @@ import {
 } from "./cloneUrl.ts";
 
 describe("cloneUrlForProtocol", () => {
-
   it.each([
     "git@ssh.dev.azure.com:v3/Fabrikam/Project1/fab_repo",
     "ssh://git@ssh.dev.azure.com/v3/Fabrikam/Project1/fab_repo",
@@ -85,7 +84,6 @@ describe("cloneUrlForProtocol", () => {
       "git@github.com:a/b.git",
     );
   });
-
 });
 
 describe("cloneUrlRepositoryPath", () => {
@@ -167,7 +165,6 @@ describe("cloneUrlRepositoryPath", () => {
       "host.example/team/repo%20name",
     );
   });
-
 });
 
 describe("withoutRemoteUrlCredentials", () => {

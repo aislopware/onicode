@@ -195,4 +195,3 @@ describe("host editor access", () => {
     expect((await pressOpenFavorite()).defaultPrevented).toBe(false);
   });
 });
-

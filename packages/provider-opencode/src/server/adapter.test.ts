@@ -51,7 +51,15 @@ import {
   type McpProviderSessionTools,
 } from "@onicode/provider-core/server/mcpSession";
 
-import { advanceOpenCodePromptAdmission, openCodeBoundaryAfterProviderTurn, openCodeChildPermissionRules, openCodePermissionRules, makeOpenCodeProtocolLogger, makeOpenCodeAdapterV2, OPENCODE_PROVIDER } from "./adapter.ts";
+import {
+  advanceOpenCodePromptAdmission,
+  openCodeBoundaryAfterProviderTurn,
+  openCodeChildPermissionRules,
+  openCodePermissionRules,
+  makeOpenCodeProtocolLogger,
+  makeOpenCodeAdapterV2,
+  OPENCODE_PROVIDER,
+} from "./adapter.ts";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 
 const encodeUnknownJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
@@ -333,7 +341,6 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
 });
 
 describe("OpenCodeAdapterV2", () => {
-
   it.effect.each([
     ["empty", "prompt"],
     ["unsupported", "command"],
@@ -5093,4 +5100,3 @@ it.live.each([true, false])("opens an authenticated OpenCode session (external=%
     ]),
   ),
 );
-

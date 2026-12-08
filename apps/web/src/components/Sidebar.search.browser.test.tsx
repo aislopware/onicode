@@ -137,4 +137,3 @@ it("keeps the search query and results after opening a result", async () => {
   await page.getByRole("menuitem", { name: "Clear search history" }).click();
   await expect.element(recent).not.toBeInTheDocument();
 });
-

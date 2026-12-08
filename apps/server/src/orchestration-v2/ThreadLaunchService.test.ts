@@ -16,7 +16,25 @@ import {
 import * as ThreadMessageIntake from "./ThreadMessageIntake.ts";
 import { assert, it, vi } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { ChatAttachmentId, ComposerContextId, type ChatAttachment, CommandId, DEFAULT_SERVER_SETTINGS, EnvironmentId, GitCommandError, MessageId, ProjectId, ProviderDriverKind, ProviderInstanceId, OrchestrationV2ThreadProjectionJson, ScheduledTaskId, type ServerProvider, ThreadId, TextGenerationError, VcsProcessExitError } from "@onicode/contracts";
+import {
+  ChatAttachmentId,
+  ComposerContextId,
+  type ChatAttachment,
+  CommandId,
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  GitCommandError,
+  MessageId,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  OrchestrationV2ThreadProjectionJson,
+  ScheduledTaskId,
+  type ServerProvider,
+  ThreadId,
+  TextGenerationError,
+  VcsProcessExitError,
+} from "@onicode/contracts";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
@@ -1583,80 +1601,6 @@ it.effect.each(["stable", "upstream/release"])(
       ),
     ),
 );
-
-const withRealGitRepo = <A, E, R>(
-  run: (repo: {
-    readonly directory: string;
-    readonly cwd: string;
-    readonly worktreePath: string;
-    readonly command: (
-      at: string,
-      args: string[],
-    ) => ReturnType<GitVcsDriver.GitVcsDriver["Service"]["execute"]>;
-    readonly harness: (options?: HarnessOptions) => ReturnType<typeof makeHarness>;
-  }) => Effect.Effect<A, E, R>,
-) =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const git = yield* GitVcsDriver.GitVcsDriver;
-    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "launch-base-fallback-" });
-    const cwd = `${directory}/repo`;
-    const worktreePath = `${directory}/worktree`;
-    yield* fs.makeDirectory(cwd);
-    const command = (at: string, args: string[]) =>
-      git.execute({ operation: "launch-test", cwd: at, args });
-    yield* command(cwd, ["init", "-b", "beta"]);
-    yield* command(cwd, ["config", "user.name", "Test"]);
-    yield* command(cwd, ["config", "user.email", "test@example.test"]);
-    const harness = (options: HarnessOptions = {}) =>
-      makeHarness({
-        hasCommit: ({ refName }) =>
-          command(cwd, ["rev-parse", "--verify", `${refName}^{commit}`]).pipe(
-            Effect.as(true),
-            Effect.orElseSucceed(() => false),
-          ),
-        fetchWorktreeBaseCommit: (input) => git.fetchWorktreeBaseCommit({ ...input, cwd }),
-        createWorktree: (input, progress) =>
-          git.createWorktree({ ...input, cwd, path: worktreePath }, progress),
-        ...options,
-        git: {
-          resolveWorktreeBaseRemote: (input) => git.resolveWorktreeBaseRemote({ ...input, cwd }),
-          resolvePrimaryRemoteName: () => git.resolvePrimaryRemoteName(cwd),
-          resolveDefaultBranchName: (_cwd, remoteName) =>
-            git.resolveDefaultBranchName(cwd, remoteName),
-          currentBranch: () =>
-            command(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"]).pipe(
-              Effect.map((result) => result.stdout.trim() || null),
-              Effect.orElseSucceed(() => null),
-            ),
-          hasRefNamed: () => Effect.succeed(false),
-          ...options.git,
-        },
-      });
-    return yield* run({ directory, cwd, worktreePath, command, harness });
-  }).pipe(
-    Effect.provide(
-      GitVcsDriver.layer.pipe(
-        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "launch-base-git-" })),
-        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-      ),
-    ),
-  );
-
-const launchFromBase = (harness: ReturnType<typeof makeHarness>, baseRef: string) =>
-  Effect.gen(function* () {
-    const launches = yield* ThreadLaunch.ThreadLaunchService;
-    const launched = yield* launches.launch(
-      launchInput({
-        command: "command:launch:base-fallback",
-        thread: "thread:launch:base-fallback",
-        message: "Build the feature",
-        workspace: { type: "worktree", baseRef, branch: "feature", startFromOrigin: true },
-      }),
-    );
-    const projection = yield* preparationSettled(launched.threadId);
-    assert.equal(projection.runs[0]?.status, "starting");
-  }).pipe(Effect.provide(harness.layer));
 
 const fetchDiagnosis =
   "Git could not authenticate with the remote. Check Git credentials or SSH access on the server, then retry.";
@@ -3878,4 +3822,3 @@ it.effect.each([
     }).pipe(Effect.provide(harness.layer));
   }),
 );
-

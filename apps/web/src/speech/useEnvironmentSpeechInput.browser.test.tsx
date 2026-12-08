@@ -4,7 +4,6 @@ import { page } from "vite-plus/test/browser";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type { PreparedConnection } from "@onicode/client-runtime/connection";
-import { getEnvironmentSpeechModels } from "@onicode/client-runtime/voice-input";
 import {
   DEFAULT_CLIENT_SETTINGS,
   DEFAULT_SERVER_SETTINGS,
@@ -772,4 +771,3 @@ it("delivers a queued submission for a persistent draft after switching owners",
   await vi.waitFor(() => expect(submit).toHaveBeenCalledExactlyOnceWith("dictated"));
   expect(mocks.storedDraft).toBe("dictated");
 });
-

@@ -16,7 +16,6 @@ const issueComment: WebhookRequest = {
 };
 
 describe("findFailedWebhookFilter", () => {
-
   it("matches a wildcard path when any element matches", () => {
     assert.isNull(
       findFailedWebhookFilter(
@@ -37,5 +36,4 @@ describe("findFailedWebhookFilter", () => {
       { index: 0, path: "body.issue.labels[].name" },
     );
   });
-
 });

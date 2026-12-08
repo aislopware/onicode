@@ -120,7 +120,6 @@ describe("secretRequestLink", () => {
   ])("finds the one link in a reason: %s", (reason, href) => {
     expect(secretRequestLink({ reason })?.href).toBe(href);
   });
-
 });
 
 describe("secretRequestFailureMessage", () => {

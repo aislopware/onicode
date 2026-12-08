@@ -20,7 +20,11 @@ import {
   selectActiveRightPanelSurface,
   useRightPanelStore,
 } from "~/rightPanelStore";
-import { applyPreviewServerSnapshot, readThreadPreviewState, resetPreviewStateForTests } from "~/previewStateStore";
+import {
+  applyPreviewServerSnapshot,
+  readThreadPreviewState,
+  resetPreviewStateForTests,
+} from "~/previewStateStore";
 
 import { addBrowserSurface } from "./addBrowserSurface";
 import { openPreviewSession } from "./openPreviewSession";
@@ -150,7 +154,6 @@ describe("openPreviewSession", () => {
       });
     },
   );
-
 });
 
 describe("openUrlInPreview from a link", () => {
@@ -214,5 +217,4 @@ describe("openUrlInPreview from a link", () => {
     expect(state.activeTabId).toBe("tab-current");
     expect(Object.keys(state.sessions).toSorted()).toEqual(["tab-1", "tab-current"]);
   });
-
 });

@@ -3,7 +3,24 @@ import * as DocumentText from "../../provider/DocumentText.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { DEFAULT_SERVER_SETTINGS, ChatImageAttachment, CommandId, EnvironmentId, NodeId, OrchestratorMcpThreadReadResult, ProviderDriverKind, ProviderInstanceId, RunId, ThreadId, TurnItemId, type ModelSelection, type ServerProvider, type OrchestrationV2ServerCommand, type OrchestrationV2ProjectedTurnItem, type OrchestrationV2ThreadShell } from "@onicode/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  ChatImageAttachment,
+  CommandId,
+  EnvironmentId,
+  NodeId,
+  OrchestratorMcpThreadReadResult,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+  type ModelSelection,
+  type ServerProvider,
+  type OrchestrationV2ServerCommand,
+  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2ThreadShell,
+} from "@onicode/contracts";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
 import * as Effect from "effect/Effect";
@@ -45,7 +62,6 @@ import * as McpToolAccessTestkit from "../McpToolAccess.testkit.ts";
 import { dispatchFailure } from "../threadAccess.ts";
 import * as EnvironmentHandlers from "./environment/handlers.ts";
 import * as AttachmentHandlers from "./attachment/handlers.ts";
-import { ThreadToolkit } from "./thread/tools.ts";
 import * as PeerForwarding from "../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../peer/PeerLinks.ts";
@@ -67,9 +83,6 @@ import { htmlRenderFromToolItem } from "@onicode/shared/toolOutput";
 
 const decodeMcpAttachmentInput = Schema.decodeUnknownEffect(McpAttachmentInput);
 const decodeThreadReadResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadReadResult);
-const decodeThreadSearchResult = Schema.decodeUnknownEffect(
-  ThreadToolkit.tools.oni_thread_search.successSchema,
-);
 
 // oni_thread_configure checks a model against the providers and lists the thread's tools.
 const layerModelCatalog = Layer.mergeAll(
@@ -1403,10 +1416,3 @@ it.effect("only the caller that prepared a pending upload can discard it", () =>
     ),
   ),
 );
-
-const sendTargetId = ThreadId.make("send-target-thread");
-const sendCommand = {
-  commandId: CommandId.make("mcp-core-send"),
-  commandType: "message.dispatch",
-};
-

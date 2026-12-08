@@ -61,5 +61,4 @@ describe("serializeComposerImages", () => {
     expect(await serializeComposerImages([], second)).toEqual([]);
     expect(readFileAsDataUrl).toHaveBeenCalledTimes(2);
   });
-
 });

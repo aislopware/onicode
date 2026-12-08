@@ -11,7 +11,6 @@ const input = {
 };
 
 describe("resolveMarkdownMediaPreview", () => {
-
   it("provides extensionless image actions only for image embeds", () => {
     const href = "https://cdn.example.com/render?id=42";
     expect(resolveMarkdownMediaPreview(href, input)).toBeNull();

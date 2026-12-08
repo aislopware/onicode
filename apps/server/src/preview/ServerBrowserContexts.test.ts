@@ -1,9 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - Hands a real file on disk to a real desktop browser.
 import * as NodeEvents from "node:events";
-import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import type * as NodeNet from "node:net";
-import * as NodePath from "node:path";
 
 import { INCOGNITO_BROWSER_PROFILE_ID } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
@@ -22,7 +20,6 @@ const launches = vi.hoisted(() => ({
   readdir: vi.fn().mockResolvedValue([]),
 }));
 const launchChromium = chromium.launch.bind(chromium);
-const launchPersistentChromium = chromium.launchPersistentContext.bind(chromium);
 vi.spyOn(chromium, "launch").mockImplementation(launches.launch);
 vi.spyOn(chromium, "launchPersistentContext").mockImplementation(launches.persistent);
 vi.mock("node:fs/promises", () => ({
@@ -33,30 +30,6 @@ vi.mock("node:fs/promises", () => ({
 
 // Playwright drives Chromium over a pipe, so its launch returns before the DevTools port server
 // may be listening. Chromium writes DevToolsActivePort ("<port>\n<path>") once it listens.
-const devToolsActivePort = async (userDataDir: string) => {
-  const read = () => {
-    try {
-      const [port, path] = NodeFS.readFileSync(
-        NodePath.join(userDataDir, "DevToolsActivePort"),
-        "utf8",
-      ).split("\n");
-      return path ? port : undefined;
-    } catch {
-      return undefined;
-    }
-  };
-  const watcher = NodeFS.watch(userDataDir);
-  try {
-    let port = read();
-    while (port === undefined) {
-      await NodeEvents.once(watcher, "change");
-      port = read();
-    }
-    return port;
-  } finally {
-    watcher.close();
-  }
-};
 
 const makeContext = () => {
   const events = new NodeEvents.EventEmitter();

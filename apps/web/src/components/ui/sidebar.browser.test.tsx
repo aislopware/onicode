@@ -4,36 +4,7 @@ import { expect, it } from "vite-plus/test";
 import "~/index.css";
 
 import { render } from "../../../test/render";
-import { Sidebar, SidebarProvider, SidebarRail, SidebarTrigger, useSidebar } from "./sidebar";
-
-function CollapseFromInside() {
-  const { setOpen } = useSidebar();
-  return (
-    <button type="button" onClick={() => setOpen(false)}>
-      Collapse
-    </button>
-  );
-}
-
-function Harness(props: { readonly onResize?: (width: number) => void }) {
-  return (
-    <SidebarProvider defaultOpen>
-      <Sidebar
-        collapsible="offcanvas"
-        resizable={{
-          collapseOnResize: true,
-          minWidth: 200,
-          maxWidth: 600,
-          ...(props.onResize ? { onResize: props.onResize } : {}),
-        }}
-      >
-        <CollapseFromInside />
-        <SidebarRail />
-      </Sidebar>
-      <SidebarTrigger />
-    </SidebarProvider>
-  );
-}
+import { SidebarProvider, SidebarTrigger } from "./sidebar";
 
 it("restores collapsed and expanded desktop state after remounting", async () => {
   await page.viewport(1280, 800);
@@ -63,9 +34,3 @@ it("restores collapsed and expanded desktop state after remounting", async () =>
     .toHaveAttribute("aria-pressed", "true");
   localStorage.removeItem(storageKey);
 });
-
-function MobileSheetMountedProbe() {
-  const { mobileSheetMounted } = useSidebar();
-  return <output aria-label="Sheet mounted">{String(mobileSheetMounted)}</output>;
-}
-

@@ -7,7 +7,6 @@ import * as Layer from "effect/Layer";
 import * as IssueService from "../issue/IssueService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
-import { text } from "./labels.ts";
 import { StepReferences } from "./runReferences.ts";
 import * as WorkflowForge from "./WorkflowForge.ts";
 import type { ReferenceInput } from "./WorkflowStore.ts";

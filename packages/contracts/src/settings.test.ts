@@ -7,10 +7,21 @@ import {
   ProviderInstanceEnvironment,
   ProviderInstanceId,
 } from "./providerInstance.ts";
-import { ClientSettingsSchema, ClientSettingsPatch, ClientServerSettingsPatch, ClaudeSettings, DEFAULT_SERVER_SETTINGS, requiredScopesForProjectMutation, requiredScopesForServerSettingsPatch, resolveIdleCompaction, resolveProjectProviderInstanceEnabled, resolveProviderInstanceEnabled, ServerSettings, ServerSettingsPatch, withIdleCompaction } from "./settings.ts";
+import {
+  ClientSettingsSchema,
+  ClaudeSettings,
+  DEFAULT_SERVER_SETTINGS,
+  requiredScopesForProjectMutation,
+  requiredScopesForServerSettingsPatch,
+  resolveIdleCompaction,
+  resolveProjectProviderInstanceEnabled,
+  resolveProviderInstanceEnabled,
+  ServerSettings,
+  ServerSettingsPatch,
+  withIdleCompaction,
+} from "./settings.ts";
 
 const decodeClientSettings = Schema.decodeUnknownSync(ClientSettingsSchema);
-const decodeClientSettingsPatch = Schema.decodeUnknownSync(ClientSettingsPatch);
 const encodeClientSettings = Schema.encodeSync(ClientSettingsSchema);
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
 const encodeProviderInstanceEnvironment = Schema.encodeSync(ProviderInstanceEnvironment);
@@ -22,7 +33,6 @@ const decodeStringOnlyEnvironment = Schema.decodeUnknownSync(
   ),
 );
 const decodeServerSettingsPatch = Schema.decodeUnknownSync(ServerSettingsPatch);
-const decodeClientServerSettingsPatch = Schema.decodeUnknownSync(ClientServerSettingsPatch);
 const encodeServerSettings = Schema.encodeSync(ServerSettings);
 const encodeServerSettingsPatch = Schema.encodeSync(ServerSettingsPatch);
 const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
@@ -91,12 +101,6 @@ it("drops an MCP server it cannot read and keeps the other servers and settings"
 });
 
 describe("ServerSettings secret providers", () => {
-  const onePassword = (account: string) => ({
-    kind: "one_password",
-    label: "Personal",
-    config: { account },
-  });
-
   it("stores a provider environment secret reference in a layout older builds still decode", () => {
     const providerInstances = (secret: unknown) => ({
       codex: {
@@ -189,7 +193,6 @@ describe("resolveIdleCompaction", () => {
       expect(encoded.idleCompaction).toBe(mode);
     }
   });
-
 });
 
 describe("ClientSettings quit confirmation", () => {
@@ -229,7 +232,6 @@ describe("provider enabled defaults", () => {
       resolveProviderInstanceEnabled({ driver: codex, enabled: false, config: { enabled: true } }),
     ).toBe(false);
   });
-
 });
 
 describe("ServerSettings.sourceControlWritingStyle", () => {
@@ -261,11 +263,6 @@ describe("ServerSettings.sourceControlWritingStyle", () => {
 const decodeDeviceHostSettings = Schema.decodeSync(ServerSettings);
 
 // `deviceHosts` as it was decoded before Expo hosts existed: an SSH host needs a target.
-const decodeOlderDeviceHostSettings = Schema.decodeUnknownSync(
-  Schema.Struct({
-    deviceHosts: Schema.Array(Schema.Struct({ id: Schema.String, target: Schema.String })),
-  }),
-);
 
 it("validates remote device hosts and rejects ambiguous host ids", () => {
   const host = { id: "mini", label: "Mac mini", target: "user@mini", port: 2222 };

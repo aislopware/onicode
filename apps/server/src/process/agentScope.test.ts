@@ -17,7 +17,7 @@ import * as ServerConfig from "../config.ts";
 import { makeCodexAppServerSpawnCommand } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProviderProcesses from "./providerProcesses.ts";
-import { make, ownedAgentSlice, type ScopeState } from "./agentScope.ts";
+import { make, ownedAgentSlice } from "./agentScope.ts";
 
 const GiB = 1024 ** 3;
 const memory = vi.hoisted(() => ({ total: 16 * 1024 ** 3, swapKb: 2 * 1024 ** 2 }));
@@ -25,15 +25,6 @@ vi.mock("node:os", async (importOriginal) => ({
   ...(await importOriginal<typeof import("node:os")>()),
   totalmem: () => memory.total,
 }));
-
-const running: ScopeState = {
-  loadState: "loaded",
-  activeState: "active",
-  result: "success",
-  oomPolicy: "stop",
-  oomKills: 0,
-  populated: true,
-};
 
 interface FakeUnit {
   activeState: string;
@@ -213,7 +204,6 @@ const launchCodex = (
   );
 
 describe("AgentScope service", () => {
-
   it.effect("labels a thread from its newest scope until its next session clears it", () =>
     withFakeSystemd(({ scope, units }) =>
       Effect.gen(function* () {
@@ -391,5 +381,4 @@ describe("AgentScope service", () => {
       }),
     ),
   );
-
 });

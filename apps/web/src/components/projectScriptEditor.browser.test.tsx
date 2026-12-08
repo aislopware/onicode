@@ -15,21 +15,12 @@ import { registerCommands } from "~/shortcuts/dispatcher";
 import {
   EMPTY_PROJECT_SCRIPT_INPUT,
   ProjectScriptEditorDialog,
-  type ProjectScriptActionResult,
   type ProjectScriptEditorRequest,
 } from "./projectScriptEditor";
 
 const onSubmit = vi.fn<Parameters<typeof ProjectScriptEditorDialog>[0]["onSubmit"]>();
 const onClose = vi.fn();
 const onDelete = vi.fn();
-
-function request(name: string, error?: string): ProjectScriptEditorRequest {
-  return {
-    scriptId: name,
-    initial: { ...EMPTY_PROJECT_SCRIPT_INPUT, name, command: `run-${name}` },
-    ...(error === undefined ? {} : { error }),
-  };
-}
 
 const open = (screen: Screen, nextRequest: ProjectScriptEditorRequest) =>
   screen.rerender(
@@ -45,19 +36,6 @@ const open = (screen: Screen, nextRequest: ProjectScriptEditorRequest) =>
     </StrictMode>,
   );
 
-const submit = () => document.querySelector("form")!.requestSubmit();
-const saveButton = () => document.querySelector<HTMLButtonElement>('button[type="submit"]')!;
-
-function deferredSave() {
-  let resolve!: (result: ProjectScriptActionResult) => void;
-  let reject!: (error: Error) => void;
-  const promise = new Promise<ProjectScriptActionResult>((resolveResult, rejectResult) => {
-    resolve = resolveResult;
-    reject = rejectResult;
-  });
-  return { promise, resolve, reject };
-}
-
 function setup() {
   onSubmit.mockReset();
   onClose.mockReset();
@@ -65,7 +43,6 @@ function setup() {
 }
 
 describe("project action editor dismissal", () => {
-
   it("records Shift+Esc as the keybinding, and closes on a bare Esc", async () => {
     setup();
     await using screen = await render(null);

@@ -58,7 +58,6 @@ describe("textDirection", () => {
   ])("reads %s", (_, text, direction) => {
     expect(textDirection(text)).toBe(direction);
   });
-
 });
 
 describe("markdownProseDirection", () => {
@@ -93,5 +92,4 @@ describe("markdownProseDirection", () => {
   ])("reads %s", (_, markdown, direction) => {
     expect(markdownProseDirection(markdown)).toBe(direction);
   });
-
 });

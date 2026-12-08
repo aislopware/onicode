@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { OrchestrationV2ThreadProjection } from "@onicode/contracts";
 
-import { canForkProjectedAssistantItem, canPromoteQueuedRun, deriveThreadQueueWorkflowState, oldestWaitingSteer, resolveLatestMergeBackRun, resolveQueuedRunSendNow, resolveQueuedRunSteerTarget, threadCanSteer, threadSupportsProviderHandoff } from "./threadWorkflows.ts";
+import {
+  canForkProjectedAssistantItem,
+  canPromoteQueuedRun,
+  deriveThreadQueueWorkflowState,
+  oldestWaitingSteer,
+  resolveLatestMergeBackRun,
+  resolveQueuedRunSendNow,
+  resolveQueuedRunSteerTarget,
+  threadCanSteer,
+  threadSupportsProviderHandoff,
+} from "./threadWorkflows.ts";
 
 const capabilities = (input?: {
   readonly queued?: boolean;

@@ -8,11 +8,22 @@ import {
   resolveOniMcpToolDefinition,
 } from "@onicode/shared/oniMcpToolPresentation";
 
-import { liveThoughtLine, resolveWorkEntryToolPresentation, summarizeToolGroup, threadReadSentence, threadReadStatus, toolItemForDisplay, type WorkLogPresentationEntry, workEntryIndicatesToolFailure, workEntryDisplayIndicatesToolFailure, workEntriesViewedImages, workEntryViewedImagePath } from "./presentation.js";
+import {
+  liveThoughtLine,
+  resolveWorkEntryToolPresentation,
+  summarizeToolGroup,
+  threadReadSentence,
+  threadReadStatus,
+  toolItemForDisplay,
+  type WorkLogPresentationEntry,
+  workEntryIndicatesToolFailure,
+  workEntryDisplayIndicatesToolFailure,
+  workEntriesViewedImages,
+  workEntryViewedImagePath,
+} from "./presentation.js";
 import { oniToolSentence } from "./oniToolSentences.ts";
 
 describe("liveThoughtLine", () => {
-
   it.each([
     [
       "Use **bold**, ***both***, 这是**重点**内容 and **Read**/**Write**.",
@@ -123,7 +134,6 @@ describe("workEntryIndicatesToolFailure", () => {
     expect(workEntryIndicatesToolFailure(entry)).toBe(false);
     expect(workEntryDisplayIndicatesToolFailure(entry)).toBe(false);
   });
-
 });
 
 describe("resolveWorkEntryToolPresentation", () => {
@@ -163,7 +173,6 @@ describe("resolveWorkEntryToolPresentation", () => {
       icon: "browser",
     });
   });
-
 });
 
 describe("threadReadStatus", () => {
@@ -281,7 +290,6 @@ describe("workEntriesViewedImages", () => {
       ]),
     ).toEqual([{ path: "/repo/b.png", pending: false }]);
   });
-
 });
 
 describe("summarizeToolGroup read counts", () => {
@@ -323,7 +331,6 @@ describe("summarizeToolGroup read counts", () => {
       ]).summary,
     ).toBe("Read 2 files");
   });
-
 });
 
 describe("liveThoughtLine", () => {
@@ -417,5 +424,4 @@ describe("summarizeToolGroup approvals", () => {
       hasFailure: true,
     });
   });
-
 });

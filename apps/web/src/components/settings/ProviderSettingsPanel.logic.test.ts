@@ -1,7 +1,15 @@
-import { AuthProvidersManageScope, ProjectId, ProviderInstanceId, type ServerSettings } from "@onicode/contracts";
+import {
+  AuthProvidersManageScope,
+  ProjectId,
+  ProviderInstanceId,
+  type ServerSettings,
+} from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildProviderInstanceOverridePatch, resolveRemoteOperateAccess } from "./ProviderSettingsPanel.logic";
+import {
+  buildProviderInstanceOverridePatch,
+  resolveRemoteOperateAccess,
+} from "./ProviderSettingsPanel.logic";
 
 describe("buildProviderInstanceOverridePatch", () => {
   const projectId = ProjectId.make("project-a");
@@ -113,4 +121,3 @@ describe("remote operate access", () => {
     ).toBe("denied");
   });
 });
-

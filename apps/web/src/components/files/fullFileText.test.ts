@@ -34,7 +34,6 @@ const download = (...chunks: Uint8Array[]) =>
   );
 
 describe("downloadText", () => {
-
   it.effect("decodes a character split across two chunks", () =>
     Effect.gen(function* () {
       const bytes = encoder.encode("naïve €\n");

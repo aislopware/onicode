@@ -1113,7 +1113,6 @@ describe("describeUpdateErrorCause", () => {
       "404 Not Found",
     );
   });
-
 });
 
 describe("DesktopUpdates under a managed policy", () => {

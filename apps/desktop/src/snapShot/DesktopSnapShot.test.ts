@@ -448,11 +448,6 @@ const readAccessibleWindowContext = (
     sourceTitle,
     imageSize,
   });
-const readAccessibleWindowText = async (
-  active: SnapShotAccessibility.AccessibleWindowIdentity,
-  platform: NodeJS.Platform,
-  sourceTitle: string,
-) => (await readAccessibleWindowContext(active, platform, sourceTitle))?.accessibleText;
 type AccessibilityTreeFixture = {
   readonly name?: string;
   readonly value?: string;
@@ -1566,4 +1561,3 @@ it.effect.each([false, true])(
     );
   },
 );
-

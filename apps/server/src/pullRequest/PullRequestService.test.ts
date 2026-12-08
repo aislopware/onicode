@@ -32,7 +32,11 @@ import type { SourceControlProvider } from "@onicode/source-control-core/server/
 import { isSshRemoteUrl } from "@onicode/shared/sourceControl";
 import * as SourceControlRateLimit from "@onicode/source-control-core/server/SourceControlRateLimit";
 import { fakePullRequestProvider } from "@onicode/source-control-testing/fakeSourceControlDriver";
-import { PullRequestProviderError, type ProviderChangeRequest, type PullRequestProviderApi } from "@onicode/source-control-core/server/PullRequestProvider";
+import {
+  PullRequestProviderError,
+  type ProviderChangeRequest,
+  type PullRequestProviderApi,
+} from "@onicode/source-control-core/server/PullRequestProvider";
 import * as PullRequestProviderRegistry from "./PullRequestProviderRegistry.ts";
 import * as PullRequestService from "./PullRequestService.ts";
 import * as PullRequestReadCache from "./PullRequestReadCache.ts";
@@ -2638,53 +2642,6 @@ it.effect("tracks environment viewed files by revision and refuses a baseline it
   }),
 );
 
-const azureViewedService = (projects: ReadonlyArray<OrchestrationProjectShell>) =>
-  makeService({
-    projects,
-    providers: [
-      fakePullRequestProvider(SourceControlProviderKind.make("azure-devops"), {
-        ...keyedByCanonicalKey,
-        capabilities: {
-          diff: true,
-          comment: true,
-          actions: ["merge"],
-          mergeMethods: ["merge"],
-          search: true,
-          reactions: true,
-          viewedFiles: "environment",
-          review: FULL_REVIEW,
-          reviewers: FULL_REVIEWERS,
-        },
-        getFilesViewed: () => Effect.die("the host keeps no marks of this environment's own"),
-        setFilesViewed: () => Effect.die("the host keeps no marks of this environment's own"),
-        getFileRevisions: (input) =>
-          Effect.succeed({ revisions: new Map(input.paths.map((path) => [path, "blob-a"])) }),
-      }),
-    ],
-  });
-
-const AZURE_PAIR = [
-  project({
-    id: "p1",
-    title: "platform web",
-    workspaceRoot: "/a",
-    repository: "acme/platform/_git/web",
-    provider: SourceControlProviderKind.make("azure-devops"),
-    host: "dev.azure.com",
-  }),
-  project({
-    id: "p2",
-    title: "other web",
-    workspaceRoot: "/b",
-    repository: "acme/other/_git/web",
-    provider: SourceControlProviderKind.make("azure-devops"),
-    host: "dev.azure.com",
-  }),
-];
-
-const AZURE_PLATFORM = { projectId: "p1" as ProjectId, repository: "web", number: 1 };
-const AZURE_OTHER = { projectId: "p2" as ProjectId, repository: "web", number: 1 };
-
 it.effect("keeps environment marks apart from another change request's", () =>
   Effect.gen(function* () {
     const service = yield* environmentViewedService(new Map([["src/a.ts", "blob-a"]]), []);
@@ -2698,23 +2655,6 @@ it.effect("keeps environment marks apart from another change request's", () =>
     assert.deepStrictEqual(other.files, []);
   }),
 );
-
-const environmentViewedServiceWithViewer = (
-  revisions: Map<string, string>,
-  getViewer: PullRequestProviderApi["getViewer"],
-) =>
-  makeService({
-    projects: [
-      project({
-        id: "p1",
-        title: "on gitlab",
-        workspaceRoot: "/a",
-        repository: "group/project",
-        provider: SourceControlProviderKind.make("gitlab"),
-      }),
-    ],
-    providers: [{ ...environmentViewedProvider(revisions, []), getViewer }],
-  });
 
 it.effect("authorizes cold source reads with paginated paths without fetching patch hunks", () =>
   Effect.gen(function* () {
@@ -3172,4 +3112,3 @@ it.effect.each(["commit", "credential"] as const)(
       assert.strictEqual(contentReads, 0);
     }),
 );
-

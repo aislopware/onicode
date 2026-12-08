@@ -22,17 +22,6 @@ vi.mock(import("../state/assets"), () => ({
   refreshProjectFaviconUrl: () => state.refresh(),
 }));
 
-function setup() {
-  state.refresh = () => {};
-  const activeResources = new Set<string>();
-  state.favicon = Atom.make((get) => {
-    activeResources.add("favicon");
-    get.addFinalizer(() => activeResources.delete("favicon"));
-    return null;
-  });
-  return { activeResources };
-}
-
 it("asks for a new URL when a remote icon's URL stops loading", async () => {
   const registry = AtomRegistry.make();
   const favicon = Atom.make<string | null>("http://127.0.0.1:9/api/assets/expired/favicon.svg");
@@ -62,4 +51,3 @@ it("asks for a new URL when a remote icon's URL stops loading", async () => {
     registry.dispose();
   }
 });
-

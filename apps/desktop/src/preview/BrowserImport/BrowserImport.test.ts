@@ -305,7 +305,6 @@ describe("BrowserImport.checkBrowserImportPolicy", () => {
 });
 
 describe("BrowserImport.writeCookies", () => {
-
   it.effect("keeps this machine's localhost cookies out of a tunnelled partition", () =>
     Effect.gen(function* () {
       const written: Array<string> = [];

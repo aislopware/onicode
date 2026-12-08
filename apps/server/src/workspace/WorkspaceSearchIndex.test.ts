@@ -1,6 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeFSP from "node:fs/promises";
-import { FileFinder, type FileItem, type GrepResult, type WatchEvent } from "@ff-labs/fff-node";
+import { FileFinder, type GrepResult, type WatchEvent } from "@ff-labs/fff-node";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterEach, expect, it } from "@effect/vitest";
 import * as HostProcess from "@onicode/shared/HostProcess";
@@ -28,19 +28,6 @@ const testLayer = VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer));
 afterEach(() => {
   vi.restoreAllMocks();
 });
-
-function fileItem(relativePath: string): FileItem {
-  return {
-    relativePath,
-    fileName: relativePath.slice(relativePath.lastIndexOf("/") + 1),
-    size: 1,
-    modified: 0,
-    accessFrecencyScore: 0,
-    modificationFrecencyScore: 0,
-    totalFrecencyScore: 0,
-    gitStatus: "clean",
-  };
-}
 
 // A backslash is a file name character on Linux and macOS, so only Windows may treat it as a separator.
 

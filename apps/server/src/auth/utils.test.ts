@@ -45,5 +45,4 @@ describe("deriveAuthClientMetadata", () => {
     });
     expect(direct.ipAddress).toBe("192.168.1.20");
   });
-
 });

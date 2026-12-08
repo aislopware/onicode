@@ -6,7 +6,15 @@ import * as HostProcess from "@onicode/shared/HostProcess";
 import { SpawnExecutableResolution } from "@onicode/shared/shell";
 import * as Effect from "effect/Effect";
 import { afterEach, describe, expect, onTestFinished, vi } from "vite-plus/test";
-import { createMuseSdkHost, createMuseSdkHostEffect, makeMuseEnvironment, museApprovalMode, museLaunch, museWorkspaceRoot, type MuseSdkHost } from "./sdk.ts";
+import {
+  createMuseSdkHost,
+  createMuseSdkHostEffect,
+  makeMuseEnvironment,
+  museApprovalMode,
+  museLaunch,
+  museWorkspaceRoot,
+  type MuseSdkHost,
+} from "./sdk.ts";
 
 vi.mock("node:fs/promises", { spy: true });
 
@@ -212,7 +220,6 @@ describe("Muse SDK host", () => {
         });
       }),
   );
-
 });
 
 describe("Muse launch", () => {
@@ -303,5 +310,4 @@ describe("Muse workspace root", () => {
 
   // FileSystem.realPath keeps the case it is given; Muse rejects a root whose case
   // differs from the disk's, and APFS is case-insensitive just like NTFS.
-
 });

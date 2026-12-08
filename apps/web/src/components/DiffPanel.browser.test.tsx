@@ -1,6 +1,22 @@
 import { RegistryContext } from "@effect/atom-react";
 import { scopeProjectRef, scopedThreadKey } from "@onicode/client-runtime/environment";
-import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ProjectId, RunId, ThreadId, TurnItemId, type AssetResource, type ClientSettings, type OrchestrationGetTurnDiffResult, type ReviewBranchCommitsResult, type ReviewDiffPreviewResult, type ReviewDiffPreviewSource, type ScopedThreadRef, type VcsListRefsResult, type VcsStatusResult } from "@onicode/contracts";
+import {
+  DEFAULT_CLIENT_SETTINGS,
+  EnvironmentId,
+  ProjectId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+  type AssetResource,
+  type ClientSettings,
+  type OrchestrationGetTurnDiffResult,
+  type ReviewBranchCommitsResult,
+  type ReviewDiffPreviewResult,
+  type ReviewDiffPreviewSource,
+  type ScopedThreadRef,
+  type VcsListRefsResult,
+  type VcsStatusResult,
+} from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
@@ -601,4 +617,3 @@ it("selects the first matching base ref on Enter after searching", async () => {
     expect(useDiffPanelStore.getState().branchBaseRefByThreadKey[key]).toBe("origin/orphan");
   });
 });
-

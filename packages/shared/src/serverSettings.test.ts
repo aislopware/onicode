@@ -1,4 +1,14 @@
-import { DEFAULT_SERVER_SETTINGS, ProjectId, ProviderDriverKind, ProviderInstanceId, SecretProviderId, SecretProviderKind, ServerSettings, ServerSettingsPatch, type ServerProvider } from "@onicode/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  SecretProviderId,
+  SecretProviderKind,
+  ServerSettings,
+  ServerSettingsPatch,
+  type ServerProvider,
+} from "@onicode/contracts";
 import * as Duration from "effect/Duration";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
@@ -569,7 +579,6 @@ describe("serverSettings helpers", () => {
     expect(Duration.toMillis(next.automaticGitFetchInterval)).toBe(7_000);
     expect(Duration.toMillis(next.providerHealthRefreshInterval)).toBe(240_000);
   });
-
 });
 
 describe("worktreesDirectory", () => {
@@ -661,7 +670,6 @@ describe("synchronized model preferences", () => {
       }).favorites,
     ).toEqual([]);
   });
-
 });
 
 describe("resolveSpeechPostProcessingModelSelection", () => {

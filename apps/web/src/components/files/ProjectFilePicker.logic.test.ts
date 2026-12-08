@@ -7,7 +7,6 @@ function pathsForQuery(entries: Parameters<typeof getProjectFilePickerMatches>[0
 }
 
 describe("getProjectFilePickerMatches", () => {
-
   it("matches ordered characters while allowing skipped characters", () => {
     const fuzzyEntries = [
       { kind: "file", path: "src/TestFlags.tsx" },
@@ -30,7 +29,6 @@ describe("getProjectFilePickerMatches", () => {
       pathMatchIndices: [4, 6, 8, 9],
     });
   });
-
 });
 
 describe("fileMatchesQuery", () => {
@@ -41,4 +39,3 @@ describe("fileMatchesQuery", () => {
     assert.isTrue(fileMatchesQuery("logs/events.csv", ""));
   });
 });
-

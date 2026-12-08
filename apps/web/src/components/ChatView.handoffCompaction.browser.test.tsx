@@ -17,7 +17,15 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
-import { CLAUDE_PROVIDER, CODEX_PROVIDER, ENVIRONMENT_ID, dispatchedCommands, installFakeEnvironment, threadWithHistory, type FakeDriver } from "../../test/fakeEnvironment";
+import {
+  CLAUDE_PROVIDER,
+  CODEX_PROVIDER,
+  ENVIRONMENT_ID,
+  dispatchedCommands,
+  installFakeEnvironment,
+  threadWithHistory,
+  type FakeDriver,
+} from "../../test/fakeEnvironment";
 import { render } from "../../test/render";
 
 // The socket is the only fake layer.
@@ -128,4 +136,3 @@ it("sends a Codex follow-up on a cold Claude thread without compacting first", a
   await vi.waitFor(() => expect(messages()).toContainEqual(sent));
   expect(messages()).toEqual([sent]);
 });
-

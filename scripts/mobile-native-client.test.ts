@@ -10,31 +10,6 @@ import { FetchHttpClient } from "effect/http";
 
 import { NativeClientError, nativeBuildMode, resolveArtifact } from "./mobile-native-client.ts";
 
-const caches = [".gradle/history", "app/.cxx/object"];
-
-const fixture = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const mobile = yield* fs.makeTempDirectoryScoped({ prefix: "mobile-native-client-" });
-  const android = path.join(mobile, "android");
-  for (const cache of caches) {
-    yield* fs.makeDirectory(path.dirname(path.join(android, cache)), { recursive: true });
-    yield* fs.writeFileString(path.join(android, cache), cache);
-  }
-  const cleanPrebuild = Effect.gen(function* () {
-    yield* fs.remove(android, { recursive: true });
-    yield* fs.makeDirectory(path.join(android, "app"), { recursive: true });
-    yield* fs.writeFileString(path.join(android, "app/build.gradle"), "regenerated");
-  });
-  const assertCachesRestored = Effect.gen(function* () {
-    for (const cache of caches) {
-      assert.strictEqual(yield* fs.readFileString(path.join(android, cache)), cache);
-    }
-    assert.deepStrictEqual(yield* fs.readDirectory(mobile), ["android"]);
-  });
-  return { fs, path, mobile, android, cleanPrebuild, assertCachesRestored };
-});
-
 const fingerprint = "b".repeat(40);
 // No PATH and no shared cache: a local build that slips through fails fast.
 const isolatedHome = (environment: Record<string, string> = {}, marker = false) =>

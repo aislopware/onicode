@@ -28,7 +28,16 @@ import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
 } from "../serverRuntimeState.ts";
-import { launchModelSelection, messageRole, readLatestMessages, resolveProject, threadCommand, ThreadToolFailedError, type ThreadTools, waitForRun } from "./thread.ts";
+import {
+  launchModelSelection,
+  messageRole,
+  readLatestMessages,
+  resolveProject,
+  threadCommand,
+  ThreadToolFailedError,
+  type ThreadTools,
+  waitForRun,
+} from "./thread.ts";
 
 vi.mock("../auth/EnvironmentAuth.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../auth/EnvironmentAuth.ts")>();
@@ -901,4 +910,3 @@ it.live("resolves a path inside a git worktree of the project's repository to th
     assert.deepStrictEqual(yield* resolveFrom([sample], path.join(worktree, "pkg")), sample);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
-

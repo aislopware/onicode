@@ -85,10 +85,6 @@ function downloadedUpdate(overrides: Partial<DesktopUpdateState> = {}): DesktopU
 
 const PROMPT_SNOOZE_KEY = "onicode:desktop-update-prompt:snooze";
 
-const RELEASE_NOTES: DesktopUpdateState["releaseNotes"] = [
-  { version: "0.0.51", items: ["Faster sidebar."], totalItems: 1 },
-];
-
 function setup(
   update: DesktopUpdateState | null,
   {
@@ -112,10 +108,7 @@ function publish(update: DesktopUpdateState | null) {
   });
 }
 
-const releaseNotes = () => document.querySelector('[aria-label="Update release notes"]');
-
 describe("SidebarUpdatePill update everything", () => {
-
   it("checks this app too when it has no update on offer", async () => {
     const upToDate: DesktopUpdateState = {
       ...availableUpdate([]),

@@ -1,4 +1,9 @@
-import { applyWorkflowRunsUpdate, type WorkflowQuestion, type WorkflowRun, type WorkflowStep } from "@onicode/contracts";
+import {
+  applyWorkflowRunsUpdate,
+  type WorkflowQuestion,
+  type WorkflowRun,
+  type WorkflowStep,
+} from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -123,7 +128,6 @@ describe("groupWorkflowRuns", () => {
     // Opening the page lands on the first thing to act on, not on its untroubled parent.
     expect(defaultWorkflowRunId(groups)).toBe("child");
   });
-
 });
 
 describe("the list of runs", () => {
@@ -185,7 +189,6 @@ describe("the list of runs", () => {
     ).all;
     expect(ids(invoked.filter((node) => workflowRunInvolves(node, "check")))).toEqual(["parent"]);
   });
-
 });
 
 describe("applyWorkflowRunsUpdate", () => {
@@ -243,7 +246,6 @@ describe("workflowAgentSummary", () => {
       ],
     });
   });
-
 });
 
 describe("buildWorkflowTimeline", () => {
@@ -324,7 +326,6 @@ describe("buildWorkflowTimeline", () => {
       "pause",
     );
   });
-
 });
 
 describe("workflowRunChildren", () => {
@@ -424,6 +425,4 @@ describe("workflowOneLine", () => {
     expect(workflowOneLine("> ## Summary\n\nAll good.")).toBe("All good.");
     expect(workflowOneLine("####### Seven hashes.\nok.")).toBe("####### Seven hashes.");
   });
-
 });
-

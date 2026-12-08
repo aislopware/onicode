@@ -184,33 +184,6 @@ function threadCreatedEvent(input: {
   };
 }
 
-const seedCompaction = Effect.fnUntraced(function* () {
-  const sql = yield* SqlClient.SqlClient;
-  yield* sql`INSERT INTO orchestration_v2_legacy_imports (
-    thread_id, source_updated_at, shell_imported_at, transcript_imported_at, imported_message_count
-  ) VALUES ('imported', '2026-10-17', '2026-10-17', '2026-10-17', 0)`;
-  yield* sql`WITH RECURSIVE history(n) AS (
-    SELECT 1 UNION ALL SELECT n + 1 FROM history WHERE n < 151
-  ) INSERT INTO orchestration_events (
-    event_id, aggregate_kind, stream_id, stream_version, event_type,
-    occurred_at, actor_kind, payload_json, metadata_json, application_event_version
-  ) SELECT 'event-' || n, 'thread', 'thread', n,
-    CASE WHEN n IN (1, 51, 101) THEN 'message.updated' ELSE 'thread.visited' END,
-    '2026-10-17', 'server', '{"id":"message"}', '{}', 2 FROM history`;
-  // A pass a day ago marked the whole log; projections cover it.
-  yield* sql`INSERT INTO orchestration_v2_projection_metadata (
-    projection_name, schema_version, last_sequence, updated_at
-  ) VALUES
-    ('event-log-prune-mark', 2, 151, '1969-12-30T00:00:00.000Z'),
-    ('thread-projections', 2, 151, '1969-12-30T00:00:00.000Z')
-  ON CONFLICT(projection_name) DO UPDATE SET last_sequence = excluded.last_sequence`;
-  yield* sql`WITH RECURSIVE history(n) AS (
-    SELECT 1 UNION ALL SELECT n + 1 FROM history WHERE n < 100
-  ) INSERT INTO orchestration_command_receipts (
-    rowid, command_id, aggregate_kind, aggregate_id, accepted_at, result_sequence, status, command_type
-  ) SELECT n * 2, 'command-' || n, 'thread', 'imported', '2026-10-17', 0, 'accepted', 'legacy' FROM history`;
-});
-
 it.effect(
   "commits an ordered provider batch atomically and publishes only after the outer commit",
   () =>

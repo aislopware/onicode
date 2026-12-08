@@ -70,38 +70,9 @@ const fakeAppImage = (canMount = true, app = REPORTER) => {
 
 // Stays up after a signal until the test lets it finish, like a server shutting down. A group
 // signal and the launcher's forwarded one can both arrive; a re-run trap would read stdin's EOF.
-const SLOW_SERVER = [
-  "#!/bin/sh",
-  'trap \'trap "" TERM HUP; echo stopping >&3; read go; echo "stopped $go" >&3; exit 7\' TERM HUP',
-  "echo ready",
-  "while :; do sleep 0.05; done",
-  "",
-].join("\n");
 
 // The launcher mounts only under setsid, which stock macOS and Windows lack; there it extracts instead.
 const hasSetsid = NodeChildProcess.spawnSync("setsid", ["true"]).status === 0;
-
-const lines = (stream: NodeJS.ReadableStream) => {
-  const seen: Array<string> = [];
-  const waiters: Array<() => void> = [];
-  let buffer = "";
-  stream.setEncoding("utf8");
-  stream.on("data", (chunk: string) => {
-    buffer += chunk;
-    const parts = buffer.split("\n");
-    buffer = parts.pop()!;
-    seen.push(...parts);
-    for (const wake of waiters.splice(0)) wake();
-  });
-  const until = async (match: (line: string) => boolean) => {
-    for (;;) {
-      const line = seen.find(match);
-      if (line !== undefined) return line;
-      await new Promise<void>((resolve) => waiters.push(resolve));
-    }
-  };
-  return { seen, until };
-};
 
 describe("renderCliShim", () => {
   // Ctrl-C, an SSH hangup, or a supervisor signals the process group. systemd's default KillMode

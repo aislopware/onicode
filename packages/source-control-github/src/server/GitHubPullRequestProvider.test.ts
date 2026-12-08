@@ -483,15 +483,6 @@ it.effect("adds unstarted same-repository workflow runs as pending, not as appro
 );
 
 describe("getViewerPermissions", () => {
-  const access = {
-    canWrite: true,
-    canTriage: true,
-    canUpdate: true,
-    didAuthor: false,
-    mergeCapabilities: { merge: true, squash: true, rebase: true },
-    autoMergeAllowed: true,
-  };
-
   const layerWithDetail = (
     detail: Effect.Effect<GitHubPullRequestCore, GitHubPullRequestApi.GitHubPullRequestApiError>,
     onDetail: (allowReserve: boolean) => void = () => {},
@@ -527,7 +518,6 @@ describe("getViewerPermissions", () => {
       ),
     ),
   );
-
 });
 
 describe("getChangeRequest commits", () => {
@@ -633,7 +623,6 @@ describe("getChangeRequest commits", () => {
       ),
     ),
   );
-
 });
 
 describe("getChangeRequestActivity", () => {
@@ -905,5 +894,4 @@ describe("listChangeRequestsAcross", () => {
       expect((yield* read(across)).unresolved).toEqual(["acme/docs"]);
     }),
   );
-
 });

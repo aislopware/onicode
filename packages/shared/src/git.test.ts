@@ -2,10 +2,21 @@ import { SourceControlProviderKind } from "@onicode/contracts";
 import type { VcsStatusRemoteResult, VcsStatusResult } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { applyGitStatusStreamEvent, formatGeneratedBranchName, flattenTemporaryWorktreeBranchName, isBareGitConfig, isTemporaryWorktreeBranch, normalizeGitRemoteUrl, parseGitRemoteRepository, parseOriginUrlFromGitConfig, resolveAutoFeatureBranchName, sanitizeFeatureBranchName, WORKTREE_BRANCH_PREFIX } from "./git.ts";
+import {
+  applyGitStatusStreamEvent,
+  formatGeneratedBranchName,
+  flattenTemporaryWorktreeBranchName,
+  isBareGitConfig,
+  isTemporaryWorktreeBranch,
+  normalizeGitRemoteUrl,
+  parseGitRemoteRepository,
+  parseOriginUrlFromGitConfig,
+  resolveAutoFeatureBranchName,
+  sanitizeFeatureBranchName,
+  WORKTREE_BRANCH_PREFIX,
+} from "./git.ts";
 
 describe("normalizeGitRemoteUrl", () => {
-
   it("canonicalizes equivalent GitHub remotes across protocol variants", () => {
     expect(normalizeGitRemoteUrl("git@github.com:Onicode/Onicode.git")).toBe(
       "github.com/onicode/onicode",
@@ -99,7 +110,6 @@ describe("normalizeGitRemoteUrl", () => {
 });
 
 describe("parseGitRemoteRepository", () => {
-
   it("reads a remote helper address as naming no host", () => {
     expect(parseGitRemoteRepository("ext::ssh -i /key host %S/repo")).toBeNull();
   });
@@ -240,7 +250,6 @@ describe("isTemporaryWorktreeBranch", () => {
 });
 
 describe("applyGitStatusStreamEvent", () => {
-
   it("preserves local-only fields when applying a remote update", () => {
     const current: VcsStatusResult = {
       isRepo: true,
@@ -296,7 +305,6 @@ describe("sanitizeFeatureBranchName", () => {
   ])("keeps the fallback for unprefixed input %s", (input, expected) => {
     expect(sanitizeFeatureBranchName(input)).toBe(expected);
   });
-
 });
 
 describe("resolveAutoFeatureBranchName", () => {

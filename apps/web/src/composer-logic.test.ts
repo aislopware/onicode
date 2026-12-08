@@ -7,7 +7,14 @@ import {
 } from "@onicode/shared/keybindings";
 import { describe, expect, it } from "vite-plus/test";
 
-import { clampCollapsedComposerCursor, collapseExpandedComposerCursor, composerSubmissionIntentForKey, composerStateAtPromptEnd, detectComposerTrigger, expandCollapsedComposerCursor } from "./composer-logic";
+import {
+  clampCollapsedComposerCursor,
+  collapseExpandedComposerCursor,
+  composerSubmissionIntentForKey,
+  composerStateAtPromptEnd,
+  detectComposerTrigger,
+  expandCollapsedComposerCursor,
+} from "./composer-logic";
 import { carryDisplacedCustomAnswerIntoPrompt } from "./pendingUserInput";
 import { formatTerminalContextReference } from "./lib/terminalContext";
 
@@ -272,7 +279,6 @@ describe("expandCollapsedComposerCursor", () => {
   });
 
   // regression: #2625 cursor mapping broke for quoted mentions containing spaces
-
 });
 
 describe("composerStateAtPromptEnd", () => {
@@ -283,7 +289,6 @@ describe("composerStateAtPromptEnd", () => {
     expect(composerStateAtPromptEnd(prompt).cursor).not.toBe(0);
     expect(composerStateAtPromptEnd(prompt).cursor).not.toBe(prompt.length);
   });
-
 });
 
 describe("assistant citation cursor offsets", () => {
@@ -315,6 +320,4 @@ describe("assistant citation cursor offsets", () => {
     }
     expect(clampCollapsedComposerCursor(text, Number.POSITIVE_INFINITY)).toBe(collapsedLength);
   });
-
 });
-

@@ -6,7 +6,32 @@ import {
 } from "./ProviderTextDeltaCoalescer.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { CommandId, CheckpointId, CodexSettings, EnvironmentId, MessageId, type ModelSelection, NodeId, type OrchestrationV2AppThread, type OrchestrationV2ProviderThread, type OrchestrationV2ProviderTurn, type OrchestrationV2RuntimeRequest, type OrchestrationV2Subagent, ProjectId, type ProviderApprovalDecision, ProviderInstanceId, ProviderSessionId, ProviderSetupError, ProviderThreadId, ProviderTurnId, RunAttemptId, RunId, ThreadId, TurnItemId, type ServerProviderModel } from "@onicode/contracts";
+import {
+  CommandId,
+  CheckpointId,
+  CodexSettings,
+  EnvironmentId,
+  MessageId,
+  type ModelSelection,
+  NodeId,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurn,
+  type OrchestrationV2RuntimeRequest,
+  type OrchestrationV2Subagent,
+  ProjectId,
+  type ProviderApprovalDecision,
+  ProviderInstanceId,
+  ProviderSessionId,
+  ProviderSetupError,
+  ProviderThreadId,
+  ProviderTurnId,
+  RunAttemptId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+  type ServerProviderModel,
+} from "@onicode/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as CodexClient from "effect-codex-app-server/client";
 import * as CodexReplay from "effect-codex-app-server/replay";
@@ -1182,7 +1207,6 @@ describe("CodexAdapterV2 process exit", () => {
       ),
     ),
   );
-
 });
 
 describe("CodexAdapterV2 session initialize", () => {
@@ -10182,49 +10206,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
-  const rootCompletionIndex = interruptSubagentCommandTranscript.entries.findIndex(
-    (entry) => entry.type === "emit_inbound" && entry.label === "turn/completed/root",
-  );
-  const interruptLateSubagentTurnTranscript = makeCodexReplayTranscript({
-    scenario: "codex-interrupt-late-subagent-turn",
-    entries: [
-      ...interruptSubagentCommandTranscript.entries.slice(0, rootCompletionIndex),
-      {
-        type: "emit_inbound",
-        label: "turn/started/late-child",
-        frame: {
-          method: "turn/started",
-          params: {
-            threadId: INTERRUPT_CHILD_NATIVE_THREAD,
-            turn: makeCodexReplayTurn({
-              id: INTERRUPT_LATE_CHILD_NATIVE_TURN,
-              status: "inProgress",
-            }),
-          },
-        },
-      },
-      ...interruptSubagentCommandTranscript.entries.slice(rootCompletionIndex, -1),
-      {
-        type: "expect_outbound",
-        label: "turn/interrupt/late-child",
-        frame: {
-          id: 7,
-          method: "turn/interrupt",
-          params: {
-            threadId: INTERRUPT_CHILD_NATIVE_THREAD,
-            turnId: INTERRUPT_LATE_CHILD_NATIVE_TURN,
-          },
-        },
-      },
-      {
-        type: "emit_inbound",
-        label: "turn/interrupt/late-child",
-        frame: { id: 7, result: {} },
-      },
-      { type: "runtime_exit", status: "success" },
-    ],
-  });
-
   const rootInterruptIndex = interruptSubagentCommandTranscript.entries.findIndex(
     (entry) => entry.type === "expect_outbound" && entry.label === "turn/interrupt/root",
   );
@@ -15751,4 +15732,3 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     );
   });
 });
-

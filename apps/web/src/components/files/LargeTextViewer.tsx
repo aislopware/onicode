@@ -95,7 +95,9 @@ export default function LargeTextViewer(props: {
   });
   const [meta, setMeta] = useState<Meta | null>(initial?.meta ?? null);
   const [pages, setPages] = useState(initial?.pages ?? new Map<number, string[][]>());
-  const [error, setError] = useState<Extract<TextPreviewResult, { type: "error" }> | null>(null);
+  const [error, setError] = useState<Extract<TextPreviewResult, { type: "error" }> | Error | null>(
+    null,
+  );
   const [loadAnyway, setLoadAnyway] = useState(false);
   const allowLargeFile = props.isLocalFile === true || loadAnyway;
   const worker = useRef<Worker | null>(null);
@@ -188,11 +190,9 @@ export default function LargeTextViewer(props: {
         if (controller.signal.aborted) return;
         copyPending.current?.reject(translatableError(msg("The text viewer stopped.")));
         copyPending.current = null;
-        setError({
-          type: "error",
-          operation: "open",
-          message: messages(msg("Could not load the text viewer. Close the file and try again.")),
-        });
+        setError(
+          translatableError(msg("Could not load the text viewer. Close the file and try again.")),
+        );
       });
       engine.postMessage(
         {
@@ -332,19 +332,23 @@ export default function LargeTextViewer(props: {
     }
     session.writing = false;
   };
-  if (error)
+  if (error) {
+    const isTooLarge = !(error instanceof Error) && error.code === "document-too-large";
     return (
       <FileSurfaceFailure
-        message={previewFailureText(error, messages)}
-        onRetry={error.code === "document-too-large" ? undefined : props.onRetry}
-        downloadSize={{ src: props.src, sizeBytes: error.sizeBytes }}
-        onLoadAnyway={
-          error.code === "document-too-large" && !allowLargeFile
-            ? () => setLoadAnyway(true)
-            : undefined
+        message={
+          error instanceof Error
+            ? (thrownErrorMessage(error, messages) ?? error.message)
+            : previewFailureText(error, messages)
         }
+        onRetry={isTooLarge ? undefined : props.onRetry}
+        downloadSize={
+          error instanceof Error ? undefined : { src: props.src, sizeBytes: error.sizeBytes }
+        }
+        onLoadAnyway={isTooLarge && !allowLargeFile ? () => setLoadAnyway(true) : undefined}
       />
     );
+  }
   if (!meta || (meta.count > 0 && !pages.has(0))) return <FileSurfaceLoading />;
   const header = props.delimiter ? pages.get(0)?.[0] : undefined;
   const rowCount = Math.max(0, meta.count - 1);

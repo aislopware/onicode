@@ -320,7 +320,6 @@ describe("queued PR checkout", () => {
     expect(state.start).not.toHaveBeenCalled();
     expect(remaining()).toEqual([queued]);
   });
-
 });
 afterEach(() => {
   state.cleanups.splice(0).forEach((cleanup) => cleanup());
@@ -367,7 +366,6 @@ describe("queued task operation access", () => {
     expect(state.start).toHaveBeenCalledOnce();
     expect(remaining()).toEqual([]);
   });
-
 });
 
 describe("queued task whose launch reply is lost", () => {
@@ -462,7 +460,6 @@ describe("queued task whose launch reply is lost", () => {
     expect(state.start).toHaveBeenCalledOnce();
     expect(remaining()).toEqual([]);
   });
-
 });
 
 describe("compaction before a queued send", () => {
@@ -499,7 +496,6 @@ describe("compaction before a queued send", () => {
     ]);
     expect(remaining()).toEqual([]);
   });
-
 });
 
 describe("queued delivery timing", () => {

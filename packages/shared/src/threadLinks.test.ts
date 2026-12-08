@@ -48,7 +48,6 @@ describe("thread link destinations", () => {
     const exact = parseThreadLinkHref("oni-thread://v3/there/work%2520item")!;
     expect(threadLinkCandidates(exact, local)).toEqual([ref("there", "work%20item")]);
   });
-
 });
 
 describe("thread links", () => {
@@ -260,5 +259,4 @@ describe("thread links", () => {
       `${openers} linked`,
     );
   });
-
 });

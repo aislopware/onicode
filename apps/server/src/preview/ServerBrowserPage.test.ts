@@ -1,5 +1,3 @@
-import { PreviewAutomationEvaluateInput } from "@onicode/contracts";
-import * as Schema from "effect/Schema";
 import {
   chromium,
   type Browser,
@@ -21,8 +19,6 @@ import {
 import { decodePng } from "./pngTiles.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import { SessionControl } from "./SessionControl.ts";
-
-const decodeEvaluateInput = Schema.decodeUnknownSync(PreviewAutomationEvaluateInput);
 
 describe("snapshot deadline diagnostics", () => {
   const never = () => new Promise<never>(() => {});
@@ -79,7 +75,6 @@ describe("snapshot deadline diagnostics", () => {
       detail: { timeoutMs: 10_000, pendingStages: ["metrics"] },
     });
   });
-
 });
 
 describe("server browser capture deadlines", () => {
@@ -385,7 +380,6 @@ describe("server browser element refs", () => {
     await expect(evaluation).rejects.toThrow("is not valid JSON");
     expect(posts).toBe(1);
   });
-
 });
 
 describe("server browser snapshot screenshot", () => {
@@ -543,7 +537,6 @@ describe("server browser snapshot screenshot", () => {
       "more than the driver's connection carries",
     );
   });
-
 });
 
 describe("server browser drag", () => {
@@ -585,7 +578,6 @@ describe("server browser drag", () => {
       process.off("unhandledRejection", onUnhandled);
     }
   });
-
 });
 
 describe("server browser click", () => {
@@ -616,7 +608,6 @@ describe("server browser click", () => {
     });
     expect(clicks).toHaveLength(1);
   });
-
 });
 
 describe("server browser unanswered page", () => {
@@ -689,4 +680,3 @@ describe("server browser unanswered page", () => {
     }
   });
 });
-

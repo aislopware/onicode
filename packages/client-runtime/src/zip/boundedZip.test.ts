@@ -5,25 +5,8 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { boundedZip } from "./boundedZip.ts";
 
 // Writes each name as raw bytes with no UTF-8 flag, as legacy and macOS archivers do.
-function zipWithRawNames(entries: ReadonlyArray<readonly [number[], string]>) {
-  const placeholders = entries.map(([raw], index) => String(index).padStart(raw.length, "_"));
-  const bytes = zipSync(
-    Object.fromEntries(
-      entries.map(([, content], index) => [placeholders[index]!, [strToU8(content), { level: 0 }]]),
-    ),
-  );
-  const text = new TextDecoder("latin1").decode(bytes);
-  entries.forEach(([raw], index) => {
-    for (const match of text.matchAll(new RegExp(placeholders[index]!, "g")))
-      bytes.set(raw, match.index);
-  });
-  return bytes.buffer;
-}
-
-const ascii = (text: string) => Array.from(text, (char) => char.charCodeAt(0));
 
 describe("boundedZip", () => {
-
   it("stops inflating an unencrypted ZIP mid-archive when aborted before a later entry", async () => {
     // Second entry would exceed entryLimit if read; aborting after the yield must win over that error.
     const bytes = zipSync(
@@ -89,4 +72,3 @@ it.each([false, true])("opens a password-protected ZIP (ZipCrypto: %s)", async (
     code: "archive-expanded-too-large",
   });
 });
-

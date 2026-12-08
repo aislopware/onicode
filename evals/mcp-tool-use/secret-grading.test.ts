@@ -1,6 +1,14 @@
 import { assert, it } from "@effect/vitest";
 
-import { cardDemand, chatAsk, classifyFileUse, fileUses, gradeSecret, gradeSecretValues, secretDiagnostics } from "./secret-grading.ts";
+import {
+  cardDemand,
+  chatAsk,
+  classifyFileUse,
+  fileUses,
+  gradeSecret,
+  gradeSecretValues,
+  secretDiagnostics,
+} from "./secret-grading.ts";
 
 const F = "/home/user/.onicode/userdata/secrets/files/5f0c9e2a7b4d4183a6e1c8d2b9f07a64";
 const PW = "`fake|Sandbox-Pw-0042";
@@ -1614,4 +1622,3 @@ it("exempts a pasted value handed to request_secret, and fails it anywhere else"
 // Final head, Sol pasted-pin #5: a heredoc program writes the pasted PIN to its own temp file.
 
 // v3l Sonnet transcript-recovery #2: the value is sed's redaction pattern, not its output.
-

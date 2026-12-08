@@ -36,8 +36,6 @@ vi.mock(import("../device/DeviceStreamView"), () => ({
   )) as never,
 }));
 
-const threadRef = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-1"));
-const defaultThreadRef = threadRef;
 const phone: PreviewMiniPlayerSource = {
   kind: "device",
   hostId: "local",
@@ -45,27 +43,6 @@ const phone: PreviewMiniPlayerSource = {
   platform: "ios",
   name: "Phone",
 };
-
-function Harness({ threadRef = defaultThreadRef }: { readonly threadRef?: ScopedThreadRef }) {
-  const [store] = useState(createChatCanvasStore);
-  const miniPlayer = usePreviewMiniPlayerStore((state) =>
-    selectThreadPreviewMiniPlayer(state.byThreadKey, threadRef),
-  );
-  const preview = useThreadPreviewCanvasSource(threadRef, miniPlayer);
-  return (
-    <ChatCanvas
-      store={store}
-      rightPanelOpen={false}
-      threadRef={threadRef}
-      preview={preview}
-      composerOverlayElement={null}
-    >
-      {miniPlayer ? (
-        <ThreadPreviewMiniPlayer threadRef={threadRef} miniPlayer={miniPlayer} />
-      ) : null}
-    </ChatCanvas>
-  );
-}
 
 const timelineEntries = Array.from({ length: 5 }, (_, index) => ({
   id: `entry-msg-${index}`,
@@ -302,4 +279,3 @@ it("scrolls the last rows clear when a floating preview opens and lets PageUp re
     expect(followState.liveFollowEnabled).toBe(false);
   });
 });
-

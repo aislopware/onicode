@@ -10,7 +10,14 @@ import {
 } from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
 
-import { isRestartNoteContinuation, pendingRestartCancelledBackgroundWork, pendingStoppedDelegatedTasks, restartContinuationNote, stoppedDelegatedTasksNote, stoppedNoteToldAt } from "./RestartBackgroundNote.ts";
+import {
+  isRestartNoteContinuation,
+  pendingRestartCancelledBackgroundWork,
+  pendingStoppedDelegatedTasks,
+  restartContinuationNote,
+  stoppedDelegatedTasksNote,
+  stoppedNoteToldAt,
+} from "./RestartBackgroundNote.ts";
 
 const claudeThread = ProviderThreadId.make("provider-thread:claude");
 const codexThread = ProviderThreadId.make("provider-thread:codex");

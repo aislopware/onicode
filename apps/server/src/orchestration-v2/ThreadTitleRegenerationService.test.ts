@@ -1,7 +1,19 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, describe, it, vi } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { CommandId, type ChatAttachment, EventId, MessageId, ProjectId, ProviderDriverKind, ProviderInstanceId, ProviderThreadId, RunId, TextGenerationError, ThreadId } from "@onicode/contracts";
+import {
+  CommandId,
+  type ChatAttachment,
+  EventId,
+  MessageId,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ProviderThreadId,
+  RunId,
+  TextGenerationError,
+  ThreadId,
+} from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

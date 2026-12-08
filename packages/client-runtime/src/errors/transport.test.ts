@@ -26,4 +26,3 @@ describe("isTransportConnectionErrorMessage", () => {
     ).toBe(false);
   });
 });
-

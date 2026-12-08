@@ -1,4 +1,14 @@
-import { EnvironmentId, ServerSelfUpdateError, ProviderInstanceId, type ServerConfig, type ServerConfigStreamEvent, type ServerLifecycleStreamEvent, type ServerLifecycleWelcomePayload, type ServerSelfUpdateOutcome, WS_METHODS } from "@onicode/contracts";
+import {
+  EnvironmentId,
+  ServerSelfUpdateError,
+  ProviderInstanceId,
+  type ServerConfig,
+  type ServerConfigStreamEvent,
+  type ServerLifecycleStreamEvent,
+  type ServerLifecycleWelcomePayload,
+  type ServerSelfUpdateOutcome,
+  WS_METHODS,
+} from "@onicode/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -19,14 +29,34 @@ import * as TestClock from "effect/testing/TestClock";
 import { RpcClientError } from "effect/rpc";
 import * as Socket from "effect/socket/Socket";
 
-import { AVAILABLE_CONNECTION_STATE, PrimaryConnectionTarget, type PreparedConnection } from "../connection/model.ts";
+import {
+  AVAILABLE_CONNECTION_STATE,
+  PrimaryConnectionTarget,
+  type PreparedConnection,
+} from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { RpcPermissionGuard } from "../rpc/client.ts";
 import * as Persistence from "../platform/persistence.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
-import { createServerEnvironmentAtoms, type FetchedMachineCatalog, makeEnvironmentServerWelcomeState, makeEnvironmentServerConfigState, isLegacyUpdateHandoffLoss, recordFetchedWorkspaceSnapshot, withFetchedWorkspaceSnapshots, matchesServerUpdateReadyEvent, nudgeReconnectDuringUpdateRestart, resolveServerConfigValue, resolveServerWelcomeState, resolveServerUpdateProgressResult, serverUpdateStateAtom, validateServerUpdateReadyEvent, waitForDesktopUpdateTarget } from "./server.ts";
+import {
+  createServerEnvironmentAtoms,
+  type FetchedMachineCatalog,
+  makeEnvironmentServerWelcomeState,
+  makeEnvironmentServerConfigState,
+  isLegacyUpdateHandoffLoss,
+  recordFetchedWorkspaceSnapshot,
+  withFetchedWorkspaceSnapshots,
+  matchesServerUpdateReadyEvent,
+  nudgeReconnectDuringUpdateRestart,
+  resolveServerConfigValue,
+  resolveServerWelcomeState,
+  resolveServerUpdateProgressResult,
+  serverUpdateStateAtom,
+  validateServerUpdateReadyEvent,
+  waitForDesktopUpdateTarget,
+} from "./server.ts";
 import { runAtomCommand } from "./runtime.ts";
 
 const CONFIG = {
@@ -366,7 +396,6 @@ const makeConfigPersistenceHarness = Effect.fn("test.makeConfigPersistenceHarnes
 });
 
 describe("server state projection", () => {
-
   it.effect("caches the lists a cwd snapshot loaded for a catalog digest", () =>
     Effect.gen(function* () {
       const saved = yield* Ref.make<ReadonlyArray<ServerConfig>>([]);
@@ -853,7 +882,6 @@ describe("server state projection", () => {
         }
       }),
   );
-
 });
 
 describe("launcher update resume", () => {
@@ -1052,6 +1080,4 @@ describe("launcher update resume", () => {
         expect(update.state()).toMatchObject({ status: "idle" });
       }),
   );
-
 });
-

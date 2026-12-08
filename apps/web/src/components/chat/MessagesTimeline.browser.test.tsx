@@ -1,9 +1,31 @@
 import { AudioPreview } from "../files/AudioPreview";
 import { page, userEvent } from "vite-plus/test/browser";
 import { RegistryContext } from "@effect/atom-react";
-import { ComposerContextId, EnvironmentId, MessageId, NodeId, ProviderDriverKind, ProviderInstanceId, RunId, RuntimeRequestId, TurnItemId, ScheduledTaskId, ThreadId, type OrchestrationV2Subagent } from "@onicode/contracts";
+import {
+  ComposerContextId,
+  EnvironmentId,
+  MessageId,
+  NodeId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  RunId,
+  RuntimeRequestId,
+  TurnItemId,
+  ScheduledTaskId,
+  ThreadId,
+  type OrchestrationV2Subagent,
+} from "@onicode/contracts";
 import { type LegendListRef } from "@legendapp/list/react";
-import { createRef, Profiler, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactElement, type ReactNode } from "react";
+import {
+  createRef,
+  Profiler,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ComponentProps,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import * as DateTime from "effect/DateTime";
 import { Atom, AsyncResult, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
@@ -26,7 +48,6 @@ import { THOUGHT_PREVIEW_MAX_LENGTH, thoughtPreviewMarkdown } from "./TimelineWo
 import { wordsHast } from "~/markdown/wordsHast";
 import { TimelineRowCtx } from "./timelineRowContext";
 import { collectThreadFindRanges } from "./threadFindHighlights";
-import type { TimelineNavigation } from "./timelineViewport";
 import { rememberTimelinePosition } from "./timelineScrollAnchoring";
 import { formatComposerContextReference } from "@onicode/shared/composerContextReferences";
 
@@ -715,7 +736,6 @@ describe("MessagesTimeline work rows", () => {
 });
 
 describe("MessagesTimeline messages", () => {
-
   it("settles when equally long messages have very different rendered heights", async () => {
     const props = baseProps();
     const tall = message("a\n\n".repeat(6000), { role: "assistant" }, "tall");
@@ -1085,46 +1105,6 @@ describe("MessagesTimeline messages", () => {
   });
 });
 
-function usageLimitEntries(resetAt: string) {
-  const threadId = ThreadId.make("usage-limit-thread");
-  const at = DateTime.makeUnsafe(CREATED_AT);
-  return deriveTimelineEntriesFromVisibleTurnItems({
-    visibleTurnItems: [
-      {
-        position: 0,
-        visibility: "local",
-        sourceThreadId: threadId,
-        sourceItemId: TurnItemId.make("usage-limit"),
-        item: {
-          id: TurnItemId.make("usage-limit"),
-          threadId,
-          runId: RunId.make("usage-limit-run"),
-          nodeId: null,
-          providerThreadId: null,
-          providerTurnId: null,
-          nativeItemRef: null,
-          parentItemId: null,
-          ordinal: 0,
-          title: null,
-          startedAt: at,
-          completedAt: at,
-          updatedAt: at,
-          type: "error",
-          status: "failed",
-          failure: {
-            class: "usage_limit",
-            message: "You've hit your usage limit.",
-            code: null,
-            retryable: true,
-            resetAt,
-          },
-        },
-      },
-    ],
-    optimisticMessages: [],
-  });
-}
-
 const CITATION_REQUEST = {
   key: "activation-1",
   citation: {
@@ -1141,7 +1121,6 @@ const CITATION_REQUEST = {
 } satisfies NonNullable<TimelineProps["citationRequest"]>;
 
 describe("MessagesTimeline citations", () => {
-
   it("moves focus to the cited response so screen readers follow it", async () => {
     await using _screen = await renderTimeline(
       [
@@ -1215,41 +1194,6 @@ describe("MessagesTimeline citations", () => {
       expect(document.querySelector("[data-markdown-details-open=true]")).toBeNull();
     });
   });
-
-  function longCitationThreadEntries(): Entry[] {
-    return Array.from({ length: 22 }, (_, index) => {
-      const id =
-        index === 1 ? "cited-early" : index === 21 ? "cited-late" : `turn-message-${index}`;
-      const text =
-        index === 1
-          ? "the early cited answer near the top"
-          : index === 21
-            ? "the latest cited answer at the bottom"
-            : `Message ${index} with enough text to push the timeline past the viewport height.`;
-      return message(text, { role: index % 2 === 0 ? "user" : "assistant" }, id);
-    });
-  }
-
-  function citationRequestFor(
-    messageId: string,
-    text: string,
-    key: string,
-  ): NonNullable<TimelineProps["citationRequest"]> {
-    return {
-      key,
-      citation: {
-        version: 1,
-        environmentId: ENVIRONMENT_ID,
-        threadId: ThreadId.make("thread-cited"),
-        messageId: MessageId.make(messageId),
-        text,
-        start: 0,
-        end: text.length,
-        prefix: "",
-        suffix: "",
-      },
-    };
-  }
 
   function CitationFollowTimeline({
     entries,
@@ -1361,7 +1305,6 @@ describe("MessagesTimeline automation prompts", () => {
     expect(link?.getAttribute("href")).toContain(`taskId=${TASK_ID}`);
     expect(screen.buttons(/copy/i)).not.toHaveLength(0);
   });
-
 });
 
 const SENDER_THREAD_ID = ThreadId.make("thread-sender");
@@ -1756,29 +1699,12 @@ describe("MessagesTimeline attachments", () => {
       }),
     );
   });
-
 });
 
 describe("MessagesTimeline thread find", () => {
   // Opening find is navigation; on a list already showing the thread the open
   // action navigates, so the list itself releases follow only when it starts
   // showing a thread whose find is already open.
-  function renderObserved() {
-    const navigations: TimelineNavigation[] = [];
-    const base = baseProps();
-    const element = (next: Partial<TimelineProps>) => (
-      <MessagesTimeline
-        {...base}
-        timelineEntries={[message("Where is the sidebar fix?")]}
-        onViewportAttach={(viewport) =>
-          viewport.subscribe((navigation) => navigations.push(navigation))
-        }
-        {...next}
-      />
-    );
-    return { navigations, element };
-  }
-  const released = { source: "command", releasesFollow: true };
 
   it("shows every gap at its history boundary when message times go backwards", async () => {
     setup();
@@ -1968,7 +1894,6 @@ describe("compact reasoning math", () => {
       ),
     ).toEqual(expected);
   });
-
 });
 
 it("shows an approval's characters that a screen would not draw, and the beginning and end of one too long to show", async () => {
@@ -2289,4 +2214,3 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
     .toBeVisible();
   await expect.element(screen.getByText("Open the current tab", { exact: true })).toBeVisible();
 });
-

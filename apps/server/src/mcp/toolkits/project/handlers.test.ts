@@ -2,7 +2,19 @@
 import * as NodeFSP from "node:fs/promises";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, ProjectId, ProviderInstanceId, ProviderDriverKind, type ServerProvider, type Project as ProjectRecord, type ModelSelection, type ProjectScript, type RuntimeMode, type OrchestrationV2ThreadShell, ThreadId } from "@onicode/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  ProviderDriverKind,
+  type ServerProvider,
+  type Project as ProjectRecord,
+  type ModelSelection,
+  type ProjectScript,
+  type RuntimeMode,
+  type OrchestrationV2ThreadShell,
+  ThreadId,
+} from "@onicode/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";

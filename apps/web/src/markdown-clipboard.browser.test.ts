@@ -72,6 +72,4 @@ describe("restoring pasted Markdown links", () => {
   ])("keeps $case", ({ plain, html, expected }) => {
     expect(restorePastedMarkdownLinks(plain, html)).toBe(expected);
   });
-
 });
-

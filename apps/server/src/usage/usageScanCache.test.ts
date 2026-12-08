@@ -438,5 +438,4 @@ describe("scan cache round trip", () => {
       decodeScanCache({ version: 999, models: [], sessions: [], files: {} }, TEST_FORMAT_MAP).size,
     ).toBe(0);
   });
-
 });

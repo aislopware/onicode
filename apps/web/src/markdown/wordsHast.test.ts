@@ -2,7 +2,12 @@ import type { Element, Root } from "hast";
 import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
 
-import { escapeAsterisksOutsideMath, markdownReferenceDefinitions, wordsHast, type WordsHastOptions } from "./wordsHast";
+import {
+  escapeAsterisksOutsideMath,
+  markdownReferenceDefinitions,
+  wordsHast,
+  type WordsHastOptions,
+} from "./wordsHast";
 
 const ASSISTANT: WordsHastOptions = {
   math: false,
@@ -471,5 +476,4 @@ describe("wordsHast", () => {
     expect(html).not.toMatch(/onload|javascript|position|<a |<script/);
     expect(html).toContain('aria-label="y"');
   });
-
 });

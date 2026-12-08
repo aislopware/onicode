@@ -51,7 +51,6 @@ afterEach(() => {
 });
 
 describe("LocalApi", () => {
-
   it("tracks open native context menus until they settle", async () => {
     const first = Promise.withResolvers<string | null>();
     const second = Promise.withResolvers<string | null>();

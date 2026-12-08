@@ -2,7 +2,11 @@ import * as NodeZlib from "node:zlib";
 
 import { expect, it, vi } from "vite-plus/test";
 
-import { ARCHIVE_ENTRY_MAX_BYTES, type BinaryWorkerRequest, type BinaryWorkerResult } from "./binaryPreviewProtocol";
+import {
+  ARCHIVE_ENTRY_MAX_BYTES,
+  type BinaryWorkerRequest,
+  type BinaryWorkerResult,
+} from "./binaryPreviewProtocol";
 
 async function startWorker() {
   const worker = new EventTarget();

@@ -78,7 +78,6 @@ export const ProjectCloneActionResult = Schema.Struct({
 });
 export type ProjectCloneActionResult = typeof ProjectCloneActionResult.Type;
 
-
 export function projectCloneDisplayName(
   snapshot: Pick<ProjectCloneSnapshot, "repository" | "destinationPath">,
 ): string {
@@ -100,4 +99,3 @@ export function formatGitLfsDownloadSize(bytes: number): string {
 export function gitLfsDownloadDetail(bytes: number): string {
   return `Downloading Git LFS objects: ${formatGitLfsDownloadSize(bytes)} in progress`;
 }
-

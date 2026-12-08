@@ -11,7 +11,20 @@ import {
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 
-import { buildBoundedThreadProjection, deferWorkHistoryRows, missingInterruptRequests, boundedTimelineEncodedBytes, computeLatestLocalTurnOrdinal, decodeThreadHistoryCursor, OLDER_THREAD_HISTORY_PAGE_POLICY, projectedRowBoundedSnapshotEncodedBytes, projectedRowEncodedBytes, selectHistoryPageFromCursor, selectRecentTimelineWindow, THREAD_HISTORY_PAGE_POLICY } from "./threadHistoryPaging.ts";
+import {
+  buildBoundedThreadProjection,
+  deferWorkHistoryRows,
+  missingInterruptRequests,
+  boundedTimelineEncodedBytes,
+  computeLatestLocalTurnOrdinal,
+  decodeThreadHistoryCursor,
+  OLDER_THREAD_HISTORY_PAGE_POLICY,
+  projectedRowBoundedSnapshotEncodedBytes,
+  projectedRowEncodedBytes,
+  selectHistoryPageFromCursor,
+  selectRecentTimelineWindow,
+  THREAD_HISTORY_PAGE_POLICY,
+} from "./threadHistoryPaging.ts";
 import { projectThreadProjectionForWire } from "./WireProjection.ts";
 
 const NOW = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
@@ -867,5 +880,4 @@ describe("threadHistoryPaging", () => {
       detailInTurnItem: true,
     });
   });
-
 });

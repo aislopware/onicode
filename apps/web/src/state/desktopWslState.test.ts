@@ -8,19 +8,6 @@ import { expect, it, vi } from "vite-plus/test";
 
 import { desktopWslAccessStateAtom } from "./desktopWslState";
 
-const ubuntuOnly: DesktopWslState = {
-  enabled: false,
-  distro: null,
-  available: true,
-  wslOnly: false,
-  distros: [{ name: "Ubuntu", isDefault: true, version: 2 }],
-  preflightError: null,
-};
-const withDebian: DesktopWslState = {
-  ...ubuntuOnly,
-  distros: [...ubuntuOnly.distros, { name: "Debian", isDefault: false, version: 2 }],
-};
-
 it("lets the display site word a failed load in its own language", async () => {
   vi.stubGlobal("window", {
     desktopBridge: { getWslState: () => Promise.reject(new Error("bridge down")) },

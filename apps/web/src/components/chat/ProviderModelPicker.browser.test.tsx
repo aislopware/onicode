@@ -1,4 +1,8 @@
-import { DEFAULT_CLIENT_SETTINGS, ProviderDriverKind, ProviderInstanceId } from "@onicode/contracts";
+import {
+  DEFAULT_CLIENT_SETTINGS,
+  ProviderDriverKind,
+  ProviderInstanceId,
+} from "@onicode/contracts";
 import { compileResolvedKeybindingsConfig } from "@onicode/shared/keybindings";
 import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";

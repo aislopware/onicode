@@ -23,7 +23,6 @@ import { expect } from "vite-plus/test";
 
 import { daily, every, Tick, webhook, WebhookRequest } from "./triggers.ts";
 import { issues, pullRequests } from "./forgeApi.ts";
-import { text } from "./labels.ts";
 import { cancel, runs, signal, signalAll, start, store, withdraw } from "./stepServices.ts";
 import {
   type InRun,
@@ -4024,7 +4023,6 @@ it.effect("a run that pauses gives its place back, and once resumed queues for i
 );
 
 /** In its pool and holding there, or paused; a run is also `waiting` for a moment as it queues. */
-const settled = (run: WorkflowRun) => run.status === "paused" || run.detail === "done";
 
 it.effect("a pool grant committed before a restart preserves a requested resume", () =>
   Effect.gen(function* () {

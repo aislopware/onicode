@@ -1,4 +1,10 @@
-import { EnvironmentId, MessageId, OrchestrationMessageContext, ThreadId, type PreviewAnnotationPayload } from "@onicode/contracts";
+import {
+  EnvironmentId,
+  MessageId,
+  OrchestrationMessageContext,
+  ThreadId,
+  type PreviewAnnotationPayload,
+} from "@onicode/contracts";
 import * as Schema from "effect/Schema";
 import { isMsg, mFallback, type Msg } from "gt-react";
 
@@ -7,7 +13,17 @@ import { describe, expect, it } from "vite-plus/test";
 import de from "../i18n/translations/de.json";
 import type { MessageResolver } from "../i18n/messages";
 
-import { buildMessageContext, previewAnnotationContextRecord, previewAnnotationFromRecord, resolveUserMessageContext, reviewCommentContextLabel, selectedMessageContextFragment, reviewCommentContextRecord, terminalContextRecord, uploadedAttachmentContextRecord } from "./composerContextRecords";
+import {
+  buildMessageContext,
+  previewAnnotationContextRecord,
+  previewAnnotationFromRecord,
+  resolveUserMessageContext,
+  reviewCommentContextLabel,
+  selectedMessageContextFragment,
+  reviewCommentContextRecord,
+  terminalContextRecord,
+  uploadedAttachmentContextRecord,
+} from "./composerContextRecords";
 
 const decodeMessageContext = Schema.decodeUnknownSync(OrchestrationMessageContext);
 
@@ -398,5 +414,4 @@ describe("selectedMessageContextFragment", () => {
     expect(fragment).toContain(review.contextId);
     expect(fragment).not.toContain(terminal.contextId);
   });
-
 });

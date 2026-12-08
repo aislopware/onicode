@@ -70,7 +70,6 @@ function learned(id: string, httpBaseUrl: string): ConnectionRoute {
 }
 
 describe("connection routes", () => {
-
   it("knows which addresses reach the same machine on every network", () => {
     const tailnetIp = direct("ts-ip", "http://100.101.102.103:3773/");
     const profile = Option.getOrThrow(tailnetIp.profile) as BearerConnectionProfile;
@@ -112,7 +111,6 @@ describe("connection routes", () => {
     const pasted = direct("lan-2", "http://192.168.1.11:3773/");
     expect(upsertRoute([LAN, TAILNET], pasted)).toEqual([pasted, LAN, TAILNET]);
   });
-
 });
 
 describe("learned routes", () => {
@@ -296,5 +294,4 @@ describe("learned routes", () => {
       expect(id).toMatch(/^learned:[^@]+@box$/);
     }
   });
-
 });

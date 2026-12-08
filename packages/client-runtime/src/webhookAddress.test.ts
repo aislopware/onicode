@@ -9,12 +9,10 @@ const endpoint = {
 };
 
 describe("webhookAddress", () => {
-
   it("is not copyable and points at public webhooks when no base URL exists", () => {
     const result = webhookAddress(endpoint, null);
     expect(result.address).toBe("/hooks/abc");
     expect(result.copyable).toBe(false);
     expect(result.note).toContain("public webhooks");
   });
-
 });

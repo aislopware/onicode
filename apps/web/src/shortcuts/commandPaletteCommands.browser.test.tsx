@@ -24,7 +24,6 @@ function setup() {
 }
 
 describe("command palette shortcuts", () => {
-
   it("open the palette while it is mounted, keep it open on repeat, and it closes when it unmounts", async () => {
     setup();
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
@@ -51,6 +50,4 @@ describe("command palette shortcuts", () => {
     await screen.rerender(<div />);
     expect(useCommandPaletteStore.getState().open).toBe(false);
   });
-
 });
-

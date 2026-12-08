@@ -6,7 +6,12 @@ import {
 } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { findProjectOnChangeRequestHost, projectChangeRequestUrl, resolveChangeRequestLinkTarget, resolvePullRequestPreviewTarget } from "./changeRequestLinks.ts";
+import {
+  findProjectOnChangeRequestHost,
+  projectChangeRequestUrl,
+  resolveChangeRequestLinkTarget,
+  resolvePullRequestPreviewTarget,
+} from "./changeRequestLinks.ts";
 
 describe("findProjectOnChangeRequestHost", () => {
   const project = (id: string, identity: Record<string, unknown>) =>
@@ -33,7 +38,6 @@ describe("findProjectOnChangeRequestHost", () => {
       }),
     ).toBe(backend);
   });
-
 });
 
 describe("resolveChangeRequestLinkTarget", () => {
@@ -194,5 +198,4 @@ describe("projectChangeRequestUrl", () => {
       "https://dev.azure.com/org/project/_git/web/pullrequest/42",
     );
   });
-
 });

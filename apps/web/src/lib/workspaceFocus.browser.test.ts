@@ -272,5 +272,4 @@ describe("workspace area focus", () => {
       await vi.waitFor(() => expect(host.shadowRoot!.activeElement).toBe(row));
     },
   );
-
 });

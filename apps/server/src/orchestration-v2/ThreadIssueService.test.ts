@@ -48,7 +48,6 @@ const testLayer = (orchestrator: Partial<Orchestrator.OrchestratorV2["Service"]>
 const encodePayload = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 describe("ThreadIssueService", () => {
-
   it.effect("links and unlinks one Linear key in another workspace as its own issue", () => {
     const dispatched: Array<Record<string, unknown>> = [];
     const acme = {

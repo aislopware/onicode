@@ -3,10 +3,20 @@ import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@onicode/contracts";
 import type { Thread } from "../types";
 import { makeThreadFixture } from "../test-fixtures";
-import { buildProjectActionItems, buildThreadActionItems, buildFolderSearchGroup, filterCommandPaletteGroups, reduceCommandPaletteUiState, resolveAddProjectEntry, browsedFolder, createCommandPaletteSearchState, reduceCommandPaletteSearchState, type CommandPaletteUiState } from "./CommandPalette.logic";
+import {
+  buildProjectActionItems,
+  buildThreadActionItems,
+  buildFolderSearchGroup,
+  filterCommandPaletteGroups,
+  reduceCommandPaletteUiState,
+  resolveAddProjectEntry,
+  browsedFolder,
+  createCommandPaletteSearchState,
+  reduceCommandPaletteSearchState,
+  type CommandPaletteUiState,
+} from "./CommandPalette.logic";
 
 describe("reduceCommandPaletteUiState", () => {
-
   it("starts a new session when a shortcut replaces the active mode", () => {
     let state: CommandPaletteUiState = {
       open: false,
@@ -53,7 +63,6 @@ describe("resolveAddProjectEntry", () => {
       kind: "choose-environment",
     });
   });
-
 });
 
 const LOCAL_ENVIRONMENT_ID = EnvironmentId.make("environment-local");
@@ -85,7 +94,6 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
 }
 
 describe("buildThreadActionItems", () => {
-
   it("orders groups by their best match, so a strong thread is not under a weak action", () => {
     const action = (value: string, title: string) => ({
       kind: "action" as const,
@@ -417,6 +425,4 @@ describe("command palette search return", () => {
     expect(state.query).toBe(">new thread");
     expect(state.views).toHaveLength(0);
   });
-
 });
-

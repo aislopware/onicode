@@ -1,7 +1,10 @@
-import * as NodeModule from "node:module";
 import { describe, expect, it } from "vite-plus/test";
 
-import { workspaceSelectionsIn, workspaceTabNavigationState, workspaceTabPage } from "./workspace-tab-navigation";
+import {
+  workspaceSelectionsIn,
+  workspaceTabNavigationState,
+  workspaceTabPage,
+} from "./workspace-tab-navigation";
 
 const home = { key: "home", name: "Home" };
 const thread = {
@@ -28,17 +31,6 @@ const issue = {
   },
 };
 const settings = { key: "settings", name: "Settings" };
-const requireFromNative = NodeModule.createRequire(
-  NodeModule.createRequire(import.meta.url).resolve("@react-navigation/native/package.json"),
-);
-const { getStateFromPath } = requireFromNative("@react-navigation/core") as {
-  readonly getStateFromPath: typeof import("@react-navigation/native").getStateFromPath;
-};
-const { StackRouter } = NodeModule.createRequire(
-  requireFromNative.resolve("@react-navigation/core/package.json"),
-)("@react-navigation/routers") as {
-  readonly StackRouter: typeof import("@react-navigation/native").StackRouter;
-};
 const available = { thread: () => true, pullRequest: () => true, issue: () => true };
 const names = (state: { routes: readonly { name: string }[] }) =>
   state.routes.map((route) => route.name);
@@ -61,7 +53,6 @@ describe("workspace tab selections", () => {
     expect(afterSettings.settings).toBe("SettingsAppearance");
     expect(workspaceSelectionsIn([home, thread], afterSettings)).toBe(afterSettings);
   });
-
 });
 
 describe("opening a workspace tab", () => {
@@ -175,6 +166,4 @@ describe("opening a workspace tab", () => {
       ),
     ).toEqual(["Home", "Settings", "SettingsEnvironments"]);
   });
-
 });
-

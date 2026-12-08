@@ -1,6 +1,6 @@
 import { NodeHttpServer } from "@effect/platform-node";
 import { expect, it } from "@effect/vitest";
-import { OrchestrationV2LinkedSender, OrchestratorMcpFailure, PeerLinkError } from "@onicode/contracts";
+import { OrchestratorMcpFailure, PeerLinkError } from "@onicode/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -95,14 +95,6 @@ const refusal = new OrchestratorMcpFailure({
   code: "thread_not_found",
   message: "Thread thread-gone was not found.",
 });
-
-const senderToolkit = Toolkit.make(
-  Tool.make("sender", {
-    description: "Returns the thread this request is made for.",
-    success: Schema.Struct({ senderThread: Schema.NullOr(OrchestrationV2LinkedSender) }),
-    dependencies: [McpInvocationContext.McpInvocationContext],
-  }),
-);
 
 it.effect.each([false, true])(
   "reuses an initialized session before its first call finishes (cancelled: %s)",

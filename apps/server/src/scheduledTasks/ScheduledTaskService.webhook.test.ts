@@ -1164,15 +1164,3 @@ it.effect("checks filters after the signature and max age, and runs only matchin
     }),
   ),
 );
-
-const pullRequestFilterInput = () =>
-  webhookTaskInput({
-    schedule: {
-      type: "webhook",
-      filters: [{ path: "headers.x-github-event", op: "equals", value: "pull_request" }],
-    },
-  });
-const githubEvent = (event: string) => ({
-  headers: { "content-type": "application/json", "x-github-event": event },
-});
-

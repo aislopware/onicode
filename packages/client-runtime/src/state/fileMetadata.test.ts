@@ -129,7 +129,6 @@ const makeHarness = Effect.fnUntraced(function* () {
 });
 
 describe("file metadata", () => {
-
   it.effect("a stat in flight asks again when a listing reports a different kind", () =>
     Effect.gen(function* () {
       const h = yield* makeHarness();
@@ -306,5 +305,4 @@ describe("file metadata", () => {
       expect(h.batches).toHaveLength(count);
     }),
   );
-
 });

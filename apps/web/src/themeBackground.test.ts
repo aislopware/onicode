@@ -108,5 +108,4 @@ describe("theme backgrounds", () => {
     expect(t.fetchBackground).toHaveBeenCalledTimes(5);
     expect(t.properties.get(BACKGROUND)).toMatch(/^url\("blob:/);
   });
-
 });

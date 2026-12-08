@@ -825,5 +825,4 @@ describe("connection onboarding", () => {
       });
     }),
   );
-
 });

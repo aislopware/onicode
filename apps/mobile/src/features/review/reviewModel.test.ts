@@ -1,10 +1,4 @@
-import type { ThreadCheckpointSummary } from "@onicode/client-runtime/state/thread-checkpoints";
-import {
-  CheckpointRef,
-  CheckpointScopeId,
-  RunId,
-  type ReviewDiffPreviewSource,
-} from "@onicode/contracts";
+import { type ReviewDiffPreviewSource } from "@onicode/contracts";
 import { mFallback } from "gt-react-native";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -103,28 +97,6 @@ describe("buildReviewSectionItems", () => {
     ).toEqual(["[Uncommitted]", "[Changes vs origin/main]"]);
     expect(titles([source("branch-range", null, "Changes")])).toEqual(["[Changes]"]);
   });
-
-  const checkpoint = (turn: number, repositories?: ThreadCheckpointSummary["repositories"]) =>
-    ({
-      runId: RunId.make(`run-${turn}`),
-      checkpointTurnCount: turn,
-      checkpointRef: CheckpointRef.make(`ref-${turn}`),
-      status: "missing",
-      files: [],
-      ...(repositories === undefined ? {} : { repositories }),
-      assistantMessageId: null,
-      completedAt: "2026-11-10T00:00:00.000Z",
-    }) satisfies ThreadCheckpointSummary;
-  const repository = (name: string, paths: ReadonlyArray<string>) => ({
-    scopeId: CheckpointScopeId.make(`scope-${name}`),
-    name,
-    repositoryPath: `/work/${name}`,
-    cwd: `/work/${name}`,
-    relativePath: name,
-    files: paths.map((path) => ({ path, kind: "modified", additions: 2, deletions: 1 })),
-    baselineMissing: paths.length === 0,
-  });
-
 });
 
 describe("filterReviewParsedDiffToFolder", () => {
@@ -440,7 +412,6 @@ describe("buildReviewSectionItems", () => {
 });
 
 describe("applyReviewDiffMetadata", () => {
-
   it("uses complete counts even when the preview contains only part of one file", () => {
     const parsed = buildReviewParsedDiff(
       [
@@ -469,5 +440,4 @@ describe("applyReviewDiffMetadata", () => {
     expect(result.notice).toContain("Counts include all changes");
     expect(applyReviewDiffMetadata(parsed, null)).toEqual(parsed);
   });
-
 });

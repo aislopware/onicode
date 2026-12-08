@@ -6,7 +6,15 @@ import { TurnId } from "@onicode/contracts";
 import type { SnoozePresetSetting } from "@onicode/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 
-import { canSnooze, effectiveSnoozed, hasQueuedTurnStart, hasUnseenRunFailure, resolveSnoozePresets, threadWokeAt, isThreadWokeUnseen, type ThreadSnoozeShell } from "./threadSettled.ts";
+import {
+  canSnooze,
+  effectiveSnoozed,
+  hasUnseenRunFailure,
+  resolveSnoozePresets,
+  threadWokeAt,
+  isThreadWokeUnseen,
+  type ThreadSnoozeShell,
+} from "./threadSettled.ts";
 
 const NOW = "2026-04-10T12:00:00.000Z";
 const SNOOZED_AT = "2026-04-10T09:00:00.000Z";
@@ -59,14 +67,7 @@ function makeShell(input: {
   };
 }
 
-type QueuedTurnShell = Parameters<typeof hasQueuedTurnStart>[0];
-
-function makeQueuedTurnShell(overrides: Partial<QueuedTurnShell> = {}): QueuedTurnShell {
-  return { latestUserMessageAt: null, latestTurn: null, session: null, ...overrides };
-}
-
 describe("effectiveSnoozed", () => {
-
   it("defers an existing question until the timer, but wakes for a new question", () => {
     const shell = makeShell({
       snoozedUntil: FUTURE_WAKE,
@@ -274,7 +275,6 @@ describe("threadWokeAt", () => {
     expect(effectiveSnoozed(shell, { now: NOW })).toBe(false);
     expect(threadWokeAt(shell, { now: NOW })).toBe("2026-04-10T11:00:00.000Z");
   });
-
 });
 
 describe("resolveSnoozePresets", () => {
@@ -309,7 +309,6 @@ describe("resolveSnoozePresets", () => {
     expect(presets.map((preset) => preset.id)).toEqual(["at:monday:09:00", "indefinite"]);
     expect(new Date(presets[0]!.snoozedUntil)).toEqual(localDate(2026, 4, 20, 9));
   });
-
 });
 
 it("dismisses a wake at its timestamp without hiding a later wake", () => {

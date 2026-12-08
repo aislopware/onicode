@@ -4,7 +4,6 @@ import { parseXml } from "./documentPreviewXml";
 import { mediaFragment, ttmlCaptions } from "./epubMedia";
 
 const ttml = "http://www.w3.org/ns/ttml";
-const dfxp = "http://www.w3.org/2006/04/ttaf1";
 const smpte = 'p:timeBase="smpte" p:markerMode="continuous"';
 const ntscRate = 'p:frameRate="30" p:frameRateMultiplier="1000 1001"';
 

@@ -4,7 +4,6 @@ import {
   AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
   CommandId,
-  RuntimeRequestId,
   EnvironmentId,
   MessageId,
   RunId,
@@ -66,16 +65,6 @@ const ENVIRONMENT_ID = EnvironmentId.make("remote");
 const THREAD_ID = ThreadId.make("thread");
 const NOW = DateTime.makeUnsafe("2026-09-12T10:00:00.000Z");
 const FUTURE = DateTime.makeUnsafe("2099-01-01T00:00:00.000Z");
-const APPROVAL = {
-  id: RuntimeRequestId.make("approval"),
-  kind: "command" as const,
-  createdAt: NOW,
-};
-const USER_INPUT = {
-  id: RuntimeRequestId.make("input"),
-  kind: "user_input" as const,
-  createdAt: NOW,
-};
 const SNAPSHOT: OrchestrationV2ShellSnapshot = {
   snapshotSequence: 1,
   schemaVersion: 2,
@@ -428,7 +417,6 @@ describe("interrupt turn", () => {
       yield* Scope.close(threadScope, Exit.void);
     }),
   );
-
 });
 
 describe("remote thread lifecycle commands", () => {
@@ -565,9 +553,6 @@ describe("remote thread lifecycle commands", () => {
       expect(h.registry.get(h.visibleAtom)?.threads[0]?.settledOverride).toBeNull();
     }),
   );
-
-  const undoableActions = ["settle", "snooze"] as const;
-
 });
 
 const waitFor = <A>(

@@ -10,7 +10,18 @@ import type {
 } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { askMoreIssues, continueIssuePage, createIssuePageReader, groupIssues, holdIssuePages, issueCursorsForHost, issueFilterScopes, issuePageLoading, readIssuePages, type HeldIssuePage } from "./issueList.ts";
+import {
+  askMoreIssues,
+  continueIssuePage,
+  createIssuePageReader,
+  groupIssues,
+  holdIssuePages,
+  issueCursorsForHost,
+  issueFilterScopes,
+  issuePageLoading,
+  readIssuePages,
+  type HeldIssuePage,
+} from "./issueList.ts";
 
 const environmentId = "env-1" as EnvironmentId;
 const api = "api" as ProjectId;
@@ -116,7 +127,6 @@ describe("continueIssuePage", () => {
     );
     expect(done.nextCursors).toEqual({ "linear.app ENG": "l1" });
   });
-
 });
 
 describe("askMoreIssues", () => {
@@ -262,7 +272,6 @@ describe("holdIssuePages", () => {
 });
 
 describe("createIssuePageReader", () => {
-
   it("folds a Load more still loading into the reread a refresh starts", async () => {
     const page2 = { "github.com acme/api": "page-2" };
     const page3 = { "github.com acme/api": "page-3" };
@@ -432,7 +441,6 @@ describe("issueFilterScopes", () => {
       other,
     ]);
   });
-
 });
 
 describe("groupIssues", () => {
@@ -465,5 +473,4 @@ describe("groupIssues", () => {
     const [group] = groupIssues(held, "", []);
     expect(group!.rows.map((row) => row.displayKey)).toEqual(["#1", "#2"]);
   });
-
 });

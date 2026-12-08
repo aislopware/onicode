@@ -11,7 +11,11 @@ import {
   SshConnectionProfile,
   SshConnectionRegistration,
 } from "../connection/catalog.ts";
-import { BearerConnectionTarget, PrimaryConnectionTarget, SshConnectionTarget } from "../connection/model.ts";
+import {
+  BearerConnectionTarget,
+  PrimaryConnectionTarget,
+  SshConnectionTarget,
+} from "../connection/model.ts";
 import { makePullRequestRoutingPermissions } from "../connection/pullRequestRoutingPermissions.ts";
 import {
   ConnectionCatalogDocument,
@@ -280,5 +284,4 @@ describe("ConnectionCatalogDocument", () => {
     expect(bearerOnly.profiles).toEqual([BEARER_PROFILE]);
     expect(bearerOnly.credentials).toHaveLength(1);
   });
-
 });

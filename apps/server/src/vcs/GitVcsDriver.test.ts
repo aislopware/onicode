@@ -21,12 +21,9 @@ import { CheckpointRef, GitCommandError, VcsProcessExitError } from "@onicode/co
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as ServerConfig from "../config.ts";
 import { gitCommandDuration, gitCommandsTotal } from "../observability/Metrics.ts";
-import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as ProcessLauncher from "../process/ProcessLauncher.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
-import type * as VcsDriver from "./VcsDriver.ts";
-import * as VcsDriverRegistry from "./VcsDriverRegistry.ts";
 import * as VcsProcess from "./VcsProcess.ts";
 import { runVcsDriverContractSuite } from "./testing/VcsDriverContractHarness.ts";
 
@@ -37,10 +34,6 @@ const layerGitContract = Layer.mergeAll(GitVcsDriver.layerVcs, GitVcsDriver.laye
   Layer.provide(layerServerConfig),
   Layer.provideMerge(VcsProcess.layer),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-);
-const layerGitCaptureContract = Layer.merge(
-  layerGitContract,
-  ProcessRunner.layer.pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
 const runGit = (cwd: string, args: ReadonlyArray<string>) =>
@@ -53,22 +46,6 @@ const runGit = (cwd: string, args: ReadonlyArray<string>) =>
       timeoutMs: 10_000,
     });
   });
-
-const makeCaptureStore = Effect.fn("test.makeCaptureStore")(function* (
-  driver: VcsDriver.VcsDriver["Service"],
-  cwd: string,
-) {
-  const repository = yield* driver.detectRepository(cwd);
-  if (repository === null) return yield* Effect.die("Expected a test Git repository");
-  const handle = { kind: repository.kind, repository, driver };
-  return yield* CheckpointStore.make.pipe(
-    Effect.provideService(VcsDriverRegistry.VcsDriverRegistry, {
-      get: () => Effect.succeed(driver),
-      detect: () => Effect.succeed(handle),
-      resolve: () => Effect.succeed(handle),
-    }),
-  );
-});
 
 type GitContractError = GitCommandError | PlatformError.PlatformError;
 
@@ -2280,4 +2257,3 @@ it.effect("GitVcsDriver meters each git command once under its operation", () =>
     Effect.provideService(Metric.MetricRegistry, new Map()),
   ),
 );
-

@@ -1,6 +1,12 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off - The probe fixture uses a Node macrotask boundary.
 import * as NodeTimersPromises from "node:timers/promises";
-import { EnvironmentId, EventId, type OrchestrationV2ThreadHistoryPage, type OrchestrationV2ThreadStreamItem, type PeerLinkClientPairingResult } from "@onicode/contracts";
+import {
+  EnvironmentId,
+  EventId,
+  type OrchestrationV2ThreadHistoryPage,
+  type OrchestrationV2ThreadStreamItem,
+  type PeerLinkClientPairingResult,
+} from "@onicode/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Cause from "effect/Cause";
@@ -13,7 +19,14 @@ import { TestClock } from "effect/testing";
 import { ConnectionBlockedError } from "./connection/model.ts";
 import { ConnectionPersistenceError } from "./platform/persistence.ts";
 
-import { connectLinkedEnvironment, followLinkedThread, LINKED_THREAD_RETRY_MS, type LinkedPairingOutcome, linkedPairingOutcome, type LinkedThreadView } from "./linkedThread.ts";
+import {
+  connectLinkedEnvironment,
+  followLinkedThread,
+  LINKED_THREAD_RETRY_MS,
+  type LinkedPairingOutcome,
+  linkedPairingOutcome,
+  type LinkedThreadView,
+} from "./linkedThread.ts";
 import { v2Now, v2Projection } from "./state/orchestrationV2TestFixtures.ts";
 
 const snapshot = (

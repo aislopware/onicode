@@ -32,5 +32,4 @@ describe("vendored libghostty-vt WebAssembly", () => {
     call("ghostty_wasm_free", out, 8);
     expect(embeddedRevision).toBe(pinnedVersion.trim());
   });
-
 });

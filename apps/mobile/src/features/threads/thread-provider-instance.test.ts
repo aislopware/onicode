@@ -57,7 +57,6 @@ function makeThread(environmentId: EnvironmentId, instanceId: string): Environme
 }
 
 describe("createThreadRowProviderInstanceResolver", () => {
-
   it("keeps a row's instance when another environment changes, and carries its icon", () => {
     const environmentA = EnvironmentId.make("environment-a");
     const environmentB = EnvironmentId.make("environment-b");

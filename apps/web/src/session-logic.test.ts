@@ -24,7 +24,19 @@ import { deriveMessagesTimelineRows } from "./components/chat/MessagesTimeline.l
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { deriveCanInterruptRunningThread, deriveTimelineEntriesFromVisibleTurnItems, deriveTimelineEntriesFromVisibleTurnItemsWithState, deriveRevertTurnCountByUserMessageId, derivePhase, findRevertCheckpoint, isLatestRunSettled, selectMessageImageResources, type TimelineEntry, workEntryDisplayIndicatesToolFailure, workEntryIndicatesToolSuccess } from "./session-logic";
+import {
+  deriveCanInterruptRunningThread,
+  deriveTimelineEntriesFromVisibleTurnItems,
+  deriveTimelineEntriesFromVisibleTurnItemsWithState,
+  deriveRevertTurnCountByUserMessageId,
+  derivePhase,
+  findRevertCheckpoint,
+  isLatestRunSettled,
+  selectMessageImageResources,
+  type TimelineEntry,
+  workEntryDisplayIndicatesToolFailure,
+  workEntryIndicatesToolSuccess,
+} from "./session-logic";
 import {
   makeStreamingTimelineFixture,
   makeStreamingWorkTimelineFixture,
@@ -1550,16 +1562,6 @@ describe("image asset requests", () => {
     mimeType: "image/png",
     sizeBytes: 42,
   };
-  const message = {
-    id: MessageId.make("image-message"),
-    role: "user" as const,
-    text: "Inspect these images",
-    runId: null,
-    createdAt: "2026-09-04T00:00:00.000Z",
-    updatedAt: "2026-09-04T00:00:00.000Z",
-    streaming: false,
-    attachments: [image],
-  };
 
   it("requests the whole row's gallery and crops without signing local preview IDs", () => {
     const attachments = Object.freeze([
@@ -1581,7 +1583,6 @@ describe("image asset requests", () => {
       { _tag: "attachment", attachmentId: "provided" },
     ]);
   });
-
 });
 
 it("renders automatic completion as a work entry instead of a user bubble", () => {

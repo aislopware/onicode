@@ -8,7 +8,6 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
-  TurnItemId,
   type ScopedThreadRef,
 } from "@onicode/contracts";
 import { useImperativeHandle, type RefObject } from "react";
@@ -24,7 +23,7 @@ import { toastManager } from "../ui/toast";
 import { act, render } from "../../../test/render";
 import { useComposerDraftStore, useComposerThreadDraft } from "../../composerDraftStore";
 import { formatInlineContextReference } from "../../lib/composerContextReferences";
-import { responseContextRecord, responseContextReference, threadContextReference } from "../../lib/composerContextRecords";
+import { threadContextReference } from "../../lib/composerContextRecords";
 import { deriveComposerSendState } from "../ChatView.logic";
 import { ComposerPrimaryActions } from "./ComposerPrimaryActions";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
@@ -256,23 +255,6 @@ const savedContent = (prompt: string) => ({
   threadContexts: [],
   environmentContexts: [],
 });
-
-const REPLY = responseContextRecord({
-  citation: {
-    version: 1,
-    environmentId: ENV,
-    threadId: THREAD_A.threadId,
-    messageId: MessageId.make("message-answer"),
-    text: "Done.",
-    start: 0,
-    end: 5,
-    prefix: "",
-    suffix: "",
-  },
-  itemId: TurnItemId.make("item-answer"),
-  subagents: [],
-});
-const REPLY_REFERENCE = formatInlineContextReference(responseContextReference(REPLY));
 
 const promptOf = (ref: ScopedThreadRef) =>
   useComposerDraftStore.getState().getComposerDraft(ref)?.prompt ?? "";
@@ -702,7 +684,6 @@ describe("useQueuedRunEdit", () => {
     expect(requireHook(hook).isEditing).toBe(false);
     expect(promptOf(THREAD_A)).toBe("");
   });
-
 });
 
 it.each([false, true])(

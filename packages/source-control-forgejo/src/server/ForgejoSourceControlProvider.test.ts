@@ -22,7 +22,6 @@ import * as HostProcess from "@onicode/shared/HostProcess";
 import { SpawnExecutableResolution } from "@onicode/shared/shell";
 import * as TestSourceControlHost from "@onicode/source-control-testing/TestSourceControlHost";
 
-
 import * as ForgejoCli from "./ForgejoCli.ts";
 import * as ForgejoPullRequestProvider from "./ForgejoPullRequestProvider.ts";
 import * as ForgejoSourceControlProvider from "./ForgejoSourceControlProvider.ts";
@@ -210,18 +209,6 @@ it.effect.each([
     ),
   ),
 );
-
-const tiedStatuses = [
-  { id: 15, status: "success" },
-  { id: 14, status: "pending" },
-].map(({ id, status }) => ({
-  id,
-  context: "ci/required-build",
-  status,
-  description: null,
-  target_url: null,
-  updated_at: "2026-10-12T10:14:29Z",
-}));
 
 const forgejoMergeProvider = (repository: Effect.Effect<string, ForgejoCli.ForgejoCliError>) => {
   const writes: Array<ForgejoCli.ForgejoApiInput> = [];

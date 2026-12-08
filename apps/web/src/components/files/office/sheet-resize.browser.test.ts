@@ -60,4 +60,3 @@ it("Shift+Click on a hyperlinked cell does not follow the link", async () => {
   await clickLink(false);
   expect(open).toHaveBeenCalledWith("https://example.com/", "_blank", "noopener,noreferrer");
 });
-

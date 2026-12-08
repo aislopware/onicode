@@ -26,7 +26,10 @@ import {
 import { environmentThreadDetails } from "../../state/threads";
 import { toastManager } from "../ui/toast";
 import { pendingDraftWork } from "./pendingDraftWork";
-import { addPreparingComposerImages, removePreparingComposerImages } from "./preparingComposerImages";
+import {
+  addPreparingComposerImages,
+  removePreparingComposerImages,
+} from "./preparingComposerImages";
 import { useComposerContextImport } from "./useComposerContextImport";
 
 vi.mock("~/state/use-atom-query-runner", async (importOriginal) => ({
@@ -708,4 +711,3 @@ it("pasting back a removed queued attachment counts against the queued message's
     }),
   );
 });
-

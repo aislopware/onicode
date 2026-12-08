@@ -58,7 +58,6 @@ vi.mock(import("~/state/filesystem"), async (original) => ({
 }));
 
 describe("ChatMarkdownAssetImage", () => {
-
   it("loads a host video's new URL once the workspace changes", async () => {
     assetQuery.mints = 0;
     // Never visible, so the player keeps preload="none" and never requests the fake URL.
@@ -99,4 +98,3 @@ describe("ChatMarkdownAssetImage", () => {
       .toHaveAttribute("src", "http://localhost:1/asset/mint-3/clip.mp4");
   });
 });
-

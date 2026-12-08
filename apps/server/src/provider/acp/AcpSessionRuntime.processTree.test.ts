@@ -68,7 +68,6 @@ function makeController(input: {
 const server = () => identity(process.pid, 1, process.pid, process.pid, "server");
 
 describe("terminatePosixOwnedProcessTree", () => {
-
   it("contains a packaged-runtime command without requiring cgroup delegation", () => {
     if (HostProcess.Platform.defaultValue() !== "linux") return;
     const scratchRoot = NodePath.join(process.cwd(), "tmp");
@@ -310,7 +309,6 @@ describe("terminatePosixOwnedProcessTree", () => {
       expect(fixture.processes.get(110)?.state).toBe("Z");
     }),
   );
-
 });
 
 const makeFakeDarwinAcpChild = Effect.fn("AcpSessionRuntimeProcessTreeTest.makeFakeDarwinAcpChild")(

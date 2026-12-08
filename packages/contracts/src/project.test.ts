@@ -4,13 +4,7 @@ import * as Schema from "effect/Schema";
 
 import { OrchestrationProjectShell } from "./orchestrationProject.ts";
 
-import { ProjectFaviconPath, ReceivedProjectIcon, StoredProjectIcon, ProjectReadFileInput, ProjectCreatePayload, ProjectUpdatePayload, ProjectMutation, ProjectWriteFileInput } from "./project.ts";
-
-const decodeProjectCreatePayload = Schema.decodeUnknownSync(ProjectCreatePayload);
-const decodeProjectUpdatePayload = Schema.decodeUnknownSync(ProjectUpdatePayload);
-const decodeProjectMutation = Schema.decodeUnknownSync(ProjectMutation);
-const decodeProjectReadFileInput = Schema.decodeUnknownSync(ProjectReadFileInput);
-const decodeProjectWriteFileInput = Schema.decodeUnknownSync(ProjectWriteFileInput);
+import { ProjectFaviconPath, ReceivedProjectIcon, StoredProjectIcon } from "./project.ts";
 
 const decodeFaviconPath = Schema.decodeUnknownEffect(ProjectFaviconPath);
 

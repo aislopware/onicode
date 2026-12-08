@@ -33,10 +33,23 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 import { ChildProcess, ChildProcessSpawner, CommandLine } from "effect/process";
 
-import { GitCommandError, ReviewDiffPreviewInput, VcsRef, VcsListRefsResult, type ReviewDiffFileContentsInput, type ReviewDiffPreviewResult, type WorktreeSubmodules } from "@onicode/contracts";
+import {
+  GitCommandError,
+  ReviewDiffPreviewInput,
+  VcsRef,
+  VcsListRefsResult,
+  type ReviewDiffFileContentsInput,
+  type ReviewDiffPreviewResult,
+  type WorktreeSubmodules,
+} from "@onicode/contracts";
 import { symlinksSupported } from "@onicode/shared/testing/symlinks";
 import * as ServerConfig from "../config.ts";
-import { isNonRepositoryGitStderr, makeGitVcsDriverCore, parseGitCheckoutProgressLine, splitNullSeparatedGitStdoutPaths } from "./GitVcsDriverCore.ts";
+import {
+  isNonRepositoryGitStderr,
+  makeGitVcsDriverCore,
+  parseGitCheckoutProgressLine,
+  splitNullSeparatedGitStdoutPaths,
+} from "./GitVcsDriverCore.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 import { unsetInheritedRepositoryEnv } from "./VcsProcess.ts";
@@ -145,7 +158,6 @@ describe("isNonRepositoryGitStderr", () => {
   ])("classifies %j as a non-repository", (stderr) => {
     assert.isTrue(isNonRepositoryGitStderr(stderr));
   });
-
 });
 
 it.effect("runs background Git in its own lane so user commands never queue behind it", () =>
@@ -1866,7 +1878,6 @@ describe("pullCurrentBranch", () => {
         assert.equal(yield* git(cwd, ["status", "--porcelain"]), "");
       }).pipe(Effect.provide(layerTest)),
   );
-
 });
 
 it.effect("a ref list started after a checkout does not join the branch read from before it", () =>
@@ -12996,4 +13007,3 @@ it.layer(layerTest)("branch change totals after a failed read", (it) => {
     }),
   );
 });
-

@@ -1,4 +1,4 @@
-import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { RegistryContext } from "@effect/atom-react";
 import { ANOTHER_ADDRESS, type LinkableMachine } from "@onicode/client-runtime/link-request";
 import type { LinkThroughRoute } from "@onicode/client-runtime/state/peerLinks";
 import { EnvironmentId, type PeerLinkSummary } from "@onicode/contracts";
@@ -9,7 +9,6 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { peerLinkEnvironment } from "~/state/peerLinks";
 import { render } from "../../../test/render";
 import { LinkEnvironmentDialog } from "./LinkedEnvironmentsSettings";
 
@@ -128,13 +127,8 @@ vi.mock(import("~/state/peerLinks"), async (original) => {
 });
 
 /** Stands in for the chat composer, which reads the same list while a thread is open. */
-function ComposerReader() {
-  const result = useAtomValue(peerLinkEnvironment.list({ environmentId: hostId, input: {} }));
-  return AsyncResult.isSuccess(result) ? <p>Composer loaded</p> : null;
-}
 
 describe("LinkedEnvironmentsSettings", () => {
-
   it("asks for an address and a code once linking through another environment fails", async () => {
     setup();
     server.commands.set(

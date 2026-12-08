@@ -695,7 +695,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
     pgid: pid,
     startTimeSeconds: startedSecond,
   });
-  const byNumber = (left: number, right: number) => left - right;
 
   it.effect(
     "stops at exit only what the CLI left running, never a process that took a job's pid",

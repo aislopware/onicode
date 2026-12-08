@@ -1,7 +1,20 @@
 import { EnvironmentId, ProviderInstanceId, RunId, type VcsRef } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import { dedupeRemoteBranchesWithLocalMatches } from "@onicode/shared/git";
-import { isWorktreeChangeBlocked, resolveBranchSelectionTarget, resolveDraftEnvModeAfterBranchChange, resolveBranchToolbarValue, resolveConfirmedSelectedRef, resolveLocalCheckoutBranchMismatch, resolveNewBranchName, hasBranchNamed, sanitizeNewRefName, shouldIncludeBranchPickerItem, isBranchHoldCurrent, beginDraftBranchPick } from "./BranchToolbar.logic";
+import {
+  isWorktreeChangeBlocked,
+  resolveBranchSelectionTarget,
+  resolveDraftEnvModeAfterBranchChange,
+  resolveBranchToolbarValue,
+  resolveConfirmedSelectedRef,
+  resolveLocalCheckoutBranchMismatch,
+  resolveNewBranchName,
+  hasBranchNamed,
+  sanitizeNewRefName,
+  shouldIncludeBranchPickerItem,
+  isBranchHoldCurrent,
+  beginDraftBranchPick,
+} from "./BranchToolbar.logic";
 
 describe("resolveDraftEnvModeAfterBranchChange", () => {
   it("switches to local mode when returning from an existing worktree to the main worktree", () => {
@@ -58,7 +71,6 @@ describe("resolveLocalCheckoutBranchMismatch", () => {
       currentBranch: "feature/current",
     });
   });
-
 });
 
 describe("dedupeRemoteBranchesWithLocalMatches", () => {
@@ -102,7 +114,6 @@ describe("dedupeRemoteBranchesWithLocalMatches", () => {
       expect(ref).toBe(expected[index]);
     }
   });
-
 });
 
 describe("resolveBranchSelectionTarget", () => {
@@ -216,7 +227,6 @@ describe("isWorktreeChangeBlocked", () => {
 });
 
 describe("shouldIncludeBranchPickerItem", () => {
-
   it("matches a Greek branch when the lowercased query ends in final sigma", () => {
     for (const normalizedQuery of ["feature/ΟΣ".toLowerCase(), "feature/οσ"]) {
       expect(
@@ -249,14 +259,12 @@ describe("isBranchHoldCurrent", () => {
       expect(isBranchHoldCurrent(hold, { ...current, canonicalBranch })).toBe(false);
     }
   });
-
 });
 
 describe("sanitizeNewRefName", () => {
   it("collapses a run of whitespace into a single dash", () => {
     expect(sanitizeNewRefName("new   branch")).toBe("new-branch");
   });
-
 });
 
 describe("hasBranchNamed", () => {

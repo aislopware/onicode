@@ -1,6 +1,13 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { AuthMcpAuthorizationRequest, EnvironmentHttpApi, MCP_PEER_LINK_SOFTWARE_ID, mcpApprovalCode, type ManagedPolicyDocument, mcpClientScopes } from "@onicode/contracts";
+import {
+  AuthMcpAuthorizationRequest,
+  EnvironmentHttpApi,
+  MCP_PEER_LINK_SOFTWARE_ID,
+  mcpApprovalCode,
+  type ManagedPolicyDocument,
+  mcpClientScopes,
+} from "@onicode/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";

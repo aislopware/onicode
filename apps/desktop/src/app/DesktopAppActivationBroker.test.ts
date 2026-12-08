@@ -121,5 +121,4 @@ describe("DesktopAppActivationBroker", () => {
     broker.close();
     await expect(secondResponse).resolves.toMatchObject({ ok: false });
   });
-
 });

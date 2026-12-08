@@ -151,5 +151,4 @@ describe("onicode theme", () => {
       }
     }),
   );
-
 });

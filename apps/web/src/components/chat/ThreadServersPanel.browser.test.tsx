@@ -93,4 +93,3 @@ it("opens a remote server in the system browser through the forward a modified c
     expect(mocks.shell.openExternal).toHaveBeenCalledWith("http://localhost:45000/"),
   );
 });
-

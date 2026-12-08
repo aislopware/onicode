@@ -181,4 +181,3 @@ it("keeps an away send dropped when an image fails after the press", async () =>
   sendLater(send);
   await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
 });
-

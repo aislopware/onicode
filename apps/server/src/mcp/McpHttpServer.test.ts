@@ -5,7 +5,18 @@ import { expect, it } from "@effect/vitest";
 import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId, OrchestratorMcpEnvironmentTarget, OrchestratorMcpFailure, PreviewTabId, ProjectId, ProviderInstanceId, ProviderInteractionMode, RUN_CODE_META_KEY, RuntimeMode, ThreadId } from "@onicode/contracts";
+import {
+  EnvironmentId,
+  OrchestratorMcpEnvironmentTarget,
+  OrchestratorMcpFailure,
+  PreviewTabId,
+  ProjectId,
+  ProviderInstanceId,
+  ProviderInteractionMode,
+  RUN_CODE_META_KEY,
+  RuntimeMode,
+  ThreadId,
+} from "@onicode/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -115,25 +126,6 @@ const layerTest = McpHttpServer.layerPreviewToolkit.pipe(
     ServerConfig.layerTest(process.cwd(), { prefix: "oni-mcp-http-server-test-" }),
   ),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-);
-const layerPullRequestsTest = McpHttpServer.layerPullRequestsToolkit.pipe(
-  Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-  Layer.provideMerge(McpToolAccessTestkit.liveThreadsLayer),
-  Layer.provide(
-    Layer.mergeAll(
-      Layer.mock(ProjectService.ProjectService)({}),
-      Layer.mock(PullRequestReviewGuideService.PullRequestReviewGuideService)({}),
-      Layer.mock(PullRequestService.PullRequestService)({}),
-      Layer.mock(GitManager.GitManager)({}),
-      Layer.mock(WorkspaceFolders.WorkspaceFolders)({}),
-      CodeModeGrants.layer,
-      Layer.mock(Orchestrator.OrchestratorV2)({}),
-      Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
-      ServerSettings.layerTest(),
-      NodeServices.layer,
-      NodeCrypto.layer,
-    ),
-  ),
 );
 
 const snapshotResult = {
@@ -603,13 +595,6 @@ it.effect(
     }).pipe(Effect.provide(layerRecordingTools(calls)));
   },
 );
-
-const clampedListLimits = [
-  { tool: "oni_thread_list", input: { allProjects: true }, maximum: 100 },
-  { tool: "oni_project_list", input: {}, maximum: 100 },
-  { tool: "oni_queue", input: { action: "list" }, maximum: 100 },
-  { tool: "oni_preview_list", input: {}, maximum: 50 },
-];
 
 it.effect("bounds large ARIA trees without dropping every server locator", () =>
   Effect.scoped(

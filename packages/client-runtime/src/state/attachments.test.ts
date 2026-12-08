@@ -110,7 +110,6 @@ describe("runAttachmentUploadCycle", () => {
 });
 
 describe("formatAttachmentSize", () => {
-
   it.each([
     ["en-US", 1_572_864, "1.5 MB"],
     ["fr", 1_572_864, "1,5 MB"],

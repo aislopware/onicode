@@ -233,7 +233,6 @@ it("reads again under a refresh published while a continuation settles", async (
 });
 
 describe("IssuesPage selection", () => {
-
   it("hides the issue panel when Back clears the selection and reopens it on Forward", async () => {
     using setupState = setup();
     setupState.registry.set(answers, [[environmentId, issuePage("7", "Selected issue", "next")]]);
@@ -268,4 +267,3 @@ describe("IssuesPage selection", () => {
     expect(panelOpen()).toBe(true);
   });
 });
-

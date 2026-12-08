@@ -3,7 +3,15 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentProject } from "./models.ts";
 import { chooseLoadBalancedEnvironment } from "../load-balancing.ts";
-import { buildProjectGroups, groupIconFallbacks, projectIconFallbacksByKey, derivePhysicalProjectKey, resolveGroupDefaultProject, resolveScratchProjectScopeKey, type ProjectGroupingSettings } from "./projectGrouping.ts";
+import {
+  buildProjectGroups,
+  groupIconFallbacks,
+  projectIconFallbacksByKey,
+  derivePhysicalProjectKey,
+  resolveGroupDefaultProject,
+  resolveScratchProjectScopeKey,
+  type ProjectGroupingSettings,
+} from "./projectGrouping.ts";
 
 const environmentId = EnvironmentId.make("environment");
 
@@ -58,7 +66,6 @@ describe("load balancing shared project machines", () => {
       ),
     ).toBeNull();
   });
-
 });
 const repositoryIdentity = {
   canonicalKey: "github.com/onicode/onicode",
@@ -103,7 +110,6 @@ function settings(
 }
 
 describe("buildProjectGroups", () => {
-
   it.each(["repository", "repository_path", "separate"] as const)(
     "coalesces scratch homes in %s mode without merging ordinary same-title projects",
     (mode) => {
@@ -303,7 +309,6 @@ describe("buildProjectGroups", () => {
     expect(groups[0]?.representative.id).toBe("fresh");
     expect(groups[0]?.memberProjectRefs).toHaveLength(2);
   });
-
 });
 
 describe("project pins and archives", () => {
@@ -332,7 +337,6 @@ describe("project pins and archives", () => {
     const archived = group(local, { ...other, archivedAt: at });
     expect(archived.representative).toMatchObject({ environmentId, id: "local" });
   });
-
 });
 
 describe("groupIconFallbacks", () => {
@@ -374,4 +378,3 @@ describe("groupIconFallbacks", () => {
     expect(next.get(`${environmentId}:web`)).toBe(first.get(`${environmentId}:web`));
   });
 });
-

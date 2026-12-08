@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 import { CommandId, EnvironmentId, MessageId, ProjectId, ThreadId } from "@onicode/contracts";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
-import { appendPendingThreadMessages, createThreadFeedGrouping, selectPendingAcknowledgedMessages } from "./pending-thread-feed";
+import {
+  appendPendingThreadMessages,
+  createThreadFeedGrouping,
+  selectPendingAcknowledgedMessages,
+} from "./pending-thread-feed";
 
 const pending = (id: string): QueuedThreadMessage => ({
   environmentId: EnvironmentId.make("env"),
@@ -118,5 +122,4 @@ describe("pending timeline messages", () => {
       "waiting",
     ]);
   });
-
 });

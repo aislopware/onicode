@@ -1,7 +1,6 @@
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@onicode/contracts";
 import { compileResolvedKeybindingRule } from "@onicode/shared/keybindings";
 import { useEffect, useState } from "react";
-import { createPortal } from "react-dom";
 import { expect, it } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -12,7 +11,6 @@ import { registerCommands } from "~/shortcuts/dispatcher";
 import { render } from "../../../test/render";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import type { ChatComposerHandle } from "./ChatComposer";
-import { composerFloatingLayerProps } from "./composerEventScope";
 import { useChatShortcuts } from "./useChatShortcuts";
 
 const shortcutContext = {
@@ -134,34 +132,6 @@ it("still types other letters into the composer while the launcher is open", asy
   expect(received).toEqual([]);
 });
 
-function UnavailableTerminalCommand({
-  command,
-  owner,
-}: {
-  command: KeybindingCommand;
-  owner: "drawer" | "right-panel" | null;
-}) {
-  useChatShortcuts({
-    enabled: true,
-    keybindings: compileResolvedKeybindingsConfig([
-      { key: command === "terminal.previous" ? "cmd+shift+[" : "cmd+shift+]", command },
-    ]),
-    scriptKeybindings: [],
-    getShortcutContext: () => ({ ...shortcutContext, terminalFocus: owner !== null }),
-    threadFindActive: false,
-    composerRef: { current: null },
-    branchToolbarRef: { current: null },
-    closeThreadFind: () => {},
-    commands: { [command]: () => false },
-    fallback: () => undefined,
-  });
-  return (
-    <div data-terminal-owner={owner ?? undefined}>
-      <input ref={focusOnMount} />
-    </div>
-  );
-}
-
 const sideChatKeybindings: ResolvedKeybindingsConfig = [
   ctrl("m", "modelPicker.toggle", true),
   ctrl("x", "thread.stop", true),
@@ -268,15 +238,6 @@ it("steers and edits the side chat's own queue from its pane, not the main chat'
   expect(queued).toEqual(["side steer", "side edit", "side steer"]);
 });
 
-function PortalledPopup(props: { label: string; composerLayer?: boolean }) {
-  return createPortal(
-    <div {...(props.composerLayer ? composerFloatingLayerProps : undefined)}>
-      <input aria-label={props.label} />
-    </div>,
-    document.body,
-  );
-}
-
 const ctrlAlt = (key: string, command: KeybindingCommand) => ({
   command,
   shortcut: { key, metaKey: false, ctrlKey: true, shiftKey: false, altKey: true, modKey: false },
@@ -365,4 +326,3 @@ it("lends app commands its context only outside a side chat pane", async () => {
   await userEvent.keyboard("{Control>}{Alt>}N{/Alt}{/Control}");
   expect(ran).toEqual(["new"]);
 });
-

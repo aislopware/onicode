@@ -456,7 +456,6 @@ describe("applyAntigravityAcpModelSelection", () => {
         expect(selections).toEqual([]);
       }),
   );
-
 });
 
 const imageAttachment = {

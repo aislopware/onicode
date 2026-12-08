@@ -1,4 +1,23 @@
-import { EnvironmentAuthorizationError, EnvironmentId, EventId, MessageId, NodeId, ORCHESTRATION_V2_WS_METHODS, OrchestrationV2ProjectedTurnItem, ProviderDriverKind, ProviderInstanceId, RuntimeRequestId, RunId, ThreadId, TurnItemId, type OrchestrationV2Subagent, type OrchestrationV2ThreadDetailSnapshot, type OrchestrationV2ThreadProjection, type OrchestrationV2ThreadStreamItem, type OrchestrationV2TurnItem } from "@onicode/contracts";
+import {
+  EnvironmentAuthorizationError,
+  EnvironmentId,
+  EventId,
+  MessageId,
+  NodeId,
+  ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2ProjectedTurnItem,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  RuntimeRequestId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadDetailSnapshot,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadStreamItem,
+  type OrchestrationV2TurnItem,
+} from "@onicode/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -28,7 +47,10 @@ import { recordServerClock, toServerClock } from "../clock.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as Persistence from "../platform/persistence.ts";
-import { ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION, StoredOrchestrationThreadSnapshot } from "../platform/orchestrationCache.ts";
+import {
+  ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
+  StoredOrchestrationThreadSnapshot,
+} from "../platform/orchestrationCache.ts";
 import * as RpcSession from "../rpc/session.ts";
 import { v2Now, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
 import { onThreadRequestsResolved, type ThreadRequestsResolved } from "./threadRequests.ts";
@@ -418,7 +440,6 @@ const deleted = (sequence = 3): OrchestrationV2ThreadStreamItem => {
 };
 
 describe("EnvironmentThreads", () => {
-
   it.effect.each([
     ["disk", false],
     ["retained", false],
@@ -1170,39 +1191,6 @@ describe("EnvironmentThreads", () => {
         expect(saved).toMatchObject({ historyCursor: "older", hasMoreHistory: true });
       }),
     );
-
-    const expandedHarness = Effect.fn("expandedHarness")(function* (
-      scope: Scope.Closeable,
-      options?: Pick<NonNullable<Parameters<typeof makeHarness>[0]>, "getTurnItem">,
-    ) {
-      const harness = yield* makeHarness({
-        cached,
-        cachedHistory,
-        historyHttpClient: HttpClient.make((request) =>
-          Effect.succeed(
-            HttpClientResponse.fromWeb(
-              request,
-              Response.json({
-                snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
-                items: [localRow(command("even-older-command", "completed", 0, 0), 0)],
-                nextCursor: null,
-                hasMoreHistory: false,
-              }),
-            ),
-          ),
-        ),
-        ...serverItems({ "cached-command": command("cached-command", "completed", 0) }),
-        ...options,
-      }).pipe(Scope.provide(scope));
-      return harness;
-    });
-    const expand = (harness: Effect.Success<ReturnType<typeof expandedHarness>>) =>
-      Effect.gen(function* () {
-        expect(yield* harness.loadEarlier()).toEqual({ _tag: "loaded" });
-        expect((yield* SubscriptionRef.get(harness.threadState)).history.expanded).toBe(true);
-      });
-    const lastSaved = (harness: Effect.Success<ReturnType<typeof expandedHarness>>) =>
-      Ref.get(harness.savedThreads).pipe(Effect.map((saved) => saved.at(-1)));
 
     // The event is newer than any reply, so the saved copy follows it however the lookup ends.
 

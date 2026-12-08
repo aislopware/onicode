@@ -229,4 +229,3 @@ it("keeps the lines drawn after a hunk that changes the line count for Ask agent
     ].join("\n"),
   );
 });
-

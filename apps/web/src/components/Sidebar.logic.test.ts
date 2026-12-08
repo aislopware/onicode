@@ -3,14 +3,34 @@ import { threadKey } from "@onicode/client-runtime/state/entities";
 import { isThreadWorking as isSidebarThreadWorking } from "@onicode/client-runtime/state/thread-inbox";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
-import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import {
   hasUnseenCompletion,
   resolveThreadListStatus,
   shouldRecedeThreadListRow,
 } from "@onicode/client-runtime/state/thread-status";
-import { shouldCreateNewThreadInCurrentProject, resolveScopedNewThreadProjectRef, deleteSelectedThreadEntries, getFallbackThreadIdAfterDelete, pinOrderKeyBetween, resolveSidebarSweepKeys, resolveThreadStatusPill, sortInboxThreadsByReturn, resolveSidebarDropTarget, planSidebarThreadDrop, resolveSidebarReorderableThreadKeys, sortPinnedThreadsForSidebar, shouldNavigateAfterThreadPark, type SidebarListItem, type SidebarListMarker, type SidebarSection, resolveSidebarDropVerb, groupSidebarThreadsByProject, sliceSidebarFolderThreads, withoutRemovedCheckout } from "./Sidebar.logic";
+import {
+  shouldCreateNewThreadInCurrentProject,
+  resolveScopedNewThreadProjectRef,
+  deleteSelectedThreadEntries,
+  getFallbackThreadIdAfterDelete,
+  pinOrderKeyBetween,
+  resolveSidebarSweepKeys,
+  resolveThreadStatusPill,
+  sortInboxThreadsByReturn,
+  resolveSidebarDropTarget,
+  planSidebarThreadDrop,
+  resolveSidebarReorderableThreadKeys,
+  sortPinnedThreadsForSidebar,
+  shouldNavigateAfterThreadPark,
+  type SidebarListItem,
+  type SidebarListMarker,
+  type SidebarSection,
+  resolveSidebarDropVerb,
+  groupSidebarThreadsByProject,
+  sliceSidebarFolderThreads,
+  withoutRemovedCheckout,
+} from "./Sidebar.logic";
 import { scopeThreadRef, scopedThreadKey } from "@onicode/client-runtime/environment";
 import {
   activeThreadSortKey,
@@ -19,12 +39,7 @@ import {
 } from "@onicode/client-runtime/state/thread-sort";
 import { EnvironmentId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@onicode/contracts";
 
-import {
-  DEFAULT_INTERACTION_MODE,
-  DEFAULT_RUNTIME_MODE,
-  type Project,
-  type Thread,
-} from "../types";
+import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE, type Thread } from "../types";
 import { makeThreadFixture, type ThreadFixtureOverrides } from "../test-fixtures";
 import { resolveSidebarRouteReveal } from "./sidebar/routeReveal";
 
@@ -33,8 +48,6 @@ const localEnvironmentId = EnvironmentId.make("environment-local");
 describe("deleteSelectedThreadEntries", () => {
   const entries = [{ threadKey: "one" }, { threadKey: "two" }, { threadKey: "three" }] as const;
   const success = AsyncResult.success(undefined);
-  const failure = AsyncResult.failure(Cause.fail(new Error("Delete failed")));
-  const interrupted = AsyncResult.failure(Cause.interrupt());
 
   it("waits for each delete and excludes only earlier successes from worktree checks", async () => {
     let resolveDelete!: (result: typeof success) => void;
@@ -64,7 +77,6 @@ describe("deleteSelectedThreadEntries", () => {
       firstFailure: null,
     });
   });
-
 });
 
 function makeLatestRun(overrides?: {
@@ -272,28 +284,7 @@ describe("resolveThreadStatusPill", () => {
     expect(resolveThreadListStatus(blocked)).toBe("waiting");
     expect(resolveThreadStatusPill({ thread: blocked })).toMatchObject({ label: "Waiting" });
   });
-
 });
-
-function makeProject(overrides: Partial<Project> = {}): Project {
-  const { defaultModelSelection, ...rest } = overrides;
-  return {
-    id: ProjectId.make("project-1"),
-    environmentId: localEnvironmentId,
-    title: "Project",
-    workspaceRoot: "/tmp/project",
-    repositoryIdentity: null,
-    defaultModelSelection: {
-      instanceId: ProviderInstanceId.make("codex"),
-      model: "gpt-5.4",
-      ...defaultModelSelection,
-    },
-    createdAt: "2026-03-09T10:00:00.000Z",
-    updatedAt: "2026-03-09T10:00:00.000Z",
-    scripts: [],
-    ...rest,
-  };
-}
 
 function makeThread(overrides: ThreadFixtureOverrides = {}): Thread {
   return makeThreadFixture({
@@ -444,7 +435,6 @@ describe("pinOrderKeyBetween", () => {
       else high = key;
     }
   });
-
 });
 
 describe("sortPinnedThreadsForSidebar", () => {
@@ -469,7 +459,6 @@ describe("sortPinnedThreadsForSidebar", () => {
       "keyless-old",
     ]);
   });
-
 });
 
 describe("resolveSidebarSweepKeys", () => {
@@ -646,7 +635,6 @@ describe("Working shelf (beta)", () => {
       ]);
       expect(sorted.map((entry) => entry.id)).toEqual(["old-finished-now", "reopened", "new"]);
     });
-
   });
 
   describe("dragging", () => {
@@ -713,14 +701,6 @@ describe("Working shelf (beta)", () => {
       });
       const keyOf = (entry: ReturnType<typeof thread>) =>
         scopedThreadKey(scopeThreadRef(entry.environmentId, entry.id));
-      const online = thread("online");
-      const offline = thread("offline", offlineEnvironmentId);
-      const membership = (connectedEnvironmentIds = [onlineEnvironmentId]) =>
-        resolveSidebarReorderableThreadKeys({
-          threads: [online, offline],
-          serverConfigs,
-          connectedEnvironmentIds,
-        });
       const planDrop = (input: {
         section: "active" | "pinned";
         rows: ReturnType<typeof thread>[];
@@ -789,7 +769,6 @@ describe("Working shelf (beta)", () => {
         expect(result.assignments.map(({ id }) => id)).toEqual([keyOf(moved)]);
         expect(result.actualOrder).toEqual(result.targetOrder);
       });
-
     });
 
     it("only changes lifecycle when the inbox is time-ordered", () => {
@@ -849,7 +828,6 @@ describe("resolveSidebarRouteReveal", () => {
       }),
     ).toEqual({ pendingKey: hiddenKey, widensScope: true });
   });
-
 });
 
 describe("groupSidebarThreadsByProject", () => {
@@ -979,11 +957,6 @@ describe("resolveScopedNewThreadProjectRef", () => {
   const local = { environmentId: "env-local", projectId: "api" };
   const remote = { environmentId: "env-remote", projectId: "api-remote" };
   const api = { environmentId: "env-local", id: "api", memberProjectRefs: [local, remote] };
-  const web = {
-    environmentId: "env-local",
-    id: "web",
-    memberProjectRefs: [{ environmentId: "env-local", projectId: "web" }],
-  };
   const viewedWeb = { environmentId: "env-local", projectId: "web" };
 
   it("starts in the one scoped project even while another project's thread is open", () => {
@@ -1012,6 +985,4 @@ describe("resolveScopedNewThreadProjectRef", () => {
       }),
     ).toBe(remote);
   });
-
 });
-

@@ -41,7 +41,6 @@ async function prepared(bytes: ArrayBuffer) {
 
 // regression: the budgets sized for a main-thread renderer cut ordinary documents short.
 describe("Word preview limits", () => {
-
   it("keeps the list and style definitions of a long document", async () => {
     const levels = Array.from(
       { length: 9 },
@@ -141,7 +140,6 @@ describe("Word preview limits", () => {
     );
     expect(result.part("word/document.xml")).toContain("Body text");
   });
-
 });
 
 describe("Word relationship targets", () => {
@@ -279,7 +277,6 @@ describe("Workbook relationship targets", () => {
       expect(result.part(sheetPath)).toContain("42");
     },
   );
-
 });
 
 describe("Case-insensitive XML size limits", () => {

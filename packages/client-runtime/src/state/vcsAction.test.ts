@@ -32,7 +32,17 @@ import * as Persistence from "../platform/persistence.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { runAtomCommand, type AtomCommandResult } from "./runtime.ts";
-import { applyVcsActionProgressEvent, beginVcsActionState, consumeVcsActionProgress, createVcsActionManager, createVcsActionTransportId, EMPTY_VCS_ACTION_STATE, VcsActionMissingTerminalEventError, VcsActionRemoteFailureError, vcsActionLabelText } from "./vcsAction.ts";
+import {
+  applyVcsActionProgressEvent,
+  beginVcsActionState,
+  consumeVcsActionProgress,
+  createVcsActionManager,
+  createVcsActionTransportId,
+  EMPTY_VCS_ACTION_STATE,
+  VcsActionMissingTerminalEventError,
+  VcsActionRemoteFailureError,
+  vcsActionLabelText,
+} from "./vcsAction.ts";
 import { vcsRefsCacheStateAtom } from "./vcsRefInvalidation.ts";
 
 const actionId = "action-123";

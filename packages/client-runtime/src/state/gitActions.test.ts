@@ -1,8 +1,4 @@
-import {
-  type GitRunStackedActionResult,
-  SourceControlProviderKind,
-  type VcsStatusResult,
-} from "@onicode/contracts";
+import { type GitRunStackedActionResult, type VcsStatusResult } from "@onicode/contracts";
 import { mFallback, type M } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -25,25 +21,7 @@ function status(overrides: Partial<VcsStatusResult> = {}): VcsStatusResult {
   };
 }
 
-const gitLab = {
-  sourceControlProvider: {
-    kind: SourceControlProviderKind.make("gitlab"),
-    name: "GitLab",
-    baseUrl: "https://gitlab.com",
-  },
-};
-
-const openPr = {
-  number: 7,
-  title: "Feature",
-  url: "https://example.com/pr/7",
-  baseRef: "main",
-  headRef: "feature/test",
-  state: "open" as const,
-};
-
 describe("git action copy", () => {
-
   it("offers creating a PR after the feature branch has been fully pushed", () => {
     const pushed = status({ aheadCount: 0, behindCount: 0, aheadOfDefaultCount: 1 });
     expect(resolveQuickAction(pushed, false)).toMatchObject({
@@ -70,7 +48,6 @@ describe("git action copy", () => {
       action: "push",
     });
   });
-
 });
 
 describe("gitActionResultTitle", () => {

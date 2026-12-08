@@ -7,7 +7,11 @@ import {
   type ConnectionCatalogEntry,
   type ConnectionRoute,
 } from "./catalog.ts";
-import { BearerConnectionTarget, ConnectionTransientError, type SupervisorConnectionState } from "./model.ts";
+import {
+  BearerConnectionTarget,
+  ConnectionTransientError,
+  type SupervisorConnectionState,
+} from "./model.ts";
 import { environmentMcpUrl, presentConnectionState, signInMcpUrl } from "./presentation.ts";
 
 const TARGET = new BearerConnectionTarget({
@@ -125,5 +129,4 @@ describe("connection presentation", () => {
       traceId: "trace-1",
     });
   });
-
 });

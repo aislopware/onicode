@@ -27,7 +27,6 @@ describe("scoreModelPickerSearch", () => {
     expect(fuzzyScore).not.toBeNull();
     expect(exactScore!).toBeLessThan(fuzzyScore!);
   });
-
 });
 
 type CatalogModel = {
@@ -135,5 +134,4 @@ describe("rankModelPickerSearch", () => {
     expect(search("claude opus 5").slice(0, 2)).toEqual(["Claude Opus 5", "Claude Opus 5.5"]);
     expect(search("Grok 4.6")[0]).toBe("Grok 4.6");
   });
-
 });

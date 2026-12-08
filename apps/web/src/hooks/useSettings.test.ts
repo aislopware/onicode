@@ -113,7 +113,6 @@ describe("client settings hydration", () => {
     await expect(persisted).resolves.toEqual({ ...savedSettings, wordWrap: false });
     expect(persistenceMocks.getClientSettings).toHaveBeenCalledOnce();
   });
-
 });
 
 describe("persistClientSettingsPatch", () => {

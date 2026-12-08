@@ -55,15 +55,6 @@ function makeLine(
   };
 }
 
-function makeHunk(id: string): NativeReviewDiffRow {
-  return {
-    kind: "hunk",
-    id,
-    fileId: TYPESCRIPT_FILE.id,
-    text: "@@",
-  };
-}
-
 function highlight(
   rows: ReadonlyArray<NativeReviewDiffRow>,
   alreadyHighlightedRowIds?: ReadonlySet<string>,
@@ -255,7 +246,6 @@ describe("highlightNativeReviewDiffVisibleRows", () => {
     expect(result.retryableRowIds).toEqual([]);
     expect(Object.keys(result.tokensByRowId)).toHaveLength(20);
   });
-
 });
 
 // These complete sources are independent of the diff row selection below.
@@ -321,7 +311,6 @@ function completeDiffRows() {
 }
 
 describe("source context", () => {
-
   it("matches full OLD/NEW source across replacement runs and shared multiline context", async () => {
     const rows = completeDiffRows();
     const oldTokens = await authoritativeTokens(OLD_SOURCE);
@@ -342,7 +331,6 @@ describe("source context", () => {
       expect(result.tokensByRowId[row.id], row.id).toEqual(expected);
     }
   });
-
 });
 
 it("reuses full native records across viewport and theme changes and evicts old entries", async () => {

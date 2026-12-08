@@ -2147,7 +2147,6 @@ describe("EnvironmentSupervisor routes", () => {
         expect((yield* SubscriptionRef.get(supervisor.state)).generation).toBe(1);
       }).pipe(Effect.provide(TestClock.layer())),
   );
-
 });
 
 describe("EnvironmentSupervisor background fibers", () => {
@@ -2308,5 +2307,4 @@ describe("EnvironmentSupervisor background fibers", () => {
       });
     }).pipe(Effect.provide(TestClock.layer())),
   );
-
 });

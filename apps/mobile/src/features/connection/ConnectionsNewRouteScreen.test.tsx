@@ -184,18 +184,3 @@ it("splits a pasted pairing link and preserves the code during address edits", (
     act(() => root.unmount());
   }
 });
-
-function mountForm() {
-  const el = document.createElement("div");
-  const root = createRoot(el);
-  act(() => root.render(<ConnectionsNewRouteScreen route={{ params: undefined }} />));
-  const address = () => el.querySelector<HTMLInputElement>('input[aria-label="Address"]')!;
-  const submit = () => el.querySelector<HTMLButtonElement>('button[aria-label="submit"]')!;
-  const setAddress = (v: string) =>
-    act(() => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(address(), v);
-      address().dispatchEvent(new Event("input", { bubbles: true }));
-    });
-  return { address, submit, setAddress, unmount: () => act(() => root.unmount()) };
-}
-

@@ -94,7 +94,6 @@ function writeSettingsPatch(patch: typeof DesktopSettingsPatch.Type) {
 }
 
 describe("DesktopSettings", () => {
-
   it.effect(
     "persists disabling and re-enabling local execution without clearing backend settings",
     () =>

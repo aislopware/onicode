@@ -90,7 +90,6 @@ describe("workspace presentation envelope", () => {
     });
     expect(closed.routes[1]).toBe(thread);
   });
-
 });
 
 describe("workspace router projection", () => {
@@ -119,18 +118,15 @@ describe("workspace router projection", () => {
       overlays: [],
     });
   });
-
 });
 
 describe("native workspace dismissal", () => {
-
   it("ignores delayed callbacks from JS removal and replacement", () => {
     expect(nativeWorkspacePopCount(history([home, thread]), files.key)).toBe(0);
     expect(
       nativeWorkspacePopCount(history([home, { ...thread, key: "replacement" }]), thread.key),
     ).toBe(0);
   });
-
 });
 
 describe("native card pop handoff", () => {

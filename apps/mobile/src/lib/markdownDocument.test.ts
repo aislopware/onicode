@@ -6,7 +6,6 @@ import { ENRICHED_INLINE_FILE_LINK_REGEX } from "./enrichedLinkPresentation";
 import {
   inlineMarkdownImageHrefs,
   markdownForNativeRendering,
-  markdownWithFileEmbeds,
   markdownWithImageRevisions,
   parseMarkdownDocument,
   splitMarkdownFootnotes,
@@ -14,12 +13,8 @@ import {
   withoutImageRevision,
 } from "./markdownDocument";
 
-const BOM = "\uFEFF";
 const render = (markdown: string) =>
   markdownForNativeRendering(markdown, ENRICHED_INLINE_FILE_LINK_REGEX);
-const embed = (markdown: string) =>
-  markdownWithFileEmbeds(markdown, (href) => (href.endsWith(".pdf") ? "report.pdf" : null))
-    .markdown;
 
 describe("footnotes", () => {
   it("number references and list the definitions they use at the end", () => {

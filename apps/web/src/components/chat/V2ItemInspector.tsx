@@ -40,10 +40,7 @@ import { resolveExternalWebLinkHref } from "./externalLinkContextMenu";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { ShellCommandBlock } from "./ShellCommandBlock";
 import type { TurnItemSource } from "./timelineRowContext";
-import {
-  fileChangeInspectorPaths,
-  fileReadNotFoundText,
-} from "./V2ItemInspector.logic";
+import { fileChangeInspectorPaths, fileReadNotFoundText } from "./V2ItemInspector.logic";
 
 interface V2ItemInspectorProps {
   readonly projectedItem: OrchestrationV2ProjectedTurnItem;

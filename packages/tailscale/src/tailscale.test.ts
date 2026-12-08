@@ -8,7 +8,22 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 import * as HostProcess from "@onicode/shared/HostProcess";
 
-import { ensureTailscaleServe, parseTailscaleServeRootHolders, layerTailscaleFunnel, parseTailscaleFunnelState, TailscaleFunnel, parseTailscaleServeRoutesTo, parseTailnetStatus, parseTailscaleStatus, parseTailscaleWhois, probeTailscaleHttpsEndpoint, readTailnetStatus, readTailscaleStatus, TailscaleCommandExitError, TailscaleStatusParseError } from "./tailscale.ts";
+import {
+  ensureTailscaleServe,
+  parseTailscaleServeRootHolders,
+  layerTailscaleFunnel,
+  parseTailscaleFunnelState,
+  TailscaleFunnel,
+  parseTailscaleServeRoutesTo,
+  parseTailnetStatus,
+  parseTailscaleStatus,
+  parseTailscaleWhois,
+  probeTailscaleHttpsEndpoint,
+  readTailnetStatus,
+  readTailscaleStatus,
+  TailscaleCommandExitError,
+  TailscaleStatusParseError,
+} from "./tailscale.ts";
 
 const encoder = new TextEncoder();
 

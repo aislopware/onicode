@@ -2,7 +2,14 @@ import { hydratePartialDiff } from "@pierre/diffs";
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildDiffReviewComment, buildFileReviewComment, diffReviewSelectionId, formatReviewCommentFence, resolveDiffReviewAnchor, resolveDiffReviewPosition } from "./reviewCommentContext";
+import {
+  buildDiffReviewComment,
+  buildFileReviewComment,
+  diffReviewSelectionId,
+  formatReviewCommentFence,
+  resolveDiffReviewAnchor,
+  resolveDiffReviewPosition,
+} from "./reviewCommentContext";
 import { getRenderablePatch } from "./lib/diffRendering";
 
 describe("review comment context parsing", () => {

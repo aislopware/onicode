@@ -26,6 +26,4 @@ describe("resolveWizardNavigation", () => {
       error: "Instance ID is required.",
     });
   });
-
 });
-

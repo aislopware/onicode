@@ -10,7 +10,25 @@ import * as Stream from "effect/Stream";
 import type { RpcSession } from "../rpc/session.ts";
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
-import { AuthAccessReadScope, AuthAccessWriteScope, AuthEnvironmentMaintainScope, AuthOrchestrationOperateScope, AuthTerminalOperateScope, AuthOrchestrationReadScope, AuthProvidersManageScope, AuthSettingsWriteScope, AuthSourceControlWriteScope, ThreadId, EnvironmentId, ORCHESTRATION_V2_WS_METHODS, ScheduledTaskId, WS_METHODS, type AuthEnvironmentScope, type AuthSessionState, type PeerLinkSummary } from "@onicode/contracts";
+import {
+  AuthAccessReadScope,
+  AuthAccessWriteScope,
+  AuthEnvironmentMaintainScope,
+  AuthOrchestrationOperateScope,
+  AuthTerminalOperateScope,
+  AuthOrchestrationReadScope,
+  AuthProvidersManageScope,
+  AuthSettingsWriteScope,
+  AuthSourceControlWriteScope,
+  ThreadId,
+  EnvironmentId,
+  ORCHESTRATION_V2_WS_METHODS,
+  ScheduledTaskId,
+  WS_METHODS,
+  type AuthEnvironmentScope,
+  type AuthSessionState,
+  type PeerLinkSummary,
+} from "@onicode/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -249,7 +267,6 @@ describe("command permissions", () => {
     gc();
     expect(permissions.permissionAtom(env)).toBe(held);
   });
-
 });
 
 it.effect(

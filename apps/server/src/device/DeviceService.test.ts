@@ -1,7 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
   DEFAULT_SERVER_SETTINGS,
-  DeviceBootError,
   DeviceId,
   DeviceOperationError,
   LOCAL_DEVICE_HOST_ID,
@@ -40,12 +39,9 @@ import { makeDeviceHubOperations } from "./DeviceHubOperations.ts";
 import { NodeRuntimeUnavailableError } from "@onicode/shared/nodeRuntime";
 
 import * as DeviceService from "./DeviceService.ts";
-import * as SshDeviceHost from "./SshDeviceHost.ts";
 import { agentDeviceSession, releaseAgentDeviceSession } from "./AgentDeviceTarget.ts";
 
 const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
-const decodeBootError = Schema.decodeUnknownSync(Schema.fromJsonString(DeviceBootError));
-const encodeBootError = Schema.encodeSync(Schema.fromJsonString(DeviceBootError));
 
 const pngChunk = (type: string, length: number) => {
   const chunk = new Uint8Array(12 + length);
@@ -452,7 +448,6 @@ const fixture = Effect.fn("fixture")(function* (
 });
 
 describe("device setup consent", () => {
-
   it.effect("listing and provider startup do not start helpers before consent", () =>
     Effect.gen(function* () {
       const { service, starts, requests } = yield* fixture();
@@ -659,8 +654,6 @@ const layerSecretResolver = Layer.succeed(SecretResolver.SecretResolver, {
   invalidate: () => Effect.void,
 });
 
-const WINDOWS_HOST_GUIDANCE = new SshDeviceHost.SshWindowsHostError({ cause: null }).message;
-
 it.effect.each([
   { case: "drops it on a host that ends devices itself", endsDevices: true, kept: 0 },
   {
@@ -705,40 +698,8 @@ describe("device discovery after server restart", () => {
   );
 });
 
-const missingPlistMessage =
-  "[apple-utils] Failed to read CoreSimulator plist at /Users/test/Library/Developer/CoreSimulator/Devices/deleted-simulator/device.plist:";
-
 // The hub reports `error` as a util.inspect of Node's exec error.
 const simctlMessage = "[apple-utils] Failed to run `xcrun simctl list devices --json`:";
-const simctlCause =
-  "An error was encountered processing the command (domain=NSPOSIXErrorDomain, code=60): Unable to connect to CoreSimulatorService [xcrun shim fail mode]";
-const simctlError = `Error: Command failed: xcrun simctl list devices --json
-${simctlCause}
-
-    at genericNodeError (node:internal/errors:986:15)
-    at wrappedFn (node:internal/errors:540:14)
-    at ChildProcess.exithandler (node:child_process:417:12)
-    at ChildProcess._handle.onexit (node:internal/child_process:335:5) {
-  code: 1,
-  killed: false,
-  signal: null,
-  cmd: 'xcrun simctl list devices --json',
-  stdout: '',
-  stderr: '${simctlCause}\\n'
-}`;
-const avdmanager = "/Users/test/Library/Android/sdk/cmdline-tools/latest/bin/avdmanager";
-const avdmanagerError = `Error: spawn ${avdmanager} ENOENT
-    at ChildProcess._handle.onexit (node:internal/child_process:316:19)
-    at onErrorNT (node:internal/child_process:524:16) {
-  errno: -2,
-  code: 'ENOENT',
-  syscall: 'spawn ${avdmanager}',
-  path: '${avdmanager}',
-  spawnargs: [ 'list', 'avd' ],
-  cmd: '${avdmanager} list avd',
-  stdout: '',
-  stderr: ''
-}`;
 
 it.effect(
   "keeps the last simulators while simctl cannot list them, and drops them once it can",
@@ -1174,7 +1135,6 @@ describe("Android close with shutdown", () => {
       expect((yield* service.state).sessions).toEqual([]);
     }),
   );
-
 });
 
 it.effect.each([LOCAL_DEVICE_HOST_ID, "ssh-fixture"])(
@@ -1618,7 +1578,6 @@ describe("agent session release on close", () => {
       expect(closedSessions).toHaveLength(2);
     }),
   );
-
 });
 
 describe("locating a device id across hosts", () => {
@@ -2129,7 +2088,6 @@ describe("locating a device id across hosts", () => {
       }),
     ),
   );
-
 });
 
 describe("Android boot and stream readiness", () => {
@@ -2149,12 +2107,6 @@ describe("Android boot and stream readiness", () => {
       run,
       platformAvailable: () => Effect.succeed(true),
     });
-  const adbBooted: DeviceHost.DeviceHostReady["run"] = (command, args) =>
-    Effect.succeed(
-      command === "adb" && args.includes("sys.boot_completed")
-        ? { code: 0, stdout: "1\n", stderr: "" }
-        : { code: 0, stdout: "List of devices attached\nemulator-5554\tdevice\n", stderr: "" },
-    );
 
   it.effect("waits for sys.boot_completed=1 beyond the hub boot window and warms serve-emu", () =>
     Effect.gen(function* () {
@@ -2265,7 +2217,6 @@ describe("Android boot and stream readiness", () => {
       });
     }),
   );
-
 });
 
 describe("agentBinding", () => {

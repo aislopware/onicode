@@ -80,12 +80,9 @@ import {
   AddProjectToMachineDialogHost,
   openAddProjectToMachine,
 } from "./AddProjectToMachineDialog";
-import { ProjectCloneToastCoordinator } from "./ProjectCloneToastCoordinator";
-import { ToastProvider } from "./ui/toast";
 
 const environmentId = EnvironmentId.make("environment-1");
 const projectRef = scopeProjectRef(environmentId, ProjectId.make("project-1"));
-const nextProjectRef = scopeProjectRef(environmentId, ProjectId.make("project-2"));
 const PROJECT = {
   environmentId,
   id: projectRef.projectId,
@@ -94,17 +91,7 @@ const PROJECT = {
   repositoryIdentity: null,
 };
 
-function CloneDialogWithToasts() {
-  return (
-    <ToastProvider>
-      <ProjectCloneToastCoordinator />
-      <AddProjectToMachineDialogHost />
-    </ToastProvider>
-  );
-}
-
 describe("AddProjectToMachineDialog", () => {
-
   it("keeps the move waiting in the clone dialog until project setup finishes", async () => {
     project.setup(PROJECT);
     const ready = Promise.withResolvers<ProjectId>();
@@ -123,5 +110,4 @@ describe("AddProjectToMachineDialog", () => {
     await expect.element(screen.getByRole("dialog")).not.toBeInTheDocument();
     expect(onReady).toHaveBeenCalledWith(scopeProjectRef(targetEnvironmentId, projectId));
   });
-
 });

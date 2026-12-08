@@ -1,14 +1,6 @@
-import { type WorkspaceScannedFolder } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { appendTrackedFolders } from "./projectTrackedFolders.ts";
-
-const scanned = (name: string, path = `/work/${name}`): WorkspaceScannedFolder => ({
-  path,
-  name,
-  isGitRepository: true,
-  source: "child",
-});
 
 describe("appendTrackedFolders", () => {
   it("keeps tracked folders a scan did not return and skips ones already tracked", () => {
@@ -29,5 +21,4 @@ describe("appendTrackedFolders", () => {
       { path: "/work/web", name: "web" },
     ]);
   });
-
 });

@@ -1,6 +1,11 @@
 import { expect, it } from "@effect/vitest";
 
-import { changeRequestsClosedBy, configuredRemoteUrlMayWin, preferredRemoteUrl, sourceControlDefinitions } from "./sourceControlDefinitions.ts";
+import {
+  changeRequestsClosedBy,
+  configuredRemoteUrlMayWin,
+  preferredRemoteUrl,
+  sourceControlDefinitions,
+} from "./sourceControlDefinitions.ts";
 
 it.each([
   ["https://github.com/Acme/Web/issues/42", "github", "github.com", "acme/web", "42"],

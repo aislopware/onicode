@@ -32,5 +32,4 @@ describe("buildCollapsedProposedPlanPreviewMarkdown", () => {
       ["- Step", "  ```ts", "  const a = 1;", "  ```", "", "..."].join("\n"),
     );
   });
-
 });

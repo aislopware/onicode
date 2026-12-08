@@ -107,23 +107,12 @@ vi.mock(import("./ui/toast"), async (original) => {
 import { useClosedViewStore } from "../closedViewStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { serverEnvironment } from "../state/server";
-import { ISSUES_PANEL_REF, PULL_REQUESTS_PANEL_REF, useRightPanelStore, WORKFLOWS_PANEL_REF } from "../rightPanelStore";
+import { ISSUES_PANEL_REF, PULL_REQUESTS_PANEL_REF, useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { writePullRequestListPreferences } from "./pullRequest/pullRequestListPreferences";
 import { ReopenClosedViewShortcut } from "./ReopenClosedViewShortcut";
 
 const ref = { environmentId: "remote", threadId: "thread-1" } as ScopedThreadRef;
-const workflowTab = {
-  kind: "panel-tab",
-  threadRef: WORKFLOWS_PANEL_REF,
-  surface: {
-    kind: "workflow-run",
-    id: "workflow-run:remote:run-1",
-    environmentId: "remote",
-    runId: "run-1",
-    title: "Quarterly report",
-  },
-} as const;
 const snapshot = {
   threadId: ref.threadId,
   tabId: "closed-tab",
@@ -151,7 +140,6 @@ function setWorkflowRuns(result: readonly string[] | "pending" | "failed") {
           }),
   );
 }
-let menuAction: ((action: string) => void) | undefined;
 
 function setup() {
   vi.clearAllMocks();
@@ -178,12 +166,7 @@ async function renderShortcut(route = "/") {
   stack.use(vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64"));
   window.desktopBridge = {
     preview: { setForwardedShortcuts: state.setShortcuts },
-    onMenuAction: (listener: (action: string) => void) => {
-      menuAction = listener;
-      return () => {
-        menuAction = undefined;
-      };
-    },
+    onMenuAction: () => () => {},
   } as unknown as NonNullable<typeof window.desktopBridge>;
   stack.defer(() => {
     delete window.desktopBridge;
@@ -215,7 +198,6 @@ function press(target: Element = document.body) {
 }
 
 describe("root reopen shortcut", () => {
-
   it("serializes deliberate presses while a browser restore waits for RPC", async () => {
     setup();
     useClosedViewStore
@@ -368,5 +350,4 @@ describe("root reopen shortcut", () => {
       expect(forwards("rightPanel.new")).toBe(true);
     },
   );
-
 });

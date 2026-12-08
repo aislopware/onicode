@@ -295,7 +295,6 @@ describe("McpProviderSessions approval requests", () => {
       assert.isFalse(yield* sessions.areApprovalRequestsShown(ProviderInstanceId.make("other")));
     }).pipe(Effect.provide(McpProviderSessions.layer)),
   );
-
 });
 
 describe("McpProviderSessions run_code results and live mode", () => {

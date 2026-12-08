@@ -1,6 +1,13 @@
 import "~/index.css";
 import * as DateTime from "effect/DateTime";
-import { EnvironmentId, NodeId, ProviderDriverKind, ProviderInstanceId, RunId, ThreadId, type OrchestrationV2ThreadFamily, type ServerProvider } from "@onicode/contracts";
+import {
+  EnvironmentId,
+  NodeId,
+  RunId,
+  ThreadId,
+  type OrchestrationV2ThreadFamily,
+  type ServerProvider,
+} from "@onicode/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
@@ -369,61 +376,3 @@ it.each([
   await mergeBack.click({ force: true });
   expect(screen.router?.state.location.pathname).toBe("/environment/fork");
 });
-
-function makeSwitchedProviders() {
-  const claudeId = ProviderInstanceId.make("claude_pool");
-  const gemini1Id = ProviderInstanceId.make("antigravity");
-  const gemini2Id = ProviderInstanceId.make("antigravity_2");
-  const providers: ReadonlyArray<ServerProvider> = [
-    {
-      instanceId: claudeId,
-      driver: ProviderDriverKind.make("claudeAgent"),
-      displayName: "Claude",
-      enabled: true,
-      installed: true,
-      version: "1.0.0",
-      status: "ready",
-      auth: { status: "authenticated" },
-      checkedAt: "2026-01-01T00:00:00.000Z",
-      models: [
-        { slug: "claude-opus-5-5", name: "Claude Opus 5.5", isCustom: false, capabilities: null },
-      ],
-      slashCommands: [],
-      skills: [],
-    },
-    {
-      instanceId: gemini1Id,
-      driver: ProviderDriverKind.make("antigravity"),
-      displayName: "Gemini 1",
-      enabled: true,
-      installed: true,
-      version: "1.0.0",
-      status: "ready",
-      auth: { status: "authenticated" },
-      checkedAt: "2026-01-01T00:00:00.000Z",
-      models: [
-        { slug: "gemini-4-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: null },
-      ],
-      slashCommands: [],
-      skills: [],
-    },
-    {
-      instanceId: gemini2Id,
-      driver: ProviderDriverKind.make("antigravity"),
-      displayName: "Gemini 2",
-      enabled: true,
-      installed: true,
-      version: "1.0.0",
-      status: "ready",
-      auth: { status: "authenticated" },
-      checkedAt: "2026-01-01T00:00:00.000Z",
-      models: [
-        { slug: "gemini-4-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: null },
-      ],
-      slashCommands: [],
-      skills: [],
-    },
-  ];
-  return { claudeId, gemini2Id, providers };
-}
-

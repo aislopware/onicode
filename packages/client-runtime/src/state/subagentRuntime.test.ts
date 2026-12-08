@@ -201,7 +201,6 @@ describe("deriveWorkflowGroups over a dynamic workflow", () => {
     expect(group?.phases.flatMap((phase) => phase.members)).toHaveLength(4);
     expect(group?.unphasedMembers).toEqual([]);
   });
-
 });
 
 describe("resolveWorkflowOpening", () => {

@@ -1,7 +1,18 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { DesktopUpdateState } from "@onicode/contracts";
 
-import { getDesktopUpdateButtonTooltip, getDesktopUpdateInstallConfirmationMessage, getDesktopUpdatePromptVersion, getDesktopUpdateActionError, getDesktopUpdateAwayInstallVersion, getDesktopUpdatePromptSnoozeMs, getRequiredDesktopUpdateView, installDesktopUpdate, isThreadBusyForRestart, resolveDesktopUpdateButtonAction } from "./desktopUpdate.logic";
+import {
+  getDesktopUpdateButtonTooltip,
+  getDesktopUpdateInstallConfirmationMessage,
+  getDesktopUpdatePromptVersion,
+  getDesktopUpdateActionError,
+  getDesktopUpdateAwayInstallVersion,
+  getDesktopUpdatePromptSnoozeMs,
+  getRequiredDesktopUpdateView,
+  installDesktopUpdate,
+  isThreadBusyForRestart,
+  resolveDesktopUpdateButtonAction,
+} from "./desktopUpdate.logic";
 
 const baseState: DesktopUpdateState = {
   enabled: true,
@@ -123,7 +134,6 @@ describe("desktop update button state", () => {
     };
     expect(resolveDesktopUpdateButtonAction(state)).toBe("download");
   });
-
 });
 
 describe("desktop update restart prompt", () => {

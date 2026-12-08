@@ -4,7 +4,18 @@ import { nextTerminalId } from "@onicode/shared/terminalLabels";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { useClosedViewStore } from "./closedViewStore";
-import { hostRightPanel, migratePersistedRightPanelState, pullRequestSurface, pullRequestSurfaceId, withPullRequestUrlHost, selectActiveRightPanel, selectActiveRightPanelSurface, selectThreadRightPanelState, terminalIdsClaimedByPanel, useRightPanelStore } from "./rightPanelStore";
+import {
+  hostRightPanel,
+  migratePersistedRightPanelState,
+  pullRequestSurface,
+  pullRequestSurfaceId,
+  withPullRequestUrlHost,
+  selectActiveRightPanel,
+  selectActiveRightPanelSurface,
+  selectThreadRightPanelState,
+  terminalIdsClaimedByPanel,
+  useRightPanelStore,
+} from "./rightPanelStore";
 
 const refA = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-A"));
 const refB = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-B"));

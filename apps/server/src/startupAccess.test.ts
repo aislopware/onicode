@@ -228,7 +228,6 @@ describe("closeNonPrivateNetworkConnections", () => {
       expect(Logger.formatLogFmt.log(warnings[0]!)).toMatch(/outside the tailnet/);
     }),
   );
-
 });
 
 describe("headlessServeOutput", () => {

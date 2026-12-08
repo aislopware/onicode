@@ -18,7 +18,6 @@ describe("resolveFileLinkPath", () => {
     expect(resolveFileLinkPath(cwd, path)).toBe(expected);
     expect(fileRoutePathSegments(expected).join("/")).toBe(expected);
   });
-
 });
 
 describe("resolveMarkdownFileLinkPath", () => {
@@ -54,7 +53,6 @@ describe("resolveWorkspaceRelativeFilePath", () => {
 });
 
 describe("needsWorkspaceFileContents", () => {
-
   it("leaves media, ZIPs and EPUBs to their viewers, which download their bytes", () => {
     for (const relativePath of [
       "dist/build.zip",

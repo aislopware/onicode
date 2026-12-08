@@ -49,7 +49,6 @@ describe("selectGitHubBaseRepository", () => {
       { owner: "acme", name: "web" },
     );
   });
-
 });
 
 describe("parseGitHubRepositorySelector", () => {
@@ -81,11 +80,9 @@ describe("gitHubApiHostForRemote", () => {
     );
     assert.strictEqual(gitHubApiHostForRemote("git@gitlab.com:a/b.git"), null);
   });
-
 });
 
 describe("github.com-<name> SSH aliases", () => {
-
   it("never maps a hostile or real DNS host onto github.com", () => {
     for (const [url, host] of [
       ["git@github.com-evil.example:acme/web.git", "github.com-evil.example"],
@@ -114,7 +111,6 @@ describe("github.com-<name> SSH aliases", () => {
       );
     }
   });
-
 });
 
 describe("parseGitHubRepositorySelector", () => {

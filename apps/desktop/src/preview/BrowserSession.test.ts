@@ -784,5 +784,4 @@ describe("BrowserSession", () => {
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
-
 });

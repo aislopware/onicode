@@ -1,4 +1,12 @@
-import { EnvironmentId, ProjectId, ProviderInstanceId, ScheduledTaskId, type ModelSelection, type ScheduledTask, ThreadId } from "@onicode/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  ScheduledTaskId,
+  type ModelSelection,
+  type ScheduledTask,
+  ThreadId,
+} from "@onicode/contracts";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type {
@@ -8,7 +16,16 @@ import type {
 import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope";
 import { setActiveLocale } from "../../i18n/messages";
 
-import { hasDraftChanges, modelSelectionKey, editorLeaveDecision, matchesScheduledTaskScope, scheduleFromDraft, scheduleLabel, rebaseDraft, taskToDraft } from "./scheduledTasksSettings.logic";
+import {
+  hasDraftChanges,
+  modelSelectionKey,
+  editorLeaveDecision,
+  matchesScheduledTaskScope,
+  scheduleFromDraft,
+  scheduleLabel,
+  rebaseDraft,
+  taskToDraft,
+} from "./scheduledTasksSettings.logic";
 
 const laptopId = EnvironmentId.make("laptop");
 const serverId = EnvironmentId.make("server");
@@ -89,7 +106,6 @@ describe("scheduled task settings scope", () => {
         .map((task) => task.id),
     ).toEqual(expected);
   });
-
 });
 
 const legacyTask: ScheduledTask = {
@@ -222,7 +238,6 @@ describe("a scheduled task save refused by another client's change", () => {
 });
 
 describe("fixed-time scheduled tasks", () => {
-
   it("keeps a fixed run time and rejects a cleared one", () => {
     const draft = taskToDraft({
       ...legacyTask,
@@ -427,4 +442,3 @@ it("names weekdays in the formatting locale, not the catalog language, by defaul
     scheduleLabel({ type: "fixed_time", timeOfDay: "09:00", weekdays: [1, 3] }, "24-hour"),
   ).toBe(`${germanWeekday(1)}, ${germanWeekday(3)} at ${clock(false, 9, 0)}`);
 });
-

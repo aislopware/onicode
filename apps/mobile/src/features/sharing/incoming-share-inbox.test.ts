@@ -157,5 +157,4 @@ describe("IncomingShareInbox", () => {
       { ...draft("share-stable"), destination },
     ]);
   });
-
 });

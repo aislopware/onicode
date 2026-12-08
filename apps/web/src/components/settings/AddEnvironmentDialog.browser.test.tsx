@@ -134,5 +134,4 @@ describe("AddEnvironmentDialog", () => {
 
     await expectDefaultModeAfterReopen();
   });
-
 });

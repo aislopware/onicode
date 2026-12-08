@@ -1,12 +1,14 @@
 import { openRtf, openNotebook, openDocument } from "./extendedDocumentPreview";
 import { openEpub } from "./epubPreview";
 import type { ScopedThreadRef } from "@onicode/contracts";
-import { ProjectReadFileError } from "@onicode/contracts";
-import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import { remapFileCommentAnnotations } from "./fileCommentAnnotations";
-import { resolveFilePreviewPath, shouldShowFileExplorer, workspaceAssetResource } from "./filePreviewMode";
+import {
+  resolveFilePreviewPath,
+  shouldShowFileExplorer,
+  workspaceAssetResource,
+} from "./filePreviewMode";
 
 // Mirrors boundedArchive outside OpenDocument: `.xml` and `.rels` arrive decoded, the rest as bytes.
 class TestArchive extends Map<string, string | Uint8Array> {
@@ -25,8 +27,6 @@ class TestArchive extends Map<string, string | Uint8Array> {
     return this;
   }
 }
-
-const decodeReadError = Schema.decodeSync(ProjectReadFileError);
 
 describe("file comment annotations", () => {
   it("keeps an annotation range attached when Pierre remaps its anchor line", () => {
@@ -64,7 +64,6 @@ describe("file comment annotations", () => {
       },
     ]);
   });
-
 });
 
 describe("resolveFilePreviewPath", () => {
@@ -468,9 +467,6 @@ describe("document preview contents", () => {
     ]);
   });
 
-  const approved = "<text:p>Approved <text:span>now</text:span></text:p>";
-  const approvedRow = `<tr>${"<td><p>Approved <span>now</span></p></td>".repeat(2)}</tr>`;
-
   const inCell = (markup: string) =>
     `<table:table><table:table-row><table:table-cell>${markup}</table:table-cell></table:table-row></table:table>`;
   it.each([
@@ -676,5 +672,4 @@ describe("document preview contents", () => {
     expect(page.html.match(/<title>[^<]*<\/title>/g)).toEqual(["<title>Quarterly sales</title>"]);
     expect(page.html).not.toContain("Layout team");
   });
-
 });

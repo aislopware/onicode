@@ -12,7 +12,6 @@ function deferred<T>() {
 }
 
 describe("terminal paste session", () => {
-
   it("drops the rest of a split write after a restart and aborts it", async () => {
     const session = createTerminalPasteSession();
     session.reset(true);
@@ -93,5 +92,4 @@ describe("terminal paste session", () => {
       ]);
     },
   );
-
 });

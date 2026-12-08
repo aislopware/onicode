@@ -529,7 +529,6 @@ it.each([
 );
 
 describe("Markdown markers around styled text", () => {
-
   it.each([
     {
       name: "deleting the opening markers removes bold",
@@ -671,7 +670,6 @@ describe("Markdown markers around styled text", () => {
     await vi.waitFor(() => expect(editor.state.doc.textContent).toBe("start **bold words** end"));
     await cdp().send("Input.dispatchMouseEvent", { type: "mouseReleased", clickCount: 1, ...at });
   });
-
 });
 
 const file = {
@@ -810,34 +808,6 @@ describe("composer context undo lifetime", () => {
       expect(composer.draft()).toEqual({ value: "", files: [] });
     },
   );
-
-  function QuestionComposer({
-    answering,
-    skills = [],
-    initialDraft = "",
-  }: {
-    answering: boolean;
-    skills?: ReadonlyArray<ServerProviderSkill>;
-    initialDraft?: string;
-  }) {
-    const [draft, setDraft] = useState(initialDraft);
-    const [answer, setAnswer] = useState("");
-    return createElement(ComposerPromptEditor, {
-      draftKey: "a",
-      answeringQuestion: answering,
-      editorRef: createRef<ComposerPromptEditorHandle>(),
-      richTextEnabled: true,
-      value: answering ? answer : draft,
-      cursor: answering ? answer.length : draft.length,
-      contextRecords: new Map(),
-      skills,
-      disabled: false,
-      placeholder: "",
-      onChange: (value) => (answering ? setAnswer(value) : setDraft(value)),
-      onPaste: () => {},
-    });
-  }
-
 });
 
 describe("an Arabic line", () => {
@@ -887,4 +857,3 @@ it.each([true, false])(
     await vi.waitFor(() => expect(editor.getText()).toBe("DrXaft"));
   },
 );
-

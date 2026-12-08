@@ -1,11 +1,5 @@
 import { scopedProjectKey } from "@onicode/client-runtime/environment";
-import {
-  EnvironmentId,
-  ProjectId,
-  SourceControlProviderKind,
-  ThreadId,
-  type PullRequestRef,
-} from "@onicode/contracts";
+import { EnvironmentId, ProjectId, ThreadId, type PullRequestRef } from "@onicode/contracts";
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -18,12 +12,7 @@ import {
   readPendingWorkspaceDefault,
 } from "~/lib/draftWorkspaceDefaults";
 import { ToastProvider } from "../ui/toast";
-import type { EnvironmentPullRequestEntry } from "./pullRequestList.logic";
-import {
-  usePullRequestActionRunner,
-  usePullRequestCloseBatch,
-  usePullRequestHandoffs,
-} from "./usePullRequestActions";
+import { usePullRequestActionRunner, usePullRequestHandoffs } from "./usePullRequestActions";
 
 const state = vi.hoisted(() => ({
   runAction: vi.fn(),
@@ -328,39 +317,3 @@ it("moves the draft the user typed into during a checkout onto the checkout", as
   });
   expect(readPendingWorkspaceDefault(opened)).toBeNull();
 });
-
-function batchPullRequestEntry(number: number): EnvironmentPullRequestEntry {
-  return {
-    environmentId: EnvironmentId.make("environment"),
-    provider: SourceControlProviderKind.make("github"),
-    host: "github.com",
-    projectId: ProjectId.make("project"),
-    projectTitle: "repo",
-    repository: "owner/repo",
-    number,
-    title: `Pull request ${number}`,
-    url: `https://github.com/owner/repo/pull/${number}`,
-    author: { login: "octocat", name: null, avatarUrl: null },
-    headBranch: `pr-${number}`,
-    baseBranch: "main",
-    state: "open",
-    isDraft: false,
-    mergeability: "mergeable",
-    additions: 1,
-    deletions: 0,
-    createdAt: "2026-07-01T00:00:00Z",
-    updatedAt: "2026-07-02T00:00:00Z",
-    viewerReviewRequested: false,
-    labels: [],
-  };
-}
-
-function BatchCloseButton({ entries }: { entries: readonly EnvironmentPullRequestEntry[] }) {
-  const { close } = usePullRequestCloseBatch(() => {});
-  return (
-    <button type="button" onClick={() => void close(entries)}>
-      Close batch
-    </button>
-  );
-}
-

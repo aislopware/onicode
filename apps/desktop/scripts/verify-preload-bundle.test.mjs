@@ -14,7 +14,6 @@ const validPreload = `
 `;
 
 describe("desktop preload bundle verifier", () => {
-
   it("rejects a required API whose exposed value is not callable", () => {
     assert.throws(
       () =>
@@ -42,5 +41,4 @@ describe("desktop preload bundle verifier", () => {
       /unsupported sandbox imports: node:fs/,
     );
   });
-
 });

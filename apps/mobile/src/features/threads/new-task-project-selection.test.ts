@@ -3,7 +3,15 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentProject } from "@onicode/client-runtime/state/shell";
 import { type HomeProjectScope } from "../home/homeThreadList";
-import { getProjectScopeSelectionTarget, isSameRepository, newTaskDestination, newTaskListEnvironmentId, resolveDraftProjectSelection, resolveEnvironmentProjectMatch, resolveNewTaskScratchOption } from "./new-task-project-selection";
+import {
+  getProjectScopeSelectionTarget,
+  isSameRepository,
+  newTaskDestination,
+  newTaskListEnvironmentId,
+  resolveDraftProjectSelection,
+  resolveEnvironmentProjectMatch,
+  resolveNewTaskScratchOption,
+} from "./new-task-project-selection";
 
 function makeProject(
   id: string,
@@ -54,7 +62,6 @@ function makeScope(projects: ReadonlyArray<EnvironmentProject>): HomeProjectScop
 }
 
 describe("getProjectScopeSelectionTarget", () => {
-
   it("prefers a connected copy of a project that spans environments", () => {
     const mac = makeProject("onicode", "mac");
     const server = makeProject("onicode", "server");
@@ -72,7 +79,6 @@ describe("getProjectScopeSelectionTarget", () => {
     expect(target([], "server")).toBe(server);
     expect(target([])).toBe(mac);
   });
-
 });
 
 describe("newTaskListEnvironmentId", () => {
@@ -128,7 +134,6 @@ describe("resolveEnvironmentProjectMatch", () => {
     expect(resolveEnvironmentProjectMatch(target, localTools)).toBe(remoteTools);
     expect(resolveEnvironmentProjectMatch(target, localDocs)).toBe(remoteRoot);
   });
-
 });
 
 describe("resolveDraftProjectSelection", () => {
@@ -253,7 +258,6 @@ describe("newTaskDestination", () => {
 describe("resolveNewTaskScratchOption", () => {
   const environmentId = EnvironmentId.make("environment");
   const otherId = EnvironmentId.make("other");
-  const configs = new Map([[environmentId, { scratchWorkspaceRoot: "/scratch" }]]);
 
   it("keeps the selected environment when every offering environment is connected", () => {
     expect(

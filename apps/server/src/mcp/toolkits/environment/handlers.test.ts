@@ -1,5 +1,23 @@
 import { expect, it } from "@effect/vitest";
-import { CALM_HOST_PRESSURE, DEFAULT_SERVER_SETTINGS, EnvironmentId, type Project, ProjectId, ProviderInstanceId, RepositoryMcpServerError, SecretRef, type ServerSettingsPatch, ThreadId, type OrchestrationV2Run, type OrchestrationV2ThreadProjection, PluginId, type PluginInspection, PluginStagingId, type PluginSummary, RunId } from "@onicode/contracts";
+import {
+  CALM_HOST_PRESSURE,
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  type Project,
+  ProjectId,
+  ProviderInstanceId,
+  RepositoryMcpServerError,
+  SecretRef,
+  type ServerSettingsPatch,
+  ThreadId,
+  type OrchestrationV2Run,
+  type OrchestrationV2ThreadProjection,
+  PluginId,
+  type PluginInspection,
+  PluginStagingId,
+  type PluginSummary,
+  RunId,
+} from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

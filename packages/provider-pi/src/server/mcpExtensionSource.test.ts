@@ -325,7 +325,6 @@ describe("Pi MCP tool schemas", () => {
       }
     },
   );
-
 });
 
 describe("Pi tool discovery permissions", () => {
@@ -596,7 +595,6 @@ describe("Pi upstream output-budget workaround", () => {
       assert.equal(payload[key], 231_969);
     },
   );
-
 });
 
 async function loadInputHook(commands: ReadonlyArray<SkillCommand>) {
@@ -648,5 +646,4 @@ describe("Pi skill references", () => {
       assert.isUndefined(await hook({ text }, { ui: { notify: assert.fail } }));
     }
   });
-
 });

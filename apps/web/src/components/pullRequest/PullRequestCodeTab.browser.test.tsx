@@ -187,7 +187,7 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
   };
 });
 
-import { render, stubGlobal } from "../../../test/render";
+import { render } from "../../../test/render";
 import PullRequestCodeTab from "./PullRequestCodeTab";
 
 const detail: PullRequestDetailView = {
@@ -505,49 +505,6 @@ it("keeps a Viewed source file folded under Expand all when a background refresh
 });
 
 // Two short pages of a source and a test file each; the next page loads only through the file tree.
-async function renderShortPages(stack: AsyncDisposableStack) {
-  setup({ paged: true });
-  mocks.shortPages = true;
-  mocks.viewedPaths = new Set(["late.ts"]);
-  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, diffFilesCollapsed: false });
-  stack.defer(() => {
-    window.localStorage.removeItem("onicode.diffHideTestFiles");
-    window.localStorage.removeItem("onicode.pullRequestFileTreeOpen");
-    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
-  });
-  stack.use(
-    stubGlobal(
-      "IntersectionObserver",
-      class extends IntersectionObserver {
-        constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
-          super(options?.rootMargin === "240px" ? () => {} : callback, options);
-        }
-      },
-    ),
-  );
-  const container = document.createElement("div");
-  container.className = "h-[1000px] w-[900px]";
-  const screen = stack.use(await render(tab(0), { container }));
-  const loadNextPage = async () => {
-    await screen.getByRole("button", { name: "Show file tree", exact: true }).click();
-    const loadMore = screen.getByRole("button", { name: "Load more files", exact: true });
-    await loadMore.click();
-    await expect.element(loadMore).not.toBeInTheDocument();
-    await screen.getByRole("button", { name: "Hide file tree", exact: true }).click();
-  };
-  // The later page sits at the bottom of the list, which grows as expanded files render.
-  const diffToggle = async (path: string) => {
-    const scroller = container.querySelector(".diff-render-surface")!;
-    const header = await vi.waitFor(() => {
-      scroller.scrollTop = scroller.scrollHeight;
-      return screen.getByText(path, { exact: true }).element();
-    });
-    const { host } = header.getRootNode() as ShadowRoot;
-    return page.elementLocator(host).getByRole("button", { name: /^(Expand|Collapse) diff$/ });
-  };
-  const filter = screen.getByRole("button", { name: "Hide test files" });
-  return { screen, loadNextPage, diffToggle, filter };
-}
 
 // regression: #37996
 
@@ -647,4 +604,3 @@ it("keeps an open line comment and its text through a refresh that changes the p
   await userEvent.click(numberCell(3)!);
   await expect.element(draft).toHaveValue("");
 });
-

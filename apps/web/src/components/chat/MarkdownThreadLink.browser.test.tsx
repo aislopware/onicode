@@ -205,4 +205,3 @@ it.for([
   );
   expect(panel().surfaces).toHaveLength(1);
 });
-

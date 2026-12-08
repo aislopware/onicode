@@ -10,8 +10,7 @@ vi.mock("./session", () => ({
   },
 }));
 
-const { forwardLocalitiesAtom, forwardPort, forwardedUrl, isSameMachineForwardError } =
-  await import("./portForwards");
+const { forwardPort, forwardedUrl, isSameMachineForwardError } = await import("./portForwards");
 
 afterEach(() => {
   vi.useRealTimers();

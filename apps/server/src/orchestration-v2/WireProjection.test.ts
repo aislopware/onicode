@@ -1,10 +1,38 @@
-import { CheckpointId, CheckpointRef, CheckpointScopeId, MessageId, ContextHandoffId, ProviderThreadId, NodeId, EventId, ProjectId, ProviderInstanceId, RunId, ThreadId, TurnItemId, OrchestrationV2DomainEvent as OrchestrationV2DomainEventSchema, type OrchestrationV2ConversationMessage, type OrchestrationV2Run, type OrchestrationV2DomainEvent, type OrchestrationV2ThreadProjection, type OrchestrationV2ThreadStreamItem, OrchestrationV2TurnItem, OrchestrationV2TurnItemJson } from "@onicode/contracts";
+import {
+  CheckpointId,
+  CheckpointRef,
+  CheckpointScopeId,
+  MessageId,
+  ContextHandoffId,
+  ProviderThreadId,
+  NodeId,
+  EventId,
+  ProjectId,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+  OrchestrationV2DomainEvent as OrchestrationV2DomainEventSchema,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2Run,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadStreamItem,
+  OrchestrationV2TurnItem,
+  OrchestrationV2TurnItemJson,
+} from "@onicode/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
 import { coalesceLiveUpdatedEvents } from "./ThreadLiveEventCoalescer.ts";
-import { makeLiveBodyDeduper, projectTurnItemForWire, projectTurnItemForDetail, projectDomainEventForWire, projectThreadProjectionForWire } from "./WireProjection.ts";
+import {
+  makeLiveBodyDeduper,
+  projectTurnItemForWire,
+  projectTurnItemForDetail,
+  projectDomainEventForWire,
+  projectThreadProjectionForWire,
+} from "./WireProjection.ts";
 import { threadShellFromProjection } from "./ProjectionStore.ts";
 
 const decodeTurnItem = Schema.decodeUnknownSync(OrchestrationV2TurnItem);
@@ -417,7 +445,6 @@ describe("orchestration V2 wire projection", () => {
     expect(projectThreadProjectionForWire(projection).runs).toEqual([blank]);
     expect(run.output?.value).toEqual({ verdict: "PRIVATE_VALUE" });
   });
-
 });
 
 describe("live body deduper", () => {

@@ -22,7 +22,13 @@ vi.mock("../../state/server", () => ({
 }));
 
 import type { ModelOption } from "../../lib/modelOptions";
-import { buildComposerModelItems, buildComposerSlashCommandItems, detectComposerMenuTrigger, resolveComposerCommandSelection, resolveComposerMenuTrigger } from "./use-composer-command-menu";
+import {
+  buildComposerModelItems,
+  buildComposerSlashCommandItems,
+  detectComposerMenuTrigger,
+  resolveComposerCommandSelection,
+  resolveComposerMenuTrigger,
+} from "./use-composer-command-menu";
 
 describe("detectComposerMenuTrigger", () => {
   it.each([

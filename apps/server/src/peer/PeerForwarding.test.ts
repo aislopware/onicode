@@ -870,9 +870,6 @@ it.effect("refuses what a linked environment cannot take before anything leaves"
 
 const refusedRead = (message: string) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
-const beforePositionRefusal = refusedRead(
-  `Invalid parameters for tool 'oni_thread_read': Unknown argument "beforePosition". Accepted arguments: limit, view.`,
-);
 
 it.effect.each([
   {
@@ -958,4 +955,3 @@ it("asks a peer for the newest page only on a cursorless timeline read", () => {
     undefined,
   ]);
 });
-

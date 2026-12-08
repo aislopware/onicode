@@ -25,7 +25,6 @@ beforeEach(() => {
 });
 
 describe("PDF navigation", () => {
-
   it("keeps the PDF's own load in the WebView and sends only tapped links outside", () => {
     const pdf = "https://environment.test/api/assets/token/a.pdf";
     const tap = (url: string) => ({ url, navigationType: "click", isTopFrame: true });
@@ -102,5 +101,4 @@ describe("preparing native PDFs", () => {
     expect(mocks.download).not.toHaveBeenCalled();
     expect(mocks.dispose).not.toHaveBeenCalled();
   });
-
 });

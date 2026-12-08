@@ -448,4 +448,3 @@ const renameError = (code: string, path: string) =>
     pathOrDescriptor: path,
     cause: Object.assign(new Error(`${code}, rename`), { code }),
   });
-

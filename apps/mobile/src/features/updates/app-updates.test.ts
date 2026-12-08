@@ -180,7 +180,6 @@ describe("runAppUpdateCheck", () => {
     await runAppUpdateCheck({ client });
     expect(client.checkForUpdateAsync).toHaveBeenCalledTimes(2);
   });
-
 });
 
 describe("installAppUpdateChecks", () => {

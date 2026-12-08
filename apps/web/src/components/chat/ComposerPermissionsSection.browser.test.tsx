@@ -1,15 +1,14 @@
 import type { RuntimeMode } from "@onicode/contracts";
-import { type ReactNode, useRef, useState } from "react";
-import { expect, it, vi } from "vite-plus/test";
+import { useRef, useState } from "react";
+import { expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
-import { ComposerHandleContext, type ComposerHandleRef } from "../../composerHandleContext";
 import { ComposerContextPermissions } from "../ComposerContextPermissions";
 import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { focusRequestedPermission, useComposerMenuProps } from "./composerEventScope";
-import { ComposerFooterModeControls, ComposerPermissionsSection } from "./ComposerFooterControls";
+import { ComposerPermissionsSection } from "./ComposerFooterControls";
 import { ComposerPickerFooter } from "./ComposerModelEffort";
 import { resolveRuntimeModeOption, runtimeModeOptions } from "./runtimeModeConfig";
 
@@ -65,11 +64,6 @@ it("reaches Permissions with arrow keys, previews, and picks with Enter", async 
 });
 
 // The real composer menu focus rule (useComposerMenuProps), with a stub composer handle.
-function withComposer(children: ReactNode) {
-  const handle = { focusAtEnd: vi.fn() };
-  const ref = { current: handle } as unknown as ComposerHandleRef;
-  return { handle, ui: <ComposerHandleContext value={ref}>{children}</ComposerHandleContext> };
-}
 
 // Mirrors the model picker: a composer popover whose footer holds the permission modes.
 function PickerWithPermissions() {
@@ -111,24 +105,6 @@ it("picks a permission in the model picker's footer and keeps the picker open", 
 });
 
 // Mirrors ComposerControlsBar: the chip shows only while the mode differs from the default.
-function PermissionsChip() {
-  const [mode, setMode] = useState<RuntimeMode>("approval-required");
-  return (
-    <div data-slot="composer-shell">
-      <button type="button" data-composer-shortcut="composer.effort composer.mode">
-        Model
-      </button>
-      {mode === "full-access" ? null : (
-        <ComposerFooterModeControls
-          runtimeMode={mode}
-          runtimeModeOptions={options}
-          accessDisplay="label"
-          onRuntimeModeChange={setMode}
-        />
-      )}
-    </div>
-  );
-}
 
 function ContextPermissions() {
   const [mode, setMode] = useState<RuntimeMode>("full-access");

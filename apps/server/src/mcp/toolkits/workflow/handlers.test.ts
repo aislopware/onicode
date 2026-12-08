@@ -256,4 +256,3 @@ it.effect(
       expect(named).toEqual(["onicode CLI"]);
     }),
 );
-

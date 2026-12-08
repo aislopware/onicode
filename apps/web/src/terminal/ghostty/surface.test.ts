@@ -7,7 +7,16 @@ import {
 import { synchronizeTerminalSession } from "../../components/ThreadTerminalDrawer";
 
 import { GhosttyTerminalCore, type GhosttyCell, type GhosttyRow } from "./core";
-import { advanceTerminalSelectionClickSequence, applyTerminalCopyEvent, isTerminalCopyShortcut, resolveTerminalMouseData, terminalLinkAtPositionWithRange, terminalWheelDeltaRows, GhosttyTerminalSurface, type GhosttyTerminalSurfaceOptions } from "./surface";
+import {
+  advanceTerminalSelectionClickSequence,
+  applyTerminalCopyEvent,
+  isTerminalCopyShortcut,
+  resolveTerminalMouseData,
+  terminalLinkAtPositionWithRange,
+  terminalWheelDeltaRows,
+  GhosttyTerminalSurface,
+  type GhosttyTerminalSurfaceOptions,
+} from "./surface";
 
 vi.mock("./vendor/ghostty-vt.wasm?url", async () => ({
   default: (await import("./vendor/ghostty-vt.wasm?inline")).default,
@@ -533,7 +542,6 @@ describe("GhosttyTerminalSurface visibility", () => {
       }
     },
   );
-
 });
 
 const cell = (text: string): GhosttyCell => ({
@@ -551,7 +559,6 @@ const cell = (text: string): GhosttyCell => ({
 });
 
 describe("terminalLinkAtPositionWithRange", () => {
-
   it("uses shared path matching and reconstructs soft-wrapped links", () => {
     const row = (text: string, isWrapContinuation: boolean, wrapsToNext = false): GhosttyRow => ({
       cells: Array.from(text.padEnd(16), (character) => cell(character)),
@@ -586,7 +593,6 @@ describe("terminalLinkAtPositionWithRange", () => {
       },
     });
   });
-
 });
 
 describe("isTerminalCopyShortcut", () => {
@@ -604,7 +610,6 @@ describe("isTerminalCopyShortcut", () => {
     expect(isTerminalCopyShortcut(event({ ctrlKey: true }), "MacIntel")).toBe(false);
     expect(isTerminalCopyShortcut(event({ metaKey: true }), "MacIntel")).toBe(true);
   });
-
 });
 
 describe("applyTerminalCopyEvent", () => {
@@ -620,7 +625,6 @@ describe("applyTerminalCopyEvent", () => {
       claimWriteFallback: false,
     });
   });
-
 });
 
 describe("application mouse reporting", () => {

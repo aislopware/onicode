@@ -206,11 +206,9 @@ describe("commandProgramName", () => {
   it("uses the command after leading shell comments", () => {
     expect(commandProgramName("# first comment\n  # second comment\ngit status")).toBe("git");
   });
-
 });
 
 describe("commandDisplayText with shell option terminators", () => {
-
   it.each([
     ['bash -lc -- "printf ok"', "printf ok"],
     ['bash -eo pipefail -c "printf ok"', "printf ok"],

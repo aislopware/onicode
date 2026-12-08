@@ -1,11 +1,18 @@
 import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId, ProjectId } from "@onicode/contracts";
 
-import { findExistingAddProject, getCloneDestinationForPickedFolder, getCloneDestinationPath, getCloneDirectoryLeafName, getCloneDirectoryName, getCloneDirectoryPath, normalizePastedCloneUrl } from "./projects.ts";
+import {
+  findExistingAddProject,
+  getCloneDestinationForPickedFolder,
+  getCloneDestinationPath,
+  getCloneDirectoryLeafName,
+  getCloneDirectoryName,
+  getCloneDirectoryPath,
+  normalizePastedCloneUrl,
+} from "./projects.ts";
 import type { EnvironmentProject } from "../state/models.ts";
 
 describe("add project shared logic", () => {
-
   it("routes owner/repository shorthand to GitHub over HTTPS", () => {
     expect(normalizePastedCloneUrl("imputnet/helium")).toBe(
       "https://github.com/imputnet/helium.git",

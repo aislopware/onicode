@@ -1,4 +1,11 @@
-import { DEFAULT_SERVER_SETTINGS, EnvironmentId, ProviderDriverKind, ProviderInstanceId, type ServerProvider, UsageLimitSourceId } from "@onicode/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerProvider,
+  UsageLimitSourceId,
+} from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -967,10 +974,6 @@ describe("pooled account columns", () => {
     redeem: null,
     limits: { checkedAt: "2026-09-03T11:00:00.000Z", windows },
   });
-  const keys = (pool: ReturnType<typeof collectLimitPools>[number]) =>
-    pool.windows.map((row) =>
-      row.columns.map((member) => (member.window ? member.account.key : null)),
-    );
 
   // regression: #20349 sessions stay visible while the weekly quota is exhausted
   it.each([
@@ -1029,7 +1032,6 @@ describe("pooled account columns", () => {
     expect.soft(cursor?.windows.map((row) => row.remainingPercent)).toEqual([60, 0, 80]);
     expect(accounts).toEqual(snapshot);
   });
-
 });
 
 describe("/usage-limits", () => {
@@ -1276,7 +1278,6 @@ describe("/usage-limits", () => {
     expect(mixed[2]).toBe(unrelated);
     expect(mixed[3]).toBe(disabled);
   });
-
 });
 
 describe("sameUsageLimitCommandCoverage", () => {
@@ -1310,7 +1311,6 @@ describe("sameUsageLimitCommandCoverage", () => {
 });
 
 describe("external usage settings", () => {
-
   it("names the providers a hub lists when it has no account Onicode reads", () => {
     const hub = (unreadProviders?: readonly string[]) =>
       new Map([
@@ -1339,6 +1339,4 @@ describe("external usage settings", () => {
     ]);
     expect(collectLimitNotices(hub())).toEqual(["Kimi hub: No accounts reported."]);
   });
-
 });
-

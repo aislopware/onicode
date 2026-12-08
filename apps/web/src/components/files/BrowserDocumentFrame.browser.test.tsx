@@ -313,7 +313,6 @@ it.each(["focus()", "scrollIntoViewIfNeeded()"])(
 );
 
 describe("BrowserDocumentFrame", () => {
-
   it("opens the next revision where the reader left the page", async () => {
     // The first page scrolls itself, as a reader would; the second is served without scrolling.
     const tall = '<div style="height:5000px">report</div>';

@@ -431,7 +431,6 @@ describe("ChatMarkdown details", () => {
     await expect.element(screen.getByText("Hidden two")).toBeVisible();
     await expect.element(screen.getByRole("button", { name: "Second" })).toHaveFocus();
   });
-
 });
 
 describe("ChatMarkdown streaming", () => {
@@ -512,7 +511,6 @@ describe("ChatMarkdown streaming", () => {
     expect(checkboxes()[1]).toBe(original);
     expect(checkboxes()[1]!.checked).toBe(false);
   });
-
 });
 
 describe("ChatMarkdown workspace file opens", () => {
@@ -541,7 +539,6 @@ describe("ChatMarkdown workspace file opens", () => {
       ),
     );
   });
-
 });
 
 describe("ChatMarkdown model mentions", () => {
@@ -561,7 +558,6 @@ describe("ChatMarkdown model mentions", () => {
 });
 
 describe("ChatMarkdown inline code selection", () => {
-
   it("selects the whole line on triple-click beside a favicon link or a file chip", async () => {
     setup();
     await using screen = await renderText(
@@ -637,7 +633,6 @@ describe("ChatMarkdown inline code selection", () => {
 });
 
 describe("ChatMarkdown copy", () => {
-
   it("copies part of inline code without prose escapes", async () => {
     setup();
     await using screen = await renderText("Read `items[0]*_x` and a*b*c.");

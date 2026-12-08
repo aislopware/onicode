@@ -189,7 +189,46 @@ import {
   startQuestionImagePreparation,
 } from "./question-attachment-preparation";
 import { threadOutboxManager } from "./thread-outbox";
-import { appendComposerDraftAttachments, captureComposerDraftInsertion, countComposerDraftAttachmentsAfterSelection, getComposerDraftAfterSelection, clearComposerDraftContent, clearComposerDraftContentState, subscribeComposerDraftModelReconciliation, composerDraftsAtom, createNewTaskDraft, createComposerDraftContextHistory, setComposerDraftContext, decodePersistedComposerState, ensureComposerDraftsLoaded, type ComposerDraft, findNewTaskDraftKeys, flushComposerDrafts, getComposerDraftSnapshot, mergeComposerDraftContentState, migrateLegacyNewTaskDraft, modelOptionMemoryAtom, releaseUnusedComposerAttachmentFiles, removeComposerDraftsForEnvironment, replaceComposerDraftAttachment, replaceComposerDraftAttachments, resetComposerDraftsLoadState, retargetNewTaskDraft, setComposerDraftText, insertComposerDraftContext, rememberComposerDraftSelection, setComposerDraftAttachmentUpload, waitForComposerDraftsLoaded, stickyComposerModelSelectionAtom, storeDrawnComposerDraftImage, undoComposerDraftMergeState, updateComposerDraftSettings, watchComposerDraftEdits, joinNativeImagesToDraft, releaseComposerDraftModelSelection } from "./use-composer-drafts";
+import {
+  appendComposerDraftAttachments,
+  captureComposerDraftInsertion,
+  countComposerDraftAttachmentsAfterSelection,
+  getComposerDraftAfterSelection,
+  clearComposerDraftContent,
+  clearComposerDraftContentState,
+  subscribeComposerDraftModelReconciliation,
+  composerDraftsAtom,
+  createNewTaskDraft,
+  createComposerDraftContextHistory,
+  setComposerDraftContext,
+  decodePersistedComposerState,
+  ensureComposerDraftsLoaded,
+  type ComposerDraft,
+  findNewTaskDraftKeys,
+  flushComposerDrafts,
+  getComposerDraftSnapshot,
+  mergeComposerDraftContentState,
+  migrateLegacyNewTaskDraft,
+  modelOptionMemoryAtom,
+  releaseUnusedComposerAttachmentFiles,
+  removeComposerDraftsForEnvironment,
+  replaceComposerDraftAttachment,
+  replaceComposerDraftAttachments,
+  resetComposerDraftsLoadState,
+  retargetNewTaskDraft,
+  setComposerDraftText,
+  insertComposerDraftContext,
+  rememberComposerDraftSelection,
+  setComposerDraftAttachmentUpload,
+  waitForComposerDraftsLoaded,
+  stickyComposerModelSelectionAtom,
+  storeDrawnComposerDraftImage,
+  undoComposerDraftMergeState,
+  updateComposerDraftSettings,
+  watchComposerDraftEdits,
+  joinNativeImagesToDraft,
+  releaseComposerDraftModelSelection,
+} from "./use-composer-drafts";
 
 const DRAFT: ComposerDraft = {
   text: "hello",
@@ -232,21 +271,6 @@ afterEach(() => {
   incomingShareStorageMocks.load.mockReset();
   incomingShareStorageMocks.load.mockResolvedValue([]);
 });
-
-function contextDraft(start: number, count: number): ComposerDraft {
-  const records = Array.from({ length: count }, (_, index) => ({
-    version: 1 as const,
-    contextId: ComposerContextId.make(`skill-${start + index}`),
-    kind: "skill" as const,
-    label: "Skill",
-    name: "skill",
-  }));
-  return {
-    text: records.map((record) => `[Skill](oni-context://v1/skill/${record.contextId})`).join(" "),
-    context: { version: 1, records },
-    attachments: [],
-  };
-}
 
 function modelReconciliationHarness(
   environmentId: EnvironmentId,
@@ -750,7 +774,6 @@ describe("mobile composer drafts", () => {
         "Look at ![photo.png](oni-context://v1/image/photo) ",
       );
     });
-
   });
 
   it("moves none of a question's images when the thread draft has no room for every chip", async () => {

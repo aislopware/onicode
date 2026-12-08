@@ -3,7 +3,29 @@ import { converter } from "culori/fn";
 
 import { CONTEXT_CHIP_ACCENTS, contextChipColorVariable } from "./lib/contextChipAccents";
 
-import { contextChipVariables, getThemeColorsForMode, getThemeModes, getCustomThemes, getStandardThemeColors, getStoredCustomThemeCollection, invalidateCustomThemes, installCustomTheme, parseThemeFile, removeCustomTheme, replaceCustomThemeCollection, parseThemeHalves, resolveDesktopTheme, resolveThemeAppearance, serializeThemeFile, updateCustomTheme, CUSTOM_THEMES_STORAGE_KEY, createVividThemeColors, themeColorToHex, toCanonicalThemeColor, THEME_FILE_VERSION } from "./themePalette";
+import {
+  contextChipVariables,
+  getThemeColorsForMode,
+  getThemeModes,
+  getCustomThemes,
+  getStandardThemeColors,
+  getStoredCustomThemeCollection,
+  invalidateCustomThemes,
+  installCustomTheme,
+  parseThemeFile,
+  removeCustomTheme,
+  replaceCustomThemeCollection,
+  parseThemeHalves,
+  resolveDesktopTheme,
+  resolveThemeAppearance,
+  serializeThemeFile,
+  updateCustomTheme,
+  CUSTOM_THEMES_STORAGE_KEY,
+  createVividThemeColors,
+  themeColorToHex,
+  toCanonicalThemeColor,
+  THEME_FILE_VERSION,
+} from "./themePalette";
 
 function asHex(value: string): string {
   const hex = themeColorToHex(value);
@@ -34,7 +56,6 @@ function contrastRatio(first: string, second: string): number {
 }
 
 describe("theme files", () => {
-
   it("keeps the standard search pairs readable and distinct from inline code", () => {
     const toOklab = converter("oklab");
     const distance = (first: string, second: string) => {
@@ -336,7 +357,6 @@ describe("theme files", () => {
 });
 
 describe("context chip colors", () => {
-
   const toOklch = converter("oklch");
   const toRgb = converter("rgb");
   // Surfaces stay unrounded, as CSS paints them; the chip is the 8-bit hex the solver returns.
@@ -385,7 +405,6 @@ describe("context chip colors", () => {
       }
     }
   });
-
 });
 
 describe("stored theme preferences", () => {
@@ -424,5 +443,4 @@ describe("stored theme preferences", () => {
       invalidateCustomThemes();
     }
   });
-
 });

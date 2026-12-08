@@ -198,7 +198,6 @@ const makeAssetUrlHarness = Effect.fn("TestAssetUrl.makeHarness")(function* (
 
 describe("asset URL requests", () => {
   const remote = EnvironmentId.make("asset-remote");
-  const other = EnvironmentId.make("asset-other");
 
   it("tells a type the server will not serve apart from other failures", () => {
     const resource: AssetResource = {

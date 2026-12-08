@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { collectComposerInlineTokens as collectWithoutMath, type CollectComposerInlineTokensOptions, composerFileLinksToPlainText, composerFoldSummary, restoreTrailingTokenSpace } from "./composerInlineTokens.ts";
+import {
+  collectComposerInlineTokens as collectWithoutMath,
+  type CollectComposerInlineTokensOptions,
+  composerFileLinksToPlainText,
+  composerFoldSummary,
+  restoreTrailingTokenSpace,
+} from "./composerInlineTokens.ts";
 import { markdownMathRanges } from "./markdownMath.ts";
 import { serializeComposerFileLink } from "./composerTrigger.ts";
 
@@ -160,7 +166,6 @@ describe("collectComposerInlineTokens", () => {
   });
 
   // regression: #41223 a `./` the author wrote keeps its meaning, even where the parser rejects the rest
-
 });
 
 describe("composerFileLinksToPlainText", () => {
@@ -219,5 +224,4 @@ describe("restoreTrailingTokenSpace", () => {
     );
     expect(restoreTrailingTokenSpace("look at @AGENTS.md", collect)).toBe("look at @AGENTS.md ");
   });
-
 });

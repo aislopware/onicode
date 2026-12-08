@@ -81,4 +81,3 @@ it("starts only one link request on repeated Enter presses while pending and ret
   expect(linking.changeLink).toHaveBeenCalledTimes(2);
   await expect.element(dialog.input).not.toBeInTheDocument();
 });
-

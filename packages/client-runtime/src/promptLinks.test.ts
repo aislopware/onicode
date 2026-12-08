@@ -1,4 +1,9 @@
-import { ProviderDriverKind, ProviderInstanceId, type RepositoryIdentity, type ThreadPullRequestLink } from "@onicode/contracts";
+import {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type RepositoryIdentity,
+  type ThreadPullRequestLink,
+} from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -195,12 +200,9 @@ describe("findPromptLinkProjects", () => {
       },
     ];
     expect(
-      findPromptLinkProjects(projects, github("aislopware/onicode")).map(
-        (project) => project.id,
-      ),
+      findPromptLinkProjects(projects, github("aislopware/onicode")).map((project) => project.id),
     ).toEqual(["recent", "older", "archived"]);
   });
-
 });
 
 describe("findPromptLinkPullRequestThread", () => {
@@ -320,5 +322,4 @@ describe("resolvePromptLinkModelSelection", () => {
       })?.selection.instanceId,
     ).toBe("codex");
   });
-
 });

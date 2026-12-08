@@ -1,14 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { DEFAULT_TERMINAL_ID, TerminalOpenInput, type TerminalSummary } from "@onicode/contracts";
-import * as Schema from "effect/Schema";
+import { DEFAULT_TERMINAL_ID, type TerminalSummary } from "@onicode/contracts";
 import { mFallback } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { nextTerminalId } from "./terminalLabels.ts";
 import { resolveTerminalSessionLabel } from "./terminalLabelsCopy.ts";
-
-const decodeTerminalOpen = Schema.decodeUnknownSync(TerminalOpenInput);
 
 const japanese: M = (encodedMsg, options) => {
   const english = mFallback(encodedMsg, options);
@@ -40,5 +37,4 @@ describe("nextTerminalId", () => {
     expect(nextTerminalId([DEFAULT_TERMINAL_ID, "term-3"])).toBe("term-2");
     expect(nextTerminalId(["term-2", "term-3"])).toBe("term-1");
   });
-
 });

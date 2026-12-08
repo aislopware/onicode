@@ -1,4 +1,11 @@
-import { EnvironmentId, type ExecutionEnvironmentDescriptor, ORCHESTRATION_V2_WS_METHODS, type OrchestrationV2ShellSnapshot, type OrchestrationV2ShellStreamItem, ThreadId } from "@onicode/contracts";
+import {
+  EnvironmentId,
+  type ExecutionEnvironmentDescriptor,
+  ORCHESTRATION_V2_WS_METHODS,
+  type OrchestrationV2ShellSnapshot,
+  type OrchestrationV2ShellStreamItem,
+  ThreadId,
+} from "@onicode/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -577,7 +584,6 @@ describe("environment shell synchronization", () => {
       expect(yield* Ref.get(loadOptions)).toHaveLength(2);
     }),
   );
-
 });
 
 describe("environment shell cold start", () => {

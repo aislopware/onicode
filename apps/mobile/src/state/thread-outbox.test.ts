@@ -2,7 +2,16 @@ import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentNotRegisteredError } from "@onicode/client-runtime/connection";
 import { isTransportConnectionErrorMessage } from "@onicode/client-runtime/errors";
 import { EnvironmentRpcUnavailableError } from "@onicode/client-runtime/rpc";
-import { CommandId, EnvironmentAuthorizationError, EnvironmentId, MessageId, OrchestrationDispatchCommandError, ProjectId, ProviderInstanceId, ThreadId } from "@onicode/contracts";
+import {
+  CommandId,
+  EnvironmentAuthorizationError,
+  EnvironmentId,
+  MessageId,
+  OrchestrationDispatchCommandError,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+} from "@onicode/contracts";
 import { AtomRegistry } from "effect/reactivity";
 import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as Socket from "effect/socket/Socket";
@@ -66,7 +75,16 @@ vi.mock("expo-file-system", () => {
   };
 });
 
-import { decodeQueuedThreadMessage, encodeQueuedThreadMessage, isQueuedThreadCreationSendable, resolveThreadOutboxDeliveryAction, resolveThreadOutboxDispatchStep, resolveQueuedThreadSettings, shouldRetryThreadOutboxDelivery, type QueuedThreadMessage } from "./thread-outbox-model";
+import {
+  decodeQueuedThreadMessage,
+  encodeQueuedThreadMessage,
+  isQueuedThreadCreationSendable,
+  resolveThreadOutboxDeliveryAction,
+  resolveThreadOutboxDispatchStep,
+  resolveQueuedThreadSettings,
+  shouldRetryThreadOutboxDelivery,
+  type QueuedThreadMessage,
+} from "./thread-outbox-model";
 import type { MessageResolver } from "../i18n/messages";
 import { createThreadOutboxManager, ThreadOutboxManagerError } from "./thread-outbox-manager";
 import { expoThreadOutboxStorage, type ThreadOutboxStorage } from "./thread-outbox-storage";
@@ -731,5 +749,4 @@ describe("thread outbox", () => {
       ),
     ).toBe(true);
   });
-
 });

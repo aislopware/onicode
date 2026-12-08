@@ -43,7 +43,6 @@ describe("resolveSendEnvMode", () => {
 });
 
 describe("resolveProjectSettings", () => {
-
   it("applies overrides per key and reports their source", () => {
     const settings = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
       defaultAutoPull: true,
@@ -153,7 +152,6 @@ describe("resolveProjectSettings", () => {
       resolveProjectSettings(settings, otherProjectId).settings.textGenerationModelSelection,
     ).toEqual(settings.textGenerationModelSelection);
   });
-
 });
 
 describe("resolveProjectSettings with a onicode.json", () => {
@@ -319,7 +317,6 @@ describe("projectSettingsOverrides patches", () => {
     });
     expect(cleared.projectSettingsOverrides).toEqual({ [projectId]: { defaultAutoPull: true } });
   });
-
 });
 
 describe("resolveWorktreeCleanup", () => {
@@ -397,4 +394,3 @@ describe("resolveWorktreeCleanup", () => {
     ).toBe(8);
   });
 });
-

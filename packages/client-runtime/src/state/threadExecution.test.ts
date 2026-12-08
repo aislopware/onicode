@@ -1,12 +1,35 @@
-import { TurnItemId, NodeId, MessageId, ProviderThreadId, ProviderSessionId, ProviderDriverKind, ProviderTurnId, RunAttemptId, RunId, RuntimeRequestId, ThreadId, type OrchestrationV2RunStatus, type OrchestrationV2RuntimeRequest } from "@onicode/contracts";
+import {
+  TurnItemId,
+  NodeId,
+  MessageId,
+  ProviderThreadId,
+  ProviderSessionId,
+  ProviderDriverKind,
+  ProviderTurnId,
+  RunAttemptId,
+  RunId,
+  RuntimeRequestId,
+  ThreadId,
+  type OrchestrationV2RunStatus,
+  type OrchestrationV2RuntimeRequest,
+} from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
 import { usageLimitBlockedRun } from "@onicode/shared/orchestrationV2ThreadError";
-import { mFallback, type Msg } from "gt-i18n";
-import type { M } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import { v2Projection } from "./orchestrationV2TestFixtures.ts";
-import { canResumeThread, deriveLatestThreadRun, deriveProviderSubagentStatus, deriveResumableRunId, deriveThreadActivityRun, deriveThreadRuntime, isBackgroundWorkStopPending, limitRecoveryResumeTiming, presentRunStop, threadRuntimeHasInterruptibleRun } from "./threadExecution.ts";
+import {
+  canResumeThread,
+  deriveLatestThreadRun,
+  deriveProviderSubagentStatus,
+  deriveResumableRunId,
+  deriveThreadActivityRun,
+  deriveThreadRuntime,
+  isBackgroundWorkStopPending,
+  limitRecoveryResumeTiming,
+  presentRunStop,
+  threadRuntimeHasInterruptibleRun,
+} from "./threadExecution.ts";
 
 const now = DateTime.makeUnsafe("2026-07-28T10:00:00.000Z");
 
@@ -48,7 +71,6 @@ function run(id: string, ordinal: number, status: OrchestrationV2RunStatus) {
 }
 
 describe("thread execution presentation", () => {
-
   it("derives the current root failure without inheriting errors from children or previous runs", () => {
     const failed = { ...run("limited", 1, "failed"), rootNodeId: NodeId.make("root") };
     const item = {
@@ -529,7 +551,6 @@ describe("deriveProviderSubagentStatus", () => {
 });
 
 describe("isBackgroundWorkStopPending", () => {
-  const tasks = [{ taskId: "dev-server" }];
   const sent = { threadKey: "env:thread", taskIds: ["dev-server"], retryAt: null };
   const accepted = { ...sent, retryAt: 10_000 };
 
@@ -539,16 +560,6 @@ describe("isBackgroundWorkStopPending", () => {
       false,
     );
   });
-
 });
 
 // A Japanese translation of the minutes-and-seconds duration only.
-const MINUTES_AND_SECONDS = JSON.stringify([["minutes"], "m ", ["seconds"], "s"]);
-const japaneseUnits = ((message: string | Msg, values?: Parameters<M>[1]) => {
-  if (typeof message === "string" || JSON.stringify(message.tree) !== MINUTES_AND_SECONDS) {
-    return mFallback(message, values);
-  }
-  const { minutes, seconds } = { ...message.values, ...values };
-  return `${String(minutes)}分${String(seconds)}秒`;
-}) as M;
-

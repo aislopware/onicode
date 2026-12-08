@@ -23,7 +23,6 @@ const process = (
   }) as ResourceTelemetryProcess;
 
 describe("groupProcesses", () => {
-
   it("groups what the Linux process launcher spawned by its own name", () => {
     const totals = groupProcesses(
       [
@@ -42,4 +41,3 @@ describe("groupProcesses", () => {
     });
   });
 });
-
