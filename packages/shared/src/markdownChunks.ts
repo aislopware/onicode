@@ -45,6 +45,9 @@ const SPANNING_BLOCKS: ReadonlyArray<readonly [open: RegExp, close: RegExp]> = [
   [/^ {0,3}<![A-Za-z]/, />/],
   [DISPLAY_MATH_OPEN, /\$\$/],
 ];
+// With math off, `$$` is plain text.
+const TEXT_SPANNING_BLOCKS = SPANNING_BLOCKS.filter(([open]) => open !== DISPLAY_MATH_OPEN);
+const spanningBlocks = (math: boolean) => (math ? SPANNING_BLOCKS : TEXT_SPANNING_BLOCKS);
 
 // CommonMark type-6 block tags start an HTML block even with trailing text or across lines.
 const HTML_BLOCK_TAG =
@@ -229,19 +232,19 @@ const INDENTED_CODE = /^(?: {4}|\t)/;
 const INLINE_CODE = /(?<!`)(`+)(?:[^`]|[^`][\s\S]*?[^`])\1(?!`)/g;
 
 /** Whether `text` opens a block that ends a paragraph and is not one itself. */
-function opensNonParagraph(text: string): boolean {
+function opensNonParagraph(text: string, math: boolean): boolean {
   return (
     ATX_HEADING.test(text) ||
     THEMATIC_BREAK.test(text) ||
     BLOCK_QUOTE.test(text) ||
     FENCE_OPEN.test(text) ||
     HTML_BLOCK_TAG.test(text) ||
-    SPANNING_BLOCKS.some(([open]) => open.test(text))
+    spanningBlocks(math).some(([open]) => open.test(text))
   );
 }
 
 /** Null means the block ends on this line. Undefined means no block opens. */
-function blockCloser(line: string): ((line: string) => boolean) | null | undefined {
+function blockCloser(line: string, math: boolean): ((line: string) => boolean) | null | undefined {
   const fence = FENCE_OPEN.exec(line)?.[1];
   if (fence) {
     return (next) => {
@@ -256,7 +259,7 @@ function blockCloser(line: string): ((line: string) => boolean) | null | undefin
       );
     };
   }
-  for (const [open, close] of SPANNING_BLOCKS) {
+  for (const [open, close] of spanningBlocks(math)) {
     const opener = open.exec(line)?.[0];
     if (opener === undefined) continue;
     const rest = line.slice(opener.length);
@@ -492,13 +495,13 @@ function readLinkDefinitions(lines: readonly string[], start: number) {
   return definitions;
 }
 
-function isSpanningBlockOpen(line: string): boolean {
+function isSpanningBlockOpen(line: string, math: boolean): boolean {
   const firstChar = line.trimStart()[0];
   if (firstChar !== "<" && firstChar !== "$") return false;
-  return SPANNING_BLOCKS.some(([open]) => open.test(line));
+  return spanningBlocks(math).some(([open]) => open.test(line));
 }
 
-function interruptsFootnoteDefinition(line: string): boolean {
+function interruptsFootnoteDefinition(line: string, math: boolean): boolean {
   return (
     (line.includes("[^") && FOOTNOTE_DEFINITION_START.test(line)) ||
     ATX_HEADING.test(line) ||
@@ -507,7 +510,7 @@ function interruptsFootnoteDefinition(line: string): boolean {
     FOOTNOTE_BLOCK_INTERRUPT.test(line) ||
     HTML_BLOCK_TAG.test(line) ||
     HTML_STANDALONE_TAG.test(line) ||
-    isSpanningBlockOpen(line)
+    isSpanningBlockOpen(line, math)
   );
 }
 
@@ -1418,7 +1421,7 @@ function scanMarkdown(
       const nextLine = textLines[next];
       if (nextLine === undefined) break;
       if (next === end) {
-        if (!CONTAINER_MARKERS.test(nextLine) && opensNonParagraph(nextLine)) break;
+        if (!CONTAINER_MARKERS.test(nextLine) && opensNonParagraph(nextLine, math)) break;
       } else if (!(CONTAINER_MARKERS.test(nextLine) || /^[ \t]/.test(nextLine))) {
         // After blank lines only indented or container lines can continue it.
         break;
@@ -1513,7 +1516,7 @@ function scanMarkdown(
       pendingFootnoteBlanks = [];
       return "kept";
     }
-    if (FOOTNOTE_CONTINUATION_INDENT.test(line) || !interruptsFootnoteDefinition(line)) {
+    if (FOOTNOTE_CONTINUATION_INDENT.test(line) || !interruptsFootnoteDefinition(line, math)) {
       activeFootnote?.lines.push(line);
       return "kept";
     }
@@ -1856,7 +1859,7 @@ function scanMarkdown(
         if (
           survivingItems < nestedListIndents.length &&
           !blank &&
-          (opensItem || !paragraphOpen || afterBlankLine || opensNonParagraph(content))
+          (opensItem || !paragraphOpen || afterBlankLine || opensNonParagraph(content, math))
         ) {
           // Lazy paragraph continuation can be outdented without ending the nested item.
           nestedListIndents.length = survivingItems;
@@ -1903,7 +1906,10 @@ function scanMarkdown(
         } else if (
           dedented &&
           !blank &&
-          (!paragraphOpen || afterBlankLine || afterStandaloneBlock || opensNonParagraph(line))
+          (!paragraphOpen ||
+            afterBlankLine ||
+            afterStandaloneBlock ||
+            opensNonParagraph(line, math))
         ) {
           // Dedented prose can still be a lazy continuation until a block boundary.
           listContentIndent = Infinity;
@@ -1918,8 +1924,8 @@ function scanMarkdown(
         const listCloser =
           fenceIndent &&
           (FENCE_OPEN.test(fenceContent) ||
-            SPANNING_BLOCKS.some(([open]) => open !== DISPLAY_MATH_OPEN && open.test(fenceContent)))
-            ? blockCloser(fenceContent)
+            TEXT_SPANNING_BLOCKS.some(([open]) => open.test(fenceContent)))
+            ? blockCloser(fenceContent, math)
             : null;
         const indentedCode: boolean =
           !canStartBlock &&
@@ -1937,11 +1943,11 @@ function scanMarkdown(
           ? neverCloses
           : listCloser
             ? (next: string) => listCloser(next.slice(fenceIndent))
-            : blockCloser(line);
+            : blockCloser(line, math);
         openedStandaloneBlock =
           Boolean(listCloser) ||
           (FENCE_OPEN.test(line) && (dedented || /^ ?[`~]/.test(line))) ||
-          SPANNING_BLOCKS.some(([open]) => open !== DISPLAY_MATH_OPEN && open.test(line));
+          TEXT_SPANNING_BLOCKS.some(([open]) => open.test(line));
         closes = closer ?? null;
         displayMathStart =
           !indentedCode && !listCloser && closes !== null && DISPLAY_MATH_OPEN.test(line)
@@ -1970,7 +1976,7 @@ function scanMarkdown(
               if (
                 ATX_HEADING.test(next) ||
                 THEMATIC_BREAK.test(next) ||
-                blockCloser(next) !== undefined
+                blockCloser(next, math) !== undefined
               ) {
                 end++;
                 break;
@@ -2035,8 +2041,8 @@ function scanMarkdown(
           (item && opensItem
             ? !BLANK_LINE.test(itemContent) &&
               !startsIndentedCode &&
-              !opensNonParagraph(itemContent)
-            : !opensNonParagraph(line));
+              !opensNonParagraph(itemContent, math)
+            : !opensNonParagraph(line, math));
         inTable = continuesTable && paragraphOpen && !item;
         // Later `>` lines continue the quote's paragraph; only the first one interrupts.
         const opensQuote = BLOCK_QUOTE.test(line) && !afterQuote;
@@ -2055,7 +2061,7 @@ function scanMarkdown(
           !skippedContainedFootnote &&
           !blank &&
           !QUOTED_BLANK_LINE.test(line) &&
-          (!isSpanningBlockOpen(line) || INLINE_MATH_LINE.test(line))
+          (!isSpanningBlockOpen(line, math) || INLINE_MATH_LINE.test(line))
         ) {
           bodyLines[index] =
             ATX_HEADING.test(line) || thematicBreak || setextHeading
@@ -2078,7 +2084,7 @@ function scanMarkdown(
         !htmlLine &&
         blockBefore === null &&
         closes === null &&
-        !SPANNING_BLOCKS.some(([open]) => open.test(line)) &&
+        !spanningBlocks(math).some(([open]) => open.test(line)) &&
         !INDENTED_CODE.test(line);
       const kind = htmlLine ? "html" : textLine && !ATX_HEADING.test(line) ? "text" : null;
       if (commentIn !== kind) commentIn = null;
@@ -2365,7 +2371,7 @@ function headingSlugs(text: string): string[] {
       paragraph = [];
       continue;
     }
-    closes = blockCloser(line) ?? (HTML_STANDALONE_TAG.test(line) ? closesAtBlankLine : null);
+    closes = blockCloser(line, true) ?? (HTML_STANDALONE_TAG.test(line) ? closesAtBlankLine : null);
     if (closes !== null || THEMATIC_BREAK.test(line)) {
       paragraph = [];
     } else if (
