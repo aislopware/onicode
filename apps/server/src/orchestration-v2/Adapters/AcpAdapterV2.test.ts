@@ -6169,7 +6169,7 @@ describe("AcpAdapterV2", () => {
     Effect.gen(function* () {
       const opened = yield* openRelaunchSession("replacement-launch");
       yield* opened.runtime.ensureThread({
-        threadId: opened.threadId,
+        threadId: ThreadId.make("thread-acp-replacement-launch-next"),
         modelSelection: opened.modelSelection,
         runtimePolicy: opened.runtimePolicy,
         existingProviderThread: { ...opened.providerThread, nativeThreadRef: null },
@@ -8474,15 +8474,19 @@ describe("AcpAdapterV2", () => {
         const mockAgentPath = yield* bundledMockAgentPath;
         const instanceId = ProviderInstanceId.make("acp-test-port-discovery");
         const threadId = ThreadId.make("thread-acp-port-discovery");
-        yield* (yield* McpProviderSessions.McpProviderSessions).set({
-          environmentId: EnvironmentId.make("environment-acp-port-discovery"),
-          threadId,
-          providerSessionId: "mcp-session-acp-port-discovery",
-          providerInstanceId: instanceId,
-          endpoint: "http://127.0.0.1:43125/mcp",
-          authorizationHeader: "Bearer port-discovery-token",
-          browserToolsAvailable: false,
-        });
+        const replacementThreadId = ThreadId.make("thread-acp-port-discovery-next");
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        for (const id of [threadId, replacementThreadId]) {
+          yield* mcpSessions.set({
+            environmentId: EnvironmentId.make("environment-acp-port-discovery"),
+            threadId: id,
+            providerSessionId: `mcp-session-${id}`,
+            providerInstanceId: instanceId,
+            endpoint: "http://127.0.0.1:43125/mcp",
+            authorizationHeader: "Bearer port-discovery-token",
+            browserToolsAvailable: false,
+          });
+        }
         const runtimeInputs: Array<AcpAdapterV2RuntimeInput> = [];
         let failNextSpawn = false;
         const baseMakeRuntime = makeMockRuntime({ childProcessSpawner, mockAgentPath });
@@ -8527,7 +8531,7 @@ describe("AcpAdapterV2", () => {
         assert.equal(running, 1);
         // A replacement runtime counts while it runs, and the one it replaced stops counting.
         const replacement = yield* runtime.ensureThread({
-          threadId,
+          threadId: replacementThreadId,
           modelSelection,
           runtimePolicy,
           existingProviderThread: { ...original, nativeThreadRef: null },
@@ -8544,7 +8548,7 @@ describe("AcpAdapterV2", () => {
         const failedTurn = yield* runtime
           .startTurn(
             makeTurnInput({
-              threadId,
+              threadId: replacementThreadId,
               providerThread: replacement,
               instanceId,
               runtimePolicy,

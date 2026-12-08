@@ -164,7 +164,7 @@ export function subagentDetailPreview(input: {
   if (detail.length <= 280) return detail.trimEnd().replace(/\s+/gu, " ") || null;
   const whitespace = /\s+/uy;
   let compact = "";
-  for (let index = 0; index < detail.length; ) {
+  for (let index = 0; index < detail.length;) {
     whitespace.lastIndex = index;
     const gap = whitespace.exec(detail);
     if (gap) {
