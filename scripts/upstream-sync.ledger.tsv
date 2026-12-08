@@ -7712,3 +7712,4 @@ aa42f5d202	take	take-adapted: providerInstanceGlyphs implemented with Intl.Segme
 7c58956c39	take	fix(client-runtime): label the following command after a POSIX command -v or -V lookup guard (#50984)
 116ca367d2	take	take-adapted: test-only; Onicode htmlRender.ts already imports HTML_COMMENT from htmlSyntax.ts
 5c8f0a03ca	take	take-adapted: test-only; Onicode embeddedScripts.ts already canonicalizes PowerShell parameters via exported powerShellParameter and distinguishes pwsh vs powershell
+d08758f8eb	take	take-adapted: wrapping parens for file link chips preserving Onicode nested-bracket FILE_LINK_LABEL_CHAR

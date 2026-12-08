@@ -41,11 +41,11 @@ const MAX_FILE_LINK_LABEL_LENGTH = 512;
 // An unescaped `[` in a label must close, as in ThreadSearch, so an unclosed one before a link
 // starts no label that would swallow the link. An entity is one unit against the length cap.
 const FILE_LINK_LABEL_CHAR = `(?:\\\\.|&#9[13];|&(?!#9[13];)|[^\\[\\]\\\\&])`;
-// Sentence punctuation typed after a chip, as in `[a.md](a.md). Thanks`, is not part of the link, nor are bold, italic or strikethrough markers (`**[a.md](a.md)**`).
+// Sentence punctuation typed after a chip, as in `[a.md](a.md). Thanks`, is not part of the link, nor are bold, italic or strikethrough markers (`**[a.md](a.md)**`) or wrapping parentheses (`([a.md](a.md))`).
 // Full-width punctuation ends the link without a space, as CJK text writes `[a.md](a.md)。谢谢`.
 const FILE_LINK_TRAILING_CHARS = "*~.,!?;:)";
 const FILE_LINK_TOKEN_REGEX = new RegExp(
-  `((?:^|\\s)[*~]*)\\[((?:${FILE_LINK_LABEL_CHAR}|\\[${FILE_LINK_LABEL_CHAR}{0,${MAX_FILE_LINK_LABEL_LENGTH}}\\]){0,${MAX_FILE_LINK_LABEL_LENGTH}})\\]\\(([^)\\s]+)\\)(?=[${FILE_LINK_TRAILING_CHARS}]*(?:\\s|${SCRIPT_PUNCTUATION.source}))`,
+  `((?:^|\\s)[(*~]*)\\[((?:${FILE_LINK_LABEL_CHAR}|\\[${FILE_LINK_LABEL_CHAR}{0,${MAX_FILE_LINK_LABEL_LENGTH}}\\]){0,${MAX_FILE_LINK_LABEL_LENGTH}})\\]\\(([^)\\s]+)\\)(?=[${FILE_LINK_TRAILING_CHARS}]*(?:\\s|${SCRIPT_PUNCTUATION.source}))`,
   "gu",
 );
 const TRAILING_TOKEN_DELIMITER_REGEX = new RegExp(`^[${FILE_LINK_TRAILING_CHARS}]*$`);
