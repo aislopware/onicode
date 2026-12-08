@@ -129,8 +129,10 @@ follows the thread's permission mode: Full access and Auto read it, otherwise
 Onicode asks first.
 
 Antigravity receives images directly, and reads PDFs and text files as
-documents. Other attachments, including audio and videos, are passed as a saved
-file path for the agent to inspect with its tools.
+documents. Audio goes directly when your Antigravity version accepts audio input and the file is
+AAC, FLAC, MP3, M4A or MP4 audio, OGG, WAV, or WebM (up to 20 MiB per audio file; images, audio,
+and documents in one message share a 50 MiB limit). Other attachments, including videos and audio
+outside those limits, are passed as a saved file path for the agent to inspect with its tools.
 
 ### Subagents
 
