@@ -7551,3 +7551,4 @@ afc9ff500e	take	preserved SideChatSource in useSideChat.ts; kept desktop-only vo
 1329d710f2	take	fix(desktop): quit hint shows above open popups (#50989)
 36790961e7	take	fix(server): ACP Registry branch naming no longer times out while the agent starts (#50992)
 8a21c8651e	take	omitted absent apps/{marketing,web}/vercel.ts; dropped postject keeping fflate & typescript-native; refreshed pnpm-lock.yaml via vp i
+4a68c84103	take	fix(server): stop showing “Connecting to Claude” while waiting for a reply (#51023)
