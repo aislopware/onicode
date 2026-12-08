@@ -7223,3 +7223,4 @@ a679d0135a	take	Kept exported formatCompactDiffCount with default formatter for 
 66ff3db82e	take	feat(read-aloud): add optional speech playback across clients (adapted: kept enriched-markdown oni.36 & Track B deps, added @onicode/audio-cpp with pinned pingdotgg/audio.cpp SHA256 URLs, VolumeXIcon in ~/icons, Hugeicons in AppSymbol.android, rebranded tags/CSS/fonts/OAuth/i18n 128bd7046625ee0d, omitted mobile-nitro & T3 Connect)
 3001ddd865	take	perf(server): reflink probe before updates no longer clones the whole database on Linux (adapted: kept ./service/* and windowsEnvironmentValue imports)
 6aca7cde90	take	fix(server): handoff leaves out history the branch's upstream remote has, whatever it is named (#49968)
+3d47069516	take	fix: replace the Aurora example name with Rosewood (adapted: omitted removed Relay/Cloud showcase rows in showcaseEnvironmentRows.ts)
