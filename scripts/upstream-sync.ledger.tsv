@@ -7232,3 +7232,4 @@ c8a037d465	take	fix(server): a refused retry of a thread move fails it instead o
 03b9305d5a	take	fix(server): threads a renamed environment delegates show its current name (LINK_LABEL_HEADER=oni-link-label, kept McpHttpServer without agentFeedback, Onicode · Laptop/Desk)
 16b7ca4428	skip	mobile-nitro only (PullRequestDiffScreen.tsx absent; classic apps/mobile PullRequestRouteScreen already guards via unfiltered requestedFile)
 8d3f3225fa	take	fix(server): check only blobs under 1 KiB for Git LFS pointers when moving a thread (#49963)
+bc3d093280	take	perf(desktop,server,web): cut launch overhead, idle wakes, and layout shifts (kept Onicode's event-driven watchDirectoryPath: zero polling/idle wakes vs upstream 1s lstat probe; omitted publicConfigDefine; applied resolveCommonDir to createWorktree leaving checkWorktreeSource intact; kept useSidebarDrafts & text-muted-foreground in Sidebar)
