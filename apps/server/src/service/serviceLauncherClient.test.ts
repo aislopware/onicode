@@ -62,9 +62,13 @@ const makeClient = (host: FakeLauncherProcess, currentVersion: string) =>
   );
 
 // regression: #34502 a remote update never replaces the launcher, so an installed one stays protocol 3
-it.effect.each([3, SERVICE_LAUNCHER_PROTOCOL])(
-  "waits for a protocol-%i launcher to durably commit the trial update ID, then moves owned launchers",
-  (protocol) =>
+it.effect.each([
+  { protocol: 3, launcherHome: "service spelling" },
+  { protocol: 3, launcherHome: "symlink to the service home" },
+  { protocol: SERVICE_LAUNCHER_PROTOCOL, launcherHome: "service spelling" },
+])(
+  "waits for a protocol-$protocol launcher to durably commit the trial update ID, then moves owned launchers using a $launcherHome",
+  ({ protocol, launcherHome }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -85,7 +89,13 @@ it.effect.each([3, SERVICE_LAUNCHER_PROTOCOL])(
         yield* fs.symlink(exe("1.0.0"), link);
       }
       yield* fs.makeDirectory(path.dirname(recordedLauncher), { recursive: true });
-      yield* fs.writeFileString(recordedLauncher, posixLauncherScript(exe("1.0.0")), {
+      const alias = path.join(root, "onicode-home");
+      yield* fs.symlink(baseDir, alias);
+      const launcherTarget =
+        launcherHome === "service spelling"
+          ? exe("1.0.0")
+          : path.join(alias, "runtime/versions/1.0.0/onicode");
+      yield* fs.writeFileString(recordedLauncher, posixLauncherScript(launcherTarget), {
         mode: 0o755,
       });
       yield* fs.writeFileString(path.join(baseDir, "runtime/launchers"), `${recordedLauncher}\n`);

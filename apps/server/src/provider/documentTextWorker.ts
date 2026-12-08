@@ -1592,6 +1592,7 @@ async function readArchiveParts(zip: Yauzl.ZipFile, extension: string) {
   }
   return {
     files,
+    hasEpubTextPart: (name: string) => otherEntries.has(name),
     async loadEpubTextPart(name: string) {
       const entry = otherEntries.get(name);
       if (entry) {
@@ -2100,7 +2101,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
     strictFileNames: true,
   });
   try {
-    const { files, loadEpubTextPart } = await readArchiveParts(zip, extension);
+    const { files, hasEpubTextPart, loadEpubTextPart } = await readArchiveParts(zip, extension);
     // OPC part names compare case-insensitively for ASCII letters; exact names win.
     const foldAscii = (name: string) => name.replaceAll(/[A-Z]/gu, (char) => char.toLowerCase());
     const folded = new Map<string, string>();
@@ -2465,31 +2466,35 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         }
       }
     } else if (extension === ".epub") {
-      let rootfile = all(read("META-INF/container.xml"), "rootfile").next().value?.attrs[
-        "full-path"
-      ];
+      const rootfileAttrs = all(read("META-INF/container.xml"), "rootfile").next().value?.attrs;
+      let rootfile = rootfileAttrs?.["full-path"];
       if (!rootfile) {
         if (!notes.length) skip("EPUB package");
         yield* notes;
         return;
       }
+      const mediaType = rootfileAttrs?.["media-type"]?.trim().toLowerCase();
+      const hasLazyPackage = (name: string) =>
+        (!mediaType || mediaType === "application/oebps-package+xml") && hasEpubTextPart(name);
+      const hasPackage = (name: string) => files.has(name) || hasLazyPackage(name);
       // OCF names the package by its raw path; some writers percent-encode it anyway.
-      if (!files.has(rootfile)) {
+      if (!hasPackage(rootfile)) {
         let decoded: string | undefined;
         try {
           decoded = decodeURIComponent(rootfile);
         } catch {}
         // Relative paths normalize, the raw name before its decoded twin.
         const found =
-          decoded !== undefined && files.has(decoded)
+          decoded !== undefined && hasPackage(decoded)
             ? decoded
             : has(rootfile)
               ? undefined
               : [rootfile, decoded]
                   .flatMap((name) => (name === undefined ? [] : [NodePath.posix.normalize(name)]))
-                  .find((name) => files.has(name));
+                  .find((name) => hasPackage(name));
         if (found !== undefined) rootfile = found;
       }
+      if (hasLazyPackage(rootfile)) await loadEpubTextPart(rootfile);
       const packageXml = read(rootfile);
       const items = new Map(
         [...all(packageXml, "item")].map((item) => [item.attrs.id, item.attrs]),

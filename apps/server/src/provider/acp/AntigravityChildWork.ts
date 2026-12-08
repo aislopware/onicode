@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- node:sqlite reads the native session database read-only.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeURL from "node:url";
 
@@ -44,8 +45,10 @@ const TRANSCRIPT_BYTE_CAP = 256 * 1024;
 const BATCH_TRANSCRIPT_BYTES = 512 * 1024;
 const STEP_TEXT_CAP = 4_000;
 const TOOL_INPUT_CAP = 1_000;
-const MAX_MESSAGE_FILES = 256;
-const MAX_DETACHED_CHILDREN = 64;
+const MAX_MESSAGE_FILES = 8_192;
+const MAX_INBOX_DIRECTORY_FILES = 16_384;
+const MAX_DETACHED_CHILDREN = 1_024;
+const INBOX_READ_CONCURRENCY = 32;
 
 /** Onicode's title for a batch whose launch text it never saw. */
 export const ANTIGRAVITY_SUBAGENT_BATCH_TITLE = "Antigravity subagent batch";
@@ -1233,31 +1236,76 @@ const decodeDetachedSubagent = Schema.decodeUnknownOption(
   ),
 );
 
+/** Reads one direct file inside an already-verified managed directory without following links. */
+async function readManagedChildFile(
+  directoryPath: string,
+  name: string,
+  maxBytes = MAX_STEP_BYTES,
+): Promise<string | undefined> {
+  const filePath = NodePath.join(directoryPath, name);
+  const info = await NodeFSP.lstat(filePath).catch(() => undefined);
+  if (info === undefined || info.isSymbolicLink() || !info.isFile() || info.size > maxBytes) {
+    return undefined;
+  }
+  const handle = await NodeFSP.open(
+    filePath,
+    NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NOFOLLOW ?? 0),
+  ).catch(() => undefined);
+  if (handle === undefined) return undefined;
+  try {
+    const stat = await handle.stat().catch(() => undefined);
+    if (stat === undefined || !stat.isFile() || stat.size > maxBytes) return undefined;
+    return await handle.readFile("utf8").catch(() => undefined);
+  } finally {
+    await handle.close();
+  }
+}
+
+type ChildMessage = Option.Option.Value<ReturnType<typeof decodeChildMessage>>;
+
 /**
- * A conversation's inbox. Throws past a bound or on a file it cannot read, so nothing is proven;
- * skips a message whose shape it does not know.
+ * Streams a conversation's inbox in bounded batches. Throws past a bound or on an unreadable file,
+ * so nothing is proven; skips a message whose shape it does not know.
  */
-async function readInbox(profileRoot: string, conversationId: string) {
+async function forEachInboxMessage(
+  profileRoot: string,
+  conversationId: string,
+  onMessage: (message: ChildMessage) => void,
+): Promise<void> {
   const directory = ["antigravity-acp", "brain", conversationId, ".system_generated", "messages"];
   const inbox = await antigravityManagedPath(profileRoot, directory, "directory");
-  if (inbox === undefined) return [];
+  if (inbox === undefined) return;
   // `read.json` is the runtime's read receipts, not a message.
   const names = (await NodeFSP.readdir(inbox.path)).filter(
     (name) => name.endsWith(".json") && name !== "read.json",
   );
   if (names.length > MAX_MESSAGE_FILES) throw new Error("Too many messages");
-  const messages = await Promise.all(
-    names.map(async (name) => {
-      const file = await antigravityManagedPath(profileRoot, [...directory, name], "file");
-      if (file === undefined || file.info.size > MAX_STEP_BYTES) throw new Error("Unreadable");
-      const parsed: unknown = JSON.parse(await NodeFSP.readFile(file.path, "utf8"));
-      return Option.getOrUndefined(decodeChildMessage(parsed));
-    }),
-  );
-  return messages.filter((message) => message !== undefined);
+  for (let offset = 0; offset < names.length; offset += INBOX_READ_CONCURRENCY) {
+    const batch = await Promise.all(
+      names.slice(offset, offset + INBOX_READ_CONCURRENCY).map(async (name) => {
+        const raw = await readManagedChildFile(inbox.path, name);
+        if (raw === undefined) throw new Error("Unreadable");
+        const parsed: unknown = JSON.parse(raw);
+        return Option.getOrUndefined(decodeChildMessage(parsed));
+      }),
+    );
+    for (const message of batch) {
+      if (message !== undefined) onMessage(message);
+    }
+  }
 }
 
-type ChildMessage = Awaited<ReturnType<typeof readInbox>>[number];
+/** A conversation's inbox. Throws past a bound or on a file it cannot read, so nothing is proven. */
+async function readInbox(
+  profileRoot: string,
+  conversationId: string,
+): Promise<ReadonlyArray<ChildMessage>> {
+  const messages: Array<ChildMessage> = [];
+  await forEachInboxMessage(profileRoot, conversationId, (message) => {
+    messages.push(message);
+  });
+  return messages;
+}
 
 async function listDetachedChildIds(
   profileRoot: string,
@@ -1476,16 +1524,10 @@ async function hasUnreadWakingInboxMessage(
   const entries = await NodeFSP.readdir(inbox.path).catch(() => undefined);
   if (entries === undefined) return false;
   const messageNames = entries.filter((name) => name.endsWith(".json") && name !== "read.json");
-  if (messageNames.length === 0 || messageNames.length > MAX_MESSAGE_FILES) return false;
+  if (messageNames.length === 0 || messageNames.length > MAX_INBOX_DIRECTORY_FILES) return false;
   let readReceipts: Readonly<Record<string, boolean>> = {};
   if (entries.includes("read.json")) {
-    const receiptFile = await antigravityManagedPath(
-      profileRoot,
-      [...directory, "read.json"],
-      "file",
-    );
-    if (receiptFile === undefined || receiptFile.info.size > MAX_STEP_BYTES) return false;
-    const rawReceipts = await NodeFSP.readFile(receiptFile.path, "utf8").catch(() => undefined);
+    const rawReceipts = await readManagedChildFile(inbox.path, "read.json");
     if (rawReceipts === undefined) return false;
     const decodedReceipts = decodeReadReceipts(rawReceipts);
     if (Option.isNone(decodedReceipts)) return false;
@@ -1493,12 +1535,10 @@ async function hasUnreadWakingInboxMessage(
   } else if (!unreceiptedIsUnread) {
     return false;
   }
-  for (const name of messageNames) {
-    const fileId = name.slice(0, -5);
-    if (readReceipts[fileId] === true) continue;
-    const file = await antigravityManagedPath(profileRoot, [...directory, name], "file");
-    if (file === undefined || file.info.size > MAX_STEP_BYTES) continue;
-    const raw = await NodeFSP.readFile(file.path, "utf8").catch(() => undefined);
+  const unreadNames = messageNames.filter((name) => readReceipts[name.slice(0, -5)] !== true);
+  if (unreadNames.length === 0 || unreadNames.length > MAX_MESSAGE_FILES) return false;
+  for (const name of unreadNames) {
+    const raw = await readManagedChildFile(inbox.path, name);
     if (raw === undefined) continue;
     const decoded = decodeInboxPriorityMessage(raw);
     if (Option.isNone(decoded)) continue;
@@ -1645,14 +1685,17 @@ function messageTime(message: ChildMessage, untimed: number): number {
 }
 
 /** Latest report per child in the parent's inbox; an undated report counts as the latest. */
-function lastReportTimes(parentInbox: ReadonlyArray<ChildMessage>): ReadonlyMap<string, number> {
+async function readLastReportTimes(
+  profileRoot: string,
+  rootSessionId: string,
+): Promise<ReadonlyMap<string, number>> {
   const reportedAt = new Map<string, number>();
-  for (const message of parentInbox) {
+  await forEachInboxMessage(profileRoot, rootSessionId, (message) => {
     const childId = reportedChildId(message);
-    if (childId === undefined) continue;
+    if (childId === undefined) return;
     const time = messageTime(message, Number.POSITIVE_INFINITY);
     reportedAt.set(childId, Math.max(reportedAt.get(childId) ?? time, time));
-  }
+  });
   return reportedAt;
 }
 
@@ -1699,7 +1742,7 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
     readonly toolCallIds: ReadonlyArray<string>;
     readonly childSessionIds?: ReadonlyMap<string, string>;
   }) {
-    if (!NATIVE_ID.test(input.rootSessionId)) return [];
+    if (!NATIVE_ID.test(input.rootSessionId) || input.toolCallIds.length === 0) return [];
     const read = async (): Promise<ReadonlyArray<string>> => {
       const profileRoot = await antigravityProfileRoot(input.profileDirectory);
       if (profileRoot === undefined) return [];
@@ -1717,17 +1760,14 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
         swarmCount += 1;
         childIds.add(convId);
       }
-      let detachedCount = 0;
       for (const convId of detachedChildIds ?? []) {
-        if (detachedCount >= MAX_DETACHED_CHILDREN) break;
-        detachedCount += 1;
         childIds.add(convId);
       }
       let reported: ReadonlyMap<string, number> | null | undefined;
       const getReported = async (): Promise<ReadonlyMap<string, number> | null> => {
         if (reported === undefined) {
           try {
-            reported = lastReportTimes(await readInbox(profileRoot, input.rootSessionId));
+            reported = await readLastReportTimes(profileRoot, input.rootSessionId);
           } catch {
             // Fail closed for classic children without discarding confirmed roster matches.
             reported = null;
@@ -1747,20 +1787,21 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
       const atWork = new Set<string>();
       for (const childId of childIds) {
         const swarmMember = swarmMembers.get(childId);
-        let reportedAt: ReadonlyMap<string, number> | null = null;
-        if (swarmMember !== undefined) {
-          // Swarm workers report board notices into the coordinator inbox while still active;
-          // live roster state in members.json takes precedence over historical inbox entries.
-          if (swarmMember.killed || swarmMember.parked || swarmMember.stopped) continue;
-        } else {
-          reportedAt = await getReported();
-          if (reportedAt === null) continue;
+        if (
+          swarmMember !== undefined &&
+          (swarmMember.killed || swarmMember.parked || swarmMember.stopped)
+        ) {
+          continue;
         }
         // `manage_subagents` kill only marks the record; a killed child never reports.
         const subagent = await readDetachedSubagent(profileRoot, input.rootSessionId, childId);
         if (subagent?.state === "SUBAGENT_STATE_KILLED") continue;
         let childMessages: ReadonlyArray<ChildMessage> | undefined;
+        // Swarm workers report board notices into the coordinator inbox while still active;
+        // live roster state in members.json takes precedence over historical inbox entries.
         if (swarmMember === undefined) {
+          const reportedAt = await getReported();
+          if (reportedAt === null) continue;
           try {
             childMessages = await readInbox(profileRoot, childId);
           } catch {
@@ -1771,7 +1812,7 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
               profileRoot,
               childId,
               childMessages,
-              reportedAt!,
+              reportedAt,
               input.rootSessionId,
             ))
           ) {
@@ -1832,10 +1873,11 @@ export const readAntigravityDetachedChildrenAtWork = Effect.fn(
     if (profileRoot === undefined) return children;
     const childIds = await listDetachedChildIds(profileRoot, input.rootSessionId);
     if (childIds === undefined || childIds.length === 0) return children;
-    const reported = lastReportTimes(await readInbox(profileRoot, input.rootSessionId));
+    let reported: ReadonlyMap<string, number> | undefined;
     for (const childId of childIds) {
       const record = await readDetachedSubagent(profileRoot, input.rootSessionId, childId);
       if (record === undefined || record.state === "SUBAGENT_STATE_KILLED") continue;
+      reported ??= await readLastReportTimes(profileRoot, input.rootSessionId);
       const childInbox = await readInbox(profileRoot, childId).catch(() => undefined);
       if (childInbox === undefined) continue;
       if (

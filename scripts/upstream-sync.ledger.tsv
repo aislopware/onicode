@@ -7736,3 +7736,30 @@ ffc2ce4aab	take	fix(client-runtime): model references stop at the prose bracket 
 0cdeec96dd	take	take-adapted: align Simplified Chinese Working section wording across 4 web keys and 3 existing mobile keys (omit absent mobile key b7b0662e634f2b0f)
 ab70fea208	take	fix(web): ignore file drops on portaled content in the sidebar drop zone (#51218)
 f3cf2824dc	skip	kept Onicode's unified Code Mode onicodeOrchestrationSections (#966/#968): already delivers Visuals and browser (browser.*/oni.preview.*) to every provider (Claude incl. SubagentStart/SessionStart, Codex, ACP/Antigravity, Cursor, Muse, OpenCode, Pi) while preserving agentContextBudget.json and eval invariants
+90088e4ee3	take	fix(client-runtime): model switch rows show Default instead of onicode:default (#51278)
+e7a30e193d	skip	kept Onicode's bf621299b47: identical fs.realPath(target) launcher script resolution in install.ts and equivalent symlinked-home test in install.test.ts
+291b514dbe	take	fix(server): onicode uninstall removes the command left by an older install (#51325)
+6897bc32f6	take	take-adapted: remap cloud/pinnedRuntime.ts to service/pinnedRuntime.ts preserving service.pinned_runtime.* spans; rebrand launcher tests
+cf13534fdb	take	take-adapted: combine upstream lazy EPUB package loading with Onicode's OCF-raw-first and invalid-percent normalization in documentTextWorker.ts
+2250b38be8	take	take-adapted: raise Antigravity inbox/child caps with O_NOFOLLOW streaming while preserving Onicode JSON.parse unknown-shape skipping, reportedChildId idle check, and childAtWorkSinceReport
+3f337f7141	take	take-adapted: kept Onicode's stricter service/serviceLauncherClient.ts directory-only realPath check (already handles symlinked Onicode home from e90d520d3b5) and added symlinked-home test case to service/serviceLauncherClient.test.ts
+f55f7541b2	take	fix(web): scheduled task edits survive their machine disconnecting (#51330)
+aa70a7a312	take	fix(server): background polls no longer rewrite an unchanged remote HEAD (#51270)
+56df0cf0e0	take	fix(web): leaving an untouched viewport field keeps another client's resize (#51332)
+11d6331ebf	skip	apps/mobile-nitro/ only (removed on Onicode); classic RN apps/mobile/src/lib/composerImages.ts + attachmentUpload.test.ts already tag folded pastes with source: { _tag: 'pasted-text' }
+325f4f0337	take	take-adapted: add wire-safe additive runScopedThreadWait capability preserving threadHandoff (omitting absent mcpApprovalCodes/mcpHostedApproval) and oni_thread_wait naming
+836f312b02	skip	touches only apps/web/src/components/promptLinks/HostedPromptLinkLanding.tsx, which does not exist on Onicode (no hosted web app)
+b8af1c4e0b	take	fix(shared): read aloud highlights the word before a spaced ? or : (#51011)
+96d4bd971c	take	take-adapted: remap cloud/bootService.{ts,test.ts} to service/bootService.{ts,test.ts} preserving service.boot_service.* spans and Onicode home/onicode-link naming
+2ec1392f1a	take	fix(web): scrolling in Changes cancels a file jump still loading (#51331)
+42da3af8a8	take	fix(shared): preview attached PowerShell and batch scripts (#51387)
+8f56d15546	take	fix(web): desktop browser tabs line up after the right panel sheet opens (#51336)
+67ca94f82d	take	take-adapted: preserve projectOpen.mayNavigate in CommandPalette.tsx while forwarding draft group to handleNewThread
+294ded711e	take	take-adapted: scan config/plugins/*/mcp_config.json in readAntigravityProfileMcpNames while excluding ONICODE_PLUGIN_SERVER_NAME (already gated per-generation by #968 McpBridgeReadiness, avoiding --log-file on plain spawns); preserve plugin route tests and pass selfInvocation in plugin MCP wait test
+63071628ce	take	take-adapted: remap cloud/pinnedRuntime.{ts,test.ts} to service/pinnedRuntime.{ts,test.ts} with service.pinned_runtime.point_service_path_at_runtime span and ./service/pinnedRuntime.ts import in server.ts
+30501282d6	take	take-adapted: integrate relocateDiffReviewComment with Onicode's expanded-row fallback and update second-draft expected excerpt to +inserted in AnnotatableCodeView.browser.test.tsx
+dde7b49df1	take	fix(antigravity): live sessions learn per-model thinking levels for non-default models (#51384)
+127e9c1970	take	fix(web): entering an address from a desktop tab shows the new page (#51333)
+cd81f5c376	take	fix(web): a quick second arrow-key viewport resize is no longer lost (#51342)
+5108f8dbd6	take	take-adapted: add allLabels to OniIssue (without duplicating description from LinearIssue fragment), preserve missingAsNull/LinearIssueRow in LinearApi.ts, regenerate LinearApi.graphql.ts with graphqlgen
+2e96416922	take	take-adapted: port classic RN apps/mobile/src/lib/markdownDetails.{ts,test.ts} and omit removed apps/mobile-nitro/ markdownDocument.{ts,test.ts} (classic RN markdownHtml.ts already handles quoted > in <img>)
