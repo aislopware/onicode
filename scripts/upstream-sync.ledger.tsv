@@ -7598,3 +7598,4 @@ d22119806b	take	fix(server): settling a Windows thread keeps a running nested Po
 7939e63b3c	take	fix(server): moving a thread mid-merge asks you to resolve the conflict first (#50647)
 f6f34811f1	take	fix(desktop): freehand annotations follow the pointer after the preview is resized (#50642)
 8533e7f05b	skip	apps/mobile-nitro/ only (removed); classic RN new-task-flow-provider.tsx already guards mode === worktree
+7d7e99398f	take	fix(server): Codex hook warnings now show in the chat
