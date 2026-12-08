@@ -239,7 +239,7 @@ export function useComposerContextImport(input: {
     // The bytes land in the draft they were pasted into, even after switching threads, while it
     // still wants them.
     const ownsAttachment = () => {
-      // A question's import has no chip; its work is discarded when the question closes.
+      // Resolving the question or setting its attachments aside discards work held on its slot.
       if (questionWork) return !questionWork.discarded();
       // An annotation can own a screenshot without a separate image chip.
       const draft = getComposerDraft(composerDraftTarget);
