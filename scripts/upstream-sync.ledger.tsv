@@ -7623,3 +7623,4 @@ aa164b7092	take	fix(mobile): searching transcription models by language name fin
 6d64db5424	take	kept symlink-aware scratchProjectRoot and withLateConfigDiscovery editorUpdates/discoveryDeltas
 4f7fcb929d	take	kept Onicode's graphemeFloor (UTF-16 offsets) instead of skipped graphemeCutIndex
 3166688799	take	fix(web): Set price lets you choose where to apply the price (#50692)
+e4a411e4aa	take	fix(web): clearing a cache price no longer asks for prices on environments using automatic pricing (#50685)
