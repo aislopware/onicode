@@ -505,7 +505,11 @@ function isSpanningBlockOpen(line: string, math: boolean): boolean {
   return spanningBlocks(math).some(([open]) => open.test(line));
 }
 
-function interruptsFootnoteDefinition(line: string, math: boolean): boolean {
+function interruptsFootnoteDefinition(
+  line: string,
+  math: boolean,
+  paragraphOpen: boolean,
+): boolean {
   return (
     (line.includes("[^") && FOOTNOTE_DEFINITION_START.test(line)) ||
     ATX_HEADING.test(line) ||
@@ -514,8 +518,14 @@ function interruptsFootnoteDefinition(line: string, math: boolean): boolean {
     FOOTNOTE_BLOCK_INTERRUPT.test(line) ||
     HTML_BLOCK_TAG.test(line) ||
     HTML_STANDALONE_TAG.test(line) ||
-    isSpanningBlockOpen(line, math)
+    // Inline `$$` math only continues a footnote lazily when a paragraph is open to take it.
+    (isSpanningBlockOpen(line, math) && !(paragraphOpen && INLINE_MATH_LINE.test(line)))
   );
+}
+
+function opensFootnoteParagraph(content: string, math: boolean): boolean {
+  const block = content.trimStart();
+  return block !== "" && !interruptsFootnoteDefinition(block, math, true);
 }
 
 /** End of a link destination's `)` from `start`, or -1 for titles and nested parentheses. */
@@ -1409,6 +1419,7 @@ function scanMarkdown(
   let containedLinks = new Map<number, { text?: string; identifier: string }>();
   let containedLinksParsedThrough = -1;
   let pendingFootnoteBlanks: string[] = [];
+  let footnoteParagraphOpen = false;
   const charsBetween = (start: number, endExclusive: number, limit = Infinity) => {
     let total = 0;
     for (let i = start; i < endExclusive; i++) {
@@ -1507,6 +1518,7 @@ function scanMarkdown(
       }
     }
     inFootnoteDef = false;
+    footnoteParagraphOpen = false;
     activeFootnote = null;
     containedFootnoteEnd = -1;
     pendingFootnoteBlanks = [];
@@ -1524,9 +1536,15 @@ function scanMarkdown(
       }
       activeFootnote?.lines.push(...pendingFootnoteBlanks, line);
       pendingFootnoteBlanks = [];
+      footnoteParagraphOpen = opensFootnoteParagraph(line, math);
       return "kept";
     }
-    if (FOOTNOTE_CONTINUATION_INDENT.test(line) || !interruptsFootnoteDefinition(line, math)) {
+    if (FOOTNOTE_CONTINUATION_INDENT.test(line)) {
+      activeFootnote?.lines.push(line);
+      footnoteParagraphOpen = opensFootnoteParagraph(line, math);
+      return "kept";
+    }
+    if (!interruptsFootnoteDefinition(line, math, footnoteParagraphOpen)) {
       activeFootnote?.lines.push(line);
       return "kept";
     }
@@ -1805,6 +1823,10 @@ function scanMarkdown(
         const label = footnoteStart[1]!;
         const key = footnoteLabelKey(label);
         inFootnoteDef = true;
+        footnoteParagraphOpen = opensFootnoteParagraph(
+          footnoteStart.input.slice(footnoteStart[0].length),
+          math,
+        );
         activeFootnote = null;
         if (!seenFootnoteKeys.has(key)) {
           seenFootnoteKeys.add(key);
@@ -2165,6 +2187,7 @@ function scanMarkdown(
       for (const { label } of capturedFootnotes) seenFootnoteKeys.add(footnoteLabelKey(label));
       inIndentedCode = false;
       inFootnoteDef = false;
+      footnoteParagraphOpen = false;
       activeFootnote = null;
       containedFootnoteEnd = -1;
       containedFootnotes = new Map();

@@ -7781,3 +7781,4 @@ af2254e07d	take	take-adapted: swap new JSZip() to new TestArchive() in FilePrevi
 615d9608f2	take	take-adapted: port apps/mobile/src/features/keyboard/commandPaletteItems.ts and apps/web/src/components/CommandPalette.logic.ts; omit removed apps/mobile-nitro/src/features/keyboard/commandPaletteItems.ts
 c4610bcda4	take	fix(web): commit dialog files announce their own line counts (#51463)
 6080771663	take	take-adapted: preserve projectOpen.mayNavigate in openSyncedProject while extracting openProjectNewThread
+c11390fa83	take	take-adapted: wire footnoteParagraphOpen into finishFootnoteDef, continueFootnote, footnoteStart, and held rewind in packages/shared/src/markdownChunks.ts
