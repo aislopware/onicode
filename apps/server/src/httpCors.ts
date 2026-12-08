@@ -7,6 +7,7 @@ export const apiCorsAllowedHeaders = [
   "traceparent",
   "content-type",
   "range",
+  "content-encoding",
   "if-none-match",
   "if-modified-since",
   ORCHESTRATION_PROTOCOL_HEADER,

@@ -759,6 +759,13 @@ export const ServerObservability = Schema.Struct({
   otlpLogsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Present when this server build can send error reports to Sentry: whether it does now. */
   errorReporting: Schema.optionalKey(Schema.Boolean),
+  /** Older servers accept plain JSON only. External collectors and verbose logs need all spans. */
+  browserTraceUpload: Schema.optionalKey(
+    Schema.Struct({
+      gzip: Schema.Boolean,
+      sampleRoutineSpans: Schema.Boolean,
+    }),
+  ),
 });
 export type ServerObservability = typeof ServerObservability.Type;
 
