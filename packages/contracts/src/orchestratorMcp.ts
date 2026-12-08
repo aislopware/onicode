@@ -676,9 +676,11 @@ export type OrchestratorMcpThreadInterruptResult = typeof OrchestratorMcpThreadI
 export const OrchestratorMcpThreadForceStopInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   threadId: ThreadId,
-  runId: RunId.annotate({
-    description: "The run that ignored Stop. Force stop refuses if a newer run has started.",
-  }),
+  runId: RunId.pipe(
+    Schema.annotateEncoded({
+      description: "The run that ignored Stop. Force stop refuses if a newer run has started.",
+    }),
+  ),
 });
 export type OrchestratorMcpThreadForceStopInput = typeof OrchestratorMcpThreadForceStopInput.Type;
 
