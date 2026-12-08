@@ -102,53 +102,10 @@ An empty database is a bad test. Seed your worktree's `.onicode` with a copy of 
 
 ## Verifying
 
-- Before you push, run `vp run check:changed`. It runs CI's fast checks for changed files: format, lint, knip, typecheck of affected packages and dependents, tests beside changes, and the cross-file checks those miss. CI still runs the full test suites.
-- While you iterate, run `vp test run <files>`. For big files, add `-t "<name>"`.
-- Use `vp run typecheck`; it caches per package. Each package runs `effect-tsgo tsrs --noEmit`, the Rust TypeScript 7 checker with Effect's diagnostics built in. There is no `typescript` package to run.
-- Run `node -e` snippets from `apps/server` or the owning package. `effect` does not resolve from the repo root.
-- Test behavior that can break, such as orchestration and event-sourcing, provider protocol translation, auth and permission guards, persistence and migrations, external-format parsing, race fixes, and the logic a bug fix changed. Leave out tests for what types already guarantee, trivial logic, copy text, smoke runs, mock-call mirrors, callback wiring, and props rendered to static markup.
-- Extend before you add. When an existing test or table covers the behavior, add a row or an assertion there. Write a new `it` only when no case fits.
-- Test at one layer: the lowest one that fails on `main`. Do not repeat the case in a wrapper test, at each call site, or in web and mobile copies of the same logic.
-- Prefer fast, deterministic lower-layer verification over adding new Electron E2E scenarios: stateful Deterministic Simulation Testing (DST) with `TestClock` and independent reference models for orchestration, schema/property tests (`effect/Arbitrary` / `@tanstack/oracles`) for contracts and invariants, differential/metamorphic checks and seeded fuzz corpora for parsers and text utilities, and Vitest Browser Mode for UI + RPC flows. Reserve `scripts/scenarios/` for real Electron shell/IPC, OS boundary, Git/PTY, and multi-environment flows.
-- Behavioral oracles live beside their targets as `*.oracle.test.ts` (using `@tanstack/oracles` + `fast-check`, plus `effect/Arbitrary` for contract schemas). Run all oracle suites with `vp run test:oracles`, scale history budgets via `ORACLE_RUNS_MULTIPLIER=<n>`, and audit mutation coverage with `vp run oracles:gaps` (see `node_modules/@tanstack/oracles/skills/oracles-{explore,design,review}/SKILL.md`).
-- Deterministic parser fuzz suites live beside untrusted binary and text parsers as `*.fuzz.test.ts` (using `@onicode/shared/testing/fuzz`), plus boundary fuzz tests inside the native Rust crates. Run all JS parser fuzz suites with `vp run test:fuzz`, and override budgets or seeds via `FUZZ_ITERATIONS=<n>` and `FUZZ_SEED=<n>`.
-- Pull request CI is 100% Linux (`ubuntu-26.04`): mobile native lint (`swiftlint`, `ktlint`, `detekt`) and Android Robolectric tests run on Linux, while Apple SDK `swiftc` module tests (`run-ios.sh`), `ios-dev-client.yml`, and `iOS scenarios` run nightly (`schedule`), via `workflow_dispatch`, and (`run-ios.sh`) before iOS releases. Desktop E2E on PRs runs the 2-tier selection (Tier 1 in `scripts/scenarios/tier1-pr.json` + PR-changed and feature-area-matched scenarios via `scripts/lib/scenario-selection.ts`); nightly and pre-release `suite=full` runs execute the full desktop + iOS suites, and `.github/workflows/nightly-quality.yml` runs extended Linux oracles, parser fuzzing, and `oracles:gaps` mutation reporting.
-- Write a browser test only for behavior that needs a real browser: layout and scrolling, focus and pointer input, real workers, or a component wired to its hooks. Logic a component calls gets a unit test beside it (`*.logic.test.ts`). A browser test file spends seconds in CI loading its module graph before its first test runs; a unit test takes milliseconds.
-- [Testing](docs/internals/15_testing.md) carries these same test rules, plus review guidance, for review bots. Change both together.
-- **Do not run repo-wide checks.** No `vp check`, no `vp run -r test`, no `vp run -r typecheck` unless I ask. CI owns the full suite.
-- Backend behavior changes ship with focused tests for that behavior.
-- Proof for a bug fix depends on the bug. Logic, data, state, and protocol bugs get a failing test first (the fewest that fail on `main` for that reason, in an existing case of the module's test file where one fits), then the fix. Purely visual bugs (spacing, colour, alignment, a layout shift) get before/after captures as their proof and no test: do not add UI tests for nitpicks, and do not ask for one in review when a capture already shows it. A server-only fix with no visible surface ships the test plus a short runtime transcript. For a bug a user can reproduce in the desktop app, `vp run scenarios:prove` shows it failing on base and passing on the fix in the real app; see [Scenarios](docs/operations/scenarios.md).
-- The server is event-sourced, and side effects run after the command commits. In tests, drain the effect worker (`OrchestrationEffectWorkerV2.drain`) or await the specific persisted event or `Deferred` that marks the milestone. Never wait on sleeps or polling. A test that needs a timeout to pass is wrong. Concretely:
-  - `it.effect` runs on a `TestClock`; `Effect.sleep` only advances through `TestClock.adjust`. `it.live` is wall-clock and only for subprocess or network fixtures.
-  - No `yieldNow` or `sleep` polling loops. Await the `Deferred`, take from the `Queue`, or drain the worker.
-  - No per-test timeout argument or `retry`. The project timeout is the ceiling, and flaky tests are fixed, not retried.
-  - No `performance.now()` or `Date.now()` deltas. Assert on events and counts, not elapsed time.
-  - Browser tests assert through `expect.element` or `vi.waitFor`, never `requestAnimationFrame` or `transitionend`.
-  - `vi.mock` factories must not spread a real module that pulls in Shiki or the diff workers.
-  - `it.skip` and friends need a tracking issue on the line above: `// quarantine: #1234 <why>`.
-  - Lint enforces this: `onicode/no-test-timeout-or-unreasoned-skip`, `onicode/no-frame-waits-in-browser-tests`, `onicode/no-wall-clock-in-tests`, `onicode/no-real-time-wait-in-tests`, `onicode/no-polling-loop-in-tests`.
-- Web browser tests are `*.browser.test.tsx` or `*.browser.test.ts` and render with `await using screen = await render(...)` from `apps/web/test/render.tsx`. For full-app UI + RPC flows (routing, command palette, composer dispatch, connection drops), use `await using app = await renderApp(...)` from `apps/web/test/appHarness.tsx`. `onicode/require-disposable-render` errors on the old patterns.
-  - Acquire what the test drives after mounting (fake timers it advances, spies it sets up after mounting) after the render, so it disposes before the unmount. Anything the first render reads comes before it.
-  - A test that times out never reaches its `using` disposals, so `render` and the other shared browser-test helpers also end with their test. A test-scoped helper of your own does the same through `disposeWithTest` or `asyncDisposeWithTest`.
-  - `rerender` needs a fresh element on every call.
-  - No lifecycle hooks and no module-level mutable state. Shared mock state that `vi.mock` factories read is reset by a `setup()` call at the top of the test.
-  - `router` is on by default. Pass `router: false` only with a one-line comment saying why.
-
-  ```tsx
-  it("saves on Enter", async () => {
-    const onSave = vi.fn();
-    using _now = vi.spyOn(Date, "now").mockReturnValue(0);
-    await using screen = await render(<TitleEditor onSave={onSave} />, { router: "/threads/1" });
-    await userEvent.type(screen.getByRole("textbox"), "Title{Enter}");
-    expect(onSave).toHaveBeenCalledWith("Title");
-  });
-  ```
-
-- User-visible frontend changes should get one integrated pass in a real client: `test-oni-app` for desktop, `test-oni-mobile` for mobile. The primary agent does this once after integrating. Subagents do not launch their own dev servers. Inspect the rendered result and walk the flow as a user would, checking layout, visual hierarchy, and ergonomics, and fix anything rough before handing back.
-
-- Real agent turns cost money. To watch a turn stream through the pipeline and UI, use the free `Replay (dev)` provider that `vp run dev` registers; [test-oni-app](.agents/skills/test-oni-app/SKILL.md) shows how to start one. Use a real provider only when the change depends on that provider's behavior, and then pick its cheapest model, such as Haiku for Claude or Luna for Codex.
-
-For mobile verification, a missing or outdated native client is an install step, not a blocker. Run `vp run mobile:install <ios|android> [device-id]` on the device host before starting Metro; it targets the only booted simulator or connected Android device when the id is omitted. It installs the dev client for this checkout's native fingerprint from the shared cache in seconds and builds only when no machine has built it yet, so prefer it over `expo run:*`, `xcodebuild`, or `gradlew`, which rebuild from scratch. Its stdout is one JSON line; build output goes to the log it names. See `test-oni-mobile` for the full workflow.
+- Before you push, run `vp run check:changed`. **Do not run repo-wide checks** (`vp check`, `vp run -r test`, `vp run -r typecheck`) unless asked—CI owns the full suite.
+- Iterate with `vp test run <files>` (add `-t "<name>"` for large files) and `vp run typecheck` (`effect-tsgo tsrs --noEmit`). Run `node -e` snippets from the owning package (`effect` does not resolve from repo root).
+- Proof of a fix is not automatically a permanent test: commit a new test only when it clears the keep bar in [15_testing.md](docs/internals/15_testing.md) (zero new tests is valid, and almost never add a new standalone test file for a single bug fix). Follow [15_testing.md](docs/internals/15_testing.md) for DST/oracles (`vp run test:oracles`, `vp run oracles:gaps`), parser fuzzing (`vp run test:fuzz`), draining async work (no sleeps/polling), web browser tests (`await using screen = await render(...)`), 2-tier Linux PR CI, and real-app [Scenarios](docs/operations/scenarios.md) (`vp run scenarios:prove`).
+- Give user-visible frontend changes one integrated pass in a real client: `test-oni-app` for desktop, `test-oni-mobile` for mobile (primary agent only; subagents do not launch dev servers). Inspect the rendered result and walk the flow as a user using the feature—checking layout, visual hierarchy, and ergonomics—and fix anything rough until you are satisfied before handing back. Use the free `Replay (dev)` provider unless the change depends on a real provider (then pick its cheapest model, e.g. Haiku or Luna). On mobile, run `vp run mobile:install <ios|android> [device-id]` before Metro rather than rebuilding from scratch.
 
 ## Evals
 
@@ -158,11 +115,10 @@ For mobile verification, a missing or outdated native client is an install step,
 
 - Never make a PR unless the developer explicitly asks you to do so.
 - Conventional commit titles, plain language: `fix(web): new threads no longer spike CPU`.
-- Body: the problem in a sentence or two, then how you fixed it. End with the model and harness that did the work.
-- UI changes need before/after images. Motion or timing needs a short video.
-- Upload PR evidence to GitHub. Never commit PR-only screenshots or assets such as `.github/pr-assets/`.
-- One request is one PR. Split it only when the maintainer asks.
-- When babysitting: call `watch_pull_request` and end your turn. Onicode wakes you on checks, comments, or conflicts. Do not poll or sleep. Verify each bot finding against the source, fix real ones, dismiss false positives with a written reason. Stay quiet when nothing is new. Stop when the bots are green on the latest commit.
+- Body: the problem in a sentence or two, then how you fixed it. In Verification, list your proof (including ephemeral repro output or captures); `Tests kept: none` is normal when a fix does not clear the keep bar. End with the model and harness that did the work.
+- UI changes need before/after images; motion or timing needs a short video. Upload PR evidence to GitHub—never commit PR-only screenshots or assets.
+- One request is one PR. Split only when asked.
+- When babysitting: call `watch_pull_request` and end your turn. Onicode wakes you on checks, comments, or conflicts. Do not poll or sleep. Verify each bot finding against the source, fix real ones, dismiss false positives with a written reason. Stay quiet when nothing is new; stop when bots are green on the latest commit.
 
 ## Documentation
 

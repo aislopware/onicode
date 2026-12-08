@@ -6994,3 +6994,4 @@ f851cd3e2a	skip	removed T3 nightly/desktop release pipeline (check-nightly-relea
 6be1ac51ef	skip	100% mobile-nitro + infra/task-cache + Nitro workflows (removed surfaces)
 e381aa7c07	take	fix(cursor): bump @cursor/sdk 1.5.4 -> 1.5.5 and re-applied #968 includeProjectMcp/includeUserMcp:!1 hunk across bundled/cjs/esm (updated 614.js -> 977.js test); preserved Track B deps & allowBuilds.bun
 2228b5f7e7	take	fix(web): show file reads in dedicated code viewer (preserved #968 CodeExecStopAction/MemorySavedAction in TimelineWorkEntryRow & RUN_CODE_TOOL_NAME/runCodeOutput in itemDetail, fixed formatWorkspaceRelativePath import to @onicode/shared/fileLinks, updated desktop scenario)
+c5579fe5d7	take	docs(testing): tighten test-signal & proof rules in AGENTS.md, 15_testing.md, pull_request_template.md (kept Onicode DST/oracles/fuzz/2-tier Linux CI & desktop scope; omitted 6 absent macroscope/test-delta/evals files)
