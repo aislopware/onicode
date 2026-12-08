@@ -7219,3 +7219,4 @@ e970d68534	take	Replaced earlier task-folder check with upstream threadsElsewher
 60199474f8	take	Kept tags coercion alongside upstream local UTC shift
 2c12ca52c1	take	clean port
 4dc45618b0	take	Kept Onicode agent-step threadModel enrichment and subscribed diff-flag test alongside saved child preview reuse
+a679d0135a	take	Kept exported formatCompactDiffCount with default formatter for GitActionsControl/pullRequestPresentation and Onicode minus sign
