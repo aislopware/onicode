@@ -7639,3 +7639,4 @@ d817c7a49a	skip	apps/mobile-nitro/ only; classic RN thread-undo-notice.ts alread
 7b41bb702f	take	fix(client-runtime): picking a PR author in Filters clears two different typed authors (#50769)
 9f9880954d	take	kept useFormattingLocale alongside expandable/expanded
 298fdda00e	take	fix(shared): keep Indic and Thai vowel signs intact when grading unquoted palette matches (#50771)
+05ec92bfa6	take	fix(mobile): HTML file previews open links to other sites in the browser (#51238)
