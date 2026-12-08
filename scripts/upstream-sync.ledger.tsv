@@ -7758,3 +7758,4 @@ b8af1c4e0b	take	fix(shared): read aloud highlights the word before a spaced ? or
 294ded711e	take	take-adapted: scan config/plugins/*/mcp_config.json in readAntigravityProfileMcpNames while excluding ONICODE_PLUGIN_SERVER_NAME (already gated per-generation by #968 McpBridgeReadiness, avoiding --log-file on plain spawns); preserve plugin route tests and pass selfInvocation in plugin MCP wait test
 63071628ce	take	take-adapted: remap cloud/pinnedRuntime.{ts,test.ts} to service/pinnedRuntime.{ts,test.ts} with service.pinned_runtime.point_service_path_at_runtime span and ./service/pinnedRuntime.ts import in server.ts
 30501282d6	take	take-adapted: integrate relocateDiffReviewComment with Onicode's expanded-row fallback and update second-draft expected excerpt to +inserted in AnnotatableCodeView.browser.test.tsx
+dde7b49df1	take	fix(antigravity): live sessions learn per-model thinking levels for non-default models (#51384)
