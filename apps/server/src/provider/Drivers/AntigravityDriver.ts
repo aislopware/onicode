@@ -38,6 +38,8 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -113,6 +115,10 @@ import { mergeProviderInstanceEnvironment } from "@onicode/provider-core/server/
 import { DeferringFailedCheck } from "@onicode/provider-core/server/managedProvider";
 import { withInstanceIdentity } from "@onicode/provider-core/server/instanceIdentity";
 import { readProviderStatusCache, resolveProviderStatusCachePath } from "../providerStatusCache.ts";
+import {
+  watchDirectoryEntry,
+  watchDirectoryReplacements,
+} from "../../watchDirectoryReplacements.ts";
 import { discoverAntigravitySkills, resolveAntigravityUserHome } from "./AntigravitySkills.ts";
 
 const DRIVER = ProviderDriverKind.make("antigravity");
@@ -481,7 +487,6 @@ export const AntigravityDriver: ProviderDriver<
     );
     const profileDirectory = directories.profile;
     const acpDirectory = path.join(profileDirectory, ANTIGRAVITY_ACP_DIRECTORY_NAME);
-    let onProfilePrepared: Effect.Effect<void> = Effect.void;
     // Only a session reports whether agy offers Auto, so keep the last answer across restarts.
     const runtimeModesPath = path.join(profileDirectory, "oni-runtime-modes.json");
     const rememberedRuntimeModes = yield* fileSystem.readFileString(runtimeModesPath).pipe(
@@ -695,9 +700,6 @@ export const AntigravityDriver: ProviderDriver<
             : cause,
         ),
       );
-      if (!options?.isolated && targetProfileDirectory === profileDirectory) {
-        yield* onProfilePrepared;
-      }
       return {
         executable,
         spawn: buildAntigravityAcpSpawnInput({
@@ -1243,50 +1245,6 @@ export const AntigravityDriver: ProviderDriver<
           }),
       ),
     );
-    let tokenWatchActive = false;
-    const ensureTokenWatch = Effect.fn("AntigravityDriver.ensureTokenWatch")(function* () {
-      if (!enabled || !antigravityAuthUsesBrowser(auth.authMethod) || tokenWatchActive) return;
-      // Checked inline so a profile prepared later starts the watch instead of racing this one.
-      if (!(yield* fileSystem.exists(acpDirectory).pipe(Effect.orElseSucceed(() => false)))) return;
-      tokenWatchActive = true;
-      // External sign-in or sign-out rewrites or removes the profile's OAuth token file outside Onicode.
-      yield* fileSystem.watch(acpDirectory).pipe(
-        Stream.filter((event) => ANTIGRAVITY_TOKEN_FILE_NAMES.has(path.basename(event.path))),
-        Stream.debounce(Duration.millis(250)),
-        Stream.runForEach(() =>
-          Effect.gen(function* () {
-            if (auth.authMethod === "oauth-personal") {
-              let hasToken = false;
-              for (const tokenFile of ANTIGRAVITY_TOKEN_FILE_NAMES) {
-                if (
-                  yield* fileSystem
-                    .exists(path.join(acpDirectory, tokenFile))
-                    .pipe(Effect.orElseSucceed(() => false))
-                ) {
-                  hasToken = true;
-                  break;
-                }
-              }
-              if (!hasToken) return yield* provider.onSignedOut;
-              // Only a session start proves a sign-in, so one made elsewhere starts one.
-              if ((yield* provider.snapshot.getSnapshot).auth.status === "unauthenticated") {
-                return yield* refreshModels();
-              }
-            }
-            yield* provider.snapshot.refresh;
-          }).pipe(Effect.ignoreCause({ log: true })),
-        ),
-        Effect.ignoreCause({ log: true }),
-        Effect.ensuring(
-          Effect.sync(() => {
-            tokenWatchActive = false;
-          }),
-        ),
-        Effect.forkIn(driverScope),
-      );
-    });
-    onProfilePrepared = ensureTokenWatch();
-    yield* ensureTokenWatch();
     const defaultModel = currentCatalog.pipe(Effect.map((catalog) => catalog?.defaultChatModel));
     const orchestrationAdapter = yield* makeAntigravityAdapterV2({
       instanceId,
@@ -1401,6 +1359,99 @@ export const AntigravityDriver: ProviderDriver<
             }),
       ),
     );
+
+    if (enabled && antigravityAuthUsesBrowser(auth.authMethod)) {
+      // External sign-in or sign-out rewrites or removes the profile's OAuth token file outside Onicode.
+      // A missing directory cannot be watched, so wait for it, watch it, and recheck once ready.
+      const waitForAcpDirectory = fileSystem.exists(acpDirectory).pipe(
+        Effect.orElseSucceed(() => false),
+        Effect.repeat({ until: Boolean, schedule: Schedule.spaced("1 second") }),
+      );
+      const tokenChanges = (
+        recheckWhenReady: boolean,
+      ): Stream.Stream<void, PlatformError.PlatformError> =>
+        Stream.unwrap(
+          Effect.gen(function* () {
+            const ready = yield* Deferred.make<void>();
+            const changes = fileSystem
+              .watch(acpDirectory, { onReady: () => Deferred.doneUnsafe(ready, Exit.void) })
+              .pipe(
+                Stream.filter((event) =>
+                  ANTIGRAVITY_TOKEN_FILE_NAMES.has(path.basename(event.path)),
+                ),
+                Stream.as(undefined),
+              );
+            return recheckWhenReady
+              ? Stream.merge(changes, Stream.fromEffect(Deferred.await(ready)))
+              : changes;
+          }),
+        ).pipe(
+          Stream.catchReason("PlatformError", "NotFound", () => {
+            // A directory removed after watching has no ready event; recheck now, then wait for recreation.
+            const onMissing = recheckWhenReady ? Stream.make(undefined) : Stream.empty;
+            return Stream.concat(
+              onMissing,
+              Stream.fromEffect(waitForAcpDirectory).pipe(
+                Stream.drain,
+                Stream.concat(Stream.suspend(() => tokenChanges(true))),
+              ),
+            );
+          }),
+        );
+      // A watch follows the folder it opened, so when the profile directory is replaced, watch the new one.
+      const watchAcpDirectory = (initialRecheck: boolean): Stream.Stream<void, never> => {
+        let acpWatched = initialRecheck;
+        return watchDirectoryReplacements(
+          (ready) => watchDirectoryEntry(path.resolve(acpDirectory), ready),
+          Stream.suspend(() => {
+            const recheckWhenReady = acpWatched;
+            acpWatched = true;
+            return tokenChanges(recheckWhenReady).pipe(Stream.ignoreCause({ log: true }));
+          }),
+        );
+      };
+      const acpChanges: Stream.Stream<void, never> = Stream.unwrap(
+        fileSystem.exists(profileDirectory).pipe(
+          Effect.orElseSucceed(() => false),
+          Effect.map((profileExists) =>
+            profileExists
+              ? watchAcpDirectory(false)
+              : Stream.fromEffect(waitForAcpDirectory).pipe(
+                  Stream.drain,
+                  Stream.concat(Stream.suspend(() => watchAcpDirectory(true))),
+                ),
+          ),
+        ),
+      );
+      yield* acpChanges.pipe(
+        Stream.debounce(Duration.millis(250)),
+        Stream.runForEach(() =>
+          Effect.gen(function* () {
+            if (auth.authMethod === "oauth-personal") {
+              let hasToken = false;
+              for (const tokenFile of ANTIGRAVITY_TOKEN_FILE_NAMES) {
+                if (
+                  yield* fileSystem
+                    .exists(path.join(acpDirectory, tokenFile))
+                    .pipe(Effect.orElseSucceed(() => false))
+                ) {
+                  hasToken = true;
+                  break;
+                }
+              }
+              if (!hasToken) return yield* provider.onSignedOut;
+              // Only a session start proves a sign-in, so one made elsewhere starts one.
+              if ((yield* provider.snapshot.getSnapshot).auth.status === "unauthenticated") {
+                return yield* refreshModels();
+              }
+            }
+            yield* provider.snapshot.refresh;
+          }).pipe(Effect.ignoreCause({ log: true })),
+        ),
+        Effect.ignoreCause({ log: true }),
+        Effect.forkIn(driverScope),
+      );
+    }
 
     return {
       instanceId,

@@ -4,7 +4,12 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { DEFAULT_DESKTOP_CONTENT_SIZE, RESET_WINDOW } from "./desktop-main.ts";
+import {
+  DEFAULT_DESKTOP_CONTENT_SIZE,
+  RESET_WINDOW,
+  setWindowContentSizeScript,
+  wrapBrowserViewportSync,
+} from "./desktop-main.ts";
 import { createUserdataResetter } from "./reset-userdata.ts";
 
 describe("createUserdataResetter", () => {
@@ -179,6 +184,110 @@ describe("RESET_WINDOW", () => {
       `setContentSize:${DEFAULT_DESKTOP_CONTENT_SIZE.width}x${DEFAULT_DESKTOP_CONTENT_SIZE.height}`,
       "loadURL:about:blank",
       "clearStorageData:localstorage,indexdb",
+    ]);
+  });
+});
+
+describe("setWindowContentSizeScript", () => {
+  it("resizes non-macOS BrowserWindows, clamps to minimum size, and skips no-ops, fullscreen, and destroyed windows", () => {
+    const calls: Array<string> = [];
+    let mainSize: [number, number] = [1280, 800];
+    const mainWindow = {
+      isDestroyed: () => false,
+      isFullScreen: () => false,
+      getMinimumSize: () => [400, 360] as [number, number],
+      getContentSize: () => mainSize,
+      setContentSize: (width: number, height: number) => {
+        mainSize = [width, height];
+        calls.push(`main:${width}x${height}`);
+      },
+    };
+    const fullscreenWindow = {
+      isDestroyed: () => false,
+      isFullScreen: () => true,
+      getMinimumSize: () => [400, 360] as [number, number],
+      getContentSize: () => [1280, 800] as [number, number],
+      setContentSize: (width: number, height: number) => {
+        calls.push(`fullscreen:${width}x${height}`);
+      },
+    };
+    const destroyedWindow = {
+      isDestroyed: () => true,
+      isFullScreen: () => false,
+      getMinimumSize: () => [400, 360] as [number, number],
+      getContentSize: () => [1280, 800] as [number, number],
+      setContentSize: (width: number, height: number) => {
+        calls.push(`destroyed:${width}x${height}`);
+      },
+    };
+    const runOn = (platform: NodeJS.Platform, size: { width: number; height: number }) => {
+      const fakeProcess = {
+        platform,
+        mainModule: {
+          require: (id: string) => {
+            expect(id).toBe("electron");
+            return {
+              BrowserWindow: {
+                getAllWindows: () => [mainWindow, fullscreenWindow, destroyedWindow],
+              },
+            };
+          },
+        },
+      };
+      const fn = new Function("process", `return ${setWindowContentSizeScript(size)};`) as (
+        proc: typeof fakeProcess,
+      ) => boolean;
+      return fn(fakeProcess);
+    };
+
+    expect(setWindowContentSizeScript({ width: 0, height: 900 })).toBe("false");
+    expect(runOn("darwin", { width: 1920, height: 1000 })).toBe(false);
+    expect(calls).toEqual([]);
+
+    expect(runOn("linux", { width: 1920, height: 1000 })).toBe(true);
+    expect(mainSize).toEqual([1920, 1000]);
+
+    expect(runOn("linux", { width: 1920, height: 1000 })).toBe(false);
+
+    expect(runOn("win32", { width: 375, height: 300 })).toBe(true);
+    expect(mainSize).toEqual([400, 360]);
+
+    expect(calls).toEqual(["main:1920x1000", "main:400x360"]);
+  });
+});
+
+describe("wrapBrowserViewportSync", () => {
+  it("syncs window content size before setViewport while preserving non-enumerable symbol brands", async () => {
+    const brand = Symbol("expectationBrand");
+    const order: Array<string> = [];
+    const baseBrowser = {
+      setViewport: async (size: { width: number; height: number }) => {
+        order.push(`viewport:${size.width}x${size.height}`);
+      },
+      title: async () => "Onicode",
+    };
+    Object.defineProperty(baseBrowser, brand, {
+      enumerable: false,
+      configurable: true,
+      get: () => "brand-surface",
+    });
+
+    const wrapped = wrapBrowserViewportSync(baseBrowser, async (size) => {
+      order.push(`window:${size.width}x${size.height}`);
+    });
+
+    expect((wrapped as unknown as Record<symbol, unknown>)[brand]).toBe("brand-surface");
+    expect(await wrapped.title()).toBe("Onicode");
+
+    await wrapped.setViewport({ width: 1440, height: 900 });
+    await wrapped.setViewport({ width: 0, height: 900 });
+    await wrapped.setViewport({ width: 1440.5, height: 900 });
+
+    expect(order).toEqual([
+      "window:1440x900",
+      "viewport:1440x900",
+      "viewport:0x900",
+      "viewport:1440.5x900",
     ]);
   });
 });

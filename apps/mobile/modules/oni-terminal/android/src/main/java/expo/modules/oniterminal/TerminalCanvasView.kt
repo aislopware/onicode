@@ -71,6 +71,8 @@ internal class TerminalCanvasView(context: Context) : View(context) {
   private var scrollRemainder = 0f
   private val scroller = OverScroller(context)
   private var flingLastY = 0
+  private var flingCellCol = 0
+  private var flingCellRow = 0
   private val flingRunnable = object : Runnable {
     override fun run() {
       if (!scroller.computeScrollOffset()) return
@@ -81,7 +83,7 @@ internal class TerminalCanvasView(context: Context) : View(context) {
       val rows = scrollRemainder.toInt()
       if (rows != 0) {
         scrollRemainder -= rows
-        onScrollRows?.invoke(rows)
+        onScrollRows?.invoke(rows, flingCellCol, flingCellRow)
       }
       postOnAnimation(this)
     }
@@ -97,7 +99,7 @@ internal class TerminalCanvasView(context: Context) : View(context) {
     }
   }
 
-  var onScrollRows: ((Int) -> Unit)? = null
+  var onScrollRows: ((Int, Int, Int) -> Unit)? = null
   var onRequestKeyboard: (() -> Unit)? = null
   var onCellMetricsChanged: (() -> Unit)? = null
   var selectionDelegate: TerminalSelectionDelegate? = null
@@ -175,6 +177,11 @@ internal class TerminalCanvasView(context: Context) : View(context) {
     actionMode?.finish()
   }
 
+  fun stopFling() {
+    scroller.forceFinished(true)
+    removeCallbacks(flingRunnable)
+  }
+
   fun hasActiveSelection(): Boolean = selectionActive
 
   fun usableWidth(): Float = max(width - contentPadding * 2f, 1f)
@@ -240,8 +247,7 @@ internal class TerminalCanvasView(context: Context) : View(context) {
       parent?.requestDisallowInterceptTouchEvent(true)
       // Touch-down always stops momentum, even when the event is consumed by
       // a selection-handle grab and never reaches the gesture detector.
-      scroller.forceFinished(true)
-      removeCallbacks(flingRunnable)
+      stopFling()
     } else if (event.actionMasked == MotionEvent.ACTION_UP ||
       event.actionMasked == MotionEvent.ACTION_CANCEL
     ) {
@@ -566,8 +572,7 @@ internal class TerminalCanvasView(context: Context) : View(context) {
 
   private inner class TerminalGestureListener : GestureDetector.SimpleOnGestureListener() {
     override fun onDown(event: MotionEvent): Boolean {
-      scroller.forceFinished(true)
-      removeCallbacks(flingRunnable)
+      stopFling()
       onRequestKeyboard?.invoke()
       return true
     }
@@ -595,7 +600,7 @@ internal class TerminalCanvasView(context: Context) : View(context) {
       val rows = scrollRemainder.toInt()
       if (rows != 0) {
         scrollRemainder -= rows
-        onScrollRows?.invoke(rows)
+        onScrollRows?.invoke(rows, columnAt(current.x), rowAt(current.y))
       }
       return true
     }
@@ -607,6 +612,8 @@ internal class TerminalCanvasView(context: Context) : View(context) {
       velocityY: Float
     ): Boolean {
       flingLastY = 0
+      flingCellCol = columnAt(current.x)
+      flingCellRow = rowAt(current.y)
       scroller.fling(0, 0, 0, velocityY.toInt(), 0, 0, Int.MIN_VALUE / 2, Int.MAX_VALUE / 2)
       postOnAnimation(flingRunnable)
       return true

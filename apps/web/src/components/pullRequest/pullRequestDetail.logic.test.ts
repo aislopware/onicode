@@ -8,7 +8,7 @@ import {
   type PullRequestReviewThread,
   type ThreadPullRequestLink,
 } from "@onicode/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import {
   formatComposerContextReference,
   projectComposerContextForProvider,
@@ -1056,6 +1056,36 @@ describe("cached pull request detail", () => {
     ).toBe(enterpriseDetail);
     writePullRequestDetailSnapshot(storage, "env-1", enterpriseRef, publicDetail);
     expect(readPullRequestDetailSnapshot(storage, "env-1", enterpriseRef)).toBeNull();
+  });
+
+  it("memoizes decoded snapshots by raw storage value and invalidates on updates or removal", () => {
+    const storage = makeStorage();
+    const hostedRef = { ...reference, host: "github.com" };
+    writePullRequestDetailSnapshot(storage, "env-1", hostedRef, detail({ title: "First title" }));
+
+    using parseSpy = vi.spyOn(JSON, "parse");
+    const first = readPullRequestDetailSnapshot(storage, "env-1", hostedRef);
+    const second = readPullRequestDetailSnapshot(storage, "env-1", hostedRef);
+    expect(first?.title).toBe("First title");
+    expect(second).toBe(first);
+    expect(parseSpy).toHaveBeenCalledTimes(1);
+
+    writePullRequestDetailSnapshot(storage, "env-1", hostedRef, detail({ title: "Updated title" }));
+    parseSpy.mockClear();
+    const updated = readPullRequestDetailSnapshot(storage, "env-1", hostedRef);
+    expect(updated?.title).toBe("Updated title");
+    expect(readPullRequestDetailSnapshot(storage, "env-1", hostedRef)).toBe(updated);
+    expect(parseSpy).toHaveBeenCalledTimes(1);
+
+    const hostedKey = `onicode.pullRequests.detail:${JSON.stringify(["env-1", hostedRef.projectId, "github.com", "acme/web", 7])}`;
+    storage.setItem(hostedKey, "{corrupt");
+    parseSpy.mockClear();
+    expect(readPullRequestDetailSnapshot(storage, "env-1", hostedRef)).toBeNull();
+    expect(readPullRequestDetailSnapshot(storage, "env-1", hostedRef)).toBeNull();
+    expect(parseSpy).toHaveBeenCalledTimes(1);
+
+    storage.removeItem(hostedKey);
+    expect(readPullRequestDetailSnapshot(storage, "env-1", hostedRef)).toBeNull();
   });
 
   // regression: #9294 corrupt cached PR chrome broke reopening

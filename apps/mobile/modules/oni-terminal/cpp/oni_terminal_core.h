@@ -40,8 +40,10 @@ OniTerminalBytes oni_terminal_set_theme(OniTerminal* terminal, const OniTerminal
 
 // Positive rows scroll toward the newest output.
 void oni_terminal_scroll(OniTerminal* terminal, int32_t rows);
+void oni_terminal_scroll_to_bottom(OniTerminal* terminal);
 // A wheel or swipe over viewport cell (col, row): mouse reports while the app tracks the
-// mouse, arrow keys on the alternate screen, otherwise a viewport scroll with no bytes.
+// mouse, arrow keys on the alternate screen while mode 1007 is enabled, otherwise a viewport
+// scroll with no bytes.
 OniTerminalBytes oni_terminal_scroll_wheel(OniTerminal* terminal, int32_t rows, int32_t col,
                                            int32_t row);
 

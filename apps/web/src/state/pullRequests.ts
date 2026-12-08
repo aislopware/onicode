@@ -631,6 +631,10 @@ export function observedPullRequestTitle(
   );
 }
 
+function pullRequestDetailSelectorKey(reference: PullRequestRef): string {
+  return `${reference.projectId}:${reference.host?.toLowerCase() ?? ""}:${reference.repository.toLowerCase()}#${reference.number}`;
+}
+
 function restoreSharedPullRequestDetail(
   environmentId: EnvironmentId,
   reference: PullRequestRef,
@@ -638,6 +642,7 @@ function restoreSharedPullRequestDetail(
   identity: RepositoryIdentity | null | undefined,
 ): PullRequestSummary | null {
   const storage = snapshotStorage();
+  if (!storage) return null;
   let detail = readPullRequestDetailSnapshot(storage, environmentId, reference);
   if (!identity?.provider || observationReference.host === undefined) return detail;
 
@@ -665,7 +670,11 @@ function restoreSharedPullRequestDetail(
     repository: sourceControlClients.repositorySelector(identity) ?? hosted.repository,
   };
   // Each cache key still uses the original RPC selector.
+  const checkedSelectors = new Set([pullRequestDetailSelectorKey(reference)]);
   for (const alternate of [hosted, checkout]) {
+    const selectorKey = pullRequestDetailSelectorKey(alternate);
+    if (checkedSelectors.has(selectorKey)) continue;
+    checkedSelectors.add(selectorKey);
     const cached = readPullRequestDetailSnapshot(storage, environmentId, alternate);
     if (matches(cached) && newestPullRequestSummary(detail, cached) === cached) detail = cached;
   }

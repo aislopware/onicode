@@ -1716,31 +1716,78 @@ const pullRequestDetailSnapshotKey = (
 
 const decodeDetailSnapshot = Schema.decodeUnknownOption(PullRequestDetail);
 
+const PULL_REQUEST_DETAIL_SNAPSHOT_INDEX_KEY = "onicode.pullRequests.recentDetails";
+const PULL_REQUEST_DETAIL_SNAPSHOT_LIMIT = 20;
+const PULL_REQUEST_DETAIL_SNAPSHOT_CACHE_LIMIT = PULL_REQUEST_DETAIL_SNAPSHOT_LIMIT * 2;
+
+interface CachedDetailSnapshot {
+  readonly raw: string;
+  readonly decoded: PullRequestDetail | null;
+}
+
+const decodedDetailSnapshotCache = new WeakMap<
+  SnapshotStorage,
+  Map<string, CachedDetailSnapshot>
+>();
+
+function setDetailSnapshotCache(
+  storage: SnapshotStorage,
+  key: string,
+  entry: CachedDetailSnapshot,
+): void {
+  let cache = decodedDetailSnapshotCache.get(storage);
+  if (cache === undefined) {
+    cache = new Map();
+    decodedDetailSnapshotCache.set(storage, cache);
+  }
+  cache.delete(key);
+  cache.set(key, entry);
+  while (cache.size > PULL_REQUEST_DETAIL_SNAPSHOT_CACHE_LIMIT) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
+}
+
 export function readPullRequestDetailSnapshot(
   storage: SnapshotStorage | undefined,
   environmentId: string,
   reference: PullRequestDetailSnapshotRef,
 ): PullRequestDetail | null {
+  if (!storage) return null;
   try {
-    const raw =
-      storage?.getItem(pullRequestDetailSnapshotKey(environmentId, reference)) ??
-      (reference.host === undefined
-        ? null
-        : storage?.getItem(
-            pullRequestDetailSnapshotKey(environmentId, { ...reference, host: undefined }),
-          ));
-    if (!raw) return null;
-    const decoded = decodeDetailSnapshot(JSON.parse(raw));
-    return decoded._tag === "Some"
-      ? resolveDisplayedPullRequestDetail({ live: null, cached: decoded.value, reference })
-      : null;
+    const cache = decodedDetailSnapshotCache.get(storage);
+    const primaryKey = pullRequestDetailSnapshotKey(environmentId, reference);
+    let key = primaryKey;
+    let raw = storage.getItem(primaryKey);
+    if (raw === null && reference.host !== undefined) {
+      cache?.delete(primaryKey);
+      key = pullRequestDetailSnapshotKey(environmentId, { ...reference, host: undefined });
+      raw = storage.getItem(key);
+    }
+    if (!raw) {
+      cache?.delete(key);
+      return null;
+    }
+    const cached = cache?.get(key);
+    if (cached !== undefined && cached.raw === raw) {
+      cache?.delete(key);
+      cache?.set(key, cached);
+      return resolveDisplayedPullRequestDetail({ live: null, cached: cached.decoded, reference });
+    }
+    let decoded: PullRequestDetail | null = null;
+    try {
+      const option = decodeDetailSnapshot(JSON.parse(raw));
+      decoded = option._tag === "Some" ? option.value : null;
+    } catch {
+      decoded = null;
+    }
+    setDetailSnapshotCache(storage, key, { raw, decoded });
+    return resolveDisplayedPullRequestDetail({ live: null, cached: decoded, reference });
   } catch {
     return null;
   }
 }
-
-const PULL_REQUEST_DETAIL_SNAPSHOT_INDEX_KEY = "onicode.pullRequests.recentDetails";
-const PULL_REQUEST_DETAIL_SNAPSHOT_LIMIT = 20;
 
 function readPullRequestDetailSnapshotIndex(storage: SnapshotStorage): string[] {
   try {
@@ -1761,14 +1808,17 @@ export function writePullRequestDetailSnapshot(
 ): void {
   if (!storage) return;
   try {
+    const cache = decodedDetailSnapshotCache.get(storage);
     const key = pullRequestDetailSnapshotKey(environmentId, reference);
     const recent = readPullRequestDetailSnapshotIndex(storage).filter((entry) => entry !== key);
     recent.push(key);
     for (const evicted of recent.splice(0, recent.length - PULL_REQUEST_DETAIL_SNAPSHOT_LIMIT)) {
       storage.removeItem(evicted);
+      cache?.delete(evicted);
     }
     storage.setItem(PULL_REQUEST_DETAIL_SNAPSHOT_INDEX_KEY, JSON.stringify(recent));
     storage.setItem(key, JSON.stringify(detail));
+    cache?.delete(key);
   } catch {}
 }
 

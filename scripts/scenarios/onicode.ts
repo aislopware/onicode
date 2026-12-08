@@ -40,7 +40,12 @@ import {
 import { RpcClient, type RpcClientError, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 
-import { APP_DIR, ONICODE_HOME } from "../e2e.config.ts";
+import { APP_DIR, ONICODE_HOME, readDesktopStack } from "../e2e.config.ts";
+import {
+  evaluateInMain,
+  setWindowContentSizeScript,
+  wrapBrowserViewportSync,
+} from "./desktop-main.ts";
 import { run, ScenarioError } from "./shell.ts";
 
 export interface OniState {
@@ -721,6 +726,20 @@ export const rpcClient: (
 });
 
 export const test = base.extend<{ onicode: Onicode }>({
+  browser: async ({ browser }, use) => {
+    if (HostProcess.Platform.defaultValue() === "darwin") {
+      await use(browser);
+      return;
+    }
+    const stack = await runPromise(readDesktopStack.pipe(Effect.option));
+    await use(
+      Option.isSome(stack)
+        ? wrapBrowserViewportSync(browser, (size) =>
+            evaluateInMain<boolean>(stack.value.inspectPort, setWindowContentSizeScript(size)),
+          )
+        : browser,
+    );
+  },
   onicode: async ({ app, browser }, use) => {
     const { state, cleanup, trackProject } = makeState(ONICODE_HOME);
     await use({

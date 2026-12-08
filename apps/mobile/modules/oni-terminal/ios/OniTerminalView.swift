@@ -573,10 +573,10 @@ public final class OniTerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInt
     guard bytes.len > 0, let data = bytes.data else { return }
     let buffer = UnsafeBufferPointer(start: data, count: bytes.len)
     if let text = String(bytes: buffer, encoding: .utf8) {
-      emitInput(text)
+      emitInput(text, fromUser: false)
     } else if let latin1 = String(bytes: buffer, encoding: .isoLatin1) {
       // Legacy X10 mouse reports past column 95 are not UTF-8; one character per byte.
-      emitInput(latin1, binary: true)
+      emitInput(latin1, binary: true, fromUser: false)
     }
   }
 
@@ -786,13 +786,22 @@ public final class OniTerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInt
     inputField.becomeFirstResponder()
   }
 
-  private func emitInput(_ data: String, binary: Bool = false) {
+  private func scrollToBottom() {
+    canvas.stopFling()
+    guard let terminal else { return }
+    oni_terminal_scroll_to_bottom(terminal)
+    scheduleRender()
+  }
+
+  private func emitInput(_ data: String, binary: Bool = false, fromUser: Bool = true) {
     guard !readOnly, !data.isEmpty else { return }
+    if fromUser { scrollToBottom() }
     onInput(binary ? ["data": data, "binary": true] : ["data": data])
   }
 
   private func emitPaste() {
-    guard let text = UIPasteboard.general.string, !text.isEmpty else { return }
+    guard !readOnly, let text = UIPasteboard.general.string, !text.isEmpty else { return }
+    scrollToBottom()
     onPaste(["text": text])
   }
 }

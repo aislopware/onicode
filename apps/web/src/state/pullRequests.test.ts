@@ -63,6 +63,7 @@ vi.mock("@onicode/client-runtime/state/pull-requests", async (importOriginal) =>
   };
 });
 import { environmentProjects } from "./projects";
+import { writePullRequestDetailSnapshot } from "../components/pullRequest/pullRequestDetail.logic";
 import {
   newestPullRequestObservation,
   observedPullRequestSummary,
@@ -331,6 +332,68 @@ describe("pull request list answers across a reload", () => {
         projectLookup.mockRestore();
       }
     }),
+  );
+
+  effectIt.effect(
+    "reuses cached detail snapshots without re-decoding on subsequent atom recomputations",
+    () =>
+      Effect.gen(function* () {
+        const storage = makeStorage();
+        const previousWindow = globalThis.window;
+        Object.defineProperty(globalThis, "window", {
+          configurable: true,
+          value: { localStorage: storage },
+        });
+        const cachedEnvironment = EnvironmentId.make("gitlab-cached-restore");
+        const cachedProject = { ...project, environmentId: cachedEnvironment };
+        const projectLookup = vi
+          .spyOn(environmentProjects, "projectAtom")
+          .mockReturnValue(Atom.make(cachedProject));
+        try {
+          writePullRequestDetailSnapshot(storage, cachedEnvironment, hosted, openMergeRequest);
+          const getItemSpy = vi.spyOn(storage, "getItem");
+          const parseSpy = vi.spyOn(JSON, "parse");
+          const snapshotParses = () =>
+            parseSpy.mock.calls.filter(([text]) => text.includes(openMergeRequest.url)).length;
+
+          const first = useSharedPullRequestSummary(cachedEnvironment, hosted, {
+            restoreDetail: true,
+          });
+          expect(first?.title).toBe(openMergeRequest.title);
+          // Checks the hosted key and hostless checkout key once each (not `reference` + `hosted` twice).
+          expect(getItemSpy).toHaveBeenCalledTimes(2);
+          expect(snapshotParses()).toBe(1);
+
+          // Trigger a live observation update so sharedPullRequestSummaries recomputes.
+          getItemSpy.mockClear();
+          parseSpy.mockClear();
+          yield* observations.handlers!.checks!(
+            { environmentId: cachedEnvironment, input: hosted },
+            {
+              state: "open",
+              checks: [{ name: "ci", status: "success", description: null, url: null }],
+              observedAt: 100,
+            },
+            registry,
+          );
+          const second = useSharedPullRequestSummary(cachedEnvironment, hosted, {
+            restoreDetail: true,
+          });
+          expect(second?.title).toBe(openMergeRequest.title);
+          expect(getItemSpy).toHaveBeenCalledTimes(2);
+          expect(snapshotParses()).toBe(0);
+        } finally {
+          projectLookup.mockRestore();
+          if (previousWindow === undefined) {
+            Reflect.deleteProperty(globalThis, "window");
+          } else {
+            Object.defineProperty(globalThis, "window", {
+              configurable: true,
+              value: previousWindow,
+            });
+          }
+        }
+      }),
   );
 
   it("restores every environment's first page as one merged list without stale failures or cursors", () => {

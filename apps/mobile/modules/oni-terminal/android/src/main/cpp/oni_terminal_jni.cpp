@@ -86,6 +86,17 @@ Java_expo_modules_oniterminal_GhosttyBridge_nativeScroll(JNIEnv*, jclass, jlong 
   oni_terminal_scroll(FromHandle(handle), rows);
 }
 
+extern "C" JNIEXPORT void JNICALL
+Java_expo_modules_oniterminal_GhosttyBridge_nativeScrollToBottom(JNIEnv*, jclass, jlong handle) {
+  oni_terminal_scroll_to_bottom(FromHandle(handle));
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_expo_modules_oniterminal_GhosttyBridge_nativeScrollWheel(JNIEnv* env, jclass, jlong handle,
+                                                              jint rows, jint col, jint row) {
+  return ToJavaBytes(env, oni_terminal_scroll_wheel(FromHandle(handle), rows, col, row));
+}
+
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_expo_modules_oniterminal_GhosttyBridge_nativeSetTheme(
     JNIEnv* env, jclass, jlong handle, jint foreground, jint background, jint cursor,

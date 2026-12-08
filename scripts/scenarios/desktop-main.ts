@@ -60,6 +60,61 @@ export const evaluateInMain = async <A>(inspectPort: number, expression: string)
 
 export const DEFAULT_DESKTOP_CONTENT_SIZE = { width: 1280, height: 800 } as const;
 
+export interface ViewportSize {
+  readonly width: number;
+  readonly height: number;
+}
+
+const isPositiveIntegerViewport = (size: ViewportSize): boolean =>
+  Number.isInteger(size.width) &&
+  Number.isInteger(size.height) &&
+  size.width > 0 &&
+  size.height > 0;
+
+// Electron's Linux/Windows window-controls overlay derives `env(titlebar-area-width)` from the
+// real BrowserWindow width, while Playwright's `setViewportSize` only emulates CSS `100vw`.
+// Syncing the window content size avoids phantom `100vw - env(titlebar-area-width)` padding.
+export const setWindowContentSizeScript = (size: ViewportSize): string => {
+  if (!isPositiveIntegerViewport(size)) return "false";
+  return `(() => {
+  if (process.platform === "darwin") return false;
+  const { BrowserWindow } = process.mainModule.require("electron");
+  let resized = false;
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (window.isDestroyed() || window.isFullScreen()) continue;
+    const [minWidth, minHeight] =
+      typeof window.getMinimumSize === "function" ? window.getMinimumSize() : [0, 0];
+    const targetWidth = Math.max(minWidth, ${size.width});
+    const targetHeight = Math.max(minHeight, ${size.height});
+    const [currentWidth, currentHeight] = window.getContentSize();
+    if (currentWidth === targetWidth && currentHeight === targetHeight) continue;
+    window.setContentSize(targetWidth, targetHeight);
+    resized = true;
+  }
+  return resized;
+})()`;
+};
+
+export const wrapBrowserViewportSync = <
+  TBrowser extends { setViewport(size: ViewportSize): Promise<void> },
+>(
+  browser: TBrowser,
+  syncWindowContentSize: (size: ViewportSize) => Promise<unknown>,
+): TBrowser =>
+  new Proxy(browser, {
+    get(target, prop) {
+      if (prop === "setViewport") {
+        return async (size: ViewportSize) => {
+          if (isPositiveIntegerViewport(size)) {
+            await syncWindowContentSize(size);
+          }
+          await target.setViewport(size);
+        };
+      }
+      return Reflect.get(target, prop, target);
+    },
+  });
+
 // A native menu or dialog blocks until someone clicks it, and no test can. The stack swaps
 // these for queues once: a menu is still the one the app built, with its real click handlers,
 // a message box answers with its first button, and a folder picker with the path a test queued.
