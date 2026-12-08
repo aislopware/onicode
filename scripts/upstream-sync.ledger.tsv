@@ -7519,3 +7519,4 @@ f6dca2b1d8	take	fix(client-runtime): live thought previews drop italic markers a
 d522abfee3	take	fix(server): the agent that owns a preview tab can read it while a person drives (#30055)
 dce890554f	take	fix(shared): keep footnotes on lines starting with inline double-dollar math (#50796)
 5e7b424ef7	take	fix(evals): replayed prior tool failures carry Claude's error flag (#50709)
+f77c8581d0	take	fix(server): the review diff shows CP949 Korean files as Korean (#50673)
