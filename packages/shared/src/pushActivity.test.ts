@@ -76,12 +76,32 @@ describe("pushActivityState", () => {
     const shown = activity(finished);
     expect(shown?.state.activeCount).toBe(0);
     expect(shown?.state.subtitle).toBe("Agent work completed");
+    expect(shown?.state.updatedAt).toBe(at(0));
     expect(shown?.expiresAt).toBe(NOW - 60_000 + PUSH_TERMINAL_DISPLAY_MS);
+    expect(shown?.nextRefreshAt).toBe(NOW - 60_000 + PUSH_TERMINAL_DISPLAY_MS);
 
     expect(activity(finished, NOW + PUSH_TERMINAL_DISPLAY_MS)).toBeNull();
     expect(activity([])).toBeNull();
     // A result someone has opened waits for no one.
     expect(activity(finished.map((state) => ({ ...state, seen: true as const })))).toBeNull();
+  });
+
+  it("tracks the earliest finished row in nextRefreshAt separately from card-level expiresAt", () => {
+    // While another thread is running, card expiresAt is unset, but the finished row expires at +15m.
+    const withActive = activity([
+      agent("running", "running", at(0)),
+      agent("done-old", "completed", at(-10 * 60_000)),
+    ]);
+    expect(withActive?.expiresAt).toBeUndefined();
+    expect(withActive?.nextRefreshAt).toBe(NOW - 10 * 60_000 + PUSH_TERMINAL_DISPLAY_MS);
+
+    // With two finished threads, card expiresAt tracks the newest while nextRefreshAt wakes on the oldest.
+    const twoDone = activity([
+      agent("done-old", "completed", at(-14 * 60_000)),
+      agent("done-new", "completed", at(-1 * 60_000)),
+    ]);
+    expect(twoDone?.expiresAt).toBe(NOW - 1 * 60_000 + PUSH_TERMINAL_DISPLAY_MS);
+    expect(twoDone?.nextRefreshAt).toBe(NOW - 14 * 60_000 + PUSH_TERMINAL_DISPLAY_MS);
   });
 
   it("always fits the gateway's schema", () => {
@@ -128,12 +148,16 @@ describe("pushActivityState", () => {
     expect(pushActivityIdentity(null)).not.toBe(pushActivityIdentity(before!.state));
   });
 
-  it("has the same counts until an agent starts, stops or needs someone", () => {
+  it("has the same counts until an agent starts, stops, swaps, or changes phase", () => {
     const counts = (states: ReadonlyArray<AgentAwarenessState>) =>
       pushActivityCounts(activity(states)?.state ?? null);
-    const before = counts([agent("a", "running"), agent("b", "starting")]);
+    const before = counts([agent("a", "running"), agent("b", "running")]);
 
+    // Pure title rename stays non-urgent.
     expect(counts([agent("a", "running", at(0), "Renamed"), agent("b", "running")])).toBe(before);
+    // Connecting -> Working and swapping one working thread for another are urgent state changes.
+    expect(counts([agent("a", "running"), agent("b", "starting")])).not.toBe(before);
+    expect(counts([agent("a", "running"), agent("c", "running")])).not.toBe(before);
     expect(counts([agent("a", "running"), agent("b", "running"), agent("c", "starting")])).not.toBe(
       before,
     );
@@ -196,5 +220,65 @@ describe("pushAlertKind", () => {
   it("stays quiet about a result that did not just happen", () => {
     expect(kind(null, "completed", 3 * 60_000)).toBeNull();
     expect(kind("running", "failed", null)).toBeNull();
+  });
+
+  it("alerts on a new terminal run even when the previous known state was also terminal", () => {
+    expect(
+      pushAlertKind({
+        previous: "completed",
+        next: "completed",
+        runChanged: true,
+        endedAtMs: NOW - 1_000,
+        nowMs: NOW,
+      }),
+    ).toBe("completion");
+    expect(
+      pushAlertKind({
+        previous: "completed",
+        next: "failed",
+        runChanged: true,
+        endedAtMs: NOW - 1_000,
+        nowMs: NOW,
+      }),
+    ).toBe("failure");
+    expect(
+      pushAlertKind({
+        previous: "completed",
+        next: "completed",
+        runChanged: true,
+        endedAtMs: NOW - 3 * 60_000,
+        nowMs: NOW,
+      }),
+    ).toBeNull();
+  });
+
+  it("alerts on a new attention request id even when the phase stays waiting_for_approval or waiting_for_input", () => {
+    expect(
+      pushAlertKind({
+        previous: "waiting_for_approval",
+        next: "waiting_for_approval",
+        requestChanged: true,
+        endedAtMs: null,
+        nowMs: NOW,
+      }),
+    ).toBe("approval");
+    expect(
+      pushAlertKind({
+        previous: "waiting_for_input",
+        next: "waiting_for_input",
+        requestChanged: true,
+        endedAtMs: null,
+        nowMs: NOW,
+      }),
+    ).toBe("input");
+    expect(
+      pushAlertKind({
+        previous: "waiting_for_approval",
+        next: "waiting_for_approval",
+        requestChanged: false,
+        endedAtMs: null,
+        nowMs: NOW,
+      }),
+    ).toBeNull();
   });
 });

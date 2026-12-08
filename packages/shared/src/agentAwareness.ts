@@ -41,6 +41,10 @@ export interface AgentAwarenessState {
   readonly detail?: string;
   /** A result someone has opened since it came in: it waits for no one, so nothing shows it. */
   readonly seen?: true;
+  /** The run whose state this snapshot reflects, when known. */
+  readonly latestRunId?: string;
+  /** The active approval/input request id (own or rolled-up child), for back-to-back alert dedup. */
+  readonly pendingRequestId?: string;
   readonly modelTitle: string;
   readonly updatedAt: string;
   readonly deepLink: string;
@@ -101,6 +105,8 @@ export interface ProjectThreadAwarenessV2Input {
   readonly project: Pick<Project, "title">;
   /** The most pressing thing a thread shown under this one asks. */
   readonly childRequest?: ChildThreadRequest | null;
+  /** Stable identifier of the rolled-up child request, when present. */
+  readonly childRequestId?: string | null;
   readonly thread: Pick<
     OrchestrationV2ThreadShell,
     | "activityRunStatus"
@@ -118,7 +124,7 @@ export interface ProjectThreadAwarenessV2Input {
     | "status"
     | "title"
     | "updatedAt"
-  >;
+  > & { readonly latestRunId?: OrchestrationV2ThreadShell["latestRunId"] };
 }
 
 export function projectThreadAwarenessV2(
@@ -159,6 +165,25 @@ export function projectThreadAwarenessV2(
       : phase === "failed"
         ? "The agent run failed."
         : undefined;
+  const isTerminal = phase === "completed" || phase === "failed";
+  // Terminal rows age from run completion, not later metadata/checkpoint/detach bumps to updatedAt.
+  const updatedAt = DateTime.formatIso(
+    isTerminal && thread.latestRunCompletedAt != null
+      ? thread.latestRunCompletedAt
+      : thread.updatedAt,
+  );
+  const ownRequest = thread.pendingRuntimeRequest;
+  const ownAsked = ownRequest !== null && ownRequest.kind !== "auth_refresh";
+  const pendingRequestId =
+    phase === "waiting_for_approval"
+      ? ownAsked && ownRequest.kind !== "user_input"
+        ? ownRequest.id
+        : (input.childRequestId ?? undefined)
+      : phase === "waiting_for_input"
+        ? ownAsked
+          ? ownRequest.id
+          : (input.childRequestId ?? undefined)
+        : undefined;
   return {
     environmentId,
     threadId: thread.id,
@@ -168,8 +193,10 @@ export function projectThreadAwarenessV2(
     headline: headlineForPhase(phase),
     ...(detail === undefined ? {} : { detail }),
     ...(seen ? { seen } : {}),
+    ...(thread.latestRunId != null ? { latestRunId: thread.latestRunId } : {}),
+    ...(pendingRequestId === undefined ? {} : { pendingRequestId }),
     modelTitle: thread.modelSelection.model,
-    updatedAt: DateTime.formatIso(thread.updatedAt),
+    updatedAt,
     deepLink: buildAgentAwarenessDeepLink({ environmentId, threadId: thread.id }),
   };
 }

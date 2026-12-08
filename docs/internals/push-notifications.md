@@ -46,9 +46,10 @@ decides what each registered device should see.
   someone's phone. Devices of a revoked or expired session get nothing and are deleted at the next
   start, so revoking a phone's session is also how to stop its notifications from another client.
 - **Finishing is confirmed before it is announced.** A thread that still has queued work looks
-  finished for a moment between runs, so a move to finished waits five seconds for a contradiction.
-  A result already seen when it is confirmed sends no alert: clients record a visit only while a
-  person is at them, so someone watched it finish.
+  finished for a moment between runs, so a move to completed waits five seconds for a contradiction,
+  and an unseen failure waits two seconds so a watching client can record a visit first. A result
+  already seen when it is confirmed sends no alert: clients record a visit only while a person is at
+  them, so someone watched it finish.
 - **One card can show every environment, through the one the device chose.** The gateway keeps
   nothing, so it cannot merge environments, and the app cannot from the background. A device
   names one environment (`activityHub`); every other environment linked to it hands its threads
@@ -75,12 +76,12 @@ decides what each registered device should see.
   says `liveActivityLost`. The environment then forgets the card and its start. The phone may be
   updated before the environment is, so the app keeps the report for an environment that does not
   yet say it accepts one.
-- **Only a changed count and the keepalive are sent to a Live Activity at high priority.** APNs
-  holds a low-priority update back until the phone finds it convenient, which left a card a
-  count behind for minutes, and would let a keepalive arrive after the card had called itself
-  out of date. iOS throttles an app that sends too many high-priority ones in an hour, so a
-  rename and a row that connected stay low. The environment marks the update, since the gateway
-  keeps nothing to compare against.
+- **Only a changed count, a visible phase or row change, and the keepalive are sent to a Live Activity at high priority.**
+  APNs holds a low-priority update back until the phone finds it convenient, which left a card a
+  count or phase behind for minutes, and would let a keepalive arrive after the card had called
+  itself out of date. iOS throttles an app that sends too many high-priority ones in an hour, so a
+  metadata-only rename stays low. The environment marks the update, since the gateway keeps nothing
+  to compare against.
 - **A thread shown under another has no row.** What a subagent or side chat asks of the person
   shows on the listed thread above it, and alerts for it, by the rule the thread lists roll
   requests up with ([`childThreadRequest`](../../packages/shared/src/agentAwareness.ts)). A

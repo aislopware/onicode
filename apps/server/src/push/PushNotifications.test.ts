@@ -500,6 +500,7 @@ describe("PushNotifications", () => {
         yield* change({ title: "Renamed" });
         assert.deepStrictEqual(taken(), []);
 
+        yield* TestClock.adjust("1 second");
         yield* push.registerLiveActivity({
           caller: callerOf(SESSION),
           deviceId: PHONE,
@@ -522,6 +523,7 @@ describe("PushNotifications", () => {
         assert.deepStrictEqual(taken(), [{ grant: "grant_update", alert: undefined, active: 1 }]);
         assert.strictEqual(messages.at(-1)?.activity?.urgent, true);
 
+        yield* TestClock.adjust("1 second");
         yield* change({ pendingRuntimeRequest: approval });
         assert.deepStrictEqual(taken(), [
           { grant: "grant_notification", alert: "Approval needed · onicode", active: undefined },
@@ -531,7 +533,10 @@ describe("PushNotifications", () => {
 
         // The last update may fail, with nothing later to send it again.
         updateOutcome = "unreachable";
-        yield* change({ status: "failed", latestRunCompletedAt: DateTime.makeUnsafe(8 * 60_000) });
+        const fail1At = yield* Clock.currentTimeMillis;
+        yield* change({ status: "failed", latestRunCompletedAt: DateTime.makeUnsafe(fail1At) });
+        yield* TestClock.adjust("2 seconds");
+        yield* push.drain;
         assert.deepStrictEqual(taken(), [
           { grant: "grant_notification", alert: "Agent failed · onicode", active: undefined },
           { grant: "grant_update", alert: undefined, active: 0 },
@@ -542,9 +547,13 @@ describe("PushNotifications", () => {
         assert.deepStrictEqual(taken(), [{ grant: "grant_update", alert: undefined, active: 0 }]);
         // The result keeps the card up until it expires, so work that comes back updates it.
         assert.isNumber(messages.at(-1)?.activity?.expiresAt);
+        yield* TestClock.adjust("1 second");
         yield* change({});
         assert.deepStrictEqual(taken(), [{ grant: "grant_update", alert: undefined, active: 1 }]);
-        yield* change({ status: "failed", latestRunCompletedAt: DateTime.makeUnsafe(9 * 60_000) });
+        const fail2At = yield* Clock.currentTimeMillis;
+        yield* change({ status: "failed", latestRunCompletedAt: DateTime.makeUnsafe(fail2At) });
+        yield* TestClock.adjust("2 seconds");
+        yield* push.drain;
         assert.deepStrictEqual(taken(), [
           { grant: "grant_notification", alert: "Agent failed · onicode", active: undefined },
           { grant: "grant_update", alert: undefined, active: 0 },
@@ -556,6 +565,7 @@ describe("PushNotifications", () => {
         assert.deepStrictEqual(taken(), [
           { grant: "grant_update", alert: undefined, active: null },
         ]);
+        yield* TestClock.adjust("1 second");
         yield* change({});
         assert.deepStrictEqual(taken(), [{ grant: "grant_start", alert: undefined, active: 1 }]);
 
@@ -563,6 +573,7 @@ describe("PushNotifications", () => {
         const restarted = yield* restart;
         assert.deepStrictEqual(taken(), []);
 
+        yield* TestClock.adjust("1 second");
         yield* restarted.registerLiveActivity({
           caller: callerOf(SESSION),
           deviceId: PHONE,
@@ -603,6 +614,7 @@ describe("PushNotifications", () => {
       assert.deepStrictEqual(taken(), started);
 
       outcome = "unregistered";
+      yield* TestClock.adjust("1 second");
       yield* push.registerLiveActivity({
         caller: callerOf(SESSION),
         deviceId: PHONE,
@@ -627,6 +639,7 @@ describe("PushNotifications", () => {
       // A first update that fails is tried again in a minute, not when the start's hold ends.
       const updated = [{ grant: "grant_update", alert: undefined, active: 1 }];
       outcome = "failed";
+      yield* TestClock.adjust("1 second");
       yield* push.registerLiveActivity({
         caller: callerOf(SESSION),
         deviceId: PHONE,
@@ -669,6 +682,7 @@ describe("PushNotifications", () => {
         });
       const update = { caller: callerOf(SESSION), deviceId: PHONE, grant: grant("update") };
       yield* register(ios(true));
+      yield* TestClock.adjust("1 second");
       yield* push.registerLiveActivity(update);
       yield* push.drain;
       taken();
@@ -677,21 +691,26 @@ describe("PushNotifications", () => {
       yield* register(ios(false));
       assert.deepStrictEqual(taken(), []);
       const started = [{ grant: "grant_start", alert: undefined, active: 1 }];
+      yield* TestClock.adjust("1 second");
       yield* register(ios(true));
       assert.deepStrictEqual(taken(), started);
 
       // An app update takes the card and only the app sees it go: APNs still accepts updates.
+      yield* TestClock.adjust("1 second");
       yield* push.registerLiveActivity(update);
       yield* push.drain;
       const updated = [{ grant: "grant_update", alert: undefined, active: 1 }];
       assert.deepStrictEqual(taken(), updated);
+      yield* TestClock.adjust("1 second");
       yield* register(ios(true));
       assert.deepStrictEqual(taken(), updated);
+      yield* TestClock.adjust("1 second");
       yield* register({ ...ios(true), liveActivityLost: true });
       assert.deepStrictEqual(taken(), started);
 
       // A start still on its way when the setting goes off must not hold back the next one.
       yield* register(ios(false));
+      yield* TestClock.adjust("1 second");
       const held = yield* gate.hold;
       const caller = callerOf(SESSION);
       yield* push.registerDevice({ caller, deviceId: PHONE, request: ios(true) });
@@ -700,6 +719,7 @@ describe("PushNotifications", () => {
       yield* Deferred.succeed(held.release, undefined);
       yield* push.drain;
       assert.deepStrictEqual(taken(), started);
+      yield* TestClock.adjust("1 second");
       yield* register(ios(true));
       assert.deepStrictEqual(taken(), started);
     }),
@@ -1072,6 +1092,434 @@ describe("PushNotifications", () => {
         "PushDeviceNotFoundError",
       );
     }),
+  );
+
+  it.effect(
+    "paces same-second iOS Live Activity updates to the next second with monotonic timestamps and urgent phase changes",
+    () =>
+      Effect.gen(function* () {
+        const { push, change, register, taken, messages } = yield* setup();
+        yield* register(
+          registration({ platform: "ios", label: "iPhone", liveActivityStart: grant("start") }),
+        );
+        assert.deepStrictEqual(taken(), [{ grant: "grant_start", alert: undefined, active: 1 }]);
+        const startTs = messages.at(-1)?.activity?.timestampSeconds;
+        assert.strictEqual(startTs, 0);
+
+        // Registering the update grant and transitioning within the same second coalesces into one push at t+1s.
+        yield* push.registerLiveActivity({
+          caller: callerOf(SESSION),
+          deviceId: PHONE,
+          grant: grant("update"),
+        });
+        yield* push.drain;
+        assert.deepStrictEqual(taken(), []);
+
+        yield* change({ status: "starting" });
+        yield* change({ status: "running", pendingRuntimeRequest: approval });
+        // The alert goes out immediately; the Live Activity waits for the next integer second.
+        assert.deepStrictEqual(taken(), [
+          { grant: "grant_notification", alert: "Approval needed · onicode", active: undefined },
+        ]);
+
+        yield* TestClock.adjust("1 second");
+        yield* push.drain;
+        assert.deepStrictEqual(taken(), [{ grant: "grant_update", alert: undefined, active: 1 }]);
+        const updateMsg = messages.at(-1);
+        assert.strictEqual(updateMsg?.activity?.urgent, true);
+        assert.isAbove(updateMsg?.activity?.timestampSeconds ?? -1, startTs!);
+        assert.strictEqual(
+          updateMsg?.activity?.state?.activities[0]?.phase,
+          "waiting_for_approval",
+        );
+
+        // Connecting -> Working is also urgent (not starved at APNs priority 5).
+        yield* TestClock.adjust("1 second");
+        yield* change({ status: "starting", pendingRuntimeRequest: null });
+        taken();
+        yield* TestClock.adjust("1 second");
+        yield* change({ status: "running", pendingRuntimeRequest: null });
+        assert.deepStrictEqual(taken(), [{ grant: "grant_update", alert: undefined, active: 1 }]);
+        assert.strictEqual(messages.at(-1)?.activity?.urgent, true);
+      }),
+  );
+
+  it.effect(
+    "retries failed empty relay clears, truncates oversized relayed fields, and separates same-label peers",
+    () =>
+      Effect.gen(function* () {
+        let covers: ReadonlyArray<PushDeviceId> | undefined = [PHONE];
+        const { push, change, register, taken, messages, reports } = yield* setup({
+          hubCovers: () => covers,
+        });
+        const hub = EnvironmentId.make("env-hub");
+        const longTitle = "x".repeat(700);
+        yield* change({ title: longTitle });
+        yield* register(
+          registration({ preferences: { ...registration().preferences, activityHub: hub } }),
+        );
+        taken();
+        assert.strictEqual(reports.length, 1);
+        assert.isAtMost(reports[0]!.request.threads[0]!.threadTitle.length, 512);
+
+        // When the peer's last thread clears and the relay fails transiently, it must retry clearing the hub.
+        covers = undefined;
+        yield* change({ status: "interrupted" });
+        assert.strictEqual(reports.length, 2);
+        assert.deepStrictEqual(reports[1]!.request.threads, []);
+
+        covers = [PHONE];
+        yield* TestClock.adjust("1 minute");
+        yield* push.drain;
+        assert.strictEqual(reports.length, 3);
+        assert.deepStrictEqual(reports[2]!.request.threads, []);
+
+        // Two linked peers sharing the same label must not collide in the hub's merged cache.
+        const here = EnvironmentId.make("env-1");
+        yield* register(
+          registration({ preferences: { ...registration().preferences, activityHub: here } }),
+        );
+        taken();
+        const relayedThread = (env: string, tid: string) => ({
+          environmentId: EnvironmentId.make(env),
+          threadId: ThreadId.make(tid),
+          projectTitle: "proj",
+          threadTitle: `Work on ${env}`,
+          phase: "running" as const,
+          headline: "Working",
+          modelTitle: "Claude",
+          updatedAt: EPOCH,
+          deepLink: `/threads/${env}/${tid}`,
+        });
+        const phone2 = "device-phone-2" as PushDeviceId;
+        yield* register(
+          registration({ preferences: { ...registration().preferences, activityHub: here } }),
+          phone2,
+        );
+        taken();
+        yield* push.acceptRelay({
+          sender: AuthSessionId.make("session-peer-a"),
+          request: {
+            label: "MacBook Pro",
+            deviceIds: [PHONE],
+            threads: [relayedThread("env-a", "thread-a")],
+          },
+        });
+        yield* push.acceptRelay({
+          sender: AuthSessionId.make("session-peer-b"),
+          request: {
+            label: "MacBook Pro",
+            deviceIds: [phone2],
+            threads: [relayedThread("env-b", "thread-b")],
+          },
+        });
+        yield* push.drain;
+        const phone1Msg = [...messages].reverse().find((m) => m.deviceId === PHONE);
+        const phone2Msg = [...messages].reverse().find((m) => m.deviceId === phone2);
+        assert.strictEqual(phone1Msg?.activity?.state?.activities[0]?.threadId, "thread-a");
+        assert.strictEqual(phone2Msg?.activity?.state?.activities[0]?.threadId, "thread-b");
+      }),
+  );
+
+  it.effect(
+    "clears outlived update grants even during lingering results and serializes registerLiveActivity",
+    () =>
+      Effect.gen(function* () {
+        const { push, devices, change, register, taken } = yield* setup();
+        const ios = registration({
+          platform: "ios",
+          label: "iPhone",
+          liveActivityStart: grant("start"),
+        });
+        yield* register(ios);
+        taken();
+        yield* TestClock.adjust("1 second");
+        yield* push.registerLiveActivity({
+          caller: callerOf(SESSION),
+          deviceId: PHONE,
+          grant: grant("update"),
+        });
+        yield* push.drain;
+        taken();
+
+        // Advance right before 8h05m and transition to a lingering failed result.
+        yield* TestClock.adjust("484 minutes");
+        yield* push.drain;
+        taken();
+        const failAt = yield* Clock.currentTimeMillis;
+        yield* change({ status: "failed", latestRunCompletedAt: DateTime.makeUnsafe(failAt) });
+        yield* TestClock.adjust("2 seconds");
+        yield* push.drain;
+        taken();
+
+        // Crossing 8h05m while lingering must clear the dead update grant too (even when !working)
+        // so next work starts fresh instead of pushing to a dead 8h-old grant for 4 more hours.
+        yield* TestClock.adjust("2 minutes");
+        const failAt2 = yield* Clock.currentTimeMillis;
+        yield* change({
+          id: ThreadId.make("thread-other"),
+          status: "failed",
+          latestRunCompletedAt: DateTime.makeUnsafe(failAt2),
+          updatedAt: DateTime.makeUnsafe(failAt2),
+        });
+        yield* TestClock.adjust("2 seconds");
+        yield* push.drain;
+        taken();
+        yield* change({ status: "running", latestRunCompletedAt: null });
+        assert.deepStrictEqual(taken(), [{ grant: "grant_start", alert: undefined, active: 1 }]);
+
+        // Queuing registerDevice(noCard: true) followed by registerLiveActivity must keep the new grant
+        // and initialize liveActivityStartedAt so the 8h outlived bound remains active.
+        yield* TestClock.adjust("1 second");
+        yield* push.registerDevice({
+          caller: callerOf(SESSION),
+          deviceId: PHONE,
+          request: { ...ios, liveActivityLost: true },
+        });
+        yield* push.registerLiveActivity({
+          caller: callerOf(SESSION),
+          deviceId: PHONE,
+          grant: grant("update_fresh"),
+        });
+        yield* push.drain;
+        const stored = yield* devices.get({ deviceId: PHONE, now: EPOCH });
+        assert.strictEqual(stored._tag, "Some");
+        if (stored._tag === "Some") {
+          assert.strictEqual(stored.value.liveActivityUpdateGrant, "grant_update_fresh");
+          assert.isNumber(stored.value.liveActivityStartedAt);
+        }
+      }),
+  );
+
+  it.effect(
+    "tracks PR-watch sync, background-work cancellation, immediate interrupt/archive, earliest finished expiry, and fast re-completions",
+    () =>
+      Effect.gen(function* () {
+        const { push, change, register, taken, messages } = yield* setup();
+        yield* register();
+        taken();
+
+        // PR watch keeps a completed run "running"; thread.pull-request-synced ending the watch must drop it to Done.
+        const now0 = yield* Clock.currentTimeMillis;
+        yield* change({
+          status: "completed",
+          latestRunCompletedAt: DateTime.makeUnsafe(now0),
+          pendingBackgroundTasks: [{ taskId: "pr-1", kind: "monitor", awaited: true }],
+        });
+        taken();
+        yield* change(
+          {
+            status: "completed",
+            latestRunCompletedAt: DateTime.makeUnsafe(now0),
+            pendingBackgroundTasks: [],
+          },
+          "thread.pull-request-synced",
+        );
+        yield* TestClock.adjust("5 seconds");
+        yield* push.drain;
+        assert.deepStrictEqual(taken(), [
+          { grant: "grant_notification", alert: "Agent finished · onicode", active: 0 },
+        ]);
+
+        // Starting a background command on a completed thread transitions it back to Working.
+        yield* change(
+          {
+            status: "completed",
+            latestRunCompletedAt: DateTime.makeUnsafe(now0),
+            pendingBackgroundTasks: [{ taskId: "cmd-1", kind: "command", awaited: true }],
+          },
+          "turn-item.updated",
+          { type: "command_execution", status: "running" },
+        );
+        assert.deepStrictEqual(taken(), [
+          { grant: "grant_notification", alert: undefined, active: 1 },
+        ]);
+
+        // Interrupting or stop-requesting a live thread clears it immediately (no 5s confirm delay).
+        yield* change({ status: "interrupted", pendingBackgroundTasks: [] });
+        assert.deepStrictEqual(taken(), [
+          { grant: "grant_notification", alert: undefined, active: null },
+        ]);
+
+        // Earliest finished row expires at +15m even while another thread stays running.
+        const t1 = yield* Clock.currentTimeMillis;
+        const thread2 = ThreadId.make("thread-2");
+        yield* change({
+          id: THREAD,
+          status: "completed",
+          latestRunId: "run-1" as never,
+          latestRunCompletedAt: DateTime.makeUnsafe(t1),
+          updatedAt: DateTime.makeUnsafe(t1),
+        });
+        yield* change({ id: thread2, status: "running" });
+        taken();
+        assert.strictEqual(messages.at(-1)?.activity?.state?.doneCount, 1);
+
+        yield* TestClock.adjust("15 minutes");
+        yield* TestClock.adjust("2 seconds");
+        yield* push.drain;
+        assert.deepStrictEqual(taken(), [
+          { grant: "grant_notification", alert: undefined, active: 1 },
+        ]);
+        assert.strictEqual(messages.at(-1)?.activity?.state?.doneCount, 0);
+
+        // Metadata edit on the expired completed thread must not resurrect it onto the card.
+        const t2 = yield* Clock.currentTimeMillis;
+        yield* change(
+          {
+            id: THREAD,
+            title: "Renamed hours later",
+            status: "completed",
+            latestRunId: "run-1" as never,
+            latestRunCompletedAt: DateTime.makeUnsafe(t1),
+            updatedAt: DateTime.makeUnsafe(t2),
+          },
+          "thread.metadata-updated",
+        );
+        assert.deepStrictEqual(taken(), []);
+
+        // Fast second run coalesced directly to completed (new latestRunId) still alerts and shows.
+        yield* change({
+          id: THREAD,
+          status: "completed",
+          latestRunId: "run-2" as never,
+          latestRunCompletedAt: DateTime.makeUnsafe(t2),
+          updatedAt: DateTime.makeUnsafe(t2),
+        });
+        assert.deepStrictEqual(taken(), [
+          { grant: "grant_notification", alert: "Agent finished · onicode", active: 1 },
+        ]);
+        assert.strictEqual(messages.at(-1)?.activity?.state?.doneCount, 1);
+      }),
+  );
+
+  it.effect(
+    "keeps unacked liveActivityStartedAt across 15m expiry and coalesces Android terminal alert with activity",
+    () =>
+      Effect.gen(function* () {
+        const gate = makeGate();
+        const { push, emit, change, register, taken } = yield* setup({ onDeliver: gate.pass });
+        // H4: unacked iOS start does not re-start a duplicate card after 15m expiry while card may remain on screen.
+        yield* register(
+          registration({ platform: "ios", label: "iPhone", liveActivityStart: grant("start") }),
+        );
+        assert.deepStrictEqual(taken(), [{ grant: "grant_start", alert: undefined, active: 1 }]);
+        const now0 = yield* Clock.currentTimeMillis;
+        yield* change({ status: "failed", latestRunCompletedAt: DateTime.makeUnsafe(now0) });
+        yield* TestClock.adjust("2 seconds");
+        yield* push.drain;
+        taken();
+        yield* TestClock.adjust("16 minutes");
+        yield* push.drain;
+        taken();
+        yield* change({ status: "running", latestRunCompletedAt: null });
+        assert.deepStrictEqual(taken(), []);
+
+        // M2: Android terminal alert queued alongside another thread event delivers alert + activity together.
+        const android = "device-android-2" as PushDeviceId;
+        yield* register(registration({ platform: "android" }), android);
+        taken();
+        const held = yield* gate.hold;
+        yield* emit({ title: "Trigger pause" });
+        yield* Deferred.await(held.reached);
+        const now1 = yield* Clock.currentTimeMillis;
+        yield* emit({ status: "failed", latestRunCompletedAt: DateTime.makeUnsafe(now1) });
+        yield* emit({ id: ThreadId.make("thread-bg"), status: "idle" });
+        yield* Deferred.succeed(held.release, undefined);
+        yield* TestClock.adjust("2 seconds");
+        yield* push.drain;
+        const androidDeliveries = taken().filter((d) => d.grant === "grant_notification");
+        // Final delivery combines the failure alert and the updated activity state in one FCM push.
+        assert.deepStrictEqual(androidDeliveries.at(-1), {
+          grant: "grant_notification",
+          alert: "Agent failed · onicode",
+          active: 0,
+        });
+      }),
+  );
+
+  it.effect(
+    "alerts on back-to-back approvals/subagent requests, suppresses seen failures during grace, and checks grant expiry in listDevices",
+    () =>
+      Effect.gen(function* () {
+        const { push, change, register, taken, messages } = yield* setup();
+        yield* register(
+          registration({
+            notification: grant("notification", 60_000),
+          }),
+        );
+        taken();
+
+        // N-H1: back-to-back approvals with distinct request IDs both emit alerts with distinct alert IDs.
+        yield* change({ pendingRuntimeRequest: approval });
+        assert.deepStrictEqual(taken(), [
+          { grant: "grant_notification", alert: "Approval needed · onicode", active: 1 },
+        ]);
+        const alert1Id = messages.at(-1)?.notification?.id;
+
+        // Same request id does not duplicate.
+        yield* change({ pendingRuntimeRequest: approval, itemCount: 5 });
+        assert.deepStrictEqual(taken(), []);
+
+        // Second approval with a new request id alerts even without returning to running in between.
+        const approval2 = { ...approval, id: RuntimeRequestId.make("request-2") };
+        yield* change({ pendingRuntimeRequest: approval2 });
+        assert.deepStrictEqual(taken(), [
+          { grant: "grant_notification", alert: "Approval needed · onicode", active: undefined },
+        ]);
+        const alert2Id = messages.at(-1)?.notification?.id;
+        assert.notStrictEqual(alert2Id, alert1Id);
+
+        // Subagent back-to-back approvals also emit distinct alerts.
+        yield* change({ pendingRuntimeRequest: null });
+        taken();
+        const sub = {
+          id: ThreadId.make("thread-sub"),
+          title: "Sub",
+          lineage: {
+            rootThreadId: THREAD,
+            parentThreadId: THREAD,
+            relationshipToParent: "subagent",
+          },
+          creationSource: "server",
+          activityRunStatus: "running",
+        } satisfies Partial<OrchestrationV2ThreadShell>;
+        yield* change({ ...sub, pendingRuntimeRequest: approval });
+        assert.deepStrictEqual(taken(), [
+          { grant: "grant_notification", alert: "Approval needed · onicode", active: 1 },
+        ]);
+        yield* change({ ...sub, pendingRuntimeRequest: approval2 });
+        assert.deepStrictEqual(taken(), [
+          { grant: "grant_notification", alert: "Approval needed · onicode", active: undefined },
+        ]);
+        yield* change({ ...sub, pendingRuntimeRequest: null });
+        taken();
+
+        // N-H2: failure seen by a watching client during the 2s grace suppresses the alert.
+        const failAt = yield* Clock.currentTimeMillis;
+        yield* change({ status: "failed", latestRunCompletedAt: DateTime.makeUnsafe(failAt) });
+        assert.deepStrictEqual(taken(), []);
+        yield* change(
+          {
+            status: "failed",
+            latestRunCompletedAt: DateTime.makeUnsafe(failAt),
+            lastVisitedAt: DateTime.makeUnsafe(failAt),
+          },
+          "thread.visit-recorded",
+        );
+        yield* TestClock.adjust("2 seconds");
+        yield* push.drain;
+        assert.deepStrictEqual(taken(), [
+          { grant: "grant_notification", alert: undefined, active: null },
+        ]);
+
+        // N-L1: listDevices reports alerts: false once notificationGrant has expired.
+        const [beforeExpiry] = yield* push.listDevices(callerOf(SESSION));
+        assert.isTrue(beforeExpiry?.alerts);
+        yield* TestClock.adjust("2 minutes");
+        const [afterExpiry] = yield* push.listDevices(callerOf(SESSION));
+        assert.isFalse(afterExpiry?.alerts);
+      }),
   );
 });
 
