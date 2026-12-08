@@ -427,7 +427,7 @@ it.live("a load that cannot find a helper counts it among the files it imports",
       import * as NodeServices from "@effect/platform-node/NodeServices";
       import * as Effect from "effect/Effect";
       import { loadDefinitions } from ${JSON.stringify(new URL("./WorkflowRuntime.ts", import.meta.url).href)};
-      const file = process.argv.at(-1);
+      const file = NodeFS.realpathSync(process.argv.at(-1));
       const helpers = NodePath.join(NodePath.dirname(file), "helpers");
       const program = Effect.gen(function* () {
         const missing = new Set();
@@ -604,11 +604,6 @@ it.effect("cancellation stops linked launches and corrections acknowledged late"
     }
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
-
-const linkedWorkflow = (cleanup: boolean) => `Onicode.workflow("linked", {
-  version: 1, payload: Schema.Struct({})${cleanup ? ", onEnd: () => Effect.void" : ""}
-}, () => Effect.asVoid(Onicode.agent("work", { brief: "Do it.", project: "p", environment: "env-b" })));
-`;
 
 it.effect(
   "workflows are off until turned on, and a run left waiting when they are turned off goes on once they are on again",
