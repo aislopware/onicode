@@ -1222,7 +1222,8 @@ const layerMakeServer = Layer.unwrap(
               localPort: address.port,
               servePort: config.tailscaleServePort,
               localHost: loopbackUrlHostForAddress(address),
-              onProblem: (message) => receiver.reportTailscaleServeProblem(message).pipe(Effect.ignore),
+              onProblem: (message) =>
+                receiver.reportTailscaleServeProblem(message).pipe(Effect.ignore),
             });
           }),
         ).pipe(Layer.provide(NetService.layer))

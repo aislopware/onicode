@@ -107,11 +107,10 @@ export const renderCliShim = (input: {
     'setsid "$app" --appimage-mount >"$work/mount" 2>/dev/null &',
     "mounter=$!",
     "mount=",
-    // It unmounts itself on TERM, which it now ignores, so the trap unmounts it. Lazily, like the
-    // runtime: the server's own children may still be exiting. The runtime honors FUSERMOUNT_PROG.
-    // Wrappers such as AppImageLauncher's binfmt-bypass run the runtime as a child in the session,
-    // and a caller that ignores HUP passes that on, so HUP goes to the whole group and KILL
-    // follows when it is not enough.
+    // It unmounts itself on TERM, which it now ignores, so the trap unmounts lazily (honoring
+    // FUSERMOUNT_PROG) while children exit. Wrappers like AppImageLauncher's binfmt-bypass run
+    // the runtime as a child and callers ignoring HUP pass it on, so signal the group with HUP,
+    // then KILL if needed.
     "cleanup() {",
     "  trap '' INT TERM HUP",
     '  if [ -n "$mounter" ]; then',

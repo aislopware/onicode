@@ -26,6 +26,7 @@ import {
   pickableProjectGroups,
   selectProjectGroupingSettings,
 } from "@onicode/client-runtime/state/project-grouping";
+import { isMacPlatform, resolveEventKeys } from "@onicode/shared/keybindings";
 import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
@@ -45,6 +46,19 @@ import { useUiStateStore } from "../uiStateStore";
 import { type CommandHandler, registerCommands } from "./dispatcher";
 
 const CHAT_ROUTE_ID = "/_chat";
+const APP_ZOOM_KEYS = ["=", "+", "-", "0"];
+
+// Electron's zoom accelerators: Mod with = - 0, plus Shift only for + (Shift+=).
+function isAppZoomChord(event: KeyboardEvent): boolean {
+  const mac = isMacPlatform(navigator.platform);
+  const mod = mac ? event.metaKey : event.ctrlKey;
+  const otherMod = mac ? event.ctrlKey : event.metaKey;
+  if (!mod || otherMod || event.altKey) return false;
+  const keys = resolveEventKeys(event);
+  return event.shiftKey
+    ? keys.has("+") || keys.has("=")
+    : APP_ZOOM_KEYS.some((key) => keys.has(key));
+}
 
 /**
  * New-thread and preview commands, live while a chat route is showing and no
@@ -142,13 +156,24 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
     });
   };
 
+  const runPreviewAction = (action: PreviewAction, event: KeyboardEvent) => {
+    claim(event);
+    const environmentId = readRouteEnvironmentId();
+    if (environmentId && canOperatePreview(environmentId)) dispatchPreviewAction(action);
+  };
+
   const previewCommand =
     (action: PreviewAction): CommandHandler =>
     (event) => {
       if (!isBrowserSurfaceFocused()) return false;
-      claim(event);
-      const environmentId = readRouteEnvironmentId();
-      if (environmentId && canOperatePreview(environmentId)) dispatchPreviewAction(action);
+      runPreviewAction(action, event);
+    };
+  // Unclaimed, app zoom chords reach the desktop menu accelerators or the browser's own zoom.
+  const zoomCommand =
+    (action: PreviewAction): CommandHandler =>
+    (event) => {
+      if (isAppZoomChord(event) && !isBrowserSurfaceFocused()) return false;
+      runPreviewAction(action, event);
     };
 
   return registerCommands(
@@ -209,9 +234,9 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
       },
       "preview.refresh": previewCommand("refresh"),
       "preview.focusUrl": previewCommand("focus-url"),
-      "preview.zoomIn": previewCommand("zoom-in"),
-      "preview.zoomOut": previewCommand("zoom-out"),
-      "preview.resetZoom": previewCommand("reset-zoom"),
+      "preview.zoomIn": zoomCommand("zoom-in"),
+      "preview.zoomOut": zoomCommand("zoom-out"),
+      "preview.resetZoom": zoomCommand("reset-zoom"),
       "preview.find": (event) => {
         if (!isPanelFindAvailable()) return false;
         const environmentId = readRouteEnvironmentId();

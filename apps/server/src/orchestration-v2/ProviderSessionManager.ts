@@ -3277,7 +3277,8 @@ export const layerWithOptions = (
               : yield* entry.runtime.hasPendingBackgroundWork.pipe(
                   Effect.catchCause(() => Effect.succeed(true)),
                 );
-          if (hasPendingWork || (yield* hasListeningAgentServerFor(entry.attachedThreadIds))) return;
+          if (hasPendingWork || (yield* hasListeningAgentServerFor(entry.attachedThreadIds)))
+            return;
           // Checked under the request permit so a runless request mid-persist is not cancelled.
           const hasUnfinishedRecords = Effect.forEach(entry.attachedThreadIds, (threadId) =>
             projectionStore.getThreadRecords(threadId, ["runtimeRequests", "providerThreads"], {

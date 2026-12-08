@@ -9,7 +9,7 @@ import {
   type ScopedThreadRef,
 } from "@onicode/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { StrictMode, type ReactNode } from "react";
+import { StrictMode, useSyncExternalStore, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, userEvent } from "vite-plus/test/browser";
 import { loadSharedHighlighter } from "../../../test/highlighter";
@@ -36,6 +36,12 @@ const state = vi.hoisted(() => ({
       ) => import("~/assets/assetUrls").AssetUrlState)
     | null,
   assetResources: [] as Array<import("@onicode/contracts").AssetResource>,
+  assetUrlVersion: 0,
+  assetUrlListeners: new Set<() => void>(),
+  notifyAssetUrl() {
+    state.assetUrlVersion += 1;
+    for (const listener of state.assetUrlListeners) listener();
+  },
   mintUrl: vi.fn<() => Promise<string | null>>(),
   browserAssetMints: 0,
   openedBrowserUrls: [] as string[],
@@ -91,6 +97,13 @@ vi.mock(import("~/assets/assetUrls"), async (original) => ({
     resource: import("@onicode/contracts").AssetResource | null,
     revision?: string | null,
   ) => {
+    useSyncExternalStore(
+      (listener) => {
+        state.assetUrlListeners.add(listener);
+        return () => state.assetUrlListeners.delete(listener);
+      },
+      () => state.assetUrlVersion,
+    );
     if (resource) state.assetResources.push(resource);
     return state.assetUrlForRevision
       ? state.assetUrlForRevision(revision, resource)
@@ -338,6 +351,9 @@ describe("large file previews", () => {
 
     // Any other failure is retryable, not a reason to stop at the first megabyte.
     state.assetUrl = { _tag: "Failure" };
+    await act(() => {
+      state.notifyAssetUrl();
+    });
     await screen.rerender(filePreview("server.log", null, draftId));
     await expect.element(screen.getByText("Unable to load file preview.")).toBeVisible();
 
@@ -1256,6 +1272,9 @@ describe("workspace large file preview refresh", () => {
     waitingForRefresh = true;
     await userEvent.click(screen.getByRole("button", { name: "Refresh workspace files" }));
     waitingForRefresh = false;
+    await act(() => {
+      state.notifyAssetUrl();
+    });
     await screen.rerender(filePreview("large.md", workspaceMutationId));
 
     await expect.element(screen.getByText("Updated large body.")).toBeVisible();

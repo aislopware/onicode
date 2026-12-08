@@ -243,7 +243,8 @@ it("paints the block and the repeated word being read aloud, and clears them on 
   const painted = (name: string) => [...(CSS.highlights.get(name) ?? [])].map(String);
   expect(painted("oni-read-aloud-word")).toEqual(["cat"]);
   expect(
-    [...(CSS.highlights.get("oni-read-aloud-word") ?? [])][0]?.startContainer.parentElement?.tagName,
+    [...(CSS.highlights.get("oni-read-aloud-word") ?? [])][0]?.startContainer.parentElement
+      ?.tagName,
   ).toBe("STRONG");
   expect(painted("oni-read-aloud-block")).toEqual(["The cat saw the cat nap."]);
   readAloudController.stop();

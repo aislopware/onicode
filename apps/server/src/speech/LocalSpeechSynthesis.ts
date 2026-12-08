@@ -1351,7 +1351,9 @@ const make = Effect.gen(function* () {
       }
     }).pipe(
       Effect.scoped,
-      Effect.onError(() => fs.remove(staging, { recursive: true, force: true }).pipe(Effect.ignore)),
+      Effect.onError(() =>
+        fs.remove(staging, { recursive: true, force: true }).pipe(Effect.ignore),
+      ),
     );
   });
 
