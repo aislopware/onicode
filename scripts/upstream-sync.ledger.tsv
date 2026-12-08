@@ -7091,3 +7091,4 @@ bcd60c6f36	take	applied includePath fix preserving Onicode's 5-arg usePullReques
 bbc36b3569	skip	removed-only: apps/mobile-nitro/ absent
 be521199aa	take	fix(mobile): pull request diffs no longer mix revisions after reconnecting (#49607)
 941433b8f0	take	kept Relay-free routes.ts and routes.test.ts without T3_CONNECT_NAME or RELAY
+182394a982	take	fix(web): choosing a question option sets aside a screenshot still downloading (#49639)
