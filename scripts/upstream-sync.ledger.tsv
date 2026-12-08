@@ -7163,3 +7163,4 @@ ea9da4fe29	take	chore: commits no longer wait on knip (#49847)
 6ae7dc6141	take	adapted: omitted 13 Relay/Connect files; ported multi-window catalog reload before write in apps/web/src/connection/storage.ts + Relay-free test
 6d7c23e409	take	adapted: omitted mobile-nitro; relocated shared folder helpers into packages/client-runtime/src/state/threadList.ts and folder scope helpers into apps/mobile/src/features/home/homeThreadList.ts; updated Sidebar.logic.ts without modifying Sidebar.tsx; merged 9 mobile i18n keys across 11 locales without Relay/Connect keys
 d3379fe8ee	take	adapted: omitted mobile-nitro; kept markdownMathRanges in QueuedRunsControl.tsx and Ultrathink test case in useQueuedRunEdit.browser.test.tsx
+1a63cea3d7	take	clean port (oni-thread:// autolink preserved)
