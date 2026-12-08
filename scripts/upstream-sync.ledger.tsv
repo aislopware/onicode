@@ -7019,3 +7019,4 @@ e0a63d52ca	take	Adapted onto Onicode stoppedNoteToldAt in RestartBackgroundNote.
 435d6f019a	take	Removed heic-to/csp from lazyPreviewDependencies in apps/web/vite.config.ts while keeping fflate
 f276ed3af3	take	Preserved FeatureMetrics.sample alongside adoptClaudeSessionTaskList and fixed env-store row in ClaudeAdapterV2.test.ts
 c8586cabf8	take	fix(server): preview file chooser no longer drops JSON file uploads (#49416)
+1ffdd91890	take	fix(web): ignore modified arrow and space chords in environments map (#49418)
