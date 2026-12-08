@@ -649,7 +649,10 @@ const make = Effect.gen(function* () {
     if (notification !== undefined && notificationGrant !== null) {
       yield* send(device, "notification", notificationGrant, { notification });
     }
-    if (activity === undefined) return;
+    if (activity === undefined) {
+      if (input.activity !== undefined) paceDueAt.delete(deviceId);
+      return;
+    }
     const { state } = activity;
     const working = state !== null && state.activeCount > 0;
     const startedAt = device.liveActivityStartedAt;
@@ -668,7 +671,9 @@ const make = Effect.gen(function* () {
     const lastSentSec = lastIosActivitySentSec.get(deviceId);
     if (updateGrant !== null) {
       if (lastSentSec !== undefined && nowSec <= lastSentSec) {
-        paceDueAt.set(deviceId, (lastSentSec + 1) * 1000);
+        const pacedAt = (lastSentSec + 1) * 1000;
+        paceDueAt.set(deviceId, pacedAt);
+        if (overdue) refreshDueAt.set(deviceId, pacedAt);
         return;
       }
       paceDueAt.delete(deviceId);
@@ -963,6 +968,9 @@ const make = Effect.gen(function* () {
           ),
           FiberSet.run(relays),
         );
+      } else if (!hub.inFlight && !inBackoff && hub.retryAt !== undefined) {
+        hub.retryAt = undefined;
+        hub.retryAttempts = 0;
       }
       if (!hub.inFlight) {
         if (hub.retryAt !== undefined) {
@@ -990,6 +998,7 @@ const make = Effect.gen(function* () {
       activityStale = false;
       yield* relayActivity(registered, current.shown, now);
     }
+    const waitingForHub = new Set<PushDeviceId>();
     const activityFor = (device: PushDevices.PushDeviceRecord) => {
       if (current === undefined) return undefined;
       const hub = hubOf(device);
@@ -997,7 +1006,11 @@ const make = Effect.gen(function* () {
       if (hub === environmentId) return current.hubActivity.get(device.deviceId) ?? current.own;
       const covered = hubs.get(hub)?.covered;
       // Until the card chosen answers, a card here might only have to end again.
-      if (covered === null) return undefined;
+      if (covered === null) {
+        paceDueAt.delete(device.deviceId);
+        waitingForHub.add(device.deviceId);
+        return undefined;
+      }
       return covered?.has(device.deviceId) ? NO_ACTIVITY : current.own;
     };
     // A device whose session ended is no longer listed, and must not keep the keepalive awake.
@@ -1034,7 +1047,9 @@ const make = Effect.gen(function* () {
     // A phone calls a card out of date, or drops it, when nothing reaches it while agents work.
     if (keepalive !== undefined) yield* Fiber.interrupt(keepalive);
     const nextRefresh = Math.min(
-      ...refreshDueAt.values(),
+      ...[...refreshDueAt.entries()]
+        .filter(([deviceId]) => !waitingForHub.has(deviceId))
+        .map(([, dueAt]) => dueAt),
       ...paceDueAt.values(),
       relayDueAt ?? Infinity,
       ...[...relayed.values()]

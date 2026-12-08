@@ -139,13 +139,15 @@ export async function playNotificationSound(
   if (context.state !== "running") {
     if (context.state === "closed") {
       if (!isElectronDesktop()) return;
-      context = resetAudioContext();
+      context = audioContext === context ? resetAudioContext() : audioContext!;
     }
     // Chromium/Electron suspends AudioContext across OS sleep/wake or audio device changes.
     await context.resume().catch(() => undefined);
     if (context.state !== "running" && isElectronDesktop()) {
-      context = resetAudioContext();
-      await context.resume().catch(() => undefined);
+      context = audioContext === context ? resetAudioContext() : audioContext!;
+      if (context.state !== "running") {
+        await context.resume().catch(() => undefined);
+      }
     }
   }
   if (context.state !== "running") return;

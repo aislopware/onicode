@@ -4,6 +4,7 @@ import { runAtomCommand } from "@onicode/client-runtime/state/runtime";
 import type { EnvironmentId, PushTestResult } from "@onicode/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -322,14 +323,19 @@ const syncAll = Effect.fn("AgentAwareness.syncAll")(function* (input: Context) {
     setEnvironmentStatus(environmentId, status);
   });
 
-  // Register the chosen activityHub first so peers immediately relay into an already-registered hub,
-  // then sync all remaining environments concurrently so one unreachable host never starves others.
+  // Give the chosen activityHub a short head start so peers relay into an already-registered hub,
+  // without letting a blackholed hub stall remaining environments for the full HTTP timeout.
+  const HUB_SYNC_HEAD_START_MS = 2_500;
   const hubInPlan = activityHub !== undefined && plan.sync.includes(activityHub);
-  if (hubInPlan) yield* syncOne(activityHub);
+  const hubFiber = hubInPlan ? yield* Effect.forkChild(syncOne(activityHub)) : null;
+  if (hubFiber !== null) {
+    yield* Fiber.await(hubFiber).pipe(Effect.timeoutOption(HUB_SYNC_HEAD_START_MS));
+  }
   const remaining = hubInPlan
     ? plan.sync.filter((environmentId) => environmentId !== activityHub)
     : plan.sync;
   yield* Effect.forEach(remaining, syncOne, { concurrency: "unbounded", discard: true });
+  if (hubFiber !== null) yield* Fiber.join(hubFiber);
   if (typeof token === "string") updateStatus((current) => ({ ...current, error: null }));
 });
 

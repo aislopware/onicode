@@ -120,4 +120,42 @@ describe("playNotificationSound", () => {
     expect(audio.contexts).toBeGreaterThan(beforeContexts);
     expect(audio.started).toBe(1);
   });
+
+  it("does not close a sibling caller's recreated AudioContext on concurrent Electron resume failures", async () => {
+    const instances: Array<{ state: string; closed: boolean }> = [];
+    let releaseResume!: () => void;
+    const resumeGate = new Promise<void>((resolve) => {
+      releaseResume = resolve;
+    });
+    class RacingAudioContext extends FakeAudioContext {
+      closed = false;
+      constructor() {
+        super();
+        this.state = instances.length === 0 ? "interrupted" : "running";
+        instances.push(this);
+      }
+      override resume() {
+        if (this === instances[0]) {
+          return resumeGate;
+        }
+        this.state = "running";
+        return Promise.resolve();
+      }
+      override close() {
+        this.closed = true;
+        this.state = "closed";
+        return Promise.resolve();
+      }
+    }
+    vi.stubGlobal("AudioContext", RacingAudioContext);
+    vi.stubGlobal("window", { desktopBridge: {} });
+    const mod = await import("./threadNotifications");
+    const first = mod.playNotificationSound("completion", () => true);
+    const second = mod.playNotificationSound("input", () => true);
+    releaseResume();
+    await Promise.all([first, second]);
+    expect(instances).toHaveLength(2);
+    expect(instances[1]?.closed).toBe(false);
+    expect(audio.started).toBe(2);
+  });
 });

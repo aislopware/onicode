@@ -170,6 +170,17 @@ describe("isThreadNotificationStale", () => {
     );
     expect(isThreadNotificationStale({ ...baseShell, settledOverride: "settled" })).toBe(true);
     expect(isThreadNotificationStale({ ...baseShell, status: "interrupted" })).toBe(true);
+    // Resumed in-flight thread with no pending approval/input means prior attention/completion alerts are stale.
+    for (const status of ["preparing", "starting", "queued", "running", "waiting"]) {
+      expect(
+        isThreadNotificationStale({
+          ...baseShell,
+          status,
+          pendingRuntimeRequest: null,
+          pendingSubagentRequest: null,
+        }),
+      ).toBe(true);
+    }
     // Active pending approval/input or rolled-up subagent request keeps the alert even if settled or visited earlier.
     expect(
       isThreadNotificationStale({

@@ -203,6 +203,11 @@ export function isThreadNotificationStale(shell: {
   }
   return (
     shell.status === "idle" ||
+    shell.status === "preparing" ||
+    shell.status === "starting" ||
+    shell.status === "queued" ||
+    shell.status === "running" ||
+    shell.status === "waiting" ||
     shell.status === "interrupted" ||
     shell.status === "cancelled" ||
     shell.status === "rolled_back"
