@@ -7479,3 +7479,4 @@ d51ca8a193	take	perf(server): avoid repeated message scans in delegated waits (#
 c3f534139d	skip	apps/mobile-nitro/ only; classic apps/mobile already checks imageMimeType(attachment) !== null across galleries
 c9c666ee34	skip	superseded by Onicode createIssuePageReader/askMoreIssues (applyIssueContinuations absent; refresh-during-load-more already handled and tested in issueList.test.ts)
 b7e85befe3	take	fix(server): the ownership lock check no longer freezes the server when the disk is slow (#50583)
+862b8e97e3	take	fix(web): preview annotations with more than 50 selected elements no longer fail to send (#50553)
