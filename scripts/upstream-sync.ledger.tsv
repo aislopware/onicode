@@ -7346,3 +7346,4 @@ a7ed469c9a	take	added CLAUDE_PROJECT_TITLE_PREAMBLE branch while keeping Onicode
 a76ce545ba	take	Kept Onicode useFormattingLocale import and dropped unused MessageResolver import in ScheduledTasksSettings.tsx
 4f65e636e0	take	fix(client-runtime): opening a thread no longer rebuilds its timeline structure (#48552)
 2726184e40	take	Omitted absent apps/mobile-nitro/src/features/terminal/useThreadTerminalMenu.ts; applied RN terminalMenu and ThreadGitControls changes
+fc35459970	take	Omitted 7 absent mobile-nitro files; kept Onicode settings-search cases; added RN threadStreamHaptics.test.ts; synced 7 keys across 11 mobile locales
