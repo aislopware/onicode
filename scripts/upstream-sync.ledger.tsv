@@ -7567,3 +7567,4 @@ e7f20c0d91	take	fix(tailscale): Serve comes back after a slow or failed startup 
 fe13da2e66	take	fix(server): a queued fresh-context send ends the old Claude session (remapped test update to split ProviderSwitch.scheduled.integration.test.ts)
 3e9ce2748b	take	fix(server): Claude picker keeps the gateway model the default-model variables point at (#51120)
 f1217dbc05	take	fix(server): editors opened from the AppImage no longer inherit its runtime env (omitted absent launchBrowser from externalLauncher.test.ts)
+c91e94830d	take	feat(web): add a provider straight from the model picker (adapted #486 ModelPickerProviderTabs with ~/icons PlusIcon + SharedTooltipTrigger in place of absent ModelPickerSidebar)
