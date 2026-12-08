@@ -123,13 +123,16 @@ Traps that have broken multiple adapters:
   message survives compaction, `/clear`, rollback and provider switches the same way on every
   adapter. Whether a conversation still holds them is decided when the next turn starts, from the
   projection (`agent_instruction_deliveries` joined to runs and compaction items), not tracked by
-  each adapter. An adapter that echoes the prompt back as a user message shows the block unless
+  each adapter. A compaction no turn item records (between turns, or seen only as a drop in context
+  use) must still reach it: the adapter stamps the provider thread's `nativeMetadata.compactedAt`,
+  and any stamp at or after the delivery's, taken before the prompt went out, outdates it. An adapter that echoes the prompt back as a user message shows the block unless
   `ProviderEventIngestor` strips it; one with native subagents that never see the prompt needs
   `userInstructions` from the turn input, as Claude's `SubagentStart` hook does. The projection
   only sees a compaction when the next turn is planned, so a turn that compacts while it runs keeps
   going on whatever the summary kept. Claude restates the block from its `SessionStart` hook with
   `source: "compact"` and marks that compaction item `instructionsRestated`, which the projection
-  then does not count; a `/compact` turn's own compaction restates nothing, as its copy may be
+  then does not count (Claude Code swaps a hook string over 10,000 characters for a file path and a
+  preview, so long context goes out as several strings); a `/compact` turn's own compaction restates nothing, as its copy may be
   stale. The other adapters have no hook that runs after an in-turn compaction, so they get it
   back only with the next prompted turn. A native fork copies its source's history, so its first
   turn plans against the source conversation's delivery, not its own empty row.
