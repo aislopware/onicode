@@ -7168,3 +7168,4 @@ d3379fe8ee	take	adapted: omitted mobile-nitro; kept markdownMathRanges in Queued
 31eda1ce8a	take	adapted: omitted mobile-nitro & Cloud/Relay files; kept storage/persistence/registry/UI Relay-free; kept ProjectPinButton Tooltip + remoteDesktopAvailable button; adapted browser test selector & awaited Base UI option focus before ArrowUp
 db11a56cfa	take	adapted: preserved LinkedThreadSheet lastLayout check and ThreadFeed recycleItems/landingFallback/deriveGapSeams/environmentId with loading prop forwarding
 82a879acd9	take	adapted: preserved antigravityServesOnicode (>=1.5.25) and Onicode startUnderGate/acquireInstall; bumped PATH agy test floors to >=1.5.25 + added 1.5.24 incompatible coverage; kept all 5 AntigravityDriver tests and updated all 3 AntigravityInstallation mocks; isolated AntigravityRuntimeHealth PATH from host agy; rebranded docs to Onicode 1.5.25+
+f418582c7f	take	clean port
