@@ -163,8 +163,8 @@ describe("index.html boot script", () => {
     {
       name: "a legacy mode-suffixed preference is treated as unknown",
       storage: {
-        [THEME_STORAGE_KEY]: "aurora:dark",
-        [CUSTOM_THEMES_STORAGE_KEY]: JSON.stringify([AURORA_DUAL]),
+        [THEME_STORAGE_KEY]: "rosewood:dark",
+        [CUSTOM_THEMES_STORAGE_KEY]: JSON.stringify([ROSEWOOD_DUAL]),
       },
       prefersDark: true,
     },
