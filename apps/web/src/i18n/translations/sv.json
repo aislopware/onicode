@@ -19799,6 +19799,85 @@
   ],
   "42f634397f3960aa": "Visa i tråddetaljer",
   "e3738ef0423ddfe7": "Återställ till standard",
+  "378baf0052fef265": [
+    [
+      "free"
+    ],
+    " ledigt på ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " disk"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " diskar"
+        ]
+      }
+    ]
+  ],
+  "0ac46648469c172c": [
+    [
+      "used"
+    ],
+    " / ",
+    [
+      "total"
+    ],
+    " använt (",
+    [
+      "percent"
+    ],
+    "%)"
+  ],
+  "dad537d19fd2b20d": [
+    [
+      "free"
+    ],
+    " ledigt av ",
+    [
+      "total"
+    ]
+  ],
+  "db135655b9ec1f23": [
+    [
+      "percent"
+    ],
+    "% använt · 1 disk · ",
+    [
+      "name"
+    ]
+  ],
+  "5e392fe6184a9cfd": [
+    [
+      "percent"
+    ],
+    "% använt"
+  ],
+  "6e3c8364346c2462": [
+    "Nästan slut på diskutrymme · ",
+    [
+      "free"
+    ],
+    " ledigt"
+  ],
+  "73c1c19ec2b2398d": "Nästan slut på diskutrymme",
+  "dc7dde9e5aa8c55e": "Agenterna misslyckas när disken är full. Frigör utrymme eller ta bort oanvända worktrees.",
+  "58a95270c996a4c9": [
+    "Ont om diskutrymme · ",
+    [
+      "free"
+    ],
+    " ledigt"
+  ],
+  "8c4d63afc3ec27fc": "Ont om diskutrymme",
   "6db1a671fe0d556c": "Datorns belastning",
   "a249c54a2e2de3b4": "Processor",
   "15166c1be00d83be": "Inte tillgänglig",
@@ -19832,13 +19911,20 @@
   ],
   "2a38ecc77815d9a8": "Agenterna väntar hela tiden medan systemet frigör minne.",
   "b4d3e3d43fd03323": "Disk",
-  "76e2fbdd0af19a6b": [
+  "41301931ddd142c7": [
+    [
+      "used"
+    ],
+    " av ",
+    [
+      "total"
+    ],
+    " använt, ",
     [
       "free"
     ],
     " ledigt"
   ],
-  "ef52f26790a4389f": "Där Onicode sparar sina data och worktrees",
   "8ab1235557b08956": "Välj vad som ska visas",
   "f3e7ef7251a8e6f4": "Tillagd i inmatningsfältet",
   "14f9582ca9470f21": "Uppgiften finns i inmatningsfältet. Läs igenom den och skicka sedan.",
@@ -36438,7 +36524,6 @@
     ],
     " har ont om minne"
   ],
-  "73c1c19ec2b2398d": "Nästan slut på diskutrymme",
   "ac73cf5a2fe2e009": [
     [
       "name"

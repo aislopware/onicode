@@ -25621,6 +25621,100 @@
   ],
   "42f634397f3960aa": "Pokaż w szczegółach wątku",
   "e3738ef0423ddfe7": "Przywróć domyślne",
+  "378baf0052fef265": [
+    [
+      "free"
+    ],
+    " wolne na ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " dysku"
+        ],
+        "few": [
+          [
+            "count"
+          ],
+          " dyskach"
+        ],
+        "many": [
+          [
+            "count"
+          ],
+          " dyskach"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " dysku"
+        ]
+      }
+    ]
+  ],
+  "0ac46648469c172c": [
+    "Zajęto ",
+    [
+      "used"
+    ],
+    " / ",
+    [
+      "total"
+    ],
+    " (",
+    [
+      "percent"
+    ],
+    "%)"
+  ],
+  "dad537d19fd2b20d": [
+    [
+      "free"
+    ],
+    " wolne z ",
+    [
+      "total"
+    ]
+  ],
+  "db135655b9ec1f23": [
+    "Zajęto ",
+    [
+      "percent"
+    ],
+    "% · 1 dysk · ",
+    [
+      "name"
+    ]
+  ],
+  "5e392fe6184a9cfd": [
+    "Zajęto ",
+    [
+      "percent"
+    ],
+    "%"
+  ],
+  "6e3c8364346c2462": [
+    "Prawie brak miejsca na dysku · ",
+    [
+      "free"
+    ],
+    " wolne"
+  ],
+  "73c1c19ec2b2398d": "Prawie brak miejsca na dysku",
+  "dc7dde9e5aa8c55e": "Gdy dysk się zapełni, agenci przestaną działać. Zwolnij miejsce lub usuń nieużywane worktree.",
+  "58a95270c996a4c9": [
+    "Mało miejsca na dysku · ",
+    [
+      "free"
+    ],
+    " wolne"
+  ],
+  "8c4d63afc3ec27fc": "Mało miejsca na dysku",
   "6db1a671fe0d556c": "Obciążenie maszyny",
   "a249c54a2e2de3b4": "CPU",
   "15166c1be00d83be": "Niedostępne",
@@ -25666,13 +25760,21 @@
   ],
   "2a38ecc77815d9a8": "Agenci ciągle czekają, aż system zwolni pamięć.",
   "b4d3e3d43fd03323": "Dysk",
-  "76e2fbdd0af19a6b": [
-    "Wolne: ",
+  "41301931ddd142c7": [
+    "Zajęto ",
+    [
+      "used"
+    ],
+    " z ",
+    [
+      "total"
+    ],
+    ", ",
     [
       "free"
-    ]
+    ],
+    " wolne"
   ],
-  "ef52f26790a4389f": "Miejsce, w którym Onicode trzyma dane i worktree",
   "8ab1235557b08956": "Wybierz, co pokazywać",
   "f3e7ef7251a8e6f4": "Dodano do kompozytora",
   "14f9582ca9470f21": "Zadanie jest w kompozytorze. Przejrzyj je i wyślij.",
@@ -44290,7 +44392,6 @@
     ],
     " ma mało pamięci"
   ],
-  "73c1c19ec2b2398d": "Prawie brak miejsca na dysku",
   "ac73cf5a2fe2e009": [
     "Na ",
     [

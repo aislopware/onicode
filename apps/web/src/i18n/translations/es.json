@@ -19844,6 +19844,85 @@
   ],
   "42f634397f3960aa": "Mostrar en los detalles del hilo",
   "e3738ef0423ddfe7": "Restablecer al valor predeterminado",
+  "378baf0052fef265": [
+    [
+      "free"
+    ],
+    " libres en ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " disco"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " discos"
+        ]
+      }
+    ]
+  ],
+  "0ac46648469c172c": [
+    [
+      "used"
+    ],
+    " / ",
+    [
+      "total"
+    ],
+    " usados (",
+    [
+      "percent"
+    ],
+    "%)"
+  ],
+  "dad537d19fd2b20d": [
+    [
+      "free"
+    ],
+    " libres de ",
+    [
+      "total"
+    ]
+  ],
+  "db135655b9ec1f23": [
+    [
+      "percent"
+    ],
+    "% usado · 1 disco · ",
+    [
+      "name"
+    ]
+  ],
+  "5e392fe6184a9cfd": [
+    [
+      "percent"
+    ],
+    "% usado"
+  ],
+  "6e3c8364346c2462": [
+    "Casi sin espacio en disco · ",
+    [
+      "free"
+    ],
+    " libres"
+  ],
+  "73c1c19ec2b2398d": "Casi sin espacio en disco",
+  "dc7dde9e5aa8c55e": "Los agentes fallan cuando el disco se llena. Libera espacio o elimina los worktrees sin usar.",
+  "58a95270c996a4c9": [
+    "Poco espacio en disco · ",
+    [
+      "free"
+    ],
+    " libres"
+  ],
+  "8c4d63afc3ec27fc": "Poco espacio en disco",
   "6db1a671fe0d556c": "Carga del equipo",
   "a249c54a2e2de3b4": "CPU",
   "15166c1be00d83be": "No disponible",
@@ -19877,13 +19956,20 @@
   ],
   "2a38ecc77815d9a8": "Los agentes esperan una y otra vez mientras el sistema libera memoria.",
   "b4d3e3d43fd03323": "Disco",
-  "76e2fbdd0af19a6b": [
+  "41301931ddd142c7": [
+    [
+      "used"
+    ],
+    " de ",
+    [
+      "total"
+    ],
+    " usados, ",
     [
       "free"
     ],
     " libres"
   ],
-  "ef52f26790a4389f": "Donde Onicode guarda sus datos y worktrees",
   "8ab1235557b08956": "Elige qué mostrar",
   "f3e7ef7251a8e6f4": "Añadido al cuadro de mensaje",
   "14f9582ca9470f21": "La tarea está en el cuadro de mensaje. Revísala y envíala.",
@@ -36496,7 +36582,6 @@
     ],
     " tiene poca memoria"
   ],
-  "73c1c19ec2b2398d": "Casi sin espacio en disco",
   "ac73cf5a2fe2e009": [
     [
       "name"

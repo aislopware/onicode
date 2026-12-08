@@ -19806,6 +19806,85 @@
   ],
   "42f634397f3960aa": "Mostrar nos detalhes da thread",
   "e3738ef0423ddfe7": "Redefinir para o padrão",
+  "378baf0052fef265": [
+    [
+      "free"
+    ],
+    " livres em ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " disco"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " discos"
+        ]
+      }
+    ]
+  ],
+  "0ac46648469c172c": [
+    [
+      "used"
+    ],
+    " / ",
+    [
+      "total"
+    ],
+    " usados (",
+    [
+      "percent"
+    ],
+    "%)"
+  ],
+  "dad537d19fd2b20d": [
+    [
+      "free"
+    ],
+    " livres de ",
+    [
+      "total"
+    ]
+  ],
+  "db135655b9ec1f23": [
+    [
+      "percent"
+    ],
+    "% usado · 1 disco · ",
+    [
+      "name"
+    ]
+  ],
+  "5e392fe6184a9cfd": [
+    [
+      "percent"
+    ],
+    "% usado"
+  ],
+  "6e3c8364346c2462": [
+    "Quase sem espaço em disco · ",
+    [
+      "free"
+    ],
+    " livres"
+  ],
+  "73c1c19ec2b2398d": "Quase sem espaço em disco",
+  "dc7dde9e5aa8c55e": "Os agentes falham quando o disco enche. Libere espaço ou remova worktrees sem uso.",
+  "58a95270c996a4c9": [
+    "Pouco espaço em disco · ",
+    [
+      "free"
+    ],
+    " livres"
+  ],
+  "8c4d63afc3ec27fc": "Pouco espaço em disco",
   "6db1a671fe0d556c": "Carga da máquina",
   "a249c54a2e2de3b4": "CPU",
   "15166c1be00d83be": "Indisponível",
@@ -19839,13 +19918,20 @@
   ],
   "2a38ecc77815d9a8": "Os agentes ficam esperando enquanto o sistema libera memória.",
   "b4d3e3d43fd03323": "Disco",
-  "76e2fbdd0af19a6b": [
+  "41301931ddd142c7": [
+    [
+      "used"
+    ],
+    " de ",
+    [
+      "total"
+    ],
+    " usados, ",
     [
       "free"
     ],
     " livres"
   ],
-  "ef52f26790a4389f": "Onde o Onicode guarda seus dados e worktrees",
   "8ab1235557b08956": "Escolha o que mostrar",
   "f3e7ef7251a8e6f4": "Adicionado ao editor de mensagens",
   "14f9582ca9470f21": "A tarefa está no editor de mensagens. Revise e envie.",
@@ -36441,7 +36527,6 @@
     ],
     " está com pouca memória"
   ],
-  "73c1c19ec2b2398d": "Quase sem espaço em disco",
   "ac73cf5a2fe2e009": [
     [
       "name"
