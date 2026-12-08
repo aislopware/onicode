@@ -7266,3 +7266,4 @@ d94c478329	take	kept Onicode oversized MR pagination test alongside upstream rep
 2634ad9b6e	take	fix(web): refresh read-aloud cloud API key status after closing key dialog (#50116)
 ae7d5072a0	take	adapted clearOwnerCaches/hasAgentServerForThreads to Onicode requestAgentScan/agentScanRequests and preserved delayed clearIdleCaches releaseRetention
 91a5c326b2	take	fix(web): the project action Delete confirmation names the saved action (#50118)
+021d1fc79b	take	kept SOCKS error test alongside missing Node.js test in AntigravityDriver.test.ts
