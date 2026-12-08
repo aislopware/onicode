@@ -7250,3 +7250,4 @@ a39040bc13	take	fix(web): an open comment group in the Activity tab survives a n
 645ab08c53	take	rebranded ONICODE_THREAD_ID in provider-muse; adapted hasAgentServerForThreads to Onicode agentScanRequests/requestAgentScan; preserved BrowserUseService/ComputerService in ProviderSessionManager
 ae09a88a5f	take	fix(web): read-aloud speeds use the app language's decimal separator (#50025)
 5425f1197d	take	adapted nativePopup onBack to Onicode's setOpened(path.slice(0, -1))
+59b5f58107	take	fix(server): refreshing pull requests rereads their state from the host (#50052)
