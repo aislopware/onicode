@@ -7480,3 +7480,4 @@ c3f534139d	skip	apps/mobile-nitro/ only; classic apps/mobile already checks imag
 c9c666ee34	skip	superseded by Onicode createIssuePageReader/askMoreIssues (applyIssueContinuations absent; refresh-during-load-more already handled and tested in issueList.test.ts)
 b7e85befe3	take	fix(server): the ownership lock check no longer freezes the server when the disk is slow (#50583)
 862b8e97e3	take	fix(web): preview annotations with more than 50 selected elements no longer fail to send (#50553)
+886f8e20d2	skip	apps/mobile-nitro/ Nitro UI bundler plugin only (removed in Onicode)
