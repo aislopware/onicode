@@ -7244,3 +7244,4 @@ b0fadf8597	take	perf(server): skip Effect/CLI and outboundHttp imports for bare 
 9ee0d8b80e	take	fix(desktop): manage Windows Tailscale HTTPS for WSL-only backends (added onProblem callback & Linux operator hint in manageTailscaleServe to preserve DesktopTelemetryReceiver problem reporting; kept Relay/Cloud absent in server.ts; provided NetService mock in kept Onicode test; adapted remote-access.md)
 7e868f3029	take	fix(web): editing a PR review comment survives a refresh (#50011)
 60db4c8420	take	fix(web): prompt links keep the first line's indentation (omitted absent connectAuth DEFAULT_HOSTED_APP_URL import)
+80526ebf1c	take	fix(web): Cmd/Ctrl+Alt+Enter no longer posts issue comments (kept isImeKeyDown)
