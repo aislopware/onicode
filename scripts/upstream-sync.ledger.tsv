@@ -7160,3 +7160,4 @@ b0bc7b53c0	take	Preserved workspaceAreaProps import in ThreadRouteView.tsx; web 
 370da66dec	skip	100% removed T3 Connect Relay host-enrollment approval workflow (68 files, zero non-Connect changes)
 ea9da4fe29	take	chore: commits no longer wait on knip (#49847)
 2f3d2946f5	take	adapted: omitted mobile-nitro, kept Onicode ElectronProtocol.registerSource, kept useVisibleSecondClockValue, kept ServerEnvironment Relay-free, preserved #968 ClaudeAdapterV2 skillsLaunch & threadId
+6ae7dc6141	take	adapted: omitted 13 Relay/Connect files; ported multi-window catalog reload before write in apps/web/src/connection/storage.ts + Relay-free test

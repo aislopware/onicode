@@ -66,6 +66,33 @@ describe("ConnectionStorage.makeCatalogStore", () => {
       expect(yield* Effect.flip(store.read)).toBe(failure);
     }),
   );
+
+  it.effect("a write keeps what another window stored after this window last read", () =>
+    Effect.gen(function* () {
+      let stored = encodeCatalog(emptyCatalog);
+      const backend = {
+        read: Effect.sync(() => stored),
+        write: (raw: string) => Effect.sync(() => void (stored = raw)),
+      };
+      const first = yield* ConnectionStorage.makeCatalogStore(backend);
+      const second = yield* ConnectionStorage.makeCatalogStore(backend);
+      yield* second.read;
+      const firstId = EnvironmentId.make("first");
+      const secondId = EnvironmentId.make("second");
+
+      yield* first.update((document) => ({
+        ...document,
+        disabledEnvironmentIds: [...document.disabledEnvironmentIds, firstId],
+      }));
+      yield* second.update((document) => ({
+        ...document,
+        disabledEnvironmentIds: [...document.disabledEnvironmentIds, secondId],
+      }));
+
+      expect(decodeCatalog(stored).disabledEnvironmentIds).toEqual([firstId, secondId]);
+      expect((yield* first.read).disabledEnvironmentIds).toEqual([firstId]);
+    }),
+  );
 });
 
 const fixedHandle = (database: IDBDatabase) => ({
