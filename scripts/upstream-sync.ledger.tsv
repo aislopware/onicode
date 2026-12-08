@@ -7095,3 +7095,4 @@ be521199aa	take	fix(mobile): pull request diffs no longer mix revisions after re
 528ada8ed6	take	fix(web): importing an MCP server keeps other projects' different arguments importable (#49645)
 e9b004e024	take	preserved markThroughFailed alongside linkFailureToast and kept toast reset test
 5261a02976	take	kept Onicode's Git comment and omitted unrelated adoptPrivateObjects from conflict context
+21db3ef3cd	take	fix(web): MCP servers whose URL comes from a variable can be edited in Settings (#49646)
