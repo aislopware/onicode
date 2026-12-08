@@ -48,6 +48,7 @@ import {
 } from "./chat/rightPanelSurfacePreload";
 import { Button } from "./ui/button";
 import { revealThreadTerminal } from "../lib/revealThreadTerminal";
+import { preloadThreadTerminalDrawer } from "./PersistentThreadTerminals";
 
 import { useEnvironmentQuery } from "../state/query";
 import {
@@ -1001,6 +1002,8 @@ export function ThreadTerminalStatusButton({
             // oxlint-disable-next-line shadcn/require-static-classes -- status colors come from data; the class lands on the rendered element
             status?.colorClass,
           )}
+          onPointerEnter={preloadThreadTerminalDrawer}
+          onFocus={preloadThreadTerminalDrawer}
           onPointerDown={(event) => event.stopPropagation()}
           onKeyDown={(event) => event.stopPropagation()}
           onClick={(event) => {

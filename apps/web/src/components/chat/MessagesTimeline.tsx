@@ -22,7 +22,7 @@ import { AudioPreviewUnmountContext } from "../files/AudioPreview";
 import { ThreadFindTimelineContext } from "./ThreadFindProvider";
 import { MarkdownFindContext } from "./markdownFindContext";
 import { ChatCanvasTimelineContext } from "./ChatCanvasContext";
-import { usePreviewMiniPlayerGestureActive } from "../preview/ThreadPreviewMiniPlayer";
+import { usePreviewMiniPlayerGestureActive } from "../preview/threadPreviewMiniPlayerState";
 import { WorkLogBlock } from "./WorkLog";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import type { WorktreeSetupSnapshot } from "@onicode/contracts";

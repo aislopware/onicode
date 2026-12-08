@@ -27,8 +27,9 @@ import { createChatCanvasStore } from "../chat/canvasStore";
 import { MessagesTimeline } from "../chat/MessagesTimeline";
 import type { TimelineViewport } from "../chat/timelineViewport";
 import { useTimelineFollow } from "../chat/useTimelineFollow";
-import { deviceStreamScreenAtom } from "../device/deviceStreamSession";
-import { ThreadPreviewMiniPlayer, useThreadPreviewCanvasSource } from "./ThreadPreviewMiniPlayer";
+import { deviceStreamScreenAtom } from "../device/deviceStreamScreen";
+import { ThreadPreviewMiniPlayer } from "./ThreadPreviewMiniPlayer";
+import { useThreadPreviewCanvasSource } from "./threadPreviewMiniPlayerState";
 
 vi.mock(import("../device/DeviceStreamView"), () => ({
   DeviceStreamView: (({ viewId }: { viewId: string }) => (
