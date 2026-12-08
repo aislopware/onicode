@@ -7522,3 +7522,4 @@ dce890554f	take	fix(shared): keep footnotes on lines starting with inline double
 f77c8581d0	take	fix(server): the review diff shows CP949 Korean files as Korean (#50673)
 12606b25c5	take	fix(web): file link copy keeps Windows drive path labels (#50660)
 d0991dfccf	take	omitted 3 apps/mobile-nitro/ files; ported per-environment holdingEnvironmentIdsAtom fix into classic RN apps/mobile/
+e585bf03fb	take	fix(desktop): refreshing a frozen preview from the keyboard reloads it (#50619)
