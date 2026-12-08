@@ -7690,3 +7690,4 @@ df2e49ba88	skip	kept Onicode wordCutEnd(kept, limit) using Intl.Segmenter graphe
 c2da1308b9	take	fix(client-runtime): label util-linux script commands with long flags or attached -c payloads (#50918)
 b3cd1f6939	take	fix(shared): ignore inline code inside link and image labels when labeling file chips (preserved Onicode ESCAPE/PARAGRAPH_END bracket regex)
 a80df809d5	take	fix(shared): keep footnotes after multiline inline double-dollar math (adapted scanMarkdown bodyLines/index/textLines + reset displayMathStart on held rewind; @onicode/shared/markdownChunks in wordsHast.test.ts)
+68482bf805	skip	kept Onicode shellOptionValues: already treats zsh/ksh -O as a flag (case-sensitive lowercase o check) with existing zsh -O -c and bash -O extglob -c tests in commandLabel.test.ts
