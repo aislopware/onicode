@@ -1048,9 +1048,14 @@ const make = Effect.fn("makeHostResources")(function* () {
     total: number,
     available: number,
   ) {
-    const memoryMax = cgroup
-      ? cgroupNumber(yield* readFile(`${cgroup}/memory.max`), /^(\d+)$/m)
-      : null;
+    // Agents in a slice outside the server's cgroup use host memory, not the server's memory.max.
+    const agents = cgroup ? yield* agentScope.controlGroups : undefined;
+    const agentsOutsideServer =
+      agents !== undefined && !`${CGROUP_ROOT}${agents.slice}/`.startsWith(`${cgroup}/`);
+    const memoryMax =
+      cgroup && !agentsOutsideServer
+        ? cgroupNumber(yield* readFile(`${cgroup}/memory.max`), /^(\d+)$/m)
+        : null;
     const memoryCurrent =
       memoryMax === null
         ? null

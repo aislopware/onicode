@@ -7530,3 +7530,4 @@ e585bf03fb	take	fix(desktop): refreshing a frozen preview from the keyboard relo
 e462b035b2	skip	apps/mobile-nitro/ and patches/nitro-ui-navigation@0.4.0.patch only (removed in Onicode)
 3f49079806	take	fix(web): the Jira assignee filter finds people by email (#50581)
 29ff4d2f84	take	fix(mobile): pasting a cut photo chip no longer sends the photo twice (#50809)
+89286f98e6	take	placed agentsOutsideServer check inside Onicode withinCgroupMemory helper
