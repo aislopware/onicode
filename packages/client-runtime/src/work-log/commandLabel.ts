@@ -13,6 +13,8 @@ const WINDOWS_SHELL_PROGRAMS = new Set([
   "pwsh.exe",
 ]);
 const SHELL_LONG_OPTIONS_WITH_VALUE = new Set(["--rcfile", "--init-file"]);
+const FISH_LONG_OPTION_WITH_VALUE =
+  /^--(?:init-command|debug(?:-stack-frames|-output)?|profile(?:-startup)?|features)$/;
 const TIMEOUT_OPTION =
   /^(?:-(?:[fpv]+|[fpv]*[ks].+)|--(?:foreground|preserve-status|verbose)|--(?:kill-after|signal)=.+)$/u;
 const SHELL_COMMAND_WRAPPERS = new Set(["builtin", "command", "exec"]);
@@ -268,6 +270,15 @@ function shellCommandArgumentIndex(
     const option = tokens[index]!;
     if (option === "--" || option === "-") return commandMode ? index + 1 : null;
     if (!/^[-+]/.test(option)) return commandMode ? index : null;
+    if (shell === "fish") {
+      // fish takes the next token as the script even when it is `--`.
+      if (option === "--command") return index + 1;
+      // A short value option ends the bundle; its value is attached (`-dcomplete`) or the next token.
+      const [, letter, attached] = /^-[hilnNPv]*([cCdDopf])(.*)$/.exec(option) ?? [];
+      if (letter === "c") return attached ? null : index + 1;
+      if ((letter && !attached) || FISH_LONG_OPTION_WITH_VALUE.test(option)) index += 1;
+      continue;
+    }
     // Option values come before the script, as in `bash -co pipefail 'ls'`.
     const values = shellOptionValues(shell, option);
     // zsh and ksh attach `-o` names (`-onoclobber`), which end the bundle.
@@ -279,7 +290,7 @@ function shellCommandArgumentIndex(
     if (shell === "zsh" && /^[-+][a-zA-Z]*b[a-zA-Z]*$/.test(flags)) {
       return commandMode || hasShortCommand ? index + 1 + values : null;
     }
-    if (hasShortCommand && shell !== "fish") {
+    if (hasShortCommand) {
       index += values;
       commandMode = true;
       continue;
@@ -288,9 +299,8 @@ function shellCommandArgumentIndex(
       index += values;
       continue;
     }
-    if (option === "--command" || hasShortCommand) {
-      // fish takes the next token as the script even when it is `--`.
-      return index + (shell !== "fish" && tokens[index + 1] === "--" ? 2 : 1);
+    if (option === "--command") {
+      return index + (tokens[index + 1] === "--" ? 2 : 1);
     }
   }
   return commandMode ? tokens.length : null;
