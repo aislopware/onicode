@@ -358,7 +358,7 @@ function linkedTab(anchor: PullRequestAnchor | null): PullRequestDetailTab | nul
 const condensedByScopeKey = new Map<string, Partial<Record<PullRequestDetailTab, boolean>>>();
 
 export function resetSummaryCondensedForTests(): void {
-  summaryCondensedByScopeKey.clear();
+  condensedByScopeKey.clear();
 }
 
 export function PullRequestDetailPanel({

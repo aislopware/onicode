@@ -49,12 +49,17 @@ export function isScrollTopHeld(scroller: HTMLElement): boolean {
  * Keeps the scroller at `scrollTop` while content loads in under it, until the user scrolls or the
  * returned stop runs. A remounted tab can render before the content that reached that offset.
  */
-export function holdScrollTop(scroller: HTMLElement, scrollTop: number): () => void {
+export function holdScrollTop(
+  scroller: HTMLElement,
+  scrollTop: number,
+  onStop?: () => void,
+): () => void {
   const controller = new AbortController();
   const stop = () => {
     unobserve();
     controller.abort();
     heldScrollers.delete(scroller);
+    onStop?.();
   };
   heldScrollers.add(scroller);
   const unobserve = observeResize([...scroller.children], () => {

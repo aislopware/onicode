@@ -7509,7 +7509,7 @@ cc1a7212f8	take	fix(web): closed desktop browser tabs no longer flash back befor
 2fc8584165	take	adapted conversationProviderThread to Onicode scheduledFreshRunOrdinals; placed regression test in ProviderSwitch.scheduled.integration.test.ts
 9e6c499661	take	fix(web): PR panel Timeline and Code tabs keep their place across a thread switch (#50688)
 a4c988f936	take	fix(server): a stalled VCS status subscriber no longer keeps every missed change (#50772)
-3392a2b646	take	fix(client-runtime): updating an older host keeps its bearer sign-in (#50707)
+3392a2b646	skip	Onicode uses wsTicket query param rather than direct-bearer socketHeaders WebSocket auth (PreparedConnection.socketHeaders and resolveDirectBearerWebSocketConnection absent)
 7f16d27287	take	fix(mobile): a pending PR task deleted during checkout no longer starts (#50729)
 00299c1d6f	take	fix(chat): group pull request watches in the status line (#49919)
 860fca2a37	take	remapped cloud/serviceLauncherClient.{ts,test.ts} to apps/server/src/service/serviceLauncherClient.{ts,test.ts} with onicode binary name

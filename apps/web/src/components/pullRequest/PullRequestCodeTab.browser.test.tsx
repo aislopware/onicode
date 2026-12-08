@@ -437,7 +437,7 @@ it("keeps an unfinished inline comment when a background refresh changes another
 });
 
 it("keeps a Viewed test file folded under Expand all until its own diff changes", async () => {
-  setup({ paged: false });
+  const { tab } = setup({ paged: false });
   mocks.testFileFirst = true;
   mocks.viewedPaths = new Set();
   __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, diffFilesCollapsed: true });
