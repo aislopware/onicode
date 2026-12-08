@@ -7101,3 +7101,4 @@ c127d26b49	skip	removed-only: .agents/skills/launch-video/ marketing skill absen
 7d2d530e9f	skip	removed-only: apps/mobile-nitro/ absent
 b02fad286e	skip	removed-only: mobile-nitro port (38 mobile-nitro files absent; RN threadListV2 already has these changes; i18n diff would drop active RN keys)
 0377811097	take	resolved import merge in usePendingThreadRequests.ts
+41e95b0c52	take	kept ThreadDetailsControl + ~/icons + COLLAPSED_ISSUE_ROWS=3; adapted scenario to 4 issues and try/finally viewport restore to 1280x800

@@ -11,6 +11,7 @@ import { useRightPanelStore } from "~/rightPanelStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentPresentations } from "~/state/presentation";
 import { useLinkedIssueSummary } from "~/state/issues";
+import { setThreadDetailsExpanded, useThreadDetailsExpanded } from "~/threadDetailsExpandedStore";
 
 import {
   IssueGlyph,
@@ -205,8 +206,9 @@ export function ThreadDetailsIssueRows({
 }) {
   // Keyed by thread: the details card stays mounted when another thread opens.
   const threadKey = scopedThreadKey(threadRef);
-  const [expandedThreadKey, setExpandedThreadKey] = useState<string | null>(null);
-  const expanded = expandedThreadKey === threadKey;
+  const [tooltipExpandedThreadKey, setTooltipExpandedThreadKey] = useState<string | null>(null);
+  const persistedExpanded = useThreadDetailsExpanded(compact ? threadRef : null, "issues");
+  const expanded = compact ? persistedExpanded : tooltipExpandedThreadKey === threadKey;
   const hidden = links.length - COLLAPSED_ISSUE_ROWS;
   const row = (link: ThreadIssueLink, index: number) => (
     <LinkedIssueRow
@@ -236,7 +238,11 @@ export function ThreadDetailsIssueRows({
           onClick={(event) => {
             // The sidebar badge's preview is portaled inside its thread row, which opens on click.
             event.stopPropagation();
-            setExpandedThreadKey(expanded ? null : threadKey);
+            if (compact) {
+              setThreadDetailsExpanded(threadRef, "issues", !expanded);
+            } else {
+              setTooltipExpandedThreadKey(expanded ? null : threadKey);
+            }
           }}
           part="row"
           tone="muted"
