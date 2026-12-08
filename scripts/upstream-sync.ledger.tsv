@@ -7448,3 +7448,4 @@ fd8f7120d9	skip	apps/mobile-nitro/ only (removed in Onicode)
 5968811a2c	take	omitted 3 absent apps/mobile-nitro/ files; exported ICU-safe INLINE_CODE_FILE_LINK_REGEX and wired ENRICHED_INLINE_FILE_LINK_REGEX in apps/mobile to it
 603c39f5f6	skip	apps/mobile-nitro/ only; 2 mobile-nitro-only i18n keys omitted to keep i18n:check green
 16236561c9	take	fix(web): older preview annotation chips keep their marked regions and drawings (#50498)
+1a77ea0fe2	take	fix(web): keep line breaks inside underlined headings (#50490)
