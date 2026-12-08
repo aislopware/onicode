@@ -11040,20 +11040,26 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         ],
       );
 
-      yield* projectionStore.apply({
+      const beforeDetach = yield* projectionStore.getThreadProjection(firstThreadId);
+      const laterDetach = DateTime.add(now, { hours: 1 });
+      const detachEvent = {
         id: EventId.make("event:projection-shared-provider-session:first-detached"),
-        type: "provider-session.detached",
+        type: "provider-session.detached" as const,
         threadId: firstThreadId,
         driver,
         providerInstanceId,
-        occurredAt: now,
-        payload: { providerSessionId, detachedAt: now },
-      });
+        occurredAt: laterDetach,
+        payload: { providerSessionId, detachedAt: laterDetach },
+      };
+      yield* projectionStore.apply(detachEvent);
 
-      assert.lengthOf(
-        (yield* projectionStore.getThreadProjection(firstThreadId)).providerSessions,
-        0,
-      );
+      const afterDetach = yield* projectionStore.getThreadProjection(firstThreadId);
+      const reducedDetach = ProjectionStore.applyToProjection(beforeDetach, detachEvent);
+      assert.lengthOf(afterDetach.providerSessions, 0);
+      assert.deepEqual(afterDetach.thread.updatedAt, beforeDetach.thread.updatedAt);
+      assert.deepEqual(reducedDetach.thread.updatedAt, beforeDetach.thread.updatedAt);
+      assert.deepEqual(reducedDetach.updatedAt, beforeDetach.updatedAt);
+      assert.lengthOf(reducedDetach.providerSessions, 0);
       assert.lengthOf(
         (yield* projectionStore.getThreadProjection(secondThreadId)).providerSessions,
         1,

@@ -1387,7 +1387,19 @@ describe("PushNotifications", () => {
         taken();
         assert.strictEqual(messages.at(-1)?.activity?.state?.doneCount, 1);
 
-        yield* TestClock.adjust("15 minutes");
+        // Late updatedAt bump on the same completed run neither re-alerts nor extends its 15m expiry.
+        yield* TestClock.adjust("5 minutes");
+        const tMid = yield* Clock.currentTimeMillis;
+        yield* change({
+          id: THREAD,
+          status: "completed",
+          latestRunId: "run-1" as never,
+          latestRunCompletedAt: DateTime.makeUnsafe(t1),
+          updatedAt: DateTime.makeUnsafe(tMid),
+        });
+        assert.deepStrictEqual(taken(), []);
+
+        yield* TestClock.adjust("10 minutes");
         yield* TestClock.adjust("2 seconds");
         yield* push.drain;
         assert.deepStrictEqual(taken(), [
@@ -1395,7 +1407,7 @@ describe("PushNotifications", () => {
         ]);
         assert.strictEqual(messages.at(-1)?.activity?.state?.doneCount, 0);
 
-        // Metadata edit on the expired completed thread must not resurrect it onto the card.
+        // Metadata edit on the expired completed thread (updatedAt unchanged in ProjectionStore) must not resurrect it.
         const t2 = yield* Clock.currentTimeMillis;
         yield* change(
           {
@@ -1404,7 +1416,7 @@ describe("PushNotifications", () => {
             status: "completed",
             latestRunId: "run-1" as never,
             latestRunCompletedAt: DateTime.makeUnsafe(t1),
-            updatedAt: DateTime.makeUnsafe(t2),
+            updatedAt: DateTime.makeUnsafe(t1),
           },
           "thread.metadata-updated",
         );
@@ -1437,7 +1449,11 @@ describe("PushNotifications", () => {
         );
         assert.deepStrictEqual(taken(), [{ grant: "grant_start", alert: undefined, active: 1 }]);
         const now0 = yield* Clock.currentTimeMillis;
-        yield* change({ status: "failed", latestRunCompletedAt: DateTime.makeUnsafe(now0) });
+        yield* change({
+          status: "failed",
+          latestRunCompletedAt: DateTime.makeUnsafe(now0),
+          updatedAt: DateTime.makeUnsafe(now0),
+        });
         yield* TestClock.adjust("2 seconds");
         yield* push.drain;
         taken();
@@ -1455,7 +1471,11 @@ describe("PushNotifications", () => {
         yield* emit({ title: "Trigger pause" });
         yield* Deferred.await(held.reached);
         const now1 = yield* Clock.currentTimeMillis;
-        yield* emit({ status: "failed", latestRunCompletedAt: DateTime.makeUnsafe(now1) });
+        yield* emit({
+          status: "failed",
+          latestRunCompletedAt: DateTime.makeUnsafe(now1),
+          updatedAt: DateTime.makeUnsafe(now1),
+        });
         yield* emit({ id: ThreadId.make("thread-bg"), status: "idle" });
         yield* Deferred.succeed(held.release, undefined);
         yield* TestClock.adjust("2 seconds");
