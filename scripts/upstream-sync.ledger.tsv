@@ -7239,3 +7239,4 @@ c55652074d	take	fix(web): delegated thread's From badge shows the source environ
 28592454d7	take	fix(server): migration 151 (upstream 133) no longer stalls startup on large databases (applied rowid paging + test to renumbered 151_StripStoredToolOutputImageBytes)
 8df76b8f0c	take	fix(server): workflow runs cut off before they start resume after a restart (adopted upstream over Onicode's submitted() MessageStorage reach-in: upstream's handingOver/cancelling/dispatched guards fix the cancel-while-handing-over race)
 b0fadf8597	take	perf(server): skip Effect/CLI and outboundHttp imports for bare onicode --version/-v (#49989)
+9488ce846b	take	fix(web): adding a project works in Safari again (#49987)
