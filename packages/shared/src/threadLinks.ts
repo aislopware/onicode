@@ -6,6 +6,9 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified, type Processor } from "unified";
 
+import { UNFINISHED_DRIVE_PATH } from "./markdownLinks.ts";
+import { remarkKeepWindowsPaths } from "./markdownWindowsPaths.ts";
+
 export const THREAD_LINK_PROTOCOL = "oni-thread";
 const V1_PREFIX = `${THREAD_LINK_PROTOCOL}://v1/`;
 const V2_PREFIX = `${THREAD_LINK_PROTOCOL}://v2/`;
@@ -254,13 +257,42 @@ function threadLinkHref({ environmentId, threadId, exact }: ThreadLink): string 
     : `${V2_PREFIX}${environmentId}/${hrefId(threadId)}`;
 }
 
-// Escapes brackets and stray backslashes so the label shows as written; a written label's escapes stay.
-const LABEL_ESCAPE = new RegExp(String.raw`(${ESCAPED_CHARACTER})|[[\]\\]`, "g");
+// A label is plain text, such as a thread's title: escaped, its brackets, backslashes and inline
+// markup show as written. A label already written as Markdown is read with `threadLinkLabelText`.
+// Renderers keep escapes inside a drive path literally (`remarkKeepWindowsPaths`), so there
+// characters are written as character references instead.
 const linkLabel = (label: string | undefined) =>
   label
     ?.replace(/\s+/g, " ")
     .trim()
-    .replace(LABEL_ESCAPE, (character, escaped?: string) => escaped ?? `\\${character}`);
+    .replace(/[[\]\\*_`~<&]/g, (character, index: number, text: string) =>
+      UNFINISHED_DRIVE_PATH.test(text.slice(text.lastIndexOf(" ", index) + 1, index))
+        ? `&#${character.charCodeAt(0)};`
+        : `\\${character}`,
+    );
+
+const LABEL_SYNTAX = /[\\&*_`~<[]/;
+const plainText = (node: Nodes): string =>
+  node.type === "break"
+    ? " "
+    : "value" in node
+      ? node.value
+      : "children" in node
+        ? node.children.map(plainText).join("")
+        : "alt" in node
+          ? (node.alt ?? "")
+          : "";
+
+const labelParser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsPaths);
+
+/** A written label as the text a Markdown renderer shows: escapes, entities and emphasis resolved. */
+export function threadLinkLabelText(label: string): string {
+  if (!LABEL_SYNTAX.test(label)) return label;
+  // Parsed as link text, as the renderer reads it, so a label starting `#` or `-` stays inline.
+  const link = labelParser.parse(`[${label}](x)`).children[0];
+  const text = link?.type === "paragraph" ? link.children[0] : undefined;
+  return text?.type === "link" ? plainText(text) : label;
+}
 
 /** Without a label, an autolink: clients show the thread's current title. */
 export function formatThreadLink(ref: ThreadLink, label?: string): string {
