@@ -7158,3 +7158,4 @@ dc133d53a7	take	Preserved workflowStep in listActiveSubagentThreadIds using inde
 f31a0e4fb1	take	Omitted absent approval-pending checks in steadyShells.ts, preserved swipeGate in HomeScreen/ThreadNavigationSidebar and quickSilence in supervisor.ts; all tests passed
 b0bc7b53c0	take	Preserved workspaceAreaProps import in ThreadRouteView.tsx; web typecheck + missing-thread browser test passed
 370da66dec	skip	100% removed T3 Connect Relay host-enrollment approval workflow (68 files, zero non-Connect changes)
+ea9da4fe29	take	chore: commits no longer wait on knip (#49847)
