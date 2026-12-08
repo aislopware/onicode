@@ -7416,3 +7416,4 @@ f84362177b	take	fix(server): orchestrator_capabilities search finds accented mod
 db631860f6	take	fix(web): project filters find accents written as a separate mark (#50425)
 7ebaeec65b	take	fix(server): storage cleanup reasons say "1 day" (#50423)
 429114b9e1	take	fix(web): keep ten-digit numbers literal instead of turning them into composer lists (#50428)
+48e8db406b	take	fix(web): keep IME Enter from committing auto-settle days (#50397)
