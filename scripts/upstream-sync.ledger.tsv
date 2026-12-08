@@ -6998,3 +6998,4 @@ c5579fe5d7	take	docs(testing): tighten test-signal & proof rules in AGENTS.md, 1
 5a0ef1a848	take	fix(gitlab): stop autolinking UUIDs, filenames, paths, and tags as commit SHAs (#49329)
 ef74b8d8c6	take	fix(server): threads on a reused branch with a new open pull request no longer auto-settle (#49347)
 62156b2648	take	fix(web): Enter inserts a newline on software keyboard (kept isImeKeyDown + optional isSoftwareKeyboardOpen)
+1e1e2f9a5a	take	fix(web): extend spreadsheet Shift+Arrow selections past merged cells (#49316)
