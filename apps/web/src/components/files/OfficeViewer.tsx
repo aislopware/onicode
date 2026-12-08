@@ -20,8 +20,19 @@ import {
   SelectValue,
 } from "~/components/ui/select";
 
-import { FileSurfaceAction, FileSurfaceLoading, FileSurfaceNotice } from "./fileSurfaceChrome";
-import { OFFICE_PREVIEW_MAX_BYTES, type OfficeWorkerResult } from "./officePreviewProtocol";
+import {
+  FileSurfaceAction,
+  FileSurfaceFailure,
+  FileSurfaceLoading,
+  FileSurfaceNotice,
+} from "./fileSurfaceChrome";
+import {
+  officePreviewDownloadLimit,
+  type OfficeFileSource,
+  type OfficeWorkerResult,
+} from "./officePreviewProtocol";
+import { readBoundedDocument } from "./readBoundedDocument";
+import { previewDownloadFailure, type PreviewFailure } from "./previewFailure";
 import { previewError, previewFailureError } from "./previewFailureMessages";
 
 const EpubViewer = lazy(() => import("./EpubViewer"));
@@ -32,37 +43,11 @@ type Workbook = Extract<OfficeWorkerResult, { type: "ods" }>;
 
 const OpenXmlOfficeViewer = lazy(() => import("./OpenXmlOfficeViewer"));
 
-async function readOfficeFile(src: string, signal: AbortSignal) {
-  const response = await fetch(src, { signal });
-  if (!response.ok)
-    throw translatableError(msg("The file could not be loaded. Close it and try again."));
-  if (Number(response.headers.get("content-length")) > OFFICE_PREVIEW_MAX_BYTES)
-    throw translatableError(msg("Preview limited to files under 50 MB."));
-  const reader = response.body?.getReader();
-  if (!reader) throw translatableError(msg("The file is unavailable."));
-  const chunks: Uint8Array<ArrayBuffer>[] = [];
-  let size = 0;
-  try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      size += value.length;
-      if (size > OFFICE_PREVIEW_MAX_BYTES)
-        throw translatableError(msg("Preview limited to files under 50 MB."));
-      chunks.push(value);
-    }
-  } finally {
-    await reader.cancel();
-  }
-  return new Blob(chunks).arrayBuffer();
-}
-
-export default function OfficeViewer(props: {
-  readonly src: string;
-  readonly name: string;
-  readonly kind: OfficePreviewKind;
-  readonly sizeBytes?: number;
-}) {
+export default function OfficeViewer(
+  props: OfficeFileSource & {
+    readonly kind: OfficePreviewKind;
+  },
+) {
   if (props.kind === "docx" || props.kind === "xlsx" || props.kind === "pptx")
     return (
       <Suspense fallback={<FileSurfaceLoading />}>
@@ -72,12 +57,7 @@ export default function OfficeViewer(props: {
   return <ExtendedOfficeViewer {...props} />;
 }
 
-function ExtendedOfficeViewer(props: {
-  readonly src: string;
-  readonly name: string;
-  readonly kind: OfficePreviewKind;
-  readonly sizeBytes?: number;
-}) {
+function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficePreviewKind }) {
   const gt = useGT();
   const locale = useFormattingLocale();
   const messages = useMessages();
@@ -88,6 +68,7 @@ function ExtendedOfficeViewer(props: {
   > | null>(null);
   const [incorrectPassword, setIncorrectPassword] = useState<boolean | null>(null);
   const [error, setError] = useState<Error | null>(null);
+  const [downloadTooLarge, setDownloadTooLarge] = useState<PreviewFailure | null>(null);
   const [sheetPages, setSheetPages] = useState(new Map<string, string[][]>());
   const pendingPages = useRef(new Set<string>());
   const [previewDocument, setDocument] = useState<Extract<
@@ -114,11 +95,6 @@ function ExtendedOfficeViewer(props: {
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- Own the Office fetch, preparation worker, and timeout for this source and release them on cleanup.
   useEffect(() => {
     const controller = new AbortController();
-    if ((props.sizeBytes ?? 0) > OFFICE_PREVIEW_MAX_BYTES) {
-      // oxlint-disable-next-line react/set-state-in-effect -- The file metadata can reject the preview before loading bytes or engines.
-      setError(translatableError(msg("Preview limited to files under 50 MB.")));
-      return;
-    }
     const worker = new Worker(new URL("./officePreview.worker.ts", import.meta.url), {
       type: "module",
     });
@@ -139,7 +115,7 @@ function ExtendedOfficeViewer(props: {
           ),
         30_000,
       );
-    timerRef.current = startTimeout();
+    if (!props.allowLargeFile) timerRef.current = startTimeout();
     submitPassword.current = (password) => {
       timerRef.current = startTimeout();
       worker.postMessage({ type: "unlock", password }, []);
@@ -172,7 +148,7 @@ function ExtendedOfficeViewer(props: {
         if (timerRef.current) clearTimeout(timerRef.current);
         setWorkbook(result);
         setCount(result.sheets.length);
-        worker.postMessage({ type: "sheet-copy", sheet: selectedSheet.current });
+        worker.postMessage({ type: "sheet-copy", sheet: selectedSheet.current }, []);
       } else if (result.type === "sheet-copy") {
         setSheetCopy(result);
       } else if (result.type === "sheet-page") {
@@ -186,14 +162,24 @@ function ExtendedOfficeViewer(props: {
         });
       }
     });
-    void readOfficeFile(props.src, controller.signal)
+    void readBoundedDocument(
+      props.src,
+      controller.signal,
+      props.allowLargeFile ? Infinity : officePreviewDownloadLimit(props.kind),
+      { sizeBytes: props.sizeBytes },
+    )
       .then((bytes) => {
         if (!controller.signal.aborted) {
+          if (props.allowLargeFile) timerRef.current = startTimeout();
           setFileSize(bytes.byteLength);
           worker.postMessage({ type: "open", kind: props.kind, bytes }, [bytes]);
         }
       })
-      .catch((cause: unknown) => fail(previewError(cause, msg("Could not read this file."))));
+      .catch((cause: unknown) => {
+        if (controller.signal.aborted) return;
+        setDownloadTooLarge(previewDownloadFailure(cause));
+        fail(previewError(cause, msg("Could not read this file.")));
+      });
     return () => {
       submitPassword.current = null;
       controller.abort();
@@ -201,7 +187,7 @@ function ExtendedOfficeViewer(props: {
       workerRef.current = null;
       if (timerRef.current) clearTimeout(timerRef.current);
     };
-  }, [props.src, props.kind, props.sizeBytes]);
+  }, [props.src, props.kind, props.sizeBytes, props.allowLargeFile]);
   const selectPage = (index: number) => {
     if (workbook && index !== selectedSheet.current) {
       selectedSheet.current = index;
@@ -212,6 +198,14 @@ function ExtendedOfficeViewer(props: {
   const loadEpubPage = useStableCallback((index: number) =>
     workerRef.current?.postMessage({ type: "epub-page", index }),
   );
+  if (error && downloadTooLarge)
+    return (
+      <FileSurfaceFailure
+        message={thrownErrorMessage(error, messages) ?? error.message}
+        downloadSize={{ src: props.src, sizeBytes: downloadTooLarge?.sizeBytes }}
+        onLoadAnyway={props.allowLargeFile ? undefined : props.onLoadAnyway}
+      />
+    );
   if (error)
     return (
       <div

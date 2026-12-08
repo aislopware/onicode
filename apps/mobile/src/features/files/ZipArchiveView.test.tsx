@@ -223,7 +223,7 @@ function setup() {
   };
 }
 
-it("opens a ZIP chat attachment as a browsable archive on the attachment file screen", async () => {
+it("opens an oversized ZIP chat attachment after the user confirms", async () => {
   const screen = setup();
   server.capabilities = {
     repositoryIdentity: false,
@@ -233,6 +233,7 @@ it("opens a ZIP chat attachment as a browsable archive on the attachment file sc
   const { fetch } = await import("expo/fetch");
   vi.mocked(fetch, { partial: true }).mockImplementation(async () => ({
     ok: true,
+    headers: new Headers(),
     body: new Response(Uint8Array.from(files.get("file:///first.zip")!)).body,
   }));
   await act(async () =>
@@ -245,12 +246,22 @@ it("opens a ZIP chat attachment as a browsable archive on the attachment file sc
             attachmentId: "attachment-1",
             name: "archive.zip",
             mimeType: "application/zip",
-            sizeBytes: "200",
+            sizeBytes: String(51 * 1024 * 1024),
           },
         }}
       />,
     ),
   );
+  await screen.settle(() =>
+    expect(screen.container.textContent).toContain("This file is too large to preview."),
+  );
+  expect(screen.container.textContent).toContain("51.0 MB");
+  expect(vi.mocked(fetch)).not.toHaveBeenCalled();
+  const load = Array.from(screen.container.querySelectorAll("button")).find(
+    (button) => button.textContent === "Load anyway",
+  );
+  expect(load).toBeDefined();
+  await act(async () => load!.click());
   await screen.settle(() =>
     expect(screen.container.querySelector('[aria-label="first.txt"]')).not.toBeNull(),
   );
@@ -284,6 +295,7 @@ it("keeps a remote archive open when its signed URL is minted again", async () =
   const fetchArchive = vi.mocked(fetch, { partial: true }).mockClear();
   fetchArchive.mockImplementation(async () => ({
     ok: true,
+    headers: new Headers(),
     body: new Response(Uint8Array.from(archive)).body,
   }));
   // Refreshing mints a new signed URL, which the parent then passes back down.

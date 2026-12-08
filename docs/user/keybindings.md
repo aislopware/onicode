@@ -161,10 +161,11 @@ update an older server to enable it. Select **Retry** if a search fails. It defa
 `mod+f` outside terminals and previews. Press **Enter** or **Shift+Enter** to move between matches,
 and **Escape** to close find.
 
-## Find on a browser page
+## Find in a PDF or on a browser page
 
-`preview.find` (`mod+f` while a browser has focus) searches the open page in the desktop app. It
-is also in the browser's **⋮** menu and the command palette. A page that handles `mod+f` itself,
+`preview.find` (`mod+f` while a PDF or browser preview has focus) searches the loaded PDF or the
+open page in the desktop app. Press **Escape** to close Find in a PDF. For browser pages, it is
+also in the browser's **⋮** menu and the command palette. A page that handles `mod+f` itself,
 such as a code editor, keeps its own find. Use the **⋮** menu to reach the browser's find there.
 Streamed browser tabs do not support it.
 

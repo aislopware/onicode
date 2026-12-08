@@ -7033,3 +7033,4 @@ c0eed7328d	take	Rebranded LINUX_REQUIRED_RESOURCE_EXECUTABLES to oni-* and updat
 583992c03e	take	Omitted 3 absent mobile-nitro files and preserved step threadModel enrichment in WorkflowEngine.ts
 4215e0de2a	take	fix(web): omit inverted line range on empty file reads (#49452)
 a0f03a6ed6	take	Rebranded Command.make to onicode in binMain.ts
+7c5298b96a	take	Omitted mobile-nitro and epubPreviewMain, kept fflate in boundedZip/officeArchive, fixed #804 formatAttachmentSize arg order in ZipArchiveView/fileSurfaceChrome, swapped PdfViewer icons to ~/icons, kept translatable Error states and link-jump behavior, and synced 22 locale catalogs

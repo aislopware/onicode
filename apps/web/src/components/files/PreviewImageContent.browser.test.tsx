@@ -2,7 +2,11 @@ import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
 import "~/index.css";
+import { decodeImagePreview } from "./decodeImagePreview";
 import PreviewImageContent from "./PreviewImageContent";
+import { PreviewError } from "./previewFailure";
+
+vi.mock("./decodeImagePreview", () => ({ decodeImagePreview: vi.fn() }));
 
 function png(width: number, height: number) {
   const canvas = document.createElement("canvas");
@@ -28,3 +32,27 @@ it("fits the image inside a pane with a fractional width", async () => {
   });
 });
 
+it("fits a retried TIFF to the pane and follows later resizes", async () => {
+  const host = document.createElement("div");
+  host.style.cssText = "display:flex;flex-direction:column;width:500px;height:600px";
+  const decoded = await fetch(png(1600, 900)).then((response) => response.blob());
+  vi.mocked(decodeImagePreview)
+    .mockRejectedValueOnce(
+      new PreviewError({ code: "document-too-large", sizeBytes: 51 * 1024 * 1024 }),
+    )
+    .mockResolvedValueOnce(decoded);
+  await using screen = await render(
+    <PreviewImageContent src="data:image/tiff,invalid" name="scan.tiff" />,
+    { container: host },
+  );
+
+  await screen.getByRole("button", { name: "Load anyway" }).click();
+  await vi.waitFor(() => {
+    expect(host.querySelector("img")?.getBoundingClientRect().width).toBeCloseTo(468);
+  });
+
+  host.style.width = "340px";
+  await vi.waitFor(() => {
+    expect(host.querySelector("img")?.getBoundingClientRect().width).toBeCloseTo(308);
+  });
+});
