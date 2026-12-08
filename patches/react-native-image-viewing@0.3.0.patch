@@ -1,8 +1,8 @@
 diff --git a/dist/ImageViewing.js b/dist/ImageViewing.js
-index 3d7641a9a94864415d207c678b71f8c592c90aa1..160afbcbb74776e2a706817b5448a36e078ea0bc 100644
+index 753e8565b52..5289cd3957e 100644
 --- a/dist/ImageViewing.js
 +++ b/dist/ImageViewing.js
-@@ -5,8 +5,8 @@
+@@ -6,8 +6,8 @@ import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
   * LICENSE file in the root directory of this source tree.
   *
   */
@@ -13,7 +13,7 @@ index 3d7641a9a94864415d207c678b71f8c592c90aa1..160afbcbb74776e2a706817b5448a36e
  import ImageItem from "./components/ImageItem/ImageItem";
  import ImageDefaultHeader from "./components/ImageDefaultHeader";
  import StatusBarManager from "./components/StatusBarManager";
-@@ -17,23 +17,34 @@ const DEFAULT_ANIMATION_TYPE = "fade";
+@@ -18,39 +18,50 @@ const DEFAULT_ANIMATION_TYPE = "fade";
  const DEFAULT_BG_COLOR = "#000";
  const DEFAULT_DELAY_LONG_PRESS = 800;
  const SCREEN = Dimensions.get("screen");
@@ -25,10 +25,10 @@ index 3d7641a9a94864415d207c678b71f8c592c90aa1..160afbcbb74776e2a706817b5448a36e
 +    const viewportKey = Platform.OS === "android" ? `${viewport.width}:${viewport.height}` : undefined;
      const imageList = useRef(null);
      const [opacity, onRequestCloseEnhanced] = useRequestClose(onRequestClose);
--    const [currentImageIndex, onScroll] = useImageIndexChange(imageIndex, SCREEN);
--    const [headerTransform, footerTransform, toggleBarsVisible] = useAnimatedComponents();
-+    const [currentImageIndex, onScroll] = useImageIndexChange(imageIndex, viewport);
-+    const [headerTransform, footerTransform, toggleBarsVisible, toggleBars] = useAnimatedComponents(viewportKey);
+-    const [currentImageIndex, onScroll] = useImageIndexChange(imageIndex, SCREEN, visible);
+-    const [headerTransform, footerTransform, toggleBarsVisible] = useAnimatedComponents(visible);
++    const [currentImageIndex, onScroll] = useImageIndexChange(imageIndex, viewport, visible);
++    const [headerTransform, footerTransform, toggleBarsVisible, toggleBars] = useAnimatedComponents(visible, viewportKey);
      useEffect(() => {
          if (onImageIndexChange) {
              onImageIndexChange(currentImageIndex);
@@ -40,12 +40,11 @@ index 3d7641a9a94864415d207c678b71f8c592c90aa1..160afbcbb74776e2a706817b5448a36e
 +        if (Platform.OS === "android" && activeZoom.current !== handleZoom) {
 +            return;
 +        }
-         var _a, _b;
+         var _a;
          // @ts-ignore
-         (_b = (_a = imageList) === null || _a === void 0 ? void 0 : _a.current) === null || _b === void 0 ? void 0 : _b.setNativeProps({ scrollEnabled: !isScaled });
+         (_a = imageList === null || imageList === void 0 ? void 0 : imageList.current) === null || _a === void 0 ? void 0 : _a.setNativeProps({ scrollEnabled: !isScaled });
          toggleBarsVisible(!isScaled);
--    }, [imageList]);
-+    }, [imageList, toggleBarsVisible]);
+     }, [imageList, toggleBarsVisible]);
 +    useLayoutEffect(() => {
 +        activeZoom.current = onZoom;
 +        return () => { activeZoom.current = null; };
@@ -53,39 +52,44 @@ index 3d7641a9a94864415d207c678b71f8c592c90aa1..160afbcbb74776e2a706817b5448a36e
      if (!visible) {
          return null;
      }
-@@ -45,11 +56,12 @@ function ImageViewing({ images, keyExtractor, imageIndex, visible, onRequestClos
-         imageIndex: currentImageIndex,
-     })) : (<ImageDefaultHeader onRequestClose={onRequestCloseEnhanced}/>)}
-         </Animated.View>
--        <VirtualizedList ref={imageList} data={images} horizontal pagingEnabled windowSize={2} initialNumToRender={1} maxToRenderPerBatch={1} showsHorizontalScrollIndicator={false} showsVerticalScrollIndicator={false} initialScrollIndex={imageIndex} getItem={(_, index) => images[index]} getItemCount={() => images.length} getItemLayout={(_, index) => ({
-+        {/* Reset Android image gestures on resize while preserving custom header state. */}
-+        <VirtualizedList key={viewportKey} ref={imageList} onScroll={Platform.OS === "android" ? onScroll : undefined} scrollEventThrottle={Platform.OS === "android" ? 16 : undefined} data={images} horizontal pagingEnabled windowSize={2} initialNumToRender={1} maxToRenderPerBatch={1} showsHorizontalScrollIndicator={false} showsVerticalScrollIndicator={false} initialScrollIndex={currentImageIndex} getItem={(_, index) => images[index]} getItemCount={() => images.length} getItemLayout={(_, index) => ({
-         length: SCREEN_WIDTH,
-         offset: SCREEN_WIDTH * index,
-         index,
--    })} renderItem={({ item: imageSrc }) => (<ImageItem onZoom={onZoom} imageSrc={imageSrc} onRequestClose={onRequestCloseEnhanced} onLongPress={onLongPress} delayLongPress={delayLongPress} swipeToCloseEnabled={swipeToCloseEnabled} doubleTapToZoomEnabled={doubleTapToZoomEnabled}/>)} onMomentumScrollEnd={onScroll} 
-+    })} renderItem={({ item: imageSrc }) => (<ImageItem onZoom={onZoom} imageSrc={imageSrc} onRequestClose={onRequestCloseEnhanced} onLongPress={onLongPress} delayLongPress={delayLongPress} swipeToCloseEnabled={swipeToCloseEnabled} doubleTapToZoomEnabled={doubleTapToZoomEnabled} onTap={toggleBars}/>)} onMomentumScrollEnd={onScroll} 
-     //@ts-ignore
-     keyExtractor={(imageSrc, index) => keyExtractor
-         ? keyExtractor(imageSrc, index)
+     return (_jsxs(Modal, { transparent: presentationStyle === "overFullScreen", visible: visible, presentationStyle: presentationStyle, animationType: animationType, onRequestClose: onRequestCloseEnhanced, supportedOrientations: ["portrait"], hardwareAccelerated: true, children: [_jsx(StatusBarManager, { presentationStyle: presentationStyle }), _jsxs(View, { style: [styles.container, { opacity, backgroundColor }], children: [_jsx(Animated.View, { style: [styles.header, { transform: headerTransform }], children: typeof HeaderComponent !== "undefined" ? (React.createElement(HeaderComponent, {
+                             imageIndex: currentImageIndex,
+-                        })) : (_jsx(ImageDefaultHeader, { onRequestClose: onRequestCloseEnhanced })) }), _jsx(VirtualizedList, { ref: imageList, data: images, horizontal: true, pagingEnabled: true, windowSize: 2, initialNumToRender: 1, maxToRenderPerBatch: 1, showsHorizontalScrollIndicator: false, showsVerticalScrollIndicator: false, initialScrollIndex: imageIndex, getItem: (_, index) => images[index], getItemCount: () => images.length, getItemLayout: (_, index) => ({
++                        })) : (_jsx(ImageDefaultHeader, { onRequestClose: onRequestCloseEnhanced })) }), _jsx(VirtualizedList, { ref: imageList, onScroll: Platform.OS === "android" ? onScroll : undefined, scrollEventThrottle: Platform.OS === "android" ? 16 : undefined, data: images, horizontal: true, pagingEnabled: true, windowSize: 2, initialNumToRender: 1, maxToRenderPerBatch: 1, showsHorizontalScrollIndicator: false, showsVerticalScrollIndicator: false, initialScrollIndex: currentImageIndex, getItem: (_, index) => images[index], getItemCount: () => images.length, getItemLayout: (_, index) => ({
+                             length: SCREEN_WIDTH,
+                             offset: SCREEN_WIDTH * index,
+                             index,
+-                        }), renderItem: ({ item: imageSrc }) => (_jsx(ImageItem, { onZoom: onZoom, imageSrc: imageSrc, onRequestClose: onRequestCloseEnhanced, onLongPress: onLongPress, delayLongPress: delayLongPress, swipeToCloseEnabled: swipeToCloseEnabled, doubleTapToZoomEnabled: doubleTapToZoomEnabled })), onMomentumScrollEnd: onScroll, 
++                        }), renderItem: ({ item: imageSrc }) => (_jsx(ImageItem, { onZoom: onZoom, imageSrc: imageSrc, onRequestClose: onRequestCloseEnhanced, onLongPress: onLongPress, delayLongPress: delayLongPress, swipeToCloseEnabled: swipeToCloseEnabled, doubleTapToZoomEnabled: doubleTapToZoomEnabled, onTap: toggleBars })), onMomentumScrollEnd: onScroll, 
+                         //@ts-ignore
+                         keyExtractor: (imageSrc, index) => keyExtractor
+                             ? keyExtractor(imageSrc, index)
+                             : typeof imageSrc === "number"
+                                 ? `${imageSrc}`
+-                                : imageSrc.uri }), typeof FooterComponent !== "undefined" && (_jsx(Animated.View, { style: [styles.footer, { transform: footerTransform }], children: React.createElement(FooterComponent, {
++                                : imageSrc.uri }, viewportKey), typeof FooterComponent !== "undefined" && (_jsx(Animated.View, { style: [styles.footer, { transform: footerTransform }], children: React.createElement(FooterComponent, {
+                             imageIndex: currentImageIndex,
+                         }) }))] })] }));
+ }
 diff --git a/dist/components/ImageItem/ImageItem.android.d.ts b/dist/components/ImageItem/ImageItem.android.d.ts
-index 0b1aa96dce0f1f9336934be1f44c4e30687454e5..cba7d2d28e1435f37d4287e20c4d02f30ea4940a 100644
+index e9ded7e27dd..6c73e9141ed 100644
 --- a/dist/components/ImageItem/ImageItem.android.d.ts
 +++ b/dist/components/ImageItem/ImageItem.android.d.ts
-@@ -15,6 +15,7 @@ declare type Props = {
+@@ -15,7 +15,8 @@ type Props = {
      delayLongPress: number;
      swipeToCloseEnabled?: boolean;
      doubleTapToZoomEnabled?: boolean;
 +    onTap?: () => void;
  };
--declare const _default: React.MemoExoticComponent<({ imageSrc, onZoom, onRequestClose, onLongPress, delayLongPress, swipeToCloseEnabled, doubleTapToZoomEnabled, }: Props) => JSX.Element>;
-+declare const _default: React.MemoExoticComponent<({ imageSrc, onZoom, onRequestClose, onLongPress, delayLongPress, swipeToCloseEnabled, doubleTapToZoomEnabled, onTap, }: Props) => JSX.Element>;
+-declare const ImageItem: ({ imageSrc, onZoom, onRequestClose, onLongPress, delayLongPress, swipeToCloseEnabled, doubleTapToZoomEnabled, }: Props) => React.JSX.Element;
++declare const ImageItem: ({ imageSrc, onZoom, onRequestClose, onLongPress, delayLongPress, swipeToCloseEnabled, doubleTapToZoomEnabled, onTap, }: Props) => React.JSX.Element;
+ declare const _default: React.MemoExoticComponent<typeof ImageItem>;
  export default _default;
 diff --git a/dist/components/ImageItem/ImageItem.android.js b/dist/components/ImageItem/ImageItem.android.js
-index 5fcaa9f9a7d893817fee89b85186ee3936118e69..9e449400e042b4ece61f9a0262700e8c9b50df5e 100644
+index 0263b83517e..69fb4176e10 100644
 --- a/dist/components/ImageItem/ImageItem.android.js
 +++ b/dist/components/ImageItem/ImageItem.android.js
-@@ -5,20 +5,49 @@
+@@ -6,21 +6,50 @@ import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
   * LICENSE file in the root directory of this source tree.
   *
   */
@@ -103,12 +107,14 @@ index 5fcaa9f9a7d893817fee89b85186ee3936118e69..9e449400e042b4ece61f9a0262700e8c
 -const SCREEN = Dimensions.get("window");
 -const SCREEN_WIDTH = SCREEN.width;
 -const SCREEN_HEIGHT = SCREEN.height;
+-const INITIAL_OFFSET = { x: 0, y: SCREEN_HEIGHT };
 -const ImageItem = ({ imageSrc, onZoom, onRequestClose, onLongPress, delayLongPress, swipeToCloseEnabled = true, doubleTapToZoomEnabled = true, }) => {
 +const AnimatedExpoImage = Animated.createAnimatedComponent(ExpoImage);
 +const ImageItem = ({ imageSrc, onZoom, onRequestClose, onLongPress, delayLongPress, swipeToCloseEnabled = true, doubleTapToZoomEnabled = true, onTap, }) => {
 +    const SCREEN = Dimensions.get("window");
 +    const SCREEN_WIDTH = SCREEN.width;
 +    const SCREEN_HEIGHT = SCREEN.height;
++    const INITIAL_OFFSET = { x: 0, y: SCREEN_HEIGHT };
      const imageContainer = useRef(null);
 -    const imageDimensions = useImageDimensions(imageSrc);
 +    const sizedDimensions = useImageDimensions(imageSrc);
@@ -142,9 +148,9 @@ index 5fcaa9f9a7d893817fee89b85186ee3936118e69..9e449400e042b4ece61f9a0262700e8c
      const [translate, scale] = getImageTransform(imageDimensions, SCREEN);
      const scrollValueY = new Animated.Value(0);
      const [isLoaded, setLoadEnd] = useState(false);
-@@ -28,10 +57,10 @@ const ImageItem = ({ imageSrc, onZoom, onRequestClose, onLongPress, delayLongPre
+@@ -29,10 +58,10 @@ const ImageItem = ({ imageSrc, onZoom, onRequestClose, onLongPress, delayLongPre
          onZoom(isZoomed);
-         if ((_a = imageContainer) === null || _a === void 0 ? void 0 : _a.current) {
+         if (imageContainer === null || imageContainer === void 0 ? void 0 : imageContainer.current) {
              imageContainer.current.setNativeProps({
 -                scrollEnabled: !isZoomed,
 +                scrollEnabled: swipeToCloseEnabled && !isZoomed,
@@ -155,7 +161,7 @@ index 5fcaa9f9a7d893817fee89b85186ee3936118e69..9e449400e042b4ece61f9a0262700e8c
      const onLongPressHandler = useCallback(() => {
          onLongPress(imageSrc);
      }, [imageSrc, onLongPress]);
-@@ -42,6 +71,7 @@ const ImageItem = ({ imageSrc, onZoom, onRequestClose, onLongPress, delayLongPre
+@@ -43,6 +72,7 @@ const ImageItem = ({ imageSrc, onZoom, onRequestClose, onLongPress, delayLongPre
          doubleTapToZoomEnabled,
          onLongPress: onLongPressHandler,
          delayLongPress,
@@ -163,23 +169,16 @@ index 5fcaa9f9a7d893817fee89b85186ee3936118e69..9e449400e042b4ece61f9a0262700e8c
      });
      const imagesStyles = getImageStyles(imageDimensions, translateValue, scaleValue);
      const imageOpacity = scrollValueY.interpolate({
-@@ -64,21 +94,15 @@ const ImageItem = ({ imageSrc, onZoom, onRequestClose, onLongPress, delayLongPre
-         const offsetY = (_c = (_b = (_a = nativeEvent) === null || _a === void 0 ? void 0 : _a.contentOffset) === null || _b === void 0 ? void 0 : _b.y, (_c !== null && _c !== void 0 ? _c : 0));
+@@ -67,19 +97,9 @@ const ImageItem = ({ imageSrc, onZoom, onRequestClose, onLongPress, delayLongPre
+         const offsetY = ((_b = (_a = nativeEvent === null || nativeEvent === void 0 ? void 0 : nativeEvent.contentOffset) === null || _a === void 0 ? void 0 : _a.y) !== null && _b !== void 0 ? _b : 0) - SCREEN_HEIGHT;
          scrollValueY.setValue(offsetY);
      };
--    return (<ScrollView ref={imageContainer} style={styles.listItem} pagingEnabled nestedScrollEnabled showsHorizontalScrollIndicator={false} showsVerticalScrollIndicator={false} contentContainerStyle={styles.imageScrollContainer} scrollEnabled={swipeToCloseEnabled} {...(swipeToCloseEnabled && {
-+    return (<ScrollView ref={imageContainer} style={{ width: SCREEN_WIDTH, height: SCREEN_HEIGHT }} pagingEnabled nestedScrollEnabled showsHorizontalScrollIndicator={false} showsVerticalScrollIndicator={false} contentContainerStyle={{ height: SCREEN_HEIGHT * 2 }} scrollEnabled={swipeToCloseEnabled} {...(swipeToCloseEnabled && {
-         onScroll,
-         onScrollEndDrag,
-     })}>
--      <Animated.Image {...panHandlers} source={imageSrc} style={imageStylesWithOpacity} onLoad={onLoaded}/>
--      {(!isLoaded || !imageDimensions) && <ImageLoading />}
-+      {/* Pinch from anywhere on screen, not only on the fitted image. */}
-+      <View {...panHandlers} pointerEvents={isLoaded && imageDimensions ? "auto" : "none"} style={{ width: SCREEN_WIDTH, height: SCREEN_HEIGHT }}>
-+        {fallbackUri ? (activeFallback?.image && <AnimatedExpoImage source={activeFallback.image} style={imageStylesWithOpacity} onLoad={onLoaded}/>) : (<Animated.Image source={imageSrc} style={imageStylesWithOpacity} onLoad={onLoaded}/>)}
-+        {(!isLoaded || !imageDimensions) && !activeFallback?.failed && <ImageLoading />}
-+      </View>
-     </ScrollView>);
+-    return (_jsxs(ScrollView, { ref: imageContainer, style: styles.listItem, pagingEnabled: true, nestedScrollEnabled: true, showsHorizontalScrollIndicator: false, showsVerticalScrollIndicator: false, contentContainerStyle: styles.imageScrollContainer, contentOffset: INITIAL_OFFSET, scrollEnabled: swipeToCloseEnabled, ...(swipeToCloseEnabled && {
++    return (_jsx(ScrollView, { ref: imageContainer, style: { width: SCREEN_WIDTH, height: SCREEN_HEIGHT }, pagingEnabled: true, nestedScrollEnabled: true, showsHorizontalScrollIndicator: false, showsVerticalScrollIndicator: false, contentContainerStyle: { height: SCREEN_HEIGHT * 3, paddingTop: SCREEN_HEIGHT }, contentOffset: INITIAL_OFFSET, scrollEnabled: swipeToCloseEnabled, ...(swipeToCloseEnabled && {
+             onScroll,
+             onScrollEndDrag,
+-        }), children: [_jsx(Animated.Image, { ...panHandlers, source: imageSrc, style: imageStylesWithOpacity, onLoad: onLoaded }), (!isLoaded || !imageDimensions) && _jsx(ImageLoading, {})] }));
++        }), children: _jsxs(View, { ...panHandlers, pointerEvents: isLoaded && imageDimensions ? "auto" : "none", style: { width: SCREEN_WIDTH, height: SCREEN_HEIGHT }, children: [fallbackUri ? (activeFallback?.image && _jsx(AnimatedExpoImage, { source: activeFallback.image, style: imageStylesWithOpacity, onLoad: onLoaded })) : (_jsx(Animated.Image, { source: imageSrc, style: imageStylesWithOpacity, onLoad: onLoaded })), (!isLoaded || !imageDimensions) && !activeFallback?.failed && _jsx(ImageLoading, {})] }) }));
  };
 -const styles = StyleSheet.create({
 -    listItem: {
@@ -187,29 +186,26 @@ index 5fcaa9f9a7d893817fee89b85186ee3936118e69..9e449400e042b4ece61f9a0262700e8c
 -        height: SCREEN_HEIGHT,
 -    },
 -    imageScrollContainer: {
--        height: SCREEN_HEIGHT * 2,
+-        height: SCREEN_HEIGHT * 3,
+-        paddingTop: SCREEN_HEIGHT,
 -    },
 -});
  export default React.memo(ImageItem);
 diff --git a/dist/components/ImageItem/ImageLoading.js b/dist/components/ImageItem/ImageLoading.js
-index 9770f7db158a2fb2b1c69a49e5fcbc89d8624603..995fab7524bb8673258d44e5eda361c62dae0324 100644
+index 41d0b91f062..f3a149fa5ed 100644
 --- a/dist/components/ImageItem/ImageLoading.js
 +++ b/dist/components/ImageItem/ImageLoading.js
-@@ -6,25 +6,17 @@
-  *
-  */
- import React from "react";
+@@ -1,21 +1,13 @@
+ import { jsx as _jsx } from "react/jsx-runtime";
 -import { ActivityIndicator, Dimensions, StyleSheet, View } from "react-native";
 +import { ActivityIndicator, Dimensions, Platform, StyleSheet, View } from "react-native";
  const SCREEN = Dimensions.get("screen");
 -const SCREEN_WIDTH = SCREEN.width;
 -const SCREEN_HEIGHT = SCREEN.height;
--export const ImageLoading = () => (<View style={styles.loading}>
+-export const ImageLoading = () => (_jsx(View, { style: styles.loading, children: _jsx(ActivityIndicator, { size: "small", color: "#FFF" }) }));
 +export const ImageLoading = () => {
 +    const { width, height } = Platform.OS === "android" ? Dimensions.get("window") : SCREEN;
-+    return (<View style={[styles.loading, { width, height }]}>
-     <ActivityIndicator size="small" color="#FFF"/>
-   </View>);
++    return (_jsx(View, { style: [styles.loading, { width, height }], children: _jsx(ActivityIndicator, { size: "small", color: "#FFF" }) }));
 +};
  const styles = StyleSheet.create({
 -    listItem: {
@@ -227,83 +223,84 @@ index 9770f7db158a2fb2b1c69a49e5fcbc89d8624603..995fab7524bb8673258d44e5eda361c6
 -    },
  });
 diff --git a/dist/hooks/useAnimatedComponents.d.ts b/dist/hooks/useAnimatedComponents.d.ts
-index de5957458fea62f33743103acaa170a2c90d3638..16519797ee3da81cde2712d14aff117668d9675d 100644
+index 97209e55e23..373c14e5e84 100644
 --- a/dist/hooks/useAnimatedComponents.d.ts
 +++ b/dist/hooks/useAnimatedComponents.d.ts
-@@ -6,9 +6,9 @@
+@@ -6,7 +6,7 @@
   *
   */
  import { Animated } from "react-native";
--declare const useAnimatedComponents: () => readonly [{
-+declare const useAnimatedComponents: (resetKey?: string) => readonly [{
-     [key: string]: Animated.Value;
- }[], {
-     [key: string]: Animated.Value;
--}[], (isVisible: boolean) => void];
-+}[], (isVisible: boolean) => void, () => void];
+-declare const useAnimatedComponents: (visible: boolean) => readonly [({
++declare const useAnimatedComponents: (visible: boolean, resetKey?: string) => readonly [({
+     translateX: Animated.Value;
+ } | {
+     translateY: Animated.Value;
+@@ -14,5 +14,5 @@ declare const useAnimatedComponents: (visible: boolean) => readonly [({
+     translateX: Animated.Value;
+ } | {
+     translateY: Animated.Value;
+-})[], (isVisible: boolean) => void];
++})[], (isVisible: boolean) => void, () => void];
  export default useAnimatedComponents;
 diff --git a/dist/hooks/useAnimatedComponents.js b/dist/hooks/useAnimatedComponents.js
-index 4730fe40735bd80afc97abdd14150a2fb4abf3e5..dacd69487ec88b152bede0fbcd1b6394a3a4ba56 100644
+index 71757f0ee68..9efbc96dd43 100644
 --- a/dist/hooks/useAnimatedComponents.js
 +++ b/dist/hooks/useAnimatedComponents.js
-@@ -5,16 +5,24 @@
-  * LICENSE file in the root directory of this source tree.
-  *
-  */
-+import { useCallback, useMemo, useRef } from "react";
- import { Animated } from "react-native";
- const INITIAL_POSITION = { x: 0, y: 0 };
- const ANIMATION_CONFIG = {
+@@ -12,16 +12,19 @@ const ANIMATION_CONFIG = {
      duration: 200,
      useNativeDriver: true,
  };
--const useAnimatedComponents = () => {
--    const headerTranslate = new Animated.ValueXY(INITIAL_POSITION);
--    const footerTranslate = new Animated.ValueXY(INITIAL_POSITION);
--    const toggleVisible = (isVisible) => {
-+const useAnimatedComponents = (resetKey) => {
+-const useAnimatedComponents = (visible) => {
++const useAnimatedComponents = (visible, resetKey) => {
 +    const barsVisible = useRef(true);
-+    const [headerTranslate, footerTranslate] = useMemo(() => {
-+        barsVisible.current = true;
-+        return [
-+            new Animated.ValueXY(INITIAL_POSITION),
-+            new Animated.ValueXY(INITIAL_POSITION),
-+        ];
-+    }, [resetKey]);
-+    const toggleVisible = useCallback((isVisible) => {
+     const headerTranslate = useRef(new Animated.ValueXY(INITIAL_POSITION)).current;
+     const footerTranslate = useRef(new Animated.ValueXY(INITIAL_POSITION)).current;
+     useLayoutEffect(() => {
+         if (visible) {
++            barsVisible.current = true;
+             headerTranslate.setValue(INITIAL_POSITION);
+             footerTranslate.setValue(INITIAL_POSITION);
+         }
+-    }, [visible]);
++    }, [visible, resetKey]);
+     const toggleVisible = useCallback((isVisible) => {
 +        barsVisible.current = isVisible;
          if (isVisible) {
              Animated.parallel([
                  Animated.timing(headerTranslate.y, { ...ANIMATION_CONFIG, toValue: 0 }),
-@@ -33,9 +41,10 @@ const useAnimatedComponents = () => {
-                 }),
-             ]).start();
-         }
--    };
-+    }, [headerTranslate, footerTranslate]);
-     const headerTransform = headerTranslate.getTranslateTransform();
-     const footerTransform = footerTranslate.getTranslateTransform();
+@@ -43,6 +46,7 @@ const useAnimatedComponents = (visible) => {
+     }, []);
+     const headerTransform = useMemo(() => headerTranslate.getTranslateTransform(), []);
+     const footerTransform = useMemo(() => footerTranslate.getTranslateTransform(), []);
 -    return [headerTransform, footerTransform, toggleVisible];
 +    const toggleBars = useCallback(() => toggleVisible(!barsVisible.current), [toggleVisible]);
 +    return [headerTransform, footerTransform, toggleVisible, toggleBars];
  };
  export default useAnimatedComponents;
 diff --git a/dist/hooks/useImageIndexChange.js b/dist/hooks/useImageIndexChange.js
-index cb5f0f798e5cfeedf459b7d22e92871db3092020..97ca2c9c326b1c53e6a5d90c3bb95d53342088d1 100644
+index 907a069fca7..8129916f492 100644
 --- a/dist/hooks/useImageIndexChange.js
 +++ b/dist/hooks/useImageIndexChange.js
-@@ -5,16 +5,34 @@
+@@ -5,23 +5,42 @@
   * LICENSE file in the root directory of this source tree.
   *
   */
--import { useState } from "react";
+-import { useLayoutEffect, useRef, useState } from "react";
 +import { useCallback, useLayoutEffect, useRef, useState } from "react";
 +import { Platform } from "react-native";
- const useImageIndexChange = (imageIndex, screen) => {
+ const useImageIndexChange = (imageIndex, screen, visible) => {
      const [currentImageIndex, setImageIndex] = useState(imageIndex);
--    const onScroll = (event) => {
 +    const indexRef = useRef(imageIndex);
+     const wasVisible = useRef(visible);
 +    const activeScroll = useRef(null);
+     useLayoutEffect(() => {
+         if (visible && !wasVisible.current) {
++            indexRef.current = imageIndex;
+             setImageIndex(imageIndex);
+         }
+         wasVisible.current = visible;
+     }, [visible]);
+-    const onScroll = (event) => {
 +    const onScroll = useCallback(function handleScroll(event) {
 +        if (Platform.OS === "android") {
 +            // Events at this width stay valid until commit; replaced or relaid-out lists do not.
@@ -332,20 +329,20 @@ index cb5f0f798e5cfeedf459b7d22e92871db3092020..97ca2c9c326b1c53e6a5d90c3bb95d53
  };
  export default useImageIndexChange;
 diff --git a/dist/hooks/usePanResponder.d.ts b/dist/hooks/usePanResponder.d.ts
-index a4e41f0aaab61e029088f4efbdf940b1d23357c1..20f4929b66dce1d7647eb0690b2c097b9ed1c490 100644
+index 87ac1952016..bb8bd9a6471 100644
 --- a/dist/hooks/usePanResponder.d.ts
 +++ b/dist/hooks/usePanResponder.d.ts
-@@ -14,6 +14,7 @@ declare type Props = {
+@@ -14,6 +14,7 @@ type Props = {
      doubleTapToZoomEnabled: boolean;
      onLongPress: () => void;
      delayLongPress: number;
 +    onTap?: () => void;
  };
--declare const usePanResponder: ({ initialScale, initialTranslate, onZoom, doubleTapToZoomEnabled, onLongPress, delayLongPress, }: Props) => readonly [GestureResponderHandlers, Animated.Value, Animated.ValueXY];
-+declare const usePanResponder: ({ initialScale, initialTranslate, onZoom, doubleTapToZoomEnabled, onLongPress, delayLongPress, onTap, }: Props) => readonly [GestureResponderHandlers, Animated.Value, Animated.ValueXY];
+-declare const usePanResponder: ({ initialScale, initialTranslate, onZoom, doubleTapToZoomEnabled, onLongPress, delayLongPress, }: Props) => Readonly<[GestureResponderHandlers, Animated.Value, Animated.ValueXY]>;
++declare const usePanResponder: ({ initialScale, initialTranslate, onZoom, doubleTapToZoomEnabled, onLongPress, delayLongPress, onTap, }: Props) => Readonly<[GestureResponderHandlers, Animated.Value, Animated.ValueXY]>;
  export default usePanResponder;
 diff --git a/dist/hooks/usePanResponder.js b/dist/hooks/usePanResponder.js
-index 99dcbc7efea4eba86a8bc2bad71dde73c8ebf1b4..15bcfe657eb7f05ba0c8b298dbeba1f6e5b2680a 100644
+index 99dcbc7efea..15bcfe657eb 100644
 --- a/dist/hooks/usePanResponder.js
 +++ b/dist/hooks/usePanResponder.js
 @@ -5,17 +5,17 @@

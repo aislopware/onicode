@@ -86,6 +86,7 @@ function loadPatchedImageItem(): ComponentType<ImageItemProps> {
 
   const mockModules: Record<string, unknown> = {
     react: Object.assign(React, { default: React }),
+    "react/jsx-runtime": requireCjs("react/jsx-runtime"),
     "react-native": {
       Animated: {
         Value: FakeAnimatedValue,
