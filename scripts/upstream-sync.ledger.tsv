@@ -7242,3 +7242,4 @@ b0fadf8597	take	perf(server): skip Effect/CLI and outboundHttp imports for bare 
 9488ce846b	take	fix(web): adding a project works in Safari again (#49987)
 734ca3feeb	take	fix(server): pull-request triggers no longer miss new work behind a quiet repository (adapted to Onicode's listPage(query, cursors)/{entries,next} & forge.pages test harness)
 9ee0d8b80e	take	fix(desktop): manage Windows Tailscale HTTPS for WSL-only backends (added onProblem callback & Linux operator hint in manageTailscaleServe to preserve DesktopTelemetryReceiver problem reporting; kept Relay/Cloud absent in server.ts; provided NetService mock in kept Onicode test; adapted remote-access.md)
+7e868f3029	take	fix(web): editing a PR review comment survives a refresh (#50011)
