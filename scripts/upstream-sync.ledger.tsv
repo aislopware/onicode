@@ -7251,3 +7251,4 @@ a39040bc13	take	fix(web): an open comment group in the Activity tab survives a n
 ae09a88a5f	take	fix(web): read-aloud speeds use the app language's decimal separator (#50025)
 5425f1197d	take	adapted nativePopup onBack to Onicode's setOpened(path.slice(0, -1))
 59b5f58107	take	fix(server): refreshing pull requests rereads their state from the host (#50052)
+c64c08e028	take	kept Onicode leading context reference extraction in parseSideChatCommand alongside trimMessageText indentation preservation

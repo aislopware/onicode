@@ -1,5 +1,6 @@
 import { collectComposerContextReferences } from "./composerContextReferences.ts";
 import { parseMarkdownFileLink } from "./markdownLinks.ts";
+import { trimMessageText } from "./model.ts";
 
 export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill";
 export type ComposerSlashCommand = "model" | "plan" | "default";
@@ -191,8 +192,8 @@ export function parseSideChatCommand(text: string): { prompt: string } | null {
     leading.push(reference.source);
     commandStart = reference.end;
   }
-  const match = /^\/(?:side|btw)(?:\s+([\s\S]*))?$/i.exec(text.slice(commandStart).trim());
+  const match = /^\/(?:side|btw)(?=\s|$)[^\S\n]*([\s\S]*)$/i.exec(text.slice(commandStart).trim());
   if (!match) return null;
-  const prompt = match[1]?.trim() ?? "";
+  const prompt = trimMessageText(match[1] ?? "");
   return { prompt: [...leading, prompt].filter(Boolean).join(" ") };
 }
