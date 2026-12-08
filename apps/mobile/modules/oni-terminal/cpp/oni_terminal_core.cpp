@@ -232,6 +232,23 @@ bool OnColorScheme(GhosttyTerminal, void* userdata, GhosttyColorScheme* out_sche
   return true;
 }
 
+bool OnSize(GhosttyTerminal terminal, void* userdata, GhosttySizeReportSize* out_size) {
+  auto* session = static_cast<OniTerminal*>(userdata);
+  if (session == nullptr || out_size == nullptr) return false;
+  uint16_t cols = 0;
+  uint16_t rows = 0;
+  if (ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_COLS, &cols) != GHOSTTY_SUCCESS ||
+      ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_ROWS, &rows) != GHOSTTY_SUCCESS ||
+      cols == 0 || rows == 0) {
+    return false;
+  }
+  out_size->rows = rows;
+  out_size->columns = cols;
+  out_size->cell_width = session->cell_width;
+  out_size->cell_height = session->cell_height;
+  return true;
+}
+
 bool ModeEnabled(OniTerminal* session, GhosttyMode mode) {
   GhosttyTerminalModeConfig config{.mode = mode, .value = false};
   return ghostty_terminal_get(session->terminal, GHOSTTY_TERMINAL_DATA_MODE, &config) ==
@@ -422,11 +439,21 @@ OniTerminal* oni_terminal_create(int32_t cols, int32_t rows, int32_t cell_width,
     return nullptr;
   }
 
+  // libghostty-vt starts with modes 2027 (grapheme clustering) and 1007 (alternate scroll) off;
+  // match Ghostty's defaults and preserve them across RIS resets.
+  GhosttyTerminalModeConfig grapheme_clusters{.mode = GHOSTTY_MODE_GRAPHEME_CLUSTER,
+                                              .value = true};
+  ghostty_terminal_set(session->terminal, GHOSTTY_TERMINAL_OPT_MODE_DEFAULT, &grapheme_clusters);
+  GhosttyTerminalModeConfig alternate_scroll{.mode = GHOSTTY_MODE_MOUSE_ALTERNATE_SCROLL,
+                                             .value = true};
+  ghostty_terminal_set(session->terminal, GHOSTTY_TERMINAL_OPT_MODE_DEFAULT, &alternate_scroll);
   ghostty_terminal_set(session->terminal, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES,
                        &kMaxScrollbackBytes);
   ghostty_terminal_set(session->terminal, GHOSTTY_TERMINAL_OPT_USERDATA, session);
   ghostty_terminal_set(session->terminal, GHOSTTY_TERMINAL_OPT_WRITE_PTY,
                        reinterpret_cast<const void*>(OnWritePty));
+  ghostty_terminal_set(session->terminal, GHOSTTY_TERMINAL_OPT_SIZE,
+                       reinterpret_cast<const void*>(OnSize));
   ghostty_terminal_set(session->terminal, GHOSTTY_TERMINAL_OPT_COLOR_SCHEME,
                        reinterpret_cast<const void*>(OnColorScheme));
   if (theme != nullptr) ApplyTheme(session, *theme);
@@ -477,6 +504,14 @@ void oni_terminal_scroll(OniTerminal* session, int32_t rows) {
   ghostty_terminal_scroll_viewport(session->terminal, scroll);
 }
 
+void oni_terminal_scroll_to_bottom(OniTerminal* session) {
+  if (session == nullptr) return;
+  std::lock_guard<std::mutex> lock(session->mutex);
+  GhosttyTerminalScrollViewport scroll{};
+  scroll.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM;
+  ghostty_terminal_scroll_viewport(session->terminal, scroll);
+}
+
 OniTerminalBytes oni_terminal_scroll_wheel(OniTerminal* session, int32_t rows, int32_t col,
                                            int32_t row) {
   if (session == nullptr || rows == 0) return OniTerminalBytes{nullptr, 0};
@@ -487,7 +522,8 @@ OniTerminalBytes oni_terminal_scroll_wheel(OniTerminal* session, int32_t rows, i
 
   auto screen = GHOSTTY_TERMINAL_SCREEN_PRIMARY;
   ghostty_terminal_get(session->terminal, GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &screen);
-  if (screen == GHOSTTY_TERMINAL_SCREEN_ALTERNATE) {
+  if (screen == GHOSTTY_TERMINAL_SCREEN_ALTERNATE &&
+      ModeEnabled(session, GHOSTTY_MODE_MOUSE_ALTERNATE_SCROLL)) {
     // Alternate screens have no scrollback; send arrow keys like xterm.
     const bool application = ModeEnabled(session, GHOSTTY_MODE_CURSOR_KEYS);
     const uint8_t arrow[3] = {0x1B, static_cast<uint8_t>(application ? 'O' : '['),
