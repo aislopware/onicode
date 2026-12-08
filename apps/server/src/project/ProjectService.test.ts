@@ -230,6 +230,67 @@ const layerProjectServiceDependencies = Layer.mergeAll(
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 
+it.effect("a retry finishes saving project actions after a settings write failure", () =>
+  Effect.gen(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService;
+    let failWrite = true;
+    const service = yield* ProjectService.make.pipe(
+      Effect.provideService(ServerSettings.ServerSettingsService, {
+        ...settings,
+        updateProjectSettingsOverride: (projectId, changes) =>
+          Effect.suspend(() => {
+            if (failWrite) {
+              failWrite = false;
+              return Effect.fail(
+                new ServerSettingsError({
+                  settingsPath: "/synthetic/settings.json",
+                  operation: "write-file",
+                  cause: new Error("Temporary settings write failure"),
+                }),
+              );
+            }
+            return settings.updateProjectSettingsOverride(projectId, changes);
+          }),
+      }),
+    );
+    const projectId = ProjectId.make("project:settings-retry");
+    yield* service.create({
+      commandId: CommandId.make("command:settings-retry:create"),
+      projectId,
+      title: "Settings retry",
+      workspaceRoot: "/work/settings-retry",
+    });
+    const scripts = [
+      {
+        id: "setup",
+        name: "Setup",
+        command: "pnpm install",
+        icon: "configure" as const,
+        runOnWorktreeCreate: true,
+      },
+    ];
+    const input = {
+      commandId: CommandId.make("command:settings-retry:update"),
+      projectId,
+      scripts,
+    };
+    const error = yield* service.update(input).pipe(Effect.flip);
+    assert.equal(error._tag, "ProjectOperationError");
+    if (error._tag === "ProjectOperationError") {
+      assert.equal(error.operation, "write-project-settings");
+    }
+    const retried = yield* service.update(input);
+    assert.deepEqual(resolveProjectScripts(yield* settings.getSettings, retried), scripts);
+  }).pipe(
+    Effect.provide(
+      Layer.merge(
+        layerProjectServiceDependencies,
+        ServerSettings.layerTest({ projectSettingsFolded: true }),
+      ),
+    ),
+  ),
+);
+
 const waitForProject = Effect.fn("ProjectServiceTest.waitForProject")(function* (
   service: ProjectService.ProjectService["Service"],
   projectId: ProjectId,

@@ -150,6 +150,7 @@ export class ProjectOperationError extends Schema.TaggedError<ProjectOperationEr
 }
 
 const isProjectOperationError = Schema.is(ProjectOperationError);
+const isEventSinkWriteError = Schema.is(EventSink.EventSinkWriteError);
 
 export type ProjectServiceError =
   | ProjectNotFoundError
@@ -478,13 +479,13 @@ export const make = Effect.gen(function* () {
         now,
       });
       if (Result.isSuccess(planned)) {
-        if (beforeCommit !== undefined) yield* beforeCommit;
         const { receipt } = yield* eventSink.commitProjectCommand({
           commandId: command.commandId,
           projectId,
           commandType: command.type,
           acceptedAt: now,
           event: planned.success,
+          ...(beforeCommit === undefined ? {} : { beforeCommit }),
         });
         return { receipt };
       }
@@ -510,11 +511,12 @@ export const make = Effect.gen(function* () {
             ),
       )
       .pipe(
-        Effect.mapError((error) =>
-          isProjectOperationError(error) && error.operation === "write-project-settings"
-            ? error
-            : dispatchError(error),
-        ),
+        Effect.mapError((error) => {
+          const inner = isEventSinkWriteError(error) ? error.cause : error;
+          return isProjectOperationError(inner) && inner.operation === "write-project-settings"
+            ? inner
+            : dispatchError(error);
+        }),
       );
     if (outcome === null) return;
     if ("refused" in outcome) return yield* Effect.failCause(outcome.refused);

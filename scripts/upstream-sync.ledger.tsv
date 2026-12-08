@@ -7067,3 +7067,4 @@ e7a610766f	take	resolved mobile/web import conflicts and kept Onicode's threadOu
 eea48966f0	take	resolved test placement conflict in Workflows.test.ts
 9c66c4dea2	take	fix(mobile): Usage cache savings ratio uses the app language's decimal separator (#49560)
 ca4dd71a32	take	resolved Workflows.test.ts placement conflict; kept onicode/workflows/WorkflowStore
+307dc643d0	take	adopted EventSink.beforeCommit + beforeCommitLane; kept ProjectService commit(initial, options) and unwrapped EventSinkWriteError with Schema.is; mocked updateProjectSettingsOverride in test
