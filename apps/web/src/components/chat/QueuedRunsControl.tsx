@@ -53,6 +53,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { isImageAttachment, type ChatImageAttachment, type ChatMessage } from "../../types";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection } from "~/textDirection";
+import { trimMessageText } from "@onicode/shared/model";
 import { formatShortcutKeyParts, formatShortcutLabel } from "../../keybindings";
 import { Button, InlineButton } from "../ui/button";
 import { Kbd, KbdGroup } from "../ui/kbd";
@@ -294,10 +295,12 @@ export function QueuedRunsControl({
         {visibleItems.map((item, position) => {
           const previewText = isAttachmentOnlyBootstrapPrompt(item.text)
             ? ""
-            : composerFileLinksToPlainText(
-                replaceComposerContextReferences(item.text, (reference) => reference.label),
-                markdownMathRanges,
-              ).trim();
+            : trimMessageText(
+                composerFileLinksToPlainText(
+                  replaceComposerContextReferences(item.text, (reference) => reference.label),
+                  markdownMathRanges,
+                ),
+              );
           const isEditing = item.runId !== null && item.runId === props.editingRunId;
           // With or without a goal driver, Send now never steers a command into the turn.
           const commandMovesFirst = isSlashCommand({

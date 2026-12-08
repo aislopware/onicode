@@ -1,4 +1,5 @@
 import { msg } from "gt-react";
+import { trimMessageText } from "@onicode/shared/model";
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
@@ -151,7 +152,7 @@ async function submitQueuedRunEdit(input: {
   readonly draftChanged: () => boolean;
 }): Promise<string | null> {
   const { environmentId, draftTarget, editing, content } = input;
-  const editText = content.prompt.trim();
+  const editText = trimMessageText(content.prompt);
   const newAttachments = [...content.images, ...content.files];
   const uploadFiles = async (files: ReadonlyArray<ComposerFileAttachment>) => {
     const validateFiles = () => {
