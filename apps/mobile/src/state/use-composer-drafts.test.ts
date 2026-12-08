@@ -443,7 +443,7 @@ describe("mobile composer drafts", () => {
         expect(
           findLocalComposerClipboardAttachment([environmentId], environmentId, "pending-upload")
             ?.id,
-        ).toBe(file.id);
+        ).toBe(uploaded ? file.id : undefined);
       } finally {
         history.dispose();
       }

@@ -19,7 +19,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { markdownLinkDestinationScanner } from "@onicode/shared/markdownLinks";
 import { formatDuration } from "@onicode/shared/orchestrationTimingCopy";
-import { wordCutEnd } from "@onicode/shared/String";
+import { graphemeCeil, wordCutEnd } from "@onicode/shared/String";
 import { parseUrl } from "@onicode/shared/url";
 
 export interface WorkflowQuestionChoice {
@@ -417,7 +417,6 @@ export function defaultWorkflowListTab(groups: WorkflowRunGroups): WorkflowListT
 
 const CHIP_TONES = 5;
 const CHIP_WORDS = /[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu;
-const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 // Scan a bounded prefix: a chip shows at most two graphemes, and real ones (ZWJ families with skin
 // tones) stay well under this many code points, avoiding work on long combining-mark runs.
@@ -428,14 +427,12 @@ function firstGraphemes(value: string, count: number): string {
   for (let cp = 0; cp < CHIP_SCAN_CODE_POINTS && prefixEnd < value.length; cp += 1) {
     prefixEnd += (value.codePointAt(prefixEnd) ?? 0) > 0xffff ? 2 : 1;
   }
-  let result = "";
-  let taken = 0;
-  for (const { segment } of graphemeSegmenter.segment(value.slice(0, prefixEnd))) {
-    if (taken >= count) break;
-    result += segment;
-    taken += 1;
+  const prefix = value.slice(0, prefixEnd);
+  let end = 0;
+  for (let taken = 0; taken < count && end < prefix.length; taken += 1) {
+    end = graphemeCeil(prefix, end + 1);
   }
-  return result;
+  return prefix.slice(0, end);
 }
 
 /** A workflow's mark in the list: two letters and one of a few colours, the same every time. */

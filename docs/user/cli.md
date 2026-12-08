@@ -52,9 +52,9 @@ irm https://raw.githubusercontent.com/aislopware/onicode/main/scripts/install.ps
 
 ## Diagnostics and maintenance
 
-| Command                 | Description                                                                                                                                      |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `onicode doctor`        | Inspect the data directory and repair it, such as reclaiming database space (`--fix`, `--dry-run`); names a settings file it cannot read.        |
-| `onicode browser setup` | One-time setup of a Linux host for the browser: its sandbox, libraries, and fonts.                                                               |
-| `onicode trace summary` | Summarize latency and errors from the server's trace files (`--since 30m`, `--limit 50`).                                                        |
-| `onicode triage`        | Investigate an Onicode problem with Claude Code, Codex, or Antigravity and help file an issue. See [Triage an issue](./triage.md).               |
+| Command                 | Description                                                                                                                               |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `onicode doctor`        | Inspect the data directory and repair it, such as reclaiming database space (`--fix`, `--dry-run`); names a settings file it cannot read. |
+| `onicode browser setup` | One-time setup of a Linux host for the browser: its sandbox, libraries, and fonts.                                                        |
+| `onicode trace summary` | Summarize latency and errors from the server's trace files (`--since 30m`, `--limit 50`).                                                 |
+| `onicode triage`        | Investigate an Onicode problem with Claude Code, Codex, or Antigravity and help file an issue. See [Triage an issue](./triage.md).        |
