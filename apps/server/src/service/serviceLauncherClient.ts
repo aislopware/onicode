@@ -251,6 +251,15 @@ export const repointLaunchers = Effect.fn("service.service_launcher_client.repoi
       break;
     }
     const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
+    // The service does not see the installer's bin dir or PATH; the installer records its launcher.
+    const recorded = yield* fs
+      .readFileString(path.join(path.dirname(versionsDir), "launchers"))
+      .pipe(Effect.orElseSucceed(() => ""));
+    for (const launcher of recorded.split(/\r?\n/)) {
+      if (path.isAbsolute(launcher) && path.basename(launcher) === "onicode") {
+        candidates.add(path.resolve(launcher));
+      }
+    }
     const realPath = (file: string) => fs.realPath(file).pipe(Effect.orElseSucceed(() => file));
     const realVersionsDir = yield* realPath(versionsDir);
     const target = pinnedRuntimePaths(path, input.baseDir, input.targetVersion, platform);

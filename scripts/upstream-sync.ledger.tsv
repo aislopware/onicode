@@ -7512,3 +7512,4 @@ a4c988f936	take	fix(server): a stalled VCS status subscriber no longer keeps eve
 3392a2b646	take	fix(client-runtime): updating an older host keeps its bearer sign-in (#50707)
 7f16d27287	take	fix(mobile): a pending PR task deleted during checkout no longer starts (#50729)
 00299c1d6f	take	fix(chat): group pull request watches in the status line (#49919)
+860fca2a37	take	remapped cloud/serviceLauncherClient.{ts,test.ts} to apps/server/src/service/serviceLauncherClient.{ts,test.ts} with onicode binary name
