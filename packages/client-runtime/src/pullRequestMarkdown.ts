@@ -638,15 +638,10 @@ function splitBodyAt(
     const container = listItems.at(-1) ?? 0;
     if (fenceMatch !== null && indent - container <= 3) {
       const fence = fenceMatch[2]!;
-      // ```` ```npm test``` ```` is a code span, not an opener that would flip every later fence.
-      // A span that runs past this line is left an opener, so its lines stay out of media.
-      const isInlineCode =
-        fence[0] === "`" &&
-        (fenceMatch[3]!.match(/`+/gu) ?? []).some((run) => run.length === fence.length);
-      // A backtick fence's info string cannot hold a backtick; on a list marker that is item text.
-      const isListText =
-        fence[0] === "`" && fenceMatch[3]!.includes("`") && fenceMatch[1] !== undefined;
-      if (!isInlineCode && !isListText) {
+      // A backtick fence's info string cannot hold a backtick, so ```` ```npm test``` ```` is text,
+      // not an opener that would flip every later fence. Media in a span it opens is kept below.
+      const isText = fence[0] === "`" && fenceMatch[3]!.includes("`");
+      if (!isText) {
         openFence = { marker: fence, indent: container };
         markdown.push(line);
         continue;
