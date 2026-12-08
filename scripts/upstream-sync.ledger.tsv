@@ -7753,3 +7753,4 @@ b8af1c4e0b	take	fix(shared): read aloud highlights the word before a spaced ? or
 96d4bd971c	take	take-adapted: remap cloud/bootService.{ts,test.ts} to service/bootService.{ts,test.ts} preserving service.boot_service.* spans and Onicode home/onicode-link naming
 2ec1392f1a	take	fix(web): scrolling in Changes cancels a file jump still loading (#51331)
 42da3af8a8	take	fix(shared): preview attached PowerShell and batch scripts (#51387)
+8f56d15546	take	fix(web): desktop browser tabs line up after the right panel sheet opens (#51336)
