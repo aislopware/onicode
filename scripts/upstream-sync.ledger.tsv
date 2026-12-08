@@ -7707,3 +7707,4 @@ df85d7e59c	take	fix(web): terminal Markdown links open their local destination w
 6242f8283b	take	fix(web): opening an accented phrase from the palette selects the whole phrase (#50949)
 33f5ac244c	take	fix(server): worktree setup progress details and log tails keep flags, joined emoji, and combining marks whole (#50904)
 ac626956d0	take	take-adapted: ODT nested spans preserving TestArchive and Onicode repeat(text:c, 100, 0)
+aa42f5d202	take	take-adapted: providerInstanceGlyphs implemented with Intl.Segmenter instead of absent graphemeCutIndex
