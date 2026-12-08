@@ -12,6 +12,7 @@ import {
   type IssueLinkedThreadsResult,
   type IssueOperationError,
   type IssueRef,
+  type IssueTrackerKind,
   type ThreadId,
   type ThreadIssueKey,
   type ThreadIssueLinkSource,
@@ -21,6 +22,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
+import { isStandaloneIssueTracker } from "@onicode/source-control-core/server/IssueTracker";
 import { parseUrl } from "@onicode/shared/url";
 
 import * as IssueTrackerRegistry from "../issue/IssueTrackerRegistry.ts";
@@ -79,17 +81,22 @@ const make = Effect.gen(function* () {
         ),
       );
 
-  /** The workspace a standalone tracker's issue URL names, for keys that repeat across them. */
-  const workspaceOf = (tracker: string, value: string) => {
-    const url = parseUrl(value);
-    const api = trackers.standalone.find((candidate) => candidate.kind === tracker);
-    return url === null ? null : (api?.parseIssueUrl(url)?.workspace.toLowerCase() ?? null);
-  };
+  /** Resolves a standalone tracker's workspace parser; already inside callers' spans. */
+  const workspaceParserFor = Effect.fnUntraced(function* (tracker: IssueTrackerKind) {
+    if (!trackers.standaloneKinds.includes(tracker)) return () => null;
+    const api = yield* trackers.get(tracker);
+    if (api === null || !isStandaloneIssueTracker(api)) return () => null;
+    return (value: string) => {
+      const url = parseUrl(value);
+      return url === null ? null : (api.parseIssueUrl(url)?.workspace.toLowerCase() ?? null);
+    };
+  });
 
   const link: ThreadIssueService["Service"]["link"] = Effect.fn("ThreadIssueService.link")(
     function* (input) {
       // A key named without its link still has one: the URL the tracker gave names the workspace.
-      const workspace = input.ref.workspace ?? workspaceOf(input.ref.tracker, input.url);
+      const workspace =
+        input.ref.workspace ?? (yield* workspaceParserFor(input.ref.tracker))(input.url);
       const key = { ...input.ref, ...(workspace === null ? {} : { workspace }) };
       if (yield* isLinked(input.threadId, key)) return { alreadyLinked: true };
       yield* orchestrator.dispatch({
@@ -128,10 +135,14 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const linkedThreads: ThreadIssueService["Service"]["linkedThreads"] = (issue) =>
-    listLinkedIssueThreads(issue, (url) => workspaceOf(issue.tracker, url)).pipe(
+  const linkedThreads: ThreadIssueService["Service"]["linkedThreads"] = Effect.fn(
+    "ThreadIssueService.linkedThreads",
+  )(function* (issue) {
+    const parseWorkspace = yield* workspaceParserFor(issue.tracker);
+    return yield* listLinkedIssueThreads(issue, parseWorkspace).pipe(
       Effect.provideService(SqlClient.SqlClient, sql),
     );
+  });
 
   return ThreadIssueService.of({ link, unlink, linkedThreads });
 });
