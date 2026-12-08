@@ -7721,3 +7721,18 @@ d08758f8eb	take	take-adapted: wrapping parens for file link chips preserving Oni
 f6d974920b	take	take-adapted: sh/bash combined -c flags with distinct /work/repo-f test path alongside Onicode relative cd test
 dd25836557	take	take-adapted: workflowChip firstGraphemes uses Intl.Segmenter over O(32)-bounded code-point prefix instead of absent graphemeCutIndex
 5b2a0e041f	take	fix(mobile): a file chip pasted after undoing its cut is no longer unavailable (#50977)
+127a8af75e	take	fix(client-runtime): open threads rewrite the offline cache at most every two minutes (#51328)
+e625fb7107	take	fix(web): dev server lowers using so Safari can load the app (#51063)
+0e3f6e7af1	take	fix(client-runtime): label commands prefixed with the POSIX pipeline negation operator ! (#51027)
+42ac72efe7	take	take-adapted: viewport height after CSS comment/slash preserving Onicode escaped-paren unquoted url() pattern
+ff99027c71	take	fix(server): thread message search matches Latin stroke and accented letters in short query words (#51035)
+173601b8c1	take	take-adapted: Windows Explorer reveal via desktop app; omit absent DesktopClerk.test.ts and CloudCliTokenManager/AnalyticsService hunks in server.ts; keep Onicode layerProviderHostPathRefresh, DesktopTelemetryTailscaleServeProblem, D:\Win\explorer.exe, and C:/Users/onicode/my project/a,b.ts
+fd423f850b	take	fix(web): terminal paths under a project folder with a space open on click (#51094)
+5afa6966a0	skip	kept Onicode's allowedFailureStatus (e1014a9fee2): identical logic with broader test coverage (both stage jobs and trigger downstream pipelines)
+d211b7cfaf	take	fix(web): move to project search finds projects typed without their accents (#51088)
+ffc2ce4aab	take	fix(client-runtime): model references stop at the prose bracket that closes them (#51177)
+024bfc7358	take	take-adapted: ODT text boxes isolated from anchor paragraph marks using TestArchive instead of JSZip
+6026e70dbe	take	fix(web): selecting text by dragging up the chat no longer snaps back to the end (#51103)
+0cdeec96dd	take	take-adapted: align Simplified Chinese Working section wording across 4 web keys and 3 existing mobile keys (omit absent mobile key b7b0662e634f2b0f)
+ab70fea208	take	fix(web): ignore file drops on portaled content in the sidebar drop zone (#51218)
+f3cf2824dc	skip	kept Onicode's unified Code Mode onicodeOrchestrationSections (#966/#968): already delivers Visuals and browser (browser.*/oni.preview.*) to every provider (Claude incl. SubagentStart/SessionStart, Codex, ACP/Antigravity, Cursor, Muse, OpenCode, Pi) while preserving agentContextBudget.json and eval invariants
