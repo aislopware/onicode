@@ -7204,3 +7204,4 @@ dd0f472a53	take	Omitted 4 mobile-nitro files, stripped feedback_request from pac
 4fd81eb94c	take	Kept Onicode mayBeNativeCommandMessage, WireProjection projectRunForWire/projectMessageForWire/projectRunOutputForWire, providerSwitchTestHelpers with failOpenSession/rollbackTargets, omitted pendingGuestMessageCount
 6d1d29caf4	take	clean port
 2325ccf6ae	take	Kept Onicode preferSessionResume, credentialRotation, shouldRestartRuntimeBeforeTurn, and ONICODE_ACP_* env vars while taking activeSessionId reset on configureSession error and tests
+3e9e9803a0	skip	mobile-nitro only (apps/mobile-nitro absent on Onicode)
