@@ -7715,3 +7715,4 @@ aa42f5d202	take	take-adapted: providerInstanceGlyphs implemented with Intl.Segme
 d08758f8eb	take	take-adapted: wrapping parens for file link chips preserving Onicode nested-bracket FILE_LINK_LABEL_CHAR
 90d52b9829	take	fix(cursor-origin): cursor.com/codebase links open their Origin repository (#50999)
 414889631b	take	take-adapted: keep Onicode stronger outcome (readOwner/steerDeliveryPending/awaitSteerDelivery/unreadSteerAwaitsRequeue); add anchorRun updated on promoted steer for readDelegatedWorkResult
+7d506d4d63	take	take-adapted: Ask in side chat keeps selection preserving Onicode open(message, sent) parameter
