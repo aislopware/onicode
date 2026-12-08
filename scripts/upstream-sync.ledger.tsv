@@ -7780,3 +7780,20 @@ eb65b36132	skip	apps/mobile-nitro/ only (removed on Onicode); classic RN use-thr
 af2254e07d	take	take-adapted: swap new JSZip() to new TestArchive() in FilePreviewPanel.test.ts and update addOdfStyles(..., ["text", "paragraph", "graphic"]) in extendedDocumentPreview.ts
 615d9608f2	take	take-adapted: port apps/mobile/src/features/keyboard/commandPaletteItems.ts and apps/web/src/components/CommandPalette.logic.ts; omit removed apps/mobile-nitro/src/features/keyboard/commandPaletteItems.ts
 c4610bcda4	take	fix(web): commit dialog files announce their own line counts (#51463)
+6080771663	take	take-adapted: preserve projectOpen.mayNavigate in openSyncedProject while extracting openProjectNewThread
+c11390fa83	take	take-adapted: wire footnoteParagraphOpen into finishFootnoteDef, continueFootnote, footnoteStart, and held rewind in packages/shared/src/markdownChunks.ts
+0194959a03	take	take-adapted: preserve FILE_LINK_LABEL_CHAR balanced-bracket pattern in FILE_LINK_OPEN_REGEX
+ab22318c10	take	fix(web): /clear then another agent no longer shows "Context handoff pending" (#51434)
+42ca3a9fab	take	fix(web): find in rendered Markdown counts off-screen document chips (#51470)
+ce0bf46879	take	fix(client-runtime): quoted thread title searches match in scheduled task pickers (#51469)
+c7786d6d29	take	take-adapted: update existing INDENTED_CODE at line 233 instead of duplicating and reset afterQuotedTextDepth/afterQuotedList/afterQuotedDefinition in held rewind
+5371183d88	take	fix(web): an agent's browser tab shows again after its float was closed (#51465)
+c4dadbdde5	take	fix(web): the agent picker no longer selects a hidden plan agent (#51475)
+6ef825de92	take	fix(shared): read aloud splits long Chinese and Japanese replies at sentence ends (#51480)
+4b01c06689	take	fix(server): worktree threads work when a macOS project path reaches Onicode decomposed (NFD) (#51493)
+2073cfb873	take	take-adapted: swap new JSZip() to new TestArchive() in FilePreviewPanel.test.ts (keep OfficeArchive in epubPreview.ts)
+7970cede13	take	take-adapted: preserve ~/icons, releaseProjectDrafts, carryFanoutSelections inside draftThreadsByThreadKey loop, and closeUnreachableDraftThreadTerminals in ProjectSettingsPanel.tsx and fanout assertions in ProjectSettingsPanel.browser.test.tsx
+8205668f7a	take	take-adapted: rebrand --t3-epub-anonymous- to --oni-epub-anonymous- in epubPreview.ts and FilePreviewPanel.test.ts, swap new JSZip() to new TestArchive(), keep OfficeArchive/archiveText
+7561767b47	take	take-adapted: swap new JSZip() to new TestArchive() in FilePreviewPanel.test.ts
+bb18f08ce5	take	fix(shared): read aloud highlights the word before an &nbsp; question mark (#51467)
+f9f71915f1	take	fix(server): Windows agent tools start when an unusable powershell.exe is on PATH (#51462)

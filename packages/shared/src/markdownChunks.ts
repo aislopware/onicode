@@ -230,7 +230,7 @@ function wrapperDepth(
 }
 
 const COMMENT_START = /^ {0,3}<!--/;
-const INDENTED_CODE = /^(?: {4}|\t)/;
+const INDENTED_CODE = /^(?: {4}| {0,3}\t)/;
 // A backtick run is whole, so a span never starts inside a longer run.
 const INLINE_CODE = /(?<!`)(`+)(?:[^`]|[^`][\s\S]*?[^`])\1(?!`)/g;
 
@@ -505,7 +505,11 @@ function isSpanningBlockOpen(line: string, math: boolean): boolean {
   return spanningBlocks(math).some(([open]) => open.test(line));
 }
 
-function interruptsFootnoteDefinition(line: string, math: boolean): boolean {
+function interruptsFootnoteDefinition(
+  line: string,
+  math: boolean,
+  paragraphOpen: boolean,
+): boolean {
   return (
     (line.includes("[^") && FOOTNOTE_DEFINITION_START.test(line)) ||
     ATX_HEADING.test(line) ||
@@ -514,8 +518,14 @@ function interruptsFootnoteDefinition(line: string, math: boolean): boolean {
     FOOTNOTE_BLOCK_INTERRUPT.test(line) ||
     HTML_BLOCK_TAG.test(line) ||
     HTML_STANDALONE_TAG.test(line) ||
-    isSpanningBlockOpen(line, math)
+    // Inline `$$` math only continues a footnote lazily when a paragraph is open to take it.
+    (isSpanningBlockOpen(line, math) && !(paragraphOpen && INLINE_MATH_LINE.test(line)))
   );
+}
+
+function opensFootnoteParagraph(content: string, math: boolean): boolean {
+  const block = content.trimStart();
+  return block !== "" && !interruptsFootnoteDefinition(block, math, true);
 }
 
 /** End of a link destination's `)` from `start`, or -1 for titles and nested parentheses. */
@@ -1371,6 +1381,12 @@ function scanMarkdown(
   let afterQuote = false;
   // A quoted heading, break or fence leaves no paragraph for the next line to continue.
   let afterClosedQuoteLeaf = false;
+  // The quote depth of the previous line when it was quoted paragraph text a setext underline can end.
+  let afterQuotedTextDepth = 0;
+  // List items inside a quote own its later lines, so their underlines are not quoted headings.
+  let afterQuotedList = false;
+  // A quoted paragraph that opens with a link definition never becomes setext heading content.
+  let afterQuotedDefinition = false;
   // A `$$` inside a quoted fence is code; a shallower quote line ends the fence with its quote.
   let quotedFence: { marker: string; depth: number } | undefined;
   // Remark-math's quoted `$$` can turn the quoted lines after it into paragraph text.
@@ -1409,6 +1425,7 @@ function scanMarkdown(
   let containedLinks = new Map<number, { text?: string; identifier: string }>();
   let containedLinksParsedThrough = -1;
   let pendingFootnoteBlanks: string[] = [];
+  let footnoteParagraphOpen = false;
   const charsBetween = (start: number, endExclusive: number, limit = Infinity) => {
     let total = 0;
     for (let i = start; i < endExclusive; i++) {
@@ -1507,6 +1524,7 @@ function scanMarkdown(
       }
     }
     inFootnoteDef = false;
+    footnoteParagraphOpen = false;
     activeFootnote = null;
     containedFootnoteEnd = -1;
     pendingFootnoteBlanks = [];
@@ -1524,9 +1542,15 @@ function scanMarkdown(
       }
       activeFootnote?.lines.push(...pendingFootnoteBlanks, line);
       pendingFootnoteBlanks = [];
+      footnoteParagraphOpen = opensFootnoteParagraph(line, math);
       return "kept";
     }
-    if (FOOTNOTE_CONTINUATION_INDENT.test(line) || !interruptsFootnoteDefinition(line, math)) {
+    if (FOOTNOTE_CONTINUATION_INDENT.test(line)) {
+      activeFootnote?.lines.push(line);
+      footnoteParagraphOpen = opensFootnoteParagraph(line, math);
+      return "kept";
+    }
+    if (!interruptsFootnoteDefinition(line, math, footnoteParagraphOpen)) {
       activeFootnote?.lines.push(line);
       return "kept";
     }
@@ -1598,6 +1622,9 @@ function scanMarkdown(
     let closedBlock = false;
     let plainProse = false;
     let closedQuoteLeaf = false;
+    let quotedTextDepth = 0;
+    let quotedList = false;
+    let quotedDefinition = false;
     let setextHeading = false;
     if (!inFrontmatter) {
       // A block at the margin after a blank line closes every quote and list.
@@ -1805,6 +1832,10 @@ function scanMarkdown(
         const label = footnoteStart[1]!;
         const key = footnoteLabelKey(label);
         inFootnoteDef = true;
+        footnoteParagraphOpen = opensFootnoteParagraph(
+          footnoteStart.input.slice(footnoteStart[0].length),
+          math,
+        );
         activeFootnote = null;
         if (!seenFootnoteKeys.has(key)) {
           seenFootnoteKeys.add(key);
@@ -2063,6 +2094,7 @@ function scanMarkdown(
         const quoted = QUOTE_MARKERS.exec(line)?.[0];
         const quotedContent = quoted === undefined ? "" : line.slice(quoted.length);
         const depth = quoted?.split(">").length ?? 0;
+        const inQuotedFence = quotedFence?.depth === depth;
         if (quotedFence?.depth === depth) {
           const closer = QUOTED_FENCE_CLOSE.exec(quotedContent)?.[1];
           if (
@@ -2080,12 +2112,43 @@ function scanMarkdown(
           quotedFence = marker === undefined ? undefined : { marker, depth };
           quotedMath ||= math && DISPLAY_MATH_OPEN.test(quotedContent);
         }
+        const quotedProse =
+          quoted !== undefined && !inQuotedFence && !quotedMath && !BLANK_LINE.test(quotedContent);
         closedQuoteLeaf =
           quoted !== undefined &&
           !quotedMath &&
           (ATX_HEADING.test(quotedContent) ||
             THEMATIC_BREAK.test(quotedContent) ||
-            FENCE_OPEN.test(quotedContent));
+            FENCE_OPEN.test(quotedContent) ||
+            (quotedProse &&
+              depth === afterQuotedTextDepth &&
+              SETEXT_UNDERLINE.test(quotedContent)));
+        const lazyQuoteLine =
+          quoted === undefined &&
+          afterQuote &&
+          !BLANK_LINE.test(line) &&
+          !LIST_ITEM.test(line) &&
+          !opensNonParagraph(line, math);
+        quotedList =
+          quoted === undefined
+            ? lazyQuoteLine && afterQuotedList
+            : afterQuotedList || LIST_ITEM.test(quotedContent);
+        const quotedParagraphLine =
+          quotedProse &&
+          !closedQuoteLeaf &&
+          !quotedList &&
+          (depth === afterQuotedTextDepth || !INDENTED_CODE.test(quotedContent)) &&
+          !opensNonParagraph(quotedContent, math);
+        quotedDefinition =
+          (quotedParagraphLine &&
+            (afterQuotedDefinition ||
+              (depth !== afterQuotedTextDepth && LINK_DEFINITION_START.test(quotedContent)))) ||
+          (lazyQuoteLine && afterQuotedDefinition);
+        if (quotedParagraphLine && !quotedDefinition) {
+          quotedTextDepth = depth;
+        } else if (lazyQuoteLine) {
+          quotedTextDepth = afterQuotedTextDepth;
+        }
         const containedFootnote =
           listContentIndent !== Infinity &&
           indent >= listContentIndent &&
@@ -2165,6 +2228,7 @@ function scanMarkdown(
       for (const { label } of capturedFootnotes) seenFootnoteKeys.add(footnoteLabelKey(label));
       inIndentedCode = false;
       inFootnoteDef = false;
+      footnoteParagraphOpen = false;
       activeFootnote = null;
       containedFootnoteEnd = -1;
       containedFootnotes = new Map();
@@ -2204,6 +2268,9 @@ function scanMarkdown(
       afterClosedBlock = false;
       afterPlainProse = false;
       afterClosedQuoteLeaf = false;
+      afterQuotedTextDepth = 0;
+      afterQuotedList = false;
+      afterQuotedDefinition = false;
       quotedFence = undefined;
       quotedMath = false;
       index = held.index - 1;
@@ -2221,6 +2288,9 @@ function scanMarkdown(
       resetFlow(index + 1, inFrontmatter);
     }
     afterClosedQuoteLeaf = closedQuoteLeaf;
+    afterQuotedTextDepth = quotedTextDepth;
+    afterQuotedList = quotedList;
+    afterQuotedDefinition = quotedDefinition;
     afterHeading =
       !inFrontmatter &&
       !handledAsFootnote &&
