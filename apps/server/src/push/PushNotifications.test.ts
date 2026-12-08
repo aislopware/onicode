@@ -159,10 +159,12 @@ const setup = Effect.fn(function* (options?: {
   readonly onSnapshot?: Effect.Effect<void>;
   /** The devices a linked environment's card takes; absent when it cannot be reached. */
   readonly hubCovers?: () => ReadonlyArray<PushDeviceId> | undefined;
+  readonly onRelay?: Effect.Effect<void>;
 }) {
   const deliveries: Array<Delivery> = [];
   const reports: Array<{ hub: EnvironmentId; request: PushActivityRelayRequest }> = [];
   const messages: Array<PushMessage> = [];
+  let publishCount = 0;
   const threads = new Map<ThreadId, OrchestrationV2ThreadShell>([[THREAD, shell()]]);
   const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
   const pulls = yield* Queue.unbounded<void>();
@@ -170,7 +172,19 @@ const setup = Effect.fn(function* (options?: {
   const stored = yield* Layer.build(
     PushDevices.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),
   );
+  const storedDevices = Context.get(stored, PushDevices.PushDevices);
+  const countedDevices = Layer.succeed(
+    PushDevices.PushDevices,
+    PushDevices.PushDevices.of({
+      ...storedDevices,
+      list: (nowIso) =>
+        Effect.sync(() => {
+          publishCount += 1;
+        }).pipe(Effect.andThen(storedDevices.list(nowIso))),
+    }),
+  );
   const layer = PushNotifications.layer.pipe(
+    Layer.provide(countedDevices),
     Layer.provide(Layer.succeedContext(stored)),
     Layer.provide([
       ConfigProvider.layer(ConfigProvider.fromEnv({ env: { ONICODE_PUSH_GATEWAY_URLS: GATEWAY } })),
@@ -212,15 +226,21 @@ const setup = Effect.fn(function* (options?: {
           report: (hub, request) =>
             Effect.suspend(() => {
               reports.push({ hub, request });
-              const covered = options?.hubCovers?.();
-              return covered === undefined
-                ? Effect.fail(
-                    new PushActivityRelay.PushActivityRelayError({
-                      environmentId: hub,
-                      reason: "unreachable",
-                    }),
-                  )
-                : Effect.succeed(covered);
+              return (options?.onRelay ?? Effect.void).pipe(
+                Effect.andThen(
+                  Effect.suspend(() => {
+                    const covered = options?.hubCovers?.();
+                    return covered === undefined
+                      ? Effect.fail(
+                          new PushActivityRelay.PushActivityRelayError({
+                            environmentId: hub,
+                            reason: "unreachable",
+                          }),
+                        )
+                      : Effect.succeed(covered);
+                  }),
+                ),
+              );
             }),
         }),
       ),
@@ -352,7 +372,19 @@ const setup = Effect.fn(function* (options?: {
   /** What was delivered since the last call. */
   const taken = () => deliveries.splice(0);
 
-  return { push, devices, sql, emit, change, register, restart, taken, messages, reports };
+  return {
+    push,
+    devices,
+    sql,
+    emit,
+    change,
+    register,
+    restart,
+    taken,
+    messages,
+    reports,
+    publishCount: () => publishCount,
+  };
 });
 
 const finishedAt = (millis: number) => ({
@@ -1519,6 +1551,158 @@ describe("PushNotifications", () => {
         yield* TestClock.adjust("2 minutes");
         const [afterExpiry] = yield* push.listDevices(callerOf(SESSION));
         assert.isFalse(afterExpiry?.alerts);
+      }),
+  );
+
+  it.effect(
+    "clears iOS paceDueAt on same-second reversion, pending peer-hub relay, and overdue keepalive pacing without spinning",
+    () =>
+      Effect.gen(function* () {
+        const relayGate = makeGate();
+        let covers: ReadonlyArray<PushDeviceId> | undefined = [PHONE];
+        const { push, change, register, taken, messages, publishCount } = yield* setup({
+          hubCovers: () => covers,
+          onRelay: relayGate.pass,
+        });
+        yield* register(
+          registration({
+            platform: "ios",
+            label: "iPhone",
+            liveActivityStart: grant("start"),
+          }),
+        );
+        yield* push.registerLiveActivity({
+          caller: callerOf(SESSION),
+          deviceId: PHONE,
+          grant: grant("update"),
+        });
+        yield* TestClock.adjust("1 second");
+        yield* push.drain;
+        taken();
+
+        // Case (a): t=2s sends active: 1, same-second active: 2 arms paceDueAt, then same-second reversion back to active: 1 clears paceDueAt.
+        yield* TestClock.adjust("1 second");
+        const secondThread = ThreadId.make("thread-2");
+        yield* change({ status: "running", title: "Thread 1" });
+        assert.deepStrictEqual(taken(), [{ grant: "grant_update", alert: undefined, active: 1 }]);
+        yield* change({ id: secondThread, status: "running", title: "Thread 2" });
+        assert.deepStrictEqual(taken(), []);
+        yield* change({
+          id: secondThread,
+          status: "interrupted",
+          archivedAt: DateTime.makeUnsafe(0),
+        });
+        assert.deepStrictEqual(taken(), []);
+        const countBeforeRevert = publishCount();
+        yield* TestClock.adjust("5 seconds");
+        yield* push.drain;
+        assert.strictEqual(publishCount(), countBeforeRevert);
+        assert.deepStrictEqual(taken(), []);
+
+        // Case (c): overdue keepalive landing in the same second as a non-urgent rename defers cleanly to the next second.
+        yield* TestClock.adjust("500 millis");
+        yield* change({ status: "running", title: "Thread 1", pendingRuntimeRequest: approval });
+        assert.deepStrictEqual(taken(), [
+          { grant: "grant_notification", alert: "Approval needed · onicode", active: undefined },
+          { grant: "grant_update", alert: undefined, active: 1 },
+        ]);
+        // Wait 7m 59.6s (same second as the 8m keepalive) and send a non-urgent title rename.
+        yield* TestClock.adjust("479600 millis");
+        yield* change({ status: "running", title: "Renamed 1", pendingRuntimeRequest: approval });
+        assert.deepStrictEqual(taken(), [{ grant: "grant_update", alert: undefined, active: 1 }]);
+        assert.isUndefined(messages.at(-1)?.activity?.urgent);
+        const countBeforeKeepalive = publishCount();
+        yield* TestClock.adjust("1 second");
+        yield* push.drain;
+        assert.isBelow(publishCount() - countBeforeKeepalive, 5);
+        assert.deepStrictEqual(taken(), [{ grant: "grant_update", alert: undefined, active: 1 }]);
+        assert.isTrue(messages.at(-1)?.activity?.urgent);
+
+        // Case (b): switching to a peer hub whose first relay is in-flight clears paceDueAt instead of spinning while covered === null.
+        const held = yield* relayGate.hold;
+        yield* change({
+          id: secondThread,
+          status: "running",
+          title: "Thread 2 again",
+          archivedAt: null,
+        });
+        assert.deepStrictEqual(taken(), []);
+        yield* push.registerDevice({
+          caller: callerOf(SESSION),
+          deviceId: PHONE,
+          request: registration({
+            platform: "ios",
+            label: "iPhone",
+            liveActivityStart: grant("start"),
+            preferences: {
+              notifyOnApproval: true,
+              notifyOnInput: true,
+              notifyOnCompletion: true,
+              notifyOnFailure: true,
+              activity: true,
+              activityHub: EnvironmentId.make("env-hub"),
+            },
+          }),
+        });
+        yield* Deferred.await(held.reached);
+        const countWhilePending = publishCount();
+        yield* TestClock.adjust("5 seconds");
+        assert.strictEqual(publishCount(), countWhilePending);
+        covers = [PHONE];
+        yield* Deferred.succeed(held.release, undefined);
+        yield* push.drain;
+        assert.deepStrictEqual(taken(), [
+          { grant: "grant_update", alert: undefined, active: null },
+        ]);
+      }),
+  );
+
+  it.effect(
+    "clears stale relay hub.retryAt when state reverts to last-accepted payload before backoff expires",
+    () =>
+      Effect.gen(function* () {
+        let covers: ReadonlyArray<PushDeviceId> | undefined = [PHONE];
+        const { push, change, register, reports, publishCount } = yield* setup({
+          hubCovers: () => covers,
+        });
+        yield* register(
+          registration({
+            preferences: {
+              notifyOnApproval: true,
+              notifyOnInput: true,
+              notifyOnCompletion: true,
+              notifyOnFailure: true,
+              activity: true,
+              activityHub: EnvironmentId.make("env-hub"),
+            },
+          }),
+        );
+        // Initial report for Thread 1 succeeds (hub.sent = X).
+        yield* change({ status: "running", title: "Thread 1" });
+        const reportsAfterSuccess = reports.length;
+        assert.isAbove(reportsAfterSuccess, 0);
+
+        // Second thread fails to report (hub.attemptedSent = Y, hub.retryAt = now + 15s, hub.sent stays X).
+        covers = undefined;
+        const secondThread = ThreadId.make("thread-2");
+        yield* change({ id: secondThread, status: "running", title: "Thread 2" });
+        assert.strictEqual(reports.length, reportsAfterSuccess + 1);
+
+        // Before backoff elapses, Thread 2 stops so state reverts to X (matching hub.sent).
+        yield* TestClock.adjust("5 seconds");
+        yield* change({
+          id: secondThread,
+          status: "interrupted",
+          archivedAt: DateTime.makeUnsafe(5_000),
+        });
+        const countBeforeBackoff = publishCount();
+        const reportsBeforeBackoff = reports.length;
+
+        // Passing the old retryAt deadline must neither spin nor re-send the already-accepted payload.
+        yield* TestClock.adjust("30 seconds");
+        yield* push.drain;
+        assert.strictEqual(publishCount(), countBeforeBackoff);
+        assert.strictEqual(reports.length, reportsBeforeBackoff);
       }),
   );
 });
