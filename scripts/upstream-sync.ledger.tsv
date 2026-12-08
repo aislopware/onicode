@@ -7292,3 +7292,4 @@ fa3fbdb009	take	omitted mobile-nitro MainActivity.kt; remapped OniNativeControls
 e26ff10a3d	take	remapped escapeProse bypassDrive logic into shared packages/shared/src/pastedMarkdownLinks.ts (escapeMarkdownProse) preserving label/escapeDrivePath and pairsAsMath
 f6613f4f85	take	fix(web): composer chips show a Windows path's folder name (#50146)
 801f81d722	take	updated Suggested next prompt in docs/user/composer.md with Right Arrow while preserving desktop-only phrasing
+af50f7b293	take	kept onicode.dev/docs in readAloud.{ts,test.ts}

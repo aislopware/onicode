@@ -60,11 +60,13 @@ it("reads file chips as they show, and bare addresses as a person would say them
         "<https://onicode.dev/docs>",
         "https://example.com/api/v2/users?filter=active",
         "[labeled](https://example.com/a/b/c)",
+        "<http://[::1]:5173/settings>",
+        "<https://example.com:/api/v2?token=secret>",
       ].join(", "),
       true,
     ),
   ).toBe(
-    "onicode pull request 35910, onicode commit 7ff4ccb, index.css in onicode, proj merge request 7, onicode.dev/docs, example.com, labeled.",
+    "onicode pull request 35910, onicode commit 7ff4ccb, index.css in onicode, proj merge request 7, onicode.dev/docs, example.com, labeled, [::1]/settings, example.com.",
   );
 });
 
