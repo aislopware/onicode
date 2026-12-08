@@ -7369,3 +7369,4 @@ c51bab12b8	take	Preserved Onicode [overflow-anchor:none] alongside aria-keyshort
 0dabc2523b	take	fix(web): clicking a thread's second Windows notification opens the thread (#50312)
 1cf91f7c89	take	fix(web): say its threads when importing one project (#50317)
 6caa1820cf	take	fix(shared): a backtick or < inside link brackets no longer breaks thread links (#50322)
+fd6e6558bf	take	fix(server): find non-ASCII capitals in content search with match case off (#50329)
