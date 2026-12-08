@@ -184,6 +184,7 @@ describe("embeddedScripts", () => {
     [`powershell.exe -NoProfile -Comm "Get-Date"`, "powershell", "Get-Date"],
     [`bun --cwd dir -e 'console.log(1)'`, "typescript", "console.log(1)"],
     [`bun -d FOO:3 -l .js:jsx -e 'console.log(FOO)'`, "typescript", "console.log(FOO)"],
+    [`zsh +bc 'echo hi'`, "shellscript", "echo hi"],
   ])("finds the inline script in %s", (command, language, script) => {
     expect(scriptsOf(command)).toEqual([[language, script, expect.any(String)]]);
   });
@@ -271,6 +272,7 @@ describe("embeddedScripts", () => {
     ["a heredoc `cat` sends to stdout while stderr goes to a file", `cat 2>log.ts <<'EOF'\nx\nEOF`],
     ["arguments after a bun script", `bun run dev -p 3000`],
     ["arguments after a PowerShell script file", `pwsh ./build.ps1 -c Release`],
+    ["a zsh script file after `-b` ends options", `zsh -b -c 'echo hi'`],
   ])("finds nothing for %s", (_case, command) => {
     expect(scriptsOf(command)).toEqual([]);
   });
