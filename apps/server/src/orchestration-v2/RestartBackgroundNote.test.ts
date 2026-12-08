@@ -176,7 +176,6 @@ it("tells the next completed turn about delegated tasks its Stop interrupted, on
   assert.deepEqual(pending([spawning, racing, run(3, claudeThread, { requestedAt: at(2) })]), []);
   // A fresh-context turn on another provider thread never carried the note.
   assert.deepEqual(pending([spawning, run(3, codexThread, { requestedAt: at(2) })]), [stopped]);
-
   // A turn requested as the task ended may not have seen it; turn starts read from that time.
   const sameTime = [spawning, run(3, claudeThread, { requestedAt: at(1) })];
   assert.deepEqual(pending(sameTime), [stopped]);
@@ -195,6 +194,13 @@ it("tells the next completed turn about delegated tasks its Stop interrupted, on
   assert.deepEqual(toldAt([spawning, racing, told]), at(2));
   // A compaction turn carries no note.
   assert.deepEqual(toldAt([spawning, racing, told], new Set([told.userMessageId])), at(0));
+  // Rolling back the turn that delivered the note must not suppress re-delivery.
+  assert.deepEqual(
+    pending([spawning, run(3, claudeThread, { requestedAt: at(2), status: "rolled_back" })]),
+    [stopped],
+  );
+  // Rolling back the stopped turn itself must not inject a stale note.
+  assert.deepEqual(pending([{ ...spawning, status: "rolled_back" }]), []);
 });
 
 // regression: #45603 turn start scanned every attempt for every run after a Stop

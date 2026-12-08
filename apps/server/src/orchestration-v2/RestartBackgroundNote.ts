@@ -185,11 +185,26 @@ export function restartCancelledBackgroundWorkNote(
 }
 
 /** The run's delegated tasks may include ones a Stop interrupted. */
-export function cohortWasStopped(run: Pick<OrchestrationV2Run, "delegatedCompletion">): boolean {
+function cohortWasStopped(run: Pick<OrchestrationV2Run, "delegatedCompletion">): boolean {
   return (
     run.delegatedCompletion?.disposition === "stopped" ||
     run.delegatedCompletion?.reopenedAfterStop === true
   );
+}
+
+/** Runs on this provider thread whose Stop may have interrupted delegated tasks; a rewind erases them. */
+export function stoppedRunIdsOnProviderThread(
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  providerThreadId: OrchestrationV2Run["providerThreadId"],
+): ReadonlyArray<OrchestrationV2Run["id"]> {
+  return runs
+    .filter(
+      (run) =>
+        run.providerThreadId === providerThreadId &&
+        run.status !== "rolled_back" &&
+        cohortWasStopped(run),
+    )
+    .map((run) => run.id);
 }
 
 type StoppedNoteHistory = {
@@ -220,6 +235,7 @@ export function stoppedNoteToldAt(input: StoppedNoteHistory): DateTime.Utc | und
   for (const run of input.runs) {
     if (
       run.providerThreadId === input.providerThreadId &&
+      run.status !== "rolled_back" &&
       toldRunIds.has(run.id) &&
       (toldAt === undefined || DateTime.isGreaterThan(run.requestedAt, toldAt))
     ) {
@@ -237,11 +253,7 @@ export function stoppedNoteToldAt(input: StoppedNoteHistory): DateTime.Utc | und
 export function pendingStoppedDelegatedTasks(
   input: StoppedNoteHistory & { readonly subagents: ReadonlyArray<OrchestrationV2Subagent> },
 ): ReadonlyArray<OrchestrationV2Subagent> {
-  const stoppedRunIds = new Set(
-    input.runs
-      .filter((run) => run.providerThreadId === input.providerThreadId && cohortWasStopped(run))
-      .map((run) => run.id),
-  );
+  const stoppedRunIds = new Set(stoppedRunIdsOnProviderThread(input.runs, input.providerThreadId));
   if (stoppedRunIds.size === 0) return [];
   const toldAt = stoppedNoteToldAt(input);
   return input.subagents.filter(
