@@ -7073,3 +7073,4 @@ cfe54bc404	take	clean port preserving Onicode ExternalLauncher without launchBro
 0432c3e7fc	take	preserved ceiling alongside scope in WorkflowAgentThreads.ts
 92833c31b5	skip	removed-only: nitro-ui-renderer patch absent
 dc545e9177	skip	removed-only: apps/mobile-nitro/ and nitro-ui-renderer patch absent
+5870e987a5	take	fix(web): unsent workflow reasons survive an environment reconnect (#49603)
