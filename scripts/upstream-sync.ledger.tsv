@@ -7050,3 +7050,4 @@ e85320e519	take	Preserved displayedPlanMarkdown import in threadFindText.ts
 7b490195ab	take	Kept Onicode SharedCheckoutGuard service and injected TaskFolderStore (avoiding TaskFolders layer cycle) + wired TaskFolderStore.layer in server.ts
 a2220575ae	take	fix(web): only capture keybindings while recording a SnapShot shortcut (#49489)
 8ab9412720	take	fix(web): ignore extra modifiers on workflow editor save shortcut (#49506)
+f6c4ee5e39	take	fix(server): SSH readiness check retries after an interrupted response (#49512)
