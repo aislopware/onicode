@@ -1,26 +1,26 @@
 {
   "cua-driver": {
-    "version": "0.73.0",
+    "version": "0.73.4",
     "assets": {
       "darwin-universal": {
-        "bytes": 44984011,
-        "sha256": "0997559cdde4679cfa2df7cca1f2aff5f4c8927e25d488d9447a027cc7232a81"
+        "bytes": 45007709,
+        "sha256": "3090a658bc5cf700c446b56bd7075949b25ed1d4a3789c68e37a34a3025aa389"
       },
       "linux-x86_64": {
-        "bytes": 30928880,
-        "sha256": "9822c6744b1f1dc7f48702c6b06dfc08dd116b1772e97fcf5369f6e1dedcac00"
+        "bytes": 30952968,
+        "sha256": "173d5d473374457231f88721dd50781495e7cd297ab3f4c417c4713932e5435e"
       },
       "linux-arm64": {
-        "bytes": 28807007,
-        "sha256": "ba4a77b75989ded2fd88aecdd67edcc76f3adbae3aa385b7624dc2b1f69a083b"
+        "bytes": 28804307,
+        "sha256": "021f21a412e7a56bb59f5f84503457ef7735597028395f8f0588f02da6e4939c"
       },
       "windows-x86_64": {
-        "bytes": 33120362,
-        "sha256": "39302a75c925a7ac842d9b9941f23415d50b8a3151d6d8f69997300902d41b37"
+        "bytes": 33116767,
+        "sha256": "dea8db7dc813c263534418a0b4896a7b3fd5b9df3378b028a755c5fd3720759d"
       },
       "windows-arm64": {
-        "bytes": 30913034,
-        "sha256": "42adb4c6538de72ad2fdde7110f1a7cf7d15736783912908e51b823b862d373b"
+        "bytes": 30855025,
+        "sha256": "8579426eaca970237194a04930d472159b0244d603ec0a7f8914aede75e3990f"
       }
     }
   },
