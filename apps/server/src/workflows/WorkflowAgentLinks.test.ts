@@ -296,6 +296,42 @@ const assistant = (runId: string, text: string) => ({
   textTruncated: false,
 });
 
+it.effect("collects a linked turn after fifty newer turns push it out of recentRuns", () =>
+  Effect.gen(function* () {
+    for (const newer of [0, 50]) {
+      const history = [
+        ...Array.from({ length: newer }, (_, index) => ({
+          runId: `newer-${index}`,
+          status: "completed",
+        })),
+        { runId: "turn-2", status: "completed" },
+        { runId: "turn-1", status: "interrupted" },
+      ];
+      const there = peer({
+        oni_thread_wait: [
+          { ...waited, runId: "turn-2", status: "completed", timedOut: false, output: { pr: 7 } },
+        ],
+        oni_thread_read: [
+          { recentRuns: history.slice(0, 50), items: [] },
+          { recentRuns: [], items: [assistant("turn-2", "Done, pushed.")] },
+        ],
+      });
+      const result = yield* Effect.provide(
+        Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+          links.result({ threadId: "thread-1", turnId: "turn-1" }, "env-b"),
+        ),
+        there.layer,
+      );
+      assert.deepStrictEqual(result, {
+        ending: "completed",
+        detail: "",
+        reply: "Done, pushed.",
+        output: { pr: 7 },
+      });
+    }
+  }),
+);
+
 it.effect("the reply is read back from the newest page, and from the start on an older peer", () =>
   Effect.gen(function* () {
     const there = peer({

@@ -890,6 +890,7 @@ function ScaledRows(
     <div
       ref={ref}
       tabIndex={0}
+      aria-keyshortcuts="Space Shift+Space"
       // Rows are placed from the scroll position, so the browser must not shift it when a row
       // above the viewport mounts at its real height.
       className="min-h-0 flex-1 overflow-auto [overflow-anchor:none]"

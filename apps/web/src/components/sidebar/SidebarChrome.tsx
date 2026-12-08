@@ -49,7 +49,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader() {
     <div className="relative shrink-0">
       {onBackdrop ? <SidebarStageBackdrop /> : null}
       <div className="drag-region relative flex h-[var(--workspace-topbar-height)] flex-row items-center gap-2 pr-2">
-        <div className="relative top-[calc(var(--workspace-controls-top)-env(safe-area-inset-top))] z-10 ml-[calc(var(--workspace-controls-left)+1px-env(safe-area-inset-left))] flex shrink-0 items-center md:hidden">
+        <div className="relative top-[calc(var(--workspace-controls-top)-env(safe-area-inset-top))] z-10 ml-[calc(var(--workspace-controls-left)-env(safe-area-inset-left))] flex shrink-0 items-center md:hidden">
           <SidebarTrigger
             variant={onBackdrop ? "scenery" : "ghost"}
             aria-label={gt`Toggle main sidebar`}

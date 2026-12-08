@@ -56,10 +56,15 @@ import * as PushHttp from "./push/http.ts";
 import * as PushNotifications from "./push/PushNotifications.ts";
 import * as PushSigningKey from "./push/PushSigningKey.ts";
 import * as SpeechModelStore from "./speech/SpeechModelStore.ts";
+import * as LocalSpeechSynthesis from "./speech/LocalSpeechSynthesis.ts";
+import * as MathSpeech from "./speech/MathSpeech.ts";
+import * as SpeechAligner from "./speech/SpeechAligner.ts";
 import * as SpeechService from "./speech/SpeechService.ts";
 import * as CloudSpeech from "./speech/CloudSpeech.ts";
 import { speechHttpApiLayer } from "./speech/http.ts";
+import * as OpenRouterSignIn from "./speech/OpenRouterSignIn.ts";
 import { speechStreamRouteLayer } from "./speech/stream.ts";
+import * as SpeechSynthesisStreams from "./speech/synthesisStreams.ts";
 import * as PullRequestProviderRegistry from "./pullRequest/PullRequestProviderRegistry.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
 import * as IssueService from "./issue/IssueService.ts";
@@ -268,16 +273,7 @@ import { closeNonPrivateNetworkConnections, loopbackUrlHostForAddress } from "./
 import * as OrchestrationHttp from "./orchestration-v2/http.ts";
 import * as ProjectHttp from "./project/http.ts";
 import * as NetService from "@onicode/shared/Net";
-import {
-  disableTailscaleServe,
-  ensureTailscaleServe,
-  isTailscaleOperatorDenial,
-  readTailscaleServeRootHolder,
-  readTailscaleServeRoutesTo,
-  readTailscaleStatus,
-  tailscaleOperatorHint,
-  layerTailscaleFunnel,
-} from "@onicode/tailscale";
+import { layerTailscaleFunnel, manageTailscaleServe } from "@onicode/tailscale";
 import * as ServerActivation from "./serverActivation.ts";
 
 // Escaped MCP handoff provenance can exceed find-my-way's 100-character segment default.
@@ -1045,6 +1041,7 @@ const layerMakeRoutes = Layer.mergeAll(
     // One runner for the server, so installs outlive the connection that started them.
     Ws.layer.pipe(Layer.provide(ProviderMaintenanceRunner.layer)),
     speechStreamRouteLayer,
+    SpeechSynthesisStreams.speechSynthesisAudioRouteLayer,
   ),
   UpstreamMcpPolicyWatch.layer,
   McpHttpServer.layer.pipe(
@@ -1121,13 +1118,23 @@ const layerMakeRoutes = Layer.mergeAll(
         Layer.provideMerge(PeerLinks.layer),
       ),
     ),
+    // Grouped because `.pipe` is only typed up to 20 steps.
     Layer.provide(
-      SpeechService.layer.pipe(
-        Layer.provide(layerServerSettings),
-        Layer.provide(SpeechModelStore.layer),
+      SpeechSynthesisStreams.layer.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            SpeechService.layer.pipe(Layer.provide(layerServerSettings)),
+            SpeechAligner.layer.pipe(Layer.provideMerge(LocalSpeechSynthesis.layer)),
+            MathSpeech.layer,
+          ).pipe(Layer.provide(SpeechModelStore.layer)),
+        ),
       ),
     ),
-    Layer.provide(CloudSpeech.layer.pipe(Layer.provide(SecretResolver.layer))),
+    Layer.provide(
+      OpenRouterSignIn.layer.pipe(
+        Layer.provideMerge(CloudSpeech.layer.pipe(Layer.provide(SecretResolver.layer))),
+      ),
+    ),
     Layer.provide(layerServerSettings),
     Layer.provide(PreviewAutomationBroker.layer),
     Layer.provide(ServerSelfUpdate.layer.pipe(Layer.provide(layerDesktopAppUpdate))),
@@ -1200,158 +1207,25 @@ const layerMakeServer = Layer.unwrap(
           );
       }),
     );
-    const tailscaleServeRootHolder = (target: { readonly host: string; readonly port: number }) =>
-      readTailscaleServeRootHolder(config.tailscaleServePort, target);
-    // The log reaches CLI users; a desktop app shows the same message in its Settings.
-    const leaveTailscaleServeOff = (message: string, annotations: Record<string, unknown>) =>
-      Effect.logWarning(message, annotations).pipe(
-        Effect.andThen(DesktopTelemetryReceiver.DesktopTelemetryReceiver),
-        Effect.flatMap((receiver) => receiver.reportTailscaleServeProblem(message)),
-        Effect.ignore,
-      );
     const layerTailscaleServe = config.tailscaleServeEnabled
       ? Layer.effectDiscard(
-          Effect.acquireRelease(
-            Effect.gen(function* () {
-              yield* Deferred.succeed(tailscaleParked, undefined).pipe(Effect.orDie);
-              yield* awaitActivation;
-              const server = yield* HttpServer.HttpServer;
-              const address = server.address;
-              if (typeof address === "string" || !("port" in address)) {
-                return null;
-              }
-
-              const localPort = address.port;
-              const localHost = loopbackUrlHostForAddress(address);
-              const route = {
-                localPort,
-                urlHost: localHost,
-                localHost: localHost.replace(/^\[|\]$/gu, ""),
-                servePort: config.tailscaleServePort,
-              };
-              const holder = yield* tailscaleServeRootHolder({
-                host: route.localHost,
-                port: localPort,
-              }).pipe(Effect.orElseSucceed(() => "unreadable" as const));
-              if (holder === "other" || holder === "unreadable") {
-                yield* leaveTailscaleServeOff(
-                  holder === "other"
-                    ? "Tailscale Serve left off; its port already serves another server or app"
-                    : "Tailscale Serve left off; its current routes could not be read",
-                  { localPort, servePort: config.tailscaleServePort },
-                );
-                return route;
-              }
-              const platform = yield* HostProcess.Platform;
-              return yield* ensureTailscaleServe({
-                localPort,
-                servePort: config.tailscaleServePort,
-                localHost,
-              }).pipe(
-                Effect.as(route),
-                Effect.tap(() =>
-                  Effect.logInfo("Tailscale Serve configured", {
-                    localPort,
-                    servePort: config.tailscaleServePort,
-                  }),
-                ),
-                Effect.catch((cause) =>
-                  leaveTailscaleServeOff(
-                    cause._tag === "TailscaleCommandExitError" &&
-                      cause.stderrDiagnostic === "unsupported-target"
-                      ? `Tailscale Serve left off; this Tailscale install can only proxy to localhost, not ${localHost}. Bind --host 127.0.0.1 or 0.0.0.0 instead`
-                      : isTailscaleOperatorDenial(cause, platform)
-                        ? tailscaleOperatorHint("restart Onicode")
-                        : "Failed to configure Tailscale Serve",
-                    { cause, localPort, servePort: config.tailscaleServePort },
-                  ).pipe(Effect.as(null)),
-                ),
-              );
-            }),
-            (configured) =>
-              configured
-                ? Effect.all(
-                    [
-                      readTailscaleServeRoutesTo({
-                        host: configured.localHost,
-                        port: configured.localPort,
-                      }),
-                      readTailscaleStatus,
-                    ],
-                    { concurrency: 2 },
-                  ).pipe(
-                    // Another service may hold the root route by now, or it may sit under a
-                    // former name, where `off` would act on the current one; only ours goes.
-                    Effect.map(([routes, status]) =>
-                      routes.some(
-                        (route) =>
-                          route.servePort === configured.servePort &&
-                          route.mount === "/" &&
-                          route.owner === undefined &&
-                          route.ambiguous === undefined &&
-                          route.host?.toLowerCase() === status.magicDnsName?.toLowerCase(),
-                      ),
-                    ),
-                    Effect.orElseSucceed(() => false),
-                    Effect.flatMap((ours) =>
-                      ours
-                        ? disableTailscaleServe({ servePort: configured.servePort }).pipe(
-                            Effect.tap(() =>
-                              Effect.logInfo("Tailscale Serve disabled", {
-                                servePort: configured.servePort,
-                              }),
-                            ),
-                          )
-                        : Effect.logInfo(
-                            "Tailscale Serve left on; its root route is not known to be ours",
-                            {
-                              servePort: configured.servePort,
-                            },
-                          ),
-                    ),
-                    Effect.catch((cause) =>
-                      Effect.logWarning("Failed to disable Tailscale Serve", {
-                        cause,
-                        servePort: configured.servePort,
-                      }),
-                    ),
-                  )
-                : Effect.void,
-          ).pipe(
-            // Startup is not the only time the route can go stale, so whoever finds it on a dead
-            // port takes it back.
-            Effect.tap((configured) =>
-              configured === null
-                ? Effect.void
-                : Effect.sleep("30 seconds").pipe(
-                    Effect.andThen(
-                      tailscaleServeRootHolder({
-                        host: configured.localHost,
-                        port: configured.localPort,
-                      }),
-                    ),
-                    Effect.flatMap((holder) =>
-                      holder === "dead"
-                        ? ensureTailscaleServe({
-                            localPort: configured.localPort,
-                            servePort: configured.servePort,
-                            localHost: configured.urlHost,
-                          }).pipe(
-                            Effect.andThen(
-                              Effect.logInfo("Tailscale Serve repaired", {
-                                localPort: configured.localPort,
-                                servePort: configured.servePort,
-                              }),
-                            ),
-                          )
-                        : Effect.void,
-                    ),
-                    Effect.ignore,
-                    Effect.forever,
-                    Effect.forkScoped,
-                  ),
-            ),
-          ),
+          Effect.gen(function* () {
+            yield* Deferred.succeed(tailscaleParked, undefined).pipe(Effect.orDie);
+            yield* awaitActivation;
+            const server = yield* HttpServer.HttpServer;
+            const address = server.address;
+            if (typeof address === "string" || !("port" in address)) {
+              return;
+            }
+            const receiver = yield* DesktopTelemetryReceiver.DesktopTelemetryReceiver;
+            yield* manageTailscaleServe({
+              localPort: address.port,
+              servePort: config.tailscaleServePort,
+              localHost: loopbackUrlHostForAddress(address),
+              onProblem: (message) =>
+                receiver.reportTailscaleServeProblem(message).pipe(Effect.ignore),
+            });
+          }),
         ).pipe(Layer.provide(NetService.layer))
       : Layer.empty;
     // Funnel forwards only to this listener, never to the main one, whose loopback trust it would

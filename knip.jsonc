@@ -76,6 +76,8 @@
         "@effect/platform-node-shared",
         "@onicode/web",
         "ffi-rs",
+        "koffi",
+        "speech-rule-engine",
         "transcribe-cpp",
       ],
     },

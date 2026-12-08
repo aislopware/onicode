@@ -18,6 +18,8 @@ const INLINE_MARKDOWN =
 
 // A drive path shows backslash escapes as written, and `\[` there still reads as math.
 const DRIVE_PATH_MARKUP = /(?<!\\)\\*(?:[[\]`]|$)/g;
+const DRIVE_COLON = /(^|\W)([A-Za-z]):(?=[\\/])/g;
+const ODD_BACKSLASH = /(?:^|[^\\])(?:\\\\)*\\$/;
 
 const CHARACTER_REFERENCE: Record<string, string> = {
   "\\": "&#92;",
@@ -75,24 +77,38 @@ export function escapeMarkdownProse(
     // Check each word once; testing every escape's growing prefix would be quadratic.
     const drive = UNFINISHED_DRIVE_PATH.exec(word);
     const driveStart = drive ? drive.index + drive[0].search(/[A-Za-z]/) + 2 : word.length;
-    const prose = word
-      .slice(0, driveStart)
-      .replace(INLINE_MARKDOWN, (match: string, offset: number) => {
-        if (match === "]" && !label) return match;
-        if (label && (match === "[" || match === "]")) return characterReferences(match);
-        const before = text[wordOffset + offset - 1];
-        const after = text[wordOffset + offset + match.length];
-        if (match === "\\" && after !== undefined && /[^\S\n]/.test(after)) return match;
-        // A text node's edge may touch another node's markers, so it counts as neither.
-        const between = (pattern: RegExp) =>
-          before !== undefined &&
-          after !== undefined &&
-          pattern.test(before) &&
-          pattern.test(after);
-        if (/[*_~]/.test(match[0]!) && between(/\s/)) return match;
-        if (match[0] === "_" && between(/[\p{L}\p{N}]/u)) return match;
-        return match.replace(/[\s\S]/g, "\\$&");
-      });
+    let bypassDrive = false;
+    let prefix = "";
+    let prefixCursor = 0;
+    const escaped = word.replace(INLINE_MARKDOWN, (match: string, offset: number) => {
+      if (match === "]" && !label) return match;
+      const before = text[wordOffset + offset - 1];
+      const after = text[wordOffset + offset + match.length];
+      if (match === "\\" && after !== undefined && /[^\S\n]/.test(after)) return match;
+      // A text node's edge may touch another node's markers, so it counts as neither.
+      const between = (pattern: RegExp) =>
+        before !== undefined && after !== undefined && pattern.test(before) && pattern.test(after);
+      if (/[*_~]/.test(match[0]!) && between(/\s/)) return match;
+      if (match[0] === "_" && between(/[\p{L}\p{N}]/u)) return match;
+      const replacement =
+        label && (match === "[" || match === "]")
+          ? characterReferences(match)
+          : match.replace(/[\s\S]/g, "\\$&");
+      if (offset < driveStart) {
+        prefix += word.slice(prefixCursor, offset) + replacement;
+        prefixCursor = offset + match.length;
+      } else if (!(label && (match === "[" || match === "]" || match === "`"))) {
+        bypassDrive ||=
+          match === "\\"
+            ? !label && (after === undefined || after === "\n")
+            : !(match.length === 1 && ODD_BACKSLASH.test(word.slice(0, offset)));
+      }
+      return replacement;
+    });
+    if (driveStart === word.length || bypassDrive) {
+      return escaped === word ? word : escaped.replace(DRIVE_COLON, "$1$2\\:");
+    }
+    const prose = prefix + word.slice(prefixCursor, driveStart);
     const last = wordOffset + word.length === text.length;
     const pathStart = wordOffset + driveStart;
     // Prose `[` goes out as `\[`, so any `[` before a drive path's `\]` may open math it closes.

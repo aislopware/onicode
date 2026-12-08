@@ -1833,12 +1833,17 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
       );
       const launchHost = Effect.fnUntraced(function* () {
         const epoch = ++hostEpoch;
+        const environment = {
+          ...options.environment,
+          // PortScanner.AGENT_THREAD_ENV, as a literal because this package cannot reach apps/server.
+          ONICODE_THREAD_ID: input.threadId,
+        };
         const launch = yield* agentScope.wrap({
           command: options.settings.binaryPath || "muse",
           args: [],
           name: "muse",
           threadId: input.threadId,
-          env: options.environment,
+          env: environment,
         });
         // Finalizers run in reverse order: reap detached work after closing the host.
         const scopeUnit = launch.unit;
@@ -1854,7 +1859,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
               binaryPath: launch.command,
               launchArgs: launch.args,
               cwd,
-              environment: options.environment,
+              environment,
               runtimeMode: input.runtimePolicy.runtimeMode,
               onProcessExit: (exit) => {
                 Deferred.doneUnsafe(processExited, Effect.succeed(exit));

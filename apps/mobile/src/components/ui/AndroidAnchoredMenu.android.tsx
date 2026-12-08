@@ -255,6 +255,28 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
     }
   };
 
+  // The native popup is hosted on the trigger, so Compose re-places it whenever the trigger moves,
+  // as a composer does when the keyboard rises or hides just after opening.
+  const nativePopup =
+    local === null || anchor === null || anchor.keyboardWasVisible ? null : (
+      <MenuPopup
+        // Compose aligns to the trigger's start if it fits; hinge-safe triggers keep menus on their side.
+        anchor={{
+          x: windowHinge ? left - local.x : 0,
+          y: 0,
+          width: windowHinge ? menuWidth : local.width,
+          height: local.height,
+        }}
+        menuWidth={menuWidth}
+        actions={levelActions}
+        title={props.title}
+        parent={parent}
+        onPress={onPressItem}
+        onBack={() => setOpened(path.slice(0, -1))}
+        onClose={close}
+      />
+    );
+
   const triggerAccessibility =
     typeof props.children === "function" ? {} : extractTriggerAccessibility(props.children);
   const triggerLabel =
@@ -273,6 +295,7 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
           style={props.style}
         >
           {props.children(open)}
+          {nativePopup}
         </View>
       ) : (
         <Pressable
@@ -295,6 +318,7 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
           >
             {stripTriggerAccessibility(props.children)}
           </View>
+          {nativePopup}
         </Pressable>
       )}
       {anchor === null ? null : (
@@ -306,19 +330,7 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
             onLayout={measureOverlay}
           >
             <Pressable accessible={false} className="absolute inset-0" onPress={close} />
-            {local === null ? null : !anchor.keyboardWasVisible ? (
-              <MenuPopup
-                // Compose aligns to the trigger's start if it fits; hinge-safe triggers keep menus on their side.
-                anchor={windowHinge ? { ...local, x: left, width: menuWidth } : local}
-                menuWidth={menuWidth}
-                actions={levelActions}
-                title={props.title}
-                parent={parent}
-                onPress={onPressItem}
-                onBack={() => setOpened(path.slice(0, -1))}
-                onClose={close}
-              />
-            ) : (
+            {local === null || !anchor.keyboardWasVisible ? null : (
               <View
                 // No entering animation: it freezes this frame before the Compose host reports its size.
                 className="absolute overflow-hidden bg-card-alt shadow-md"

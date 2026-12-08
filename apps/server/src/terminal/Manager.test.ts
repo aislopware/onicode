@@ -1812,7 +1812,6 @@ it.layer(
       );
 
       yield* manager.open(openInput());
-      yield* TestClock.adjust("1 second");
       yield* Deferred.await(started);
       yield* TestClock.adjust("5 seconds");
       yield* TestClock.adjust(Duration.millis(19_999));

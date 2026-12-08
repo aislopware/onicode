@@ -106,11 +106,29 @@ export const renderCliShim = (input: {
     "trap '' TERM",
     'setsid "$app" --appimage-mount >"$work/mount" 2>/dev/null &',
     "mounter=$!",
-    // It unmounts itself on TERM, which it now ignores, so the trap unmounts it. Lazily, like the
-    // runtime: the server's own children may still be exiting. The runtime honors FUSERMOUNT_PROG.
-    `trap '[ -z "$mounter" ] || [ -z "$mount" ] || { [ -n "$FUSERMOUNT_PROG" ] && "$FUSERMOUNT_PROG" -uz "$mount"; } 2>/dev/null || fusermount3 -uz "$mount" 2>/dev/null || fusermount -uz "$mount" 2>/dev/null; [ -z "$mounter" ] || kill -HUP "$mounter" 2>/dev/null; rm -rf "$work"' EXIT`,
-    "trap 'exit 130' INT TERM HUP",
     "mount=",
+    // It unmounts itself on TERM, which it now ignores, so the trap unmounts lazily (honoring
+    // FUSERMOUNT_PROG) while children exit. Wrappers like AppImageLauncher's binfmt-bypass run
+    // the runtime as a child and callers ignoring HUP pass it on, so signal the group with HUP,
+    // then KILL if needed.
+    "cleanup() {",
+    "  trap '' INT TERM HUP",
+    '  if [ -n "$mounter" ]; then',
+    '    [ -z "$mount" ] || { [ -n "$FUSERMOUNT_PROG" ] && "$FUSERMOUNT_PROG" -uz "$mount"; } 2>/dev/null || fusermount3 -uz "$mount" 2>/dev/null || fusermount -uz "$mount" 2>/dev/null',
+    '    kill -HUP -"$mounter" 2>/dev/null',
+    "    i=0",
+    '    while [ "$i" -lt 20 ] && kill -0 -"$mounter" 2>/dev/null; do',
+    '      [ "$i" -ne 6 ] || kill -KILL -"$mounter" 2>/dev/null',
+    "      sleep 0.05",
+    "      i=$((i + 1))",
+    "    done",
+    // A killed runtime cannot remove its mount point; rmdir leaves it if anything is still in it.
+    '    [ -z "$mount" ] || rmdir "$mount" 2>/dev/null',
+    "  fi",
+    '  rm -rf "$work"',
+    "}",
+    "trap cleanup EXIT",
+    "trap 'exit 130' INT TERM HUP",
     'while kill -0 "$mounter" 2>/dev/null; do',
     '  mount=$(head -n 1 "$work/mount")',
     '  [ -d "$mount" ] && break',
@@ -119,7 +137,8 @@ export const renderCliShim = (input: {
     "done",
     // Without FUSE the runtime cannot mount (it prints why and exits); extracting the image still works.
     'if [ -z "$mount" ]; then',
-    // The mounter has exited; its pid may belong to another process by the time the CLI ends.
+    // The mounter has exited; reap it so its pid cannot be reused before the CLI ends.
+    '  wait "$mounter" 2>/dev/null',
     "  mounter=",
     '  (cd "$work" && "$app" --appimage-extract >/dev/null) || { echo "Could not open $app." >&2; exit 1; }',
     '  mount="$work/squashfs-root"',

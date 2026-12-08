@@ -156,19 +156,24 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
     });
   };
 
+  const runPreviewAction = (action: PreviewAction, event: KeyboardEvent) => {
+    claim(event);
+    const environmentId = readRouteEnvironmentId();
+    if (environmentId && canOperatePreview(environmentId)) dispatchPreviewAction(action);
+  };
+
   const previewCommand =
     (action: PreviewAction): CommandHandler =>
     (event) => {
-      claim(event);
-      const environmentId = readRouteEnvironmentId();
-      if (environmentId && canOperatePreview(environmentId)) dispatchPreviewAction(action);
+      if (!isBrowserSurfaceFocused()) return false;
+      runPreviewAction(action, event);
     };
   // Unclaimed, app zoom chords reach the desktop menu accelerators or the browser's own zoom.
   const zoomCommand =
     (action: PreviewAction): CommandHandler =>
     (event) => {
       if (isAppZoomChord(event) && !isBrowserSurfaceFocused()) return false;
-      previewCommand(action)(event);
+      runPreviewAction(action, event);
     };
 
   return registerCommands(

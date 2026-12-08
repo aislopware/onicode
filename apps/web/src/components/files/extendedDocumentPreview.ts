@@ -77,6 +77,8 @@ let markupBytes = 0;
 const odfNotes: string[] = [];
 // Impress saves a slide number field in a slide shape as the placeholder "<number>".
 let odfSlide = 0;
+// Impress marks a layer hidden on screen once in styles.xml; its objects only name the layer.
+let odfHiddenLayers = new Set<string>();
 function reserveMarkup(size: number) {
   markupBytes += size;
   if (markupBytes > 16 * 1024 * 1024) throw new PreviewError({ code: "rendered-too-large" });
@@ -114,18 +116,21 @@ function odfStyleHidden(
   return undefined;
 }
 // Common styles live in styles.xml; a bad part only loses numbering and hidden content.
-function odfCommonStyles(archive: OfficeArchive): XmlNode[] {
+function odfStylesRoot(archive: OfficeArchive): XmlNode | null {
   const styles = archive.get("styles.xml");
   try {
     if (styles?.length)
-      return find(
-        parseXml(typeof styles === "string" ? styles : officeXmlDecoder(styles).decode(styles)),
-        "office:styles",
+      return parseXml(
+        typeof styles === "string" ? styles : officeXmlDecoder(styles).decode(styles),
       );
   } catch (cause) {
     if (!isPreviewError(cause) && !(cause instanceof RangeError)) throw cause;
   }
-  return [];
+  return null;
+}
+function odfCommonStyles(archive: OfficeArchive): XmlNode[] {
+  const stylesRoot = odfStylesRoot(archive);
+  return stylesRoot ? find(stylesRoot, "office:styles") : [];
 }
 function addOdfStyles(
   styles: Map<string, XmlNode>,
@@ -292,7 +297,8 @@ async function odfHtml(
     ].includes(node.name) ||
     odfSectionHidden(node) ||
     // LibreOffice marks objects hidden on screen "none", or "printer" when they still print.
-    ["none", "printer"].includes(node.attrs["drawooo:display"]?.trim() ?? "")
+    ["none", "printer"].includes(node.attrs["drawooo:display"]?.trim() ?? "") ||
+    odfHiddenLayers.has(node.attrs["draw:layer"] ?? "")
   )
     return "";
   const childImageAlt =
@@ -617,7 +623,19 @@ export async function openDocument(
   const pages = kind === "odp" ? find(root, "draw:page") : find(root, "office:text");
   if (!pages.length || pages.length > 500) throw new PreviewError({ code: "odf-page-count" });
   const listStyles = new Map<string, XmlNode>();
-  const named = odfCommonStyles(archive);
+  const stylesRoot = odfStylesRoot(archive);
+  const named = stylesRoot ? find(stylesRoot, "office:styles") : [];
+  odfHiddenLayers = new Set();
+  if (kind === "odp" && stylesRoot) {
+    for (const layer of find(stylesRoot, "draw:layer")) {
+      if (
+        layer.attrs["draw:name"] &&
+        ["none", "printer"].includes(layer.attrs["draw:display"]?.trim() ?? "")
+      ) {
+        odfHiddenLayers.add(layer.attrs["draw:name"]);
+      }
+    }
+  }
   for (const style of [...named, root].flatMap((part) =>
     find(part, "text:list-style", "office:body"),
   ))

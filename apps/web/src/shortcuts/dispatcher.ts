@@ -76,11 +76,12 @@ function scopeCommandHandler(scope: CommandScope, event: KeyboardEvent) {
     event,
     options.keybindings?.() ?? appAtomRegistry.get(primaryServerKeybindingsAtom),
     {
-      context: {
+      matchCommand: (candidate) => commands[candidate] !== undefined,
+      readContext: () => ({
         ...sharedContexts.at(-1)?.(event),
         ...readFocusContext(event),
         ...options.context?.(),
-      },
+      }),
     },
   );
   return command === null ? undefined : commands[command];

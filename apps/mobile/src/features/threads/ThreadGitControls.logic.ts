@@ -1,9 +1,16 @@
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
-import type { VcsStatusResult } from "@onicode/contracts";
+import {
+  linkedPullRequestMenuIcon as resolveLinkedPullRequestMenuIcon,
+  MAX_LINKED_PR_SUBTITLE_LENGTH,
+  truncateEnd,
+} from "@onicode/client-runtime/thread-pull-requests";
+import type { ThreadPullRequestLink, VcsStatusResult } from "@onicode/contracts";
 import { graphemeCeil, graphemeFloor } from "@onicode/shared/String";
 import { msg, part, plural } from "gt-react-native";
 
+import type { AppSymbolName, SFSymbol } from "../../components/ui/AppSymbol";
 import { m, type MessageResolver } from "../../i18n/messages";
+import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
 
 function truncateMiddle(value: string, maxLength: number): string {
   if (value.length <= maxLength) {
@@ -20,6 +27,25 @@ function truncateMiddle(value: string, maxLength: number): string {
 
 export function compactMenuBranchLabel(branch: string): string {
   return truncateMiddle(branch, 24);
+}
+
+export function linkedPullRequestMenuIcon(
+  link: ThreadPullRequestLink,
+): Extract<AppSymbolName, SFSymbol> {
+  return resolveLinkedPullRequestMenuIcon(link);
+}
+
+export function linkedPullRequestMenuSubtitle(
+  link: ThreadPullRequestLink,
+  resolve: MessageResolver = m,
+): string {
+  if (link.snapshot === null) {
+    return resolve(msg("Waiting for host state"));
+  }
+  return truncateEnd(
+    `${pullRequestStatus(link.snapshot, resolve).label} · ${link.snapshot.title}`,
+    MAX_LINKED_PR_SUBTITLE_LENGTH,
+  );
 }
 
 export function compactMenuStatus(

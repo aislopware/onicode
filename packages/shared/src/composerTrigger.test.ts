@@ -188,4 +188,13 @@ describe("parseSideChatCommand", () => {
     expect(parseSideChatCommand(`${terminal} ask /side later`)).toBeNull();
     expect(parseSideChatCommand("[notes](https://example.com) /side why?")).toBeNull();
   });
+
+  it("keeps the first line's indentation of a fragment on the lines after /side", () => {
+    expect(parseSideChatCommand('/side\n    if ready:\n        print("go")\n')).toEqual({
+      prompt: '    if ready:\n        print("go")',
+    });
+    expect(parseSideChatCommand("/btw \n\n  retries: 3\n  timeout: 30")).toEqual({
+      prompt: "  retries: 3\n  timeout: 30",
+    });
+  });
 });

@@ -17,3 +17,14 @@ it.each([
     children: [{ type: "definition", url: expected }],
   });
 });
+
+it("decodes prose escapes after an escaped drive colon, as copied chat text writes them", () => {
+  const parser = unified().use(remarkParse).use(remarkKeepWindowsPaths);
+  expect(
+    parser.parse(String.raw`C\:\proj\\\_\_init\_\_.py and C:\me\.onicode\shot.png`),
+  ).toMatchObject({
+    children: [
+      { children: [{ value: String.raw`C:\proj\__init__.py and C:\me\.onicode\shot.png` }] },
+    ],
+  });
+});
