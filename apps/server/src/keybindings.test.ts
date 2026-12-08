@@ -388,6 +388,25 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
     }).pipe(Effect.provide(layerKeybindings())),
   );
 
+  it.effect("preserves sibling shortcuts when replacing a shortcut this config lacks", () =>
+    Effect.gen(function* () {
+      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+      const keybindings = yield* Keybindings.Keybindings;
+      const reset = { key: "mod+shift+o", command: "chat.new", when: "!terminalFocus" } as const;
+      const sibling = { ...reset, key: "mod+n" };
+      yield* writeKeybindingsConfig(keybindingsConfigPath, []);
+
+      const saved = yield* keybindings.upsertKeybindingRule({
+        ...reset,
+        replace: { ...reset, key: "f8" },
+      });
+      assert.deepEqual(
+        saved.keybindings.filter((rule) => rule.command === reset.command),
+        SharedKeybindings.compileResolvedKeybindingsConfig([sibling, reset]),
+      );
+    }).pipe(Effect.provide(layerKeybindings())),
+  );
+
   // Settings sends one machine's edit to every environment, where the replaced rule may not exist.
   it.effect.each([
     ["no replace target", undefined],
