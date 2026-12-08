@@ -2707,9 +2707,9 @@ it.effect("only a subscriber asking with diff gets tagged diffs; legacy changes 
   }),
 );
 
-it.effect(
-  "a watcher sends previews for new and older runs while their full results stay readable",
-  () =>
+it.effect.each(["live list", "parent detail"] as const)(
+  "the %s sends previews for new and older runs while their full results stay readable",
+  (view) =>
     Effect.gen(function* () {
       const exposed = exposedStore();
       const { boot, database } = yield* harness(exposed.layer);
@@ -2720,7 +2720,10 @@ it.effect(
           const sql = yield* SqlClient.SqlClient;
           const report = { summary: "Shipped\nwith notes", log: "x".repeat(5_000) };
           const preview = { summary: "Shipped" };
-          for (const runId of ["new", "older"]) {
+          const parentId = view === "parent detail" ? "parent" : undefined;
+          for (const runId of parentId === undefined
+            ? ["new", "older"]
+            : [parentId, "new", "older"]) {
             yield* store.runStarted({
               runId,
               workflow: "inbound",
@@ -2728,6 +2731,10 @@ it.effect(
               engineTag: "inbound@1",
               idempotencyKey: runId,
               input: {},
+              parent:
+                parentId === undefined || runId === parentId
+                  ? undefined
+                  : { runId: parentId, wait: runId },
             });
           }
           yield* store.runEnded("new", "completed", null, report);
@@ -2742,9 +2749,12 @@ it.effect(
           assert.deepStrictEqual(yield* stored, [
             { run_id: "new", preview_json: JSON.stringify(preview) },
           ]);
-          const listed = Option.getOrThrow(yield* Stream.runHead(workflows.watch));
+          const listed =
+            parentId === undefined
+              ? Option.getOrThrow(yield* Stream.runHead(workflows.watch)).runs
+              : (yield* workflows.get(parentId)).children;
           assert.deepStrictEqual(
-            listed.runs.map((run) => run.result),
+            listed?.map((run) => run.result),
             [preview, preview],
           );
           assert.deepStrictEqual(yield* stored, [
@@ -2752,7 +2762,9 @@ it.effect(
             { run_id: "older", preview_json: JSON.stringify(preview) },
           ]);
           assert.deepStrictEqual(
-            (yield* workflows.list()).map((run) => run.result),
+            (yield* workflows.list())
+              .filter((run) => run.runId !== parentId)
+              .map((run) => run.result),
             [report, report],
           );
           assert.deepStrictEqual((yield* workflows.get("older")).run.result, report);
