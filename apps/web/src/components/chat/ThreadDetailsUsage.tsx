@@ -209,7 +209,7 @@ export function ThreadDetailsContext({
   const gt = useGT();
   const m = useMessages();
   const locale = useFormattingLocale();
-  const usedTokens = formatContextWindowTokens(usage.usedTokens);
+  const usedTokens = formatContextWindowTokens(usage.usedTokens, locale);
   const target = breakdown && expanded ? breakdown : null;
   const query = useContextUsageBreakdown(target, usage.updatedAt);
   const details = target !== null ? query.data : null;
@@ -238,7 +238,7 @@ export function ThreadDetailsContext({
           }
           value={
             maxTokens !== null
-              ? `${usedTokens} / ${formatContextWindowTokens(maxTokens)}`
+              ? `${usedTokens} / ${formatContextWindowTokens(maxTokens, locale)}`
               : usedTokens
           }
           ariaValue={used !== null ? gt`${{ used }}% used` : gt`${{ usedTokens }} tokens used`}

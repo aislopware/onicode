@@ -24,6 +24,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { resolveDiffPathForWorkspace } from "../../diffFileActions";
 import { useOpenInPreferredEditor } from "../../editorPreferences";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { m } from "../../i18n/messages";
 import { contextChipColorVariable } from "../../lib/contextChipAccents";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
@@ -208,6 +209,7 @@ function CompactCategoryRow(props: {
   ) => ReactNode;
 }) {
   const { category, bar } = props;
+  const formattingLocale = useFormattingLocale();
   const detail = contextCategoryDetail(category);
   const name = category.name.replace(/\s*\(deferred\)$/i, "");
   const content = (
@@ -235,7 +237,7 @@ function CompactCategoryRow(props: {
           bar === null ? "text-muted-foreground" : "text-foreground/80",
         )}
       >
-        {formatContextWindowTokens(category.tokens)}
+        {formatContextWindowTokens(category.tokens, formattingLocale)}
       </span>
     </>
   );
@@ -269,6 +271,7 @@ function ContextUsageContent(props: SessionTarget) {
   const query = useContextUsage(props);
   const usage = query.data;
   const gt = useGT();
+  const formattingLocale = useFormattingLocale();
   return (
     <>
       <DialogHeader>
@@ -277,7 +280,7 @@ function ContextUsageContent(props: SessionTarget) {
         </DialogTitle>
         <DialogDescription>
           {usage
-            ? gt`${{ model: usage.model }} · ${{ used: formatContextWindowTokens(usage.totalTokens) }} of ${{ max: formatContextWindowTokens(usage.maxTokens) }} tokens (${{ percent: Math.round(usage.percentage) }}%)`
+            ? gt`${{ model: usage.model }} · ${{ used: formatContextWindowTokens(usage.totalTokens, formattingLocale) }} of ${{ max: formatContextWindowTokens(usage.maxTokens, formattingLocale) }} tokens (${{ percent: Math.round(usage.percentage) }}%)`
             : gt`What the agent's next request carries.`}
         </DialogDescription>
       </DialogHeader>
@@ -307,6 +310,7 @@ function ContextBreakdown(props: {
 }) {
   const { usage } = props;
   const gt = useGT();
+  const formattingLocale = useFormattingLocale();
   const [expanded, setExpanded] = useState<string | null>(null);
   const colored = contextCategoryAccents(usage.categories)
     .filter(({ category }) => category.tokens > 0)
@@ -345,7 +349,7 @@ function ContextBreakdown(props: {
               />
               <span className="min-w-0 flex-1 truncate">{category.name}</span>
               <span className="tabular-nums text-muted-foreground">
-                {formatContextWindowTokens(category.tokens)}
+                {formatContextWindowTokens(category.tokens, formattingLocale)}
               </span>
               <span className="w-12 text-end tabular-nums text-muted-foreground">
                 {category.kind === "deferred"
@@ -387,7 +391,7 @@ function ContextBreakdown(props: {
       <p className="text-xs text-muted-foreground">
         {usage.isAutoCompactEnabled
           ? usage.autoCompactThreshold !== undefined
-            ? gt`Auto-compacts at ${{ tokens: formatContextWindowTokens(usage.autoCompactThreshold) }} tokens.`
+            ? gt`Auto-compacts at ${{ tokens: formatContextWindowTokens(usage.autoCompactThreshold, formattingLocale) }} tokens.`
             : gt`Auto-compact is on.`
           : gt`Auto-compact is off.`}
       </p>
@@ -402,6 +406,7 @@ function DetailRow(props: {
   readonly onClick?: (() => void) | undefined;
   readonly compact?: boolean | undefined;
 }) {
+  const formattingLocale = useFormattingLocale();
   const content = (
     <>
       <span className={cn("min-w-0 flex-1 truncate", props.compact && "text-muted-foreground")}>
@@ -413,7 +418,7 @@ function DetailRow(props: {
         </span>
       ) : null}
       <span className="tabular-nums text-muted-foreground">
-        {formatContextWindowTokens(props.tokens)}
+        {formatContextWindowTokens(props.tokens, formattingLocale)}
       </span>
     </>
   );
