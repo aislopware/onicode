@@ -7539,3 +7539,4 @@ e462b035b2	skip	apps/mobile-nitro/ and patches/nitro-ui-navigation@0.4.0.patch o
 a154aa7192	take	fix(mobile): iOS Chats tab returns to your chat after you check another tab (#50863)
 851ebf019b	take	kept oni_queue + promote_to_steer slash-command clause + Onicode agentContextBudget.json base (4169/3866/81446, -1 byte exact delta)
 d320a59c0d	take	fix(server): linked thread writes blame the link's access, not the caller's mode (#50907)
+46f54961db	take	fix(server): Claude CronCreate and /loop jobs keep an idle thread's process alive (#50903)
