@@ -944,10 +944,13 @@ export function markdownLinkDestinationScanner(markdown: string) {
   };
 }
 
+const LINK_SCAN_BLOCK_PATTERN =
+  / {4}|\t|```|~~~|#|>|\||:-|-:|[-*_=] *(?:[\r\n]|$)|(?:^|\n) {0,3}(?:[-+*]|\d{1,9}[.)])(?: |[\r\n]|$)|\[\^/;
+
 // Code block lines become spaces, keeping every offset; `boundaries` holds block starts and heading ends.
 function linkScanSource(text: string): { markdown: string; boundaries: number[] } {
   const boundaries: number[] = [];
-  if (!/ {4}|\t|```|~~~|#|[-*_=] *(?:[\r\n]|$)/.test(text)) return { markdown: text, boundaries };
+  if (!LINK_SCAN_BLOCK_PATTERN.test(text)) return { markdown: text, boundaries };
   let blanked = "";
   let copied = 0;
   visitMarkdownLines(text, (line, start, code, block, heading) => {
