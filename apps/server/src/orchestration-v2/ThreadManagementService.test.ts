@@ -1237,20 +1237,22 @@ it.effect.each([
             }),
           restartContinuationPending: () => Effect.succeed(false),
           streamStoredEventsFrom: (input) =>
-            Stream.fromEffect(Deferred.succeed(subscribed, undefined)).pipe(
-              Stream.drain,
-              Stream.concat(
-                Stream.fromQueue(
-                  input?.eventType === "provider-thread.updated"
-                    ? providerThreadEvents
-                    : input?.eventType === "turn-item.updated"
-                      ? turnItemEvents
-                      : input?.eventType === "runtime-request.updated"
-                        ? requestEvents
-                        : events,
+            input?.throughSequence !== undefined
+              ? Stream.empty
+              : Stream.fromEffect(Deferred.succeed(subscribed, undefined)).pipe(
+                  Stream.drain,
+                  Stream.concat(
+                    Stream.fromQueue(
+                      input?.eventType === "provider-thread.updated"
+                        ? providerThreadEvents
+                        : input?.eventType === "turn-item.updated"
+                          ? turnItemEvents
+                          : input?.eventType === "runtime-request.updated"
+                            ? requestEvents
+                            : events,
+                    ),
+                  ),
                 ),
-              ),
-            ),
           getThreadRecords: (_threadId, _fields, filter) =>
             Effect.sync(
               () =>
