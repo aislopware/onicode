@@ -76,7 +76,7 @@ describe("SidebarHostPressureWarning", () => {
   it("names the machine when only one of several is strained", async () => {
     setup({ cups: { memory: "severe" }, nucbox: {} });
     await using screen = await renderWarning();
-    expect(warningTitles(screen.container)).toEqual(["Memory is slowing agents on cups"]);
+    expect(warningTitles(screen.container)).toEqual(["cups is low on memory"]);
   });
 
   it("closes once a culprit's thread opens", async () => {

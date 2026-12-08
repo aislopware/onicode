@@ -8569,8 +8569,6 @@
   "55ea72d3bd6f2b84": ["Forçar a parada encerra os processos de ", ["name"], " e o turno dele."],
   "59e5d2811cc6d5c8": "Forçar parada",
   "88f29e56d5447e8d": "Parando...",
-  "847ec2ad5b53f900": "A memória está deixando os agentes lentos",
-  "4da3405f90f44f9a": ["A memória está deixando os agentes lentos em ", ["name"]],
   "73c1c19ec2b2398d": "Quase sem espaço em disco",
   "ac73cf5a2fe2e009": [["name"], " está quase sem espaço em disco"],
   "d931ea4a823c5243": "Máquina sobrecarregada",
@@ -8585,7 +8583,6 @@
   "79c1175191d93fb9": "O trabalho espera por uma CPU livre a maior parte do tempo, então agentes e builds ficam lentos.",
   "a6932d527b6e3772": "O trabalho espera por leituras e gravações no disco a maior parte do tempo, então os agentes ficam lentos.",
   "c153f5c952ec25fd": [["count"], " máquinas precisam de atenção"],
-  "3525064e6cf55976": ["A memória está deixando os agentes lentos em ", ["count"], " máquinas"],
   "a7bebb258ce00a08": [["count"], " máquinas estão quase sem espaço em disco"],
   "363c45212a7c270b": [["count"], " máquinas estão sobrecarregadas"],
   "3bcac46e6636e88c": [
@@ -12993,11 +12990,6 @@
   "195408eb265c7db4": "Fechar arquivos",
   "5f0a36b3db7db055": "Abrir arquivos",
   "e24e37b097fc521a": ["Abrir no ", ["editor"]],
-  "d2332b6459392f0d": [
-    "Usando ",
-    ["usage"],
-    " enquanto a memória deixa os agentes lentos. Pará-lo ajuda os demais."
-  ],
   "1b5ae1eb8c0df5a5": [
     "Usando ",
     ["usage"],
@@ -14573,5 +14565,13 @@
   "2a89977f7a765293": "Grande demais para exibir",
   "e65970975555d2f4": "Não foi possível ler o .mcp.json do repositório",
   "91febac179da4bc9": "Estas instruções mudaram em outro lugar desde que você começou a editar. Recarregue para vê-las e descartar suas alterações, ou mantenha as suas para salvá-las por cima.",
-  "4840e3c03b2e5103": "Aprovar isto exige permissão para gerenciar provedores, que esta conexão não tem."
+  "4840e3c03b2e5103": "Aprovar isto exige permissão para gerenciar provedores, que esta conexão não tem.",
+  "dbf65348c52b51c2": [["count"], " máquinas estão com pouca memória"],
+  "a5f1381358ff85c4": "Pouca memória",
+  "17cd422cc04c96ad": [["name"], " está com pouca memória"],
+  "0470729a34dd357e": [
+    "Usando ",
+    ["usage"],
+    " enquanto esta máquina está com pouca memória. Pará-lo ajuda os demais."
+  ]
 }

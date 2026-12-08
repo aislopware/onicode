@@ -8612,8 +8612,6 @@
   "55ea72d3bd6f2b84": ["Stopp erzwingen beendet die Prozesse von ", ["name"], " und dessen Turn."],
   "59e5d2811cc6d5c8": "Stopp erzwingen",
   "88f29e56d5447e8d": "Wird gestoppt...",
-  "847ec2ad5b53f900": "Arbeitsspeicher bremst Agents aus",
-  "4da3405f90f44f9a": ["Arbeitsspeicher bremst Agents auf ", ["name"], " aus"],
   "73c1c19ec2b2398d": "Speicherplatz fast voll",
   "ac73cf5a2fe2e009": [["name"], ": Speicherplatz fast voll"],
   "d931ea4a823c5243": "Rechner überlastet",
@@ -8628,7 +8626,6 @@
   "79c1175191d93fb9": "Die Arbeit wartet die meiste Zeit auf eine freie CPU, daher laufen Agents und Builds langsam.",
   "a6932d527b6e3772": "Die Arbeit wartet die meiste Zeit auf Lese- und Schreibzugriffe der Festplatte, daher laufen Agents langsam.",
   "c153f5c952ec25fd": [["count"], " Rechner brauchen Aufmerksamkeit"],
-  "3525064e6cf55976": ["Arbeitsspeicher bremst Agents auf ", ["count"], " Rechnern aus"],
   "a7bebb258ce00a08": [["count"], " Rechnern geht der Speicherplatz aus"],
   "363c45212a7c270b": [["count"], " Rechner sind überlastet"],
   "3bcac46e6636e88c": [
@@ -13006,11 +13003,6 @@
   "195408eb265c7db4": "Dateien schließen",
   "5f0a36b3db7db055": "Dateien öffnen",
   "e24e37b097fc521a": ["In ", ["editor"], " öffnen"],
-  "d2332b6459392f0d": [
-    "Belegt ",
-    ["usage"],
-    ", während Arbeitsspeicher Agents ausbremst. Ihn zu stoppen hilft den übrigen."
-  ],
   "1b5ae1eb8c0df5a5": [
     "Belegt ",
     ["usage"],
@@ -14595,5 +14587,13 @@
   "2a89977f7a765293": "Zu groß zum Anzeigen",
   "e65970975555d2f4": "Die .mcp.json des Repositorys konnte nicht gelesen werden",
   "91febac179da4bc9": "Diese Anweisungen wurden anderswo geändert, seit du mit dem Bearbeiten begonnen hast. Lade neu, um sie zu sehen und deine Änderungen zu verwerfen, oder behalte deine, um sie zu überschreiben.",
-  "4840e3c03b2e5103": "Dieser Verbindung fehlt die Berechtigung, Anbieter zu verwalten, die zum Genehmigen nötig ist."
+  "4840e3c03b2e5103": "Dieser Verbindung fehlt die Berechtigung, Anbieter zu verwalten, die zum Genehmigen nötig ist.",
+  "dbf65348c52b51c2": [["count"], " Rechner haben wenig Arbeitsspeicher"],
+  "a5f1381358ff85c4": "Wenig Arbeitsspeicher",
+  "17cd422cc04c96ad": [["name"], " hat wenig Arbeitsspeicher"],
+  "0470729a34dd357e": [
+    "Belegt ",
+    ["usage"],
+    ", während dieser Rechner wenig Arbeitsspeicher hat. Diesen Agenten zu stoppen hilft den übrigen."
+  ]
 }
