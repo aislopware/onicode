@@ -119,7 +119,12 @@ export function AssistantCitationCommentEditor({
         value={comment}
         onChange={(event) => updateComment(event.currentTarget.value)}
         onKeyDown={(event) => {
-          if (event.key === "Enter" && !event.shiftKey && !isImeKeyDown(event.nativeEvent)) {
+          if (
+            event.key === "Enter" &&
+            !event.shiftKey &&
+            !event.altKey &&
+            !isImeKeyDown(event.nativeEvent)
+          ) {
             event.preventDefault();
             if (event.metaKey || event.ctrlKey) {
               submitAndSend();
