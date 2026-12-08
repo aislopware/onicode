@@ -7587,3 +7587,4 @@ dd4fe805d8	take	fix(mobile): returning to cached threads shows syncing instead o
 d6b0620d0f	take	fix(client-runtime): cmd commands with unquoted relative paths keep the program name (preserved UNC path check)
 3ae7a6cfdf	take	fix(server): Back turns off when a Browser page fails or crashes (omitted removed apps/mobile-nitro/src/state/preview.ts)
 d3f63529b5	take	fix(server): thread moves carry Git LFS repositories and subagent work (kept toolOverrides & Onicode handoff refs/prefix/docs)
+128fdfd476	take	fix(server): a stash no longer blocks moving a thread from a clean submodule checkout (#50614)
