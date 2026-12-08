@@ -7341,3 +7341,4 @@ c0ab571f17	take	kept Onicode wordCutEnd(kept, limit) while comparing against nor
 4b634063d2	take	fix(web): keep backslash-asterisk globs intact in live thought previews (#50266)
 4d5c84d5c8	take	fix(web): find in thread starts from the visible match while a side chat is open (#50277)
 a7ed469c9a	take	added CLAUDE_PROJECT_TITLE_PREAMBLE branch while keeping Onicode shortenTitle and VISIBLE_CHARACTER
+8ba60a41bb	take	Preserved Onicode envSplitStringWords, windowsArgumentTokens, and shifted redirections in env -S
