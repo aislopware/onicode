@@ -7057,3 +7057,4 @@ b3c16a6077	take	fix(web): ignore Shift, Alt, and IME composition on spreadsheet 
 54702074a9	skip	--note kept Onicode's @onicode/client-runtime/byteSize: packages/shared/src/formatBytes.ts absent; byteSize.ts already picks unit after rounding with Intl.NumberFormat locales
 6903ffa43c	take	resolved test placement conflict
 ad9ec812aa	take	clean port
+19b56b9093	take	fix(web): image annotation shortcuts ignore extra modifiers and work with CapsLock (#49534)
