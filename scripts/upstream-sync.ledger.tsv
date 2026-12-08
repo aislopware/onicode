@@ -7578,3 +7578,4 @@ c126578968	take	fix(client-runtime): CUDA files (.cu, .cuh) get syntax colours (
 0aa73de7a8	take	fix(web): question option badges can be picked from the answer box (#37353)
 c91eac11d4	take	fix(client-runtime): undoing Settle keeps a pinned thread's Active position (#50606)
 cf9720cd6e	take	fix(shared): branch search finds names typed with decomposed accents (omitted removed mobile-nitro; kept exact-match-first ordering in GitVcsDriverCore)
+3fcb5a5d98	take	fix(client-runtime): searching a provider in the model picker keeps newest models first (#50617)
