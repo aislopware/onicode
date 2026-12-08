@@ -7511,3 +7511,4 @@ cc1a7212f8	take	fix(web): closed desktop browser tabs no longer flash back befor
 a4c988f936	take	fix(server): a stalled VCS status subscriber no longer keeps every missed change (#50772)
 3392a2b646	take	fix(client-runtime): updating an older host keeps its bearer sign-in (#50707)
 7f16d27287	take	fix(mobile): a pending PR task deleted during checkout no longer starts (#50729)
+00299c1d6f	take	fix(chat): group pull request watches in the status line (#49919)
