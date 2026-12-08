@@ -1252,15 +1252,11 @@ const make = Effect.gen(function* () {
               { discard: true },
             );
           }
-          const runEvents = Option.isSome(snapshot)
-            ? threads
-                .streamStoredEventsFrom({
-                  afterSequence: snapshot.value.snapshotSequence,
-                  eventType: "run.updated",
-                  bounded: false,
-                })
-                .pipe(Stream.map((stored) => stored.event))
-            : threads.streamDomainEvents;
+          // Turns that ended from the snapshot on, during that sweep included, still settle.
+          const runEvents = Option.match(snapshot, {
+            onNone: () => threads.streamDomainEvents,
+            onSome: ({ snapshotSequence }) => threads.streamDomainEventsFrom(snapshotSequence),
+          });
           yield* runEvents.pipe(
             Stream.filter(
               (event) =>
