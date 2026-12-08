@@ -48,7 +48,10 @@ import {
   parseAntigravityCliRelease,
   type AntigravityCliReleaseAsset,
 } from "./antigravityCliRelease.ts";
-import { antigravityServesOnicode, makeAntigravityAcpRuntime } from "./acp/AntigravityAcpSupport.ts";
+import {
+  antigravityServesOnicode,
+  makeAntigravityAcpRuntime,
+} from "./acp/AntigravityAcpSupport.ts";
 import {
   buildAntigravityAcpSpawnInput,
   prepareAntigravityProfile,
@@ -1732,8 +1735,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
             const error = Cause.findErrorOption(cause);
             const cancelled = Cause.hasInterruptsOnly(cause);
             // A release withdrawn mid-install cannot be retried; offer what is still eligible.
-            const offerWithdrawn =
-              value.version !== null && (yield* isWithdrawn(value.version));
+            const offerWithdrawn = value.version !== null && (yield* isWithdrawn(value.version));
             const keepInstalled =
               value.installedVersion !== null && !(yield* isWithdrawn(value.installedVersion));
             return {

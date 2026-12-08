@@ -1,4 +1,9 @@
-import { ProjectId, type EnvironmentId, type ScopedProjectRef, type ThreadId } from "@onicode/contracts";
+import {
+  ProjectId,
+  type EnvironmentId,
+  type ScopedProjectRef,
+  type ThreadId,
+} from "@onicode/contracts";
 import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@onicode/shared/paletteSearch";
 
 import { scopeThreadRef, scopedThreadKey } from "../environment/scoped.ts";

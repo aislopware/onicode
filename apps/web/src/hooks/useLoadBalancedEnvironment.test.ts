@@ -26,8 +26,10 @@ vi.mock(import("../state/server"), async () => {
       }),
     ),
   );
+  const configValue = Atom.make(() => null);
   return {
     serverEnvironment: {
+      configValueAtom: () => configValue,
       hostResources: ({ environmentId }: { environmentId: string }) => hostResources(environmentId),
     },
   } as never;

@@ -683,12 +683,16 @@ function mcpServerNoteCopy(
       };
     case "labs-off-signed-in":
       return {
-        label: gt({ context: "MCP server requires updating Onicode on that machine" })`Update needed`,
+        label: gt({
+          context: "MCP server requires updating Onicode on that machine",
+        })`Update needed`,
         detail: gt`Signed in. Update Onicode on that machine for agents to use it.`,
       };
     case "labs-off-signed-out":
       return {
-        label: gt({ context: "MCP server requires updating Onicode on that machine" })`Update needed`,
+        label: gt({
+          context: "MCP server requires updating Onicode on that machine",
+        })`Update needed`,
         detail: gt`Update Onicode on that machine to sign in here.`,
       };
     case "code-mode":

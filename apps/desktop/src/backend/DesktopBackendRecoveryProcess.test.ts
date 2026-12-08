@@ -18,7 +18,8 @@ import * as DesktopBackendRecoveryProcess from "./DesktopBackendRecoveryProcess.
 
 it.each([
   { records: "none", forks: false },
-  { records: "another home's", forks: false },
+  { records: "an empty directory's", forks: false },
+  { records: "another home's", forks: true },
   { records: "this home's", forks: true },
 ] as const)(
   "starts the recovery helper with $records records: $forks",
@@ -36,17 +37,19 @@ it.each([
       const stateDir = NodePath.join(appDataDirectory, "home");
       await NodeFSP.mkdir(stateDir);
       if (records !== "none") {
-        const home =
-          records === "this home's" ? stateDir : NodePath.join(appDataDirectory, "other");
-        const prefix = NodeCrypto.createHash("sha256")
-          .update(JSON.stringify([home, await NodeFSP.realpath(NodeProcess.execPath)]))
-          .digest("hex");
         const directory = NodePath.join(appDataDirectory, "onicode-backend-recovery");
         await NodeFSP.mkdir(directory, { mode: 0o700 });
-        await NodeFSP.writeFile(
-          NodePath.join(directory, `${prefix}.${NodeCrypto.randomUUID()}.json`),
-          "{}",
-        );
+        if (records !== "an empty directory's") {
+          const home =
+            records === "this home's" ? stateDir : NodePath.join(appDataDirectory, "other");
+          const prefix = NodeCrypto.createHash("sha256")
+            .update(JSON.stringify([home, await NodeFSP.realpath(NodeProcess.execPath)]))
+            .digest("hex");
+          await NodeFSP.writeFile(
+            NodePath.join(directory, `${prefix}.${NodeCrypto.randomUUID()}.json`),
+            "{}",
+          );
+        }
       }
       const onError = vi.fn();
       await DesktopBackendRecoveryProcess.make({

@@ -1846,30 +1846,33 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     </>
   ) : undefined;
   const pendingStatusClassName = `text-xs ${timeToneClassName}`;
-  const statusNode = pendingSync ? (
-    <Text className={pendingStatusClassName}>{pendingLabel}</Text>
-  ) : showsWoke ? (
-    <ThreadRowStatus
-      environmentId={thread.environmentId}
-      selected={selected}
-      value={{ kind: "woke", onDismiss: handleAcknowledgeWoke }}
-    />
-  ) : statusEntry ? (
-    <ThreadRowStatus
-      environmentId={thread.environmentId}
-      selected={selected}
-      value={{
-        kind: "run",
-        label: statusEntry,
-        timerStartedAt:
-          status === "preparing" || status === "working"
-            ? resolveThreadWorkingStartedAt(thread)
-            : status === "waiting"
-              ? (thread.latestRun?.completedAt ?? null)
-              : null,
-      }}
-    />
-  ) : undefined;
+  const pendingStatusNode = pendingSync ? (
+    <Text className={pendingStatusClassName}>{m(PENDING_SYNC_TEXT)}</Text>
+  ) : null;
+  const statusNode =
+    pendingStatusNode ??
+    (showsWoke ? (
+      <ThreadRowStatus
+        environmentId={thread.environmentId}
+        selected={selected}
+        value={{ kind: "woke", onDismiss: handleAcknowledgeWoke }}
+      />
+    ) : statusEntry ? (
+      <ThreadRowStatus
+        environmentId={thread.environmentId}
+        selected={selected}
+        value={{
+          kind: "run",
+          label: statusEntry,
+          timerStartedAt:
+            status === "preparing" || status === "working"
+              ? resolveThreadWorkingStartedAt(thread)
+              : status === "waiting"
+                ? (thread.latestRun?.completedAt ?? null)
+                : null,
+        }}
+      />
+    ) : undefined);
   const cardContent = (
     <ThreadRowLines
       content={rowItemContent}
