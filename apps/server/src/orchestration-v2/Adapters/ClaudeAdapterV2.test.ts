@@ -1196,6 +1196,7 @@ describe("ClaudeAdapterV2 standing instructions", () => {
     input: HookInput,
     options: {
       readonly standing?: () => string | undefined;
+      readonly appContext?: () => ReadonlyArray<{ key: string; text: string }> | undefined;
       readonly codeModeHooks?: ReturnType<typeof ClaudeCodeMode.claudeCodeModeCompactionHooks>;
     } = {},
   ) =>
@@ -1211,6 +1212,7 @@ describe("ClaudeAdapterV2 standing instructions", () => {
           cwd: "/workspace",
           mcpServers: { onicode: { type: "http" as const, url: "http://127.0.0.1/mcp" } },
           ...(options.standing === undefined ? {} : { standingUserInstructions: options.standing }),
+          ...(options.appContext === undefined ? {} : { standingAppContext: options.appContext }),
           ...(options.codeModeHooks === undefined
             ? {}
             : { codeMode: { hooks: options.codeModeHooks, directories: [] } }),
@@ -1239,6 +1241,9 @@ describe("ClaudeAdapterV2 standing instructions", () => {
     source,
   });
   const standing = "<user_instructions>Use pnpm.</user_instructions>";
+  // Hook slots with nothing to say return `{}`.
+  const said = (outputs: ReadonlyArray<unknown>) =>
+    outputs.filter((output) => JSON.stringify(output) !== "{}");
 
   it("gives native subagents the user's latest instructions", async () => {
     // Subagents start from their task prompt, not the parent's system prompt.
@@ -1246,11 +1251,11 @@ describe("ClaudeAdapterV2 standing instructions", () => {
 
     // The user's instructions follow the latest turn, and an empty block adds nothing.
     let latest: string | undefined = standing;
-    assert.deepEqual(await hookContexts(subagentStart, { standing: () => latest }), [
+    assert.deepEqual(said(await hookContexts(subagentStart, { standing: () => latest })), [
       { hookSpecificOutput: { hookEventName: "SubagentStart", additionalContext: standing } },
     ]);
     latest = undefined;
-    assert.deepEqual(await hookContexts(subagentStart, { standing: () => latest }), [{}]);
+    assert.deepEqual(said(await hookContexts(subagentStart, { standing: () => latest })), []);
   });
 
   it("restates the user's instructions after a compaction, beside code mode's paths", async () => {
@@ -1261,19 +1266,51 @@ describe("ClaudeAdapterV2 standing instructions", () => {
       spills: "/cm/spills",
       media: "/cm/media",
     });
-    const compacted = await hookContexts(sessionStart("compact"), {
-      standing: () => standing,
-      codeModeHooks,
-    });
+    const compacted = said(
+      await hookContexts(sessionStart("compact"), { standing: () => standing, codeModeHooks }),
+    );
     assert.deepEqual(compacted[0], {
       hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: standing },
     });
     assert.include(JSON.stringify(compacted[1]), "/cm/docs");
     // A fresh or resumed session gets the block in its next prompt instead.
     assert.deepEqual(
-      await hookContexts(sessionStart("startup"), { standing: () => standing, codeModeHooks }),
-      [{}, {}],
+      said(
+        await hookContexts(sessionStart("startup"), { standing: () => standing, codeModeHooks }),
+      ),
+      [],
     );
+  });
+
+  it("keeps each restated string under Claude Code's hook cap, losing nothing", async () => {
+    // Over 10,000 characters Claude Code swaps a hook string for a file path and a preview.
+    const lines = (label: string, count: number) =>
+      Array.from({ length: count }, (_, index) => `${label} rule ${index}: keep this line.`);
+    const instructions = [
+      '<user_instructions source="onicode">',
+      ...lines("instructions", 900),
+      "</user_instructions>",
+    ].join("\n");
+    const memory = lines("memory", 700).join("\n");
+    const contexts = said(
+      await hookContexts(sessionStart("compact"), {
+        standing: () => instructions,
+        appContext: () => [{ key: "onicode_memory", text: memory }],
+      }),
+    ).map((output) => {
+      const text = (output as { hookSpecificOutput: { additionalContext: string } })
+        .hookSpecificOutput.additionalContext;
+      assert.isAtMost(text.length, 10_000);
+      return text;
+    });
+    assert.isAbove(contexts.length, 4);
+    const restated = contexts.join("\n");
+    let from = 0;
+    for (const line of [...lines("instructions", 900), ...lines("memory", 700)]) {
+      const at = restated.indexOf(line, from);
+      assert.isAtLeast(at, from, line);
+      from = at + line.length;
+    }
   });
 });
 

@@ -3763,6 +3763,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const turn = state.active;
       if (turn === undefined) {
         if (started && state.subagent === undefined) return yield* onWake(state);
+        if (event.type === "session.compaction.ended" && state.subagent === undefined) {
+          // No turn records this one; the server resends instructions after `compactedAt`.
+          appNotes.forget(state.sessionId);
+          state.providerThread = {
+            ...state.providerThread,
+            nativeMetadata: {
+              ...state.providerThread.nativeMetadata,
+              compactedAt: DateTime.formatIso(yield* DateTime.now),
+            },
+          };
+          return yield* emitProviderThread(state);
+        }
         return;
       }
       if (turn.awaitingStart) {

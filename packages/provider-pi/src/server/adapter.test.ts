@@ -3070,6 +3070,22 @@ describe("PiAdapterV2", () => {
       });
 
       assert.deepEqual([yield* turn(1), yield* turn(2, true), yield* turn(3)], [true, false, true]);
+
+      // One out of turn has no turn to hold its item, so the thread records when it compacted.
+      yield* fake.emit({ type: "compaction_start", reason: "threshold" });
+      yield* fake.emit({
+        type: "compaction_end",
+        reason: "threshold",
+        result: { summary: "Idle summary", tokensBefore: 1000, estimatedTokensAfter: 100 },
+        aborted: false,
+        willRetry: false,
+      });
+      yield* takeEvent(
+        (event) =>
+          event.type === "provider_thread.updated" &&
+          event.providerThread.nativeMetadata?.compactedAt !== undefined,
+      );
+      assert.isTrue(yield* turn(4));
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 

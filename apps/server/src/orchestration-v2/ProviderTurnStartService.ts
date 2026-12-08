@@ -2899,6 +2899,7 @@ export const layer: Layer.Layer<
                     : { inlineContextLength: text.length - userText.length }),
                   ...userInstructions,
                 });
+          const sentAt = yield* DateTime.now;
           yield* operation.pipe(
             // Clear pending handoff markers for refused prompts so the next turn retains the native session.
             Effect.tapError((error) =>
@@ -2959,6 +2960,7 @@ export const layer: Layer.Layer<
                     runId: run.id,
                     providerThread: targetThread,
                     hash: heldHash,
+                    sentAt,
                   })
                   .pipe(
                     // Unrecorded, the next turn sends the block again; that costs tokens, not work.

@@ -157,16 +157,25 @@ const make = Effect.gen(function* () {
               LIMIT 1
             ), 0) <> 1
           ) AS run_stands,
-          EXISTS (
-            SELECT 1
-            FROM orchestration_v2_projection_runs AS later
-            JOIN orchestration_v2_projection_turn_items AS item
-              ON item.run_id = later.run_id AND item.type = 'compaction'
-            WHERE later.thread_id = d.thread_id
-              AND later.ordinal >= r.ordinal
-              AND (item.provider_thread_id IS NULL OR item.provider_thread_id = d.provider_thread_id)
-              -- The provider put the block back into the compacted conversation itself.
-              AND COALESCE(json_extract(item.payload_json, '$.instructionsRestated'), 0) <> 1
+          (
+            EXISTS (
+              SELECT 1
+              FROM orchestration_v2_projection_runs AS later
+              JOIN orchestration_v2_projection_turn_items AS item
+                ON item.run_id = later.run_id AND item.type = 'compaction'
+              WHERE later.thread_id = d.thread_id
+                AND later.ordinal >= r.ordinal
+                AND (item.provider_thread_id IS NULL OR item.provider_thread_id = d.provider_thread_id)
+                -- A compaction that failed or was cancelled left the history as it was.
+                AND item.status NOT IN ('failed', 'cancelled')
+                -- The provider put the block back into the compacted conversation itself.
+                AND COALESCE(json_extract(item.payload_json, '$.instructionsRestated'), 0) <> 1
+            )
+            OR COALESCE((
+              SELECT json_extract(pt.payload_json, '$.nativeMetadata.compactedAt')
+              FROM orchestration_v2_projection_provider_threads AS pt
+              WHERE pt.provider_thread_id = d.provider_thread_id
+            ), '') >= d.delivered_at
           ) AS compacted,
           EXISTS (
             SELECT 1

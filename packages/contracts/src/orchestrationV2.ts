@@ -1345,6 +1345,11 @@ export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
   ),
   /** MCP app notes already in the Claude session's history: note key to a digest of its text. */
   claudeDeliveredAppContext: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  /**
+   * ISO time the adapter last saw this conversation compact without giving Onicode's instructions
+   * back itself, for a compaction no turn item records (between turns, or known only from usage).
+   */
+  compactedAt: Schema.optional(TrimmedNonEmptyString),
   /** What an ACP session's history holds from Onicode, as digests, for a reloaded session. */
   acpDelivered: Schema.optional(
     Schema.Struct({

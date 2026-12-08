@@ -2906,6 +2906,15 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                   threadState !== null
                 ) {
                   appNotes.forget(appNotesKey(threadState));
+                  // No turn records this one; the server resends instructions after it.
+                  if (threadState.activeTurn === null) {
+                    yield* updateProviderThread(threadState, {
+                      nativeMetadata: {
+                        ...threadState.providerThread.nativeMetadata,
+                        compactedAt: DateTime.formatIso(yield* DateTime.now),
+                      },
+                    });
+                  }
                 }
                 // Send before the handler can probe settlement, so Pi sees the
                 // prompt first. Prompts whose turn ended or is stopping are dropped.

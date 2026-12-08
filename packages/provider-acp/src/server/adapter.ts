@@ -3339,14 +3339,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const compactedSinceRecord = yield* Ref.make(new Set<string>());
         // Context use per session, for agents that report compactions only as a drop in it.
         const usageBaselines = yield* Ref.make(new Map<string, number>());
-        // A reloaded session must not take the record for history a compaction removed. Saved at
-        // once, so an Onicode restart before the session's next turn cannot seed it again.
+        // A reloaded session must not take the record for history a compaction removed, and the
+        // server resends the user's instructions after `compactedAt`. Saved at once, so an Onicode
+        // restart before the session's next turn cannot seed it again or forget the compaction.
         const dropDeliveryRecord = Effect.fnUntraced(function* (sessionId: string) {
           const recorded =
             (yield* Ref.get(nativeMetadataBySessionId)).get(sessionId) ??
             (yield* Ref.get(providerThreadByNativeSessionId)).get(sessionId)?.nativeMetadata;
-          if (recorded?.acpDelivered === undefined) return;
-          const { acpDelivered: _compacted, ...rest } = recorded;
+          const { acpDelivered: _compacted, ...kept } = recorded ?? {};
+          const rest = { ...kept, compactedAt: DateTime.formatIso(yield* DateTime.now) };
           yield* Ref.update(nativeMetadataBySessionId, (current) =>
             new Map(current).set(sessionId, rest),
           );
@@ -13633,8 +13634,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     return resumed;
                   }
                   yield* dropDeliveryRecord(sessionId);
-                  const { acpDelivered: _compacted, ...rest } = recorded;
-                  return { ...resumed, nativeMetadata: rest };
+                  return {
+                    ...resumed,
+                    nativeMetadata:
+                      (yield* Ref.get(nativeMetadataBySessionId)).get(sessionId) ??
+                      resumed.nativeMetadata,
+                  };
                 }),
               );
             },

@@ -3184,6 +3184,14 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               if (state?.activeTurn !== undefined && state.activeTurn !== null) {
                 state.activeTurn.contextOverflow = null;
                 yield* emitCompactionItem(state, state.activeTurn);
+              } else if (state !== undefined) {
+                // No turn records this one; the server resends instructions after `compactedAt`.
+                yield* updateProviderThread(state, {
+                  nativeMetadata: {
+                    ...state.providerThread.nativeMetadata,
+                    compactedAt: DateTime.formatIso(yield* DateTime.now),
+                  },
+                });
               }
               return;
             }

@@ -2757,6 +2757,15 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             firstRunOrdinal:
               input.context.input.providerThread.firstRunOrdinal ?? input.context.input.runOrdinal,
             lastRunOrdinal: input.context.input.runOrdinal,
+            // Cursor's summary leaves no compaction item; the server resends instructions after this.
+            ...(input.context.compacted
+              ? {
+                  nativeMetadata: {
+                    ...input.context.input.providerThread.nativeMetadata,
+                    compactedAt: DateTime.formatIso(completedAt),
+                  },
+                }
+              : {}),
             updatedAt: completedAt,
           });
           const threadDisposition = input.threadDisposition ?? "reusable";
