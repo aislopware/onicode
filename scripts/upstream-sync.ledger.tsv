@@ -7670,3 +7670,4 @@ dff5f40120	take	fix(mobile): unfolded Duo puts compose beside the tab bar and se
 a1e2203b96	take	fix(client-runtime): label and unwrap fish -c commands after value-taking options (preserved Onicode shellOptionValues)
 ec4afc4a9d	take	fix(server): changing project folders keeps a pending Claude background completion (#50823)
 05d9838e9d	take	fix(server): wait for profile MCP in the active Antigravity process (rebranded acp-server-oni-*.log; preserved AntigravityPluginMcp/addDirs/bridgeReadiness; kept Onicode providers-antigravity.md runtime update & unified MCP docs)
+086067bca9	skip	Relay-only (infra/relay/src/db.ts removed in Onicode)
