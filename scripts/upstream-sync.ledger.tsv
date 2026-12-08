@@ -7110,3 +7110,4 @@ cdfc3a783e	take	omitted absent mobile-nitro ThreadListRow; kept guest-free model
 4d11ab3b42	take	kept Onicode's brandAssets.ts (already 1.5 KiB 256x256 app-icon-tile.png), preserved discardRenderedImage cleanup and credentials:'omit' in PreviewStreamWebView
 167440c952	take	clean port preserving Onicode handoff refs, ONICODE_PROJECT_FILE_NAME, and parseOniProjectFile
 4b9f73ffbe	skip	removed-only: apps/mobile-nitro/ absent
+5768558065	take	placed linkedEnvironmentsEnabled bullet under A few settings need care in managed-policy.md
