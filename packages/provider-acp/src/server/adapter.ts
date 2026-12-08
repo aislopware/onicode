@@ -3389,16 +3389,22 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             currentTurn.appContextOffered = undefined;
             currentTurn.appContextCommittedSequence.clear();
           }
-          yield* Ref.update(usageBaselines, (current) => {
-            if (!current.has(sessionId)) return current;
-            const updated = new Map(current);
-            updated.delete(sessionId);
-            return updated;
-          });
+          // Zero, not unset: the next report starts a new baseline instead of reading a saved one.
+          yield* Ref.update(usageBaselines, (current) => new Map(current).set(sessionId, 0));
           yield* dropDeliveryRecord(sessionId);
         });
         const noteContextUsage = Effect.fnUntraced(function* (sessionId: string, used: number) {
-          const previous = (yield* Ref.get(usageBaselines)).get(sessionId);
+          const currentTurn = yield* Ref.get(activeTurn);
+          // After an Onicode restart the usage saved with the thread is the baseline, or a
+          // compaction in the session's first turn here would go unseen.
+          const previous =
+            (yield* Ref.get(usageBaselines)).get(sessionId) ??
+            (yield* Ref.get(contextUsageBySessionId)).get(sessionId)?.usedTokens ??
+            (currentTurn?.nativeThreadId === sessionId
+              ? currentTurn.contextUsage?.usedTokens
+              : undefined) ??
+            (yield* Ref.get(providerThreadByNativeSessionId)).get(sessionId)?.contextUsage
+              ?.usedTokens;
           if (previous !== undefined && used < previous * ACP_COMPACTION_USAGE_DROP) {
             yield* markSessionCompacted(sessionId);
           }

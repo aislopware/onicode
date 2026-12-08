@@ -1,0 +1,408 @@
+diff --git a/react-native.js b/react-native.js
+index 0108dc22bb1..3a79f2169b6 100644
+--- a/react-native.js
++++ b/react-native.js
+@@ -1363,7 +1363,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
+     return;
+   }
+   if (contentSize > 0 && queuedInitialLayout) {
+-    const isContentLess = contentSize < scrollLength;
++    // Onicode patch: a top inset (e.g. a translucent header) shrinks the room content has to fit in.
++    const isContentLess = contentSize + getContentInsetTop(ctx) < scrollLength;
+     const isAtEnd = isContentLess || distanceFromEnd <= EDGE_POSITION_EPSILON;
+     const deferEndExit = !isAtEnd && state.measuringContainersInLayout && (maintainingScrollAtEnd === "pending-instant" || maintainingScrollAtEnd === "pending-animated") && !state.endFollowInterrupted && peek$(ctx, "isAtEnd");
+     if (!deferEndExit) set$(ctx, "isAtEnd", isAtEnd);
+@@ -1603,7 +1604,9 @@ function scheduleFullDrawDistancePrewarm(ctx) {
+     }
+     (_c = state.triggerCalculateItemsInView) == null ? void 0 : _c.call(state);
+   };
+-  state.scheduledWork.timeout(widen, FULL_DRAW_DISTANCE_PREWARM_DELAY, "fullDrawDistancePrewarm");
++  // Onicode patch: widen on the next frame, as 3.9.0 did. A scroll jump during a 100 ms wait mounts
++  // the rows above it later, unmeasured, and the list then keeps neither the end nor the row in view.
++  state.scheduledWork.frame(widen, "fullDrawDistancePrewarm");
+ }
+ 
+ // src/utils/setInitialRenderState.ts
+@@ -8553,7 +8556,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+       contentLength: getContentSize(ctx),
+       data: state.props.data,
+       dataKey: state.props.dataKey,
+-      distanceFromEnd: Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength),
++      // Onicode patch: computed on read; the scroll read forces a layout every getState() caller paid for.
++      get distanceFromEnd() {
++        return Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength);
++      },
+       elementAtIndex: (index) => {
+         var _a4;
+         return (_a4 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a4.current;
+diff --git a/react-native.mjs b/react-native.mjs
+index d7b200a38ea..e9088307c03 100644
+--- a/react-native.mjs
++++ b/react-native.mjs
+@@ -1342,7 +1342,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
+     return;
+   }
+   if (contentSize > 0 && queuedInitialLayout) {
+-    const isContentLess = contentSize < scrollLength;
++    // Onicode patch: a top inset (e.g. a translucent header) shrinks the room content has to fit in.
++    const isContentLess = contentSize + getContentInsetTop(ctx) < scrollLength;
+     const isAtEnd = isContentLess || distanceFromEnd <= EDGE_POSITION_EPSILON;
+     const deferEndExit = !isAtEnd && state.measuringContainersInLayout && (maintainingScrollAtEnd === "pending-instant" || maintainingScrollAtEnd === "pending-animated") && !state.endFollowInterrupted && peek$(ctx, "isAtEnd");
+     if (!deferEndExit) set$(ctx, "isAtEnd", isAtEnd);
+@@ -1582,7 +1583,9 @@ function scheduleFullDrawDistancePrewarm(ctx) {
+     }
+     (_c = state.triggerCalculateItemsInView) == null ? void 0 : _c.call(state);
+   };
+-  state.scheduledWork.timeout(widen, FULL_DRAW_DISTANCE_PREWARM_DELAY, "fullDrawDistancePrewarm");
++  // Onicode patch: widen on the next frame, as 3.9.0 did. A scroll jump during a 100 ms wait mounts
++  // the rows above it later, unmeasured, and the list then keeps neither the end nor the row in view.
++  state.scheduledWork.frame(widen, "fullDrawDistancePrewarm");
+ }
+ 
+ // src/utils/setInitialRenderState.ts
+@@ -8532,7 +8535,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+       contentLength: getContentSize(ctx),
+       data: state.props.data,
+       dataKey: state.props.dataKey,
+-      distanceFromEnd: Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength),
++      // Onicode patch: computed on read; the scroll read forces a layout every getState() caller paid for.
++      get distanceFromEnd() {
++        return Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength);
++      },
+       elementAtIndex: (index) => {
+         var _a4;
+         return (_a4 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a4.current;
+diff --git a/react-native.web.js b/react-native.web.js
+index 5638cb8a215..819c1f6fba7 100644
+--- a/react-native.web.js
++++ b/react-native.web.js
+@@ -1563,7 +1563,9 @@ function scheduleFullDrawDistancePrewarm(ctx) {
+     }
+     (_c = state.triggerCalculateItemsInView) == null ? void 0 : _c.call(state);
+   };
+-  state.scheduledWork.timeout(widen, FULL_DRAW_DISTANCE_PREWARM_DELAY, "fullDrawDistancePrewarm");
++  // Onicode patch: widen on the next frame, as 3.9.0 did. A scroll jump during a 100 ms wait mounts
++  // the rows above it later, unmeasured, and the list then keeps neither the end nor the row in view.
++  state.scheduledWork.frame(widen, "fullDrawDistancePrewarm");
+ }
+ 
+ // src/utils/setInitialRenderState.ts
+@@ -9282,7 +9284,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+       contentLength: getContentSize(ctx),
+       data: state.props.data,
+       dataKey: state.props.dataKey,
+-      distanceFromEnd: Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength),
++      // Onicode patch: computed on read; the scroll read forces a layout every getState() caller paid for.
++      get distanceFromEnd() {
++        return Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength);
++      },
+       elementAtIndex: (index) => {
+         var _a4;
+         return (_a4 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a4.current;
+diff --git a/react-native.web.mjs b/react-native.web.mjs
+index 51d8ce3a1b1..5e24b02bb4a 100644
+--- a/react-native.web.mjs
++++ b/react-native.web.mjs
+@@ -1542,7 +1542,9 @@ function scheduleFullDrawDistancePrewarm(ctx) {
+     }
+     (_c = state.triggerCalculateItemsInView) == null ? void 0 : _c.call(state);
+   };
+-  state.scheduledWork.timeout(widen, FULL_DRAW_DISTANCE_PREWARM_DELAY, "fullDrawDistancePrewarm");
++  // Onicode patch: widen on the next frame, as 3.9.0 did. A scroll jump during a 100 ms wait mounts
++  // the rows above it later, unmeasured, and the list then keeps neither the end nor the row in view.
++  state.scheduledWork.frame(widen, "fullDrawDistancePrewarm");
+ }
+ 
+ // src/utils/setInitialRenderState.ts
+@@ -9261,7 +9263,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+       contentLength: getContentSize(ctx),
+       data: state.props.data,
+       dataKey: state.props.dataKey,
+-      distanceFromEnd: Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength),
++      // Onicode patch: computed on read; the scroll read forces a layout every getState() caller paid for.
++      get distanceFromEnd() {
++        return Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength);
++      },
+       elementAtIndex: (index) => {
+         var _a4;
+         return (_a4 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a4.current;
+diff --git a/react.js b/react.js
+index 5638cb8a215..1ca52c5c9a2 100644
+--- a/react.js
++++ b/react.js
+@@ -1563,7 +1563,9 @@ function scheduleFullDrawDistancePrewarm(ctx) {
+     }
+     (_c = state.triggerCalculateItemsInView) == null ? void 0 : _c.call(state);
+   };
+-  state.scheduledWork.timeout(widen, FULL_DRAW_DISTANCE_PREWARM_DELAY, "fullDrawDistancePrewarm");
++  // Onicode patch: widen on the next frame, as 3.9.0 did. A scroll jump during a 100 ms wait mounts
++  // the rows above it later, unmeasured, and the list then keeps neither the end nor the row in view.
++  state.scheduledWork.frame(widen, "fullDrawDistancePrewarm");
+ }
+ 
+ // src/utils/setInitialRenderState.ts
+@@ -6525,7 +6527,8 @@ function useOnLayoutSync({
+   onLayoutProp,
+   onLayoutChange,
+   webLayoutResync,
+-  webExternalScroll = false
++  webExternalScroll = false,
++  measureNowRef
+ }, deps) {
+   const callbacks = useLatestRef({ onLayoutChange, onLayoutProp, webLayoutResync });
+   const onExternalLayout = React3.useCallback(
+@@ -6558,7 +6561,7 @@ function useOnLayoutSync({
+       emit(toLayout(rect), true);
+       prevRect = rect;
+     }
+-    return createResizeObserver(element, (entry) => {
++    const disconnectResizeObserver = createResizeObserver(element, (entry) => {
+       var _a5, _b2, _c;
+       const target = entry.target instanceof HTMLElement ? entry.target : void 0;
+       const borderBoxSize = Array.isArray(entry.borderBoxSize) ? entry.borderBoxSize[0] : entry.borderBoxSize;
+@@ -6576,7 +6579,30 @@ function useOnLayoutSync({
+         emit(toLayout(rectObserved), false);
+       }
+     });
+-  }, [callbacks, measureInLayoutEffect, webExternalScroll, ...deps || []]);
++    if (!measureNowRef) return disconnectResizeObserver;
++    // Onicode patch: measure on demand through the observer's own baseline, so a
++    // forced read and a later observer delivery never disagree about the size.
++    const measureNow = () => {
++      const rect = element.getBoundingClientRect();
++      if (rect.height === 0 && rect.width === 0) return;
++      const previousRect = prevRect != null ? prevRect : getContainerLayoutBaseline(element);
++      if (previousRect !== void 0 && rect.width === previousRect.width && rect.height === previousRect.height) return;
++      prevRect = rect;
++      emit(toLayout(rect), true);
++      // The browser only reports sizes that differ from its last delivery. Re-observe so a
++      // return to that size is still reported against the baseline this read just moved.
++      if (typeof ResizeObserver !== "undefined" && callbackMap.has(element)) {
++        const observer = getGlobalResizeObserver();
++        observer.unobserve(element);
++        observer.observe(element, { box: "border-box" });
++      }
++    };
++    measureNowRef.current = measureNow;
++    return () => {
++      if (measureNowRef.current === measureNow) measureNowRef.current = void 0;
++      disconnectResizeObserver();
++    };
++  }, [callbacks, measureInLayoutEffect, measureNowRef, webExternalScroll, ...deps || []]);
+   return webExternalScroll ? { onLayout: onExternalLayout } : {};
+ }
+ function toLayout(rect) {
+@@ -7964,10 +7990,10 @@ function useStableRenderComponent(renderComponent, mapProps) {
+     [mapPropsRef, renderComponentRef]
+   );
+ }
+-var LayoutView = ({ onLayoutChange, refView, children, ...rest }) => {
++var LayoutView = ({ onLayoutChange, refView, measureRef, children, ...rest }) => {
+   const localRef = React3.useRef(null);
+   const ref = refView != null ? refView : localRef;
+-  useOnLayoutSync({ onLayoutChange, ref });
++  useOnLayoutSync({ onLayoutChange, ref, measureNowRef: measureRef });
+   return /* @__PURE__ */ React3__namespace.createElement("div", { ...rest, ref }, children);
+ };
+ var subscribeScreenReader = () => () => {
+@@ -8044,6 +8070,16 @@ var ListComponent = typedMemo(function ListComponent2({
+   );
+   const ScrollComponent = renderScrollComponent ? CustomScrollComponent : ListComponentScrollView;
+   const SnapOrScroll = snapToIndices ? SnapWrapper : ScrollComponent;
++  // Onicode patch: header and footer sizes otherwise arrive from a resize observer
++  // after layout, so a scroll to the end right after a commit that changed them
++  // (a thread switch) computed its target from the previous sizes.
++  const measureHeaderRef = React3.useRef(void 0);
++  const measureFooterRef = React3.useRef(void 0);
++  ctx.state.measureHeaderAndFooter = () => {
++    var _a4, _b;
++    (_a4 = measureHeaderRef.current) == null ? void 0 : _a4.call(measureHeaderRef);
++    (_b = measureFooterRef.current) == null ? void 0 : _b.call(measureFooterRef);
++  };
+   const updateFooterSize = React3.useCallback(
+     (size, afterSizeUpdate) => {
+       var _a5;
+@@ -8098,7 +8134,7 @@ var ListComponent = typedMemo(function ListComponent2({
+     },
+     [horizontal, onLayoutFooter, updateFooterSize]
+   );
+-  const footer = ListFooterComponent && /* @__PURE__ */ React3__namespace.createElement(LayoutView, { onLayoutChange: onLayoutFooterInternal, style: ListFooterComponentStyle }, getComponent(ListFooterComponent));
++  const footer = ListFooterComponent && /* @__PURE__ */ React3__namespace.createElement(LayoutView, { measureRef: measureFooterRef, onLayoutChange: onLayoutFooterInternal, style: ListFooterComponentStyle }, getComponent(ListFooterComponent));
+   const renderRows = canRender && !ListEmptyComponent;
+   const extentFooter = void 0;
+   return /* @__PURE__ */ React3__namespace.createElement(
+@@ -8122,7 +8158,7 @@ var ListComponent = typedMemo(function ListComponent2({
+       style: autoOtherAxisStyle ? [autoOtherAxisStyle, style] : style
+     },
+     Platform.OS !== "web",
+-    ListHeaderComponent && /* @__PURE__ */ React3__namespace.createElement(LayoutView, { onLayoutChange: onLayoutHeader, style: ListHeaderComponentStyle }, getComponent(ListHeaderComponent)),
++    ListHeaderComponent && /* @__PURE__ */ React3__namespace.createElement(LayoutView, { measureRef: measureHeaderRef, onLayoutChange: onLayoutHeader, style: ListHeaderComponentStyle }, getComponent(ListHeaderComponent)),
+     ListEmptyComponent && getComponent(ListEmptyComponent),
+     shouldRenderAlignItemsAtEndSpacer && /* @__PURE__ */ React3__namespace.createElement(AlignItemsAtEndSpacer, { horizontal }),
+     (renderRows || extentFooter) && /* @__PURE__ */ React3__namespace.createElement(
+@@ -9167,7 +9203,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+         runScrollRequest(
+           pendingScroll.token,
+           state.pendingScrollResolve,
+-          () => state.props.data.length === 0 ? "unreachable" : scrollToEnd(ctx, pendingScroll.options),
++          () => {
++            var _a4;
++            if (state.props.data.length === 0) return "unreachable";
++            (_a4 = state.measureHeaderAndFooter) == null ? void 0 : _a4.call(state);
++            return scrollToEnd(ctx, pendingScroll.options);
++          },
+           () => isScrollToIndexReady(state.props.data.length - 1, true)
+         );
+       }
+@@ -9282,7 +9323,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+       contentLength: getContentSize(ctx),
+       data: state.props.data,
+       dataKey: state.props.dataKey,
+-      distanceFromEnd: Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength),
++      // Onicode patch: computed on read; the scroll read forces a layout every getState() caller paid for.
++      get distanceFromEnd() {
++        return Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength);
++      },
+       elementAtIndex: (index) => {
+         var _a4;
+         return (_a4 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a4.current;
+diff --git a/react.mjs b/react.mjs
+index 51d8ce3a1b1..a2145a92426 100644
+--- a/react.mjs
++++ b/react.mjs
+@@ -1542,7 +1542,9 @@ function scheduleFullDrawDistancePrewarm(ctx) {
+     }
+     (_c = state.triggerCalculateItemsInView) == null ? void 0 : _c.call(state);
+   };
+-  state.scheduledWork.timeout(widen, FULL_DRAW_DISTANCE_PREWARM_DELAY, "fullDrawDistancePrewarm");
++  // Onicode patch: widen on the next frame, as 3.9.0 did. A scroll jump during a 100 ms wait mounts
++  // the rows above it later, unmeasured, and the list then keeps neither the end nor the row in view.
++  state.scheduledWork.frame(widen, "fullDrawDistancePrewarm");
+ }
+ 
+ // src/utils/setInitialRenderState.ts
+@@ -6504,7 +6506,8 @@ function useOnLayoutSync({
+   onLayoutProp,
+   onLayoutChange,
+   webLayoutResync,
+-  webExternalScroll = false
++  webExternalScroll = false,
++  measureNowRef
+ }, deps) {
+   const callbacks = useLatestRef({ onLayoutChange, onLayoutProp, webLayoutResync });
+   const onExternalLayout = useCallback(
+@@ -6537,7 +6540,7 @@ function useOnLayoutSync({
+       emit(toLayout(rect), true);
+       prevRect = rect;
+     }
+-    return createResizeObserver(element, (entry) => {
++    const disconnectResizeObserver = createResizeObserver(element, (entry) => {
+       var _a5, _b2, _c;
+       const target = entry.target instanceof HTMLElement ? entry.target : void 0;
+       const borderBoxSize = Array.isArray(entry.borderBoxSize) ? entry.borderBoxSize[0] : entry.borderBoxSize;
+@@ -6555,7 +6558,30 @@ function useOnLayoutSync({
+         emit(toLayout(rectObserved), false);
+       }
+     });
+-  }, [callbacks, measureInLayoutEffect, webExternalScroll, ...deps || []]);
++    if (!measureNowRef) return disconnectResizeObserver;
++    // Onicode patch: measure on demand through the observer's own baseline, so a
++    // forced read and a later observer delivery never disagree about the size.
++    const measureNow = () => {
++      const rect = element.getBoundingClientRect();
++      if (rect.height === 0 && rect.width === 0) return;
++      const previousRect = prevRect != null ? prevRect : getContainerLayoutBaseline(element);
++      if (previousRect !== void 0 && rect.width === previousRect.width && rect.height === previousRect.height) return;
++      prevRect = rect;
++      emit(toLayout(rect), true);
++      // The browser only reports sizes that differ from its last delivery. Re-observe so a
++      // return to that size is still reported against the baseline this read just moved.
++      if (typeof ResizeObserver !== "undefined" && callbackMap.has(element)) {
++        const observer = getGlobalResizeObserver();
++        observer.unobserve(element);
++        observer.observe(element, { box: "border-box" });
++      }
++    };
++    measureNowRef.current = measureNow;
++    return () => {
++      if (measureNowRef.current === measureNow) measureNowRef.current = void 0;
++      disconnectResizeObserver();
++    };
++  }, [callbacks, measureInLayoutEffect, measureNowRef, webExternalScroll, ...deps || []]);
+   return webExternalScroll ? { onLayout: onExternalLayout } : {};
+ }
+ function toLayout(rect) {
+@@ -7943,10 +7969,10 @@ function useStableRenderComponent(renderComponent, mapProps) {
+     [mapPropsRef, renderComponentRef]
+   );
+ }
+-var LayoutView = ({ onLayoutChange, refView, children, ...rest }) => {
++var LayoutView = ({ onLayoutChange, refView, measureRef, children, ...rest }) => {
+   const localRef = useRef(null);
+   const ref = refView != null ? refView : localRef;
+-  useOnLayoutSync({ onLayoutChange, ref });
++  useOnLayoutSync({ onLayoutChange, ref, measureNowRef: measureRef });
+   return /* @__PURE__ */ React3.createElement("div", { ...rest, ref }, children);
+ };
+ var subscribeScreenReader = () => () => {
+@@ -8023,6 +8049,16 @@ var ListComponent = typedMemo(function ListComponent2({
+   );
+   const ScrollComponent = renderScrollComponent ? CustomScrollComponent : ListComponentScrollView;
+   const SnapOrScroll = snapToIndices ? SnapWrapper : ScrollComponent;
++  // Onicode patch: header and footer sizes otherwise arrive from a resize observer
++  // after layout, so a scroll to the end right after a commit that changed them
++  // (a thread switch) computed its target from the previous sizes.
++  const measureHeaderRef = useRef(void 0);
++  const measureFooterRef = useRef(void 0);
++  ctx.state.measureHeaderAndFooter = () => {
++    var _a4, _b;
++    (_a4 = measureHeaderRef.current) == null ? void 0 : _a4.call(measureHeaderRef);
++    (_b = measureFooterRef.current) == null ? void 0 : _b.call(measureFooterRef);
++  };
+   const updateFooterSize = useCallback(
+     (size, afterSizeUpdate) => {
+       var _a5;
+@@ -8077,7 +8113,7 @@ var ListComponent = typedMemo(function ListComponent2({
+     },
+     [horizontal, onLayoutFooter, updateFooterSize]
+   );
+-  const footer = ListFooterComponent && /* @__PURE__ */ React3.createElement(LayoutView, { onLayoutChange: onLayoutFooterInternal, style: ListFooterComponentStyle }, getComponent(ListFooterComponent));
++  const footer = ListFooterComponent && /* @__PURE__ */ React3.createElement(LayoutView, { measureRef: measureFooterRef, onLayoutChange: onLayoutFooterInternal, style: ListFooterComponentStyle }, getComponent(ListFooterComponent));
+   const renderRows = canRender && !ListEmptyComponent;
+   const extentFooter = void 0;
+   return /* @__PURE__ */ React3.createElement(
+@@ -8101,7 +8137,7 @@ var ListComponent = typedMemo(function ListComponent2({
+       style: autoOtherAxisStyle ? [autoOtherAxisStyle, style] : style
+     },
+     Platform.OS !== "web",
+-    ListHeaderComponent && /* @__PURE__ */ React3.createElement(LayoutView, { onLayoutChange: onLayoutHeader, style: ListHeaderComponentStyle }, getComponent(ListHeaderComponent)),
++    ListHeaderComponent && /* @__PURE__ */ React3.createElement(LayoutView, { measureRef: measureHeaderRef, onLayoutChange: onLayoutHeader, style: ListHeaderComponentStyle }, getComponent(ListHeaderComponent)),
+     ListEmptyComponent && getComponent(ListEmptyComponent),
+     shouldRenderAlignItemsAtEndSpacer && /* @__PURE__ */ React3.createElement(AlignItemsAtEndSpacer, { horizontal }),
+     (renderRows || extentFooter) && /* @__PURE__ */ React3.createElement(
+@@ -9146,7 +9182,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+         runScrollRequest(
+           pendingScroll.token,
+           state.pendingScrollResolve,
+-          () => state.props.data.length === 0 ? "unreachable" : scrollToEnd(ctx, pendingScroll.options),
++          () => {
++            var _a4;
++            if (state.props.data.length === 0) return "unreachable";
++            (_a4 = state.measureHeaderAndFooter) == null ? void 0 : _a4.call(state);
++            return scrollToEnd(ctx, pendingScroll.options);
++          },
+           () => isScrollToIndexReady(state.props.data.length - 1, true)
+         );
+       }
+@@ -9261,7 +9302,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+       contentLength: getContentSize(ctx),
+       data: state.props.data,
+       dataKey: state.props.dataKey,
+-      distanceFromEnd: Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength),
++      // Onicode patch: computed on read; the scroll read forces a layout every getState() caller paid for.
++      get distanceFromEnd() {
++        return Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength);
++      },
+       elementAtIndex: (index) => {
+         var _a4;
+         return (_a4 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a4.current;

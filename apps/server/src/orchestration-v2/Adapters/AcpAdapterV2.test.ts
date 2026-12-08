@@ -21,7 +21,25 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import { assert, beforeAll, describe, it } from "@effect/vitest";
-import { CheckpointId, EnvironmentId, ExecId, MessageId, type ModelSelection, ProviderDriverKind, ProviderInstanceId, ProviderSessionId, ProviderThreadId, RunId, ThreadId, type OrchestrationV2ProviderThread, type OrchestrationV2ProviderTurn, type OrchestrationV2TurnItem, type OrchestrationV2UserInputQuestion, type ProviderApprovalDecision, type ProviderUserInputAnswers } from "@onicode/contracts";
+import {
+  CheckpointId,
+  EnvironmentId,
+  ExecId,
+  MessageId,
+  type ModelSelection,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ProviderSessionId,
+  ProviderThreadId,
+  RunId,
+  ThreadId,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurn,
+  type OrchestrationV2TurnItem,
+  type OrchestrationV2UserInputQuestion,
+  type ProviderApprovalDecision,
+  type ProviderUserInputAnswers,
+} from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import {
   compactDynamicToolOutput,
@@ -57,13 +75,28 @@ import * as ProviderHost from "@onicode/provider-core/server/ProviderHost";
 import * as TestProviderHost from "@onicode/provider-testing/TestProviderHost";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import * as AcpSessionRuntime from "@onicode/provider-acp/server/AcpSessionRuntime";
-import { ACP_EMPTY_OPTION_VALUE, ACP_LITERAL_EMPTY_OPTION_VALUE } from "@onicode/provider-acp/server/sessionConfig";
+import {
+  ACP_EMPTY_OPTION_VALUE,
+  ACP_LITERAL_EMPTY_OPTION_VALUE,
+} from "@onicode/provider-acp/server/sessionConfig";
 import { MAX_AGENT_TERMINAL_OUTPUT_CHARS } from "@onicode/provider-acp/server/runtimeModel";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import { makeTurnInput } from "./AcpAdapterV2.testkit.ts";
 import type * as ProviderContinuationRequests from "@onicode/provider-core/server/ProviderContinuationRequests";
-import { AcpProviderCapabilitiesV2, acpDefaultPromptFailureClass, acpPerTurnPromptUsage, acpScopedNativeId, acpPostSettleWakeEvidence, acpToolCallDiffPatch, makeAcpAdapterV2, type AcpAdapterV2ExtensionContext, type AcpAdapterV2Flavor, type AcpAdapterV2RuntimeInput, type AcpAdapterV2SubagentUpdate } from "@onicode/provider-acp/server/adapter";
+import {
+  AcpProviderCapabilitiesV2,
+  acpDefaultPromptFailureClass,
+  acpPerTurnPromptUsage,
+  acpScopedNativeId,
+  acpPostSettleWakeEvidence,
+  acpToolCallDiffPatch,
+  makeAcpAdapterV2,
+  type AcpAdapterV2ExtensionContext,
+  type AcpAdapterV2Flavor,
+  type AcpAdapterV2RuntimeInput,
+  type AcpAdapterV2SubagentUpdate,
+} from "@onicode/provider-acp/server/adapter";
 
 import { appendUserInputAttachmentPaths } from "../../provider/userInputAttachments.ts";
 
@@ -201,7 +234,6 @@ describe("acpPerTurnPromptUsage", () => {
       },
     );
   });
-
 });
 
 describe("acpDefaultPromptFailureClass", () => {
@@ -242,7 +274,6 @@ describe("acpDefaultPromptFailureClass", () => {
 });
 
 describe("acpToolCallDiffPatch", () => {
-
   it("builds per-file patches from ACP hunks and recorded old/new text", () => {
     for (const operation of ["add", "delete"]) {
       const text = operation === "add" ? "@@ -0,0 +1 @@\n+content\n" : "@@ -1 +0,0 @@\n-content\n";
@@ -12944,6 +12975,20 @@ describe("AcpAdapterV2", () => {
         yield* runTurn(yield* restart(), "PROJ-43 updated"),
         everything("PROJ-43 updated"),
       );
+
+      // After an Onicode restart the usage saved with the thread is the baseline, so a compaction
+      // in the session's first turn there is seen too.
+      duringNextPrompt = usage(900_000);
+      assert.deepEqual(yield* runTurn(yield* restart(), "PROJ-43 updated"), nothing);
+      const stampedBefore = persisted.thread.nativeMetadata?.compactedAt ?? "";
+      const afterRestart = yield* restart();
+      duringNextPrompt = usage(50_000);
+      assert.deepEqual(yield* runTurn(afterRestart, "PROJ-43 updated"), nothing);
+      assert.isTrue((persisted.thread.nativeMetadata?.compactedAt ?? "") > stampedBefore);
+      assert.deepEqual(
+        yield* runTurn(afterRestart, "PROJ-43 updated"),
+        everything("PROJ-43 updated"),
+      );
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -14083,4 +14128,3 @@ describe("AcpAdapterV2", () => {
     );
   });
 });
-

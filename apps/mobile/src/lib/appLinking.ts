@@ -17,10 +17,25 @@ export function shouldHandleAppLink(url: string): boolean {
 }
 
 /**
- * A file path param spanning every remaining segment. React Navigation 7 has no `:param*`
- * wildcard; it reads that as a one-segment param named `path*`.
+ * Single-segment file path param; `fileLinkPath` encodes slashes in multi-segment file deep
+ * links before React Navigation parses them (7.25.1+ restricts `:param(regex)` to one segment).
  */
-export const FILE_PATH_LINK_PARAM = ":path(.+)";
+export const FILE_PATH_LINK_PARAM = ":path";
+
+const FILE_LINK_ROUTE = /^(\/?(?:threads\/[^/]+\/[^/]+|new\/draft)\/files\/)(.+)$/;
+
+/** Collapses slashes inside a file deep link (`.../files/a/b.ts`) into `%2F` for `:path`. */
+export function fileLinkPath(path: string): string {
+  const suffixIndex = path.search(/[?#]/);
+  const rawPathname = suffixIndex === -1 ? path : path.slice(0, suffixIndex);
+  const suffix = suffixIndex === -1 ? "" : path.slice(suffixIndex);
+  const match = FILE_LINK_ROUTE.exec(rawPathname.replace(/\/+/g, "/"));
+  if (!match) return path;
+  const [, prefix, rest] = match;
+  const trimmed = rest!.replace(/\/+$/, "");
+  if (!trimmed) return path;
+  return `${prefix}${trimmed.replaceAll("/", "%2F")}${suffix}`;
+}
 
 /** Keep the published draft URLs while using the root thread screen. */
 export function restoreDraftLinkState(

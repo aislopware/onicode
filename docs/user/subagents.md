@@ -11,6 +11,8 @@ An agent can split work across several agents at once, either through subagents 
 
 Type `@` and part of a model name, such as `@opus` or `@opus:opencode`, in your prompt to tell the agent which model to delegate to without changing the thread's own model.
 
+The agent sees each provider's plan usage from **Usage → Limits**. When you leave the model to it, it spreads delegated tasks toward providers with room left. A model whose limit is used up takes no new delegated task until the limit resets; if you named that model, the agent tells you instead of switching.
+
 ## Follow and manage subagents
 
 - **Inspect**: Click a subagent card in the conversation, or open **Agents** in the thread, to see its timeline.

@@ -56,7 +56,11 @@ import {
   DispatchModeLimit,
   type DispatchModeRefusal,
 } from "../orchestration-v2/DispatchModeLimit.ts";
-import { OrchestratorProjectionError, OrchestratorThreadAboveModeLimitError } from "../orchestration-v2/Orchestrator.ts";
+import {
+  OrchestratorDispatchError,
+  OrchestratorProjectionError,
+  OrchestratorThreadAboveModeLimitError,
+} from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ServerConfig from "../config.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
@@ -1333,7 +1337,6 @@ describe("OrchestratorMcpService", () => {
       assert.deepInclude(outcome.dispatched[0], { type: "thread.stop", stopDelegatedTasks: false });
     }),
   );
-
 });
 
 describe("OrchestratorMcpService provider resolution", () => {
@@ -2303,7 +2306,6 @@ describe("OrchestratorMcpService provider resolution", () => {
         ]);
       }),
     );
-
   });
 
   it.effect.each(["already advertised", "newly advertised", "still unavailable"] as const)(
@@ -2892,6 +2894,329 @@ describe("OrchestratorMcpService provider resolution", () => {
         ),
         Effect.scoped,
       ),
+  );
+
+  it.effect("rejects delegation to a provider without a registered adapter", () =>
+    Effect.gen(function* () {
+      const forkOnlyInstanceId = ProviderInstanceId.make("forkOnly");
+      const forkShadow = yield* buildUnavailableProviderSnapshot({
+        driverKind: "forkOnly",
+        instanceId: forkOnlyInstanceId,
+        reason: "Driver 'forkOnly' is not registered in this build.",
+        checkedAt: "2026-09-13T00:00:00.000Z",
+      });
+      const layerDependencies = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          hasReceipt: () => Effect.succeed(false),
+          getThreadRecords: () => Effect.succeed(parentProjection([])),
+        }),
+        ServerSettings.layerTest(),
+        providerRegistryLayer([
+          providerSnapshot({
+            instanceId: codexInstanceId,
+            driver: ProviderDriverKind.make("codex"),
+            model: "gpt-5.4",
+          }),
+          forkShadow,
+        ]),
+        adapterRegistryLayer([codexInstanceId]),
+        Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+      );
+
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const byInstance = yield* service
+          .delegateTask(scope, {
+            task: "Summarize the diff.",
+            target: { providerInstanceId: forkOnlyInstanceId },
+            mode: "async",
+            clientRequestId: "delegate-fork-1",
+          })
+          .pipe(Effect.flip);
+        assert.equal(byInstance.code, "provider_unavailable");
+        assert.isTrue(byInstance.message.includes("No V2 provider adapter is registered."));
+
+        const byDriver = yield* service
+          .delegateTask(scope, {
+            task: "Summarize the diff.",
+            target: { driverKind: ProviderDriverKind.make("forkOnly") },
+            mode: "async",
+            clientRequestId: "delegate-fork-2",
+          })
+          .pipe(Effect.flip);
+        assert.equal(byDriver.code, "provider_unavailable");
+        assert.isTrue(
+          byDriver.message.includes("No V2 provider adapter is registered for driver forkOnly."),
+        );
+      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
+    }),
+  );
+
+  it.effect("reports the dispatch cause instead of the generic wrapper when delegating fails", () =>
+    Effect.gen(function* () {
+      const layerDependencies = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          hasReceipt: () => Effect.succeed(false),
+          getThreadRecords: () => Effect.succeed(parentProjection([])),
+          dispatch: (command) =>
+            Effect.fail(
+              new OrchestratorDispatchError({
+                commandId: command.commandId,
+                commandType: command.type,
+                cause: new Error("refused by the orchestrator"),
+              }) as never,
+            ),
+        }),
+        ServerSettings.layerTest(),
+        providerRegistryLayer([
+          providerSnapshot({
+            instanceId: codexInstanceId,
+            driver: ProviderDriverKind.make("codex"),
+            model: "gpt-5.4",
+          }),
+        ]),
+        adapterRegistryLayer([codexInstanceId]),
+        Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+      );
+      const error = yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        return yield* service
+          .delegateTask(scope, {
+            task: "Summarize the diff.",
+            mode: "async",
+            clientRequestId: "delegate-dispatch-cause",
+          })
+          .pipe(Effect.flip);
+      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
+      assert.equal(error.code, "orchestration_error");
+      assert.equal(error.message, "Unable to create delegated task: refused by the orchestrator");
+    }),
+  );
+
+  it.effect.each([
+    { failingType: "thread.create", prefix: "Unable to create thread 1: " },
+    { failingType: "message.dispatch", prefix: "Unable to start thread 1: " },
+    {
+      failingType: "thread.created.record",
+      prefix: "Unable to record thread 1 in the parent timeline: ",
+    },
+  ] as const)(
+    "reports the dispatch cause instead of the generic wrapper when create_threads' $failingType dispatch fails",
+    ({ failingType, prefix }) =>
+      Effect.gen(function* () {
+        const childThreadId = ThreadId.make("thread:mcp-providers-create-child");
+        const childShell = {
+          thread: {
+            id: childThreadId,
+            title: "Child",
+            modelSelection: { instanceId: codexInstanceId, model: "gpt-5.4" },
+          },
+          runs: [],
+        } as unknown as OrchestrationV2ThreadProjection;
+        const layerDependencies = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            hasReceipt: () => Effect.succeed(false),
+            assertProviderInstanceEnabled: () => Effect.void,
+            getThreadRecords: (threadId) =>
+              Effect.succeed(threadId === parentThreadId ? parentProjection([]) : childShell),
+            dispatch: (command) =>
+              command.type === failingType
+                ? Effect.fail(
+                    new OrchestratorDispatchError({
+                      commandId: command.commandId,
+                      commandType: command.type,
+                      cause: new Error("refused by the orchestrator"),
+                    }) as never,
+                  )
+                : Effect.succeed({ storedEvents: [] } as never),
+          }),
+          ServerSettings.layerTest(),
+          providerRegistryLayer([
+            providerSnapshot({
+              instanceId: codexInstanceId,
+              driver: ProviderDriverKind.make("codex"),
+              model: "gpt-5.4",
+            }),
+          ]),
+          adapterRegistryLayer([codexInstanceId]),
+          Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        );
+        const error = yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          return yield* service
+            .createThreads(scope, {
+              threads: [{ prompt: "Summarize the diff." }],
+              clientRequestId: `create-threads-dispatch-cause-${failingType}`,
+            })
+            .pipe(Effect.flip);
+        }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
+        assert.equal(error.code, "orchestration_error");
+        assert.equal(error.message, `${prefix}refused by the orchestrator`);
+      }),
+  );
+
+  it.effect("model refusals tell the agent what to retry with", () =>
+    Effect.gen(function* () {
+      const codex = providerSnapshot({
+        instanceId: codexInstanceId,
+        driver: ProviderDriverKind.make("codex"),
+      });
+      const opusUsedUp: NonNullable<ServerProvider["usageLimits"]> = {
+        checkedAt: "1970-01-01T00:00:00.000Z",
+        windows: [
+          {
+            id: "opus-weekly",
+            kind: "weekly",
+            label: "Opus weekly",
+            modelIds: ["claude-opus-5-5"],
+            usedPercent: 100,
+            resetsAt: "2026-12-09T08:00:00.000Z",
+          },
+          { id: "primary", kind: "session", label: "5-hour", usedPercent: 37.6 },
+          {
+            id: "old-weekly",
+            kind: "weekly",
+            label: "Last week",
+            usedPercent: 100,
+            resetsAt: "1970-01-01T00:00:00.000Z",
+          },
+        ],
+      };
+      let usage = opusUsedUp;
+      let refreshUsage = (current: typeof usage) => current;
+      let usageRefreshes = 0;
+      const provider = (): ServerProvider => ({
+        ...codex,
+        models: [
+          { slug: "claude-opus-4-1", isLegacy: true },
+          ...Array.from({ length: 9 }, (_, index) => ({ slug: `claude-opus-5-${index + 1}` })),
+        ].map((model) => ({ ...model, name: model.slug, isCustom: false, capabilities: null })),
+        version: "2.1.302",
+        updateRequiredModels: [
+          { slug: "claude-fable-5-2", name: "Claude Fable 5.2", minVersion: "2.1.321" },
+        ],
+        supportedRuntimeModes: ["approval-required"],
+        usageLimits: usage,
+      });
+      const layerDependencies = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          hasReceipt: () => Effect.succeed(false),
+          getThreadRecords: () => Effect.succeed(parentProjection([])),
+        }),
+        ServerSettings.layerTest(),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.sync(() => [provider()]),
+          refreshInstance: () => Effect.sync(() => [provider()]),
+          refreshUsageLimits: () =>
+            Effect.sync(() => {
+              usageRefreshes += 1;
+              usage = refreshUsage(usage);
+            }),
+        }),
+        adapterRegistryLayer([codexInstanceId]),
+        Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+      );
+
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const refuse = (model: string, runtimeMode?: "full-access") =>
+          service
+            .delegateTask(scope, {
+              task: "Summarize the diff.",
+              target: { providerInstanceId: codexInstanceId, model },
+              mode: "async",
+              clientRequestId: `delegate-unadvertised-${model}`,
+              ...(runtimeMode === undefined ? {} : { runtimeMode }),
+            })
+            .pipe(Effect.flip);
+
+        const prefixed = yield* refuse("anthropic/claude-opus-5-3");
+        assert.equal(prefixed.code, "model_unavailable");
+        assert.equal(
+          prefixed.message,
+          "Model anthropic/claude-opus-5-3 is not advertised by provider codex. " +
+            "Did you mean claude-opus-5-3?",
+        );
+
+        const unmatched = yield* refuse("opus-5.5");
+        assert.equal(
+          unmatched.message,
+          "Model opus-5.5 is not advertised by provider codex. Advertised models: " +
+            "claude-opus-5-1, claude-opus-5-2, claude-opus-5-3, claude-opus-5-4, claude-opus-5-5, " +
+            "claude-opus-5-6, claude-opus-5-7, claude-opus-5-8 and 2 more; " +
+            "orchestrator_capabilities with search finds them.",
+        );
+
+        const updateRequired = yield* refuse("claude-fable-5-2");
+        assert.equal(updateRequired.code, "model_unavailable");
+        assert.include(updateRequired.message, "v2.1.302");
+        assert.include(updateRequired.message, "2.1.321");
+
+        const usedUp = yield* refuse("claude-opus-5-5");
+        assert.equal(usedUp.code, "model_unavailable");
+        assert.include(
+          usedUp.message,
+          "Opus weekly usage limit is used up until 2026-12-09T08:00:00.000Z",
+        );
+
+        const capabilities = yield* service.capabilities(scope);
+        assert.deepEqual(capabilities.providers[0]?.usage, [
+          {
+            label: "Opus weekly",
+            usedPercent: 100,
+            resetsAt: "2026-12-09T08:00:00.000Z",
+            models: ["claude-opus-5-5"],
+          },
+          { label: "5-hour", usedPercent: 38 },
+        ]);
+        assert.equal(usageRefreshes, 0);
+
+        // Old usage is re-read first; a refresh that cannot confirm it lets the task through.
+        yield* TestClock.adjust(Duration.minutes(6));
+        const unconfirmed = yield* refuse("claude-opus-5-5", "full-access");
+        assert.include(unconfirmed.message, "does not offer runtime mode full-access");
+        assert.equal(usageRefreshes, 1);
+
+        refreshUsage = (current) => ({ ...current, checkedAt: "1970-01-01T00:06:00.000Z" });
+        const confirmed = yield* refuse("claude-opus-5-5", "full-access");
+        assert.include(confirmed.message, "Opus weekly usage limit is used up");
+        assert.equal(usageRefreshes, 2);
+
+        yield* TestClock.adjust(Duration.minutes(6));
+        refreshUsage = () => ({
+          checkedAt: "1970-01-01T00:12:00.000Z",
+          windows: opusUsedUp.windows.map((window) => ({ ...window, usedPercent: 20 })),
+        });
+        const recovered = yield* service.capabilities(scope);
+        assert.equal(usageRefreshes, 3);
+        assert.deepEqual(recovered.providers[0]?.usage?.[0], {
+          label: "Opus weekly",
+          usedPercent: 20,
+          resetsAt: "2026-12-09T08:00:00.000Z",
+          models: ["claude-opus-5-5"],
+        });
+      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
+    }),
   );
 
   it.effect("driver-only delegation skips an instance the project turned off", () =>
@@ -4079,7 +4404,6 @@ describe("OrchestratorMcpService provider resolution", () => {
           assert.equal(yield* Ref.get(upserted), 1);
         }),
     );
-
   });
 
   describe("the base branch of an unbound scheduled task", () => {
@@ -4717,8 +5041,6 @@ describe("OrchestratorMcpService provider resolution", () => {
 
 describe("OrchestratorMcpService thread lookup", () => {
   const bareId = ThreadId.make("5d0b4a3e-8c1f-4a52-9d37-2f6c7e1b9a04");
-  const launched = liveThreadShell(ThreadId.make(`mcp:${bareId}`));
-  const deletedLaunched = { ...launched, deletedAt: DateTime.makeUnsafe("2026-10-05T00:00:00Z") };
   const client: McpInvocationScope = {
     environmentId: EnvironmentId.make("environment:thread-lookup"),
     requestNamespace: "client:thread-lookup",
@@ -4756,19 +5078,6 @@ describe("OrchestratorMcpService thread lookup", () => {
         ),
       ),
     );
-  const failuresFor = (shells: ReadonlyArray<OrchestrationV2ThreadShell>) =>
-    Effect.gen(function* () {
-      const sent = yield* Ref.make(0);
-      return yield* Effect.gen(function* () {
-        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
-        const read = yield* mcp.readThread(client, { threadId: bareId }).pipe(Effect.flip);
-        const send = yield* mcp
-          .sendToThread(client, { threadId: bareId, message: "hello" })
-          .pipe(Effect.flip);
-        const wait = yield* mcp.waitForThread(client, { threadId: bareId }).pipe(Effect.flip);
-        return { read, send, wait, sends: yield* Ref.get(sent) };
-      }).pipe(Effect.provide(service(shells, sent)));
-    });
 
   it.effect("a Stop with cancelQueued cancels only the messages its linked caller queued", () =>
     Effect.gen(function* () {
@@ -4866,7 +5175,6 @@ describe("OrchestratorMcpService thread lookup", () => {
       );
     }),
   );
-
 });
 
 describe("OrchestratorMcpService thread list", () => {
@@ -5058,7 +5366,6 @@ describe("OrchestratorMcpService thread list", () => {
       assert.deepStrictEqual(shellRequests, [[ThreadId.make("thread:a-snoozed")]]);
     }).pipe(Effect.provide(service)),
   );
-
 });
 
 describe("OrchestratorMcpService thread stop", () => {

@@ -103,7 +103,7 @@ export const agyEnvironment = (geminiDir: string, binDir: string): Record<string
   for (const [key, value] of Object.entries(process.env)) {
     if (value === undefined || /^(CLAUDE|ANTHROPIC|ONICODE_|GEMINI_|GOOGLE_)/.test(key)) continue;
     // agy keeps a sign-in per profile only when it believes it runs over SSH.
-    if (key === "SSH_CONNECTION" || key === "AGY_ACP_FORCE_FILE_STORAGE") continue;
+    if (key === "SSH_CONNECTION" || key === "AGY_CLI_FORCE_FILE_TOKEN_STORAGE") continue;
     env[key] = value;
   }
   return {

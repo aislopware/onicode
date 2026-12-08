@@ -15,7 +15,20 @@ import * as Stream from "effect/Stream";
 import * as AcpErrors from "effect-acp/errors";
 import { symlinksSupported } from "@onicode/shared/testing/symlinks";
 
-import { ANTIGRAVITY_AUTH_BROWSER_MARKER, ANTIGRAVITY_AUTH_STDOUT_PREFIX, ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE, type AntigravityAuthConfig, type AntigravityProfile, buildAntigravityAcpSpawnInput, isAntigravitySignInRequiredError, makeAntigravityStderrHandler, makeAntigravityStdoutTransform, antigravityLoginResponse, parseAntigravityAuthorizationUrl, prepareAntigravityProfile } from "./antigravityAuthSupport.ts";
+import {
+  ANTIGRAVITY_AUTH_BROWSER_MARKER,
+  ANTIGRAVITY_AUTH_STDOUT_PREFIX,
+  ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE,
+  type AntigravityAuthConfig,
+  type AntigravityProfile,
+  buildAntigravityAcpSpawnInput,
+  isAntigravitySignInRequiredError,
+  makeAntigravityStderrHandler,
+  makeAntigravityStdoutTransform,
+  antigravityLoginResponse,
+  parseAntigravityAuthorizationUrl,
+  prepareAntigravityProfile,
+} from "./antigravityAuthSupport.ts";
 
 const authorizationUrl =
   "https://accounts.google.com/o/oauth2/v2/auth?response_type=code" +
@@ -52,7 +65,7 @@ describe("Antigravity process environment", () => {
       AGY_ACP_ENABLE_OAUTH: "1",
       GEMINI_HOME: "/shared-gemini-home",
       gemini_home: "/alias-shared-home",
-      AGY_ACP_FORCE_FILE_STORAGE: "0",
+      AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
       agy_cli_disable_auto_update: "0",
       BROWSER: "open-real-browser",
       browser: "another-real-browser",
@@ -87,7 +100,6 @@ describe("Antigravity process environment", () => {
         CUSTOM_SETTING: "keep-this",
         SSH_CONNECTION: "127.0.0.1 0 127.0.0.1 0",
         GEMINI_HOME: profile.geminiHome,
-        AGY_ACP_FORCE_FILE_STORAGE: "1",
         AGY_CLI_DISABLE_AUTO_UPDATE: "true",
         BROWSER: profile.browserCommand,
         PYTHONUNBUFFERED: "1",
@@ -199,7 +211,6 @@ describe("Antigravity process environment", () => {
     expect(spawn.env?.TMP).toBe("C:\\Users\\user\\AppData\\Local\\Temp");
     expect(spawn.env?.ELECTRON_RUN_AS_NODE).toBe("1");
   });
-
 });
 
 describe("Antigravity authorization URL", () => {
@@ -297,7 +308,6 @@ describe("Antigravity sign-in errors", () => {
       ),
     ).toBe(true);
   });
-
 });
 
 describe("Antigravity stdout compatibility", () => {
@@ -339,11 +349,9 @@ describe("Antigravity stdout compatibility", () => {
       expect(encodeUnknownJson(result.failure)).not.toContain("test-opaque-state");
     }),
   );
-
 });
 
 describe("Antigravity stderr compatibility", () => {
-
   it.effect("rejects interactive sign-in during normal work", () =>
     Effect.gen(function* () {
       const handleStderr = makeAntigravityStderrHandler();
@@ -369,7 +377,6 @@ describe("Antigravity stderr compatibility", () => {
       expect(urls).toEqual([authorizationUrl]);
     }),
   );
-
 });
 
 it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {

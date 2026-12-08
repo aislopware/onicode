@@ -1,5 +1,7 @@
 # Onicode
 
+<!-- Keep this file under 24,000 bytes: Antigravity drops everything after that. -->
+
 Onicode is a minimal GUI for coding agents. A Node WebSocket server wraps provider CLIs and agents (Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Pi, Muse Code, fx) and serves desktop and mobile clients.
 
 It is an open source "bring-your-own-subscription" alternative to apps like Claude Desktop, Codex App, Cursor Glass and Conductor. Onicode is maintained by [aislopware](https://github.com/aislopware/onicode).

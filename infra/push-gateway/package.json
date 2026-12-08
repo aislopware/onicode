@@ -11,7 +11,7 @@
     "test": "vp test run --config ../../vite.config.ts --dir ."
   },
   "dependencies": {
-    "@noble/curves": "2.4.0",
+    "@noble/curves": "2.5.0",
     "@onicode/contracts": "workspace:*",
     "@peculiar/asn1-android": "3.1.0",
     "@peculiar/asn1-schema": "3.1.0",
@@ -21,11 +21,11 @@
     "reflect-metadata": "0.2.2"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "2.0.0-rc.9",
-    "@cloudflare/workers-types": "5.20261202.1",
+    "@cloudflare/vite-plugin": "2.0.0-rc.10",
+    "@cloudflare/workers-types": "5.20261207.1",
     "@effect/vitest": "catalog:",
     "@types/node": "catalog:",
-    "cf": "1.0.0-rc.7",
+    "cf": "1.0.0-rc.9",
     "vite": "catalog:",
     "vite-plus": "catalog:"
   }

@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { NavigationState } from "@react-navigation/native";
 import {
   FILE_PATH_LINK_PARAM,
+  fileLinkPath,
   findLinkedRoute,
   findStackRoute,
   restoreDraftLinkState,
@@ -46,26 +47,47 @@ describe("file deep links", () => {
   const screens = {
     ThreadFiles: "threads/:environmentId/:threadId/files",
     ThreadFile: `threads/:environmentId/:threadId/files/${FILE_PATH_LINK_PARAM}`,
+    NewTaskFiles: "new/draft/files",
+    NewTaskFile: `new/draft/files/${FILE_PATH_LINK_PARAM}`,
     NotFound: "*",
   };
 
   it.each(["package.json", "packages/expo-development-client.ts", "a%20b/c.ts"])(
     "opens the file %s",
     (path) => {
-      expect(getStateFromPath(`threads/env-1/thread-1/files/${path}`, { screens })?.routes).toEqual(
-        [
-          expect.objectContaining({
-            name: "ThreadFile",
-            params: {
-              environmentId: "env-1",
-              threadId: "thread-1",
-              path: decodeURIComponent(path),
-            },
-          }),
-        ],
-      );
+      expect(
+        getStateFromPath(fileLinkPath(`threads/env-1/thread-1/files/${path}`), { screens })?.routes,
+      ).toEqual([
+        expect.objectContaining({
+          name: "ThreadFile",
+          params: {
+            environmentId: "env-1",
+            threadId: "thread-1",
+            path: decodeURIComponent(path),
+          },
+        }),
+      ]);
     },
   );
+
+  it("opens nested draft file links and preserves query params and bare files routes", () => {
+    expect(
+      getStateFromPath(fileLinkPath("/new/draft/files/src/index.ts?line=12"), { screens })?.routes,
+    ).toEqual([
+      expect.objectContaining({
+        name: "NewTaskFile",
+        params: { path: "src/index.ts", line: "12" },
+      }),
+    ]);
+    expect(
+      getStateFromPath(fileLinkPath("threads/env-1/thread-1/files/"), { screens })?.routes,
+    ).toEqual([
+      expect.objectContaining({
+        name: "ThreadFiles",
+        params: { environmentId: "env-1", threadId: "thread-1" },
+      }),
+    ]);
+  });
 });
 
 describe("draft deep links", () => {
@@ -174,5 +196,4 @@ describe("findStackRoute", () => {
       focused: true,
     });
   });
-
 });
