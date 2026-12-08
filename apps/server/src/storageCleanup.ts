@@ -1565,10 +1565,18 @@ const make = Effect.gen(function* () {
             () => Effect.succeed(false),
           ),
         );
+        // Threads bound to another checkout in this task folder share it, since removal takes the whole folder.
+        const threadsElsewhereInFolder = (keys: ReadonlyArray<string>) =>
+          taskFolder === null
+            ? Effect.succeed(0)
+            : Effect.filter(keys, (key) =>
+                key === worktreeKey ? Effect.succeed(false) : occupies(guardedPaths, key),
+              ).pipe(Effect.map((nested) => nested.length));
         if (!exists) return;
         if (deleted && !settings.worktreeOnDelete) return keep("no rules apply");
-        if (members.length > 1 && worktreeOwner(members) === undefined)
-          return keep(`shared by ${members.length} threads`);
+        const elsewhere = yield* threadsElsewhereInFolder(liveKeys);
+        if (elsewhere > 0 || (members.length > 1 && worktreeOwner(members) === undefined))
+          return keep(`shared by ${members.length + elsewhere} threads`);
         if (project === undefined) return keep("project is unavailable");
         if (!group.every((member) => storageCleanupThreadIdle(member, now, serverSettings)))
           return keep(waitForStop("thread is running or has pending work"));
@@ -1643,16 +1651,8 @@ const make = Effect.gen(function* () {
             canonical(binding.worktreePath),
           );
           const latest = bindings.filter((_binding, index) => bindingKeys[index] === worktreeKey);
-          // The checks below cover the threads on this checkout; removal takes every checkout.
-          // Another thread's checkout is not this one's to remove, even when that thread is
-          // past its own retention: removal would leave it bound to nothing.
-          if (
-            taskFolder !== null &&
-            bindingKeys.some(
-              (key) => key !== worktreeKey && (key === guardedKey || inside(guardedKey, key)),
-            )
-          )
-            return "another thread works in this task folder";
+          const latestElsewhere = yield* threadsElsewhereInFolder(bindingKeys);
+          if (latestElsewhere > 0) return `shared by ${members.length + latestElsewhere} threads`;
           if (yield* hasTerminal(guardedPaths)) return waitForStop("open terminal");
           if (latest.some((binding) => pendingSettleScripts.has(binding.threadId)))
             return waitForStop("settle script is queued");
