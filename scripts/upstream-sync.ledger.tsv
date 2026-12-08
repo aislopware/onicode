@@ -7695,3 +7695,4 @@ a80df809d5	take	fix(shared): keep footnotes after multiline inline double-dollar
 e0a522c34b	take	take-adapted: EPUB @import supports() with OfficeArchive and TestArchive (zero JSZip)
 81e6d6efd6	take	take-adapted: quoted heading/fence before link definitions adapted to scanMarkdown index and held rewind
 2d9f43eb09	take	take-adapted: Find in rendered Markdown file chips preserving useMoreCharactersLabel and @onicode/shared imports
+4454877ecb	take	test(web): find matches phrases with collapsed spaces (#50965)
