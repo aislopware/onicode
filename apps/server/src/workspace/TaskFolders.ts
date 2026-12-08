@@ -568,6 +568,9 @@ const make = Effect.gen(function* () {
       }),
     );
 
+  const real = (target: string) =>
+    fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => target));
+
   /** Where a folder's `.git` file points, or null when `.git` is a directory or absent. */
   const gitDirPointer = Effect.fnUntraced(function* (folder: string) {
     const pointer = yield* fileSystem
@@ -580,8 +583,7 @@ const make = Effect.gen(function* () {
     if (gitDir === "") return null;
     if (path.isAbsolute(gitDir)) return path.resolve(gitDir);
     // Git follows links before `..`: lexically, a folder reached through a link resolves elsewhere.
-    const real = yield* fileSystem.realPath(folder).pipe(Effect.orElseSucceed(() => folder));
-    return path.resolve(real, gitDir);
+    return path.resolve(yield* real(folder), gitDir);
   });
   // A repository that is itself a linked worktree registers worktrees under the Git dir it shares.
   const commonGitDir = Effect.fnUntraced(function* (repositoryPath: string) {
@@ -597,8 +599,6 @@ const make = Effect.gen(function* () {
   // rename: a worktree linked to the repository, on the thread's branch. Null when it is.
   /** The checkout's own Git directory when it is a worktree linked to its repository. */
   const linkedGitDir = Effect.fnUntraced(function* (checkout: TaskFolderCheckout) {
-    const real = (target: string) =>
-      fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => target));
     const resolved = yield* gitDirPointer(checkout.worktreePath);
     if (resolved === null) return null;
     const realResolved = yield* real(resolved);
