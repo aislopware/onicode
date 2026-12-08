@@ -7382,3 +7382,4 @@ aa05ccdcb0	take	fix(web): treat canonically equivalent custom theme names as the
 d384a3040f	take	fix(server): sample favicon, path, Cursor skill and environment RPC spans in the local trace (#50339)
 4a44bcd541	skip	Onicode has no self-hosted web app surface; desktop-only browserTargetResolver.ts has no isElectron/resolveReachableExternalServerUrl and already returns parsed.toString() for local/WSL loopback
 d94f0c4771	take	perf(server): idle server no longer loads KaTeX (#50105) (applied patch and refreshed pnpm-lock.yaml via vp i)
+d8fc104e1c	skip	EpubMediaDialog.tsx and EPUB media controls in EpubViewer.tsx are absent on Onicode
