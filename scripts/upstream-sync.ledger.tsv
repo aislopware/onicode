@@ -7759,3 +7759,4 @@ b8af1c4e0b	take	fix(shared): read aloud highlights the word before a spaced ? or
 63071628ce	take	take-adapted: remap cloud/pinnedRuntime.{ts,test.ts} to service/pinnedRuntime.{ts,test.ts} with service.pinned_runtime.point_service_path_at_runtime span and ./service/pinnedRuntime.ts import in server.ts
 30501282d6	take	take-adapted: integrate relocateDiffReviewComment with Onicode's expanded-row fallback and update second-draft expected excerpt to +inserted in AnnotatableCodeView.browser.test.tsx
 dde7b49df1	take	fix(antigravity): live sessions learn per-model thinking levels for non-default models (#51384)
+127e9c1970	take	fix(web): entering an address from a desktop tab shows the new page (#51333)
