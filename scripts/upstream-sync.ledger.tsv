@@ -7420,3 +7420,4 @@ db631860f6	take	fix(web): project filters find accents written as a separate mar
 53f0eb7e8f	take	fix(mobile): align model picker rows and keep selected Android card surface (#50416)
 9d7e2cc480	take	fix(web): preview annotations with very long style values no longer fail to send (#50400)
 cf19d1b03a	take	fix(shared): keep a trailing formatted file chip when stashed or recalled (#50436)
+994156bfc4	take	fix(web): closing a popup preview tab returns to its opener (#50431)
