@@ -7672,3 +7672,4 @@ ec4afc4a9d	take	fix(server): changing project folders keeps a pending Claude bac
 05d9838e9d	take	fix(server): wait for profile MCP in the active Antigravity process (rebranded acp-server-oni-*.log; preserved AntigravityPluginMcp/addDirs/bridgeReadiness; kept Onicode providers-antigravity.md runtime update & unified MCP docs)
 086067bca9	skip	Relay-only (infra/relay/src/db.ts removed in Onicode)
 93fa60dfc9	take	fix(server): completed subagent previews keep the text after a long link (#50828)
+4f43dcd202	take	fix(server): slow peer name lookups no longer stall calls to GitHub and healthy peers (rebranded onicode/peer/PeerNameLookup/Resolver & /.well-known/onicode/environment; preserved Onicode PeerLinks.test.ts revocation tests alongside new DNS isolation tests)
