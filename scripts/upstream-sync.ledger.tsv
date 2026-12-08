@@ -7652,3 +7652,4 @@ fa7d6eef7c	take	fix(web): Space scrolls Word and slides previews (#50672)
 32cc2a8b3b	take	kept startedAt for usageIsStale and fixed capabilityUsage to call enabledForCaller(provider)
 44363d1c01	take	fix(server): cleanup finishes a deleted worktree once its reverted edits are gone (#50789)
 fd42bd080f	take	kept scheduledSessionProviderThreadIds alongside attempts in contextWindow
+504890ecf6	take	fix(server): workflow load errors point at the workflow file's line, not a helper whose name ends the same (#50742)
