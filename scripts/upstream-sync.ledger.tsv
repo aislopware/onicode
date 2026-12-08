@@ -7289,3 +7289,4 @@ df9b1ab6c8	take	kept panel-tab-label and background param on openBrowser; regene
 fa3fbdb009	take	omitted mobile-nitro MainActivity.kt; remapped OniNativeControlsModule.kt (DPoP omitted), OniNativeControls JS lookup, dev.aislopware.onicode.* extra keys, omitted cloudConfigured/hasCloudPublicConfig, kept stopWatchingReturn, and added react-native/appState mocks in notificationNavigation.test.ts
 0c4fc54488	take	updated 5 Onicode Labs items to environment-defaults (omitted absent guest-links and mcp-gateway-beta) and adapted SettingsSearchAvailability test
 21410f0e4a	skip	apps/mobile-nitro/ only; classic NewTaskRouteScreen.tsx already checks isScratchProject
+e26ff10a3d	take	remapped escapeProse bypassDrive logic into shared packages/shared/src/pastedMarkdownLinks.ts (escapeMarkdownProse) preserving label/escapeDrivePath and pairsAsMath
