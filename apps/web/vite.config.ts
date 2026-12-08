@@ -1,3 +1,5 @@
+// @effect-diagnostics nodeBuiltinImport:off - Vite config reads src/icons/index.ts synchronously.
+import * as NodeFS from "node:fs";
 import { vite as gtCompiler } from "@generaltranslation/compiler";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
@@ -107,6 +109,14 @@ const lazyPreviewDependencies = [
   "tiff",
 ];
 
+// CI caches apps/web/node_modules/.vite across PRs. Keeping icon subpaths in optimizeDeps.include
+// ties Vite's prebundle hash to src/icons/index.ts so new icons never reload mid-browser-test.
+const iconSubpathDependencies = Array.from(
+  NodeFS.readFileSync(new URL("./src/icons/index.ts", import.meta.url), "utf8").matchAll(
+    /from\s+"(@hugeicons\/core-free-icons\/[^"]+)"/g,
+  ),
+).flatMap((match) => (match[1] ? [match[1]] : []));
+
 const browserTestProject = {
   extends: true,
   optimizeDeps: {
@@ -116,6 +126,7 @@ const browserTestProject = {
       "@effect/vitest",
       "@pierre/diffs/ssr",
       "effect/testing",
+      ...iconSubpathDependencies,
       ...lazyPreviewDependencies,
     ],
   },
@@ -337,6 +348,7 @@ export default defineConfig(() => {
         "effect/Array",
         "effect/Order",
         "react-dom/client",
+        ...iconSubpathDependencies,
         ...lazyPreviewDependencies,
       ],
     },

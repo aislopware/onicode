@@ -218,6 +218,7 @@ const SITES: Readonly<Record<string, ReadonlyArray<readonly [string, SiteCode]>>
     ['code: "invalid_request",', "invalid_request"],
     ["Every message needs a createdAt that is a date.", "invalid_request"],
     ["The project was not found.", "not_found"],
+    ["Subagent branches require a Git bundle.", "invalid_request"],
     ["A bundle lands in a new worktree; omit worktreePat", "invalid_request"],
     ['? "invalid_request"', "invalid_request"],
     [': "orchestration_error",', "orchestration_error"],
@@ -260,6 +261,8 @@ const SITES: Readonly<Record<string, ReadonlyArray<readonly [string, SiteCode]>>
     ["A queued message cannot be edited into a provider ", "invalid_request"],
     ["snooze requires snoozedUntil.", "invalid_request"],
     ["The agent wrote the value, so it is told what in", "invalid_request"],
+    ["group requires `group` with an id and name.", "invalid_request"],
+    ['Thread is already in the group "${current.name}" (', "invalid_request"],
   ],
   "toolkits/workflow/handlers.ts": [
     ['new OrchestratorMcpFailure({ code: "invalid_request", message });', "invalid_request"],

@@ -41,7 +41,7 @@ test(
 
     const chat = screen.getByRole("region", "Conversation");
     await expect(chat.getByText("Created the requested probe file.")).toBeVisible();
-    const changes = screen.getByRole("button", /^Changes vs main \+3 −0$/);
+    const changes = screen.getByRole("button", /^Changes vs main 3 additions, 0 deletions$/);
     await expect(changes).toBeVisible();
     expect(await git("status", "--porcelain")).toBe("");
 
