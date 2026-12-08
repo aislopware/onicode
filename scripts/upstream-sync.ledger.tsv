@@ -7632,3 +7632,4 @@ ed985c5854	take	kept useProjectIconFallbacksByKey with hoisted hasSearchQuery
 fe9a070fa9	take	adapted desktop scenario for macOS Meta+a/Meta+Shift+C and reversible WS ACK hook in try/finally
 d7ee6db4c8	take	fix(web): holding Cmd no longer shifts a hovered grouped thread row (#51198)
 40488796ca	skip	T3 Connect CloudLink/ConnectReachability/http removed on Onicode
+d817c7a49a	skip	apps/mobile-nitro/ only; classic RN thread-undo-notice.ts already clears/resets timer cleanly
