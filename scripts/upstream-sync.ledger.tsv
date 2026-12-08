@@ -7179,3 +7179,4 @@ d7cdf038b0	take	adapted: resolved merge conflicts keeping Onicode attemptSynchro
 21149166c6	take	fix(server): listing projects no longer starts every folder scan at once (#49867)
 fc22f5ffed	take	adapted: added onMouseUp stopPropagation while preserving Onicode Base UI Tooltip in ProjectPinButton
 f2da69d4fd	take	adapted: omitted 5 absent mobile-nitro files and removed copy-thread-link; remapped client-runtime/work-log/threadFeed.{ts,test.ts} onto mobile/lib/threadActivity.{ts,test.ts}; preserved #968 CodeExecStopAction/MemorySavedAction/runCode*, EnrichedMarkdownText composer context copy, keepSubagentModelCopy, and subagent background/model fields
+4fcbd5596a	take	adapted: preserved Onicode editorUpdates/editorsUpdated alongside discoveryDeltas/discoveryUpdated across contracts, ws, session, serverConfigProjection, web, and mobile; omitted isGuestPage and RelayConnectionTarget; preserved layerDiagnostics and ~/icons
