@@ -9017,7 +9017,6 @@
   "89e943b7b71b1bef": "Cette connexion n’a pas accès aux diagnostics et à l’utilisation.",
   "9f57a1daf0a75a15": "Historique de sessions et connexion",
   "a8c1a1e41c6653b5": "Base de données d’utilisation et clé Go",
-  "a3bf51268bc1a6eb": "Historique de conversations",
   "38d3b175ee996092": "Utilisation du compte depuis Cursor",
   "991b6ef93df44316": "Historique de sessions",
   "ffe2543835965fb9": [
@@ -37402,7 +37401,6 @@
   "d0eb90f0a42166b7": "Ne pas autoriser",
   "c23c1f8ee3808edb": "Autoriser",
   "693a46777fff9c2c": "Lit sa base de données d’utilisation, ainsi que sa clé Go pour demander à OpenCode vos limites Go.",
-  "53e3445f40979e50": "Lit son historique de conversations.",
   "8ebc08625fb2be77": "Demande à Grok Build l’utilisation de votre compte, avec la clé d’API fournie à Onicode.",
   "dd05e52097323d6a": "Lit son historique de sessions.",
   "7c9ec5cf59c9dbda": "En avance : consommation plus rapide que l’écoulement de la fenêtre",
@@ -38798,5 +38796,6 @@
   "8a7fde7c3ead39fc": "Guide de revue prêt",
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
-  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue"
+  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
+  "642b2fc0473884a4": "Lit son historique de conversations, ainsi que sa connexion pour demander à Google vos limites."
 }

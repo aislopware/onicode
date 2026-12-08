@@ -13831,7 +13831,6 @@
   "89e943b7b71b1bef": "To połączenie nie ma dostępu do diagnostyki i statystyk użycia.",
   "9f57a1daf0a75a15": "Historia sesji i dane logowania",
   "a8c1a1e41c6653b5": "Baza danych użycia i klucz Go",
-  "a3bf51268bc1a6eb": "Historia konwersacji",
   "38d3b175ee996092": "Użycie konta z Cursor",
   "991b6ef93df44316": "Historia sesji",
   "ffe2543835965fb9": [
@@ -45850,7 +45849,6 @@
   "d0eb90f0a42166b7": "Nie zezwalaj",
   "c23c1f8ee3808edb": "Zezwól",
   "693a46777fff9c2c": "Odczytuje bazę danych użycia oraz klucz Go, aby zapytać OpenCode o Twoje limity Go.",
-  "53e3445f40979e50": "Odczytuje historię konwersacji.",
   "8ebc08625fb2be77": "Pyta Grok Build o użycie Twojego konta przy użyciu klucza API podanego w Onicode.",
   "dd05e52097323d6a": "Odczytuje historię sesji.",
   "7c9ec5cf59c9dbda": "Przed tempem: zużywanie szybciej niż mija okno",
@@ -47394,5 +47392,6 @@
   "8a7fde7c3ead39fc": "Przewodnik przeglądu gotowy",
   "6d7f7e9d1c304fbf": "Przewodnik przeglądu nie powiódł się",
   "3c0251c48f1b09b1": "Otwórz przewodnik",
-  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu"
+  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu",
+  "642b2fc0473884a4": "Odczytuje historię konwersacji oraz dane logowania, aby zapytać Google o Twoje limity."
 }

@@ -7206,3 +7206,4 @@ dd0f472a53	take	Omitted 4 mobile-nitro files, stripped feedback_request from pac
 2325ccf6ae	take	Kept Onicode preferSessionResume, credentialRotation, shouldRestartRuntimeBeforeTurn, and ONICODE_ACP_* env vars while taking activeSessionId reset on configureSession error and tests
 3e9e9803a0	skip	mobile-nitro only (apps/mobile-nitro absent on Onicode)
 4515d96078	take	Kept Onicode perKeyOverrides test alongside upstream tests
+a279138b98	take	Kept Onicode AntigravityProvider throttle check, Onicode provider tests, #968 Antigravity/usage docs, and merged 11 mobile + 11 web locales

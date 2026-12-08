@@ -175,9 +175,9 @@ Onicode does not support Antigravity goal status, pause, resume, or clear comman
 
 ## Check access and troubleshoot
 
-With a Google sign-in and Antigravity 1.5.22 or newer, **Usage → Limits** shows your Gemini and
-Claude/GPT allowances via `agy usage`. **Usage** shows tokens and cost from Antigravity's local
-history.
+With a Google sign-in, Antigravity 1.5.22 or newer, and [usage access](./usage.md) allowed,
+**Usage → Limits** shows your Gemini and Claude/GPT allowances via `agy usage` from the instance's
+sign-in. **Usage** shows tokens and cost from Antigravity's local history.
 
 A server restart keeps your Google sign-in. The provider shows the saved account
 until a session, a refresh, or a sign-out reports something new.
