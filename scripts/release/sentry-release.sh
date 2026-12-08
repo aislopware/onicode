@@ -32,9 +32,9 @@ export SENTRY_VCS_REMOTE="${GITHUB_REPOSITORY:-aislopware/onicode}"
 # Bounded, so a hung request warns instead of holding the release. macOS has no `timeout`.
 cli() {
   if command -v timeout > /dev/null; then
-    timeout 120 npx --yes @sentry/cli@3.8.2 "$@"
+    timeout 120 npx --yes @sentry/cli@3.8.4 "$@"
   else
-    npx --yes @sentry/cli@3.8.2 "$@"
+    npx --yes @sentry/cli@3.8.4 "$@"
   fi
 }
 if cli releases new --project "$project" "$release" \

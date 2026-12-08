@@ -311,7 +311,7 @@ jobs:
               better-update update sourcemap "$id" --output "$maps/$id.map" > /dev/null \
                 || echo "::warning::Update $id has no stored source map."
             done
-            npx --yes @sentry/cli@3.8.2 sourcemaps upload --project onicode-mobile "$maps" \
+            npx --yes @sentry/cli@3.8.4 sourcemaps upload --project onicode-mobile "$maps" \
               || echo "::warning::Uploading the OTA source maps to Sentry failed."
           fi
 

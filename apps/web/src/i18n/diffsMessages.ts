@@ -7,6 +7,8 @@ import { getActiveLocale, m } from "./messages";
 export const DIFFS_MESSAGES = {
   unmodifiedLines: msg("{count, plural, one {# unmodified line} other {# unmodified lines}}"),
   unknownUnmodifiedLines: msg("More unchanged context may be available"),
+  loadingUnchangedLines: msg("Loading lines…"),
+  failedToLoadUnchangedLines: msg("Failed to load lines"),
   expandAll: msg("Expand all"),
   expandLine: msg("Show full line"),
   noNewlineAtEndOfFile: msg("No newline at end of file"),
