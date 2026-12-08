@@ -3669,6 +3669,43 @@ describe("OrchestratorMcpService provider resolution", () => {
         instanceId: codexInstanceId,
         driver: ProviderDriverKind.make("codex"),
       });
+      const opusUsedUp: NonNullable<ServerProvider["usageLimits"]> = {
+        checkedAt: "1970-01-01T00:00:00.000Z",
+        windows: [
+          {
+            id: "opus-weekly",
+            kind: "weekly",
+            label: "Opus weekly",
+            modelIds: ["claude-opus-5-5"],
+            usedPercent: 100,
+            resetsAt: "2026-12-09T08:00:00.000Z",
+          },
+          { id: "primary", kind: "session", label: "5-hour", usedPercent: 37.6 },
+          {
+            id: "old-weekly",
+            kind: "weekly",
+            label: "Last week",
+            usedPercent: 100,
+            resetsAt: "1970-01-01T00:00:00.000Z",
+          },
+        ],
+      };
+      let usage = opusUsedUp;
+      let refreshUsage = (current: typeof usage) => current;
+      let usageRefreshes = 0;
+      const provider = (): ServerProvider => ({
+        ...codex,
+        models: [
+          { slug: "claude-opus-4-1", isLegacy: true },
+          ...Array.from({ length: 9 }, (_, index) => ({ slug: `claude-opus-5-${index + 1}` })),
+        ].map((model) => ({ ...model, name: model.slug, isCustom: false, capabilities: null })),
+        version: "2.1.302",
+        updateRequiredModels: [
+          { slug: "claude-fable-5-2", name: "Claude Fable 5.2", minVersion: "2.1.321" },
+        ],
+        supportedRuntimeModes: ["approval-required"],
+        usageLimits: usage,
+      });
       const layerDependencies = Layer.mergeAll(
         NodeServices.layer,
         NodeCrypto.layer,
@@ -3677,40 +3714,15 @@ describe("OrchestratorMcpService provider resolution", () => {
           getThreadRecords: () => Effect.succeed(parentProjection([])),
         }),
         ServerSettings.layerTest(),
-        providerRegistryLayer([
-          {
-            ...codex,
-            models: [
-              { slug: "claude-opus-4-1", isLegacy: true },
-              ...Array.from({ length: 9 }, (_, index) => ({ slug: `claude-opus-5-${index + 1}` })),
-            ].map((model) => ({ ...model, name: model.slug, isCustom: false, capabilities: null })),
-            version: "2.1.302",
-            updateRequiredModels: [
-              { slug: "claude-fable-5-2", name: "Claude Fable 5.2", minVersion: "2.1.321" },
-            ],
-            usageLimits: {
-              checkedAt: "1970-01-01T00:00:00.000Z",
-              windows: [
-                {
-                  id: "opus-weekly",
-                  kind: "weekly",
-                  label: "Opus weekly",
-                  modelIds: ["claude-opus-5-5"],
-                  usedPercent: 100,
-                  resetsAt: "2026-12-09T08:00:00.000Z",
-                },
-                { id: "primary", kind: "session", label: "5-hour", usedPercent: 37.6 },
-                {
-                  id: "old-weekly",
-                  kind: "weekly",
-                  label: "Last week",
-                  usedPercent: 100,
-                  resetsAt: "1970-01-01T00:00:00.000Z",
-                },
-              ],
-            },
-          },
-        ]),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.sync(() => [provider()]),
+          refreshInstance: () => Effect.sync(() => [provider()]),
+          refreshUsageLimits: () =>
+            Effect.sync(() => {
+              usageRefreshes += 1;
+              usage = refreshUsage(usage);
+            }),
+        }),
         adapterRegistryLayer([codexInstanceId]),
         Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
         Layer.mock(SecretRequests.SecretRequests)({}),
@@ -3720,13 +3732,14 @@ describe("OrchestratorMcpService provider resolution", () => {
 
       yield* Effect.gen(function* () {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-        const refuse = (model: string) =>
+        const refuse = (model: string, runtimeMode?: "full-access") =>
           service
             .delegateTask(scope, {
               task: "Summarize the diff.",
               target: { providerInstanceId: codexInstanceId, model },
               mode: "async",
               clientRequestId: `delegate-unadvertised-${model}`,
+              ...(runtimeMode === undefined ? {} : { runtimeMode }),
             })
             .pipe(Effect.flip);
 
@@ -3769,6 +3782,32 @@ describe("OrchestratorMcpService provider resolution", () => {
           },
           { label: "5-hour", usedPercent: 38 },
         ]);
+        assert.equal(usageRefreshes, 0);
+
+        // Old usage is re-read first; a refresh that cannot confirm it lets the task through.
+        yield* TestClock.adjust(Duration.minutes(6));
+        const unconfirmed = yield* refuse("claude-opus-5-5", "full-access");
+        assert.include(unconfirmed.message, "does not offer runtime mode full-access");
+        assert.equal(usageRefreshes, 1);
+
+        refreshUsage = (current) => ({ ...current, checkedAt: "1970-01-01T00:06:00.000Z" });
+        const confirmed = yield* refuse("claude-opus-5-5", "full-access");
+        assert.include(confirmed.message, "Opus weekly usage limit is used up");
+        assert.equal(usageRefreshes, 2);
+
+        yield* TestClock.adjust(Duration.minutes(6));
+        refreshUsage = () => ({
+          checkedAt: "1970-01-01T00:12:00.000Z",
+          windows: opusUsedUp.windows.map((window) => ({ ...window, usedPercent: 20 })),
+        });
+        const recovered = yield* service.capabilities(scope);
+        assert.equal(usageRefreshes, 3);
+        assert.deepEqual(recovered.providers[0]?.usage?.[0], {
+          label: "Opus weekly",
+          usedPercent: 20,
+          resetsAt: "2026-12-09T08:00:00.000Z",
+          models: ["claude-opus-5-5"],
+        });
       }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
     }),
   );
