@@ -436,3 +436,55 @@ it("gives each Windows notification for a thread its own tag and closes the prev
     params: { environmentId: EnvironmentId.make("one"), threadId: "thread" },
   });
 });
+
+it("closes pending notifications and clears dock badge on click, remote approval resolve, archive, settle, and delete", async () => {
+  await using app = setup();
+  app.start();
+
+  // Clicking a notification clears its pending entry and badge immediately even if focus does not fire.
+  state.shells.set("one", shell({ hasPendingApprovals: true, pendingRequestId: "req-click" }));
+  expect(state.badge).toHaveBeenLastCalledWith(1);
+  const clicked = TestNotification.sent.at(-1)!;
+  clicked.dispatchEvent(new Event("click"));
+  expect(clicked.close).toHaveBeenCalled();
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+
+  // Remote approval resolution (without lastVisitedAt advancing) clears pending notification + badge.
+  state.shells.set("one", shell({ hasPendingApprovals: true, pendingRequestId: "req-remote" }));
+  expect(state.badge).toHaveBeenLastCalledWith(1);
+  const remoteResolved = TestNotification.sent.at(-1)!;
+  state.shells.set("one", shell({ hasPendingApprovals: false }));
+  expect(remoteResolved.close).toHaveBeenCalled();
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+
+  // Archiving a thread closes its pending notification + clears badge even when tag hiding is off.
+  state.shells.set(
+    "one",
+    shell({
+      latestTurn: { turnId: "t-arch", state: "completed", completedAt: "2026-09-13T07:05:00.000Z" },
+    }),
+  );
+  expect(state.badge).toHaveBeenLastCalledWith(1);
+  const archived = TestNotification.sent.at(-1)!;
+  state.shells.set(
+    "one",
+    shell({
+      archivedAt: "2026-09-13T07:06:00.000Z",
+      latestTurn: { turnId: "t-arch", state: "completed", completedAt: "2026-09-13T07:05:00.000Z" },
+    }),
+  );
+  expect(archived.close).toHaveBeenCalled();
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+
+  // Deleting a thread (leaving the snapshot) closes its pending notification + clears badge.
+  state.shells.set("one", shell({ id: "doomed", hasPendingApprovals: false }));
+  state.shells.set(
+    "one",
+    shell({ id: "doomed", hasPendingApprovals: true, pendingRequestId: "req-del" }),
+  );
+  expect(state.badge).toHaveBeenLastCalledWith(1);
+  const deleted = TestNotification.sent.at(-1)!;
+  state.shells.set("one", { status: "live", snapshot: Option.some({ threads: [] }) });
+  expect(deleted.close).toHaveBeenCalled();
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+});

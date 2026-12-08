@@ -78,6 +78,8 @@ export function startThreadNotifications(
       threadId: ThreadId;
       notification: Notification;
       visitedAtMs: number;
+      kind: ThreadNotificationKind;
+      attention: string | null;
     }
   >();
   const watched = new Map<EnvironmentId, WatchedEnvironment>();
@@ -87,24 +89,34 @@ export function startThreadNotifications(
     thread.lastVisitedAt ? Date.parse(thread.lastVisitedAt) : Number.NEGATIVE_INFINITY;
   const trackNotification = (
     environmentId: EnvironmentId,
-    thread: EnvironmentThreadShell,
+    state: NotificationState,
+    kind: ThreadNotificationKind,
     notification: Notification,
   ) => {
-    const tag = threadNotificationTag(environmentId, thread.id);
+    const tag = threadNotificationTag(environmentId, state.thread.id);
     pending.get(tag)?.notification.close();
     pending.set(tag, {
       environmentId,
-      threadId: thread.id,
+      threadId: state.thread.id,
       notification,
-      visitedAtMs: visitedAtMs(thread),
+      visitedAtMs: visitedAtMs(state.thread),
+      kind,
+      attention: state.attention,
     });
     setNotificationBadge(pending.size);
   };
-  // Visits are only recorded while a window is focused, so a later visit means another client read it.
-  const closeVisitedPending = (environmentId: EnvironmentId, thread: EnvironmentThreadShell) => {
-    const tag = threadNotificationTag(environmentId, thread.id);
+  // Close pending desktop notifications once the thread is visited elsewhere, archived,
+  // settled, or its pending approval/input attention clears remotely.
+  const closeResolvedPending = (environmentId: EnvironmentId, state: NotificationState) => {
+    const tag = threadNotificationTag(environmentId, state.thread.id);
     const entry = pending.get(tag);
-    if (entry === undefined || !(visitedAtMs(thread) > entry.visitedAtMs)) return;
+    if (entry === undefined) return;
+    const resolved =
+      visitedAtMs(state.thread) > entry.visitedAtMs ||
+      state.thread.archivedAt !== null ||
+      (state.raw.settledOverride === "settled" && state.attention === null) ||
+      (entry.kind === "input" && state.attention !== entry.attention);
+    if (!resolved) return;
     entry.notification.close();
     pending.delete(tag);
     setNotificationBadge(pending.size);
@@ -246,9 +258,13 @@ export function startThreadNotifications(
         // Windows drops clicks after a toast moves into Notification Center.
         requireInteraction: kind === "completion" && windows,
       });
-      trackNotification(environmentId, thread, notification);
+      trackNotification(environmentId, state, kind, notification);
       notification.addEventListener("click", () => {
         notification.close();
+        if (pending.get(tag)?.notification === notification) {
+          pending.delete(tag);
+          setNotificationBadge(pending.size);
+        }
         window.focus();
         void window.desktopBridge?.revealWindow().catch(() => undefined);
         void router.navigate({
@@ -324,8 +340,21 @@ export function startThreadNotifications(
       };
       next.set(thread.id, state);
       changed.push([prior, state]);
-      closeVisitedPending(environmentId, thread);
+      closeResolvedPending(environmentId, state);
     }
+    const pendingBeforePrune = pending.size;
+    for (const [tag, pendingEntry] of pending) {
+      if (pendingEntry.environmentId !== environmentId || next.has(pendingEntry.threadId)) continue;
+      pendingEntry.notification.close();
+      pending.delete(tag);
+    }
+    if (pendingBeforePrune !== pending.size) setNotificationBadge(pending.size);
+    closeToasts((key) => {
+      const ref = parseThreadKey(key);
+      if (ref.environmentId !== environmentId) return false;
+      const live = next.get(ref.threadId);
+      return live === undefined || live.thread.archivedAt !== null;
+    });
     entry.reconnecting = false;
     entry.previous = next;
     entry.gate.retain(new Set(next.keys()));

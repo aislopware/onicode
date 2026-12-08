@@ -13,7 +13,33 @@ import { startGuideRunNotifications } from "./PullRequestGuideRunCoordinator";
 
 const guides = vi.hoisted(() => ({
   family: null as unknown as (key: string) => unknown,
+  inAppNotificationsEnabled: true,
+  notificationMode: "notifications" as
+    | "off"
+    | "notifications"
+    | "sound"
+    | "notifications-and-sound",
+  toastAdd: vi.fn(),
+  toastClose: vi.fn(),
 }));
+vi.mock(import("~/hooks/useSettings"), async (original) => ({
+  ...(await original()),
+  getClientSettings: (() => ({
+    notificationMode: guides.notificationMode,
+    inAppNotificationsEnabled: guides.inAppNotificationsEnabled,
+  })) as never,
+}));
+vi.mock(import("../../ui/toast"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    toastManager: {
+      ...actual.toastManager,
+      add: guides.toastAdd as never,
+      close: guides.toastClose as never,
+    },
+  };
+});
 vi.mock(import("~/state/pullRequests"), async (original) => {
   const actual = await original();
   return {
@@ -104,4 +130,137 @@ it("does not report the previous run's failure when a Running answer starts a wa
   registry.set(atom, AsyncResult.success(idle));
   expect(useGuideRunStore.getState().watches[key]).toBe(undefined);
   stop();
+});
+
+it("honors inAppNotificationsEnabled, uses unique Windows tags, calls revealWindow on click, and closes on focus", () => {
+  using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
+  vi.useFakeTimers();
+  guides.toastAdd.mockReset();
+  guides.inAppNotificationsEnabled = false;
+  guides.notificationMode = "notifications";
+
+  const sent: Array<{
+    title: string;
+    tag: string;
+    close: ReturnType<typeof vi.fn>;
+    click: () => void;
+  }> = [];
+  class FakeNotification extends EventTarget {
+    static permission = "granted";
+    close = vi.fn();
+    readonly tag: string;
+    constructor(title: string, options: NotificationOptions) {
+      super();
+      this.tag = options.tag ?? "";
+      sent.push({
+        title,
+        tag: this.tag,
+        close: this.close,
+        click: () => this.dispatchEvent(new Event("click")),
+      });
+    }
+  }
+  const focusListeners = new Set<() => void>();
+  const revealWindow = vi.fn(() => Promise.resolve());
+  const prevWindow = globalThis.window;
+  const prevDocument = globalThis.document;
+  const prevNavigator = globalThis.navigator;
+  const prevNotification = globalThis.Notification;
+  const prevCss = globalThis.CSS;
+  let focused = true;
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      focus: vi.fn(),
+      addEventListener: (_e: string, cb: () => void) => focusListeners.add(cb),
+      removeEventListener: (_e: string, cb: () => void) => focusListeners.delete(cb),
+      desktopBridge: { revealWindow, onNotificationBadgeClear: () => () => {} },
+    },
+  });
+  Object.defineProperty(globalThis, "document", {
+    configurable: true,
+    value: {
+      visibilityState: "visible",
+      hasFocus: () => focused,
+      querySelector: () => null,
+    },
+  });
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: { platform: "Win32" },
+  });
+  Object.defineProperty(globalThis, "Notification", {
+    configurable: true,
+    value: FakeNotification,
+  });
+  Object.defineProperty(globalThis, "CSS", {
+    configurable: true,
+    value: { escape: (value: string) => value },
+  });
+
+  try {
+    const { registry, stop, watch } = setup();
+    const atom = guideAtom(`${environmentId}:1`);
+    // When looking and inAppNotificationsEnabled is false, no toast is added.
+    registry.set(atom, AsyncResult.success(running));
+    watch(1);
+    registry.set(
+      atom,
+      AsyncResult.success({
+        guide: { generatedAt: "2026-10-02T00:00:00.000Z" },
+        run: null,
+      } as unknown as PullRequestReviewGuideResult),
+    );
+    expect(guides.toastAdd).not.toHaveBeenCalled();
+
+    // When unfocused on Windows, repeat runs get distinct tags, close previous, reveal window on click, and close on focus.
+    focused = false;
+    registry.set(atom, AsyncResult.success(running));
+    watch(1);
+    registry.set(
+      atom,
+      AsyncResult.success({
+        guide: { generatedAt: "2026-10-03T00:00:00.000Z" },
+        run: null,
+      } as unknown as PullRequestReviewGuideResult),
+    );
+    registry.set(atom, AsyncResult.success(running));
+    watch(1);
+    registry.set(
+      atom,
+      AsyncResult.success({
+        guide: { generatedAt: "2026-10-04T00:00:00.000Z" },
+        run: null,
+      } as unknown as PullRequestReviewGuideResult),
+    );
+    expect(sent).toHaveLength(2);
+    expect(sent[1]!.tag).not.toBe(sent[0]!.tag);
+    expect(sent[0]!.close).toHaveBeenCalled();
+
+    sent[1]!.click();
+    expect(revealWindow).toHaveBeenCalled();
+
+    // A third notification closes on window focus.
+    registry.set(atom, AsyncResult.success(running));
+    watch(1);
+    registry.set(
+      atom,
+      AsyncResult.success({
+        guide: { generatedAt: "2026-10-05T00:00:00.000Z" },
+        run: null,
+      } as unknown as PullRequestReviewGuideResult),
+    );
+    for (const listener of focusListeners) listener();
+    expect(sent[2]!.close).toHaveBeenCalled();
+    stop();
+  } finally {
+    Object.defineProperty(globalThis, "window", { configurable: true, value: prevWindow });
+    Object.defineProperty(globalThis, "document", { configurable: true, value: prevDocument });
+    Object.defineProperty(globalThis, "navigator", { configurable: true, value: prevNavigator });
+    Object.defineProperty(globalThis, "Notification", {
+      configurable: true,
+      value: prevNotification,
+    });
+    Object.defineProperty(globalThis, "CSS", { configurable: true, value: prevCss });
+  }
 });

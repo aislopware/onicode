@@ -113,12 +113,42 @@ export function unlockNotificationAudio() {
   }
 }
 
+function isElectronDesktop(): boolean {
+  return typeof window !== "undefined" && window.desktopBridge !== undefined;
+}
+
+function resetAudioContext(): AudioContext {
+  if (audioContext && audioContext.state !== "closed") {
+    void audioContext.close().catch(() => undefined);
+  }
+  buffers.clear();
+  playingUntil.clear();
+  audioContext = new AudioContext();
+  return audioContext;
+}
+
 export async function playNotificationSound(
   kind: "completion" | "input",
   shouldPlay: () => boolean,
 ) {
-  if (!audioContext || audioContext.state !== "running") return;
-  const context = audioContext;
+  if (!audioContext && isElectronDesktop()) {
+    audioContext = new AudioContext();
+  }
+  if (!audioContext) return;
+  let context = audioContext;
+  if (context.state !== "running") {
+    if (context.state === "closed") {
+      if (!isElectronDesktop()) return;
+      context = resetAudioContext();
+    }
+    // Chromium/Electron suspends AudioContext across OS sleep/wake or audio device changes.
+    await context.resume().catch(() => undefined);
+    if (context.state !== "running" && isElectronDesktop()) {
+      context = resetAudioContext();
+      await context.resume().catch(() => undefined);
+    }
+  }
+  if (context.state !== "running") return;
   const url = kind === "completion" ? completionUrl : inputUrl;
   try {
     const decoded = await loadNotificationBuffer(context, url);
