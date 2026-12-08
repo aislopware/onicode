@@ -673,6 +673,8 @@ export type ResourceTelemetrySnapshot = typeof ResourceTelemetrySnapshot.Type;
 export const ResourceTelemetryHistoryInput = Schema.Struct({
   windowMs: NonNegativeInt,
   bucketMs: NonNegativeInt,
+  /** Epoch milliseconds cursor; when set inside the window, returns only buckets covering and after it. */
+  sinceTimestamp: Schema.optional(NonNegativeInt),
 });
 export type ResourceTelemetryHistoryInput = typeof ResourceTelemetryHistoryInput.Type;
 
@@ -719,6 +721,8 @@ export const ResourceTelemetryHistory = Schema.Struct({
   buckets: Schema.Array(ResourceTelemetryHistoryBucket),
   topProcesses: Schema.Array(ResourceTelemetryProcessSummary),
   health: ResourceTelemetryHealth,
+  /** True when `buckets` contains only the recomputed leading boundary and incremental tail for `sinceTimestamp`. */
+  incremental: Schema.optional(Schema.Boolean),
 });
 export type ResourceTelemetryHistory = typeof ResourceTelemetryHistory.Type;
 
