@@ -1,29 +1,5 @@
-import * as AzureDevOpsDriver from "@onicode/source-control-azure-devops/server/driver";
-import * as BitbucketDriver from "@onicode/source-control-bitbucket/server/driver";
-import * as CursorOriginDriver from "@onicode/source-control-cursor-origin/server/driver";
 import { parseGitRemoteHost } from "@onicode/source-control-core/shared/definition";
 import { builtInSourceControlDefinitions } from "@onicode/source-control-definitions/registry";
-import * as ForgejoDriver from "@onicode/source-control-forgejo/server/driver";
-import * as GitCafeDriver from "@onicode/source-control-gitcafe/server/driver";
-import * as GitHubDriver from "@onicode/source-control-github/server/driver";
-import * as GitLabDriver from "@onicode/source-control-gitlab/server/driver";
-import * as TanStackSourceDriver from "@onicode/source-control-tanstack-source/server/driver";
-
-/**
- * In the shared registry's order, which is the order hosts are listed and probed in. Feature
- * flags leave some out; see `builtInDrivers.ts`.
- */
-export const BUILT_IN_SOURCE_CONTROL_DRIVER_LIST = [
-  GitHubDriver.driver,
-  CursorOriginDriver.driver,
-  GitLabDriver.driver,
-  GitCafeDriver.driver,
-  TanStackSourceDriver.driver,
-  ForgejoDriver.driver,
-  BitbucketDriver.driver,
-  AzureDevOpsDriver.driver,
-];
-
 export const sourceControlDefinitions = builtInSourceControlDefinitions;
 
 const namesForge = (remoteUrl: string) =>
