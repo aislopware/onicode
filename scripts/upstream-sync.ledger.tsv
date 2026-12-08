@@ -7459,3 +7459,4 @@ bf9aae1f1f	skip	apps/mobile-nitro/ only (removed in Onicode)
 7d4e6ce798	take	fix(web): Space scrolls SQLite, archive, notebook, sheet and PDF previews (#50526)
 c67f103eae	take	kept sentryDelegate, omitted absent relayTracingAllowed and dpop CORS header, preserved #966/#968 in http.ts/ws.ts
 0651f1db5c	take	fix(files): Korean CP949 files no longer preview as Chinese (#50555)
+42c885501b	take	replaced new JSZip() with Onicode TestArchive in FilePreviewPanel.test.ts
