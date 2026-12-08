@@ -1681,7 +1681,6 @@ function ThreadDetailBody(
                     contentPresentation={props.contentPresentation}
                     threadTitle={threadTitleText(props.selectedThread.title, messages)}
                     latestRun={props.activityRun}
-                    usageLimitRunId={usageLimitRunId}
                     activeWorkStartedAt={props.activeWorkStartedAt}
                     runlessWorkActive={props.runlessWorkActive ?? false}
                     listRef={listRef}

@@ -7362,3 +7362,4 @@ c51bab12b8	take	Preserved Onicode [overflow-anchor:none] alongside aria-keyshort
 413249fa4e	take	Kept Onicode graphemeCeil/graphemeFloor helpers while adopting sliceWithoutMarks in ThreadSearch.ts
 14a20e39f3	take	fix(client-runtime): find accented model names with decomposed accents in model picker and composer mentions (#50286)
 4d7a7c2ad6	take	Omitted 3 absent mobile-nitro files; added pencil.circle and xmark.circle using Hugeicons in AppSymbol.android.tsx (0 @tabler/icons-react-native); kept graphemeFloor/graphemeCeil in ThreadGitControls.logic.ts
+3fd584fdcc	take	Redirected packages/client-runtime/src/work-log/threadFeed.{ts,test.ts} hunks to apps/mobile/src/lib/threadActivity.{ts,test.ts}, preserving liveRunId cache and cleaning up mobile usageLimitRunId pass-through; verified 245/245 web+mobile tests

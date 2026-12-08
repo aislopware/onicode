@@ -453,8 +453,6 @@ export interface ThreadFeedProps {
   readonly footer?: ReactNode;
   readonly contentPresentation: ThreadContentPresentation;
   readonly latestRun: ThreadFeedLatestRun | null;
-  /** The usage-limited run whose failure row the recovery notice replaces. */
-  readonly usageLimitRunId?: RunId | null;
   readonly activeWorkStartedAt: string | null;
   readonly runlessWorkActive?: boolean;
   readonly listRef: RefObject<LegendListRef | null>;
@@ -3294,7 +3292,6 @@ function useThreadFeedPresentation(
       {
         toolCallVisibility: props.toolCallVisibility ?? "showAll",
         revealedMessageId,
-        usageLimitRunId: props.usageLimitRunId ?? null,
       },
       messages,
       locale,
