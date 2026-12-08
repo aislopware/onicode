@@ -14,6 +14,7 @@ import {
   ThreadId,
   type MemoryNoteType,
 } from "@onicode/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -319,6 +320,18 @@ describe("MemoryService", () => {
         assert.include(index, "`user` and `feedback` notes record the user's preferences");
         assert.notInclude(index, "README");
         assert.notInclude(index, "Not a note");
+        // A conversation that began before another thread changed a note sees it marked, as its
+        // compacted summary may still hold the old body; its own writes and older notes are not.
+        const changed = "(feedback): Run vp run check:changed, never repo-wide checks (changed";
+        const indexIn = (conversation: { threadId: ThreadId; startedAt: DateTime.Utc }) =>
+          memory
+            .indexFor(projectId, undefined, conversation)
+            .pipe(Effect.provideService(FeatureMetrics.FeatureMetricSink, recordingSink().sink));
+        const began = DateTime.makeUnsafe(0);
+        const other = { threadId: ThreadId.make("thread-other"), startedAt: began };
+        assert.include(yield* indexIn(other), changed);
+        assert.notInclude(yield* indexIn({ threadId, startedAt: began }), changed);
+        assert.notInclude(yield* indexIn({ ...other, startedAt: yield* DateTime.now }), changed);
 
         yield* memory.undo({
           scope: repo,
