@@ -197,6 +197,8 @@ describe("commandProgramName", () => {
     ["exec -ca <<<'first\nsecond' myname git status", "git"],
     ["exec >out -ca myname git status", "git"],
     ["exec -ca '>out' git status", "git"],
+    ['script -qec "cd /app && pytest -q" /dev/null', "pytest"],
+    ["script -q -a /dev/null git status", "git"],
   ])("unwraps process-launch wrappers: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });

@@ -7452,3 +7452,4 @@ fd8f7120d9	skip	apps/mobile-nitro/ only (removed in Onicode)
 71d4bd4ce3	take	omitted removed Guest HostImageUrlContext test hunk; kept media-file case in MediaActions.test.tsx
 aa8113c37b	take	fix(provider-muse): enable Auto mode for Muse threads (#38587)
 f0a9d81650	take	replaced new JSZip() with Onicode TestArchive in FilePreviewPanel.test.ts
+84e358789f	take	fix(client-runtime): label Linux script -c commands and multi-flag BSD script by the wrapped program (#50511)
