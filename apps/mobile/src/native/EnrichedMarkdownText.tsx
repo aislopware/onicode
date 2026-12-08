@@ -38,6 +38,7 @@ import {
   copiedComposerContextText,
   replaceClipboardText,
 } from "../lib/composerContextClipboard";
+import { notifyClipboardWriteStart } from "../lib/clipboardWriteObserver";
 import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
 import type { HighlightScheme } from "../lib/highlights";
 import {
@@ -224,6 +225,7 @@ function codeBlockElement(
         selectable
         selectionColor={textStyle.selectionColor}
         selectionHandleColor={textStyle.selectionHandleColor}
+        onSelectionCopy={notifyClipboardWriteStart}
         accessibilityLabels={accessibilityLabels}
         selectionMenuConfig={selectionMenuConfig}
       />
@@ -408,24 +410,23 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     [props.contextClipboardFragment],
   );
   // Fires after the library's own write, which this replaces with the context the composer pastes.
-  const onSelectionCopy = contextFragment
-    ? ({ text, format }: SelectionCopyEvent) => {
-        if (format === "imageUrls") return;
-        const copied = copiedComposerContextText(
-          text,
-          format,
-          { markdown: props.markdown, linkUrls },
-          contextFragment,
-        );
-        if (copied === null) return;
-        const written = copied.hasContext
-          ? attachComposerContextClipboard(copied.text, contextFragment, text)
-          : replaceClipboardText(copied.text);
-        written.catch((error: unknown) =>
-          console.error("Failed to copy the message's context to the clipboard.", error),
-        );
-      }
-    : undefined;
+  const onSelectionCopy = ({ text, format }: SelectionCopyEvent) => {
+    notifyClipboardWriteStart();
+    if (!contextFragment || format === "imageUrls") return;
+    const copied = copiedComposerContextText(
+      text,
+      format,
+      { markdown: props.markdown, linkUrls },
+      contextFragment,
+    );
+    if (copied === null) return;
+    const written = copied.hasContext
+      ? attachComposerContextClipboard(copied.text, contextFragment, text)
+      : replaceClipboardText(copied.text);
+    written.catch((error: unknown) =>
+      console.error("Failed to copy the message's context to the clipboard.", error),
+    );
+  };
   const { fontScale } = useWindowDimensions();
   const baseMarkdownStyle = useMemo(() => {
     const style = enrichedStyle(props.textStyle, themeAppearance === "dark", fontScale);
@@ -542,6 +543,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
           }
           // Keeps each context link's URL in the plain text, where onSelectionCopy finds it.
           copyLinksAs={contextFragment ? "markdown" : "label"}
+          onCopyPress={notifyClipboardWriteStart}
           onSelectionCopy={onSelectionCopy}
           selectionMenuConfig={selectionMenuConfig}
           selectionColor={props.textStyle.selectionColor}

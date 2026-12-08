@@ -7178,3 +7178,4 @@ d7cdf038b0	take	adapted: resolved merge conflicts keeping Onicode attemptSynchro
 31b54575f6	take	adapted: omitted mobile-nitro/connection/runtime.ts, absent agentFeedback, DesktopUpdateChannelSchema, and Relay imports; preserved editorUpdates/editorsUpdated and #968 ServerSettings defaults; updated loopback-browser fixtures and pullRequest/http.test.ts principal
 21149166c6	take	fix(server): listing projects no longer starts every folder scan at once (#49867)
 fc22f5ffed	take	adapted: added onMouseUp stopPropagation while preserving Onicode Base UI Tooltip in ProjectPinButton
+f2da69d4fd	take	adapted: omitted 5 absent mobile-nitro files and removed copy-thread-link; remapped client-runtime/work-log/threadFeed.{ts,test.ts} onto mobile/lib/threadActivity.{ts,test.ts}; preserved #968 CodeExecStopAction/MemorySavedAction/runCode*, EnrichedMarkdownText composer context copy, keepSubagentModelCopy, and subagent background/model fields
