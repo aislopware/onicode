@@ -44,7 +44,6 @@ import * as ConnectionProfileStore from "../connection/profileStore.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
-import { createIssueEnvironmentAtoms } from "./issues.ts";
 import {
   advanceScopedPullRequestRefreshState,
   appendPullRequestRefreshLog,

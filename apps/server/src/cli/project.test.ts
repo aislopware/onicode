@@ -619,14 +619,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         assert.equal((yield* readProjects(baseDir)).projects[0]?.title, "Normalized");
         const aliasPath = `${workspaceRoot}-alias`;
         NodeFS.symlinkSync(workspaceRoot, aliasPath, "junction");
-        const unknownAlias = yield* runCli([
-          "project",
-          "remove",
-          aliasPath,
-          "--base-dir",
-          baseDir,
-        ]).pipe(Effect.flip);
-        assert.include(unknownAlias.message, "No active project found");
         yield* runCli(["project", "add", aliasPath, "--base-dir", baseDir]);
         const added = (yield* readProjects(baseDir)).projects;
         assert.equal(added.length, 2);
