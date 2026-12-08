@@ -7339,3 +7339,4 @@ fa0deb4b71	take	fix(server): HandoffGit tests keep their exit-1 hooks inside the
 69cff07beb	take	fix(web): review comment chips keep the typed indentation (#50273)
 c0ab571f17	take	kept Onicode wordCutEnd(kept, limit) while comparing against normalized CRLF text
 4b634063d2	take	fix(web): keep backslash-asterisk globs intact in live thought previews (#50266)
+4d5c84d5c8	take	fix(web): find in thread starts from the visible match while a side chat is open (#50277)
