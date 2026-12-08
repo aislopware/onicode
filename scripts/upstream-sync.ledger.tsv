@@ -7740,3 +7740,4 @@ f3cf2824dc	skip	kept Onicode's unified Code Mode onicodeOrchestrationSections (#
 e7a30e193d	skip	kept Onicode's bf621299b47: identical fs.realPath(target) launcher script resolution in install.ts and equivalent symlinked-home test in install.test.ts
 291b514dbe	take	fix(server): onicode uninstall removes the command left by an older install (#51325)
 6897bc32f6	take	take-adapted: remap cloud/pinnedRuntime.ts to service/pinnedRuntime.ts preserving service.pinned_runtime.* spans; rebrand launcher tests
+cf13534fdb	take	take-adapted: combine upstream lazy EPUB package loading with Onicode's OCF-raw-first and invalid-percent normalization in documentTextWorker.ts
