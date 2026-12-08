@@ -7649,3 +7649,4 @@ da1cc212c2	take	rebranded oni-case-rename-restore- and refs/onicode/checkpoints/
 12f62ee7b8	take	fix(client-runtime): workflow summaries no longer end at punctuation inside inline code (#50770)
 fe6344830b	take	fix(shared): single-file grep results stay under the searched file instead of a fake filename (#50755)
 fa7d6eef7c	take	fix(web): Space scrolls Word and slides previews (#50672)
+32cc2a8b3b	take	kept startedAt for usageIsStale and fixed capabilityUsage to call enabledForCaller(provider)
