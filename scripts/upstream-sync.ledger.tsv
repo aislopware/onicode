@@ -7240,3 +7240,4 @@ c55652074d	take	fix(web): delegated thread's From badge shows the source environ
 8df76b8f0c	take	fix(server): workflow runs cut off before they start resume after a restart (adopted upstream over Onicode's submitted() MessageStorage reach-in: upstream's handingOver/cancelling/dispatched guards fix the cancel-while-handing-over race)
 b0fadf8597	take	perf(server): skip Effect/CLI and outboundHttp imports for bare onicode --version/-v (#49989)
 9488ce846b	take	fix(web): adding a project works in Safari again (#49987)
+734ca3feeb	take	fix(server): pull-request triggers no longer miss new work behind a quiet repository (adapted to Onicode's listPage(query, cursors)/{entries,next} & forge.pages test harness)

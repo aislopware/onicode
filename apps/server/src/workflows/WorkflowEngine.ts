@@ -485,8 +485,10 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     Option.match(DateTime.make(at), { onNone: () => undefined, onSome: DateTime.toEpochMillis });
   const openedPoll = yield* Semaphore.make(1);
   /**
-   * Pull requests come newest updated first, and one is updated no earlier than it opened, so
-   * every one opened since the mark is on a page before the first that reaches past it.
+   * Pull request listings put the most recently updated first, so a new one can sit behind any
+   * number of older ones updated since. One is never updated before it was created. A page merges
+   * repositories each listed on its own, so read on until every repository on the page has a row
+   * last updated before the mark, and every one opened since has been read.
    */
   const pullRequestsSince = Effect.fn("WorkflowEngine.pullRequestsSince")(function* (
     trigger: string,
@@ -498,9 +500,14 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     for (let page = 0; page < LOOK_PAGES; page++) {
       const read = yield* forge.pullRequests.listPage(query, cursors);
       entries.push(...read.entries);
-      const oldest = read.entries.at(-1);
-      if (read.next === undefined || oldest === undefined) return entries;
-      if ((millisOf(oldest.updatedAt) ?? sinceMillis) < sinceMillis) return entries;
+      const oldestByRepository = new Map<string, number>();
+      for (const entry of read.entries) {
+        const key = `${entry.host}\n${entry.repository}`;
+        const updated = millisOf(entry.updatedAt) ?? Number.POSITIVE_INFINITY;
+        oldestByRepository.set(key, Math.min(oldestByRepository.get(key) ?? updated, updated));
+      }
+      const readOn = [...oldestByRepository.values()].some((oldest) => oldest >= sinceMillis);
+      if (read.next === undefined || !readOn) return entries;
       cursors = read.next;
     }
     yield* Effect.logWarning(
