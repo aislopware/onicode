@@ -2143,7 +2143,7 @@ it.layer(
               streamChanges: Stream.fromPubSub(snapshotChanges),
               applyUsageLimits: () => Effect.void,
               // Skips the refresh while the instance has not been checked.
-              refreshUsage: Effect.void,
+              refreshUsage: () => Effect.void,
             },
             orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
             textGeneration: {} as ProviderInstance["textGeneration"],

@@ -376,7 +376,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
             ...instance,
             snapshot: {
               ...instance.snapshot,
-              refreshUsage: Queue.offer(refreshed, input.instanceId).pipe(Effect.asVoid),
+              refreshUsage: () => Queue.offer(refreshed, input.instanceId).pipe(Effect.asVoid),
             },
           })),
       });
