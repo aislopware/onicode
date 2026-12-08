@@ -7193,3 +7193,4 @@ b375db6849	take	Omitted absent mobile-nitro/ProvidersScreen.tsx, ClaudeResetCred
 840467d1e6	take	Preserved Onicode tests alongside new review reply refresh test in PullRequestCodeTab.browser.test.tsx
 c8e77f7b56	take	Applied cleanly
 e06fbd9589	take	Omitted 5 absent mobile-nitro files; preserved isProviderPickerReady in modelOptions.ts, AntigravityAcpSupport fallbackToDefault, Code Mode imports in AntigravityDriver.test.ts, and gemini-weekly test case
+889e11f5f0	take	Preserved #968 Code Mode run_code MCP App fast-path guard in toolOutput.ts and omitted Clerk shell in main.tsx while keeping desktop /_chat chunk preload

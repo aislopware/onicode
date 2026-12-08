@@ -587,14 +587,24 @@ export function mcpAppFromToolItem(item: {
   readonly toolName: string | null | undefined;
   readonly output?: unknown;
 }): McpAppReference | undefined {
-  const runsCode = resolveOniMcpToolId(item.toolName) === RUN_CODE_TOOL_NAME;
-  const app = compactDynamicToolOutput(item.output, runsCode ? item.toolName : undefined)?.[
+  // Valid MCP app tool names always carry a server qualifier (`server.tool` or `mcp__server__tool`),
+  // except Onicode's `run_code` script envelope which embeds its app directly.
+  const toolName = item.toolName;
+  const runsCode = resolveOniMcpToolId(toolName) === RUN_CODE_TOOL_NAME;
+  if (
+    item.output == null ||
+    !toolName ||
+    (!runsCode && !toolName.includes(".") && !toolName.startsWith("mcp__"))
+  ) {
+    return undefined;
+  }
+  const app = compactDynamicToolOutput(item.output, runsCode ? toolName : undefined)?.[
     MCP_APP_OUTPUT_KEY
   ];
   return app !== undefined &&
     (runsCode ||
-      item.toolName === `${app.server}.${app.tool}` ||
-      item.toolName === claudeMcpToolName(app.server, app.tool))
+      toolName === `${app.server}.${app.tool}` ||
+      toolName === claudeMcpToolName(app.server, app.tool))
     ? app
     : undefined;
 }
