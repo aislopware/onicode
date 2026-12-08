@@ -7334,3 +7334,4 @@ c4b83aeaa4	skip	apps/mobile-nitro/ only; RN PullRequestMarkdown.tsx and PullRequ
 f778e0ee62	take	kept Onicode gh stack merge test cases alongside apostrophe merge test cases
 40a363ad7c	take	kept IDLE_SIDEBAR_SORTING_STRATEGY outside drag in Sidebar.tsx, kept guestShare/canShareWithGuestAtom/pendingGuestMessageCount absent, and used 'On desktop' in docs/user/thread-sidebar.md
 150252a875	take	kept quoted file mention and unclosed bracket tests alongside trailing punctuation test
+fa0deb4b71	take	fix(server): HandoffGit tests keep their exit-1 hooks inside the temp repos (#50276)
