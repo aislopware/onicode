@@ -9,7 +9,7 @@ import * as Dialog from "./ui/Dialog";
 import type { ComposerContextRecord, EnvironmentId } from "@onicode/contracts";
 import { Pressable, View } from "react-native";
 import { Image } from "expo-image";
-import { useId, useState } from "react";
+import { use, useEffect, useId, useRef, useState } from "react";
 import type { DraftComposerAttachment } from "../lib/composerImages";
 import { composerAttachmentInlineUri, isFileBackedComposerAttachment } from "../lib/composerImages";
 import {
@@ -22,6 +22,7 @@ import { useAssetUrlState, useRefreshAssetUrl } from "../state/assets";
 import { AppText as Text } from "./ui/AppText";
 import { FilePreviewModal, type FilePreviewSource } from "./ui/FilePreviewModal";
 import { PresentationSource } from "./ui/NativePresentation";
+import { SheetOpenContext } from "./ui/SheetOpenContext";
 
 export function ComposerContextAttachment(props: {
   record: Extract<ComposerContextRecord, { attachmentId: string }>;
@@ -48,6 +49,13 @@ export function ComposerContextAttachment(props: {
   const [sharing, setSharing] = useState(false);
   // Kept from the tap: FilePreviewSession reads a new object as a re-tap.
   const [preview, setPreview] = useState<FilePreviewSource | null>(null);
+  const sheetOpen = use(SheetOpenContext);
+  const shareRequest = useRef<AbortController | null>(null);
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- aborts the in-flight share once its sheet starts closing or unmounts
+  useEffect(() => {
+    if (!sheetOpen) shareRequest.current?.abort();
+    return () => shareRequest.current?.abort();
+  }, [sheetOpen]);
   const uri = local
     ? localPreview.uri
     : (inlineUri ?? (asset._tag === "Success" ? asset.url : null));
@@ -66,9 +74,10 @@ export function ComposerContextAttachment(props: {
     },
   });
   const share = async () => {
-    if (sharing) return;
+    if (shareRequest.current) return;
     setSharing(true);
     const controller = new AbortController();
+    shareRequest.current = controller;
     const result = await settlePromise(async () => {
       if (local) {
         const preview = await loadLocalAttachmentPreview(local, controller.signal);
@@ -89,6 +98,8 @@ export function ComposerContextAttachment(props: {
         sourceIdentifier: shareSourceIdentifier,
       });
     });
+    if (controller.signal.aborted) return;
+    shareRequest.current = null;
     setSharing(false);
     if (AsyncResult.isFailure(result)) {
       const cause = squashAtomCommandFailure(result);
