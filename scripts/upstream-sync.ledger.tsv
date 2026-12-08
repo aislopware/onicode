@@ -7739,3 +7739,4 @@ f3cf2824dc	skip	kept Onicode's unified Code Mode onicodeOrchestrationSections (#
 90088e4ee3	take	fix(client-runtime): model switch rows show Default instead of onicode:default (#51278)
 e7a30e193d	skip	kept Onicode's bf621299b47: identical fs.realPath(target) launcher script resolution in install.ts and equivalent symlinked-home test in install.test.ts
 291b514dbe	take	fix(server): onicode uninstall removes the command left by an older install (#51325)
+6897bc32f6	take	take-adapted: remap cloud/pinnedRuntime.ts to service/pinnedRuntime.ts preserving service.pinned_runtime.* spans; rebrand launcher tests
