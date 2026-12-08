@@ -8,6 +8,7 @@ import * as Path from "effect/Path";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import { canonicalize, contains } from "../workspace/workspaceLease.ts";
 
@@ -46,6 +47,7 @@ const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const registry = yield* VcsDriverRegistry.VcsDriverRegistry;
+  const taskFolderStore = yield* TaskFolderStore.TaskFolderStore;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
 
@@ -98,6 +100,14 @@ const make = Effect.gen(function* () {
           ]),
     );
     const checkout = yield* canonicalize(fileSystem, path, root);
+    // A thread in a task folder records its project folder, which sits beside or above each checkout.
+    const checkoutTaskFolder = yield* taskFolderStore
+      .findContaining(checkout)
+      .pipe(Effect.orElseSucceed(() => null));
+    const taskProjectPath =
+      checkoutTaskFolder === null
+        ? null
+        : yield* canonicalize(fileSystem, path, path.resolve(checkoutTaskFolder.projectPath));
     const isCheckoutOrNestedInCheckout = (
       folder: string,
       treatUnresolvedRepositoryAsMatch: boolean,
@@ -120,6 +130,9 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           if (thread.worktreePath !== null) {
             const folder = yield* canonicalize(fileSystem, path, path.resolve(thread.worktreePath));
+            if (taskProjectPath !== null && path.relative(folder, taskProjectPath) === "") {
+              return true;
+            }
             // A worktree inside the checkout shares it unless it is its own repository/worktree.
             if (yield* isCheckoutOrNestedInCheckout(folder, true)) return true;
             // A task folder reaches the checkouts inside it.

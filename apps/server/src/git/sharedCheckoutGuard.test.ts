@@ -10,6 +10,7 @@ import * as Path from "effect/Path";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as SharedCheckoutGuard from "./sharedCheckoutGuard.ts";
 
 const projectId = ProjectId.make("project-a");
@@ -61,6 +62,7 @@ const guardLayer = (input: {
   readonly projects?: Readonly<Record<string, ProjectFixture>>;
   /** The repository each folder belongs to; "fail" when Git cannot read it. */
   readonly repositoryRoots?: Readonly<Record<string, string | null | "fail">>;
+  readonly taskFolders?: Readonly<Record<string, { readonly projectPath: string } | null>>;
   readonly failThreadLookup?: boolean;
   readonly platform?: Layer.Layer<FileSystem.FileSystem | Path.Path>;
 }) =>
@@ -98,6 +100,16 @@ const guardLayer = (input: {
               rootPath === null
                 ? null
                 : ({ kind: "git", repository: { rootPath } } as VcsDriverRegistry.VcsDriverHandle),
+            );
+          },
+        }),
+        Layer.mock(TaskFolderStore.TaskFolderStore)({
+          findContaining: (target) => {
+            const folder = input.taskFolders?.[target] ?? null;
+            return Effect.succeed(
+              folder === null
+                ? null
+                : ({ root: target, projectPath: folder.projectPath } as never),
             );
           },
         }),
@@ -165,6 +177,16 @@ describe("SharedCheckoutGuard.assertIdle", () => {
       projects: { [projectId]: "/tasks" },
       repositoryRoots: { "/tasks/fix": null, "/tasks": "/tasks" },
       busy: ["task running"],
+    },
+    {
+      name: "a sibling or nested checkout in a multi-repository worktree thread's task folder",
+      root: "/tasks/a/other-repo",
+      threads: [
+        thread("multi-repo worktree running", { worktreePath: "/tasks/a/shop" }),
+        thread("other worktree running", { worktreePath: "/tasks/b/shop" }),
+      ],
+      taskFolders: { "/tasks/a/other-repo": { projectPath: "/tasks/a/shop" } },
+      busy: ["multi-repo worktree running"],
     },
     {
       name: "a nested project whose repository cannot be read",
