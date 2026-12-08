@@ -7054,3 +7054,4 @@ f6c4ee5e39	take	fix(server): SSH readiness check retries after an interrupted re
 46ae279020	take	Kept #968 unified MCP hub imports and inOni in ToolsSettingsPanel.tsx
 b3c16a6077	take	fix(web): ignore Shift, Alt, and IME composition on spreadsheet copy (#49520)
 6e9071612e	take	adopted upstream isExternalWordTarget+resolveWordTarget while preserving Onicode's tab/newline/C0 URL-normalization security checks and fflate Map API
+54702074a9	skip	--note kept Onicode's @onicode/client-runtime/byteSize: packages/shared/src/formatBytes.ts absent; byteSize.ts already picks unit after rounding with Intl.NumberFormat locales
