@@ -7071,3 +7071,4 @@ ca4dd71a32	take	resolved Workflows.test.ts placement conflict; kept onicode/work
 cfe54bc404	take	clean port preserving Onicode ExternalLauncher without launchBrowser
 19c3ed92ec	skip	removed-only: apps/mobile-nitro/ and nitro-ui-renderer patch absent
 0432c3e7fc	take	preserved ceiling alongside scope in WorkflowAgentThreads.ts
+92833c31b5	skip	removed-only: nitro-ui-renderer patch absent
