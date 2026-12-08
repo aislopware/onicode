@@ -190,18 +190,18 @@ function routeAddressKey(route: ConnectionRoute): string | null {
   }
 }
 
-/** The route's label in English. Display sites use `connectionRouteLabelText`. */
-function connectionRouteLabel(route: ConnectionRoute): string {
+/** @public */
+export function connectionRouteLabelText(route: ConnectionRoute, resolve: M = mFallback): string {
   switch (connectionRouteKind(route)) {
     case "loopback":
-      return msg("This device");
+      return resolve(msg("This device"));
     case "lan":
       return "LAN";
     case "tailnet":
       // Tailscale Serve answers over HTTPS on the machine's name; the same machine's
       // plain address is another route, so the two are told apart.
       return routeHttpBaseUrl(route)?.startsWith("https:") === true
-        ? msg("Tailscale HTTPS")
+        ? resolve(msg("Tailscale HTTPS"))
         : "Tailscale";
     case "vpn":
       return "VPN";
@@ -212,19 +212,7 @@ function connectionRouteLabel(route: ConnectionRoute): string {
         : "SSH";
     }
     case "public":
-      return routeHostname(route) ?? msg("Remote link");
-  }
-}
-
-/** @public */
-export function connectionRouteLabelText(route: ConnectionRoute, resolve: M = mFallback): string {
-  switch (connectionRouteKind(route)) {
-    case "loopback":
-      return resolve(msg("This device"));
-    case "public":
       return routeHostname(route) ?? resolve(msg("Remote link"));
-    default:
-      return connectionRouteLabel(route);
   }
 }
 

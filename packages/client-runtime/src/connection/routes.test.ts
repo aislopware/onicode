@@ -1,6 +1,8 @@
 import { EnvironmentId } from "@onicode/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Option from "effect/Option";
+import { mFallback } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 import {
   BearerConnectionProfile,
@@ -9,7 +11,20 @@ import {
 } from "./catalog.ts";
 import { pullRequestRoutingConnectionKey } from "./pullRequestRoutingPermissions.ts";
 import { BearerConnectionTarget, SshConnectionTarget } from "./model.ts";
-import { connectionRouteId, connectionRouteKind, credentialConnectionId, insertRoute, entryWithRoutes, mergeLearnedRoutes, routeKeepsItsHost, routesAfterRemoving, sendsTokenInClear, upsertRoute, usableRoutes } from "./routes.ts";
+import {
+  connectionRouteId,
+  connectionRouteKind,
+  connectionRouteLabelText,
+  credentialConnectionId,
+  insertRoute,
+  entryWithRoutes,
+  mergeLearnedRoutes,
+  routeKeepsItsHost,
+  routesAfterRemoving,
+  sendsTokenInClear,
+  upsertRoute,
+  usableRoutes,
+} from "./routes.ts";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
 
@@ -73,6 +88,17 @@ describe("connection routes", () => {
     expect(routeKeepsItsHost(tailnetIp)).toBe(false);
     expect(routeKeepsItsHost(LAN)).toBe(false);
     expect(routeKeepsItsHost(direct("http", "http://desk.example.com/"))).toBe(false);
+  });
+
+  it("translates the Tailscale HTTPS label", () => {
+    const resolve: M = (encodedMsg, options) => {
+      const english = mFallback(encodedMsg, options);
+      return `[${english}]` as typeof english;
+    };
+    expect(connectionRouteLabelText(TAILNET, resolve)).toBe("[Tailscale HTTPS]");
+    expect(
+      connectionRouteLabelText(direct("ts", "http://desk.tail1234.ts.net:3773/"), resolve),
+    ).toBe("Tailscale");
   });
 
   it("places a new route after faster kinds and ahead of slower ones", () => {
