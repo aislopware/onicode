@@ -7070,3 +7070,4 @@ ca4dd71a32	take	resolved Workflows.test.ts placement conflict; kept onicode/work
 307dc643d0	take	adopted EventSink.beforeCommit + beforeCommitLane; kept ProjectService commit(initial, options) and unwrapped EventSinkWriteError with Schema.is; mocked updateProjectSettingsOverride in test
 cfe54bc404	take	clean port preserving Onicode ExternalLauncher without launchBrowser
 19c3ed92ec	skip	removed-only: apps/mobile-nitro/ and nitro-ui-renderer patch absent
+0432c3e7fc	take	preserved ceiling alongside scope in WorkflowAgentThreads.ts
