@@ -538,7 +538,7 @@ export async function openEpub(archive: OfficeArchive) {
     }
 
     function embeddedAsset(source: string, kind: "raster" | "font"): string {
-      const header = /^data:([\w.+-]+\/[\w.+-]+)?;base64,/i.exec(source);
+      const header = /^data:([\w.+-]+\/[\w.+-]+)?(?:;[\w.+-]+=[\w.+-]+)*;base64,/i.exec(source);
       if (!header) return "";
       const declared = header[1]?.toLowerCase();
       const expectedMime =
