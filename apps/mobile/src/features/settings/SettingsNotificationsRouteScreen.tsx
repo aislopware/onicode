@@ -223,7 +223,7 @@ export function SettingsNotificationsRouteScreen() {
             icon="bolt.circle"
             label={m(ACTIVITY_LABEL)}
             subtitle={gt`Shows running agents on the Lock Screen.`}
-            disabled={!available || !ready}
+            disabled={!enabled || !ready}
             value={preferences.activity}
             onValueChange={(activity) => void save({ activity })}
           />
@@ -235,7 +235,7 @@ export function SettingsNotificationsRouteScreen() {
             />
           ) : null}
         </SettingsSection>
-        {available && preferences.activity && saved.size > 1 ? (
+        {enabled && preferences.activity && saved.size > 1 ? (
           <>
             <SettingsSection title={gt`Show every environment on one card`}>
               {hubChoices.map((environment, index) => (
@@ -261,7 +261,7 @@ export function SettingsNotificationsRouteScreen() {
               icon={kind.icon}
               label={m(kind.label)}
               subtitle={m(kind.subtitle)}
-              disabled={!available || !ready}
+              disabled={!enabled || !ready}
               value={preferences[kind.key]}
               onValueChange={(value) => void save({ [kind.key]: value })}
             />

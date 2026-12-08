@@ -881,6 +881,114 @@ class AgentNotificationsThreadAlertTest : AgentNotificationsFixture() {
     AgentNotifications.clearThread(context, "/threads/environment/thread")
     assertTrue(manager.activeNotifications.isEmpty())
   }
+
+  @Test
+  fun delayedAlertsWithinTwentyFourHoursStillPostWhileStaleActivityIsSkipped() {
+    val now = System.currentTimeMillis()
+    val thirtyMinutesAgo = now - 30 * 60 * 1000L
+    AgentNotifications.receive(
+      context,
+      update("delayed-alert", true) + ("updated_at" to thirtyMinutesAgo.toString())
+    )
+    assertEquals(1, manager.activeNotifications.count { it.tag == "oni-agent-alert" })
+    assertTrue(manager.activeNotifications.none { it.tag == "oni-agent-activity" })
+
+    // Alerts older than 24 hours are dropped.
+    val twentyFiveHoursAgo = now - 25 * 60 * 60 * 1000L
+    AgentNotifications.receive(
+      context,
+      update("expired-alert", false) + mapOf(
+        "updated_at" to twentyFiveHoursAgo.toString(),
+        "alert_path" to "/threads/environment/old"
+      )
+    )
+    assertEquals(1, manager.activeNotifications.count { it.tag == "oni-agent-alert" })
+  }
+
+  @Test
+  fun clearEnvironmentCancelsAlertsAndSummaryWithoutTouchingOtherEnvironments() {
+    AgentNotifications.configure(context, "device", "onicode-dev", false)
+    AgentNotifications.receive(
+      context,
+      update("a1", false) + ("alert_path" to "/threads/environment/t1")
+    )
+    AgentNotifications.receive(
+      context,
+      update("a2", false) + ("alert_path" to "/threads/environment/t2")
+    )
+    AgentNotifications.receive(
+      context,
+      update("other", false) + mapOf(
+        "environment_id" to "other-environment",
+        "alert_path" to "/threads/other-environment/t1"
+      )
+    )
+    assertEquals(4, manager.activeNotifications.size)
+
+    AgentNotifications.clearEnvironment(context, "environment")
+    val remaining = manager.activeNotifications.single()
+    assertEquals("oni-agent-alert", remaining.tag)
+    assertEquals("oni-agent-alert:other-environment", remaining.notification.group)
+    assertEquals(
+      listOf("/threads/other-environment/t1"),
+      AgentNotifications.activeAlertPaths(context)
+    )
+  }
+
+  @Test
+  fun clearThreadRebuildsGroupSummaryWhenTwoOrMoreAlertsRemain() {
+    AgentNotifications.configure(context, "device", "onicode-dev", false)
+    val now = System.currentTimeMillis()
+    val t1 = "/threads/environment/t1"
+    val t2 = "/threads/environment/t2"
+    val t3 = "/threads/environment/t3"
+    AgentNotifications.receive(
+      context,
+      update("a1", false) +
+        mapOf("alert_title" to "One", "alert_path" to t1, "updated_at" to (now - 3000).toString())
+    )
+    AgentNotifications.receive(
+      context,
+      update("a2", false) +
+        mapOf("alert_title" to "Two", "alert_path" to t2, "updated_at" to (now - 2000).toString())
+    )
+    AgentNotifications.receive(
+      context,
+      update("a3", false) +
+        mapOf("alert_title" to "Three", "alert_path" to t3, "updated_at" to (now - 1000).toString())
+    )
+
+    AgentNotifications.clearThread(context, t3)
+    val summary = manager.activeNotifications.single {
+      it.tag == "oni-agent-alert-summary:oni-agent-alert:environment"
+    }.notification
+    assertEquals("Two", summary.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+    assertEquals(
+      "onicode-dev://threads/environment/t2",
+      shadowOf(summary.contentIntent).savedIntent.dataString
+    )
+    val lines = summary.extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.map {
+      it.toString()
+    }
+    assertEquals(2, lines?.size)
+    assertTrue(lines?.none { it.startsWith("Three") } == true)
+  }
+
+  @Test
+  fun startingPhaseWithMultipleActiveAgentsShowsLiveCountChip() {
+    lifecycle.currentState = Lifecycle.State.RESUMED
+    AgentNotifications.receive(
+      context,
+      update("starting-multi", true) + mapOf(
+        "activity_line_0" to "Connecting\tFirst\tProject",
+        "activity_line_1" to "Connecting\tSecond\tProject",
+        "activity_phase" to "starting",
+        "activity_active_count" to "2",
+      )
+    )
+    val card = manager.activeNotifications.single { it.tag == "oni-agent-activity" }.notification
+    assertEquals("2 live", card.extras.getString(NotificationCompat.EXTRA_SHORT_CRITICAL_TEXT))
+  }
 }
 
 @RunWith(RobolectricTestRunner::class)

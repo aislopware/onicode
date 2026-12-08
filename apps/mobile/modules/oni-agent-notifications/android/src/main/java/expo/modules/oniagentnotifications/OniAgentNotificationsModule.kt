@@ -34,6 +34,14 @@ class OniAgentNotificationsModule : Module() {
       if (path != null) appContext.reactContext?.let { AgentNotifications.clearThread(it, path) }
     }
 
+    Function("clearThread") { path: String ->
+      appContext.reactContext?.let { AgentNotifications.clearThread(it, path) }
+    }
+
+    Function("activeAlertPaths") {
+      appContext.reactContext?.let { AgentNotifications.activeAlertPaths(it) } ?: emptyList()
+    }
+
     Function("openLiveUpdateSettings") {
       val context = appContext.reactContext
       if (context == null || Build.VERSION.SDK_INT < 36) {
