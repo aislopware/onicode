@@ -15657,6 +15657,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           attachments: [],
         }),
         userInstructions: '<user_instructions source="onicode">\nUse pnpm.\n</user_instructions>',
+        appContext: [{ key: "onicode_memory", text: "- staging-db: port 6650", lineDelta: true }],
       });
       for (const index of [1, 2]) {
         yield* harness.offerAndWait(
@@ -15714,6 +15715,30 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       assert.equal(completed.afterTokenCount, 400);
       // Its SessionStart hook restated the turn's instructions, so the next prompt need not.
       assert.isTrue(completed.instructionsRestated);
+      // The rest of the turn runs on the summary and the kept prompt, which carried only the notes
+      // that changed, so the hook gives the turn's notes back whole as well.
+      const restated = yield* Effect.promise(() =>
+        Promise.all(
+          (harness.getOpenedOptions()?.hooks?.SessionStart ?? []).flatMap((matcher) =>
+            matcher.hooks.map((hook) =>
+              hook(
+                {
+                  hook_event_name: "SessionStart",
+                  source: "compact",
+                  session_id: WAKE_NATIVE_SESSION,
+                  transcript_path: "/transcript.jsonl",
+                  cwd: "/workspace",
+                },
+                undefined,
+                { signal: new AbortController().signal },
+              ),
+            ),
+          ),
+        ),
+      );
+      const restatedText = JSON.stringify(restated);
+      assert.include(restatedText, "Use pnpm.");
+      assert.include(restatedText, "staging-db: port 6650");
       assert.deepEqual(completed.completedAt, reported[1]?.completedAt);
 
       yield* harness.offerAndWait(

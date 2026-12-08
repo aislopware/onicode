@@ -1,6 +1,12 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { McpServerName, type Project, ProjectId } from "@onicode/contracts";
+import {
+  McpServerName,
+  type Project,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+} from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -139,6 +145,22 @@ it.effect(
       const second = yield* run;
       assert.deepEqual(second, { environment: [], projects: [] });
       assert.isUndefined((yield* settings.getSettings).mcpServers.reports);
+
+      // A Claude instance with its own home runs with its native servers off as well.
+      yield* fs.makeDirectory(path.join(home, "claude-work"), { recursive: true });
+      yield* fs.writeFileString(
+        path.join(home, "claude-work", ".claude.json"),
+        JSON.stringify({ mcpServers: { sentry: { type: "http", url: "https://mcp.sentry.dev" } } }),
+      );
+      yield* settings.updateSettings({
+        providerInstances: {
+          [ProviderInstanceId.make("claudeWork")]: {
+            driver: ProviderDriverKind.make("claudeAgent"),
+            config: { homePath: "~/claude-work" },
+          },
+        },
+      });
+      assert.deepEqual((yield* run).environment, ["sentry"]);
     }).pipe(
       Effect.scoped,
       Effect.provide(
