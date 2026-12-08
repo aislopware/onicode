@@ -32,6 +32,9 @@ const BLOCK_QUOTE = /^ {0,3}>/;
 const DISPLAY_MATH_OPEN = /^ {0,3}\$\$/;
 // `$$x$$ text` is a paragraph that starts with inline math, not a display math block.
 const INLINE_MATH_LINE = /^ {0,3}(\${2,})[^$\r\n].*?(?<!\$)\1(?!\$)(?=[ \t]*[^ \t\r\n])/;
+// Text after the closing `$$` makes the preview render the lines since `$$` as a paragraph, not display math.
+// A run starts only after a non-`$` (or an escaped `$`), so a long `$` run is not retried at every offset.
+const INLINE_MATH_CLOSE = /(?:^|[^\\$]|\\\$)(?:\\\\)*\${2,}(?!\$)[ \t]*[^ \t\r\n]/;
 // CommonMark HTML blocks of types 1-5 and display math run past blank lines until their closer.
 const SPANNING_BLOCKS: ReadonlyArray<readonly [open: RegExp, close: RegExp]> = [
   [/^ {0,3}<(?:script|pre|style|textarea)(?=[ \t>]|\r?$)/i, /<\/(?:script|pre|style|textarea)>/i],
@@ -1345,6 +1348,7 @@ function scanMarkdown(
   let pieceLines = 0;
   let chars = 0;
   let closes: ((line: string) => boolean) | null = null;
+  let displayMathStart = -1;
   // The content column of the block (list fence or indented code) `closes` tracks; 0 outside.
   let blockIndent = 0;
   let openedStandaloneBlock = false;
@@ -1568,6 +1572,7 @@ function scanMarkdown(
       : line;
     if (closes && blockIndent && !blank && indent < blockIndent) {
       closes = null;
+      displayMathStart = -1;
       blockIndent = 0;
       afterHeading = true;
       resetFlow(index);
@@ -1616,10 +1621,21 @@ function scanMarkdown(
       // Masked to blank lines, so nothing inside is a cut, a block or a definition.
       openedStandaloneBlock = false;
     } else if (closes !== null) {
+      // After a blank line the lines are separate blocks (code, lists), not one paragraph.
+      if (blank) displayMathStart = -1;
       if (closes(continued)) {
+        if (displayMathStart >= 0 && bodyLines !== null && INLINE_MATH_CLOSE.test(continued)) {
+          for (let i = displayMathStart; i <= index; i++) {
+            const candidate = textLines[i]!;
+            if (!BLANK_LINE.test(candidate)) {
+              bodyLines[i] = ATX_HEADING.test(candidate) ? 2 : 1;
+            }
+          }
+        }
         // A fence closed inside a list item leaves the item open.
         const itemIndent = blockIndent;
         closes = null;
+        displayMathStart = -1;
         blockIndent = 0;
         closedBlock = true;
         resetFlow(index + 1, itemIndent === 0);
@@ -1927,6 +1943,10 @@ function scanMarkdown(
           (FENCE_OPEN.test(line) && (dedented || /^ ?[`~]/.test(line))) ||
           SPANNING_BLOCKS.some(([open]) => open !== DISPLAY_MATH_OPEN && open.test(line));
         closes = closer ?? null;
+        displayMathStart =
+          !indentedCode && !listCloser && closes !== null && DISPLAY_MATH_OPEN.test(line)
+            ? index
+            : -1;
         closedBlock = closer === null;
         if (
           closer === null ||
@@ -2124,6 +2144,7 @@ function scanMarkdown(
       pieceLines = 0;
       chars = 0;
       closes = null;
+      displayMathStart = -1;
       blockIndent = 0;
       openedStandaloneBlock = false;
       listContentIndent = Infinity;

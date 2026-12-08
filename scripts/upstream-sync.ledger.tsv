@@ -7689,3 +7689,4 @@ df2e49ba88	skip	kept Onicode wordCutEnd(kept, limit) using Intl.Segmenter graphe
 39af53b99c	take	fix(shared): count Django and unittest tests.py modules as tests in diffs (#50860)
 c2da1308b9	take	fix(client-runtime): label util-linux script commands with long flags or attached -c payloads (#50918)
 b3cd1f6939	take	fix(shared): ignore inline code inside link and image labels when labeling file chips (preserved Onicode ESCAPE/PARAGRAPH_END bracket regex)
+a80df809d5	take	fix(shared): keep footnotes after multiline inline double-dollar math (adapted scanMarkdown bodyLines/index/textLines + reset displayMathStart on held rewind; @onicode/shared/markdownChunks in wordsHast.test.ts)
