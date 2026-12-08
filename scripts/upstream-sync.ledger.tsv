@@ -7792,3 +7792,4 @@ c4dadbdde5	take	fix(web): the agent picker no longer selects a hidden plan agent
 6ef825de92	take	fix(shared): read aloud splits long Chinese and Japanese replies at sentence ends (#51480)
 4b01c06689	take	fix(server): worktree threads work when a macOS project path reaches Onicode decomposed (NFD) (#51493)
 2073cfb873	take	take-adapted: swap new JSZip() to new TestArchive() in FilePreviewPanel.test.ts (keep OfficeArchive in epubPreview.ts)
+7970cede13	take	take-adapted: preserve ~/icons, releaseProjectDrafts, carryFanoutSelections inside draftThreadsByThreadKey loop, and closeUnreachableDraftThreadTerminals in ProjectSettingsPanel.tsx and fanout assertions in ProjectSettingsPanel.browser.test.tsx

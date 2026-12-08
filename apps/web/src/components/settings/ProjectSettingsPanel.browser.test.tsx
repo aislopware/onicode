@@ -448,18 +448,29 @@ describe("project settings permissions", () => {
     );
     appAtomRegistry.set(selectionsOn(remoteId), selected);
     appAtomRegistry.set(selectionsOn(primaryId), null);
+    const groupDraftId = DraftId.make("draft-in-group");
+    drafts.setLogicalProjectDraftThreadId(
+      "github.com/example/shared-repo",
+      scopeProjectRef(remoteId, remoteProject!.id),
+      groupDraftId,
+      { group: { id: "release", name: "Release work" } },
+    );
+    drafts.setPrompt(groupDraftId, "keep this group prompt");
     await using screen = await mountPanel();
 
     await userEvent.click(removeCheckout(screen, "/work/remote"));
     await vi.waitFor(() => expect(state.releaseUploads).toHaveBeenCalledOnce());
 
-    expect(useComposerDraftStore.getState().getDraftSession(draftId)).toMatchObject({
-      environmentId: primaryId,
-      projectId: primaryProject!.id,
-    });
-    expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.prompt).toBe(
-      "keep this prompt",
-    );
+    for (const [id, prompt] of [
+      [draftId, "keep this prompt"],
+      [groupDraftId, "keep this group prompt"],
+    ] as const) {
+      expect(useComposerDraftStore.getState().getDraftSession(id)).toMatchObject({
+        environmentId: primaryId,
+        projectId: primaryProject!.id,
+      });
+      expect(useComposerDraftStore.getState().getComposerDraft(id)?.prompt).toBe(prompt);
+    }
     expect(appAtomRegistry.get(selectionsOn(primaryId))).toEqual(selected);
   });
 
