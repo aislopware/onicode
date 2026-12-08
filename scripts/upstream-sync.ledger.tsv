@@ -7263,3 +7263,4 @@ dc0e58edd9	skip	apps/mobile-nitro/ only; classic mobile already gets the same fi
 dc6505f092	take	fix(server): a workflow run cancelled while its start is in flight never runs (#50075)
 76d4e9ca4b	skip	apps/mobile-nitro/ only; classic mobile has no runFoldExpansion
 d94c478329	take	kept Onicode oversized MR pagination test alongside upstream repository listing test in GitLabCli.test.ts
+2634ad9b6e	take	fix(web): refresh read-aloud cloud API key status after closing key dialog (#50116)
