@@ -7351,3 +7351,4 @@ a626ea625a	take	Verified font-oni-medium/regular in floating-working-control.tsx
 ccaf130074	take	Omitted 10 mobile-nitro files, nitro-ui-navigation patch, and pnpm-lock.yaml; remapped OniWorkspaceNavigationModule.kt (Android native fingerprint bump); preserved Onicode HomeRouteScreen header and openEnvironmentSettings
 25efb05263	take	fix(server): thread message search finds Turkish dotted capital I in short query words (#50292)
 f37678d9ff	take	Kept Onicode HTML regression cases alongside new bare-anchor placeholder case in wordsHast.test.ts
+ab2576aa8d	take	fix(server): plain whole-word phrase search finds hits past the line preview (#50293)
