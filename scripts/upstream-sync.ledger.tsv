@@ -7485,3 +7485,4 @@ b7e85befe3	take	fix(server): the ownership lock check no longer freezes the serv
 1773b175cb	skip	apps/server/src/cloud/ absent in Onicode (cloud relay removed)
 f78383ba52	take	fix(web): guide file rows show the full path and note when expanded (#50544)
 9a3f183fc3	take	fix(opencode): Usage keeps parsed rows across OpenCode WAL checkpoints (#50667)
+9f2673ff58	take	vite-plus 1.9.0 already on HEAD; took only untrackedEnv in scripts/lib/cached-tests.ts
