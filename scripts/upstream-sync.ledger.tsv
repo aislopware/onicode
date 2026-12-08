@@ -7306,3 +7306,4 @@ de3b9ce578	take	kept toServerClock(environmentId, nowMs) alongside decimal forma
 e40539ce13	take	fix(web): desktop notifications close when the thread is read on another client (#50205)
 e8d0842577	take	fix(web): Jump to current scrolls back to the spoken reply with a side chat open (#50168)
 b139b004b4	take	fix(web): terminal path links no longer pair closing quotes, escaped quotes or apostrophes (#50210)
+cf7ede64a5	take	fix(client-runtime): an older read-aloud request no longer interrupts the reply selected afterward (#50163)
