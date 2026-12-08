@@ -50,6 +50,7 @@ describe("composerSubmissionIntentForKey", () => {
   it.each([
     ["enter", "one line", false, "foreground"],
     ["enter", "two\nlines", false, "foreground"],
+    ["enter", "one line", true, "next"],
     ["mod-enter-multiline", "one line", false, "foreground"],
     ["mod-enter-multiline", "two\nlines", false, null],
     ["mod-enter-multiline", "two\nlines", true, "foreground"],
@@ -144,6 +145,24 @@ describe("composerSubmissionIntentForKey", () => {
     },
   );
 
+  it.each(["MacIntel", "Linux"])(
+    "keeps modifier submission available with the software keyboard open on %s",
+    (platform) => {
+      const modEnter = {
+        ...enter,
+        metaKey: platform === "MacIntel",
+        ctrlKey: platform !== "MacIntel",
+      };
+      const keyboardOpen = { ...input, platform, isSoftwareKeyboardOpen: true };
+      expect(composerSubmissionIntentForKey({ ...keyboardOpen, event: modEnter })).toBe("next");
+      expect(
+        composerSubmissionIntentForKey({ ...keyboardOpen, isRunning: true, event: modEnter }),
+      ).toBe("alternate");
+      expect(
+        composerSubmissionIntentForKey({ ...keyboardOpen, isDraftThread: true, event: modEnter }),
+      ).toBe("background");
+    },
+  );
   it.each([
     { isSoftwareKeyboardOpen: true },
     { event: { ...enter, code: "" } },

@@ -145,6 +145,7 @@ import {
   useProjectIconFallbacksByKey,
 } from "../hooks/useProjectIconFallbacks";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
+import { registerAdvanceToNextThread } from "../advanceToNextThread";
 import { registerSettleAndAdvance } from "../settleAndAdvance";
 import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib/chatThreadActions";
 import { useClientSettings } from "../hooks/useSettings";
@@ -1747,7 +1748,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Snapshot navigation before partition mutation; background parks use a null plan.
   // Stable across thread switches: row callbacks call it, and it reads the open row's anchor.
   const planForwardNavigation = useStableCallback(
-    (threadKey: string, coParkingKeys?: ReadonlySet<string>): (() => void) | null => {
+    (
+      threadKey: string,
+      coParkingKeys?: ReadonlySet<string>,
+      wrap = true,
+    ): (() => void) | null => {
       if (readRouteThreadKey(router) !== threadKey) return null;
       const shell = threadByKeyRef.current.get(threadKey);
       const orderedKeys = orderedThreadKeysRef.current;
@@ -1758,17 +1763,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const nextCardRefs =
         currentIndex === -1
           ? []
-          : [...orderedKeys.slice(currentIndex + 1), ...orderedKeys.slice(0, currentIndex)].flatMap(
-              (key) => {
-                const thread = threadByKeyRef.current.get(key);
-                return thread &&
-                  !settledKeys.has(key) &&
-                  !snoozedKeys.has(key) &&
-                  !coParkingKeys?.has(key)
-                  ? [scopeThreadRef(thread.environmentId, thread.id)]
-                  : [];
-              },
-            );
+          : [
+              ...orderedKeys.slice(currentIndex + 1),
+              ...(wrap ? orderedKeys.slice(0, currentIndex) : []),
+            ].flatMap((key) => {
+              const thread = threadByKeyRef.current.get(key);
+              return thread &&
+                !settledKeys.has(key) &&
+                !snoozedKeys.has(key) &&
+                !coParkingKeys?.has(key)
+                ? [scopeThreadRef(thread.environmentId, thread.id)]
+                : [];
+            });
       return () => {
         // Another client can delete, settle or snooze a candidate while the park is pending.
         const now = new Date().toISOString();
@@ -1831,6 +1837,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const attemptSettleStable = useStableCallback(attemptSettle);
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- registers this sidebar's settle handler in the module-level settleAndAdvance registry
   useEffect(() => registerSettleAndAdvance(attemptSettleStable), [attemptSettleStable]);
+  // Send-and-next stops at the end of the list (new thread) instead of wrapping to the top.
+  const planNextThreadStable = useStableCallback(
+    (threadRef: ScopedThreadRef) =>
+      planForwardNavigation(scopedThreadKey(threadRef), undefined, false) ?? (() => {}),
+  );
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- registers this sidebar's list order in the module-level advanceToNextThread registry
+  useEffect(() => registerAdvanceToNextThread(planNextThreadStable), [planNextThreadStable]);
   const settleThreads = (threadKeys: readonly string[]) => {
     const coSettlingKeys = new Set(threadKeys);
     for (const threadKey of threadKeys) {
