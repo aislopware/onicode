@@ -7182,3 +7182,4 @@ f2da69d4fd	take	adapted: omitted 5 absent mobile-nitro files and removed copy-th
 4fcbd5596a	take	adapted: preserved Onicode editorUpdates/editorsUpdated alongside discoveryDeltas/discoveryUpdated across contracts, ws, session, serverConfigProjection, web, and mobile; omitted isGuestPage and RelayConnectionTarget; preserved layerDiagnostics and ~/icons
 eb1265b8e5	take	Omitted absent AgentAwarenessRelay.test.ts and publishAgentActivityWidget/keyboardControllerState.test.tsx; preserved Onicode OniNativeControls/OniWidgetExpiry native modules & JS lookups, PullRequestService.addressed, client-runtime linkChanges, and ProjectService updateProjectSettingsOverride; added closed: Effect.never to server.test.ts mocks
 4416e00420	skip	removed Feedback / T3 Connect surface (apps/server/src/feedback absent)
+8ec98d1586	skip	mobile-nitro absent; apps/mobile/src/features/usage/UsageRouteScreen.tsx already formats cache savings ratio with Intl.NumberFormat(locale)
