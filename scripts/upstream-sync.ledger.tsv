@@ -7399,3 +7399,4 @@ c1c461d0de	take	fix(web): file comments quote the right lines in a file with lon
 a71d7d77ad	take	fix(client-runtime): label Windows relative paths like .venv\Scripts\python.exe (#50323) (omitted apps/mobile-nitro/ThreadScreen.tsx, redirected threadFeed.ts windowsHost wiring to apps/mobile/src/lib/threadActivity.ts)
 4770e609d9	take	fix(shared): keep Chakma conjuncts intact in automatic project monograms (#50382)
 17cc072f3f	take	perf(web): defer closed custom snooze and MCP setup dialogs until opened (#49476) (kept Onicode Guest-free __root.tsx/CommandPalette/useThreadActionMenu and simplified UseInAnotherAppDialog)
+6278017475	take	perf(web): opening a thread no longer loads the pull request and issue panels (#48565)
