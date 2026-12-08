@@ -7157,3 +7157,4 @@ dc133d53a7	take	Preserved workflowStep in listActiveSubagentThreadIds using inde
 9d4413a926	take	Omitted absent AgentAwarenessRelay.test.ts and preserved promotedSteerAhead in Orchestrator.ts; SecretRequestRecord and OrchestratorMcpService.activity tests passed
 f31a0e4fb1	take	Omitted absent approval-pending checks in steadyShells.ts, preserved swipeGate in HomeScreen/ThreadNavigationSidebar and quickSilence in supervisor.ts; all tests passed
 b0bc7b53c0	take	Preserved workspaceAreaProps import in ThreadRouteView.tsx; web typecheck + missing-thread browser test passed
+370da66dec	skip	100% removed T3 Connect Relay host-enrollment approval workflow (68 files, zero non-Connect changes)
