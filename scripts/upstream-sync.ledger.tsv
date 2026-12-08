@@ -7391,3 +7391,4 @@ e6ed78357d	take	fix(web): add search and a height limit to the move thread dialo
 a86e3007ef	skip	kept Onicode graphemeFloor(detail, 77) in OrchestratorMcpService.ts: already uses shared Intl.Segmenter graphemeFloor from @onicode/shared/String without per-grapheme string concatenation
 fb6836f7f3	take	fix(web): keep a trailing file chip before sentence punctuation when stashed (#50350)
 a8cb7cba44	take	fix(web): find accented provider model names with decomposed accents in model filter (#50371)
+1516df5c74	take	fix(web): show Cmd/Ctrl+Enter confirm hint whenever the workflow reason field is focused (#50374)
