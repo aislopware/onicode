@@ -7783,3 +7783,4 @@ c4610bcda4	take	fix(web): commit dialog files announce their own line counts (#5
 6080771663	take	take-adapted: preserve projectOpen.mayNavigate in openSyncedProject while extracting openProjectNewThread
 c11390fa83	take	take-adapted: wire footnoteParagraphOpen into finishFootnoteDef, continueFootnote, footnoteStart, and held rewind in packages/shared/src/markdownChunks.ts
 0194959a03	take	take-adapted: preserve FILE_LINK_LABEL_CHAR balanced-bracket pattern in FILE_LINK_OPEN_REGEX
+ab22318c10	take	fix(web): /clear then another agent no longer shows "Context handoff pending" (#51434)
