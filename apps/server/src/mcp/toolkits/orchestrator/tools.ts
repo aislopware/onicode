@@ -77,7 +77,7 @@ const threadMetadataDependencies = [
 
 const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
   description:
-    "List providers, models, options, and runtime modes for `delegate_task`. Short list. `search` finds others. Any catalog model works. Once per thread before the first delegate; again after an error or when the user names another provider.",
+    "List providers, models, options, runtime modes, and plan `usage` for `delegate_task`. Short list. `search` finds others. Any catalog model works. When the user leaves the provider to you, spread tasks by usage headroom. Once per thread before the first delegate; again after an error or when the user names another provider.",
   parameters: OrchestratorMcpCapabilitiesInput,
   success: OrchestratorMcpCapabilitiesResult,
   failure: OrchestratorMcpFailure,

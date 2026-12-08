@@ -706,6 +706,18 @@ export const OrchestratorMcpProviderCapability = Schema.Struct({
   /** Models left out of `models`: unlisted visible models, or matches past the cap with `search`. */
   omittedModels: Schema.optional(NonNegativeInt),
   runtimeModes: Schema.optional(Schema.Array(RuntimeMode)),
+  /** Plan usage from the provider's last check; 100 means used up until `resetsAt`. */
+  usage: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        label: Schema.String,
+        usedPercent: NonNegativeInt,
+        resetsAt: Schema.optional(IsoDateTime),
+        /** Set when the window meters only these models. */
+        models: Schema.optional(Schema.Array(Schema.String)),
+      }),
+    ),
+  ),
   canRunChildTask: Schema.Boolean,
   canRunCrossProviderChildTask: Schema.Boolean,
   constraints: Schema.Array(Schema.String),
