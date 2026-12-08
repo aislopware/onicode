@@ -7323,3 +7323,4 @@ de0bc69004	take	returned adapter alongside openedOptions in ClaudeAdapterV2.test
 0e82795b8d	take	merged fileLinkLabel/fileLinkLabelParts alongside formatWorkspaceRelativePath in fileLinks.test.ts
 d9c87368da	take	fix(web): keep read aloud speed after a seek reopens audio (#50240)
 def874ed0c	take	fix(client-runtime): changing read-aloud speed while paused keeps playback paused (#50213)
+9001fe92f1	take	preserved readDelegatedWorkResult/awaitLatestRunCapture alongside dropped-runs restartContinuationPending in ThreadManagementService.ts and kept background-agent test in RemoteDelegation.test.ts
