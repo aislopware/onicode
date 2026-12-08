@@ -7245,3 +7245,4 @@ b0fadf8597	take	perf(server): skip Effect/CLI and outboundHttp imports for bare 
 7e868f3029	take	fix(web): editing a PR review comment survives a refresh (#50011)
 60db4c8420	take	fix(web): prompt links keep the first line's indentation (omitted absent connectAuth DEFAULT_HOSTED_APP_URL import)
 80526ebf1c	take	fix(web): Cmd/Ctrl+Alt+Enter no longer posts issue comments (kept isImeKeyDown)
+4cc0a4121d	take	fix(web): Usage token counts use the app language's decimal separator (#50031)
