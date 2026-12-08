@@ -7692,3 +7692,32 @@ b3cd1f6939	take	fix(shared): ignore inline code inside link and image labels whe
 a80df809d5	take	fix(shared): keep footnotes after multiline inline double-dollar math (adapted scanMarkdown bodyLines/index/textLines + reset displayMathStart on held rewind; @onicode/shared/markdownChunks in wordsHast.test.ts)
 68482bf805	skip	kept Onicode shellOptionValues: already treats zsh/ksh -O as a flag (case-sensitive lowercase o check) with existing zsh -O -c and bash -O extglob -c tests in commandLabel.test.ts
 90f7537107	take	fix(shared): footnotes in self-closed double-dollar lines link when math is off (applied TEXT_SPANNING_BLOCKS/spanningBlocks(math) across all upstream sites plus Onicode wrapper tracking L2081 & headingSlugs L2368)
+e0a522c34b	take	take-adapted: EPUB @import supports() with OfficeArchive and TestArchive (zero JSZip)
+81e6d6efd6	take	take-adapted: quoted heading/fence before link definitions adapted to scanMarkdown index and held rewind
+2d9f43eb09	take	take-adapted: Find in rendered Markdown file chips preserving useMoreCharactersLabel and @onicode/shared imports
+4454877ecb	take	test(web): find matches phrases with collapsed spaces (#50965)
+3fc51e3707	take	take-adapted: test-only; Onicode HtmlRender.ts already uses HTML_TAG_ATTRIBUTES from htmlSyntax.ts for <style> tags
+63a6df7dff	take	fix(server): thread search finds short words written with accented capitals (#50966)
+9470230544	take	take-adapted: Orchestrator.ts adds lastRunOrdinal === 1 on O(1) launchedByFreshSchedule; test updated in ProviderSwitch.scheduled.integration.test.ts
+d84a48efe6	take	take-adapted: quoted image paths in non-style HTML attrs preserving HTML_COMMENT, self-closing lookbehind, and oni-missing/oni-theme
+d7589c5753	take	fix(web): long idle Claude threads offer Compact and send while commands load (#50818)
+2306a1f2ec	take	take-adapted: onicode doctor settings.json rejection keeping service/bootService.ts and Onicode serverSettings decode pipeline
+3794f6820d	take	take-adapted: Claude auto-memory rollback adapted to Onicode claudeProjectsDir(cwd) and locateClaudeTranscript(Pick<ClaudeLiveQueryContext,...>)
+df85d7e59c	take	fix(web): terminal Markdown links open their local destination when the label is a URL (#50951)
+6242f8283b	take	fix(web): opening an accented phrase from the palette selects the whole phrase (#50949)
+33f5ac244c	take	fix(server): worktree setup progress details and log tails keep flags, joined emoji, and combining marks whole (#50904)
+ac626956d0	take	take-adapted: ODT nested spans preserving TestArchive and Onicode repeat(text:c, 100, 0)
+aa42f5d202	take	take-adapted: providerInstanceGlyphs implemented with Intl.Segmenter instead of absent graphemeCutIndex
+528077d35a	take	fix(server): scheduled tasks for a thread that moved to another machine turn off instead of failing forever (#50959)
+7c58956c39	take	fix(client-runtime): label the following command after a POSIX command -v or -V lookup guard (#50984)
+116ca367d2	take	take-adapted: test-only; Onicode htmlRender.ts already imports HTML_COMMENT from htmlSyntax.ts
+5c8f0a03ca	take	take-adapted: test-only; Onicode embeddedScripts.ts already canonicalizes PowerShell parameters via exported powerShellParameter and distinguishes pwsh vs powershell
+d08758f8eb	take	take-adapted: wrapping parens for file link chips preserving Onicode nested-bracket FILE_LINK_LABEL_CHAR
+90d52b9829	take	fix(cursor-origin): cursor.com/codebase links open their Origin repository (#50999)
+414889631b	take	take-adapted: keep Onicode stronger outcome (readOwner/steerDeliveryPending/awaitSteerDelivery/unreadSteerAwaitsRequeue); add anchorRun updated on promoted steer for readDelegatedWorkResult
+7d506d4d63	take	take-adapted: Ask in side chat keeps selection preserving Onicode open(message, sent) parameter
+14d2d36394	take	fix(client-runtime): handle zsh +c and -b option terminators in embedded script highlighting (#50997)
+1d3cff3416	take	fix(web): Machine load values stay on one line in narrow thread details (#51329)
+f6d974920b	take	take-adapted: sh/bash combined -c flags with distinct /work/repo-f test path alongside Onicode relative cd test
+dd25836557	take	take-adapted: workflowChip firstGraphemes uses Intl.Segmenter over O(32)-bounded code-point prefix instead of absent graphemeCutIndex
+5b2a0e041f	take	fix(mobile): a file chip pasted after undoing its cut is no longer unavailable (#50977)

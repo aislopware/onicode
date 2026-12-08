@@ -1803,7 +1803,8 @@ function conversationProviderThread(
       return taskId === undefined ? [] : [taskId];
     }),
   );
-  // A fresh-session schedule that launched the thread sent its first run without freshContext.
+  // A fresh-session schedule that launched the thread sent its first run without freshContext;
+  // once another run continued that session, it is the thread's conversation.
   const launchedByFreshSchedule =
     freshScheduleIds.size > 0 &&
     projection.runs.some((run) => {
@@ -1814,7 +1815,9 @@ function conversationProviderThread(
   const startedByScheduledFreshRun = (providerThread: OrchestrationV2ProviderThread) =>
     providerThread.firstRunOrdinal !== null &&
     (scheduledFreshOrdinals.has(providerThread.firstRunOrdinal) ||
-      (providerThread.firstRunOrdinal === 1 && launchedByFreshSchedule));
+      (providerThread.firstRunOrdinal === 1 &&
+        providerThread.lastRunOrdinal === 1 &&
+        launchedByFreshSchedule));
   if (!startedByScheduledFreshRun(active) && !providerThreadPredatesBoundary(active, boundary)) {
     return active;
   }

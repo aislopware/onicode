@@ -4,6 +4,7 @@ import {
   type ProviderDriverKind,
   type ServerProvider,
 } from "@onicode/contracts";
+import { graphemeCeil } from "@onicode/shared/String";
 
 function humanizeSlug(slug: string): string {
   return slug
@@ -26,8 +27,18 @@ export function resolveProviderInstanceDisplayName(
   return trimmedSnapshotName || kindLabel;
 }
 
-// A letter with the combining marks after it, which NFC cannot always fold into one character.
-const glyphs = (word: string) => word.match(/\P{M}\p{M}*/gu) ?? [];
+/** Whole user-perceived characters: a flag, a joined or skin-toned emoji, or a letter with its marks. */
+export function providerInstanceGlyphs(text: string): string[] {
+  const glyphs: string[] = [];
+  for (let start = 0; start < text.length;) {
+    const end = graphemeCeil(text, start + 1);
+    const glyph = text.slice(start, end);
+    // Marks left behind by stripped punctuation, as in "#️⃣ Work", have no letter to show.
+    if (!/^[\p{M}\u200d]+$/u.test(glyph)) glyphs.push(glyph);
+    start = end;
+  }
+  return glyphs;
+}
 
 export function providerInstanceInitials(label: string): string {
   // Punctuation separates words so "Codex (hub)" reads CH, not C(. An apostrophe
@@ -42,10 +53,11 @@ export function providerInstanceInitials(label: string): string {
   let words = toWords(label.normalize("NFC").replace(/[^\P{P}'’]+/gu, " "));
   if (words.length === 1) words = toWords(words[0]!.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2"));
   if (words.length === 0) return "";
-  if (words.length === 1) return glyphs(words[0]!).slice(0, 2).join("").toUpperCase();
+  if (words.length === 1)
+    return providerInstanceGlyphs(words[0]!).slice(0, 2).join("").toUpperCase();
   return words
     .slice(0, 2)
-    .map((word) => glyphs(word)[0]?.toUpperCase() ?? "")
+    .map((word) => providerInstanceGlyphs(word)[0]?.toUpperCase() ?? "")
     .join("");
 }
 
