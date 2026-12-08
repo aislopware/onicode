@@ -81,6 +81,7 @@ const htmlAttrs = [
   "type",
   "headers",
   "start",
+  "reversed",
   "value",
   "open",
   "width",

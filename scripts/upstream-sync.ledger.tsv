@@ -7403,3 +7403,4 @@ a71d7d77ad	take	fix(client-runtime): label Windows relative paths like .venv\Scr
 5226f5ba64	take	perf(web): defer closed terminal, mini-player, and review-comment surfaces (#49477) (preserved projectId in PersistentThreadTerminals, moved useActivePreviewGesture to threadPreviewMiniPlayerState, fixed UserMessageReviewCommentCard imports to @onicode/shared/{composerContextLegacy,fileLinks})
 edc9a5e3d9	take	fix(web): move dialog search finds decomposed accents (#50393)
 b6272f53be	take	fix(web): hiding whitespace no longer moves lines in add-only or delete-only hunks (#50392)
+74344d9a58	take	fix(web): EPUB previews keep reversed list numbering (#50399)
