@@ -80,6 +80,7 @@ import {
   cancelledBeforeStart,
   continuationOfRunId,
   latestContinuation,
+  neverStarted,
   stopChecksRestartContinuation,
 } from "./RestartBackgroundNote.ts";
 import { contextBoundaryOrdinal, readFreshRunUserMessages } from "./contextBoundary.ts";
@@ -1436,6 +1437,10 @@ const make = Effect.gen(function* () {
       const current = yield* outcome(runs, settleSteer);
       if (!current.settled || !untilDelegatedWorkSettled) {
         return { ...current, resultRun: undefined };
+      }
+      // A named run removed before it started has no work; another run's reply is not its answer.
+      if (input.runId !== undefined && neverStarted(current.run)) {
+        return { ...current, resultRun: current.run };
       }
       const resultRun = yield* delegatedWorkResult(settleSteer !== false);
       return { ...current, settled: resultRun !== undefined, resultRun };
