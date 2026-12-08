@@ -7561,3 +7561,4 @@ d6af543d8f	skip	upstream v0.1.15 release version bump
 29426f3f6a	take	feat(server): show Input when a background wait needs the user (omitted removed Relay files; wired childThreadRequest for PushNotifications; preserved #968 Claude phrasing & measured agentContextBudget 4289/3866/81443)
 fd808ea042	take	fix(server): terminals open right away while Commit & Push runs (preserved canonicalized symlink-safe workspaceLease, withWorkspaceLeaseOrElse, and SharedCheckoutGuard)
 c94657dc51	take	fix(server): container memory warning follows the container's own cgroup (wired ownCgroup helper)
+3e503945cc	skip	apps/mobile-nitro/ only (removed); classic RN apps/mobile already has userMessage disabling math, awaitsRepositoryChoice, matchComposerProjectItems, and swipe-dismiss
