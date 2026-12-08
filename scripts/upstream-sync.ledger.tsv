@@ -7442,3 +7442,4 @@ fbafa84905	take	fix(shared): keep file-chip folder labels across list items with
 f7a45f1ef6	take	kept Onicode MEDIA_CONTROLS_SELECTOR alongside SPACE_ACTIVATED_SELECTOR
 f55cbd707b	take	omitted 9 absent infra/task-cache/ files; kept Onicode weightPriorityPrefix and ONICODE_CACHED_TEST_* env vars
 0df5a4422d	take	fix(shared): CSV attachments from Windows with Excel preview as tables (#50472)
+026cb37ba9	take	kept Onicode graphemeFloor in subagentProjection.ts; took regression test in SubagentProjection.test.ts
