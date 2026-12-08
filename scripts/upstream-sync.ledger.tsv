@@ -7124,3 +7124,4 @@ deb56a054c	take	fix(client-runtime): a server update keeps its progress after it
 797fc4471c	take	kept #968 claudeSystemAppendBytes/codexAdditionalContextBytes, updated mcpToolListJsonBytes to measured 81359, placed custom URL note under Onicode Linked pull requests
 758c14b397	take	passed #968 pluginViews to both openedQueryPolicyKey and queryPolicyKeyWithoutWorkspace; preserved reuseLaunchSettings/outdatedBuild and #968/#975/#976 invariants
 874e0ee0c8	take	kept useStableCallback on planForwardNavigation, composerShown() guard in useComposerSend, Onicode ComposerSlashCommand, +1 web i18n key across 11 locales, adapted user docs; Sidebar.browser.test.tsx 33/33 green
+9133a6ed9d	take	kept existing symlink/rescan tests + new glob/bang tests with onicode-workspace-symlink-* prefixes
