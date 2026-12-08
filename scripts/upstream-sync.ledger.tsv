@@ -7166,3 +7166,4 @@ d3379fe8ee	take	adapted: omitted mobile-nitro; kept markdownMathRanges in Queued
 1a63cea3d7	take	clean port (oni-thread:// autolink preserved)
 8623a6c9c6	take	adapted: omitted mobile-nitro & Relay discovery; kept ServerEnvironment/registry/ConnectionsSettings/ConnectionEnvironmentRow Relay-free; preserved ws.ts editorUpdates opt-in and #968 server.ts CodeMode wiring; translated rebranded key across 10 web locales
 31eda1ce8a	take	adapted: omitted mobile-nitro & Cloud/Relay files; kept storage/persistence/registry/UI Relay-free; kept ProjectPinButton Tooltip + remoteDesktopAvailable button; adapted browser test selector & awaited Base UI option focus before ArrowUp
+db11a56cfa	take	adapted: preserved LinkedThreadSheet lastLayout check and ThreadFeed recycleItems/landingFallback/deriveGapSeams/environmentId with loading prop forwarding
