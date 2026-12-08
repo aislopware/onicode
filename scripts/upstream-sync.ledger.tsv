@@ -7760,3 +7760,4 @@ b8af1c4e0b	take	fix(shared): read aloud highlights the word before a spaced ? or
 30501282d6	take	take-adapted: integrate relocateDiffReviewComment with Onicode's expanded-row fallback and update second-draft expected excerpt to +inserted in AnnotatableCodeView.browser.test.tsx
 dde7b49df1	take	fix(antigravity): live sessions learn per-model thinking levels for non-default models (#51384)
 127e9c1970	take	fix(web): entering an address from a desktop tab shows the new page (#51333)
+cd81f5c376	take	fix(web): a quick second arrow-key viewport resize is no longer lost (#51342)
