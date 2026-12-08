@@ -7738,3 +7738,4 @@ ab70fea208	take	fix(web): ignore file drops on portaled content in the sidebar d
 f3cf2824dc	skip	kept Onicode's unified Code Mode onicodeOrchestrationSections (#966/#968): already delivers Visuals and browser (browser.*/oni.preview.*) to every provider (Claude incl. SubagentStart/SessionStart, Codex, ACP/Antigravity, Cursor, Muse, OpenCode, Pi) while preserving agentContextBudget.json and eval invariants
 90088e4ee3	take	fix(client-runtime): model switch rows show Default instead of onicode:default (#51278)
 e7a30e193d	skip	kept Onicode's bf621299b47: identical fs.realPath(target) launcher script resolution in install.ts and equivalent symlinked-home test in install.test.ts
+291b514dbe	take	fix(server): onicode uninstall removes the command left by an older install (#51325)
