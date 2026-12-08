@@ -7094,3 +7094,4 @@ be521199aa	take	fix(mobile): pull request diffs no longer mix revisions after re
 182394a982	take	fix(web): choosing a question option sets aside a screenshot still downloading (#49639)
 528ada8ed6	take	fix(web): importing an MCP server keeps other projects' different arguments importable (#49645)
 e9b004e024	take	preserved markThroughFailed alongside linkFailureToast and kept toast reset test
+5261a02976	take	kept Onicode's Git comment and omitted unrelated adoptPrivateObjects from conflict context
