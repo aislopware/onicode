@@ -7676,3 +7676,4 @@ ec4afc4a9d	take	fix(server): changing project folders keeps a pending Claude bac
 9ac30d8505	take	fix(server): decode Mac Cyrillic fonts in RTF attachments (kept Onicode's makeRtfDecoder with ignoreBOM + 2-arg streaming decode from #1009; added [89, 10007] to FONT_CODE_PAGES)
 8a2ae443ff	skip	Onicode release.yml has no server test job; ci.yml and nightly-quality.yml already have Playwright cache + ldd install-deps
 c1584b8dfc	take	fix(server): retrying an interrupted empty worktree launch finishes its worktree (#50836)
+671cf9b7cf	take	fix(shared): a lone Tibetan stack no longer doubles in the project monogram (#50843)
