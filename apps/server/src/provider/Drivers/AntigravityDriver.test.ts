@@ -54,6 +54,7 @@ import * as McpBridgeReadiness from "../../mcp/McpBridgeReadiness.ts";
 import * as McpSessionRegistry from "../../mcp/McpSessionRegistry.ts";
 import * as PullRequestPushTarget from "../../mcp/toolkits/pullRequests/pushTarget.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
+import * as ModelCatalog from "@onicode/provider-core/server/ModelCatalog";
 import * as ModelManifest from "../ModelManifest.ts";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
@@ -145,6 +146,8 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     readonly installSteps?: ReadonlyArray<ProviderInstallState>;
     /** Custom installation change stream when a test needs to hold an install open. */
     readonly installChanges?: Stream.Stream<ProviderInstallState>;
+    /** Replaces the chat default that the bundled manifest names. */
+    readonly defaultChatModel?: string;
   } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -153,6 +156,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const nodePath = yield* HostProcess.ExecutablePath;
   const baseEnv = yield* HostProcess.Environment;
+  const bundledCatalog = yield* ModelCatalog.ModelCatalog;
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "oni-antigravity-driver-" });
   const instanceId = ProviderInstanceId.make(path.basename(root));
   const mockAgentPath = yield* path.fromFileUrl(
@@ -391,6 +395,16 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   }).pipe(
     Effect.provide(layerInstallation),
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, observedSpawner),
+    Effect.provideService(
+      ModelCatalog.ModelCatalog,
+      options.defaultChatModel === undefined
+        ? bundledCatalog
+        : ModelCatalog.ModelCatalog.of({
+            ...bundledCatalog,
+            current: () =>
+              Effect.succeed({ models: [], defaultChatModel: options.defaultChatModel }),
+          }),
+    ),
   );
   const refresh = instance.refreshModels;
   if (!refresh) return yield* Effect.die("Antigravity does not expose model refresh.");
@@ -1338,6 +1352,49 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         );
         expect(yield* fs.exists(directories.runtimeTemp)).toBe(false);
         expect(yield* fs.exists(legacyRoot)).toBe(false);
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "shows and requests the listed family of a runtime 1.3 manifest default for the default alias",
+    () =>
+      Effect.gen(function* () {
+        // The mock agent starts on `gemini-test-low` and also lists `gemini-test-high`.
+        const h = yield* makeHarness({ defaultChatModel: "gemini-test-high-high" });
+        yield* h.refresh();
+        const snapshot = yield* h.instance.snapshot.getSnapshot;
+        expect(
+          snapshot.models
+            .filter((model) => model.isDefault || model.aliases !== undefined)
+            .map((model) => [model.slug, model.aliases]),
+        ).toEqual([["gemini-test-high", [ANTIGRAVITY_DEFAULT_MODEL]]]);
+
+        const threadId = ThreadId.make("thread-antigravity-default-alias");
+        const modelSelection = {
+          instanceId: h.instance.instanceId,
+          model: ANTIGRAVITY_DEFAULT_MODEL,
+        };
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          cwd: yield* h.fs.makeTempDirectoryScoped({ prefix: "oni-ag-default-" }),
+        });
+        const session = yield* h.instance.orchestrationAdapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-default-alias"),
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+        expect(
+          (yield* h.readRequests)
+            .filter(
+              (request) =>
+                request.method === "session/set_config_option" &&
+                request.params?.configId === "model",
+            )
+            .map((request) => request.params?.value),
+        ).toEqual(["gemini-test-high"]);
       }),
   );
 
