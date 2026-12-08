@@ -7036,3 +7036,4 @@ a0f03a6ed6	take	Rebranded Command.make to onicode in binMain.ts
 7c5298b96a	take	Omitted mobile-nitro and epubPreviewMain, kept fflate in boundedZip/officeArchive, fixed #804 formatAttachmentSize arg order in ZipArchiveView/fileSurfaceChrome, swapped PdfViewer icons to ~/icons, kept translatable Error states and link-jump behavior, and synced 22 locale catalogs
 8ec75b34ed	take	fix(mobile): a saved draft waits for a project choice when its project is removed (#49455)
 04e8681f21	take	fix(client-runtime): file previews refresh when a background command finishes late (#49458)
+59c04d8461	take	fix(server): fixed-time scheduled tasks interrupted before dispatch no longer skip the slot (#49417)
