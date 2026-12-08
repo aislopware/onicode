@@ -7274,3 +7274,4 @@ ca82379a01	take	preserved process-launcher.ts, CODE_MODE_RUNTIME_DEPENDENCIES, #
 41e55be630	take	test(mobile): mock the keyboard controller in the file preview test (#50154)
 ef18c80d5d	take	omitted absent HostedPromptLinkLanding.tsx; kept 'so Onicode did not open it.' in promptLinksCopy.ts
 1debf99501	take	fix(server): moving a thread keeps what is staged in Git's index (#50135)
+111c9bdb7a	take	kept activeSteeringConfirmsRead: true alongside activeSteeringDuringCompaction: true in ClaudeAdapterV2.ts
