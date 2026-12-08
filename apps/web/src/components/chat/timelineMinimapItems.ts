@@ -103,12 +103,18 @@ function markdownNodeText(node: Nodes): string {
 }
 
 /** Markdown as one line of the text it renders, without markup or link targets. */
-export function markdownPlainText(markdown: string, options?: { escapeHtml?: boolean }): string {
+export function markdownPlainText(
+  markdown: string,
+  options?: { escapeHtml?: boolean; singleTilde?: boolean },
+): string {
   return markdownNodeText(markdownTree(markdown, options)).replace(/\s+/g, " ").trim();
 }
 
 // The tooltip shows a few lines; bound parsing work for long messages and streaming responses.
-function markdownMinimapPreview(markdown: string | null, options?: { escapeHtml?: boolean }) {
+function markdownMinimapPreview(
+  markdown: string | null,
+  options?: { escapeHtml?: boolean; singleTilde?: boolean },
+) {
   if (markdown === null) return null;
   // NFC, as file chips show names that macOS writes decomposed.
   const compact = markdownPlainText(
@@ -132,7 +138,8 @@ export function resolveTimelineMinimapPreview(
             : assistantCitationsToPlainText(
                 replaceComposerContextReferences(item.userText, (reference) => reference.label),
               ),
-          { escapeHtml: true },
+          // As the bubble reads it: a single `~` stays text.
+          { escapeHtml: true, singleTilde: false },
         ),
         assistantText: markdownMinimapPreview(item.assistantText),
       };
