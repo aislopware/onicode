@@ -7300,3 +7300,4 @@ a9de8331bc	take	fix(server): storage cleanup removes merged task folders whose r
 2a722b2446	take	fix(web): allow source control writing search targets in project scope (#50172)
 ea391565b0	take	fix(server): slide number fields in attached ODP and PPTX decks reach the agent as numbers (#50184)
 d210e9c3c4	take	fix(web): failed compaction rows keep their title on one line and show the whole reason (#50191)
+b320438d9f	take	fix(server): running Claude subagents show their reasoning effort (#50194)
