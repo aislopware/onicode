@@ -7686,3 +7686,4 @@ d01bf6e2ae	take	fix(server): Claude context meter reads k/m-suffixed CLAUDE_CODE
 35651e4102	take	fix(test): file preview drag tests no longer flake when CI frames are slow (adopted upstream over Onicode's stepped scroll: waits for rendered topLine instead of hanging if scrollTop clamps)
 df2e49ba88	skip	kept Onicode wordCutEnd(kept, limit) using Intl.Segmenter graphemeFloor: already handles flags, joined emoji, combining marks, and all whitespace with zero Array.from allocation
 8020fad417	take	fix(shared): palette typo search finds and highlights words with decomposed accents (#50875)
+39af53b99c	take	fix(shared): count Django and unittest tests.py modules as tests in diffs (#50860)
