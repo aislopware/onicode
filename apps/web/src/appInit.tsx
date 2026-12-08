@@ -168,7 +168,7 @@ function startDocumentTitle(router: AppRouter): void {
             ),
           );
     const threadTitle = thread === null ? "" : threadTitleText(thread.title, m).trim();
-    const projectTitle = project?.title.trim() ?? "";
+    const projectTitle = (project?.isScratch ? m(msg("No project")) : project?.title)?.trim() ?? "";
     // Screen readers read from the start, so that title leads with the status, then the thread.
     const screenReader = getClientSettings().screenReaderWindowTitle;
     const status = screenReader ? windowTitleThreadStatus(thread) : null;
