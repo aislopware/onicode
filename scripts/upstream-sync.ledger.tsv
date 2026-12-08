@@ -7052,3 +7052,4 @@ a2220575ae	take	fix(web): only capture keybindings while recording a SnapShot sh
 8ab9412720	take	fix(web): ignore extra modifiers on workflow editor save shortcut (#49506)
 f6c4ee5e39	take	fix(server): SSH readiness check retries after an interrupted response (#49512)
 46ae279020	take	Kept #968 unified MCP hub imports and inOni in ToolsSettingsPanel.tsx
+b3c16a6077	take	fix(web): ignore Shift, Alt, and IME composition on spreadsheet copy (#49520)
