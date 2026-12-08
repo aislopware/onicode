@@ -7012,3 +7012,4 @@ f200e72a30	take	fix(github): missing issues report as not found instead of a gen
 d330607554	take	test(web): thread-structure leak test waits for pending work before failing (#49410)
 edcdc5e959	take	fix(server): cancelling a new project no longer leaves its folder behind (#49391)
 ba657bf140	take	Resolved test conflicts in ThreadManagementService.test.ts and runtimeLayer.test.ts
+e6219c33a5	take	fix(web): model and skill mentions in markdown table cells render as chips (#49403)
