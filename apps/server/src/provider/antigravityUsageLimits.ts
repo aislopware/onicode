@@ -1,11 +1,13 @@
-import type {
-  AntigravitySettings,
-  ServerProviderUsageLimits,
-  ServerProviderUsageWindow,
+import {
+  ProviderDriverKind,
+  type AntigravitySettings,
+  type ServerProviderUsageLimits,
+  type ServerProviderUsageWindow,
 } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { compareSemverVersions } from "@onicode/shared/semver";
 import { resolveSpawnCommand } from "@onicode/shared/shell";
+import { sortUsageWindows } from "@onicode/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -21,7 +23,6 @@ import { collectUint8StreamText } from "@onicode/provider-core/server/collectStr
 import {
   clampPercent,
   makeUnavailableUsageLimits,
-  makeUsageLimits,
 } from "@onicode/provider-core/server/usageLimits";
 
 import {
@@ -105,7 +106,7 @@ function antigravityUsageOutputToLimits(
     }
   }
   return windows.length > 0
-    ? makeUsageLimits({ checkedAt, windows })
+    ? { checkedAt, windows: sortUsageWindows(ProviderDriverKind.make("antigravity"), windows) }
     : makeUnavailableUsageLimits({
         checkedAt,
         reason: "probeFailed",

@@ -7279,3 +7279,4 @@ c4f8d1ef4e	skip	already on Onicode main (mobileBranding returns Dev|null, no Bet
 347b9d6b99	take	wrote 'onicode' to /proc/self/comm with onicode/no-global-process-runtime and ONICODE_ENTRYPOINT_PROBE_OUT
 dacfa5dd0e	take	kept Onicode SidebarChromeHeader scenery/pillLabel layout while dropping +1px left offset
 902b771fa1	take	imported ArrowRightIcon from ~/icons, kept useServerConfig in usePromptSuggestion, and merged publishSnapshots into Onicode fakeEnvironment.ts
+a6e1515eac	take	fix(usage): group Antigravity usage limit rows by model family (#49811)
