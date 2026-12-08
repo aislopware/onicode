@@ -498,6 +498,11 @@ export function createCdpRelayConnection(
         return;
       }
       remember(method, params);
+      if (method === "Page.frameResized") {
+        // Buffered frames belong to the previous viewport. Keep the consumer ack slots.
+        skippedFrames.clear();
+        releaseHeldFramesWithoutHolders();
+      }
       for (const [id, kind] of sessions) {
         if (kind !== "page") continue;
         if (id !== PAGE_SESSION_ID) {

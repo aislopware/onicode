@@ -13015,6 +13015,7 @@
   ],
   "8b66f7a0e87bdd36": "Anpassa bredd",
   "7a7a8dede71dc0db": "Sök i PDF",
+  "00599d4c3d46849e": "Sök i filen",
   "c1c52ebba3cc943a": "Nästa matchande sida",
   "cc9dd50b81f36873": "Det gick inte att läsa in bilden.",
   "b2c0f3e7631946a4": "Läser in bild…",
@@ -13573,7 +13574,7 @@
   "df94c015517e1027": "Konfigurera en agent",
   "1f8486f9b5a75976": "Det gick inte att spara användningsåtkomsten",
   "76b95046237ec3d3": ["Kunde inte kontrollera projekt. ", ["error"]],
-  "86035892a3da1db2": [
+  "9af3044441db5f02": [
     [
       "count",
       "plural",
@@ -23414,5 +23415,7 @@
   "8a7fde7c3ead39fc": "Granskningsguiden är klar",
   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
   "3c0251c48f1b09b1": "Öppna guiden",
-  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide"
+  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
+  "9cbfb8fc9be6b579": ["Bevakar pull requests ", ["references"]],
+  "b6b373dd217d8ca9": "Fråga i sidochatt"
 }

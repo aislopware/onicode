@@ -40,7 +40,7 @@ interface Interpreter {
   readonly inline: (flag: string) => boolean;
   readonly optionalInline?: ReadonlySet<string>;
   readonly shortFlags?: RegExp;
-  readonly valueOptions?: ReadonlySet<string>;
+  readonly valueOptions?: Pick<ReadonlySet<string>, "has">;
   readonly scriptFileOptions?: ReadonlySet<string>;
   /** A script file named `-` is read from stdin. */
   readonly stdinScriptFile?: boolean;
@@ -175,7 +175,54 @@ const INTERPRETERS: Record<string, Interpreter> = {
     ]),
     stdin: "without-script-file",
   },
-  bun: { language: "typescript", inline: flagIn("-e", "--eval", "-p", "--print"), stdin: "never" },
+  bun: {
+    language: "typescript",
+    inline: flagIn("-e", "--eval", "-p", "--print"),
+    // `--inspect` and its variants take their optional URL only as `--inspect=url`.
+    valueOptions: new Set([
+      "-r",
+      "--preload",
+      "--require",
+      "--import",
+      "-c",
+      "--config",
+      "--cwd",
+      "--env-file",
+      "--conditions",
+      "--port",
+      "--install",
+      "--shell",
+      "--title",
+      "--fetch-preconnect",
+      "--max-http-header-size",
+      "--dns-result-order",
+      "--unhandled-rejections",
+      "--console-depth",
+      "--user-agent",
+      "--elide-lines",
+      "--cpu-prof-name",
+      "--cpu-prof-dir",
+      "--cpu-prof-interval",
+      "--heap-prof-name",
+      "--heap-prof-dir",
+      "--cron-title",
+      "--cron-period",
+      "-d",
+      "--define",
+      "-l",
+      "--loader",
+      "--tsconfig-override",
+      "--main-fields",
+      "--extension-order",
+      "--drop",
+      "--feature",
+      "--jsx-factory",
+      "--jsx-fragment",
+      "--jsx-import-source",
+      "--jsx-runtime",
+    ]),
+    stdin: "never",
+  },
   deno: {
     language: "typescript",
     inline: () => false,
@@ -541,7 +588,7 @@ function interpreterArgs(
     }
     if (shellInline) return { scripts: [whole(arg)], scriptFromFile: false };
     positionals.push(arg);
-    if (interpreter.stdin === "without-script-file" && !interpreter.subcommand) break;
+    if (interpreter.stdin !== "always" && !interpreter.subcommand) break;
   }
   if (shellInline) return { scripts, scriptFromFile: true };
 

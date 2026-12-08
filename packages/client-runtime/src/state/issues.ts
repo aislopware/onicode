@@ -12,7 +12,7 @@ import {
   type IssueListInput,
   type IssueListResult,
   type IssueRef,
-  type IssueScopeRef,
+  type IssueCandidatesInput,
 } from "@onicode/contracts";
 import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -553,7 +553,7 @@ export function createMergedIssueListAtoms<E, Failure>(
 
 export interface IssueCandidatesTarget {
   readonly environmentId: EnvironmentId;
-  readonly input: IssueScopeRef;
+  readonly input: IssueCandidatesInput;
 }
 
 /** What a list filter can offer: the labels and people of every scope asked, each named once. */
@@ -563,6 +563,8 @@ export interface MergedIssueCandidates<Failure = string> {
   readonly error: Failure | null;
   readonly isPending: boolean;
   readonly truncated: boolean;
+  /** The scopes whose tracker can search people past the listed ones, such as by email. */
+  readonly assigneeSearch: ReadonlyArray<IssueCandidatesTarget>;
 }
 
 const NO_ISSUE_CANDIDATES: MergedIssueCandidates<never> = {
@@ -571,6 +573,7 @@ const NO_ISSUE_CANDIDATES: MergedIssueCandidates<never> = {
   error: null,
   isPending: false,
   truncated: false,
+  assigneeSearch: [],
 };
 
 /**
@@ -593,6 +596,7 @@ export function createMergedIssueCandidatesAtoms<E, Failure>(
       let error: Failure | null = null;
       let isPending = false;
       let truncated = false;
+      const assigneeSearch: Array<IssueCandidatesTarget> = [];
       for (const target of JSON.parse(key) as ReadonlyArray<IssueCandidatesTarget>) {
         const result = get(candidates(target));
         isPending ||= result.waiting;
@@ -600,6 +604,7 @@ export function createMergedIssueCandidatesAtoms<E, Failure>(
         const value = Option.getOrNull(AsyncResult.value(result));
         if (value === null) continue;
         truncated ||= value.truncated;
+        if (value.assigneeSearch === true) assigneeSearch.push(target);
         for (const label of value.labels)
           if (!labels.has(label.name)) labels.set(label.name, label);
         for (const actor of value.assignees)
@@ -611,6 +616,7 @@ export function createMergedIssueCandidatesAtoms<E, Failure>(
         error,
         isPending,
         truncated,
+        assigneeSearch,
       };
     }).pipe(Atom.withLabel(`issues:candidates:${key}`)),
   );

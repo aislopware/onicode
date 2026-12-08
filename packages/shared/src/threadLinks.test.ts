@@ -185,6 +185,20 @@ describe("thread links", () => {
     expect(relabelThreadLinks("Intro\n    <oni-thread://v2/local/prose>", local, () => "New")).toBe(
       "Intro\n    [New](oni-thread://v2/local/prose)",
     );
+    // Code spans and autolinks bind tighter than link brackets.
+    for (const literal of [
+      "See [label `](oni-thread://v2/local/t1)`",
+      "[see <https://example.com/a](oni-thread://v2/local/t1)>",
+    ]) {
+      expect(relabelThreadLinks(literal, local, () => "New")).toBe(literal);
+    }
+    expect(
+      relabelThreadLinks(
+        "Note [x `a](b)` see <oni-thread://v2/local/t1> in `src/app.ts`",
+        local,
+        () => "New",
+      ),
+    ).toBe("Note [x `a](b)` see [New](oni-thread://v2/local/t1) in `src/app.ts`");
   });
 
   it("lists the threads a message's links can name, outside code", () => {
@@ -280,7 +294,8 @@ describe("thread links", () => {
       [`[${autolink}](<https://example.com/a b> "Title")`],
       [`[${autolink}]( https://example.com "Example")`],
       [`[${autolink}](\n<https://example.com>)`],
-      [`[${autolink}]( "two words")`],
+      [`[${autolink}](<> "two words")`],
+      [`[${autolink}]( "two words")`, `[${relabeled}]( "two words")`],
       [`[${autolink}](<https://example.com/a\\>b>)`],
       [
         `[${autolink}]( https://example.com/a(b(c))) ${autolink}`,

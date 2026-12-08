@@ -1,7 +1,6 @@
 import { agentSignInFailureMessage } from "@onicode/client-runtime/agent-sign-in-failure";
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import { squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
-import { useAtomValue } from "@effect/atom-react";
 import {
   AuthAccessWriteScope,
   type AuthMcpClientAccess,
@@ -11,7 +10,6 @@ import {
 import { CheckIcon, CopyIcon } from "~/icons";
 import * as DateTime from "effect/DateTime";
 import * as Redacted from "effect/Redacted";
-import { Atom } from "effect/reactivity";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { type ReactNode, useState } from "react";
 
@@ -24,7 +22,6 @@ import { useNowSecond } from "~/hooks/useNowSecond";
 import { useUpdateEnvironmentSettings } from "~/hooks/useSettings";
 import { m } from "~/i18n/messages";
 import { readLocalApi } from "~/localApi";
-import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { authEnvironment } from "~/state/auth";
 import {
   type EnvironmentPresentation,
@@ -60,32 +57,15 @@ import {
   OTHER_MCP_APP_STEPS,
   signInWorksAt,
 } from "./mcpApps";
+import { closeUseInAnotherApp } from "./useInAnotherAppDialogStore";
 
-const requestAtom = Atom.make<{ readonly environmentId: EnvironmentId | null } | null>(null).pipe(
-  Atom.keepAlive,
-  Atom.withLabel("mcp:use-in-another-app"),
-);
-
-/** Opens the dialog for `environmentId`, or for the primary environment when null. */
-export function openUseInAnotherApp(environmentId: EnvironmentId | null): void {
-  appAtomRegistry.set(requestAtom, { environmentId });
-}
-
-const close = () => appAtomRegistry.set(requestAtom, null);
-
-/** Hosted once at the root, so Settings and the command palette can open it from anywhere. */
-export function UseInAnotherAppDialogHost() {
-  const request = useAtomValue(requestAtom);
-  return request === null ? null : <UseInAnotherAppDialog requested={request.environmentId} />;
-}
-
-function UseInAnotherAppDialog({ requested }: { readonly requested: EnvironmentId | null }) {
+export function UseInAnotherAppDialog({ requested }: { readonly requested: EnvironmentId | null }) {
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const environment = useEnvironment(requested ?? primaryEnvironmentId);
   const gt = useGT();
   const title = `${gt`Use Onicode in another app (MCP)`} · ${environment?.label ?? "Onicode"}`;
   return (
-    <Dialog open onOpenChange={(open) => (open ? undefined : close())}>
+    <Dialog open onOpenChange={(open) => (open ? undefined : closeUseInAnotherApp())}>
       <WizardPopup>
         {environment !== null &&
         environment.connection.phase === "connected" &&
@@ -154,7 +134,7 @@ function Wizard({
             <Button variant="outline" onClick={() => setStep(0)}>
               <T>Back</T>
             </Button>
-            <Button onClick={close}>
+            <Button onClick={closeUseInAnotherApp}>
               <T>Done</T>
             </Button>
           </>

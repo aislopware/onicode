@@ -30,6 +30,8 @@ const LIST_ITEM = /^( {0,3}(?:[-*+]|\d{1,9}[.)]))([ \t]+|(?=\r?$))/;
 const NESTED_LIST_MARKER = /([-*+]|\d{1,9}[.)])([ \t]+|(?=\r?$))/gy;
 const BLOCK_QUOTE = /^ {0,3}>/;
 const DISPLAY_MATH_OPEN = /^ {0,3}\$\$/;
+// `$$x$$ text` is a paragraph that starts with inline math, not a display math block.
+const INLINE_MATH_LINE = /^ {0,3}(\${2,})[^$\r\n].*?(?<!\$)\1(?!\$)(?=[ \t]*[^ \t\r\n])/;
 // CommonMark HTML blocks of types 1-5 and display math run past blank lines until their closer.
 const SPANNING_BLOCKS: ReadonlyArray<readonly [open: RegExp, close: RegExp]> = [
   [/^ {0,3}<(?:script|pre|style|textarea)(?=[ \t>]|\r?$)/i, /<\/(?:script|pre|style|textarea)>/i],
@@ -2019,7 +2021,7 @@ function scanMarkdown(
           !skippedContainedFootnote &&
           !blank &&
           !QUOTED_BLANK_LINE.test(line) &&
-          !isSpanningBlockOpen(line)
+          (!isSpanningBlockOpen(line) || INLINE_MATH_LINE.test(line))
         ) {
           bodyLines[index] =
             ATX_HEADING.test(line) || thematicBreak || setextHeading

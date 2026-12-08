@@ -13089,6 +13089,7 @@
   ],
   "8b66f7a0e87bdd36": "Ajustar largura",
   "7a7a8dede71dc0db": "Localizar no PDF",
+  "00599d4c3d46849e": "Localizar no arquivo",
   "c1c52ebba3cc943a": "Próxima página correspondente",
   "cc9dd50b81f36873": "Não foi possível carregar a imagem.",
   "b2c0f3e7631946a4": "Carregando a imagem…",
@@ -13655,7 +13656,7 @@
   "df94c015517e1027": "Configurar um agente",
   "1f8486f9b5a75976": "Não foi possível salvar o acesso ao uso",
   "76b95046237ec3d3": ["Não foi possível verificar os projetos. ", ["error"]],
-  "86035892a3da1db2": [
+  "9af3044441db5f02": [
     [
       "count",
       "plural",
@@ -23562,5 +23563,7 @@
   "8a7fde7c3ead39fc": "Guia de revisão pronto",
   "6d7f7e9d1c304fbf": "O guia de revisão falhou",
   "3c0251c48f1b09b1": "Abrir guia",
-  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão"
+  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão",
+  "9cbfb8fc9be6b579": ["Monitorando os pull requests ", ["references"]],
+  "b6b373dd217d8ca9": "Perguntar no chat paralelo"
 }

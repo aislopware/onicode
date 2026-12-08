@@ -2,6 +2,7 @@ import { RUN_CODE_META_KEY } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  commandIndicatesFailure,
   compactDynamicToolOutput,
   compactOniMcpToolOutput,
   memorySavedOfToolOutput,
@@ -390,6 +391,14 @@ describe("toolOutputIndicatesFailure", () => {
     ]) {
       expect(toolOutputIndicatesFailure(text)).toBe(false);
     }
+  });
+});
+
+describe("commandIndicatesFailure", () => {
+  it("reads a failure at the end of long output without an exit code", () => {
+    const log = "compiling module\n".repeat(4_000);
+    expect(commandIndicatesFailure({ output: `${log}<exited with exit code 1>` })).toBe(true);
+    expect(commandIndicatesFailure({ output: `${log}<exited with exit code 0>` })).toBe(false);
   });
 });
 

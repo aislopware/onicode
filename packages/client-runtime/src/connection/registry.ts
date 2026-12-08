@@ -1,3 +1,4 @@
+import { routineSpan } from "@onicode/shared/routineSpan";
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
 import { EnvironmentId } from "@onicode/contracts";
@@ -349,19 +350,19 @@ export const make = Effect.gen(function* () {
             return next;
           }),
         ),
-    ).pipe(Effect.withSpan("EnvironmentRegistry.withLeaseLock"));
+    ).pipe(Effect.withSpan("EnvironmentRegistry.withLeaseLock", { attributes: routineSpan }));
 
-  const getEntry = Effect.fn("EnvironmentRegistry.getEntry")(function* (
-    environmentId: EnvironmentId,
-  ) {
-    const entry = (yield* SubscriptionRef.get(entries)).get(environmentId);
-    if (entry === undefined) {
-      return yield* new EnvironmentNotRegisteredError({
-        environmentId,
-      });
-    }
-    return entry;
-  });
+  const getEntry = Effect.fn("EnvironmentRegistry.getEntry", { attributes: routineSpan })(
+    function* (environmentId: EnvironmentId) {
+      const entry = (yield* SubscriptionRef.get(entries)).get(environmentId);
+      if (entry === undefined) {
+        return yield* new EnvironmentNotRegisteredError({
+          environmentId,
+        });
+      }
+      return entry;
+    },
+  );
 
   const closeServiceScope = Effect.fn("EnvironmentRegistry.closeServiceScope")(function* (
     environmentId: EnvironmentId,
@@ -414,9 +415,9 @@ export const make = Effect.gen(function* () {
       ),
   );
 
-  const acquireSupervisor = Effect.fn("EnvironmentRegistry.acquireSupervisor")(function* (
-    environmentId: EnvironmentId,
-  ) {
+  const acquireSupervisor = Effect.fn("EnvironmentRegistry.acquireSupervisor", {
+    attributes: routineSpan,
+  })(function* (environmentId: EnvironmentId) {
     return yield* withLeaseLock(
       environmentId,
       Effect.gen(function* () {

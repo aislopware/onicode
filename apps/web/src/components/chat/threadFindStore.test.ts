@@ -1,10 +1,12 @@
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@onicode/contracts";
+import { countThreadSearchOccurrences } from "@onicode/shared/threadSearch";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   attachThreadFindTimeline,
   closeThreadFind,
+  findForMessageMatch,
   openThreadFind,
   openThreadFindOnQuery,
   retainThreadFindForRoute,
@@ -80,5 +82,13 @@ describe("thread find store", () => {
     openThreadFindOnQuery(threadKey, { query: "x" });
     retainThreadFindForRoute({ modalPage: false, threadRef: null });
     expect(useThreadFindStore.getState().threadKey).toBeNull();
+  });
+});
+
+describe("findForMessageMatch", () => {
+  it("keeps the last word's decomposed accent in the find a phrase result opens", () => {
+    const find = findForMessageMatch({ snippet: "Le Cafe\u0301 ouvert" }, "le cafe");
+    expect(find.query).toBe("Le Cafe\u0301");
+    expect(countThreadSearchOccurrences("le cafeteria", find.query)).toBe(0);
   });
 });

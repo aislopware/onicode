@@ -40,11 +40,13 @@ const MAX_FILE_LINK_LABEL_LENGTH = 512;
 // An unescaped `[` in a label must close, as in ThreadSearch, so an unclosed one before a link
 // starts no label that would swallow the link. An entity is one unit against the length cap.
 const FILE_LINK_LABEL_CHAR = `(?:\\\\.|&#9[13];|&(?!#9[13];)|[^\\[\\]\\\\&])`;
+// Sentence punctuation typed after a chip, as in `[a.md](a.md). Thanks`, is not part of the link, nor are bold, italic or strikethrough markers (`**[a.md](a.md)**`).
+const FILE_LINK_TRAILING_CHARS = "*~.,!?;:)";
 const FILE_LINK_TOKEN_REGEX = new RegExp(
-  // Sentence punctuation typed after a chip, as in `[a.md](a.md). Thanks`, is not part of the link.
-  `(^|\\s)\\[((?:${FILE_LINK_LABEL_CHAR}|\\[${FILE_LINK_LABEL_CHAR}{0,${MAX_FILE_LINK_LABEL_LENGTH}}\\]){0,${MAX_FILE_LINK_LABEL_LENGTH}})\\]\\(([^)\\s]+)\\)(?=[.,!?;:)]*\\s)`,
+  `((?:^|\\s)[*~]*)\\[((?:${FILE_LINK_LABEL_CHAR}|\\[${FILE_LINK_LABEL_CHAR}{0,${MAX_FILE_LINK_LABEL_LENGTH}}\\]){0,${MAX_FILE_LINK_LABEL_LENGTH}})\\]\\(([^)\\s]+)\\)(?=[${FILE_LINK_TRAILING_CHARS}]*\\s)`,
   "g",
 );
+const TRAILING_TOKEN_DELIMITER_REGEX = new RegExp(`^[${FILE_LINK_TRAILING_CHARS}]*$`);
 const URI_SCHEME_REGEX = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 const WINDOWS_DRIVE_PATH_REGEX = /^[A-Za-z]:[\\/]/;
 const SCOPED_PACKAGE_REFERENCE_REGEX =
@@ -229,7 +231,8 @@ export function restoreTrailingTokenSpace(
   text: string,
   collect: (text: string) => ReadonlyArray<{ readonly end: number }>,
 ): string {
-  const endsInToken = (value: string) => collect(value).some((token) => token.end === text.length);
+  const endsInToken = (value: string) =>
+    collect(value).some((token) => TRAILING_TOKEN_DELIMITER_REGEX.test(text.slice(token.end)));
   return !endsInToken(text) && endsInToken(`${text} `) ? `${text} ` : text;
 }
 

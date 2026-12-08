@@ -5,6 +5,7 @@ import { T, useGT, useMessages, Var, plural, select, part as gtPart } from "gt-r
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { PullRequestChangeBreakdownRows } from "../pullRequest/PullRequestChangeBreakdownStat";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
+import { preloadPullRequestDetailPanel } from "./rightPanelSurfacePreload";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { selectEnvironmentQueryData } from "@onicode/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@onicode/client-runtime/state/shell";
@@ -500,6 +501,8 @@ export function ThreadDetailsPrRow({
           size="sm"
           part={wrap ? "title" : part}
           aria-label={openAriaLabel}
+          onPointerEnter={preloadPullRequestDetailPanel}
+          onFocus={preloadPullRequestDetailPanel}
           onClick={onOpen}
           onAuxClick={onOpen}
         />

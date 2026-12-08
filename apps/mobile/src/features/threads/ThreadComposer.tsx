@@ -115,6 +115,7 @@ import {
   discardPastedImages,
   type DraftComposerFileAttachment,
   type FileBackedComposerAttachment,
+  type ComposerMediaSource,
 } from "../../lib/composerImages";
 import { drawableDraftImage, withDrawableDraftImages } from "../../lib/drawableDraftImages";
 import { DraftImageAnnotationEditor } from "./ImageAnnotationEditor";
@@ -219,7 +220,7 @@ export interface ThreadComposerProps {
   readonly hidden: boolean;
   readonly editorRef?: RefObject<ComposerEditorHandle | null>;
   readonly onChangeDraftMessage: (value: string) => void;
-  readonly onPickDraftMedia: () => Promise<void>;
+  readonly onPickDraftMedia: (source: ComposerMediaSource) => Promise<void>;
   readonly onPickDraftFiles: () => Promise<void>;
   readonly onNativePasteImages: (uris: ReadonlyArray<string>) => Promise<boolean>;
   readonly onNativePasteText: (paste: ComposerTextPaste) => Promise<void>;
@@ -1083,9 +1084,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 disabled={isSubmissionLocked}
                 supportsFiles={props.serverConfig !== null}
                 // Another attachment changes what a held send would carry.
-                onPickMedia={() => {
+                onPickMedia={(source) => {
                   nativeImageSubmit.cancel();
-                  return onPickDraftMedia();
+                  return onPickDraftMedia(source);
                 }}
                 onPickFiles={() => {
                   nativeImageSubmit.cancel();

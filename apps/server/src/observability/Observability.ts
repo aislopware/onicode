@@ -5,7 +5,6 @@ import * as SharedObservability from "@onicode/shared/observability";
 import * as OtelEnvironment from "@onicode/shared/otelEnvironment";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as LogLevel from "effect/LogLevel";
 import * as References from "effect/References";
 import * as Tracer from "effect/Tracer";
 import * as OtlpExporter from "effect/observability/OtlpExporter";
@@ -75,15 +74,14 @@ export const layer = Layer.unwrap(
             : sentry.wrapTracer(
                 delegate ?? Tracer.make({ span: (options) => new Tracer.NativeSpan(options) }),
               );
+        const sampleRoutineSpans = ServerConfig.sampleRoutineSpans(config);
         const tracer = yield* makeLocalFileTracer({
           filePath: config.serverTracePath,
           maxBytes: config.traceMaxBytes,
           maxFiles: config.traceMaxFiles,
           batchWindowMs: config.traceBatchWindowMs,
           sink,
-          sampleRoutineSpans:
-            config.traceTimingEnabled &&
-            LogLevel.isGreaterThanOrEqualTo(config.traceMinLevel, "Info"),
+          sampleRoutineSpans,
           ...(sentryDelegate ? { delegate: sentryDelegate } : {}),
         });
 
@@ -92,7 +90,7 @@ export const layer = Layer.unwrap(
 
         return Layer.mergeAll(
           Layer.succeed(Tracer.Tracer, heapAttribution.tracer),
-          BrowserTraceCollector.layer(sink),
+          BrowserTraceCollector.layer(sink, { sampleRoutineSpans }),
         );
       }),
     ).pipe(Layer.provide(OtlpExporter.layerFlusher), Layer.provideMerge(layerSerialization));

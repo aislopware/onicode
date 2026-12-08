@@ -8603,6 +8603,39 @@
   "c4664e872a13bbbb": "Filtrar threads por ambiente",
   "52df2c66071357de": "Filtrar threads por projeto",
   "e0b74d6b4e32d3af": "Redefinir filtros de threads",
+  "48be2e3b88eaa9d1": "Selecionar",
+  "80573729671bc914": "Cancelar seleção",
+  "eef86042b35e9374": "Selecionar threads",
+  "2e7823c3a1ea0564": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread concluída"],
+        "other": [["count"], " threads concluídas"]
+      }
+    ]
+  ],
+  "665b0fefb5dad10b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread adiada"],
+        "other": [["count"], " threads adiadas"]
+      }
+    ]
+  ],
+  "30592e2c1fb19357": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread desafixada"],
+        "other": [["count"], " threads desafixadas"]
+      }
+    ]
+  ],
   "b4ccae094c938f64": "Thread concluída",
   "a8fc51f0b2663813": "Thread adiada",
   "01d4c303ea0528cd": "Thread desafixada",
@@ -8660,9 +8693,9 @@
     ["title"],
     "” será excluída permanentemente, incluindo o histórico do terminal."
   ],
+  "d1d4186f433d5161": "Não foi possível restaurar o adiamento",
   "62665fcc9d0035d5": "Não foi possível desfazer o desafixar",
   "462b43405ff77a6b": "Não foi possível desfazer a conclusão",
-  "d1d4186f433d5161": "Não foi possível restaurar o adiamento",
   "94a3b12ed12fc440": "Não foi possível adiar a thread.",
   "094a9abda77d1989": "Não foi possível desfazer a ação na thread",
   "1afc6188772d29dd": "Não foi possível adiar a thread",
@@ -8691,6 +8724,136 @@
   "97be0bc26acbaf9b": "Não foi possível mover a thread",
   "81e765a9d8205e0d": "O servidor deste ambiente não suporta reordenar estas threads. Atualize o servidor para organizá-las.",
   "a43197fc01c3931b": "Não foi possível mover a thread.",
+  "f47d10ffa0b3695e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Não foi possível concluir ", ["count"], " thread"],
+        "other": ["Não foi possível concluir ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "039627a71a320b43": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Não foi possível reabrir ", ["count"], " thread"],
+        "other": ["Não foi possível reabrir ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "0d201fedf15c35be": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Não foi possível adiar ", ["count"], " thread"],
+        "other": ["Não foi possível adiar ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "767a48d6d8f93ee5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Não foi possível despertar ", ["count"], " thread"],
+        "other": ["Não foi possível despertar ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "589c51f650ba0b4d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Não foi possível fixar ", ["count"], " thread"],
+        "other": ["Não foi possível fixar ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "0ed2ab439be022b6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Não foi possível desafixar ", ["count"], " thread"],
+        "other": ["Não foi possível desafixar ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "a7d31a790bc73175": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Não foi possível gerar ", ["count"], " título novamente"],
+        "other": ["Não foi possível gerar ", ["count"], " títulos novamente"]
+      }
+    ]
+  ],
+  "892bb98d33e1ccf2": "Não foi possível marcar a thread como não lida.",
+  "4c0c891c91aca1dd": "Não foi possível marcar a thread como não lida",
+  "a34a4a636f193311": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Não foi possível marcar ", ["count"], " thread como não lida"],
+        "other": ["Não foi possível marcar ", ["count"], " threads como não lidas"]
+      }
+    ]
+  ],
+  "34967004640915a5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Não foi possível arquivar ", ["count"], " thread"],
+        "other": ["Não foi possível arquivar ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "67b15904fced4288": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Excluir ", ["count"], " thread?"],
+        "other": ["Excluir ", ["count"], " threads?"]
+      }
+    ]
+  ],
+  "46d17a7af9b7dd41": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Esta ",
+          ["count"],
+          " thread será excluída permanentemente, incluindo o histórico do terminal."
+        ],
+        "other": [
+          "Estas ",
+          ["count"],
+          " threads serão excluídas permanentemente, incluindo o histórico do terminal."
+        ]
+      }
+    ]
+  ],
+  "5fb8231d1d42c797": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Não foi possível excluir ", ["count"], " thread"],
+        "other": ["Não foi possível excluir ", ["count"], " threads"]
+      }
+    ]
+  ],
   "ec7b0cdfbad3781b": "Pesquisas recentes",
   "864ca44018ff0359": "Limpar histórico de pesquisa",
   "6bd44a71d134beb1": "Sincronizando threads…",
@@ -13087,6 +13250,18 @@
   ],
   "cf20397fb465d00d": "Escolha um branch de feature",
   "94518658fce7d46b": "Troque de branch antes de publicar as alterações deste rascunho.",
+  "b5140c5243da2f01": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Solicitações de alteração vinculadas",
+        "mr": "Merge requests vinculados",
+        "other": "Pull requests vinculados"
+      }
+    ]
+  ],
+  "62f99ca5873199c0": [["open"], " abertos · ", ["linked"], " vinculados"],
   "71c90c732af1b506": "Controles do Git",
   "84d24bf68d37e3e5": "Worktrees de repositório",
   "724655f2f371ad8d": "Diffs dos turnos",
@@ -13139,24 +13314,44 @@
   "8f9d7e25b9257659": "Tentar o áudio novamente",
   "7304ce075cc49112": "Reproduzir áudio",
   "470e06009bb38fb8": "Indisponível · toque em reproduzir para tentar novamente",
+  "9b51a3499fc09585": "Personalizado…",
+  "feb74aaaa671c005": "Esse horário já passou. Escolha outro horário.",
+  "4155b76a259950e4": ["Concluir (", ["count"], ")"],
+  "768276567a03861e": "Concluir",
+  "6b3182e820b112bf": ["Reabrir (", ["count"], ")"],
+  "9880288bddc83b5a": ["Arquivar (", ["count"], ")"],
+  "d49a2e7210b8429e": "Arquivar",
+  "09c559484f1464e3": ["Adiar (", ["count"], ")"],
+  "ac0e7f48d9a9bd7e": "Adiar",
+  "28fac855eaafbc19": ["Despertar (", ["count"], ")"],
+  "9a51a5f0242574c1": "Despertar",
+  "cf2eb95127c7b368": ["Fixar (", ["count"], ")"],
+  "a0e3354bdf2fe7d5": "Fixar",
+  "b94750dcbef2bb4d": ["Desafixar (", ["count"], ")"],
+  "08a29ac62ed7b44d": "Desafixar",
+  "d5c00487eb087c4c": ["Gerar títulos novamente (", ["count"], ")"],
+  "d16419640330f989": "Gerar títulos novamente",
+  "0dd9c50df357f591": ["Marcar como não lida (", ["count"], ")"],
+  "9d28d58651b90271": "Marcar como não lida",
+  "fc5b2a4b55f5fcc0": ["Excluir (", ["count"], ")"],
+  "52bae2226f9ab016": "Excluir",
+  "8738fbeb3a1cf5db": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " selecionada"],
+        "other": [["count"], " selecionadas"]
+      }
+    ]
+  ],
+  "6f083128b9828423": "Desmarcar tudo",
   "b3aaece85b792759": "Imagem Markdown",
   "9fe86c1eda93d28b": ["Imagem indisponível. ", ["detail"]],
   "280c97ea2a4db41e": "Carregando a imagem…",
   "ed052a9db03205a9": [["appName"], ", Threads"],
   "234faf7d865dd9e7": "Não foi possível pesquisar nas mensagens das threads",
   "de4527462589ccca": ["Nenhuma thread em ", ["project"]],
-  "b5140c5243da2f01": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Solicitações de alteração vinculadas",
-        "mr": "Merge requests vinculados",
-        "other": "Pull requests vinculados"
-      }
-    ]
-  ],
-  "62f99ca5873199c0": [["open"], " abertos · ", ["linked"], " vinculados"],
   "62c7726581979402": [
     [
       "term",
@@ -13248,7 +13443,6 @@
   "c5d0d5f1f2266b17": "Encontrar um modelo",
   "cd31d4062208981f": "Todos os provedores",
   "fd0e3dabf28f6c06": "Configurações da thread",
-  "172840d0f1bef435": "Fechar configurações da thread",
   "686ff5c5493e3e5b": "Filtros de modelos",
   "056a7d2d40da10d3": "Somente favoritos",
   "c1899370994a56c8": "Provedor",
@@ -13431,10 +13625,7 @@
   "ceaaa8a697aee9fd": "Meta",
   "3b5b5a99c61ce092": "Despertou",
   "acc03b4574ee55a1": "Pendente",
-  "768276567a03861e": "Concluir",
-  "52bae2226f9ab016": "Excluir",
   "b4ed06cfd051c3f4": "Despertar thread",
-  "d49a2e7210b8429e": "Arquivar",
   "d5b0e09ba936e07b": "Trabalhando",
   "d6b473a058bd2034": [
     [
@@ -13503,26 +13694,19 @@
       }
     ]
   ],
-  "9b51a3499fc09585": "Personalizado…",
   "44cce1ae2a0c6181": "Organizar threads…",
-  "08a29ac62ed7b44d": "Desafixar",
-  "a0e3354bdf2fe7d5": "Fixar",
   "662e3aee2fab6995": "Comportamento da conclusão automática",
   "b342eb56e62beedd": "Seguir as configurações",
   "14d96e3d6fdce978": "Nunca",
   "675a7f43fe2f3eea": "Renomear",
-  "9d28d58651b90271": "Marcar como não lida",
   "be9c6f9e4e9bd781": "Transformar em projeto",
   "646a8bc95b317f8c": "Copiar thread",
   "90b4f7b247511d54": "Copiar ID da thread",
-  "ac0e7f48d9a9bd7e": "Adiar",
   "76381aba1fa60acd": "Tente copiar esta thread novamente.",
-  "feb74aaaa671c005": "Esse horário já passou. Escolha outro horário.",
   "b824dc7196e552ef": ["Arquivar ", ["title"]],
   "3f2c947ba5cd21d9": "Abre a thread. Deslize para a esquerda para arquivar.",
   "efa198520bc8e843": "Abre a thread. Deslize para a esquerda para arquivar e adiar.",
   "15261d0bfcaedaa1": ["Despertar ", ["title"], " agora"],
-  "9a51a5f0242574c1": "Despertar",
   "5d62b7e79f946033": "Abre a thread. Deslize para a esquerda para despertar.",
   "3f8eed427c97803b": "Abre a thread. Deslize para a esquerda para despertar e adiar.",
   "a7795d3f8e482c38": ["Reabrir ", ["title"]],
@@ -13533,6 +13717,8 @@
   "b24786c2d168ef2b": "Abre a thread. Deslize para a esquerda para concluir e adiar.",
   "b457763e63509c34": ["Escolha até quando adiar ", ["title"]],
   "898d04352debc06e": "Abre a thread",
+  "aee6ee218f9a6d73": "Desmarca esta thread.",
+  "7e2ae05570ad9a39": "Seleciona esta thread.",
   "79e1c2414afe8ab5": "Envia ao reconectar",
   "a94f4f487f873c7c": "Rascunho",
   "b0ee53f27b5d15c8": ["Nova thread em ", ["branch"]],
@@ -14475,7 +14661,6 @@
   "cc6d02876c26af67": "Cancelar commit",
   "ee97d9388a5da031": "Mensagem de commit",
   "dd905a924a0fe461": "Descreva suas alterações…",
-  "6f083128b9828423": "Desmarcar tudo",
   "cfcc3d020c77e1bb": "Selecionar tudo",
   "17ba2250d62892e7": "Fazer commit em um novo branch",
   "7842a9e016fbdf50": "Você está no branch padrão. Você pode criar um novo branch ao fazer commit.",
@@ -14692,5 +14877,12 @@
   "729aee320c60dae6": "Ocultar todas",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Chamadas de ferramentas no chat",
-  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem."
+  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem.",
+  "56ef974c72b05473": "Tirar foto",
+  "b3e9819921187846": "Não foi possível abrir a câmera.",
+  "de533f3b7a625f7b": "Modelo indisponível",
+  "a7a253c5faa4cd0d": "Configure este provedor pela web ou pelo desktop, ou selecione outro modelo.",
+  "92482884b20a2264": "Cancelar configurações da thread",
+  "6981a79a41fb2188": "Salvar",
+  "9cbfb8fc9be6b579": ["Monitorando os pull requests ", ["references"]]
 }

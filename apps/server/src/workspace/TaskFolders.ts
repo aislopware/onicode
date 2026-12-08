@@ -188,9 +188,10 @@ export class TaskFolders extends Context.Service<
     /** The task folder that is, or contains, `target`. */
     readonly find: (target: string) => Effect.Effect<TaskFolder | null, TaskFolderError>;
     /**
-     * Removes repository worktrees, then the project folder, links and folder; `inspect` may keep
-     * a checkout. `forget` drops the record, else it stays for a resume. `deleteBranch` goes only
-     * where this server made it. Callers that can race `addRepository` hold `projectPath`'s lease.
+     * Removes nested checkouts before their parents, then the project folder and links; teardown
+     * inspection leaves files in place for the layout command. `forget` drops the record, else it
+     * stays for a resume. `deleteBranch` goes only where this server made it. Callers that can race
+     * `addRepository` hold `projectPath`'s lease.
      */
     readonly remove: (input: {
       readonly root: string;
@@ -201,6 +202,7 @@ export class TaskFolders extends Context.Service<
       readonly deleteBranch?: string | undefined;
       readonly inspect?: (
         checkout: TaskFolderCheckout,
+        phase: "teardown" | "remove",
       ) => Effect.Effect<{ readonly keep: string | null; readonly force: boolean }>;
     }) => Effect.Effect<TaskFolderRemoval, TaskFolderError>;
     /**
@@ -568,6 +570,9 @@ const make = Effect.gen(function* () {
       }),
     );
 
+  const real = (target: string) =>
+    fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => target));
+
   /** Where a folder's `.git` file points, or null when `.git` is a directory or absent. */
   const gitDirPointer = Effect.fnUntraced(function* (folder: string) {
     const pointer = yield* fileSystem
@@ -580,8 +585,7 @@ const make = Effect.gen(function* () {
     if (gitDir === "") return null;
     if (path.isAbsolute(gitDir)) return path.resolve(gitDir);
     // Git follows links before `..`: lexically, a folder reached through a link resolves elsewhere.
-    const real = yield* fileSystem.realPath(folder).pipe(Effect.orElseSucceed(() => folder));
-    return path.resolve(real, gitDir);
+    return path.resolve(yield* real(folder), gitDir);
   });
   // A repository that is itself a linked worktree registers worktrees under the Git dir it shares.
   const commonGitDir = Effect.fnUntraced(function* (repositoryPath: string) {
@@ -597,8 +601,6 @@ const make = Effect.gen(function* () {
   // rename: a worktree linked to the repository, on the thread's branch. Null when it is.
   /** The checkout's own Git directory when it is a worktree linked to its repository. */
   const linkedGitDir = Effect.fnUntraced(function* (checkout: TaskFolderCheckout) {
-    const real = (target: string) =>
-      fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => target));
     const resolved = yield* gitDirPointer(checkout.worktreePath);
     if (resolved === null) return null;
     const realResolved = yield* real(resolved);
@@ -973,17 +975,8 @@ const make = Effect.gen(function* () {
     const removed: string[] = [];
     const kept: Array<{ path: string; reason: string }> = [];
     let remaining = taskFolder.repositories;
-    const verdicts = new Map<string, { readonly keep: string | null; readonly force: boolean }>();
-    const verdict = Effect.fnUntraced(function* (checkout: TaskFolderCheckout) {
-      const known = verdicts.get(checkout.worktreePath);
-      if (known !== undefined) return known;
-      const decided =
-        input.inspect === undefined
-          ? { keep: null, force: input.force }
-          : yield* input.inspect(checkout);
-      verdicts.set(checkout.worktreePath, decided);
-      return decided;
-    });
+    const inspect = (checkout: TaskFolderCheckout, phase: "teardown" | "remove") =>
+      input.inspect?.(checkout, phase) ?? Effect.succeed({ keep: null, force: input.force });
     // The project's own teardown goes first; what it leaves is removed below as usual. Only when
     // every checkout may go: the command cannot be told which ones to keep.
     const layout = laidOut
@@ -1004,7 +997,7 @@ const make = Effect.gen(function* () {
       const allGo = Effect.gen(function* () {
         for (const checkout of checkouts) {
           if (!(yield* exists(checkout.worktreePath))) continue;
-          if ((yield* verdict(checkout)).keep !== null) return false;
+          if ((yield* inspect(checkout, "teardown")).keep !== null) return false;
         }
         return true;
       });
@@ -1018,13 +1011,8 @@ const make = Effect.gen(function* () {
           taskFolder.repositories.map((repository) => repository.repositoryPath),
           // The wait for a turn can be long: a checkout that gained work during it is looked at
           // again, and the command stays unrun when one is now kept.
-          Effect.suspend(() => {
-            verdicts.clear();
-            return Effect.map(allGo, (go) => (go ? () => {} : null));
-          }),
+          Effect.map(allGo, (go) => (go ? () => {} : null)),
         ).pipe(Effect.ignoreCause({ log: true }));
-        // The command took its time: what it left is looked at again before it is removed.
-        verdicts.clear();
       }
     }
     const removeOne = Effect.fnUntraced(function* (checkout: TaskFolderCheckout) {
@@ -1038,7 +1026,7 @@ const make = Effect.gen(function* () {
         }
         return true;
       }
-      const { keep, force } = yield* verdict(checkout);
+      const { keep, force } = yield* inspect(checkout, "remove");
       if (keep !== null) {
         kept.push({ path: checkout.worktreePath, reason: keep });
         return false;

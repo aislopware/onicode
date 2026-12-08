@@ -4,6 +4,7 @@ import type {
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
   RunId,
+  ScheduledTaskId,
   ThreadId,
 } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
@@ -45,6 +46,25 @@ export function isScheduledFreshRun(
   turnItems: OrchestrationV2ThreadProjection["turnItems"],
 ): boolean {
   return run.freshContext === true && scheduledRunIds(turnItems).has(run.id);
+}
+
+/** The schedule that sent the run's prompt, when one did. */
+export function scheduledRunTaskId(
+  run: Pick<OrchestrationV2Run, "id" | "userMessageId">,
+  turnItems: OrchestrationV2ThreadProjection["turnItems"],
+): ScheduledTaskId | undefined {
+  // A steering restart replaces userMessageId; the run's first prompt still records its origin.
+  // A command read loads these prompts for every fresh-context run and the thread's first run.
+  let prompt: OrchestrationV2ThreadProjection["turnItems"][number] | undefined;
+  for (const item of turnItems) {
+    if (item.type !== "user_message") continue;
+    if (item.runId === run.id) {
+      if (prompt?.runId !== run.id || item.ordinal < prompt.ordinal) prompt = item;
+    } else if (prompt === undefined && item.messageId === run.userMessageId) {
+      prompt = item;
+    }
+  }
+  return prompt?.type === "user_message" ? prompt.scheduledTaskId : undefined;
 }
 
 /** Ordinals of fresh-session schedule runs: side conversations the thread's own one continues past. */

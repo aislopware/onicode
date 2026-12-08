@@ -43,6 +43,7 @@ import {
   type VcsRef,
 } from "@onicode/contracts";
 import { splitsSurrogatePair } from "@onicode/shared/assistantCitations";
+import { createLegacyTextEncodingDetector } from "@onicode/shared/filePreview";
 import { dedupeRemoteBranchesWithLocalMatches, foldRefSearchText } from "@onicode/shared/git";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { compactTraceAttributes } from "@onicode/shared/observability";
@@ -1099,7 +1100,13 @@ const decodeUtf8OrGb18030 = (bytes: Uint8Array, truncated: boolean): string => {
   try {
     return decodeStrictUtf8(bytes, truncated);
   } catch {
-    const fallback = gb18030Decoder.decode(bytes);
+    // Nearly every CP949 byte pair is valid GB18030 too, so Korean lines read as Chinese without this.
+    const detector = createLegacyTextEncodingDetector();
+    detector.push(bytes);
+    const fallback =
+      detector.encoding() === "euc-kr"
+        ? new TextDecoder("euc-kr", { ignoreBOM: true }).decode(bytes)
+        : gb18030Decoder.decode(bytes);
     return fallback.includes("\uFFFD") ? lenientUtf8Decoder.decode(bytes) : fallback;
   }
 };
@@ -4919,14 +4926,23 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ]);
       const physicalCwd = yield* fileSystem.realPath(cwd);
       const indexLink = path.resolve(physicalCwd, indexLocation.replace(/\n$/, ""));
-      if (!(yield* fileSystem.exists(indexLink))) return undefined;
-      const indexPath = yield* fileSystem.realPath(indexLink);
+      const hasIndex = yield* fileSystem.exists(indexLink);
+      const indexPath = hasIndex
+        ? yield* fileSystem.realPath(indexLink)
+        : path.join(yield* fileSystem.realPath(path.dirname(indexLink)), path.basename(indexLink));
       const directory = yield* fileSystem.makeTempDirectoryScoped({
         directory: path.dirname(indexPath),
         prefix: "onicode-commit-index-",
       });
       const backup = path.join(directory, "index");
-      yield* copyIndexFile(indexPath, backup);
+      if (hasIndex) {
+        yield* copyIndexFile(indexPath, backup);
+      } else {
+        // A repository that never staged anything has no index yet; an empty one restores the same state.
+        yield* runGit("GitVcsDriver.commit.snapshotIndex", cwd, ["read-tree", "--empty"], {
+          env: { GIT_INDEX_FILE: backup },
+        });
+      }
       // A split index only points at its sharedindex base, which staging may expire. Unsplit it.
       yield* runGit(
         "GitVcsDriver.commit.snapshotIndex",

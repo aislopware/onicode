@@ -11,6 +11,7 @@ import type {
 import { isOrchestrationV2WorkActive, isProviderNativeSubagentThread } from "@onicode/contracts";
 import { firstLineTitle } from "@onicode/shared/firstLineTitle";
 import { resolveOniMcpToolDefinition } from "@onicode/shared/oniMcpToolPresentation";
+import { graphemeFloor } from "@onicode/shared/String";
 import { compactDynamicToolOutput } from "@onicode/shared/toolOutput";
 import { mFallback, msg, plural, part, type M } from "gt-i18n";
 
@@ -274,13 +275,7 @@ function workflowMembersToRuntime(
 export function promptTitle(prompt: string): string {
   const line = firstLineTitle(prompt) ?? "";
   if (line.length <= 80) return line;
-  let end = 77;
-  const previous = line.charCodeAt(end - 1);
-  const next = line.charCodeAt(end);
-  if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
-    end -= 1;
-  }
-  return `${line.slice(0, end)}...`;
+  return `${line.slice(0, graphemeFloor(line, 77))}...`;
 }
 
 export function workflowMemberModelSelection(

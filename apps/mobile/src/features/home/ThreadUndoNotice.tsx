@@ -1,8 +1,8 @@
 import { useAndroidFloatingTabs } from "../settings/appearance/AppearancePreferencesProvider";
-import { use, useState } from "react";
+import { type ReactNode, use, useState } from "react";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import { Platform, View } from "react-native";
-import { useGT } from "gt-react-native";
+import { part, plural, useGT } from "gt-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Toast } from "../../components/ui/Toast";
 import {
@@ -23,7 +23,12 @@ import {
   useThreadUndoNotice,
 } from "./thread-undo-notice";
 
-export function ThreadUndoNotice(props: { readonly visible: boolean }) {
+export function ThreadUndoNotice(props: {
+  readonly visible: boolean;
+  readonly onClearanceChange?: (clearance: number) => void;
+  /** Shown in place of the undo toast while selecting threads. */
+  readonly selectionBar?: ReactNode;
+}) {
   const gt = useGT();
   const floatingTabsEnabled = useAndroidFloatingTabs();
   const notice = useThreadUndoNotice();
@@ -51,7 +56,8 @@ export function ThreadUndoNotice(props: { readonly visible: boolean }) {
   // Replacing a notice must also cancel the native gesture tracking the old one.
   const [instance, setInstance] = useState({ notice, key: 0 });
   if (instance.notice !== notice) setInstance({ notice, key: instance.key + 1 });
-  if (!props.visible || notice === null) return null;
+  const hasSelectionBar = props.selectionBar !== undefined && props.selectionBar !== null;
+  if (!props.visible || (!hasSelectionBar && notice === null)) return null;
   const foldedResting =
     rootMetrics?.hasHinge &&
     rootMetrics.horizontalSizeClass === "compact" &&
@@ -83,34 +89,71 @@ export function ThreadUndoNotice(props: { readonly visible: boolean }) {
           // The floating bar hides while the keyboard is up; the FAB it holds reports fabTop.
           floatingTabsEnabled && keyboardHeight === 0 ? (workspace?.bottomClearance ?? 0) : 0,
         );
+  const noticeCount = notice?.count ?? 1;
+  const undoMessage =
+    notice === null
+      ? ""
+      : noticeCount > 1
+        ? notice.action === "Settled"
+          ? gt`${plural(
+              { count: noticeCount },
+              {
+                one: part`Settled ${{ count: noticeCount }} thread`,
+                other: part`Settled ${{ count: noticeCount }} threads`,
+              },
+            )}`
+          : notice.action === "Snoozed"
+            ? gt`${plural(
+                { count: noticeCount },
+                {
+                  one: part`Snoozed ${{ count: noticeCount }} thread`,
+                  other: part`Snoozed ${{ count: noticeCount }} threads`,
+                },
+              )}`
+            : gt`${plural(
+                { count: noticeCount },
+                {
+                  one: part`Unpinned ${{ count: noticeCount }} thread`,
+                  other: part`Unpinned ${{ count: noticeCount }} threads`,
+                },
+              )}`
+        : notice.action === "Settled"
+          ? gt`Settled thread`
+          : notice.action === "Snoozed"
+            ? gt`Snoozed thread`
+            : gt`Unpinned thread`;
   return (
     <View
-      key={instance.key}
+      key={hasSelectionBar ? "selection-bar" : instance.key}
       collapsable={false}
       className="absolute z-[100]"
       style={{ bottom, ...horizontalInsets }}
       pointerEvents="box-none"
+      // Also fires when the slot moves, such as above the keyboard, so the clearance follows it.
+      onLayout={(event) => {
+        if (!hasSelectionBar) return;
+        const height = event.nativeEvent.layout.height;
+        props.onClearanceChange?.(height > 0 ? bottom + height + 8 : 0);
+      }}
     >
-      <Toast
-        message={
-          notice.action === "Settled"
-            ? gt`Settled thread`
-            : notice.action === "Snoozed"
-              ? gt`Snoozed thread`
-              : gt`Unpinned thread`
-        }
-        action={{
-          label: gt`Undo`,
-          onPress: () => {
-            void notice.undo();
-          },
-        }}
-        dismissMode="swipe"
-        onDismiss={() => {
-          // A newer action can replace the notice while the swipe is animating out.
-          if (readThreadUndoNotice() === notice) dismissThreadUndoNotice();
-        }}
-      />
+      {hasSelectionBar ? (
+        props.selectionBar
+      ) : notice !== null ? (
+        <Toast
+          message={undoMessage}
+          action={{
+            label: gt`Undo`,
+            onPress: () => {
+              void notice.undo();
+            },
+          }}
+          dismissMode="swipe"
+          onDismiss={() => {
+            // A newer action can replace the notice while the swipe is animating out.
+            if (readThreadUndoNotice() === notice) dismissThreadUndoNotice();
+          }}
+        />
+      ) : null}
     </View>
   );
 }
