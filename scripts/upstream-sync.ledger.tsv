@@ -7295,3 +7295,4 @@ f6613f4f85	take	fix(web): composer chips show a Windows path's folder name (#501
 af50f7b293	take	kept onicode.dev/docs in readAloud.{ts,test.ts}
 dfda51a8bd	take	fix(web): preserve soft line breaks after inline br elements (#50165)
 e1fa95c71f	take	remapped VIRTUAL_INTERFACE (tunl|kube-ipvs|) into packages/shared/src/hostClassification.ts
+5d958eea24	take	fix(web): right arrow no longer accepts a prompt suggestion while the composer menu is open (#50192)
