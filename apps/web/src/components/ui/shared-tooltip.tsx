@@ -28,6 +28,7 @@ import {
   Tooltip,
   TooltipPopup,
   TooltipTrigger,
+  type TooltipVariant,
   useTooltipHoldPositionOnExit,
   useTooltipScrollTracker,
 } from "./tooltip";
@@ -46,7 +47,7 @@ interface SharedTooltipContent {
   readonly collisionAvoidance?: ComponentProps<typeof TooltipPopup>["collisionAvoidance"];
   readonly sideOffset?: number;
   readonly holdPositionOnExit?: boolean;
-  readonly variant?: "default" | "glass" | "code";
+  readonly variant?: TooltipVariant;
   readonly className?: string;
   readonly shortcut?: string | null | undefined;
   readonly description?: ReactNode;
