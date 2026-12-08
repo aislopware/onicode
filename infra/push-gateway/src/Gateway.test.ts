@@ -299,8 +299,76 @@ describe("Gateway", () => {
         yield* failureOf(deliver(grants[0]!.grant, { activity: { state: activityState(0) } })),
         { _tag: "PushGatewayInvalidRequestError", reason: "message-not-allowed" },
       );
+      // Null-state end still carries valid empty content-state + immediate dismissal-date.
+      const nullEndAps = (apnsCalls[4]!.request.payload as { aps: Record<string, unknown> }).aps;
+      assert.strictEqual(nullEndAps["dismissal-date"], nullEndAps.timestamp);
+      assert.deepStrictEqual(JSON.parse((nullEndAps["content-state"] as { props: string }).props), {
+        environmentId: "env-1",
+        title: "Onicode",
+        subtitle: "",
+        activeCount: 0,
+        attentionCount: 0,
+        failedCount: 0,
+        doneCount: 0,
+        updatedAt: "1970-01-01T00:00:00.000Z",
+        activities: [],
+      });
+      // Updates and ends share a bounded collapse id per environment; starts omit it.
+      assert.strictEqual(apnsCalls[0]!.request.collapseId, undefined);
+      assert.isString(apnsCalls[1]!.request.collapseId);
+      assert.isAtMost(apnsCalls[1]!.request.collapseId!.length, 64);
+      assert.strictEqual(apnsCalls[1]!.request.collapseId, apnsCalls[4]!.request.collapseId);
     }).pipe(Effect.provide(layer));
   });
+
+  it.effect(
+    "honors clamped monotonic APNs timestampSeconds and stamps Android updated_at from issuedAt",
+    () => {
+      const { layer, apnsCalls, fcmCalls } = setup();
+      return Effect.gen(function* () {
+        const ios = yield* register("ios", ["liveActivityStart", "liveActivityUpdate"]);
+        const android = yield* register("android");
+        yield* TestClock.adjust("10 minutes");
+        const nowMs = 10 * 60_000;
+        const nowSec = Math.floor(nowMs / 1000);
+        yield* ios.deliver(
+          ios.grants[0]!.grant,
+          { activity: { state: activityState(1), timestampSeconds: nowSec } },
+          { issuedAt: nowMs },
+        );
+        yield* ios.deliver(
+          ios.grants[1]!.grant,
+          { activity: { state: activityState(1), timestampSeconds: nowSec + 1 } },
+          { issuedAt: nowMs },
+        );
+        // Out-of-window timestamps are clamped within the gateway's skew window.
+        yield* ios.deliver(
+          ios.grants[1]!.grant,
+          { activity: { state: activityState(1), timestampSeconds: nowSec + 99_999 } },
+          { issuedAt: nowMs },
+        );
+        yield* ios.deliver(
+          ios.grants[1]!.grant,
+          { activity: { state: activityState(1), timestampSeconds: 1 } },
+          { issuedAt: nowMs },
+        );
+
+        assert.deepStrictEqual(
+          apnsCalls.map(
+            (call) => (call.request.payload as { aps: { timestamp: number } }).aps.timestamp,
+          ),
+          [nowSec, nowSec + 1, nowSec + 300, nowSec - 300],
+        );
+
+        yield* android.deliver(
+          android.grants[0]!.grant,
+          { activity: { state: activityState(1) } },
+          { issuedAt: nowMs - 4_500 },
+        );
+        assert.strictEqual(fcmCalls[0]!.request.data.updated_at, String(nowMs - 4_500));
+      }).pipe(Effect.provide(layer));
+    },
+  );
 
   it.effect("delivers an Android alert and activity as one FCM data message", () => {
     const { layer, fcmCalls } = setup();

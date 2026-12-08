@@ -100,6 +100,37 @@ describe("push payloads at the contract's limits", () => {
     expect(priority(true)).toBe("10");
   });
 
+  it("includes valid empty content-state and immediate dismissal-date when ending with null state", () => {
+    const request = apnsLiveActivityRequest({
+      event: "end",
+      environmentId: "env-1",
+      state: null,
+      alert: null,
+      collapseId: "collapse-env-1",
+      timestampSeconds: 1_700_000_042,
+      nowSeconds: 1_700_000_040,
+    });
+    expect(request.priority).toBe("10");
+    expect(request.collapseId).toBe("collapse-env-1");
+    const aps = (request.payload as { aps: Record<string, unknown> }).aps;
+    expect(aps.event).toBe("end");
+    expect(aps.timestamp).toBe(1_700_000_042);
+    expect(aps["dismissal-date"]).toBe(1_700_000_042);
+    const contentState = aps["content-state"] as { name: string; props: string };
+    expect(contentState.name).toBe("AgentActivity");
+    expect(JSON.parse(contentState.props)).toEqual({
+      environmentId: "env-1",
+      title: "Onicode",
+      subtitle: "",
+      activeCount: 0,
+      attentionCount: 0,
+      failedCount: 0,
+      doneCount: 0,
+      updatedAt: "2023-11-14T22:14:02.000Z",
+      activities: [],
+    });
+  });
+
   it("counts every agent for Android, from the rows when the environment sends no counts", () => {
     const data = (counts: Partial<PushActivityState>) =>
       fcmRequest({

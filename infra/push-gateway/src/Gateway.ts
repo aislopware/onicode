@@ -50,6 +50,7 @@ const CREDENTIAL_TTL_MS = 180 * 24 * 60 * 60_000;
 const GRANT_TTL_MS = 60 * 24 * 60 * 60_000;
 // iOS ends a Live Activity after eight hours and clears it four hours later.
 const LIVE_ACTIVITY_GRANT_TTL_MS = 12 * 60 * 60_000;
+const MAX_ACTIVITY_TIMESTAMP_SKEW_SECONDS = Math.floor(PUSH_GATEWAY_CLOCK_SKEW_MS / 1000);
 const P256_POINT_BYTES = 65;
 const APNS_TOKEN = /^[0-9a-f]{64,512}$/i;
 
@@ -88,6 +89,16 @@ const decodeCredential = Schema.decodeUnknownOption(Credential);
 const decodeGrant = Schema.decodeUnknownOption(Grant);
 const decodeIssueGrantsPayload = Schema.decodeUnknownOption(PushIssueGrantsPayloadJson);
 const decodeDeliverPayload = Schema.decodeUnknownOption(PushDeliverPayloadJson);
+
+function resolveActivityTimestampSeconds(
+  requested: number | undefined,
+  nowSeconds: number,
+): number {
+  if (requested === undefined) return nowSeconds;
+  const min = Math.max(0, nowSeconds - MAX_ACTIVITY_TIMESTAMP_SKEW_SECONDS);
+  const max = nowSeconds + MAX_ACTIVITY_TIMESTAMP_SKEW_SECONDS;
+  return Math.min(max, Math.max(min, requested));
+}
 
 export class Gateway extends Context.Service<
   Gateway,
@@ -445,7 +456,8 @@ export const layer = Layer.effect(
               environmentId: message.environmentId,
               notification: message.notification,
               activity: message.activity,
-              nowMillis: now,
+              // Use the signed server snapshot time so out-of-order deliveries cannot clobber newer state.
+              nowMillis: payload.value.issuedAt,
             }),
           });
           return { outcome };
@@ -473,6 +485,10 @@ export const layer = Layer.effect(
           const state = message.activity?.state;
           if (state === undefined) return yield* invalid("message-not-allowed");
           const alert = message.notification ?? null;
+          const timestampSeconds = resolveActivityTimestampSeconds(
+            message.activity?.timestampSeconds,
+            nowSeconds,
+          );
           if (grant.k === "liveActivityStart") {
             if (state === null || state.activeCount === 0) {
               return yield* invalid("message-not-allowed");
@@ -483,6 +499,7 @@ export const layer = Layer.effect(
               state,
               // iOS refuses to start an activity from a push without an alert.
               alert: alert ?? { title: state.title, body: state.subtitle, quiet: true },
+              timestampSeconds,
               nowSeconds,
             });
           } else {
@@ -490,12 +507,17 @@ export const layer = Layer.effect(
             // Results that carry an expiry keep the card up until then, so work that comes back
             // updates it. Without one, nothing left running ends it after showing the final rows.
             const lingers = state !== null && expiresAt !== undefined;
+            const collapseId = toBase64Url(
+              yield* Effect.promise(() => sha256(utf8(`live-activity:${message.environmentId}`))),
+            );
             apnsRequest = apnsLiveActivityRequest({
               event: state === null || (state.activeCount === 0 && !lingers) ? "end" : "update",
               environmentId: message.environmentId,
               state,
               alert,
               urgent: message.activity?.urgent === true,
+              collapseId,
+              timestampSeconds,
               ...(lingers && state.activeCount === 0
                 ? { staleAtSeconds: Math.ceil(expiresAt / 1000) }
                 : {}),

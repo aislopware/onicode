@@ -128,6 +128,8 @@ export const PushMessage = Schema.Struct({
       expiresAt: Schema.optionalKey(EpochMillis),
       /** Must not arrive late: a changed count, or a keepalive. iOS holds any other update back. */
       urgent: Schema.optionalKey(Schema.Boolean),
+      /** Strictly increasing APNs timestamp in epoch seconds supplied by the environment. */
+      timestampSeconds: Schema.optionalKey(EpochMillis),
     }),
   ),
 });
