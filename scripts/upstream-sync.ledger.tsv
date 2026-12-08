@@ -7469,3 +7469,4 @@ c67f103eae	take	kept sentryDelegate, omitted absent relayTracingAllowed and dpop
 e27626ab85	take	fix(azure-devops): pasted repository URLs look up their own org, project and repo (#50560)
 0919b795f5	take	fix(shared): find matches file-link labels that wrap onto a new line (#50563)
 15e9d0c0a2	skip	Nitro UI 0.4.0 upgrade in apps/mobile-nitro/ only (removed in Onicode)
+972fcda93e	take	fix(acp-registry): failed sign-in shows the reason the agent sends in error.data (#50575)
