@@ -742,14 +742,16 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       getSnapshot,
       // A revoked grant clears limits without a health check, which can hang. Each read launches
       // agy, so only a user's refresh skips the interval, and it joins a read already running.
-      refreshUsage: ({ fresh = false } = {}) =>
-        usageAccess.pipe(
-          Effect.flatMap((allowed) => {
-            if (!allowed && options.probeUsage && settings.enabled) return denyUsage;
-            if (fresh) lastUsageReadAt = undefined;
-            return managed.refreshUsage?.() ?? Effect.void;
-          }),
-        ),
+      refreshUsage: Effect.fn("AntigravityProvider.snapshot.refreshUsage")(function* ({
+        fresh = false,
+      } = {}) {
+        const allowed = yield* usageAccess;
+        if (!allowed && options.probeUsage && settings.enabled) return yield* denyUsage;
+        if (fresh && Option.isNone(yield* FiberHandle.get(usageRead))) {
+          lastUsageReadAt = undefined;
+        }
+        return yield* managed.refreshUsage?.() ?? Effect.void;
+      }),
     } satisfies ManagedServerProvider,
     onSessionStarted,
     onConfigOptionsUpdated,

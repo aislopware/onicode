@@ -1175,15 +1175,15 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
           worktreePath: `${root}/dist/web`,
         }),
       ]);
-      const shared = yield* service.runNow;
+      const pastRetentionShared = yield* service.runNow;
       expect(
-        shared.entries
+        pastRetentionShared.entries
           .filter((entry) => entry.path?.startsWith(root))
           .map(({ path, reason }) => ({ path, reason })),
       ).toEqual(
         [root, `${root}/dist/web`].map((path) => ({
           path,
-          reason: "Another thread works in this task folder",
+          reason: "Shared by 2 threads",
         })),
       );
       expect(yield* fs.exists(`${root}/dist/web`)).toBe(true);
