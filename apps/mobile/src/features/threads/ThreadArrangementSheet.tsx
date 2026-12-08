@@ -20,7 +20,11 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import { deriveThreadArrangementSizing } from "../../lib/layout";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
-import { steadyNavigationThreadShellsAtom, steadyShellsHoldingAtom } from "../../state/threads";
+import {
+  steadyNavigationThreadShellsAtom,
+  steadyShellsHoldingAtom,
+  useLiveThreadRows,
+} from "../../state/threads";
 import { sortSettledThreads } from "@onicode/client-runtime/state/thread-sort";
 import {
   showMoreOlderSettled,
@@ -192,6 +196,8 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
   const queuedThreadKeys = useAtomValue(queuedThreadKeysAtom);
   const pendingOrder = useAtomValue(pendingThreadOrderAtom);
   const dropBusy = useAtomValue(threadDropBusyAtom);
+  // Moves plan from the server's rows, so the sheet lists them as they come.
+  useLiveThreadRows();
   const holdingRows = useAtomValue(steadyShellsHoldingAtom);
   const { moveThread } = useThreadListActions();
   const { workingShelfEnabled } = useThreadListV2ShelfPreferences();
