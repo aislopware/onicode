@@ -1,5 +1,4 @@
 import { uuidv4 } from "../../lib/uuid";
-import { ThreadUndoNotice } from "./ThreadUndoNotice";
 import { use } from "react";
 import { NativePrimaryColumnContext } from "../../native/v5-workspace-context";
 import { useNavigation } from "@react-navigation/native";
@@ -9,6 +8,12 @@ import { useGT, useMessages } from "gt-react-native";
 
 import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/shell";
 import { pickableProjectGroups } from "@onicode/client-runtime/state/project-grouping";
+import {
+  enterThreadSelection,
+  exitThreadSelection,
+  IDLE_THREAD_SELECTION,
+  type ThreadSelectionState,
+} from "@onicode/client-runtime/state/thread-selection";
 import { useThreadSearchHistory } from "./useThreadSearchHistory";
 
 import { useProjects } from "../../state/entities";
@@ -78,6 +83,8 @@ export function HomeRouteScreen() {
   const navigation = useNavigation();
   const selectTab = useSelectWorkspaceTab();
   const workspace = useWorkspaceTabControls();
+  const [selection, setSelection] = useState<ThreadSelectionState>(IDLE_THREAD_SELECTION);
+  const [hasSelectableThreads, setHasSelectableThreads] = useState(false);
   const setSearchQuery = (query: string) => {
     if (Platform.OS === "android") setPrimarySidebarSearchQuery(query);
     else if (workspace) workspace.dispatch({ type: "query", query, tab: "threads" });
@@ -107,6 +114,7 @@ export function HomeRouteScreen() {
     });
   };
 
+  const threadListActions = useThreadListActions();
   const {
     archiveThread,
     confirmDeleteThread,
@@ -120,7 +128,7 @@ export function HomeRouteScreen() {
     renameThread,
     regenerateThreadTitle,
     unsettleThread,
-  } = useThreadListActions();
+  } = threadListActions;
   const pendingTasks = usePendingNewTasks();
   const { openPendingTask, confirmDeletePendingTask } =
     usePendingTaskListActions(selectThreadRoute);
@@ -164,6 +172,17 @@ export function HomeRouteScreen() {
   );
   const selectedProjectKey =
     resolveHomeProjectFilterScope(projectScopes, projects, listOptions)?.key ?? null;
+  const selectionResetKey = `${selectedEnvironmentId ?? "all"}:${selectedProjectKey ?? "all"}:${searchQuery.trim()}`;
+  const [lastSelectionResetKey, setLastSelectionResetKey] = useState(selectionResetKey);
+  const resetSelection = lastSelectionResetKey !== selectionResetKey;
+  if (resetSelection) {
+    setLastSelectionResetKey(selectionResetKey);
+  }
+  const effectiveSelection =
+    (resetSelection || !visible) && selection.active ? exitThreadSelection() : selection;
+  if (effectiveSelection !== selection) {
+    setSelection(effectiveSelection);
+  }
 
   if (layout.usesSplitView && !nativePrimaryColumn) {
     return (
@@ -196,6 +215,9 @@ export function HomeRouteScreen() {
               selectedProjectKey,
               onEnvironmentChange: setSelectedEnvironmentId,
               onProjectChange: setSelectedProjectKey,
+              ...(hasSelectableThreads && !effectiveSelection.active
+                ? { onSelectThreads: () => setSelection(enterThreadSelection()) }
+                : {}),
             },
             m,
           ),
@@ -203,6 +225,7 @@ export function HomeRouteScreen() {
       />
 
       <HomeScreen
+        bulkActions={threadListActions}
         catalogState={catalogState}
         environments={environments}
         onAddConnection={() => openSettings(navigation, "SettingsEnvironmentNew")}
@@ -236,6 +259,8 @@ export function HomeRouteScreen() {
             },
           });
         }}
+        onSelectionChange={setSelection}
+        onHasSelectableThreadsChange={setHasSelectableThreads}
         onStartNewTask={startNewTask}
         pendingTasks={pendingTasks}
         projectGroupingMode={listOptions.projectGroupingMode}
@@ -244,10 +269,10 @@ export function HomeRouteScreen() {
         searchQuery={searchQuery}
         selectedEnvironmentId={selectedEnvironmentId}
         selectedProjectKey={selectedProjectKey}
+        selection={effectiveSelection}
         threads={threads}
         visible={visible}
       />
-      <ThreadUndoNotice visible={visible} />
     </>
   );
 }

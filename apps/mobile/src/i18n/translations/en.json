@@ -8467,6 +8467,39 @@
   "c4664e872a13bbbb": "Filter threads by environment",
   "52df2c66071357de": "Filter threads by project",
   "e0b74d6b4e32d3af": "Reset thread filters",
+  "48be2e3b88eaa9d1": "Select",
+  "80573729671bc914": "Cancel selection",
+  "eef86042b35e9374": "Select threads",
+  "2e7823c3a1ea0564": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Settled ", ["count"], " thread"],
+        "other": ["Settled ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "665b0fefb5dad10b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Snoozed ", ["count"], " thread"],
+        "other": ["Snoozed ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "30592e2c1fb19357": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Unpinned ", ["count"], " thread"],
+        "other": ["Unpinned ", ["count"], " threads"]
+      }
+    ]
+  ],
   "b4ccae094c938f64": "Settled thread",
   "a8fc51f0b2663813": "Snoozed thread",
   "01d4c303ea0528cd": "Unpinned thread",
@@ -8524,9 +8557,9 @@
     ["title"],
     "” will be permanently deleted, including its terminal history."
   ],
+  "d1d4186f433d5161": "Could not restore snooze",
   "62665fcc9d0035d5": "Could not undo unpin",
   "462b43405ff77a6b": "Could not undo settle",
-  "d1d4186f433d5161": "Could not restore snooze",
   "94a3b12ed12fc440": "The thread could not be snoozed.",
   "094a9abda77d1989": "Could not undo thread action",
   "1afc6188772d29dd": "Could not snooze thread",
@@ -8555,6 +8588,136 @@
   "97be0bc26acbaf9b": "Could not move thread",
   "81e765a9d8205e0d": "This environment's server does not support reordering these threads. Update the server to arrange them.",
   "a43197fc01c3931b": "The thread could not be moved.",
+  "f47d10ffa0b3695e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Could not settle ", ["count"], " thread"],
+        "other": ["Could not settle ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "039627a71a320b43": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Could not un-settle ", ["count"], " thread"],
+        "other": ["Could not un-settle ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "0d201fedf15c35be": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Could not snooze ", ["count"], " thread"],
+        "other": ["Could not snooze ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "767a48d6d8f93ee5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Could not wake ", ["count"], " thread"],
+        "other": ["Could not wake ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "589c51f650ba0b4d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Could not pin ", ["count"], " thread"],
+        "other": ["Could not pin ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "0ed2ab439be022b6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Could not unpin ", ["count"], " thread"],
+        "other": ["Could not unpin ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "a7d31a790bc73175": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Could not regenerate ", ["count"], " title"],
+        "other": ["Could not regenerate ", ["count"], " titles"]
+      }
+    ]
+  ],
+  "892bb98d33e1ccf2": "The thread could not be marked unread.",
+  "4c0c891c91aca1dd": "Could not mark thread unread",
+  "a34a4a636f193311": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Could not mark ", ["count"], " thread unread"],
+        "other": ["Could not mark ", ["count"], " threads unread"]
+      }
+    ]
+  ],
+  "34967004640915a5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Could not archive ", ["count"], " thread"],
+        "other": ["Could not archive ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "67b15904fced4288": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Delete ", ["count"], " thread?"],
+        "other": ["Delete ", ["count"], " threads?"]
+      }
+    ]
+  ],
+  "46d17a7af9b7dd41": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "This ",
+          ["count"],
+          " thread will be permanently deleted, including its terminal history."
+        ],
+        "other": [
+          "These ",
+          ["count"],
+          " threads will be permanently deleted, including their terminal history."
+        ]
+      }
+    ]
+  ],
+  "5fb8231d1d42c797": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Could not delete ", ["count"], " thread"],
+        "other": ["Could not delete ", ["count"], " threads"]
+      }
+    ]
+  ],
   "ec7b0cdfbad3781b": "Recent searches",
   "864ca44018ff0359": "Clear search history",
   "6bd44a71d134beb1": "Syncing threads…",
@@ -12897,6 +13060,18 @@
   ],
   "cf20397fb465d00d": "Choose a feature branch",
   "94518658fce7d46b": "Switch branches before publishing changes from this draft.",
+  "b5140c5243da2f01": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Linked change requests",
+        "mr": "Linked merge requests",
+        "other": "Linked pull requests"
+      }
+    ]
+  ],
+  "62f99ca5873199c0": [["open"], " open · ", ["linked"], " linked"],
   "71c90c732af1b506": "Git controls",
   "84d24bf68d37e3e5": "Repository worktrees",
   "724655f2f371ad8d": "Turn diffs",
@@ -12949,24 +13124,44 @@
   "8f9d7e25b9257659": "Retry audio",
   "7304ce075cc49112": "Play audio",
   "470e06009bb38fb8": "Unavailable · tap play to retry",
+  "9b51a3499fc09585": "Custom…",
+  "feb74aaaa671c005": "That snooze time has passed. Choose another time.",
+  "4155b76a259950e4": ["Settle (", ["count"], ")"],
+  "768276567a03861e": "Settle",
+  "6b3182e820b112bf": ["Un-settle (", ["count"], ")"],
+  "9880288bddc83b5a": ["Archive (", ["count"], ")"],
+  "d49a2e7210b8429e": "Archive",
+  "09c559484f1464e3": ["Snooze (", ["count"], ")"],
+  "ac0e7f48d9a9bd7e": "Snooze",
+  "28fac855eaafbc19": ["Wake (", ["count"], ")"],
+  "9a51a5f0242574c1": "Wake",
+  "cf2eb95127c7b368": ["Pin (", ["count"], ")"],
+  "a0e3354bdf2fe7d5": "Pin",
+  "b94750dcbef2bb4d": ["Unpin (", ["count"], ")"],
+  "08a29ac62ed7b44d": "Unpin",
+  "d5c00487eb087c4c": ["Regenerate titles (", ["count"], ")"],
+  "d16419640330f989": "Regenerate titles",
+  "0dd9c50df357f591": ["Mark unread (", ["count"], ")"],
+  "9d28d58651b90271": "Mark unread",
+  "fc5b2a4b55f5fcc0": ["Delete (", ["count"], ")"],
+  "52bae2226f9ab016": "Delete",
+  "8738fbeb3a1cf5db": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " selected"],
+        "other": [["count"], " selected"]
+      }
+    ]
+  ],
+  "6f083128b9828423": "Deselect all",
   "b3aaece85b792759": "Markdown image",
   "9fe86c1eda93d28b": ["Image unavailable. ", ["detail"]],
   "280c97ea2a4db41e": "Loading image…",
   "ed052a9db03205a9": [["appName"], ", Threads"],
   "234faf7d865dd9e7": "Couldn't search thread messages",
   "de4527462589ccca": ["No threads in ", ["project"]],
-  "b5140c5243da2f01": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Linked change requests",
-        "mr": "Linked merge requests",
-        "other": "Linked pull requests"
-      }
-    ]
-  ],
-  "62f99ca5873199c0": [["open"], " open · ", ["linked"], " linked"],
   "62c7726581979402": [
     [
       "term",
@@ -13238,10 +13433,7 @@
   "ceaaa8a697aee9fd": "Goal",
   "3b5b5a99c61ce092": "Woke",
   "acc03b4574ee55a1": "Pending",
-  "768276567a03861e": "Settle",
-  "52bae2226f9ab016": "Delete",
   "b4ed06cfd051c3f4": "Wake thread",
-  "d49a2e7210b8429e": "Archive",
   "d5b0e09ba936e07b": "Working",
   "d6b473a058bd2034": [
     [
@@ -13310,26 +13502,19 @@
       }
     ]
   ],
-  "9b51a3499fc09585": "Custom…",
   "44cce1ae2a0c6181": "Arrange threads…",
-  "08a29ac62ed7b44d": "Unpin",
-  "a0e3354bdf2fe7d5": "Pin",
   "662e3aee2fab6995": "Auto-settle behavior",
   "b342eb56e62beedd": "Follow settings",
   "14d96e3d6fdce978": "Never",
   "675a7f43fe2f3eea": "Rename",
-  "9d28d58651b90271": "Mark unread",
   "be9c6f9e4e9bd781": "Turn into project",
   "646a8bc95b317f8c": "Copy thread",
   "90b4f7b247511d54": "Copy thread ID",
-  "ac0e7f48d9a9bd7e": "Snooze",
   "76381aba1fa60acd": "Try copying this thread again.",
-  "feb74aaaa671c005": "That snooze time has passed. Choose another time.",
   "b824dc7196e552ef": ["Archive ", ["title"]],
   "3f2c947ba5cd21d9": "Opens the thread. Swipe left to archive.",
   "efa198520bc8e843": "Opens the thread. Swipe left for archive and snooze actions.",
   "15261d0bfcaedaa1": ["Wake ", ["title"], " now"],
-  "9a51a5f0242574c1": "Wake",
   "5d62b7e79f946033": "Opens the thread. Swipe left to wake.",
   "3f8eed427c97803b": "Opens the thread. Swipe left for wake and snooze actions.",
   "a7795d3f8e482c38": ["Un-settle ", ["title"]],
@@ -13340,6 +13525,8 @@
   "b24786c2d168ef2b": "Opens the thread. Swipe left for settle and snooze actions.",
   "b457763e63509c34": ["Choose when to snooze ", ["title"]],
   "898d04352debc06e": "Opens the thread",
+  "aee6ee218f9a6d73": "Deselects this thread.",
+  "7e2ae05570ad9a39": "Selects this thread.",
   "79e1c2414afe8ab5": "Sends on reconnect",
   "a94f4f487f873c7c": "Draft",
   "b0ee53f27b5d15c8": ["New thread on ", ["branch"]],
@@ -14279,7 +14466,6 @@
   "cc6d02876c26af67": "Cancel commit",
   "ee97d9388a5da031": "Commit message",
   "dd905a924a0fe461": "Describe your changes…",
-  "6f083128b9828423": "Deselect all",
   "cfcc3d020c77e1bb": "Select all",
   "17ba2250d62892e7": "Commit on a new branch",
   "7842a9e016fbdf50": "You’re on the default branch. You can create a new branch when committing.",

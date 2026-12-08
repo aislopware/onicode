@@ -8646,6 +8646,39 @@
   "c4664e872a13bbbb": "Threads nach Umgebung filtern",
   "52df2c66071357de": "Threads nach Projekt filtern",
   "e0b74d6b4e32d3af": "Thread-Filter zurücksetzen",
+  "48be2e3b88eaa9d1": "Auswählen",
+  "80573729671bc914": "Auswahl abbrechen",
+  "eef86042b35e9374": "Threads auswählen",
+  "2e7823c3a1ea0564": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread erledigt"],
+        "other": [["count"], " Threads erledigt"]
+      }
+    ]
+  ],
+  "665b0fefb5dad10b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread zurückgestellt"],
+        "other": [["count"], " Threads zurückgestellt"]
+      }
+    ]
+  ],
+  "30592e2c1fb19357": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread losgelöst"],
+        "other": [["count"], " Threads losgelöst"]
+      }
+    ]
+  ],
   "b4ccae094c938f64": "Erledigter Thread",
   "a8fc51f0b2663813": "Zurückgestellter Thread",
   "01d4c303ea0528cd": "Losgelöster Thread",
@@ -8703,9 +8736,9 @@
     ["title"],
     "“ wird endgültig gelöscht, einschließlich seines Terminal-Verlaufs."
   ],
+  "d1d4186f433d5161": "Zurückstellen konnte nicht wiederhergestellt werden",
   "62665fcc9d0035d5": "Loslösen konnte nicht rückgängig gemacht werden",
   "462b43405ff77a6b": "Erledigen konnte nicht rückgängig gemacht werden",
-  "d1d4186f433d5161": "Zurückstellen konnte nicht wiederhergestellt werden",
   "94a3b12ed12fc440": "Der Thread konnte nicht zurückgestellt werden.",
   "094a9abda77d1989": "Thread-Aktion konnte nicht rückgängig gemacht werden",
   "1afc6188772d29dd": "Thread konnte nicht zurückgestellt werden",
@@ -8734,6 +8767,136 @@
   "97be0bc26acbaf9b": "Thread konnte nicht verschoben werden",
   "81e765a9d8205e0d": "Der Server dieser Umgebung unterstützt das Neuordnen dieser Threads nicht. Aktualisiere den Server, um sie anzuordnen.",
   "a43197fc01c3931b": "Der Thread konnte nicht verschoben werden.",
+  "f47d10ffa0b3695e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread konnte nicht erledigt werden"],
+        "other": [["count"], " Threads konnten nicht erledigt werden"]
+      }
+    ]
+  ],
+  "039627a71a320b43": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Erledigt-Status von ", ["count"], " Thread konnte nicht aufgehoben werden"],
+        "other": ["Erledigt-Status von ", ["count"], " Threads konnte nicht aufgehoben werden"]
+      }
+    ]
+  ],
+  "0d201fedf15c35be": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread konnte nicht zurückgestellt werden"],
+        "other": [["count"], " Threads konnten nicht zurückgestellt werden"]
+      }
+    ]
+  ],
+  "767a48d6d8f93ee5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread konnte nicht aufgeweckt werden"],
+        "other": [["count"], " Threads konnten nicht aufgeweckt werden"]
+      }
+    ]
+  ],
+  "589c51f650ba0b4d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread konnte nicht angeheftet werden"],
+        "other": [["count"], " Threads konnten nicht angeheftet werden"]
+      }
+    ]
+  ],
+  "0ed2ab439be022b6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread konnte nicht losgelöst werden"],
+        "other": [["count"], " Threads konnten nicht losgelöst werden"]
+      }
+    ]
+  ],
+  "a7d31a790bc73175": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Titel konnte nicht neu erzeugt werden"],
+        "other": [["count"], " Titel konnten nicht neu erzeugt werden"]
+      }
+    ]
+  ],
+  "892bb98d33e1ccf2": "Der Thread konnte nicht als ungelesen markiert werden.",
+  "4c0c891c91aca1dd": "Thread konnte nicht als ungelesen markiert werden",
+  "a34a4a636f193311": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread konnte nicht als ungelesen markiert werden"],
+        "other": [["count"], " Threads konnten nicht als ungelesen markiert werden"]
+      }
+    ]
+  ],
+  "34967004640915a5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread konnte nicht archiviert werden"],
+        "other": [["count"], " Threads konnten nicht archiviert werden"]
+      }
+    ]
+  ],
+  "67b15904fced4288": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread löschen?"],
+        "other": [["count"], " Threads löschen?"]
+      }
+    ]
+  ],
+  "46d17a7af9b7dd41": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Dieser ",
+          ["count"],
+          " Thread wird dauerhaft gelöscht, einschließlich des Terminalverlaufs."
+        ],
+        "other": [
+          "Diese ",
+          ["count"],
+          " Threads werden dauerhaft gelöscht, einschließlich ihres Terminalverlaufs."
+        ]
+      }
+    ]
+  ],
+  "5fb8231d1d42c797": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread konnte nicht gelöscht werden"],
+        "other": [["count"], " Threads konnten nicht gelöscht werden"]
+      }
+    ]
+  ],
   "ec7b0cdfbad3781b": "Letzte Suchanfragen",
   "864ca44018ff0359": "Suchverlauf löschen",
   "6bd44a71d134beb1": "Threads werden synchronisiert…",
@@ -13100,6 +13263,18 @@
   ],
   "cf20397fb465d00d": "Feature-Branch wählen",
   "94518658fce7d46b": "Wechsle den Branch, bevor du Änderungen aus diesem Entwurf veröffentlichst.",
+  "b5140c5243da2f01": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Verknüpfte Änderungsanfragen",
+        "mr": "Verknüpfte Merge Requests",
+        "other": "Verknüpfte Pull Requests"
+      }
+    ]
+  ],
+  "62f99ca5873199c0": [["open"], " offen · ", ["linked"], " verknüpft"],
   "71c90c732af1b506": "Git-Steuerung",
   "84d24bf68d37e3e5": "Repository-Worktrees",
   "724655f2f371ad8d": "Diffs der Runden",
@@ -13152,24 +13327,44 @@
   "8f9d7e25b9257659": "Audio erneut versuchen",
   "7304ce075cc49112": "Audio abspielen",
   "470e06009bb38fb8": "Nicht verfügbar · tippe auf Abspielen, um es erneut zu versuchen",
+  "9b51a3499fc09585": "Benutzerdefiniert…",
+  "feb74aaaa671c005": "Dieser Zeitpunkt ist bereits vorbei. Wähle einen anderen.",
+  "4155b76a259950e4": ["Erledigen (", ["count"], ")"],
+  "768276567a03861e": "Erledigen",
+  "6b3182e820b112bf": ["Erledigt aufheben (", ["count"], ")"],
+  "9880288bddc83b5a": ["Archivieren (", ["count"], ")"],
+  "d49a2e7210b8429e": "Archivieren",
+  "09c559484f1464e3": ["Zurückstellen (", ["count"], ")"],
+  "ac0e7f48d9a9bd7e": "Zurückstellen",
+  "28fac855eaafbc19": ["Aufwecken (", ["count"], ")"],
+  "9a51a5f0242574c1": "Aufwecken",
+  "cf2eb95127c7b368": ["Anheften (", ["count"], ")"],
+  "a0e3354bdf2fe7d5": "Anheften",
+  "b94750dcbef2bb4d": ["Loslösen (", ["count"], ")"],
+  "08a29ac62ed7b44d": "Loslösen",
+  "d5c00487eb087c4c": ["Titel neu erzeugen (", ["count"], ")"],
+  "d16419640330f989": "Titel neu erzeugen",
+  "0dd9c50df357f591": ["Als ungelesen markieren (", ["count"], ")"],
+  "9d28d58651b90271": "Als ungelesen markieren",
+  "fc5b2a4b55f5fcc0": ["Löschen (", ["count"], ")"],
+  "52bae2226f9ab016": "Löschen",
+  "8738fbeb3a1cf5db": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ausgewählt"],
+        "other": [["count"], " ausgewählt"]
+      }
+    ]
+  ],
+  "6f083128b9828423": "Alle abwählen",
   "b3aaece85b792759": "Markdown-Bild",
   "9fe86c1eda93d28b": ["Bild nicht verfügbar. ", ["detail"]],
   "280c97ea2a4db41e": "Bild wird geladen…",
   "ed052a9db03205a9": [["appName"], ", Threads"],
   "234faf7d865dd9e7": "Thread-Nachrichten konnten nicht durchsucht werden",
   "de4527462589ccca": ["Keine Threads in ", ["project"]],
-  "b5140c5243da2f01": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Verknüpfte Änderungsanfragen",
-        "mr": "Verknüpfte Merge Requests",
-        "other": "Verknüpfte Pull Requests"
-      }
-    ]
-  ],
-  "62f99ca5873199c0": [["open"], " offen · ", ["linked"], " verknüpft"],
   "62c7726581979402": [
     [
       "term",
@@ -13449,10 +13644,7 @@
   "ceaaa8a697aee9fd": "Ziel",
   "3b5b5a99c61ce092": "Aufgeweckt",
   "acc03b4574ee55a1": "Ausstehend",
-  "768276567a03861e": "Erledigen",
-  "52bae2226f9ab016": "Löschen",
   "b4ed06cfd051c3f4": "Thread wecken",
-  "d49a2e7210b8429e": "Archivieren",
   "d5b0e09ba936e07b": "In Arbeit",
   "d6b473a058bd2034": [
     [
@@ -13521,26 +13713,19 @@
       }
     ]
   ],
-  "9b51a3499fc09585": "Benutzerdefiniert…",
   "44cce1ae2a0c6181": "Threads anordnen…",
-  "08a29ac62ed7b44d": "Loslösen",
-  "a0e3354bdf2fe7d5": "Anheften",
   "662e3aee2fab6995": "Verhalten beim automatischen Erledigen",
   "b342eb56e62beedd": "Einstellungen folgen",
   "14d96e3d6fdce978": "Nie",
   "675a7f43fe2f3eea": "Umbenennen",
-  "9d28d58651b90271": "Als ungelesen markieren",
   "be9c6f9e4e9bd781": "In Projekt umwandeln",
   "646a8bc95b317f8c": "Thread kopieren",
   "90b4f7b247511d54": "Thread-ID kopieren",
-  "ac0e7f48d9a9bd7e": "Zurückstellen",
   "76381aba1fa60acd": "Versuch erneut, diesen Thread zu kopieren.",
-  "feb74aaaa671c005": "Dieser Zeitpunkt ist bereits vorbei. Wähle einen anderen.",
   "b824dc7196e552ef": [["title"], " archivieren"],
   "3f2c947ba5cd21d9": "Öffnet den Thread. Nach links wischen zum Archivieren.",
   "efa198520bc8e843": "Öffnet den Thread. Nach links wischen für Archivieren und Zurückstellen.",
   "15261d0bfcaedaa1": [["title"], " jetzt aufwecken"],
-  "9a51a5f0242574c1": "Aufwecken",
   "5d62b7e79f946033": "Öffnet den Thread. Nach links wischen zum Aufwecken.",
   "3f8eed427c97803b": "Öffnet den Thread. Nach links wischen für Aufwecken und Zurückstellen.",
   "a7795d3f8e482c38": ["Erledigt-Status von ", ["title"], " aufheben"],
@@ -13551,6 +13736,8 @@
   "b24786c2d168ef2b": "Öffnet den Thread. Nach links wischen für Erledigen und Zurückstellen.",
   "b457763e63509c34": ["Wählen, wann ", ["title"], " zurückgestellt wird"],
   "898d04352debc06e": "Öffnet den Thread",
+  "aee6ee218f9a6d73": "Hebt die Auswahl dieses Threads auf.",
+  "7e2ae05570ad9a39": "Wählt diesen Thread aus.",
   "79e1c2414afe8ab5": "Wird bei Verbindung gesendet",
   "a94f4f487f873c7c": "Entwurf",
   "b0ee53f27b5d15c8": ["Neuer Thread auf ", ["branch"]],
@@ -14497,7 +14684,6 @@
   "cc6d02876c26af67": "Commit abbrechen",
   "ee97d9388a5da031": "Commit-Nachricht",
   "dd905a924a0fe461": "Beschreibe deine Änderungen…",
-  "6f083128b9828423": "Alle abwählen",
   "cfcc3d020c77e1bb": "Alle auswählen",
   "17ba2250d62892e7": "Auf einem neuen Branch committen",
   "7842a9e016fbdf50": "Du bist auf dem Standard-Branch. Du kannst beim Committen einen neuen Branch erstellen.",
