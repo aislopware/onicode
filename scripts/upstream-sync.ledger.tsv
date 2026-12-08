@@ -7007,3 +7007,4 @@ f200e72a30	take	fix(github): missing issues report as not found instead of a gen
 2fe9f93296	take	fix(server): suggest thread behind thread_ context id on thread_not_found (kept hosted-free comment)
 8f68a97b4d	take	fix(web): hide stale HTML source truncation notice in rendered preview (#49370)
 0ac6e29b50	take	fix(client-runtime): hiding skills from / also hides Claude's skill commands (preserved #968 useComposerMenuItems & Onicode providerSkills tests)
+5456da890d	take	fix(web): keep wizard Cancel/Next visible when content is taller than dialog (kept Onicode bg-muted & space-y-4)
