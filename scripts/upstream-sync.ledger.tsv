@@ -7276,3 +7276,4 @@ ef18c80d5d	take	omitted absent HostedPromptLinkLanding.tsx; kept 'so Onicode did
 1debf99501	take	fix(server): moving a thread keeps what is staged in Git's index (#50135)
 111c9bdb7a	take	kept activeSteeringConfirmsRead: true alongside activeSteeringDuringCompaction: true in ClaudeAdapterV2.ts
 c4f8d1ef4e	skip	already on Onicode main (mobileBranding returns Dev|null, no Beta badge); CompactBrandTitle onLayout guard would regress responsive OniLockup
+347b9d6b99	take	wrote 'onicode' to /proc/self/comm with onicode/no-global-process-runtime and ONICODE_ENTRYPOINT_PROBE_OUT
