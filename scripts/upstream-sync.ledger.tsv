@@ -7673,3 +7673,4 @@ ec4afc4a9d	take	fix(server): changing project folders keeps a pending Claude bac
 086067bca9	skip	Relay-only (infra/relay/src/db.ts removed in Onicode)
 93fa60dfc9	take	fix(server): completed subagent previews keep the text after a long link (#50828)
 4f43dcd202	take	fix(server): slow peer name lookups no longer stall calls to GitHub and healthy peers (rebranded onicode/peer/PeerNameLookup/Resolver & /.well-known/onicode/environment; preserved Onicode PeerLinks.test.ts revocation tests alongside new DNS isolation tests)
+9ac30d8505	take	fix(server): decode Mac Cyrillic fonts in RTF attachments (kept Onicode's makeRtfDecoder with ignoreBOM + 2-arg streaming decode from #1009; added [89, 10007] to FONT_CODE_PAGES)

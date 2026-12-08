@@ -1688,6 +1688,7 @@ function* notebook(source: string): Generator<TextPart, void> {
 const FONT_CODE_PAGES = new Map([
   [0, 1252],
   [77, 10000],
+  [89, 10007],
   [128, 932],
   [129, 949],
   [134, 936],
