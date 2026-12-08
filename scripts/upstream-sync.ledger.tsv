@@ -7748,3 +7748,4 @@ aa70a7a312	take	fix(server): background polls no longer rewrite an unchanged rem
 56df0cf0e0	take	fix(web): leaving an untouched viewport field keeps another client's resize (#51332)
 11d6331ebf	skip	apps/mobile-nitro/ only (removed on Onicode); classic RN apps/mobile/src/lib/composerImages.ts + attachmentUpload.test.ts already tag folded pastes with source: { _tag: 'pasted-text' }
 325f4f0337	take	take-adapted: add wire-safe additive runScopedThreadWait capability preserving threadHandoff (omitting absent mcpApprovalCodes/mcpHostedApproval) and oni_thread_wait naming
+836f312b02	skip	touches only apps/web/src/components/promptLinks/HostedPromptLinkLanding.tsx, which does not exist on Onicode (no hosted web app)
