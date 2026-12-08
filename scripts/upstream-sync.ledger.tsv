@@ -7699,3 +7699,4 @@ e0a522c34b	take	take-adapted: EPUB @import supports() with OfficeArchive and Tes
 3fc51e3707	take	take-adapted: test-only; Onicode HtmlRender.ts already uses HTML_TAG_ATTRIBUTES from htmlSyntax.ts for <style> tags
 63a6df7dff	take	fix(server): thread search finds short words written with accented capitals (#50966)
 9470230544	take	take-adapted: Orchestrator.ts adds lastRunOrdinal === 1 on O(1) launchedByFreshSchedule; test updated in ProviderSwitch.scheduled.integration.test.ts
+d84a48efe6	take	take-adapted: quoted image paths in non-style HTML attrs preserving HTML_COMMENT, self-closing lookbehind, and oni-missing/oni-theme

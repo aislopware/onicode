@@ -84,6 +84,7 @@ describe("HtmlRender", () => {
       const literalText = yield* htmlRender.prepare(`<p title="<head>">"${png}"</p>`, false);
       expect(literalText).toContain(`<p title="<head>">"${png}"</p>`);
       expect(literalText).not.toContain("data:image/png");
+      yield* htmlRender.prepare(`<div title="Saved to '/oni-missing/a.png'"></div>`, false);
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -103,6 +104,7 @@ describe("HtmlRender", () => {
       const ampersandPngBytes = new Uint8Array([...PNG_BYTES, 0x01]);
       const commented = `<!-- 📸\r\n<img src="/oni-missing/shot.png"> -->`;
       const quotedInText = `<p>Saved as "${png}"; delete '/oni-missing/old.png' first.</p>`;
+      const quotedInAttr = `<div title="Saved as '${png}' or url(/oni-missing/old.png)" alt="/oni-missing/whole.png">Done</div>`;
       yield* fileSystem.writeFile(png, PNG_BYTES);
       yield* fileSystem.writeFile(ampersandPng, ampersandPngBytes);
       yield* fileSystem.writeFile(copyPng, PNG_BYTES);
@@ -123,8 +125,8 @@ describe("HtmlRender", () => {
           `<img src="${literalEntityPng}"><div style="background:url(${literalEntityPng})"></div>`,
           `<img alt="literal ampersand" src="${path.join(directory, "a&amp;copy.png")}">`,
           `<style>.shot{background:url(${literalEntityPng})}</style>`,
-          `${quotedInText}<style data-base=/assets/>.hero{background:url(${png})}</style>`,
-          `<textarea style="background:url(${png})">Notes</textarea>`,
+          `${quotedInText}${quotedInAttr}<style data-base=/assets/>.hero{background:url(${png})}</style>`,
+          `<textarea title="Saved to '/oni-missing/attr.png'" style="background:url(${png})">Notes</textarea>`,
           `<svg xmlns="http://www.w3.org/2000/svg"><title/></svg><img alt="after svg" src="${png}">`,
           `<svg><title data-x/></svg><svg><title data-x="a=b"/></svg>${commented}<img alt="after valueless" src="${png}">`,
           `<!--><img src="${png}"><!-- note --!><img src="${png}">`,
@@ -149,13 +151,15 @@ describe("HtmlRender", () => {
       expect(prepared).toContain(`<div style="background:url(${ampersandPngUri})"></div>`);
       expect(prepared).toContain(`<style>.shot{background:url(${pngUri})}</style>`);
       expect(prepared).toContain(
-        `${quotedInText}<style data-base=/assets/>.hero{background:url(${pngUri})}</style>`,
+        `${quotedInText}${quotedInAttr}<style data-base=/assets/>.hero{background:url(${pngUri})}</style>`,
       );
       expect(prepared).toContain(`['${pngUri}', \`${svgUri}\`, '${pngUri}', '${pngUri}']`);
-      expect(prepared).toContain(`<textarea style="background:url(${pngUri})">Notes</textarea>`);
+      expect(prepared).toContain(
+        `<textarea title="Saved to '/oni-missing/attr.png'" style="background:url(${pngUri})">Notes</textarea>`,
+      );
       expect(prepared).toContain(`<img alt="after svg" src="${pngUri}">`);
       expect(prepared).toContain(`${commented}<img alt="after valueless" src="${pngUri}">`);
-      expect(prepared.replace(quotedInText, "")).not.toContain(directory);
+      expect(prepared.replace(quotedInText, "").replace(quotedInAttr, "")).not.toContain(directory);
       for (const src of kept) expect(prepared).toContain(`<img src="${src}">`);
       expect(prepared.indexOf("<head>")).toBeLessThan(prepared.indexOf('<style id="oni-theme">'));
       expect(prepared.indexOf('<style id="oni-theme">')).toBeLessThan(prepared.indexOf("<title>"));
