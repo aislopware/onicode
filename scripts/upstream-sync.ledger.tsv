@@ -7422,3 +7422,4 @@ db631860f6	take	fix(web): project filters find accents written as a separate mar
 cf19d1b03a	take	fix(shared): keep a trailing formatted file chip when stashed or recalled (#50436)
 994156bfc4	take	fix(web): closing a popup preview tab returns to its opener (#50431)
 c4a4c56af5	take	perf(server): load forge and issue tracker drivers on first use (#50226) (preserved Onicode service tags, server.ts #966/#968 layers, insteadOf configured URL detection, and pre-discovery unknownRemoteCache invalidation)
+24d463f0ee	take	fix(web): notebook HTML outputs keep reversed list numbering (#50437)
