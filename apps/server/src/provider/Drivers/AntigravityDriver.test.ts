@@ -2323,7 +2323,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       const h = yield* makeHarness({
         usageAccess: Effect.succeed(false),
         signedIn: true,
-        usageVersion: "1.5.22",
+        usageVersion: "1.5.25",
       });
       const snapshot = yield* usageLimitsMatching(h);
       expect(snapshot.usageLimits?.needsUsageAccess).toBe(true);
@@ -2338,7 +2338,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         config: { authMethod: "gemini-api-key", apiKey: "test-key" },
         usageAccess: Effect.succeed(false),
         signedIn: true,
-        usageVersion: "1.5.22",
+        usageVersion: "1.5.25",
       });
       const snapshot = yield* usageLimitsMatching(h);
       expect(snapshot.usageLimits?.unavailable?.reason).toBe("unsupported");
@@ -2354,7 +2354,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       const h = yield* makeHarness({
         usageAccess: Effect.sync(() => allowed),
         signedIn: true,
-        usageVersion: "1.5.22",
+        usageVersion: "1.5.25",
         usageStdout: JSON.stringify({
           status: "SUCCESS",
           command: {

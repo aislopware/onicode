@@ -5964,6 +5964,11 @@ describe("AntigravityAdapterV2 runtime restart", () => {
             Effect.provideService(SecureRandom.SecureRandom, crypto),
             Effect.map((runtime): RuntimeService => ({
               ...runtime,
+              // A runtime spawned for an existing session activates it via start() with resumeMethod: "resume".
+              start: () =>
+                Effect.sync(() => {
+                  if (input.resumeSessionId !== undefined) activations.push("resume");
+                }).pipe(Effect.andThen(runtime.start())),
               loadSession: (sessionId, options) =>
                 Effect.sync(() => void activations.push("load")).pipe(
                   Effect.andThen(runtime.loadSession(sessionId, options)),
@@ -6037,7 +6042,9 @@ describe("AntigravityAdapterV2 runtime restart", () => {
 
   it.effect("activates the session again on the send after its model was rejected", () =>
     Effect.gen(function* () {
-      const thread = yield* threadAfterAgentExit({ ONICODE_ACP_RESUMES_OMITTING_CONFIG_OPTIONS: "1" });
+      const thread = yield* threadAfterAgentExit({
+        ONICODE_ACP_RESUMES_OMITTING_CONFIG_OPTIONS: "1",
+      });
       const rejected = yield* Effect.flip(thread.send(2));
       assert.instanceOf(rejected, ProviderAdapter.ProviderAdapterTurnStartError);
       assert.deepEqual(yield* thread.send(3), Option.some("completed"));
