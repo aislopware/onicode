@@ -7304,3 +7304,4 @@ b320438d9f	take	fix(server): running Claude subagents show their reasoning effor
 0b43080e62	take	fix(shared): index inline skill chip labels inside Markdown table cells in thread find (#50187)
 de3b9ce578	take	kept toServerClock(environmentId, nowMs) alongside decimal formatter in AgentElapsed.tsx
 e40539ce13	take	fix(web): desktop notifications close when the thread is read on another client (#50205)
+e8d0842577	take	fix(web): Jump to current scrolls back to the spoken reply with a side chat open (#50168)
