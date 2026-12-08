@@ -7428,3 +7428,4 @@ c4a4c56af5	take	perf(server): load forge and issue tracker drivers on first use 
 7ead9e91cf	take	fix(web): long Workflows URL env and run params no longer end in half a flag or joined emoji (#50438)
 83814886dc	take	kept Onicode's Intl.Segmenter graphemeFloor in String.ts and composerContextReferences.ts (covers all UAX #29 clusters without manual codepoint arrays); took regression tests in composerContextReferences.test.ts
 acba9c9561	skip	apps/mobile-nitro/ only (12 files)
+ebe7c9b8ec	take	fix(web): long Issues URL and saved filters no longer end in half a flag or joined emoji (#50433)

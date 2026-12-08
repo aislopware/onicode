@@ -8,13 +8,12 @@ import {
   type IssueListInput,
   type ProjectId,
 } from "@onicode/contracts";
-import { splitsSurrogatePair } from "@onicode/shared/assistantCitations";
-
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
 import type { IssueListTarget } from "@onicode/client-runtime/state/issues";
 
 import type { IssueSurfaceTarget } from "~/rightPanelStore";
 
+import { boundIssueFilterText } from "./issueListPreferences";
 import type { IssuesSearch } from "./IssuesPage";
 
 // The router reads a bare `key=42` as a number.
@@ -25,7 +24,7 @@ const text = (value: unknown): string | undefined => {
 // Only free text is capped: a shortened id or issue key names something else.
 const bounded = (value: unknown) => {
   const full = text(value);
-  return full?.slice(0, splitsSurrogatePair(full, 200) ? 199 : 200);
+  return full ? boundIssueFilterText(full) || undefined : undefined;
 };
 
 const labels = (raw: unknown): ReadonlyArray<string> | undefined => {
