@@ -7027,3 +7027,4 @@ d24add9428	take	Preserved Onicode heredoc/constructEnd/stripTabs parser while ad
 d7e2aff88d	take	Preserved Onicode PresentationSource/recycleItems/landingFallback/onicode lint in ThreadFeed.tsx
 5ba0e7a909	take	fix(client-runtime): show the new project icon when it is too large to cache (#49436)
 926a41f7f0	take	Preserved holdsIdleRelease alongside processBound background work check in ProviderSessionManager.ts
+5f93716816	take	Unified clearTerminatedBackgroundWork with Onicode settleWorkLostWithAgent (background_work.lost), stoppedToolCallIds, outcomeResumeFiber, and pendingBackgroundWork
