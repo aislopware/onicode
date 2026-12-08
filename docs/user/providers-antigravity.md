@@ -6,15 +6,13 @@ which models and account access are available through this agent.
 
 ## Set up Antigravity
 
-On desktop, open **Settings > Providers**, choose the environment that runs
-your project, and enable Antigravity. Install its runtime there, then choose
-**Sign in** and complete the browser sign-in. Wait for Onicode to confirm
-account access and load models before starting a thread. Once the runtime is installed,
-you can also sign in from **Settings > Providers** in the mobile app.
+1. Open **Settings → Providers** on desktop, choose your environment, and enable **Antigravity**.
+2. If you do not already have a compatible `agy` on `PATH`, install the managed runtime (requires 1.25+ GiB free disk space; supports macOS Apple Silicon/Intel, Linux x64/ARM64 glibc/musl, and Windows x64/ARM64). Skip this step when a compatible `PATH` runtime is active.
+3. Click **Sign in** and complete browser sign-in. Wait for Onicode to confirm access and load models. (Once installed, you can also sign in from mobile.)
 
-Installation continues if you leave settings or reconnect. Setup requires
-permission to operate the environment; update an older server if it does not offer
-Antigravity setup.
+- **Remote sign-in**: Paste the temporary code (or full URL) from Google's completion page into Onicode's code field.
+- **Manual binary**: Onicode prefers a compatible `agy` on `PATH` and falls back to the managed runtime. To pin a specific executable, install [Antigravity CLI](https://antigravity.google/docs/getting-started) and set **Binary path**.
+- **Updates**: Outdated standalone `PATH` installs (writable native `~/.local/bin/agy` or `%LOCALAPPDATA%\agy\bin\agy.exe`, updated via `agy update`) and managed runtimes update with your other providers from the sidebar **Update** button (see [Updating](updating.md)) or provider settings; package-managed, wrapped, read-only, or custom-path installs must be updated manually. Onicode requires Antigravity **1.5.25+**; running managed threads finish on their original runtime.
 
 ### Sign in from a remote device
 

@@ -614,6 +614,7 @@ describe("environment shell cold start", () => {
 
   const makeColdStart = Effect.fn("test.makeColdStartShell")(function* (
     origin: Persistence.ShellCacheOrigin | undefined,
+    cachedSequence = CACHED_SEQUENCE,
   ) {
     yield* TestClock.setTime(NOW);
     const subscriptions = yield* Queue.unbounded<{
@@ -652,7 +653,7 @@ describe("environment shell cold start", () => {
       loadShell: () =>
         Effect.succeedSome({
           ...v2ShellSnapshot,
-          snapshotSequence: CACHED_SEQUENCE,
+          snapshotSequence: cachedSequence,
           ...(origin === undefined ? {} : { origin }),
         }),
       saveShell: (_environmentId, snapshot, origin?: Persistence.ShellCacheOrigin) =>
@@ -1076,6 +1077,85 @@ describe("environment shell cold start", () => {
         });
         yield* TestClock.adjust("1 millis");
         expect((yield* SubscriptionRef.get(cancelled.shellState)).status).toBe("live");
+      }),
+  );
+
+  it.effect(
+    "advances cursor on synchronized throughSequence without rewriting unchanged rows, ignores enrichment, and never advances past authoritative snapshots or snapshot-required",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeColdStart(RECENT_ORIGIN, 10_000);
+        const first = yield* Queue.take(h.subscriptions);
+        expect(first.input).toMatchObject({
+          afterSequence: 10_000,
+          httpSnapshotFallback: true,
+          requestCompletionMarker: true,
+        });
+
+        const initialSnapshot = Option.getOrThrow(
+          (yield* SubscriptionRef.get(h.shellState)).snapshot,
+        );
+        expect(initialSnapshot.snapshotSequence).toBe(10_000);
+
+        // Enrichment at 10,900 before completion must not advance the cursor.
+        yield* Queue.offer(first.events, {
+          kind: "snapshot",
+          snapshot: {
+            ...initialSnapshot,
+            snapshotSequence: 10_900,
+            projects: initialSnapshot.projects.map((project) => ({ ...project })),
+            threads: [],
+            archivedThreads: [],
+          },
+          resolvedRepositoryIdentityRoots: initialSnapshot.projects.map(
+            (project) => project.workspaceRoot,
+          ),
+        });
+        yield* TestClock.adjust("1 millis");
+        const afterEnrichment = yield* SubscriptionRef.get(h.shellState);
+        expect(afterEnrichment.status).toBe("synchronizing");
+        expect(Option.getOrThrow(afterEnrichment.snapshot).snapshotSequence).toBe(10_000);
+
+        // Filtered replay completion marker advances cursor to 10,900 while keeping row references.
+        yield* Queue.offer(first.events, { kind: "synchronized", throughSequence: 10_900 });
+        const afterFilteredSync = yield* h.liveAt(10_900);
+        const syncedSnapshot = Option.getOrThrow(afterFilteredSync.snapshot);
+        expect(syncedSnapshot.projects).toBe(initialSnapshot.projects);
+        expect(syncedSnapshot.threads).toBe(initialSnapshot.threads);
+        expect(syncedSnapshot.archivedThreads).toBe(initialSnapshot.archivedThreads);
+
+        // Unchanged rows must not be rewritten to disk on a cursor-only advance.
+        yield* TestClock.adjust("10 seconds");
+        expect(yield* Queue.size(h.saved)).toBe(0);
+
+        // Reconnect resumes from the advanced 10,900 cursor and ignores a lower throughSequence.
+        yield* h.reconnect;
+        const second = yield* Queue.take(h.subscriptions);
+        expect(second.input).toMatchObject({ afterSequence: 10_900, httpSnapshotFallback: true });
+        yield* Queue.offer(second.events, { kind: "synchronized", throughSequence: 10_500 });
+        yield* h.liveAt(10_900);
+
+        // Authoritative snapshot in an attempt prevents a higher throughSequence from overriding it.
+        yield* h.reconnect;
+        const third = yield* Queue.take(h.subscriptions);
+        yield* Queue.offerAll(third.events, [
+          { kind: "snapshot", snapshot: { ...v2ShellSnapshot, snapshotSequence: 10_800 } },
+          { kind: "synchronized", throughSequence: 11_200 },
+        ]);
+        yield* h.liveAt(10_800);
+
+        // snapshot-required + trailing synchronized in one batch never advances before fallback.
+        yield* h.reconnect;
+        const fourth = yield* Queue.take(h.subscriptions);
+        yield* Queue.offerAll(fourth.events, [
+          { kind: "snapshot-required" },
+          { kind: "synchronized", throughSequence: 11_900 },
+        ]);
+        const fifth = yield* Queue.take(h.subscriptions);
+        expect(fifth.input).toMatchObject({ afterSequence: HTTP_SEQUENCE });
+        expect(fifth.input).not.toHaveProperty("httpSnapshotFallback");
+        yield* Queue.offer(fifth.events, { kind: "synchronized" });
+        yield* h.liveAt(HTTP_SEQUENCE);
       }),
   );
 });

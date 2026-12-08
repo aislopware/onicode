@@ -937,6 +937,7 @@ export interface AddProjectEnvironmentOption {
   readonly label: string;
   readonly machine: EnvironmentMachineKind;
   readonly isPrimary: boolean;
+  readonly pinned?: boolean;
   readonly isConnected: boolean;
   readonly status: string;
 }

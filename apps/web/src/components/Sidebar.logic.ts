@@ -8,11 +8,11 @@ import {
 import { isShownUnderParent } from "@onicode/client-runtime/state/threads";
 import {
   filterVisibleThreadListThreads,
+  PROJECT_FOLDER_PREVIEW_COUNT,
   type ThreadListSection,
 } from "@onicode/client-runtime/state/thread-list";
 import {
   hasUnseenCompletion,
-  resolveThreadListRowStatus,
   resolveThreadListStatus,
   type ThreadListStatusInput,
 } from "@onicode/client-runtime/state/thread-status";
@@ -909,26 +909,7 @@ export function resolveWindowTitleThreadStatus(
   }
 }
 
-/**
- * The dot on a closed boring-sidebar folder: the most urgent state among its
- * hidden threads. Waiting threads stay quiet, like their rows.
- */
-export function resolveSidebarFolderDot(
-  threads: ReadonlyArray<ThreadStatusInput & ThreadListStatusInput>,
-): "attention" | "failed" | "unread" | "working" | null {
-  const statuses = new Set(threads.map(resolveThreadListRowStatus));
-  if (statuses.has("input") || statuses.has("approval") || statuses.has("limited")) {
-    return "attention";
-  }
-  if (statuses.has("failed")) return "failed";
-  // Rows show Done only for ready threads, so the dot follows the same rule.
-  const hasUnread = threads.some(
-    (thread) => resolveThreadListRowStatus(thread) === "ready" && hasUnseenCompletion(thread),
-  );
-  if (hasUnread) return "unread";
-  if (statuses.has("working") || statuses.has("preparing")) return "working";
-  return null;
-}
+export { resolveProjectFolderDot as resolveSidebarFolderDot } from "@onicode/client-runtime/state/thread-list";
 
 /**
  * Keys the old per-project sidebar saved folder open state under, most
@@ -980,7 +961,6 @@ export function groupSidebarThreadsByProject<
   return folders.filter((folder) => folder.threads.length > 0 || keepEmpty(folder.group));
 }
 
-const SIDEBAR_FOLDER_PREVIEW_COUNT = 6;
 const NO_HIDDEN_FOLDER_THREADS: readonly never[] = [];
 
 /**
@@ -1001,7 +981,7 @@ export function sliceSidebarFolderThreads<
   readonly canShowLess: boolean;
 } {
   const showAll = input.showAll && !input.collapsed;
-  const previewCount = input.collapsed ? 0 : SIDEBAR_FOLDER_PREVIEW_COUNT;
+  const previewCount = input.collapsed ? 0 : PROJECT_FOLDER_PREVIEW_COUNT;
   const isRouteThread = (thread: TThread) =>
     scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) === input.routeThreadKey;
   const tail = input.threads.slice(previewCount);

@@ -87,7 +87,7 @@ import {
 } from "@onicode/shared/toolOutput";
 import { compareSemverVersions } from "@onicode/shared/semver";
 import * as KeyedLock from "@onicode/shared/KeyedLock";
-import { modelSelectionsEqual } from "@onicode/shared/model";
+import { modelSelectionsEqual, trimMessageText } from "@onicode/shared/model";
 import { causeErrorTag } from "@onicode/shared/observability";
 
 import {
@@ -4633,12 +4633,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const promptText = Effect.fnUntraced(function* (
       turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
     ) {
-      return (yield* providerMessageTextWithAttachmentPaths({
-        text: turnInput.message.text,
-        attachments: turnInput.message.attachments,
-        resolveAttachmentPath: host.resolveAttachmentPath,
-        resolveExtractedTextPath: host.resolveExtractedTextPath,
-      })).trim();
+      return trimMessageText(
+        yield* providerMessageTextWithAttachmentPaths({
+          text: turnInput.message.text,
+          attachments: turnInput.message.attachments,
+          resolveAttachmentPath: host.resolveAttachmentPath,
+          resolveExtractedTextPath: host.resolveExtractedTextPath,
+        }),
+      );
     });
 
     const promptFiles = Effect.fnUntraced(function* (attachments: ReadonlyArray<ChatAttachment>) {
@@ -5568,12 +5570,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           state.strandedSteers.delete(inboxID);
           const { files, messageText, skills } = yield* Effect.gen(function* () {
             const files = yield* promptFiles(steerInput.message.attachments);
-            const messageText = (yield* providerMessageTextWithAttachmentPaths({
-              text: steerInput.message.text,
-              attachments: steerInput.message.attachments,
-              resolveAttachmentPath: host.resolveAttachmentPath,
-              resolveExtractedTextPath: host.resolveExtractedTextPath,
-            })).trim();
+            const messageText = trimMessageText(
+              yield* providerMessageTextWithAttachmentPaths({
+                text: steerInput.message.text,
+                attachments: steerInput.message.attachments,
+                resolveAttachmentPath: host.resolveAttachmentPath,
+                resolveExtractedTextPath: host.resolveExtractedTextPath,
+              }),
+            );
             const skills = yield* skillsMentioned(
               steerInput.threadId,
               { directory: directoryOf(turn.input.runtimePolicy.cwd) },

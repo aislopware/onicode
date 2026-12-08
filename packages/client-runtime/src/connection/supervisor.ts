@@ -13,6 +13,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Random from "effect/Random";
 import * as Ref from "effect/Ref";
+import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -39,6 +40,7 @@ import {
   connectionRouteKind,
   connectionRoutes,
   type ConnectionRouteKind,
+  entryWithLabel,
   entryWithRoutes,
   insertRoute,
   usableRoutes,
@@ -200,6 +202,10 @@ export interface EnvironmentSupervisorOptions {
     Option.Option<ConnectionCatalogEntry>,
     ConnectionAttemptError | ConnectionPersistenceError
   >;
+  /** Saves the name the connected server reports for itself, as it changes. */
+  readonly followLabel?: (
+    label: string,
+  ) => Effect.Effect<Option.Option<ConnectionCatalogEntry>, ConnectionPersistenceError>;
 }
 
 function retryDelayMs(failureCount: number, random: number): number {
@@ -511,6 +517,41 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     return { subscribe, applyNow };
   });
 
+  // Renames arrive as config snapshots on the live session, so they show without a reconnect.
+  const followServerLabel = (
+    follow: NonNullable<EnvironmentSupervisorOptions["followLabel"]>,
+    lease: ConnectedLease,
+  ) =>
+    lease.session.subscribeServerConfig().pipe(
+      Stream.filter((event) => event.type === "snapshot"),
+      Stream.map((event) => event.config.environment.label),
+      Stream.changes,
+      Stream.runForEach((label) =>
+        follow(label).pipe(
+          // A failed save retries and never ends the stream, so later renames still apply.
+          Effect.retry({ schedule: Schedule.exponential("1 second"), times: 3 }),
+          Effect.flatMap((updated) =>
+            Option.isNone(updated)
+              ? Effect.void
+              : isLiveLease(lease).pipe(
+                  Effect.flatMap((live) =>
+                    // Only the name changed; a route learned meanwhile stays in the latest entry.
+                    live
+                      ? Ref.update(currentEntry, (latest) => entryWithLabel(latest, label))
+                      : Effect.void,
+                  ),
+                ),
+          ),
+          Effect.catch((error) =>
+            Effect.logWarning("Could not save the environment's new name.", {
+              ...safeErrorLogAttributes(error),
+            }),
+          ),
+        ),
+      ),
+      Effect.ignoreCause({ log: true }),
+    );
+
   const routeIndex = (lease: ConnectedLease) =>
     currentRoutes.pipe(
       Effect.map((routes) => {
@@ -690,10 +731,21 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     { discard: true },
   );
 
+  // Thread lists compare `confirmedResumes` with the count they saw last, so every later state
+  // keeps it.
+  let confirmedResumes = 0;
   // These and `reportProgress` are untraced: they run per event inside the attempt's span, and
   // a traced call captures a stack each time.
   const setState = (next: SupervisorConnectionState) =>
-    setIfChanged(state, next, sameConnectionState);
+    setIfChanged(
+      state,
+      confirmedResumes === 0 ? next : { ...next, confirmedResumes },
+      sameConnectionState,
+    );
+  const confirmResume = Effect.suspend(() => {
+    confirmedResumes += 1;
+    return SubscriptionRef.update(state, (current) => ({ ...current, confirmedResumes }));
+  });
 
   const signal = (next: SupervisorSignal) => Queue.offer(signals, next).pipe(Effect.asVoid);
 
@@ -1027,6 +1079,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       // the socket, needs a fresh check only if the running one sees a frame.
       let recheck = false;
       let longResume = isLongResume(next);
+      let mobileResume = isMobileResume(next);
       // A busy host can hold the probe's reply behind the request that went
       // unanswered, so even a nearby socket must stay silent as long as a remote
       // one. The latest signal decides, as it names why the socket is suspect.
@@ -1150,6 +1203,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           if (Exit.isSuccess(probeEvent.exit)) {
             yield* Ref.set(probeUnanswered, null);
             yield* dropReplacement;
+            if (mobileResume) yield* confirmResume;
           }
           yield* probeEvent.exit;
           break;
@@ -1161,6 +1215,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           yield* stopSilentSocketCheck;
           return endDuringProbe === "reset";
         }
+        mobileResume ||= isMobileResume(probeEvent.signal);
         const signalTimeout = probeTimeoutFor(probeEvent.signal, routeKind);
         if (signalTimeout !== undefined) {
           yield* recordProbeTrigger(probeEvent.signal);
@@ -1335,6 +1390,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     yield* setLease(openingSession, Option.none());
     if (learner !== undefined) {
       yield* learner.subscribe.pipe(Effect.forkScoped);
+    }
+    if (options?.followLabel !== undefined) {
+      yield* followServerLabel(options.followLabel, connectedLease).pipe(Effect.forkScoped);
     }
     yield* setState({
       desired: true,

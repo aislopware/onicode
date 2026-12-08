@@ -357,6 +357,7 @@ const migrateSavedEnvironmentRecords = Effect.fn(
     profiles,
     credentials,
     disabledEnvironmentIds: [],
+    pinnedEnvironmentIds: [],
   };
 });
 

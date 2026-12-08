@@ -1,4 +1,9 @@
-import { ProjectId, type EnvironmentId, type ThreadId } from "@onicode/contracts";
+import {
+  ProjectId,
+  type EnvironmentId,
+  type ScopedProjectRef,
+  type ThreadId,
+} from "@onicode/contracts";
 import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@onicode/shared/paletteSearch";
 
 import { scopeThreadRef, scopedThreadKey } from "../environment/scoped.ts";
@@ -23,6 +28,11 @@ import {
   sortSettledThreads,
   type SettledThreadTimestampInput,
 } from "./threadSort.ts";
+import {
+  hasUnseenCompletion,
+  resolveThreadListRowStatus,
+  type ThreadListRowStatusInput,
+} from "./threadStatus.ts";
 
 export const THREAD_LIST_SETTLED_INITIAL_COUNT = 10;
 export const THREAD_LIST_SETTLED_PAGE_COUNT = 25;
@@ -496,4 +506,173 @@ export function resolveOlderSettledScopes(input: {
           })();
     return projectIds.length === 0 ? [] : [{ environmentId, projectIds }];
   });
+}
+
+export type ThreadListV2Variant = "card" | "slim" | "folder";
+export type ProjectFolderDot = "attention" | "failed" | "unread" | "working";
+
+export const PROJECT_FOLDER_PREVIEW_COUNT = 6;
+
+export interface ThreadListV2ProjectFolders {
+  readonly groups: ReadonlyArray<{
+    readonly key: string;
+    readonly memberProjectRefs: ReadonlyArray<ScopedProjectRef>;
+    readonly keepEmpty?: boolean;
+  }>;
+  readonly collapsedKeys: ReadonlySet<string>;
+  readonly showAllKeys: ReadonlySet<string>;
+}
+
+export interface ThreadListV2ProjectFolder {
+  readonly key: string;
+  readonly collapsed: boolean;
+  readonly startIndex: number;
+  readonly rowCount: number;
+  readonly hiddenCount: number;
+  readonly dot: ProjectFolderDot | null;
+  readonly canShowLess: boolean;
+}
+
+export interface ThreadListV2ProjectFolderListItem {
+  readonly type: "v2-project-folder";
+  readonly key: string;
+  readonly folderKey: string;
+  readonly collapsed: boolean;
+  readonly hiddenCount: number;
+  readonly dot: ProjectFolderDot | null;
+  readonly disabled: boolean;
+}
+
+export interface ThreadListV2ProjectFolderMoreListItem {
+  readonly type: "v2-project-folder-more";
+  readonly key: string;
+  readonly folderKey: string;
+  readonly hiddenCount: number;
+}
+
+export function resolveProjectFolderDot(
+  threads: ReadonlyArray<ThreadListRowStatusInput>,
+): ProjectFolderDot | null {
+  let hasFailed = false;
+  let hasUnread = false;
+  let hasWorking = false;
+  for (const thread of threads) {
+    const status = resolveThreadListRowStatus(thread);
+    if (status === "input" || status === "approval" || status === "limited") {
+      return "attention";
+    }
+    if (status === "failed") hasFailed = true;
+    else if (status === "ready" && hasUnseenCompletion(thread)) hasUnread = true;
+    else if (status === "working" || status === "preparing") hasWorking = true;
+  }
+  return hasFailed ? "failed" : hasUnread ? "unread" : hasWorking ? "working" : null;
+}
+
+/** Group active threads into boring-mode project folders and slice each folder's preview. */
+export function buildProjectFolderSections(input: {
+  readonly projectFolders: ThreadListV2ProjectFolders;
+  readonly activeThreads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly startIndex: number;
+  readonly selectedThreadKey: string | null;
+}): {
+  readonly folders: ThreadListV2ProjectFolder[];
+  readonly visibleThreads: EnvironmentThreadShell[];
+} {
+  const { groups, collapsedKeys, showAllKeys } = input.projectFolders;
+  const groupIndexByProject = new Map<string, number>();
+  groups.forEach((group, index) => {
+    for (const ref of group.memberProjectRefs) {
+      groupIndexByProject.set(`${ref.environmentId}:${ref.projectId}`, index);
+    }
+  });
+  const buckets = groups.map((): EnvironmentThreadShell[] => []);
+  for (const thread of input.activeThreads) {
+    const idx = groupIndexByProject.get(`${thread.environmentId}:${thread.projectId}`);
+    if (idx !== undefined) buckets[idx]!.push(thread);
+  }
+  const folders: ThreadListV2ProjectFolder[] = [];
+  const visibleThreads: EnvironmentThreadShell[] = [];
+  for (let index = 0; index < groups.length; index += 1) {
+    const group = groups[index]!;
+    const threads = buckets[index]!;
+    if (threads.length === 0 && !group.keepEmpty) continue;
+    const collapsed = collapsedKeys.has(group.key);
+    const showAll = !collapsed && showAllKeys.has(group.key);
+    const previewCount = collapsed ? 0 : PROJECT_FOLDER_PREVIEW_COUNT;
+    const tail = threads.slice(previewCount);
+    const isSelected = (thread: EnvironmentThreadShell) =>
+      `${thread.environmentId}:${thread.id}` === input.selectedThreadKey;
+    const hidden = tail.filter((thread) => !isSelected(thread));
+    const listsAll = showAll || hidden.length === 0;
+    const shown = listsAll
+      ? threads
+      : [...threads.slice(0, previewCount), ...tail.filter(isSelected)];
+    const hiddenThreads = listsAll ? [] : hidden;
+    folders.push({
+      key: group.key,
+      collapsed,
+      startIndex: input.startIndex + visibleThreads.length,
+      rowCount: shown.length,
+      hiddenCount: hiddenThreads.length,
+      dot: resolveProjectFolderDot(hiddenThreads),
+      canShowLess: showAll && hidden.length > 0,
+    });
+    visibleThreads.push(...shown);
+  }
+  return { folders, visibleThreads };
+}
+
+export function spliceProjectFolderListItems<Item>(
+  threadItems: ReadonlyArray<Item>,
+  activeEnd: number,
+  folders: ReadonlyArray<ThreadListV2ProjectFolder>,
+  shelfDisabled: boolean,
+): Array<Item | ThreadListV2ProjectFolderListItem | ThreadListV2ProjectFolderMoreListItem> {
+  const out: Array<
+    Item | ThreadListV2ProjectFolderListItem | ThreadListV2ProjectFolderMoreListItem
+  > = threadItems.slice(0, folders[0]?.startIndex ?? activeEnd);
+  for (const folder of folders) {
+    out.push({
+      type: "v2-project-folder",
+      key: `v2-project-folder:${folder.key}`,
+      folderKey: folder.key,
+      collapsed: folder.collapsed,
+      hiddenCount: folder.hiddenCount,
+      dot: folder.dot,
+      disabled: shelfDisabled,
+    });
+    out.push(...threadItems.slice(folder.startIndex, folder.startIndex + folder.rowCount));
+    if ((!folder.collapsed && folder.hiddenCount > 0) || folder.canShowLess) {
+      out.push({
+        type: "v2-project-folder-more",
+        key: `v2-project-folder-more:${folder.key}`,
+        folderKey: folder.key,
+        hiddenCount: folder.collapsed ? 0 : folder.hiddenCount,
+      });
+    }
+  }
+  return out;
+}
+
+export function projectFolderListItemsAreEqual(
+  previous: { readonly type: string },
+  item: ThreadListV2ProjectFolderListItem | ThreadListV2ProjectFolderMoreListItem,
+): boolean {
+  if (item.type === "v2-project-folder") {
+    const prev = previous as ThreadListV2ProjectFolderListItem;
+    return (
+      prev.type === "v2-project-folder" &&
+      prev.folderKey === item.folderKey &&
+      prev.collapsed === item.collapsed &&
+      prev.hiddenCount === item.hiddenCount &&
+      prev.dot === item.dot &&
+      prev.disabled === item.disabled
+    );
+  }
+  const prev = previous as ThreadListV2ProjectFolderMoreListItem;
+  return (
+    prev.type === "v2-project-folder-more" &&
+    prev.folderKey === item.folderKey &&
+    prev.hiddenCount === item.hiddenCount
+  );
 }

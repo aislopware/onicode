@@ -17,7 +17,10 @@ import { appAtomRegistry } from "./atom-registry";
 import type { ConnectedEnvironmentSummary, EnvironmentRuntimeState } from "./remote-runtime-types";
 import { environmentSession } from "./session";
 import { environmentCatalog } from "../connection/catalog";
-import { createRemoteEnvironmentProjectionAtoms } from "./remote-environment-projections";
+import {
+  createRemoteEnvironmentProjectionAtoms,
+  createSavedEnvironmentLabelsAtom,
+} from "./remote-environment-projections";
 import { serverEnvironment } from "./server";
 import {
   connectPairingUrl as connectPairingUrlCommand,
@@ -128,6 +131,14 @@ const EMPTY_RUNTIME_STATE_ATOM = Atom.make<EnvironmentRuntimeState | null>(null)
   Atom.withLabel("mobile:environment-runtime-state:empty"),
 );
 
+export const savedEnvironmentLabelsAtom = createSavedEnvironmentLabelsAtom(
+  environmentCatalog.catalogValueAtom,
+);
+
+export function useSavedEnvironmentLabels(): ReadonlyMap<EnvironmentId, string> {
+  return useAtomValue(savedEnvironmentLabelsAtom);
+}
+
 export const savedConnectionsByIdAtom = Atom.make((get) => {
   const catalog = get(environmentCatalog.catalogValueAtom);
   return Object.fromEntries(
@@ -196,9 +207,11 @@ export function useRemoteConnections() {
   const onReconnectEnvironment = useRetryEnvironment();
   const onSetEnvironmentEnabled = (environmentId: EnvironmentId, enabled: boolean) =>
     controller.setEnvironmentEnabled(environmentId, enabled);
+  const onSetEnvironmentPinned = (environmentId: EnvironmentId, pinned: boolean) =>
+    controller.setEnvironmentPinned(environmentId, pinned);
   const onUpdateEnvironment = (
     environmentId: EnvironmentId,
-    updates: { readonly label: string; readonly displayUrl: string },
+    updates: { readonly displayUrl: string },
   ) => controller.updateEnvironment(environmentId, updates);
 
   const onRemoveEnvironmentPress = (environmentId: EnvironmentId) => {
@@ -234,6 +247,7 @@ export function useRemoteConnections() {
     onConnectPress,
     onReconnectEnvironment,
     onSetEnvironmentEnabled,
+    onSetEnvironmentPinned,
     onUpdateEnvironment,
     onRemoveEnvironmentPress,
   };

@@ -7130,3 +7130,42 @@ deb56a054c	take	fix(client-runtime): a server update keeps its progress after it
 b52f7e10c3	take	clean merge across 10 mobile navigation/hydration files with onicode/no-unreasoned-state-sync; mobile typecheck and unit tests green
 67bcb9f534	take	fix(web): goal line offers only the controls the server accepts (#48744)
 b1f4a74ce7	take	kept hubFile dedup check alongside hubRowKey in unshownFailedHubAccounts and Onicode usageLimits test imports; 5-pkg typecheck and tests green
+b365b19454	take	kept platform.ts Relay-free while adopting createMobileNetworkState
+3e50482962	take	relocated threadListEnvironments.{ts,test.ts} onto Onicode's apps/mobile/src/state/thread-list-environments.{ts,test.ts}
+73223b1c29	take	clean merge of ShellChangeLog, ShellStream, OrchestrationEventStore, ws, and TransferBudget; verified typecheck + tests
+a625014164	take	adopted compact MCP subgrid table + toolsSettings.logic.ts while preserving #968 RepositoryMcpServerRows, usedThroughCodeMode/runs-locally/labs-off notes, auto-import copy, ~/icons, isAgentMcpServerInOnicode, omitting dead gatewayOffImpact/Labs-off banner; regenerated & translated 34 keys x 11 web locales (i18n:check + icons:check + lint + typecheck green)
+408f2ec652	take	kept is24Hour: snoozeMenuIs24Hour in HomeScreen and ThreadNavigationSidebar alongside threadRowPermissionsAtom
+4b9f2a628c	take	ported throughSequence cursor advance + subscribeDynamicWithInput/attemptId/receivedAuthoritativeSnapshot + snapshotWriteLock onto Onicode shell.ts (preserving SHELL_STALL_AFTER_MILLIS and ClientDiagnostics); 102/102 tests green
+be34aa792e	take	used shownWhenIdle in subagentChainIds/omitIdleSubagentShellsWith so workflowStep chains stay consistent; preserved workflow-step and item-count tests
+72d473b6e1	take	Also passed formattingLocale to ProviderSessionDialogs formatContextWindowTokens callers
+53d5d58190	take	Rekeyed promptCacheByNativeThread and announcedAutoFallbacks in adoptNativeSessionId, preserved liveSessionContext/draftActivity/installedAtInit/skillsLaunch/rememberModelLedger, and updated cleared ledger test to pass adopted providerThread
+c6837d14f6	take	Applied cleanly with ONICODE_OPENCODE_PROBE_TIMEOUT_MS rebrand; driver.test.ts 43/43 passed
+4d0cab8041	take	Renumbered migration 132->150_DropCommandReceiptSequenceIndex.ts, omitted absent AgentAwarenessRelay.ts, preserved compactions/runScheduledSession/null runIds in ProjectionStore and Onicode tests; 251/251 tests passed
+3416f10248	take	Applied cleanly with oni-doctor-space- prefix; doctor and DatabaseMaintenance tests passed
+1d26e2e6fc	skip	flaky test already omitted when porting #1410 in Wave 38 commit 833e3ad73a8
+f512f35ddf	take	Omitted 3 absent thread-transfer-report files, adapted ci.yml for GITHUB_STEP_SUMMARY only, removed absent RelayClient/GuestShareService/AnalyticsService/FeedbackStore/NpmRelease and added Onicode #968 Ws.layer mocks + editorsUpdated opt-in handling; all 4 wire benchmark suites (9/9) passed with zero ceiling bumps
+56ac8dcc4a	take	Relocated alwaysOn.{ts,test.ts} to apps/server/src/environment, wired scoped 5-min saveUptime loop in server.ts, relocated leftOutEnvironmentIds to apps/mobile/src/state/workspaceModel.ts + workspace-connection-atoms.ts, kept ServerEnvironment and presentation Relay-free; 5-pkg typecheck + 29/29 tests passed
+dc133d53a7	take	Preserved workflowStep in listActiveSubagentThreadIds using indexedField + ORDER BY updated_at; ProjectionStore/ws/transferBudgetV2 tests passed
+412e22335c	take	Renumbered migration 133->151_StripStoredToolOutputImageBytes.ts, updated Migrations.ts/reconcileV2PreviewMigration.test.ts/Migrations.test.ts (toMigrationInclusive: 150); migration tests passed
+574f42d89a	take	fix(web): running a project action keeps a setup script's terminal and output (#49785)
+411a9fc00d	take	Preserved importBytes.remaining budget check and added archived base rollout test with oni-* temp dirs; AgentSessionScanner tests passed
+1b9a7d73b9	take	Preserved steerTarget/SharedTooltipTrigger shortcut prop (0 new i18n keys) and heldAtPress in ChatComposer; composer-logic/keybindings/QueuedRunsControl tests passed
+89c760023d	take	fix(web): copying an attached file shows an error when the clipboard refuses (#49792)
+818ab05015	take	Replaced PaletteProjectFavicon wrapper with upstream groupIconFallbacks(input.projectGroupByTargetKey) directly; web typecheck passed
+60ac9a61d6	take	Applied cleanly with oni-space-home-/oni-space-data- prefixes; DatabaseMaintenance tests passed
+90306f3fa4	take	Kept queueDesktopAppActivation in SidebarFolderDrop, localEnvironmentDiscoverySettledAtom in primaryEnvironment, desktop-only folderDropTarget (no isDesktopRenderer), oni-context:// scheme + explicit desktop viewport in ChatView.browser.test.tsx; all tests passed
+9d4413a926	take	Omitted absent AgentAwarenessRelay.test.ts and preserved promotedSteerAhead in Orchestrator.ts; SecretRequestRecord and OrchestratorMcpService.activity tests passed
+f31a0e4fb1	take	Omitted absent approval-pending checks in steadyShells.ts, preserved swipeGate in HomeScreen/ThreadNavigationSidebar and quickSilence in supervisor.ts; all tests passed
+b0bc7b53c0	take	Preserved workspaceAreaProps import in ThreadRouteView.tsx; web typecheck + missing-thread browser test passed
+370da66dec	skip	100% removed T3 Connect Relay host-enrollment approval workflow (68 files, zero non-Connect changes)
+ea9da4fe29	take	chore: commits no longer wait on knip (#49847)
+2f3d2946f5	take	adapted: omitted mobile-nitro, kept Onicode ElectronProtocol.registerSource, kept useVisibleSecondClockValue, kept ServerEnvironment Relay-free, preserved #968 ClaudeAdapterV2 skillsLaunch & threadId
+6ae7dc6141	take	adapted: omitted 13 Relay/Connect files; ported multi-window catalog reload before write in apps/web/src/connection/storage.ts + Relay-free test
+6d7c23e409	take	adapted: omitted mobile-nitro; relocated shared folder helpers into packages/client-runtime/src/state/threadList.ts and folder scope helpers into apps/mobile/src/features/home/homeThreadList.ts; updated Sidebar.logic.ts without modifying Sidebar.tsx; merged 9 mobile i18n keys across 11 locales without Relay/Connect keys
+d3379fe8ee	take	adapted: omitted mobile-nitro; kept markdownMathRanges in QueuedRunsControl.tsx and Ultrathink test case in useQueuedRunEdit.browser.test.tsx
+1a63cea3d7	take	clean port (oni-thread:// autolink preserved)
+8623a6c9c6	take	adapted: omitted mobile-nitro & Relay discovery; kept ServerEnvironment/registry/ConnectionsSettings/ConnectionEnvironmentRow Relay-free; preserved ws.ts editorUpdates opt-in and #968 server.ts CodeMode wiring; translated rebranded key across 10 web locales
+31eda1ce8a	take	adapted: omitted mobile-nitro & Cloud/Relay files; kept storage/persistence/registry/UI Relay-free; kept ProjectPinButton Tooltip + remoteDesktopAvailable button; adapted browser test selector & awaited Base UI option focus before ArrowUp
+db11a56cfa	take	adapted: preserved LinkedThreadSheet lastLayout check and ThreadFeed recycleItems/landingFallback/deriveGapSeams/environmentId with loading prop forwarding
+82a879acd9	take	adapted: preserved antigravityServesOnicode (>=1.5.25) and Onicode startUnderGate/acquireInstall; bumped PATH agy test floors to >=1.5.25 + added 1.5.24 incompatible coverage; kept all 5 AntigravityDriver tests and updated all 3 AntigravityInstallation mocks; isolated AntigravityRuntimeHealth PATH from host agy; rebranded docs to Onicode 1.5.25+
+f418582c7f	take	clean port

@@ -27,6 +27,7 @@ vi.mock(import("../../state/environments"), async (original) => ({
         environmentId: EnvironmentId.make("desk"),
         label: "Desk",
         displayUrl: "http://localhost:12345",
+        pinned: false,
         entry: {
           target: new PrimaryConnectionTarget({
             environmentId: EnvironmentId.make("desk"),

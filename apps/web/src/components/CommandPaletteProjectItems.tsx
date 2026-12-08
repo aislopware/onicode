@@ -1,11 +1,10 @@
 import type { EnvironmentId, EnvironmentMachineKind } from "@onicode/contracts";
+import { groupIconFallbacks } from "@onicode/client-runtime/state/project-grouping";
 import { projectSearchPathTerm } from "@onicode/shared/paletteSearch";
 import { T, useGT } from "gt-react";
 
-import { useProjectIconFallbacks } from "../hooks/useProjectIconFallbacks";
 import { m, type MessageResolver } from "../i18n/messages";
 import type { SidebarProjectSnapshot } from "../sidebarProjectGrouping";
-import type { Project } from "../types";
 import {
   buildCommandPaletteProjectMetadata,
   buildProjectActionItems,
@@ -31,18 +30,20 @@ interface ProjectItemsInput {
   readonly pin?: (project: CommandPaletteProject) => CommandPaletteItemPin | null;
 }
 
-function PaletteProjectFavicon(props: { readonly project: Project }) {
-  const fallbackProjects = useProjectIconFallbacks(props.project);
-  return (
+/** A grouped project shows a nested checkout's icon when its own has none, as the sidebar does. */
+function projectFaviconIcon(input: ProjectItemsInput) {
+  return (project: CommandPaletteProject) => (
     <ProjectFavicon
-      project={props.project}
+      project={project}
+      fallbackProjects={groupIconFallbacks(
+        input.projectGroupByTargetKey.get(`${project.environmentId}:${project.id}`)
+          ?.memberProjects ?? [],
+        project,
+      )}
       className={ITEM_ICON_CLASS}
-      fallbackProjects={fallbackProjects}
     />
   );
 }
-
-const projectFaviconIcon = (project: Project) => <PaletteProjectFavicon project={project} />;
 
 /** Projects as root search results; a grouped project matches on every member. */
 export function buildProjectSearchItems(input: ProjectItemsInput, resolve: MessageResolver = m) {
@@ -79,7 +80,7 @@ export function buildProjectSearchItems(input: ProjectItemsInput, resolve: Messa
         />
       );
     },
-    icon: projectFaviconIcon,
+    icon: projectFaviconIcon(input),
     runProject: input.runProject,
     ...(input.pin ? { pin: input.pin } : {}),
   });
@@ -110,7 +111,7 @@ export function buildNewThreadInProjectItems(
         current={input.currentProjectKey === `${project.environmentId}:${project.id}`}
       />
     ),
-    icon: projectFaviconIcon,
+    icon: projectFaviconIcon(input),
     runProject: input.runProject,
     ...(input.pin ? { pin: input.pin } : {}),
   });

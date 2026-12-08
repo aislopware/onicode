@@ -43,12 +43,12 @@ irm https://raw.githubusercontent.com/aislopware/onicode/main/scripts/install.ps
 
 ## Environments, access, themes, and policy
 
-| Command               | Description                                                                                                                                                                                                                          |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `onicode environment` | Link other environments so agents here can work there (`link <address> --pairing-code <code> --access <mode>`, `link --from <file>`, `list`, `unlink`). See [Link another environment](./remote-access.md#link-another-environment). |
-| `onicode auth`        | Manage pairing codes, sessions, and outside agents on a host without a desktop (`pairing create/list/revoke`, `session issue/list/revoke`, `agent token/code`). See [Outside agents](./outside-agents.md).                           |
-| `onicode theme`       | Manage the theme this server publishes (`set <id>`, `clear`, `show`). See [Environment themes](./appearance.md#environment-themes).                                                                                                  |
-| `onicode policy`      | Inspect and validate [managed policies](./managed-policy.md), and generate MDM and Group Policy templates (`show`, `check`, `settings`, `templates`).                                                                                |
+| Command               | Description                                                                                                                                                                                                                                                              |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `onicode environment` | Name this environment on every device (`name "Big Box"`, `--reset`), or link other environments so agents here can work there (`link <address> --pairing-code <code> --access <mode>`, `link --from <file>`, `list`, `unlink`). See [Remote access](./remote-access.md). |
+| `onicode auth`        | Manage pairing codes, sessions, and outside agents on a host without a desktop (`pairing create/list/revoke`, `session issue/list/revoke`, `agent token/code`). See [Outside agents](./outside-agents.md).                                                               |
+| `onicode theme`       | Manage the theme this server publishes (`set <id>`, `clear`, `show`). See [Environment themes](./appearance.md#environment-themes).                                                                                                                                      |
+| `onicode policy`      | Inspect and validate [managed policies](./managed-policy.md), and generate MDM and Group Policy templates (`show`, `check`, `settings`, `templates`).                                                                                                                    |
 
 ## Diagnostics and maintenance
 

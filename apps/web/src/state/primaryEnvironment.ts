@@ -52,6 +52,10 @@ export const localEnvironmentDiscoverySettledAtom = Atom.make(
     get(environmentCatalog.catalogValueAtom).isReady && get(hostEnvironmentLookupSettledAtom),
 ).pipe(Atom.withLabel("web-local-environment-discovery-settled"));
 
+export function readHostEnvironmentId(): string | null {
+  return appAtomRegistry.get(hostEnvironmentIdAtom);
+}
+
 export function startHostEnvironmentLookup(
   input: {
     readonly registry: AtomRegistry.AtomRegistry;

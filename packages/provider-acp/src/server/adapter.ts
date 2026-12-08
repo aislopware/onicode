@@ -49,7 +49,7 @@ import { AgentScope, AgentScopeThreadId } from "@onicode/shared/AgentScope";
 import { parseGrepOutput } from "@onicode/shared/grepOutput";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { HTML_RENDER_TOOL_NAME } from "@onicode/shared/htmlRender";
-import { modelSelectionsEqual } from "@onicode/shared/model";
+import { modelSelectionsEqual, trimMessageText } from "@onicode/shared/model";
 import { looksLikeInterimNarration } from "@onicode/shared/orchestrationV2Timeline";
 import { type SelfInvocation, selfInvocationArgs } from "@onicode/shared/nodeRuntime";
 import { resolveOniMcpToolId } from "@onicode/shared/oniMcpToolPresentation";
@@ -12081,7 +12081,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             !isNativeSlashCommand &&
             (compactionMarker !== undefined ||
               (yield* Ref.get(promptRuntimeInstructions)).get(sessionId) !== runtimeInstructions);
-          const promptText = flavor.buildAttachmentPrompt ? text.trim() : text;
+          const promptText = flavor.buildAttachmentPrompt ? trimMessageText(text) : text;
           const prompt: Array<EffectAcpSchema.ContentBlock> =
             promptText.length > 0 ? [{ type: "text", text: promptText }] : [];
           prompt.push(...attachmentBlocks);

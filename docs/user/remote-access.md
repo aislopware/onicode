@@ -22,6 +22,10 @@ and `onicode status` to see it.
 terminal and with no choice named, `onicode up` stops and names the flags. `onicode status --json`
 prints the settings, and `onicode up --help` lists every flag.
 
+## Name your environments
+
+Environments use their machine's name. To rename one on every device, choose **Rename…** from its menu in **Settings → Environments**, run `onicode environment name "Big Box"` on the host, or set `"environmentName"` in its `userdata/settings.json`. Connected devices show the new name right away.
+
 ## Pair over a LAN or private network
 
 Use direct pairing when the other device can reach the host's network address.
@@ -273,6 +277,10 @@ fail, and nothing is held for later.
 
 A [managed policy](./managed-policy.md#clients) whose `clients` leaves out `remote` keeps public
 access off. A policy with `webhookTasks: false` also blocks **Public webhooks**.
+
+### Machines that are often offline
+
+Onicode learns which machines stay online. A machine that is online less than 22 hours on most days, such as a laptop, counts as often offline after two days of use. While another machine is connected or connecting, mobile loads without waiting for it and does not report it as failing to connect. Load balancing picks it only when no other machine can take the thread, also while it is online. There is no setting.
 
 ## Desktop-managed SSH
 
