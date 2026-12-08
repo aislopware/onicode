@@ -7356,3 +7356,4 @@ ab2576aa8d	take	fix(server): plain whole-word phrase search finds hits past the 
 e7e0c3ae67	take	fix(web): file chips inside italic text no longer clip the last letter (#50309)
 2e15cf77ad	take	Adapted measureLoads to Onicode appUrl(path) and kept Electron load-the-app wait instead of web pairingUrl
 c51bab12b8	take	Preserved Onicode [overflow-anchor:none] alongside aria-keyshortcuts in VirtualTablePreview.tsx
+1d13b3301a	take	Preserved Onicode FILE_LINK_LABEL_CHAR balanced-bracket label pattern while adopting trailing sentence punctuation lookahead

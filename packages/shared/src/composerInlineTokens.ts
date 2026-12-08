@@ -41,7 +41,8 @@ const MAX_FILE_LINK_LABEL_LENGTH = 512;
 // starts no label that would swallow the link. An entity is one unit against the length cap.
 const FILE_LINK_LABEL_CHAR = `(?:\\\\.|&#9[13];|&(?!#9[13];)|[^\\[\\]\\\\&])`;
 const FILE_LINK_TOKEN_REGEX = new RegExp(
-  `(^|\\s)\\[((?:${FILE_LINK_LABEL_CHAR}|\\[${FILE_LINK_LABEL_CHAR}{0,${MAX_FILE_LINK_LABEL_LENGTH}}\\]){0,${MAX_FILE_LINK_LABEL_LENGTH}})\\]\\(([^)\\s]+)\\)(?=\\s)`,
+  // Sentence punctuation typed after a chip, as in `[a.md](a.md). Thanks`, is not part of the link.
+  `(^|\\s)\\[((?:${FILE_LINK_LABEL_CHAR}|\\[${FILE_LINK_LABEL_CHAR}{0,${MAX_FILE_LINK_LABEL_LENGTH}}\\]){0,${MAX_FILE_LINK_LABEL_LENGTH}})\\]\\(([^)\\s]+)\\)(?=[.,!?;:)]*\\s)`,
   "g",
 );
 const URI_SCHEME_REGEX = /^[A-Za-z][A-Za-z0-9+.-]*:/;
