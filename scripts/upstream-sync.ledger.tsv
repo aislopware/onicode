@@ -6991,3 +6991,4 @@ c4c0b716c2	take	test: delete 21k low-value tests; kept #966-#976 & Onicode-only 
 d33052b012	skip	Blacksmith apt mirror action (.github/actions/setup-apt-mirrors/action.yml) absent on Onicode
 3f1c1722f3	take	fix(web): wrap file path tooltips at directory separators (preserved Onicode TooltipViewport/shadow-popup/shortcut/description, WorkspaceEntryIcon locale-before-messages, #968 shared-tooltip safePolygon)
 f851cd3e2a	skip	removed T3 nightly/desktop release pipeline (check-nightly-release, release-desktop.yml absent)
+6be1ac51ef	skip	100% mobile-nitro + infra/task-cache + Nitro workflows (removed surfaces)
