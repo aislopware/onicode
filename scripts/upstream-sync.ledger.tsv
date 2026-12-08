@@ -6996,3 +6996,4 @@ e381aa7c07	take	fix(cursor): bump @cursor/sdk 1.5.4 -> 1.5.5 and re-applied #968
 2228b5f7e7	take	fix(web): show file reads in dedicated code viewer (preserved #968 CodeExecStopAction/MemorySavedAction in TimelineWorkEntryRow & RUN_CODE_TOOL_NAME/runCodeOutput in itemDetail, fixed formatWorkspaceRelativePath import to @onicode/shared/fileLinks, updated desktop scenario)
 c5579fe5d7	take	docs(testing): tighten test-signal & proof rules in AGENTS.md, 15_testing.md, pull_request_template.md (kept Onicode DST/oracles/fuzz/2-tier Linux CI & desktop scope; omitted 6 absent macroscope/test-delta/evals files)
 5a0ef1a848	take	fix(gitlab): stop autolinking UUIDs, filenames, paths, and tags as commit SHAs (#49329)
+ef74b8d8c6	take	fix(server): threads on a reused branch with a new open pull request no longer auto-settle (#49347)
