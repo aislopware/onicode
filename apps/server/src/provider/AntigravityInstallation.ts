@@ -253,6 +253,10 @@ interface AntigravityInstallationService {
   readonly compatibility: (
     version: string,
   ) => Effect.Effect<ServerProviderCompatibilityAdvisory | undefined>;
+  /** The `agy` on PATH when this release can run it, else null. Never uses the managed runtime. */
+  readonly resolveCompatiblePath: (
+    environment?: NodeJS.ProcessEnv,
+  ) => Effect.Effect<AntigravityExecutable | null, AntigravityInstallationError>;
   readonly start: Effect.Effect<ProviderInstallState, AntigravityInstallationError>;
   /** Start or join an install, cancelling it on scope interruption only if this call initiated it. */
   readonly acquireInstall: Effect.Effect<
@@ -1048,6 +1052,16 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
         "Could not read the Antigravity installation. Reinstall it or set a custom executable path.",
       ),
     ),
+  );
+
+  const resolveCompatiblePath: AntigravityInstallationService["resolveCompatiblePath"] = Effect.fn(
+    "AntigravityInstallation.resolveCompatiblePath",
+  )(
+    function* (processEnvironment = environment) {
+      const fromPath = yield* resolvePath(processEnvironment);
+      return fromPath?._tag === "compatible" ? fromPath.executable : null;
+    },
+    Effect.mapError(wrapFailure("resolve", "Could not check the Antigravity CLI on PATH.")),
   );
 
   const acquire = (binaryPath?: string, processEnvironment?: NodeJS.ProcessEnv) =>
@@ -2053,6 +2067,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     resolve,
     acquire,
     compatibility,
+    resolveCompatiblePath,
     start,
     acquireInstall,
     cancel,

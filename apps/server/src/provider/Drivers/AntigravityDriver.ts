@@ -111,7 +111,10 @@ import {
   type ProviderDriver,
   type ProviderInstance,
 } from "@onicode/provider-core/server/driver";
-import { mergeProviderInstanceEnvironment } from "@onicode/provider-core/server/instanceEnvironment";
+import {
+  mergeProviderInstanceEnvironment,
+  withVendorCliInstallPath,
+} from "@onicode/provider-core/server/instanceEnvironment";
 import { DeferringFailedCheck } from "@onicode/provider-core/server/managedProvider";
 import { withInstanceIdentity } from "@onicode/provider-core/server/instanceIdentity";
 import { readProviderStatusCache, resolveProviderStatusCachePath } from "../providerStatusCache.ts";
@@ -459,9 +462,8 @@ export const AntigravityDriver: ProviderDriver<
       gcpLocation: settings.gcpLocation,
     };
     const authConfigIssue = antigravityAuthConfigIssue(auth);
-    const processEnvironment = yield* mergeProviderInstanceEnvironment(
-      environment,
-      yield* HostProcess.Environment,
+    const processEnvironment = yield* withVendorCliInstallPath(
+      yield* mergeProviderInstanceEnvironment(environment, yield* HostProcess.Environment),
     );
     const hostPlatform = yield* HostProcess.Platform;
     const userHome = resolveAntigravityUserHome(

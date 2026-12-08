@@ -17,34 +17,23 @@ unreadable settings with defaults.
 
 ## Agents
 
-Onicode lists the agents it found on the computer first, ready ones on top.
-**Add more agents** lists every other agent Onicode supports, A to Z. When no agent
-is found, it reads **Set up an agent** and opens by itself:
+Claude Code, Codex, and Antigravity are always listed first. Other agents on the computer follow, then **Add more agents** for everything else.
 
-- **Turn on** enables an agent that is off on this computer, including one only
-  some projects use. Onicode then checks whether it is installed and signed in.
-- For Claude Code, **Install** or **Sign in** opens a terminal with the correct
-  command ready to run. Install uses the vendor's own installer, which keeps
-  **Update now** working in Settings.
-- For Codex, **Set up** offers sign-in with your ChatGPT account or your own
-  Codex CLI. **Use existing CLI** opens the terminal to install or sign in, and
-  **Continue with ChatGPT** stays available until Codex is signed in.
-- When Onicode knows an installed version does not work with it, **Update** opens
-  the agent in **Settings → Providers**, which shows the version to use and updates it
-  when it can.
-- Other agents, and agents that could not load, open their page in
-  **Settings → Providers**.
-- **Browse** opens the ACP Registry for more agents.
+**Set up** opens one agent and walks you through numbered steps. Only one agent is open at a time.
 
-On the desktop app, when the folder of the `onicode` command is not on your `PATH`,
-**Add to PATH** adds one line to your shell's startup file.
+1. **Install**: Installs the official CLI with the vendor's own installer. **Show command** shows what runs. Skipped when the CLI is already installed.
+2. **Sign in**: Press **Open** to open the vendor's sign-in page in a new tab. Nothing opens until you press it.
+3. **Paste the code**: When the page shows a code, paste it and press **Finish**. On the same computer the page finishes the sign-in by itself, so there is no third step.
 
-The setup terminal uses the home directory and environment configured for the
-provider instance. Sensitive values remain redacted in Settings and
-terminal metadata while the terminal process can use them.
+Codex on another device shows a code instead: copy it, then enter it on the page that **Open** shows. **Other ways to sign in** lists other methods, such as an API key, and a terminal. **Cancel** stops the agent's install or sign-in.
 
-**Start** waits for one ready agent. Select **Start without an agent** to finish
-without one. Checked projects are still imported.
+- **Set up all**: Installs every agent that is not ready at the same time, then opens them one by one. When one is ready, the next one opens.
+- **Older servers**: When the computer cannot install or sign in for you, the step opens a terminal with the command typed in.
+- **Outdated or other agents**: **Update** or selecting the agent opens its page in **Settings → Providers**. **Browse** opens the ACP Registry.
+- **Desktop CLI**: Click **Add to PATH** if the `onicode` command isn't yet on your shell `PATH`.
+- **From a chat**: When an agent is not installed or not signed in, its banner offers **Set up**, which opens this page with that agent's setup started.
+
+Projects and the phone open once one agent is ready. Click **Start** then, or **Start without an agent** to enter the app immediately.
 
 ## Phone
 
