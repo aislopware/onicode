@@ -1,6 +1,6 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import { scopeProjectRef, scopedThreadKey } from "@onicode/client-runtime/environment";
-import { requestCustomSnooze } from "../components/CustomSnoozeDialog";
+import { requestCustomSnooze } from "../components/customSnoozeDialogStore";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
