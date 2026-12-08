@@ -7393,3 +7393,4 @@ fb6836f7f3	take	fix(web): keep a trailing file chip before sentence punctuation 
 a8cb7cba44	take	fix(web): find accented provider model names with decomposed accents in model filter (#50371)
 1516df5c74	take	fix(web): show Cmd/Ctrl+Enter confirm hint whenever the workflow reason field is focused (#50374)
 4cf5a21959	take	fix(client-runtime): highlight Bash &> and &>> redirections as shellscript instead of PowerShell (#50376)
+c058b67914	take	fix(server): a subagent's finished background command no longer stays listed as running (#50390)
