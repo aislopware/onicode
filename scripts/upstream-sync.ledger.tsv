@@ -7360,3 +7360,4 @@ c51bab12b8	take	Preserved Onicode [overflow-anchor:none] alongside aria-keyshort
 635c19b29f	skip	mobile-nitro only; RN apps/mobile/src/features/usage/usageAxisLabels.ts already passes locale
 7644606415	take	fix(shared): keep Sundanese stacked conjuncts intact in automatic project monograms (#50316)
 413249fa4e	take	Kept Onicode graphemeCeil/graphemeFloor helpers while adopting sliceWithoutMarks in ThreadSearch.ts
+14a20e39f3	take	fix(client-runtime): find accented model names with decomposed accents in model picker and composer mentions (#50286)
