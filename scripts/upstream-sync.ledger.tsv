@@ -7029,3 +7029,4 @@ d7e2aff88d	take	Preserved Onicode PresentationSource/recycleItems/landingFallbac
 926a41f7f0	take	Preserved holdsIdleRelease alongside processBound background work check in ProviderSessionManager.ts
 5f93716816	take	Unified clearTerminatedBackgroundWork with Onicode settleWorkLostWithAgent (background_work.lost), stoppedToolCallIds, outcomeResumeFiber, and pendingBackgroundWork
 c0eed7328d	take	Rebranded LINUX_REQUIRED_RESOURCE_EXECUTABLES to oni-* and updated Onicode Linux self-check fixture to stage host-arch ELF helpers
+8b306d5d8f	take	Preserved rejectIfRetired/additionalContextByThread/startingMcpServers alongside pendingTurn.startSent tracking in CodexAdapterV2.ts
