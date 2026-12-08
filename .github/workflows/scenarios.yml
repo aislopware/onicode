@@ -281,7 +281,7 @@ jobs:
             exit 0
           fi
           echo "Running ${#files[@]} desktop scenarios on shard ${{ matrix.shard }}/${{ strategy.job-total }} (suite=$SUITE)."
-          xvfb-run --auto-servernum --server-args="-screen 0 1440x900x24" vp run scenarios --target desktop "${changed_args[@]}" "${files[@]}"
+          xvfb-run --auto-servernum --server-args="-screen 0 1920x1200x24" vp run scenarios --target desktop "${changed_args[@]}" "${files[@]}"
 
       - name: Print the summary
         if: ${{ !cancelled() }}
