@@ -7541,3 +7541,4 @@ a154aa7192	take	fix(mobile): iOS Chats tab returns to your chat after you check 
 d320a59c0d	take	fix(server): linked thread writes blame the link's access, not the caller's mode (#50907)
 46f54961db	take	fix(server): Claude CronCreate and /loop jobs keep an idle thread's process alive (#50903)
 18126936ce	take	fix(mobile): iPad browser bar no longer overlaps the status bar in landscape (#50910)
+afc9ff500e	take	preserved SideChatSource in useSideChat.ts; kept desktop-only voice in user docs; ~/icons + onicode/no-unreasoned-state-sync

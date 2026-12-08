@@ -45,11 +45,13 @@ export interface SideChatSource {
   readonly modelSelection: ModelSelection | undefined;
 }
 
+/** What a new side chat starts with: a message it sends, or a prompt left unsent in its composer. */
+type SideChatStart = { readonly message?: SideChatMessage; readonly draft?: string };
+
 /**
- * Starts side chats from `threadRef`, or offers none when it is null. `open` forks the
- * source thread's latest stable point, sends `message` there with the source's settings
- * (`threadRef` and `readSettings()` when none is given), and shows the tab. It resolves
- * false when the side chat did not start, or another one is still starting.
+ * Starts side chats from `threadRef` (`open` forks and sends `message` with the source's settings;
+ * `openDraft` leaves `draft` unsent in the side chat's composer). Both resolve false when the side
+ * chat did not start, or another one is still starting.
  */
 export function useSideChat(input: {
   readonly threadRef: ScopedThreadRef | null;
@@ -71,9 +73,10 @@ export function useSideChat(input: {
   });
   const start = async (
     source: SideChatSource,
-    message: SideChatMessage | undefined,
+    content: SideChatStart,
     reuseUnconfirmed = true,
   ): Promise<boolean> => {
+    const { message, draft } = content;
     const { threadRef, runtimeMode, modelSelection } = source;
     const reportFailure = (
       failure: Extract<AtomCommandResult<unknown, unknown>, { readonly _tag: "Failure" }>,
@@ -122,7 +125,7 @@ export function useSideChat(input: {
     if (!(await waitForThreadShell(targetRef))) {
       discard();
       // The resent fork's side chat was deleted since; start a new one instead.
-      if (reused !== null) return start(source, message, false);
+      if (reused !== null) return start(source, content, false);
       input.onError(
         m(msg("The side chat was created, but it did not reach this client.")),
         threadRef,
@@ -136,7 +139,7 @@ export function useSideChat(input: {
       return false;
     }
     // A reused side chat not yet loaded at the retry may turn out to have its own run.
-    if (reused !== null && sideChatHasStarted(sideChat)) return start(source, message, false);
+    if (reused !== null && sideChatHasStarted(sideChat)) return start(source, content, false);
     if (runtimeMode !== sideChat.runtimeMode) {
       const mode = await setThreadRuntimeMode({
         environmentId: threadRef.environmentId,
@@ -171,13 +174,15 @@ export function useSideChat(input: {
         discard();
         return false;
       }
-    } else if (modelSelection !== undefined) {
-      useComposerDraftStore.getState().setModelSelection(targetRef, modelSelection);
+    } else {
+      const drafts = useComposerDraftStore.getState();
+      if (modelSelection !== undefined) drafts.setModelSelection(targetRef, modelSelection);
+      if (draft !== undefined) drafts.setPrompt(targetRef, draft);
     }
     useRightPanelStore.getState().openThread(threadRef, targetThreadId);
     return true;
   };
-  const open = async (message?: SideChatMessage, sent?: SideChatSource) => {
+  const begin = async (content: SideChatStart, sent?: SideChatSource) => {
     const source =
       sent ?? (input.threadRef ? { threadRef: input.threadRef, ...input.readSettings() } : null);
     if (!source) return false;
@@ -194,9 +199,15 @@ export function useSideChat(input: {
       return false;
     }
     pendingRef.current = true;
-    return start(source, message).finally(() => {
+    return start(source, content).finally(() => {
       pendingRef.current = false;
     });
   };
-  return { available: input.threadRef !== null, open: useStableCallback(open) };
+  return {
+    available: input.threadRef !== null,
+    open: useStableCallback((message?: SideChatMessage, sent?: SideChatSource) =>
+      begin(message ? { message } : {}, sent),
+    ),
+    openDraft: useStableCallback((draft: string) => begin({ draft })),
+  };
 }

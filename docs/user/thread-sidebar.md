@@ -392,9 +392,13 @@ with what the thread knows, and the thread keeps working while you ask.
 On desktop, start a message with `/side` or `/btw`, then your question.
 Attachments and context in the message go with it. The message stays in the composer
 until the side chat opens, so if it can't start, it is still there to send again.
-You can also choose **Side chat** from the **+** menu in the right panel. The side
-chat opens as a tab there, with its own composer. Side chats do not show in the
-sidebar. Find one again under **Side chats** in thread details, where it opens
+You can also choose **Side chat** from the **+** menu in the right panel, or select
+text in an assistant message and click **Ask in side chat** to open a new side chat
+with the selection quoted in its composer (nothing is sent until you send it, and the
+parent thread's draft stays as it is; the action shows once the thread's worktree is
+set up, and needs a server that supports side chats). The side chat opens as a tab
+there, with its own composer. Side chats do not show in the sidebar. Find one again
+under **Side chats** in thread details, where it opens
 [like a subagent does](#open-a-thread-beside-the-one-you-are-in).
 
 A side chat works in the same folder as the thread and starts with the permissions,
