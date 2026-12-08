@@ -7038,3 +7038,4 @@ a0f03a6ed6	take	Rebranded Command.make to onicode in binMain.ts
 04e8681f21	take	fix(client-runtime): file previews refresh when a background command finishes late (#49458)
 59c04d8461	take	fix(server): fixed-time scheduled tasks interrupted before dispatch no longer skip the slot (#49417)
 4ec6dbaef1	take	Preserved key={positionKey} on WorkspaceSourcePreview
+e85320e519	take	Preserved displayedPlanMarkdown import in threadFindText.ts
