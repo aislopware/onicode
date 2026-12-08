@@ -7572,3 +7572,4 @@ c91e94830d	take	feat(web): add a provider straight from the model picker (adapte
 1526a5e829	skip	apps/server/src/relay/AgentAwarenessRelay.ts only (removed Relay surface)
 0b8ded84f1	take	fix(server): Antigravity checks no longer stall the server when its environment is large
 aa1e4041ce	take	perf(azure-devops): work item details no longer wait on three az rounds (kept Effect.zipWith)
+c126578968	take	fix(client-runtime): CUDA files (.cu, .cuh) get syntax colours (#51146)
