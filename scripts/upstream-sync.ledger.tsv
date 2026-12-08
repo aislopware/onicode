@@ -7303,3 +7303,4 @@ d210e9c3c4	take	fix(web): failed compaction rows keep their title on one line an
 b320438d9f	take	fix(server): running Claude subagents show their reasoning effort (#50194)
 0b43080e62	take	fix(shared): index inline skill chip labels inside Markdown table cells in thread find (#50187)
 de3b9ce578	take	kept toServerClock(environmentId, nowMs) alongside decimal formatter in AgentElapsed.tsx
+e40539ce13	take	fix(web): desktop notifications close when the thread is read on another client (#50205)
