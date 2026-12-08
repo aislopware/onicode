@@ -7120,3 +7120,4 @@ aaa233c009	take	preserved #966 DeviceService/handlers exports, !listed.booted gu
 678a906edc	take	fix(ssh): reconnect replaces a remote server stuck shutting down (#49678)
 36e0752b14	take	kept both Codex home swap and home change tests with oni-codex-home-change- prefix
 deb56a054c	take	fix(client-runtime): a server update keeps its progress after its screen closes (#49662)
+153eef2b4e	skip	removed-only: apps/mobile-nitro/ absent
