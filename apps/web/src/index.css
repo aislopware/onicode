@@ -2282,7 +2282,7 @@ code {
   background: var(--code-background);
   padding: 0.8rem 0.9rem;
   scrollbar-width: thin;
-  scrollbar-color: var(--contrast-border) transparent;
+  scrollbar-color: var(--app-scrollbar-thumb) transparent;
 }
 
 .chat-markdown pre code {
@@ -2297,7 +2297,11 @@ code {
 
 .chat-markdown pre::-webkit-scrollbar-thumb {
   border-radius: 999px;
-  background: var(--contrast-border);
+  background: var(--app-scrollbar-thumb);
+}
+
+.chat-markdown pre::-webkit-scrollbar-thumb:hover {
+  background: var(--app-scrollbar-thumb-hover);
 }
 
 :is(.chat-markdown, .composer-tiptap) .chat-markdown-codeblock-header {

@@ -145,6 +145,7 @@ vi.mock("./usePullRequestListActions", () => ({
 vi.mock("./usePullRequestList", () => ({
   usePullRequestList: () => ({
     entries: harness.entries,
+    answeredHeads: [],
     data: { viewers: {}, localSearchHosts: new Set<string>(), errors: [] },
     isPending: false,
     error: null,
