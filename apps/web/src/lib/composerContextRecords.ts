@@ -34,6 +34,7 @@ import type {
 } from "@onicode/contracts";
 import { mFallback, msg, plural as gtPlural, part, select } from "gt-react";
 import { upgradeLegacyContextMessage } from "@onicode/shared/composerContextLegacy";
+import { graphemeFloor } from "@onicode/shared/String";
 import { encodeComposerContextFragment } from "@onicode/shared/composerContextClipboard";
 import {
   collectComposerContextReferences,
@@ -331,10 +332,7 @@ export function previewAnnotationContextLabel(
   const comment = annotation.comment.trim().replace(/\s+/g, " ");
   if (comment) {
     if (comment.length <= PREVIEW_LABEL_MAX_CHARS) return comment;
-    let end = PREVIEW_LABEL_MAX_CHARS - 1;
-    const previous = comment.charCodeAt(end - 1);
-    const next = comment.charCodeAt(end);
-    if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) end -= 1;
+    const end = graphemeFloor(comment, PREVIEW_LABEL_MAX_CHARS - 1);
     return `${comment.slice(0, end).trimEnd()}…`;
   }
   const fallback = msg("Preview annotation");
