@@ -7016,3 +7016,4 @@ e6219c33a5	take	fix(web): model and skill mentions in markdown table cells rende
 3ab8694e2d	take	Adapted onto Onicode unified pullRequestWatch owes/finished state machine
 dee2e69e45	take	Added isShown to DesktopBrowserHost mock in apps/desktop/src/preview/Manager.test.ts
 e0a63d52ca	take	Adapted onto Onicode stoppedNoteToldAt in RestartBackgroundNote.ts and preserved Onicode assertions
+435d6f019a	take	Removed heic-to/csp from lazyPreviewDependencies in apps/web/vite.config.ts while keeping fflate
