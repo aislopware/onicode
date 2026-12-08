@@ -74,9 +74,17 @@ describe("splitMarkdownBlocks", () => {
       const ids = (rendered: string) =>
         source.includes("](#") ? rendered : rendered.replaceAll(/ id="user-content-[^"]*"/g, "");
       expect(ids(blocks.map(html).join(""))).toBe(ids(html(source)));
-      expect(ids(blocks.map((block) => renderMarkdown(block, true)).join(""))).toBe(
-        ids(renderMarkdown(source, true)),
-      );
+      // Each split block parses from offset 0; shift its read-aloud math ranges by block start.
+      let offset = 0;
+      const mathBlocks = blocks.map((block) => {
+        const blockOffset = offset;
+        offset += block.length;
+        return renderMarkdown(block, true).replaceAll(
+          / data-math-(start|end)="(\d+)"/g,
+          (_, edge: string, value: string) => ` data-math-${edge}="${blockOffset + Number(value)}"`,
+        );
+      });
+      expect(ids(mathBlocks.join(""))).toBe(ids(renderMarkdown(source, true)));
     }
   });
 
