@@ -1,4 +1,5 @@
 import type { ScopedThreadRef } from "@onicode/contracts";
+import { classifyMarkdownImageSource } from "@onicode/client-runtime/markdown-images";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import type { Nodes } from "hast";
 import { type MouseEvent as ReactMouseEvent, useEffect, useRef, useState } from "react";
@@ -20,7 +21,12 @@ import { LineCappedText, useMoreCharactersLabel } from "./shownText";
 import { createPositionMemory, previewPositionKey } from "./previewPosition";
 import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@onicode/shared/fileLinks";
 import { maskMarkdownFrontmatter } from "@onicode/shared/markdownFrontmatter";
-import { isMarkdownFileLinkLabel } from "@onicode/shared/markdownLinks";
+import { chatMarkdownImageSource } from "@onicode/shared/markdownHast";
+import {
+  isMarkdownFileLinkLabel,
+  shouldRenderMarkdownImageAsFileLink,
+} from "@onicode/shared/markdownLinks";
+import { mediaKindFromPath } from "@onicode/shared/mediaPreview";
 import { THREAD_FIND_BLOCK_TAGS } from "@onicode/shared/threadFindBlockTags";
 import {
   buildMarkdownFootnotesSection,
@@ -55,7 +61,7 @@ function plainText(node: Nodes): string {
   return node.children.map(plainText).join("");
 }
 
-/** The file a link or inline code span links to, as ChatMarkdown renders it as a chip. */
+/** The file a link, image or inline code span links to, as ChatMarkdown renders it as a chip. */
 function fileChipMeta(node: Nodes, base: LinkBase): MarkdownFileLinkMeta | null {
   if (node.type !== "element") return null;
   if (node.tagName === "a" && typeof node.properties.href === "string") {
@@ -64,6 +70,14 @@ function fileChipMeta(node: Nodes, base: LinkBase): MarkdownFileLinkMeta | null 
   }
   if (node.tagName === "code" && node.properties.dataInlineCode != null) {
     return resolveInlineCodeFileLinkMeta(plainText(node), base.cwd, base.dir);
+  }
+  if (node.tagName === "img") {
+    const source = chatMarkdownImageSource(node.properties);
+    if (!source) return null;
+    const image = classifyMarkdownImageSource(source.classifiedSrc, base.dir);
+    return shouldRenderMarkdownImageAsFileLink(image, mediaKindFromPath(source.classifiedSrc))
+      ? resolveMarkdownFileLinkMeta(source.authoredSrc, base.cwd, base.dir)
+      : null;
   }
   return null;
 }
@@ -128,7 +142,7 @@ function renderedMarkdownText(
     const meta = chips.get(node);
     if (meta) {
       const chip = chipLabel(meta);
-      if (tag === "code") {
+      if (tag === "code" || tag === "img") {
         text += chip;
         return;
       }
