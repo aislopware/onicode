@@ -7310,3 +7310,4 @@ cf7ede64a5	take	fix(client-runtime): an older read-aloud request no longer inter
 bd0e8e09c5	take	updated only /^Key[A-Z]$/ guard inside BOOTSTRAP_SCRIPT preserving oni-theme, oni-link-, and layout map
 e9682b9f34	take	fix(web): offer worktree cleanup when deleting threads with subagents (#50209)
 f07f6bc789	take	added !event.altKey while keeping !isImeKeyDown(event.nativeEvent)
+6f893b22fc	take	fix(client-runtime): read-aloud keeps a changed speed into the next speech chunk (#50159)
