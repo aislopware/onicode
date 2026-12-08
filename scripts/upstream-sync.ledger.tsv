@@ -7404,3 +7404,4 @@ a71d7d77ad	take	fix(client-runtime): label Windows relative paths like .venv\Scr
 edc9a5e3d9	take	fix(web): move dialog search finds decomposed accents (#50393)
 b6272f53be	take	fix(web): hiding whitespace no longer moves lines in add-only or delete-only hunks (#50392)
 74344d9a58	take	fix(web): EPUB previews keep reversed list numbering (#50399)
+0d9e165f74	take	fix(web): file comment details in the composer highlight code in the file's language (#50398)
