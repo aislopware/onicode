@@ -7152,3 +7152,4 @@ dc133d53a7	take	Preserved workflowStep in listActiveSubagentThreadIds using inde
 1b9a7d73b9	take	Preserved steerTarget/SharedTooltipTrigger shortcut prop (0 new i18n keys) and heldAtPress in ChatComposer; composer-logic/keybindings/QueuedRunsControl tests passed
 89c760023d	take	fix(web): copying an attached file shows an error when the clipboard refuses (#49792)
 818ab05015	take	Replaced PaletteProjectFavicon wrapper with upstream groupIconFallbacks(input.projectGroupByTargetKey) directly; web typecheck passed
+60ac9a61d6	take	Applied cleanly with oni-space-home-/oni-space-data- prefixes; DatabaseMaintenance tests passed
