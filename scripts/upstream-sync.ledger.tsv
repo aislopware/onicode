@@ -7122,3 +7122,4 @@ aaa233c009	take	preserved #966 DeviceService/handlers exports, !listed.booted gu
 deb56a054c	take	fix(client-runtime): a server update keeps its progress after its screen closes (#49662)
 153eef2b4e	skip	removed-only: apps/mobile-nitro/ absent
 797fc4471c	take	kept #968 claudeSystemAppendBytes/codexAdditionalContextBytes, updated mcpToolListJsonBytes to measured 81359, placed custom URL note under Onicode Linked pull requests
+758c14b397	take	passed #968 pluginViews to both openedQueryPolicyKey and queryPolicyKeyWithoutWorkspace; preserved reuseLaunchSettings/outdatedBuild and #968/#975/#976 invariants
