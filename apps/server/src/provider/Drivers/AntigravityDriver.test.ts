@@ -322,7 +322,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
         extendEnv: command.options.extendEnv,
         environment: Object.fromEntries(Object.keys(environment).map((name) => [name, env(name)])),
         profileDirectory: profileDir,
-        forceFileStorage: env("AGY_ACP_FORCE_FILE_STORAGE"),
+        forceFileStorage: env("AGY_CLI_FORCE_FILE_TOKEN_STORAGE"),
         credentialKeys: Object.keys(environment).filter((key) =>
           blockedCredentialKeys.has(key.toUpperCase()),
         ),
@@ -537,7 +537,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
             "--app-data-dir",
             "antigravity-acp",
           ]);
-          expect(launch.forceFileStorage).toBe("1");
+          expect(launch.forceFileStorage).toBeUndefined();
           expect(launch.extendEnv).toBe(false);
         }
         for (const launch of h.launches) expect(launch.credentialKeys).toEqual([]);
