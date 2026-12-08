@@ -7388,3 +7388,4 @@ ecf5a6f9d3	take	fix(shared): find camelCase message words after decomposed accen
 2b7ac0c476	skip	already present on Onicode: StorageSettings.tsx CleanupResults already uses useFormattingLocale() for entry.files and report.omittedCount
 e6ed78357d	take	fix(web): add search and a height limit to the move thread dialog (#50363)
 4ef5996fed	take	fix(server): thread message search matches both Greek sigma forms in short query words (#50340)
+a86e3007ef	skip	kept Onicode graphemeFloor(detail, 77) in OrchestratorMcpService.ts: already uses shared Intl.Segmenter graphemeFloor from @onicode/shared/String without per-grapheme string concatenation
