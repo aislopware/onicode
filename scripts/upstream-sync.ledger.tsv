@@ -7741,3 +7741,4 @@ e7a30e193d	skip	kept Onicode's bf621299b47: identical fs.realPath(target) launch
 291b514dbe	take	fix(server): onicode uninstall removes the command left by an older install (#51325)
 6897bc32f6	take	take-adapted: remap cloud/pinnedRuntime.ts to service/pinnedRuntime.ts preserving service.pinned_runtime.* spans; rebrand launcher tests
 cf13534fdb	take	take-adapted: combine upstream lazy EPUB package loading with Onicode's OCF-raw-first and invalid-percent normalization in documentTextWorker.ts
+2250b38be8	take	take-adapted: raise Antigravity inbox/child caps with O_NOFOLLOW streaming while preserving Onicode JSON.parse unknown-shape skipping, reportedChildId idle check, and childAtWorkSinceReport
