@@ -75,15 +75,16 @@ export const layer = Layer.unwrap(
             : sentry.wrapTracer(
                 delegate ?? Tracer.make({ span: (options) => new Tracer.NativeSpan(options) }),
               );
+        const sampleRoutineSpans =
+          config.traceTimingEnabled &&
+          LogLevel.isGreaterThanOrEqualTo(config.traceMinLevel, "Info");
         const tracer = yield* makeLocalFileTracer({
           filePath: config.serverTracePath,
           maxBytes: config.traceMaxBytes,
           maxFiles: config.traceMaxFiles,
           batchWindowMs: config.traceBatchWindowMs,
           sink,
-          sampleRoutineSpans:
-            config.traceTimingEnabled &&
-            LogLevel.isGreaterThanOrEqualTo(config.traceMinLevel, "Info"),
+          sampleRoutineSpans,
           ...(sentryDelegate ? { delegate: sentryDelegate } : {}),
         });
 
@@ -92,7 +93,7 @@ export const layer = Layer.unwrap(
 
         return Layer.mergeAll(
           Layer.succeed(Tracer.Tracer, heapAttribution.tracer),
-          BrowserTraceCollector.layer(sink),
+          BrowserTraceCollector.layer(sink, { sampleRoutineSpans }),
         );
       }),
     ).pipe(Layer.provide(OtlpExporter.layerFlusher), Layer.provideMerge(layerSerialization));
