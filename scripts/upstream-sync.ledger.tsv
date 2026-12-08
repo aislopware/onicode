@@ -7683,3 +7683,4 @@ cbc465cadc	take	fix(server): reverting a message on an ACP thread keeps the agen
 6628e205ec	take	fix(client-runtime): keep live thought previews clean when a link URL contains parentheses (preserved Onicode withoutReferences)
 429cc0b468	skip	Relay-only (infra/relay/src/db.ts removed in Onicode)
 d01bf6e2ae	take	fix(server): Claude context meter reads k/m-suffixed CLAUDE_CODE_AUTO_COMPACT_WINDOW (#51299)
+35651e4102	take	fix(test): file preview drag tests no longer flake when CI frames are slow (adopted upstream over Onicode's stepped scroll: waits for rendered topLine instead of hanging if scrollTop clamps)

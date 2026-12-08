@@ -844,23 +844,23 @@ describe("source file scroll", () => {
       await mouse("mousePressed", startX, startRect.top + 5);
       await anchored;
       await mouse("mouseMoved", startRect.left + 80, nearEdgeY);
-      await mouse("mouseMoved", startRect.left + 80, outsideEdgeY);
-      const firstMounted = () => Number(rows()[0]?.getAttribute("data-line"));
-      const shifted = () =>
-        direction === "down"
-          ? firstMounted() >= targetFirstMounted
-          : firstMounted() <= targetFirstMounted;
-      // Chromium's selection autoscroll runs on frame timers that stall under load, so the
-      // test scrolls in steps itself and extends the drag after each scroll lands.
-      for (let step = 0; step < 40 && !shifted(); step++) {
-        const scrolled = new Promise((resolve) =>
-          scroller.addEventListener("scroll", resolve, { once: true }),
-        );
-        scroller.scrollTop += direction === "down" ? 200 : -200;
-        await scrolled;
-        await mouse("mouseMoved", startRect.left + 80, outsideEdgeY + (step % 2));
+      // Native drag autoscroll moves one step per frame, so a slow runner can take seconds to
+      // cross a window. Scroll a few rows at a time instead, extending the drag after each step.
+      const reachedTarget = () => {
+        const firstMounted = Number(rows()[0]?.getAttribute("data-line"));
+        return direction === "down"
+          ? firstMounted >= targetFirstMounted
+          : firstMounted <= targetFirstMounted;
+      };
+      for (let step = 0; step < 20 && !reachedTarget(); step++) {
+        scroller.scrollTop += (direction === "down" ? 20 : -20) * startRect.height;
+        await vi.waitFor(() => {
+          const topLine = String(Math.floor(scroller.scrollTop / startRect.height) + 1);
+          expect([...rows()].some((row) => row.getAttribute("data-line") === topLine)).toBe(true);
+        });
+        await mouse("mouseMoved", startRect.left + 80, outsideEdgeY);
       }
-      await vi.waitFor(() => expect(shifted()).toBe(true));
+      expect(reachedTarget()).toBe(true);
       await mouse("mouseReleased", startRect.left + 80, outsideEdgeY);
 
       const overlayRanges = shadowRoot()!.querySelectorAll("[data-selection-range]");
