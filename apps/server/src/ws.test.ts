@@ -2397,9 +2397,9 @@ it.effect("a scratch folder whose Git check recovers after the snapshot reaches 
       Layer.mock(EnvironmentAuth.EnvironmentAuth)({
         getDescriptor: () =>
           Effect.succeed({
-            policy: "loopback-browser",
+            policy: "loopback",
             bootstrapMethods: [],
-            sessionMethods: ["browser-session-cookie"],
+            sessionMethods: ["bearer-access-token"],
             sessionCookieName: "config-scratch-test-session",
           }),
       }),
@@ -2418,10 +2418,8 @@ it.effect("a scratch folder whose Git check recovers after the snapshot reaches 
           {
             sessionId: AuthSessionId.make("config-scratch-test"),
             subject: "config-scratch-test",
-            method: "browser-session-cookie",
             scopes: [],
           },
-          {},
           yield* ServerBrowser.ServerBrowser,
           () => Effect.void,
           { secretReferences: true },
