@@ -7258,3 +7258,4 @@ af3aa4fb8a	take	kept resolveShortcutBinding returning binding for isSidebarToggl
 d1807e3d24	take	fix(server): scrolling a streamed page closes an open select menu (#50091)
 02373d6957	take	kept isBareCtrlB+whenAst guard in isSidebarToggleShortcut with lazy readContext, sharedContexts in dispatcher, and omitted web-only isSoftwareKeyboardOpen in composerCommandKey
 eca0d67fa7	take	resolved formatting conflicts in UsageRouteScreen.tsx
+dc6ce65430	take	fix(web): keep comment draft through reload of a lone CR file (#50102)
