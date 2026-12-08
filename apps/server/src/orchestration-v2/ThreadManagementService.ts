@@ -1713,14 +1713,14 @@ const make = Effect.gen(function* () {
       const { killed, retired } = yield* Effect.gen(function* () {
         // Under the thread lock no new run can be created between the check and the kill. The
         // settlement below dispatches, which takes that lock itself, so it runs after release.
-        const { records, target, killed, retired } = yield* threadDispatch.withLock(
+        const { providerTurn, target, killed, retired } = yield* threadDispatch.withLock(
           input.threadId,
           Effect.gen(function* () {
-            const records = yield* orchestrator.getThreadRecords(input.threadId, [
-              "runs",
-              "providerThreads",
-              "providerTurns",
-            ]);
+            const records = yield* orchestrator.getThreadRecords(
+              input.threadId,
+              ["runs", "providerThreads"],
+              { stopRunIds: [] },
+            );
             // The run Force stop acts on: the active one, else the last that ran, as Stop picks it.
             // Messages that never ran neither count as targets nor supersede the request.
             const target = latestActiveRun(records) ?? latestExecutedRun(records.runs) ?? undefined;
@@ -1730,6 +1730,14 @@ const make = Effect.gen(function* () {
                 reason: "superseded",
               });
             }
+            const providerTurn =
+              target === undefined
+                ? undefined
+                : (yield* orchestrator.getThreadRecords(input.threadId, ["providerTurns"], {
+                    providerTurnAttemptId: target.activeAttemptId,
+                  })).providerTurns.findLast(
+                    (turn) => !isActiveRun(target) || turn.status === "running",
+                  );
             // Shared scopes are not tracked per thread, so this only kills the thread's own agent.
             const killed = yield* agentScope.kill(input.threadId);
             // Retired before the settlement can promote a follow-up, so that one starts on a new
@@ -1743,17 +1751,13 @@ const make = Effect.gen(function* () {
               detail: FORCE_STOP_REASON,
               after: Deferred.await(settled),
             });
-            return { records, target, killed, retired };
+            return { providerTurn, target, killed, retired };
           }),
         );
         // A run that already ended may still hold background work; settling is a no-op otherwise.
         const run = target;
         if (run !== undefined) {
           const active = isActiveRun(run);
-          const providerTurn = records.providerTurns.findLast(
-            (turn) =>
-              turn.runAttemptId === run.activeAttemptId && (!active || turn.status === "running"),
-          );
           const commandId = CommandId.make(
             `server:force-stop:${run.id}:${yield* Clock.currentTimeMillis}`,
           );
