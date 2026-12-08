@@ -7607,3 +7607,4 @@ fa816b363b	take	fix(server): a move confirms after its source checkout is remove
 160403dd89	take	fix(server): Windows sessions no longer close under an agent's running dev server (OniProcessEnvironment, isServerChild, requestAgentScan)
 0f926682ac	take	fix(mobile): closing a context sheet no longer leaves an attachment error dialog (kept FilePreviewSource preview state)
 e875148eba	take	fix(client-runtime): label PowerShell call-operator commands without space before quoted executables (#50664)
+37d4f0306c	take	fix(server): workflow run titles, details, and previews keep flags, joined emoji, and combining marks whole (shared cutGraphemes/detailCut in workflows/labels.ts)

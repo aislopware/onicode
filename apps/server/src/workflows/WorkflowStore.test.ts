@@ -23,6 +23,7 @@ import WorkflowRunSubjectMigration from "../persistence/Migrations/128_WorkflowR
 import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/134_WorkflowOpenedRunReceipts.ts";
 import WorkflowRunTagIndexMigration from "../persistence/Migrations/135_WorkflowRunTagIndex.ts";
 import { KeyValues, layerKeyValues } from "./stepServices.ts";
+import { detailCut } from "./labels.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
 
 const sender = { answeredBy: "onicode CLI", answeredAt: "2026-01-01T00:00:00.000Z" };
@@ -923,3 +924,10 @@ it.effect("a run paused again before its places came back keeps nobody waiting",
     }),
   ),
 );
+
+it("cuts a long detail between grapheme clusters", () => {
+  const flag = "\u{1F1FA}\u{1F1F8}";
+  assert.strictEqual(detailCut(`${"a".repeat(1998)}${flag}`), "a".repeat(1998));
+  assert.strictEqual(detailCut(`${"a".repeat(1999)}e\u0301`), "a".repeat(1999));
+  assert.strictEqual(detailCut("a".repeat(2001)), "a".repeat(2000));
+});
