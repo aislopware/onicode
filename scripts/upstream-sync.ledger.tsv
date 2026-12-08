@@ -7048,3 +7048,4 @@ e85320e519	take	Preserved displayedPlanMarkdown import in threadFindText.ts
 8855df77a6	take	Omitted mobile-nitro HomeScreen.tsx, preserved useSidebarProjectScope in Sidebar.tsx and hook order in HomeRouteScreen.tsx
 7133374305	take	Renumbered migration 131 to 149_WorkflowRunResultPreviews.ts (next_free_migration=150), preserved step threadModel enrichment in WorkflowEngine.ts and legacy diff test in Workflows.test.ts
 7b490195ab	take	Kept Onicode SharedCheckoutGuard service and injected TaskFolderStore (avoiding TaskFolders layer cycle) + wired TaskFolderStore.layer in server.ts
+a2220575ae	take	fix(web): only capture keybindings while recording a SnapShot shortcut (#49489)
