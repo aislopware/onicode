@@ -7430,3 +7430,4 @@ c4a4c56af5	take	perf(server): load forge and issue tracker drivers on first use 
 acba9c9561	skip	apps/mobile-nitro/ only (12 files)
 ebe7c9b8ec	take	fix(web): long Issues URL and saved filters no longer end in half a flag or joined emoji (#50433)
 17ce84432d	take	fix(shared): SSH-to-HTTPS clone URLs escape spaces and lone percent signs (#50448)
+3f5d9eb1ca	take	fix(gitcafe): accept pasted cafe pr checkout commands when linking pull requests (#50453)
