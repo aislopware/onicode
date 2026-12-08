@@ -7407,3 +7407,4 @@ b6272f53be	take	fix(web): hiding whitespace no longer moves lines in add-only or
 0d9e165f74	take	fix(web): file comment details in the composer highlight code in the file's language (#50398)
 1c2056c2e1	take	fix(gitcafe): open GitCafe issue links in the issue panel (#50405)
 448493f1e3	take	fix(shared): keep trailing decomposed accents inside single-word message highlights (#50413)
+4fe74de445	take	fix(web): Diff panel comments on unchanged lines show "L" before the line number (#50418)

@@ -9,7 +9,11 @@ import {
   buildPullRequestContext,
   buildPullRequestReferenceContext,
 } from "./components/pullRequest/pullRequestDetail.logic";
-import { reviewCommentContextRecord, reviewCommentFromRecord } from "./lib/composerContextRecords";
+import {
+  reviewCommentContextLabel,
+  reviewCommentContextRecord,
+  reviewCommentFromRecord,
+} from "./lib/composerContextRecords";
 import {
   buildDiffReviewComment,
   buildFileReviewComment,
@@ -137,6 +141,39 @@ describe("review comment context parsing", () => {
     expect(comment("additions")).toBe("@@ -2,1 +2,1 @@\n         return 1");
     // Stacked view shows only the head text.
     expect(comment("deletions", false)).toBe("@@ -2,1 +2,1 @@\n         return 1");
+  });
+
+  it("labels a comment on an unchanged diff line with its line number, as for changed lines", () => {
+    const [fileDiff] = parsePatchFiles(
+      [
+        "diff --git a/src/app.ts b/src/app.ts",
+        "--- a/src/app.ts",
+        "+++ b/src/app.ts",
+        "@@ -1,4 +1,4 @@",
+        " one",
+        "-two",
+        "+TWO",
+        " three",
+        " four",
+      ].join("\n"),
+      { cacheKeyPrefix: "review-comment-context-line-label" },
+    )[0]!.files;
+    const label = (start: number, end: number) => {
+      const comment = buildDiffReviewComment({
+        id: `comment-${start}-${end}`,
+        sectionId: "turn:2",
+        sectionTitle: "Turn 2",
+        filePath: "src/app.ts",
+        fileDiff: fileDiff!,
+        range: { start, side: "additions", end, endSide: "additions" },
+        text: "Check this.",
+      });
+      return comment && reviewCommentContextLabel(comment);
+    };
+
+    expect(label(2, 2)).toBe("app.ts L2");
+    expect(label(3, 3)).toBe("app.ts L3");
+    expect(label(3, 4)).toBe("app.ts L3 to L4");
   });
 
   it("anchors review comments only on lines inside the host's hunks", () => {
