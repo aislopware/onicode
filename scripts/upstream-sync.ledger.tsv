@@ -7574,3 +7574,4 @@ c91e94830d	take	feat(web): add a provider straight from the model picker (adapte
 aa1e4041ce	take	perf(azure-devops): work item details no longer wait on three az rounds (kept Effect.zipWith)
 c126578968	take	fix(client-runtime): CUDA files (.cu, .cuh) get syntax colours (#51146)
 3f8d8961ea	skip	apps/mobile-nitro/src/App.tsx only (removed); classic RN already sets initialRouteName: Home
+15a3ce8d56	take	fix(web): thread group connector lines no longer have gaps or bright spots (kept motion-reduce:transition-none!)
