@@ -7005,3 +7005,4 @@ f200e72a30	take	fix(github): missing issues report as not found instead of a gen
 6c6ff76a67	take	fix(web,mobile): picking a question option sets custom answer attachments aside with its text (#49355)
 00599a7ba6	take	fix(forgejo): fork pull requests are found whatever letter case the remote URL uses (#49358)
 2fe9f93296	take	fix(server): suggest thread behind thread_ context id on thread_not_found (kept hosted-free comment)
+8f68a97b4d	take	fix(web): hide stale HTML source truncation notice in rendered preview (#49370)
