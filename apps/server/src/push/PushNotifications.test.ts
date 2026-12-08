@@ -1527,6 +1527,51 @@ describe("PushNotifications", () => {
         yield* change({ ...sub, pendingRuntimeRequest: null });
         taken();
 
+        // Back-to-back needsUserAction background tasks on own thread & subagent emit distinct alerts.
+        yield* change({
+          pendingBackgroundTasks: [
+            { taskId: "bg-1", kind: "background_task", needsUserAction: true },
+          ],
+        });
+        assert.deepStrictEqual(taken(), [
+          { grant: "grant_notification", alert: "Waiting for input · onicode", active: 1 },
+        ]);
+        const bgAlert1 = messages.at(-1)?.notification?.id;
+        yield* change({
+          pendingBackgroundTasks: [
+            { taskId: "bg-2", kind: "background_task", needsUserAction: true },
+          ],
+        });
+        assert.deepStrictEqual(taken(), [
+          { grant: "grant_notification", alert: "Waiting for input · onicode", active: undefined },
+        ]);
+        assert.notStrictEqual(messages.at(-1)?.notification?.id, bgAlert1);
+        yield* change({ pendingBackgroundTasks: [] });
+        taken();
+
+        yield* change({
+          ...sub,
+          pendingBackgroundTasks: [
+            { taskId: "sub-bg-1", kind: "background_task", needsUserAction: true },
+          ],
+        });
+        assert.deepStrictEqual(taken(), [
+          { grant: "grant_notification", alert: "Waiting for input · onicode", active: 1 },
+        ]);
+        const subBgAlert1 = messages.at(-1)?.notification?.id;
+        yield* change({
+          ...sub,
+          pendingBackgroundTasks: [
+            { taskId: "sub-bg-2", kind: "background_task", needsUserAction: true },
+          ],
+        });
+        assert.deepStrictEqual(taken(), [
+          { grant: "grant_notification", alert: "Waiting for input · onicode", active: undefined },
+        ]);
+        assert.notStrictEqual(messages.at(-1)?.notification?.id, subBgAlert1);
+        yield* change({ ...sub, pendingBackgroundTasks: [] });
+        taken();
+
         // N-H2: failure seen by a watching client during the 2s grace suppresses the alert.
         const failAt = yield* Clock.currentTimeMillis;
         yield* change({ status: "failed", latestRunCompletedAt: DateTime.makeUnsafe(failAt) });

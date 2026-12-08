@@ -24,7 +24,7 @@ import {
 import {
   type AgentAwarenessState,
   type ChildThreadRequest,
-  childThreadRequest,
+  childThreadRequestDetail,
   projectThreadAwarenessV2,
   turnItemCanChangeUserWait,
 } from "@onicode/shared/agentAwareness";
@@ -465,12 +465,10 @@ const make = Effect.gen(function* () {
     thread: AgentAwarenessThread | undefined,
   ) {
     const before = childRequests.get(threadId);
-    const request =
-      thread === undefined || thread.archivedAt !== null ? null : childThreadRequest(thread);
-    const requestId =
-      request === null || thread === undefined
-        ? null
-        : `${threadId}:${thread.pendingRuntimeRequest?.id ?? request}`;
+    const detail =
+      thread === undefined || thread.archivedAt !== null ? null : childThreadRequestDetail(thread);
+    const request = detail?.request ?? null;
+    const requestId = detail === null ? null : `${threadId}:${detail.id}`;
     if (thread === undefined || request === null || requestId === null) {
       childRequests.delete(threadId);
       return before?.listed ?? null;

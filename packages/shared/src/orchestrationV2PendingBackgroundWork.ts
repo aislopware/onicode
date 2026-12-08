@@ -151,6 +151,17 @@ export function backgroundWorkNeedsUserAction(
   return tasks.some((task) => task.needsUserAction === true);
 }
 
+/** Stable identifier for the latest background task waiting on user action, or null. */
+export function backgroundWorkUserActionId(
+  tasks: ReadonlyArray<Pick<PendingBackgroundWorkTask, "taskId" | "needsUserAction">>,
+): string | null {
+  for (let index = tasks.length - 1; index >= 0; index -= 1) {
+    const task = tasks[index];
+    if (task?.needsUserAction === true) return `bg:${task.taskId}`;
+  }
+  return null;
+}
+
 // Commands and monitors are as often a dev server or its watchdog as a wait, so they hold
 // only when the agent marks them awaited.
 function backgroundWorkKindHoldsCompletion(kind: PendingBackgroundWorkTask["kind"]): boolean {

@@ -199,6 +199,13 @@ describe("isThreadNotificationStale", () => {
     expect(
       isThreadNotificationStale({
         ...baseShell,
+        status: "running",
+        pendingBackgroundTasks: [{ needsUserAction: true }],
+      }),
+    ).toBe(false);
+    expect(
+      isThreadNotificationStale({
+        ...baseShell,
         archivedAt: "2026-11-12T12:01:00.000Z",
         pendingSubagentRequest: { kind: "approval" },
       }),

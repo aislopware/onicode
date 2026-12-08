@@ -11,6 +11,7 @@ import * as DateTime from "effect/DateTime";
 import {
   backgroundWorkHoldsCompletion,
   backgroundWorkNeedsUserAction,
+  backgroundWorkUserActionId,
   monitorHoldsWakeCompletion,
 } from "./orchestrationV2PendingBackgroundWork.ts";
 
@@ -65,7 +66,7 @@ export type ChildThreadRequest = "approval" | "user_input";
  * lists roll requests up with. The agent above answers a subagent's question itself, a provider's
  * own subagent asks on its parent, and once a subagent's run ends nothing waits on the answer.
  */
-export function childThreadRequest(
+export function childThreadRequestDetail(
   thread: Pick<
     OrchestrationV2ThreadShell,
     | "activityRunStatus"
@@ -75,8 +76,8 @@ export function childThreadRequest(
     | "pendingRuntimeRequest"
     | "status"
   >,
-): ChildThreadRequest | null {
-  const waitsOnUser = backgroundWorkNeedsUserAction(thread.pendingBackgroundTasks ?? []);
+): { readonly request: ChildThreadRequest; readonly id: string } | null {
+  const bgActionId = backgroundWorkUserActionId(thread.pendingBackgroundTasks ?? []);
   const request = thread.pendingRuntimeRequest;
   const asks =
     request === null || request.kind === "auth_refresh"
@@ -84,20 +85,31 @@ export function childThreadRequest(
       : request.kind === "user_input"
         ? "user_input"
         : "approval";
-  if (thread.lineage.sideChat === true) return asks ?? (waitsOnUser ? "user_input" : null);
+  if (thread.lineage.sideChat === true) {
+    if (asks !== null && request !== null) return { request: asks, id: request.id };
+    return bgActionId !== null ? { request: "user_input", id: bgActionId } : null;
+  }
   if (
     thread.lineage.relationshipToParent !== "subagent" ||
     isProviderNativeSubagentThread(thread)
   ) {
     return null;
   }
-  const liveRequest =
+  if (
     asks !== null &&
+    request !== null &&
     (thread.activityRunStatus ?? null) !== null &&
-    (asks !== "user_input" || request?.userOnly === true)
-      ? asks
-      : null;
-  return liveRequest ?? (waitsOnUser ? "user_input" : null);
+    (asks !== "user_input" || request.userOnly === true)
+  ) {
+    return { request: asks, id: request.id };
+  }
+  return bgActionId !== null ? { request: "user_input", id: bgActionId } : null;
+}
+
+export function childThreadRequest(
+  thread: Parameters<typeof childThreadRequestDetail>[0],
+): ChildThreadRequest | null {
+  return childThreadRequestDetail(thread)?.request ?? null;
 }
 
 export interface ProjectThreadAwarenessV2Input {
@@ -174,6 +186,7 @@ export function projectThreadAwarenessV2(
   );
   const ownRequest = thread.pendingRuntimeRequest;
   const ownAsked = ownRequest !== null && ownRequest.kind !== "auth_refresh";
+  const ownBgActionId = backgroundWorkUserActionId(thread.pendingBackgroundTasks ?? []);
   const pendingRequestId =
     phase === "waiting_for_approval"
       ? ownAsked && ownRequest.kind !== "user_input"
@@ -182,7 +195,7 @@ export function projectThreadAwarenessV2(
       : phase === "waiting_for_input"
         ? ownAsked
           ? ownRequest.id
-          : (input.childRequestId ?? undefined)
+          : (input.childRequestId ?? ownBgActionId ?? undefined)
         : undefined;
   return {
     environmentId,

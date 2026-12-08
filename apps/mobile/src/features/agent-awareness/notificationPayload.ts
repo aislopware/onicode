@@ -1,3 +1,5 @@
+import { backgroundWorkNeedsUserAction } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
+
 function dataFromNotificationResponse(response: unknown): Record<string, unknown> | null {
   if (typeof response !== "object" || response === null) {
     return null;
@@ -185,12 +187,16 @@ export function isThreadNotificationStale(shell: {
   readonly settledOverride: string | null;
   readonly pendingRuntimeRequest: { readonly kind: string } | null;
   readonly pendingSubagentRequest?: unknown;
+  readonly pendingBackgroundTasks?: ReadonlyArray<{
+    readonly needsUserAction?: true | undefined;
+  }>;
   readonly lastVisitedAt?: unknown;
   readonly latestRunCompletedAt?: unknown;
 }): boolean {
   if (shell.archivedAt != null || shell.deletedAt != null) return true;
   if (
     shell.pendingSubagentRequest != null ||
+    backgroundWorkNeedsUserAction(shell.pendingBackgroundTasks ?? []) ||
     (shell.pendingRuntimeRequest !== null && shell.pendingRuntimeRequest.kind !== "auth_refresh")
   ) {
     return false;
