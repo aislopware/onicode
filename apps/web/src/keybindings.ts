@@ -63,6 +63,8 @@ interface ShortcutMatchOptions {
 interface ShortcutResolveOptions extends ShortcutMatchOptions {
   /** Context that is costly to read; only read once a shortcut matches the key. */
   readContext?: () => Partial<ShortcutMatchContext>;
+  /** The commands the caller handles; when no binding for the key is one, context is never read. */
+  matchCommand?: (command: KeybindingCommand) => boolean;
 }
 
 interface ResolvedShortcutLabelOptions extends ShortcutMatchOptions {
@@ -198,9 +200,14 @@ function matchesCommandShortcut(
   event: ShortcutEventLike,
   keybindings: ResolvedKeybindingsConfig,
   command: KeybindingCommand,
-  options?: ShortcutMatchOptions,
+  options?: ShortcutResolveOptions,
 ): boolean {
-  return resolveShortcutCommand(event, keybindings, options) === command;
+  return (
+    resolveShortcutCommand(event, keybindings, {
+      ...options,
+      matchCommand: (candidate) => candidate === command,
+    }) === command
+  );
 }
 
 export function resolveShortcutCommand(
@@ -216,8 +223,11 @@ function resolveShortcutBinding(
   keybindings: ResolvedKeybindingsConfig,
   options?: ShortcutResolveOptions,
 ): ResolvedKeybindingRule | null {
-  const match = (fallback: boolean) => matchShortcutBinding(event, keybindings, options, fallback);
-  return match(false) ?? (event.key.toLowerCase() === "i\u0307" ? match(true) : null);
+  const isDottedI = event.key.toLowerCase() === "i\u0307";
+  // An exact match the caller does not handle must still block the dotted-I fallback.
+  const match = (fallback: boolean, filter: boolean) =>
+    matchShortcutBinding(event, keybindings, options, fallback, filter);
+  return match(false, !isDottedI) ?? (isDottedI ? match(true, true) : null);
 }
 
 const bindingIndexesByKeyCache = new WeakMap<
@@ -246,6 +256,7 @@ function matchShortcutBinding(
   keybindings: ResolvedKeybindingsConfig,
   options: ShortcutResolveOptions | undefined,
   allowDottedIFallback: boolean,
+  filterCommands: boolean,
 ): ResolvedKeybindingRule | null {
   const { keys, matches: matchesEvent } = createKeybindingShortcutMatcher(
     event,
@@ -261,6 +272,23 @@ function matchShortcutBinding(
   }
   if (candidates.length === 0) return null;
   candidates.sort((left, right) => right - left);
+  const matchesKey = (binding: ResolvedKeybindingRule) => {
+    const modifierShortcut = resolveShortcutForComposerModifier(binding, true);
+    return (
+      matchesEvent(binding.shortcut) ||
+      (modifierShortcut !== binding.shortcut && matchesEvent(modifierShortcut))
+    );
+  };
+  const matchCommand = filterCommands ? options?.matchCommand : undefined;
+  if (
+    matchCommand &&
+    !candidates.some((index) => {
+      const binding = keybindings[index];
+      return binding !== undefined && matchCommand(binding.command) && matchesKey(binding);
+    })
+  ) {
+    return null;
+  }
   // Most keydowns match no shortcut, so the when-clause context is only built once one does.
   let context: ShortcutMatchContext | undefined;
   const readContext = () => {
@@ -282,11 +310,9 @@ function matchShortcutBinding(
   for (const index of candidates) {
     const binding = keybindings[index];
     if (!binding) continue;
-    const { shortcut } = binding;
-    const modifierShortcut = resolveShortcutForComposerModifier(binding, true);
-    const contextDependent = modifierShortcut !== shortcut;
-    if (!matchesEvent(shortcut) && !(contextDependent && matchesEvent(modifierShortcut))) continue;
+    if (!matchesKey(binding)) continue;
     const bindingContext = readContext();
+    const contextDependent = resolveShortcutForComposerModifier(binding, true) !== binding.shortcut;
     if (contextDependent && !matchesEvent(shortcutForContext(binding, bindingContext))) continue;
     if (!matchesWhenClause(binding.whenAst, bindingContext)) continue;
     return binding;
@@ -298,7 +324,7 @@ export function resolveChatShortcutCommand(
   event: ShortcutEventLike,
   primaryKeybindings: ResolvedKeybindingsConfig,
   activeKeybindings: ResolvedKeybindingsConfig,
-  options?: ShortcutMatchOptions,
+  options?: ShortcutResolveOptions,
 ): KeybindingCommand | null {
   const primaryCommand = resolveShortcutCommand(event, primaryKeybindings, options);
   if (primaryCommand !== null && projectScriptIdFromCommand(primaryCommand) === null) {
@@ -541,13 +567,20 @@ function isBareCtrlB(event: ShortcutEventLike): boolean {
 export function isSidebarToggleShortcut(
   event: ShortcutEventLike,
   keybindings: ResolvedKeybindingsConfig,
-  options?: ShortcutMatchOptions,
+  options?: ShortcutResolveOptions,
 ): boolean {
-  const binding = resolveShortcutBinding(event, keybindings, options);
+  const binding = resolveShortcutBinding(event, keybindings, {
+    ...options,
+    matchCommand: (candidate) => candidate === "sidebar.toggle",
+  });
   if (binding?.command !== "sidebar.toggle") return false;
-  if (!options?.context?.terminalFocus || !isBareCtrlB(event)) return true;
+  if (!isBareCtrlB(event)) return true;
+  const extraContext = options?.readContext?.();
+  const context = resolveContext(
+    extraContext ? { ...options, context: { ...options?.context, ...extraContext } } : options,
+  );
+  if (!context.terminalFocus) return true;
   // A focused terminal keeps bare Ctrl+B, tmux's prefix, unless the binding applies only there.
-  const context = resolveContext(options);
   return (
     binding.whenAst !== undefined &&
     !evaluateWhenNode(binding.whenAst, { ...context, terminalFocus: false })
