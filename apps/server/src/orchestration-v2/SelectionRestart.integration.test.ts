@@ -665,6 +665,7 @@ it.live("Stop during a restart interrupts the turn the restart could not stop", 
     const result = yield* Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const eventSink = yield* EventSink.EventSinkV2;
       const running = yield* orchestrator.streamDomainEvents.pipe(
         Stream.filter(
           (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
@@ -703,6 +704,21 @@ it.live("Stop during a restart interrupts the turn the restart could not stop", 
       yield* Fiber.join(running);
       const runId = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!.id;
 
+      const interrupted = yield* eventSink
+        .stream({
+          threadId,
+          afterSequence: yield* eventSink.latestSequence({ threadId }),
+        })
+        .pipe(
+          Stream.map((stored) => stored.event),
+          Stream.filter(
+            (event) =>
+              event.type === "provider-turn.updated" && event.payload.status === "interrupted",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
       yield* orchestrator.dispatch({
         type: "message.dispatch",
         createdBy: "user",
@@ -721,6 +737,8 @@ it.live("Stop during a restart interrupts the turn the restart could not stop", 
         threadId,
         runId,
       });
+      yield* worker.drain();
+      yield* Fiber.join(interrupted);
       yield* worker.drain();
       return {
         projection: yield* orchestrator.getThreadProjection(threadId),
