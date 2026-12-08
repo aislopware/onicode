@@ -7694,3 +7694,4 @@ a80df809d5	take	fix(shared): keep footnotes after multiline inline double-dollar
 90f7537107	take	fix(shared): footnotes in self-closed double-dollar lines link when math is off (applied TEXT_SPANNING_BLOCKS/spanningBlocks(math) across all upstream sites plus Onicode wrapper tracking L2081 & headingSlugs L2368)
 e0a522c34b	take	take-adapted: EPUB @import supports() with OfficeArchive and TestArchive (zero JSZip)
 81e6d6efd6	take	take-adapted: quoted heading/fence before link definitions adapted to scanMarkdown index and held rewind
+2d9f43eb09	take	take-adapted: Find in rendered Markdown file chips preserving useMoreCharactersLabel and @onicode/shared imports
