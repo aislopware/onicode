@@ -10,6 +10,7 @@ import * as DateTime from "effect/DateTime";
 
 import {
   backgroundWorkHoldsCompletion,
+  backgroundWorkNeedsUserAction,
   monitorHoldsWakeCompletion,
 } from "./orchestrationV2PendingBackgroundWork.ts";
 
@@ -63,22 +64,36 @@ export type ChildThreadRequest = "approval" | "user_input";
 export function childThreadRequest(
   thread: Pick<
     OrchestrationV2ThreadShell,
-    "activityRunStatus" | "creationSource" | "lineage" | "pendingRuntimeRequest" | "status"
+    | "activityRunStatus"
+    | "creationSource"
+    | "lineage"
+    | "pendingBackgroundTasks"
+    | "pendingRuntimeRequest"
+    | "status"
   >,
 ): ChildThreadRequest | null {
+  const waitsOnUser = backgroundWorkNeedsUserAction(thread.pendingBackgroundTasks ?? []);
   const request = thread.pendingRuntimeRequest;
-  if (request === null || request.kind === "auth_refresh") return null;
-  const asks = request.kind === "user_input" ? "user_input" : "approval";
-  if (thread.lineage.sideChat === true) return asks;
+  const asks =
+    request === null || request.kind === "auth_refresh"
+      ? null
+      : request.kind === "user_input"
+        ? "user_input"
+        : "approval";
+  if (thread.lineage.sideChat === true) return asks ?? (waitsOnUser ? "user_input" : null);
   if (
     thread.lineage.relationshipToParent !== "subagent" ||
-    isProviderNativeSubagentThread(thread) ||
-    (thread.activityRunStatus ?? null) === null ||
-    (asks === "user_input" && request.userOnly !== true)
+    isProviderNativeSubagentThread(thread)
   ) {
     return null;
   }
-  return asks;
+  const liveRequest =
+    asks !== null &&
+    (thread.activityRunStatus ?? null) !== null &&
+    (asks !== "user_input" || request?.userOnly === true)
+      ? asks
+      : null;
+  return liveRequest ?? (waitsOnUser ? "user_input" : null);
 }
 
 export interface ProjectThreadAwarenessV2Input {
@@ -168,7 +183,13 @@ function resolveThreadAwarenessPhaseV2(
   if ((asked && own.kind !== "user_input") || childRequest === "approval") {
     return "waiting_for_approval";
   }
-  if (asked || childRequest === "user_input") return "waiting_for_input";
+  if (
+    asked ||
+    childRequest === "user_input" ||
+    backgroundWorkNeedsUserAction(thread.pendingBackgroundTasks ?? [])
+  ) {
+    return "waiting_for_input";
+  }
   switch (thread.activityRunStatus ?? thread.status) {
     case "preparing":
     case "starting":
