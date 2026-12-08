@@ -7312,3 +7312,4 @@ e9682b9f34	take	fix(web): offer worktree cleanup when deleting threads with suba
 f07f6bc789	take	added !event.altKey while keeping !isImeKeyDown(event.nativeEvent)
 6f893b22fc	take	fix(client-runtime): read-aloud keeps a changed speed into the next speech chunk (#50159)
 cd8743eb5a	take	fix(web): keep math offsets aligned in messages with insight blocks (#50217)
+1009c3294c	take	fix(web): digit shortcuts answer a waiting question instead of typing into the composer (#50222)
