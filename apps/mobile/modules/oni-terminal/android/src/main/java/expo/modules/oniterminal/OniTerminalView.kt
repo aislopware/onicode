@@ -32,7 +32,7 @@ class OniTerminalView(context: Context, appContext: AppContext) : ExpoView(conte
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? =
       super.onCreateInputConnection(outAttrs)?.let { connection ->
         TerminalInputConnection(connection, sentText, { !readOnly }) { count ->
-          if (!readOnly) onInput(mapOf("data" to "\u007F".repeat(count)))
+          emitUserInput("\u007F".repeat(count))
         }
       }
   }
@@ -185,9 +185,9 @@ class OniTerminalView(context: Context, appContext: AppContext) : ExpoView(conte
   init {
     terminalCanvas.fontSizeSp = fontSize
     terminalCanvas.onRequestKeyboard = { requestKeyboardFocus() }
-    terminalCanvas.onScrollRows = { delta ->
+    terminalCanvas.onScrollRows = { delta, col, row ->
       if (terminalHandle != 0L) {
-        GhosttyBridge.nativeScroll(terminalHandle, delta)
+        emitResponse(GhosttyBridge.nativeScrollWheel(terminalHandle, delta, col, row))
         renderSnapshot()
       }
     }
@@ -291,10 +291,10 @@ class OniTerminalView(context: Context, appContext: AppContext) : ExpoView(conte
     inputView.setOnEditorActionListener(
       TerminalEnterListener({ readOnly }) {
         // Enter must send CR: raw-mode TUIs treat LF as Ctrl+J (insert newline).
-        onInput(mapOf("data" to "\r"))
+        emitUserInput("\r")
       },
     )
-    val navigationKeys = TerminalNavigationKeyListener { onInput(mapOf("data" to it)) }
+    val navigationKeys = TerminalNavigationKeyListener { emitUserInput(it) }
     inputView.setOnKeyListener { _, keyCode, event ->
       if (readOnly) return@setOnKeyListener true
       if (navigationKeys.onKey(inputView, keyCode, event)) return@setOnKeyListener true
@@ -302,13 +302,11 @@ class OniTerminalView(context: Context, appContext: AppContext) : ExpoView(conte
       when {
         keyCode == KeyEvent.KEYCODE_DEL -> {
           sentText.removeCodePoints(1)
-          onInput(mapOf("data" to "\u007F"))
+          emitUserInput("\u007F")
           true
         }
         event.isCtrlPressed && keyCode in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z -> {
-          onInput(
-            mapOf("data" to (keyCode - KeyEvent.KEYCODE_A + 1).toChar().toString()),
-          )
+          emitUserInput((keyCode - KeyEvent.KEYCODE_A + 1).toChar().toString())
           true
         }
         else -> false
@@ -325,7 +323,7 @@ class OniTerminalView(context: Context, appContext: AppContext) : ExpoView(conte
           if (start < end) {
             val insertedText = s.subSequence(start, end).toString()
             sentText.append(insertedText)
-            onInput(mapOf("data" to insertedText))
+            emitUserInput(insertedText)
           }
         }
 
@@ -475,6 +473,20 @@ class OniTerminalView(context: Context, appContext: AppContext) : ExpoView(conte
     TerminalFrame.decode(
       GhosttyBridge.nativeSnapshot(terminalHandle)
     )?.let(terminalCanvas::setFrame)
+  }
+
+  private fun scrollToBottom() {
+    terminalCanvas.stopFling()
+    if (terminalHandle != 0L) {
+      GhosttyBridge.nativeScrollToBottom(terminalHandle)
+      renderSnapshot()
+    }
+  }
+
+  private fun emitUserInput(data: String) {
+    if (readOnly || data.isEmpty()) return
+    scrollToBottom()
+    onInput(mapOf("data" to data))
   }
 
   private fun emitResponse(response: ByteArray) {
