@@ -7135,3 +7135,4 @@ b365b19454	take	kept platform.ts Relay-free while adopting createMobileNetworkSt
 73223b1c29	take	clean merge of ShellChangeLog, ShellStream, OrchestrationEventStore, ws, and TransferBudget; verified typecheck + tests
 a625014164	take	adopted compact MCP subgrid table + toolsSettings.logic.ts while preserving #968 RepositoryMcpServerRows, usedThroughCodeMode/runs-locally/labs-off notes, auto-import copy, ~/icons, isAgentMcpServerInOnicode, omitting dead gatewayOffImpact/Labs-off banner; regenerated & translated 34 keys x 11 web locales (i18n:check + icons:check + lint + typecheck green)
 408f2ec652	take	kept is24Hour: snoozeMenuIs24Hour in HomeScreen and ThreadNavigationSidebar alongside threadRowPermissionsAtom
+4b9f2a628c	take	ported throughSequence cursor advance + subscribeDynamicWithInput/attemptId/receivedAuthoritativeSnapshot + snapshotWriteLock onto Onicode shell.ts (preserving SHELL_STALL_AFTER_MILLIS and ClientDiagnostics); 102/102 tests green
