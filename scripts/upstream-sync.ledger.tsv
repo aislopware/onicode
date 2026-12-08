@@ -7548,3 +7548,4 @@ afc9ff500e	take	preserved SideChatSource in useSideChat.ts; kept desktop-only vo
 0efff52d0b	take	fix(server): a hook-rejected first commit no longer leaves files staged in a new repository (#50993)
 5034b6711d	take	fix(server): whole-word regex search finds words past 100 partial hits in a file (#51005)
 20c6be0f71	skip	apps/mobile-nitro/ only; classic RN PullRequestFiles.tsx already keeps FilesFooter visible
+1329d710f2	take	fix(desktop): quit hint shows above open popups (#50989)
