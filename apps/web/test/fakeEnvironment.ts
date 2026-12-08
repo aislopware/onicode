@@ -443,6 +443,23 @@ const publishServerConfig = () => {
   if (configGate !== null) return;
   for (const queue of serverConfigSubscribers) Queue.offerUnsafe(queue, serverConfigSnapshot());
 };
+const shellSnapshot = (): OrchestrationV2ShellStreamItem => ({
+  kind: "snapshot",
+  snapshot: {
+    schemaVersion: 1,
+    snapshotSequence: sequence,
+    projects,
+    threads: threads.filter((thread) => !thread.olderSettled && !thread.deleted).map(shellOf),
+    archivedThreads: [],
+  },
+});
+const publishSnapshots = () => {
+  publishServerConfig();
+  if (shellSubscriber !== null) {
+    sequence += 1;
+    Effect.runSync(Queue.offerAll(shellSubscriber, [shellSnapshot(), { kind: "synchronized" }]));
+  }
+};
 
 const subscribe = <A>(first: ReadonlyArray<A>, register?: (queue: Queue.Queue<A>) => () => void) =>
   Stream.unwrap(
@@ -495,21 +512,7 @@ const handlers: Record<string, RpcHandler> = {
     }),
   [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: () =>
     subscribe<OrchestrationV2ShellStreamItem>(
-      [
-        {
-          kind: "snapshot",
-          snapshot: {
-            schemaVersion: 1,
-            snapshotSequence: sequence,
-            projects,
-            threads: threads
-              .filter((thread) => !thread.olderSettled && !thread.deleted)
-              .map(shellOf),
-            archivedThreads: [],
-          },
-        },
-        { kind: "synchronized" },
-      ],
+      [shellSnapshot(), { kind: "synchronized" }],
       (queue) => {
         shellSubscriber = queue;
         return () => {
@@ -672,7 +675,6 @@ export function installFakeEnvironment(
     ),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
   };
-  publishServerConfig();
   dispatched = [];
   acceptCommands = options?.acceptCommands === true;
   projects = [
@@ -683,6 +685,7 @@ export function installFakeEnvironment(
       workspaceRoot: `/workspace/${extra.title}`,
     })),
   ];
+  publishSnapshots();
   holdCommand = options?.holdCommand ?? (() => false);
   globalThis.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
@@ -708,13 +711,13 @@ export function installFakeEnvironment(
     threads = [];
     configGate = null;
     baseServerConfig = makeServerConfig([CODEX_PROVIDER]);
-    publishServerConfig();
     dispatched = [];
     acceptCommands = false;
     projects = [project];
     holdCommand = () => false;
     pendingDispatches = [];
     reconnectRefusal = null;
+    publishSnapshots();
   });
 }
 
