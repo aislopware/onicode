@@ -11,11 +11,17 @@ export function useConnectionController() {
     environmentCatalog.setEnabled,
     "environment toggle",
   );
+  const setEnvironmentPinnedMutation = useAtomCommand(
+    environmentCatalog.setPinned,
+    "environment pin",
+  );
 
   const removeEnvironment = (environmentId: EnvironmentId) =>
     removeEnvironmentMutation(environmentId);
   const setEnvironmentEnabled = (environmentId: EnvironmentId, enabled: boolean) =>
     setEnvironmentEnabledMutation({ environmentId, enabled });
+  const setEnvironmentPinned = (environmentId: EnvironmentId, pinned: boolean) =>
+    setEnvironmentPinnedMutation({ environmentId, pinned });
   const updateEnvironment = (
     environmentId: EnvironmentId,
     updates: { readonly displayUrl: string },
@@ -28,6 +34,7 @@ export function useConnectionController() {
   return {
     removeEnvironment,
     setEnvironmentEnabled,
+    setEnvironmentPinned,
     updateEnvironment,
   };
 }

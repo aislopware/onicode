@@ -23,6 +23,7 @@ import {
   removeConnectionFromCatalog,
   replaceCatalogValue,
   setConnectionEnabledInCatalog,
+  setConnectionPinnedInCatalog,
   setRoutesInCatalog,
 } from "../platform/storageDocument.ts";
 import { fetchRemoteSessionState } from "../authorization/remote.ts";
@@ -173,6 +174,7 @@ function layerCatalogStores(catalog: Ref.Ref<ConnectionCatalogDocument>) {
       Persistence.ConnectionTargetStore.of({
         list: read.pipe(Effect.map((document) => document.targets)),
         listDisabled: read.pipe(Effect.map((document) => document.disabledEnvironmentIds)),
+        listPinned: read.pipe(Effect.map((document) => document.pinnedEnvironmentIds)),
       }),
     ),
     Layer.succeed(
@@ -182,10 +184,12 @@ function layerCatalogStores(catalog: Ref.Ref<ConnectionCatalogDocument>) {
           update((document) => registerConnectionInCatalog(document, registration, routes)),
         setRoutes: (environmentId, routes) =>
           update((document) => setRoutesInCatalog(document, environmentId, routes)),
-        remove: (environmentId) =>
-          update((document) => removeConnectionFromCatalog(document, environmentId)),
+        remove: (environmentId, options) =>
+          update((document) => removeConnectionFromCatalog(document, environmentId, options)),
         setEnabled: (environmentId, enabled) =>
           update((document) => setConnectionEnabledInCatalog(document, environmentId, enabled)),
+        setPinned: (environmentId, pinned) =>
+          update((document) => setConnectionPinnedInCatalog(document, environmentId, pinned)),
       }),
     ),
     Layer.succeed(
@@ -265,10 +269,12 @@ function layerPairingOnboarding(
           Layer.mock(Persistence.ConnectionTargetStore)({
             list: Effect.succeed([]),
             listDisabled: Effect.succeed([]),
+            listPinned: Effect.succeed([]),
           }),
           Layer.mock(Persistence.ConnectionRegistrationStore)({
             register: () => Effect.void,
             setEnabled: () => Effect.void,
+            setPinned: () => Effect.void,
           }),
           Layer.mock(ConnectionProfileStore.ConnectionProfileStore)({}),
           Layer.mock(ConnectionCredentialStore.ConnectionCredentialStore)({

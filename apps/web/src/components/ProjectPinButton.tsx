@@ -51,6 +51,7 @@ export function ProjectPinButton(props: {
               tabIndex={-1}
               aria-hidden="true"
               onPointerDown={(event) => event.stopPropagation()}
+              onPointerUp={(event) => event.stopPropagation()}
               onMouseDown={(event) => event.preventDefault()}
               onClick={(event) => {
                 event.preventDefault();
