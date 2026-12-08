@@ -7044,3 +7044,4 @@ e85320e519	take	Preserved displayedPlanMarkdown import in threadFindText.ts
 6c0626ae60	take	Omitted absent mobile-nitro MessageMarkdown.tsx and preserved Onicode fileLinks/filePath test cases
 0667e88b04	take	fix(test): VcsStatusBroadcaster checkout test no longer flakes when HEAD.lock events arrive apart (#49494)
 78a87e091f	take	Resolved EOF test conflict in ScheduledTaskService.schedule.test.ts
+5f43964b48	take	Added allowAlreadySettled to Onicode retireThread force-stop dispatch and preserved #968 code-exec Orchestrator cases
