@@ -7487,3 +7487,4 @@ f78383ba52	take	fix(web): guide file rows show the full path and note when expan
 9a3f183fc3	take	fix(opencode): Usage keeps parsed rows across OpenCode WAL checkpoints (#50667)
 9f2673ff58	take	vite-plus 1.9.0 already on HEAD; took only untrackedEnv in scripts/lib/cached-tests.ts
 119cf27dff	skip	pnpm@12.26.0 already on Onicode HEAD
+43c58fae01	skip	engines.node 26.14.0 already on Onicode HEAD
