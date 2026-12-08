@@ -7349,3 +7349,4 @@ a76ce545ba	take	Kept Onicode useFormattingLocale import and dropped unused Messa
 fc35459970	take	Omitted 7 absent mobile-nitro files; kept Onicode settings-search cases; added RN threadStreamHaptics.test.ts; synced 7 keys across 11 mobile locales
 a626ea625a	take	Verified font-oni-medium/regular in floating-working-control.tsx; synced 3 new keys across 11 mobile locales
 ccaf130074	take	Omitted 10 mobile-nitro files, nitro-ui-navigation patch, and pnpm-lock.yaml; remapped OniWorkspaceNavigationModule.kt (Android native fingerprint bump); preserved Onicode HomeRouteScreen header and openEnvironmentSettings
+25efb05263	take	fix(server): thread message search finds Turkish dotted capital I in short query words (#50292)
