@@ -7576,3 +7576,4 @@ c126578968	take	fix(client-runtime): CUDA files (.cu, .cuh) get syntax colours (
 3f8d8961ea	skip	apps/mobile-nitro/src/App.tsx only (removed); classic RN already sets initialRouteName: Home
 15a3ce8d56	take	fix(web): thread group connector lines no longer have gaps or bright spots (kept motion-reduce:transition-none!)
 0aa73de7a8	take	fix(web): question option badges can be picked from the answer box (#37353)
+c91eac11d4	take	fix(client-runtime): undoing Settle keeps a pinned thread's Active position (#50606)
