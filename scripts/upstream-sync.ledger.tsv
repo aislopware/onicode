@@ -7562,3 +7562,4 @@ d6af543d8f	skip	upstream v0.1.15 release version bump
 fd808ea042	take	fix(server): terminals open right away while Commit & Push runs (preserved canonicalized symlink-safe workspaceLease, withWorkspaceLeaseOrElse, and SharedCheckoutGuard)
 c94657dc51	take	fix(server): container memory warning follows the container's own cgroup (wired ownCgroup helper)
 3e503945cc	skip	apps/mobile-nitro/ only (removed); classic RN apps/mobile already has userMessage disabling math, awaitsRepositoryChoice, matchComposerProjectItems, and swipe-dismiss
+58398cdd85	take	fix(web,mobile): MCP App thread links open the thread in Onicode (omitted removed apps/mobile-nitro/; used oni-thread:// link in McpAppFrame.browser.test.tsx)
