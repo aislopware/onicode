@@ -450,7 +450,7 @@ describe("issue toolkit handlers", () => {
         [],
         Layer.mock(IssueService.IssueService)({
           detail: () => Effect.succeed(lent),
-          linkMetadata: () => Effect.succeed(lent),
+          summary: () => Effect.succeed(lent),
           resolveUrl: (url) =>
             Effect.succeed({
               projectId: ProjectId.make("other"),
