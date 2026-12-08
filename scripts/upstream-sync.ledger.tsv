@@ -7513,3 +7513,4 @@ a4c988f936	take	fix(server): a stalled VCS status subscriber no longer keeps eve
 7f16d27287	take	fix(mobile): a pending PR task deleted during checkout no longer starts (#50729)
 00299c1d6f	take	fix(chat): group pull request watches in the status line (#49919)
 860fca2a37	take	remapped cloud/serviceLauncherClient.{ts,test.ts} to apps/server/src/service/serviceLauncherClient.{ts,test.ts} with onicode binary name
+ccc54e42fd	take	fix(web): workflow step previews keep a fenced code example whole (#50773)
