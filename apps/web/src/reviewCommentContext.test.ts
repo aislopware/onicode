@@ -1,6 +1,5 @@
 import { hydratePartialDiff } from "@pierre/diffs";
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
-import { pullRequestComposerContext } from "@onicode/client-runtime/pull-request-agent-tasks";
 import { isUserAuthoredReviewComment } from "@onicode/shared/composerContextLegacy";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -331,7 +330,11 @@ describe("review comment context parsing", () => {
     }
 
     for (const generated of [
-      pullRequestComposerContext(prMetadata, "550e8400-e29b-41d4-a716-446655440001"),
+      {
+        ...reviewCommentContextRecord(generatedPrSummary),
+        contextId: "550e8400-e29b-41d4-a716-446655440001",
+        pullRequest: prMetadata,
+      },
       generatedPrSummary,
       reviewCommentContextRecord(generatedPrSummary),
       generatedPrReference,
