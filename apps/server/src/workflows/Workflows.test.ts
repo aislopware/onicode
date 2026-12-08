@@ -3032,24 +3032,24 @@ it.effect("a pull request opened behind a quiet repository on the same page stil
       Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
         yield* workflows.sweep;
-        yield* TestClock.adjust("2 minutes");
         // A quiet repository's old entry sits last on page 0; active repo's newer PR sits on page 1.
         forge.pages.push(
           [
             pullRequestAt(2000, "1970-01-01T00:01:45.000Z", "1970-01-01T00:01:45.000Z"),
-            {
+            decodePullRequest({
               ...pullRequestAt(3000, "1969-12-01T00:00:00.000Z", "1969-12-01T00:00:00.000Z"),
               provider: "gitlab",
               host: "gitlab.com",
               repository: "me/docs",
               url: "https://gitlab.com/me/docs/-/merge_requests/3000",
-            },
+            }),
           ],
           [
             pullRequestAt(1000, "1970-01-01T00:01:00.000Z", "1970-01-01T00:01:00.000Z"),
             pullRequestAt(999, "1969-12-01T00:00:00.000Z", "1969-12-31T23:00:00.000Z"),
           ],
         );
+        yield* TestClock.adjust("2 minutes");
         yield* workflows.sweep;
         const started = (yield* workflows.list()).filter((run) => run.workflow === "greet");
         const results = yield* Effect.forEach(started, (run) =>
