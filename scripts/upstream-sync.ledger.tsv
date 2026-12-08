@@ -7709,3 +7709,4 @@ df85d7e59c	take	fix(web): terminal Markdown links open their local destination w
 ac626956d0	take	take-adapted: ODT nested spans preserving TestArchive and Onicode repeat(text:c, 100, 0)
 aa42f5d202	take	take-adapted: providerInstanceGlyphs implemented with Intl.Segmenter instead of absent graphemeCutIndex
 528077d35a	take	fix(server): scheduled tasks for a thread that moved to another machine turn off instead of failing forever (#50959)
+7c58956c39	take	fix(client-runtime): label the following command after a POSIX command -v or -V lookup guard (#50984)

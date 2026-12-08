@@ -221,6 +221,7 @@ describe("commandProgramName", () => {
 
   it.each([
     "command -v git",
+    "command -v rg || exit 1",
     "exec > output.log",
     "exec -ca",
     "exec -ca myname",
@@ -261,6 +262,14 @@ describe("commandProgramName", () => {
       expect(commandProgramName(command)).toBe(program);
     },
   );
+
+  it.each([
+    ["command -v pnpm >/dev/null && pnpm install", "pnpm"],
+    ["command -pv node && node build.js", "node"],
+    ["command -V rg >/dev/null 2>&1 || exit 1; rg TODO", "rg"],
+  ])("labels the command after a lookup guard: %s", (command, program) => {
+    expect(commandProgramName(command)).toBe(program);
+  });
 
   it("uses the command after leading shell comments", () => {
     expect(commandProgramName("# first comment\n  # second comment\ngit status")).toBe("git");
