@@ -12,6 +12,7 @@ import {
 } from "@onicode/contracts";
 
 export {
+  createKeybindingShortcutMatcher,
   duplicateSymbolLetterKey,
   EVENT_CODE_SHORTCUT_KEYS,
   isMacPlatform,
