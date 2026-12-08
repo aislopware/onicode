@@ -7237,3 +7237,4 @@ bc3d093280	take	perf(desktop,server,web): cut launch overhead, idle wakes, and l
 4d32577cae	skip	mobile-nitro only (apps/mobile-nitro/src/state/usage.ts absent; classic apps/mobile/src/state/usage.ts already passes mFallback and translates via useMessages)
 c55652074d	take	fix(web): delegated thread's From badge shows the source environment's current name (kept threadTitleText in ChatView)
 28592454d7	take	fix(server): migration 151 (upstream 133) no longer stalls startup on large databases (applied rowid paging + test to renumbered 151_StripStoredToolOutputImageBytes)
+8df76b8f0c	take	fix(server): workflow runs cut off before they start resume after a restart (adopted upstream over Onicode's submitted() MessageStorage reach-in: upstream's handingOver/cancelling/dispatched guards fix the cancel-while-handing-over race)
