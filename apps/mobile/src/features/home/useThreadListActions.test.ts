@@ -99,28 +99,30 @@ vi.mock("../../state/atom-registry", async () => {
           ? state.dropBusy
           : atom === "steady-shells-holding"
             ? state.holdingRows
-            : atom === "thread-shells"
-              ? state.shells
-              : atom === "asks-before-thread-delete"
-                ? state.confirmThreadDelete !== false
-                : atom === "queued-thread-keys" || atom === "pending-sync"
-                  ? new Set<string>()
-                  : new Map(
-                      [...state.scopes.keys()].map((environmentId) => [
-                        environmentId,
-                        {
-                          environment: {
-                            capabilities: {
-                              threadSettlement: true,
-                              threadSnooze: true,
-                              threadPinning: true,
-                              threadPinReorder: true,
-                              threadTitleRegeneration: true,
+            : atom === "steady-shells-holding-environments"
+              ? new Set(state.holdingRows ? state.connectedEnvironmentIds : [])
+              : atom === "thread-shells"
+                ? state.shells
+                : atom === "asks-before-thread-delete"
+                  ? state.confirmThreadDelete !== false
+                  : atom === "queued-thread-keys" || atom === "pending-sync"
+                    ? new Set<string>()
+                    : new Map(
+                        [...state.scopes.keys()].map((environmentId) => [
+                          environmentId,
+                          {
+                            environment: {
+                              capabilities: {
+                                threadSettlement: true,
+                                threadSnooze: true,
+                                threadPinning: true,
+                                threadPinReorder: true,
+                                threadTitleRegeneration: true,
+                              },
                             },
                           },
-                        },
-                      ]),
-                    ),
+                        ]),
+                      ),
   };
   // Real atoms such as composerDraftsAtom go to a real registry; strings are stubbed state.
   return {
@@ -163,6 +165,7 @@ vi.mock("../../state/threads", () => ({
   },
   steadyNavigationThreadShellsAtom: "thread-shells",
   steadyShellsHoldingAtom: "steady-shells-holding",
+  steadyShellsHoldingEnvironmentIdsAtom: "steady-shells-holding-environments",
   threadEnvironment: {
     pendingSyncAtom: () => "pending-sync",
     ...Object.fromEntries(
