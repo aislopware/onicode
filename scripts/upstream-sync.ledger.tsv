@@ -7532,3 +7532,4 @@ e462b035b2	skip	apps/mobile-nitro/ and patches/nitro-ui-navigation@0.4.0.patch o
 29ff4d2f84	take	fix(mobile): pasting a cut photo chip no longer sends the photo twice (#50809)
 89286f98e6	take	placed agentsOutsideServer check inside Onicode withinCgroupMemory helper
 4cf87ce030	skip	30/30 files Relay-only including 22 Relay-only i18n JSONs (removed in Onicode)
+705d96b723	take	verified __oniRecorder preserved across all call sites; kept remember() alongside Page.frameResized in CdpRelay.ts
