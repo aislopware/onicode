@@ -7431,3 +7431,4 @@ acba9c9561	skip	apps/mobile-nitro/ only (12 files)
 ebe7c9b8ec	take	fix(web): long Issues URL and saved filters no longer end in half a flag or joined emoji (#50433)
 17ce84432d	take	fix(shared): SSH-to-HTTPS clone URLs escape spaces and lone percent signs (#50448)
 3f5d9eb1ca	take	fix(gitcafe): accept pasted cafe pr checkout commands when linking pull requests (#50453)
+f3dc040bd5	take	kept Onicode's escapeMarkdownProse(label: true) in pastedMarkdownLinks.ts/markdown-clipboard.ts (already encodes drive-path closing brackets as &#93; across copy and paste); added #50458 regression cases to markdown-clipboard.test.ts
