@@ -692,6 +692,8 @@ const CODEX_STARTUP_WORK_GRACE = Duration.minutes(1);
 // lives in the group and would hold every probe open for the whole grace period.
 const codexProcessGroupIsBusy = Effect.fn("codexProcessGroupIsBusy")(
   function* (pid: number) {
+    // Windows has no process groups or pgrep; closing the scope there kills the whole tree.
+    if (yield* HostProcess.isWindows) return false;
     const { stdout } = yield* spawnAndCollect(
       "pgrep",
       ChildProcess.make("pgrep", ["-g", `${pid}`, "^(git|ssh)"]),
