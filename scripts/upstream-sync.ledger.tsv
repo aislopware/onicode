@@ -7719,3 +7719,4 @@ d08758f8eb	take	take-adapted: wrapping parens for file link chips preserving Oni
 14d2d36394	take	fix(client-runtime): handle zsh +c and -b option terminators in embedded script highlighting (#50997)
 1d3cff3416	take	fix(web): Machine load values stay on one line in narrow thread details (#51329)
 f6d974920b	take	take-adapted: sh/bash combined -c flags with distinct /work/repo-f test path alongside Onicode relative cd test
+dd25836557	take	take-adapted: workflowChip firstGraphemes uses Intl.Segmenter over O(32)-bounded code-point prefix instead of absent graphemeCutIndex
