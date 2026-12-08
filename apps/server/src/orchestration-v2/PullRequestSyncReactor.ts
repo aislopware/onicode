@@ -85,8 +85,8 @@ const PUSH_COMMAND = new RegExp(
 // `"a "'`b`'" c"`.
 const SHELL_WRAPPER = /^\s*(?:\S*\/)?(?:ba|z|da|k)?sh\s+-l?c\s+(?=["'])([\s\S]*)$/u;
 const SHELL_WORD_PIECE = /"((?:\\[\s\S]|[^"\\])*)"|'([^']*)'|\\([\s\S])|(\S)/gu;
-// Not `<<<`, a here-string.
-const HEREDOC_OPERATOR = /(?<!<)<<(?!<)(-?)[ \t]*/uy;
+// Not `<<<`, a here-string (skipped by callers before matching an opener).
+const HEREDOC_OPERATOR = /<<(?!<)(-?)[ \t]*/uy;
 // One piece of a heredoc delimiter word: `$'EOF'`, `'END-BODY'`, `"EOF"`, `\E` or `EOF`.
 const DELIMITER_PIECE =
   /\$'((?:\\[\s\S]|[^'\\])*)'|'([^']*)'|\$?"((?:\\[\s\S]|[^"\\])*)"|\\([\s\S])|((?:[^\s;&|()<>'"\\$]|\$(?!['"]))+)/uy;
@@ -283,6 +283,9 @@ function constructEnd(script: string, at: number, ends: Map<number, number>): nu
     } else if (char === "#" && atWordStart) {
       const lineEnd = script.indexOf("\n", index);
       index = lineEnd === -1 ? script.length : lineEnd;
+    } else if (script.startsWith("<<<", index)) {
+      index += 3;
+      wordStart = false;
     } else if (!(script.startsWith("((", index) && arithmetic(index, index))) {
       const opener = char === "<" ? heredocOpener(script, index) : undefined;
       if (opener !== undefined) {
