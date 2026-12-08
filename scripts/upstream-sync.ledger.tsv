@@ -7083,3 +7083,4 @@ afc3bdd329	take	clean port
 8e229d05a1	skip	upstream release version bump v0.1.14 (Onicode manages own versions)
 2a882aed74	skip	removed-only: apps/mobile-nitro/ absent
 cbb3baf38d	take	adapted message to desktop-only (no web app on Onicode)
+0e3fe6f905	take	extended existing workspace command test to [200, 503] preserving runsAsNativeCommand assertions and #976 compactedAt
