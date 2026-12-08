@@ -79,6 +79,10 @@ const SITES: Readonly<Record<string, ReadonlyArray<readonly [string, SiteCode]>>
     ["Unable to send to thread ${input.threadId}: ${user", "orchestration_error"],
     ["Unable to stop thread ${input.threadId}.", "orchestration_error"],
     ["Unable to interrupt thread ${input.threadId}: ${us", "orchestration_error"],
+    [
+      'error.reason === "superseded" ? "thread_not_interruptible" : "orchestration_error",',
+      "orchestration_error",
+    ],
   ],
   "ThreadMetadataMcpService.ts": [
     ["Unable to locate thread ${threadId}: ${errorMessag", "orchestration_error"],

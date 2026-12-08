@@ -61,6 +61,7 @@ const HINTS: Readonly<Record<string, string>> = {
   oni_thread_send: "-D-",
   oni_thread_wait: "R-I",
   oni_thread_interrupt: "-D-",
+  oni_thread_force_stop: "-D-",
   oni_environment_links: "R-I",
   oni_environment_link: "---",
   oni_environment_unlink: "-DI",
