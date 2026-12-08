@@ -212,6 +212,8 @@ code. Signed-in devices appear under **Authorized clients**, where you can revok
 Join both devices to the same tailnet. In the desktop app, enable **Tailscale
 HTTPS** in **Settings → Sharing & access**. Turn it off there to remove that route.
 
+In WSL-only mode, sign in to Tailscale on Windows and keep WSL localhost forwarding enabled.
+
 Your tailnet needs MagicDNS and HTTPS certificates enabled; see
 [Tailscale's HTTPS setup](https://tailscale.com/docs/how-to/set-up-https-certificates).
 On Linux, Onicode also needs permission to manage Tailscale; see
