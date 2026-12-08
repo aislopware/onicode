@@ -230,7 +230,7 @@ function wrapperDepth(
 }
 
 const COMMENT_START = /^ {0,3}<!--/;
-const INDENTED_CODE = /^(?: {4}|\t)/;
+const INDENTED_CODE = /^(?: {4}| {0,3}\t)/;
 // A backtick run is whole, so a span never starts inside a longer run.
 const INLINE_CODE = /(?<!`)(`+)(?:[^`]|[^`][\s\S]*?[^`])\1(?!`)/g;
 
@@ -1381,6 +1381,12 @@ function scanMarkdown(
   let afterQuote = false;
   // A quoted heading, break or fence leaves no paragraph for the next line to continue.
   let afterClosedQuoteLeaf = false;
+  // The quote depth of the previous line when it was quoted paragraph text a setext underline can end.
+  let afterQuotedTextDepth = 0;
+  // List items inside a quote own its later lines, so their underlines are not quoted headings.
+  let afterQuotedList = false;
+  // A quoted paragraph that opens with a link definition never becomes setext heading content.
+  let afterQuotedDefinition = false;
   // A `$$` inside a quoted fence is code; a shallower quote line ends the fence with its quote.
   let quotedFence: { marker: string; depth: number } | undefined;
   // Remark-math's quoted `$$` can turn the quoted lines after it into paragraph text.
@@ -1616,6 +1622,9 @@ function scanMarkdown(
     let closedBlock = false;
     let plainProse = false;
     let closedQuoteLeaf = false;
+    let quotedTextDepth = 0;
+    let quotedList = false;
+    let quotedDefinition = false;
     let setextHeading = false;
     if (!inFrontmatter) {
       // A block at the margin after a blank line closes every quote and list.
@@ -2085,6 +2094,7 @@ function scanMarkdown(
         const quoted = QUOTE_MARKERS.exec(line)?.[0];
         const quotedContent = quoted === undefined ? "" : line.slice(quoted.length);
         const depth = quoted?.split(">").length ?? 0;
+        const inQuotedFence = quotedFence?.depth === depth;
         if (quotedFence?.depth === depth) {
           const closer = QUOTED_FENCE_CLOSE.exec(quotedContent)?.[1];
           if (
@@ -2102,12 +2112,43 @@ function scanMarkdown(
           quotedFence = marker === undefined ? undefined : { marker, depth };
           quotedMath ||= math && DISPLAY_MATH_OPEN.test(quotedContent);
         }
+        const quotedProse =
+          quoted !== undefined && !inQuotedFence && !quotedMath && !BLANK_LINE.test(quotedContent);
         closedQuoteLeaf =
           quoted !== undefined &&
           !quotedMath &&
           (ATX_HEADING.test(quotedContent) ||
             THEMATIC_BREAK.test(quotedContent) ||
-            FENCE_OPEN.test(quotedContent));
+            FENCE_OPEN.test(quotedContent) ||
+            (quotedProse &&
+              depth === afterQuotedTextDepth &&
+              SETEXT_UNDERLINE.test(quotedContent)));
+        const lazyQuoteLine =
+          quoted === undefined &&
+          afterQuote &&
+          !BLANK_LINE.test(line) &&
+          !LIST_ITEM.test(line) &&
+          !opensNonParagraph(line, math);
+        quotedList =
+          quoted === undefined
+            ? lazyQuoteLine && afterQuotedList
+            : afterQuotedList || LIST_ITEM.test(quotedContent);
+        const quotedParagraphLine =
+          quotedProse &&
+          !closedQuoteLeaf &&
+          !quotedList &&
+          (depth === afterQuotedTextDepth || !INDENTED_CODE.test(quotedContent)) &&
+          !opensNonParagraph(quotedContent, math);
+        quotedDefinition =
+          (quotedParagraphLine &&
+            (afterQuotedDefinition ||
+              (depth !== afterQuotedTextDepth && LINK_DEFINITION_START.test(quotedContent)))) ||
+          (lazyQuoteLine && afterQuotedDefinition);
+        if (quotedParagraphLine && !quotedDefinition) {
+          quotedTextDepth = depth;
+        } else if (lazyQuoteLine) {
+          quotedTextDepth = afterQuotedTextDepth;
+        }
         const containedFootnote =
           listContentIndent !== Infinity &&
           indent >= listContentIndent &&
@@ -2227,6 +2268,9 @@ function scanMarkdown(
       afterClosedBlock = false;
       afterPlainProse = false;
       afterClosedQuoteLeaf = false;
+      afterQuotedTextDepth = 0;
+      afterQuotedList = false;
+      afterQuotedDefinition = false;
       quotedFence = undefined;
       quotedMath = false;
       index = held.index - 1;
@@ -2244,6 +2288,9 @@ function scanMarkdown(
       resetFlow(index + 1, inFrontmatter);
     }
     afterClosedQuoteLeaf = closedQuoteLeaf;
+    afterQuotedTextDepth = quotedTextDepth;
+    afterQuotedList = quotedList;
+    afterQuotedDefinition = quotedDefinition;
     afterHeading =
       !inFrontmatter &&
       !handledAsFootnote &&

@@ -7786,3 +7786,4 @@ c11390fa83	take	take-adapted: wire footnoteParagraphOpen into finishFootnoteDef,
 ab22318c10	take	fix(web): /clear then another agent no longer shows "Context handoff pending" (#51434)
 42ca3a9fab	take	fix(web): find in rendered Markdown counts off-screen document chips (#51470)
 ce0bf46879	take	fix(client-runtime): quoted thread title searches match in scheduled task pickers (#51469)
+c7786d6d29	take	take-adapted: update existing INDENTED_CODE at line 233 instead of duplicating and reset afterQuotedTextDepth/afterQuotedList/afterQuotedDefinition in held rewind
