@@ -7,6 +7,7 @@ import type {
 } from "@onicode/contracts";
 import { formatModelSlugName, resolveSelectableModel } from "@onicode/shared/model";
 import { fileDisplayName } from "@onicode/shared/path";
+import { graphemeFloor, trimCutPrefix } from "@onicode/shared/String";
 import { resolveModelShortName } from "../providerClients.ts";
 import { isTerminalSubagentStatus } from "./subagentRuntime.ts";
 import { mFallback, msg, plural, part } from "gt-i18n";
@@ -163,24 +164,27 @@ export function subagentDetailPreview(input: {
   if (detail.length <= 280) return detail.trimEnd().replace(/\s+/gu, " ") || null;
   const whitespace = /\s+/uy;
   let compact = "";
-  for (let index = 0; index < detail.length; index += 1) {
+  for (let index = 0; index < detail.length; ) {
     whitespace.lastIndex = index;
     const gap = whitespace.exec(detail);
     if (gap) {
       index += gap[0].length;
       if (index === detail.length) break;
-      if (compact.length > 0) compact += " ";
-    }
-    compact += detail[index];
-    if (compact.length > 280) {
-      let end = 280;
-      const previous = compact.charCodeAt(end - 1);
-      const next = compact.charCodeAt(end);
-      if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
-        end -= 1;
+      if (compact.length > 0) {
+        if (compact.length + 1 > 280) {
+          return `${trimCutPrefix(compact, " ")}…`;
+        }
+        compact += " ";
       }
-      return `${compact.slice(0, end).trimEnd()}…`;
     }
+    const character = String.fromCodePoint(detail.codePointAt(index) ?? 0);
+    index += character.length;
+    if (compact.length + character.length > 280) {
+      compact += character;
+      const cut = graphemeFloor(compact, 280);
+      return `${trimCutPrefix(compact.slice(0, cut), compact.slice(cut))}…`;
+    }
+    compact += character;
   }
   return compact || null;
 }
