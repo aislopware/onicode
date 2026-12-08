@@ -182,7 +182,12 @@ import { formatComposerContextReference } from "@onicode/shared/composerContextR
 import { appAtomRegistry } from "./atom-registry";
 import { nativeImagePasteCount, nativeImagePasteKey } from "./composerDraftOperations";
 import { questionAttachmentDraftKey } from "./question-attachments";
-import { appendUnsentQuestionAttachments, resolveQuestionImagePreparations, startQuestionImagePreparation } from "./question-attachment-preparation";
+import {
+  appendUnsentQuestionAttachments,
+  moveQuestionAttachmentsToThread,
+  resolveQuestionImagePreparations,
+  startQuestionImagePreparation,
+} from "./question-attachment-preparation";
 import { threadOutboxManager } from "./thread-outbox";
 import { appendComposerDraftAttachments, captureComposerDraftInsertion, countComposerDraftAttachmentsAfterSelection, getComposerDraftAfterSelection, clearComposerDraftContent, clearComposerDraftContentState, subscribeComposerDraftModelReconciliation, composerDraftsAtom, createNewTaskDraft, createComposerDraftContextHistory, setComposerDraftContext, decodePersistedComposerState, ensureComposerDraftsLoaded, type ComposerDraft, findNewTaskDraftKeys, flushComposerDrafts, getComposerDraftSnapshot, mergeComposerDraftContentState, migrateLegacyNewTaskDraft, modelOptionMemoryAtom, releaseUnusedComposerAttachmentFiles, removeComposerDraftsForEnvironment, replaceComposerDraftAttachment, replaceComposerDraftAttachments, resetComposerDraftsLoadState, retargetNewTaskDraft, setComposerDraftText, insertComposerDraftContext, rememberComposerDraftSelection, setComposerDraftAttachmentUpload, waitForComposerDraftsLoaded, stickyComposerModelSelectionAtom, storeDrawnComposerDraftImage, undoComposerDraftMergeState, updateComposerDraftSettings, watchComposerDraftEdits, joinNativeImagesToDraft, releaseComposerDraftModelSelection } from "./use-composer-drafts";
 
@@ -746,6 +751,53 @@ describe("mobile composer drafts", () => {
       );
     });
 
+  });
+
+  it("moves none of a question's images when the thread draft has no room for every chip", async () => {
+    const outboxLoad = vi
+      .spyOn(threadOutboxManager, "load")
+      .mockResolvedValue({ status: "complete" });
+    onTestFinished(() => outboxLoad.mockRestore());
+    const records = Array.from({ length: 199 }, (_, index) => ({
+      version: 1 as const,
+      kind: "terminal" as const,
+      contextId: ComposerContextId.make(`terminal-${index}`),
+      label: `Output ${index}`,
+      terminalId: "main",
+      terminalLabel: "Terminal",
+      lineStart: 1,
+      lineEnd: 1,
+      text: "Build failed",
+    }));
+    const threadKey = "environment-1:full-context-thread";
+    const thread = {
+      text: records.map(formatComposerContextReference).join(" "),
+      attachments: [],
+      context: { version: 1 as const, records },
+    };
+    appAtomRegistry.set(composerDraftsAtom, { [threadKey]: thread });
+    const images = ["shade", "tint"].map((id) => ({
+      id,
+      type: "image" as const,
+      name: `${id}.png`,
+      mimeType: "image/png",
+      sizeBytes: id.length,
+      fileUri: `file:///${id}.png`,
+      previewUri: `file:///${id}.png`,
+    }));
+    const questionKey = "environment-1:question-draft";
+    appendComposerDraftAttachments(questionKey, images);
+
+    expect(moveQuestionAttachmentsToThread(questionKey, threadKey)).toBe(false);
+    expect(getComposerDraftSnapshot(threadKey)).toEqual(thread);
+    expect(getComposerDraftSnapshot(questionKey).attachments).toEqual(images);
+    await releaseUnusedComposerAttachmentFiles(images);
+    expect(composerAttachmentCleanupMocks.remove).not.toHaveBeenCalled();
+
+    setComposerDraftText(threadKey, "");
+    expect(moveQuestionAttachmentsToThread(questionKey, threadKey)).toBe(true);
+    expect(getComposerDraftSnapshot(threadKey).attachments).toEqual(images);
+    expect(getComposerDraftSnapshot(questionKey).attachments).toEqual([]);
   });
 
   it.each(["attachment", "context", "imported context"])(
