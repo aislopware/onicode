@@ -598,14 +598,14 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "linked-environments-beta",
     title: msg("Linked environments"),
     to: "/settings/labs",
-    scope: "environment",
+    scope: "environment-defaults",
     searchTerms: [msg("beta link another machine vps peer agents work there delegate")],
   },
   {
     id: "workflows-beta",
     title: msg("Workflows"),
     to: "/settings/labs",
-    scope: "environment",
+    scope: "environment-defaults",
     searchTerms: [msg("beta workflow durable runs automation steps schedule webhook folder")],
   },
   {
@@ -614,21 +614,21 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/labs",
     // Shown only while workflows are on, so search lands on the switch that turns them on.
     targetId: "workflows-beta",
-    scope: "environment",
+    scope: "environment-defaults",
     searchTerms: [msg("workflow history retention delete old skipped runs webhook")],
   },
   {
     id: "prompt-suggestions-beta",
     title: msg("Suggest next prompt"),
     to: "/settings/labs",
-    scope: "environment",
+    scope: "environment-defaults",
     searchTerms: [msg("beta tab autocomplete predict next message claude codex ghost text")],
   },
   {
     id: "simlock-hosts",
     title: msg("Simlock device hosts (alpha)"),
     to: "/settings/labs",
-    scope: "environment",
+    scope: "environment-defaults",
     searchTerms: [
       msg("beta alpha simlock callstack simulator emulator ios android pool lease gateway"),
     ],

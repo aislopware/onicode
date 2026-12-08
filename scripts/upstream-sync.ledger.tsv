@@ -7287,3 +7287,4 @@ dfc4ecc9d2	take	fix(mobile): fit Android usage widget bars and fill vertical spa
 8ca12d0813	take	placed isUserAuthoredReviewComment in packages/shared/src/composerContextLegacy.ts (did not resurrect absent reviewCommentFormat.ts), kept withLiteralPercents in wordsHast.ts, and desktop/mobile phrasing in docs/user/appearance.md
 df9b1ab6c8	take	kept panel-tab-label and background param on openBrowser; regenerated and synced 11 web locales with 5ecf4ad2b003c0c6
 fa3fbdb009	take	omitted mobile-nitro MainActivity.kt; remapped OniNativeControlsModule.kt (DPoP omitted), OniNativeControls JS lookup, dev.aislopware.onicode.* extra keys, omitted cloudConfigured/hasCloudPublicConfig, kept stopWatchingReturn, and added react-native/appState mocks in notificationNavigation.test.ts
+0c4fc54488	take	updated 5 Onicode Labs items to environment-defaults (omitted absent guest-links and mcp-gateway-beta) and adapted SettingsSearchAvailability test
