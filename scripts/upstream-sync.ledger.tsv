@@ -7148,3 +7148,4 @@ f512f35ddf	take	Omitted 3 absent thread-transfer-report files, adapted ci.yml fo
 dc133d53a7	take	Preserved workflowStep in listActiveSubagentThreadIds using indexedField + ORDER BY updated_at; ProjectionStore/ws/transferBudgetV2 tests passed
 412e22335c	take	Renumbered migration 133->151_StripStoredToolOutputImageBytes.ts, updated Migrations.ts/reconcileV2PreviewMigration.test.ts/Migrations.test.ts (toMigrationInclusive: 150); migration tests passed
 574f42d89a	take	fix(web): running a project action keeps a setup script's terminal and output (#49785)
+411a9fc00d	take	Preserved importBytes.remaining budget check and added archived base rollout test with oni-* temp dirs; AgentSessionScanner tests passed
