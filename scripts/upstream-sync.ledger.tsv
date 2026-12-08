@@ -7751,3 +7751,4 @@ aa70a7a312	take	fix(server): background polls no longer rewrite an unchanged rem
 836f312b02	skip	touches only apps/web/src/components/promptLinks/HostedPromptLinkLanding.tsx, which does not exist on Onicode (no hosted web app)
 b8af1c4e0b	take	fix(shared): read aloud highlights the word before a spaced ? or : (#51011)
 96d4bd971c	take	take-adapted: remap cloud/bootService.{ts,test.ts} to service/bootService.{ts,test.ts} preserving service.boot_service.* spans and Onicode home/onicode-link naming
+2ec1392f1a	take	fix(web): scrolling in Changes cancels a file jump still loading (#51331)
