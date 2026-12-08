@@ -7569,3 +7569,4 @@ fe13da2e66	take	fix(server): a queued fresh-context send ends the old Claude ses
 f1217dbc05	take	fix(server): editors opened from the AppImage no longer inherit its runtime env (omitted absent launchBrowser from externalLauncher.test.ts)
 c91e94830d	take	feat(web): add a provider straight from the model picker (adapted #486 ModelPickerProviderTabs with ~/icons PlusIcon + SharedTooltipTrigger in place of absent ModelPickerSidebar)
 60e30d5237	take	feat(threads): EXPERIMENTAL group related threads across projects and machines (omitted 3 mobile-nitro + absent client-runtime/threadListV2; added UngroupIcon to ~/icons; oni_thread_group/oni_thread_*; kept useSidebarThreadSearchResults & Guest/Feedback-free settings/root; measured agentContextBudget 4289/3866/82194; 22 locales + docs adapted)
+1526a5e829	skip	apps/server/src/relay/AgentAwarenessRelay.ts only (removed Relay surface)
