@@ -1147,6 +1147,8 @@ export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access", "de
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
 export interface DesktopBridge {
+  isCustomFrontend?: () => boolean;
+  restoreBundledFrontend?: () => Promise<void>;
   getAppBranding: () => DesktopAppBranding | null;
   getDatabaseMigrationProgress?: () => Promise<DatabaseMigrationProgress | null>;
   getPathForFile: (file: File) => string;

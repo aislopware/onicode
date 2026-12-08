@@ -1,14 +1,21 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Mime from "effect/http/Mime";
 import * as Ref from "effect/Ref";
-import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
 import * as Electron from "electron";
 
-const DESKTOP_HOST = "app";
+import type { CustomFrontendSource } from "../app/DesktopCustomFrontend.ts";
+import { unavailableHtml } from "../window/DesktopFrontendPages.ts";
+import { proxyRequest } from "./FrontendServer.ts";
+
+export const DESKTOP_HOST = "app";
 const DESKTOP_PRODUCTION_SCHEME = "onicode";
 const DESKTOP_DEVELOPMENT_SCHEME = "onicode-dev";
 
@@ -50,7 +57,9 @@ export class ElectronProtocolUnregistrationError extends Schema.TaggedError<Elec
 
 export type DesktopProtocolRegistrationInput = {
   readonly scheme: string;
-} & ({ readonly targetOrigin: URL } | { readonly assetDirectory: string });
+  readonly custom?: () => CustomFrontendSource | undefined;
+  readonly onCustomChange?: (listener: () => void) => Effect.Effect<void, never, Scope.Scope>;
+} & ({ readonly assetDirectory: string } | { readonly targetOrigin: URL });
 
 export class ElectronProtocol extends Context.Service<
   ElectronProtocol,
@@ -127,110 +136,141 @@ const registerDesktopSchemePrivileges = Effect.sync(registerDesktopSchemePrivile
 
 export const layerSchemePrivileges = Layer.effectDiscard(registerDesktopSchemePrivileges);
 
-class ElectronProtocolFetchError extends Schema.TaggedError<ElectronProtocolFetchError>()(
-  "ElectronProtocolFetchError",
-  { cause: Schema.Defect() },
-) {}
-
-const netFetch = (url: string, init: RequestInit) =>
-  Effect.tryPromise({
-    try: () => Electron.net.fetch(url, init),
-    catch: (cause) => new ElectronProtocolFetchError({ cause }),
-  });
-
-const fetchWithTransientRetry = (url: string, init: RequestInit) =>
-  netFetch(url, init).pipe(
-    Effect.retry({ schedule: Schedule.exponential("50 millis", 3), times: 2 }),
-  );
-
-const proxyRequest = Effect.fn("desktop.protocol.proxyRequest")(function* (
+const serveDesktopAsset = Effect.fn("desktop.protocol.serveAsset")(function* (
   request: Request,
-  targetOrigin: URL,
-  contentSecurityPolicy: string,
+  assetDirectory: string,
+  local: boolean,
 ) {
-  const requestUrl = new URL(request.url);
-  if (requestUrl.host !== DESKTOP_HOST) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const url = new URL(request.url);
+  if (url.host !== DESKTOP_HOST) return new Response(null, { status: 404 });
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return new Response(null, { status: 405 });
+  }
+  const pathname = Option.getOrNull(Option.liftThrowable(decodeURIComponent)(url.pathname));
+  if (pathname === null || pathname.includes("\0")) return new Response(null, { status: 400 });
+  const root = path.resolve(assetDirectory);
+  const assetPath = path.resolve(root, `.${pathname}`);
+  if (assetPath !== root && !assetPath.startsWith(root + path.sep)) {
     return new Response(null, { status: 404 });
   }
-
-  // Assign the path so leading slashes cannot replace the configured host.
-  const targetUrl = new URL(targetOrigin);
-  targetUrl.pathname = requestUrl.pathname;
-  targetUrl.search = requestUrl.search;
-  const headers = new Headers(request.headers);
-  const headersToRemove: string[] = [];
-  for (const name of headers.keys()) {
-    if (
-      name === "host" ||
-      name === "origin" ||
-      name === "referer" ||
-      name === "connection" ||
-      name === "content-length" ||
-      name === "accept-encoding" ||
-      name === "upgrade-insecure-requests" ||
-      name.startsWith("sec-fetch-")
-    ) {
-      headersToRemove.push(name);
+  // Only app routes fall back to index.html; bundled chunks can skip stat and rely on readFile.
+  const mayFallbackToIndex = path.extname(assetPath) === "" || isDocumentRequest(request);
+  let filePath = assetPath;
+  if (mayFallbackToIndex) {
+    const stat = yield* fileSystem.stat(assetPath).pipe(Effect.orElseSucceed(() => null));
+    if (stat?.type !== "File") filePath = path.join(root, "index.html");
+  }
+  let readPath = filePath;
+  if (local) {
+    const resolved = yield* fileSystem.realPath(filePath).pipe(Effect.orElseSucceed(() => null));
+    if (resolved === null || !resolved.startsWith(root + path.sep)) {
+      return new Response(null, { status: 404 });
     }
+    readPath = resolved;
   }
-  for (const name of headersToRemove) {
-    headers.delete(name);
-  }
-  const init: RequestInit = {
-    method: request.method,
-    headers,
-  };
-  if (request.method !== "GET" && request.method !== "HEAD") {
-    init.body = request.body;
-    (init as RequestInit & { duplex: "half" }).duplex = "half";
-  }
-  const response =
-    request.method === "GET" || request.method === "HEAD"
-      ? yield* fetchWithTransientRetry(targetUrl.toString(), init)
-      : yield* netFetch(targetUrl.toString(), init);
-  return withContentSecurityPolicy(response, contentSecurityPolicy);
+  const contents = yield* fileSystem.readFile(readPath).pipe(Effect.orElseSucceed(() => null));
+  if (contents === null) return new Response(null, { status: 404 });
+  // Slice the exact view instead of copying, without exposing the rest of a pooled Buffer slab.
+  const body =
+    contents.buffer instanceof ArrayBuffer
+      ? new Uint8Array(contents.buffer, contents.byteOffset, contents.byteLength)
+      : new Uint8Array(contents);
+  return new Response(request.method === "HEAD" ? null : body, {
+    headers: {
+      "content-type": Option.getOrElse(Mime.getType(filePath), () => "application/octet-stream"),
+    },
+  });
 });
+
+function isDocumentRequest(request: Request) {
+  const destination = request.headers.get("sec-fetch-dest");
+  return destination === null
+    ? request.headers.get("accept")?.includes("text/html") === true
+    : destination === "document";
+}
 
 /** @public */
 export const make = Effect.gen(function* () {
   const registered = yield* Ref.make(false);
-  const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
+  const runPromise = Effect.runPromiseWith(
+    yield* Effect.context<FileSystem.FileSystem | Path.Path>(),
+  );
 
   const registerDesktopProtocol = Effect.fn("desktop.electron.protocol.registerDesktopProtocol")(
     function* (input: DesktopProtocolRegistrationInput) {
       if (yield* Ref.get(registered)) return;
 
       const contentSecurityPolicy = makeDesktopContentSecurityPolicy(input);
+      const custom = input.custom ?? (() => undefined);
+
+      const handleRequest = async (request: Request) => {
+        const activeCustom = custom();
+        const source = activeCustom ?? input;
+        const response = await runPromise(
+          "assetDirectory" in source
+            ? serveDesktopAsset(request, source.assetDirectory, !!activeCustom)
+            : proxyRequest(request, source, DESKTOP_HOST).pipe(
+                Effect.catchTags({
+                  ElectronProtocolFetchError: (error) =>
+                    activeCustom
+                      ? Effect.succeed(new Response(null, { status: 502 }))
+                      : Effect.die(error.cause),
+                }),
+              ),
+        );
+        if (
+          activeCustom &&
+          !response.ok &&
+          request.method === "GET" &&
+          isDocumentRequest(request)
+        ) {
+          await response.body?.cancel().catch(() => {});
+          return new Response(unavailableHtml(activeCustom), {
+            status: 503,
+            headers: {
+              "Content-Type": "text/html; charset=utf-8",
+              "Cache-Control": "no-store",
+              "Content-Security-Policy": contentSecurityPolicy,
+            },
+          });
+        }
+        if ("assetDirectory" in source) {
+          response.headers.set("Content-Security-Policy", contentSecurityPolicy);
+          return response;
+        }
+        return withContentSecurityPolicy(response, contentSecurityPolicy);
+      };
+
+      const desiredMode = (): "source" | "handle" =>
+        "assetDirectory" in input && custom() === undefined ? "source" : "handle";
+
+      const installMode = (mode: "source" | "handle") => {
+        if (mode === "source" && "assetDirectory" in input) {
+          // Served by the network service, so asset loads never wait on a busy main thread.
+          Electron.protocol.registerSource(input.scheme, {
+            routes: [
+              {
+                match: { host: DESKTOP_HOST },
+                source: {
+                  type: "directory",
+                  root: input.assetDirectory,
+                  headers: { "Content-Security-Policy": contentSecurityPolicy },
+                },
+              },
+            ],
+          });
+          return;
+        }
+        Electron.protocol.handle(input.scheme, handleRequest);
+      };
+
+      let activeMode: "source" | "handle" = desiredMode();
 
       yield* Effect.acquireRelease(
         Effect.try({
-          try: () => {
-            if ("assetDirectory" in input) {
-              // Served by the network service, so asset loads never wait on a busy main thread.
-              Electron.protocol.registerSource(input.scheme, {
-                routes: [
-                  {
-                    match: { host: DESKTOP_HOST },
-                    source: {
-                      type: "directory",
-                      root: input.assetDirectory,
-                      headers: { "Content-Security-Policy": contentSecurityPolicy },
-                    },
-                  },
-                ],
-              });
-              return;
-            }
-            Electron.protocol.handle(input.scheme, (request) =>
-              runPromise(
-                proxyRequest(request, input.targetOrigin, contentSecurityPolicy).pipe(
-                  Effect.catchTags({
-                    ElectronProtocolFetchError: (error) => Effect.die(error.cause),
-                  }),
-                ),
-              ),
-            );
-          },
+          try: () => installMode(activeMode),
           catch: (cause) => new ElectronProtocolRegistrationError({ scheme: input.scheme, cause }),
         }).pipe(Effect.andThen(Ref.set(registered, true))),
         () =>
@@ -243,6 +283,16 @@ export const make = Effect.gen(function* () {
               }),
           }).pipe(Effect.andThen(Ref.set(registered, false)), Effect.orDie),
       );
+
+      if (input.onCustomChange) {
+        yield* input.onCustomChange(() => {
+          const nextMode = desiredMode();
+          if (nextMode === activeMode) return;
+          Electron.protocol.unhandle(input.scheme);
+          installMode(nextMode);
+          activeMode = nextMode;
+        });
+      }
     },
   );
 

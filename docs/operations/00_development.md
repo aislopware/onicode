@@ -24,8 +24,9 @@ own server and signs in to it. Prefer a container? See [Dev container](./01_devc
 ## Running dev servers
 
 - `vp run dev` (dev desktop app with its own server), `vp run dev:server` (server alone, for mobile and
-  CLI work; pair a client with `node apps/server/src/bin.ts pair --base-dir <home>`). See
+  CLI work; pair a client with `node apps/server/src/bin.ts pair --base-dir <home>`), `vp run dev:web` (Vite renderer alone). See
   [apps/mobile/README.md](../../apps/mobile/README.md) for mobile.
+- To hot reload a trusted worktree in the desktop app you already have open, run `vp run dev:web` in that worktree and paste its **Local** URL into **View → Use Custom Frontend…**. This starts only Vite. The checkout needs the desktop frontend plugin in its Vite config and a compatible desktop bridge and server API. See [custom frontends](../user/custom-frontends.md) for LAN and Tailscale setup, verification and recovery.
 - Pass flags directly after the task name (e.g. `vp run dev --home-dir /tmp/onicode-dev`).
 - **State and ports:** Linked worktrees default to `<worktree>/.onicode/userdata` (outranking `ONICODE_HOME`) and seed on first start from a read-only snapshot of `~/.onicode/userdata/statev2.sqlite` when it is at most 500 MiB (`--no-seed` or `ONICODE_DEV_SEED=0` skips). Plain clones and the main checkout use `ONICODE_HOME` or `~/.onicode/dev`; a home of `~/.onicode` still selects `~/.onicode/dev`. An explicit `--home-dir` wins. Never point a dev server at `~/.onicode/userdata`. Read actual ports and `cdpPort` from `[dev-runner]` output (`ONICODE_PORT_OFFSET` / `ONICODE_DEV_INSTANCE` override).
 - **Test data:** `vp run migrate-dev-db` (dev stopped) rebuilds `statev2.sqlite` from a read-only snapshot of the live database, keeping recent projects and their stopped threads and dropping scheduled tasks, pending work, auth sessions, and environment links. Raise `--projects` and `--threads-per-project` for more data. To seed a plain clone, run `vp run migrate-dev-db --base-dir <clone>/.onicode`, then `vp run dev --home-dir <clone>/.onicode`.

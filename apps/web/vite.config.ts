@@ -20,6 +20,7 @@ import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses
 import { FrozenBrowserWatchdog } from "./test/frozenBrowserWatchdog";
 import { WeightedShardSequencer } from "./test/weightedShardSequencer";
 import { bootSplashMarkPlugin } from "./vite/bootSplashMark";
+import { desktopFrontendPlugin } from "./vite/desktopFrontend";
 import { warmBundledDevPlugin } from "./vite/warmBundledDev";
 
 const repoEnv = loadRepoEnv();
@@ -304,6 +305,7 @@ export default defineConfig(() => {
     },
     assetsInclude: ["**/*.wasm"],
     plugins: [
+      desktopFrontendPlugin(),
       chunkCycleGuardPlugin(),
       dropUnreferencedAssetsPlugin(),
       wholeCjkFontsOnlyPlugin(),
