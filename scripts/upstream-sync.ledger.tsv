@@ -7409,3 +7409,4 @@ b6272f53be	take	fix(web): hiding whitespace no longer moves lines in add-only or
 448493f1e3	take	fix(shared): keep trailing decomposed accents inside single-word message highlights (#50413)
 4fe74de445	take	fix(web): Diff panel comments on unchanged lines show "L" before the line number (#50418)
 69037c64f7	take	fix(client-runtime): stop highlighting bun and pwsh script arguments as inline code (#50411) (kept Onicode POWERSHELL canonicalFlag/valueOptions and commandLabel.ts PowerShell definitions)
+686b7a3b7d	take	fix(shared): ~/ file links resolve when the server runs as root (#50409)
