@@ -7697,3 +7697,4 @@ e0a522c34b	take	take-adapted: EPUB @import supports() with OfficeArchive and Tes
 2d9f43eb09	take	take-adapted: Find in rendered Markdown file chips preserving useMoreCharactersLabel and @onicode/shared imports
 4454877ecb	take	test(web): find matches phrases with collapsed spaces (#50965)
 3fc51e3707	take	take-adapted: test-only; Onicode HtmlRender.ts already uses HTML_TAG_ATTRIBUTES from htmlSyntax.ts for <style> tags
+63a6df7dff	take	fix(server): thread search finds short words written with accented capitals (#50966)
