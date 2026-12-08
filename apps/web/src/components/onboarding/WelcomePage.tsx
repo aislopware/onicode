@@ -1004,7 +1004,13 @@ function ProjectsSection({
           <span className="min-w-0 flex-1">
             <span className="block text-sm font-medium text-foreground">
               {canWrite && selected.length > 0
-                ? gt`${plural({ count: selected.length }, { one: part`Import ${{ count: selected.length }} project and their threads`, other: part`Import ${{ count: selected.length }} projects and their threads` })}`
+                ? gt`${plural(
+                    { count: selected.length },
+                    {
+                      one: part`Import ${{ count: selected.length }} project and its threads`,
+                      other: part`Import ${{ count: selected.length }} projects and their threads`,
+                    },
+                  )}`
                 : gt`Import projects and their threads`}
             </span>
             <span className="block text-xs text-muted-foreground">

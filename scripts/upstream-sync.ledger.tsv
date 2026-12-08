@@ -7367,3 +7367,4 @@ c51bab12b8	take	Preserved Onicode [overflow-anchor:none] alongside aria-keyshort
 4f17f91683	take	fix(web): citation comment length limit uses the app language's thousands separator (#50319)
 5f8c017426	take	fix(server): deliver PR watch results to a running goal (#50303)
 0dabc2523b	take	fix(web): clicking a thread's second Windows notification opens the thread (#50312)
+1cf91f7c89	take	fix(web): say its threads when importing one project (#50317)
