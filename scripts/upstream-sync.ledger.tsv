@@ -7518,3 +7518,4 @@ f6dca2b1d8	take	fix(client-runtime): live thought previews drop italic markers a
 3699c9281c	take	used Onicode graphemeFloor from @onicode/shared/String in promptTitle
 d522abfee3	take	fix(server): the agent that owns a preview tab can read it while a person drives (#30055)
 dce890554f	take	fix(shared): keep footnotes on lines starting with inline double-dollar math (#50796)
+5e7b424ef7	take	fix(evals): replayed prior tool failures carry Claude's error flag (#50709)
