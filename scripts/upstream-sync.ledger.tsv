@@ -7213,3 +7213,4 @@ a439804003	take	Omitted 6 mobile-nitro files, kept graphemeCeil/Floor, locale fo
 48db2550fc	take	Kept Onicode 4-layout test table alongside upstream probe-retry test
 34a8668850	take	clean port
 3196692ac3	take	Omitted 1 mobile-nitro file, kept Onicode AntigravityProvider tests and #968 providers-antigravity.md docs while adding audio attachment limits, omitted Claude reset-credits test hunk
+630d8c159b	take	Applied WSL share guard to extracted CheckpointRefCleanup.ts while keeping cleanCodeModeOrphans in storageCleanup.ts
