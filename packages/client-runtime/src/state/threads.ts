@@ -65,6 +65,7 @@ import {
   EMPTY_THREAD_HISTORY_META,
   holdsHistoryCursor,
   mergeOlderHistoryIntoProjection,
+  mergeRestoredHistoryMessagesIntoProjection,
   nextEarlierHistoryContinuationBudget,
   oldestHistorySeam,
   type ThreadHistoryMeta,
@@ -1097,13 +1098,16 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                             loading: keepPaging,
                           }
                         : { ...applyHistoryPageMeta(history, entry), loading: keepPaging };
-                  projection = mergeOlderHistoryIntoProjection(
-                    projection,
+                  projection = mergeRestoredHistoryMessagesIntoProjection(
+                    mergeOlderHistoryIntoProjection(
+                      projection,
+                      entry.items,
+                      workAnchorId === undefined
+                        ? undefined
+                        : { anchorId: workAnchorId, nextCursor: entry.nextCursor },
+                      placed,
+                    ),
                     entry.items,
-                    workAnchorId === undefined
-                      ? undefined
-                      : { anchorId: workAnchorId, nextCursor: entry.nextCursor },
-                    placed,
                   );
                   pageCursor = entry.nextCursor ?? pageCursor;
                 }
@@ -1402,6 +1406,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 acceptDeferredWork: true as const,
                 acceptCompactTurnItems: true as const,
                 acceptCompactIds: true as const,
+                acceptPrunedOffWindowMessages: true as const,
               }
             : {}),
           acceptDedupedBodies: true as const,

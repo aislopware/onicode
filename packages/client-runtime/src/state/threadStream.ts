@@ -9,7 +9,10 @@ import {
   applyOrchestrationV2ProjectionEvent,
   applyOrchestrationV2ThreadTextDelta,
 } from "./orchestrationV2Projection.ts";
-import { mergeOlderHistoryIntoProjection } from "./threadHistoryMerge.ts";
+import {
+  mergeOlderHistoryIntoProjection,
+  mergeRestoredHistoryMessagesIntoProjection,
+} from "./threadHistoryMerge.ts";
 
 /**
  * A thread built from its stream alone, for a view with no environment connection of its own to
@@ -109,7 +112,10 @@ export function prependThreadHistory(
   return {
     ...state,
     // Older subagent rows carry their model themselves; the page has no records to merge.
-    projection: mergeOlderHistoryIntoProjection(state.projection, history.items),
+    projection: mergeRestoredHistoryMessagesIntoProjection(
+      mergeOlderHistoryIntoProjection(state.projection, history.items),
+      history.items,
+    ),
     historyCursor: nextCursor,
   };
 }

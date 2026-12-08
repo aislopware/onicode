@@ -262,6 +262,7 @@ const CLIENT_BOUNDED_OPT_INS = {
   dedupeBodies: "1",
   compactIds: "1",
   deferWork: "1",
+  pruneOffWindowMessages: "1",
 } satisfies Required<typeof EnvironmentOrchestrationThreadBoundedSnapshotQuery.Type>;
 const CLIENT_HISTORY_OPT_INS = {
   compactIds: "1",
@@ -288,6 +289,7 @@ const CLIENT_THREAD_SUBSCRIPTION = {
   acceptCompactIds: true,
   acceptDedupedBodies: true,
   acceptTextDeltas: true,
+  acceptPrunedOffWindowMessages: true,
 } satisfies Required<Omit<OrchestrationV2SubscribeThreadInput, "threadId" | "afterSequence">>;
 const CLIENT_SHELL_SUBSCRIPTION = {
   requestCompletionMarker: true,

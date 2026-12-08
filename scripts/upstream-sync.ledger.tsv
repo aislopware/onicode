@@ -7186,3 +7186,4 @@ eb1265b8e5	take	Omitted absent AgentAwarenessRelay.test.ts and publishAgentActiv
 9865bccaa4	take	Resolved test title conflict in GitVcsDriverCore.test.ts while preserving Onicode tests; .oni-refresh- and Onicode's read already translated
 fc9af1f948	take	Omitted absent mobile-nitro files; preserved DirectEndpoints tailnetOnly/bridgeCandidates, BrowserProfileReporter reportDefect:false, BranchToolbarBranchSelector pickBranch & refreshLocalStatusAndRefsForPicker, issues summary refresh + shared linkChanges/createLinkedThreadRefreshesAtomFamily; added closed: Effect.never to server.test.ts
 5ece1a92cb	take	Applied cleanly with oni-v2-project-* translated
+282678e9c4	take	Omitted absent traceLocalHandlerWork and mergeOlderSubagentsIntoProjection; preserved Onicode's controlBytes pinned-message reserve and settled delegatedCompletion wake-message omission
