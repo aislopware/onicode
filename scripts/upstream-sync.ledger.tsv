@@ -7062,3 +7062,4 @@ ad9ec812aa	take	clean port
 8c8a8fc65d	take	fix(provider-core): surface Codex managed requirements rejections for granular approval policies (#49540)
 e7a610766f	take	resolved mobile/web import conflicts and kept Onicode's threadOutboxManager.load shape + 3-kind replace-file test
 2311ab24a4	take	clean port preserving #966/#968 pullRequests/handlers.ts
+8c768ea35d	take	fix(server): creating a missing workflow helper makes its workflow load (#49562)
