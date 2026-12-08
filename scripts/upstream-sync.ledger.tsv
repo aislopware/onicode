@@ -7316,3 +7316,4 @@ cd8743eb5a	take	fix(web): keep math offsets aligned in messages with insight blo
 c436ae52c5	take	fix(server): preview_open warns when a connected desktop leaves a tab without the user's profile (#50155)
 79af0414ba	skip	apps/web/src/components/guest/GuestPage.tsx does not exist on Onicode (Guest sharing removed)
 de0bc69004	take	returned adapter alongside openedOptions in ClaudeAdapterV2.test.ts
+8961b8b654	take	fix(shared): match NFD decomposed accents in unquoted palette search (#50190)
