@@ -7401,3 +7401,4 @@ a71d7d77ad	take	fix(client-runtime): label Windows relative paths like .venv\Scr
 17cc072f3f	take	perf(web): defer closed custom snooze and MCP setup dialogs until opened (#49476) (kept Onicode Guest-free __root.tsx/CommandPalette/useThreadActionMenu and simplified UseInAnotherAppDialog)
 6278017475	take	perf(web): opening a thread no longer loads the pull request and issue panels (#48565)
 5226f5ba64	take	perf(web): defer closed terminal, mini-player, and review-comment surfaces (#49477) (preserved projectId in PersistentThreadTerminals, moved useActivePreviewGesture to threadPreviewMiniPlayerState, fixed UserMessageReviewCommentCard imports to @onicode/shared/{composerContextLegacy,fileLinks})
+edc9a5e3d9	take	fix(web): move dialog search finds decomposed accents (#50393)
