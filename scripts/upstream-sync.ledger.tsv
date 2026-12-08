@@ -7130,3 +7130,4 @@ deb56a054c	take	fix(client-runtime): a server update keeps its progress after it
 b52f7e10c3	take	clean merge across 10 mobile navigation/hydration files with onicode/no-unreasoned-state-sync; mobile typecheck and unit tests green
 67bcb9f534	take	fix(web): goal line offers only the controls the server accepts (#48744)
 b1f4a74ce7	take	kept hubFile dedup check alongside hubRowKey in unshownFailedHubAccounts and Onicode usageLimits test imports; 5-pkg typecheck and tests green
+b365b19454	take	kept platform.ts Relay-free while adopting createMobileNetworkState
