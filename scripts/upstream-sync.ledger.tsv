@@ -7746,3 +7746,4 @@ cf13534fdb	take	take-adapted: combine upstream lazy EPUB package loading with On
 f55f7541b2	take	fix(web): scheduled task edits survive their machine disconnecting (#51330)
 aa70a7a312	take	fix(server): background polls no longer rewrite an unchanged remote HEAD (#51270)
 56df0cf0e0	take	fix(web): leaving an untouched viewport field keeps another client's resize (#51332)
+11d6331ebf	skip	apps/mobile-nitro/ only (removed on Onicode); classic RN apps/mobile/src/lib/composerImages.ts + attachmentUpload.test.ts already tag folded pastes with source: { _tag: 'pasted-text' }
