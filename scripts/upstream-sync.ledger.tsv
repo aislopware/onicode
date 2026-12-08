@@ -7084,3 +7084,4 @@ afc3bdd329	take	clean port
 2a882aed74	skip	removed-only: apps/mobile-nitro/ absent
 cbb3baf38d	take	adapted message to desktop-only (no web app on Onicode)
 0e3fe6f905	take	extended existing workspace command test to [200, 503] preserving runsAsNativeCommand assertions and #976 compactedAt
+3ec71bb90c	skip	removed-only mobile-nitro (20/22 files) + remaining 2 files are accidental upstream revert of #1405 cbb3baf38d
