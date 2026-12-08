@@ -7502,3 +7502,4 @@ bbafdb8155	take	fix(server): log why agent scopes are off when XDG_RUNTIME_DIR o
 3c34fac937	take	fix(mobile): a rejected mode change returns the message instead of staying Pending (#50676)
 018ee525b4	skip	apps/mobile-nitro/ only (removed in Onicode)
 de600b91a4	skip	patches/nitro-ui-renderer@0.4.0.patch only (removed in Onicode)
+cc1a7212f8	take	fix(web): closed desktop browser tabs no longer flash back before the server confirms (#50478)
