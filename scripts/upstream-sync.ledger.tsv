@@ -7326,3 +7326,4 @@ def874ed0c	take	fix(client-runtime): changing read-aloud speed while paused keep
 9001fe92f1	take	preserved readDelegatedWorkResult/awaitLatestRunCapture alongside dropped-runs restartContinuationPending in ThreadManagementService.ts and kept background-agent test in RemoteDelegation.test.ts
 1432414a5d	take	kept Onicode Unicode-accurate WORD_START/WORD_END pattern as both pattern and exact for ASCII whole-word prefilter
 d8d010e494	take	adapted styles.xml layer parsing to synchronous OfficeArchive (fflate, 0 JSZip) and used new TestArchive() in FilePreviewPanel.test.ts
+c4b83aeaa4	skip	apps/mobile-nitro/ only; RN PullRequestMarkdown.tsx and PullRequestMedia.tsx already pass gallery on tapped inline images
