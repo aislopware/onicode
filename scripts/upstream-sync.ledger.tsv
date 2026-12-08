@@ -7687,3 +7687,4 @@ d01bf6e2ae	take	fix(server): Claude context meter reads k/m-suffixed CLAUDE_CODE
 df2e49ba88	skip	kept Onicode wordCutEnd(kept, limit) using Intl.Segmenter graphemeFloor: already handles flags, joined emoji, combining marks, and all whitespace with zero Array.from allocation
 8020fad417	take	fix(shared): palette typo search finds and highlights words with decomposed accents (#50875)
 39af53b99c	take	fix(shared): count Django and unittest tests.py modules as tests in diffs (#50860)
+c2da1308b9	take	fix(client-runtime): label util-linux script commands with long flags or attached -c payloads (#50918)
