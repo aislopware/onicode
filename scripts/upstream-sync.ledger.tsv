@@ -7322,3 +7322,4 @@ de0bc69004	take	returned adapter alongside openedOptions in ClaudeAdapterV2.test
 5ff8b08f4c	skip	apps/mobile-nitro/ only; RN new-task-flow-provider.tsx already gates pullRequestReference on mode === worktree
 0e82795b8d	take	merged fileLinkLabel/fileLinkLabelParts alongside formatWorkspaceRelativePath in fileLinks.test.ts
 d9c87368da	take	fix(web): keep read aloud speed after a seek reopens audio (#50240)
+def874ed0c	take	fix(client-runtime): changing read-aloud speed while paused keeps playback paused (#50213)
