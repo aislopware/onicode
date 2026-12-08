@@ -7527,3 +7527,4 @@ e585bf03fb	take	fix(desktop): refreshing a frozen preview from the keyboard relo
 653b7aaf0e	take	fix(web): align RTL prompt suggestions in the composer (#50598)
 54d2d6da16	skip	infra/relay/ and Relay-only SECURITY.md hunk (removed in Onicode)
 59cc490082	take	fix(server): merged worktree cleanup runs approved teardown for nested layouts (#50792)
+e462b035b2	skip	apps/mobile-nitro/ and patches/nitro-ui-navigation@0.4.0.patch only (removed in Onicode)
