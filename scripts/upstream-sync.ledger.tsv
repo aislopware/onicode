@@ -7364,3 +7364,4 @@ c51bab12b8	take	Preserved Onicode [overflow-anchor:none] alongside aria-keyshort
 4d7a7c2ad6	take	Omitted 3 absent mobile-nitro files; added pencil.circle and xmark.circle using Hugeicons in AppSymbol.android.tsx (0 @tabler/icons-react-native); kept graphemeFloor/graphemeCeil in ThreadGitControls.logic.ts
 3fd584fdcc	take	Redirected packages/client-runtime/src/work-log/threadFeed.{ts,test.ts} hunks to apps/mobile/src/lib/threadActivity.{ts,test.ts}, preserving liveRunId cache and cleaning up mobile usageLimitRunId pass-through; verified 245/245 web+mobile tests
 4ecbea7a92	take	feat(mobile): select multiple threads for bulk settle, snooze, and triage actions (#49756) (omitted 7 apps/mobile-nitro files and 2 nitro-only i18n keys, adapted ThreadUndoNotice without HostPressurePill, rebranded font-oni-* and onicode/no-unreasoned-state-sync)
+4f17f91683	take	fix(web): citation comment length limit uses the app language's thousands separator (#50319)
