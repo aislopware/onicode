@@ -7220,3 +7220,4 @@ e970d68534	take	Replaced earlier task-folder check with upstream threadsElsewher
 2c12ca52c1	take	clean port
 4dc45618b0	take	Kept Onicode agent-step threadModel enrichment and subscribed diff-flag test alongside saved child preview reuse
 a679d0135a	take	Kept exported formatCompactDiffCount with default formatter for GitActionsControl/pullRequestPresentation and Onicode minus sign
+66ff3db82e	take	feat(read-aloud): add optional speech playback across clients (adapted: kept enriched-markdown oni.36 & Track B deps, added @onicode/audio-cpp with pinned pingdotgg/audio.cpp SHA256 URLs, VolumeXIcon in ~/icons, Hugeicons in AppSymbol.android, rebranded tags/CSS/fonts/OAuth/i18n 128bd7046625ee0d, omitted mobile-nitro & T3 Connect)

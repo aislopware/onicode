@@ -4,6 +4,14 @@ import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { m } from "../../i18n/messages";
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
 import { toServerClock } from "@onicode/client-runtime/clock";
+import { readAloudController } from "../read-aloud/playback";
+import { ReadAloudButton } from "../read-aloud/ReadAloudButton";
+import { ReadAloudMarkdownText } from "../read-aloud/ReadAloudMarkdownText";
+import {
+  markReadAloudUserScroll,
+  readAloudFeedScrolled,
+  registerReadAloudFeed,
+} from "../read-aloud/readAloudFollow";
 import { resolveWorktreeSetupAnchorIndex } from "./worktree-setup-state";
 import { formatDuration } from "@onicode/shared/orchestrationTimingCopy";
 import { composerFoldSummary } from "@onicode/shared/composerInlineTokens";
@@ -155,6 +163,7 @@ import {
   type ColorValue,
   useWindowDimensions,
   View,
+  type ViewInstance,
 } from "react-native";
 import { Image as ExpoImage } from "expo-image";
 import { useResolveClassNames } from "uniwind";
@@ -1445,6 +1454,10 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   readonly renderImage: MarkdownImageRenderer;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill> | undefined;
   readonly previewMarkdownFences?: boolean;
+  /** The read-aloud button's id for this reply; its text is `markdown`. */
+  readonly readAloudId?: string | undefined;
+  /** The reply is finished, so a selection in it can be read from. */
+  readonly readAloudReadable?: boolean;
 }) {
   const gt = useGT();
   const locale = useFormattingLocale();
@@ -1537,6 +1550,15 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
         skills={props.skills}
         models={models}
         previewMarkdownFences={props.previewMarkdownFences ?? false}
+        readAloud={
+          props.readAloudId
+            ? {
+                id: props.readAloudId,
+                markdown: props.markdown,
+                readable: props.readAloudReadable ?? false,
+              }
+            : undefined
+        }
       />
       {quoteChoices.length > 0 && props.onCiteAssistantText ? (
         <Sheet title={gt`Choose quote source`} onClose={closeChoices}>
@@ -1579,6 +1601,9 @@ function AssistantMarkdownBlocks(props: {
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill> | undefined;
   readonly models: ReturnType<typeof useModelMentions>;
   readonly previewMarkdownFences: boolean;
+  readonly readAloud?:
+    | { readonly id: string; readonly markdown: string; readonly readable: boolean }
+    | undefined;
 }) {
   const m = useMessages();
   const { blocks, definitions } = useMemo(
@@ -1616,29 +1641,30 @@ function AssistantMarkdownBlocks(props: {
         );
       }
       if (segment.markdown.trim().length === 0) return null;
-      return (
-        <SelectableMarkdownText
+      const markdownProps = {
+        markdown: renderCodexInlineDirectivesAsMarkdown(
+          withReferenceDefinitions(segment.markdown, definitions),
+        ),
+        skills: props.skills,
+        models: props.models,
+        streaming: lastBlock && segmentIndex === block.segments.length - 1,
+        previewMarkdownFences: props.previewMarkdownFences,
+        textStyle: props.markdownStyles.nativeTextStyle,
+        onCiteText: props.onCiteText
+          ? (text: string) =>
+              props.onCiteText?.(text, `${props.citationPath ?? ""}${blockIndex}:${segmentIndex}`)
+          : undefined,
+        ...props.linkHandlers,
+        renderImage: props.renderImage,
+      };
+      return props.readAloud ? (
+        <ReadAloudMarkdownText
           key={`markdown:${offset}`}
-          markdown={renderCodexInlineDirectivesAsMarkdown(
-            withReferenceDefinitions(segment.markdown, definitions),
-          )}
-          skills={props.skills}
-          models={props.models}
-          streaming={lastBlock && segmentIndex === block.segments.length - 1}
-          previewMarkdownFences={props.previewMarkdownFences}
-          textStyle={props.markdownStyles.nativeTextStyle}
-          onCiteText={
-            props.onCiteText
-              ? (text) =>
-                  props.onCiteText?.(
-                    text,
-                    `${props.citationPath ?? ""}${blockIndex}:${segmentIndex}`,
-                  )
-              : undefined
-          }
-          {...props.linkHandlers}
-          renderImage={props.renderImage}
+          {...markdownProps}
+          readAloud={props.readAloud}
         />
+      ) : (
+        <SelectableMarkdownText key={`markdown:${offset}`} {...markdownProps} />
       );
     });
   });
@@ -2877,6 +2903,7 @@ function renderFeedEntry(
       return null;
     }
 
+    const readAloudId = `${props.environmentId}:${props.threadId}:${message.id}`;
     const enterAnimated = isFreshTimestamp(message.createdAt);
     return (
       <Animated.View
@@ -2904,6 +2931,8 @@ function renderFeedEntry(
               renderImage={props.renderMarkdownImage}
               skills={props.skills}
               previewMarkdownFences
+              readAloudId={readAloudId}
+              readAloudReadable={showAssistantMeta}
             />
           </MarkdownImageAvailableWidthContext>
         ) : null}
@@ -2940,6 +2969,12 @@ function renderFeedEntry(
                 pageStillShows={props.pageStillShows}
               />
             ) : null}
+            <ReadAloudButton
+              id={readAloudId}
+              text={renderedText}
+              buttonSize={props.replyActionSize.button}
+              iconSize={props.replyActionSize.icon}
+            />
             <Text className="font-oni-medium text-xs tabular-nums text-foreground-secondary">
               {props.formatMessageTime(message.updatedAt)}
             </Text>
@@ -3364,6 +3399,27 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const locale = useLocale();
   const m = useMessages();
   const formatMessageTime = useMessageTimeFormatter();
+  // Reading stops on leaving the thread: when another thread shows, or this one closes. Screens
+  // opened over it, such as a file preview, keep it reading.
+  const readsHere = useCallback(
+    () =>
+      readAloudController
+        .getSnapshot()
+        .id?.startsWith(`${props.environmentId}:${props.threadId}:`) === true,
+    [props.environmentId, props.threadId],
+  );
+  useFocusEffect(
+    useCallback(() => {
+      if (readAloudController.getSnapshot().id && !readsHere()) readAloudController.stop();
+    }, [readsHere]),
+  );
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- Closing the thread stops its reading, which outlives the screen otherwise.
+  useEffect(
+    () => () => {
+      if (readsHere()) readAloudController.stop();
+    },
+    [readsHere],
+  );
   const { listRef, onIsAtEndChange, onHeaderMaterialVisibilityChange } = props;
   const workflowOpening = useWorkflowOpening(props.detailRef);
   const retryableRuns = useWorkspacePreparationRetryRunIds(props.detailRef);
@@ -4262,6 +4318,28 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Jumping to a different message whose row index is unchanged must still land the jump.
   }, [jumpToMessageId, jumpIndex]);
 
+  const viewportRef = useRef<ViewInstance>(null);
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- registers this feed so read aloud can scroll the word it reads into view
+  useEffect(
+    () =>
+      registerReadAloudFeed({
+        measure: (callback) =>
+          viewportRef.current?.measureInWindow((_x, top, _width, height) =>
+            callback({ top, height }),
+          ),
+        offset: () => listRef.current?.getState().scroll ?? 0,
+        scrollBy: (delta) => {
+          const list = listRef.current;
+          if (list)
+            void list.scrollToOffset({
+              offset: Math.max(0, list.getState().scroll + delta),
+              animated: true,
+            });
+        },
+      }),
+    [listRef],
+  );
+
   const handleViewportLayout = (event: LayoutChangeEvent) => {
     const nextWidth = Math.round(event.nativeEvent.layout.width);
     const nextHeight = Math.round(event.nativeEvent.layout.height);
@@ -4365,6 +4443,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       nativeEvent.contentOffset.y + (usesNativeAutomaticInsets ? barInset : 0) > 6,
     );
     handleMetricsChange();
+    readAloudFeedScrolled();
     if (props.historyControls !== undefined || historyAutoLoadRef.current.phase !== "idle") {
       const normalizedOffset = nativeEvent.contentOffset.y + contentTopInsetOffset;
       dispatchHistoryAutoLoad(
@@ -4958,7 +5037,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   return (
     <WorkspacePreparationRetryRunsContext value={retryableRuns}>
       <PresentationSource identifier={fileShareSourceIdentifier} style={{ flex: 1 }}>
-        <View className="flex-1" onLayout={handleViewportLayout}>
+        <View ref={viewportRef} className="flex-1" onLayout={handleViewportLayout}>
           {/* In a split, rows only re-wrap in the render that hands the list its new width. A native
             column resize would re-wrap them first, and the list would place the taller or shorter
             rows at their old offsets until their measurements came back. */}
@@ -5045,6 +5124,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               onScrollBeginDrag={() => {
                 isDraggingRef.current = true;
                 reflowAnchorRef.current = null;
+                markReadAloudUserScroll();
                 reflowScrollPendingRef.current = false;
                 if (reflowSettleFrameRef.current !== null) {
                   cancelAnimationFrame(reflowSettleFrameRef.current);

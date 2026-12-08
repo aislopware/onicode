@@ -531,13 +531,32 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
           streamingConfig={STREAMING_CONFIG}
           selectable
           contextMenuItems={
-            props.onCiteText
+            props.onCiteText || props.onReadFromSelection
               ? [
-                  {
-                    text: gt({ context: "verb, quote selected text" })`Cite`,
-                    icon: "quote.bubble",
-                    onPress: ({ text }) => props.onCiteText?.(text),
-                  },
+                  ...(props.onCiteText
+                    ? [
+                        {
+                          text: gt({ context: "verb, quote selected text" })`Cite`,
+                          icon: "quote.bubble",
+                          onPress: ({ text }: { text: string }) => props.onCiteText?.(text),
+                        },
+                      ]
+                    : []),
+                  ...(props.onReadFromSelection
+                    ? [
+                        {
+                          text: gt`Read from here`,
+                          icon: "speaker.wave.2",
+                          onPress: ({
+                            text,
+                            selection,
+                          }: {
+                            text: string;
+                            selection: { start: number };
+                          }) => props.onReadFromSelection?.({ text, start: selection.start }),
+                        },
+                      ]
+                    : []),
                 ]
               : undefined
           }
@@ -567,6 +586,10 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
           linkPillContent={linkPillContent}
           accessibilityLabels={accessibilityLabels}
           admonitionTitles={admonitionTitles}
+          onTextPress={props.onTextPress}
+          highlights={props.highlights}
+          onRenderedTextChange={props.onRenderedTextChange}
+          onHighlightLayout={props.onHighlightLayout}
         />
       </View>
     );

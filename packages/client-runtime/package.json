@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./read-aloud": "./src/readAloud.ts",
     "./navigation-entries": {
       "types": "./src/navigationEntries.ts",
       "default": "./src/navigationEntries.ts"
@@ -820,6 +821,7 @@
     "@pierre/diffs": "catalog:",
     "@zip.js/zip.js": "2.25.1",
     "effect": "catalog:",
+    "emojibase-data": "18.0.0",
     "fflate": "0.8.4",
     "gt-i18n": "2.0.0-samsara.15",
     "three": "0.187.0",

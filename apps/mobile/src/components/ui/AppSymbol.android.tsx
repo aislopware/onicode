@@ -140,6 +140,7 @@ import hugeiconsUsers from "@hugeicons/core-free-icons/UsersIcon";
 import hugeiconsVibrate from "@hugeicons/core-free-icons/VibrateIcon";
 import hugeiconsView from "@hugeicons/core-free-icons/ViewIcon";
 import hugeiconsViewOff from "@hugeicons/core-free-icons/ViewOffIcon";
+import hugeiconsVolumeHigh from "@hugeicons/core-free-icons/VolumeHighIcon";
 import hugeiconsWifi01 from "@hugeicons/core-free-icons/Wifi01Icon";
 import hugeiconsWifiOff01 from "@hugeicons/core-free-icons/WifiOff01Icon";
 import hugeiconsWorkflowSquare01 from "@hugeicons/core-free-icons/WorkflowSquare01Icon";
@@ -260,7 +261,9 @@ const IconPhoto = createIcon(hugeiconsImage01);
 const IconPin = createIcon(hugeiconsPin);
 const IconPinnedOff = createIcon(hugeiconsPinOff);
 const IconPlayerPause = createIcon(hugeiconsPause);
+const IconPlayerPauseFilled = createIcon(hugeiconsPause, { filled: true });
 const IconPlayerPlay = createIcon(hugeiconsPlay);
+const IconPlayerPlayFilled = createIcon(hugeiconsPlay, { filled: true });
 const IconPlayerStopFilled = createIcon(hugeiconsStop, { filled: true });
 const IconPlug = createIcon(hugeiconsPlug);
 const IconPlus = createIcon(hugeiconsAdd01);
@@ -297,6 +300,7 @@ const IconUserPlus = createIcon(hugeiconsUserPlus);
 const IconUserQuestion = createIcon(hugeiconsUserQuestion01);
 const IconUserX = createIcon(hugeiconsUserRemove01);
 const IconUsers = createIcon(hugeiconsUsers);
+const IconVolume = createIcon(hugeiconsVolumeHigh);
 const IconWifi = createIcon(hugeiconsWifi01);
 const IconWifiOff = createIcon(hugeiconsWifiOff01);
 const IconWorld = createIcon(hugeiconsGlobe02);
@@ -419,7 +423,9 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   pin: IconPin,
   "pin.slash": IconPinnedOff,
   play: IconPlayerPlay,
+  "play.fill": IconPlayerPlayFilled,
   pause: IconPlayerPause,
+  "pause.fill": IconPlayerPauseFilled,
   plus: IconPlus,
   minus: IconMinus,
   "plus.magnifyingglass": IconZoomIn,
@@ -444,6 +450,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "star.fill": IconStarFilled,
   "sun.max": IconSun,
   "stop.fill": IconPlayerStopFilled,
+  "speaker.wave.2": IconVolume,
   target: IconTarget,
   terminal: IconTerminal2,
   "text.alignleft": IconAlignLeft,
