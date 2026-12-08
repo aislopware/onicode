@@ -7203,3 +7203,4 @@ caf7f0a60d	take	Applied cleanly
 dd0f472a53	take	Omitted 4 mobile-nitro files, stripped feedback_request from packages/shared/src/turnFoldReplies.ts, remapped work-log/threadFeed to apps/mobile/src/lib/threadActivity, gated history-page subagents on deferred-turn work pages, kept Onicode recovering/closed/Bearer types
 4fd81eb94c	take	Kept Onicode mayBeNativeCommandMessage, WireProjection projectRunForWire/projectMessageForWire/projectRunOutputForWire, providerSwitchTestHelpers with failOpenSession/rollbackTargets, omitted pendingGuestMessageCount
 6d1d29caf4	take	clean port
+2325ccf6ae	take	Kept Onicode preferSessionResume, credentialRotation, shouldRestartRuntimeBeforeTurn, and ONICODE_ACP_* env vars while taking activeSessionId reset on configureSession error and tests
