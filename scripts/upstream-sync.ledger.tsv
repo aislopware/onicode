@@ -7009,3 +7009,4 @@ f200e72a30	take	fix(github): missing issues report as not found instead of a gen
 0ac6e29b50	take	fix(client-runtime): hiding skills from / also hides Claude's skill commands (preserved #968 useComposerMenuItems & Onicode providerSkills tests)
 5456da890d	take	fix(web): keep wizard Cancel/Next visible when content is taller than dialog (kept Onicode bg-muted & space-y-4)
 67c6b8a405	take	fix(web,mobile): memory warning names the machine first (remapped HostPressurePill -> hostPressureTitles.ts & background-service.md -> remote-access.md; omitted mobile-nitro; swapped 4 keys cleanly across 22 locales preserving #968)
+d330607554	take	test(web): thread-structure leak test waits for pending work before failing (#49410)
