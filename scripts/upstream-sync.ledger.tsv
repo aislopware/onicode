@@ -7582,3 +7582,4 @@ cf9720cd6e	take	fix(shared): branch search finds names typed with decomposed acc
 dd4fe805d8	take	fix(mobile): returning to cached threads shows syncing instead of stale Done (omitted 9 mobile-nitro + absent client-runtime/workspace.ts; kept existing Syncing threads… ellipsis, font-oni-bold, HostPressureAlertContext, and Wave 42 #1844 steadyShellsHoldingEnvironmentIdsAtom)
 03d5aa99a1	take	fix(mobile): Android PDF Try again picks up a reconnected address (kept Loading PDF… ellipsis & onicode/no-unreasoned-state-sync)
 27619955e1	take	fix(desktop): in-page URL changes no longer drop an open preview annotation
+5921dbc637	take	fix(server): preview automation selects the named option when choices share a value (kept pageAnswer deadline guard)
