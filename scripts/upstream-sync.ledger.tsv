@@ -7756,3 +7756,4 @@ b8af1c4e0b	take	fix(shared): read aloud highlights the word before a spaced ? or
 8f56d15546	take	fix(web): desktop browser tabs line up after the right panel sheet opens (#51336)
 67ca94f82d	take	take-adapted: preserve projectOpen.mayNavigate in CommandPalette.tsx while forwarding draft group to handleNewThread
 294ded711e	take	take-adapted: scan config/plugins/*/mcp_config.json in readAntigravityProfileMcpNames while excluding ONICODE_PLUGIN_SERVER_NAME (already gated per-generation by #968 McpBridgeReadiness, avoiding --log-file on plain spawns); preserve plugin route tests and pass selfInvocation in plugin MCP wait test
+63071628ce	take	take-adapted: remap cloud/pinnedRuntime.{ts,test.ts} to service/pinnedRuntime.{ts,test.ts} with service.pinned_runtime.point_service_path_at_runtime span and ./service/pinnedRuntime.ts import in server.ts
