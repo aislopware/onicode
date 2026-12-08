@@ -7413,3 +7413,4 @@ b6272f53be	take	fix(web): hiding whitespace no longer moves lines in add-only or
 7b3bab05ba	take	fix(server): resolve relative .git pointers under symlinked checkout paths (#50419)
 f84362177b	take	fix(server): orchestrator_capabilities search finds accented model and provider names written with combining marks (#50415)
 41c41c5603	take	fix(web): one-line file reads show "L10" instead of "L10-10" (#50424)
+db631860f6	take	fix(web): project filters find accents written as a separate mark (#50425)
