@@ -7554,3 +7554,4 @@ afc9ff500e	take	preserved SideChatSource in useSideChat.ts; kept desktop-only vo
 4a68c84103	take	fix(server): stop showing “Connecting to Claude” while waiting for a reply (#51023)
 962ed9cbca	take	fix(pi): a steer sent while Pi is thinking no longer folds the answer it finished first (#51019)
 6e864a17b2	take	fix(web): sidebar issue badge shows the whole issue key (#51015)
+4de092c5c3	skip	scripts/generate-release-notes.ts absent in Onicode
