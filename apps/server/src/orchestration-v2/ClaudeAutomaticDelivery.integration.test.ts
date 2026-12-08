@@ -70,6 +70,24 @@ function frame(value: unknown): SDKMessage {
   return value as SDKMessage;
 }
 
+// Capture the cursor before forking so fast dispatches cannot commit ahead of the watcher fiber.
+function watchDomainEvent(
+  eventSink: EventSink.EventSinkV2["Service"],
+  predicate: (event: OrchestrationV2DomainEvent) => boolean,
+) {
+  return eventSink.latestSequence().pipe(
+    Effect.flatMap((afterSequence) =>
+      eventSink.stream({ afterSequence }).pipe(
+        Stream.map((stored) => stored.event),
+        Stream.filter(predicate),
+        Stream.take(1),
+        Stream.runDrain,
+        Effect.forkScoped,
+      ),
+    ),
+  );
+}
+
 const batch = frame({
   type: "assistant",
   uuid: "batch",
@@ -266,15 +284,11 @@ it.effect.each(deliveries)(
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const eventSink = yield* EventSink.EventSinkV2;
         const threadId = ThreadId.make("thread:automatic-delivery");
         const projectId = ProjectId.make("project:automatic-delivery");
         const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
-          orchestrator.streamDomainEvents.pipe(
-            Stream.filter(predicate),
-            Stream.take(1),
-            Stream.runDrain,
-            Effect.forkScoped,
-          );
+          watchDomainEvent(eventSink, predicate);
         yield* orchestrator.dispatch({
           type: "thread.create",
           commandId: CommandId.make("create"),
@@ -680,14 +694,10 @@ it.effect("offers a continuation for a later wake after a queued continuation is
     yield* Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const eventSink = yield* EventSink.EventSinkV2;
       const threadId = ThreadId.make("thread:cancelled-continuation");
       const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
-        orchestrator.streamDomainEvents.pipe(
-          Stream.filter(predicate),
-          Stream.take(1),
-          Stream.runDrain,
-          Effect.forkScoped,
-        );
+        watchDomainEvent(eventSink, predicate);
       const runUpdated = (messageId: string, status: string) =>
         watch(
           (event) =>
@@ -953,15 +963,11 @@ it.effect.each([
     yield* Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const eventSink = yield* EventSink.EventSinkV2;
       const threadId = ThreadId.make("thread:unread-steer");
       const steerId = MessageId.make("steer");
       const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
-        orchestrator.streamDomainEvents.pipe(
-          Stream.filter(predicate),
-          Stream.take(1),
-          Stream.runDrain,
-          Effect.forkScoped,
-        );
+        watchDomainEvent(eventSink, predicate);
       const settled = (runId: RunId, status: "completed") =>
         watch(
           (event) =>
@@ -1942,15 +1948,11 @@ const exitWhileIdle = (options: {
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const eventSink = yield* EventSink.EventSinkV2;
         const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
         const threadId = ThreadId.make("thread:idle-exit-awaited-task");
         const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
-          orchestrator.streamDomainEvents.pipe(
-            Stream.filter(predicate),
-            Stream.take(1),
-            Stream.runDrain,
-            Effect.forkScoped,
-          );
+          watchDomainEvent(eventSink, predicate);
         yield* orchestrator.dispatch({
           type: "thread.create",
           commandId: CommandId.make("create"),
