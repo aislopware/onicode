@@ -7735,3 +7735,4 @@ ffc2ce4aab	take	fix(client-runtime): model references stop at the prose bracket 
 6026e70dbe	take	fix(web): selecting text by dragging up the chat no longer snaps back to the end (#51103)
 0cdeec96dd	take	take-adapted: align Simplified Chinese Working section wording across 4 web keys and 3 existing mobile keys (omit absent mobile key b7b0662e634f2b0f)
 ab70fea208	take	fix(web): ignore file drops on portaled content in the sidebar drop zone (#51218)
+f3cf2824dc	skip	kept Onicode's unified Code Mode onicodeOrchestrationSections (#966/#968): already delivers Visuals and browser (browser.*/oni.preview.*) to every provider (Claude incl. SubagentStart/SessionStart, Codex, ACP/Antigravity, Cursor, Muse, OpenCode, Pi) while preserving agentContextBudget.json and eval invariants
