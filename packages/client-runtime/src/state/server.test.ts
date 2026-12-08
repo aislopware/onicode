@@ -1128,6 +1128,7 @@ describe("shared server lifecycle stream", () => {
           connect: Effect.void,
           disconnect: Effect.void,
           retryNow: Effect.void,
+          closed: Effect.never,
         });
         const environments = EnvironmentRegistry.EnvironmentRegistry.of({
           run: (_id, effect) =>
@@ -1313,6 +1314,7 @@ describe("live host resources", () => {
               connect: Effect.void,
               disconnect: Effect.void,
               retryNow: Effect.void,
+              closed: Effect.never,
             });
             const environments = EnvironmentRegistry.EnvironmentRegistry.of({
               run: (_id, effect) =>
@@ -1412,6 +1414,7 @@ describe("MCP gateway and icon query inputs", () => {
             connect: Effect.void,
             disconnect: Effect.void,
             retryNow: Effect.void,
+            closed: Effect.never,
           });
           const run: EnvironmentRegistry.EnvironmentRegistry["Service"]["run"] = (_id, effect) =>
             Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
