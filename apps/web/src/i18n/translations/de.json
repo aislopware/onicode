@@ -3484,7 +3484,6 @@
   "9e0bfb0117e752dd": "Die URL der Umgebung ist ungültig.",
   "78b74c9039fcde9a": "Nur gespeicherte Bearer-Umgebungen können bearbeitet werden.",
   "3aebd53b885b54da": "Die gespeicherten Bearer-Zugangsdaten sind nicht verfügbar.",
-  "91944040850cf263": "Die Bezeichnung der Umgebung darf nicht leer sein.",
   "ea3e83344e5d4e59": [
     "Aktualisiere Onicode auf ",
     ["host"],
@@ -12225,12 +12224,13 @@
   "d20f79d41609a48e": "Codeblock im Chat",
   "31b60d3150b19482": "Diese Frage kann keine Anhänge annehmen.",
   "ae7c801438d57a3c": ["„", ["name"], "“ konnte nicht als Bild gelesen werden."],
-  "422734bb99eac85f": ["Du kannst bis zu ", ["max"], " Dateien pro Nachricht anhängen."],
   "e6fe89c225496515": [
     "'",
     ["name"],
     "' ist kein unterstützter Bildtyp. Hänge GIF-, HEIC-, HEIF-, JPEG-, PNG- oder WebP-Bilder an."
   ],
+  "019717b4c58809c6": ["„", ["name"], "“ ist zu groß zum Anhängen, selbst nach der Komprimierung."],
+  "422734bb99eac85f": ["Du kannst bis zu ", ["max"], " Dateien pro Nachricht anhängen."],
   "d4e09351930b6f94": ["'", ["name"], "' ist leer oder konnte nicht gelesen werden."],
   "c6ccb0295c76cfbb": ["Großer eingefügter Text als ", ["name"], " angehängt"],
   "e21de5544877528d": [
@@ -12239,7 +12239,6 @@
     ["shortcut"],
     " bleibt großer eingefügter Text im Text."
   ],
-  "019717b4c58809c6": ["„", ["name"], "“ ist zu groß zum Anhängen, selbst nach der Komprimierung."],
   "d9f5bf8eeef91a04": [
     ["name"],
     " aus der Nachricht entfernen?\nEs wird in deinem Text referenziert; beim Entfernen werden auch alle Referenzen entfernt."
@@ -12809,6 +12808,7 @@
   "66251caf5c62b282": "Diese Datei konnte nicht geladen werden.",
   "e274c08be3f8a92b": "Audio kann nicht geladen werden.",
   "54e576947cb7f528": "Video kann nicht geladen werden.",
+  "13d102953829974d": "Datei konnte nicht kopiert werden",
   "17152036324b3d69": "Die Datei konnte nicht geladen werden. Versuche es erneut.",
   "844e7289a3f27db4": "Datei konnte nicht gespeichert werden",
   "6c987c36a20ce867": "Bitte versuche es erneut.",
@@ -12817,7 +12817,6 @@
   "cd5b9b44450869c0": "Zeilenumbruch aktivieren",
   "ee361b7450085f83": "Vorschau kopieren",
   "537ec701af9e7cd6": "Inhalt kopieren",
-  "13d102953829974d": "Datei konnte nicht kopiert werden",
   "54367c72c33f08aa": "Warte, bis die Datei geladen ist, bevor du kopierst.",
   "194297f5a3784c22": "Datei wird vorbereitet…",
   "875b2caa1031dd9a": "Datei speichern",
@@ -16915,6 +16914,7 @@
   ],
   "2b382086196fdd96": "Standard-Distribution",
   "dd2ebe5b11195240": "Änderungen an der Netzwerkfreigabe starten das Backend neu und müssen dort gesteuert werden, wo der Serverprozess gestartet wird.",
+  "a7f525695195f5b3": "Umbenennen…",
   "5efa21c55ba2ac54": "Diese Verbindung kann Zugriffslinks erstellen, aber keine autorisierten Clients anzeigen.",
   "40335d08877bc746": "Wird angewendet…",
   "84fc63fcbcce915e": "Tailscale HTTPS deaktivieren?",
@@ -18919,10 +18919,10 @@
   "e91d7f236678f00d": ["Pull-Request-Routing für ", ["environment"]],
   "ae4761ddc038b102": "Rechner, denen du hier vertraust, können PR-Daten über den Versionskontrollzugriff des jeweils anderen lesen. Aktiviere es auf beiden Rechnern. „Lesen und handeln“ kann weitergehende Berechtigungen nutzen als der Rechner, dem sie gehören. Gilt nur für dieses Gerät.",
   "883989f2f06e8af9": "Bildschirmfreigabe auf Standard zurücksetzen",
-  "e5998552f8cae195": "Umgebung konnte nicht umbenannt werden",
-  "f0e9c50b8128116f": "Die Bezeichnung wurde nicht gespeichert.",
+  "add9fe899cdbb545": "Verbinde dich mit dieser Umgebung, um sie umzubenennen.",
+  "793134829c6e53c1": "Aktualisiere Onicode in dieser Umgebung, um sie umzubenennen.",
+  "d9b307729a2ddeaf": "Rechnername",
   "7a5b4572ef7aeae7": "Umgebung umbenennen",
-  "12213bee093a9859": "Bezeichnung",
   "5316e9d9a5da0eb9": [["value"], " s"],
   "0c53d0b57b217d4b": [["value"], " Min."],
   "23fe7d8dce85d3f8": [["value"], " Std."],
@@ -19118,7 +19118,6 @@
   "1172f362d3063199": ["Gib diese URL einem gehosteten Agenten, z. B. ChatGPT: ", ["url"]],
   "f43cde9caafdd870": ["Gib diese URL einem Agenten, der auf diesem Rechner läuft: ", ["url"]],
   "b1c1013f48732aec": ["Gib diese URL einem Agenten, der diese Umgebung erreichen kann: ", ["url"]],
-  "a7f525695195f5b3": "Umbenennen…",
   "579a261154e2db62": "MCP-URL kopieren",
   "4a1e6124e121d54f": "Trace-ID kopieren",
   "ffd3cdd328e21c9d": "Kopieren",

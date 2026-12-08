@@ -447,8 +447,11 @@ export function SavedBackendListRow({
       <RenameEnvironmentDialog
         open={renameOpen}
         onOpenChange={setRenameOpen}
-        environmentId={environmentId}
-        label={environment.label}
+        target={{
+          environmentId,
+          label: environment.label,
+          serverConfig: isConnected ? environment.serverConfig : null,
+        }}
       />
     </EnvironmentRow>
   );

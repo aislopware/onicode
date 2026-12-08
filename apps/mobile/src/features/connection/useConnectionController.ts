@@ -18,11 +18,10 @@ export function useConnectionController() {
     setEnvironmentEnabledMutation({ environmentId, enabled });
   const updateEnvironment = (
     environmentId: EnvironmentId,
-    updates: { readonly label: string; readonly displayUrl: string },
+    updates: { readonly displayUrl: string },
   ) =>
     updateBearer({
       environmentId,
-      label: updates.label,
       httpBaseUrl: updates.displayUrl,
     });
 

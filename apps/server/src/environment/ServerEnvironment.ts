@@ -25,6 +25,7 @@ import { resolveServiceLauncherMode } from "../service/serviceLauncherClient.ts"
 import * as ServerConfig from "../config.ts";
 import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import { isSpeechPlatformSupported } from "../speech/platform.ts";
 import { resolveServerEnvironmentLabel } from "./ServerEnvironmentLabel.ts";
 import { detectServerEnvironmentMachineKind } from "./ServerEnvironmentMachine.ts";
@@ -204,6 +205,7 @@ export const make = Effect.gen(function* () {
     },
     { concurrency: "unbounded" },
   ).pipe(Effect.forkScoped);
+  const serverSettings = yield* ServerSettings.ServerSettingsService;
   const launcher = yield* resolveServiceLauncherMode();
   const serverSelfUpdate = resolveServerSelfUpdateCapability({
     desktopManaged: serverConfig.mode === "desktop",
@@ -287,6 +289,7 @@ export const make = Effect.gen(function* () {
       ...(hostPlatform === "win32" ? {} : { localServerStop: true }),
       previewTunnelSetting: true,
       environmentIcon: true,
+      environmentName: true,
       projectCloneTracking: true,
       projectOrganization: true,
       ignoredFileListing: true,
@@ -359,16 +362,29 @@ export const make = Effect.gen(function* () {
     Effect.map(Option.getOrElse(() => lastAlwaysOn)),
   );
 
+  // A settings `environmentName` renames this environment live; empty uses the machine's name.
+  // Settings are cached in memory, but a reload can wait on disk, so a stall keeps the last name.
+  let lastEnvironmentName = "";
+  const environmentName = serverSettings.getSettings.pipe(
+    Effect.map((settings) => {
+      lastEnvironmentName = settings.environmentName.trim();
+      return lastEnvironmentName;
+    }),
+    Effect.timeoutOption("1 second"),
+    Effect.map(Option.getOrElse(() => lastEnvironmentName)),
+    Effect.orElseSucceed(() => lastEnvironmentName),
+  );
+
   return ServerEnvironment.of({
     getEnvironmentId: Effect.succeed(environmentId),
     getDescriptor: Effect.gen(function* () {
-      const [{ label, machine }, alwaysOnValue] = yield* Effect.all(
-        [Fiber.join(hostMetadataFiber), alwaysOn],
+      const [{ label: machineLabel, machine }, alwaysOnValue, name] = yield* Effect.all(
+        [Fiber.join(hostMetadataFiber), alwaysOn, environmentName],
         { concurrency: "unbounded" },
       );
       return {
         ...baseDescriptor,
-        label,
+        label: name || machineLabel,
         platform: {
           os: platformOs(hostPlatform),
           arch: platformArch(hostArchitecture),

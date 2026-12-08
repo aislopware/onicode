@@ -3463,7 +3463,6 @@
   "9e0bfb0117e752dd": "A URL do ambiente é inválida.",
   "78b74c9039fcde9a": "Só é possível editar ambientes bearer salvos.",
   "3aebd53b885b54da": "A credencial bearer salva não está disponível.",
-  "91944040850cf263": "O rótulo do ambiente não pode ficar vazio.",
   "ea3e83344e5d4e59": [
     "Atualize o Onicode em ",
     ["host"],
@@ -8112,8 +8111,6 @@
   "e3bd74271920fc48": ["Expandir detalhes de ", ["environment"]],
   "4d740e0fd35a516f": ["Tentando novamente · tentativa ", ["attempt"]],
   "607d719bf7cd6933": ["Ativar ", ["environment"]],
-  "4511b9ef8154582f": "Rótulo",
-  "85ef3a0deeaf2ece": "Meu MacBook",
   "ab72d114d0d156a9": "Salvar",
   "e5d7d7bfda837f88": "Reconectar ambiente",
   "c799e4f42463451c": "Remover ambiente",

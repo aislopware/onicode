@@ -3482,7 +3482,6 @@
   "9e0bfb0117e752dd": "L’URL de l’environnement n’est pas valide.",
   "78b74c9039fcde9a": "Seuls les environnements bearer enregistrés peuvent être modifiés.",
   "3aebd53b885b54da": "Les identifiants bearer enregistrés ne sont pas disponibles.",
-  "91944040850cf263": "Le libellé de l’environnement ne peut pas être vide.",
   "ea3e83344e5d4e59": [
     "Mettez à jour Onicode sur ",
     ["host"],
@@ -12181,12 +12180,17 @@
   "d20f79d41609a48e": "Bloc de code de la discussion",
   "31b60d3150b19482": "Cette question n’accepte pas de pièces jointes.",
   "ae7c801438d57a3c": ["« ", ["name"], " » n’a pas pu être lu comme une image."],
-  "422734bb99eac85f": ["Vous pouvez joindre jusqu’à ", ["max"], " fichiers par message."],
   "e6fe89c225496515": [
     "'",
     ["name"],
     "' n’est pas un type d’image pris en charge. Joignez des images GIF, HEIC, HEIF, JPEG, PNG ou WebP."
   ],
+  "019717b4c58809c6": [
+    "« ",
+    ["name"],
+    " » est trop volumineux pour être joint, même après compression."
+  ],
+  "422734bb99eac85f": ["Vous pouvez joindre jusqu’à ", ["max"], " fichiers par message."],
   "d4e09351930b6f94": ["'", ["name"], "' est vide ou illisible."],
   "c6ccb0295c76cfbb": ["Long collage joint sous le nom ", ["name"]],
   "e21de5544877528d": [
@@ -12194,11 +12198,6 @@
     " · Utilisez ",
     ["shortcut"],
     " pour garder un long collage dans le texte."
-  ],
-  "019717b4c58809c6": [
-    "« ",
-    ["name"],
-    " » est trop volumineux pour être joint, même après compression."
   ],
   "d9f5bf8eeef91a04": [
     "Retirer ",
@@ -12775,6 +12774,7 @@
   "66251caf5c62b282": "Impossible de charger ce fichier.",
   "e274c08be3f8a92b": "Impossible de charger l’audio.",
   "54e576947cb7f528": "Impossible de charger la vidéo.",
+  "13d102953829974d": "Impossible de copier le fichier",
   "17152036324b3d69": "Impossible de charger le fichier. Réessayez.",
   "844e7289a3f27db4": "Impossible d’enregistrer le fichier",
   "6c987c36a20ce867": "Veuillez réessayer.",
@@ -12783,7 +12783,6 @@
   "cd5b9b44450869c0": "Activer le retour à la ligne",
   "ee361b7450085f83": "Copier l’aperçu",
   "537ec701af9e7cd6": "Copier le contenu",
-  "13d102953829974d": "Impossible de copier le fichier",
   "54367c72c33f08aa": "Attendez la fin du chargement du fichier avant de le copier.",
   "194297f5a3784c22": "Préparation du fichier…",
   "875b2caa1031dd9a": "Enregistrer le fichier",
@@ -16941,6 +16940,7 @@
   ],
   "2b382086196fdd96": "Distribution par défaut",
   "dd2ebe5b11195240": "Les changements d’exposition réseau redémarrent le backend et doivent être gérés là où le processus serveur est lancé.",
+  "a7f525695195f5b3": "Renommer…",
   "5efa21c55ba2ac54": "Cette connexion peut créer des liens d’accès, mais ne peut pas voir les clients autorisés.",
   "40335d08877bc746": "Application…",
   "84fc63fcbcce915e": "Désactiver Tailscale HTTPS ?",
@@ -18951,10 +18951,10 @@
   "e91d7f236678f00d": ["Routage des pull requests de ", ["environment"]],
   "ae4761ddc038b102": "Les machines auxquelles vous faites confiance ici peuvent lire les données des PR via l’accès à la gestion de versions des unes et des autres. Activez les deux machines. Lire et agir peut utiliser des autorisations plus larges que celles de la machine qui les possède. Ne s’applique qu’à cet appareil.",
   "883989f2f06e8af9": "Réinitialiser le partage d'écran par défaut",
-  "e5998552f8cae195": "Impossible de renommer l’environnement",
-  "f0e9c50b8128116f": "Le libellé n’a pas été enregistré.",
+  "add9fe899cdbb545": "Connectez-vous à cet environnement pour le renommer.",
+  "793134829c6e53c1": "Mettez à jour Onicode dans cet environnement pour le renommer.",
+  "d9b307729a2ddeaf": "Nom de la machine",
   "7a5b4572ef7aeae7": "Renommer l’environnement",
-  "12213bee093a9859": "Libellé",
   "5316e9d9a5da0eb9": [["value"], " s"],
   "0c53d0b57b217d4b": [["value"], " min"],
   "23fe7d8dce85d3f8": [["value"], " h"],
@@ -19169,7 +19169,6 @@
     "Donnez cette URL à un agent pouvant accéder à cet environnement : ",
     ["url"]
   ],
-  "a7f525695195f5b3": "Renommer…",
   "579a261154e2db62": "Copier l’URL MCP",
   "4a1e6124e121d54f": "Copier l’ID de trace",
   "ffd3cdd328e21c9d": "Copier",

@@ -48,12 +48,13 @@ import {
   connectionRouteId,
   connectionRoutes,
   credentialConnectionId,
+  entryWithLabel,
   entryWithRoutes,
   findRouteToSameAddress,
   hasSavedBearerRoute,
   mergeLearnedRoutes,
   routesAfterRemoving,
-  targetWithLabel,
+  routesWithLabel,
   upsertRoute,
   type ReportedEndpoint,
 } from "./routes.ts";
@@ -103,14 +104,13 @@ export class EnvironmentRegistry extends Context.Service<
     readonly start: Effect.Effect<void>;
     /**
      * Changes nothing (`false`) for a platform-managed environment. `knownAddressOnly` fails like
-     * `assertKnownAddress`, under the lease. An added route keeps the saved label unless
-     * `useRegistrationLabel` marks a requested edit, which renames every route.
+     * `assertKnownAddress`, under the lease. Every route takes the registration's label, the name
+     * its server reported.
      */
     readonly register: (
       registration: ConnectionRegistration,
       options?: {
         readonly knownAddressOnly?: boolean;
-        readonly useRegistrationLabel?: boolean;
         readonly sshTunnelClaim?: string;
       },
     ) => Effect.Effect<boolean, Persistence.ConnectionPersistenceError | ConnectionBlockedError>;
@@ -157,15 +157,13 @@ export class EnvironmentRegistry extends Context.Service<
       | PlatformEnvironmentRemovalError
       | ConnectionBlockedError
     >;
-    readonly setLabel: (
+    /** Applies the name a connected server reports for itself, without reconnecting. */
+    readonly followServerLabel: (
       environmentId: EnvironmentId,
       label: string,
     ) => Effect.Effect<
-      void,
-      | Persistence.ConnectionPersistenceError
-      | EnvironmentNotRegisteredError
-      | PlatformEnvironmentRemovalError
-      | ConnectionBlockedError
+      Option.Option<ConnectionCatalogEntry>,
+      Persistence.ConnectionPersistenceError
     >;
     readonly retryNow: (environmentId: EnvironmentId) => Effect.Effect<void>;
     readonly setEnabled: (
@@ -378,6 +376,7 @@ export const make = Effect.gen(function* () {
             // before an enabled, compatible environment starts connecting.
             initiallyDesired: entry.enabled && entry.unsupportedReason === undefined,
             learnRoutes: (input) => learnRoutes({ environmentId, ...input }),
+            followLabel: (label) => followServerLabel(environmentId, label),
           }).pipe(
             Effect.provideService(Connectivity.Connectivity, connectivity),
             Effect.provideService(ConnectionDriver.ConnectionDriver, driver),
@@ -571,13 +570,14 @@ export const make = Effect.gen(function* () {
     registration: ConnectionRegistration,
     options?: {
       readonly knownAddressOnly?: boolean;
-      readonly useRegistrationLabel?: boolean;
       readonly sshTunnelClaim?: string;
     },
   ) {
     const registered = connectionRegistrationCatalogEntry(registration);
     const environmentId = registered.target.environmentId;
     const incoming: ConnectionRoute = { target: registered.target, profile: registered.profile };
+    // A registration's label is the name the server reported.
+    const reported = registered.target.label;
     return yield* withLeaseLock(
       environmentId,
       Effect.gen(function* () {
@@ -590,30 +590,18 @@ export const make = Effect.gen(function* () {
         const previous = (yield* SubscriptionRef.get(entries)).get(environmentId);
         let entry = registered;
         if (previous !== undefined) {
-          // Keep the saved label (a local rename) unless the registration is the requested edit,
-          // which renames every route: the entry takes its label from whichever route is first.
-          const relabel = options?.useRegistrationLabel === true;
-          const route = relabel
-            ? incoming
-            : { ...incoming, target: targetWithLabel(incoming.target, previous.target.label) };
-          const saved = connectionRoutes(previous);
-          const existing = relabel
-            ? saved.map((other) => ({
-                ...other,
-                target: targetWithLabel(other.target, incoming.target.label),
-              }))
-            : saved;
-          const sameAddress = findRouteToSameAddress(existing, route);
+          const existing = connectionRoutes(previous);
+          const sameAddress = findRouteToSameAddress(existing, incoming);
           const routes = existing.filter(
             (existing) =>
               existing !== sameAddress ||
-              connectionRouteId(existing.target) === connectionRouteId(route.target),
+              connectionRouteId(existing.target) === connectionRouteId(incoming.target),
           );
-          const next = withRoutes(previous, upsertRoute(routes, route));
+          const next = withRoutes(previous, upsertRoute(routes, incoming));
           if (next.addressesChanged) {
             yield* forgetRoutingTrust(environmentId, "register-connection");
           }
-          entry = next.entry;
+          entry = entryWithLabel(next.entry, reported);
         }
         yield* registrations.register(
           registration,
@@ -660,12 +648,19 @@ export const make = Effect.gen(function* () {
         Effect.gen(function* () {
           let applied = true;
           const previous = (yield* SubscriptionRef.get(entries)).get(target.environmentId);
+          // The live server name, once followed, outranks the label a refreshed registration
+          // carries, so a credential renewal does not restart the connection over a label.
+          const labelled =
+            previous === undefined ||
+            !(yield* Ref.get(platformEnvironmentIds)).has(target.environmentId)
+              ? registered
+              : entryWithLabel(registered, previous.target.label);
           const entry: ConnectionCatalogEntry =
             previous?.unsupportedReason !== undefined &&
             pullRequestRoutingConnectionKey(previous) ===
               pullRequestRoutingConnectionKey(registered)
-              ? { ...registered, ...unsupportedState(previous) }
-              : registered;
+              ? { ...labelled, ...unsupportedState(previous) }
+              : labelled;
           const persisted = (yield* Ref.get(persistedEnvironmentIds)).has(target.environmentId);
           if (
             persisted ||
@@ -1055,29 +1050,33 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const setLabel = Effect.fn("EnvironmentRegistry.setLabel")(function* (
+  const followServerLabel = Effect.fn("EnvironmentRegistry.followServerLabel")(function* (
     environmentId: EnvironmentId,
-    label: string,
+    reported: string,
   ) {
-    const trimmed = label.trim();
-    if (trimmed === "") {
-      return yield* new ConnectionBlockedError({
-        reason: "configuration",
-        ...translatableDetail(msg("Environment label cannot be empty.")),
-      });
-    }
-    yield* withLeaseLock(
+    return yield* withLeaseLock(
       environmentId,
       Effect.gen(function* () {
-        const entry = yield* userEntry(environmentId);
-        const routes = connectionRoutes(entry);
-        if (routes.every((route) => route.target.label === trimmed)) return;
-        // Only targets' labels are read, so profiles keep what the SSH broker last saved.
-        yield* replaceRoutesLocked(
-          entry,
-          routes.map((route) => ({ ...route, target: targetWithLabel(route.target, trimmed) })),
+        const entry = (yield* SubscriptionRef.get(entries)).get(environmentId);
+        if (entry === undefined) return Option.none<ConnectionCatalogEntry>();
+        const routes = routesWithLabel(connectionRoutes(entry), reported);
+        if (routes === null) return Option.none<ConnectionCatalogEntry>();
+        const next = entryWithRoutes(entry, routes);
+        if (!(yield* Ref.get(platformEnvironmentIds)).has(environmentId)) {
+          yield* registrations.setRoutes(environmentId, persistedRoutes(next));
+        }
+        // The live service keeps running: only the labels changed.
+        const lease = (yield* SubscriptionRef.get(serviceScopes)).get(environmentId);
+        if (lease !== undefined) {
+          yield* SubscriptionRef.update(serviceScopes, (current) =>
+            new Map(current).set(environmentId, { ...lease, entry: next }),
+          );
+        }
+        yield* SubscriptionRef.update(entries, (current) =>
+          new Map(current).set(environmentId, next),
         );
-      }),
+        return Option.some(next);
+      }).pipe(Effect.uninterruptible),
     );
   });
 
@@ -1232,7 +1231,7 @@ export const make = Effect.gen(function* () {
     remove,
     removeRoute,
     reorderRoutes,
-    setLabel,
+    followServerLabel,
     retryNow,
     setEnabled,
     setCompatibility,

@@ -644,7 +644,10 @@ const layerProjectFaviconResolver = ProjectFaviconResolver.layer.pipe(
   Layer.provide(OniProjectFileLoader.layer),
 );
 
-const layerServerEnvironment = ServerEnvironment.layer.pipe(Layer.provide(ServerSecretStore.layer));
+const layerServerEnvironment = ServerEnvironment.layer.pipe(
+  Layer.provide(ServerSecretStore.layer),
+  Layer.provide(layerServerSettings),
+);
 
 const layerAuth = EnvironmentAuth.layerRevokeClientsThePolicyDisallows.pipe(
   Layer.provideMerge(EnvironmentAuth.layer),
@@ -1418,11 +1421,7 @@ const layerMakeServer = Layer.unwrap(
       Layer.provideMerge(AgentMcpServers.layer),
       Layer.provideMerge(RepositoryMcpServers.layer.pipe(Layer.provide(layerServerSettings))),
       Layer.provideMerge(McpServerIcons.layer),
-      Layer.provideMerge(
-        McpSessionRegistry.layer.pipe(
-          Layer.provide(ServerEnvironment.layer.pipe(Layer.provide(ServerSecretStore.layer))),
-        ),
-      ),
+      Layer.provideMerge(McpSessionRegistry.layer.pipe(Layer.provide(layerServerEnvironment))),
       // Below every reader: drivers, rollback and the model context all see one instance.
       Layer.provideMerge(
         Layer.mergeAll(

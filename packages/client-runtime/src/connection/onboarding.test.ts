@@ -403,29 +403,31 @@ describe("connection onboarding", () => {
     }),
   );
 
-  it.effect("turns a switched-off environment back on, keeping its label, when paired again", () =>
-    Effect.gen(function* () {
-      const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-      const onboarding = yield* Onboarding.ConnectionOnboarding;
-      yield* registerSwitchedOffEnvironment;
+  it.effect(
+    "turns a switched-off environment back on, with the server's name, when paired again",
+    () =>
+      Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        const onboarding = yield* Onboarding.ConnectionOnboarding;
+        yield* registerSwitchedOffEnvironment;
 
-      const environmentId = yield* onboarding.registerPairing(PAIRING_INPUT);
+        const environmentId = yield* onboarding.registerPairing(PAIRING_INPUT);
 
-      expect(environmentId).toBe(PAIRED_ENVIRONMENT_ID);
-      const entries = yield* SubscriptionRef.get(registry.entries);
-      const entry = entries.get(environmentId);
-      expect(entries.size).toBe(1);
-      expect(entry?.enabled).toBe(true);
-      expect(entry?.unsupportedReason).toBeUndefined();
-      expect(entry?.profile).toEqual(Option.some(PAIRED_PROFILE));
-      expect(entry?.target).toEqual(
-        new BearerConnectionTarget({
-          environmentId,
-          connectionId: PAIRED_PROFILE.connectionId,
-          label: "Old label",
-        }),
-      );
-    }).pipe(Effect.provide(layerPairingOnboarding())),
+        expect(environmentId).toBe(PAIRED_ENVIRONMENT_ID);
+        const entries = yield* SubscriptionRef.get(registry.entries);
+        const entry = entries.get(environmentId);
+        expect(entries.size).toBe(1);
+        expect(entry?.enabled).toBe(true);
+        expect(entry?.unsupportedReason).toBeUndefined();
+        expect(entry?.profile).toEqual(Option.some(PAIRED_PROFILE));
+        expect(entry?.target).toEqual(
+          new BearerConnectionTarget({
+            environmentId,
+            connectionId: PAIRED_PROFILE.connectionId,
+            label: "Paired environment",
+          }),
+        );
+      }).pipe(Effect.provide(layerPairingOnboarding())),
   );
 
   it.effect("refuses a pairing link that claims a saved environment from a new address", () => {
@@ -510,7 +512,7 @@ describe("connection onboarding", () => {
       const entry = (yield* SubscriptionRef.get(registry.entries)).get(environmentId);
       expect(entry?.enabled).toBe(true);
       expect(entry?.unsupportedReason).toBeUndefined();
-      expect(entry?.target.label).toBe("Old label");
+      expect(entry?.target.label).toBe("Remote development box");
       expect(settlements).toEqual([true]);
     }).pipe(
       Effect.provide(
@@ -538,7 +540,7 @@ describe("connection onboarding", () => {
   // A learned tailnet route ranks ahead of the paired one, so the edit form shows its address.
   it.effect.each([
     {
-      edit: "a rename",
+      edit: "an unchanged learned address",
       httpBaseUrl: LEARNED_PROFILE.httpBaseUrl,
       pairedUrl: PAIRED_PROFILE.httpBaseUrl,
     },
@@ -568,7 +570,6 @@ describe("connection onboarding", () => {
 
       yield* onboarding.updateBearer({
         environmentId: PAIRED_ENVIRONMENT_ID,
-        label: "Studio",
         httpBaseUrl: testCase.httpBaseUrl,
       });
 
@@ -582,8 +583,8 @@ describe("connection onboarding", () => {
           route.target._tag === "BearerConnectionTarget" ? route.target.connectionId : null,
         ]),
       ).toEqual([
-        ["Studio", LEARNED_PROFILE.httpBaseUrl, true, LEARNED_PROFILE.connectionId],
-        ["Studio", testCase.pairedUrl, false, PAIRED_PROFILE.connectionId],
+        ["Old label", LEARNED_PROFILE.httpBaseUrl, true, LEARNED_PROFILE.connectionId],
+        ["Old label", testCase.pairedUrl, false, PAIRED_PROFILE.connectionId],
       ]);
       expect(Option.getOrUndefined(routes[0]!.profile)).toMatchObject({ network: "tailscale" });
       const document = yield* Ref.get(catalog);
@@ -780,13 +781,12 @@ describe("connection onboarding", () => {
     }),
   );
 
-  it.effect("updates bearer metadata while preserving the credential and identity", () =>
+  it.effect("updates a bearer address while preserving the name, credential and identity", () =>
     Effect.gen(function* () {
       const environmentId = EnvironmentId.make("environment-paired");
       const registration = yield* prepareBearerConnectionUpdate({
         input: {
           environmentId,
-          label: "  Renamed environment  ",
           httpBaseUrl: "http://100.65.180.100:3773/path",
         },
         entry: Option.some({
@@ -812,12 +812,12 @@ describe("connection onboarding", () => {
       expect(registration).toMatchObject({
         target: {
           environmentId,
-          label: "Renamed environment",
+          label: "Old label",
           connectionId: "bearer:environment-paired",
         },
         profile: {
           environmentId,
-          label: "Renamed environment",
+          label: "Old label",
           httpBaseUrl: "http://100.65.180.100:3773/",
           wsBaseUrl: "ws://100.65.180.100:3773/",
         },

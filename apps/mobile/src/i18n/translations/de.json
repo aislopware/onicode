@@ -3484,7 +3484,6 @@
   "9e0bfb0117e752dd": "Die URL der Umgebung ist ungültig.",
   "78b74c9039fcde9a": "Nur gespeicherte Bearer-Umgebungen können bearbeitet werden.",
   "3aebd53b885b54da": "Die gespeicherten Bearer-Zugangsdaten sind nicht verfügbar.",
-  "91944040850cf263": "Die Bezeichnung der Umgebung darf nicht leer sein.",
   "ea3e83344e5d4e59": [
     "Aktualisiere Onicode auf ",
     ["host"],
@@ -8153,8 +8152,6 @@
   "e3bd74271920fc48": ["Details für ", ["environment"], " ausklappen"],
   "4d740e0fd35a516f": ["Neuer Versuch · Versuch ", ["attempt"]],
   "607d719bf7cd6933": [["environment"], " aktivieren"],
-  "4511b9ef8154582f": "Bezeichnung",
-  "85ef3a0deeaf2ece": "Mein MacBook",
   "ab72d114d0d156a9": "Speichern",
   "e5d7d7bfda837f88": "Umgebung erneut verbinden",
   "c799e4f42463451c": "Umgebung entfernen",

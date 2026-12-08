@@ -22,6 +22,10 @@ and `onicode status` to see it.
 terminal and with no choice named, `onicode up` stops and names the flags. `onicode status --json`
 prints the settings, and `onicode up --help` lists every flag.
 
+## Name your environments
+
+Environments use their machine's name. To rename one on every device, choose **Rename…** from its menu in **Settings → Environments**, run `onicode environment name "Big Box"` on the host, or set `"environmentName"` in its `userdata/settings.json`. Connected devices show the new name right away.
+
 ## Pair over a LAN or private network
 
 Use direct pairing when the other device can reach the host's network address.

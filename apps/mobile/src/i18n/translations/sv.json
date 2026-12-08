@@ -3474,7 +3474,6 @@
   "9e0bfb0117e752dd": "Miljöns URL är ogiltig.",
   "78b74c9039fcde9a": "Bara sparade bearer-miljöer kan redigeras.",
   "3aebd53b885b54da": "Den sparade bearer-uppgiften är inte tillgänglig.",
-  "91944040850cf263": "Miljöns etikett får inte vara tom.",
   "ea3e83344e5d4e59": [
     "Uppdatera Onicode på ",
     ["host"],
@@ -8073,8 +8072,6 @@
   "e3bd74271920fc48": ["Fäll ut detaljer för ", ["environment"]],
   "4d740e0fd35a516f": ["Försöker igen · försök ", ["attempt"]],
   "607d719bf7cd6933": ["Aktivera ", ["environment"]],
-  "4511b9ef8154582f": "Etikett",
-  "85ef3a0deeaf2ece": "Min MacBook",
   "ab72d114d0d156a9": "Spara",
   "e5d7d7bfda837f88": "Återanslut miljön",
   "c799e4f42463451c": "Ta bort miljön",

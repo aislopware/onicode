@@ -3466,7 +3466,6 @@
   "9e0bfb0117e752dd": "La URL del entorno no es válida.",
   "78b74c9039fcde9a": "Solo se pueden editar los entornos bearer guardados.",
   "3aebd53b885b54da": "La credencial bearer guardada no está disponible.",
-  "91944040850cf263": "La etiqueta del entorno no puede estar vacía.",
   "ea3e83344e5d4e59": [
     "Actualiza Onicode en ",
     ["host"],
@@ -8119,8 +8118,6 @@
   "e3bd74271920fc48": ["Expandir los detalles de ", ["environment"]],
   "4d740e0fd35a516f": ["Reintentando · intento ", ["attempt"]],
   "607d719bf7cd6933": ["Activar ", ["environment"]],
-  "4511b9ef8154582f": "Etiqueta",
-  "85ef3a0deeaf2ece": "Mi MacBook",
   "ab72d114d0d156a9": "Guardar",
   "e5d7d7bfda837f88": "Reconectar entorno",
   "c799e4f42463451c": "Quitar entorno",

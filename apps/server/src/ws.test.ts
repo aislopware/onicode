@@ -242,6 +242,7 @@ it.effect(
         },
         { resolveTargets: () => Deferred.await(editorsSent).pipe(Effect.as(targets)) },
         { resolve: () => Effect.succeed([]) },
+        Effect.succeed("Test Machine"),
         { editorUpdates: true },
       ).pipe(
         Stream.tap((event) =>
