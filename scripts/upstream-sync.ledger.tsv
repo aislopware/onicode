@@ -7112,3 +7112,4 @@ cdfc3a783e	take	omitted absent mobile-nitro ThreadListRow; kept guest-free model
 4b9f73ffbe	skip	removed-only: apps/mobile-nitro/ absent
 5768558065	take	placed linkedEnvironmentsEnabled bullet under A few settings need care in managed-policy.md
 8ae23c521d	take	omitted 3 absent mobile-nitro + HostedPromptLinkLanding; kept onicode://new, open-first project ordering, and Onicode docs voice
+efffe1bde5	take	preserved comparisonBase and workspace recording in check-changed.test.ts
