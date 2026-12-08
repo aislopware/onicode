@@ -7771,3 +7771,4 @@ c42ef35734	take	take-adapted: replace var(--contrast-border) with var(--app-scro
 0309b3fcba	take	take-adapted: rewrite t3code/no-unreasoned-state-sync to onicode/no-unreasoned-state-sync in useCodeViewFileReveal.ts
 ebb2fbe542	skip	apps/mobile-nitro/ only (removed on Onicode); classic RN use-composer-drafts.ts:455-457,1700-1703 already overwrites records by contextId via Map and composerContext.ts:215,255 already uses collectComposerContextReferences
 08adf303c1	take	take-adapted: omit removed apps/mobile-nitro/ files, remap packages/client-runtime/src/pullRequestList.ts coverage logic into apps/mobile/src/features/pull-requests/pullRequestList.ts (importing sourceControlClients from @onicode/client-runtime/source-control-clients), preserve environmentIdsKey and memoized facets in PullRequestsScreen.tsx, add answeredHeads: [] to PullRequestsScreen.test.tsx mock
+41d95e4864	take	fix(server): the review diff keeps short CP949 Korean lines Korean (#51420)
