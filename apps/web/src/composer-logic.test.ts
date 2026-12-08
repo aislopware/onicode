@@ -38,7 +38,14 @@ describe("composerSubmissionIntentForKey", () => {
     platform: "Linux",
     isDraftThread: false,
   };
-  const enter = { key: "Enter", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false };
+  const enter = {
+    key: "Enter",
+    code: "Enter",
+    metaKey: false,
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+  };
 
   it.each([
     ["enter", "one line", false, "foreground"],
@@ -138,11 +145,13 @@ describe("composerSubmissionIntentForKey", () => {
   );
 
   it.each([
-    { ...enter, isComposing: true },
-    { ...enter, keyCode: 229 },
-    { ...enter, repeat: true },
-  ])("does not submit with %j", (event) => {
-    expect(composerSubmissionIntentForKey({ ...input, event })).toBeNull();
+    { isSoftwareKeyboardOpen: true },
+    { event: { ...enter, code: "" } },
+    { event: { ...enter, isComposing: true } },
+    { event: { ...enter, keyCode: 229 } },
+    { event: { ...enter, repeat: true } },
+  ])("does not submit with %j", (override) => {
+    expect(composerSubmissionIntentForKey({ ...input, event: enter, ...override })).toBeNull();
   });
 });
 

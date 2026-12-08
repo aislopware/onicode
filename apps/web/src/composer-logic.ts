@@ -80,11 +80,17 @@ export function composerSubmissionIntentForKey(input: {
   platform?: string;
   isDraftThread: boolean;
   isRunning?: boolean;
+  isSoftwareKeyboardOpen?: boolean;
   sendShortcut?: ClientSettings["sendShortcut"];
   prompt?: string;
 }): ComposerSubmissionIntent | null {
   const { event } = input;
   if (isImeKeyDown(event) || event.repeat) return null;
+  // A software keyboard's Enter has no physical key behind it, so its `code` is empty. Android
+  // resizes both viewports for the keyboard, which the viewport check reads as a window resize.
+  const isSoftwareKeyboardEnter = input.isSoftwareKeyboardOpen || event.code === "";
+  if (isSoftwareKeyboardEnter && event.key === "Enter" && !event.metaKey && !event.ctrlKey)
+    return null;
   const command = resolveShortcutCommand(event, input.keybindings, {
     ...(input.platform === undefined ? {} : { platform: input.platform }),
     context: {
