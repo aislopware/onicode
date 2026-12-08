@@ -3663,7 +3663,7 @@ describe("OrchestratorMcpService provider resolution", () => {
       }),
   );
 
-  it.effect("an unadvertised model refusal names advertised slugs to retry with", () =>
+  it.effect("model refusals tell the agent what to retry with", () =>
     Effect.gen(function* () {
       const codex = providerSnapshot({
         instanceId: codexInstanceId,
@@ -3688,6 +3688,27 @@ describe("OrchestratorMcpService provider resolution", () => {
             updateRequiredModels: [
               { slug: "claude-fable-5-2", name: "Claude Fable 5.2", minVersion: "2.1.321" },
             ],
+            usageLimits: {
+              checkedAt: "1970-01-01T00:00:00.000Z",
+              windows: [
+                {
+                  id: "opus-weekly",
+                  kind: "weekly",
+                  label: "Opus weekly",
+                  modelIds: ["claude-opus-5-5"],
+                  usedPercent: 100,
+                  resetsAt: "2026-12-09T08:00:00.000Z",
+                },
+                { id: "primary", kind: "session", label: "5-hour", usedPercent: 37.6 },
+                {
+                  id: "old-weekly",
+                  kind: "weekly",
+                  label: "Last week",
+                  usedPercent: 100,
+                  resetsAt: "1970-01-01T00:00:00.000Z",
+                },
+              ],
+            },
           },
         ]),
         adapterRegistryLayer([codexInstanceId]),
@@ -3730,6 +3751,24 @@ describe("OrchestratorMcpService provider resolution", () => {
         assert.equal(updateRequired.code, "model_unavailable");
         assert.include(updateRequired.message, "v2.1.302");
         assert.include(updateRequired.message, "2.1.321");
+
+        const usedUp = yield* refuse("claude-opus-5-5");
+        assert.equal(usedUp.code, "model_unavailable");
+        assert.include(
+          usedUp.message,
+          "Opus weekly usage limit is used up until 2026-12-09T08:00:00.000Z",
+        );
+
+        const capabilities = yield* service.capabilities(scope);
+        assert.deepEqual(capabilities.providers[0]?.usage, [
+          {
+            label: "Opus weekly",
+            usedPercent: 100,
+            resetsAt: "2026-12-09T08:00:00.000Z",
+            models: ["claude-opus-5-5"],
+          },
+          { label: "5-hour", usedPercent: 38 },
+        ]);
       }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
     }),
   );

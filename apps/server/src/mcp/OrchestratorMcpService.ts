@@ -73,6 +73,7 @@ import {
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@onicode/shared/model";
 import { backgroundWorkHoldsCompletion } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@onicode/shared/orchestrationV2ThreadError";
+import { exhaustedUsageWindow } from "@onicode/shared/usageLimits";
 import { resolveProjectSettings } from "@onicode/shared/projectSettings";
 import { formatThreadLink } from "@onicode/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@onicode/shared/threadPullRequests";
@@ -539,6 +540,23 @@ function providerConstraints(
     constraints.push("Provider is not authenticated.");
   }
   return constraints;
+}
+
+/** Windows that have not reset yet, so an orchestrator can spread work by headroom. */
+function capabilityUsage(provider: ServerProvider | undefined, now: number) {
+  const usage = (provider?.usageLimits?.windows ?? []).flatMap((window) => {
+    const resetsAt = window.resetsAt === undefined ? Number.NaN : Date.parse(window.resetsAt);
+    if (Number.isFinite(resetsAt) && resetsAt <= now) return [];
+    return [
+      {
+        label: window.label,
+        usedPercent: Math.round(window.usedPercent),
+        ...(window.resetsAt === undefined ? {} : { resetsAt: window.resetsAt }),
+        ...(window.modelIds === undefined ? {} : { models: [...window.modelIds] }),
+      },
+    ];
+  });
+  return usage.length === 0 ? {} : { usage };
 }
 
 /** Older persisted selections or providers without descriptors can still hold options a model does not declare. */
@@ -1917,7 +1935,7 @@ const make = Effect.gen(function* () {
     /** Receipt replays bypass current settings because they start no work. Dispatch must reuse the checked command ID. */
     readonly skipProjectEnablementFilter?: boolean;
     /** A retry replays its accepted command; refusing it here would lose that replay. */
-    readonly skipAgentModeRefusal?: boolean;
+    readonly replaysAcceptedCommand?: boolean;
   }): Effect.fn.Return<ResolvedTarget, OrchestratorMcpFailure> {
     const requestedInstanceId = input.target?.providerInstanceId;
     const requestedDriver = input.target?.driverKind;
@@ -2016,6 +2034,15 @@ const make = Effect.gen(function* () {
     if (requestedModel !== undefined && optionCatalogModel === undefined) {
       yield* requireAdvertisedModel(provider, model);
     }
+    if (input.replaysAcceptedCommand !== true) {
+      const exhausted = exhaustedUsageWindow(provider, yield* Clock.currentTimeMillis, model);
+      if (exhausted !== undefined) {
+        return yield* failure(
+          "model_unavailable",
+          `${provider.displayName ?? instanceId}'s ${exhausted.label} usage limit is used up${exhausted.resetsAt === undefined ? "" : ` until ${exhausted.resetsAt}`}. If the user left the choice to you, pick a provider or model with headroom from orchestrator_capabilities; otherwise tell the user.`,
+        );
+      }
+    }
     const advertised = advertisedModel(provider, model);
     const descriptors = (advertised ?? optionCatalogModel)?.capabilities?.optionDescriptors;
     const requestedOptions = yield* validateModelOptions(
@@ -2024,7 +2051,7 @@ const make = Effect.gen(function* () {
       input.target?.options,
       optionCatalogModel,
     );
-    if (input.skipAgentModeRefusal !== true) {
+    if (input.replaysAcceptedCommand !== true) {
       yield* refuseAgentModePick({
         callerRuntimeMode: input.parent.thread.runtimeMode,
         picked: requestedOptions,
@@ -3120,6 +3147,7 @@ const make = Effect.gen(function* () {
       );
       const inherited = parent?.thread.modelSelection;
       const searchTerms = input.search?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
+      const now = yield* Clock.currentTimeMillis;
       return {
         parentThreadId: parent?.thread.id ?? null,
         inheritedProviderInstanceId: inherited?.instanceId ?? null,
@@ -3181,6 +3209,7 @@ const make = Effect.gen(function* () {
             provider.supportedRuntimeModes.length === 0
               ? {}
               : { runtimeModes: [...provider.supportedRuntimeModes] }),
+            ...capabilityUsage(enabledForCaller ? provider : undefined, now),
             canRunChildTask: constraints.length === 0,
             canRunCrossProviderChildTask: constraints.length === 0,
             constraints: [...constraints],
@@ -3262,7 +3291,7 @@ const make = Effect.gen(function* () {
         providers,
         cwd: yield* parentWorkspaceCwd(parent),
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
-        skipAgentModeRefusal: isRetryOfAcceptedDelegation,
+        replaysAcceptedCommand: isRetryOfAcceptedDelegation,
       });
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
@@ -3791,7 +3820,7 @@ const make = Effect.gen(function* () {
                 providers,
                 cwd,
                 skipProjectEnablementFilter: isRetryOfAcceptedCreation,
-                skipAgentModeRefusal: isRetryOfAcceptedCreation,
+                replaysAcceptedCommand: isRetryOfAcceptedCreation,
               });
               const runtimeMode = yield* resolveRuntimeMode(
                 parent.thread.runtimeMode,
