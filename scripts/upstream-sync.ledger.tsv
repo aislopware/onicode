@@ -7763,3 +7763,4 @@ dde7b49df1	take	fix(antigravity): live sessions learn per-model thinking levels 
 cd81f5c376	take	fix(web): a quick second arrow-key viewport resize is no longer lost (#51342)
 5108f8dbd6	take	take-adapted: add allLabels to OniIssue (without duplicating description from LinearIssue fragment), preserve missingAsNull/LinearIssueRow in LinearApi.ts, regenerate LinearApi.graphql.ts with graphqlgen
 2e96416922	take	take-adapted: port classic RN apps/mobile/src/lib/markdownDetails.{ts,test.ts} and omit removed apps/mobile-nitro/ markdownDocument.{ts,test.ts} (classic RN markdownHtml.ts already handles quoted > in <img>)
+273b7c56d3	take	fix(web): the Diff panel leaves out turns a revert discarded (#51090)
