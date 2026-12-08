@@ -7248,3 +7248,4 @@ b0fadf8597	take	perf(server): skip Effect/CLI and outboundHttp imports for bare 
 4cc0a4121d	take	fix(web): Usage token counts use the app language's decimal separator (#50031)
 a39040bc13	take	fix(web): an open comment group in the Activity tab survives a new comment (#50036)
 645ab08c53	take	rebranded ONICODE_THREAD_ID in provider-muse; adapted hasAgentServerForThreads to Onicode agentScanRequests/requestAgentScan; preserved BrowserUseService/ComputerService in ProviderSessionManager
+ae09a88a5f	take	fix(web): read-aloud speeds use the app language's decimal separator (#50025)
