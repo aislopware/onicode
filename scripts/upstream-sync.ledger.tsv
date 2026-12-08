@@ -7543,3 +7543,4 @@ d320a59c0d	take	fix(server): linked thread writes blame the link's access, not t
 18126936ce	take	fix(mobile): iPad browser bar no longer overlaps the status bar in landscape (#50910)
 afc9ff500e	take	preserved SideChatSource in useSideChat.ts; kept desktop-only voice in user docs; ~/icons + onicode/no-unreasoned-state-sync
 9ad0956dfc	take	used oni-file-find/oni-file-find-active CSS highlights, ~/icons, 5x onicode/no-unreasoned-state-sync, kept data-markdown-piece alongside data-markdown-find-row in ChunkedMarkdown.tsx
+7c6d78336c	take	fix(server): Codex keeps /goal and its built-in commands while unchecked or after a failed check (#50937)
