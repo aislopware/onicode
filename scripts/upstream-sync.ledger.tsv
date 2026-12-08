@@ -7183,3 +7183,4 @@ f2da69d4fd	take	adapted: omitted 5 absent mobile-nitro files and removed copy-th
 eb1265b8e5	take	Omitted absent AgentAwarenessRelay.test.ts and publishAgentActivityWidget/keyboardControllerState.test.tsx; preserved Onicode OniNativeControls/OniWidgetExpiry native modules & JS lookups, PullRequestService.addressed, client-runtime linkChanges, and ProjectService updateProjectSettingsOverride; added closed: Effect.never to server.test.ts mocks
 4416e00420	skip	removed Feedback / T3 Connect surface (apps/server/src/feedback absent)
 8ec98d1586	skip	mobile-nitro absent; apps/mobile/src/features/usage/UsageRouteScreen.tsx already formats cache savings ratio with Intl.NumberFormat(locale)
+9865bccaa4	take	Resolved test title conflict in GitVcsDriverCore.test.ts while preserving Onicode tests; .oni-refresh- and Onicode's read already translated
