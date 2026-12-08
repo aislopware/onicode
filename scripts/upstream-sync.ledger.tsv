@@ -7099,3 +7099,4 @@ e9b004e024	take	preserved markThroughFailed alongside linkFailureToast and kept 
 7d1122630c	take	preserved Onicode heredoc body branch alongside here-string branch
 c127d26b49	skip	removed-only: .agents/skills/launch-video/ marketing skill absent
 7d2d530e9f	skip	removed-only: apps/mobile-nitro/ absent
+b02fad286e	skip	removed-only: mobile-nitro port (38 mobile-nitro files absent; RN threadListV2 already has these changes; i18n diff would drop active RN keys)
