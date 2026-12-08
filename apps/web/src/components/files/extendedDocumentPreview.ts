@@ -149,7 +149,12 @@ function addOdfStyles(
     }
 }
 // Writer saves bold, italic, underline and strikethrough as character or paragraph style properties, like RTF's \b, \i, \ul and \strike.
-function odfStyleMarks(styles: Map<string, XmlNode>, family: "text" | "paragraph", name = "") {
+// Impress keeps a shape's text formatting in its drawing (graphic) style, such as the bold Shapes style.
+function odfStyleMarks(
+  styles: Map<string, XmlNode>,
+  family: "text" | "paragraph" | "graphic",
+  name = "",
+) {
   const found: Partial<Record<string, string>> = {};
   let style = styles.get(`auto\n${family}\n${name}`) ?? styles.get(`common\n${family}\n${name}`);
   for (const seen = new Set<XmlNode>(); style && !seen.has(style);) {
@@ -372,7 +377,9 @@ async function odfHtml(
   const style =
     node.name === "text:span" || paragraph
       ? odfStyleMarks(listStyles, paragraph ? "paragraph" : "text", node.attrs["text:style-name"])
-      : undefined;
+      : node.name.startsWith("draw:") && node.attrs["draw:style-name"]
+        ? odfStyleMarks(listStyles, "graphic", node.attrs["draw:style-name"])
+        : undefined;
   // A paragraph in a frame inside raised text sits at its own style's position.
   const childScript = style?.script !== undefined ? style.script : paragraph ? null : script;
   const childDecorations = style
@@ -421,7 +428,7 @@ async function odfHtml(
   const level = node.name === "text:h" ? Number(node.attrs["text:outline-level"]) : NaN;
   const tag =
     Number.isSafeInteger(level) && level >= 1 ? `h${Math.min(level, 6)}` : tags[node.name];
-  if (!tag || (tag === "span" && childHidden)) return children;
+  if (tag === "span" && childHidden) return children;
   const { marks, normalWeight, normalStyle } = style ?? {
     marks: [],
     normalWeight: false,
@@ -435,6 +442,10 @@ async function odfHtml(
   const content = runs.length
     ? runs.map(([html, frame]) => (frame ? html : wrap(html))).join("")
     : wrap(children);
+  if (!tag) {
+    reserveMarkup(content.length - children.length);
+    return content;
+  }
   const count =
     tag === "tr"
       ? repeat(node.attrs["table:number-rows-repeated"], TABLE_PREVIEW_MAX_ROWS)
@@ -673,7 +684,7 @@ export async function openDocument(
     find(part, "text:list-style", "office:body"),
   ))
     if (style.attrs["style:name"]) listStyles.set(style.attrs["style:name"], style);
-  addOdfStyles(listStyles, named, root, ["text", "paragraph"]);
+  addOdfStyles(listStyles, named, root, ["text", "paragraph", "graphic"]);
   const rendered = [];
   for (const page of pages) {
     odfSlide = kind === "odp" ? rendered.length + 1 : 0;

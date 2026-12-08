@@ -7771,3 +7771,12 @@ c42ef35734	take	take-adapted: replace var(--contrast-border) with var(--app-scro
 0309b3fcba	take	take-adapted: rewrite t3code/no-unreasoned-state-sync to onicode/no-unreasoned-state-sync in useCodeViewFileReveal.ts
 ebb2fbe542	skip	apps/mobile-nitro/ only (removed on Onicode); classic RN use-composer-drafts.ts:455-457,1700-1703 already overwrites records by contextId via Map and composerContext.ts:215,255 already uses collectComposerContextReferences
 08adf303c1	take	take-adapted: omit removed apps/mobile-nitro/ files, remap packages/client-runtime/src/pullRequestList.ts coverage logic into apps/mobile/src/features/pull-requests/pullRequestList.ts (importing sourceControlClients from @onicode/client-runtime/source-control-clients), preserve environmentIdsKey and memoized facets in PullRequestsScreen.tsx, add answeredHeads: [] to PullRequestsScreen.test.tsx mock
+41d95e4864	take	fix(server): the review diff keeps short CP949 Korean lines Korean (#51420)
+48a7249eb2	take	take-adapted: use method "onicode/notifications/open-image" (2x) in packages/shared/src/htmlRender.test.ts matching OPEN_IMAGE_METHOD
+2a3ba0c7b7	take	fix(server): merged-worktree cleanup removes branches landed by rebase or cherry-pick (#51445)
+26b1b48a74	take	fix(web): Ctrl/Cmd+Enter sends instead of picking a composer menu item (#51427)
+eb65b36132	skip	apps/mobile-nitro/ only (removed on Onicode); classic RN use-thread-composer-state.ts:770 already computes titleSeed from raw sideChatCommand.prompt before restoreAttachmentOnlyBootstrapPrompt and useStartSideChat.ts:149,156 forwards it to startTurn
+7305e2241d	take	fix(client-runtime): a workflow step's one-line summary ends at a period before a closing quote (#51447)
+af2254e07d	take	take-adapted: swap new JSZip() to new TestArchive() in FilePreviewPanel.test.ts and update addOdfStyles(..., ["text", "paragraph", "graphic"]) in extendedDocumentPreview.ts
+615d9608f2	take	take-adapted: port apps/mobile/src/features/keyboard/commandPaletteItems.ts and apps/web/src/components/CommandPalette.logic.ts; omit removed apps/mobile-nitro/src/features/keyboard/commandPaletteItems.ts
+c4610bcda4	take	fix(web): commit dialog files announce their own line counts (#51463)
