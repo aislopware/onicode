@@ -7726,3 +7726,4 @@ e625fb7107	take	fix(web): dev server lowers using so Safari can load the app (#5
 0e3f6e7af1	take	fix(client-runtime): label commands prefixed with the POSIX pipeline negation operator ! (#51027)
 42ac72efe7	take	take-adapted: viewport height after CSS comment/slash preserving Onicode escaped-paren unquoted url() pattern
 ff99027c71	take	fix(server): thread message search matches Latin stroke and accented letters in short query words (#51035)
+173601b8c1	take	take-adapted: Windows Explorer reveal via desktop app; omit absent DesktopClerk.test.ts and CloudCliTokenManager/AnalyticsService hunks in server.ts; keep Onicode layerProviderHostPathRefresh, DesktopTelemetryTailscaleServeProblem, D:\Win\explorer.exe, and C:/Users/onicode/my project/a,b.ts
