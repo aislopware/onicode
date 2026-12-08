@@ -7779,3 +7779,4 @@ eb65b36132	skip	apps/mobile-nitro/ only (removed on Onicode); classic RN use-thr
 7305e2241d	take	fix(client-runtime): a workflow step's one-line summary ends at a period before a closing quote (#51447)
 af2254e07d	take	take-adapted: swap new JSZip() to new TestArchive() in FilePreviewPanel.test.ts and update addOdfStyles(..., ["text", "paragraph", "graphic"]) in extendedDocumentPreview.ts
 615d9608f2	take	take-adapted: port apps/mobile/src/features/keyboard/commandPaletteItems.ts and apps/web/src/components/CommandPalette.logic.ts; omit removed apps/mobile-nitro/src/features/keyboard/commandPaletteItems.ts
+c4610bcda4	take	fix(web): commit dialog files announce their own line counts (#51463)
