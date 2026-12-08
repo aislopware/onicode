@@ -7643,3 +7643,4 @@ d817c7a49a	skip	apps/mobile-nitro/ only; classic RN thread-undo-notice.ts alread
 58be4edcad	take	fix(shared): ignore footnote look-alikes inside TeX math delimiters in prose (#50751)
 ac6502700c	skip	T3 Connect/managed-relay ConfiguredSettingsNotificationsRouteScreen absent on Onicode; omit 11 unused mobile i18n keys
 875b1eff54	take	kept releaseHeldSteer with queuePosition and RunExecutionService.checkpointCaptureEffectId in runtimeLayer.test.ts
+9c911182ed	take	omitted removed mobile-nitro ScheduledTaskPickers.tsx
