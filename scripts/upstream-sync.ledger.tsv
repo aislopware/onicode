@@ -7001,3 +7001,4 @@ ef74b8d8c6	take	fix(server): threads on a reused branch with a new open pull req
 1e1e2f9a5a	take	fix(web): extend spreadsheet Shift+Arrow selections past merged cells (#49316)
 6124e54940	take	fix(web): focus fullscreen HTML previews (rebranded oni-fullscreen; appended HTML_RENDER_ESCAPE_SCRIPT both for stored html-render bootstrap and plain HTML)
 8c9654f3ec	take	fix(server): stop jobs a Claude agent detached on exit without agent scope (adapted onto Onicode's shared processDescendants.ts with ONICODE_CLAUDE_CLI marker; fixed macOS SIP /bin/sleep & ps -A listing count in test; preserved #966-#976 ClaudeAdapterV2)
+f200e72a30	take	fix(github): missing issues report as not found instead of a generic failure (#49353)
