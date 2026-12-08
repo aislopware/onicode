@@ -7510,3 +7510,4 @@ cc1a7212f8	take	fix(web): closed desktop browser tabs no longer flash back befor
 9e6c499661	take	fix(web): PR panel Timeline and Code tabs keep their place across a thread switch (#50688)
 a4c988f936	take	fix(server): a stalled VCS status subscriber no longer keeps every missed change (#50772)
 3392a2b646	take	fix(client-runtime): updating an older host keeps its bearer sign-in (#50707)
+7f16d27287	take	fix(mobile): a pending PR task deleted during checkout no longer starts (#50729)
