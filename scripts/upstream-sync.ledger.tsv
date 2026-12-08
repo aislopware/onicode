@@ -7354,3 +7354,4 @@ f37678d9ff	take	Kept Onicode HTML regression cases alongside new bare-anchor pla
 ab2576aa8d	take	fix(server): plain whole-word phrase search finds hits past the line preview (#50293)
 0a6a7250bc	take	Resolved TaskFolders.ts to realResolved; verified ONICODE_WORKTREE_PROJECT_PATH, ONICODE_WORKTREE_BRANCH, and onicode.json in TaskFolders.test.ts
 e7e0c3ae67	take	fix(web): file chips inside italic text no longer clip the last letter (#50309)
+2e15cf77ad	take	Adapted measureLoads to Onicode appUrl(path) and kept Electron load-the-app wait instead of web pairingUrl
