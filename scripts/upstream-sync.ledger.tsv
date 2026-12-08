@@ -7778,3 +7778,4 @@ ebb2fbe542	skip	apps/mobile-nitro/ only (removed on Onicode); classic RN use-com
 eb65b36132	skip	apps/mobile-nitro/ only (removed on Onicode); classic RN use-thread-composer-state.ts:770 already computes titleSeed from raw sideChatCommand.prompt before restoreAttachmentOnlyBootstrapPrompt and useStartSideChat.ts:149,156 forwards it to startTurn
 7305e2241d	take	fix(client-runtime): a workflow step's one-line summary ends at a period before a closing quote (#51447)
 af2254e07d	take	take-adapted: swap new JSZip() to new TestArchive() in FilePreviewPanel.test.ts and update addOdfStyles(..., ["text", "paragraph", "graphic"]) in extendedDocumentPreview.ts
+615d9608f2	take	take-adapted: port apps/mobile/src/features/keyboard/commandPaletteItems.ts and apps/web/src/components/CommandPalette.logic.ts; omit removed apps/mobile-nitro/src/features/keyboard/commandPaletteItems.ts
