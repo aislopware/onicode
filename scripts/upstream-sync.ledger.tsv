@@ -7566,3 +7566,4 @@ c94657dc51	take	fix(server): container memory warning follows the container's ow
 e7f20c0d91	take	fix(tailscale): Serve comes back after a slow or failed startup check (kept timeoutContext and reportProblem)
 fe13da2e66	take	fix(server): a queued fresh-context send ends the old Claude session (remapped test update to split ProviderSwitch.scheduled.integration.test.ts)
 3e9ce2748b	take	fix(server): Claude picker keeps the gateway model the default-model variables point at (#51120)
+f1217dbc05	take	fix(server): editors opened from the AppImage no longer inherit its runtime env (omitted absent launchBrowser from externalLauncher.test.ts)
