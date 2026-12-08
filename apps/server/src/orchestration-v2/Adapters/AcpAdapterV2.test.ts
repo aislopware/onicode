@@ -16425,6 +16425,20 @@ describe("AcpAdapterV2", () => {
         yield* runTurn(yield* restart(), "PROJ-43 updated"),
         everything("PROJ-43 updated"),
       );
+
+      // After an Onicode restart the usage saved with the thread is the baseline, so a compaction
+      // in the session's first turn there is seen too.
+      duringNextPrompt = usage(900_000);
+      assert.deepEqual(yield* runTurn(yield* restart(), "PROJ-43 updated"), nothing);
+      const stampedBefore = persisted.thread.nativeMetadata?.compactedAt ?? "";
+      const afterRestart = yield* restart();
+      duringNextPrompt = usage(50_000);
+      assert.deepEqual(yield* runTurn(afterRestart, "PROJ-43 updated"), nothing);
+      assert.isTrue((persisted.thread.nativeMetadata?.compactedAt ?? "") > stampedBefore);
+      assert.deepEqual(
+        yield* runTurn(afterRestart, "PROJ-43 updated"),
+        everything("PROJ-43 updated"),
+      );
     }).pipe(Effect.provide(layerTest)),
   );
 
