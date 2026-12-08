@@ -7506,3 +7506,4 @@ cc1a7212f8	take	fix(web): closed desktop browser tabs no longer flash back befor
 7b89e29a6d	skip	apps/mobile-nitro/ only (removed in Onicode)
 565389a6b9	take	fix(web): tab title uses "No project" for project-less threads (#50758)
 1866d10e0c	skip	apps/mobile-nitro/ only (removed in Onicode)
+2fc8584165	take	adapted conversationProviderThread to Onicode scheduledFreshRunOrdinals; placed regression test in ProviderSwitch.scheduled.integration.test.ts

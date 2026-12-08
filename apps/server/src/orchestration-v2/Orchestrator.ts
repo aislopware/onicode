@@ -102,6 +102,7 @@ import {
   scheduledConversationStart,
   scheduledConversationStarts,
   scheduledFreshRunOrdinals,
+  scheduledRunTaskId,
 } from "./contextBoundary.ts";
 import { isPlaceholderThreadTitle } from "./placeholderThreadTitle.ts";
 import { canRefreshGeneratedTitle } from "./threadTitleRefresh.ts";
@@ -1782,9 +1783,31 @@ function conversationProviderThread(
   );
   if (active === undefined) return active;
   const scheduledFreshOrdinals = scheduledFreshRunOrdinals(projection);
+  const freshScheduleIds = new Set(
+    projection.runs.flatMap((run) => {
+      if (
+        run.status === "queued" ||
+        cancelledBeforeStart(run) ||
+        !scheduledFreshOrdinals.has(run.ordinal)
+      ) {
+        return [];
+      }
+      const taskId = scheduledRunTaskId(run, projection.turnItems);
+      return taskId === undefined ? [] : [taskId];
+    }),
+  );
+  // A fresh-session schedule that launched the thread sent its first run without freshContext.
+  const launchedByFreshSchedule =
+    freshScheduleIds.size > 0 &&
+    projection.runs.some((run) => {
+      if (run.ordinal !== 1) return false;
+      const taskId = scheduledRunTaskId(run, projection.turnItems);
+      return taskId !== undefined && freshScheduleIds.has(taskId);
+    });
   const startedByScheduledFreshRun = (providerThread: OrchestrationV2ProviderThread) =>
     providerThread.firstRunOrdinal !== null &&
-    scheduledFreshOrdinals.has(providerThread.firstRunOrdinal);
+    (scheduledFreshOrdinals.has(providerThread.firstRunOrdinal) ||
+      (providerThread.firstRunOrdinal === 1 && launchedByFreshSchedule));
   if (!startedByScheduledFreshRun(active) && !providerThreadPredatesBoundary(active, boundary)) {
     return active;
   }
