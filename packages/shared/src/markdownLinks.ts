@@ -670,13 +670,20 @@ function normalizeLoneCarriageReturns(text: string): string {
 export function extractInlineCodeSpans(text: string): string[] {
   if (!text.includes("`")) return [];
   const markdown = normalizeLoneCarriageReturns(text);
+  // Code in a link or image label never becomes a file chip, so mask the whole link.
+  // An enclosing image is visited after the links in its label and replaces their ranges.
+  const links: Array<[number, number]> = [];
+  if (markdown.includes("](")) {
+    visitLinkTails(markdown, (_href, _from, end, start) => {
+      while ((links.at(-1)?.[0] ?? -1) >= start) links.pop();
+      links.push([start, end]);
+    });
+  }
   let masked = "";
   let copied = 0;
-  if (markdown.includes("](")) {
-    visitLinkTails(markdown, (_href, start, end) => {
-      masked += markdown.slice(copied, start) + markdown.slice(start, end).replaceAll("`", " ");
-      copied = end;
-    });
+  for (const [start, end] of links) {
+    masked += markdown.slice(copied, start) + markdown.slice(start, end).replaceAll("`", " ");
+    copied = end;
   }
   const spans: string[] = [];
   const inlineMarkdown = copied > 0 ? masked + markdown.slice(copied) : undefined;
@@ -982,7 +989,7 @@ function linkScanSource(text: string): { markdown: string; boundaries: number[] 
 // (`[\[id\].tsx](...)`), so `\[` and `\]` never count. A paragraph or block boundary closes its labels.
 function visitLinkTails(
   text: string,
-  visit: (href: string, from: number, to: number, imageStart?: number) => void,
+  visit: (href: string, from: number, to: number, start: number, image: boolean) => void,
 ) {
   if (!text.includes("[")) return;
   const { markdown, boundaries } = linkScanSource(text);
@@ -996,7 +1003,7 @@ function visitLinkTails(
     closersByLength.set(run[0].length, closers);
   }
   const bracket = new RegExp(String.raw`${ESCAPE}|!\[|[[\]]|\`+|${PARAGRAPH_END}`, "g");
-  const openers: Array<number | { imageStart: number }> = [];
+  const openers: Array<{ start: number; generation?: number }> = [];
   let generation = 0;
   let boundaryIndex = 0;
   for (let match = bracket.exec(markdown); match; match = bracket.exec(markdown)) {
@@ -1021,18 +1028,18 @@ function visitLinkTails(
     } else if (match[0].startsWith("\n")) {
       openers.length = 0;
     } else if (match[0].endsWith("[")) {
-      openers.push(match[0] === "![" ? { imageStart: match.index } : generation);
+      openers.push({ start: match.index, ...(match[0] === "![" ? {} : { generation }) });
     } else if (openers.length > 0) {
       const opener = openers.pop()!;
-      const imageStart = typeof opener === "number" ? undefined : opener.imageStart;
-      if (imageStart === undefined && opener !== generation) continue;
+      const image = opener.generation === undefined;
+      if (!image && opener.generation !== generation) continue;
       const destination = scanDestination(match.index + 1);
       if (!destination || destination.end > nextBoundary) continue;
       // Deactivate older links without dropping enclosing image labels.
-      if (imageStart === undefined) generation++;
+      if (!image) generation++;
       bracket.lastIndex = destination.end;
       const href = markdown.slice(destination.hrefStart, destination.hrefEnd);
-      visit(href, match.index + 1, destination.end, imageStart);
+      visit(href, match.index + 1, destination.end, opener.start, image);
     }
   }
 }
@@ -1041,9 +1048,9 @@ export function extractMarkdownLinkHrefs(text: string): string[] {
   // Runs on every streamed chunk; without a label there is nothing to scan.
   if (!text.includes("[")) return [];
   const hrefs: Array<{ href: string; offset: number }> = [];
-  visitLinkTails(normalizeLoneCarriageReturns(text), (href, from, _to, imageStart) => {
-    if (imageStart !== undefined) {
-      while ((hrefs.at(-1)?.offset ?? -Infinity) > imageStart) hrefs.pop();
+  visitLinkTails(normalizeLoneCarriageReturns(text), (href, from, _to, start, image) => {
+    if (image) {
+      while ((hrefs.at(-1)?.offset ?? -Infinity) > start) hrefs.pop();
     }
     if (href) hrefs.push({ href, offset: from });
   });
