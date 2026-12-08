@@ -7717,3 +7717,4 @@ d08758f8eb	take	take-adapted: wrapping parens for file link chips preserving Oni
 414889631b	take	take-adapted: keep Onicode stronger outcome (readOwner/steerDeliveryPending/awaitSteerDelivery/unreadSteerAwaitsRequeue); add anchorRun updated on promoted steer for readDelegatedWorkResult
 7d506d4d63	take	take-adapted: Ask in side chat keeps selection preserving Onicode open(message, sent) parameter
 14d2d36394	take	fix(client-runtime): handle zsh +c and -b option terminators in embedded script highlighting (#50997)
+1d3cff3416	take	fix(web): Machine load values stay on one line in narrow thread details (#51329)
