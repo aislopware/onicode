@@ -7327,3 +7327,4 @@ def874ed0c	take	fix(client-runtime): changing read-aloud speed while paused keep
 1432414a5d	take	kept Onicode Unicode-accurate WORD_START/WORD_END pattern as both pattern and exact for ASCII whole-word prefilter
 d8d010e494	take	adapted styles.xml layer parsing to synchronous OfficeArchive (fflate, 0 JSZip) and used new TestArchive() in FilePreviewPanel.test.ts
 c4b83aeaa4	skip	apps/mobile-nitro/ only; RN PullRequestMarkdown.tsx and PullRequestMedia.tsx already pass gallery on tapped inline images
+2c30f0448b	take	dropped redundant zoomCommand/isAppZoomChord superseded by previewCommand's isBrowserSurfaceFocused() guard
