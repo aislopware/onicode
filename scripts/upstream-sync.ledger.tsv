@@ -7259,3 +7259,4 @@ d1807e3d24	take	fix(server): scrolling a streamed page closes an open select men
 02373d6957	take	kept isBareCtrlB+whenAst guard in isSidebarToggleShortcut with lazy readContext, sharedContexts in dispatcher, and omitted web-only isSoftwareKeyboardOpen in composerCommandKey
 eca0d67fa7	take	resolved formatting conflicts in UsageRouteScreen.tsx
 dc6ce65430	take	fix(web): keep comment draft through reload of a lone CR file (#50102)
+dc0e58edd9	skip	apps/mobile-nitro/ only; classic mobile already gets the same fix in #1580 (eca0d67fa7)
