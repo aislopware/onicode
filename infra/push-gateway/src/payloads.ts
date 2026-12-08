@@ -1,3 +1,4 @@
+import { DateTime } from "effect";
 import type {
   PushActivityRow,
   PushActivityState,
@@ -13,8 +14,6 @@ const LIVE_ACTIVITY_ATTRIBUTES_TYPE = "LiveActivityAttributes";
 // Event-only updates can leave healthy agents silent for minutes.
 const STALE_AFTER_SECONDS = 10 * 60;
 const DISMISS_AFTER_SECONDS = 5 * 60;
-// Without final content the card freezes at its last state, so it goes quickly.
-const CONTENTLESS_DISMISS_AFTER_SECONDS = 15;
 const APNS_MAX_PAYLOAD_BYTES = 4096;
 const FCM_MAX_DATA_BYTES = 3800;
 const MIN_FITTED_TEXT_LENGTH = 8;
@@ -108,12 +107,30 @@ export function apnsLiveActivityRequest(input: {
   readonly urgent?: boolean;
   /** When an update's card turns out of date, if not the usual time after the update. */
   readonly staleAtSeconds?: number;
+  /** Bounded per-activity collapse id so APNs drops superseded updates while the phone sleeps. */
+  readonly collapseId?: string;
+  /** Server-supplied monotonic timestamp in epoch seconds, when present. */
+  readonly timestampSeconds?: number;
   readonly nowSeconds: number;
 }): ApnsRequest {
+  const timestamp = input.timestampSeconds ?? input.nowSeconds;
+  const staleFloor = Math.max(timestamp, input.nowSeconds);
   const build = (maxLength: number, rowCount: number) => {
     const state =
       input.state === null
-        ? null
+        ? input.event === "end"
+          ? {
+              environmentId: input.environmentId,
+              title: "Onicode",
+              subtitle: "",
+              activeCount: 0,
+              attentionCount: 0,
+              failedCount: 0,
+              doneCount: 0,
+              updatedAt: DateTime.formatIso(DateTime.makeUnsafe(timestamp * 1000)),
+              activities: [],
+            }
+          : null
         : {
             ...input.state,
             environmentId: input.environmentId,
@@ -141,7 +158,6 @@ export function apnsLiveActivityRequest(input: {
               ...(input.alert.quiet === true ? {} : { sound: "default" }),
             },
           };
-    const timestamp = input.nowSeconds;
     switch (input.event) {
       case "end":
         return {
@@ -150,8 +166,8 @@ export function apnsLiveActivityRequest(input: {
             event: "end",
             ...contentState,
             ...alert,
-            "dismissal-date":
-              timestamp + (state ? DISMISS_AFTER_SECONDS : CONTENTLESS_DISMISS_AFTER_SECONDS),
+            // ActivityKit requires content-state even on end; a null state dismisses immediately.
+            "dismissal-date": input.state === null ? timestamp : timestamp + DISMISS_AFTER_SECONDS,
           },
         };
       case "update":
@@ -161,7 +177,7 @@ export function apnsLiveActivityRequest(input: {
             event: "update",
             ...contentState,
             ...alert,
-            "stale-date": input.staleAtSeconds ?? timestamp + STALE_AFTER_SECONDS,
+            "stale-date": input.staleAtSeconds ?? staleFloor + STALE_AFTER_SECONDS,
           },
         };
       case "start":
@@ -175,7 +191,7 @@ export function apnsLiveActivityRequest(input: {
             // Asks iOS 18 and later for the update token; earlier versions send it regardless.
             "input-push-token": 1,
             ...alert,
-            "stale-date": timestamp + STALE_AFTER_SECONDS,
+            "stale-date": staleFloor + STALE_AFTER_SECONDS,
           },
         };
     }
@@ -201,6 +217,7 @@ export function apnsLiveActivityRequest(input: {
     priority:
       input.event === "update" && input.alert === null && input.urgent !== true ? "5" : "10",
     expiration: input.nowSeconds + ACTIVITY_TTL_SECONDS,
+    ...(input.collapseId === undefined ? {} : { collapseId: input.collapseId }),
     payload,
   };
 }
