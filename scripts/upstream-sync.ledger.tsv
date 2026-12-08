@@ -7445,3 +7445,4 @@ f55cbd707b	take	omitted 9 absent infra/task-cache/ files; kept Onicode weightPri
 026cb37ba9	take	kept Onicode graphemeFloor in subagentProjection.ts; took regression test in SubagentProjection.test.ts
 fd53b3993a	take	fix(web): terminal link detection splits Markdown links labeled with a URL (#50485)
 fd8f7120d9	skip	apps/mobile-nitro/ only (removed in Onicode)
+5968811a2c	take	omitted 3 absent apps/mobile-nitro/ files; exported ICU-safe INLINE_CODE_FILE_LINK_REGEX and wired ENRICHED_INLINE_FILE_LINK_REGEX in apps/mobile to it
