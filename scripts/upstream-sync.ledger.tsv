@@ -7318,3 +7318,4 @@ c436ae52c5	take	fix(server): preview_open warns when a connected desktop leaves 
 de0bc69004	take	returned adapter alongside openedOptions in ClaudeAdapterV2.test.ts
 8961b8b654	take	fix(shared): match NFD decomposed accents in unquoted palette search (#50190)
 2456f68ea9	take	preserved FUSERMOUNT_PROG inside cleanup() in DesktopCliShim.ts and kept stdin/fd test alongside mounter teardown test using onicode
+5fa8a12c0f	take	fix(web): ignore high stream-size bits in version 3 encrypted Office containers (#50228)
