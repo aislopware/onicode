@@ -53,6 +53,7 @@ function refreshFailureMessage(cause: Cause.Cause<unknown>): string {
 // status once, shared by every sheet that shows it.
 const selectedThreadStatusRevalidation = createVcsStatusRevalidationAtomFamily({
   refreshStatus: vcsEnvironment.refreshStatus,
+  makeInput: (cwd) => ({ cwd, omitResult: true }),
   connected: environmentConnectedAtom,
   onRefreshed: (result) =>
     setPendingConnectionError(
@@ -157,7 +158,7 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
     const execute = () =>
       refreshStatus({
         environmentId: selectedThread.environmentId,
-        input: { cwd },
+        input: { cwd, omitResult: true },
       });
     const result = options?.quiet
       ? await execute()

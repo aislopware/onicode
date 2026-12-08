@@ -97,6 +97,7 @@ export function makeTestAdapter(input: {
   readonly subagentOnlyBackgroundWork?: boolean;
   readonly holdFirstTurn?: Deferred.Deferred<void>;
   readonly releaseFirstTurn?: Deferred.Deferred<void>;
+  readonly failOpenSession?: boolean;
   readonly holdOpenSession?: Deferred.Deferred<void>;
   /** A tool call the held turn reports running before it holds. */
   readonly heldRunningToolCall?: {
@@ -110,6 +111,7 @@ export function makeTestAdapter(input: {
   readonly runtimeStarts?: Ref.Ref<ReadonlyArray<string>>;
   // ACP cannot truncate, so its rollback answers with a fresh, empty native session.
   // Claude answers a rewind to the start of a thread with a new provider thread on an empty session.
+  readonly rollbackTargets?: Array<ProviderAdapter.ProviderAdapterV2RollbackTarget>;
   readonly rollback?: "truncates" | "replaces_native_thread" | "replaces_provider_thread";
   readonly holdRollback?: {
     readonly held: Deferred.Deferred<void>;
@@ -125,6 +127,13 @@ export function makeTestAdapter(input: {
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (sessionInput) =>
       Effect.gen(function* () {
+        if (input.failOpenSession)
+          return yield* new ProviderAdapter.ProviderAdapterOpenSessionError({
+            driver: input.driver,
+            providerSessionId: sessionInput.providerSessionId,
+            cause: "Provider unavailable",
+            requiresSignIn: true,
+          });
         if (input.holdOpenSession !== undefined) yield* Deferred.await(input.holdOpenSession);
         const events = yield* PubSub.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
         if (input.runtimeStarts !== undefined) {
@@ -532,8 +541,9 @@ export function makeTestAdapter(input: {
           respondToRuntimeRequest: () => Effect.void,
           readThreadSnapshot: () =>
             unimplemented(input.driver, "readThreadSnapshot unused in provider switch test"),
-          rollbackThread: ({ providerThread }) =>
-            input.rollback === undefined
+          rollbackThread: ({ providerThread, target }) => {
+            input.rollbackTargets?.push(target);
+            return input.rollback === undefined
               ? unimplemented(input.driver, "rollbackThread unused in provider switch test")
               : Effect.gen(function* () {
                   if (input.holdRollback === undefined) return;
@@ -563,7 +573,8 @@ export function makeTestAdapter(input: {
                     messages: [],
                     runtimeRequests: [],
                   }),
-                ),
+                );
+          },
           forkThread: () =>
             unimplemented(input.driver, "forkThread unused in provider switch test"),
         };

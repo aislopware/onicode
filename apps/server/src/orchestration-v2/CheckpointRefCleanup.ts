@@ -1,6 +1,7 @@
 import { CheckpointScopeId, type ThreadId } from "@onicode/contracts";
 import { resolveWorktreeOniHome, SEEDED_DEV_DATABASE_MARKER } from "@onicode/shared/devHome";
 import * as NodeSqliteClient from "@onicode/shared/nodeSqliteClient";
+import { isWslSharePath } from "@onicode/shared/path";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -146,7 +147,7 @@ export const make = Effect.gen(function* () {
       }
       // A worktree may already be gone; its refs live in the shared repository.
       for (const cwd of [row.cwd, row.worktreePath, row.workspaceRoot]) {
-        if (cwd !== null) addTarget(targets, cwd, prefixes);
+        if (cwd !== null && !isWslSharePath(cwd)) addTarget(targets, cwd, prefixes);
       }
     }
     return targets;

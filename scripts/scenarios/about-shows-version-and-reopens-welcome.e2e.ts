@@ -28,9 +28,10 @@ test(
     await app.screenshot("about");
 
     await screen.getByRole("link", "Open").tap();
-    await expect(screen.getByRole("heading", "Welcome to Onicode")).toBeVisible();
-    await screen.getByRole("button", "Start").tap();
+    const welcome = screen.getByRole("main", "Welcome");
+    await expect(welcome.getByRole("heading", /^Set up your agents\./)).toBeVisible();
+    await welcome.getByRole("button", "Start without an agent").tap();
     await expect(screen.getByRole("navigation", "Threads")).toBeVisible();
-    await expect(screen.getByRole("heading", "Welcome to Onicode")).toBeHidden();
+    await expect(welcome).toBeHidden();
   },
 );

@@ -6,6 +6,10 @@ which models and account access are available through this agent.
 
 ## Set up Antigravity
 
+Click **Set up** next to Antigravity on the Welcome page. It turns Antigravity on, installs Google's Antigravity CLI, then starts Google sign-in. If Google's installer fails or your platform has none, Onicode downloads its managed runtime instead.
+
+To set it up from Settings:
+
 1. Open **Settings → Providers** on desktop, choose your environment, and enable **Antigravity**.
 2. If you do not already have a compatible `agy` on `PATH`, install the managed runtime (requires 1.25+ GiB free disk space; supports macOS Apple Silicon/Intel, Linux x64/ARM64 glibc/musl, and Windows x64/ARM64). Skip this step when a compatible `PATH` runtime is active.
 3. Click **Sign in** and complete browser sign-in. Wait for Onicode to confirm access and load models. (Once installed, you can also sign in from mobile.)
@@ -125,8 +129,10 @@ follows the thread's permission mode: Full access and Auto read it, otherwise
 Onicode asks first.
 
 Antigravity receives images directly, and reads PDFs and text files as
-documents. Other attachments, including audio and videos, are passed as a saved
-file path for the agent to inspect with its tools.
+documents. Audio goes directly when your Antigravity version accepts audio input and the file is
+AAC, FLAC, MP3, M4A or MP4 audio, OGG, WAV, or WebM (up to 20 MiB per audio file; images, audio,
+and documents in one message share a 50 MiB limit). Other attachments, including videos and audio
+outside those limits, are passed as a saved file path for the agent to inspect with its tools.
 
 ### Subagents
 
@@ -171,9 +177,9 @@ Onicode does not support Antigravity goal status, pause, resume, or clear comman
 
 ## Check access and troubleshoot
 
-With a Google sign-in and Antigravity 1.5.22 or newer, **Usage → Limits** shows your Gemini and
-Claude/GPT allowances via `agy usage`. **Usage** shows tokens and cost from Antigravity's local
-history.
+With a Google sign-in, Antigravity 1.5.22 or newer, and [usage access](./usage.md) allowed,
+**Usage → Limits** shows your Gemini and Claude/GPT allowances via `agy usage` from the instance's
+sign-in. **Usage** shows tokens and cost from Antigravity's local history.
 
 A server restart keeps your Google sign-in. The provider shows the saved account
 until a session, a refresh, or a sign-out reports something new.

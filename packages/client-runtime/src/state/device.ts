@@ -42,6 +42,7 @@ export function createDeviceEnvironmentAtoms<R, E>(
     state: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:device:state",
       tag: WS_METHODS.subscribeDeviceState,
+      idleTtlMs: 30_000,
     }),
     computerStatus: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:computer:status",

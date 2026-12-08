@@ -2,6 +2,7 @@ import * as NodeOS from "node:os";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import { withVendorCliInstallPath } from "@onicode/provider-core/server/instanceEnvironment";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -117,7 +118,7 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
       host.PATH = "/opt/bin:/bin";
       host.SSL_CERT_FILE = "/etc/ca.pem";
       expect({ ...environment }).toEqual({
-        PATH: "/opt/bin:/bin",
+        PATH: (yield* withVendorCliInstallPath({ PATH: "/opt/bin:/bin" })).PATH,
         SSL_CERT_FILE: "/etc/ca.pem",
         CLAUDE_CODE_ENTRYPOINT: "onicode",
         CLAUDE_CODE_AUTO_COMPACT_WINDOW: "400000",

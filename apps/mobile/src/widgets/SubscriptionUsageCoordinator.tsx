@@ -10,6 +10,7 @@ import { environmentCatalog } from "../connection/catalog";
 import { environmentPresentations } from "../state/presentation";
 import { publishSubscriptionUsage } from "./publishSubscriptionUsage";
 import { buildSubscriptionUsageSnapshot } from "./subscriptionUsageSnapshot";
+import { useSubscriptionUsageWidgetInstalled } from "./subscriptionUsageWidgetPresence";
 import { createWidgetTheme } from "./widgetTheme";
 import { useSettledLocale } from "../i18n/I18nProvider";
 import { useFormattingLocale } from "../i18n/formattingLocale";
@@ -51,7 +52,7 @@ function snapshotAtom(
   return atom;
 }
 
-export function SubscriptionUsageCoordinator() {
+function SubscriptionUsagePublisher() {
   const {
     themeMode,
     themeAppearance,
@@ -90,4 +91,10 @@ export function SubscriptionUsageCoordinator() {
     androidAppearance,
   ]);
   return null;
+}
+
+export function SubscriptionUsageCoordinator() {
+  const widgetInstalled = useSubscriptionUsageWidgetInstalled();
+  if (!widgetInstalled) return null;
+  return <SubscriptionUsagePublisher />;
 }

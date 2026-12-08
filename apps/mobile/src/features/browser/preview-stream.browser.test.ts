@@ -17,7 +17,11 @@ vi.mock(import("@onicode/client-runtime/preview/server-browser-stream"), async (
   ...(await original()),
   createPreviewStreamClient: (_target, handlers) => {
     mocks.handlers.push(handlers);
-    return { send: (input) => mocks.sent.push(input) > 0, stop: () => undefined };
+    return {
+      send: (input) => mocks.sent.push(input) > 0,
+      setPaused: () => undefined,
+      stop: () => undefined,
+    };
   },
   createPreviewFramePainter: (_canvas, onPainted) => {
     // Like the real painter, a stopped one drops a decode still in flight.

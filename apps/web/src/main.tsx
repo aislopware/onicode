@@ -18,9 +18,18 @@ const router = startAppServices();
 
 const app = <AppRoot router={router} />;
 
+const initialRouteLoad = router.load();
+if (window.desktopBridge !== undefined) {
+  // Preload the /_chat route chunk while Electron's root check waits on the local server.
+  const chatRoute = router.routesById["/_chat"];
+  const [matchedRoutes] = router.getMatchedRoutes(router.state.location.pathname);
+  if (matchedRoutes.includes(chatRoute)) {
+    void router.loadRouteChunk(chatRoute)?.catch(() => undefined);
+  }
+}
+
 // Chained so settings have usually hydrated; English resolves without a chunk load.
-export const startup = router
-  .load()
+export const startup = initialRouteLoad
   .then(whenLocaleReady)
   .then(() => {
     // Route chunk failures resolve router.load() and surface later through the error boundary.

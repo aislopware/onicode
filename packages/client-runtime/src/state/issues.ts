@@ -27,6 +27,7 @@ import {
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentQueryAtomFamily,
 } from "./runtime.ts";
+import { createLinkedThreadRefreshesAtomFamily } from "./pullRequests.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { request } from "../rpc/client.ts";
@@ -241,7 +242,9 @@ type IssueListRefreshMode = "manual" | "background";
 export function createIssueEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
   /** The pull request atoms' `linkChanges`, so an environment holds one link-change stream. */
-  linkChanges: (environmentId: EnvironmentId) => Atom.Atom<unknown>,
+  linkChanges: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<unknown> = createLinkedThreadRefreshesAtomFamily(runtime),
 ) {
   const commandScheduler = createAtomCommandScheduler();
   const serialPerEnvironment = {

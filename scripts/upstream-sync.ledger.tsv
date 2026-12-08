@@ -7169,3 +7169,54 @@ d3379fe8ee	take	adapted: omitted mobile-nitro; kept markdownMathRanges in Queued
 db11a56cfa	take	adapted: preserved LinkedThreadSheet lastLayout check and ThreadFeed recycleItems/landingFallback/deriveGapSeams/environmentId with loading prop forwarding
 82a879acd9	take	adapted: preserved antigravityServesOnicode (>=1.5.25) and Onicode startUnderGate/acquireInstall; bumped PATH agy test floors to >=1.5.25 + added 1.5.24 incompatible coverage; kept all 5 AntigravityDriver tests and updated all 3 AntigravityInstallation mocks; isolated AntigravityRuntimeHealth PATH from host agy; rebranded docs to Onicode 1.5.25+
 f418582c7f	take	clean port
+a9fb0506a0	take	adapted: omitted mobile-nitro, kept Onicode useEnvironmentQuerySelector in ThreadDetailsMachineLoad, replaced RelayConnectionTarget in threads.test.ts
+005e265698	take	adapted: added Onicode queuedUserRun and repositoryIdentityPending to shell wire policies, omitted absent pendingGuestMessageCount, kept Onicode repositoryIdentityPending resume and skipUnchangedThreadShells (plus closed mock on server.test.ts from #1492)
+f1f5c2b4ee	take	adapted: omitted mobile-nitro Swift file and absent agentFeedback/agentActivityPublishing, kept Relay-free session.ts with SOCKET_COMPRESSION_QUERY_PARAM=off and sendAwaitingReply
+d7cdf038b0	take	adapted: resolved merge conflicts keeping Onicode attemptSynchronized, attemptSession, keepSubagentModelCopy, and omitting absent mergeOlderSubagentsIntoProjection; updated threadStream.test.ts mocks
+40c1c3c85d	take	adapted: added unrequested cancel check into Onicode failsAtExit/heldAtExit preserving outcomeResumeFiber, mcpSessions.clearToolResults, and codeModeGrants.endTurn
+6be57a8730	take	adapted: omitted 5 absent Guest files, traceRelayRequest, and SPA static routes; adapted httpCors/http.test to Onicode layerApiCors; preserved readMcpAppHtml(asset.path, asset.file), OpenMediaFile bounded file-preview hashing, and html-render
+31b54575f6	take	adapted: omitted mobile-nitro/connection/runtime.ts, absent agentFeedback, DesktopUpdateChannelSchema, and Relay imports; preserved editorUpdates/editorsUpdated and #968 ServerSettings defaults; updated loopback-browser fixtures and pullRequest/http.test.ts principal
+21149166c6	take	fix(server): listing projects no longer starts every folder scan at once (#49867)
+fc22f5ffed	take	adapted: added onMouseUp stopPropagation while preserving Onicode Base UI Tooltip in ProjectPinButton
+f2da69d4fd	take	adapted: omitted 5 absent mobile-nitro files and removed copy-thread-link; remapped client-runtime/work-log/threadFeed.{ts,test.ts} onto mobile/lib/threadActivity.{ts,test.ts}; preserved #968 CodeExecStopAction/MemorySavedAction/runCode*, EnrichedMarkdownText composer context copy, keepSubagentModelCopy, and subagent background/model fields
+4fcbd5596a	take	adapted: preserved Onicode editorUpdates/editorsUpdated alongside discoveryDeltas/discoveryUpdated across contracts, ws, session, serverConfigProjection, web, and mobile; omitted isGuestPage and RelayConnectionTarget; preserved layerDiagnostics and ~/icons
+eb1265b8e5	take	Omitted absent AgentAwarenessRelay.test.ts and publishAgentActivityWidget/keyboardControllerState.test.tsx; preserved Onicode OniNativeControls/OniWidgetExpiry native modules & JS lookups, PullRequestService.addressed, client-runtime linkChanges, and ProjectService updateProjectSettingsOverride; added closed: Effect.never to server.test.ts mocks
+4416e00420	skip	removed Feedback / T3 Connect surface (apps/server/src/feedback absent)
+8ec98d1586	skip	mobile-nitro absent; apps/mobile/src/features/usage/UsageRouteScreen.tsx already formats cache savings ratio with Intl.NumberFormat(locale)
+9865bccaa4	take	Resolved test title conflict in GitVcsDriverCore.test.ts while preserving Onicode tests; .oni-refresh- and Onicode's read already translated
+fc9af1f948	take	Omitted absent mobile-nitro files; preserved DirectEndpoints tailnetOnly/bridgeCandidates, BrowserProfileReporter reportDefect:false, BranchToolbarBranchSelector pickBranch & refreshLocalStatusAndRefsForPicker, issues summary refresh + shared linkChanges/createLinkedThreadRefreshesAtomFamily; added closed: Effect.never to server.test.ts
+5ece1a92cb	take	Applied cleanly with oni-v2-project-* translated
+282678e9c4	take	Omitted absent traceLocalHandlerWork and mergeOlderSubagentsIntoProjection; preserved Onicode's controlBytes pinned-message reserve and settled delegatedCompletion wake-message omission
+b3903dc49a	skip	removed agentFeedback surface in SettingInheritance
+0c22301e27	take	Omitted absent mobile-nitro/previewPromptText.ts; preserved ServerBrowser onLoad initial-still retry, ServerBrowserPage noFrames/withinFrameDeadline/redrawInPage, ServerBrowserSurface per-connection painted state with documentHidden timer sync, ThreadTerminalDrawer abortTerminalPlainWrite (+ mock in browser test), TerminalListEntry, and mobile preview-stream setPaused mock
+b375db6849	take	Omitted absent mobile-nitro/ProvidersScreen.tsx, ClaudeResetCredits, WelcomePage TelemetryNotice/Clerk/Connect, welcome.tsx authGateState/pair redirect, and WelcomePage.agents cloud/publicConfig mock; preserved Onicode environmentView, HostProcess.Environment, preferredCheck, DeveloperToolsSetup, PhoneSection, ProjectsSection initiallyReviewing, #968 provider checks/docs, VendorCliInstallation Effect.onError, and 11 web locales
+840467d1e6	take	Preserved Onicode tests alongside new review reply refresh test in PullRequestCodeTab.browser.test.tsx
+c8e77f7b56	take	Applied cleanly
+e06fbd9589	take	Omitted 5 absent mobile-nitro files; preserved isProviderPickerReady in modelOptions.ts, AntigravityAcpSupport fallbackToDefault, Code Mode imports in AntigravityDriver.test.ts, and gemini-weekly test case
+889e11f5f0	take	Preserved #968 Code Mode run_code MCP App fast-path guard in toolOutput.ts and omitted Clerk shell in main.tsx while keeping desktop /_chat chunk preload
+caf7f0a60d	take	Applied cleanly
+3e81f8a7ad	take	Rebranded isOniStorage/onicode, kept formatBytes(bytes,locale,messages) and HostResources volume pressure discovery, regenerated 11 web locales
+8e5ae19e07	take	Kept Onicode scope finalizer and existing write-exit tests alongside upstream preferProcessExit
+62d8a305ae	take	clean port
+06dfdea052	take	Integrated holdQuestionAttachmentPreparation into Onicode startQuestionDraftWork and setQuestionAttachmentsAside
+0c03f4f37a	take	Clean port with ONICODE_ACP_* env vars preserved
+dd0f472a53	take	Omitted 4 mobile-nitro files, stripped feedback_request from packages/shared/src/turnFoldReplies.ts, remapped work-log/threadFeed to apps/mobile/src/lib/threadActivity, gated history-page subagents on deferred-turn work pages, kept Onicode recovering/closed/Bearer types
+4fd81eb94c	take	Kept Onicode mayBeNativeCommandMessage, WireProjection projectRunForWire/projectMessageForWire/projectRunOutputForWire, providerSwitchTestHelpers with failOpenSession/rollbackTargets, omitted pendingGuestMessageCount
+6d1d29caf4	take	clean port
+2325ccf6ae	take	Kept Onicode preferSessionResume, credentialRotation, shouldRestartRuntimeBeforeTurn, and ONICODE_ACP_* env vars while taking activeSessionId reset on configureSession error and tests
+3e9e9803a0	skip	mobile-nitro only (apps/mobile-nitro absent on Onicode)
+4515d96078	take	Kept Onicode perKeyOverrides test alongside upstream tests
+a279138b98	take	Kept Onicode AntigravityProvider throttle check, Onicode provider tests, #968 Antigravity/usage docs, and merged 11 mobile + 11 web locales
+63e3dfc951	take	Extracted backgroundActivity.{ts,test.ts} to packages/client-runtime/src/rpc, replaced mobile wrapper and removed background-activity-scopes.ts/test, kept findDirectories, userPresentAtom, and Onicode layerWsRpc/AuthDescriptor in ws.test.ts
+9fbc9883a8	take	Kept Onicode settingsAtPress and resendAfterSocketLoss alongside trimMessageText
+a439804003	take	Omitted 6 mobile-nitro files, kept graphemeCeil/Floor, locale formatDiffCount, executeGitWithStableDiagnostics, DiffPanel useTurnItemDetail messages, scenario try/finally cleanup, and gated completionDelta short-circuit on completionDelta===true
+48db2550fc	take	Kept Onicode 4-layout test table alongside upstream probe-retry test
+34a8668850	take	clean port
+3196692ac3	take	Omitted 1 mobile-nitro file, kept Onicode AntigravityProvider tests and #968 providers-antigravity.md docs while adding audio attachment limits, omitted Claude reset-credits test hunk
+630d8c159b	take	Applied WSL share guard to extracted CheckpointRefCleanup.ts while keeping cleanCodeModeOrphans in storageCleanup.ts
+c0aa10612f	take	Kept useGT alongside useMessages, clean 11-locale merge
+e970d68534	take	Replaced earlier task-folder check with upstream threadsElsewhereInFolder using occupies(guardedPaths)
+60199474f8	take	Kept tags coercion alongside upstream local UTC shift
+2c12ca52c1	take	clean port
+4dc45618b0	take	Kept Onicode agent-step threadModel enrichment and subscribed diff-flag test alongside saved child preview reuse
+a679d0135a	take	Kept exported formatCompactDiffCount with default formatter for GitActionsControl/pullRequestPresentation and Onicode minus sign

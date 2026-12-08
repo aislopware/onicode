@@ -1,5 +1,6 @@
-import { Connection } from "@onicode/client-runtime/connection";
+import { Connection, type ConnectionTarget } from "@onicode/client-runtime/connection";
 import { ClientDiagnostics } from "@onicode/client-runtime/platform";
+import type { ServerConfigSubscriptionOptions } from "@onicode/client-runtime/state/server";
 import { ShellSnapshotLoader } from "@onicode/client-runtime/state/shell";
 import {
   BoundedThreadSnapshotLoader,
@@ -9,10 +10,30 @@ import { PullRequestDiffLoader } from "@onicode/client-runtime/state/pull-reques
 import * as Layer from "effect/Layer";
 import { Atom } from "effect/reactivity";
 
+import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import * as Runtime from "../lib/runtime";
 import * as BackgroundActivityReporter from "../lib/backgroundActivityReporter";
 import { reportDiagnostic } from "../observability/crashReportingStartup";
 import * as ConnectionPlatform from "./platform";
+
+/** Only the local machine's environment feeds theme palettes; skip remote theme streams unless local is off and host lookup runs asynchronously. */
+export function shouldSubscribeEnvironmentThemes(target: ConnectionTarget): boolean {
+  return target._tag === "PrimaryConnectionTarget" || isLocalEnvironmentDisabled();
+}
+
+export const WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS = {
+  keybindingsOverridesOnly: true,
+  sparseSettings: true,
+  environmentThemes: shouldSubscribeEnvironmentThemes,
+  usageLimitSources: true,
+  hostPressure: true,
+  usageLimitsCommand: true,
+  providerCatalogsOnDemand: true,
+  providerCatalogDigests: true,
+  providerStatusDeltas: true,
+  editorUpdates: true,
+  modelCapabilityProfiles: true,
+} satisfies ServerConfigSubscriptionOptions;
 
 const layerProvidedConnectionPlatform = ConnectionPlatform.layer.pipe(Layer.provide(Runtime.layer));
 
@@ -37,12 +58,8 @@ type ConnectionLayerSource =
 const layerProvidedClientConnection = layerSnapshotLoader.pipe(
   Layer.provideMerge(
     Connection.layerWithOptions({
-      environmentThemes: true,
-      usageLimitSources: true,
-      hostPressure: true,
-      usageLimitsCommand: true,
-      editorUpdates: true,
-      modelCapabilityProfiles: true,
+      ...WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS,
+      pingInterval: "10 seconds",
     }),
   ),
   Layer.provideMerge(

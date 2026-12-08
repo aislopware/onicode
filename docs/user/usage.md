@@ -17,8 +17,8 @@ Select a model under **Breakdown** to see its trend, cache hit rate, and cost pe
 
 Onicode reads an agent's history only for agents you have turned on and allowed. The first time
 you open **Usage**, it asks which agents to include. Change the answer for each agent under
-**Usage access** in **Settings → Providers** on desktop. Grok Build and OpenCode Go limits read the
-agent's sign-in, so they also wait for this permission.
+**Usage access** in **Settings → Providers** on desktop. Grok Build, OpenCode Go, and Antigravity
+limits read the agent's sign-in, so they also wait for this permission.
 
 Totals depend on the history available on each server. Usage history from the retired Grok Build ACP
 integration stays visible for instances previously granted usage access.

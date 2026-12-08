@@ -437,7 +437,11 @@ export const followLinkedThread = <E, R, E2, R2>(source: {
           ) {
             thread = prependThreadHistory(
               thread,
-              { items: kept.thread.projection.visibleTurnItems },
+              {
+                items: kept.thread.projection.visibleTurnItems,
+                subagents: kept.thread.projection.subagents,
+                messages: kept.thread.projection.messages,
+              },
               loaded.nextCursor,
             );
             loadedHistory = { ...loaded, window };

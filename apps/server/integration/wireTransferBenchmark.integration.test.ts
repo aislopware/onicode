@@ -38,6 +38,7 @@ import {
   ProviderTurnId,
   PullRequestDiffResult,
   RunId,
+  SERVER_SETTINGS_DEFAULTS_DIGEST,
   SourceControlProviderKind,
   ThreadId,
   TurnItemId,
@@ -67,6 +68,7 @@ import {
   type WsSubscribeServerConfigRpc,
 } from "@onicode/contracts";
 import * as FeatureFlags from "@onicode/shared/FeatureFlags";
+import { KEYBINDINGS_DEFAULTS_DIGEST } from "@onicode/shared/keybindings";
 import * as PtyAdapter from "@onicode/shared/PtyAdapter";
 import { SpawnExecutableResolution } from "@onicode/shared/shell";
 import * as Clock from "effect/Clock";
@@ -256,11 +258,20 @@ import {
 // typecheck here until the benchmark exercises them.
 const CLIENT_BOUNDED_OPT_INS = {
   compactTurnItems: "1",
+  compactItemBodies: "1",
   dedupeBodies: "1",
   compactIds: "1",
   deferWork: "1",
+  deferTurns: "1",
+  pruneOffWindowMessages: "1",
 } satisfies Required<typeof EnvironmentOrchestrationThreadBoundedSnapshotQuery.Type>;
-const CLIENT_HISTORY_OPT_INS = { compactIds: "1", deferWork: "1" } satisfies Required<
+const CLIENT_HISTORY_OPT_INS = {
+  dedupeBodies: "1",
+  compactIds: "1",
+  compactItemBodies: "1",
+  deferWork: "1",
+  deferTurns: "1",
+} satisfies Required<
   Omit<
     typeof EnvironmentOrchestrationThreadHistoryQuery.Type,
     "cursor" | "throughEntryId" | "view" | "detach"
@@ -269,19 +280,28 @@ const CLIENT_HISTORY_OPT_INS = { compactIds: "1", deferWork: "1" } satisfies Req
 const CLIENT_SHELL_OPT_INS = {
   omitIdleSubagents: "1",
   omitOlderSettled: "1",
+  compactShell: "1",
+  compactIds: "1",
 } satisfies Required<Omit<typeof EnvironmentOrchestrationShellSnapshotQuery.Type, "resumeFrom">>;
 const CLIENT_THREAD_SUBSCRIPTION = {
   requestCompletionMarker: true,
   acceptBoundedSnapshot: true,
   acceptDeferredWork: true,
+  acceptDeferredTurns: true,
   acceptCompactTurnItems: true,
+  acceptCompactItemBodies: true,
   acceptCompactIds: true,
   acceptDedupedBodies: true,
+  acceptTextDeltas: true,
+  acceptPrunedOffWindowMessages: true,
 } satisfies Required<Omit<OrchestrationV2SubscribeThreadInput, "threadId" | "afterSequence">>;
 const CLIENT_SHELL_SUBSCRIPTION = {
   requestCompletionMarker: true,
   omitIdleSubagents: true,
   omitOlderSettled: true,
+  compactShell: true,
+  compactIds: true,
+  acceptShellDeltas: true,
 } satisfies Required<
   Omit<
     OrchestrationV2SubscribeShellInput,
@@ -290,6 +310,10 @@ const CLIENT_SHELL_SUBSCRIPTION = {
 >;
 const CLIENT_SERVER_CONFIG_OPT_INS = {
   omitKeybindings: false,
+  keybindingsOverridesOnly: true,
+  keybindingsDefaultsDigest: KEYBINDINGS_DEFAULTS_DIGEST,
+  sparseSettings: true,
+  settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
   environmentThemes: true,
   longThemeCss: true,
   usageLimitSources: true,
@@ -301,6 +325,8 @@ const CLIENT_SERVER_CONFIG_OPT_INS = {
   providerStatusDeltas: true,
   editorUpdates: true,
   modelCapabilityProfiles: true,
+  discoveryDeltas: true,
+  checkStampDeltas: true,
 } satisfies Required<typeof WsSubscribeServerConfigRpc.payloadSchema.Type>;
 
 const query = (optIns: Readonly<Record<string, string>>) => new URLSearchParams(optIns).toString();
@@ -1714,15 +1740,15 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Scope.provide(wsConfig.scope),
         Effect.forkIn(wsConfig.scope),
       );
-      const isConfigSnapshotEvent = (
+      const isCompactSnapshotEvent = (
         event: ServerConfigStreamEvent,
-      ): event is Extract<ServerConfigStreamEvent, { type: "snapshot" | "compactSnapshot" }> =>
-        event.type === "snapshot" || event.type === "compactSnapshot";
+      ): event is Extract<ServerConfigStreamEvent, { type: "compactSnapshot" }> =>
+        event.type === "compactSnapshot";
 
       let sawConfigSnapshot = false;
       let sawUsageSources = false;
       yield* collectUntil(configQueue, (event) => {
-        if (isConfigSnapshotEvent(event)) sawConfigSnapshot = true;
+        if (isCompactSnapshotEvent(event)) sawConfigSnapshot = true;
         if (event.type === "usageLimitSourcesUpdated") sawUsageSources = true;
         return sawConfigSnapshot && sawUsageSources;
       });
@@ -1743,18 +1769,23 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         configQueue,
         (event) =>
           (event.type === "editorsUpdated" && event.payload.availableEditors.includes("cursor")) ||
-          (isConfigSnapshotEvent(event) && event.config.availableEditors.includes("cursor")),
+          (isCompactSnapshotEvent(event) && event.config.availableEditors.includes("cursor")) ||
+          (event.type === "discoveryUpdated" &&
+            (event.payload.availableEditors?.includes("cursor") ?? false)),
       );
       yield* Deferred.succeed(lateRemoteTargetsGate, undefined);
       yield* collectUntil(
         configQueue,
         (event) =>
-          isConfigSnapshotEvent(event) && (event.config.remoteOpenTargets?.length ?? 0) > 0,
+          (isCompactSnapshotEvent(event) && (event.config.remoteOpenTargets?.length ?? 0) > 0) ||
+          (event.type === "discoveryUpdated" && (event.payload.remoteOpenTargets?.length ?? 0) > 0),
       );
       yield* Deferred.succeed(lateDirectEndpointsGate, undefined);
       yield* collectUntil(
         configQueue,
-        (event) => isConfigSnapshotEvent(event) && (event.config.directEndpoints?.length ?? 0) >= 2,
+        (event) =>
+          (isCompactSnapshotEvent(event) && (event.config.directEndpoints?.length ?? 0) >= 2) ||
+          (event.type === "discoveryUpdated" && (event.payload.directEndpoints?.length ?? 0) >= 2),
       );
       yield* wsConfig.recorder.awaitFlushed;
       const afterLateDiscovery = wsConfig.recorder.totals();
@@ -1797,14 +1828,17 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         }),
       );
 
-      // Single-field settings edit + subscribed client settingsUpdated broadcast.
+      // Single-field settings edit + subscribed client settingsPatched broadcast.
       const updatedSettings = yield* wsConfig.client[WS_METHODS.serverUpdateSettings]({
-        patch: { sidebarAutoSettleOnMerge: true },
+        patch: { sidebarAutoSettleOnMerge: false },
+        sparseResult: true,
+        settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
       }).pipe(Effect.orDie);
-      assert.isTrue(updatedSettings.sidebarAutoSettleOnMerge);
+      assert.isFalse(updatedSettings.sidebarAutoSettleOnMerge);
       const settingsEvent = yield* collectUntil(
         configQueue,
-        (event) => event.type === "settingsUpdated",
+        (event) =>
+          event.type === "settingsPatched" && event.payload.set.sidebarAutoSettleOnMerge === false,
       );
       assert.isAbove(settingsEvent.length, 0);
       yield* wsConfig.recorder.awaitFlushed;
@@ -1914,7 +1948,13 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         });
         yield* collectUntil(
           shellQueue,
-          (item) => item.kind === "thread.updated" && item.thread.title === title,
+          (item) =>
+            (item.kind === "thread.updated" &&
+              item.thread.id === STREAM_THREAD_ID &&
+              item.thread.title === title) ||
+            (item.kind === "thread.patched" &&
+              item.threadId === STREAM_THREAD_ID &&
+              item.patch.title === title),
         );
       }
       const finalStreamShell = yield* projectionStore.getThreadShell(STREAM_THREAD_ID);
@@ -2020,7 +2060,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         return yield* Effect.die("Expected folded thread to expose a deferred work anchor");
       }
       const workPageHttp = yield* httpGet(
-        `/api/orchestration/threads/${FOLDED_THREAD_ID}/history?cursor=${encodeURIComponent(workAnchor.item.deferredWork.cursor)}&view=work&throughEntryId=${encodeURIComponent(workAnchor.sourceItemId)}&compactIds=1`,
+        `/api/orchestration/threads/${FOLDED_THREAD_ID}/history?cursor=${encodeURIComponent(workAnchor.item.deferredWork.cursor)}&view=work&throughEntryId=${encodeURIComponent(workAnchor.sourceItemId)}&dedupeBodies=1&compactIds=1&compactItemBodies=1`,
       );
       assert.equal(workPageHttp.status, 200);
       const decodedWorkPage = yield* decodeHistoryPage(

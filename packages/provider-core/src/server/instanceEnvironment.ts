@@ -1,6 +1,7 @@
 import type { ProviderInstanceEnvironment } from "@onicode/contracts";
 import { appImageRuntimeScrub } from "@onicode/shared/appImageRuntimeEnv";
 import * as HostProcess from "@onicode/shared/HostProcess";
+import { vendorCliInstallDirectories } from "@onicode/shared/vendorCliInstall";
 import * as Effect from "effect/Effect";
 
 import { expandHomeVariable } from "./pathExpansion.ts";
@@ -63,6 +64,35 @@ export const environmentView = (
     },
   );
 };
+
+/**
+ * Appends the vendor CLI install folders after PATH's own entries, so a CLI Onicode just installed
+ * resolves by name without a restart and never shadows the user's copy. A PATH-less env stays so.
+ * Only for envs that run those CLIs. `installEnv` locates the folders when `env` is an overlay.
+ */
+export const withVendorCliInstallPath = Effect.fnUntraced(function* (
+  env: NodeJS.ProcessEnv,
+  installEnv: NodeJS.ProcessEnv = env,
+) {
+  const platform = yield* HostProcess.Platform;
+  const home = yield* HostProcess.HomeDirectory;
+  const windows = platform === "win32";
+  const delimiter = windows ? ";" : ":";
+  const normalize = (entry: string) => {
+    const trimmed = entry.replace(/[\\/]+$/u, "");
+    return windows ? trimmed.toLowerCase() : trimmed;
+  };
+  return environmentView(env, platform, undefined, (name, value) => {
+    if (windows ? name.toUpperCase() !== "PATH" : name !== "PATH") return value;
+    const present = new Set(value.split(delimiter).map(normalize));
+    const missing = vendorCliInstallDirectories({
+      platform,
+      home,
+      env: installEnv,
+    }).filter((directory) => !present.has(normalize(directory)));
+    return missing.length === 0 ? value : [value, ...missing].join(delimiter);
+  });
+});
 
 export const mergeProviderInstanceEnvironment = Effect.fn(function* (
   environment: ProviderInstanceEnvironment | undefined,
