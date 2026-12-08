@@ -31,11 +31,12 @@ test(
       // Whether a first launch still shows the page depends on what ran before; its route always does.
       await app.open("/welcome");
       const welcome = screen.getByRole("main", "Welcome");
-      await expect(welcome.getByRole("heading", "Welcome to Onicode")).toBeVisible();
+      await expect(welcome.getByRole("heading", /^Set up your agents\./)).toBeVisible();
+      await expect(welcome.getByRole("button", "Set up Claude")).toBeVisible();
+      await welcome.getByRole("button", "Add more agents").tap();
       await expect(welcome.getByText("Replay (dev)")).toBeVisible();
-      await expect(welcome.getByRole("link", "Pair a phone")).toBeVisible();
       await app.screenshot("welcome");
-      await welcome.getByRole("button", "Start").tap();
+      await welcome.getByRole("button", "Start without an agent").tap();
 
       const sidebar = screen.getByRole("navigation", "Threads");
       await expect(sidebar.getByText("No projects yet")).toBeVisible();
