@@ -139,7 +139,7 @@ internal class ActivityPresentation(
     !active -> null
     phase == null -> data["activity_chip"]?.takeIf { it.isNotBlank() }?.take(7)
       ?: text[AgentText.CHIP_ACTIVE]
-    phase == ActivityPhase.RUNNING && activeCount > 1 ->
+    (phase == ActivityPhase.RUNNING || phase == ActivityPhase.STARTING) && activeCount > 1 ->
       text.format(AgentText.CHIP_LIVE, if (activeCount > 9) "9+" else activeCount)
     else -> text[phase.chip]
   }

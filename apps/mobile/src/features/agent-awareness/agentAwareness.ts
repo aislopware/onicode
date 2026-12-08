@@ -1,5 +1,6 @@
 import type { PreparedConnection } from "@onicode/client-runtime/connection";
 import { enabledEnvironmentIds } from "@onicode/client-runtime/state/connections";
+import { runAtomCommand } from "@onicode/client-runtime/state/runtime";
 import type { EnvironmentId, PushTestResult } from "@onicode/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -146,11 +147,15 @@ async function hasLiveActivity(environmentId: EnvironmentId): Promise<boolean> {
 }
 
 interface ObservedActivity {
+  readonly id: string;
   readonly environmentId: EnvironmentId;
   grant:
     | { readonly token: string; readonly issuedAt: number; readonly expiresAt: number }
     | undefined;
   readonly observedAt: number;
+  latestToken: string | null;
+  inFlight: Promise<void>;
+  ended: boolean;
   readonly unsubscribe: () => void;
 }
 
@@ -163,8 +168,15 @@ let context: Promise<Context | null> | null = null;
 const lastPrepared = new Map<EnvironmentId, PreparedConnection>();
 const preparedWaiters = new Map<EnvironmentId, Set<(prepared: PreparedConnection) => void>>();
 const observedActivities = new Map<string, ObservedActivity>();
-let liveActivityStartToken: string | null = null;
+let liveActivityStartToken: string | undefined = undefined;
 let notificationTokenSeen: string | null = null;
+
+function probeEnvironmentHttpOrigin(environmentId: EnvironmentId): void {
+  void runAtomCommand(appAtomRegistry, environmentCatalog.checkHttpOrigin, environmentId, {
+    reportFailure: false,
+    reportDefect: false,
+  });
+}
 
 const loadContext = Effect.fn("AgentAwareness.loadContext")(function* () {
   const keys = nativeDeviceKeys();
@@ -234,7 +246,7 @@ const notificationToken = Effect.fn("AgentAwareness.notificationToken")(function
   notificationTokenSeen = typeof token.data === "string" ? token.data : null;
   return notificationTokenSeen !== null && notificationTokenSeen.length > 0
     ? notificationTokenSeen
-    : null;
+    : undefined;
 });
 
 function environmentClient(prepared: PreparedConnection) {
@@ -284,16 +296,17 @@ const syncAll = Effect.fn("AgentAwareness.syncAll")(function* (input: Context) {
     Effect.tapError((error) =>
       Effect.sync(() => updateStatus((current) => ({ ...current, error: error.message }))),
     ),
-    Effect.orElseSucceed(() => null),
+    // Transient token read errors must preserve existing server grants rather than wiping them to null.
+    Effect.orElseSucceed(() => undefined),
   );
   const { enabled: _enabled, activityHub: choice, ...shared } = preferences;
   const activityHub = activityHubFor(choice, environments.saved);
   const devicePreferences = activityHub === undefined ? shared : { ...shared, activityHub };
-  for (const environmentId of plan.sync) {
+  const syncOne = Effect.fn("AgentAwareness.syncOne")(function* (environmentId: EnvironmentId) {
     const prepared = lastPrepared.get(environmentId);
     if (!prepared) {
       setEnvironmentStatus(environmentId, { _tag: "unreachable", message: "Not connected." });
-      continue;
+      return;
     }
     if (!appAtomRegistry.get(agentAwarenessStatusAtom).environments.has(environmentId)) {
       setEnvironmentStatus(environmentId, { _tag: "pending" });
@@ -305,15 +318,27 @@ const syncAll = Effect.fn("AgentAwareness.syncAll")(function* (input: Context) {
       preferences: devicePreferences,
       hasLiveActivity: Effect.promise(() => hasLiveActivity(environmentId)),
     });
+    if (status._tag === "unreachable") probeEnvironmentHttpOrigin(environmentId);
     setEnvironmentStatus(environmentId, status);
-  }
-  if (token !== null) updateStatus((current) => ({ ...current, error: null }));
+  });
+
+  // Register the chosen activityHub first so peers immediately relay into an already-registered hub,
+  // then sync all remaining environments concurrently so one unreachable host never starves others.
+  const hubInPlan = activityHub !== undefined && plan.sync.includes(activityHub);
+  if (hubInPlan) yield* syncOne(activityHub);
+  const remaining = hubInPlan
+    ? plan.sync.filter((environmentId) => environmentId !== activityHub)
+    : plan.sync;
+  yield* Effect.forEach(remaining, syncOne, { concurrency: "unbounded", discard: true });
+  if (typeof token === "string") updateStatus((current) => ({ ...current, error: null }));
 });
 
 const runSync = coalescedRun(async () => {
   if (appAtomRegistry.get(agentAwarenessStatusAtom).unavailable !== null) return;
   const loaded = await getContext();
   if (loaded === null) return;
+  // Do not let a slow/offline environment in syncAll starve iOS Live Activity token registration.
+  void reconcile();
   await runtime.runPromise(
     syncAll(loaded).pipe(
       Effect.catch((error) =>
@@ -329,21 +354,33 @@ function requestSync(): void {
 }
 
 async function endActivity(activity: LiveActivity<AgentActivityProps>): Promise<void> {
-  observedActivities.get(activity.getId())?.unsubscribe();
-  observedActivities.delete(activity.getId());
+  const existing = observedActivities.get(activity.getId());
+  if (existing) {
+    existing.ended = true;
+    existing.unsubscribe();
+    observedActivities.delete(activity.getId());
+  }
   await activity.end("immediate").catch(() => undefined);
 }
 
 const registerActivityToken = Effect.fn("AgentAwareness.registerActivityToken")(function* (
   input: Context,
-  environmentId: EnvironmentId,
+  observed: ObservedActivity,
   token: string,
 ) {
-  const prepared = yield* Effect.promise(() => waitForPrepared(environmentId));
+  const prepared = yield* Effect.promise(() => waitForPrepared(observed.environmentId));
   if (prepared === null) return "retry" as const;
+  // Bail before hitting the server if this activity ended or a newer token superseded it while waiting.
+  if (
+    observed.ended ||
+    observedActivities.get(observed.id) !== observed ||
+    observed.latestToken !== token
+  ) {
+    return "superseded" as const;
+  }
   const issuedAt = yield* Clock.currentTimeMillis;
   const expiresAt = yield* input.registrar.registerLiveActivity({
-    environmentId,
+    environmentId: observed.environmentId,
     server: yield* environmentClient(prepared),
     token,
   });
@@ -357,12 +394,20 @@ async function keepActivityRegistered(
   observed: ObservedActivity,
   token: string | null,
 ): Promise<void> {
-  if (token === null) return;
+  if (token === null || observed.ended) return;
   if (grantIsFresh(observed.grant, token, Date.now())) return;
   const outcome = await runtime
-    .runPromise(registerActivityToken(input, observed.environmentId, token))
+    .runPromise(registerActivityToken(input, observed, token))
     .catch(() => "retry" as const);
+  if (
+    outcome === "superseded" ||
+    observed.ended ||
+    observedActivities.get(observed.id) !== observed
+  ) {
+    return;
+  }
   if (outcome === "retry") {
+    probeEnvironmentHttpOrigin(observed.environmentId);
     // Ending it now would cost the whole stretch of work: the environment starts one per stretch.
     const waited = Date.now() - observed.observedAt;
     if (observed.grant === undefined && waited > UNREGISTERED_ACTIVITY_GRACE_MS) {
@@ -374,7 +419,32 @@ async function keepActivityRegistered(
     await endActivity(activity);
     return;
   }
-  observed.grant = outcome;
+  if (observed.latestToken === token) {
+    observed.grant = outcome;
+  }
+}
+
+/** Serializes per-activity token registrations so slow older tokens cannot clobber rotated ones. */
+function scheduleKeepActivityRegistered(
+  input: Context,
+  activity: LiveActivity<AgentActivityProps>,
+  observed: ObservedActivity,
+  token: string | null,
+): Promise<void> {
+  if (token === null || observed.ended) return Promise.resolve();
+  observed.latestToken = token;
+  const next = observed.inFlight.then(async () => {
+    if (
+      observed.ended ||
+      observedActivities.get(observed.id) !== observed ||
+      observed.latestToken !== token
+    ) {
+      return;
+    }
+    await keepActivityRegistered(input, activity, observed, token);
+  });
+  observed.inFlight = next.catch(() => undefined);
+  return next;
 }
 
 const reconcile = coalescedRun(async () => {
@@ -391,7 +461,14 @@ async function endDuplicateActivities(
       const decoded = await activityEnvironment(activity);
       return Option.isNone(decoded)
         ? []
-        : [{ id: activity.getId(), updatedAt: "", ...decoded.value }];
+        : [
+            {
+              id: activity.getId(),
+              updatedAt: "",
+              ...decoded.value,
+              hasGrant: observedActivities.get(activity.getId())?.grant !== undefined,
+            },
+          ];
     }),
   );
   const duplicates = duplicateActivityIds(described.flat());
@@ -411,6 +488,19 @@ async function endDuplicateActivities(
   return activities.filter((activity) => !duplicates.has(activity.getId()));
 }
 
+async function endNonHubActivities(nextHub: EnvironmentId | undefined): Promise<void> {
+  if (Platform.OS !== "ios" || nextHub === undefined) return;
+  const activities = getAgentLiveActivities();
+  await Promise.all(
+    activities.map(async (activity) => {
+      const decoded = await activityEnvironment(activity);
+      if (Option.isSome(decoded) && decoded.value.environmentId !== nextHub) {
+        await endActivity(activity);
+      }
+    }),
+  );
+}
+
 async function reconcileLiveActivities(input: Context): Promise<void> {
   if (Platform.OS !== "ios") return;
   const preferences = readAgentNotificationPreferences();
@@ -420,6 +510,7 @@ async function reconcileLiveActivities(input: Context): Promise<void> {
   const live = new Set(activities.map((activity) => activity.getId()));
   for (const [id, observed] of observedActivities) {
     if (!live.has(id)) {
+      observed.ended = true;
       observed.unsubscribe();
       observedActivities.delete(id);
     }
@@ -436,13 +527,17 @@ async function reconcileLiveActivities(input: Context): Promise<void> {
         const subscription = activity.addPushTokenListener((event) => {
           const current = observedActivities.get(activity.getId());
           if (current && event.pushToken) {
-            void keepActivityRegistered(input, activity, current, event.pushToken);
+            void scheduleKeepActivityRegistered(input, activity, current, event.pushToken);
           }
         });
         observed = {
+          id: activity.getId(),
           environmentId: decoded.value.environmentId as EnvironmentId,
           grant: undefined,
           observedAt: Date.now(),
+          latestToken: null,
+          inFlight: Promise.resolve(),
+          ended: false,
           unsubscribe: () => subscription.remove(),
         };
         observedActivities.set(activity.getId(), observed);
@@ -452,7 +547,7 @@ async function reconcileLiveActivities(input: Context): Promise<void> {
         return;
       }
       const token = await activity.getPushToken().catch(() => null);
-      await keepActivityRegistered(input, activity, observed, token);
+      await scheduleKeepActivityRegistered(input, activity, observed, token);
     }),
   );
 }
@@ -466,6 +561,7 @@ function observePreparedConnections(): () => void {
       if (!saved.has(environmentId)) {
         unsubscribe();
         subscriptions.delete(environmentId);
+        lastPrepared.delete(environmentId);
       }
     }
     for (const environmentId of saved) {
@@ -475,11 +571,21 @@ function observePreparedConnections(): () => void {
         appAtomRegistry.subscribe(
           environmentSession.preparedConnectionValueAtom(environmentId),
           (prepared) => {
-            if (Option.isNone(prepared)) return;
-            const isNew = !lastPrepared.has(environmentId);
+            if (Option.isNone(prepared)) {
+              lastPrepared.delete(environmentId);
+              return;
+            }
+            const previous = lastPrepared.get(environmentId);
+            const changed =
+              previous === undefined ||
+              previous.httpBaseUrl !== prepared.value.httpBaseUrl ||
+              previous.httpAuthorization.token !== prepared.value.httpAuthorization.token;
             lastPrepared.set(environmentId, prepared.value);
             for (const waiter of preparedWaiters.get(environmentId) ?? []) waiter(prepared.value);
-            if (isNew) requestSync();
+            if (changed) {
+              void reconcile();
+              requestSync();
+            }
           },
           { immediate: true },
         ),
@@ -489,6 +595,7 @@ function observePreparedConnections(): () => void {
     const membership = JSON.stringify([ready, [...saved].sort(), [...connected].sort()]);
     if (membership === synced) return;
     synced = membership;
+    void reconcile();
     requestSync();
   };
   const unsubscribeCatalog = appAtomRegistry.subscribe(environmentCatalog.catalogValueAtom, watch, {
@@ -513,10 +620,19 @@ function reconcileLiveActivitiesPeriodically(): () => void {
 
 function observeNotificationPreferences(): () => void {
   let synced = JSON.stringify(readAgentNotificationPreferences());
+  let lastHubChoice = readAgentNotificationPreferences()?.activityHub;
   return appAtomRegistry.subscribe(mobilePreferencesAtom, () => {
-    const next = JSON.stringify(readAgentNotificationPreferences());
+    const current = readAgentNotificationPreferences();
+    const next = JSON.stringify(current);
     if (next === synced) return;
     synced = next;
+    const nextChoice = current?.activityHub;
+    if (nextChoice !== lastHubChoice) {
+      lastHubChoice = nextChoice;
+      const { saved } = connectedEnvironments();
+      void endNonHubActivities(activityHubFor(nextChoice, saved));
+    }
+    void reconcile();
     requestSync();
   });
 }

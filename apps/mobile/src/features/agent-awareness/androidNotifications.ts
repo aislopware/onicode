@@ -9,6 +9,9 @@ interface AndroidAgentNotifications {
   clear(): void;
   clearEnvironment(environmentId: string): void;
   setThreadOnScreen(path: string | null): void;
+  /** Absent on native builds that predate cross-client stale-alert dismissal. */
+  clearThread?(path: string): void;
+  activeAlertPaths?(): ReadonlyArray<string>;
   openLiveUpdateSettings(): boolean;
 }
 
@@ -49,6 +52,14 @@ export function clearAndroidEnvironmentNotifications(environmentId: string): voi
 
 export function setAndroidThreadOnScreen(path: string | null): void {
   native?.setThreadOnScreen(path);
+}
+
+export function clearAndroidThreadNotification(path: string): void {
+  native?.clearThread?.(path);
+}
+
+export function getAndroidActiveAlertPaths(): ReadonlyArray<string> {
+  return native?.activeAlertPaths?.() ?? [];
 }
 
 export function supportsAndroidLiveUpdateSettings(): boolean {

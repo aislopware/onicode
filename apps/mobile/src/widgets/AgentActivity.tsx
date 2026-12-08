@@ -66,6 +66,7 @@ function AgentActivity(
       case "completed":
         return isLightScheme ? "#059669" : "#6ee7b7";
       case "stale":
+      case undefined:
         return secondaryForeground;
       case "starting":
       case "running":
@@ -81,10 +82,12 @@ function AgentActivity(
     if (phase === "stale") return 3;
     return 2;
   };
-  // Mark in-flight rows stale after expiry so they cannot claim agents still work.
+  // Mark in-flight rows stale after expiry, and mark finished-only cards stale once their
+  // lingering expiry stale-date passes without a server end push.
+  const staleFinishedCard = environment.isStale && props.activeCount === 0;
   const activities: ReadonlyArray<AgentActivityRowProps> = environment.isStale
     ? props.activities.map((row) =>
-        row.phase === "completed" || row.phase === "failed"
+        !staleFinishedCard && (row.phase === "completed" || row.phase === "failed")
           ? row
           : { ...row, phase: "stale", status: "Out of date" },
       )
@@ -102,8 +105,12 @@ function AgentActivity(
   const countRows = (counted: (phase: AgentActivityPhase) => boolean) =>
     activities.filter((row) => counted(row.phase)).length;
   const attentionCount = environment.isStale ? 0 : (props.attentionCount ?? countRows(needsUser));
-  const failedCount = props.failedCount ?? countRows((phase) => phase === "failed");
-  const doneCount = props.doneCount ?? countRows((phase) => phase === "completed");
+  const failedCount = staleFinishedCard
+    ? 0
+    : (props.failedCount ?? countRows((phase) => phase === "failed"));
+  const doneCount = staleFinishedCard
+    ? 0
+    : (props.doneCount ?? countRows((phase) => phase === "completed"));
   const workingCount = Math.max(0, props.activeCount - attentionCount);
   const threadCount = props.activeCount + failedCount + doneCount;
 
@@ -357,7 +364,7 @@ function AgentActivity(
             {heroCount > 99 ? "99+" : `${heroCount}`}
           </Text>
         ) : null}
-        {renderGlyph(phaseSymbol(hero?.phase ?? "running"), 15, accent)}
+        {hero ? renderGlyph(phaseSymbol(hero.phase), 15, accent) : null}
       </HStack>
     ),
     minimal: hero

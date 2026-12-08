@@ -182,6 +182,25 @@ index b80655d..e74d80a 100644
    func observePushTokenUpdates(for activity: Activity<LiveActivityAttributes>, pushNotificationsEnabled: Bool) {
      guard pushNotificationsEnabled else {
        return
+@@ -59,13 +67,15 @@ final class LiveActivity: SharedObject {
+     guard pushTokenObserverTask == nil else {
+       return
+     }
+ 
+-    pushTokenObserverTask = Task {
++    pushTokenObserverTask = Task { [weak self] in
+       for await data in activity.pushTokenUpdates {
++        guard !Task.isCancelled else { break }
+         let token = data.reduce("") { $0 + String(format: "%02x", $1) }
+-        emit(event: onTokenReceived, payload: [
++        self?.emit(event: onTokenReceived, payload: [
+           "activityId": activity.id,
+           "pushToken": token
+         ])
+       }
++      self?.pushTokenObserverTask = nil
+     }
+   }
 diff --git a/ios/LiveActivityFactory.swift b/ios/LiveActivityFactory.swift
 index 29e4f15..629e547 100644
 --- a/ios/LiveActivityFactory.swift
@@ -388,6 +407,34 @@ index 285136b..0912baf 100644
      }
    }
  
+@@ -136,17 +161,20 @@ public final class WidgetsModule: Module {
+ 
+   private func observePushToStartToken() {
+-    guard #available(iOS 17.2, *), ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+-    pushToStartTokenObserverTask = Task {
+-      let initialToken = (Activity<LiveActivityAttributes>.pushToStartToken?.reduce("") { $0 + String(format: "%02x", $1) })
+-      if let initialToken {
+-        sendPushToStartToken(activityPushToStartToken: initialToken)
++    guard #available(iOS 17.2, *) else { return }
++    pushToStartTokenObserverTask?.cancel()
++    pushToStartTokenObserverTask = Task { [weak self] in
++      var lastToken = Activity<LiveActivityAttributes>.pushToStartToken?.reduce("") { $0 + String(format: "%02x", $1) }
++      if let lastToken {
++        self?.sendPushToStartToken(activityPushToStartToken: lastToken)
+       }
+ 
+       for await data in Activity<LiveActivityAttributes>.pushToStartTokenUpdates {
++        guard !Task.isCancelled else { break }
+         let token = data.reduce("") { $0 + String(format: "%02x", $1) }
+-        if token != initialToken {
+-          sendPushToStartToken(activityPushToStartToken: token)
++        if token != lastToken {
++          lastToken = token
++          self?.sendPushToStartToken(activityPushToStartToken: token)
+         }
+       }
+     }
+   } 
 diff --git a/plugin/build/android/withAndroidWidgetFiles.js b/plugin/build/android/withAndroidWidgetFiles.js
 index 0fcc4a9..b26dd41 100644
 --- a/plugin/build/android/withAndroidWidgetFiles.js

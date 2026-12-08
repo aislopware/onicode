@@ -50,6 +50,7 @@ class AgentActivityExpiryReceiver : BroadcastReceiver() {
  */
 object AgentNotifications {
   internal const val EXTRA_ENVIRONMENT = "environment_id"
+  private const val EXTRA_ALERT_PATH = "oni_alert_path"
   private const val STORE = "oni-agent-notifications"
   private const val ACTIVITY_CHANNEL = "agent-activity"
   private const val ALERT_CHANNEL = "agent-alerts"
@@ -108,10 +109,31 @@ object AgentNotifications {
   @Synchronized
   fun clearEnvironment(context: Context, environmentId: String) {
     cancelActivity(context, environmentId)
+    val manager = manager(context)
+    val group = "$ALERT_TAG:$environmentId"
+    manager.activeNotifications
+      .filter {
+        (it.tag == ALERT_TAG && it.notification.group == group) ||
+          it.tag == "$ALERT_TAG-summary:$group"
+      }
+      .forEach { manager.cancel(it.tag, it.id) }
     val prefs = store(context)
     val editor = prefs.edit()
     prefs.all.keys.filter { it.startsWith("$ENVIRONMENT_PREFIX$environmentId|") }
       .forEach { editor.remove(it) }
+    val encodedPrefix = "/threads/${Uri.encode(environmentId)}/"
+    val rawPrefix = "/threads/$environmentId/"
+    prefs.getString(THREAD_ALERT_TIMES, null)?.let { saved ->
+      val kept = saved.lines().filterNot { line ->
+        val path = line.split('\t', limit = 2).getOrNull(1)
+        path != null && (path.startsWith(encodedPrefix) || path.startsWith(rawPrefix))
+      }
+      if (kept.isEmpty()) {
+        editor.remove(THREAD_ALERT_TIMES)
+      } else {
+        editor.putString(THREAD_ALERT_TIMES, kept.joinToString("\n"))
+      }
+    }
     editor.apply()
   }
 
@@ -120,6 +142,12 @@ object AgentNotifications {
   fun setThreadOnScreen(path: String?) {
     threadOnScreen = path
   }
+
+  @Synchronized
+  fun activeAlertPaths(context: Context): List<String> =
+    manager(context).activeNotifications
+      .filter { it.tag == ALERT_TAG }
+      .mapNotNull { it.notification.extras.getString(EXTRA_ALERT_PATH) }
 
   /** Someone looking at a thread has seen its news, so the alert it left behind goes. */
   @Synchronized
@@ -130,11 +158,10 @@ object AgentNotifications {
       ?: return
     val group = alert.notification.group
     manager.cancel(ALERT_TAG, id)
-    // A summary over one alert, or none, has nothing left to gather.
-    val others = manager.activeNotifications.count {
-      it.tag == ALERT_TAG && it.id != id && it.notification.group == group
+    if (group != null) {
+      val scheme = store(context).getString("scheme", "onicode") ?: "onicode"
+      updateGroupSummary(context, scheme, group, excludedId = id)
     }
-    if (others < 2) manager.cancel("$ALERT_TAG-summary:$group", 0)
   }
 
   @Synchronized
@@ -156,14 +183,19 @@ object AgentNotifications {
     val updatedAt = data["updated_at"]?.toLongOrNull() ?: return
     val registered = prefs.getBoolean("enabled", false) &&
       data["device_id"] == prefs.getString("deviceId", null)
-    val fresh = System.currentTimeMillis() - updatedAt in -MAX_MESSAGE_AGE_MS..MAX_MESSAGE_AGE_MS
-    if (registered && fresh && NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+    val ageMs = System.currentTimeMillis() - updatedAt
+    // Alerts match FCM's 24h TTL so Doze/offline deliveries still arrive; activity stays 10m fresh.
+    val alertFresh = ageMs in -MAX_MESSAGE_AGE_MS..MAX_LIFETIME_MS
+    val activityFresh = ageMs in -MAX_MESSAGE_AGE_MS..MAX_MESSAGE_AGE_MS
+    if (registered && alertFresh &&
+      NotificationManagerCompat.from(context).areNotificationsEnabled()
+    ) {
       channels(context)
       val scheme = prefs.getString("scheme", "onicode") ?: "onicode"
       val alerted = showAlert(context, prefs, scheme, data)
       val environmentId = data["environment_id"]?.takeIf { it.isNotBlank() }
       // Messages without `active` carry no activity change; the card stays as it is.
-      if (environmentId != null && data.containsKey("active")) {
+      if (activityFresh && environmentId != null && data.containsKey("active")) {
         updateActivity(context, environmentId, data, updatedAt, alerted)
       }
     }
@@ -222,39 +254,62 @@ object AgentNotifications {
     // One machine's threads gather in one stack.
     val group = "$ALERT_TAG:${data["environment_id"].orEmpty()}"
     val updatedAt = data["updated_at"]?.toLongOrNull() ?: 0L
+    val path = data["alert_path"]
     val notification = base(context, ALERT_CHANNEL)
       .setWhen(updatedAt)
       .setContentTitle(title).setContentText(body)
       .setStyle(NotificationCompat.BigTextStyle().bigText(body))
       .setAutoCancel(true)
       .setGroup(group)
-      .setContentIntent(contentIntent(context, scheme, data["alert_path"], id))
+      .setContentIntent(contentIntent(context, scheme, path, id))
+      .apply {
+        if (path != null) extras.putString(EXTRA_ALERT_PATH, path)
+      }
       .build()
     manager(context).notify(ALERT_TAG, id, notification)
-    val children = manager(context).activeNotifications.filter {
-      it.tag == ALERT_TAG && it.notification.group == group
+    updateGroupSummary(context, scheme, group)
+  }
+
+  private fun updateGroupSummary(
+    context: Context,
+    scheme: String,
+    group: String,
+    excludedId: Int? = null
+  ) {
+    val manager = manager(context)
+    val summaryTag = "$ALERT_TAG-summary:$group"
+    // `cancel()` is asynchronous over Binder on some API levels, so filter out `excludedId`.
+    val children = manager.activeNotifications
+      .filter { it.tag == ALERT_TAG && it.id != excludedId && it.notification.group == group }
+      .sortedByDescending { it.notification.`when` }
+    // A summary over one alert, or none, has nothing left to gather.
+    if (children.size < 2) {
+      manager.cancel(summaryTag, 0)
+      return
     }
-    if (children.size > 1) {
-      val style = NotificationCompat.InboxStyle()
-      children.forEach {
-        val extras = it.notification.extras
-        style.addLine(
-          "${extras.getCharSequence(Notification.EXTRA_TITLE)} · " +
-            "${extras.getCharSequence(Notification.EXTRA_TEXT)}"
-        )
-      }
-      val summary = base(context, ALERT_CHANNEL)
-        .setContentTitle(title)
-        .setContentText(body)
-        .setStyle(style)
-        .setGroup(group)
-        .setGroupSummary(true)
-        .setSilent(true)
-        .setAutoCancel(true)
-        .setContentIntent(contentIntent(context, scheme, data["alert_path"], 0))
-        .build()
-      manager(context).notify("$ALERT_TAG-summary:$group", 0, summary)
+    val style = NotificationCompat.InboxStyle()
+    children.forEach {
+      val extras = it.notification.extras
+      style.addLine(
+        "${extras.getCharSequence(Notification.EXTRA_TITLE)} · " +
+          "${extras.getCharSequence(Notification.EXTRA_TEXT)}"
+      )
     }
+    val lead = children.first().notification.extras
+    val title = lead.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+    val body = lead.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
+    val path = lead.getString(EXTRA_ALERT_PATH)
+    val summary = base(context, ALERT_CHANNEL)
+      .setContentTitle(title)
+      .setContentText(body)
+      .setStyle(style)
+      .setGroup(group)
+      .setGroupSummary(true)
+      .setSilent(true)
+      .setAutoCancel(true)
+      .setContentIntent(contentIntent(context, scheme, path, group.hashCode()))
+      .build()
+    manager.notify(summaryTag, 0, summary)
   }
 
   /**

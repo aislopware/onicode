@@ -82,4 +82,55 @@ describe("AgentActivity", () => {
     expect(JSON.stringify(layout.expandedTrailing)).toContain('"children":"Out of date"');
     expect(JSON.stringify(layout)).not.toContain("working");
   });
+
+  it("never renders a blue working glyph when activities is empty", () => {
+    const layout = render(
+      {
+        environmentId: "env-1",
+        title: "Onicode",
+        subtitle: "",
+        activeCount: 0,
+        attentionCount: 0,
+        failedCount: 0,
+        doneCount: 0,
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        activities: [],
+      },
+      {
+        colorScheme: "dark",
+        isLuminanceReduced: false,
+        isLiquidGlassAvailable: false,
+        isStale: false,
+        widgetRenderingMode: "fullColor",
+      },
+    );
+    expect(JSON.stringify(layout.compactTrailing)).not.toContain("circle.dashed");
+    expect(JSON.stringify(layout.compactLeading)).not.toContain("#7dd3fc");
+  });
+
+  it("marks lingering completed/failed cards out of date once isStale becomes true", () => {
+    const layout = render(
+      {
+        environmentId: "env-1",
+        title: "Agents",
+        subtitle: "Agent work completed",
+        activeCount: 0,
+        attentionCount: 0,
+        failedCount: 0,
+        doneCount: 1,
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        activities: [row({ phase: "completed", status: "Done" })],
+      },
+      {
+        colorScheme: "dark",
+        isLuminanceReduced: false,
+        isLiquidGlassAvailable: false,
+        isStale: true,
+        widgetRenderingMode: "fullColor",
+      },
+    );
+    expect(JSON.stringify(layout.expandedTrailing)).toContain('"children":"Out of date"');
+    expect(JSON.stringify(layout.expandedTrailing)).not.toContain('"children":"Done"');
+    expect(JSON.stringify(layout.compactTrailing)).toContain("clock.arrow.circlepath");
+  });
 });

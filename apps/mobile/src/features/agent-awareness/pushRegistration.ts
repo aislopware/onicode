@@ -161,9 +161,10 @@ export type EnvironmentPushStatus =
   | { readonly _tag: "failed"; readonly message: string };
 
 export interface PushTokens {
-  readonly notification: string | null;
-  /** iOS only: the push-to-start token for the AgentActivity Live Activity. */
-  readonly liveActivityStart: string | null;
+  /** `null` when explicitly revoked; `undefined` on transient read failure (preserves cached grant). */
+  readonly notification?: string | null;
+  /** iOS only: `undefined` before native push-to-start token stream emits; `null` to drop. */
+  readonly liveActivityStart?: string | null;
 }
 
 export interface PushRegistrarConfig {
@@ -384,15 +385,20 @@ export function makePushRegistrar(input: {
       environmentId: EnvironmentId,
       environment: StoredEnvironment,
       wanted: Partial<Record<RegistrationGrantKind, string>>,
+      preserve: ReadonlySet<RegistrationGrantKind>,
     ) {
       const now = yield* Clock.currentTimeMillis;
       const stale = (Object.entries(wanted) as Array<[RegistrationGrantKind, string]>).filter(
         ([kind, token]) => !grantIsFresh(environment.grants[kind], token, now),
       );
       const kept = Object.fromEntries(
-        Object.keys(wanted).flatMap((kind) => {
-          const grant = environment.grants[kind as RegistrationGrantKind];
-          return grant === undefined ? [] : [[kind, grant]];
+        (["notification", "liveActivityStart"] as const).flatMap((kind) => {
+          const grant = environment.grants[kind];
+          if (grant === undefined) return [];
+          if (wanted[kind] !== undefined) return [[kind, grant]];
+          // Preserve unexpired cached grants across transient token-read errors / cold-launch races.
+          if (preserve.has(kind) && grant.expiresAt > now) return [[kind, grant]];
+          return [];
         }),
       ) as Partial<Record<RegistrationGrantKind, StoredGrant>>;
       if (stale.length === 0) return kept;
@@ -430,15 +436,17 @@ export function makePushRegistrar(input: {
         return { _tag: "gateway-not-allowed" } as const;
       }
       const wanted: Partial<Record<RegistrationGrantKind, string>> = {};
+      const preserve = new Set<RegistrationGrantKind>();
       if (request.tokens.notification) wanted.notification = request.tokens.notification;
-      if (
-        config.platform === "ios" &&
-        request.preferences.activity &&
-        request.tokens.liveActivityStart
-      ) {
-        wanted.liveActivityStart = request.tokens.liveActivityStart;
+      else if (request.tokens.notification === undefined) preserve.add("notification");
+      if (config.platform === "ios" && request.preferences.activity) {
+        if (request.tokens.liveActivityStart) {
+          wanted.liveActivityStart = request.tokens.liveActivityStart;
+        } else if (request.tokens.liveActivityStart === undefined) {
+          preserve.add("liveActivityStart");
+        }
       }
-      const grants = yield* syncGrants(request.environmentId, environment, wanted);
+      const grants = yield* syncGrants(request.environmentId, environment, wanted, preserve);
       const body: PushRegisterDeviceRequest = {
         platform: config.platform,
         label: config.label,
@@ -493,26 +501,46 @@ export function makePushRegistrar(input: {
         readonly server: PushEnvironmentClient;
         readonly token: string;
       }) {
+        const issueAndRegister = Effect.fn("PushRegistrar.issueLiveActivityUpdateGrant")(function* (
+          environment: StoredEnvironment,
+        ) {
+          if (!environment.gatewayUrls.includes(config.gatewayUrl)) return null;
+          const issued = yield* lock.withPermit(
+            issueGrants(environment.environmentKey, [
+              { kind: "liveActivityUpdate", token: request.token },
+            ]),
+          );
+          const grant = issued.grants.find((candidate) => candidate.kind === "liveActivityUpdate");
+          if (grant === undefined) {
+            return yield* new PushGatewayRequestError({
+              message: "The gateway issued no update grant.",
+            });
+          }
+          yield* request.server.registerLiveActivity(config.deviceId, {
+            grant: grant.grant,
+            expiresAt: grant.expiresAt,
+          });
+          return grant.expiresAt;
+        });
         const cached = (yield* Ref.get(state)).environments[request.environmentId];
         const environment =
           cached ?? (yield* readRegistration(request.environmentId, request.server)).environment;
-        if (!environment.gatewayUrls.includes(config.gatewayUrl)) return null;
-        const issued = yield* lock.withPermit(
-          issueGrants(environment.environmentKey, [
-            { kind: "liveActivityUpdate", token: request.token },
-          ]),
+        return yield* issueAndRegister(environment).pipe(
+          Effect.catchTags({
+            PushEnvironmentRequestError: (error) => {
+              if (cached === undefined) return Effect.fail(error);
+              // Refresh environmentKey/gatewayUrls once in case the server rotated its key or gateways.
+              return readRegistration(request.environmentId, request.server).pipe(
+                Effect.flatMap(({ environment: refreshed }) =>
+                  refreshed.environmentKey === environment.environmentKey &&
+                  refreshed.gatewayUrls.includes(config.gatewayUrl)
+                    ? Effect.fail(error)
+                    : issueAndRegister(refreshed),
+                ),
+              );
+            },
+          }),
         );
-        const grant = issued.grants.find((candidate) => candidate.kind === "liveActivityUpdate");
-        if (grant === undefined) {
-          return yield* new PushGatewayRequestError({
-            message: "The gateway issued no update grant.",
-          });
-        }
-        yield* request.server.registerLiveActivity(config.deviceId, {
-          grant: grant.grant,
-          expiresAt: grant.expiresAt,
-        });
-        return grant.expiresAt;
       },
     );
 

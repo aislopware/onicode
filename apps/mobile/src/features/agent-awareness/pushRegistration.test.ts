@@ -171,7 +171,7 @@ function setup(
 const sync = (
   registrar: Effect.Success<ReturnType<typeof setup>>["registrar"],
   client: PushEnvironmentClient,
-  tokens: { notification: string | null; liveActivityStart: string | null } = {
+  tokens: { notification?: string | null; liveActivityStart?: string | null } = {
     notification: NOTIFICATION_TOKEN,
     liveActivityStart: START_TOKEN,
   },
@@ -524,5 +524,82 @@ describe("makePushRegistrar", () => {
       expect(simulator.gateway.calls.attest).toHaveLength(1);
       expect("publicKey" in simulator.gateway.calls.attest[0]!).toBe(true);
     }),
+  );
+
+  it.effect(
+    "preserves existing fresh grants on transient token errors or uninitialized iOS start token, while explicit null revokes them",
+    () =>
+      Effect.gen(function* () {
+        const { registrar, stored } = yield* setup();
+        const environment = fakeEnvironment();
+        yield* sync(registrar, environment.client);
+
+        // Relaunch with undefined tokens (transient getDevicePushTokenAsync failure / unready Swift start token).
+        const relaunched = yield* setup({ stored });
+        yield* sync(relaunched.registrar, environment.client, {
+          notification: undefined,
+          liveActivityStart: undefined,
+        });
+        expect(environment.calls.register.at(-1)).toMatchObject({
+          notification: { grant: "grant-1" },
+          liveActivityStart: { grant: "grant-2" },
+        });
+
+        // Explicit permission revocation (null) drops the grant on the server.
+        yield* sync(relaunched.registrar, environment.client, {
+          notification: null,
+          liveActivityStart: undefined,
+        });
+        expect(environment.calls.register.at(-1)).toMatchObject({
+          notification: null,
+          liveActivityStart: { grant: "grant-2" },
+        });
+
+        // Turning activity off always drops liveActivityStart even if the stream has not emitted yet.
+        yield* sync(
+          relaunched.registrar,
+          environment.client,
+          { notification: NOTIFICATION_TOKEN, liveActivityStart: undefined },
+          ENV_A,
+          { ...PREFERENCES, activity: false },
+        );
+        expect(environment.calls.register.at(-1)?.liveActivityStart).toBeNull();
+      }),
+  );
+
+  it.effect(
+    "refreshes cached environmentKey and retries registerLiveActivity when the server rejects a stale key",
+    () =>
+      Effect.gen(function* () {
+        const { registrar, gateway } = yield* setup();
+        const environment = fakeEnvironment(KEY_A);
+        yield* sync(registrar, environment.client);
+
+        // Simulate server key rotation before the next syncEnvironment runs.
+        environment.current.environmentKey = KEY_B;
+        let failedOnce = false;
+        const rotatingClient: PushEnvironmentClient = {
+          ...environment.client,
+          registerLiveActivity: (deviceId, grant) =>
+            Effect.suspend(() => {
+              if (!failedOnce) {
+                failedOnce = true;
+                return Effect.fail(new PushEnvironmentRequestError({ message: "key mismatch" }));
+              }
+              return environment.client.registerLiveActivity(deviceId, grant);
+            }),
+        };
+
+        const token = "f".repeat(64);
+        const expiresAt = yield* registrar.registerLiveActivity({
+          environmentId: ENV_A,
+          server: rotatingClient,
+          token,
+        });
+        expect(expiresAt).not.toBeNull();
+        expect(environment.calls.registration).toBe(2);
+        expect(gateway.calls.grants.at(-1)?.environmentKey).toBe(KEY_B);
+        expect(environment.calls.liveActivity).toEqual(["grant-4"]);
+      }),
   );
 });

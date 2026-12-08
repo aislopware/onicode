@@ -2,12 +2,20 @@ import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
 
 import { subscribeAppActive } from "../../lib/appState";
+import { coalescedRun } from "../../lib/coalescedRun";
 import { whenRootNavigationReady } from "../../lib/rootNavigation";
 import { consumeAndroidLaunchIntent } from "../../native/androidLaunchIntent";
-import { setAndroidThreadOnScreen } from "./androidNotifications";
+import {
+  clearAndroidThreadNotification,
+  getAndroidActiveAlertPaths,
+  setAndroidThreadOnScreen,
+} from "./androidNotifications";
 import { foregroundNotificationBehavior } from "./foregroundNotificationBehavior";
 import {
+  extractAgentNotificationDeepLink,
+  isThreadNotificationStale,
   notificationIdsForThread,
+  parseThreadDeepLink,
   routeAgentNotificationResponseOnce,
   threadDeepLinkOnScreen,
 } from "./notificationPayload";
@@ -15,6 +23,20 @@ import {
   consumeLastAgentNotificationResponse,
   NotificationNavigationError,
 } from "./notificationResponseConsumer";
+
+export interface ThreadNotificationStatus {
+  readonly stale: boolean;
+}
+
+export interface AgentNotificationNavigationOptions {
+  /** Reads whether a thread's previously delivered OS alert is stale (visited/archived/resolved). */
+  readonly isThreadStale?: (ref: {
+    readonly environmentId: string;
+    readonly threadId: string;
+  }) => boolean;
+  /** Fires when synced thread state changes so cross-client dismissals clear OS alerts. */
+  readonly subscribeThreadUpdates?: (trigger: () => void) => () => void;
+}
 
 let deepLinkOnScreen: string | null = null;
 
@@ -39,6 +61,41 @@ function dismissNotificationsOnScreen(): void {
     });
 }
 
+/** Dismisses delivered OS alerts for threads already read, archived, deleted, or resolved elsewhere. */
+export async function dismissStalePresentedNotifications(
+  isThreadStale: (ref: { readonly environmentId: string; readonly threadId: string }) => boolean,
+): Promise<void> {
+  if (Platform.OS === "android") {
+    for (const path of getAndroidActiveAlertPaths()) {
+      const ref = parseThreadDeepLink(path);
+      if (ref !== null && isThreadStale(ref)) {
+        clearAndroidThreadNotification(path);
+      }
+    }
+    return;
+  }
+  if (Platform.OS !== "ios") return;
+  const presented = await Notifications.getPresentedNotificationsAsync().catch(() => []);
+  if (presented.length === 0) return;
+  const staleIds: Array<string> = [];
+  for (const notification of presented) {
+    const deepLink = extractAgentNotificationDeepLink({ notification });
+    if (deepLink === null) continue;
+    const ref = parseThreadDeepLink(deepLink);
+    if (ref === null || !isThreadStale(ref)) continue;
+    const id = notification?.request?.identifier;
+    if (typeof id === "string" && id.length > 0) staleIds.push(id);
+  }
+  if (staleIds.length === 0) return;
+  await Promise.all(
+    staleIds.map((identifier) => Notifications.dismissNotificationAsync(identifier)),
+  ).catch((cause: unknown) => {
+    console.error(new NotificationNavigationError({ operation: "dismiss", cause }));
+  });
+}
+
+export { isThreadNotificationStale };
+
 /** Called with the workspace pathname on every root navigation state change. */
 export function setAgentNotificationPathname(pathname: string): void {
   const next = threadDeepLinkOnScreen(pathname);
@@ -52,7 +109,10 @@ export function setAgentNotificationPathname(pathname: string): void {
  * thread already on screen, and taps (including the cold-start tap) open the
  * notification's deep link through `navigate`.
  */
-export function installAgentNotificationNavigation(navigate: (href: string) => void): () => void {
+export function installAgentNotificationNavigation(
+  navigate: (href: string) => void,
+  options?: AgentNotificationNavigationOptions,
+): () => void {
   let disposed = false;
   const handledResponseIds = new Set<string>();
   Notifications.setNotificationHandler({
@@ -80,11 +140,24 @@ export function installAgentNotificationNavigation(navigate: (href: string) => v
     handleResponse,
   });
 
+  const isThreadStale = options?.isThreadStale;
+  const runStaleDismissal = isThreadStale
+    ? coalescedRun(() => dismissStalePresentedNotifications(isThreadStale))
+    : undefined;
+  const onActive = () => {
+    dismissNotificationsOnScreen();
+    if (runStaleDismissal) void runStaleDismissal();
+  };
   // Alerts for the open thread still arrive while the app is in the background.
-  const stopWatchingReturn = subscribeAppActive(dismissNotificationsOnScreen);
+  const stopWatchingReturn = subscribeAppActive(onActive);
+  const stopWatchingUpdates =
+    runStaleDismissal && options?.subscribeThreadUpdates
+      ? options.subscribeThreadUpdates(() => void runStaleDismissal())
+      : undefined;
 
   return () => {
     disposed = true;
+    stopWatchingUpdates?.();
     stopWatchingReturn();
     subscription.remove();
     Notifications.setNotificationHandler(null);

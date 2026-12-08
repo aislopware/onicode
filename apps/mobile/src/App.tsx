@@ -5,6 +5,7 @@ import { installCrashReporting } from "./features/diagnostics/crash-reporting-st
 import { ShakeToReport } from "./features/diagnostics/ShakeToReport";
 import {
   installAgentNotificationNavigation,
+  isThreadNotificationStale,
   setAgentNotificationPathname,
 } from "./features/agent-awareness/notificationNavigation";
 import { installPermissionUpdateNotice } from "./features/connection/permissionUpdateNotice";
@@ -54,7 +55,8 @@ import {
   installAppearanceRuntime,
   useAppearancePreferences,
 } from "./features/settings/appearance/AppearancePreferencesProvider";
-import { RootStack, rootPathnameFromState } from "./Stack";
+import type { EnvironmentId, ThreadId } from "@onicode/contracts";
+import { RootStack, rootPathnameFromState, workspaceLocationFromState } from "./Stack";
 import { I18nProvider, useSettledLocale } from "./i18n/I18nProvider";
 import { DEFAULT_LOCALE } from "./i18n/locales";
 import { appAtomRegistry } from "./state/atom-registry";
@@ -210,7 +212,7 @@ function handleNavigationStateChange(state: NavigationState | undefined): void {
   if (!state) return;
   // A launch that opens another route has no Home rows for the splash to wait for.
   if (state.routes[state.index]?.name !== "Home") settleLaunchSplashHomeRows();
-  setAgentNotificationPathname(rootPathnameFromState(state));
+  setAgentNotificationPathname(workspaceLocationFromState(state).pathname);
   recordAppShortcutNavigationState(state);
   pruneNewTaskFlowStates(state);
   pruneNewTaskBranchCheckouts(state);
@@ -259,7 +261,63 @@ const appServiceDisposers = [
   installComposerAttachmentUploads(),
   startIncomingShareInbox(),
   installAppShortcuts(linkToAppPath),
-  installAgentNotificationNavigation(linkToAppPath),
+  installAgentNotificationNavigation(linkToAppPath, {
+    isThreadStale: ({ environmentId, threadId }) => {
+      const envId = environmentId as EnvironmentId;
+      const tid = threadId as ThreadId;
+      const shell = appAtomRegistry.get(
+        environmentThreadShells.threadShellAtom({ environmentId: envId, threadId: tid }),
+      );
+      if (shell !== null) {
+        return isThreadNotificationStale({
+          ...shell.source,
+          pendingSubagentRequest: shell.pendingSubagentRequest,
+        });
+      }
+      const envShell = appAtomRegistry.get(environmentShell.stateValueAtom(envId));
+      return envShell.status === "live" && envShell.removedAt.has(tid);
+    },
+    subscribeThreadUpdates: (trigger) => {
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const schedule = () => {
+        if (AppState.currentState !== "active" || timer !== null) return;
+        timer = setTimeout(() => {
+          timer = null;
+          trigger();
+        }, 1_500);
+      };
+      const shellSubs = new Map<EnvironmentId, () => void>();
+      const syncSubs = () => {
+        const saved = new Set(
+          appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries.keys(),
+        );
+        for (const [envId, dispose] of shellSubs) {
+          if (!saved.has(envId)) {
+            dispose();
+            shellSubs.delete(envId);
+          }
+        }
+        for (const envId of saved) {
+          if (shellSubs.has(envId)) continue;
+          shellSubs.set(
+            envId,
+            appAtomRegistry.subscribe(environmentShell.stateValueAtom(envId), (state) => {
+              if (state.status === "live") schedule();
+            }),
+          );
+        }
+      };
+      const stopCatalog = appAtomRegistry.subscribe(environmentCatalog.catalogValueAtom, syncSubs, {
+        immediate: true,
+      });
+      return () => {
+        stopCatalog();
+        for (const dispose of shellSubs.values()) dispose();
+        shellSubs.clear();
+        if (timer !== null) clearTimeout(timer);
+      };
+    },
+  }),
   installAgentAwareness(),
   installAppUpdateChecks(),
   installStoreUpdateChecks(),

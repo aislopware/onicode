@@ -3,11 +3,16 @@ import * as Notifications from "expo-notifications";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { consumeAndroidLaunchIntent } from "../../native/androidLaunchIntent";
-import { installAgentNotificationNavigation } from "./notificationNavigation";
+import { clearAndroidThreadNotification, getAndroidActiveAlertPaths } from "./androidNotifications";
+import {
+  dismissStalePresentedNotifications,
+  installAgentNotificationNavigation,
+} from "./notificationNavigation";
 import { consumeLastAgentNotificationResponse } from "./notificationResponseConsumer";
 
 import {
   extractAgentNotificationDeepLink,
+  isThreadNotificationStale,
   notificationIdsForThread,
   routeAgentNotificationResponseOnce,
   threadDeepLinkOnScreen,
@@ -35,7 +40,11 @@ vi.mock("../../lib/rootNavigation", () => ({
 vi.mock("../../native/androidLaunchIntent", () => ({
   consumeAndroidLaunchIntent: vi.fn(),
 }));
-vi.mock("./androidNotifications", () => ({ setAndroidThreadOnScreen: vi.fn() }));
+vi.mock("./androidNotifications", () => ({
+  setAndroidThreadOnScreen: vi.fn(),
+  clearAndroidThreadNotification: vi.fn(),
+  getAndroidActiveAlertPaths: vi.fn(() => []),
+}));
 
 function responseWithData(data: Record<string, unknown>, identifier = "notification-1") {
   return {
@@ -127,6 +136,62 @@ describe("notificationIdsForThread", () => {
       ]);
     }
     expect(threadDeepLinkOnScreen("/settings/notifications")).toBeNull();
+  });
+});
+
+describe("isThreadNotificationStale", () => {
+  const baseShell = {
+    status: "completed" as const,
+    archivedAt: null,
+    deletedAt: null,
+    settledOverride: null,
+    pendingRuntimeRequest: null,
+    lastVisitedAt: null,
+    latestRunCompletedAt: "2026-11-12T12:00:00.000Z",
+  };
+
+  it("marks visited, archived, deleted, settled, and stopped threads stale while keeping unread or pending ones", () => {
+    // Unread finished thread stays.
+    expect(isThreadNotificationStale(baseShell)).toBe(false);
+    // Visited on another client after completion -> stale.
+    expect(
+      isThreadNotificationStale({ ...baseShell, lastVisitedAt: "2026-11-12T12:00:01.000Z" }),
+    ).toBe(true);
+    // Visited before completion -> still unread -> stays.
+    expect(
+      isThreadNotificationStale({ ...baseShell, lastVisitedAt: "2026-11-12T11:59:59.000Z" }),
+    ).toBe(false);
+    // Archived, deleted, settled, or stopped -> stale.
+    expect(
+      isThreadNotificationStale({ ...baseShell, archivedAt: "2026-11-12T12:01:00.000Z" }),
+    ).toBe(true);
+    expect(isThreadNotificationStale({ ...baseShell, deletedAt: "2026-11-12T12:01:00.000Z" })).toBe(
+      true,
+    );
+    expect(isThreadNotificationStale({ ...baseShell, settledOverride: "settled" })).toBe(true);
+    expect(isThreadNotificationStale({ ...baseShell, status: "interrupted" })).toBe(true);
+    // Active pending approval/input or rolled-up subagent request keeps the alert even if settled or visited earlier.
+    expect(
+      isThreadNotificationStale({
+        ...baseShell,
+        status: "running",
+        pendingRuntimeRequest: { kind: "command" },
+      }),
+    ).toBe(false);
+    expect(
+      isThreadNotificationStale({
+        ...baseShell,
+        settledOverride: "settled",
+        pendingSubagentRequest: { kind: "approval" },
+      }),
+    ).toBe(false);
+    expect(
+      isThreadNotificationStale({
+        ...baseShell,
+        archivedAt: "2026-11-12T12:01:00.000Z",
+        pendingSubagentRequest: { kind: "approval" },
+      }),
+    ).toBe(true);
   });
 });
 
@@ -258,5 +323,15 @@ describe("installAgentNotificationNavigation", () => {
     expect(readyQueue).toHaveLength(0);
     flushReady();
     expect(consumeLaunchIntent).not.toHaveBeenCalled();
+  });
+
+  it("dismisses stale Android alert notifications resolved on another client", async () => {
+    const getPaths = vi.mocked(getAndroidActiveAlertPaths);
+    const clearThread = vi.mocked(clearAndroidThreadNotification);
+    getPaths.mockReturnValue(["/threads/env-1/read-thread", "/threads/env-1/unread-thread"]);
+    clearThread.mockReset();
+
+    await dismissStalePresentedNotifications(({ threadId }) => threadId === "read-thread");
+    expect(clearThread).toHaveBeenCalledExactlyOnceWith("/threads/env-1/read-thread");
   });
 });

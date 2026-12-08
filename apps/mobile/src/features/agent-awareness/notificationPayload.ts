@@ -142,3 +142,69 @@ export function routeAgentNotificationResponseOnce(input: {
     input.handledResponseIds.add(responseId);
   }
 }
+
+/** Parses `/threads/<environmentId>/<threadId>` into its decoded ids, or null otherwise. */
+export function parseThreadDeepLink(
+  deepLink: string,
+): { readonly environmentId: string; readonly threadId: string } | null {
+  const normalized = normalizeThreadDeepLink(deepLink);
+  if (normalized === null) return null;
+  const parts = normalized.split("/");
+  try {
+    return {
+      environmentId: decodeURIComponent(parts[2] ?? ""),
+      threadId: decodeURIComponent(parts[3] ?? ""),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function toEpochMs(value: unknown): number | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value === "string") {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  if (typeof value === "object" && "epochMillis" in value) {
+    const ms = (value as { readonly epochMillis?: unknown }).epochMillis;
+    return typeof ms === "number" && Number.isFinite(ms) ? ms : null;
+  }
+  return null;
+}
+
+/**
+ * True when a thread's current shell proves any previously delivered OS alert for it is stale
+ * (read/visited on another client, archived, deleted, settled, or stopped with no pending request).
+ */
+export function isThreadNotificationStale(shell: {
+  readonly status: string;
+  readonly archivedAt: unknown;
+  readonly deletedAt?: unknown;
+  readonly settledOverride: string | null;
+  readonly pendingRuntimeRequest: { readonly kind: string } | null;
+  readonly pendingSubagentRequest?: unknown;
+  readonly lastVisitedAt?: unknown;
+  readonly latestRunCompletedAt?: unknown;
+}): boolean {
+  if (shell.archivedAt != null || shell.deletedAt != null) return true;
+  if (
+    shell.pendingSubagentRequest != null ||
+    (shell.pendingRuntimeRequest !== null && shell.pendingRuntimeRequest.kind !== "auth_refresh")
+  ) {
+    return false;
+  }
+  if (shell.settledOverride === "settled") return true;
+  if (shell.status === "completed" || shell.status === "failed") {
+    const visitedMs = toEpochMs(shell.lastVisitedAt);
+    const completedMs = toEpochMs(shell.latestRunCompletedAt);
+    return visitedMs !== null && completedMs !== null && visitedMs >= completedMs;
+  }
+  return (
+    shell.status === "idle" ||
+    shell.status === "interrupted" ||
+    shell.status === "cancelled" ||
+    shell.status === "rolled_back"
+  );
+}
