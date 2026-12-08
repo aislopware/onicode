@@ -7456,3 +7456,4 @@ f0a9d81650	take	replaced new JSZip() with Onicode TestArchive in FilePreviewPane
 bf9aae1f1f	skip	apps/mobile-nitro/ only (removed in Onicode)
 5a84047e61	take	fix(forgejo): accept pasted fj pr checkout commands when linking pull requests (#50518)
 6b51262207	take	fix(shared): long command output with a failure at the end shows as failed (#50533)
+7d4e6ce798	take	fix(web): Space scrolls SQLite, archive, notebook, sheet and PDF previews (#50526)
