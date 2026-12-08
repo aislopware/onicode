@@ -7235,3 +7235,4 @@ c8a037d465	take	fix(server): a refused retry of a thread move fails it instead o
 bc3d093280	take	perf(desktop,server,web): cut launch overhead, idle wakes, and layout shifts (kept Onicode's event-driven watchDirectoryPath: zero polling/idle wakes vs upstream 1s lstat probe; omitted publicConfigDefine; applied resolveCommonDir to createWorktree leaving checkWorktreeSource intact; kept useSidebarDrafts & text-muted-foreground in Sidebar)
 92b5cd9e24	take	fix(server): stop Git status from waking its own index watcher (kept adjacent Onicode tests)
 4d32577cae	skip	mobile-nitro only (apps/mobile-nitro/src/state/usage.ts absent; classic apps/mobile/src/state/usage.ts already passes mFallback and translates via useMessages)
+c55652074d	take	fix(web): delegated thread's From badge shows the source environment's current name (kept threadTitleText in ChatView)
