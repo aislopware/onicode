@@ -20,6 +20,7 @@ import { BugReportDialogHost } from "../components/BugReportDialog";
 import { CommandPalette } from "../components/CommandPalette";
 import { CustomSnoozeDialogHost, UseInAnotherAppDialogHost } from "../components/LazyRootDialogs";
 import { InstructionsDialogHost } from "../components/InstructionsDialog";
+import { ThreadGroupDialogHost } from "../components/ThreadGroupDialog";
 import { ThreadWorkspaceDialogHost } from "../components/chat/ThreadWorkspaceDialog";
 import { ThreadHandoffDialogHost } from "../components/chat/ThreadHandoffDialog";
 import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
@@ -177,6 +178,7 @@ function RootRouteBranch() {
       <BugReportDialogHost />
       <CustomSnoozeDialogHost />
       <InstructionsDialogHost />
+      <ThreadGroupDialogHost />
       <ThreadHandoffDialogHost />
       <ThreadWorkspaceDialogHost />
       <ProjectCloneToastCoordinator />
