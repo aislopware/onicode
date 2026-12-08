@@ -7,9 +7,11 @@ export const apiCorsAllowedHeaders = [
   "traceparent",
   "content-type",
   "range",
+  "if-none-match",
+  "if-modified-since",
   ORCHESTRATION_PROTOCOL_HEADER,
 ] as const;
-export const apiCorsExposedHeaders = ["accept-ranges", "content-range"] as const;
+export const apiCorsExposedHeaders = ["accept-ranges", "content-range", "etag"] as const;
 
 /** MCP refuses every browser Origin with 403, so the CORS layer must not answer for it. */
 export const MCP_HTTP_PATH = "/mcp";
