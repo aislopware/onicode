@@ -7226,3 +7226,4 @@ a679d0135a	take	Kept exported formatCompactDiffCount with default formatter for 
 3d47069516	take	fix: replace the Aurora example name with Rosewood (adapted: omitted removed Relay/Cloud showcase rows in showcaseEnvironmentRows.ts)
 b2bf169f98	take	fix(server): workflows collect a linked turn after fifty newer turns (adapted: kept runId local var and Onicode backward-pagination tests alongside newer=50 test)
 a471ac123a	take	fix(server): Edit from here retires the discarded turn's tasks and plan (kept adjacent ref-cleanup rollback test)
+93fe0b6f6c	take	fix(web): Cmd/Ctrl+Shift+Enter and Cmd/Ctrl+Alt+Enter no longer submit diff and review comments (#49976)
