@@ -7765,3 +7765,4 @@ cd81f5c376	take	fix(web): a quick second arrow-key viewport resize is no longer 
 2e96416922	take	take-adapted: port classic RN apps/mobile/src/lib/markdownDetails.{ts,test.ts} and omit removed apps/mobile-nitro/ markdownDocument.{ts,test.ts} (classic RN markdownHtml.ts already handles quoted > in <img>)
 273b7c56d3	take	fix(web): the Diff panel leaves out turns a revert discarded (#51090)
 75f3c724fe	take	fix(web): a rejected browser upload keeps the file picker open (#51341)
+21e3e54f03	take	fix(web): locked browser viewport keeps its original aspect ratio (#51343)
