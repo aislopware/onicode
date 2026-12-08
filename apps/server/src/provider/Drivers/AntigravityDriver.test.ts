@@ -29,6 +29,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
@@ -36,6 +37,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
+import { vi } from "vite-plus/test";
 
 import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
 import * as ServerConfig from "../../config.ts";
@@ -66,6 +68,25 @@ import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 
 const hostPlatform = HostProcess.Platform.defaultValue();
 const windowsHost = hostPlatform === "win32";
+// An adjust waits for the work its timers wake, so an event sent from a timer reaches the
+// debounce within the same adjust, however many fibers the watch pipeline hands it through.
+const fromTimer = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(Effect.delay("1 millis"), Effect.forkChild);
+// Parent folders registered here are watched silently; a test reports their changes itself.
+const parentWatches = vi.hoisted(
+  () => new Map<string, ((event: string, filename: string | null) => void) | undefined>(),
+);
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  const watch = (...args: Parameters<typeof actual.watch>) => {
+    const [target, listener] = args;
+    if (typeof target !== "string" || !parentWatches.has(target)) return actual.watch(...args);
+    parentWatches.set(target, listener as (event: string, filename: string | null) => void);
+    return { on: () => undefined, close: () => undefined };
+  };
+  return { ...actual, watch };
+});
 const decodeRequest = Schema.decodeEffect(
   Schema.fromJsonString(
     Schema.Struct({
@@ -1378,6 +1399,12 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       const tokenPath = path.join(acpDirectory, "antigravity-oauth-token");
       yield* fs.makeDirectory(acpDirectory, { recursive: true });
       yield* fs.writeFileString(tokenPath, "{}");
+      parentWatches.set(directories.profile, undefined);
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          parentWatches.delete(directories.profile);
+        }),
+      );
 
       const watchedPath = yield* Deferred.make<string>();
       const watchEvents = yield* Queue.unbounded<FileSystem.WatchEvent>();
@@ -1439,12 +1466,14 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       expect(yield* Deferred.await(watchedPath)).toBe(acpDirectory);
       yield* Deferred.await(initialProbe);
 
-      yield* Queue.offer(watchEvents, { _tag: "Update", path: "settings.json" });
-      yield* TestClock.adjust("250 millis");
+      yield* fromTimer(Queue.offer(watchEvents, { _tag: "Update", path: "settings.json" }));
+      yield* TestClock.adjust("251 millis");
       expect(probeTimes.some((time) => time >= 250)).toBe(false);
 
-      yield* Queue.offer(watchEvents, { _tag: "Update", path: "antigravity-oauth-token" });
-      yield* TestClock.adjust("250 millis");
+      yield* fromTimer(
+        Queue.offer(watchEvents, { _tag: "Update", path: "antigravity-oauth-token" }),
+      );
+      yield* TestClock.adjust("251 millis");
       yield* Deferred.await(tokenUpdateProbe);
 
       // Another probe can land at the same tick, so wait for the sign-out itself.
@@ -1454,17 +1483,289 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         Effect.forkScoped,
       );
       yield* fs.remove(tokenPath);
-      yield* Queue.offer(watchEvents, { _tag: "Remove", path: "antigravity-oauth-token" });
-      yield* TestClock.adjust("250 millis");
+      yield* fromTimer(
+        Queue.offer(watchEvents, { _tag: "Remove", path: "antigravity-oauth-token" }),
+      );
+      yield* TestClock.adjust("251 millis");
       expect(Option.isSome(yield* Fiber.join(signedOut))).toBe(true);
       expect((yield* instance.snapshot.getSnapshot).auth.status).toBe("unauthenticated");
 
       // A sign-in made outside Onicode is confirmed by starting a session.
       yield* fs.writeFileString(tokenPath, "{}");
-      yield* Queue.offer(watchEvents, { _tag: "Update", path: "antigravity-oauth-token" });
-      yield* TestClock.adjust("250 millis");
+      yield* fromTimer(
+        Queue.offer(watchEvents, { _tag: "Update", path: "antigravity-oauth-token" }),
+      );
+      yield* TestClock.adjust("251 millis");
       yield* Deferred.await(sessionStartAttempt);
     }),
+  );
+
+  it.effect(
+    "probes again once a missing Antigravity profile directory is created and watched",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const config = yield* ServerConfig.ServerConfig;
+        const instanceId = ProviderInstanceId.make("antigravity-missing-profile");
+        const directories = yield* resolveAntigravityInstanceDirectories(
+          config.stateDir,
+          instanceId,
+        );
+        const acpDirectory = path.join(directories.profile, "antigravity-acp");
+        const tokenPath = path.join(acpDirectory, "antigravity-oauth-token");
+        parentWatches.set(directories.profile, undefined);
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            parentWatches.delete(directories.profile);
+          }),
+        );
+
+        const startTime = yield* Clock.currentTimeMillis;
+        const directoryChecks = yield* Queue.unbounded<boolean>();
+        const watchedPath = yield* Deferred.make<string>();
+        const watchRegistered = yield* Deferred.make<void>();
+        let registered = false;
+        const initialProbe = yield* Deferred.make<void>();
+        const postReadyProbes = yield* Queue.unbounded<boolean>();
+
+        yield* AntigravityDriver.create({
+          instanceId,
+          displayName: "Antigravity missing profile",
+          enabled: true,
+          config: AntigravityDriver.defaultConfig(),
+          environment: [],
+        }).pipe(
+          Effect.provide(
+            Layer.mock(AntigravityInstallation.AntigravityInstallation)({
+              managedDirectory: config.stateDir,
+              state: Effect.succeed(noManagedRuntime),
+              changes: Stream.never,
+              checkForUpdate: Effect.void,
+              invalidateUpdateCheck: Effect.void,
+              compatibility: (version) =>
+                Effect.succeed(
+                  resolveProviderCompatibility(
+                    ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
+                    ProviderDriverKind.make("antigravity"),
+                    version,
+                  ),
+                ),
+              resolve: () =>
+                Effect.gen(function* () {
+                  const now = yield* Clock.currentTimeMillis;
+                  yield* Deferred.succeed(initialProbe, undefined);
+                  if (now > startTime) yield* Queue.offer(postReadyProbes, registered);
+                  return {
+                    executablePath: "/fake/agy",
+                    source: "managed",
+                    version: "1.5.25",
+                    managedVersionDirectory: null,
+                  } satisfies AntigravityInstallation.AntigravityExecutable;
+                }),
+              acquire: () => Effect.die("no agent in this test"),
+            }),
+          ),
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            exists: (target) =>
+              target === acpDirectory
+                ? fs
+                    .exists(target)
+                    .pipe(Effect.tap((exists) => Queue.offer(directoryChecks, exists)))
+                : fs.exists(target),
+            watch: (target, options) =>
+              Stream.unwrap(
+                fs.exists(target).pipe(
+                  Effect.flatMap((exists) =>
+                    exists
+                      ? Deferred.await(watchRegistered).pipe(
+                          Effect.andThen(
+                            Effect.sync(() => {
+                              registered = true;
+                              options?.onReady?.();
+                            }),
+                          ),
+                          Effect.forkDetach,
+                          Effect.andThen(Deferred.succeed(watchedPath, target)),
+                          Effect.as(Stream.never),
+                        )
+                      : Effect.succeed(
+                          Stream.fail(
+                            PlatformError.systemError({
+                              _tag: "NotFound",
+                              module: "FileSystem",
+                              method: "watch",
+                              pathOrDescriptor: target,
+                            }),
+                          ),
+                        ),
+                  ),
+                ),
+              ),
+          }),
+        );
+
+        yield* Deferred.await(initialProbe);
+        expect(yield* Queue.take(directoryChecks)).toBe(false);
+
+        // External CLI login creates both the profile directory and token before the watch is ready.
+        yield* fs.makeDirectory(acpDirectory, { recursive: true });
+        yield* fs.writeFileString(tokenPath, "{}");
+        yield* TestClock.adjust("1 second");
+        expect(yield* Queue.take(directoryChecks)).toBe(true);
+        expect(yield* Deferred.await(watchedPath)).toBe(acpDirectory);
+        yield* TestClock.adjust("250 millis");
+        expect(yield* Queue.size(postReadyProbes)).toBe(0);
+
+        yield* fromTimer(Deferred.succeed(watchRegistered, undefined));
+        yield* TestClock.adjust("251 millis");
+        expect(yield* Queue.take(postReadyProbes)).toBe(true);
+        expect(parentWatches.get(directories.profile)).toBeDefined();
+      }),
+  );
+
+  it.effect(
+    "rechecks and rewatches when the Antigravity profile directory is replaced or removed",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const config = yield* ServerConfig.ServerConfig;
+        const instanceId = ProviderInstanceId.make("antigravity-profile-swap");
+        const directories = yield* resolveAntigravityInstanceDirectories(
+          config.stateDir,
+          instanceId,
+        );
+        const acpDirectory = path.join(directories.profile, "antigravity-acp");
+        const tokenPath = path.join(acpDirectory, "antigravity-oauth-token");
+        yield* fs.makeDirectory(acpDirectory, { recursive: true });
+        yield* fs.writeFileString(tokenPath, "{}");
+        parentWatches.set(directories.profile, undefined);
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            parentWatches.delete(directories.profile);
+          }),
+        );
+
+        const startTime = yield* Clock.currentTimeMillis;
+        let directoryPresent = true;
+        const watches = yield* Queue.unbounded<{
+          readonly events: Queue.Queue<FileSystem.WatchEvent>;
+          readonly ready: Deferred.Deferred<void>;
+        }>();
+        const initialProbe = yield* Deferred.make<void>();
+        const probes = yield* Queue.unbounded<number>();
+        const sessionStartAttempt = yield* Deferred.make<void>();
+
+        const instance = yield* AntigravityDriver.create({
+          instanceId,
+          displayName: "Antigravity profile swap",
+          enabled: true,
+          config: AntigravityDriver.defaultConfig(),
+          environment: [],
+        }).pipe(
+          Effect.provide(
+            Layer.mock(AntigravityInstallation.AntigravityInstallation)({
+              managedDirectory: config.stateDir,
+              state: Effect.succeed(noManagedRuntime),
+              changes: Stream.never,
+              checkForUpdate: Effect.void,
+              invalidateUpdateCheck: Effect.void,
+              compatibility: (version) =>
+                Effect.succeed(
+                  resolveProviderCompatibility(
+                    ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
+                    ProviderDriverKind.make("antigravity"),
+                    version,
+                  ),
+                ),
+              resolve: () =>
+                Effect.gen(function* () {
+                  const now = yield* Clock.currentTimeMillis;
+                  yield* Deferred.succeed(initialProbe, undefined);
+                  if (now > startTime) yield* Queue.offer(probes, now - startTime);
+                  return {
+                    executablePath: "/fake/agy",
+                    source: "managed",
+                    version: "1.5.25",
+                    managedVersionDirectory: null,
+                  } satisfies AntigravityInstallation.AntigravityExecutable;
+                }),
+              acquire: () =>
+                Deferred.succeed(sessionStartAttempt, undefined).pipe(
+                  Effect.andThen(Effect.die("no agent in this test")),
+                ),
+            }),
+          ),
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            watch: (target, options) =>
+              Stream.unwrap(
+                Effect.gen(function* () {
+                  if (!directoryPresent) {
+                    return Stream.fail(
+                      PlatformError.systemError({
+                        _tag: "NotFound",
+                        module: "FileSystem",
+                        method: "watch",
+                        pathOrDescriptor: target,
+                      }),
+                    );
+                  }
+                  const events = yield* Queue.unbounded<FileSystem.WatchEvent>();
+                  const ready = yield* Deferred.make<void>();
+                  yield* Queue.offer(watches, { events, ready });
+                  yield* Deferred.await(ready).pipe(
+                    Effect.andThen(Effect.sync(() => options?.onReady?.())),
+                    Effect.forkDetach,
+                  );
+                  return Stream.fromQueue(events);
+                }),
+              ),
+          }),
+        );
+
+        const original = yield* Queue.take(watches);
+        yield* Deferred.succeed(original.ready, undefined);
+        yield* Deferred.await(initialProbe);
+
+        // Replacing the directory strands the original watch; parent rename re-establishes it.
+        parentWatches.get(directories.profile)?.("rename", "antigravity-acp");
+        const replacement = yield* Queue.take(watches);
+        yield* fromTimer(Deferred.succeed(replacement.ready, undefined));
+        yield* TestClock.adjust("251 millis");
+        expect(yield* Queue.take(probes)).toBeGreaterThanOrEqual(251);
+
+        yield* fromTimer(
+          Queue.offer(replacement.events, { _tag: "Update", path: "antigravity-oauth-token" }),
+        );
+        yield* TestClock.adjust("251 millis");
+        expect(yield* Queue.take(probes)).toBeGreaterThanOrEqual(502);
+
+        // Removing the directory signs out immediately, then recreating it triggers sign-in check.
+        const signedOut = yield* instance.snapshot.streamChanges.pipe(
+          Stream.filter((provider) => provider.auth.status === "unauthenticated"),
+          Stream.runHead,
+          Effect.forkScoped,
+        );
+        directoryPresent = false;
+        yield* fs.remove(acpDirectory, { recursive: true });
+        yield* fromTimer(
+          Effect.sync(() => parentWatches.get(directories.profile)?.("rename", "antigravity-acp")),
+        );
+        yield* TestClock.adjust("251 millis");
+        expect(Option.isSome(yield* Fiber.join(signedOut))).toBe(true);
+
+        directoryPresent = true;
+        yield* fs.makeDirectory(acpDirectory, { recursive: true });
+        yield* fs.writeFileString(tokenPath, "{}");
+        yield* TestClock.adjust("1 second");
+        const recreated = yield* Queue.take(watches);
+        yield* fromTimer(Deferred.succeed(recreated.ready, undefined));
+        yield* TestClock.adjust("251 millis");
+        yield* Deferred.await(sessionStartAttempt);
+      }),
   );
 
   it.effect.skipIf(windowsHost)(
