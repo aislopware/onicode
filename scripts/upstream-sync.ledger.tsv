@@ -7023,3 +7023,4 @@ c8586cabf8	take	fix(server): preview file chooser no longer drops JSON file uplo
 c344f335ab	take	Preserved sessions.retireThread forceStopThread with narrowed reads and loaded item.nodeId alongside subagentId for settleBackgroundWork
 7dc50dc099	take	perf(server): limit reads when stopping delegated tasks (#49375)
 1e9f1d69aa	skip	apps/mobile-nitro removed on Onicode
+d24add9428	take	Preserved Onicode heredoc/constructEnd/stripTabs parser while adding per-body opener segment ownership in shellSegments

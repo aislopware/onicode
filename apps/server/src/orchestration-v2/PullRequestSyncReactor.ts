@@ -139,24 +139,28 @@ function heredocOpener(script: string, at: number) {
     : { length: end - at, heredoc: { tag, stripTabs: operator[1] === "-" } };
 }
 
+/** Where a single heredoc body starting after the newline at `at` ends, or at EOF. */
+function heredocBodyEnd(script: string, at: number, { tag, stripTabs }: Heredoc): number {
+  let lineStart = at;
+  for (;;) {
+    const lineEnd = script.indexOf("\n", lineStart + 1);
+    const end = lineEnd === -1 ? script.length : lineEnd;
+    const line = script.slice(lineStart + 1, end);
+    if ((stripTabs ? line.replace(/^\t+/u, "") : line) === tag) return end;
+    if (lineEnd === -1) return script.length;
+    lineStart = lineEnd;
+  }
+}
+
 /**
  * Where the bodies of heredocs opened on a line end, read from the newline at `at` that ends it:
  * after the last terminator line, or at the end of the script.
  */
 function heredocBodiesEnd(script: string, at: number, heredocs: ReadonlyArray<Heredoc>): number {
   let lineStart = at;
-  for (const { tag, stripTabs } of heredocs) {
-    for (;;) {
-      const lineEnd = script.indexOf("\n", lineStart + 1);
-      const end = lineEnd === -1 ? script.length : lineEnd;
-      const line = script.slice(lineStart + 1, end);
-      if ((stripTabs ? line.replace(/^\t+/u, "") : line) === tag) {
-        lineStart = end;
-        break;
-      }
-      if (lineEnd === -1) return script.length;
-      lineStart = lineEnd;
-    }
+  for (const heredoc of heredocs) {
+    if (lineStart >= script.length) return script.length;
+    lineStart = heredocBodyEnd(script, lineStart, heredoc);
   }
   return lineStart;
 }
@@ -302,6 +306,7 @@ type CarriedText = {
   readonly end: number;
   // A heredoc body starts at the newline that ends its opener's line, keeping them one command.
   readonly kind: "escape" | "text" | "heredoc" | "body";
+  readonly opener?: number;
 };
 
 /**
@@ -312,7 +317,7 @@ type CarriedText = {
 function carriedText(script: string): ReadonlyArray<CarriedText> {
   const pieces: Array<CarriedText> = [];
   // Heredocs opened on the current line, whose bodies start after it.
-  const heredocs: Array<Heredoc> = [];
+  const heredocs: Array<{ readonly opener: number; readonly heredoc: Heredoc }> = [];
   const ends = new Map<number, number>();
   let wordStart = true;
   let index = 0;
@@ -333,7 +338,13 @@ function carriedText(script: string): ReadonlyArray<CarriedText> {
       const lineEnd = script.indexOf("\n", index);
       carry(lineEnd === -1 ? script.length : lineEnd, "text");
     } else if (char === "\n" && heredocs.length > 0) {
-      carry(heredocBodiesEnd(script, index, heredocs.splice(0)), "body");
+      for (const { opener, heredoc } of heredocs.splice(0)) {
+        if (index >= script.length) break;
+        const end = heredocBodyEnd(script, index, heredoc);
+        pieces.push({ start: index, end, kind: "body", opener });
+        index = end;
+      }
+      wordStart = false;
     } else {
       const arithmetic = script.startsWith("((", index)
         ? constructEnd(script, index, ends)
@@ -343,7 +354,7 @@ function carriedText(script: string): ReadonlyArray<CarriedText> {
         index = arithmetic;
         wordStart = false;
       } else if (opener !== undefined) {
-        heredocs.push(opener.heredoc);
+        heredocs.push({ opener: index, heredoc: opener.heredoc });
         carry(index + opener.length, "heredoc");
       } else {
         wordStart = /[\s;&|(]/u.test(char);
@@ -355,10 +366,14 @@ function carriedText(script: string): ReadonlyArray<CarriedText> {
 }
 
 /** The script with each piece of text it carries replaced. */
-function replaceCarriedText(script: string, replace: (piece: CarriedText) => string): string {
+function replaceCarriedText(
+  script: string,
+  replace: (piece: CarriedText) => string,
+  pieces = carriedText(script),
+): string {
   let result = "";
   let index = 0;
-  for (const piece of carriedText(script)) {
+  for (const piece of pieces) {
     result += script.slice(index, piece.start) + replace(piece);
     index = piece.end;
   }
@@ -377,16 +392,36 @@ const shellCode = (script: string) =>
           : "''",
   );
 
-/** A script split at the command separators in its code, leaving carried text intact. */
+/**
+ * A script split at the command separators in its code, leaving carried text intact and keeping
+ * each heredoc body with the segment that opened it.
+ */
 function shellSegments(script: string): ReadonlyArray<string> {
-  const masked = replaceCarriedText(script, ({ start, end }) => "_".repeat(end - start));
+  const pieces = carriedText(script);
+  const masked = replaceCarriedText(script, ({ start, end }) => "_".repeat(end - start), pieces);
+  const heredocs = pieces.filter((piece) => piece.kind === "body");
+  let body = 0;
+  let owner = 0;
+  const slice = (from: number, to: number) => {
+    let text = "";
+    let pos = from;
+    for (let h = heredocs[body]; h !== undefined && h.start < to; h = heredocs[++body]) {
+      text += script.slice(pos, h.start);
+      pos = h.end;
+    }
+    text += script.slice(pos, to);
+    for (let h = heredocs[owner]; h?.opener !== undefined && h.opener < to; h = heredocs[++owner]) {
+      text += script.slice(h.start, h.end);
+    }
+    return text;
+  };
   const segments: Array<string> = [];
   let start = 0;
   for (const separator of masked.matchAll(COMMAND_SEPARATORS)) {
-    segments.push(script.slice(start, separator.index));
+    segments.push(slice(start, separator.index));
     start = separator.index + separator[0].length;
   }
-  segments.push(script.slice(start));
+  segments.push(slice(start, script.length));
   return segments;
 }
 
