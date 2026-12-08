@@ -274,6 +274,10 @@ fail, and nothing is held for later.
 A [managed policy](./managed-policy.md#clients) whose `clients` leaves out `remote` keeps public
 access off. A policy with `webhookTasks: false` also blocks **Public webhooks**.
 
+### Machines that are often offline
+
+Onicode learns which machines stay online. A machine that is online less than 22 hours on most days, such as a laptop, counts as often offline after two days of use. While another machine is connected or connecting, mobile loads without waiting for it and does not report it as failing to connect. Load balancing picks it only when no other machine can take the thread, also while it is online. There is no setting.
+
 ## Desktop-managed SSH
 
 In the desktop app, open **Settings → Environments → Add environment**, choose

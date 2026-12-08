@@ -7144,3 +7144,4 @@ c6837d14f6	take	Applied cleanly with ONICODE_OPENCODE_PROBE_TIMEOUT_MS rebrand; 
 3416f10248	take	Applied cleanly with oni-doctor-space- prefix; doctor and DatabaseMaintenance tests passed
 1d26e2e6fc	skip	flaky test already omitted when porting #1410 in Wave 38 commit 833e3ad73a8
 f512f35ddf	take	Omitted 3 absent thread-transfer-report files, adapted ci.yml for GITHUB_STEP_SUMMARY only, removed absent RelayClient/GuestShareService/AnalyticsService/FeedbackStore/NpmRelease and added Onicode #968 Ws.layer mocks + editorsUpdated opt-in handling; all 4 wire benchmark suites (9/9) passed with zero ceiling bumps
+56ac8dcc4a	take	Relocated alwaysOn.{ts,test.ts} to apps/server/src/environment, wired scoped 5-min saveUptime loop in server.ts, relocated leftOutEnvironmentIds to apps/mobile/src/state/workspaceModel.ts + workspace-connection-atoms.ts, kept ServerEnvironment and presentation Relay-free; 5-pkg typecheck + 29/29 tests passed

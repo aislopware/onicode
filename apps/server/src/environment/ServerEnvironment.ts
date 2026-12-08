@@ -7,14 +7,18 @@ import {
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import packageJson from "../../package.json" with { type: "json" };
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { resolveServerInstallation } from "../cli/invocation.ts";
+import { readAlwaysOn } from "./alwaysOn.ts";
 import { resolveServerSelfUpdateCapability } from "../service/selfUpdate.ts";
 import { resolveServiceLauncherMode } from "../service/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
@@ -184,6 +188,7 @@ const makeIdentity = Effect.gen(function* () {
 export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const serverConfig = yield* ServerConfig.ServerConfig;
+  const secrets = yield* ServerSecretStore.ServerSecretStore;
   const identity = yield* ServerEnvironmentIdentity;
   const hostPlatform = yield* HostProcess.Platform;
   const hostArchitecture = yield* HostProcess.Architecture;
@@ -322,9 +327,45 @@ export const make = Effect.gen(function* () {
     },
   };
 
+  // Uptime changes at runtime, so it is read per request. The descriptor is the clients' liveness
+  // probe: when file I/O stalls, answer with the last value read and keep one shared read in flight
+  // instead of hanging.
+  const scope = yield* Effect.scope;
+  let lastAlwaysOn: boolean | undefined = undefined;
+  let pendingRead: Deferred.Deferred<boolean | undefined> | undefined;
+  const startRead = Effect.suspend(() => {
+    if (pendingRead !== undefined) return Effect.succeed(pendingRead);
+    const read = Deferred.makeUnsafe<boolean | undefined>();
+    pendingRead = read;
+    return readAlwaysOn(secrets).pipe(
+      Effect.tap((alwaysOn) =>
+        Effect.sync(() => {
+          lastAlwaysOn = alwaysOn;
+        }),
+      ),
+      Effect.ensuring(
+        Effect.sync(() => {
+          pendingRead = undefined;
+        }),
+      ),
+      Deferred.into(read),
+      Effect.forkIn(scope),
+      Effect.as(read),
+    );
+  }).pipe(Effect.uninterruptible);
+  const alwaysOn = startRead.pipe(
+    Effect.flatMap((read) => Deferred.await(read).pipe(Effect.timeoutOption("1 second"))),
+    Effect.map(Option.getOrElse(() => lastAlwaysOn)),
+  );
+
   return ServerEnvironment.of({
     getEnvironmentId: Effect.succeed(environmentId),
-    getDescriptor: Effect.succeed(descriptor),
+    getDescriptor: alwaysOn.pipe(
+      Effect.map((value) => ({
+        ...descriptor,
+        ...(value === undefined ? {} : { alwaysOn: value }),
+      })),
+    ),
   });
 });
 

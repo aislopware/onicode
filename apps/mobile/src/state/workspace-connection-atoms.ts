@@ -4,7 +4,7 @@ import type { EnvironmentId } from "@onicode/contracts";
 import { createEnvironmentSummaryAtoms } from "@onicode/client-runtime/state/presentation";
 import { Atom } from "effect/reactivity";
 
-import { projectWorkspaceConnectionState } from "./workspaceModel";
+import { leftOutEnvironmentIds, projectWorkspaceConnectionState } from "./workspaceModel";
 
 export function createWorkspaceConnectionAtoms(input: {
   readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
@@ -22,5 +22,8 @@ export function createWorkspaceConnectionAtoms(input: {
       environments: get(environmentsAtom),
     }),
   ).pipe(Atom.withLabel("mobile:workspace-connection-state"));
-  return { environmentsAtom, stateAtom, isReadyAtom };
+  const leftOutEnvironmentIdsAtom = Atom.make((get) =>
+    leftOutEnvironmentIds(get(environmentsAtom)),
+  );
+  return { environmentsAtom, stateAtom, isReadyAtom, leftOutEnvironmentIdsAtom };
 }
