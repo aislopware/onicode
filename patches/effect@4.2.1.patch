@@ -714,7 +714,7 @@ index 0af0081..877b229 100644
    }
  };
  const isHidden = error => error instanceof Hidden;
-@@ -2852,6 +2859,155 @@ const registerSkillFiles = /*#__PURE__*/Effect.fnUntraced(function* (options) {
+@@ -2832,6 +2839,155 @@ const registerSkillFiles = /*#__PURE__*/Effect.fnUntraced(function* (options) {
   * @since 4.1.1
   */
  export const skill = (skillOrOptions, registration) => Layer.effectDiscard(registerSkillFiles(toSkillOptions(skillOrOptions, registration)));
@@ -2185,7 +2185,7 @@ index 4ceeaae..16e0e2a 100644
    }
  }
  
-@@ -4611,6 +4630,404 @@ export const skill: {
+@@ -4590,6 +4609,404 @@ export const skill: {
  } = (skillOrOptions: Skill.Skill | SkillOptions, registration?: SkillRegistration) =>
    Layer.effectDiscard(registerSkillFiles(toSkillOptions(skillOrOptions, registration)))
  

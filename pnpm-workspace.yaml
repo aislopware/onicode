@@ -32,18 +32,18 @@ allowBuilds:
   workerd: true
 
 catalog:
-  "@effect/atom-react": 4.2.0
-  "@effect/graphql-generator": 4.2.0
-  "@effect/openapi-generator": 4.2.0
-  "@effect/platform-node": 4.2.0
-  "@effect/platform-node-shared": 4.2.0
-  "@effect/vitest": 4.2.0
+  "@effect/atom-react": 4.2.1
+  "@effect/graphql-generator": 4.2.1
+  "@effect/openapi-generator": 4.2.1
+  "@effect/platform-node": 4.2.1
+  "@effect/platform-node-shared": 4.2.1
+  "@effect/vitest": 4.2.1
   "@electron-webauthn/macos": 1.4.0
   "@legendapp/list": 3.9.2
   "@noble/hashes": 2.4.0
-  "@pierre/diffs": 1.7.2
+  "@pierre/diffs": 1.7.3
   "@pierre/highlights": 0.6.0
-  "@pierre/trees": 1.0.0
+  "@pierre/trees": 1.1.1
   # @sentry/electron pins its core; desktop and server Sentry packages must resolve to that one copy.
   # Mobile's @sentry/react-native pins its own.
   "@sentry/core": 11.16.0
@@ -58,7 +58,7 @@ catalog:
   "@types/react": ~19.3.3
   "@types/react-dom": ~19.3.0
   "@types/ws": 8.18.2
-  effect: 4.2.0
+  effect: 4.2.1
   electron-webauthn: 1.4.0
   fast-check: 4.11.0
   jsonc-parser: 3.3.1
@@ -70,7 +70,7 @@ catalog:
   react-dom: 19.3.0
   tailwindcss: 4.3.5
   tldts: 7.6.4
-  undici: 8.14.0
+  undici: 8.14.1
   vite: npm:@voidzero-dev/vite-plus-core@8.4.0
   vite-plus: 1.9.0
   ws: 8.23.1
@@ -109,7 +109,8 @@ overrides:
   expo-widgets: 58.0.31
   "@ff-labs/fff-node": 0.11.0
   "@legendapp/list": 3.9.2
-  "@pierre/diffs": 1.7.2
+  "@pierre/diffs": 1.7.3
+  knip: 6.53.0
   "@react-native-menu/menu": 2.4.0
   "@react-navigation/native-stack": 7.21.1
   node-pty: 1.2.0-beta.19
@@ -235,7 +236,7 @@ patchedDependencies:
   expo-network@58.0.6: patches/expo-network@58.0.6.patch
   # iOS: announces an image read before its files exist, so a send can wait for it.
   expo-paste-input@0.2.2: patches/expo-paste-input@0.2.2.patch
-  "@effect/vitest@4.2.0": patches/@effect__vitest@4.2.0.patch
+  "@effect/vitest@4.2.1": patches/@effect__vitest@4.2.1.patch
   "@expo/metro-config@58.0.25": patches/@expo__metro-config@58.0.25.patch
   expo-sharing@58.0.24: patches/expo-sharing@58.0.24.patch
   expo-widgets@58.0.31: patches/expo-widgets@58.0.31.patch
@@ -246,7 +247,7 @@ patchedDependencies:
   # Exports the dependency-light subpaths mobile and the web diff parser import, re-measures
   # editor carets when the code font changes, stops the find bar reclaiming focus from the file,
   # and keeps drag selections intact across virtualized scroll renders.
-  "@pierre/diffs@1.7.2": patches/@pierre__diffs@1.7.2.patch
+  "@pierre/diffs@1.7.3": patches/@pierre__diffs@1.7.3.patch
   "@react-native-menu/menu@2.4.0": patches/@react-native-menu__menu@2.4.0.patch
   "@react-navigation/native-stack@7.21.1": patches/@react-navigation%2Fnative-stack@7.21.1.patch
   node-pty@1.2.0-beta.19: patches/node-pty@1.2.0-beta.19.patch
@@ -266,9 +267,9 @@ patchedDependencies:
   app-builder-lib@26.18.1: patches/app-builder-lib@26.18.1.patch
   # The spawner takes an injected spawn function (and uses it for taskkill) so Windows launches
   # can run on worker threads: apps/server/src/process/SpawnWorker.ts.
-  "@effect/platform-node-shared@4.2.0": patches/@effect__platform-node-shared@4.2.0.patch
+  "@effect/platform-node-shared@4.2.1": patches/@effect__platform-node-shared@4.2.1.patch
   # The MCP Events extension (SEP-3415) on effect/ai, until Effect ships it.
-  effect@4.2.0: patches/effect@4.2.0.patch
+  effect@4.2.1: patches/effect@4.2.1.patch
   # Electron net requests never emit "socket", so upstream's idle timeout never fires and a
   # stalled update download hangs forever.
   electron-updater@6.8.12: patches/electron-updater@6.8.12.patch
@@ -300,6 +301,9 @@ patchedDependencies:
   # Rewrite vitest imports to vite-plus/test (avoiding a second Vitest copy in node_modules)
   # and fall back cleanly when Vite 8 / Vite+ omits esbuild in workspaceBundles.
   "@tanstack/oracles@0.0.1": patches/@tanstack__oracles@0.0.1.patch
+  # knip --cache reuses a config file's result while the config is unchanged, even after a file it
+  # imports changes, so warm runs report stale setup files. Config files are loaded on every run.
+  knip@6.53.0: patches/knip@6.53.0.patch
 
 # Unmet peers fail resolution, so a pin outside a dependency's peer range is
 # caught when the lockfile changes instead of scrolling past as a warning.
@@ -361,3 +365,35 @@ minimumReleaseAgeExclude:
   - "@sentry/expo-upload-sourcemaps@8.38.0"
   - "@sentry/react-native@8.38.0"
   - react-native-keyboard-controller@1.25.0
+  - "@oxc-parser/binding-android-arm-eabi@0.162.0"
+  - "@oxc-parser/binding-android-arm64@0.162.0"
+  - "@oxc-parser/binding-darwin-arm64@0.162.0"
+  - "@oxc-parser/binding-darwin-x64@0.162.0"
+  - "@oxc-parser/binding-freebsd-x64@0.162.0"
+  - "@oxc-parser/binding-linux-arm-gnueabihf@0.162.0"
+  - "@oxc-parser/binding-linux-arm-musleabihf@0.162.0"
+  - "@oxc-parser/binding-linux-arm64-gnu@0.162.0"
+  - "@oxc-parser/binding-linux-arm64-musl@0.162.0"
+  - "@oxc-parser/binding-linux-ppc64-gnu@0.162.0"
+  - "@oxc-parser/binding-linux-riscv64-gnu@0.162.0"
+  - "@oxc-parser/binding-linux-riscv64-musl@0.162.0"
+  - "@oxc-parser/binding-linux-s390x-gnu@0.162.0"
+  - "@oxc-parser/binding-linux-x64-gnu@0.162.0"
+  - "@oxc-parser/binding-linux-x64-musl@0.162.0"
+  - "@oxc-parser/binding-openharmony-arm64@0.162.0"
+  - "@oxc-parser/binding-win32-arm64-msvc@0.162.0"
+  - "@oxc-parser/binding-win32-ia32-msvc@0.162.0"
+  - "@oxc-parser/binding-win32-x64-msvc@0.162.0"
+  - "@oxc-project/types@0.162.0"
+  - "@pierre/diffs@1.7.3"
+  - "@pierre/highlights@0.7.0"
+  - "@sentry/cli-darwin@3.8.4"
+  - "@sentry/cli-linux-arm64@3.8.4"
+  - "@sentry/cli-linux-arm@3.8.4"
+  - "@sentry/cli-linux-i686@3.8.4"
+  - "@sentry/cli-linux-x64@3.8.4"
+  - "@sentry/cli-win32-arm64@3.8.4"
+  - "@sentry/cli-win32-i686@3.8.4"
+  - "@sentry/cli-win32-x64@3.8.4"
+  - "@sentry/cli@3.8.4"
+  - oxc-parser@0.162.0

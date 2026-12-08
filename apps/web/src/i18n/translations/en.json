@@ -9613,6 +9613,8 @@
   "d87195520fdeccd9": "Delete thread \"this thread\"?",
   "e3b170d0e5324124": "{count, plural, one {# unmodified line} other {# unmodified lines}}",
   "35ee4e650d8b508c": "More unchanged context may be available",
+  "623dbea4852864be": "Loading lines…",
+  "34c593a365896e8b": "Failed to load lines",
   "b9f013faa0494d8b": "Expand all",
   "ce3d7d7edb98c425": "Show full line",
   "f43e9dca039217bf": "No newline at end of file",
