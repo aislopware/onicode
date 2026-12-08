@@ -7584,3 +7584,4 @@ dd4fe805d8	take	fix(mobile): returning to cached threads shows syncing instead o
 27619955e1	take	fix(desktop): in-page URL changes no longer drop an open preview annotation
 5921dbc637	take	fix(server): preview automation selects the named option when choices share a value (kept pageAnswer deadline guard)
 24568b7b83	take	fix(server): omit nested field results inside Word field codes (used ReadonlySet boundaries matching Onicode all())
+d6b0620d0f	take	fix(client-runtime): cmd commands with unquoted relative paths keep the program name (preserved UNC path check)
