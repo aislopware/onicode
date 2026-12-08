@@ -1978,9 +1978,10 @@ function parseCommandProgramName(
     if (lowerTokenProgram === "start-process") {
       const startedProgram = startProcessProgramName(
         windowsArgumentTokens(
-          commandSplit.firstCommand,
+          commandText,
           tokens,
           redirections,
+          tokenEnds,
           index,
           lowerTokenProgram,
         ).tokens,
