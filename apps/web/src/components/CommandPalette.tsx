@@ -704,7 +704,13 @@ function OpenCommandPaletteDialog(props: {
     if (project !== null && (await moveDraftToAddedProject(project, projectOpen.mayNavigate))) {
       return;
     }
-    if (projectOpen.mayNavigate()) await handleNewThread(projectRef);
+    if (projectOpen.mayNavigate()) {
+      const group =
+        addProjectDraftId === null
+          ? undefined
+          : useComposerDraftStore.getState().getDraftSession(addProjectDraftId)?.group;
+      await (group ? handleNewThread(projectRef, { group }) : handleNewThread(projectRef));
+    }
   };
   const openAddedProject = async (
     projectRef: ScopedProjectRef,
