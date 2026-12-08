@@ -1504,7 +1504,26 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
           }
         }
         const turn = active;
-        if (!turn) return;
+        if (!turn) {
+          // No turn records this one; the server resends instructions after `compactedAt`.
+          if (
+            itemEvent?.kind === "compaction" &&
+            itemEvent.status === "completed" &&
+            (!itemEvent.outcome || itemEvent.outcome === "compacted") &&
+            params.subagentOrigin === undefined &&
+            nativeSessionId !== undefined
+          ) {
+            appNotes.forget(nativeSessionId);
+            orchestrationDelivered.delete(nativeSessionId);
+            yield* updateThread({
+              nativeMetadata: {
+                ...thread?.nativeMetadata,
+                compactedAt: DateTime.formatIso(yield* DateTime.now),
+              },
+            });
+          }
+          return;
+        }
         if (typeof params.turnId === "string" && !owns(turn, params.turnId) && !turn.compact)
           return;
         switch (method) {

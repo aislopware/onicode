@@ -121,12 +121,16 @@ export class InstructionsService extends Context.Service<
       { readonly hash: string; readonly runId: RunId } | undefined,
       InstructionsError
     >;
-    /** Notes that the provider accepted a turn that carried `hash`. */
+    /**
+     * Notes that the provider accepted a turn that carried `hash`. `sentAt` is taken before the
+     * prompt goes out: a compaction the provider reports later outdates the record.
+     */
     readonly recordDelivery: (input: {
       readonly threadId: ThreadId;
       readonly runId: RunId;
       readonly providerThread: OrchestrationV2ProviderThread;
       readonly hash: string;
+      readonly sentAt: DateTime.Utc;
     }) => Effect.Effect<void, InstructionsError>;
     /**
      * Resolves a turn's instructions once. `mayDeliver`: any exist, or a conversation of the
@@ -329,6 +333,7 @@ const make = Effect.gen(function* () {
     readonly runId: RunId;
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly hash: string;
+    readonly sentAt: DateTime.Utc;
   }) {
     yield* repository
       .putDelivery({
@@ -337,7 +342,7 @@ const make = Effect.gen(function* () {
         nativeThreadId: input.providerThread.nativeThreadRef?.nativeId ?? null,
         runId: input.runId,
         hash: input.hash,
-        deliveredAt: DateTime.formatIso(yield* DateTime.now),
+        deliveredAt: DateTime.formatIso(input.sentAt),
       })
       .pipe(Effect.mapError(storeFailed));
   });

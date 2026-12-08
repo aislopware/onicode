@@ -1107,6 +1107,7 @@ describe("CursorAdapterV2", () => {
       // Starts at run 5: a conversation from before this build, now resumed.
       let runOrdinal = 4;
       let lastProviderTurn: OrchestrationV2ProviderTurn | undefined;
+      let compactedAt: string | undefined;
       let notices = 0;
       const send = Effect.fnUntraced(function* (
         compact = false,
@@ -1152,6 +1153,11 @@ describe("CursorAdapterV2", () => {
         const providerTurn = events.findLast((event) => event.type === "provider_turn.updated");
         if (providerTurn?.type === "provider_turn.updated")
           lastProviderTurn = providerTurn.providerTurn;
+        const updatedThread = events.findLast((event) => event.type === "provider_thread.updated");
+        compactedAt =
+          updatedThread?.type === "provider_thread.updated"
+            ? updatedThread.providerThread.nativeMetadata?.compactedAt
+            : undefined;
         notices = events.filter(
           (event) => event.type === "turn_item.updated" && event.turnItem.type === "system_notice",
         ).length;
@@ -1221,6 +1227,7 @@ describe("CursorAdapterV2", () => {
         }),
         told(false, false),
       );
+      assert.isUndefined(compactedAt);
       assert.deepEqual(
         yield* send(false, undefined, {
           model: "gemini-4-neon",
@@ -1229,6 +1236,7 @@ describe("CursorAdapterV2", () => {
         told(false, false),
         "a failed auto-compaction keeps delivered instructions",
       );
+      assert.isDefined(compactedAt, "the server resends the user's instructions after it");
       assert.deepEqual(
         yield* send(false, undefined, { model: "gemini-4-neon" }),
         told(true, true),

@@ -1567,6 +1567,22 @@ describe("OpenCodeAdapterV2", () => {
       assert.isUndefined(
         settled?.type === "provider_turn.updated" ? settled.providerTurn.tokenUsage : "missing",
       );
+
+      // With no turn to hold a compaction item, the thread records when it compacted.
+      const idleUpdate = yield* harness.events.pipe(
+        Stream.filter((event) => event.type === "provider_thread.updated"),
+        Stream.runHead,
+        Effect.forkScoped,
+      );
+      yield* Effect.promise(() =>
+        nativeEvents.push({ type: "session.compacted", properties: { sessionID: "root" } }),
+      );
+      const idle = Option.getOrUndefined(yield* Fiber.join(idleUpdate));
+      assert.isDefined(
+        idle?.type === "provider_thread.updated"
+          ? idle.providerThread.nativeMetadata?.compactedAt
+          : undefined,
+      );
     }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
   );
 

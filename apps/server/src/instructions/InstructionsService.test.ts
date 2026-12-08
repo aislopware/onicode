@@ -8,6 +8,7 @@ import {
   RunId,
   ThreadId,
 } from "@onicode/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -212,6 +213,7 @@ layer("InstructionsService", (it) => {
         runId: RunId.make("run:1"),
         providerThread,
         hash: first.plan.type === "send" ? first.plan.hash : "",
+        sentAt: DateTime.makeUnsafe("2026-12-01T10:00:00.000Z"),
       });
       assert.strictEqual((yield* plan()).plan.type, "none");
       yield* sql`ALTER TABLE agent_instruction_deliveries RENAME TO deliveries_away`;
@@ -241,10 +243,33 @@ layer("InstructionsService", (it) => {
         ) VALUES ('item:compact', ${threadId}, 'run:2', 'provider-thread:main', 1, 'compaction', 'completed', '2026-12-01', '{}')
       `;
       assert.strictEqual((yield* plan()).plan.type, "send");
+      // One that failed or was cancelled left the history as it was.
+      for (const status of ["failed", "cancelled"]) {
+        yield* sql`UPDATE orchestration_v2_projection_turn_items SET status = ${status} WHERE turn_item_id = 'item:compact'`;
+        assert.strictEqual((yield* plan()).plan.type, "none");
+      }
+      yield* sql`UPDATE orchestration_v2_projection_turn_items SET status = 'completed' WHERE turn_item_id = 'item:compact'`;
       // One whose provider restated the block keeps it.
       yield* sql`UPDATE orchestration_v2_projection_turn_items SET payload_json = '{"instructionsRestated":true}' WHERE turn_item_id = 'item:compact'`;
       assert.strictEqual((yield* plan()).plan.type, "none");
       yield* sql`DELETE FROM orchestration_v2_projection_turn_items WHERE turn_item_id = 'item:compact'`;
+      assert.strictEqual((yield* plan()).plan.type, "none");
+      // A compaction the provider reported with no turn item: one before the prompt went out
+      // left the block in, one after it did not.
+      const compactedAt = (at: string) => sql`
+        INSERT INTO orchestration_v2_projection_provider_threads (
+          provider_thread_id, thread_id, provider, status, updated_at, payload_json
+        ) VALUES ('provider-thread:main', ${threadId}, 'antigravity', 'idle', ${at},
+          json_object('nativeMetadata', json_object('compactedAt', ${at})))
+        ON CONFLICT (provider_thread_id) DO UPDATE SET payload_json = excluded.payload_json
+      `;
+      yield* compactedAt("2026-12-01T09:59:59.999Z");
+      assert.strictEqual((yield* plan()).plan.type, "none");
+      yield* compactedAt("2026-12-01T10:00:00.000Z");
+      assert.strictEqual((yield* plan()).plan.type, "send");
+      yield* compactedAt("2026-12-01T11:30:00.000Z");
+      assert.strictEqual((yield* plan()).plan.type, "send");
+      yield* sql`DELETE FROM orchestration_v2_projection_provider_threads WHERE provider_thread_id = 'provider-thread:main'`;
       assert.strictEqual((yield* plan()).plan.type, "none");
 
       // A fresh-context run that never started does not clear; one that started does.

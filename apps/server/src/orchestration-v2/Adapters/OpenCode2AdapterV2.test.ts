@@ -581,6 +581,13 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
             recent: "",
           }),
           event("session.execution.succeeded", { sessionID: SESSION }),
+          event("session.compaction.started", { sessionID: SESSION, reason: "auto", recent: "" }),
+          event("session.compaction.ended", {
+            sessionID: SESSION,
+            reason: "auto",
+            text: "Idle summary",
+            recent: "",
+          }),
         ],
         { contextUsage: { usedTokens: 150_000, maxTokens: 160_000 } },
       );
@@ -603,6 +610,24 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       assert.isUndefined(
         settled?.type === "provider_turn.updated" ? settled.providerTurn.tokenUsage : "missing",
       );
+      assert.isFalse(
+        seen.some(
+          (event) =>
+            event.type === "provider_thread.updated" &&
+            event.providerThread.nativeMetadata?.compactedAt !== undefined,
+        ),
+        "a turn's compaction item records it",
+      );
+      // With no turn to hold a compaction item, the thread records when it compacted.
+      const idle = yield* runtime.events.pipe(
+        Stream.filter(
+          (event) =>
+            event.type === "provider_thread.updated" &&
+            event.providerThread.nativeMetadata?.compactedAt !== undefined,
+        ),
+        Stream.runHead,
+      );
+      assert.isTrue(Option.isSome(idle));
     }),
   );
 

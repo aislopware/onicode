@@ -42,12 +42,15 @@ export function assertKiroCompactionOutput(
   });
   const projection = projectionFor(result, transcript.scenario);
   assertSemanticProjectionIntegrity(projection);
-  assert.deepEqual(
-    projection.turnItems
-      .filter((item) => item.type === "compaction")
-      .map((item) => [item.runId, item.status, item.title]),
-    [[projection.runs[1]?.id ?? null, "completed", "Context compacted"]],
+  // Kiro reports a compaction only as its summary, which marks its own compactions too.
+  const compactions = projection.turnItems.flatMap((item) =>
+    item.type === "compaction" ? [item] : [],
   );
+  assert.deepEqual(
+    compactions.map((item) => [item.runId, item.status, item.title]),
+    [[projection.runs[1]?.id ?? null, "completed", "Compact context"]],
+  );
+  assert.include(compactions[0]?.summary, KIRO_COMPACTION_MARKER);
   const recall = projection.turnItems
     .filter((item) => item.type === "assistant_message" && item.runId === projection.runs[2]?.id)
     .map((item) => (item.type === "assistant_message" ? item.text : ""))

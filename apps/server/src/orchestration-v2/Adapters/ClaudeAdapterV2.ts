@@ -60,6 +60,7 @@ import {
   getSubagentMessages,
   type HookCallback,
   type HookCallbackMatcher,
+  type HookInput,
   type HookEvent,
   type McpServerStatus as ClaudeMcpServerStatus,
   query,
@@ -2703,28 +2704,97 @@ const CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS = `### Claude Code
 // returns only as a summary.
 const CLAUDE_SEND_TO_USER_INSTRUCTIONS = `- Text before a tool call may reach the user only as a one-line summary: send what they must read in full mid-turn (a draft, code, what your question refers to) with \`send_to_user\`.`;
 
-// Native subagents start from their task, not this session's system prompt or its first prompt,
-// and a compaction inside a turn summarizes the prompt that carried the block, so both get the
-// user's instructions again through these hooks.
-const standingInstructionsContext =
-  (
-    hookEventName: "SubagentStart" | "SessionStart",
-    userInstructions: () => string | undefined,
-    appContext?: () => ClaudeAppContext | undefined,
-  ): HookCallback =>
-  (input) => {
-    const applies =
-      hookEventName === "SubagentStart" ||
-      (input.hook_event_name === "SessionStart" && input.source === "compact");
-    const additionalContext = applies
-      ? [userInstructions() ?? "", ...renderExternalContextBlocks(appContext?.() ?? [])]
-          .filter((part) => part !== "")
-          .join("\n\n")
-      : "";
-    return Promise.resolve(
-      additionalContext === "" ? {} : { hookSpecificOutput: { hookEventName, additionalContext } },
-    );
+// Subagents and mid-turn compactions lose the prompt that carried the block, so hooks restate it.
+// Claude Code swaps a hook string over 10,000 characters for a file path and a preview, so the
+// context goes out as several strings, one hook slot each.
+const CLAUDE_HOOK_CONTEXT_MAX_CHARS = 9_000;
+const CLAUDE_HOOK_CONTEXT_SLOTS = 16;
+const CONTINUED = "(continued)\n";
+
+const splitByLines = (text: string, max: number): ReadonlyArray<string> => {
+  const segments: Array<string> = [];
+  let current = "";
+  const add = (piece: string) => {
+    if (current !== "" && current.length + 1 + piece.length > max) {
+      segments.push(current);
+      current = piece;
+    } else {
+      current = current === "" ? piece : `${current}\n${piece}`;
+    }
   };
+  for (const line of text.split("\n")) {
+    if (line.length <= max) add(line);
+    else for (let start = 0; start < line.length; start += max) add(line.slice(start, start + max));
+  }
+  if (current !== "") segments.push(current);
+  return segments;
+};
+
+/** `pieces` packed into strings under Claude Code's hook cap; a longer piece goes in labelled parts. */
+const claudeHookContextParts = (
+  pieces: ReadonlyArray<string>,
+  max = CLAUDE_HOOK_CONTEXT_MAX_CHARS,
+): ReadonlyArray<string> => {
+  const parts: Array<string> = [];
+  let current = "";
+  const flush = () => {
+    if (current !== "") parts.push(current);
+    current = "";
+  };
+  for (const piece of pieces) {
+    if (piece === "") continue;
+    if (piece.length > max) {
+      flush();
+      splitByLines(piece, max - CONTINUED.length).forEach((segment, index) =>
+        parts.push(index === 0 ? segment : `${CONTINUED}${segment}`),
+      );
+    } else if (current !== "" && current.length + 2 + piece.length > max) {
+      flush();
+      current = piece;
+    } else {
+      current = current === "" ? piece : `${current}\n\n${piece}`;
+    }
+  }
+  flush();
+  // Past the last slot the rest shares it, and is saved to a file like any long hook string.
+  return parts.length <= CLAUDE_HOOK_CONTEXT_SLOTS
+    ? parts
+    : [
+        ...parts.slice(0, CLAUDE_HOOK_CONTEXT_SLOTS - 1),
+        parts.slice(CLAUDE_HOOK_CONTEXT_SLOTS - 1).join("\n\n"),
+      ];
+};
+
+const standingInstructionsContext = (
+  hookEventName: "SubagentStart" | "SessionStart",
+  userInstructions: () => string | undefined,
+  appContext?: () => ClaudeAppContext | undefined,
+): ReadonlyArray<HookCallbackMatcher> => {
+  const parts = (input: HookInput) =>
+    hookEventName === "SubagentStart" ||
+    (input.hook_event_name === "SessionStart" && input.source === "compact")
+      ? claudeHookContextParts([
+          userInstructions() ?? "",
+          ...renderExternalContextBlocks(appContext?.() ?? []),
+        ])
+      : [];
+  return [
+    {
+      hooks: Array.from(
+        { length: CLAUDE_HOOK_CONTEXT_SLOTS },
+        (_, slot): HookCallback =>
+          (input) => {
+            const additionalContext = parts(input)[slot];
+            return Promise.resolve(
+              additionalContext === undefined
+                ? {}
+                : { hookSpecificOutput: { hookEventName, additionalContext } },
+            );
+          },
+      ),
+    },
+  ];
+};
 
 type ClaudeHooks = Readonly<Partial<Record<HookEvent, ReadonlyArray<HookCallbackMatcher>>>>;
 
@@ -2993,27 +3063,15 @@ export function makeClaudeQueryOptions(input: {
             input.standingUserInstructions === undefined
               ? {}
               : {
-                  SubagentStart: [
-                    {
-                      hooks: [
-                        standingInstructionsContext(
-                          "SubagentStart",
-                          input.standingUserInstructions,
-                        ),
-                      ],
-                    },
-                  ],
-                  SessionStart: [
-                    {
-                      hooks: [
-                        standingInstructionsContext(
-                          "SessionStart",
-                          input.standingUserInstructions,
-                          input.standingAppContext,
-                        ),
-                      ],
-                    },
-                  ],
+                  SubagentStart: standingInstructionsContext(
+                    "SubagentStart",
+                    input.standingUserInstructions,
+                  ),
+                  SessionStart: standingInstructionsContext(
+                    "SessionStart",
+                    input.standingUserInstructions,
+                    input.standingAppContext,
+                  ),
                 },
             input.onStop === undefined ? {} : { Stop: [{ hooks: [input.onStop] }] },
             input.codeMode?.hooks ?? {},

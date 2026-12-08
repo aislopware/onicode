@@ -483,6 +483,7 @@ describe("AcpRegistryAdapterV2", () => {
           claudeFrames.open[2],
           claudeFrames.open[3],
           claudeFrames.prompt(1)[0],
+          update({ sessionUpdate: "usage_update", used: 900, size: 1000 }),
           {
             type: "emit_inbound",
             frame: {
@@ -509,8 +510,14 @@ describe("AcpRegistryAdapterV2", () => {
       yield* session.runtime.startTurn(session.turnInput(1));
       assert.equal((yield* session.terminal).status, "completed");
       gate.release("wake");
-      yield* session.throughMarker("late output received");
+      const marked = (yield* session.throughMarker("late output received")).at(-1);
       assert.lengthOf(session.offers, offers, "late output must only wake agy");
+      // agy reports its own compactions only as the drop in context use.
+      assert.equal(
+        marked?.type === "provider_thread.updated" &&
+          marked.providerThread.nativeMetadata?.compactedAt !== undefined,
+        offers === 1,
+      );
       if (offers === 0) return;
       yield* session.offers[0]!.dispatchIfCurrent!(Effect.void);
       yield* session.runtime.startTurn(session.turnInput(2, { continuation: true }));

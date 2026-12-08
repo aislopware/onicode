@@ -1817,6 +1817,23 @@ describe("MuseAdapterV2", () => {
           [true, true],
         ],
       );
+
+      // One with no turn running has no turn to hold its item; the thread records it instead.
+      yield* fake.emit("item/completed", {
+        item: {
+          itemId: "idle-compact",
+          kind: "compaction",
+          revision: 1,
+          status: "completed",
+          turnId: "earlier-run",
+          outcome: "compacted",
+        },
+      });
+      yield* harness.takeEvent(
+        "provider_thread.updated",
+        (event) => event.providerThread.nativeMetadata?.compactedAt !== undefined,
+      );
+      assert.deepStrictEqual(yield* turn(4), [true, true]);
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 

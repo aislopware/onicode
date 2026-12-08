@@ -16354,6 +16354,7 @@ describe("AcpAdapterV2", () => {
       const nothing = { note: null, instructions: false, runtime: false };
 
       assert.deepEqual(yield* runTurn(first, "PROJ-42 created"), everything("PROJ-42 created"));
+      assert.isUndefined(persisted.thread.nativeMetadata?.compactedAt);
 
       // The reloaded session already holds what its record lists; only a changed note goes again.
       const restarted = yield* restart();
@@ -16407,14 +16408,19 @@ describe("AcpAdapterV2", () => {
         return assert.fail("expected the dropped record to be saved");
       }
       persisted.thread = saved.value.providerThread;
+      // The server resends the user's instructions after it, which this adapter does not hold.
+      const savedAt = persisted.thread.nativeMetadata?.compactedAt;
+      assert.isDefined(savedAt);
       const reloaded = yield* restart();
       assert.deepEqual(yield* runTurn(reloaded, "PROJ-43 updated"), everything("PROJ-43 updated"));
 
       // Context use that only grows is no compaction; a sharp drop is one, also after a restart.
       duringNextPrompt = usage(80_000).pipe(Effect.andThen(usage(90_000)));
       assert.deepEqual(yield* runTurn(reloaded, "PROJ-43 updated"), nothing);
+      assert.strictEqual(persisted.thread.nativeMetadata?.compactedAt, savedAt);
       duringNextPrompt = usage(900_000).pipe(Effect.andThen(usage(60_000)));
       assert.deepEqual(yield* runTurn(reloaded, "PROJ-43 updated"), nothing);
+      assert.isTrue((persisted.thread.nativeMetadata?.compactedAt ?? "") > (savedAt ?? ""));
       assert.deepEqual(
         yield* runTurn(yield* restart(), "PROJ-43 updated"),
         everything("PROJ-43 updated"),
