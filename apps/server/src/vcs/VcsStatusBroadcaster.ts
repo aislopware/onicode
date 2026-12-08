@@ -647,10 +647,7 @@ export const make = Effect.gen(function* () {
         },
       );
       if (updated !== null) {
-        yield* PubSub.publish(changesPubSub, {
-          cwd,
-          event: { _tag: "remoteUpdated", remote: updated },
-        });
+        yield* publishChange(cwd, { _tag: "remoteUpdated", remote: updated });
       }
     },
   );
