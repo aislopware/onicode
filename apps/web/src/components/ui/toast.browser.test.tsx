@@ -25,4 +25,20 @@ describe("toastManager", () => {
     expect(page.getByText("Leaked between tests").query()).toBeNull();
   });
 
+  it("clamps a long error description unless the toast asks for all of it", async () => {
+    const clamped = "Clamped: the peer said no. ".repeat(8);
+    const whole = "Whole: the peer said no. ".repeat(8);
+    toastManager.add({ type: "error", title: "Clamped error", description: clamped });
+    toastManager.add({
+      type: "error",
+      title: "Whole error",
+      description: whole,
+      data: { fullDescription: true },
+    });
+
+    await using _screen = await render(<ToastProvider>{null}</ToastProvider>);
+
+    await expect.element(page.getByText(clamped.trim())).toHaveClass("line-clamp-4");
+    await expect.element(page.getByText(whole.trim())).not.toHaveClass("line-clamp-4");
+  });
 });
