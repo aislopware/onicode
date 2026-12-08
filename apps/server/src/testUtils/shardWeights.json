@@ -1,5 +1,6 @@
 {
   "integration/transferBudgetV2.integration.test.ts": 3.1,
+  "integration/wireTransferBenchmark.integration.test.ts": 4.3,
   "scripts/migrate-dev-db.test.ts": 9.3,
   "scripts/oni-sqlite-state.test.ts": 0.7,
   "scripts/speech-catalog.test.ts": 1.8,
