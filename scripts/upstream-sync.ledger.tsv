@@ -7285,3 +7285,4 @@ d7bd0f3d04	take	perf(web): skip no-op writes in reconcileBrowserSurfaces (#50149
 dfc4ecc9d2	take	fix(mobile): fit Android usage widget bars and fill vertical space (#49828)
 0c623088b1	take	regenerated and synced all 11 mobile locales cleanly via gt generate + upstream 172840d0f1bef435 translations; kept Stack.tsx #968 routes
 8ca12d0813	take	placed isUserAuthoredReviewComment in packages/shared/src/composerContextLegacy.ts (did not resurrect absent reviewCommentFormat.ts), kept withLiteralPercents in wordsHast.ts, and desktop/mobile phrasing in docs/user/appearance.md
+df9b1ab6c8	take	kept panel-tab-label and background param on openBrowser; regenerated and synced 11 web locales with 5ecf4ad2b003c0c6

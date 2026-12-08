@@ -14984,6 +14984,7 @@
     " schließen"
   ],
   "21eea487049664c8": "In Hauptansicht öffnen",
+  "5ecf4ad2b003c0c6": "Geöffnet lassen",
   "c8f1a564df775b96": "Umbenennen",
   "59ae8adc37d6edc8": "Duplizieren",
   "0d1065ad89bd06ba": "Ausgewählte Tabs schließen",
@@ -35663,7 +35664,7 @@
   "09699211838572a5": "Anmeldung erforderlich",
   "4cfc9c05b5b568d7": "Weitere Server",
   "ce3e67b64d87bb9c": "Wird abgemeldet …",
-  "9ec433045537acfc": "Check again",
+  "9ec433045537acfc": "Erneut prüfen",
   "37059d149bb3450b": "Agenten erhalten ihn nicht mehr über Onicode, und Onicode meldet sich von ihm ab.",
   "8c5c52778b03ca0e": "Agenten erhalten ihn nicht mehr über Onicode.",
   "df6a5361d1d78d30": "Server, die die Konfigurationen deiner Agenten nennen. Onicode übernimmt sie, sobald es sie findet, und schaltet sie in Sitzungen ab, damit jeder Agent sie über Onicode mit einer Anmeldung erreicht. Die Konfiguration des Agenten bleibt unverändert.",

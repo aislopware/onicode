@@ -956,7 +956,7 @@
     " desactivado"
   ],
   "b6bcd5a674924f68": "Pull requests",
-  "b1b6544a2908aef6": "Issues",
+  "b1b6544a2908aef6": "Incidencias",
   "883cb1fd1467ce6f": "Uso",
   "449bdf8b5897d197": [
     [
@@ -15122,6 +15122,7 @@
     ]
   ],
   "21eea487049664c8": "Abrir en la vista principal",
+  "5ecf4ad2b003c0c6": "Mantener abierta",
   "c8f1a564df775b96": "Cambiar nombre",
   "59ae8adc37d6edc8": "Duplicar",
   "0d1065ad89bd06ba": "Cerrar las pestañas seleccionadas",
@@ -35744,7 +35745,7 @@
   "09699211838572a5": "Requiere inicio de sesión",
   "4cfc9c05b5b568d7": "Otros servidores",
   "ce3e67b64d87bb9c": "Cerrando sesión…",
-  "9ec433045537acfc": "Check again",
+  "9ec433045537acfc": "Volver a comprobar",
   "37059d149bb3450b": "Los agentes dejan de recibirlo de Onicode, y Onicode cierra su sesión en él.",
   "8c5c52778b03ca0e": "Los agentes dejan de recibirlo de Onicode.",
   "df6a5361d1d78d30": "Servidores que nombran las configuraciones de tus agentes. Onicode los copia al encontrarlos y los desactiva en las sesiones, para que todos los agentes los usen a través de Onicode con un solo inicio de sesión. La configuración del agente no cambia.",

@@ -14974,6 +14974,7 @@
     ]
   ],
   "21eea487049664c8": "Ouvrir dans la vue principale",
+  "5ecf4ad2b003c0c6": "Garder ouvert",
   "c8f1a564df775b96": "Renommer",
   "59ae8adc37d6edc8": "Dupliquer",
   "0d1065ad89bd06ba": "Fermer les onglets sélectionnés",
@@ -35530,7 +35531,7 @@
   "09699211838572a5": "Connexion requise",
   "4cfc9c05b5b568d7": "Autres serveurs",
   "ce3e67b64d87bb9c": "Déconnexion…",
-  "9ec433045537acfc": "Check again",
+  "9ec433045537acfc": "Vérifier à nouveau",
   "37059d149bb3450b": "Les agents ne le reçoivent plus de Onicode, et Onicode s’y déconnecte.",
   "8c5c52778b03ca0e": "Les agents ne le reçoivent plus de Onicode.",
   "df6a5361d1d78d30": "Serveurs que nomment les configurations de vos agents. Onicode les copie dès qu’il les trouve et les désactive dans les sessions, afin que chaque agent les atteigne via Onicode avec une seule connexion. La configuration de l’agent reste inchangée.",

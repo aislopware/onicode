@@ -20224,6 +20224,7 @@
     ]
   ],
   "21eea487049664c8": "Otwórz w widoku głównym",
+  "5ecf4ad2b003c0c6": "Pozostaw otwartą",
   "c8f1a564df775b96": "Zmień nazwę",
   "59ae8adc37d6edc8": "Duplikuj",
   "0d1065ad89bd06ba": "Zamknij wybrane karty",
@@ -43398,7 +43399,7 @@
   "09699211838572a5": "Wymagają logowania",
   "4cfc9c05b5b568d7": "Inne serwery",
   "ce3e67b64d87bb9c": "Wylogowywanie…",
-  "9ec433045537acfc": "Check again",
+  "9ec433045537acfc": "Sprawdź ponownie",
   "37059d149bb3450b": "Agenci przestają go dostawać od Onicode, a Onicode się z niego wylogowuje.",
   "8c5c52778b03ca0e": "Agenci przestają go dostawać od Onicode.",
   "df6a5361d1d78d30": "Serwery wymienione we własnych konfiguracjach Twoich agentów. Onicode kopiuje je, gdy je znajdzie, i wyłącza je w sesjach, więc każdy agent korzysta z nich przez Onicode z jednym logowaniem. Konfiguracja agenta pozostaje bez zmian.",

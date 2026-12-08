@@ -15082,6 +15082,7 @@
     ]
   ],
   "21eea487049664c8": "Abrir na visualização principal",
+  "5ecf4ad2b003c0c6": "Manter aberta",
   "c8f1a564df775b96": "Renomear",
   "59ae8adc37d6edc8": "Duplicar",
   "0d1065ad89bd06ba": "Fechar as abas selecionadas",
@@ -35691,7 +35692,7 @@
   "09699211838572a5": "Precisa de login",
   "4cfc9c05b5b568d7": "Outros servidores",
   "ce3e67b64d87bb9c": "Saindo…",
-  "9ec433045537acfc": "Check again",
+  "9ec433045537acfc": "Verificar novamente",
   "37059d149bb3450b": "Os agentes deixam de recebê-lo do Onicode, e o Onicode sai da conta nele.",
   "8c5c52778b03ca0e": "Os agentes deixam de recebê-lo do Onicode.",
   "df6a5361d1d78d30": "Servidores que as configurações dos seus agentes indicam. O Onicode os copia quando os encontra e os desativa nas sessões, para que todo agente os acesse pelo Onicode com um só login. A configuração do agente não muda.",

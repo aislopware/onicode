@@ -15087,6 +15087,7 @@
     ]
   ],
   "21eea487049664c8": "Öppna i huvudvyn",
+  "5ecf4ad2b003c0c6": "Håll öppen",
   "c8f1a564df775b96": "Byt namn",
   "59ae8adc37d6edc8": "Duplicera",
   "0d1065ad89bd06ba": "Stäng markerade flikar",
@@ -35685,7 +35686,7 @@
   "09699211838572a5": "Kräver inloggning",
   "4cfc9c05b5b568d7": "Andra servrar",
   "ce3e67b64d87bb9c": "Loggar ut …",
-  "9ec433045537acfc": "Check again",
+  "9ec433045537acfc": "Kontrollera igen",
   "37059d149bb3450b": "Agenterna slutar få den från Onicode, och Onicode loggar ut från den.",
   "8c5c52778b03ca0e": "Agenterna slutar få den från Onicode.",
   "df6a5361d1d78d30": "Servrar som dina agenters egna konfigurationer nämner. Onicode kopierar in dem när den hittar dem och stänger av dem i sessioner, så att varje agent når dem via Onicode med en inloggning. Agentens egen konfiguration förblir som den är.",
