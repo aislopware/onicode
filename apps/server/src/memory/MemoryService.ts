@@ -22,6 +22,7 @@ import {
   type ThreadId,
 } from "@onicode/contracts";
 import * as Context from "effect/Context";
+import type * as DateTime from "effect/DateTime";
 import type * as Effect from "effect/Effect";
 
 /** Who asks an agent memory tool to act, as the MCP layer resolved it. */
@@ -77,12 +78,25 @@ export interface AgentNote extends MemoryNote {
 
 export type AgentNoteHit = Omit<AgentNote, "body">;
 
+/** A provider conversation: its app thread, and when the provider thread holding it began. */
+export interface MemoryConversation {
+  readonly threadId: ThreadId;
+  readonly startedAt: DateTime.Utc;
+}
+
 export class MemoryService extends Context.Service<
   MemoryService,
   {
-    /** The `onicode_memory` note every turn in `projectId` carries. */
-    /** `driver`: the provider whose turn the index goes to, for its size metric. */
-    readonly indexFor: (projectId: ProjectId, driver?: string) => Effect.Effect<string>;
+    /**
+     * The `onicode_memory` note every turn in `projectId` carries. `driver`: the provider whose
+     * turn the index goes to, for its size metric. `conversation`: the provider conversation it
+     * goes to, whose notes another writer changed since it began are marked.
+     */
+    readonly indexFor: (
+      projectId: ProjectId,
+      driver?: string,
+      conversation?: MemoryConversation,
+    ) => Effect.Effect<string>;
     readonly agentSave: (
       agent: MemoryAgent,
       input: AgentSaveInput,

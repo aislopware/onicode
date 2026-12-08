@@ -67,6 +67,7 @@ import {
   type AgentScopeChoice,
   type AgentUpdateInput,
   type MemoryAgent,
+  type MemoryConversation,
   MemoryService,
   type MemoryWriteRef,
 } from "./MemoryService.ts";
@@ -668,6 +669,7 @@ export const make = Effect.gen(function* () {
   const indexFor = Effect.fn("MemoryService.indexFor")(function* (
     projectId: ProjectId,
     driver?: string,
+    conversation?: MemoryConversation,
   ) {
     yield* importCodex;
     const resolved = yield* scopeOrNone(projectId);
@@ -676,10 +678,18 @@ export const make = Effect.gen(function* () {
         ? []
         : yield* store.notes(resolved.scope).pipe(Effect.catch(loggedStoreFailure([])));
     const globalNotes = yield* store.notes(GLOBAL_SCOPE).pipe(Effect.catch(loggedStoreFailure([])));
+    // ISO strings in UTC compare in time order.
+    const startedAt =
+      conversation === undefined ? undefined : DateTime.formatIso(conversation.startedAt);
     const body = memoryIndexBody(
       `This repository${resolved === undefined ? "" : ` (${singleLine(resolved.label)})`}`,
       repoNotes,
       globalNotes,
+      undefined,
+      (note) =>
+        startedAt !== undefined &&
+        note.originThreadId !== conversation?.threadId &&
+        (note.updatedAt ?? note.createdAt ?? "") > startedAt,
     );
     // Delivery fences and escapes it as `<external_onicode_memory>` (provider-core externalContext).
     const index = `${MEMORY_INDEX_HEADER}\n\n${body.length === 0 ? "No notes yet." : body}`;

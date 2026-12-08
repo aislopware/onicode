@@ -314,7 +314,7 @@ export const make = Effect.fn("MemoryStore.make")(function* (directory: string) 
     scope: MemoryScopeId,
     notes: ReadonlyArray<MemoryNote>,
   ) {
-    const body = fitIndex([{ heading: "Notes", lines: notes.map(indexLine) }]);
+    const body = fitIndex([{ heading: "Notes", lines: notes.map((note) => indexLine(note)) }]);
     yield* writeText(path.join(scopeDir(scope), INDEX_FILE), `# Memory\n\n${body}\n`);
     deletedCache.delete(scope);
     rekeyed.delete(scope);

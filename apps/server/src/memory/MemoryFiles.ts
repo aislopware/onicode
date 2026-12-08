@@ -151,8 +151,13 @@ export interface IndexSection {
 /** One `MEMORY.md` line, shaped like Claude Code's own index lines. */
 export const indexLine = (
   note: Pick<MemoryNote, "name" | "title" | "type" | "description">,
+  changed = false,
 ): string =>
-  `- [${singleLine(note.title).replaceAll("]", ")")}](${note.name}.md) (${note.type}): ${singleLine(note.description)}`;
+  `- [${singleLine(note.title).replaceAll("]", ")")}](${note.name}.md) (${note.type}): ${singleLine(note.description)}${changed ? CHANGED_NOTE_MARK : ""}`;
+
+// A compacted conversation's summary may still hold the note's old body; the index outlives it.
+const CHANGED_NOTE_MARK =
+  " (changed since this conversation began: read it again rather than relying on what you remember)";
 
 /** A name as an agent may copy it from the index link (`name.md`), back to the note's name. */
 export const bareNoteName = (name: string) => name.trim().replace(/\.md$/i, "");
@@ -265,17 +270,18 @@ export const memoryIndexBody = <
   repoNotes: ReadonlyArray<T>,
   globalNotes: ReadonlyArray<T>,
   limits?: { readonly maxBytes: number; readonly maxLines: number },
+  changed: (note: T) => boolean = () => false,
 ): string =>
   fitIndex(
     [
       {
         heading: repoHeading,
-        lines: repoNotes.toSorted(byIndexValue).map(indexLine),
+        lines: repoNotes.toSorted(byIndexValue).map((note) => indexLine(note, changed(note))),
         label: "in this repository",
       },
       {
         heading: "Every repository",
-        lines: globalNotes.toSorted(byIndexValue).map(indexLine),
+        lines: globalNotes.toSorted(byIndexValue).map((note) => indexLine(note, changed(note))),
         floor: 0.25,
         label: "global",
       },

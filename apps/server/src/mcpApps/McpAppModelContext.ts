@@ -110,13 +110,14 @@ const codeModeSurfaceEntries = Effect.fn("McpAppModelContext.codeModeSurfaces")(
 const memoryEntry = Effect.fn("McpAppModelContext.memory")(function* (
   projectId: ProjectId,
   driver: string | undefined,
+  conversation: MemoryService.MemoryConversation | undefined,
 ) {
   const memory = yield* Effect.serviceOption(MemoryService.MemoryService);
   if (Option.isNone(memory)) return [];
   return [
     {
       key: MEMORY_APP_CONTEXT_KEY,
-      text: yield* memory.value.indexFor(projectId, driver),
+      text: yield* memory.value.indexFor(projectId, driver, conversation),
       lineDelta: true as const,
     },
   ];
@@ -132,6 +133,8 @@ export const forProvider = Effect.fn("McpAppModelContext.forProvider")(function*
   projectId: ProjectId | undefined,
   /** The turn's provider driver, for the memory index's size metric. */
   driver?: string,
+  /** When the turn's provider thread began, so the index marks notes changed since. */
+  conversationStartedAt?: DateTime.Utc,
 ) {
   const entries = yield* modelContext
     .forThread(threadId, runId)
@@ -154,7 +157,15 @@ export const forProvider = Effect.fn("McpAppModelContext.forProvider")(function*
   );
   const typings = yield* Effect.serviceOption(UpstreamMcpTypings.UpstreamMcpTypings);
   const browser: ReadonlyArray<{ key: string; text: string; lineDelta?: true }> = [
-    ...(projectId === undefined ? [] : yield* memoryEntry(projectId, driver)),
+    ...(projectId === undefined
+      ? []
+      : yield* memoryEntry(
+          projectId,
+          driver,
+          conversationStartedAt === undefined
+            ? undefined
+            : { threadId, startedAt: conversationStartedAt },
+        )),
     ...(yield* codeModeSurfaceEntries(threadId)),
     // One key whose text changes only with the servers' tools, so adapters resend it only then.
     ...(Option.isSome(typings) && (yield* typings.value.hasServers(threadId))

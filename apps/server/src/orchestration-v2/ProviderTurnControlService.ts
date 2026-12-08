@@ -509,6 +509,7 @@ export const layer: Layer.Layer<
             run.id,
             shell?.projectId,
             loaded.providerThread.driver,
+            loaded.providerThread.createdAt,
           );
           // The reactor cancels only a queued wake; one steered here can be answered first.
           // Read last: an answer that commits while the offer is prepared still stops it.
