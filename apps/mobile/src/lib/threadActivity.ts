@@ -416,6 +416,7 @@ const presentedActivityGroupsCache = new WeakMap<
     readonly liveRunId: RunId | null | undefined;
     readonly activeTail: boolean;
     readonly failedRun: boolean;
+    readonly windowsHost: boolean;
     readonly locale: string | undefined;
     readonly rows: ReadonlyArray<ThreadFeedEntry>;
   }
@@ -1854,6 +1855,7 @@ function presentationRestart(
     previous.runlessWorkActive !== runlessWorkActive ||
     previous.display.toolCallVisibility !== display.toolCallVisibility ||
     previous.display.revealedMessageId !== display.revealedMessageId ||
+    previous.display.windowsHost !== display.windowsHost ||
     !setsEqual(previous.expandedRunIds, expandedRunIds) ||
     !setsEqual(previous.expandedWorkGroupIds, expandedWorkGroupIds)
   ) {
@@ -2044,6 +2046,8 @@ function liveAnswerPreview(feed: ReadonlyArray<ThreadFeedEntry>): string | null 
 export interface ThreadFeedDisplay {
   readonly toolCallVisibility: ToolCallVisibility;
   readonly revealedMessageId: MessageId | null;
+  /** Bare commands run in cmd or PowerShell, where `\` separates paths. */
+  readonly windowsHost?: boolean;
 }
 
 const DEFAULT_THREAD_FEED_DISPLAY: ThreadFeedDisplay = {
@@ -2096,6 +2100,7 @@ export function deriveThreadFeedPresentation(
   > = [];
   const retainedFeedIndices: number[] = [];
   const { toolCallVisibility, revealedMessageId } = display;
+  const windowsHost = display.windowsHost ?? false;
   const isWorking = activeWorkStartedAt !== null && latestRun?.status !== "preparing";
   const activeRunId = unsettledRunId(latestRun);
   const failedRunIds = failedFeedRunIds(feed, latestRun);
@@ -2345,6 +2350,7 @@ export function deriveThreadFeedPresentation(
           visibleEntry.runId !== null &&
           visibleEntry.runId !== activeRunId &&
           failedRunIds.has(visibleEntry.runId),
+        windowsHost,
         resolve,
         locale,
       );
@@ -2565,6 +2571,7 @@ function appendPresentedFeedEntry(
   isWorking: boolean,
   activeTail: boolean,
   failedRun: boolean,
+  windowsHost: boolean,
   resolve: MessageResolver,
   locale: string | undefined,
 ): void {
@@ -2600,6 +2607,7 @@ function appendPresentedFeedEntry(
     cached.liveRunId !== liveRunId ||
     cached.activeTail !== activeTail ||
     cached.failedRun !== failedRun ||
+    cached.windowsHost !== windowsHost ||
     cached.locale !== locale ||
     cached.rows.some(
       (row) => row.type === "work-toggle" && expandedWorkGroupIds.has(row.groupId) !== row.expanded,
@@ -2614,9 +2622,10 @@ function appendPresentedFeedEntry(
       isWorking,
       activeTail,
       failedRun,
+      windowsHost,
       resolve,
     );
-    cached = { liveRunId, activeTail, failedRun, locale, rows };
+    cached = { liveRunId, activeTail, failedRun, windowsHost, locale, rows };
     presentedActivityGroupsCache.set(entry, cached);
   }
   for (const row of cached.rows) {
@@ -2632,6 +2641,7 @@ function appendActivityGroupRows(
   isWorking: boolean,
   activeTail: boolean,
   failedRun: boolean,
+  windowsHost: boolean,
   resolve: MessageResolver,
 ): void {
   const groupAnchorIdByActivityId = new Map<string, string>();
@@ -2668,6 +2678,7 @@ function appendActivityGroupRows(
       activeRunId,
       isWorking,
       activeTail && isTrailingRun,
+      windowsHost,
       resolve,
     );
     const images = workEntriesViewedImages(groupableRun.map((activity) => activity.workEntry));
@@ -2710,6 +2721,7 @@ function appendToolGroupRows(
   activeRunId: RunId | null,
   isWorking: boolean,
   activeTail: boolean,
+  windowsHost: boolean,
   resolve: MessageResolver,
 ): void {
   const expanded = expandedWorkGroupIds.has(groupId);
@@ -2744,7 +2756,7 @@ function appendToolGroupRows(
       ? latestActivity.lifecycleStatus === "inProgress"
         ? resolve(msg("Thinking"))
         : resolve(msg("Thought"))
-      : liveToolActivitySummary(latestActivity, live, resolve)
+      : liveToolActivitySummary(latestActivity, live, windowsHost, resolve)
     : singleActivity !== null &&
         singleActivity.toolLike &&
         toolGroupAction(singleActivity.workEntry) !== "edit"
@@ -2844,6 +2856,7 @@ function appendToolGroupRows(
 function liveToolActivitySummary(
   activity: ThreadFeedActivity,
   presentTense: boolean,
+  windowsHost: boolean,
   resolve: MessageResolver,
 ): string {
   const status = liveActivityToolStatus(activity.lifecycleStatus, presentTense);
@@ -2861,7 +2874,7 @@ function liveToolActivitySummary(
   if (presentation) return presentation.displayName;
   const command = activity.workEntry.command?.trim();
   if (command) {
-    const program = commandProgramName(command);
+    const program = commandProgramName(command, windowsHost);
     if (program === null || program === undefined) {
       return status === "inProgress"
         ? resolve(msg("Running command"))

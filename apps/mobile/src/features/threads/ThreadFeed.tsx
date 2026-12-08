@@ -435,6 +435,7 @@ export interface ThreadFeedHistoryControls {
 
 export interface ThreadFeedProps {
   readonly toolCallVisibility?: ToolCallVisibility;
+  readonly windowsHost?: boolean;
   readonly worktreeSetup?: WorktreeSetupCardProps | null;
   readonly preparingWorktree?: boolean;
   readonly queuedMessages: ReadonlyArray<QueuedThreadMessage>;
@@ -3292,6 +3293,7 @@ function useThreadFeedPresentation(
       {
         toolCallVisibility: props.toolCallVisibility ?? "showAll",
         revealedMessageId,
+        windowsHost: props.windowsHost ?? false,
       },
       messages,
       locale,
