@@ -7629,3 +7629,4 @@ ed985c5854	take	kept useProjectIconFallbacksByKey with hoisted hasSearchQuery
 260504fbb0	take	omitted removed mobile-nitro VoiceScreens.tsx; merged +2 mobile i18n keys
 85a9e0abfc	take	merged +3 mobile i18n keys cleanly
 55d1301ae4	skip	apps/mobile-nitro/Modules/T3UIKit/ios/HybridT3UIKit.swift only (matching classic apps/mobile)
+fe9a070fa9	take	adapted desktop scenario for macOS Meta+a/Meta+Shift+C and reversible WS ACK hook in try/finally
