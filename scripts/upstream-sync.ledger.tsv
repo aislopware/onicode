@@ -7790,3 +7790,4 @@ c7786d6d29	take	take-adapted: update existing INDENTED_CODE at line 233 instead 
 5371183d88	take	fix(web): an agent's browser tab shows again after its float was closed (#51465)
 c4dadbdde5	take	fix(web): the agent picker no longer selects a hidden plan agent (#51475)
 6ef825de92	take	fix(shared): read aloud splits long Chinese and Japanese replies at sentence ends (#51480)
+4b01c06689	take	fix(server): worktree threads work when a macOS project path reaches Onicode decomposed (NFD) (#51493)
