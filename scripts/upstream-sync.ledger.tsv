@@ -7615,3 +7615,4 @@ ab30ad7e92	take	kept fileDisplayName and nested-bracket FILE_LINK_LABEL_CHAR wit
 e4cf750abd	take	rebranded headless browser unavailable strings
 5c5a28e1f9	take	rebranded oni-read-aloud-block/word highlight names in test
 5ae847b3b0	take	fix(shared): equal thread matches at the use cap now order by use (#51201)
+75d7608ed4	take	fix(mobile): pending tasks stay unsent while their Delete confirmation is open (#50628)
