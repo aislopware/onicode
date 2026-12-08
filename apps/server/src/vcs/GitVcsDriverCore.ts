@@ -54,6 +54,7 @@ import { branchNameFromHeadRef } from "./gitRefs.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { removeEmptyDirectory, type RemoveEmptyDirectoryError } from "./removeEmptyDirectory.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
+import { CHECKPOINT_REFS_PREFIX } from "./VcsDriver.ts";
 import {
   gitConfigEnv,
   serverGitConfigEnv,
@@ -73,6 +74,28 @@ import * as ServerConfig from "../config.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { networkPathReachedBy } from "../workspace/networkLinks.ts";
 import { publishPrivateObjects } from "./gitObjectPublication.ts";
+
+const CHECKPOINT_REFS_PREFIX_SLASH = `${CHECKPOINT_REFS_PREFIX}/`;
+
+function filterPrivateCheckpointRefs(stdout: string): string {
+  if (!stdout.includes(CHECKPOINT_REFS_PREFIX_SLASH)) {
+    return stdout;
+  }
+  const hasTrailingNewline = stdout.endsWith("\n");
+  const lines = (hasTrailingNewline ? stdout.slice(0, -1) : stdout).split("\n");
+  const kept: Array<string> = [];
+  for (const line of lines) {
+    const spaceIndex = line.indexOf(" ");
+    if (spaceIndex !== -1 && line.slice(spaceIndex + 1).startsWith(CHECKPOINT_REFS_PREFIX_SLASH)) {
+      continue;
+    }
+    kept.push(line);
+  }
+  if (kept.length === 0) {
+    return "";
+  }
+  return hasTrailingNewline ? `${kept.join("\n")}\n` : kept.join("\n");
+}
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 /** Onicode's record of the branch, named as on the host, that a branch was cut from. */
@@ -2755,6 +2778,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         },
       );
       if (result.exitCode !== 0 || result.stdoutTruncated) return null;
+      const visibleRefs = filterPrivateCheckpointRefs(result.stdout);
       // This checkout's HEAD commit and branch. An unborn HEAD exits non-zero and prints no commit.
       const head = yield* executeGit(
         "GitVcsDriver.readBranchPickerRefs",
@@ -2768,7 +2792,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const shallow = (yield* fileSystem.exists(shallowPath))
         ? yield* fileSystem.readFileString(shallowPath)
         : "";
-      return `${result.stdout}\0${head.exitCode}:${head.stdout}\0${shallow}`;
+      return `${visibleRefs}\0${head.exitCode}:${head.stdout}\0${shallow}`;
     },
     Effect.orElseSucceed(() => null),
   );

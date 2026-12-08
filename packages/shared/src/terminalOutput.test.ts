@@ -1,6 +1,19 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { appendTerminalOutput, EMPTY_TERMINAL_OUTPUT, normalizeTerminalOutput, TERMINAL_PALETTES, terminalOutputCollapseRedraws, terminalOutputPlainText, terminalOutputResumeText, terminalOutputSpans, type TerminalOutputState } from "./terminalOutput.ts";
+import {
+  appendTerminalOutput,
+  appendTerminalOutputScreen,
+  EMPTY_TERMINAL_OUTPUT,
+  EMPTY_TERMINAL_OUTPUT_SCREEN,
+  formatTerminalOutput,
+  normalizeTerminalOutput,
+  TERMINAL_PALETTES,
+  terminalOutputCollapseRedraws,
+  terminalOutputPlainText,
+  terminalOutputResumeText,
+  terminalOutputSpans,
+  type TerminalOutputState,
+} from "./terminalOutput.ts";
 
 function feed(chunks: ReadonlyArray<string>, maxChars?: number): TerminalOutputState {
   return chunks.reduce(
@@ -175,6 +188,23 @@ describe("terminalOutputResumeText with a saved cursor or trimmed output", () =>
     expect(viewer.text).toBe(appendTerminalOutput(source, " edited", 120).text);
   });
 
+});
+
+describe("appendTerminalOutputScreen and formatTerminalOutput", () => {
+  it("tracks truncation eagerly across color escapes and later clears, matching eager appends", () => {
+    const chunks = ["\u001b[31m12345\u001b[0m", "\u001b[2J\u001b[Hok"];
+    const eager = feed(chunks, 10);
+    const lazy = chunks.reduce(
+      (state, chunk) => appendTerminalOutputScreen(state, chunk, 10),
+      EMPTY_TERMINAL_OUTPUT_SCREEN,
+    );
+    expect(lazy.truncated).toBe(true);
+    expect(formatTerminalOutput(lazy, 10)).toEqual({
+      text: eager.text,
+      truncated: eager.truncated,
+    });
+    expect(terminalOutputResumeText(lazy)).toBe(terminalOutputResumeText(eager));
+  });
 });
 
 describe("terminalOutputSpans", () => {
