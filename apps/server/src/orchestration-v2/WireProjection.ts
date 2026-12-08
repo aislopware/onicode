@@ -1,3 +1,4 @@
+import { isIntermediateCheckpointBaseline } from "@onicode/contracts";
 import type {
   CheckpointId,
   OrchestrationV2ConversationMessage,
@@ -392,11 +393,20 @@ function capCheckpointFiles<T extends CheckpointFiles>(value: T): T {
   return capped;
 }
 
+// Older servers interpret every runless checkpoint as ordinal zero. Only advertise a
+// positive baseline to clients when this server honors its conversation boundary.
+function projectRewindCheckpoint(checkpoint: OrchestrationV2Checkpoint) {
+  const capped = capCheckpointFiles(checkpoint);
+  return isIntermediateCheckpointBaseline(capped) && !capped.conversationOnly
+    ? { ...capped, conversationOnly: true as const }
+    : capped;
+}
+
 /** Idempotent; bounded snapshots that skip `projectThreadProjectionForWire` still need it. */
 export function capProjectionCheckpointFilesForWire(
   projection: OrchestrationV2ThreadProjection,
 ): OrchestrationV2ThreadProjection {
-  const checkpoints = projection.checkpoints.map(capCheckpointFiles);
+  const checkpoints = projection.checkpoints.map(projectRewindCheckpoint);
   const turnItems = projection.turnItems.map(capCheckpointItemFiles);
   const visibleTurnItems = projection.visibleTurnItems.map((row) => {
     const item = capCheckpointItemFiles(row.item);
@@ -586,8 +596,21 @@ export function projectTurnItemForDetail(item: OrchestrationV2TurnItem): Orchest
 export function projectContextHandoffForWire(
   handoff: OrchestrationV2ContextHandoff,
 ): OrchestrationV2ContextHandoff {
-  const { history: _history, delivery: _delivery, ...projected } = handoff;
-  return { ...projected, summaryText: "" };
+  const { history: _history, delivery, ...projected } = handoff;
+  // Clients read the delivery status to offer a rewind the server accepts; item ids stay server-side.
+  return {
+    ...projected,
+    summaryText: "",
+    ...(delivery === undefined
+      ? {}
+      : {
+          delivery: {
+            nativeThreadId: delivery.nativeThreadId,
+            status: delivery.status,
+            itemIds: [],
+          },
+        }),
+  };
 }
 
 // Clients only show that a run asks for a result and has one; the schema and value stay here.
@@ -636,7 +659,7 @@ export function projectThreadProjectionForWire(
     ...projection,
     runs: projection.runs.map(projectRunForWire),
     messages: projection.messages.map(projectMessageForWire),
-    checkpoints: projection.checkpoints.map(capCheckpointFiles),
+    checkpoints: projection.checkpoints.map(projectRewindCheckpoint),
     contextHandoffs: projection.contextHandoffs.map(projectContextHandoffForWire),
     ...(options?.compactItemBodies === true
       ? { subagents: projection.subagents.map(compactSubagentRecordForWire) }
@@ -662,7 +685,7 @@ export function projectDomainEventForWire(
     case "context-handoff.updated":
       return { ...event, payload: projectContextHandoffForWire(event.payload) };
     case "checkpoint.captured":
-      return { ...event, payload: capCheckpointFiles(event.payload) };
+      return { ...event, payload: projectRewindCheckpoint(event.payload) };
     case "run.created":
     case "run.updated": {
       const payload = projectRunForWire(event.payload);

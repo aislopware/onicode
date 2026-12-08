@@ -54,6 +54,7 @@ import type { RpcSession } from "../rpc/session.ts";
 import { repositoryCheckpointScopeIds } from "../state/threadRepositories.ts";
 import { compareQueuedRuns, getUserQueuedThreadRuns } from "../state/threadWorkflows.ts";
 import { copySorted } from "@onicode/shared/Array";
+import { findRevertCheckpoint } from "../state/threadCheckpoints.ts";
 
 interface CommandMetadata {
   readonly commandId?: CommandId;
@@ -1081,21 +1082,10 @@ export const revertThreadCheckpoint = Effect.fn("EnvironmentCommands.revertThrea
       });
     }
     const projection = yield* getProjection(input.threadId);
-    // A tracked repository's baseline also sits at ordinal zero; it follows the thread's rewind.
-    const repositoryScopeIds = repositoryCheckpointScopeIds(projection.checkpointScopes);
-    const checkpoint =
-      projection.checkpoints.find(
-        (candidate) => candidate.id === input.checkpointId && candidate.scopeId === input.scopeId,
-      ) ??
-      projection.checkpoints.findLast(
-        (candidate) =>
-          !repositoryScopeIds.has(candidate.scopeId) &&
-          (input.turnCount === 0
-            ? candidate.ordinalWithinScope === 0 && candidate.appRunOrdinal === null
-            : candidate.appRunOrdinal === input.turnCount),
-      );
+    const checkpoint = findRevertCheckpoint(projection, input.turnCount);
     if (
       checkpoint === undefined ||
+      (checkpoint.conversationOnly && input.restoreFiles !== false) ||
       // Missing or failed snapshots support conversation rewind only.
       (checkpoint.status !== "ready" &&
         !(input.restoreFiles === false && checkpoint.status !== "stale"))
