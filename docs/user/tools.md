@@ -20,7 +20,7 @@ list stays removed. Onicode never changes the agents' files, so the same servers
 when you use those agents outside Onicode.
 
 **Found in your agents** in Settings → Tools lists the servers Claude, Codex, Grok Build, Kiro,
-Antigravity and fx name in their configs on that environment. **Add to Onicode** copies one again,
+Antigravity and fx name in their configs on that environment. **Add** copies one again,
 for example after you removed it. `${NAME}` references come along; keys and other values written into
 the agent's config don't, so the form asks for them again. A server that signs in with OAuth needs
 signing in again in Onicode.

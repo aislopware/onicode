@@ -7133,3 +7133,4 @@ b1f4a74ce7	take	kept hubFile dedup check alongside hubRowKey in unshownFailedHub
 b365b19454	take	kept platform.ts Relay-free while adopting createMobileNetworkState
 3e50482962	take	relocated threadListEnvironments.{ts,test.ts} onto Onicode's apps/mobile/src/state/thread-list-environments.{ts,test.ts}
 73223b1c29	take	clean merge of ShellChangeLog, ShellStream, OrchestrationEventStore, ws, and TransferBudget; verified typecheck + tests
+a625014164	take	adopted compact MCP subgrid table + toolsSettings.logic.ts while preserving #968 RepositoryMcpServerRows, usedThroughCodeMode/runs-locally/labs-off notes, auto-import copy, ~/icons, isAgentMcpServerInOnicode, omitting dead gatewayOffImpact/Labs-off banner; regenerated & translated 34 keys x 11 web locales (i18n:check + icons:check + lint + typecheck green)
