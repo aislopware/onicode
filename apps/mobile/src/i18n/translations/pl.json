@@ -28518,6 +28518,8 @@
   "40676cb9dd979252": "Więcej",
   "2a91e070e09c10f2": "Commit, gałęzie, repozytoria",
   "0bd50ddaa62021e1": "Commit, pliki, gałęzie",
+  "2a2fa55f8a6965af": "Cel",
+  "a49ef781dc54ea85": "Kopiuj cel",
   "f98692d4248cd7c5": "Nie udało się zmienić go w zwykły wątek",
   "54636ba8f7b5d514": "Ten wątek został tu przeniesiony przez ograniczone powiązanie",
   "e12d120334726a46": [
@@ -29071,6 +29073,7 @@
     ]
   ],
   "17b875b68b15c9d7": "Przewiń na koniec",
+  "8a4854e7c82b6069": "Pokazuje cel i zużycie",
   "20973d6691a119af": "Ponawianie połączenia…",
   "fc316c5cb7f4a88f": [
     "Nie udało się połączyć z ",

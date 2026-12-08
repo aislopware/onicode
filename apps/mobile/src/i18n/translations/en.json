@@ -22530,6 +22530,8 @@
   "40676cb9dd979252": "More",
   "2a91e070e09c10f2": "Commit, branches, repositories",
   "0bd50ddaa62021e1": "Commit, files, branches",
+  "2a2fa55f8a6965af": "Goal objective",
+  "a49ef781dc54ea85": "Copy goal",
   "f98692d4248cd7c5": "Could not make it a normal thread",
   "54636ba8f7b5d514": "This thread was moved here over a limited link",
   "e12d120334726a46": [
@@ -23077,6 +23079,7 @@
     ]
   ],
   "17b875b68b15c9d7": "Scroll to end",
+  "8a4854e7c82b6069": "Shows the goal objective and usage",
   "20973d6691a119af": "Retrying connection…",
   "fc316c5cb7f4a88f": [
     "Failed to connect to ",

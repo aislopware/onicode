@@ -22399,6 +22399,8 @@
   "40676cb9dd979252": "Mehr",
   "2a91e070e09c10f2": "Commit, Branches, Repositorys",
   "0bd50ddaa62021e1": "Commit, Dateien, Branches",
+  "2a2fa55f8a6965af": "Zielvorgabe",
+  "a49ef781dc54ea85": "Ziel kopieren",
   "f98692d4248cd7c5": "Der Thread konnte nicht zu einem normalen Thread gemacht werden",
   "54636ba8f7b5d514": "Dieser Thread wurde über eine eingeschränkte Verknüpfung hierher verschoben",
   "e12d120334726a46": [
@@ -22961,6 +22963,7 @@
     ]
   ],
   "17b875b68b15c9d7": "Zum Ende scrollen",
+  "8a4854e7c82b6069": "Zeigt die Zielvorgabe und die Nutzung an",
   "20973d6691a119af": "Verbindung wird erneut versucht…",
   "fc316c5cb7f4a88f": [
     "Verbindung zu ",

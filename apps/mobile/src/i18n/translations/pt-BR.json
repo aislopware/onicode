@@ -22528,6 +22528,8 @@
   "40676cb9dd979252": "Mais",
   "2a91e070e09c10f2": "Commit, branches, repositórios",
   "0bd50ddaa62021e1": "Commit, arquivos, branches",
+  "2a2fa55f8a6965af": "Objetivo",
+  "a49ef781dc54ea85": "Copiar objetivo",
   "f98692d4248cd7c5": "Não foi possível torná-la uma conversa normal",
   "54636ba8f7b5d514": "Esta conversa foi movida para cá por um vínculo limitado",
   "e12d120334726a46": [
@@ -23084,6 +23086,7 @@
     ]
   ],
   "17b875b68b15c9d7": "Rolar até o fim",
+  "8a4854e7c82b6069": "Mostra o objetivo e o uso",
   "20973d6691a119af": "Tentando conectar novamente…",
   "fc316c5cb7f4a88f": [
     "Falha ao conectar a ",

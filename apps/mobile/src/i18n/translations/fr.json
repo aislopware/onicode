@@ -22403,6 +22403,8 @@
   "40676cb9dd979252": "Plus",
   "2a91e070e09c10f2": "Commit, branches, dépôts",
   "0bd50ddaa62021e1": "Commit, fichiers, branches",
+  "2a2fa55f8a6965af": "Objectif",
+  "a49ef781dc54ea85": "Copier l’objectif",
   "f98692d4248cd7c5": "Impossible d’en faire un fil normal",
   "54636ba8f7b5d514": "Ce fil a été déplacé ici via un lien limité",
   "e12d120334726a46": [
@@ -22959,6 +22961,7 @@
     ]
   ],
   "17b875b68b15c9d7": "Faire défiler jusqu’à la fin",
+  "8a4854e7c82b6069": "Affiche l’objectif et l’utilisation",
   "20973d6691a119af": "Nouvelle tentative de connexion…",
   "fc316c5cb7f4a88f": [
     "Échec de la connexion à ",

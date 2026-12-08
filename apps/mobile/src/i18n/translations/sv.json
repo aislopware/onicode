@@ -22504,6 +22504,8 @@
   "40676cb9dd979252": "Mer",
   "2a91e070e09c10f2": "Commit, grenar, repon",
   "0bd50ddaa62021e1": "Commit, filer, grenar",
+  "2a2fa55f8a6965af": "Målbeskrivning",
+  "a49ef781dc54ea85": "Kopiera mål",
   "f98692d4248cd7c5": "Det gick inte att göra den till en vanlig tråd",
   "54636ba8f7b5d514": "Den här tråden flyttades hit via en begränsad länk",
   "e12d120334726a46": [
@@ -23060,6 +23062,7 @@
     ]
   ],
   "17b875b68b15c9d7": "Rulla till slutet",
+  "8a4854e7c82b6069": "Visar målbeskrivning och användning",
   "20973d6691a119af": "Försöker ansluta igen…",
   "fc316c5cb7f4a88f": [
     "Kunde inte ansluta till ",

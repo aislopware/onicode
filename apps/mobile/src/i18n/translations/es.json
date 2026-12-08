@@ -22546,6 +22546,8 @@
   "40676cb9dd979252": "Más",
   "2a91e070e09c10f2": "Commit, ramas, repositorios",
   "0bd50ddaa62021e1": "Commit, archivos, ramas",
+  "2a2fa55f8a6965af": "Objetivo",
+  "a49ef781dc54ea85": "Copiar objetivo",
   "f98692d4248cd7c5": "No se pudo convertir en un hilo normal",
   "54636ba8f7b5d514": "Este hilo se movió aquí a través de un vínculo limitado",
   "e12d120334726a46": [
@@ -23102,6 +23104,7 @@
     ]
   ],
   "17b875b68b15c9d7": "Desplazarse al final",
+  "8a4854e7c82b6069": "Muestra el objetivo y el uso",
   "20973d6691a119af": "Reintentando la conexión…",
   "fc316c5cb7f4a88f": [
     "No se pudo conectar con ",
