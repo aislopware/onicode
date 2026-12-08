@@ -7645,3 +7645,4 @@ ac6502700c	skip	T3 Connect/managed-relay ConfiguredSettingsNotificationsRouteScr
 875b1eff54	take	kept releaseHeldSteer with queuePosition and RunExecutionService.checkpointCaptureEffectId in runtimeLayer.test.ts
 9c911182ed	take	omitted removed mobile-nitro ScheduledTaskPickers.tsx
 da1cc212c2	take	rebranded oni-case-rename-restore- and refs/onicode/checkpoints/case-rename
+10b0950500	take	kept snapshotReady/ServerActivation with forked per-thread settle; reserved concurrent preferred worktreePath in HandoffImport; set threadImport capability on healthy box test

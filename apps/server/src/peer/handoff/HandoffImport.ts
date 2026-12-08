@@ -50,6 +50,8 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const git = yield* HandoffGit.HandoffGit;
   const uploadOwners = yield* PendingUploadOwners.PendingUploadOwners;
+  // Concurrent imports on the same branch must not pick the same preferred checkout path.
+  const reserved = new Set<string>();
 
   const applyBundle: HandoffImport["Service"]["applyBundle"] = Effect.fn(
     "HandoffImport.applyBundle",
@@ -114,12 +116,13 @@ const make = Effect.gen(function* () {
       const trimmed = (input.bundle.branch ?? "").replace(/\//g, "-").trim();
       const name = trimmed === "" || trimmed === "." ? `handoff-${input.handoffId}` : trimmed;
       const preferred = path.join(parent, path.basename(input.repoRoot), name);
-      // An earlier move of the same branch may still have its checkout there.
-      const worktreePath = (yield* fileSystem
-        .exists(preferred)
-        .pipe(Effect.orElseSucceed(() => true)))
-        ? `${preferred}-${input.handoffId.slice(0, 8)}`
-        : preferred;
+      // An earlier or concurrent move of the same branch may still claim that checkout path.
+      const exists = yield* fileSystem.exists(preferred).pipe(Effect.orElseSucceed(() => true));
+      const worktreePath =
+        exists || reserved.has(preferred)
+          ? `${preferred}-${input.handoffId.slice(0, 8)}`
+          : preferred;
+      reserved.add(worktreePath);
       const applied = yield* git
         .apply({
           repoRoot: input.repoRoot,
@@ -134,6 +137,7 @@ const make = Effect.gen(function* () {
           extras: input.subagentBranches,
         })
         .pipe(
+          Effect.ensuring(Effect.sync(() => reserved.delete(worktreePath))),
           Effect.mapError(
             (error) =>
               new OrchestratorMcpFailure({
