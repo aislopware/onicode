@@ -7021,3 +7021,4 @@ f276ed3af3	take	Preserved FeatureMetrics.sample alongside adoptClaudeSessionTask
 c8586cabf8	take	fix(server): preview file chooser no longer drops JSON file uploads (#49416)
 1ffdd91890	take	fix(web): ignore modified arrow and space chords in environments map (#49418)
 c344f335ab	take	Preserved sessions.retireThread forceStopThread with narrowed reads and loaded item.nodeId alongside subagentId for settleBackgroundWork
+7dc50dc099	take	perf(server): limit reads when stopping delegated tasks (#49375)
