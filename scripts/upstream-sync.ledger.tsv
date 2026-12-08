@@ -7425,3 +7425,4 @@ c4a4c56af5	take	perf(server): load forge and issue tracker drivers on first use 
 24d463f0ee	take	fix(web): notebook HTML outputs keep reversed list numbering (#50437)
 9844ee8c44	take	fix(web): raw HTML pre blocks no longer start with a blank line (#50445)
 386ae072be	skip	all 4 deleted scripts/scenarios/workflow-panel* files are already absent on Onicode
+7ead9e91cf	take	fix(web): long Workflows URL env and run params no longer end in half a flag or joined emoji (#50438)
