@@ -7730,3 +7730,4 @@ ff99027c71	take	fix(server): thread message search matches Latin stroke and acce
 fd423f850b	take	fix(web): terminal paths under a project folder with a space open on click (#51094)
 5afa6966a0	skip	kept Onicode's allowedFailureStatus (e1014a9fee2): identical logic with broader test coverage (both stage jobs and trigger downstream pipelines)
 d211b7cfaf	take	fix(web): move to project search finds projects typed without their accents (#51088)
+ffc2ce4aab	take	fix(client-runtime): model references stop at the prose bracket that closes them (#51177)
