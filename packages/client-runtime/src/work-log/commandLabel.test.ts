@@ -59,6 +59,13 @@ describe("commandProgramName", () => {
     expect(commandProgramName(command)).toBe(program);
   });
 
+  it.each(["pwsh -NoProfile -Command -", "powershell -c -", "powershell.exe -File -"])(
+    "does not take a PowerShell stdin marker for a program: %s",
+    (command) => {
+      expect(commandProgramName(command)).toBeNull();
+    },
+  );
+
   it.each([
     "if test -f package.json; then vp test; fi",
     "[[ -f package.json ]]",
@@ -264,6 +271,7 @@ describe("commandDisplayText with Windows shell wrappers", () => {
       'rg -n -F "new Date()" .',
     ],
     ['cmd.exe /c "npm test"', "npm test"],
+    ["pwsh -NoProfile -Command -", "pwsh -NoProfile -Command -"],
     ['cmd.exe /c "dir \\\\server\\share"', "dir \\\\server\\share"],
     ['pwsh -Command "Get-ChildItem C:\\$name"', "Get-ChildItem C:\\$name"],
     ['Bash.exe -lc "git status"', "git status"],

@@ -7376,3 +7376,4 @@ ca5da0111d	take	fix(client-runtime): a workflow step's one-line summary ends at 
 99b441e883	take	fix(web): find accented destination threads with decomposed accents in web scheduled tasks (#50334)
 8aeac96b1f	skip	apps/mobile-nitro/ only; classic RN PullRequestsScreen.tsx already keys errors uniquely
 aca353f2bb	take	fix(server): refuse live question answers keyed by an unknown question id (#50333)
+f8ffcf6181	take	fix(client-runtime): do not treat PowerShell stdin dash as a command name or script (#50338)
