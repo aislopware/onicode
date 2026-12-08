@@ -7766,3 +7766,4 @@ cd81f5c376	take	fix(web): a quick second arrow-key viewport resize is no longer 
 273b7c56d3	take	fix(web): the Diff panel leaves out turns a revert discarded (#51090)
 75f3c724fe	take	fix(web): a rejected browser upload keeps the file picker open (#51341)
 21e3e54f03	take	fix(web): locked browser viewport keeps its original aspect ratio (#51343)
+076b92f616	take	take-adapted: preserve useSidebarThreadSearchResults and restore EMPTY_THREADS in Sidebar.tsx, import PinIcon/PinOffIcon from ~/icons, add 4 web i18n keys across 11 locales, keep (desktop) in docs/user/thread-sidebar.md
