@@ -7332,3 +7332,4 @@ c4b83aeaa4	skip	apps/mobile-nitro/ only; RN PullRequestMarkdown.tsx and PullRequ
 2cbe762432	take	fix(web): show total content search matches per file (#50256)
 277cf1932a	take	fix(web): timeline minimap keeps single tildes in user messages (#50260)
 f778e0ee62	take	kept Onicode gh stack merge test cases alongside apostrophe merge test cases
+40a363ad7c	take	kept IDLE_SIDEBAR_SORTING_STRATEGY outside drag in Sidebar.tsx, kept guestShare/canShareWithGuestAtom/pendingGuestMessageCount absent, and used 'On desktop' in docs/user/thread-sidebar.md
