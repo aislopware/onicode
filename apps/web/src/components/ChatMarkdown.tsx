@@ -1822,7 +1822,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       if (!browserCanPlayAudio({ name, ...(mimeType === undefined ? {} : { mimeType }) })) {
         if (filePath) {
           const fileLinkMeta = resolveMarkdownFileLinkMeta(srcString, cwd, imageBaseDir ?? cwd);
-          if (fileLinkMeta) return fileLinkChip(fileLinkMeta, copyMarkdown, srcString);
+          if (fileLinkMeta) return fileLinkChip(fileLinkMeta, copyMarkdown, false, srcString);
         }
         if (imageSource._tag !== "Direct" && !(filePath && threadRef)) {
           return (
