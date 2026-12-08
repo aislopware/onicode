@@ -132,6 +132,10 @@ describe("parsePullRequestReference", () => {
     );
   });
 
+  it("accepts fj pr checkout commands", () => {
+    expect(parsePullRequestReference("fj pr checkout 42")).toBe("42");
+  });
+
   it("rejects non-pull-request input", () => {
     expect(parsePullRequestReference("feature/my-branch")).toBeNull();
   });
