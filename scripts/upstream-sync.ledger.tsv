@@ -7777,3 +7777,4 @@ ebb2fbe542	skip	apps/mobile-nitro/ only (removed on Onicode); classic RN use-com
 26b1b48a74	take	fix(web): Ctrl/Cmd+Enter sends instead of picking a composer menu item (#51427)
 eb65b36132	skip	apps/mobile-nitro/ only (removed on Onicode); classic RN use-thread-composer-state.ts:770 already computes titleSeed from raw sideChatCommand.prompt before restoreAttachmentOnlyBootstrapPrompt and useStartSideChat.ts:149,156 forwards it to startTurn
 7305e2241d	take	fix(client-runtime): a workflow step's one-line summary ends at a period before a closing quote (#51447)
+af2254e07d	take	take-adapted: swap new JSZip() to new TestArchive() in FilePreviewPanel.test.ts and update addOdfStyles(..., ["text", "paragraph", "graphic"]) in extendedDocumentPreview.ts
