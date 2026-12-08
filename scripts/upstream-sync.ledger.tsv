@@ -7380,3 +7380,4 @@ f8ffcf6181	take	fix(client-runtime): do not treat PowerShell stdin dash as a com
 de4659546d	take	fix(shared): keep a file link chip inside bold, italic or strikethrough markers (#50335)
 aa05ccdcb0	take	fix(web): treat canonically equivalent custom theme names as the same theme in the theme editor (#50347)
 d384a3040f	take	fix(server): sample favicon, path, Cursor skill and environment RPC spans in the local trace (#50339)
+4a44bcd541	skip	Onicode has no self-hosted web app surface; desktop-only browserTargetResolver.ts has no isElectron/resolveReachableExternalServerUrl and already returns parsed.toString() for local/WSL loopback
