@@ -7387,3 +7387,4 @@ d8fc104e1c	skip	EpubMediaDialog.tsx and EPUB media controls in EpubViewer.tsx ar
 ecf5a6f9d3	take	fix(shared): find camelCase message words after decomposed accents (#50346)
 2b7ac0c476	skip	already present on Onicode: StorageSettings.tsx CleanupResults already uses useFormattingLocale() for entry.files and report.omittedCount
 e6ed78357d	take	fix(web): add search and a height limit to the move thread dialog (#50363)
+4ef5996fed	take	fix(server): thread message search matches both Greek sigma forms in short query words (#50340)
