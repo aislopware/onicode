@@ -7147,3 +7147,4 @@ f512f35ddf	take	Omitted 3 absent thread-transfer-report files, adapted ci.yml fo
 56ac8dcc4a	take	Relocated alwaysOn.{ts,test.ts} to apps/server/src/environment, wired scoped 5-min saveUptime loop in server.ts, relocated leftOutEnvironmentIds to apps/mobile/src/state/workspaceModel.ts + workspace-connection-atoms.ts, kept ServerEnvironment and presentation Relay-free; 5-pkg typecheck + 29/29 tests passed
 dc133d53a7	take	Preserved workflowStep in listActiveSubagentThreadIds using indexedField + ORDER BY updated_at; ProjectionStore/ws/transferBudgetV2 tests passed
 412e22335c	take	Renumbered migration 133->151_StripStoredToolOutputImageBytes.ts, updated Migrations.ts/reconcileV2PreviewMigration.test.ts/Migrations.test.ts (toMigrationInclusive: 150); migration tests passed
+574f42d89a	take	fix(web): running a project action keeps a setup script's terminal and output (#49785)
