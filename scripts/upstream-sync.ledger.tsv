@@ -7768,3 +7768,4 @@ cd81f5c376	take	fix(web): a quick second arrow-key viewport resize is no longer 
 21e3e54f03	take	fix(web): locked browser viewport keeps its original aspect ratio (#51343)
 076b92f616	take	take-adapted: preserve useSidebarThreadSearchResults and restore EMPTY_THREADS in Sidebar.tsx, import PinIcon/PinOffIcon from ~/icons, add 4 web i18n keys across 11 locales, keep (desktop) in docs/user/thread-sidebar.md
 c42ef35734	take	take-adapted: replace var(--contrast-border) with var(--app-scrollbar-thumb) and add :hover var(--app-scrollbar-thumb-hover) in apps/web/src/index.css
+0309b3fcba	take	take-adapted: rewrite t3code/no-unreasoned-state-sync to onicode/no-unreasoned-state-sync in useCodeViewFileReveal.ts
