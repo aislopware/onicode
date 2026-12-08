@@ -7104,3 +7104,4 @@ b02fad286e	skip	removed-only: mobile-nitro port (38 mobile-nitro files absent; R
 41e95b0c52	take	kept ThreadDetailsControl + ~/icons + COLLAPSED_ISSUE_ROWS=3; adapted scenario to 4 issues and try/finally viewport restore to 1280x800
 2779ec7ad0	skip	removed-only: apps/mobile-nitro/ and nitro-ui-renderer patch absent
 e829bcc6cb	skip	removed-only: apps/mobile-nitro/ absent
+b426f58de3	take	clean port
