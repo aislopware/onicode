@@ -7141,3 +7141,4 @@ be34aa792e	take	used shownWhenIdle in subagentChainIds/omitIdleSubagentShellsWit
 53d5d58190	take	Rekeyed promptCacheByNativeThread and announcedAutoFallbacks in adoptNativeSessionId, preserved liveSessionContext/draftActivity/installedAtInit/skillsLaunch/rememberModelLedger, and updated cleared ledger test to pass adopted providerThread
 c6837d14f6	take	Applied cleanly with ONICODE_OPENCODE_PROBE_TIMEOUT_MS rebrand; driver.test.ts 43/43 passed
 4d0cab8041	take	Renumbered migration 132->150_DropCommandReceiptSequenceIndex.ts, omitted absent AgentAwarenessRelay.ts, preserved compactions/runScheduledSession/null runIds in ProjectionStore and Onicode tests; 251/251 tests passed
+3416f10248	take	Applied cleanly with oni-doctor-space- prefix; doctor and DatabaseMaintenance tests passed
