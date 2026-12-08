@@ -7610,3 +7610,4 @@ e875148eba	take	fix(client-runtime): label PowerShell call-operator commands wit
 37d4f0306c	take	fix(server): workflow run titles, details, and previews keep flags, joined emoji, and combining marks whole (shared cutGraphemes/detailCut in workflows/labels.ts)
 cba4639636	take	fix(server): a move accepted during startup recovery departs when its turn ends (omitted absent AgentAwarenessRelay.test.ts; kept snapshotReady/ServerActivation with streamDomainEventsFrom)
 ab30ad7e92	take	kept fileDisplayName and nested-bracket FILE_LINK_LABEL_CHAR with SCRIPT_PUNCTUATION
+70f6c021f7	take	fix(evals): an interrupted model reply no longer stops workflow evals from saving the run (#50698)
