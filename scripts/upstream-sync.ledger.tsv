@@ -7660,3 +7660,4 @@ c2c02575a1	take	fix(server): deleting a thread keeps a worktree another thread u
 3738d509f7	take	fix(server): compacted reasoning previews keep flags, joined emoji, and combining marks whole (#50815)
 a8bcb12917	skip	adopt-vs-keep: kept Onicode centralized canPromoteQueuedRun/resolveQueuedRunSendNow in threadWorkflows.{ts,test.ts} across all 3 UIs; 4th file is removed mobile-nitro
 fc0553ac85	take	fix(shared): match and highlight joined words with decomposed accents in palette search (#50816)
+0af7bd77d2	take	fix(web): Space scrolls Diff panel and read-only source previews (#50803)
