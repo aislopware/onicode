@@ -7075,3 +7075,4 @@ cfe54bc404	take	clean port preserving Onicode ExternalLauncher without launchBro
 dc545e9177	skip	removed-only: apps/mobile-nitro/ and nitro-ui-renderer patch absent
 5870e987a5	take	fix(web): unsent workflow reasons survive an environment reconnect (#49603)
 e4b5e11e23	take	remapped apps/server/src/cloud/bootService.{ts,test.ts} -> apps/server/src/service/bootService.{ts,test.ts}
+624bbb6563	take	adapted new desktop scenario to Electron native desktop.chooseContextMenuItem('Delete')
