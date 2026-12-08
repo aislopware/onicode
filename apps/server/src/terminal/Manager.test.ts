@@ -1746,6 +1746,24 @@ it.layer(
       }).pipe(Effect.provide(TestClock.layer())),
   );
 
+  it.effect("keeps a nested PowerShell running when its thread settles", () =>
+    Effect.gen(function* () {
+      const { manager } = yield* createManager(5, {
+        shellResolver: () => "powershell.exe",
+        processTable: Effect.succeed([
+          { pid: 9000, ppid: 1, name: "powershell.exe" },
+          { pid: 100, ppid: 9000, name: "powershell.exe" },
+        ]),
+      }).pipe(Effect.provide(layerWithHostPlatform("win32")));
+      const input = openInput();
+      yield* manager.open(input);
+
+      yield* manager.closeOnSettle({ threadId: input.threadId });
+
+      expect((yield* manager.list).map((terminal) => terminal.status)).toEqual(["running"]);
+    }),
+  );
+
   it.effect("backs off polling a steady command and still sees it exit within five seconds", () =>
     Effect.gen(function* () {
       const shell = { pid: 9000, ppid: 1, name: "zsh" };
