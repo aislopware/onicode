@@ -7138,3 +7138,4 @@ a625014164	take	adopted compact MCP subgrid table + toolsSettings.logic.ts while
 4b9f2a628c	take	ported throughSequence cursor advance + subscribeDynamicWithInput/attemptId/receivedAuthoritativeSnapshot + snapshotWriteLock onto Onicode shell.ts (preserving SHELL_STALL_AFTER_MILLIS and ClientDiagnostics); 102/102 tests green
 be34aa792e	take	used shownWhenIdle in subagentChainIds/omitIdleSubagentShellsWith so workflowStep chains stay consistent; preserved workflow-step and item-count tests
 72d473b6e1	take	Also passed formattingLocale to ProviderSessionDialogs formatContextWindowTokens callers
+53d5d58190	take	Rekeyed promptCacheByNativeThread and announcedAutoFallbacks in adoptNativeSessionId, preserved liveSessionContext/draftActivity/installedAtInit/skillsLaunch/rememberModelLedger, and updated cleared ledger test to pass adopted providerThread
