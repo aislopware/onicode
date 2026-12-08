@@ -107,26 +107,34 @@ const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const settingsService = yield* ServerSettingsService.ServerSettingsService;
   const projects = yield* ProjectService.ProjectService;
-  const files = yield* configFiles;
+  // An instance given its own home after startup brings its config file into the next run.
+  const currentFiles = settingsService.getSettings.pipe(
+    Effect.map((settings) => settings.providerInstances),
+    // The run reads the settings again and reports that failure itself.
+    Effect.catchCause(() => Effect.succeed({})),
+    Effect.flatMap(configFiles),
+    Effect.provideService(Path.Path, path),
+  );
   const ledgerPath = path.join(config.stateDir, LEDGER_FILE);
   // Startup, each new project and changed files start a run; one at a time, so the ledger is read
   // after it's written.
   const oneRun = yield* Semaphore.make(1);
   /** Each file's modification time and size when the last run read it. */
   const stamps = new Map<string, string>();
-  const readStamps = Effect.forEach(files, (file) =>
-    fs.stat(file.path).pipe(
-      Effect.map((info) => {
-        const modified = Option.match(info.mtime, {
-          onNone: () => 0,
-          onSome: (at) => at.getTime(),
-        });
-        return `${modified}:${info.size}`;
-      }),
-      Effect.orElseSucceed(() => "missing"),
-      Effect.map((stamp) => [file.path, stamp] as const),
-    ),
-  );
+  const readStamps = (files: Effect.Success<typeof currentFiles>) =>
+    Effect.forEach(files, (file) =>
+      fs.stat(file.path).pipe(
+        Effect.map((info) => {
+          const modified = Option.match(info.mtime, {
+            onNone: () => 0,
+            onSome: (at) => at.getTime(),
+          });
+          return `${modified}:${info.size}`;
+        }),
+        Effect.orElseSucceed(() => "missing"),
+        Effect.map((stamp) => [file.path, stamp] as const),
+      ),
+    );
   // Entries no run can import stay out of the ledger, so a later fix can still import them; this
   // keeps each one counted once per server start instead of on every run.
   const reported = new Set<string>();
@@ -134,7 +142,8 @@ const make = Effect.gen(function* () {
   const runUnlocked = Effect.gen(function* () {
     // Read before the files, so a write during the run starts another one. Kept only once the run
     // saved everything, so a failed run is tried again.
-    const readNow = yield* readStamps;
+    const files = yield* currentFiles;
+    const readNow = yield* readStamps(files);
     const ledgerText = yield* fs.readFileString(ledgerPath).pipe(Effect.option);
     const ledger = Option.isNone(ledgerText)
       ? new Map<string, string>()
@@ -362,7 +371,7 @@ const make = Effect.gen(function* () {
   const run = runUnlocked.pipe(oneRun.withPermits(1));
   // Checked again inside the permit, so sessions opening together after one edit run once.
   const runIfChanged = Effect.gen(function* () {
-    const now = yield* readStamps;
+    const now = yield* readStamps(yield* currentFiles);
     if (now.every(([file, stamp]) => stamps.get(file) === stamp)) {
       return { environment: [], projects: [] } satisfies NativeMcpImportResult;
     }

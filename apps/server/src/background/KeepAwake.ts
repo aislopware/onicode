@@ -1,3 +1,4 @@
+import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -119,13 +120,15 @@ const backoff = Schedule.exponential("5 seconds").pipe(
     Effect.succeed(Duration.min(duration, Duration.minutes(10))),
   ),
 );
+// Server shutdown interrupts these loops; that is not a failure.
+const warnUnlessInterrupted =
+  (message: string) =>
+  <E>(cause: Cause.Cause<E>) =>
+    Cause.hasInterruptsOnly(cause) ? Effect.void : Effect.logWarning(message, { cause });
 const retryWithBackoff =
   (message: string) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    effect.pipe(
-      Effect.tapCause((cause) => Effect.logWarning(message, { cause })),
-      Effect.retry(backoff),
-    );
+    effect.pipe(Effect.tapCause(warnUnlessInterrupted(message)), Effect.retry(backoff));
 
 class KeepAwakeInhibitorExited extends Schema.TaggedError<KeepAwakeInhibitorExited>()(
   "KeepAwakeInhibitorExited",
@@ -185,9 +188,7 @@ export const layer = Layer.effectDiscard(
     ).pipe(
       Stream.mapEffect(() => hasActiveRun),
       // A failed subscription resubscribes, which re-reads the cursor and the snapshot.
-      Stream.tapCause((cause) =>
-        Effect.logWarning("keep-awake run event stream failed", { cause }),
-      ),
+      Stream.tapCause(warnUnlessInterrupted("keep-awake run event stream failed")),
       Stream.retry(backoff),
     );
     const enabled = Stream.unwrap(
@@ -249,7 +250,7 @@ export const layer = Layer.effectDiscard(
       holdWhileWanted(
         Stream.zipLatestWith(enabled, active, (on, busy) => on && busy),
         hold,
-      ).pipe(Effect.catchCause((cause) => Effect.logWarning("keep-awake stopped", { cause }))),
+      ).pipe(Effect.catchCause(warnUnlessInterrupted("keep-awake stopped"))),
     );
   }),
 );

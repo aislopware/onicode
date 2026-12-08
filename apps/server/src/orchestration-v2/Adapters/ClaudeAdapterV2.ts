@@ -615,6 +615,9 @@ export function spawnClaudeProcessGroup(
   // @types/node 26 types ChildProcess's events, so the union with a launched child has no
   // callable `once`; both are plain emitters.
   const events: NodeJS.EventEmitter = child;
+  // Onicode and the SDK each attach a fixed set of exit listeners, and the SDK adds two more as
+  // the process ends; together they pass Node's leak warning at 10 without leaking.
+  events.setMaxListeners(20);
   events.once("exit", () => {
     try {
       signalProcessGroup(child.pid ?? 0, "SIGKILL");
@@ -1905,6 +1908,7 @@ export const layerQueryRunner: Layer.Layer<
             signal: spawnOptions.signal,
             windowsHide: true,
           });
+          child.setMaxListeners(20);
           child.stderr.setEncoding("utf8").on("data", (chunk: string) => options.stderr?.(chunk));
           return child;
         });
@@ -1916,13 +1920,15 @@ export const layerQueryRunner: Layer.Layer<
         spawnedProcess = child;
         // A spawn that fails emits only "error".
         const releaseAgent = portDiscovery.trackAgent();
-        child.once("exit", releaseAgent);
         child.on("error", releaseAgent);
         processExited = child.exitCode !== null || child.signalCode != null;
         processExit = new Promise<void>((resolve) => {
-          if (processExited) resolve();
-          else
+          if (processExited) {
+            releaseAgent();
+            resolve();
+          } else
             child.once("exit", () => {
+              releaseAgent();
               processExited = true;
               resolve();
             });
@@ -2704,12 +2710,17 @@ const standingInstructionsContext =
   (
     hookEventName: "SubagentStart" | "SessionStart",
     userInstructions: () => string | undefined,
+    appContext?: () => ClaudeAppContext | undefined,
   ): HookCallback =>
   (input) => {
     const applies =
       hookEventName === "SubagentStart" ||
       (input.hook_event_name === "SessionStart" && input.source === "compact");
-    const additionalContext = applies ? (userInstructions() ?? "") : "";
+    const additionalContext = applies
+      ? [userInstructions() ?? "", ...renderExternalContextBlocks(appContext?.() ?? [])]
+          .filter((part) => part !== "")
+          .join("\n\n")
+      : "";
     return Promise.resolve(
       additionalContext === "" ? {} : { hookSpecificOutput: { hookEventName, additionalContext } },
     );
@@ -2796,6 +2807,11 @@ export function makeClaudeQueryOptions(input: {
   readonly toolSearchOverride?: "true";
   /** The latest turn's instructions block, read when a native subagent starts or Claude compacts. */
   readonly standingUserInstructions?: () => string | undefined;
+  /**
+   * The latest turn's MCP app notes, whole, read when Claude compacts: a compaction inside a turn
+   * keeps that turn's prompt, which carries only the notes that changed.
+   */
+  readonly standingAppContext?: () => ClaudeAppContext | undefined;
   /** Copies of installed plugins, without their MCP servers, which Onicode serves. */
   readonly pluginViews?: ReadonlyArray<string>;
 }): ClaudeAgentSdkQueryOptions {
@@ -2990,7 +3006,11 @@ export function makeClaudeQueryOptions(input: {
                   SessionStart: [
                     {
                       hooks: [
-                        standingInstructionsContext("SessionStart", input.standingUserInstructions),
+                        standingInstructionsContext(
+                          "SessionStart",
+                          input.standingUserInstructions,
+                          input.standingAppContext,
+                        ),
                       ],
                     },
                   ],
@@ -7213,6 +7233,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         let compactingByCommand = false;
         const restatedInstructions = () =>
           compactingByCommand ? undefined : standingUserInstructions;
+        // The latest turn's or steer's notes, whole; the compaction hook gives them back like the block.
+        let standingAppContext: ClaudeAppContext | undefined;
+        const restatedAppContext = () => (compactingByCommand ? undefined : standingAppContext);
         // The history lost the notes pending steers sent, so a drop has none to take back.
         const forgetSteerNotes = (context: ActiveClaudeTurnContext) => {
           context.appContextWriters = undefined;
@@ -15861,6 +15884,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
             standingUserInstructions: restatedInstructions,
+            standingAppContext: restatedAppContext,
             ...(pluginViews.length === 0 ? {} : { pluginViews }),
           });
           yield* FeatureMetrics.sample(
@@ -16189,6 +16213,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             if (turnInput.userInstructions !== undefined) {
               standingUserInstructions = turnInput.userInstructions || undefined;
             }
+            if (turnInput.appContext !== undefined) standingAppContext = turnInput.appContext;
             compactingByCommand = claudeCompactsSession(turnInput.message);
             const nativeTurnId = `turn:${turnInput.attemptId}`;
             // Use fresh uuids: native sessions can outlive this database, and Claude skips previously recorded prompts.
@@ -16947,6 +16972,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             if (!automatic) yield* backgroundForegroundSubagents(existing);
             // Picked against the history as it stands now: compaction may have finished while
             // the steer waited above. Notes the prompt or an earlier steer carried are not resent.
+            if (turnInput.appContext !== undefined) standingAppContext = turnInput.appContext;
             const seenAppContext =
               currentTurn.appContextOffered ?? deliveredAppContext.get(currentTurn.nativeThreadId);
             const unsentAppContext = unseenClaudeAppContext(

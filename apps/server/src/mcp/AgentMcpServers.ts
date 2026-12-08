@@ -7,7 +7,9 @@ import {
   type AgentMcpServer,
   type AgentMcpServerSource,
   McpServerTransport,
+  type ProviderInstanceConfig,
 } from "@onicode/contracts";
+import { expandHomePath } from "@onicode/provider-core/server/pathExpansion";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -19,6 +21,7 @@ import * as Schema from "effect/Schema";
 import { type ParseError, parse as parseJsonc } from "jsonc-parser";
 import { parse as parseToml } from "smol-toml";
 
+import * as ServerSettingsService from "../serverSettings.ts";
 import * as McpServerIcons from "./McpServerIcons.ts";
 
 /** One server as one config file states it. */
@@ -256,7 +259,13 @@ interface ConfigFile {
   readonly parse: (text: string, keep?: boolean) => ReadonlyArray<FoundMcpServer>;
 }
 
-export const configFiles = Effect.gen(function* () {
+/**
+ * The agents' config files, and those of each Claude or Codex instance whose own home is set:
+ * its sessions turn their native servers off too, so they would be lost otherwise.
+ */
+export const configFiles = Effect.fnUntraced(function* (
+  instances: Readonly<Record<string, ProviderInstanceConfig>> = {},
+) {
   const path = yield* Path.Path;
   const home = yield* HostProcess.HomeDirectory;
   const env = yield* HostProcess.Environment;
@@ -264,7 +273,36 @@ export const configFiles = Effect.gen(function* () {
     const value = env[variable]?.trim();
     return value === undefined || value.length === 0 ? path.join(home, fallback) : value;
   };
-  return [
+  const own = Object.values(instances).flatMap((instance): ReadonlyArray<ConfigFile> => {
+    const homePath =
+      isRecord(instance.config) && typeof instance.config.homePath === "string"
+        ? instance.config.homePath.trim()
+        : "";
+    if (homePath === "") return [];
+    const instanceHome = path.resolve(expandHomePath(homePath, home));
+    if (instance.driver === "claudeAgent") {
+      return [
+        {
+          agent: "Claude",
+          driver: instance.driver,
+          path: path.join(instanceHome, ".claude.json"),
+          parse: parseClaudeJson,
+        },
+      ];
+    }
+    if (instance.driver === "codex") {
+      return [
+        {
+          agent: "Codex",
+          driver: instance.driver,
+          path: path.join(instanceHome, "config.toml"),
+          parse: parseCodexToml,
+        },
+      ];
+    }
+    return [];
+  });
+  const files: ReadonlyArray<ConfigFile> = [
     {
       agent: "Claude",
       driver: ProviderDriverKind.make("claudeAgent"),
@@ -307,7 +345,9 @@ export const configFiles = Effect.gen(function* () {
       path: path.join(dir("FX_HOME", ".fx"), "mcp.json"),
       parse: parseMcpServersJson,
     },
-  ] satisfies ReadonlyArray<ConfigFile>;
+    ...own,
+  ];
+  return [...new Map(files.map((file) => [file.path, file])).values()];
 });
 
 /** Two files name the same server when everything Onicode would save matches. */
@@ -341,8 +381,15 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const icons = yield* Effect.serviceOption(McpServerIcons.McpServerIcons);
+  const settings = yield* Effect.serviceOption(ServerSettingsService.ServerSettingsService);
   const list = Effect.fn("AgentMcpServers.list")(function* () {
-    return yield* listFrom(fs, icons).pipe(Effect.provideService(Path.Path, path));
+    const instances = Option.isNone(settings)
+      ? {}
+      : yield* settings.value.getSettings.pipe(
+          Effect.map((current) => current.providerInstances),
+          Effect.orElseSucceed(() => ({})),
+        );
+    return yield* listFrom(fs, icons, instances).pipe(Effect.provideService(Path.Path, path));
   });
   return AgentMcpServers.of({ list: list() });
 });
@@ -352,6 +399,7 @@ export const layer = Layer.effect(AgentMcpServers, make);
 const listFrom = Effect.fn("AgentMcpServers.listFrom")(function* (
   fs: FileSystem.FileSystem,
   icons: Option.Option<McpServerIcons.McpServerIcons["Service"]>,
+  instances: Readonly<Record<string, ProviderInstanceConfig>>,
 ) {
   const home = yield* HostProcess.HomeDirectory;
   const tilde = (file: string) =>
@@ -364,7 +412,7 @@ const listFrom = Effect.fn("AgentMcpServers.listFrom")(function* (
       dropped: Array<string>;
     }
   >();
-  for (const config of yield* configFiles) {
+  for (const config of yield* configFiles(instances)) {
     const text = yield* fs.readFileString(config.path).pipe(Effect.option);
     if (Option.isNone(text)) continue;
     // A file the agent itself couldn't read either names nothing worth offering.
