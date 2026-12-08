@@ -7117,3 +7117,4 @@ d5a1b0c0b1	take	kept Onicode's #968 single Code Mode Codex MCP server registrati
 dacdfb1013	skip	kept Onicode's #968 Antigravity extraRoots + full-policy clientFileSystem.readTextFile (already passes policy.workspace?.extraRoots, canonicalizes symlink roots, covered by AntigravityAdapterV2.test.ts:7421)
 aaa233c009	take	preserved #966 DeviceService/handlers exports, !listed.booted guard, and Pixel_11 test
 4be5c8b524	take	fix(server): moving a thread outside git is refused instead of leaving its files behind (#49679)
+678a906edc	take	fix(ssh): reconnect replaces a remote server stuck shutting down (#49678)
