@@ -38,6 +38,7 @@ import {
   ProviderTurnId,
   PullRequestDiffResult,
   RunId,
+  SERVER_SETTINGS_DEFAULTS_DIGEST,
   SourceControlProviderKind,
   ThreadId,
   TurnItemId,
@@ -67,6 +68,7 @@ import {
   type WsSubscribeServerConfigRpc,
 } from "@onicode/contracts";
 import * as FeatureFlags from "@onicode/shared/FeatureFlags";
+import { KEYBINDINGS_DEFAULTS_DIGEST } from "@onicode/shared/keybindings";
 import * as PtyAdapter from "@onicode/shared/PtyAdapter";
 import { SpawnExecutableResolution } from "@onicode/shared/shell";
 import * as Clock from "effect/Clock";
@@ -296,6 +298,10 @@ const CLIENT_SHELL_SUBSCRIPTION = {
 >;
 const CLIENT_SERVER_CONFIG_OPT_INS = {
   omitKeybindings: false,
+  keybindingsOverridesOnly: true,
+  keybindingsDefaultsDigest: KEYBINDINGS_DEFAULTS_DIGEST,
+  sparseSettings: true,
+  settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
   environmentThemes: true,
   longThemeCss: true,
   usageLimitSources: true,
@@ -1720,15 +1726,15 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Scope.provide(wsConfig.scope),
         Effect.forkIn(wsConfig.scope),
       );
-      const isConfigSnapshotEvent = (
+      const isCompactSnapshotEvent = (
         event: ServerConfigStreamEvent,
-      ): event is Extract<ServerConfigStreamEvent, { type: "snapshot" | "compactSnapshot" }> =>
-        event.type === "snapshot" || event.type === "compactSnapshot";
+      ): event is Extract<ServerConfigStreamEvent, { type: "compactSnapshot" }> =>
+        event.type === "compactSnapshot";
 
       let sawConfigSnapshot = false;
       let sawUsageSources = false;
       yield* collectUntil(configQueue, (event) => {
-        if (isConfigSnapshotEvent(event)) sawConfigSnapshot = true;
+        if (isCompactSnapshotEvent(event)) sawConfigSnapshot = true;
         if (event.type === "usageLimitSourcesUpdated") sawUsageSources = true;
         return sawConfigSnapshot && sawUsageSources;
       });
@@ -1749,18 +1755,19 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         configQueue,
         (event) =>
           (event.type === "editorsUpdated" && event.payload.availableEditors.includes("cursor")) ||
-          (isConfigSnapshotEvent(event) && event.config.availableEditors.includes("cursor")),
+          (isCompactSnapshotEvent(event) && event.config.availableEditors.includes("cursor")),
       );
       yield* Deferred.succeed(lateRemoteTargetsGate, undefined);
       yield* collectUntil(
         configQueue,
         (event) =>
-          isConfigSnapshotEvent(event) && (event.config.remoteOpenTargets?.length ?? 0) > 0,
+          isCompactSnapshotEvent(event) && (event.config.remoteOpenTargets?.length ?? 0) > 0,
       );
       yield* Deferred.succeed(lateDirectEndpointsGate, undefined);
       yield* collectUntil(
         configQueue,
-        (event) => isConfigSnapshotEvent(event) && (event.config.directEndpoints?.length ?? 0) >= 2,
+        (event) =>
+          isCompactSnapshotEvent(event) && (event.config.directEndpoints?.length ?? 0) >= 2,
       );
       yield* wsConfig.recorder.awaitFlushed;
       const afterLateDiscovery = wsConfig.recorder.totals();
@@ -1803,14 +1810,17 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         }),
       );
 
-      // Single-field settings edit + subscribed client settingsUpdated broadcast.
+      // Single-field settings edit + subscribed client settingsPatched broadcast.
       const updatedSettings = yield* wsConfig.client[WS_METHODS.serverUpdateSettings]({
-        patch: { sidebarAutoSettleOnMerge: true },
+        patch: { sidebarAutoSettleOnMerge: false },
+        sparseResult: true,
+        settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
       }).pipe(Effect.orDie);
-      assert.isTrue(updatedSettings.sidebarAutoSettleOnMerge);
+      assert.isFalse(updatedSettings.sidebarAutoSettleOnMerge);
       const settingsEvent = yield* collectUntil(
         configQueue,
-        (event) => event.type === "settingsUpdated",
+        (event) =>
+          event.type === "settingsPatched" && event.payload.set.sidebarAutoSettleOnMerge === false,
       );
       assert.isAbove(settingsEvent.length, 0);
       yield* wsConfig.recorder.awaitFlushed;

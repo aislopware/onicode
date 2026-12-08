@@ -30,7 +30,12 @@ import { RuntimeMode } from "./providerPolicy.ts";
 import { HostPressure } from "./resourceTelemetry.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import { ServerProviderUsageLimits, UsageLimitSourceSnapshots } from "./providerUsageLimits.ts";
-import { ServerSettings } from "./settings.ts";
+import {
+  ServerSettings,
+  ServerSettingsWirePatch,
+  SparseServerSettings,
+  decodeSparseServerSettings,
+} from "./settings.ts";
 
 const KeybindingsMalformedConfigIssue = Schema.Struct({
   kind: Schema.Literal("keybindings.malformed-config"),
@@ -978,15 +983,37 @@ export type ServerConfig = typeof ServerConfig.Type;
 /** The snapshot a client that asked for a compact encoding gets, as a `compactSnapshot` event. */
 export const CompactServerConfig = ServerConfig.mapFields((fields) => ({
   ...fields,
+  settings: Schema.optionalKey(fields.settings),
+  sparseSettings: Schema.optionalKey(SparseServerSettings),
   modelCapabilityProfiles: Schema.optionalKey(ModelCapabilityProfiles),
-}));
+  keybindingsOverridesOnly: Schema.optionalKey(Schema.Literal(true)),
+})).check(
+  Schema.makeFilter((config) =>
+    config.settings !== undefined || config.sparseSettings !== undefined
+      ? true
+      : "CompactServerConfig must include settings or sparseSettings.",
+  ),
+);
 export type CompactServerConfig = typeof CompactServerConfig.Type;
 
 export function expandCompactServerConfig(config: CompactServerConfig): ServerConfig {
-  const { modelCapabilityProfiles, providers, ...rest } = config;
+  const {
+    settings,
+    sparseSettings,
+    modelCapabilityProfiles,
+    keybindingsOverridesOnly: _keybindingsOverridesOnly,
+    providers,
+    ...rest
+  } = config;
+  const resolvedSettings =
+    sparseSettings !== undefined ? decodeSparseServerSettings(sparseSettings) : settings;
+  if (resolvedSettings === undefined) {
+    throw new Error("CompactServerConfig must include settings or sparseSettings.");
+  }
   return {
     ...rest,
     providers: expandProviderModelCapabilities(providers, modelCapabilityProfiles),
+    settings: resolvedSettings,
   };
 }
 
@@ -1010,15 +1037,22 @@ export const ServerUpsertKeybindingInput = Schema.Struct({
   command: KeybindingCommand,
   when: Schema.optional(KeybindingWhen),
   replace: Schema.optional(ServerUpsertKeybindingReplaceTarget),
+  overridesOnly: Schema.optionalKey(Schema.Boolean),
+  keybindingsDefaultsDigest: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type ServerUpsertKeybindingInput = typeof ServerUpsertKeybindingInput.Type;
 
-export const ServerRemoveKeybindingInput = ServerUpsertKeybindingReplaceTarget;
+export const ServerRemoveKeybindingInput = Schema.Struct({
+  ...ServerUpsertKeybindingReplaceTarget.fields,
+  overridesOnly: Schema.optionalKey(Schema.Boolean),
+  keybindingsDefaultsDigest: Schema.optionalKey(TrimmedNonEmptyString),
+});
 export type ServerRemoveKeybindingInput = typeof ServerRemoveKeybindingInput.Type;
 
 export const ServerUpsertKeybindingResult = Schema.Struct({
   keybindings: ResolvedKeybindingsConfig,
   issues: ServerConfigIssues,
+  overridesOnly: Schema.optionalKey(Schema.Literal(true)),
 });
 export type ServerUpsertKeybindingResult = typeof ServerUpsertKeybindingResult.Type;
 
@@ -1035,6 +1069,7 @@ export type ServerConfigUpdatedPayload = typeof ServerConfigUpdatedPayload.Type;
 export const ServerConfigKeybindingsUpdatedPayload = Schema.Struct({
   keybindings: ResolvedKeybindingsConfig,
   issues: ServerConfigIssues,
+  overridesOnly: Schema.optionalKey(Schema.Literal(true)),
 });
 export type ServerConfigKeybindingsUpdatedPayload =
   typeof ServerConfigKeybindingsUpdatedPayload.Type;
@@ -1105,6 +1140,14 @@ export const ServerConfigStreamSettingsUpdatedEvent = Schema.Struct({
 export type ServerConfigStreamSettingsUpdatedEvent =
   typeof ServerConfigStreamSettingsUpdatedEvent.Type;
 
+export const ServerConfigStreamSettingsPatchedEvent = Schema.Struct({
+  version: Schema.Literal(1),
+  type: Schema.Literal("settingsPatched"),
+  payload: ServerSettingsWirePatch,
+});
+export type ServerConfigStreamSettingsPatchedEvent =
+  typeof ServerConfigStreamSettingsPatchedEvent.Type;
+
 export const ServerConfigEnvironmentThemesUpdatedPayload = Schema.Struct({
   themes: Schema.Array(EnvironmentTheme),
 });
@@ -1163,6 +1206,7 @@ export const ServerConfigStreamEvent = Schema.Union([
   ServerConfigStreamProviderStatusesEvent,
   ServerConfigStreamProviderStatusDeltasEvent,
   ServerConfigStreamSettingsUpdatedEvent,
+  ServerConfigStreamSettingsPatchedEvent,
   ServerConfigStreamEnvironmentThemesUpdatedEvent,
   ServerConfigStreamUsageLimitSourcesUpdatedEvent,
   ServerConfigStreamHostPressureUpdatedEvent,

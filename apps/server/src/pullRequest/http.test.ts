@@ -49,7 +49,6 @@ it.effect("returns 200 JSON without 304 on POST pull request diffs and enforces 
                 Effect.provideService(EnvironmentAuthenticatedPrincipal, {
                   sessionId: AuthSessionId.make("test-session"),
                   subject: "test",
-                  method: "bearer-access-token",
                   scopes: new Set<AuthEnvironmentScope>(allowed ? ["orchestration:read"] : []),
                 }),
               ),
