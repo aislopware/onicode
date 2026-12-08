@@ -7732,3 +7732,4 @@ fd423f850b	take	fix(web): terminal paths under a project folder with a space ope
 d211b7cfaf	take	fix(web): move to project search finds projects typed without their accents (#51088)
 ffc2ce4aab	take	fix(client-runtime): model references stop at the prose bracket that closes them (#51177)
 024bfc7358	take	take-adapted: ODT text boxes isolated from anchor paragraph marks using TestArchive instead of JSZip
+6026e70dbe	take	fix(web): selecting text by dragging up the chat no longer snaps back to the end (#51103)
