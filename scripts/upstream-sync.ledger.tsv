@@ -7296,3 +7296,4 @@ af50f7b293	take	kept onicode.dev/docs in readAloud.{ts,test.ts}
 dfda51a8bd	take	fix(web): preserve soft line breaks after inline br elements (#50165)
 e1fa95c71f	take	remapped VIRTUAL_INTERFACE (tunl|kube-ipvs|) into packages/shared/src/hostClassification.ts
 5d958eea24	take	fix(web): right arrow no longer accepts a prompt suggestion while the composer menu is open (#50192)
+a9de8331bc	take	fix(server): storage cleanup removes merged task folders whose repo records a nested checkout as a gitlink (#50153)
