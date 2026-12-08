@@ -7571,3 +7571,4 @@ c91e94830d	take	feat(web): add a provider straight from the model picker (adapte
 60e30d5237	take	feat(threads): EXPERIMENTAL group related threads across projects and machines (omitted 3 mobile-nitro + absent client-runtime/threadListV2; added UngroupIcon to ~/icons; oni_thread_group/oni_thread_*; kept useSidebarThreadSearchResults & Guest/Feedback-free settings/root; measured agentContextBudget 4289/3866/82194; 22 locales + docs adapted)
 1526a5e829	skip	apps/server/src/relay/AgentAwarenessRelay.ts only (removed Relay surface)
 0b8ded84f1	take	fix(server): Antigravity checks no longer stall the server when its environment is large
+aa1e4041ce	take	perf(azure-devops): work item details no longer wait on three az rounds (kept Effect.zipWith)
