@@ -7127,3 +7127,4 @@ deb56a054c	take	fix(client-runtime): a server update keeps its progress after it
 9133a6ed9d	take	kept existing symlink/rescan tests + new glob/bang tests with onicode-workspace-symlink-* prefixes
 1529f14c5d	take	kept issues.summary() in link_issue handler and Onicode summary/host tests in IssueService.test.ts
 333cad3803	take	fix(server): stopped subagents no longer block file restore (#49704)
+b52f7e10c3	take	clean merge across 10 mobile navigation/hydration files with onicode/no-unreasoned-state-sync; mobile typecheck and unit tests green
