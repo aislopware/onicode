@@ -7775,3 +7775,4 @@ ebb2fbe542	skip	apps/mobile-nitro/ only (removed on Onicode); classic RN use-com
 48a7249eb2	take	take-adapted: use method "onicode/notifications/open-image" (2x) in packages/shared/src/htmlRender.test.ts matching OPEN_IMAGE_METHOD
 2a3ba0c7b7	take	fix(server): merged-worktree cleanup removes branches landed by rebase or cherry-pick (#51445)
 26b1b48a74	take	fix(web): Ctrl/Cmd+Enter sends instead of picking a composer menu item (#51427)
+eb65b36132	skip	apps/mobile-nitro/ only (removed on Onicode); classic RN use-thread-composer-state.ts:770 already computes titleSeed from raw sideChatCommand.prompt before restoreAttachmentOnlyBootstrapPrompt and useStartSideChat.ts:149,156 forwards it to startTurn
