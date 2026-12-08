@@ -7635,3 +7635,4 @@ d7ee6db4c8	take	fix(web): holding Cmd no longer shifts a hovered grouped thread 
 d817c7a49a	skip	apps/mobile-nitro/ only; classic RN thread-undo-notice.ts already clears/resets timer cleanly
 57a9002ae4	skip	removed T3 Connect client-runtime/src/relay/discovery.*
 2f087fd804	take	fix(client-runtime): keep backticks literal in single-quoted PowerShell call paths (#50759)
+6b3a486a5d	take	fix(server): long tracked folder names no longer end in half a flag or joined emoji (#50765)
