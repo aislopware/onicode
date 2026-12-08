@@ -7517,3 +7517,4 @@ ccc54e42fd	take	fix(web): workflow step previews keep a fenced code example whol
 f6dca2b1d8	take	fix(client-runtime): live thought previews drop italic markers around snake_case names (#50788)
 3699c9281c	take	used Onicode graphemeFloor from @onicode/shared/String in promptTitle
 d522abfee3	take	fix(server): the agent that owns a preview tab can read it while a person drives (#30055)
+dce890554f	take	fix(shared): keep footnotes on lines starting with inline double-dollar math (#50796)
