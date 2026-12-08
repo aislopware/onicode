@@ -208,7 +208,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         message: SIGN_IN_MESSAGE,
       });
     }
-    // A PATH or custom executable has no known version until it rejects the subcommand.
+    // An unversioned custom or PATH executable has no known version until it rejects the subcommand.
     if (/unexpected argument "usage"/.test(stderr.text)) {
       return makeUnavailableUsageLimits({
         checkedAt,

@@ -118,7 +118,11 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
     }),
     Layer.mock(AntigravityInstallation.AntigravityInstallation)({
       managedDirectory: "/unused-managed-runtime",
+      supported: true,
+      latestVersion: Effect.succeed(null),
+      latestVersionChanges: Stream.succeed(null),
       checkForUpdate: Effect.void,
+      fetchChannelVersion: Effect.succeed(null),
       invalidateUpdateCheck: Effect.void,
       // A start during a running install joins it; a later one starts the next operation.
       start: SubscriptionRef.modify(installationState, (current) => {
