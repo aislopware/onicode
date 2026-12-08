@@ -1,7 +1,11 @@
 import type { PreviewAnnotationPayload } from "@onicode/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
-import { ELEMENT_PICKED_CHANNEL, START_PICK_CHANNEL } from "./GuestProtocol.ts";
+import {
+  CANCEL_PICK_CHANNEL,
+  ELEMENT_PICKED_CHANNEL,
+  START_PICK_CHANNEL,
+} from "./GuestProtocol.ts";
 import "./PickPreload.ts";
 import { deepElements, visibleElementRect } from "./PickTarget.ts";
 
@@ -86,6 +90,29 @@ it("keeps the toolbar working inside a web component's modal dialog", () => {
   region.click();
 
   expect(document.documentElement.getAttribute("data-onicode-annotation-tool")).toBe("marquee");
+});
+
+it("restores an edited element's inline !important style when the annotation is cancelled", () => {
+  const element = document.createElement("div");
+  element.style.cssText = "opacity: 0.5 !important; color: red";
+  document.body.append(element);
+  document.elementsFromPoint = () => [element];
+  const shadowRoot = startAnnotation();
+  element.dispatchEvent(
+    new PointerEvent("pointerdown", { button: 0, clientX: 100, clientY: 100, bubbles: true }),
+  );
+  const opacity = shadowRoot.querySelector<HTMLInputElement>('input[type="range"]');
+  if (!opacity) throw new Error("opacity input not found");
+
+  opacity.value = "0.2";
+  opacity.dispatchEvent(new Event("input"));
+  expect(element.style.getPropertyValue("opacity")).toBe("0.2");
+  for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
+
+  expect(element.style.getPropertyValue("opacity")).toBe("0.5");
+  expect(element.style.getPropertyPriority("opacity")).toBe("important");
+  expect(element.style.getPropertyValue("color")).toBe("red");
+  element.remove();
 });
 
 it("starts on pages that require Trusted Types", () => {

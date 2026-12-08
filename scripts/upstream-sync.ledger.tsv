@@ -7594,3 +7594,4 @@ ee2db3f1fd	take	fix(server): cancelling a queued remote task no longer stops its
 681fbc6a2c	take	fix(server): reject false whole-word regex results on long lines (#50631)
 25330c81fa	skip	removed Relay / infra/relay / apps/mobile-nitro / absent contracts/relay.ts and managedRelay.ts
 d22119806b	take	fix(server): settling a Windows thread keeps a running nested PowerShell open (used manager.list in test)
+6d5c6839af	take	fix(desktop): cancelling an annotation restores inline !important styles
