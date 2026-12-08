@@ -28,7 +28,6 @@
     "@effect/vitest": "catalog:",
     "@types/pngjs": "6.0.5",
     "fflate": "0.8.4",
-    "postject": "1.0.0-alpha.6",
     "typescript-native": "npm:typescript@7.0.2",
     "vite-plus": "catalog:"
   }
