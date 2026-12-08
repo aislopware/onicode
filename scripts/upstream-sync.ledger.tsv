@@ -7329,3 +7329,4 @@ d8d010e494	take	adapted styles.xml layer parsing to synchronous OfficeArchive (f
 c4b83aeaa4	skip	apps/mobile-nitro/ only; RN PullRequestMarkdown.tsx and PullRequestMedia.tsx already pass gallery on tapped inline images
 2c30f0448b	take	dropped redundant zoomCommand/isAppZoomChord superseded by previewCommand's isBrowserSurfaceFocused() guard
 17fc05cd9b	take	omitted 2 absent mobile-nitro files; kept useCanShareWithGuest absent in RN CommandPalette.tsx
+2cbe762432	take	fix(web): show total content search matches per file (#50256)
