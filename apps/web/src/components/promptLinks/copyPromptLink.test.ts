@@ -1,7 +1,7 @@
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
 import { EnvironmentId, ThreadId, type ComposerContextId } from "@onicode/contracts";
 import { formatComposerContextReference } from "@onicode/shared/composerContextReferences";
-import { parseNewThreadLink } from "@onicode/shared/promptLinks";
+import { parseNewThreadLink } from "@onicode/client-runtime/prompt-links";
 import { describe, expect, it } from "vite-plus/test";
 
 import { useComposerDraftStore } from "~/composerDraftStore";

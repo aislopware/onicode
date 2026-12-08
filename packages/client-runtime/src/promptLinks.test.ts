@@ -1,7 +1,145 @@
 import { ProviderDriverKind, ProviderInstanceId, type RepositoryIdentity, type ThreadPullRequestLink } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { findPromptLinkProjects, findPromptLinkPullRequestThread, resolvePromptLinkModelSelection } from "./promptLinks.ts";
+import {
+  findPromptLinkProjects,
+  findPromptLinkPullRequestThread,
+  parseNewThreadLink,
+  resolvePromptLinkModelSelection,
+} from "./promptLinks.ts";
+
+const github = (path: string) => ({
+  host: "github.com",
+  path,
+  url: `https://github.com/${path}`,
+});
+
+describe("parseNewThreadLink", () => {
+  const parse = (params: Record<string, string>) =>
+    parseNewThreadLink(new URLSearchParams(params).toString());
+
+  it("reads a repository by GitHub short form or by any known host's URL", () => {
+    expect(
+      parseNewThreadLink(
+        "?prompt=Rate+me&repo=https://github.com/aislopware/onicode.git&provider=Codex&model=gpt-5",
+      ),
+    ).toEqual({
+      ok: true,
+      value: {
+        kind: "new",
+        prompt: { text: "Rate me", hiddenCharacters: 0 },
+        repository: github("aislopware/onicode"),
+        provider: "codex",
+        model: "gpt-5",
+      },
+    });
+    for (const [repo, repository] of [
+      ["octocat/Hello-World", github("octocat/Hello-World")],
+      ["http://github.com/octocat/Hello-World", github("octocat/Hello-World")],
+      ["https://www.github.com/octocat/Hello-World", github("octocat/Hello-World")],
+      ["https://github.com/octocat/Hello-World?tab=readme-ov-file", github("octocat/Hello-World")],
+      ["https://github.com/octocat/Hello-World/#readme", github("octocat/Hello-World")],
+      ["https://github.com/octocat/Hello-World/tree/main", github("octocat/Hello-World")],
+      ["https://github.com/octocat/Hello-World/pull/3/files", github("octocat/Hello-World")],
+      [
+        "https://github.com/octocat/Hello-World/commit/0123456789abcdef0123456789abcdef01234567",
+        github("octocat/Hello-World"),
+      ],
+      [
+        "https://bitbucket.org/atlassian/radar/pull-requests/92",
+        {
+          host: "bitbucket.org",
+          path: "atlassian/radar",
+          url: "https://bitbucket.org/atlassian/radar",
+        },
+      ],
+      [
+        "https://gitlab.com/group/sub/project/-/merge_requests/4",
+        {
+          host: "gitlab.com",
+          path: "group/sub/project",
+          url: "https://gitlab.com/group/sub/project",
+        },
+      ],
+      [
+        "https://bitbucket.org/atlassian/python-bitbucket/src/main/README.md",
+        {
+          host: "bitbucket.org",
+          path: "atlassian/python-bitbucket",
+          url: "https://bitbucket.org/atlassian/python-bitbucket",
+        },
+      ],
+      [
+        "https://dev.azure.com/org/project/_git/web.git",
+        {
+          host: "dev.azure.com",
+          path: "org/project/_git/web.git",
+          url: "https://dev.azure.com/org/project/_git/web.git",
+        },
+      ],
+      [
+        "https://gitlab.com/group/sub/project",
+        {
+          host: "gitlab.com",
+          path: "group/sub/project",
+          url: "https://gitlab.com/group/sub/project",
+        },
+      ],
+    ] as const) {
+      const link = parse({ prompt: "x", repo });
+      expect(link.ok && link.value.kind === "new" && link.value.repository).toEqual(repository);
+    }
+  });
+
+  it("reads a pull request by GitHub short form or by any known host's URL", () => {
+    const onicode = { repository: github("aislopware/onicode"), number: 42 };
+    for (const [pr, pullRequest] of [
+      ["aislopware/onicode/42", onicode],
+      ["aislopware/onicode#42", onicode],
+      ["https://github.com/aislopware/onicode/pull/42/files", onicode],
+      [
+        "https://bitbucket.org/atlassian/python-bitbucket/pull-requests/7/overview",
+        {
+          repository: {
+            host: "bitbucket.org",
+            path: "atlassian/python-bitbucket",
+            url: "https://bitbucket.org/atlassian/python-bitbucket",
+          },
+          number: 7,
+        },
+      ],
+    ] as const) {
+      const expected = {
+        ...pullRequest,
+        url: `${pullRequest.repository.url}/${pullRequest.repository.host === "github.com" ? "pull" : "pull-requests"}/${pullRequest.number}`,
+      };
+      expect(parse({ pr })).toEqual({
+        ok: true,
+        value: { kind: "pull-request", pullRequest: expected, prompt: null },
+      });
+    }
+  });
+
+  it("refuses repositories and pull requests it cannot read", () => {
+    for (const repo of ["../etc", "https://example.test/a/b", "file:///etc/passwd", "a"]) {
+      expect(parse({ prompt: "x", repo }).ok).toBe(false);
+    }
+    // Pages that are not a repository, and Bitbucket Data Center routes no definition reads.
+    for (const repo of [
+      "https://github.com/a/b/issues/9",
+      "https://gitlab.com/group/project/-/issues/9",
+      "https://github.com/a/b/c",
+      "https://bitbucket.org/ws/web/downloads",
+      "https://bitbucket.example.test/projects/PROJ/repos/web/browse",
+      "https://bitbucket.example.test/scm/proj/web.git",
+    ]) {
+      expect(parse({ prompt: "x", repo }).ok, repo).toBe(false);
+    }
+    for (const pr of ["a/b", "https://example.test/a/b/pull/1", "https://github.com/a/b/pull/0"]) {
+      expect(parse({ pr }).ok).toBe(false);
+    }
+  });
+});
 
 const identity = (canonicalKey: string, origin?: string): RepositoryIdentity => ({
   canonicalKey,
@@ -20,11 +158,26 @@ describe("findPromptLinkProjects", () => {
       { id: "recent", repositoryIdentity: identity("github.com/AislopWare/OniCode") },
       { id: "older", repositoryIdentity: identity("github.com/aislopware/onicode") },
     ];
-    const ids = (owner: string, name: string) =>
-      findPromptLinkProjects(projects, { owner, name }).map((project) => project.id);
-    expect(ids("aislopware", "onicode")).toEqual(["recent", "older"]);
-    expect(ids("me", "onicode")).toEqual(["fork"]);
-    expect(ids("gitlab", "x")).toEqual([]);
+    const ids = (path: string) =>
+      findPromptLinkProjects(projects, github(path)).map((project) => project.id);
+    expect(ids("aislopware/onicode")).toEqual(["recent", "older"]);
+    expect(ids("me/onicode")).toEqual(["fork"]);
+    expect(ids("gitlab/x")).toEqual([]);
+  });
+
+  it("matches a Bitbucket checkout cloned over its SSH host", () => {
+    const projects = [
+      { id: "ssh", repositoryIdentity: identity("altssh.bitbucket.org/acme/web") },
+      { id: "github", repositoryIdentity: identity("github.com/acme/web") },
+    ];
+    const repository = {
+      host: "bitbucket.org",
+      path: "Acme/Web",
+      url: "https://bitbucket.org/Acme/Web",
+    };
+    expect(findPromptLinkProjects(projects, repository).map((project) => project.id)).toEqual([
+      "ssh",
+    ]);
   });
 
   it("puts open copies before archived ones, keeping recency within each", () => {
@@ -42,7 +195,7 @@ describe("findPromptLinkProjects", () => {
       },
     ];
     expect(
-      findPromptLinkProjects(projects, { owner: "aislopware", name: "onicode" }).map(
+      findPromptLinkProjects(projects, github("aislopware/onicode")).map(
         (project) => project.id,
       ),
     ).toEqual(["recent", "older", "archived"]);
@@ -74,7 +227,7 @@ describe("findPromptLinkPullRequestThread", () => {
         thread("parent", "2026-01-02T00:00:00.000Z", false),
         thread("side-chat", "2026-01-03T00:00:00.000Z", true),
       ],
-      { owner: "acme", name: "web", number: 7 },
+      { repository: github("acme/web"), number: 7, url: "https://github.com/acme/web/pull/7" },
     );
     expect(found?.id).toBe("parent");
   });

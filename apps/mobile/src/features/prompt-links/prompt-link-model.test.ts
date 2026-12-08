@@ -1,4 +1,4 @@
-import { parseNewThreadLink } from "@onicode/shared/promptLinks";
+import { parseNewThreadLink } from "@onicode/client-runtime/prompt-links";
 import { describe, expect, it } from "vite-plus/test";
 
 import { promptLinkSearchFromParams, stepPendingPromptLink } from "./prompt-link-model";
@@ -17,7 +17,11 @@ describe("promptLinkSearchFromParams", () => {
       value: {
         kind: "new",
         prompt: { text: "Fix the bug & add tests = done?", hiddenCharacters: 0 },
-        repository: { owner: "aislopware", name: "onicode" },
+        repository: {
+          host: "github.com",
+          path: "aislopware/onicode",
+          url: "https://github.com/aislopware/onicode",
+        },
         provider: "codex",
         model: null,
       },
