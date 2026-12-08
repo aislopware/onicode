@@ -7139,3 +7139,4 @@ a625014164	take	adopted compact MCP subgrid table + toolsSettings.logic.ts while
 be34aa792e	take	used shownWhenIdle in subagentChainIds/omitIdleSubagentShellsWith so workflowStep chains stay consistent; preserved workflow-step and item-count tests
 72d473b6e1	take	Also passed formattingLocale to ProviderSessionDialogs formatContextWindowTokens callers
 53d5d58190	take	Rekeyed promptCacheByNativeThread and announcedAutoFallbacks in adoptNativeSessionId, preserved liveSessionContext/draftActivity/installedAtInit/skillsLaunch/rememberModelLedger, and updated cleared ledger test to pass adopted providerThread
+c6837d14f6	take	Applied cleanly with ONICODE_OPENCODE_PROBE_TIMEOUT_MS rebrand; driver.test.ts 43/43 passed
