@@ -7795,3 +7795,4 @@ c4dadbdde5	take	fix(web): the agent picker no longer selects a hidden plan agent
 7970cede13	take	take-adapted: preserve ~/icons, releaseProjectDrafts, carryFanoutSelections inside draftThreadsByThreadKey loop, and closeUnreachableDraftThreadTerminals in ProjectSettingsPanel.tsx and fanout assertions in ProjectSettingsPanel.browser.test.tsx
 8205668f7a	take	take-adapted: rebrand --t3-epub-anonymous- to --oni-epub-anonymous- in epubPreview.ts and FilePreviewPanel.test.ts, swap new JSZip() to new TestArchive(), keep OfficeArchive/archiveText
 7561767b47	take	take-adapted: swap new JSZip() to new TestArchive() in FilePreviewPanel.test.ts
+bb18f08ce5	take	fix(shared): read aloud highlights the word before an &nbsp; question mark (#51467)
