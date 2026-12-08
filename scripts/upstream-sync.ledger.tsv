@@ -7268,3 +7268,4 @@ ae7d5072a0	take	adapted clearOwnerCaches/hasAgentServerForThreads to Onicode req
 91a5c326b2	take	fix(web): the project action Delete confirmation names the saved action (#50118)
 021d1fc79b	take	kept SOCKS error test alongside missing Node.js test in AntigravityDriver.test.ts
 a2c4bc5243	take	fix(web): custom snooze durations read a decimal comma in the app language (#50122)
+d8e049f9ed	take	kept ServerActivation import alongside TaskFolders/projectFolders in ThreadHandoff.ts
