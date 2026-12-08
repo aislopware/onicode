@@ -7336,3 +7336,4 @@ f778e0ee62	take	kept Onicode gh stack merge test cases alongside apostrophe merg
 150252a875	take	kept quoted file mention and unclosed bracket tests alongside trailing punctuation test
 fa0deb4b71	take	fix(server): HandoffGit tests keep their exit-1 hooks inside the temp repos (#50276)
 49a0f095d9	take	fix(server): omit Claude Desktop scratch workspace reminders from imported messages (#50262)
+69cff07beb	take	fix(web): review comment chips keep the typed indentation (#50273)
