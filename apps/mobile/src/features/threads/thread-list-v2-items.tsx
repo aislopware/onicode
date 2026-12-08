@@ -27,6 +27,7 @@ import {
   formatWorkingDurationLabel,
   resolveThreadWorkingStartedAt,
   threadCanMarkUnread,
+  workingDurationShownMs,
 } from "@onicode/client-runtime/state/models";
 import { type EnvironmentId, type EnvironmentMachineKind } from "@onicode/contracts";
 import { toServerClock } from "@onicode/client-runtime/clock";
@@ -213,14 +214,17 @@ function ThreadListV2Duration(props: {
 }) {
   const messages = useMessages();
   const startedAtMs = Date.parse(props.startedAt ?? "");
-  const label = useVisibleSecondClockValue(Number.isFinite(startedAtMs), (nowMs) =>
-    formatWorkingDurationLabel(toServerClock(props.environmentId, nowMs) - startedAtMs, messages),
+  const active = Number.isFinite(startedAtMs);
+  const shownMs = useVisibleSecondClockValue(active, (nowMs) =>
+    active ? workingDurationShownMs(toServerClock(props.environmentId, nowMs) - startedAtMs) : 0,
   );
-  if (!Number.isFinite(startedAtMs)) return null;
+  if (!active) return null;
   return (
     <>
       {props.leadingSpace ? " " : null}
-      <RNText style={TABULAR_DURATION_STYLE}>{label}</RNText>
+      <RNText style={TABULAR_DURATION_STYLE}>
+        {formatWorkingDurationLabel(shownMs, messages)}
+      </RNText>
     </>
   );
 }

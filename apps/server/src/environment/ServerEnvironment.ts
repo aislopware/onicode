@@ -9,6 +9,7 @@ import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -195,8 +196,14 @@ export const make = Effect.gen(function* () {
   const hostLibc = hostPlatform === "linux" ? yield* HostProcess.LinuxLibc : undefined;
   const environmentId = yield* identity.getEnvironmentId;
   const cwdBaseName = path.basename(serverConfig.cwd).trim();
-  const label = yield* resolveServerEnvironmentLabel({ cwdBaseName });
-  const machine = yield* detectServerEnvironmentMachineKind();
+  // Host label and machine probes spawn OS commands; run them concurrently with startup and join on descriptor reads.
+  const hostMetadataFiber = yield* Effect.all(
+    {
+      label: resolveServerEnvironmentLabel({ cwdBaseName }),
+      machine: detectServerEnvironmentMachineKind(),
+    },
+    { concurrency: "unbounded" },
+  ).pipe(Effect.forkScoped);
   const launcher = yield* resolveServiceLauncherMode();
   const serverSelfUpdate = resolveServerSelfUpdateCapability({
     desktopManaged: serverConfig.mode === "desktop",
@@ -210,14 +217,8 @@ export const make = Effect.gen(function* () {
     serverConfig.desktopTelemetryControlFd !== undefined;
 
   const databaseMigration = databaseMigrationHead(serverConfig.dbPath);
-  const descriptor: ExecutionEnvironmentDescriptor = {
+  const baseDescriptor: Omit<ExecutionEnvironmentDescriptor, "label" | "platform"> = {
     environmentId,
-    label,
-    platform: {
-      os: platformOs(hostPlatform),
-      arch: platformArch(hostArchitecture),
-      ...(machine === null ? {} : { machine }),
-    },
     serverVersion: packageJson.version,
     orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
     ...(databaseMigration === undefined ? {} : { databaseMigration }),
@@ -360,12 +361,22 @@ export const make = Effect.gen(function* () {
 
   return ServerEnvironment.of({
     getEnvironmentId: Effect.succeed(environmentId),
-    getDescriptor: alwaysOn.pipe(
-      Effect.map((value) => ({
-        ...descriptor,
-        ...(value === undefined ? {} : { alwaysOn: value }),
-      })),
-    ),
+    getDescriptor: Effect.gen(function* () {
+      const [{ label, machine }, alwaysOnValue] = yield* Effect.all(
+        [Fiber.join(hostMetadataFiber), alwaysOn],
+        { concurrency: "unbounded" },
+      );
+      return {
+        ...baseDescriptor,
+        label,
+        platform: {
+          os: platformOs(hostPlatform),
+          arch: platformArch(hostArchitecture),
+          ...(machine === null ? {} : { machine }),
+        },
+        ...(alwaysOnValue === undefined ? {} : { alwaysOn: alwaysOnValue }),
+      };
+    }),
   });
 });
 

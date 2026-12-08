@@ -1,5 +1,6 @@
 import type { ServerProviderSkill } from "@onicode/contracts";
 import { graphemeFloor } from "@onicode/shared/String";
+import { SKILL_MENTION_PATTERN } from "@onicode/shared/composerInlineTokens";
 
 /**
  * Claude expands one skill per message only when `/name` starts the text block.
@@ -7,9 +8,9 @@ import { graphemeFloor } from "@onicode/shared/String";
  * https://github.com/anthropics/claude-code/issues/87113
  */
 
-/** Match packages/shared/src/composerInlineTokens.ts so displayed chips and dispatched skills accept the same tokens. */
-const SKILL_MENTION_PATTERN =
-  /(^|\s)\p{Sc}(?![0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?(?:\s|$))(?=[a-zA-Z0-9:_-]*[a-zA-Z])([a-zA-Z0-9][a-zA-Z0-9:_-]*)(?=\s|$)/gu;
+export function hasClaudeSkillMention(text: string): boolean {
+  return !text.matchAll(SKILL_MENTION_PATTERN).next().done;
+}
 
 export const FRONTMATTER_PATTERN = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 
