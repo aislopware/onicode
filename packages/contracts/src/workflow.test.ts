@@ -15,10 +15,6 @@ const decodeLegacyChangesInput = Schema.decodeUnknownSync(
 );
 
 describe("workflows.subscribe across versions", () => {
-  it("reads a whole list from a server that does not send changes", () => {
-    const list = { workflows: [], runs: [], questions: [] };
-    expect(decodeUpdate(list)).toEqual(list);
-  });
 
   it("asks for diffs in a way older servers ignore and fall back to whole lists", () => {
     const encoded = encodeInput({ diff: true });

@@ -86,13 +86,13 @@ export const deriveProviderInstanceConfigMap = (
   return merged as ProviderInstanceConfigMap;
 };
 
-export const DEV_REPLAY_INSTANCE_ID = ProviderInstanceId.make("devReplay");
+const DEV_REPLAY_INSTANCE_ID = ProviderInstanceId.make("devReplay");
 
 /**
  * Dev servers keep a free ACP agent that replays recorded turns, so UI checks need no paid
  * model. Packaged servers ship no agent script and skip it.
  */
-export const seedDevReplayInstance = Effect.fn(
+const seedDevReplayInstance = Effect.fn(
   "ProviderInstanceRegistryHydration.seedDevReplayInstance",
 )(function* () {
   const config = yield* ServerConfig.ServerConfig;
@@ -143,7 +143,7 @@ const vaultConfigs = (settings: ServerSettings) =>
   Object.entries(settings.secretProviders).map(([id, { kind, config }]) => [id, kind, config]);
 
 // A host built earlier (for the ACP registry) lacks PortDiscovery; build this one fresh.
-export const providerHostLayer = Layer.fresh(ProviderHostLive.layer);
+const providerHostLayer = Layer.fresh(ProviderHostLive.layer);
 
 export const layerSettingsWatcher = (
   settingsChanges: Stream.Stream<ServerSettings>,

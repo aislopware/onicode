@@ -79,28 +79,6 @@ describe("SidebarHostPressureWarning", () => {
     expect(warningTitles(screen.container)).toEqual(["Memory is slowing agents on cups"]);
   });
 
-  it("collapses strained machines into one notice listing each", async () => {
-    setup({ cups: { memory: "severe" }, nucbox: { memory: "severe" }, vps: {} });
-    await using screen = await renderWarning();
-    const pills = screen.container.querySelectorAll<HTMLButtonElement>("[data-host-pressure]");
-    expect(pills).toHaveLength(1);
-    expect(pills[0]!.getAttribute("aria-label")).toBe("Memory is slowing agents on 2 machines");
-
-    await act(() => pills[0]!.click());
-    await vi.waitFor(() => {
-      const popup = document.querySelector('[data-slot="popover-popup"]');
-      expect(popup?.textContent).toContain("cups");
-      expect(popup?.textContent).toContain("nucbox");
-      expect(popup?.textContent).not.toContain("vps");
-    });
-  });
-
-  it("falls back to a generic title when machines are strained differently", async () => {
-    setup({ cups: { memory: "severe" }, nucbox: { disk: "severe", diskFreeBytes: 1_000_000 } });
-    await using screen = await renderWarning();
-    expect(warningTitles(screen.container)).toEqual(["2 machines need attention"]);
-  });
-
   it("closes once a culprit's thread opens", async () => {
     setup({ cups: { memory: "severe" } });
     await using screen = await renderWarning();
@@ -118,24 +96,6 @@ describe("SidebarHostPressureWarning", () => {
     await vi.waitFor(() =>
       expect(document.querySelector('[data-slot="popover-popup"]')).toBeNull(),
     );
-  });
-
-  it("names overload once when a machine is short on both CPU and I/O", async () => {
-    setup({ A: { cpu: "severe", io: "severe" }, B: { memory: "severe" } });
-    await using screen = await renderWarning();
-    await act(() =>
-      screen.container.querySelector<HTMLButtonElement>("[data-host-pressure]")!.click(),
-    );
-    const popup = await vi.waitFor(() => {
-      const element = document.querySelector('[data-slot="popover-popup"]');
-      expect(element?.textContent).toContain("Work waits on disk reads and writes");
-      return element!;
-    });
-    const machineA = [...popup.querySelectorAll("section")].find(
-      (section) => section.querySelector("p")?.textContent === "A",
-    );
-    expect(machineA?.querySelectorAll("p")[1]?.textContent).toBe("Machine overloaded");
-    expect(popup.textContent?.match(/Machine overloaded/g)).toHaveLength(2);
   });
 
   it("stays hidden until the problem clears, then shows its return", async () => {

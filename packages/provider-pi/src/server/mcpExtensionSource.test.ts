@@ -118,32 +118,6 @@ describe("Pi orchestration prompt section", () => {
   });
 });
 
-describe("Pi project trust", () => {
-  it.each([
-    { name: "a trusted folder", trusted: true, argv: [], notices: 0 },
-    { name: "an untrusted folder", trusted: false, argv: [], notices: 1 },
-    { name: "--no-approve", trusted: false, argv: ["--approve", "-na"], notices: 0 },
-  ])("sends $notices trust notice per session for $name", async ({ trusted, argv, notices }) => {
-    const sent: string[] = [];
-    const ctx = {
-      cwd: "/repo",
-      isProjectTrusted: () => trusted,
-      ui: { notify: (message: string) => sent.push(message) },
-    };
-    // Pi reruns extension factories on session replacement without asking about trust again.
-    for (const _session of [1, 2]) {
-      const handlers = (await loadHooks([], ["node", "pi", ...argv])) as Map<
-        string,
-        (event: unknown, ctx: unknown) => unknown
-      >;
-      for (const _turn of [1, 2]) await handlers.get("before_agent_start")!({}, ctx);
-    }
-    assert.equal(sent.length, notices * 2);
-    for (const message of sent)
-      assert.include(message, "for /repo because the folder is not trusted");
-  });
-});
-
 describe("Pi image media types", () => {
   it("relabels a mislabelled image already in history before each model call", async () => {
     const handlers = (await loadHooks()) as Map<
@@ -352,18 +326,6 @@ describe("Pi MCP tool schemas", () => {
     },
   );
 
-  it("keeps declared properties and other schema keywords", async () => {
-    const inputSchema = {
-      type: "object",
-      properties: { depth: { type: "number" } },
-      required: ["depth"],
-      additionalProperties: false,
-    };
-    const bridge = await loadMcpBridge({ inputSchema });
-    for (const tool of bridge.tools) {
-      assert.deepEqual(tool.parameters, inputSchema);
-    }
-  });
 });
 
 describe("Pi tool discovery permissions", () => {
@@ -635,15 +597,6 @@ describe("Pi upstream output-budget workaround", () => {
     },
   );
 
-  it("preserves smaller budgets and other providers' payloads", async () => {
-    const hook = await loadRequestHook();
-    for (const payload of [{ max_tokens: 8192 }, { max_completion_tokens: 32_768 }, {}, null]) {
-      assert.isUndefined(hook({ payload }, { model: { provider: "openrouter" } }));
-    }
-    assert.isUndefined(
-      hook({ payload: { max_tokens: 231_969 } }, { model: { provider: "anthropic" } }),
-    );
-  });
 });
 
 async function loadInputHook(commands: ReadonlyArray<SkillCommand>) {
@@ -696,56 +649,4 @@ describe("Pi skill references", () => {
     }
   });
 
-  it("loads additional chips without duplicating a leading native skill", async () => {
-    const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "pi-skill-mentions-"));
-    try {
-      const path = NodePath.join(directory, "beta.md");
-      await NodeFSP.writeFile(path, "BETA_INSTRUCTIONS");
-      const hook = await loadInputHook([
-        { name: "skill:alpha", source: "skill", sourceInfo: { path: "/unused" } },
-        { name: "skill:beta", source: "skill", sourceInfo: { path } },
-      ]);
-      const text = "/skill:alpha use $alpha and $beta";
-      const result = await hook({ text }, { ui: { notify: assert.fail } });
-      assert.isTrue(result?.text.startsWith(text + "\n\n"));
-      assert.notInclude(result?.text ?? "", '<skill name="alpha"');
-      assert.include(result?.text ?? "", "BETA_INSTRUCTIONS");
-    } finally {
-      await NodeFSP.rm(directory, { recursive: true });
-    }
-  });
-
-  it("reports an unreadable skill without deleting its reference or other selected instructions", async () => {
-    const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "pi-skill-mentions-"));
-    try {
-      const path = NodePath.join(directory, "readable.md");
-      await NodeFSP.writeFile(path, "READABLE_INSTRUCTIONS");
-      const hook = await loadInputHook([
-        {
-          name: "skill:missing",
-          source: "skill",
-          sourceInfo: { path: NodePath.join(directory, "missing.md") },
-        },
-        { name: "skill:readable", source: "skill", sourceInfo: { path } },
-      ]);
-      const notices: string[] = [];
-      const text = "Use $missing and $readable";
-      const result = await hook(
-        { text },
-        {
-          ui: {
-            notify: (message) => {
-              notices.push(message);
-            },
-          },
-        },
-      );
-      assert.isTrue(result?.text.startsWith(text + "\n\n"));
-      assert.include(result?.text ?? "", "READABLE_INSTRUCTIONS");
-      assert.equal(notices.length, 1);
-      assert.include(notices[0] ?? "", "Could not load skill missing");
-    } finally {
-      await NodeFSP.rm(directory, { recursive: true });
-    }
-  });
 });

@@ -173,28 +173,6 @@ it.each(["workspace-file", "media-file"] as const)(
   },
 );
 
-it.each(["save", "copy-image", "open-file"])(
-  "rechecks access when %s is selected from an already open native menu",
-  async (action) => {
-    state.sessions.set(environmentId, granted);
-    const choice = deferred<string>();
-    const completed = deferred<void>();
-    state.showMenu.mockReturnValue(choice.promise);
-    state.menuFinished = () => completed.resolve();
-    state.openFile.mockImplementation(() => completed.resolve());
-    openMenu(hostSource());
-
-    state.sessions.set(environmentId, denied);
-    choice.resolve(action);
-    await completed.promise;
-
-    expect(state.mint).not.toHaveBeenCalled();
-    expect(state.download).not.toHaveBeenCalled();
-    expect(state.clipboard).not.toHaveBeenCalled();
-    expect(state.openFile).not.toHaveBeenCalled();
-  },
-);
-
 it("runs one save at a time per media", async () => {
   state.sessions.set(environmentId, granted);
   const download = deferred<undefined>();

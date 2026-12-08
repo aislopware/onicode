@@ -22,14 +22,7 @@ vi.mock("../../state/server", () => ({
 }));
 
 import type { ModelOption } from "../../lib/modelOptions";
-import {
-  buildComposerModelItems,
-  buildComposerSlashCommandItems,
-  detectComposerMenuTrigger,
-  resolveComposerCommandSelection,
-  resolveComposerMenuSelection,
-  resolveComposerMenuTrigger,
-} from "./use-composer-command-menu";
+import { buildComposerModelItems, buildComposerSlashCommandItems, detectComposerMenuTrigger, resolveComposerCommandSelection, resolveComposerMenuTrigger } from "./use-composer-command-menu";
 
 describe("detectComposerMenuTrigger", () => {
   it.each([
@@ -43,41 +36,6 @@ describe("detectComposerMenuTrigger", () => {
     const trigger = detectComposerMenuTrigger(text, cursor);
     expect(trigger === null).toBe(suppressed);
     if (!suppressed) expect(trigger).toMatchObject({ kind: "pull-request", query: "4" });
-  });
-});
-
-describe("resolveComposerMenuSelection", () => {
-  it("prefers the caret an insertion placed in the current draft text", () => {
-    expect(
-      resolveComposerMenuSelection({
-        draftMessage: "hello @chip ",
-        ownerKey: "draft-a",
-        inserted: { start: 12, end: 12 },
-        local: { ownerKey: "draft-a", start: 2, end: 2 },
-      }),
-    ).toEqual({ start: 12, end: 12 });
-  });
-
-  it("clamps the composer's own caret when the draft shrinks", () => {
-    expect(
-      resolveComposerMenuSelection({
-        draftMessage: "hi",
-        ownerKey: "draft-a",
-        inserted: null,
-        local: { ownerKey: "draft-a", start: 5, end: 9 },
-      }),
-    ).toEqual({ start: 2, end: 2 });
-  });
-
-  it("starts at the end of the draft after switching owners", () => {
-    expect(
-      resolveComposerMenuSelection({
-        draftMessage: "other draft",
-        ownerKey: "draft-b",
-        inserted: null,
-        local: { ownerKey: "draft-a", start: 1, end: 1 },
-      }),
-    ).toEqual({ start: 11, end: 11 });
   });
 });
 

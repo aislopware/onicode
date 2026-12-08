@@ -1685,7 +1685,7 @@ export function isRightPanelOpen(ref: ScopedThreadRef | null): boolean {
   return selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref).isOpen;
 }
 
-export function selectThreadPanelVisibility(
+function selectThreadPanelVisibility(
   byThreadKey: Record<string, ThreadPanelVisibility>,
   ref: ScopedThreadRef | null | undefined,
 ): ThreadPanelVisibility {

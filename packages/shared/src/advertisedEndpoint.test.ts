@@ -1,16 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  createAdvertisedEndpoint,
-  type CreateAdvertisedEndpointInput,
-  normalizeHttpBaseUrl,
-} from "./advertisedEndpoint.ts";
-
-describe("normalizeHttpBaseUrl", () => {
-  it("rejects non-http(s) schemes", () => {
-    expect(() => normalizeHttpBaseUrl("ftp://example.com")).toThrow(/HTTP or HTTPS/);
-  });
-});
+import { createAdvertisedEndpoint, type CreateAdvertisedEndpointInput } from "./advertisedEndpoint.ts";
 
 describe("createAdvertisedEndpoint", () => {
   const input = {

@@ -1,4 +1,3 @@
-import { claimThreadOpen } from "@onicode/client-runtime/state/thread-search";
 import { EnvironmentId, type ScopedThreadRef, ThreadId } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
@@ -63,35 +62,6 @@ function visitedThreadIds() {
     ([, input]) => (input as { input: { threadId: string } }).input.threadId,
   );
 }
-
-it("records the visit of the next thread at once after switching threads", async () => {
-  mocks.visitRun.mockReset();
-  mocks.visitRun.mockReturnValue(Effect.void);
-  appAtomRegistry.set(presentAtom, true);
-  setShell(threadA, "2026-01-02T00:00:00.000Z");
-  setShell(threadB, "2026-01-03T00:00:00.000Z");
-  using _timers = fakeTimers();
-  vi.setSystemTime(NOW);
-
-  await using screen = await render(
-    <AppAtomRegistryProvider>
-      <ThreadVisitWatermark threadRef={threadA} />
-    </AppAtomRegistryProvider>,
-  );
-  expect(visitedThreadIds()).toEqual(["a"]);
-
-  // A palette pick already sent B's open with its query, so B's visit is a plain watermark advance.
-  claimThreadOpen(threadB.environmentId, threadB.threadId, NOW);
-  await screen.rerender(
-    <AppAtomRegistryProvider>
-      <ThreadVisitWatermark threadRef={threadB} />
-    </AppAtomRegistryProvider>,
-  );
-
-  // Thread A's throttle must not hold back B's first watermark: leaving B
-  // within the throttle window would otherwise keep it unread.
-  expect(visitedThreadIds()).toEqual(["a", "b"]);
-});
 
 it("records no visit while nobody is at the window", async () => {
   mocks.visitRun.mockReset();

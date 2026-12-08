@@ -111,21 +111,6 @@ it.each(["niri", "hyprland"] as const)(
   },
 );
 
-it("withdraws a stale diff and requires another read instead of retrying its write", async () => {
-  using _env = setup();
-  await using screen = await renderConfig();
-  await screen.click("Review changes");
-  bridge.applySnapShotConfig.mockRejectedValue(
-    new Error("Your config changed since this preview."),
-  );
-  await screen.click("Save shortcut");
-  expect(screen.alert()?.textContent).toContain("Review the changes and try again");
-  expect(screen.advanced().textContent).toContain("Your config changed since this preview.");
-  expect(screen.button("Review changes")).toBeDefined();
-  expect(screen.diff()).toBeNull();
-  expect(complete).not.toHaveBeenCalled();
-});
-
 it("words a failed save in the language the app switches to", async () => {
   using _env = setup();
   const [english, german] = await Promise.all([

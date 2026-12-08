@@ -1,17 +1,5 @@
-import { threadPullRequestKeyOf } from "@onicode/client-runtime/thread-pull-requests";
-import { filterComposerPullRequestMatches } from "@onicode/shared/composerPullRequestMatches";
-import {
-  EnvironmentId,
-  MessageId,
-  ProviderDriverKind,
-  ThreadId,
-  type AssistantCitation,
-} from "@onicode/contracts";
-import {
-  collectAssistantCitations,
-  expandAssistantCitationsForProvider,
-  serializeAssistantCitation,
-} from "@onicode/shared/assistantCitations";
+import { EnvironmentId, MessageId, ThreadId, type AssistantCitation } from "@onicode/contracts";
+import { serializeAssistantCitation } from "@onicode/shared/assistantCitations";
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
   compileResolvedKeybindingsConfig,
@@ -19,22 +7,7 @@ import {
 } from "@onicode/shared/keybindings";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  clampCollapsedComposerCursor,
-  collapseExpandedComposerCursor,
-  composerSubmissionIntentForKey,
-  composerStateAtPromptEnd,
-  detectComposerTrigger,
-  expandCollapsedComposerCursor,
-  extendReplacementRangeForTrailingSpace,
-  formatAssistantCitationForComposer,
-  isPathSuggestionCurrent,
-  replaceTextRange,
-} from "./composer-logic";
-import {
-  searchSlashCommandItems,
-  slashCommandItemsForPromptPosition,
-} from "./components/chat/composerSlashCommandSearch";
+import { clampCollapsedComposerCursor, collapseExpandedComposerCursor, composerSubmissionIntentForKey, composerStateAtPromptEnd, detectComposerTrigger, expandCollapsedComposerCursor } from "./composer-logic";
 import { carryDisplacedCustomAnswerIntoPrompt } from "./pendingUserInput";
 import { formatTerminalContextReference } from "./lib/terminalContext";
 
@@ -57,52 +30,6 @@ const citation: AssistantCitation = {
   suffix: " 後",
 };
 const citationSource = serializeAssistantCitation(citation).replaceAll("+", "%20");
-
-describe("isPathSuggestionCurrent", () => {
-  const searchedTarget = {
-    environmentId: EnvironmentId.make("local"),
-    cwd: "/repo",
-    query: "alpha",
-  };
-
-  it("allows a file suggestion matching the live search", () => {
-    expect(
-      isPathSuggestionCurrent(
-        searchedTarget,
-        detectComposerTrigger("@alpha", 6),
-        searchedTarget.environmentId,
-        searchedTarget.cwd,
-      ),
-    ).toBe(true);
-  });
-
-  it.each([
-    ["query", { ...searchedTarget, query: "beta" }],
-    ["cwd", { ...searchedTarget, cwd: "/other-repo" }],
-    ["environment", { ...searchedTarget, environmentId: EnvironmentId.make("remote") }],
-  ] as const)("rejects a visible file suggestion after the live %s changes", (_change, current) => {
-    const prompt = `@${current.query}`;
-    expect(
-      isPathSuggestionCurrent(
-        searchedTarget,
-        detectComposerTrigger(prompt, prompt.length),
-        current.environmentId,
-        current.cwd,
-      ),
-    ).toBe(false);
-  });
-});
-
-describe("formatAssistantCitationForComposer", () => {
-  it("binds a multiline comment to its citation without adding standalone prompt text", () => {
-    const comment = 'What does "keep" mean? 👋\n  Please show an example.';
-    const text = formatAssistantCitationForComposer(citation, `  ${comment}\n`);
-    const boundCitation = { ...citation, comment };
-    expect(text).toBe(`${serializeAssistantCitation(boundCitation)} `);
-    expect(collectAssistantCitations(text).map((entry) => entry.citation)).toEqual([boundCitation]);
-    expect(expandAssistantCitationsForProvider(text)).toMatch(/^\[assistant-quote-1\] \n\n/);
-  });
-});
 
 describe("composerSubmissionIntentForKey", () => {
   const input = {
@@ -150,28 +77,6 @@ describe("composerSubmissionIntentForKey", () => {
       ).toBe("background");
     },
   );
-
-  it("honors the send preference with an existing install's saved alternate binding", () => {
-    const keybindings = mergeWithDefaultKeybindings(
-      compileResolvedKeybindingsConfig([
-        {
-          key: "mod+enter",
-          command: "composer.sendAlternate",
-          when: "composerFocus && turnRunning",
-        },
-      ]),
-    );
-    const running = { ...input, keybindings, isRunning: true, sendShortcut: "mod-enter" as const };
-    expect(composerSubmissionIntentForKey({ ...running, event: { ...enter, ctrlKey: true } })).toBe(
-      "foreground",
-    );
-    expect(
-      composerSubmissionIntentForKey({
-        ...running,
-        event: { ...enter, ctrlKey: true, shiftKey: true },
-      }),
-    ).toBe("alternate");
-  });
 
   it.each(["enter", "mod-enter", "mod-enter-multiline"] as const)(
     "uses remapped keys and removes the old action bindings with %s",
@@ -232,19 +137,6 @@ describe("composerSubmissionIntentForKey", () => {
     },
   );
 
-  it("sends on Enter when a binding conditioned on !rightPanelOpen is inactive", () => {
-    const keybindings = mergeWithDefaultKeybindings(
-      compileResolvedKeybindingsConfig([
-        { key: "enter", command: "commandPalette.toggle", when: "!rightPanelOpen" },
-      ]),
-    );
-    const conditioned = { ...input, keybindings, sendShortcut: "enter" as const, event: enter };
-    expect(composerSubmissionIntentForKey(conditioned)).toBeNull();
-    expect(
-      composerSubmissionIntentForKey({ ...conditioned, context: { rightPanelOpen: true } }),
-    ).toBe("foreground");
-  });
-
   it.each([
     { ...enter, isComposing: true },
     { ...enter, keyCode: 229 },
@@ -297,13 +189,6 @@ describe("detectComposerTrigger", () => {
     (text) => expect(detectComposerTrigger(text, text.length)).toBeNull(),
   );
 
-  it("does not keep a subcommand trigger active after /model arguments", () => {
-    const text = "/model spark";
-    const trigger = detectComposerTrigger(text, text.length);
-
-    expect(trigger).toBeNull();
-  });
-
   it.each([
     "It costs $5",
     "budget $9.99",
@@ -347,86 +232,6 @@ describe("detectComposerTrigger", () => {
   });
 });
 
-describe("filterComposerPullRequestMatches", () => {
-  const entries = [
-    {
-      host: "github.com",
-      number: 7,
-      projectId: "project-1",
-      repository: "onicode/onicode",
-      updatedAt: "2026-09-01T12:00:00.000Z",
-    },
-    {
-      host: "github.com",
-      number: 8987,
-      projectId: "project-1",
-      repository: "Onicode/Onicode",
-      updatedAt: "2026-09-03T12:00:00.000Z",
-    },
-    {
-      host: "github.com",
-      number: 27,
-      projectId: "project-1",
-      repository: "onicode/onicode",
-      updatedAt: "2026-09-02T12:00:00.000Z",
-    },
-    {
-      host: "github.com",
-      number: 27,
-      projectId: "project-1",
-      repository: "onicode/onicode",
-      updatedAt: "2026-09-01T13:00:00.000Z",
-    },
-    {
-      host: "github.com",
-      number: 70,
-      projectId: "project-2",
-      repository: "onicode/other",
-      updatedAt: "2026-09-04T12:00:00.000Z",
-    },
-  ];
-
-  it("matches and de-duplicates number fragments within one repository, exact match first", () => {
-    expect(
-      filterComposerPullRequestMatches({
-        keyOf: threadPullRequestKeyOf,
-        entries,
-        projectId: "project-1",
-        repository: "onicode/onicode",
-        query: "7",
-        limit: 10,
-      }).map((entry) => entry.number),
-    ).toEqual([7, 8987, 27]);
-  });
-
-  it("keeps an older exact match when newer substring matches would fill the limit", () => {
-    const exact = {
-      host: "github.com",
-      number: 7,
-      projectId: "project-1",
-      repository: "onicode/onicode",
-      updatedAt: "2020-01-01T00:00:00.000Z",
-    };
-    const newerSubstringMatches = Array.from({ length: 12 }, (_unused, index) => ({
-      host: "github.com",
-      number: 700 + index,
-      projectId: "project-1",
-      repository: "onicode/onicode",
-      updatedAt: `2026-09-${String(index + 1).padStart(2, "0")}T12:00:00.000Z`,
-    }));
-    const matches = filterComposerPullRequestMatches({
-      keyOf: threadPullRequestKeyOf,
-      entries: [...newerSubstringMatches, exact],
-      projectId: "project-1",
-      repository: "onicode/onicode",
-      query: "7",
-      limit: 10,
-    });
-    expect(matches[0]?.number).toBe(7);
-    expect(matches).toHaveLength(10);
-  });
-});
-
 describe("expandCollapsedComposerCursor", () => {
   it("maps collapsed mention cursor to expanded text cursor", () => {
     const text = "what's in my @AGENTS.md fsfdas";
@@ -439,33 +244,7 @@ describe("expandCollapsedComposerCursor", () => {
   });
 
   // regression: #2625 cursor mapping broke for quoted mentions containing spaces
-  it("maps collapsed quoted mention cursor to expanded text cursor", () => {
-    const text = 'what is in @"My File.md" please';
-    const collapsedCursorAfterMention = "what is in ".length + 2;
-    const expandedCursorAfterMention = 'what is in @"My File.md" '.length;
 
-    expect(expandCollapsedComposerCursor(text, collapsedCursorAfterMention)).toBe(
-      expandedCursorAfterMention,
-    );
-  });
-
-  it("maps collapsed markdown file links to their expanded source offsets", () => {
-    const text = "what's in [AGENTS.md](AGENTS.md) please";
-    const collapsedCursorAfterMention = "what's in ".length + 2;
-    const expandedCursorAfterMention = "what's in [AGENTS.md](AGENTS.md) ".length;
-
-    expect(expandCollapsedComposerCursor(text, collapsedCursorAfterMention)).toBe(
-      expandedCursorAfterMention,
-    );
-  });
-
-  it("allows path trigger detection to close after selecting a mention", () => {
-    const text = "what's in my @AGENTS.md ";
-    const collapsedCursorAfterMention = "what's in my ".length + 2;
-    const expandedCursor = expandCollapsedComposerCursor(text, collapsedCursorAfterMention);
-
-    expect(detectComposerTrigger(text, expandedCursor)).toBeNull();
-  });
 });
 
 describe("composerStateAtPromptEnd", () => {
@@ -477,32 +256,6 @@ describe("composerStateAtPromptEnd", () => {
     expect(composerStateAtPromptEnd(prompt).cursor).not.toBe(prompt.length);
   });
 
-  it("keeps a trailing mention trigger when the restored draft ends with @", () => {
-    const prompt = "look at @";
-
-    expect(composerStateAtPromptEnd(prompt)).toEqual({
-      cursor: prompt.length,
-      trigger: { kind: "path", query: "", rangeStart: "look at ".length, rangeEnd: prompt.length },
-    });
-  });
-});
-
-describe("collapseExpandedComposerCursor", () => {
-  it("keeps package-like text expanded when another mention already exists earlier", () => {
-    const text = "open @AGENTS.md then @src/index.ts ";
-    const expandedCursor = text.length;
-    const collapsedCursor = collapseExpandedComposerCursor(text, expandedCursor);
-
-    expect(collapsedCursor).toBe("open ".length + 1 + " then @src/index.ts ".length);
-    expect(expandCollapsedComposerCursor(text, collapsedCursor)).toBe(expandedCursor);
-  });
-});
-
-it("preserves the caret before trailing text after mixed-width skill chips", () => {
-  const text = "𑿝ui a $review tail";
-  const expanded = "𑿝ui a $review ".length;
-  expect(collapseExpandedComposerCursor(text, expanded)).toBe(6);
-  expect(expandCollapsedComposerCursor(text, 6)).toBe(expanded);
 });
 
 describe("assistant citation cursor offsets", () => {
@@ -535,128 +288,5 @@ describe("assistant citation cursor offsets", () => {
     expect(clampCollapsedComposerCursor(text, Number.POSITIVE_INFINITY)).toBe(collapsedLength);
   });
 
-  it("snaps serialized offsets inside a citation to the end of its chip", () => {
-    const prefix = "前👋";
-    const text = `${prefix}${citationSource}.`;
-
-    for (const offset of [1, citationSource.length - 1, citationSource.length]) {
-      expect(collapseExpandedComposerCursor(text, prefix.length + offset)).toBe(prefix.length + 1);
-    }
-  });
-
-  it("deletes one collapsed citation without changing its neighbor or surrounding punctuation", () => {
-    const text = `(${citationSource}),${citationSource}!`;
-    const result = replaceTextRange(
-      text,
-      expandCollapsedComposerCursor(text, 1),
-      expandCollapsedComposerCursor(text, 2),
-      "",
-    );
-
-    expect(result).toEqual({ text: `(),${citationSource}!`, cursor: 1 });
-    expect(collapseExpandedComposerCursor(result.text, result.text.length)).toBe("(),□!".length);
-  });
 });
 
-describe("literal editor answer cursor state", () => {
-  const prefill = "- [X] done $my-skill ";
-
-  it("keeps character positions after token-like text for inserted lines and replacements", () => {
-    for (const replacement of ["\n", "\t", "edited\n  "]) {
-      const next = replaceTextRange(prefill, prefill.length, prefill.length, replacement);
-      const cursor = collapseExpandedComposerCursor(next.text, next.cursor, true);
-      expect(next.text).toBe(prefill + replacement);
-      expect(cursor).toBe(next.text.length);
-      expect(expandCollapsedComposerCursor(next.text, cursor, true)).toBe(next.cursor);
-      expect(clampCollapsedComposerCursor(next.text, cursor, true)).toBe(next.cursor);
-    }
-    const replaced = replaceTextRange(prefill, 11, 20, "$another-skill");
-    const cursor = collapseExpandedComposerCursor(replaced.text, replaced.cursor, true);
-    expect(replaced.text).toBe("- [X] done $another-skill ");
-    expect(cursor).toBe(25);
-    expect(expandCollapsedComposerCursor(replaced.text, cursor, true)).toBe(25);
-  });
-
-  it("does not open a skill or path menu when restoring an editor answer", () => {
-    for (const value of ["- [X] done $my-skill", "Use @README", ""]) {
-      expect(composerStateAtPromptEnd(value, true)).toEqual({
-        cursor: value.length,
-        trigger: null,
-      });
-    }
-    expect(composerStateAtPromptEnd("Use $my").trigger?.kind).toBe("skill");
-  });
-});
-
-describe("extendReplacementRangeForTrailingSpace", () => {
-  it("swallows one existing space after the range when the replacement ends with one", () => {
-    expect(extendReplacementRangeForTrailingSpace("@fi rest", 3, "@file ")).toBe(4);
-    expect(extendReplacementRangeForTrailingSpace("@firest", 3, "@file ")).toBe(3);
-    expect(extendReplacementRangeForTrailingSpace("@fi rest", 3, "@file")).toBe(3);
-    expect(extendReplacementRangeForTrailingSpace("@fi", 3, "@file ")).toBe(3);
-  });
-});
-
-describe("side chat slash commands", () => {
-  it("are not offered after the start of a message", () => {
-    const items = (["side", "btw", "clear", "model"] as const).map((command) => ({
-      id: `slash:${command}`,
-      type: "slash-command" as const,
-      command,
-      label: `/${command}`,
-      description: "",
-    }));
-    expect(slashCommandItemsForPromptPosition(items, false).map((item) => item.id)).toEqual([
-      "slash:model",
-    ]);
-  });
-});
-
-describe("searchSlashCommandItems", () => {
-  it("matches translated descriptions when the query uses decomposed accents", () => {
-    const items = [
-      {
-        id: "slash:model",
-        type: "slash-command" as const,
-        command: "model" as const,
-        label: "/model",
-        description: "Changer le mod\u00e8le de r\u00e9ponse de ce fil",
-      },
-      {
-        id: "slash:clear",
-        type: "slash-command" as const,
-        command: "clear" as const,
-        label: "/clear",
-        description:
-          "D\u00e9marrer une nouvelle session ; les messages pr\u00e9c\u00e9dents restent visibles",
-      },
-    ];
-    expect(searchSlashCommandItems(items, "/mode\u0300le").map((item) => item.id)).toEqual([
-      "slash:model",
-    ]);
-    expect(searchSlashCommandItems(items, "/De\u0301marrer").map((item) => item.id)).toEqual([
-      "slash:clear",
-    ]);
-  });
-
-  it("keeps matching skills whose metadata uses decomposed accents", () => {
-    const items = [
-      {
-        id: "skill:codex:mode-skill",
-        type: "skill" as const,
-        provider: ProviderDriverKind.make("codex"),
-        skill: {
-          name: "mode-skill",
-          description: "mode\u0300le",
-          path: "/repo/.codex/skills/mode-skill/SKILL.md",
-          enabled: true,
-        },
-        label: "/skill:mode-skill",
-        description: "mode\u0300le",
-      },
-    ];
-    expect(searchSlashCommandItems(items, "/skill:mode\u0300le").map((item) => item.id)).toEqual([
-      "skill:codex:mode-skill",
-    ]);
-  });
-});

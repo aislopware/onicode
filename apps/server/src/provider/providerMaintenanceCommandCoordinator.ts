@@ -37,7 +37,6 @@ class MachineLockError extends Schema.TaggedError<MachineLockError>()("MachineLo
 // Onicode home each was started with; a shared temp directory can belong to another user.
 const lockDirectory = () => NodePath.join(NodeOS.homedir(), ".onicode", "provider-updates");
 
-/** @internal */
 export const machineLockFile = (lockKey: string) =>
   NodePath.join(
     lockDirectory(),

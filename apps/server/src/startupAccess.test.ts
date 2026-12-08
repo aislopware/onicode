@@ -11,7 +11,6 @@ import { HttpServer } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as NetAddress from "effect/net/NetAddress";
-import * as TestClock from "effect/testing/TestClock";
 
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as ServerConfig from "./config.ts";
@@ -101,16 +100,6 @@ it("advertises IPv6 only on an IPv6 wildcard bind, after real IPv4 and before co
   expect(pair("0.0.0.0", interfaces)).toBe("http://172.17.0.1:3773");
   expect(pair("0.0.0.0", { eth0: [ipv6("2001:db8::5")] })).toBe("http://127.0.0.1:3773");
   expect(pair("::", { eth0: [ipv6("fe80::1")] })).toBe("http://[::1]:3773");
-});
-
-it("prefers a LAN address over a tailnet one for a private-network pairing URL", () => {
-  expect(
-    resolveHeadlessConnectionString("0.0.0.0", 3773, {
-      interfaces: { tailscale0: [ipv4("100.101.102.103")], en0: [ipv4("192.168.1.42")] },
-      privateNetworkOnly: true,
-      platform: "linux",
-    }),
-  ).toBe("http://192.168.1.42:3773");
 });
 
 it.each([true, false])(
@@ -240,27 +229,6 @@ describe("closeNonPrivateNetworkConnections", () => {
     }),
   );
 
-  it.effect("logs a flood of closed connections at most once a minute, with a count", () =>
-    Effect.gen(function* () {
-      const warnings: Array<Logger.Options<unknown>> = [];
-      const server = NodeHttp.createServer();
-      yield* closeNonPrivateNetworkConnections(server).pipe(
-        Effect.provide(
-          Logger.layer([Logger.make((entry) => warnings.push(entry))], {
-            mergeWithExisting: false,
-          }),
-        ),
-      );
-      const sockets = Array.from({ length: 1000 }, () => new NodeNet.Socket());
-      for (const socket of sockets) server.emit("connection", socket);
-      yield* TestClock.adjust("1 minute");
-      server.emit("connection", new NodeNet.Socket());
-
-      expect(sockets.every((socket) => socket.destroyed)).toBe(true);
-      expect(warnings).toHaveLength(2);
-      expect(Logger.formatLogFmt.log(warnings[1]!)).toMatch(/closedSinceLastLog\W+999/);
-    }),
-  );
 });
 
 describe("headlessServeOutput", () => {

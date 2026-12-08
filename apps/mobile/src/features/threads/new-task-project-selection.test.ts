@@ -2,18 +2,8 @@ import { EnvironmentId, ProjectId } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentProject } from "@onicode/client-runtime/state/shell";
-import { buildHomeProjectScopes, type HomeProjectScope } from "../home/homeThreadList";
-import {
-  getProjectScopeSelectionTarget,
-  isSameRepository,
-  newTaskDestination,
-  newTaskFilteredProject,
-  newTaskListEnvironmentId,
-  resolveDraftProjectSelection,
-  resolveEnvironmentProjectMatch,
-  resolveNewTaskScratchOption,
-  workspaceFolderName,
-} from "./new-task-project-selection";
+import { type HomeProjectScope } from "../home/homeThreadList";
+import { getProjectScopeSelectionTarget, isSameRepository, newTaskDestination, newTaskListEnvironmentId, resolveDraftProjectSelection, resolveEnvironmentProjectMatch, resolveNewTaskScratchOption } from "./new-task-project-selection";
 
 function makeProject(
   id: string,
@@ -64,28 +54,6 @@ function makeScope(projects: ReadonlyArray<EnvironmentProject>): HomeProjectScop
 }
 
 describe("getProjectScopeSelectionTarget", () => {
-  it("chooses an open copy of a repository over an archived copy on the preferred machine", () => {
-    const repo = { repositoryKey: "github.com/onicode/onicode" };
-    const archived = {
-      ...makeProject("archived-copy", "mac", repo),
-      archivedAt: "2026-07-02T00:00:00.000Z",
-    };
-    const open = makeProject("open-copy", "server", repo);
-    const [scope] = buildHomeProjectScopes({
-      projects: [archived, open],
-      environmentId: null,
-      projectGroupingMode: "repository",
-    });
-    if (!scope || scope.archived) throw new Error("Expected a pickable repository group");
-
-    expect(
-      getProjectScopeSelectionTarget(
-        scope,
-        archived.environmentId,
-        new Set([archived.environmentId, open.environmentId]),
-      ).id,
-    ).toBe(open.id);
-  });
 
   it("prefers a connected copy of a project that spans environments", () => {
     const mac = makeProject("onicode", "mac");
@@ -105,59 +73,6 @@ describe("getProjectScopeSelectionTarget", () => {
     expect(target([])).toBe(mac);
   });
 
-  it("starts in the repository root over an earlier sub-folder in the same environment", () => {
-    const identity = (project: EnvironmentProject) => ({
-      ...project.repositoryIdentity!,
-      rootPath: "/work/workspace",
-    });
-    const base = makeProject("old-tool", "mac", {
-      workspaceRoot: "/work/workspace/_archive/old-tool",
-      repositoryKey: "github.com/owner/workspace",
-    });
-    const subfolder = { ...base, repositoryIdentity: identity(base) };
-    const root = {
-      ...makeProject("workspace", "mac", { workspaceRoot: "/work/workspace" }),
-      repositoryIdentity: identity(base),
-    };
-    expect(
-      getProjectScopeSelectionTarget(
-        { ...makeScope([subfolder, root]), representative: root },
-        EnvironmentId.make("mac"),
-        new Set([EnvironmentId.make("mac")]),
-      ),
-    ).toBe(root);
-  });
-});
-
-describe("newTaskFilteredProject", () => {
-  it("never starts in an archived copy of the filtered project", () => {
-    const mac = { ...makeProject("onicode", "mac"), archivedAt: "2026-01-01T00:00:00.000Z" };
-    const server = makeProject("onicode", "server");
-    expect(
-      newTaskFilteredProject(
-        makeScope([mac, server]),
-        null,
-        new Set([mac.environmentId, server.environmentId]),
-        { environmentId: "mac", projectId: "onicode" },
-      ),
-    ).toEqual({ environmentId: "server", projectId: "onicode" });
-  });
-
-  it("prefers the remembered copy of the filtered project", () => {
-    const mac = makeProject("onicode", "mac");
-    const server = makeProject("onicode", "server");
-    const connected = new Set([mac.environmentId, server.environmentId]);
-    const filtered = (last?: { readonly environmentId: string; readonly projectId: string }) =>
-      newTaskFilteredProject(makeScope([mac, server]), null, connected, last);
-    expect(filtered({ environmentId: "server", projectId: "onicode" })).toEqual({
-      environmentId: "server",
-      projectId: "onicode",
-    });
-    expect(filtered({ environmentId: "server", projectId: "other" })).toEqual({
-      environmentId: "mac",
-      projectId: "onicode",
-    });
-  });
 });
 
 describe("newTaskListEnvironmentId", () => {
@@ -214,76 +129,11 @@ describe("resolveEnvironmentProjectMatch", () => {
     expect(resolveEnvironmentProjectMatch(target, localDocs)).toBe(remoteRoot);
   });
 
-  it("falls back to workspace basename, then title, for unindexed projects", () => {
-    const selected = makeProject("onicode", "mac", { workspaceRoot: "/Users/me/onicode" });
-    const byBasename = [
-      makeProject("other", "server"),
-      makeProject("srv", "server", { workspaceRoot: "/home/me/onicode" }),
-    ];
-    expect(resolveEnvironmentProjectMatch(byBasename, selected)).toBe(byBasename[1]);
-    expect(isSameRepository(byBasename[1]!, selected)).toBe(false);
-
-    const byTitle = [
-      makeProject("other", "server"),
-      makeProject("srv", "server", { title: "onicode" }),
-    ];
-    expect(resolveEnvironmentProjectMatch(byTitle, selected)).toBe(byTitle[1]);
-  });
-
-  it("matches workspace folder names across Windows and POSIX hosts", () => {
-    const windows = makeProject("win", "windows", {
-      title: "Onicode",
-      workspaceRoot: "C:\\Users\\me\\onicode",
-    });
-    const mac = makeProject("mac", "mac", {
-      title: "onicode (mac)",
-      workspaceRoot: "/Users/me/onicode/",
-    });
-    const other = makeProject("other", "server");
-
-    expect(resolveEnvironmentProjectMatch([other, mac], windows)).toBe(mac);
-    expect(resolveEnvironmentProjectMatch([other, windows], mac)).toBe(windows);
-    const otherDrive = makeProject("d", "windows-2", { workspaceRoot: "D:/src/onicode" });
-    expect(resolveEnvironmentProjectMatch([other, otherDrive], windows)).toBe(otherDrive);
-  });
-
-  it("does not treat a known different repository as a basename or title match", () => {
-    const selected = makeProject("onicode", "mac", {
-      repositoryKey: "github.com/onicode/onicode",
-      workspaceRoot: "/Users/me/onicode",
-    });
-    const fork = makeProject("fork", "server", {
-      repositoryKey: "github.com/someone/onicode",
-      title: "onicode",
-      workspaceRoot: "/home/me/onicode",
-    });
-    const unindexed = makeProject("unindexed", "server", { workspaceRoot: "/srv/onicode" });
-    expect(resolveEnvironmentProjectMatch([fork, unindexed], selected)).toBe(unindexed);
-    expect(resolveEnvironmentProjectMatch([fork], selected)).toBe(fork);
-    expect(isSameRepository(fork, selected)).toBe(false);
-  });
-});
-
-describe("workspaceFolderName", () => {
-  it("gives volume roots and empty placeholders no folder name", () => {
-    for (const root of ["", "/", "\\", "C:", "C:\\", "c:/"]) {
-      expect(workspaceFolderName(root)).toBeNull();
-    }
-    expect(workspaceFolderName("C:\\Users\\me\\onicode\\")).toBe("onicode");
-    expect(workspaceFolderName("\\\\server\\share")).toBe("share");
-    expect(workspaceFolderName("/home/me/onicode//")).toBe("onicode");
-  });
 });
 
 describe("resolveDraftProjectSelection", () => {
   const projects = [makeProject("onicode"), makeProject("onicode-2")];
   const draft = { incomingShareId: undefined, pickerClosed: false };
-
-  it("opens the picker instead of auto-selecting the only project", () => {
-    expect(resolveDraftProjectSelection(null, projects, [makeScope(projects)], draft)).toEqual({
-      kind: "pick",
-    });
-  });
 
   it("selects the only logical project for shared content", () => {
     expect(
@@ -310,40 +160,6 @@ describe("resolveDraftProjectSelection", () => {
         pickerClosed: true,
       }),
     ).toEqual({ kind: "preserve" });
-  });
-
-  it("keeps a share draft asking for a project when its picker closes without a choice", () => {
-    const scopes = [makeScope([projects[0]!]), makeScope([projects[1]!])];
-    expect(
-      resolveDraftProjectSelection(null, projects, scopes, {
-        incomingShareId: "share",
-        pickerClosed: true,
-      }),
-    ).toEqual({ kind: "pick" });
-  });
-
-  it("starts a share draft in the last project when Use last project is on", () => {
-    const scopes = [makeScope([projects[0]!]), makeScope([projects[1]!])];
-    const shareDraft = {
-      incomingShareId: "share",
-      pickerClosed: false,
-      useLastProject: undefined,
-      lastProject: { environmentId: "environment", projectId: "onicode-2" },
-    };
-    expect(resolveDraftProjectSelection(null, projects, scopes, shareDraft)).toEqual({
-      kind: "select",
-      project: projects[1],
-    });
-    expect(
-      resolveDraftProjectSelection(null, projects, scopes, {
-        ...shareDraft,
-        useLastProject: false,
-      }),
-    ).toEqual({ kind: "pick" });
-    const archived = [projects[0]!, { ...projects[1]!, archivedAt: "2026-07-02T00:00:00.000Z" }];
-    expect(resolveDraftProjectSelection(null, archived, scopes, shareDraft)).toEqual({
-      kind: "pick",
-    });
   });
 
   it("starts a share draft in the project its share is already reserved for", () => {
@@ -407,41 +223,6 @@ describe("newTaskDestination", () => {
     });
   });
 
-  it("starts in the thread list's filtered project ahead of the remembered one", () => {
-    const projects = [makeProject("bravo"), makeProject("alpha")];
-    expect(
-      destination({
-        useLastProject: true,
-        projects,
-        filtered: projects[1],
-        last: { environmentId: "environment", projectId: "bravo" },
-      }),
-    ).toEqual({
-      draft: { requestId: "request", environmentId: "environment", projectId: "alpha" },
-    });
-  });
-
-  it("opens the picker for an archived last project, but keeps an archived current one", () => {
-    const archived = { ...makeProject("archived"), archivedAt: "2026-01-01T00:00:00.000Z" };
-    expect(
-      destination({
-        useLastProject: true,
-        projects: [archived],
-        last: { environmentId: "environment", projectId: "archived" },
-      }),
-    ).toEqual(picker);
-    expect(destination({ useLastProject: true, projects: [archived], current: archived })).toEqual({
-      draft: { requestId: "request", environmentId: "environment", projectId: "archived" },
-    });
-  });
-
-  it("treats an unset preference as on", () => {
-    const projects = [makeProject("first"), makeProject("current")];
-    expect(destination({ useLastProject: undefined, projects, current: projects[1] })).toEqual({
-      draft: { requestId: "request", environmentId: "environment", projectId: "current" },
-    });
-  });
-
   it("starts in the remembered project of its own environment when there is no current one", () => {
     const projects = [makeProject("chosen"), makeProject("chosen", "other-environment")];
     expect(
@@ -453,26 +234,6 @@ describe("newTaskDestination", () => {
     ).toEqual({
       draft: { requestId: "request", environmentId: "other-environment", projectId: "chosen" },
     });
-  });
-
-  it("ignores a remembered project id from another environment", () => {
-    expect(
-      destination({
-        useLastProject: true,
-        projects: [makeProject("chosen")],
-        last: { environmentId: "removed-environment", projectId: "chosen" },
-      }),
-    ).toEqual(picker);
-  });
-
-  it("opens the picker rather than the first project when nothing matches", () => {
-    expect(
-      destination({
-        useLastProject: true,
-        projects: [makeProject("first"), makeProject("second")],
-        current: makeProject("removed"),
-      }),
-    ).toEqual(picker);
   });
 
   it("always opens the picker when the preference is off", () => {
@@ -493,59 +254,6 @@ describe("resolveNewTaskScratchOption", () => {
   const environmentId = EnvironmentId.make("environment");
   const otherId = EnvironmentId.make("other");
   const configs = new Map([[environmentId, { scratchWorkspaceRoot: "/scratch" }]]);
-
-  it("offers the option from the cached config while the environment is still connecting", () => {
-    expect(
-      resolveNewTaskScratchOption({
-        environments: [{ environmentId, connectionState: "connecting" }],
-        serverConfigs: configs,
-        selectedEnvironmentId: null,
-      }),
-    ).toEqual({ environmentId, ready: false });
-  });
-
-  it("becomes ready without changing environment once connected", () => {
-    expect(
-      resolveNewTaskScratchOption({
-        environments: [{ environmentId, connectionState: "connected" }],
-        serverConfigs: configs,
-        selectedEnvironmentId: null,
-      }),
-    ).toEqual({ environmentId, ready: true });
-  });
-
-  it("hides the option when no environment reports a scratch root", () => {
-    expect(
-      resolveNewTaskScratchOption({
-        environments: [{ environmentId, connectionState: "connected" }],
-        serverConfigs: new Map([[environmentId, {}]]),
-        selectedEnvironmentId: null,
-      }),
-    ).toBeNull();
-    expect(
-      resolveNewTaskScratchOption({
-        environments: [{ environmentId, connectionState: "connected" }],
-        serverConfigs: new Map(),
-        selectedEnvironmentId: null,
-      }),
-    ).toBeNull();
-  });
-
-  it("prefers a connected environment over the selected one that is still reconnecting", () => {
-    expect(
-      resolveNewTaskScratchOption({
-        environments: [
-          { environmentId, connectionState: "reconnecting" },
-          { environmentId: otherId, connectionState: "connected" },
-        ],
-        serverConfigs: new Map([
-          [environmentId, { scratchWorkspaceRoot: "/scratch" }],
-          [otherId, { scratchWorkspaceRoot: "/other-scratch" }],
-        ]),
-        selectedEnvironmentId: environmentId,
-      }),
-    ).toEqual({ environmentId: otherId, ready: true });
-  });
 
   it("keeps the selected environment when every offering environment is connected", () => {
     expect(

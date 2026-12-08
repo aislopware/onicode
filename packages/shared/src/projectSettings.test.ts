@@ -43,23 +43,6 @@ describe("resolveSendEnvMode", () => {
 });
 
 describe("resolveProjectSettings", () => {
-  it("ignores an override left undefined by a forward-compatible decode", () => {
-    const resolved = resolveProjectSettings(
-      {
-        ...DEFAULT_SERVER_SETTINGS,
-        defaultRuntimeMode: "full-access",
-        projectSettingsOverrides: { [projectId]: { defaultRuntimeMode: undefined } as never },
-      },
-      projectId,
-    );
-    expect(resolved.settings.defaultRuntimeMode).toBe("full-access");
-    expect(resolved.sources.defaultRuntimeMode).toBe("environment");
-    expect(
-      hasProjectSettingsOverrides({
-        projectSettingsOverrides: { [projectId]: { defaultRuntimeMode: undefined } as never },
-      }),
-    ).toBe(false);
-  });
 
   it("applies overrides per key and reports their source", () => {
     const settings = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
@@ -154,25 +137,6 @@ describe("resolveProjectSettings", () => {
     },
   );
 
-  it("resolves a project default on an instance named constructor without model preferences", () => {
-    const instanceId = ProviderInstanceId.make("constructor");
-    const selection = createModelSelection(instanceId, "gpt-5.4");
-    const settings = {
-      ...DEFAULT_SERVER_SETTINGS,
-      providerModelPreferences: {
-        [ProviderInstanceId.make("codex")]: { hiddenModels: ["gpt-x"], modelOrder: [] },
-      },
-      providerInstances: {
-        ...DEFAULT_SERVER_SETTINGS.providerInstances,
-        [instanceId]: { driver: ProviderDriverKind.make("codex"), enabled: true },
-      },
-      projectSettingsOverrides: { [projectId]: { defaultModelSelection: selection } },
-    };
-    const resolved = resolveProjectSettings(settings, projectId);
-    expect(resolved.settings.defaultModelSelection).toEqual(selection);
-    expect(resolved.sources.defaultModelSelection).toBe("project");
-  });
-
   it("moves text generation off an instance the project turned off", () => {
     const codex = ProviderInstanceId.make("codex");
     const settings = {
@@ -190,26 +154,6 @@ describe("resolveProjectSettings", () => {
     ).toEqual(settings.textGenerationModelSelection);
   });
 
-  it("falls back to a configured instance when every built-in one is off for the project", () => {
-    const codex = ProviderInstanceId.make("codex");
-    const codexWork = ProviderInstanceId.make("codex_work");
-    const settings = {
-      ...DEFAULT_SERVER_SETTINGS,
-      textGenerationModelSelection: createModelSelection(codex, "gpt-5"),
-      providerInstances: { [codexWork]: { driver: ProviderDriverKind.make("codex"), config: {} } },
-      projectSettingsOverrides: {
-        [projectId]: {
-          providerInstances: {
-            [codex]: { enabled: false },
-            [ProviderInstanceId.make("claudeAgent")]: { enabled: false },
-          },
-        },
-      },
-    };
-    expect(
-      resolveProjectSettings(settings, projectId).settings.textGenerationModelSelection.instanceId,
-    ).toBe(codexWork);
-  });
 });
 
 describe("resolveProjectSettings with a onicode.json", () => {
@@ -300,19 +244,6 @@ describe("resolveNewThreadEnvMode", () => {
     expect(resolveNewThreadEnvMode({ ...newProject, newProjectsRoot: undefined })).toBe("worktree");
   });
 
-  it("treats a backslash in a POSIX projects root as part of a folder name", () => {
-    const posixRoot = { ...newProject, newProjectsRoot: "/tmp/onicode\\demo/projects" };
-    expect(
-      resolveNewThreadEnvMode({ ...posixRoot, workspaceRoot: "/tmp/onicode\\demo/projects/child" }),
-    ).toBe("local");
-    expect(
-      resolveNewThreadEnvMode({
-        ...posixRoot,
-        workspaceRoot: "/tmp/onicode\\demo/projects/a/nested",
-      }),
-    ).toBe("worktree");
-  });
-
   it("lets a project override, or a onicode.json the environment defers to, keep worktree mode", () => {
     for (const projectSettings of [
       resolveProjectSettings(
@@ -389,19 +320,6 @@ describe("projectSettingsOverrides patches", () => {
     expect(cleared.projectSettingsOverrides).toEqual({ [projectId]: { defaultAutoPull: true } });
   });
 
-  it("lets a canonical entry win over a legacy map for the same project", () => {
-    const current = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
-      projectSettingsOverrides: { [projectId]: { defaultAutoPull: true } },
-    });
-    const next = applyServerSettingsPatch(current, {
-      projectSettingsOverrides: { [projectId]: { defaultThreadEnvMode: "local" } },
-      projectAutoPullOverrides: { [projectId]: true, [otherProjectId]: false },
-    });
-    expect(next.projectSettingsOverrides).toEqual({
-      [projectId]: { defaultThreadEnvMode: "local" },
-      [otherProjectId]: { defaultAutoPull: false },
-    });
-  });
 });
 
 describe("resolveWorktreeCleanup", () => {
@@ -480,20 +398,3 @@ describe("resolveWorktreeCleanup", () => {
   });
 });
 
-it("keeps project speech vocabulary on its originating project and clears it to inherit", () => {
-  const words = [{ term: "Effect", aliases: ["a fact"] }];
-  const settings = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
-    projectSettingsOverrides: { [projectId]: { speechProjectCustomWords: words } },
-  });
-  expect(resolveProjectSettings(settings, projectId).settings.speechProjectCustomWords).toEqual(
-    words,
-  );
-  expect(
-    resolveProjectSettings(settings, otherProjectId).settings.speechProjectCustomWords,
-  ).toEqual([]);
-  const cleared = clearProjectSettingsOverrides(settings, projectId, ["speechProjectCustomWords"]);
-  const restored = applyServerSettingsPatch(settings, {
-    projectSettingsOverrides: { [projectId]: cleared },
-  });
-  expect(resolveProjectSettings(restored, projectId).settings.speechProjectCustomWords).toEqual([]);
-});

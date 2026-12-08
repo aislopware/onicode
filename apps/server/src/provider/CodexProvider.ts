@@ -348,7 +348,7 @@ export function mapCodexModelCapabilities(
   });
 }
 
-export function parseCodexModelListResponse(
+function parseCodexModelListResponse(
   response: CodexSchema.V2ModelListResponse,
 ): ReadonlyArray<ServerProviderModel> {
   return response.data.map((model) => ({

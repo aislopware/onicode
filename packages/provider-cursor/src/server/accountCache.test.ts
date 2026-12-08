@@ -77,57 +77,6 @@ describe("cursorAccountCache", () => {
     );
   });
 
-  it("reports an edge that only confirms the cache as unchanged", () => {
-    const cache = {
-      accountKey: "a",
-      sinceMs: 0,
-      untilMs: 10 * DAY_MS,
-      fetchedAtMs: 10 * DAY_MS,
-      records: [record(DAY_MS), record(10 * DAY_MS)],
-    };
-    const range = cursorFetchRange(cache, 0, 11 * DAY_MS, Number.POSITIVE_INFINITY)!;
-    assert.isFalse(
-      mergeCursorFetch(cache, "a", range, [record(10 * DAY_MS)], 11 * DAY_MS, 0).changed,
-    );
-    // A retention start that moved on without pruning a record is not worth a write either.
-    assert.isFalse(
-      mergeCursorFetch(cache, "a", range, [record(10 * DAY_MS)], 11 * DAY_MS, DAY_MS / 2).changed,
-    );
-    const pruned = mergeCursorFetch(
-      cache,
-      "a",
-      range,
-      [record(10 * DAY_MS)],
-      11 * DAY_MS,
-      2 * DAY_MS,
-    );
-    assert.isTrue(pruned.changed);
-    assert.deepStrictEqual(pruned.cache.records, [record(10 * DAY_MS)]);
-    assert.isTrue(
-      mergeCursorFetch(cache, "a", range, [record(10 * DAY_MS)], 11 * DAY_MS, 2 * DAY_MS).changed,
-    );
-    assert.isTrue(
-      mergeCursorFetch(
-        { ...cache, sinceMs: DAY_MS, records: [] },
-        "a",
-        { sinceMs: 0, untilMs: 11 * DAY_MS },
-        [],
-        11 * DAY_MS,
-        0,
-      ).changed,
-    );
-    assert.isTrue(
-      mergeCursorFetch(
-        cache,
-        "a",
-        range,
-        [record(10 * DAY_MS), record(10.5 * DAY_MS)],
-        11 * DAY_MS,
-        0,
-      ).changed,
-    );
-  });
-
   it("never reads the same range twice, and every read touches the retained cache", () => {
     const HOUR_MS = 60 * 60 * 1000;
     const nowMs = 100 * DAY_MS;

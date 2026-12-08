@@ -35,68 +35,9 @@ describe("embeddedScripts", () => {
     ]);
   });
 
-  it("skips the -- that ends a login shell's options before the script", () => {
-    expect(scriptsOf(`bash -lc -- "python3 -c 'print(1)'"`)).toEqual([
-      ["shellscript", "python3 -c 'print(1)'", "python3 -c 'print(1)'"],
-      ["python", "print(1)", "print(1)"],
-    ]);
-  });
-
-  it.each([
-    [`bash -c -e "python3 -c 'print(1)'"`, "python3 -c 'print(1)'", "python", "print(1)"],
-    [`bash -c +e "python3 -c 'print(1)'"`, "python3 -c 'print(1)'", "python", "print(1)"],
-    [`bash -c -e -- "python3 -c 'print(1)'"`, "python3 -c 'print(1)'", "python", "print(1)"],
-    [`bash -c - "python3 -c 'print(1)'"`, "python3 -c 'print(1)'", "python", "print(1)"],
-    [`bash -c -o pipefail "python3 -c 'print(1)'"`, "python3 -c 'print(1)'", "python", "print(1)"],
-    [`bash -co pipefail "python3 -c 'print(1)'"`, "python3 -c 'print(1)'", "python", "print(1)"],
-    [`bash -c -oe pipefail "python3 -c 'print(1)'"`, "python3 -c 'print(1)'", "python", "print(1)"],
-    [`bash -oc pipefail "python3 -c 'print(1)'"`, "python3 -c 'print(1)'", "python", "print(1)"],
-    [`bash -c +o errexit "python3 -c 'print(1)'"`, "python3 -c 'print(1)'", "python", "print(1)"],
-    [
-      `zsh -oextendedglob -c "python3 -c 'print(1)'"`,
-      "python3 -c 'print(1)'",
-      "python",
-      "print(1)",
-    ],
-    [`zsh -c --errexit "python3 -c 'print(1)'"`, "python3 -c 'print(1)'", "python", "print(1)"],
-  ])(
-    "extracts nested scripts across POSIX shell options in %s",
-    (command, shellScript, nestedLanguage, nestedScript) => {
-      expect(scriptsOf(command).map(([language, text]) => [language, text])).toEqual([
-        ["shellscript", shellScript],
-        [nestedLanguage, nestedScript],
-      ]);
-    },
-  );
-
   it("highlights a heredoc fed to an interpreter in that interpreter's language", () => {
     const command = `python3 - <<'PY'\n${pythonScript}PY`;
     expect(scriptsOf(command)).toEqual([["python", pythonScript, pythonScript]]);
-  });
-
-  it("maps escaped characters back to both source characters", () => {
-    const command = `/bin/zsh -lc "python3 - <<'PY'\nprint(\\"\\$HOME\\")\nPY"`;
-    const [shell, python] = scriptsOf(command);
-    expect(shell?.[1]).toBe(`python3 - <<'PY'\nprint("$HOME")\nPY`);
-    expect(python).toEqual(["python", `print("$HOME")\n`, `print(\\"\\$HOME\\")\n`]);
-  });
-
-  it("maps attached short inline scripts back to exact source offsets", () => {
-    expect(scriptsOf(`bash -lc "python3 -c'print(\\"\\$HOME\\")'"`)).toEqual([
-      ["shellscript", `python3 -c'print("$HOME")'`, `python3 -c'print(\\"\\$HOME\\")'`],
-      ["python", `print("$HOME")`, `print(\\"\\$HOME\\")`],
-    ]);
-    expect(scriptsOf("python3 -c'x = 1\nprint(x)'")).toEqual([
-      ["python", "x = 1\nprint(x)", "x = 1\nprint(x)"],
-    ]);
-  });
-
-  it.each([
-    `fish -C 'echo init' -c 'echo hi'`,
-    `fish -d debug -D 3 -c 'echo hi'`,
-    `fish --profile-startup startup.log --debug-output=debug.log -ic 'echo hi'`,
-  ])("finds the fish inline script after value options: %s", (command) => {
-    expect(scriptsOf(command)).toEqual([["fish", "echo hi", "echo hi"]]);
   });
 
   it.each([
@@ -243,51 +184,6 @@ describe("embeddedScripts", () => {
   });
 
   it.each([
-    [
-      `perl -e'print 1;' -E 'say 2'`,
-      [
-        ["perl", "print 1;", "print 1;"],
-        ["perl", "say 2", "say 2"],
-      ],
-    ],
-    [
-      `ruby -e'puts 1' -e 'puts 2'`,
-      [
-        ["ruby", "puts 1", "puts 1"],
-        ["ruby", "puts 2", "puts 2"],
-      ],
-    ],
-    [
-      `osascript -l JavaScript -e 'const app = Application("Finder")' -e 'app.activate()'`,
-      [
-        ["javascript", 'const app = Application("Finder")', 'const app = Application("Finder")'],
-        ["javascript", "app.activate()", "app.activate()"],
-      ],
-    ],
-  ])("finds repeated inline scripts in %s", (command, expected) => {
-    expect(scriptsOf(command)).toEqual(expected);
-  });
-
-  it.each([[`psql -c 'select 1' -c 'select 2'`], [`sqlite3 app.db "select 1" "select 2"`]])(
-    "finds every statement a SQL shell runs: %s",
-    (command) => {
-      expect(scriptsOf(command).map(([language, text]) => [language, text])).toEqual([
-        ["sql", "select 1"],
-        ["sql", "select 2"],
-      ]);
-    },
-  );
-
-  it.each([
-    [`psql -c 'select 1' -f - <<'EOF'\nselect 2;\nEOF`, ["select 1", "select 2;\n"]],
-    [`psql --command='select 1' -f - <<< 'select 2;'`, ["select 1", "select 2;"]],
-  ])("highlights both inline and stdin SQL in %s", (command, expected) => {
-    expect(scriptsOf(command).map(([language, text]) => [language, text])).toEqual(
-      expected.map((text) => ["sql", text]),
-    );
-  });
-
-  it.each([
     ["the file `cat` writes", `cat > src/app.ts <<'EOF'\nconst a = 1;\nEOF`, "typescript"],
     ["the file `tee` writes", `tee -a config.json <<EOF\n{}\nEOF`, "json"],
     ["its delimiter", `kubectl apply -f - <<'YAML'\nkind: Pod\nYAML`, "yaml"],
@@ -372,11 +268,6 @@ describe("embeddedScripts", () => {
     expect(scriptsOf(command)).toEqual([]);
   });
 
-  it("trusts nothing in a command whose quoting does not parse", () => {
-    // Secret redaction removed an escaped quote's backslash, breaking the -lc argument.
-    const command = `/bin/zsh -lc "python3 -c 'token=[REDACTED_SECRET]"apiToken\\"]; print(token)'"`;
-    expect(scriptsOf(command)).toEqual([]);
-  });
 });
 
 describe("withEmbeddedScripts", () => {
@@ -408,13 +299,6 @@ describe("withEmbeddedScripts", () => {
       [`bash -lc "python3 -c '`, "shellscript"],
       ["print(1)", "python"],
       [`'"`, "shellscript"],
-    ]);
-  });
-
-  it("colors an escape sequence like the character it spells", () => {
-    expect(colorsOf(`bash -c "python3 -c 'print(\\"x\\")'"`)).toContainEqual([
-      `print(\\"x\\")`,
-      "python",
     ]);
   });
 

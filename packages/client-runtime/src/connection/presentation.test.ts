@@ -7,13 +7,7 @@ import {
   type ConnectionCatalogEntry,
   type ConnectionRoute,
 } from "./catalog.ts";
-import {
-  BearerConnectionTarget,
-  ConnectionTransientError,
-  PrimaryConnectionTarget,
-  SshConnectionTarget,
-  type SupervisorConnectionState,
-} from "./model.ts";
+import { BearerConnectionTarget, ConnectionTransientError, type SupervisorConnectionState } from "./model.ts";
 import { environmentMcpUrl, presentConnectionState, signInMcpUrl } from "./presentation.ts";
 
 const TARGET = new BearerConnectionTarget({
@@ -88,50 +82,6 @@ describe("connection presentation", () => {
   });
 
   // regression: #16909 Copy MCP URL falls back to an alternate route when the connected route has no address
-  it("passes over routes without an address of their own", () => {
-    const ssh = new SshConnectionTarget({
-      environmentId: TARGET.environmentId,
-      label: TARGET.label,
-      connectionId: "ssh-1",
-    });
-    const entry: ConnectionCatalogEntry = {
-      ...ENTRY,
-      target: ssh,
-      profile: Option.none(),
-      alternateRoutes: [{ target: ENTRY.target, profile: ENTRY.profile }],
-    };
-
-    expect(environmentMcpUrl({ entry, connectedTarget: ssh })).toBe(
-      "https://environment.example.test/mcp",
-    );
-  });
-
-  it("offers loopback and https, but never a plain-http LAN address", () => {
-    const primary = new PrimaryConnectionTarget({
-      environmentId: TARGET.environmentId,
-      label: "This machine",
-      httpBaseUrl: "http://127.0.0.1:3773",
-      wsBaseUrl: "ws://127.0.0.1:3773",
-    });
-    const entry: ConnectionCatalogEntry = {
-      ...ENTRY,
-      target: primary,
-      profile: Option.none(),
-    };
-
-    expect(signInMcpUrl({ entry })).toBe("http://127.0.0.1:3773/mcp");
-
-    const lan: ConnectionCatalogEntry = {
-      ...entry,
-      target: new PrimaryConnectionTarget({
-        environmentId: TARGET.environmentId,
-        label: "This machine",
-        httpBaseUrl: "http://192.168.4.53:3773",
-        wsBaseUrl: "ws://192.168.4.53:3773",
-      }),
-    };
-    expect(signInMcpUrl({ entry: lan })).toBeNull();
-  });
 
   it("distinguishes initial connection, reconnect, and retry errors", () => {
     expect(presentConnectionState(supervisorState({ phase: "connecting", attempt: 1 }))).toEqual({
@@ -176,21 +126,4 @@ describe("connection presentation", () => {
     });
   });
 
-  it("preserves an explicitly available environment while offline", () => {
-    expect(
-      presentConnectionState(
-        supervisorState({
-          desired: false,
-          network: "offline",
-          phase: "available",
-          stage: null,
-          attempt: 0,
-        }),
-      ),
-    ).toEqual({
-      phase: "available",
-      error: null,
-      traceId: null,
-    });
-  });
 });

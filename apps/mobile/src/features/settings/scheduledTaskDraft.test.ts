@@ -1,33 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  type ServerConfig,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProjectId,
-  ScheduledTaskId,
-  ThreadId,
-  type ScheduledTask,
-} from "@onicode/contracts";
-import {
-  changeDraftProject,
-  createDraft,
-  editDraft,
-  hasScheduledTaskDraftChanges,
-  moveDraftToThread,
-  rebaseScheduledTaskDraft,
-  scheduledTaskDefaultModel,
-  DEFAULT_SCHEDULE,
-  scheduleDraftForTask,
-  scheduleFromDraft,
-} from "./scheduledTaskDraft";
+import { DEFAULT_SERVER_SETTINGS, type ServerConfig, ProviderInstanceId, ProjectId, ScheduledTaskId, ThreadId, type ScheduledTask } from "@onicode/contracts";
+import { changeDraftProject, editDraft, hasScheduledTaskDraftChanges, moveDraftToThread, rebaseScheduledTaskDraft, scheduledTaskDefaultModel, DEFAULT_SCHEDULE, scheduleDraftForTask, scheduleFromDraft } from "./scheduledTaskDraft";
 
 describe("scheduleDraftForTask", () => {
-  it("opens legacy sub-minute schedules at the writable minimum", () => {
-    const draft = scheduleDraftForTask({ schedule: { type: "interval", everyMs: 30_000 } });
-    expect(draft.intervalMinutes).toBe("1");
-    expect(scheduleFromDraft(draft)).toEqual({ type: "interval", everyMs: 60_000 });
-  });
 
   it("round-trips dedupe settings and rejects invalid keys and windows", () => {
     const dedupe = {
@@ -176,39 +151,6 @@ describe("scheduled task model defaults", () => {
         { id: projectId },
       ),
     ).toEqual(projectSelection);
-  });
-  it("uses the advertised default instead of catalog order when no default is configured", () => {
-    expect(
-      resolve({ ...config, settings: { ...config.settings, defaultModelSelection: null } }, null),
-    ).toEqual({ instanceId, model: "catalog-default" });
-  });
-  it("falls back to the environment default when the project provider is unavailable", () => {
-    expect(
-      resolve(config, {
-        id: projectId,
-        defaultModelSelection: {
-          instanceId: ProviderInstanceId.make("unavailable"),
-          model: "missing",
-        },
-      }),
-    ).toEqual(environmentSelection);
-  });
-  it("does not choose an implicit model on a disabled provider", () => {
-    expect(
-      resolve(
-        {
-          ...config,
-          settings: {
-            ...config.settings,
-            providerInstances: {
-              [instanceId]: { driver: ProviderDriverKind.make("codex"), enabled: false },
-            },
-          },
-          providers: config.providers.map((provider) => ({ ...provider, enabled: false })),
-        },
-        null,
-      ),
-    ).toBeNull();
   });
 });
 
@@ -385,15 +327,6 @@ describe("scheduled task worktree base", () => {
     expect(
       webhookChanged({ filters: [{ id: "f1", path: "body.action", op: "exists", value: "" }] }),
     ).toBe(true);
-  });
-
-  it("leaves the base automatic for new tasks and tasks without a worktree", () => {
-    expect(createDraft(ProjectId.make("project"), null).baseRef).toBe("");
-    expect(editDraft(rootTask).baseRef).toBe("");
-    expect(
-      editDraft({ ...rootTask, workspaceStrategy: { type: "worktree", baseRef: "release" } })
-        .baseRef,
-    ).toBe("release");
   });
 
   it("clears the old project's base branch and checkout when the project changes", () => {

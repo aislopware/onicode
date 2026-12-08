@@ -1,11 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { ProjectId } from "@onicode/contracts";
 
-import {
-  type PendingReviewComment,
-  pullRequestReviewKey,
-  usePullRequestReviewStore,
-} from "./pullRequestReviewStore";
+import { type PendingReviewComment, usePullRequestReviewStore } from "./pullRequestReviewStore";
 import { createMemoryStorage } from "../../lib/storage";
 
 function comment(id: string, body = id): PendingReviewComment {
@@ -29,30 +24,6 @@ describe("pull request review drafts", () => {
     expect(usePullRequestReviewStore.getState().drafts["review-a"]).toEqual([
       comment("added-in-flight"),
     ]);
-  });
-
-  it("keeps drafts on different hosts separate when a thread reviews the same repository and number", () => {
-    const reference = {
-      projectId: ProjectId.make("project-a"),
-      repository: "owner/repo",
-      number: 7,
-    };
-    const publicKey = pullRequestReviewKey({ ...reference, host: "github.com" });
-    const enterpriseKey = pullRequestReviewKey({ ...reference, host: "github.example.com" });
-    const store = usePullRequestReviewStore.getState();
-    store.addComment(publicKey, comment("public"));
-    store.setSummary(publicKey, "Public review");
-
-    expect(usePullRequestReviewStore.getState().drafts[enterpriseKey]).toBeUndefined();
-    expect(usePullRequestReviewStore.getState().summaries[enterpriseKey]).toBeUndefined();
-
-    store.addComment(enterpriseKey, comment("enterprise"));
-    store.setSummary(enterpriseKey, "Enterprise review");
-    store.clear(enterpriseKey);
-    store.clearSummary(enterpriseKey, "Enterprise review");
-
-    expect(usePullRequestReviewStore.getState().drafts[publicKey]).toEqual([comment("public")]);
-    expect(usePullRequestReviewStore.getState().summaries[publicKey]).toBe("Public review");
   });
 
   it("does not clear a summary revised while submission is in flight", () => {
@@ -119,17 +90,6 @@ describe("pull request review drafts", () => {
       vi.unstubAllGlobals();
       vi.resetModules();
     }
-  });
-
-  it("does not clear a comment revised while posting is in flight", () => {
-    const store = usePullRequestReviewStore.getState();
-    store.setCommentBody("review-a", "Posted comment");
-    store.setCommentBody("review-a", "Revised comment");
-    store.clearCommentBody("review-a", "Posted comment");
-    expect(usePullRequestReviewStore.getState().commentBodies["review-a"]).toBe("Revised comment");
-
-    store.clearCommentBody("review-a", "Revised comment");
-    expect(usePullRequestReviewStore.getState().commentBodies["review-a"]).toBeUndefined();
   });
 
   // regression: #42078 line comments and the summary were lost when the window reloaded

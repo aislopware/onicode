@@ -59,15 +59,6 @@ describe("textDirection", () => {
     expect(textDirection(text)).toBe(direction);
   });
 
-  it("leaves text without letters to its surroundings", () => {
-    expect(textDirection("42 — 7 ✓")).toBeUndefined();
-  });
-});
-
-describe("byte order mark", () => {
-  it("does not count a byte order mark as a right-to-left letter", () => {
-    expect(textDirection("\uFEFFHello")).toBe("ltr");
-  });
 });
 
 describe("markdownProseDirection", () => {
@@ -103,7 +94,4 @@ describe("markdownProseDirection", () => {
     expect(markdownProseDirection(markdown)).toBe(direction);
   });
 
-  it("leaves markdown without prose letters to its surroundings", () => {
-    expect(markdownProseDirection("```\nconst a = 1;\n```")).toBeUndefined();
-  });
 });

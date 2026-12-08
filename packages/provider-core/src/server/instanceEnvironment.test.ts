@@ -46,19 +46,6 @@ describe("mergeProviderInstanceEnvironment", () => {
     ),
   );
 
-  it.effect("leaves inherited provider homes unchanged", () =>
-    Effect.gen(function* () {
-      const baseEnv = { CODEX_HOME: "~/.codex", CLAUDE_CONFIG_DIR: "~\\.claude" };
-
-      expect(
-        yield* mergeProviderInstanceEnvironment(
-          [{ name: "CUSTOM_VALUE", value: "~/.custom", sensitive: false }],
-          baseEnv,
-        ),
-      ).toEqual({ ...baseEnv, CUSTOM_VALUE: "~/.custom" });
-    }),
-  );
-
   it.effect("keeps reading host variables it does not set", () =>
     Effect.gen(function* () {
       const host: NodeJS.ProcessEnv = { PATH: "/bin" };

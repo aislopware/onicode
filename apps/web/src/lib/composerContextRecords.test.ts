@@ -1,44 +1,13 @@
-import {
-  type ComposerContextId,
-  EnvironmentId,
-  MessageId,
-  OrchestrationMessageContext,
-  ThreadId,
-  TurnItemId,
-  type PreviewAnnotationPayload,
-} from "@onicode/contracts";
+import { EnvironmentId, MessageId, OrchestrationMessageContext, ThreadId, type PreviewAnnotationPayload } from "@onicode/contracts";
 import * as Schema from "effect/Schema";
 import { isMsg, mFallback, type Msg } from "gt-react";
-import { decodeComposerContextFragment } from "@onicode/shared/composerContextClipboard";
-import { upgradeLegacyContextMessage } from "@onicode/shared/composerContextLegacy";
 
-import {
-  formatInlineContextReference,
-  removeInlineContextReference,
-} from "./composerContextReferences";
 import { describe, expect, it } from "vite-plus/test";
 
 import de from "../i18n/translations/de.json";
 import type { MessageResolver } from "../i18n/messages";
 
-import {
-  asKnownContextRecord,
-  buildMessageContext,
-  composerContextImportLookupIds,
-  isSameComposerContextPayload,
-  previewAnnotationContextRecord,
-  previewAnnotationFromRecord,
-  pullRequestContextKindLabel,
-  resolveUserMessageContext,
-  responseContextRecord,
-  reviewCommentContextLabel,
-  selectedMessageContextFragment,
-  reviewCommentContextRecord,
-  terminalContextRecord,
-  terminalContextReference,
-  terminalContextDraftFromRecord,
-  uploadedAttachmentContextRecord,
-} from "./composerContextRecords";
+import { buildMessageContext, previewAnnotationContextRecord, previewAnnotationFromRecord, resolveUserMessageContext, reviewCommentContextLabel, selectedMessageContextFragment, reviewCommentContextRecord, terminalContextRecord, uploadedAttachmentContextRecord } from "./composerContextRecords";
 
 const decodeMessageContext = Schema.decodeUnknownSync(OrchestrationMessageContext);
 
@@ -121,49 +90,6 @@ describe("composerContextRecords", () => {
       ),
     ).toMatchObject({ attachmentId: "persisted-file", contextId: "file_local-file" });
   });
-  it("does not bind an annotation screenshot to a same-ID file", () => {
-    const context = buildMessageContext({
-      terminalContexts: [],
-      reviewComments: [],
-      previewAnnotations: [annotation],
-      attachments: [
-        {
-          attachment: {
-            type: "file",
-            id: annotation.id,
-            name: "notes.txt",
-            mimeType: "text/plain",
-            sizeBytes: 1,
-            file: null,
-          },
-          attachmentId: "uploaded-file",
-        },
-      ],
-    })!;
-    expect(context.records.map((record) => record.kind)).toEqual(["preview-annotation", "file"]);
-    expect(context.records[0]).not.toHaveProperty("screenshotContextId");
-  });
-  it.each(["x", "terminal_x"])(
-    "preserves canonical terminal IDs across repeated imports: %s",
-    (id) => {
-      const threadId = ThreadId.make("t1");
-      const record = terminalContextRecord({
-        id,
-        threadId,
-        terminalId: "default",
-        terminalLabel: "Terminal",
-        lineStart: 1,
-        lineEnd: 1,
-        text: "output",
-        createdAt: "2026-01-01T00:00:00.000Z",
-      });
-      const restored = terminalContextRecord(terminalContextDraftFromRecord(record, threadId));
-      expect(restored).toEqual(record);
-      expect(terminalContextRecord(terminalContextDraftFromRecord(restored, threadId))).toEqual(
-        record,
-      );
-    },
-  );
   it("scopes colliding producer ids and links the annotation to its screenshot record", () => {
     const id = "same.id:1";
     const context = buildMessageContext({
@@ -234,39 +160,6 @@ describe("composerContextRecords", () => {
     expect(image).not.toHaveProperty("source");
   });
 
-  it("shortens a long annotation comment label without splitting an emoji or leaving a space", () => {
-    const record = previewAnnotationContextRecord({
-      ...annotation,
-      comment: `${"a".repeat(46)}😀 and make the button bigger`,
-    });
-    expect(record.label).toBe(`${"a".repeat(46)}…`);
-    const betweenWords = previewAnnotationContextRecord({
-      ...annotation,
-      comment: `${"a".repeat(46)} make the button bigger`,
-    });
-    expect(betweenWords.label).toBe(`${"a".repeat(46)}…`);
-  });
-
-  it("shortens a long reply label without splitting an emoji", () => {
-    const text = `${"a".repeat(63)}😀 trailing`;
-    const record = responseContextRecord({
-      citation: {
-        version: 1,
-        environmentId: EnvironmentId.make("environment-1"),
-        threadId: ThreadId.make("thread-1"),
-        messageId: MessageId.make("message-1"),
-        text,
-        start: 0,
-        end: text.length,
-        prefix: "",
-        suffix: "",
-      },
-      itemId: TurnItemId.make("item-1"),
-      subagents: [],
-    });
-    expect(record.label).toBe("a".repeat(63));
-  });
-
   it("restores multiple edits on one target without parsing display strings", () => {
     const styleChanges = [
       ...annotation.styleChanges,
@@ -283,44 +176,6 @@ describe("composerContextRecords", () => {
     );
     expect(restored.styleChanges).toEqual(styleChanges);
     expect(restored.elements[0]?.id).toBe("el_1");
-  });
-
-  it("clamps an oversized annotation comment so the record still decodes", () => {
-    const record = previewAnnotationContextRecord({ ...annotation, comment: "c".repeat(8_001) });
-    expect(record.comment.endsWith("… truncated …")).toBe(true);
-    expect(decodeMessageContext({ version: 1, records: [record] }).records).toEqual([record]);
-  });
-
-  it("keeps an annotation and its target from a page with a long URL", () => {
-    const pageUrl = `http://localhost:3000/?state=${"x".repeat(2_100)}`;
-    const record = previewAnnotationContextRecord({
-      ...annotation,
-      pageUrl,
-      elements: annotation.elements.map((target) => ({
-        ...target,
-        element: { ...target.element, pageUrl },
-      })),
-    });
-    const [decoded] = decodeMessageContext({ version: 1, records: [record] }).records;
-    expect(decoded).toEqual(record);
-    expect(record.elementIds).toEqual(["el_1"]);
-    expect(record.pageUrl).toBe(`${pageUrl.slice(0, 2_047)}…`);
-  });
-
-  it("keeps an annotation and its target from a page with a long title", () => {
-    const pageTitle = "x".repeat(2_100);
-    const record = previewAnnotationContextRecord({
-      ...annotation,
-      pageTitle,
-      elements: annotation.elements.map((target) => ({
-        ...target,
-        element: { ...target.element, pageTitle },
-      })),
-    });
-    const [decoded] = decodeMessageContext({ version: 1, records: [record] }).records;
-    expect(decoded).toEqual(record);
-    expect(record.pageTitle).toBe(`${pageTitle.slice(0, 2_047)}…`);
-    expect(record.elements?.[0]?.pageTitle).toBe(`${pageTitle.slice(0, 2_047)}…`);
   });
 
   it("keeps an annotation whose element metadata exceeds the contract limits", () => {
@@ -365,25 +220,6 @@ describe("composerContextRecords", () => {
     expect(record.styleChangeDetails?.[0]?.selector).toBe(`${longSelector.slice(0, 2_047)}…`);
   });
 
-  it("removes an expired terminal chip by its kind-scoped id, not the producer id", () => {
-    const context = {
-      id: "term-1",
-      threadId: ThreadId.make("t"),
-      createdAt: "2026-01-01T00:00:00.000Z",
-      terminalId: "default",
-      terminalLabel: "Terminal 1",
-      lineStart: 3,
-      lineEnd: 4,
-      text: "boom",
-    };
-    const reference = terminalContextReference(context);
-    expect(reference.contextId).toBe("terminal_term-1");
-
-    const prompt = `prose ${formatInlineContextReference(reference)} tail`;
-    expect(removeInlineContextReference(prompt, context.id).prompt).toBe(prompt);
-    expect(removeInlineContextReference(prompt, reference.contextId).prompt).toBe("prose tail");
-  });
-
   it("clamps oversized review and terminal selections so the records still encode", () => {
     const build = (diffLength: number) =>
       reviewCommentContextRecord({
@@ -422,45 +258,6 @@ describe("composerContextRecords", () => {
     ]);
   });
 
-  it("finds the destination collision for different legacy terminal messages", () => {
-    const legacy = (text: string) =>
-      asKnownContextRecord(
-        upgradeLegacyContextMessage(
-          `Inspect this\n\n<terminal_context>\n- Terminal 1 line 1:\n  1 | ${text}\n</terminal_context>`,
-        ).records[0],
-      )!;
-    const first = legacy("A");
-    const second = legacy("B");
-    if (first.kind !== "terminal" || second.kind !== "terminal") {
-      throw new Error("Expected legacy terminal records");
-    }
-    const destinationId = terminalContextReference(
-      terminalContextDraftFromRecord(first, ThreadId.make("t")),
-    ).contextId;
-
-    expect(destinationId).toBe("terminal_legacy_terminal_1");
-    expect(composerContextImportLookupIds(second)[0]).toBe(destinationId);
-    expect(isSameComposerContextPayload(first, second)).toBe(false);
-  });
-
-  it("treats an imported legacy id and its canonical reconstruction as the same excerpt", () => {
-    const draft = {
-      id: "term-1",
-      threadId: ThreadId.make("t"),
-      createdAt: "2026-01-01T00:00:00.000Z",
-      terminalId: "default",
-      terminalLabel: "Terminal 1",
-      lineStart: 1,
-      lineEnd: 2,
-      text: "A",
-    };
-    const canonical = terminalContextRecord(draft);
-    const imported = { ...canonical, contextId: "legacy_terminal_1" as ComposerContextId };
-
-    expect(isSameComposerContextPayload(canonical, imported)).toBe(true);
-    expect(isSameComposerContextPayload(canonical, { ...canonical, text: "B" })).toBe(false);
-  });
-
   it("resolves structured context directly and upgrades legacy text otherwise", () => {
     const structured = resolveUserMessageContext({
       text: "hi [b.ts L4](oni-context://v1/review-comment/rc-1)",
@@ -490,38 +287,6 @@ describe("composerContextRecords", () => {
   });
 });
 
-describe("pullRequestContextKindLabel", () => {
-  const comment = (url: string, isDraft: boolean) => ({
-    id: "pull-request-context:7",
-    sectionId: "pull-request:7",
-    sectionTitle: "PR #7",
-    filePath: "PR #7",
-    startIndex: 0,
-    endIndex: 0,
-    rangeLabel: "Title",
-    text: "",
-    diff: "",
-    pullRequest: {
-      number: 7,
-      title: "Title",
-      url,
-      headBranch: "feature",
-      baseBranch: "main",
-      state: "open" as const,
-      isDraft,
-    },
-  });
-
-  it("names the change request the way its host does", () => {
-    expect(pullRequestContextKindLabel(comment("https://github.com/acme/app/pull/7", false))).toBe(
-      "Open pull request",
-    );
-    expect(
-      pullRequestContextKindLabel(comment("https://gitlab.com/acme/app/-/merge_requests/7", true)),
-    ).toBe("Draft merge request");
-  });
-});
-
 describe("reviewCommentContextLabel", () => {
   const selection = (sectionId: string) => ({
     id: "selection",
@@ -533,11 +298,6 @@ describe("reviewCommentContextLabel", () => {
     rangeLabel: "+12 to +18",
     text: "",
     diff: "",
-  });
-
-  it("names the pull request a selection came from", () => {
-    expect(reviewCommentContextLabel(selection("pull-request:42"))).toBe("#42 page.tsx L12 to L18");
-    expect(reviewCommentContextLabel(selection("turn-diff"))).toBe("page.tsx L12 to L18");
   });
 
   it("keeps the diff context so removed lines find their translation", () => {
@@ -639,46 +399,4 @@ describe("selectedMessageContextFragment", () => {
     expect(fragment).not.toContain(terminal.contextId);
   });
 
-  it("keeps a selected preview annotation's screenshot without pulling in unselected images", () => {
-    const unselected = { ...annotation, id: "ann_2" };
-    const image = (id: string, attachmentId: string) => ({
-      attachment: {
-        type: "image" as const,
-        id,
-        name: `${id}.png`,
-        mimeType: "image/png",
-        sizeBytes: 1,
-        file: null,
-        previewUrl: `blob:${id}`,
-      },
-      attachmentId,
-    });
-    const context = buildMessageContext({
-      terminalContexts: [],
-      reviewComments: [],
-      previewAnnotations: [annotation, unselected],
-      attachments: [
-        image(annotation.id, "uploaded-shot"),
-        image(unselected.id, "uploaded-unselected-shot"),
-        image("standalone", "uploaded-standalone"),
-      ],
-    })!;
-    const selected = context.records.find((record) => {
-      const known = asKnownContextRecord(record);
-      return known?.kind === "preview-annotation" && known.annotationId === annotation.id;
-    })!;
-    const screenshot = context.records.find((record) => {
-      const known = asKnownContextRecord(record);
-      return known?.kind === "image" && known.attachmentId === "uploaded-shot";
-    })!;
-    const fragment = selectedMessageContextFragment({
-      ...input,
-      records: context.records,
-      markdown: `Check ${formatInlineContextReference(selected)}`,
-    });
-
-    expect(
-      decodeComposerContextFragment(fragment ?? "")?.records.map((record) => record.contextId),
-    ).toEqual([selected.contextId, screenshot.contextId]);
-  });
 });

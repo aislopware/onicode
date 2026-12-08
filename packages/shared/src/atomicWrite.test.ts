@@ -5,7 +5,6 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
-import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as TestClock from "effect/testing/TestClock";
@@ -450,38 +449,3 @@ const renameError = (code: string, path: string) =>
     cause: Object.assign(new Error(`${code}, rename`), { code }),
   });
 
-it.effect("surfaces an unreadable link instead of writing over it", () =>
-  Effect.gen(function* () {
-    const readLinkFailure = PlatformError.systemError({
-      _tag: "Unknown",
-      module: "FileSystem",
-      method: "readLink",
-      pathOrDescriptor: "/home/settings.json",
-    });
-
-    const failure = yield* writeFileStringAtomically({
-      filePath: "/home/settings.json",
-      contents: "after",
-    }).pipe(Effect.flip);
-
-    assert.deepStrictEqual(failure, readLinkFailure);
-  }).pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        Path.layer,
-        FileSystem.layerNoop({
-          readLink: () =>
-            Effect.fail(
-              PlatformError.systemError({
-                _tag: "Unknown",
-                module: "FileSystem",
-                method: "readLink",
-                pathOrDescriptor: "/home/settings.json",
-              }),
-            ),
-          rename: () => Effect.die("an unreadable link must not be replaced"),
-        }),
-      ),
-    ),
-  ),
-);

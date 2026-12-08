@@ -2,7 +2,7 @@ import * as Cause from "effect/Cause";
 
 const MAX_ERROR_TRACE_NODES = 128;
 
-export function findErrorTraceId(error: unknown): string | null {
+function findErrorTraceId(error: unknown): string | null {
   const seen = new Set<object>();
   const pending: Array<unknown> = [error];
   let inspectedNodeCount = 0;

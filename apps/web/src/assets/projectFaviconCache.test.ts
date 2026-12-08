@@ -53,16 +53,6 @@ async function cacheIcon(
   await cache.flush();
 }
 
-it("reopens the database after a failed open", async () => {
-  const { open, puts } = stubIndexedDb(["error", "success"]);
-  const { projectFaviconCache } = await import("./projectFaviconCache");
-
-  await projectFaviconCache.hydrate();
-  await cacheIcon(projectFaviconCache, "a");
-  expect(open).toHaveBeenCalledTimes(2);
-  expect(puts).toHaveLength(1);
-});
-
 it("closes a late connection after a blocked open and reopens on retry", async () => {
   const { open, requests, puts, close } = stubIndexedDb(["blocked", "success"]);
   const { projectFaviconCache } = await import("./projectFaviconCache");

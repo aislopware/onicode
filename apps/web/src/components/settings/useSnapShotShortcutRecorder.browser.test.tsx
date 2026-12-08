@@ -1,4 +1,4 @@
-import { act, render } from "../../../test/render";
+import { render } from "../../../test/render";
 import { DEFAULT_CLIENT_SETTINGS } from "@onicode/contracts";
 import { userEvent } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
@@ -55,21 +55,6 @@ async function renderRecorder(props: Parameters<typeof Recorder>[0] = {}) {
     },
   };
 }
-
-it("ignores late suppression acknowledgements after cancellation", async () => {
-  setup();
-  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
-  const pending = deferred<void>();
-  suppress.mockImplementation((enabled) => (enabled ? pending.promise : Promise.resolve()));
-  await using screen = await renderRecorder();
-  const { button } = screen;
-  await userEvent.click(button());
-  await act(async () => button().blur());
-  await act(async () => pending.resolve());
-  await screen.expectRecording(false);
-  expect(suppress).toHaveBeenLastCalledWith(false);
-  expect(recorded).not.toHaveBeenCalled();
-});
 
 it("records Shift+Esc instead of cancelling", async () => {
   setup();

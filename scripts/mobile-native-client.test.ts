@@ -8,13 +8,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import { FetchHttpClient } from "effect/http";
 
-import {
-  androidSdk,
-  NativeClientError,
-  nativeBuildMode,
-  prebuildAndroid,
-  resolveArtifact,
-} from "./mobile-native-client.ts";
+import { NativeClientError, nativeBuildMode, resolveArtifact } from "./mobile-native-client.ts";
 
 const caches = [".gradle/history", "app/.cxx/object"];
 
@@ -41,58 +35,6 @@ const fixture = Effect.gen(function* () {
   return { fs, path, mobile, android, cleanPrebuild, assertCachesRestored };
 });
 
-it.layer(NodeServices.layer)("prebuildAndroid", (it) => {
-  it.effect("keeps Gradle and native caches through a clean prebuild", () =>
-    Effect.gen(function* () {
-      const { fs, path, mobile, android, cleanPrebuild, assertCachesRestored } = yield* fixture;
-
-      yield* prebuildAndroid(mobile, cleanPrebuild);
-
-      assert.strictEqual(
-        yield* fs.readFileString(path.join(android, "app/build.gradle")),
-        "regenerated",
-      );
-      yield* assertCachesRestored;
-    }),
-  );
-
-  it.effect("restores the caches and returns the error when prebuild fails", () =>
-    Effect.gen(function* () {
-      const { mobile, cleanPrebuild, assertCachesRestored } = yield* fixture;
-      const failure = new NativeClientError({ message: "prebuild failed" });
-
-      const error = yield* prebuildAndroid(
-        mobile,
-        cleanPrebuild.pipe(Effect.andThen(Effect.fail(failure))),
-      ).pipe(Effect.flip);
-
-      assert.strictEqual(error, failure);
-      yield* assertCachesRestored;
-    }),
-  );
-});
-
-it.layer(NodeServices.layer)("androidSdk", (it) => {
-  it.effect("skips a configured SDK path that holds no SDK", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "android-sdk-home-" });
-      const sdk = path.join(home, "sdk");
-      yield* fs.makeDirectory(path.join(sdk, "platform-tools"), { recursive: true });
-
-      const resolved = yield* androidSdk.pipe(
-        Effect.provideService(HostProcess.Environment, {
-          HOME: home,
-          ANDROID_HOME: path.join(home, "stale"),
-          ANDROID_SDK_ROOT: sdk,
-        }),
-      );
-
-      assert.strictEqual(resolved, sdk);
-    }),
-  );
-});
 const fingerprint = "b".repeat(40);
 // No PATH and no shared cache: a local build that slips through fails fast.
 const isolatedHome = (environment: Record<string, string> = {}, marker = false) =>

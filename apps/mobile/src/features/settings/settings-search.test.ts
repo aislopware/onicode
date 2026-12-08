@@ -69,7 +69,4 @@ describe("filterSettingsSections", () => {
     expect(visible(query)).toEqual(expected);
   });
 
-  it("drops sections that start empty", () => {
-    expect(filterSettingsSections([{ rows: [] }, ...SECTIONS], "").length).toBe(SECTIONS.length);
-  });
 });

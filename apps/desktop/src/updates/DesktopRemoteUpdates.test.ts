@@ -8,10 +8,8 @@ import type {
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
-import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -186,47 +184,6 @@ describe("DesktopRemoteUpdates", () => {
     );
   });
 
-  it.effect(
-    "prepares a replacement when a background check supersedes an uncommitted download",
-    () => {
-      let published = "1.2.4";
-      const harness = makeHarness({
-        checkForUpdates: Effect.sync(() =>
-          harness.emit("update-available", { version: published }),
-        ),
-        downloadUpdate: Effect.sync(() =>
-          harness.emit("update-downloaded", { version: published }),
-        ),
-      });
-
-      return runRemoteUpdatesTest(harness, ({ takeTerminalReport, requests }) =>
-        Effect.gen(function* () {
-          const updates = yield* DesktopUpdates.DesktopUpdates;
-          yield* Queue.offer(requests, request("req-disconnected"));
-          yield* TestClock.adjust(Duration.seconds(1));
-          const prepared = yield* takeTerminalReport;
-          assert.equal(prepared.requestId, "req-disconnected");
-          assert.equal(prepared.outcome, "ready-to-install");
-          assert.equal(prepared.state.downloadedVersion, "1.2.4");
-
-          published = "1.2.5";
-          const checked = yield* updates.check("poll");
-          assert.equal(checked.state.availableVersion, "1.2.5");
-          assert.isNull(checked.state.downloadedVersion);
-
-          yield* Queue.offer(requests, request("req-reconnected"));
-          yield* TestClock.adjust(Duration.seconds(1));
-          const retry = yield* takeTerminalReport;
-          assert.isUndefined(retry.reason);
-          assert.equal(retry.requestId, "req-reconnected");
-          assert.equal(retry.outcome, "ready-to-install");
-          assert.equal(retry.state.downloadedVersion, "1.2.5");
-          assert.isUndefined(retry.preparedRequestId);
-        }),
-      );
-    },
-  );
-
   it.effect("reports a failed outcome when quitAndInstall fails", () => {
     const harness = makeHarness({
       quitAndInstall: Effect.fail(
@@ -261,80 +218,6 @@ describe("DesktopRemoteUpdates", () => {
           ["ready-to-install", "failed"],
         );
         assert.equal(terminals[1]?.state.errorContext, "install");
-      }),
-    );
-  });
-
-  it.effect("joins an in-progress install on commit instead of failing the token", () => {
-    const installStarted = Deferred.makeUnsafe<void>();
-    const releaseInstall = Deferred.makeUnsafe<void>();
-    const harness = makeHarness({
-      stopBackend: Deferred.succeed(installStarted, undefined).pipe(
-        Effect.andThen(Deferred.await(releaseInstall)),
-      ),
-    });
-
-    return runRemoteUpdatesTest(harness, ({ reports, requests, commits }) =>
-      Effect.gen(function* () {
-        const updates = yield* DesktopUpdates.DesktopUpdates;
-        yield* Queue.offer(requests, request("req-join-commit"));
-        yield* settle;
-        harness.emit("update-available", { version: "1.2.4" });
-        yield* settle;
-        harness.emit("update-downloaded", { version: "1.2.4" });
-        yield* settle;
-        assert.deepEqual(
-          terminalReports(reports).map((report) => report.outcome),
-          ["ready-to-install"],
-        );
-
-        const localInstall = yield* updates.install.pipe(Effect.forkChild);
-        yield* Deferred.await(installStarted);
-        yield* Queue.offer(commits, {
-          version: 1,
-          type: "commitDesktopUpdate",
-          requestId: "req-join-commit",
-        });
-        yield* settle;
-
-        assert.deepEqual(
-          terminalReports(reports).map((report) => report.outcome),
-          ["ready-to-install"],
-        );
-        assert.equal(harness.quitAndInstalls(), 0);
-
-        yield* Deferred.succeed(releaseInstall, undefined);
-        yield* Fiber.join(localInstall);
-      }),
-    );
-  });
-
-  it.effect("does not join a normal app quit as an update install", () => {
-    const harness = makeHarness();
-
-    return runRemoteUpdatesTest(harness, ({ reports, requests, commits }) =>
-      Effect.gen(function* () {
-        const desktopState = yield* DesktopState.DesktopState;
-        yield* Queue.offer(requests, request("req-normal-quit"));
-        yield* settle;
-        harness.emit("update-available", { version: "1.2.4" });
-        yield* settle;
-        harness.emit("update-downloaded", { version: "1.2.4" });
-        yield* settle;
-
-        yield* Ref.set(desktopState.quitting, true);
-        yield* Queue.offer(commits, {
-          version: 1,
-          type: "commitDesktopUpdate",
-          requestId: "req-normal-quit",
-        });
-        yield* settle;
-
-        assert.deepEqual(
-          terminalReports(reports).map((report) => report.outcome),
-          ["ready-to-install", "failed"],
-        );
-        assert.equal(harness.quitAndInstalls(), 0);
       }),
     );
   });
@@ -388,45 +271,6 @@ describe("DesktopRemoteUpdates", () => {
           ["ready-to-install"],
         );
         assert.equal(harness.quitAndInstalls(), 2);
-      }),
-    );
-  });
-
-  it.effect("ignores an unrelated updater event while an install is starting", () => {
-    const stopStarted = Deferred.makeUnsafe<void>();
-    const releaseStop = Deferred.makeUnsafe<void>();
-    const harness = makeHarness({
-      stopBackend: Deferred.succeed(stopStarted, undefined).pipe(
-        Effect.andThen(Deferred.await(releaseStop)),
-      ),
-    });
-
-    return runRemoteUpdatesTest(harness, ({ reports, requests, commits }) =>
-      Effect.gen(function* () {
-        yield* Queue.offer(requests, request("req-late-event"));
-        yield* settle;
-        harness.emit("update-available", { version: "1.2.4" });
-        yield* settle;
-        harness.emit("update-downloaded", { version: "1.2.4" });
-        yield* settle;
-
-        yield* Queue.offer(commits, {
-          version: 1,
-          type: "commitDesktopUpdate",
-          requestId: "req-late-event",
-        });
-        yield* Deferred.await(stopStarted);
-        harness.emit("download-progress", { percent: 90 });
-        yield* settle;
-        yield* Deferred.succeed(releaseStop, undefined);
-        yield* settle;
-
-        assert.deepEqual(
-          terminalReports(reports)
-            .filter((report) => report.requestId === "req-late-event")
-            .map((report) => report.outcome),
-          ["ready-to-install"],
-        );
       }),
     );
   });
@@ -567,28 +411,6 @@ describe("DesktopRemoteUpdates", () => {
     );
   });
 
-  it.effect("joins an install that is already tearing the app down", () => {
-    const harness = makeHarness();
-
-    return runRemoteUpdatesTest(harness, ({ reports, requests }) =>
-      Effect.gen(function* () {
-        const desktopState = yield* DesktopState.DesktopState;
-        harness.emit("update-downloaded", { version: "1.2.4" });
-        yield* settle;
-        yield* Ref.set(desktopState.quitting, true);
-
-        yield* Queue.offer(requests, request("req-9"));
-        yield* settle;
-
-        assert.deepEqual(
-          terminalReports(reports).map((report) => report.outcome),
-          ["ready-to-install"],
-        );
-        assert.equal(harness.quitAndInstalls(), 0);
-      }),
-    );
-  });
-
   it.effect("does not run the installer twice for a repeated commit", () => {
     const harness = makeHarness();
 
@@ -616,99 +438,6 @@ describe("DesktopRemoteUpdates", () => {
     );
   });
 
-  it.effect("waits for a background check before installing a prepared update", () => {
-    const backgroundCheckStarted = Deferred.makeUnsafe<void>();
-    const releaseBackgroundCheck = Deferred.makeUnsafe<void>();
-    let blockCheck = false;
-    const harness = makeHarness({
-      checkForUpdates: Effect.suspend(() =>
-        blockCheck
-          ? Deferred.succeed(backgroundCheckStarted, undefined).pipe(
-              Effect.andThen(Deferred.await(releaseBackgroundCheck)),
-            )
-          : Effect.void,
-      ),
-    });
-
-    return runRemoteUpdatesTest(harness, ({ requests, commits }) =>
-      Effect.gen(function* () {
-        const updates = yield* DesktopUpdates.DesktopUpdates;
-        yield* Queue.offer(requests, request("req-background-check"));
-        yield* settle;
-        harness.emit("update-available", { version: "1.2.4" });
-        yield* settle;
-        harness.emit("update-downloaded", { version: "1.2.4" });
-        yield* settle;
-
-        blockCheck = true;
-        const backgroundCheck = yield* updates.check("poll").pipe(Effect.forkChild);
-        yield* Deferred.await(backgroundCheckStarted);
-        assert.isTrue(yield* updates.isActionActive);
-
-        yield* Queue.offer(commits, {
-          version: 1,
-          type: "commitDesktopUpdate",
-          requestId: "req-background-check",
-        });
-        yield* settle;
-        assert.equal(harness.quitAndInstalls(), 0);
-
-        yield* Deferred.succeed(releaseBackgroundCheck, undefined);
-        yield* Fiber.join(backgroundCheck);
-        yield* settle;
-        assert.equal(harness.quitAndInstalls(), 1);
-      }),
-    );
-  });
-
-  it.effect("rejects a new preparation while an install commit is active", () => {
-    const installStarted = Deferred.makeUnsafe<void>();
-    const releaseInstall = Deferred.makeUnsafe<void>();
-    const harness = makeHarness({
-      quitAndInstall: Deferred.succeed(installStarted, undefined).pipe(
-        Effect.andThen(Deferred.await(releaseInstall)),
-        Effect.andThen(
-          Effect.fail(
-            new ElectronUpdater.ElectronUpdaterQuitAndInstallError({
-              channel: "latest",
-              isSilent: true,
-              isForceRunAfter: true,
-              cause: new Error("installer refused"),
-            }),
-          ),
-        ),
-      ),
-    });
-
-    return runRemoteUpdatesTest(harness, ({ reports, requests, commits }) =>
-      Effect.gen(function* () {
-        yield* Queue.offer(requests, request("req-active"));
-        yield* settle;
-        harness.emit("update-available", { version: "1.2.4" });
-        yield* settle;
-        harness.emit("update-downloaded", { version: "1.2.4" });
-        yield* settle;
-        yield* Queue.offer(commits, {
-          version: 1,
-          type: "commitDesktopUpdate",
-          requestId: "req-active",
-        });
-        yield* Deferred.await(installStarted);
-
-        yield* Queue.offer(requests, request("req-overlap"));
-        yield* settle;
-        const overlap = terminalReports(reports).find(
-          (report) => report.requestId === "req-overlap",
-        );
-        assert.equal(overlap?.outcome, "failed");
-        assert.equal(overlap?.reason, "A prepared desktop update is already in progress.");
-
-        yield* Deferred.succeed(releaseInstall, undefined);
-        yield* settle;
-      }),
-    );
-  });
-
   it.effect("cancels an active preparation so the next request can run", () => {
     const releaseCheck = Deferred.makeUnsafe<void>();
     const harness = makeHarness({ checkForUpdates: Deferred.await(releaseCheck) });
@@ -728,28 +457,6 @@ describe("DesktopRemoteUpdates", () => {
         yield* settle;
 
         assert.equal(harness.checkCount(), 2);
-      }),
-    );
-  });
-
-  it.effect("remembers a cancellation that arrives before its request starts", () => {
-    const harness = makeHarness();
-
-    return runRemoteUpdatesTest(harness, ({ requests, cancellations }) =>
-      Effect.gen(function* () {
-        yield* Queue.offer(cancellations, {
-          version: 1,
-          type: "cancelDesktopUpdate",
-          requestId: "req-early-cancel",
-        });
-        yield* Queue.offer(requests, request("req-early-cancel"));
-        yield* settle;
-
-        assert.equal(harness.checkCount(), 0);
-
-        yield* Queue.offer(requests, request("req-after-early-cancel"));
-        yield* settle;
-        assert.equal(harness.checkCount(), 1);
       }),
     );
   });
@@ -785,61 +492,6 @@ describe("DesktopRemoteUpdates", () => {
             .filter((report) => report.requestId === "req-cancel-before-commit")
             .map((report) => report.outcome),
           ["ready-to-install", "failed"],
-        );
-      }),
-    );
-  });
-
-  it.effect("retains an install failure after cancellation loses the commit claim", () => {
-    const installStarted = Deferred.makeUnsafe<void>();
-    const releaseInstall = Deferred.makeUnsafe<void>();
-    const harness = makeHarness({
-      quitAndInstall: Deferred.succeed(installStarted, undefined).pipe(
-        Effect.andThen(Deferred.await(releaseInstall)),
-        Effect.andThen(
-          Effect.fail(
-            new ElectronUpdater.ElectronUpdaterQuitAndInstallError({
-              channel: "latest",
-              isSilent: true,
-              isForceRunAfter: true,
-              cause: new Error("installer refused"),
-            }),
-          ),
-        ),
-      ),
-    });
-
-    return runRemoteUpdatesTest(harness, ({ reports, requests, commits, cancellations }) =>
-      Effect.gen(function* () {
-        yield* Queue.offer(requests, request("req-cancel-after-commit"));
-        yield* settle;
-        harness.emit("update-available", { version: "1.2.4" });
-        yield* settle;
-        harness.emit("update-downloaded", { version: "1.2.4" });
-        yield* settle;
-        const commit = {
-          version: 1,
-          type: "commitDesktopUpdate",
-          requestId: "req-cancel-after-commit",
-        } as const;
-        yield* Queue.offer(commits, commit);
-        yield* Deferred.await(installStarted);
-        yield* Queue.offer(cancellations, {
-          version: 1,
-          type: "cancelDesktopUpdate",
-          requestId: "req-cancel-after-commit",
-        });
-        yield* settle;
-        yield* Deferred.succeed(releaseInstall, undefined);
-        yield* settle;
-        yield* Queue.offer(commits, commit);
-        yield* settle;
-
-        assert.deepEqual(
-          terminalReports(reports)
-            .filter((report) => report.requestId === "req-cancel-after-commit")
-            .map((report) => report.outcome),
-          ["ready-to-install", "failed", "failed"],
         );
       }),
     );

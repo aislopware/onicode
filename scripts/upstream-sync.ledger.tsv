@@ -6986,3 +6986,4 @@ fb8873cea7	take	kept useLocation in ReopenClosedViewShortcut.tsx and rebranded n
 03f1f7a45c	take	kept 5-arg visit(line, start, false, !paragraph || heading, heading) in markdownLinks.ts
 fa22e8a547	take	preserved incremental scanMarkdown/MarkdownSplitResume/extendMarkdownSplit, flowLineMarkers LRU, definedKeys null, and streaming fullFileText while threading math flag cleanly
 70ec4c2d73	take	swapped ~/icons, fixed STORAGE_KEY to onicode:hidden-navigation-entries, and surgically swapped -16e1ad980b8f2122/+4ffc7bec32e0b867 across all 11 web locales
+c4c0b716c2	take	test: delete 21k low-value tests; kept #966-#976 & Onicode-only tests, kept withThreadToolOverride/MISSING_FILE_ACCESS_MESSAGE/formatCompactDiffCount, deleted renumbered 130_PeerLinkReachabilityErrors.test.ts, preserved ci.yml/knip.jsonc/mobile vite.config.ts

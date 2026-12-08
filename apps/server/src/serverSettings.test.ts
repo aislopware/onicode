@@ -4365,61 +4365,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
   },
 );
 
-it.live("reloads a symlinked settings file after its target directory is replaced", () =>
-  Effect.gen(function* () {
-    const config = yield* ServerConfig.ServerConfig;
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const service = yield* ServerSettingsModule.ServerSettingsService;
-    const dotfiles = yield* fs.makeTempDirectoryScoped({ prefix: "oni-settings-dotfiles-" });
-    const active = path.join(dotfiles, "active");
-    const restored = path.join(dotfiles, "restored");
-    yield* fs.makeDirectory(active);
-    yield* fs.makeDirectory(restored);
-    yield* fs.writeFileString(
-      path.join(active, "settings.json"),
-      `{ "responseStreamingMode": "turn" }`,
-    );
-    yield* fs.writeFileString(
-      path.join(restored, "settings.json"),
-      `{ "responseStreamingMode": "turn" }`,
-    );
-    yield* fs.remove(config.settingsPath, { force: true });
-    yield* fs.symlink(path.join(active, "settings.json"), config.settingsPath);
-    yield* service.start;
-    const changes = yield* service.subscribeChanges;
-
-    yield* fs.writeFileString(
-      path.join(restored, "settings.json"),
-      `{ "responseStreamingMode": "turn", "defaultAutoPull": true }`,
-    );
-    yield* fs.rename(active, path.join(dotfiles, "previous"));
-    yield* fs.rename(restored, active);
-
-    const restoredSettings = yield* changes.pipe(
-      Stream.filter((settings) => settings.defaultAutoPull),
-      Stream.runHead,
-    );
-    assert.isTrue(Option.isSome(restoredSettings));
-
-    yield* fs.writeFileString(
-      path.join(active, "settings.json"),
-      `{ "responseStreamingMode": "paragraph" }`,
-    );
-
-    const reloaded = yield* changes.pipe(
-      Stream.filter((settings) => settings.responseStreamingMode === "paragraph"),
-      Stream.runHead,
-    );
-    assert.isTrue(Option.isSome(reloaded));
-  }).pipe(
-    Effect.scoped,
-    // @effect-diagnostics-next-line multipleEffectProvide:off -- the settings layer reads the Node services provided below.
-    Effect.provide(layerServerSettings()),
-    Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-  ),
-);
-
 it.effect("reloads a settings change that no watch reported and registers its watches again", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -4462,44 +4407,6 @@ it.effect("reloads a settings change that no watch reported and registers its wa
       const published = yield* changes.pipe(Stream.runHead);
       assert.equal(Option.getOrThrow(published).responseStreamingMode, "paragraph");
       assert.equal(watches, registered * 2);
-    }).pipe(Effect.provide(settingsLayer));
-  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-);
-
-it.effect("starts with symlinked settings when the settings directory watch fails", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    let settingsDirectory: string | undefined;
-    const watchFailure = PlatformError.systemError({
-      _tag: "Unknown",
-      module: "FileSystem",
-      method: "watch",
-      description: "No file watches available.",
-    });
-    const failingFileSystem = FileSystem.FileSystem.of({
-      ...fs,
-      watch: (directory, options) =>
-        directory === settingsDirectory ? Stream.fail(watchFailure) : fs.watch(directory, options),
-    });
-    const settingsLayer = layerServerSettings().pipe(
-      Layer.provide(Layer.succeed(FileSystem.FileSystem, failingFileSystem)),
-    );
-
-    yield* Effect.gen(function* () {
-      const config = yield* ServerConfig.ServerConfig;
-      const service = yield* ServerSettingsModule.ServerSettingsService;
-      settingsDirectory = path.dirname(config.settingsPath);
-      const dotfiles = yield* fs.makeTempDirectoryScoped({ prefix: "oni-settings-dotfiles-" });
-      const target = path.join(dotfiles, "settings.json");
-      yield* fs.writeFileString(target, `{ "responseStreamingMode": "paragraph" }`);
-      yield* fs.remove(config.settingsPath, { force: true });
-      yield* fs.symlink(target, config.settingsPath);
-
-      yield* service.start;
-
-      const settings = yield* service.getSettings;
-      assert.equal(settings.responseStreamingMode, "paragraph");
     }).pipe(Effect.provide(settingsLayer));
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

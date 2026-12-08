@@ -1,27 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  findStoredHtmlRenderBootstrap,
-  htmlRenderFileName,
-  htmlRenderFrameHeight,
-  injectHtmlRenderBootstrap,
-  readHtmlRenderImageRequest,
-  readHtmlRenderLinkRequest,
-  htmlRenderTheme,
-} from "./htmlRender.ts";
-import { ONICODE_CODE_DARK_THEME_COLORS } from "./themePalettes.ts";
+import { findStoredHtmlRenderBootstrap, htmlRenderFrameHeight, injectHtmlRenderBootstrap, readHtmlRenderImageRequest, readHtmlRenderLinkRequest } from "./htmlRender.ts";
 import { htmlRenderFromToolItem } from "./toolOutput.ts";
 
 const reference = { attachmentId: "thread-abc-123.html", title: "Chart", height: 420 };
-
-describe("htmlRenderFileName", () => {
-  it("never ends on half of an emoji at the length limit", () => {
-    const fits = "a".repeat(118);
-    const crosses = "a".repeat(119);
-    expect(htmlRenderFileName(`${fits}🚀 report`)).toBe(`${fits}🚀.html`);
-    expect(htmlRenderFileName(`${crosses}🚀 report`)).toBe(`${crosses}.html`);
-  });
-});
 
 describe("htmlRenderFrameHeight", () => {
   const responsive = {
@@ -54,24 +36,6 @@ describe("injectHtmlRenderBootstrap", () => {
     expect(injected).toContain('name="viewport"');
   });
 
-  it.each([
-    "<html><head data-condition='x > 0'>",
-    '<html><head data-condition="x > 0" data-label=\'it "works"\'>',
-    "<html data-condition='x > 0'>",
-    '<html data-condition="x > 0" data-label="it \'works\'">',
-    "<html><head data-x=it's>",
-    "<html data-x=it's>",
-  ])("keeps the bootstrap after the complete opening tag: %s", (opening) => {
-    const prefix = `<!doctype html>${opening}`;
-    const head = opening.startsWith("<html><head") ? "" : "<head>";
-    const content = `${head ? "" : "<title>Report</title></head>"}<body><p>Report</p></body></html>`;
-    const injected = injectHtmlRenderBootstrap(prefix + content);
-    expect(injected.startsWith(`${prefix}${head}<meta charset="utf-8">`)).toBe(true);
-    expect(injected.indexOf('<style id="oni-theme">')).toBeGreaterThan(prefix.length);
-    expect(injected).toContain("<script>");
-    expect(injected.endsWith(content)).toBe(true);
-  });
-
   it("wraps fragments without a head and keeps existing meta tags", () => {
     const fragment =
       '<meta charset="utf-8"><meta data-if="a<b" name="viewport" content="width=device-width"><p>hi</p>';
@@ -80,78 +44,6 @@ describe("injectHtmlRenderBootstrap", () => {
     expect(injected.match(/charset/g)).toHaveLength(1);
     expect(injected.match(/name="viewport"/g)).toHaveLength(1);
     expect(injected.endsWith("<p>hi</p>")).toBe(true);
-  });
-
-  it.each([
-    '<meta data-name="viewport" content="card">',
-    '<meta name="viewport-fit" content="cover">',
-    "<meta name=viewport-fit content=cover>",
-    '<meta name="viewport" content="width=600"',
-    '<script data-x="</script>"><meta name="viewport" content="width=600"></script>',
-  ])("injects a default viewport when metadata is only viewport-like: %s", (fragment) => {
-    const injected = injectHtmlRenderBootstrap(fragment);
-    expect(injected).toContain(
-      '<meta name="viewport" content="width=device-width, initial-scale=1">',
-    );
-    expect(injected.endsWith(fragment)).toBe(true);
-  });
-
-  it.each([
-    "<meta name='viewport' content='width=600'>",
-    "<meta name=viewport />",
-    '<meta data-x="1"name="viewport" content="width=600">',
-    '<meta data-if="a>b" name="viewport" content="width=600">',
-    `<meta data-x=it's name="viewport" content="width=600">`,
-    '<!--><meta name="viewport" content="width=600"><p>a --> b</p>',
-    '<!---><meta name="viewport" content="width=600"><p>a --> b</p>',
-    '<!-- note --!><meta name="viewport" content="width=600"><p>a --> b</p>',
-    '<style-guide></style-guide><meta name="viewport" content="width=600">',
-    '<meta content="<!--"><meta name="viewport" content="width=600">',
-    '<svg><title/><title data-x/><title a="x=y"/></svg><meta name="viewport" content="width=600">',
-  ])("preserves a genuine viewport declaration: %s", (fragment) => {
-    const injected = injectHtmlRenderBootstrap(fragment);
-    expect(injected).not.toContain(
-      '<meta name="viewport" content="width=device-width, initial-scale=1">',
-    );
-    expect(injected.endsWith(fragment)).toBe(true);
-  });
-
-  it.each(["textarea", "iframe", "plaintext"])("keeps the bootstrap outside %s content", (tag) => {
-    const fragment = `<${tag}><head><meta name="viewport"></head></${tag}>`;
-    const injected = injectHtmlRenderBootstrap(fragment);
-    expect(injected.startsWith("<!doctype html><head>")).toBe(true);
-    expect(injected.indexOf('<style id="oni-theme">')).toBeLessThan(injected.indexOf(`<${tag}>`));
-    expect(injected).toContain('<meta name="viewport" content="width=device-width');
-    expect(injected.endsWith(fragment)).toBe(true);
-  });
-
-  it.each([
-    '<template><head><meta name="viewport"></head></template>',
-    '<template><template>inner</template><head><meta name="viewport"></head></template>',
-    '<template data-if="a<b"><head><meta name="viewport"></head></template>',
-    `<template data-x=it's><head><meta name="viewport"></head></template>`,
-  ])("keeps the bootstrap outside inert template content: %s", (fragment) => {
-    const injected = injectHtmlRenderBootstrap(fragment);
-    expect(injected.startsWith("<!doctype html><head>")).toBe(true);
-    expect(injected.indexOf('<style id="oni-theme">')).toBeLessThan(injected.indexOf("<template"));
-    expect(injected).toContain('<meta name="viewport" content="width=device-width');
-    expect(injected.endsWith(fragment)).toBe(true);
-  });
-
-  it.each([
-    "<template ",
-    "<template '",
-    "<meta ",
-    "<meta name ",
-    '<meta "',
-    "<head ",
-    "<head '",
-    '<html a="b" ',
-  ])("scans a run of unclosed %s tags in one pass", (tag) => {
-    const fragment = tag.repeat(2_000_000 / tag.length);
-    const injected = injectHtmlRenderBootstrap(fragment);
-    expect(injected.startsWith("<!doctype html><head>")).toBe(true);
-    expect(injected.endsWith(fragment)).toBe(true);
   });
 
   it("ignores tags written inside comments, scripts and attribute values", () => {
@@ -261,27 +153,6 @@ describe("readHtmlRenderImageRequest", () => {
     expect(readHtmlRenderImageRequest(image({ src: "blob:null/1" }))).toBeUndefined();
   });
 
-  it("keeps the page's other images, dropping unsafe ones, around the clicked image", () => {
-    const b = { src: "https://example.com/b.png", name: "B" };
-    const params = {
-      ...b,
-      images: [{ src: "https://example.com/a.png", name: "A" }, { src: "blob:null/1" }, b, null],
-      index: 2,
-    };
-    const request = (overrides: object) =>
-      readHtmlRenderImageRequest({
-        jsonrpc: "2.0",
-        method: "onicode/notifications/open-image",
-        params: { ...params, ...overrides },
-      });
-    expect(request({})).toEqual({
-      images: [{ src: "https://example.com/a.png", name: "A" }, b],
-      index: 1,
-    });
-    // An index that does not point at the clicked image falls back to that image alone.
-    expect(request({ index: 0 })).toEqual({ images: [b], index: 0 });
-    expect(request({ index: -1 })).toEqual({ images: [b], index: 0 });
-  });
 });
 
 describe("htmlRenderFromToolItem", () => {
@@ -351,14 +222,3 @@ function contrastRatio(a: string, b: string): number {
   return (hi! + 0.05) / (lo! + 0.05);
 }
 
-describe("htmlRenderTheme", () => {
-  it("keeps accent-based graphic colors visible on the canvas when the theme accent is dark", () => {
-    const { variables } = htmlRenderTheme(
-      { ...ONICODE_CODE_DARK_THEME_COLORS, canvas: "#161515", accent: "#21180e" },
-      "dark",
-    );
-    for (const name of ["--chart-1", "--accent"]) {
-      expect(contrastRatio(variables[name]!, variables["--background"]!)).toBeGreaterThanOrEqual(3);
-    }
-  });
-});

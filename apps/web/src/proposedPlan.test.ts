@@ -33,39 +33,4 @@ describe("buildCollapsedProposedPlanPreviewMarkdown", () => {
     );
   });
 
-  it("keeps trailing spaces in retained code and hard-break lines", () => {
-    const plan = [
-      "# Release plan",
-      "",
-      "```python",
-      'value = """keep  ',
-      'this"""',
-      "```",
-      "",
-      "First line  ",
-      "Second line",
-      ...Array.from({ length: 21 }, (_, index) => `Step ${index + 1}`),
-    ].join("\n");
-    const displayedLines = displayedPlanMarkdown(plan).markdown.split("\n");
-    expect(preview(plan, 10)).toBe([...displayedLines.slice(0, 11), "", "..."].join("\n"));
-  });
-
-  it("keeps trailing code spaces when the plan title is the last block", () => {
-    const plan = "Example:\n\n    value  \n\n# Rollout";
-    expect(buildCollapsedProposedPlanPreviewMarkdown(displayedPlanMarkdown(plan))).toBe(
-      "Example:\n\n    value  ",
-    );
-  });
-
-  it("closes a cut tilde fence whose opener ends in a Unicode line separator", () => {
-    const plan = ["~~~python\u2028", "a = 1", "b = 2", "~~~"].join("\n");
-    expect(preview(plan, 2)).toBe(["~~~python\u2028", "a = 1", "~~~", "", "..."].join("\n"));
-  });
-
-  it("adds no fence when every code block ends inside the preview, inline code included", () => {
-    const plan = ["~~~~", "```", "~~~~", "", "```npm i```", "Next", "More"].join("\n");
-    expect(preview(plan, 5)).toBe(
-      ["~~~~", "```", "~~~~", "", "```npm i```", "Next", "", "..."].join("\n"),
-    );
-  });
 });

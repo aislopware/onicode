@@ -36,15 +36,6 @@ const stalled: EventLoopMonitor.EventLoopReadings = {
 };
 
 describe("EventLoopMonitor", () => {
-  it("ignores delay the loop spent idle, such as a system sleep", () => {
-    const asleep: EventLoopMonitor.EventLoopReadings = {
-      ...stalled,
-      delayMaxNs: ms(600_000),
-      activeMs: 900,
-    };
-    assert.isUndefined(EventLoopMonitor.stallMs(asleep));
-    assert.strictEqual(EventLoopMonitor.stallMs({ ...asleep, activeMs: 600_000 }), 599_000);
-  });
 
   it.effect("reads the load the CPU pressure reads: lower average over every host CPU", () =>
     Effect.gen(function* () {

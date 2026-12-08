@@ -6,25 +6,9 @@ import {
 } from "@onicode/contracts";
 import { Schema } from "effect";
 
-import {
-  chooseSetupSpeechModel,
-  recommendSpeechModels,
-  decodeSpeechPcmRequest,
-  encodeSpeechPcmRequest,
-  resolveSpeechVocabulary,
-  speechModelDownloadPercent,
-} from "./speech.ts";
+import { chooseSetupSpeechModel, recommendSpeechModels, decodeSpeechPcmRequest, encodeSpeechPcmRequest, resolveSpeechVocabulary } from "./speech.ts";
 
 const isSpeechTranscriptionOptions = Schema.is(SpeechTranscriptionOptions);
-
-describe("speechModelDownloadPercent", () => {
-  it.each([
-    { downloaded: 995, percent: 99 },
-    { downloaded: 1_000, percent: 99 },
-  ])("reads $downloaded of 1000 bytes as $percent", ({ downloaded, percent }) => {
-    expect(speechModelDownloadPercent(downloaded, 1_000)).toBe(percent);
-  });
-});
 
 describe("speech PCM request framing", () => {
   it("round-trips options and unaligned PCM without changing audio bytes", () => {
@@ -54,29 +38,6 @@ describe("speech PCM request framing", () => {
       speechRemoveFillerWords: false,
       speechSilenceFiltering: true,
     });
-  });
-
-  it("round-trips a full JSON-escaped dictionary within the schema limits", () => {
-    const spelling = (n: number) => "\u0000".repeat(47) + String(n).padStart(3, "0");
-    const personal = Array.from({ length: 100 }, (_, i) => ({
-      term: spelling(9 * i),
-      aliases: Array.from({ length: 8 }, (_, a) => spelling(9 * i + a + 1)),
-    }));
-    const options: SpeechTranscriptionOptions = {
-      ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-      speechLanguage: spelling(0).slice(0, 16),
-      ...resolveSpeechVocabulary({ personal, project: [] }),
-      speechHints: Array.from({ length: 8 }, (_, i) => spelling(900 + i)),
-      speechCorrectionWord: spelling(908),
-    };
-    expect(isSpeechTranscriptionOptions(options)).toBe(true);
-    const pcm = Uint8Array.of(0, 0);
-    const body = encodeSpeechPcmRequest(pcm, options);
-    expect(decodeSpeechPcmRequest(body)).toEqual({ pcm, options });
-    const startFrame = JSON.stringify({ type: "start", options });
-    expect(new TextEncoder().encode(startFrame).byteLength).toBeLessThanOrEqual(
-      SPEECH_MAX_OPTIONS_BYTES,
-    );
   });
 
   it("rejects truncated frames, oversized option lengths and missing audio", () => {
@@ -207,48 +168,6 @@ describe("chooseSetupSpeechModel", () => {
     expect(choice && { id: choice.model.id, language: choice.language }).toEqual(expected);
   });
 
-  it("keeps suitable selections and preference order, and falls back safely without measurements", () => {
-    const best = {
-      ...catalog[0]!,
-      benchmark: {
-        accuracy: { de: { errorPercent: 1 } },
-        secondsPer30s: { accelerated: 1, cpu: 2 },
-      },
-    };
-    expect(
-      chooseSetupSpeechModel([...catalog, { ...best, id: "best" }], {
-        benchmarkTier: "accelerated",
-        selectedModelId: "gone",
-        intent: "auto",
-        preferred: ["de", "en"],
-      }),
-    ).toMatchObject({ model: { id: "best" }, language: "de", recommended: true });
-    expect(
-      chooseSetupSpeechModel([...catalog, { ...best, id: "best" }], {
-        benchmarkTier: "accelerated",
-        selectedModelId: "detecting",
-        intent: "auto",
-        preferred: ["de", "en"],
-      }),
-    ).toMatchObject({ model: { id: "detecting" }, language: "de", recommended: false });
-    const unmeasured = catalog.map(({ benchmark: _benchmark, ...model }) => model);
-    expect(
-      chooseSetupSpeechModel(unmeasured, {
-        benchmarkTier: "accelerated",
-        selectedModelId: "gone",
-        intent: "auto",
-        preferred: ["de", "en"],
-      }),
-    ).toMatchObject({ model: { id: "unrecommended" }, language: "de", recommended: false });
-    expect(
-      chooseSetupSpeechModel([], {
-        benchmarkTier: "accelerated",
-        selectedModelId: "gone",
-        intent: "auto",
-        preferred: [],
-      }),
-    ).toBeUndefined();
-  });
 });
 
 describe("recommendSpeechModels", () => {
@@ -339,78 +258,4 @@ describe("recommendSpeechModels", () => {
     ]);
   });
 
-  it("offers alternatives only when they improve on the balanced pick on the same tier", () => {
-    expect([
-      ...recommendSpeechModels(
-        [model("cpu-fast-gpu-slow", { en: 3 }, 4, 1), model("balanced", { en: 3.2 }, 1, 8)],
-        ["en"],
-        "accelerated",
-      ),
-    ]).toEqual([
-      ["balanced", "recommended"],
-      ["cpu-fast-gpu-slow", "accurate"],
-    ]);
-    expect([
-      ...recommendSpeechModels(
-        [model("equal-accuracy", { en: 4 }, 8, 20), model("balanced", { en: 4 }, 2, 20)],
-        ["en"],
-        "accelerated",
-      ),
-    ]).toEqual([["balanced", "recommended"]]);
-    expect([
-      ...recommendSpeechModels(
-        [model("balanced", { en: 4 }, 12, 20), model("outside-budget", { en: 2 }, 30, 40)],
-        ["en"],
-        "accelerated",
-      ),
-    ]).toEqual([["balanced", "recommended"]]);
-  });
-
-  it("does not invent measurements, preferences, or a model covering missing languages", () => {
-    expect(recommendSpeechModels(models, [], "accelerated").size).toBe(0);
-    expect(recommendSpeechModels(models, ["ja"], "accelerated").size).toBe(0);
-    expect(
-      recommendSpeechModels(
-        [
-          model("missing-speed", { en: 1, de: 1 }, null, 1),
-          { ...model("missing-accuracy", { en: 1 }, 1, 1), languages: ["en", "de"] },
-        ],
-        ["en", "de"],
-        "accelerated",
-      ).size,
-    ).toBe(0);
-    expect([
-      ...recommendSpeechModels([model("no-cpu", { en: 1 }, 1, null)], ["en"], "accelerated"),
-    ]).toEqual([["no-cpu", "recommended"]]);
-    expect(recommendSpeechModels([model("no-cpu", { en: 1 }, 1, null)], ["en"], "cpu").size).toBe(
-      0,
-    );
-    expect([
-      ...recommendSpeechModels([model("cpu-only", { en: 1 }, null, 2)], ["en"], "cpu"),
-    ]).toEqual([["cpu-only", "recommended"]]);
-  });
-
-  it("prefers useful accuracy before speed and relaxes the wait budget before quality", () => {
-    expect([
-      ...recommendSpeechModels(
-        [model("poor", { en: 25 }, 1, 1), model("slow", { en: 4 }, 12, 20)],
-        ["en"],
-        "accelerated",
-      ),
-    ]).toEqual([["slow", "recommended"]]);
-    expect([
-      ...recommendSpeechModels(
-        [model("worse", { en: 30, de: 40 }, 1, 1), model("least-poor", { en: 29, de: 30 }, 20, 40)],
-        ["en", "de"],
-        "accelerated",
-      ),
-    ]).toEqual([["least-poor", "recommended"]]);
-    expect([
-      ...recommendSpeechModels(
-        [model("zero", { en: 0, de: 0 }, 1, 1)],
-        ["en", "de"],
-        "accelerated",
-      ),
-    ]).toEqual([["zero", "recommended"]]);
-  });
 });

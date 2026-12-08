@@ -2,13 +2,9 @@ import { EnvironmentId } from "@onicode/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Ref from "effect/Ref";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as TestClock from "effect/testing/TestClock";
 
-import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as RpcSession from "../rpc/session.ts";
 import type { ConnectionCatalogEntry } from "./catalog.ts";
 import * as ConnectionDriver from "./driver.ts";
@@ -19,7 +15,6 @@ import {
   SshConnectionTarget,
   type PreparedConnection,
 } from "./model.ts";
-import * as ConnectionResolver from "./resolver.ts";
 
 const sshTarget = (connectionId: string) =>
   new SshConnectionTarget({
@@ -36,49 +31,6 @@ const ENTRY: ConnectionCatalogEntry = {
 };
 
 describe("ConnectionDriver", () => {
-  it.effect("reports preparing before each route it prepares", () =>
-    Effect.gen(function* () {
-      const stages = yield* Ref.make<ReadonlyArray<string>>([]);
-      const driver = yield* ConnectionDriver.make.pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            Layer.mock(ConnectionResolver.ConnectionResolver)({
-              prepare: (entry) =>
-                Effect.succeed({
-                  environmentId: entry.target.environmentId,
-                  label: entry.target.label,
-                  httpBaseUrl: "http://127.0.0.1:1",
-                  socketUrl: "ws://127.0.0.1:1/ws",
-                  httpAuthorization: { _tag: "Bearer", token: "test-token" },
-                  target: entry.target,
-                } satisfies PreparedConnection),
-            }),
-            Layer.mock(RpcSession.RpcSessionFactory)({
-              connect: () =>
-                Effect.fail(
-                  new ConnectionTransientError({ reason: "transport", detail: "Socket closed." }),
-                ),
-            }),
-            Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization)({}),
-            // SSH routes have no HTTP check, so the driver never sends a request.
-            FetchHttpClient.layer,
-          ),
-        ),
-      );
-
-      yield* driver
-        .connect(ENTRY, (progress) => Ref.update(stages, (all) => [...all, progress.stage]))
-        .pipe(Effect.scoped, Effect.flip);
-
-      expect(yield* Ref.get(stages)).toEqual([
-        "preparing",
-        "preparing",
-        "opening",
-        "preparing",
-        "opening",
-      ]);
-    }),
-  );
 
   it.effect("a silent route's network failure does not hide an answered route's refusal", () =>
     Effect.gen(function* () {

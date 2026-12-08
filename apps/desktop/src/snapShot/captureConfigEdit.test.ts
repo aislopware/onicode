@@ -1,10 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import {
-  captureConfigBinding,
-  editCaptureConfig,
-  niriConfigConflict,
-  niriConfigIncludes,
-} from "./captureConfigEdit.ts";
+import { captureConfigBinding, editCaptureConfig, niriConfigConflict } from "./captureConfigEdit.ts";
 import { readKdlNodes } from "./captureConfigKdl.ts";
 
 const app = "dev.onicode.Onicode";
@@ -33,12 +28,6 @@ describe("Niri capture config edits", () => {
       expect(block.children.some((node) => node.name === "Ctrl+Shift+2")).toBe(true);
     },
   );
-  it("preserves CRLF and the UTF-8 BOM", () => {
-    const before = "\uFEFFbinds {\r\n}\r\n";
-    expect(editCaptureConfig(before, "niri", app, "install").after).toBe(
-      `\uFEFFbinds {\r\n    ${binding}\r\n}\r\n`,
-    );
-  });
   it("does not duplicate an existing binding, including a custom chord", () => {
     const before = `binds {\n    ${binding.replace("Ctrl+Shift+2", "Alt+Ctrl+Y")}\n}\n`;
     const result = editCaptureConfig(before, "niri", app, "install");
@@ -55,24 +44,6 @@ describe("Niri capture config edits", () => {
     const removed = editCaptureConfig(result.after, "niri", app, "remove");
     expect(removed.after).toBe(`binds {\n    ${other}\n}\n`);
   });
-  it.each([
-    ["; ", ""],
-    [" /* first \\\nsecond */; ", "/* first \\\nsecond */"],
-  ])("removes or rebinds a compact binding with its semicolon: %j", (separator, kept) => {
-    const before = `binds { ${binding}${separator}Mod+Q { close-window; }; }\n`;
-    const rest = `binds { ${kept} Mod+Q { close-window; }; }\n`;
-    const rebound = captureConfigBinding("niri", app, "Ctrl+Alt+Y");
-    expect.soft(editCaptureConfig(before, "niri", app, "remove").after).toBe(rest);
-    expect
-      .soft(editCaptureConfig(before, "niri", app, "install", "Ctrl+Alt+Y").after)
-      .toBe(rest.replace(/}\n$/, `\n    ${rebound}\n}\n`));
-  });
-  it("removes a semicolon-terminated binding line", () => {
-    const before = `binds {\n    ${binding};\n    Mod+Q { quit; }\n}\n`;
-    expect(editCaptureConfig(before, "niri", app, "remove").after).toBe(
-      "binds {\n    Mod+Q { quit; }\n}\n",
-    );
-  });
   it("refuses occupied keys regardless of modifier order, without removing them", () => {
     const before = "binds { Shift+Control+2 { quit; } }";
     expect(niriConfigConflict(before, app, "Ctrl+Shift+2")).toBe(true);
@@ -84,16 +55,6 @@ describe("Niri capture config edits", () => {
       expect(() => editCaptureConfig(source, "niri", app, "install")).toThrow();
     },
   );
-  it("reads only real top-level include directives", () => {
-    expect(
-      niriConfigIncludes(
-        '// include "no"\n/- include "no"\ninclude "keys.kdl"\ninclude optional=true "extra.kdl"',
-      ),
-    ).toEqual([
-      { path: "keys.kdl", optional: false },
-      { path: "extra.kdl", optional: true },
-    ]);
-  });
 });
 
 describe("Hyprland capture config edits", () => {
@@ -130,17 +91,6 @@ describe("Hyprland capture config edits", () => {
     '--[[\nhl.bind("CTRL + SHIFT + 2", hl.dsp.global("dev.onicode.Onicode:capture-window"))\n]]',
   ])("does not guess how to edit complex Lua", (source) => {
     expect(() => editCaptureConfig(source, "hyprland-lua", app, "install")).toThrow("manual edit");
-  });
-  it("edits Lua that returns early inside a function", () => {
-    const before =
-      'local note = "keep\\\nreturn"\nlocal other = "keep\\z\n  return"\nlocal function sync(window)\n  if window == nil then\n    return\n  end\n  hl.unbind("SUPER + Q")\nend\nhl.on("window.active", sync)\n';
-    const added = editCaptureConfig(before, "hyprland-lua", app, "install");
-    expect(added.after).toBe(
-      `${before}\n${captureConfigBinding("hyprland-lua", app, "Ctrl+Shift+2")}\n`,
-    );
-    expect(editCaptureConfig(added.after, "hyprland-lua", app, "remove").after.trim()).toBe(
-      before.trim(),
-    );
   });
   it.each(['Ctrl+"\nexec', "Ctrl+;", "2", "Mod+2"])(
     "rejects unsafe or ambiguous keys: %s",

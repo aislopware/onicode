@@ -11,27 +11,11 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
-import {
-  activeShellRowsForSubscriber,
-  bufferShellLiveStream,
-  coalesceShellApplicationEvents,
-  composeShellStreamWithEnrichment,
-  dedupeShellEnrichment,
-  omitIdleSubagentShells,
-  omitOlderSettledShells,
-  shellStreamItemFromEnrichmentRefresh,
-  shellStreamItemFromThreadShell,
-  shellStreamItemsFromInitialSnapshot,
-  shellStreamItemsFromResumeSnapshot,
-  shouldPublishShellApplicationEvent,
-  skipUnchangedThreadShells,
-  toShellApplicationEvent,
-} from "./ShellStream.ts";
+import { bufferShellLiveStream, coalesceShellApplicationEvents, composeShellStreamWithEnrichment, dedupeShellEnrichment, omitIdleSubagentShells, omitOlderSettledShells, shellStreamItemFromEnrichmentRefresh, shellStreamItemFromThreadShell, shellStreamItemsFromInitialSnapshot, shellStreamItemsFromResumeSnapshot, shouldPublishShellApplicationEvent, skipUnchangedThreadShells, toShellApplicationEvent } from "./ShellStream.ts";
 
 const emptyShellSnapshot = {
   schemaVersion: 1,
@@ -233,31 +217,6 @@ describe("omitIdleSubagentShells", () => {
     ]);
   });
 
-  it("still filters the transcript events of omitted children for a subscriber that opts in", () => {
-    const step = row("step", null, {
-      lineage: {
-        parentThreadId: null,
-        relationshipToParent: null,
-        rootThreadId: ThreadId.make("step"),
-        workflowStep: true,
-      },
-      activityRunStatus: "running",
-    });
-    const threads = [row("root", null), row("idle", "root"), step];
-    const omitted = activeShellRowsForSubscriber(threads, true);
-    expect(omitted.threads.map((thread) => thread.id)).toEqual(["root", "step"]);
-    // A working step stays in the shell, and its transcript still reaches only its own view.
-    for (const threadId of ["idle", "step"]) {
-      expect(
-        shouldPublishShellApplicationEvent(
-          {
-            event: { threadId, type: "turn-item.updated", payload: { type: "command_execution" } },
-          } as ApplicationStoredEvent,
-          omitted.subagentThreadIds,
-        ),
-      ).toBe(false);
-    }
-  });
 });
 
 describe("omitOlderSettledShells", () => {
@@ -318,18 +277,6 @@ describe("omitOlderSettledShells", () => {
         { projectId: "project-b", count: 1 },
       ],
     });
-  });
-
-  it("keeps threads tied with the 25th newest", () => {
-    const result = omit([...newest, row("tie", 2.4), row("older", 2.5)]);
-    expect(result.threads.map((thread) => thread.id).slice(25)).toEqual(["tie"]);
-  });
-
-  it("omits nothing with fewer than 25 settled threads, however old", () => {
-    const old = Array.from({ length: 5 }, (_, index) => row(`old-${index}`, 300 + index));
-    const result = omit(old);
-    expect(result.threads).toEqual(old);
-    expect(result.olderSettled.counts).toEqual([]);
   });
 
   it("keeps older rows that are snoozed, live, or above a kept subagent or side chat, and still counts them", () => {
@@ -466,59 +413,6 @@ describe("enrichment snapshot frames", () => {
 });
 
 describe("composeShellStreamWithEnrichment", () => {
-  it.effect("preserves pending repository resolutions while an enrichment ACK is withheld", () =>
-    Effect.gen(function* () {
-      // Match ProjectEnrichmentService's sliding notifications and the WS batching path.
-      const changes = yield* Effect.acquireRelease(
-        PubSub.sliding<{ readonly workspaceRoot: string }>(256),
-        PubSub.shutdown,
-      );
-      const subscription = yield* PubSub.subscribe(changes);
-      const pull = yield* Stream.toPull(
-        composeShellStreamWithEnrichment({
-          initial: Stream.empty,
-          tail: Stream.empty,
-          enrichment: Stream.fromSubscription(subscription).pipe(
-            Stream.groupedWithin(64, Duration.millis(25)),
-            Stream.map((changes) =>
-              shellStreamItemFromEnrichmentRefresh({
-                snapshot: emptyShellSnapshot,
-                changes,
-              }),
-            ),
-          ),
-        }),
-      );
-
-      const firstRoots = Array.from({ length: 64 }, (_, index) => `/workspace/first-${index}`);
-      yield* PubSub.publishAll(
-        changes,
-        firstRoots.map((workspaceRoot) => ({ workspaceRoot })),
-      );
-      expect(yield* pull).toMatchObject([{ resolvedRepositoryIdentityRoots: firstRoots }]);
-
-      // The next completion can be batched before the client acknowledges the first.
-      yield* PubSub.publish(changes, { workspaceRoot: "/workspace/pending" });
-      yield* Effect.yieldNow;
-      yield* TestClock.adjust(Duration.millis(25));
-      const laterRoots = Array.from({ length: 256 }, (_, index) => `/workspace/later-${index}`);
-      yield* PubSub.publishAll(
-        changes,
-        laterRoots.map((workspaceRoot) => ({ workspaceRoot })),
-      );
-
-      const resumed = yield* Stream.fromPull(Effect.succeed(pull)).pipe(
-        Stream.takeUntil(
-          (item) => item.resolvedRepositoryIdentityRoots?.includes("/workspace/later-255") ?? false,
-        ),
-        Stream.runCollect,
-      );
-      expect(resumed.flatMap((item) => item.resolvedRepositoryIdentityRoots ?? [])).toEqual([
-        "/workspace/pending",
-        ...laterRoots,
-      ]);
-    }),
-  );
 
   it.effect("keeps a merged shell batch charged while the client withholds its ACK", () =>
     Effect.gen(function* () {
@@ -689,43 +583,6 @@ describe("dedupeShellEnrichment", () => {
     }),
   );
 
-  it.effect(
-    "deduplicates across thread deltas without dropping those deltas or identity clears",
-    () =>
-      Effect.gen(function* () {
-        const delta = {
-          kind: "thread.removed" as const,
-          threadId: ThreadId.make("thread-a"),
-          location: "active" as const,
-          sequence: 2,
-        };
-        const resolved = {
-          ...marked,
-          snapshot: {
-            ...marked.snapshot,
-            projects: [
-              {
-                ...project,
-                repositoryIdentity: {
-                  canonicalKey: "github.com/test/repo",
-                  locator: {
-                    source: "git-remote" as const,
-                    remoteName: "origin",
-                    remoteUrl: "https://github.com/test/repo.git",
-                  },
-                },
-              },
-            ],
-          },
-        };
-        expect(
-          yield* Stream.make(marked, delta, marked, resolved, marked).pipe(
-            dedupeShellEnrichment,
-            Stream.runCollect,
-          ),
-        ).toEqual([marked, delta, resolved, marked]);
-      }),
-  );
 });
 
 describe("skipUnchangedThreadShells", () => {

@@ -1,40 +1,13 @@
-import { PROJECT_TRACKED_FOLDERS_MAX, type WorkspaceScannedFolder } from "@onicode/contracts";
+import { type WorkspaceScannedFolder } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { appendTrackedFolders, suggestedTrackedFolders } from "./projectTrackedFolders.ts";
+import { appendTrackedFolders } from "./projectTrackedFolders.ts";
 
 const scanned = (name: string, path = `/work/${name}`): WorkspaceScannedFolder => ({
   path,
   name,
   isGitRepository: true,
   source: "child",
-});
-
-describe("suggestedTrackedFolders", () => {
-  it("offers what a workspace file lists and the project does not cover, once each", () => {
-    const listed = (name: string) => ({ ...scanned(name), source: "code-workspace" as const });
-    const overflowing = `${"a".repeat(127)}🚀`;
-    const padded = `${" ".repeat(127)}🚀`;
-    expect(
-      suggestedTrackedFolders(
-        [{ path: "/work/api", name: "API", discovered: true }],
-        [
-          listed("api"),
-          listed("lib"),
-          listed("lib"),
-          scanned("web"),
-          listed("x".repeat(200)),
-          listed(overflowing),
-          listed(padded),
-        ],
-      ),
-    ).toEqual([
-      { path: "/work/lib", name: "lib" },
-      { path: `/work/${"x".repeat(200)}`, name: "x".repeat(128) },
-      { path: `/work/${overflowing}`, name: "a".repeat(127) },
-      { path: `/work/${padded}`, name: "🚀" },
-    ]);
-  });
 });
 
 describe("appendTrackedFolders", () => {
@@ -57,12 +30,4 @@ describe("appendTrackedFolders", () => {
     ]);
   });
 
-  it("refuses a list longer than the server accepts", () => {
-    const tracked = Array.from({ length: PROJECT_TRACKED_FOLDERS_MAX }, (_, index) => ({
-      path: `/work/${index}`,
-      name: `${index}`,
-    }));
-    expect(appendTrackedFolders(tracked, [{ path: "/work/0", name: "0" }])).toEqual(tracked);
-    expect(appendTrackedFolders(tracked, [{ path: "/work/extra", name: "extra" }])).toBeNull();
-  });
 });

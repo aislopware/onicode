@@ -316,28 +316,6 @@ it.effect("a delegated child that fails to start reaches its parent after a fail
   }),
 );
 
-it.effect("an idle parent is woken when its wake fails after the task settles", () =>
-  runDelegation({
-    name: "delegated-child-terminal-wake-retry",
-    parentEndsFirst: true,
-    failRead: ({ store, threadId, fields, filter }) =>
-      threadId !== parentThreadId || fields.join() !== "runs" || filter?.runIds === undefined
-        ? Effect.succeed(false)
-        : store.getThreadRecords(parentThreadId, ["subagents"]).pipe(
-            Effect.map((records) => records.subagents.some((task) => task.result !== null)),
-            Effect.orDie,
-          ),
-  }),
-);
-
-it.effect("a delegated child reaches its parent after its own delivery read fails", () =>
-  runDelegation({
-    name: "delegated-child-terminal-delivery-read",
-    parentEndsFirst: false,
-    failChildRunMessage: true,
-  }),
-);
-
 // A parent delegates one task, and the parent's own turn ends, so a completion wake would start it again.
 const delegatedChildHarness = Effect.fn("delegatedChildHarness")(function* (
   name: string,

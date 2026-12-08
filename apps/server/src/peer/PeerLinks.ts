@@ -64,7 +64,7 @@ const LIST_PROBE_TIMEOUT = Duration.seconds(3);
 const REACHED_WRITE_INTERVAL_MS = 30_000;
 
 /** Node's TLS verification code in a failed request's cause chain, if any. */
-export const certificateErrorCode = (error: unknown) => {
+const certificateErrorCode = (error: unknown) => {
   let current = error;
   for (let depth = 0; depth < 6 && Predicate.isObject(current); depth++) {
     if (

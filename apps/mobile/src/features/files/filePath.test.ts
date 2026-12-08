@@ -1,15 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  fileRoutePathSegments,
-  isAudioPreviewFile,
-  isMarkdownPreviewFile,
-  needsWorkspaceFileContents,
-  resolveFileLinkPath,
-  resolveMarkdownFileLinkPath,
-  resolveWorkspaceRelativeFilePath,
-  workspacePreviewUri,
-} from "./filePath";
+import { fileRoutePathSegments, needsWorkspaceFileContents, resolveFileLinkPath, resolveWorkspaceRelativeFilePath, workspacePreviewUri } from "./filePath";
 
 describe("resolveFileLinkPath", () => {
   it.each([
@@ -21,20 +12,6 @@ describe("resolveFileLinkPath", () => {
     expect(fileRoutePathSegments(expected).join("/")).toBe(expected);
   });
 
-  it("does not turn an unresolved home into a workspace path", () => {
-    expect(resolveFileLinkPath("/repo", "~/notes.md")).toBeNull();
-    expect(resolveFileLinkPath(null, "~/notes.md")).toBeNull();
-    expect(resolveFileLinkPath("/repo", "../notes.md")).toBeNull();
-  });
-});
-
-describe("resolveMarkdownFileLinkPath", () => {
-  it("resolves home links from home and other links from the Markdown folder", () => {
-    const resolve = (path: string) =>
-      resolveMarkdownFileLinkPath("/home/u/repo", "/home/u/repo/docs", path);
-    expect(resolve("~/notes.md")).toBe("/home/u/notes.md");
-    expect(resolve("other.md")).toBe("/home/u/repo/docs/other.md");
-  });
 });
 
 describe("resolveWorkspaceRelativeFilePath", () => {
@@ -47,15 +24,6 @@ describe("resolveWorkspaceRelativeFilePath", () => {
     );
   });
 
-  it("recognizes home links inside the workspace", () => {
-    expect(resolveWorkspaceRelativeFilePath("/home/maria/project", "~/project/src/main.ts")).toBe(
-      "src/main.ts",
-    );
-    expect(
-      resolveWorkspaceRelativeFilePath("/home/maria/project", "~/.agents/AGENTS.md"),
-    ).toBeNull();
-  });
-
   it("rejects paths outside the workspace", () => {
     expect(resolveWorkspaceRelativeFilePath("/repo", "/other/main.ts")).toBeNull();
     expect(resolveWorkspaceRelativeFilePath("/repo", "../other/main.ts")).toBeNull();
@@ -65,11 +33,6 @@ describe("resolveWorkspaceRelativeFilePath", () => {
 });
 
 describe("needsWorkspaceFileContents", () => {
-  it("reads a text file while its metadata is still pending, but not a directory", () => {
-    const input = { relativePath: "package.json", activeMode: "source" } as const;
-    expect(needsWorkspaceFileContents({ ...input, metadataKind: undefined })).toBe(true);
-    expect(needsWorkspaceFileContents({ ...input, metadataKind: "directory" })).toBe(false);
-  });
 
   it("leaves media, ZIPs and EPUBs to their viewers, which download their bytes", () => {
     for (const relativePath of [
@@ -82,30 +45,6 @@ describe("needsWorkspaceFileContents", () => {
       expect(
         needsWorkspaceFileContents({ relativePath, activeMode: "source", metadataKind: "file" }),
       ).toBe(false);
-    }
-  });
-});
-
-describe("workspace preview classifiers", () => {
-  it("recognize preview extensions and treat # and ? as literal filename characters", () => {
-    for (const path of ["notes/clip#1.wav", "notes/clip?1.wav", "notes#old/clip.wav"]) {
-      expect(isAudioPreviewFile(path)).toBe(true);
-    }
-    expect(isAudioPreviewFile("notes/speech.aiff", "ios")).toBe(true);
-    expect(isAudioPreviewFile("notes/speech.aiff", "android")).toBe(false);
-    expect(isAudioPreviewFile("notes/speech#1.aiff", "android")).toBe(false);
-    expect(isAudioPreviewFile("notes#old/speech.aiff", "android")).toBe(false);
-    expect(isAudioPreviewFile("notes/speech?1.aiff", "android")).toBe(false);
-    expect(isAudioPreviewFile("notes/clip.mp3", "android")).toBe(true);
-    for (const path of [
-      "docs/draft#1.md",
-      "docs/draft?1.md",
-      "docs#old/draft.md",
-      "CHANGELOG.markdown",
-      "notes.MDOWN",
-      "todo.mkd",
-    ]) {
-      expect(isMarkdownPreviewFile(path)).toBe(true);
     }
   });
 });

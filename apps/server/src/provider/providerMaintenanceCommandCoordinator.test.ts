@@ -1,14 +1,10 @@
 // @effect-diagnostics nodeBuiltinImport:off - A separate Node process stands in for another server.
 import * as NodeChildProcess from "node:child_process";
-import * as NodeCrypto from "node:crypto";
 import * as NodeModule from "node:module";
 import * as NodeUtil from "node:util";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import {
-  machineLockFile,
-  makeProviderMaintenanceCommandCoordinator,
-} from "./providerMaintenanceCommandCoordinator.ts";
+import { machineLockFile } from "./providerMaintenanceCommandCoordinator.ts";
 
 const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
 const lockModule = NodeModule.createRequire(import.meta.url).resolve("proper-lockfile");
@@ -30,22 +26,6 @@ const probe = (file: string) =>
     ]);
     return stdout;
   });
-
-it.live("holds the update's lock key against other server processes while it runs", () =>
-  Effect.gen(function* () {
-    const lockKey = `test:${NodeCrypto.randomUUID()}`;
-    const coordinator = yield* makeProviderMaintenanceCommandCoordinator({
-      makeAlreadyRunningError: () => "already running",
-    });
-    const duringUpdate = yield* coordinator.withCommandLock({
-      targetKey: "instance:test",
-      lockKey,
-      run: probe(machineLockFile(lockKey)),
-    });
-    assert.strictEqual(duringUpdate, "blocked");
-    assert.strictEqual(yield* probe(machineLockFile(lockKey)), "acquired");
-  }),
-);
 
 it("servers started with different temp directories share one update lock", () => {
   const previous = process.env.TMPDIR;

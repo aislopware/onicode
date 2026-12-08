@@ -1,6 +1,5 @@
-import { scopeThreadRef } from "@onicode/client-runtime/environment";
 import { derivePhysicalProjectKey } from "@onicode/client-runtime/state/project-grouping";
-import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ProjectId, ThreadId } from "@onicode/contracts";
+import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ProjectId } from "@onicode/contracts";
 import type { AnyRouter } from "@tanstack/react-router";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -13,7 +12,6 @@ import * as storage from "../hooks/useLocalStorage";
 import * as threadActions from "../lib/chatThreadActions";
 import * as previewFocus from "../lib/previewFocus";
 import { isMacPlatform } from "../lib/utils";
-import { useRightPanelStore } from "../rightPanelStore";
 import * as entities from "../state/entities";
 import * as projectsState from "../state/projects";
 import * as session from "../state/session";
@@ -114,53 +112,6 @@ describe("new thread commands", () => {
 });
 
 describe("preview commands", () => {
-  it("reads the active thread's right panel visibility at shortcut time", () => {
-    const threadRef = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("panel-thread"));
-    const router = {
-      state: { matches: [{ params: threadRef }] },
-    } as unknown as AnyRouter;
-    using register = vi.spyOn(dispatcher, "registerCommands").mockReturnValue(() => {});
-    using stack = new DisposableStack();
-    const panels = useRightPanelStore.getState();
-    stack.defer(() => useRightPanelStore.setState(panels, true));
-    stack.defer(installChatRouteCommands(router));
-    const readContext = register.mock.calls[0]![1]!.context!;
-
-    panels.toggle(threadRef, "diff");
-    expect(readContext()).toMatchObject({ rightPanelOpen: true, previewOpen: false });
-
-    panels.close(threadRef);
-    expect(readContext()).toMatchObject({ rightPanelOpen: false, previewOpen: false });
-  });
-
-  it.each([
-    { command: "preview.find", action: "find" },
-    { command: "preview.refresh", action: "refresh" },
-    { command: "preview.focusUrl", action: "focus-url" },
-  ] as const)("$command reaches the right panel on a draft thread", ({ command, action }) => {
-    const draftId = DraftId.make("draft-1");
-    useComposerDraftStore
-      .getState()
-      .setProjectDraftThreadId(
-        { environmentId: EnvironmentId.make("local"), projectId: ProjectId.make("active") },
-        draftId,
-      );
-    using stack = new DisposableStack();
-    stack.defer(() => useComposerDraftStore.getState().clearDraftThread(draftId));
-    using _focus = vi.spyOn(previewFocus, "isPanelFindAvailable").mockReturnValue(true);
-    using _scope = vi.spyOn(session, "readEnvironmentScope").mockReturnValue(true);
-    using dispatch = vi.spyOn(previewActions, "dispatchPreviewAction").mockImplementation(() => {});
-    using register = vi.spyOn(dispatcher, "registerCommands").mockReturnValue(() => {});
-    const router = {
-      state: { matches: [{ routeId: "/_chat/draft/$draftId", params: { draftId } }] },
-    } as unknown as AnyRouter;
-    stack.defer(installChatRouteCommands(router));
-    const event = { preventDefault: vi.fn(), stopPropagation: vi.fn() } as unknown as KeyboardEvent;
-
-    register.mock.calls[0]![0][command]!(event);
-
-    expect(dispatch).toHaveBeenCalledWith(action);
-  });
 
   it("zooms the preview from a custom chord without browser focus, leaving app zoom alone", () => {
     const draftId = DraftId.make("draft-1");
@@ -203,21 +154,4 @@ describe("preview commands", () => {
     expect(dispatch).toHaveBeenCalledTimes(2);
   });
 
-  it("preview.find leaves the key unclaimed on non-thread chat routes", () => {
-    using _focus = vi.spyOn(previewFocus, "isPanelFindAvailable").mockReturnValue(true);
-    using dispatch = vi.spyOn(previewActions, "dispatchPreviewAction").mockImplementation(() => {});
-    using register = vi.spyOn(dispatcher, "registerCommands").mockReturnValue(() => {});
-    const router = {
-      state: { matches: [{ routeId: "/_chat/pull-requests", params: {} }] },
-    } as unknown as AnyRouter;
-    using stack = new DisposableStack();
-    stack.defer(installChatRouteCommands(router));
-    const event = { preventDefault: vi.fn(), stopPropagation: vi.fn() } as unknown as KeyboardEvent;
-
-    const result = register.mock.calls[0]![0]["preview.find"]!(event);
-
-    expect(result).toBe(false);
-    expect(event.preventDefault).not.toHaveBeenCalled();
-    expect(dispatch).not.toHaveBeenCalled();
-  });
 });

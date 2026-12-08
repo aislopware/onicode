@@ -11,20 +11,6 @@ const input = {
 };
 
 describe("resolveMarkdownMediaPreview", () => {
-  it("decodes remote filenames once without changing the authored URL", () => {
-    const href = "https://cdn.example.com/clip%20one%2520%2Emp4?signature=a%2fb#t=2";
-    expect(resolveMarkdownMediaPreview(href, input)).toMatchObject({
-      kind: "video",
-      source: {
-        uri: href,
-        actionsSource: {
-          name: "clip one%20.mp4",
-          mimeType: "video/mp4",
-          reference: { kind: "url", url: href },
-        },
-      },
-    });
-  });
 
   it("provides extensionless image actions only for image embeds", () => {
     const href = "https://cdn.example.com/render?id=42";
@@ -32,22 +18,6 @@ describe("resolveMarkdownMediaPreview", () => {
     expect(resolveMarkdownMediaPreview(href, { ...input, imageEmbed: true })).toMatchObject({
       kind: "image",
       source: { actionsSource: { reference: { kind: "url", url: href }, mimeType: "image/*" } },
-    });
-  });
-
-  it.each([
-    ["/tmp/frame%23one.png", "/tmp/frame#one.png"],
-    ["/tmp/frame%3Fone.png", "/tmp/frame?one.png"],
-    ["/tmp/frame%2523one.png", "/tmp/frame%23one.png"],
-    ["file://server/share/frame.png", "\\\\server\\share\\frame.png", "\\\\server\\share"],
-    ["\\\\server\\share\\frame.png", "\\\\server\\share\\frame.png", "\\\\server\\share"],
-  ])("keeps encoded filename and UNC semantics for %s", (href, path, workspaceRoot = "/repo") => {
-    expect(resolveMarkdownMediaPreview(href, { ...input, workspaceRoot })).toMatchObject({
-      kind: "image",
-      source: {
-        resource: { path },
-        actionsSource: { reference: { kind: "file", path } },
-      },
     });
   });
 
@@ -60,14 +30,6 @@ describe("resolveMarkdownMediaPreview", () => {
         resource: { _tag: "media-file", threadId: input.threadId, path },
         actionsSource: { resource: { _tag: "media-file", path } },
       },
-    });
-  });
-
-  it("preserves a signed PDF URL and its authored name", () => {
-    const href = "//cdn.example.com/report%20one.pdf?signature=a%2fb#page=2";
-    expect(resolveMarkdownMediaPreview(href, input)).toMatchObject({
-      kind: "pdf",
-      source: { uri: `https:${href}`, name: "report one.pdf", mimeType: "application/pdf" },
     });
   });
 
@@ -90,38 +52,6 @@ describe("resolveMarkdownMediaPreview", () => {
     expect(resolveMarkdownMediaPreview("https://cdn.example.com/report.pdf", captured)?.kind).toBe(
       "pdf",
     );
-  });
-
-  it.each([["/tmp/sound%23one.mp3", "audio", "audio/mpeg", "/tmp/sound#one.mp3"]])(
-    "opens an authored embed through the host: %s",
-    (href, kind, mimeType, path) => {
-      expect(resolveMarkdownMediaPreview(href, { ...input, imageEmbed: true })).toMatchObject({
-        kind,
-        source: {
-          kind: "document",
-          name: path.split("/").at(-1),
-          mimeType,
-          environmentId: input.environmentId,
-          resource: { _tag: "media-file", threadId: input.threadId, path },
-        },
-      });
-    },
-  );
-
-  it.each([
-    ["sound%20one.mp3", "audio"],
-    ["report%20one.csv", "document"],
-    ["report.tsv", "document"],
-    ["report.docx", "document"],
-    ["report.xlsx", "document"],
-    ["report.pptx", "document"],
-    ["report.unknown", "image"],
-  ])("preserves direct signed embeds: %s", (name, kind) => {
-    const href = `https://cdn.example.com/${name}?signature=a%2fb`;
-    expect(resolveMarkdownMediaPreview(href, { ...input, imageEmbed: true })).toMatchObject({
-      kind,
-      source: { uri: href, name: decodeURIComponent(name) },
-    });
   });
 
   it.each([
@@ -181,51 +111,6 @@ describe("resolveMarkdownMediaPreview", () => {
       expect(resolveMarkdownLinkPresentation(href)).toMatchObject({ kind: "file" });
     }
   });
-
-  it.each(["doc", "docx", "xls", "xlsx", "ppt", "pptx", "unknown", "zip"])(
-    "keeps main's source reader for host %s links and embeds",
-    (extension) => {
-      const name = `report.${extension}`;
-      for (const href of [name, `./${name}`, `/tmp/${name}`, `file:///tmp/${name}`]) {
-        for (const imageEmbed of [false, true]) {
-          expect(resolveMarkdownMediaPreview(href, { ...input, imageEmbed })).toMatchObject({
-            kind: "file",
-            source: {
-              name,
-              mimeType: "text/plain",
-            },
-          });
-          expect(
-            resolveMarkdownMediaPreview(href, {
-              ...input,
-              threadId: undefined,
-              imageEmbed,
-            })?.kind,
-          ).toBe("file");
-          expect(resolveMarkdownLinkPresentation(href)).toMatchObject({ kind: "file" });
-        }
-      }
-    },
-  );
-
-  it.each(["report.csv", "report.tsv", "report.docx", "report.xlsx", "report.unknown"])(
-    "preserves draft, captured, and encoded document paths: %s",
-    (name) => {
-      const href = `/tmp/one%23two%2520.${name.split(".").at(-1)}`;
-      const preview = resolveMarkdownMediaPreview(href, { ...input, imageEmbed: true });
-      expect(preview?.source).toMatchObject({
-        name: `one#two%20.${name.split(".").at(-1)}`,
-        resource: { path: decodeURIComponent(href) },
-      });
-      expect(
-        resolveMarkdownMediaPreview(href, { ...input, threadId: undefined })?.source,
-      ).toMatchObject({ resource: { _tag: "draft-workspace-file", cwd: "/repo" } });
-      expect(resolveMarkdownMediaPreview(href, { ...input, captured: true })).toBeNull();
-      expect(
-        resolveMarkdownMediaPreview(href, { ...input, threadId: undefined, workspaceRoot: null }),
-      ).toBeNull();
-    },
-  );
 
   it.each([
     ["src/main.ts:42", "/repo/src/main.ts", 42],

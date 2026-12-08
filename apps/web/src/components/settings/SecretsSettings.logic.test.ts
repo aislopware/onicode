@@ -2,7 +2,7 @@ import { ServerSettings } from "@onicode/contracts";
 import * as Schema from "effect/Schema";
 import { expect, it } from "vite-plus/test";
 
-import { secretProviderUses, secretsSettingsState } from "./SecretsSettings.logic";
+import { secretsSettingsState } from "./SecretsSettings.logic";
 
 const personal = (reference: string) => ({ provider: "personal", reference });
 const work = { provider: "work", reference: "op://Work/token" };
@@ -41,25 +41,6 @@ const settings = Schema.decodeSync(ServerSettings)({
     },
   ],
   cloudSpeechCredentials: { openai: personal("op://voice"), xai: "" },
-});
-
-it.each([
-  [
-    "personal",
-    [
-      "Antigravity Work · API_TOKEN",
-      "Codex · CODEX_TOKEN",
-      "GitHub · github.com",
-      "https://hub.test · Management Key",
-      "Expo Simulators · Access Token",
-      "Simlock Pool · Agent Token",
-      "Voice · OpenAI",
-    ],
-  ],
-  ["work", ["Antigravity Work · OTHER_TOKEN", "GitHub · ghe.acme.test"]],
-  ["unused", []],
-])("lists what reads from secret provider %s", (providerId, uses) => {
-  expect(secretProviderUses(settings, providerId).map((use) => use.label)).toEqual(uses);
 });
 
 it.each([

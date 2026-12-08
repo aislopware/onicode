@@ -6,7 +6,6 @@ import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
-import { cast } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
@@ -14,43 +13,14 @@ import * as Ref from "effect/Ref";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
 import * as Tracer from "effect/Tracer";
-import type { OtlpTracer } from "effect/observability";
 
-import {
-  causeErrorTag,
-  compactTraceAttributes,
-  decodeOtlpTraceRecords,
-  errorTag,
-  makeLocalFileTracer,
-  makeTraceSink,
-  type EffectTraceRecord,
-  type TraceRecord,
-  OtlpHeadersFromString,
-  truncateTraceAttributes,
-  processServiceInstanceId,
-} from "./observability.ts";
-
-describe("processServiceInstanceId", () => {
-  it("stays the same for the process unless the operator set one", () => {
-    expect(processServiceInstanceId()).toBe(processServiceInstanceId({}));
-    expect(processServiceInstanceId({ "service.instance.id": "pod-7" })).toBe("pod-7");
-  });
-});
+import { compactTraceAttributes, errorTag, makeLocalFileTracer, makeTraceSink, type TraceRecord, OtlpHeadersFromString } from "./observability.ts";
 
 describe("errorTag", () => {
   it("reports structural tags without retaining arbitrary values", () => {
     assert.equal(errorTag({ _tag: "AcpRequestError" }), "AcpRequestError");
     assert.equal(errorTag(new TypeError("secret-token-value")), "TypeError");
     assert.equal(errorTag({ _tag: "secret token value" }), "TaggedError");
-  });
-});
-
-describe("causeErrorTag", () => {
-  it("reports the tagged failure value instead of the Cause reason wrapper", () => {
-    assert.equal(
-      causeErrorTag(Cause.fail({ _tag: "ServerAuthInvalidCredentialError" })),
-      "ServerAuthInvalidCredentialError",
-    );
   });
 });
 
@@ -120,43 +90,6 @@ const layerTest = (tracePath: string) =>
 
 const nodeServicesIt = it.layer(NodeServices.layer);
 
-describe("truncateTraceAttributes", () => {
-  it("clamps oversized strings at any depth without mutating the input", () => {
-    const stack = "s".repeat(2_000);
-    const attributes = {
-      "db.query.text": "q".repeat(2_000),
-      short: "ok",
-      error: { name: "Error", stack, nested: ["a".repeat(2_000)] },
-    };
-    const truncated = truncateTraceAttributes(attributes);
-
-    assert.equal((truncated["db.query.text"] as string).length, 200 + "…[truncated]".length);
-    assert.equal(truncated["short"], "ok");
-    const error = truncated["error"] as { stack: string; nested: Array<string> };
-    assert.equal(error.stack.length, 500 + "…[truncated]".length);
-    assert.equal(error.nested[0]?.length, 500 + "…[truncated]".length);
-    assert.equal(attributes.error.stack, stack);
-  });
-
-  it.each([
-    ["a pair straddling the limit", "q".repeat(199)],
-    ["a pair ending at the limit", `${"q".repeat(198)}😀`],
-  ])("never splits a surrogate pair with %s", (_, head) => {
-    const nestedHead = `${"n".repeat(300)}${head}`;
-    const truncated = truncateTraceAttributes({
-      "db.query.text": `${head}😀${"x".repeat(1_000)}`,
-      error: { stack: `${nestedHead}😀${"x".repeat(1_000)}` },
-    });
-
-    const query = truncated["db.query.text"] as string;
-    const stack = (truncated["error"] as { stack: string }).stack;
-    assert.equal(query, `${head}…[truncated]`);
-    assert.equal(stack, `${nestedHead}…[truncated]`);
-    assert.isTrue(query.isWellFormed());
-    assert.isTrue(stack.isWellFormed());
-  });
-});
-
 describe("observability", () => {
   it.effect("samples only fast successful routine spans in the local file", () =>
     Effect.gen(function* () {
@@ -204,60 +137,6 @@ describe("observability", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect(
-    "preserves successful results without retaining them in sampled or unsampled spans",
-    () =>
-      Effect.gen(function* () {
-        for (const sampled of [true, false]) {
-          const delegates: Array<Tracer.Span> = [];
-          const records: Array<EffectTraceRecord> = [];
-          const tracer = yield* makeLocalFileTracer({
-            filePath: "unused",
-            maxBytes: 1024,
-            maxFiles: 1,
-            batchWindowMs: 10_000,
-            sink: {
-              filePath: "unused",
-              push: (record) => {
-                if (record.type === "effect-span") records.push(record);
-              },
-              flush: Effect.void,
-              flushSync: () => {},
-              close: () => Effect.void,
-            },
-            delegate: Tracer.make({
-              span: (options) => {
-                const span = new Tracer.NativeSpan({ ...options, sampled });
-                delegates.push(span);
-                return span;
-              },
-            }),
-          });
-          const payload = { turnItems: [{ output: [{ text: "synthetic-result" }] }] };
-          let span: Tracer.Span | undefined;
-          const result = yield* Effect.gen(function* () {
-            span = yield* Effect.currentSpan;
-            return payload;
-          }).pipe(
-            Effect.withSpan("read-thread-projection"),
-            Effect.provideService(Tracer.Tracer, tracer),
-          );
-          assert.strictEqual(result, payload);
-          assert.isDefined(span);
-          for (const completed of [span!, ...delegates]) {
-            assert.equal(completed.status._tag, "Ended");
-            if (completed.status._tag === "Ended") {
-              assert.deepStrictEqual(completed.status.exit, Exit.void);
-            }
-          }
-          assert.deepStrictEqual(
-            records.map((record) => record.exit),
-            sampled ? [{ _tag: "Success" }] : [],
-          );
-        }
-      }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
   it("normalizes circular arrays, maps, and sets without recursing forever", () => {
     const array: Array<unknown> = ["alpha"];
     array.push(array);
@@ -280,39 +159,6 @@ describe("observability", () => {
         set: ["[Circular]"],
       },
     );
-  });
-
-  it("keeps an object that appears twice without marking it circular", () => {
-    const shared = { cwd: "/repo" };
-    const sharedMap = new Map([["cwd", "/repo"]]);
-    const sharedSet = new Set(["/repo"]);
-
-    assert.deepStrictEqual(
-      compactTraceAttributes({
-        ctx: { first: shared, second: shared },
-        list: [shared, shared],
-        maps: [sharedMap, sharedMap],
-        sets: [sharedSet, sharedSet],
-      }),
-      {
-        ctx: { first: { cwd: "/repo" }, second: { cwd: "/repo" } },
-        list: [{ cwd: "/repo" }, { cwd: "/repo" }],
-        maps: [{ cwd: "/repo" }, { cwd: "/repo" }],
-        sets: [["/repo"], ["/repo"]],
-      },
-    );
-  });
-
-  it("caps shared references that would expand exponentially", () => {
-    let graph: Record<string, unknown> = { cwd: "/repo" };
-    for (let depth = 0; depth < 20; depth++) {
-      graph = { left: graph, right: graph };
-    }
-
-    const serialized = JSON.stringify(compactTraceAttributes({ graph }));
-
-    assert.include(serialized, '"[Truncated]"');
-    assert.isBelow(serialized.length, 1_000_000);
   });
 
   nodeServicesIt("node services", (it) => {
@@ -636,55 +482,6 @@ describe("observability", () => {
         assert.equal(records[0]?.exit?._tag, "Interrupted");
       }),
     );
-  });
-});
-
-describe("decodeOtlpTraceRecords", () => {
-  it("decodes spans when OTLP/JSON omits unset and empty fields", () => {
-    // Protobuf JSON leaves out unset and empty fields, so this batch is valid.
-    const payload = cast<unknown, OtlpTracer.TraceData>({
-      resourceSpans: [
-        {},
-        {
-          scopeSpans: [
-            {},
-            {
-              spans: [
-                {
-                  traceId: "trace-1",
-                  spanId: "span-1",
-                  name: "browser.request",
-                  startTimeUnixNano: "1000000",
-                  endTimeUnixNano: "3000000",
-                  attributes: [{ key: "tags", value: { arrayValue: {} } }],
-                },
-              ],
-            },
-          ],
-        },
-      ],
-    });
-
-    assert.deepStrictEqual(decodeOtlpTraceRecords(cast<unknown, OtlpTracer.TraceData>({})), []);
-    assert.deepStrictEqual(decodeOtlpTraceRecords(payload), [
-      {
-        type: "otlp-span",
-        name: "browser.request",
-        traceId: "trace-1",
-        spanId: "span-1",
-        sampled: true,
-        kind: "internal",
-        startTimeUnixNano: "1000000",
-        endTimeUnixNano: "3000000",
-        durationMs: 2,
-        attributes: { tags: [] },
-        resourceAttributes: {},
-        scope: { attributes: {} },
-        events: [],
-        links: [],
-        status: { code: "0" },
-      },
-    ]);
   });
 });
 

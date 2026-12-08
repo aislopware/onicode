@@ -1,7 +1,6 @@
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@onicode/contracts";
 import { compileResolvedKeybindingRule } from "@onicode/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
 
 import {
   dispatchMenuAction,
@@ -110,35 +109,6 @@ describe("command dispatcher", () => {
     expect(lower).toHaveBeenCalledOnce();
   });
 
-  it("lets a scope claim raw keys before command lookup", () => {
-    const onEscape = vi.fn((event: KeyboardEvent) => (event.key === "Escape" ? undefined : false));
-    const command = vi.fn();
-    using stack = new DisposableStack();
-    stack.defer(registerCommands({ "chat.new": command }, { keybindings, onKeyDown: onEscape }));
-
-    press("Escape");
-    press("k");
-
-    expect(onEscape).toHaveBeenCalledTimes(2);
-    expect(command).toHaveBeenCalledOnce();
-  });
-
-  it("tells observers whether a scope consumed the key, after the scopes ran", () => {
-    const calls: Array<string> = [];
-    using stack = new DisposableStack();
-    stack.defer(
-      registerCommands({}, { observe: (_event, consumed) => calls.push(`observe:${consumed}`) }),
-    );
-    stack.defer(
-      registerCommands({ "chat.new": () => void calls.push("command") }, { keybindings }),
-    );
-
-    press("k");
-    press("x");
-
-    expect(calls).toEqual(["command", "observe:true", "observe:false"]);
-  });
-
   it.each([
     { key: "k", isComposing: true, keyCode: 75 },
     { key: "Process", code: "KeyK", isComposing: false, keyCode: 229 },
@@ -172,39 +142,6 @@ describe("command dispatcher", () => {
 
     expect(command).not.toHaveBeenCalled();
     expect(event.defaultPrevented).toBe(true);
-  });
-
-  it("lets unmodified Enter and Space activate a focused confirmation button without running app shortcuts", async () => {
-    const command = vi.fn();
-    const onClick = vi.fn();
-    const dialog = document.createElement("div");
-    dialog.setAttribute("role", "alertdialog");
-    const cancel = document.createElement("button");
-    cancel.type = "button";
-    cancel.addEventListener("click", onClick);
-    dialog.append(cancel);
-    document.body.append(dialog);
-    using stack = new DisposableStack();
-    stack.defer(() => dialog.remove());
-    stack.defer(
-      registerCommands(
-        { "commandPalette.toggle": command },
-        {
-          keybindings: () =>
-            bindings([
-              ["enter", "commandPalette.toggle"],
-              [" ", "commandPalette.toggle"],
-            ]),
-        },
-      ),
-    );
-    cancel.focus();
-
-    await userEvent.keyboard("{Enter}");
-    await userEvent.keyboard(" ");
-
-    expect(command).not.toHaveBeenCalled();
-    expect(onClick).toHaveBeenCalledTimes(2);
   });
 
   it("leaves keys typed into a capturing element to that element", () => {

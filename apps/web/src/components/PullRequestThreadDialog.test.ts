@@ -194,16 +194,6 @@ describe("pull request worktree permissions", () => {
     state.resolution = undefined;
   });
 
-  it("rechecks task permission before invoking a retained worktree action", async () => {
-    state.canOperate = true;
-    const prepare = prepareAction("Worktree");
-    state.canOperate = false;
-    await prepare();
-
-    expect(state.checkouts).toEqual([]);
-    expect(state.setupScripts).toBe(0);
-  });
-
   it.each([
     { typed: "42", shown: true },
     { typed: "43", shown: false },

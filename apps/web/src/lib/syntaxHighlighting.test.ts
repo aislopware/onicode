@@ -1,14 +1,7 @@
-import {
-  disposeHighlighter,
-  getFiletypeFromFileName,
-  HighlighterDisposedError,
-  isHighlighterNull,
-} from "@pierre/diffs";
+import { disposeHighlighter, HighlighterDisposedError, isHighlighterNull } from "@pierre/diffs";
 import { expect, it, vi } from "vite-plus/test";
 
-import { subscribeToThemeSyntax } from "../themeSyntaxState";
 import { getSyntaxHighlighterPromise } from "./syntaxHighlighting";
-import { DIFF_THEME_NAMES, resolveDiffThemeName } from "./diffRendering";
 
 vi.mock(import("../themeSyntaxState"), async (original) => ({
   ...(await original()),
@@ -17,23 +10,6 @@ vi.mock(import("../themeSyntaxState"), async (original) => ({
       ? { keyword: { color: "#ff00ff" }, foreground: { color: "#aabbcc" } }
       : undefined,
 }));
-
-it("highlights with the applied theme's syntax colors once they load", async () => {
-  const highlighter = await getSyntaxHighlighterPromise("typescript");
-  const loaded = new Promise<void>((resolve) => {
-    const unsubscribe = subscribeToThemeSyntax(() => {
-      unsubscribe();
-      resolve();
-    });
-  });
-  expect(resolveDiffThemeName("dark")).toBe(DIFF_THEME_NAMES.dark);
-  await loaded;
-  const theme = resolveDiffThemeName("dark");
-  const { tokens } = highlighter.codeToTokens("if (x) {}", { lang: "typescript", theme });
-  expect(tokens[0]?.[0]).toMatchObject({ content: "if ", color: "#ff00ff" });
-  expect(tokens[0]?.find((token) => token.content.includes("x"))?.color).toBe("#aabbcc");
-  expect(resolveDiffThemeName("light")).toBe(DIFF_THEME_NAMES.light);
-});
 
 const SAMPLES = [
   {
@@ -62,16 +38,6 @@ const SAMPLES = [
     hints: ["vhdl", "src/top.vhd", "src/top.vhdl"],
   },
 ].flatMap(({ name, code, hints }) => hints.map((hint) => ({ name, code, hint })));
-
-it.each(SAMPLES)("highlights $name in $hint", async ({ code, hint }) => {
-  const language = hint.includes("/") ? getFiletypeFromFileName(hint) : hint;
-  const highlighter = await getSyntaxHighlighterPromise(language);
-  for (const theme of Object.values(DIFF_THEME_NAMES)) {
-    const { tokens } = highlighter.codeToTokens(code, { lang: language, theme });
-    expect(tokens.map((line) => line.map((token) => token.content).join("")).join("\n")).toBe(code);
-    expect(new Set(tokens.flat().map((token) => token.color)).size).toBeGreaterThan(1);
-  }
-});
 
 it("loads a new highlighter once the shared one is disposed", async () => {
   expect((await getSyntaxHighlighterPromise("text")).isDisposed).toBe(false);

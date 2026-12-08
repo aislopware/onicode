@@ -1,30 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
-import {
-  CommandId,
-  ComposerContextId,
-  EnvironmentId,
-  MessageId,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderSessionId,
-  ThreadId,
-} from "@onicode/contracts";
-import {
-  v2Now,
-  v2Projection,
-} from "../../../../../packages/client-runtime/src/state/orchestrationV2TestFixtures";
-import type { ThreadStructure } from "@onicode/client-runtime/state/models";
-import { LIVE_ACTIVITY_ROW_ID } from "../../lib/threadActivity";
+import { CommandId, EnvironmentId, MessageId, ProjectId, ThreadId } from "@onicode/contracts";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
-import {
-  appendAcceptedThreadMessages,
-  appendPendingThreadMessages,
-  createPendingTurnAppender,
-  createThreadFeedGrouping,
-  isCompactionCommandFeedEntry,
-  selectPendingAcknowledgedMessages,
-} from "./pending-thread-feed";
+import { appendPendingThreadMessages, createThreadFeedGrouping, selectPendingAcknowledgedMessages } from "./pending-thread-feed";
 
 const pending = (id: string): QueuedThreadMessage => ({
   environmentId: EnvironmentId.make("env"),
@@ -81,56 +58,6 @@ describe("pending timeline messages", () => {
     expect(steers[1]).not.toBe(singleSteer[1]);
   });
 
-  it("preserves setup, workflow, and compaction grouping boundaries", () => {
-    const group = createThreadFeedGrouping();
-    const feed = appendPendingThreadMessages([], [], [pending("first"), pending("second")]);
-    expect(group(feed, {})[0]?.userMessageGrouping.groupedWithNext).toBe(true);
-    for (const options of [{ setupAnchorIndex: 0 }, { workflowOpeningMessageId: "first" }]) {
-      const rows = group(feed, options);
-      expect(rows[0]?.userMessageGrouping.groupedWithNext).toBe(false);
-      expect(rows[1]?.userMessageGrouping.groupedWithPrevious).toBe(false);
-    }
-    const compact = appendPendingThreadMessages(
-      [],
-      [],
-      [{ ...pending("compact"), text: "/compact" }],
-    )[0]!;
-    expect(group([feed[0]!, compact], {})[0]?.userMessageGrouping.groupedWithNext).toBe(true);
-    expect(
-      group([feed[0]!, { ...compact, pendingMessage: undefined }], {})[0]?.userMessageGrouping
-        .groupedWithNext,
-    ).toBe(false);
-  });
-
-  it.each([false, true])(
-    "keeps a queued compact command in the pending message row (attachment: %s)",
-    (withAttachment) => {
-      const queued = {
-        ...pending("compact"),
-        text: "/compact",
-        attachments: withAttachment
-          ? [
-              {
-                id: "image-1",
-                type: "image" as const,
-                name: "photo.png",
-                mimeType: "image/png",
-                sizeBytes: 3,
-                fileUri: "file:///documents/photo.png",
-                previewUri: "file:///documents/photo.png",
-              },
-            ]
-          : [],
-      };
-      const entry = appendPendingThreadMessages([], [], [queued])[0]!;
-      expect(isCompactionCommandFeedEntry(entry)).toBe(false);
-      expect(entry.pendingMessage).toEqual(queued);
-      if (!withAttachment) {
-        expect(isCompactionCommandFeedEntry({ ...entry, pendingMessage: undefined })).toBe(true);
-      }
-    },
-  );
-
   it("marks the synthetic creation prompt pending without duplicating it", () => {
     const queued = {
       ...pending("creation"),
@@ -147,54 +74,6 @@ describe("pending timeline messages", () => {
     expect(result).toHaveLength(1);
     expect(result[0]?.pendingMessage).toEqual(queued);
     expect(result[0]?.acknowledged).toBe(false);
-  });
-
-  it("keeps a new thread's first message attachments after delivery until the server copy loads", () => {
-    const video = {
-      id: "video-1",
-      type: "file" as const,
-      name: "clip.mp4",
-      mimeType: "video/mp4",
-      sizeBytes: 3,
-      fileUri: "file:///documents/clip.mp4",
-    };
-    const creation = {
-      ...pending("creation"),
-      attachments: [video],
-      creation: {
-        projectId: ProjectId.make("project"),
-        workspaceMode: "worktree" as const,
-        branch: "main",
-        worktreePath: null,
-      },
-    };
-    const synthetic = {
-      ...appendPendingThreadMessages([], [], [creation])[0]!,
-      pendingMessage: undefined,
-    };
-    // Delivered and caught up by sequence, but the server's copy is not projected yet.
-    const result = appendAcceptedThreadMessages([synthetic], [], creation);
-    expect(result).toHaveLength(1);
-    expect(result[0]?.pendingMessage?.attachments).toEqual([video]);
-    expect(result[0]?.acknowledged).toBe(true);
-  });
-
-  it("retains context records while a message is waiting for delivery", () => {
-    const record = {
-      version: 1 as const,
-      kind: "mention" as const,
-      contextId: ComposerContextId.make("setup-file"),
-      label: "Checkout.tsx",
-      path: "src/Checkout.tsx",
-    };
-    const context = { version: 1 as const, records: [record] };
-    const text = "[Checkout.tsx](oni-context://v1/mention/setup-file)";
-    const entries = appendPendingThreadMessages([], [], [{ ...pending("context"), text, context }]);
-    const entry = entries[0];
-    expect(entry?.type).toBe("message");
-    if (entry?.type !== "message") throw new Error("Expected a pending message");
-    expect(entry.message.text).toBe(text);
-    expect(entry.message.context).toEqual(context);
   });
 
   it("keeps pending messages after newer agent activity in queue order", () => {
@@ -240,102 +119,4 @@ describe("pending timeline messages", () => {
     ]);
   });
 
-  it("holds the run's rows after a sent message until the run shows", () => {
-    const appendTurn = createPendingTurnAppender();
-    const at = (zen: boolean, dispatchingMessageId: string | null) => ({
-      zen,
-      dispatchingMessageId,
-      projection: null,
-    });
-    const sent = appendPendingThreadMessages([], [], [pending("sent")]);
-    // A queued message that delivery has not picked up (offline, no operate access) is not sending.
-    expect(appendTurn(sent, at(false, null))).toBe(sent);
-    const sending = at(false, "sent");
-    const held = appendTurn(sent, sending);
-    expect(held.map((entry) => [entry.id, "label" in entry ? entry.label : null])).toEqual([
-      ["sent", null],
-      ["pending-fold:sent", null],
-      ["live-activity-row", "Sending…"],
-    ]);
-    expect(appendTurn(sent, sending)[1]).toBe(held[1]);
-    const delivered = sent.map((entry) => ({ ...entry, acknowledged: true }));
-    expect(appendTurn(delivered, at(true, null)).map((entry) => entry.id)).toEqual([
-      "sent",
-      "live-activity-row",
-    ]);
-    // Messages queued behind the one being sent stay after its rows.
-    const queue = appendPendingThreadMessages([], [], [pending("first"), pending("second")]);
-    const label = (entry: (typeof held)[number]) => ("label" in entry ? entry.label : null);
-    expect(appendTurn(queue, at(false, "first")).map((entry) => [entry.id, label(entry)])).toEqual([
-      ["first", null],
-      ["pending-fold:first", null],
-      ["live-activity-row", "Sending…"],
-      ["second", null],
-    ]);
-    const firstAccepted = queue.map((entry) =>
-      entry.id === "first" ? { ...entry, acknowledged: true } : entry,
-    );
-    expect(
-      appendTurn(firstAccepted, at(true, null)).map((entry) => [entry.id, label(entry)]),
-    ).toEqual([
-      ["first", null],
-      ["live-activity-row", "Starting…"],
-      ["second", null],
-    ]);
-    // The accepted message runs before the one sent after it.
-    expect(
-      appendTurn(firstAccepted, at(true, "second")).map((entry) => [entry.id, label(entry)]),
-    ).toEqual([
-      ["first", null],
-      ["live-activity-row", "Starting…"],
-      ["second", null],
-    ]);
-    // A live session takes an accepted send at once, so it thinks rather than starts.
-    const session = {
-      id: ProviderSessionId.make("session"),
-      driver: ProviderDriverKind.make("claudeAgent"),
-      providerInstanceId: v2Projection.thread.modelSelection.instanceId,
-      status: "ready" as const,
-      cwd: "/repo",
-      model: null,
-      capabilities: {} as never,
-      lastError: null,
-      createdAt: v2Now,
-      updatedAt: v2Now,
-    };
-    const live = { ...v2Projection, providerSessions: [session] };
-    const acceptedRow = (projection: ThreadStructure, message = pending("first")) =>
-      appendTurn(appendAcceptedThreadMessages([], [message], null), {
-        zen: true,
-        dispatchingMessageId: null,
-        projection,
-      }).map((entry) => (entry.id === LIVE_ACTIVITY_ROW_ID ? label(entry) : entry.id));
-    expect(acceptedRow(live)).toEqual(["first", null]);
-    // A new session, another provider, or a stopped session still has to start.
-    expect(acceptedRow(live, { ...pending("first"), freshContext: true })).toEqual([
-      "first",
-      "Starting…",
-    ]);
-    expect(
-      acceptedRow(live, {
-        ...pending("first"),
-        modelSelection: {
-          ...v2Projection.thread.modelSelection,
-          instanceId: ProviderInstanceId.make("other"),
-        },
-      }),
-    ).toEqual(["first", "Starting…"]);
-    expect(
-      acceptedRow({ ...live, providerSessions: [{ ...session, status: "stopped" as const }] }),
-    ).toEqual(["first", "Starting…"]);
-    // A working run already shows its own rows.
-    const thinking = {
-      type: "thinking",
-      runId: null,
-      id: "thinking",
-      createdAt: "2026-09-06T11:00:00.000Z",
-    } as const;
-    const working = appendPendingThreadMessages([thinking], [], [pending("queued")]);
-    expect(appendTurn(working, at(false, "queued"))).toBe(working);
-  });
 });

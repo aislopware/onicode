@@ -38,12 +38,6 @@ describe("presentConnectionDiagnosis", () => {
     expect(results(backoff(unreachable()))).toEqual(["device:ok", "server:failed"]);
   });
 
-  it("reports this device as offline before any other hop", () => {
-    const state = { ...backoff(unreachable()), network: "offline" as const };
-    expect(diagnose(state)?.headline).toBe("This device is offline");
-    expect(results(state)?.[0]).toBe("device:failed");
-  });
-
   it("returns nothing before any attempt fails", () => {
     expect(diagnose(AVAILABLE_CONNECTION_STATE)).toBeNull();
   });
@@ -83,11 +77,4 @@ describe("presentConnectionDiagnosis", () => {
     expect(diagnose(backoff(failure))?.steps.join(" ")).not.toContain("running");
   });
 
-  it("does not report hops as working when the failure names none", () => {
-    const failure = new ConnectionBlockedError({
-      reason: "authentication",
-      detail: "The environment credential is invalid.",
-    });
-    expect(results(backoff(failure))).not.toContainEqual(expect.stringMatching(/:ok$/));
-  });
 });

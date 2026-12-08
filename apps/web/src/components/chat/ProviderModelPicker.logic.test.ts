@@ -13,16 +13,6 @@ const sonnet = { slug: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", shortName
 const retained = (enabled: boolean, isAvailable: boolean, models = [sonnet, opus]) =>
   retainedModelWhileProviderLocked({ driverKind: claude, enabled, isAvailable, models }, opus.slug);
 
-describe("retainedModelWhileProviderLocked", () => {
-  it("shows a hidden saved model while its provider cannot run", () => {
-    expect(retained(false, true)).toBe(opus);
-    expect(retained(true, false)).toBe(opus);
-    expect(retained(false, true, [sonnet])).toEqual({ slug: opus.slug, name: opus.slug });
-    expect(retained(true, true)).toBeUndefined();
-    expect(retainedModelWhileProviderLocked(null, opus.slug)).toBeUndefined();
-  });
-});
-
 describe("modelPickerOptionsForInstance", () => {
   it("reads a warning provider's catalog once, not once per model", () => {
     const backendModel = (slug: string, subProvider: string) => ({

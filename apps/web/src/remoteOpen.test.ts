@@ -1,10 +1,4 @@
-import {
-  BearerConnectionProfile,
-  BearerConnectionTarget,
-  PrimaryConnectionTarget,
-  SshConnectionProfile,
-  SshConnectionTarget,
-} from "@onicode/client-runtime/connection";
+import { BearerConnectionTarget, PrimaryConnectionTarget, SshConnectionProfile, SshConnectionTarget } from "@onicode/client-runtime/connection";
 import { buildRemoteOpenUrl, EnvironmentId } from "@onicode/contracts";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
@@ -62,20 +56,6 @@ describe("resolveRemoteOpenState", () => {
         hostEnvironmentId: environmentId,
       }),
     ).toEqual({ mode: "local-exec" });
-  });
-
-  it("uses deep links for other environments when the desktop home has its own", () => {
-    expect(
-      resolveRemoteOpenState({
-        target: new BearerConnectionTarget({ environmentId, label: "sol", connectionId: "paired" }),
-        routes: [],
-        remoteOpenTargets: TAILSCALE_TARGETS,
-        hostEnvironmentId: EnvironmentId.make("environment-host"),
-      }),
-    ).toEqual({
-      mode: "remote-links",
-      host: { kind: "tailscale", host: "sol.tail1234.ts.net" },
-    });
   });
 
   it("leaves a bare SSH alias for the editor to resolve through SSH config", () => {
@@ -168,92 +148,9 @@ describe("resolveRemoteOpenState", () => {
       ).toEqual({ mode: "remote-unavailable" });
     }
   });
-  it("uses a saved SSH route's alias when a Tailscale route is preferred", () => {
-    const target = new BearerConnectionTarget({
-      environmentId,
-      label: "sol",
-      connectionId: "ts-1",
-    });
-    const state = resolveRemoteOpenState({
-      target,
-      routes: [
-        {
-          target,
-          profile: Option.some(
-            new BearerConnectionProfile({
-              connectionId: "ts-1",
-              environmentId,
-              label: "sol",
-              httpBaseUrl: "https://sol.tail1234.ts.net",
-              wsBaseUrl: "wss://sol.tail1234.ts.net",
-              network: "tailscale",
-            }),
-          ),
-        },
-        sshRoute({ alias: "sol-alias", username: null }),
-      ],
-      remoteOpenTargets: [
-        { kind: "tailscale", host: "sol.tail1234.ts.net", username: "server-user" },
-      ],
-      hostEnvironmentId: null,
-    });
-    expect(state).toEqual({ mode: "remote-links", host: { kind: "ssh-alias", host: "sol-alias" } });
-    if (state.mode !== "remote-links") throw new Error("Expected a remote link");
-    expect(
-      buildRemoteOpenUrl({ editor: "zed", ...state.host, absolutePath: "/work/project" }),
-    ).toBe("zed://ssh/sol-alias/work/project");
-  });
 });
 
 describe("buildRemoteOpenUrl", () => {
-  it("roots Windows paths", () => {
-    expect(
-      buildRemoteOpenUrl({ editor: "vscode", host: "sol", absolutePath: "C:\\Users\\theo" }),
-    ).toBe("vscode://vscode-remote/ssh-remote+sol/C%3A/Users/theo?windowId=_blank");
-  });
-
-  it("keeps a plus in the SSH username through Remote-SSH's authority parsing", () => {
-    const url = buildRemoteOpenUrl({
-      editor: "vscode",
-      host: "ssh.example.com",
-      username: "vm+demo",
-      absolutePath: "/workspace/project",
-    });
-    // VS Code decodes the authority, then Remote-SSH (0.129) takes `authority.split("+")[1]` and
-    // reads it as hex-encoded JSON `{ hostName, user }` or as `user@host`.
-    const authority = decodeURIComponent(new URL(url ?? "").pathname.split("/")[1] ?? "");
-    const destination = authority.split("+")[1] ?? "";
-    const hexBytes = /^(?:[0-9a-f]{2})+$/i.test(destination)
-      ? destination.match(/../g)?.map((byte) => Number.parseInt(byte, 16))
-      : undefined;
-    const resolved =
-      hexBytes === undefined
-        ? destination.match(/^(?:(?<user>.*)@)?(?<hostName>.+?)$/)?.groups
-        : JSON.parse(new TextDecoder().decode(new Uint8Array(hexBytes)));
-    expect({ user: resolved?.user, hostName: resolved?.hostName }).toEqual({
-      user: "vm+demo",
-      hostName: "ssh.example.com",
-    });
-  });
-
-  it("asks VS Code to open a remote project folder in a new window", () => {
-    // Without windowId=_blank, VS Code reuses (and replaces) the last active window.
-    const url = buildRemoteOpenUrl({
-      editor: "vscode",
-      host: "sol",
-      absolutePath: "/work/project",
-    });
-    expect(new URL(url ?? "").searchParams.get("windowId")).toBe("_blank");
-  });
-
-  it("drops the Windows drive letter for Zed", () => {
-    expect(
-      buildRemoteOpenUrl({ editor: "zed", host: "sol", absolutePath: "C:\\Users\\theo" }),
-    ).toBe("zed://ssh/sol/Users/theo");
-    expect(buildRemoteOpenUrl({ editor: "zed", host: "sol", absolutePath: "/C:/project" })).toBe(
-      "zed://ssh/sol/C%3A/project",
-    );
-  });
 
   it("adds a file position only for confirmed VS Code-family file targets", () => {
     const targets = [

@@ -103,7 +103,7 @@ const SYSFS_NET = "/sys/class/net";
  * under any name. A host bridge like `br0` enslaves the NIC, directly or
  * through a bond or VLAN, and stays listed.
  */
-export const readIsolatedLinuxBridges = Effect.fn("DirectEndpoints.readIsolatedLinuxBridges")(
+const readIsolatedLinuxBridges = Effect.fn("DirectEndpoints.readIsolatedLinuxBridges")(
   function* (names: ReadonlyArray<string>, root = SYSFS_NET) {
     const fs = yield* FileSystem.FileSystem;
     const exists = (path: string) => fs.exists(path).pipe(Effect.orElseSucceed(() => false));

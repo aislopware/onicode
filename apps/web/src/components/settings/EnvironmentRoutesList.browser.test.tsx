@@ -72,29 +72,6 @@ function routesList(routes: ReadonlyArray<ConnectionRoute>) {
   return <EnvironmentRoutesList environment={environment} onAddRoute={() => undefined} />;
 }
 
-it("shows a route added after a reorder was saved, once another route is removed", async () => {
-  await using screen = await render(routesList([LAN, TAILNET]));
-  await userEvent.click(screen.getByRole("button", { name: "Reorder LAN, position 1" }));
-  await userEvent.keyboard(" ");
-  await userEvent.keyboard("{ArrowDown}");
-  await userEvent.keyboard(" ");
-  await expect
-    .element(screen.getByRole("button", { name: "Reorder Tailscale HTTPS, position 1" }))
-    .toBeVisible();
-
-  await screen.rerender(routesList([TAILNET, LAN]));
-  await screen.rerender(routesList([TAILNET, LAN, PUBLIC]));
-  await screen.rerender(routesList([TAILNET, PUBLIC]));
-
-  await expect
-    .element(screen.getByRole("button", { name: "Reorder desk.example.com, position 2" }))
-    .toBeVisible();
-  expect(screen.getByRole("listitem").elements()).toHaveLength(2);
-  await expect
-    .element(screen.getByRole("button", { name: "Remove desk.example.com route" }))
-    .toBeVisible();
-});
-
 it("Esc cancels a keyboard reorder, and only the next one closes Settings", async () => {
   await using _screen = await render(
     <AppRouteModal label="Settings">{routesList([LAN, TAILNET])}</AppRouteModal>,

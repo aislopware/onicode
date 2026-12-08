@@ -48,30 +48,6 @@ const testLayer = (orchestrator: Partial<Orchestrator.OrchestratorV2["Service"]>
 const encodePayload = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 describe("ThreadIssueService", () => {
-  it.effect("fails an unlink whose thread cannot be read instead of reporting it unlinked", () =>
-    Effect.gen(function* () {
-      const service = yield* ThreadIssueService.ThreadIssueService;
-      const error = yield* service
-        .unlink({
-          threadId: THREAD_ID,
-          key: {
-            tracker: IssueTrackerKind.make("github"),
-            host: "github.com",
-            scope: "onicode/onicode",
-            key: "7",
-          },
-        })
-        .pipe(Effect.flip);
-      expect(error).toMatchObject({ _tag: "OrchestratorProjectionError", threadId: THREAD_ID });
-    }).pipe(
-      Effect.provide(
-        testLayer({
-          getThreadShell: (threadId) =>
-            Effect.fail(new Orchestrator.OrchestratorProjectionError({ threadId })),
-        }),
-      ),
-    ),
-  );
 
   it.effect("links and unlinks one Linear key in another workspace as its own issue", () => {
     const dispatched: Array<Record<string, unknown>> = [];

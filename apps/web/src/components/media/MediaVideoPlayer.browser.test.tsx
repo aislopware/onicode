@@ -57,17 +57,6 @@ describe("MediaVideoPlayer", () => {
     await expectVideoSrc(screen, "/asset/changed/clip.mp4");
   });
 
-  it("keeps a loaded paused video while its URL is briefly unavailable", async () => {
-    using _observer = stubGlobal("IntersectionObserver", HiddenIntersectionObserver);
-    await using screen = await render(
-      <MediaVideoPlayer src="/asset/first/clip.mp4" label="clip" revision="file-1" />,
-    );
-    await loadMetadata(screen);
-
-    await screen.rerender(<MediaVideoPlayer src={null} label="clip" revision="mutation-2" />);
-    await expectVideoSrc(screen, "/asset/first/clip.mp4");
-  });
-
   it("re-signs a source that fails to load once before reporting the video unavailable", async () => {
     using _observer = stubGlobal("IntersectionObserver", HiddenIntersectionObserver);
     const onRetry = vi.fn(async () => {});
@@ -91,26 +80,4 @@ describe("MediaVideoPlayer", () => {
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
-  it("starts loading metadata once the player scrolls near the viewport", async () => {
-    using _observer = stubGlobal("IntersectionObserver", VisibleIntersectionObserver);
-    await using screen = await render(<MediaVideoPlayer src="/asset/clip.mp4" label="clip" />);
-
-    await expect.element(screen.getByLabelText("clip")).toHaveAttribute("preload", "metadata");
-  });
-
-  it("keeps a playing video playing when the player rerenders", async () => {
-    using _observer = stubGlobal("IntersectionObserver", HiddenIntersectionObserver);
-    await using screen = await render(
-      <MediaVideoPlayer src="/asset/clip.mp4" label="clip" className="w-40" />,
-    );
-    const video = screen.getByLabelText("clip").element() as HTMLVideoElement;
-    using pause = vi.spyOn(video, "pause");
-    await act(() => {
-      video.dispatchEvent(new Event("play"));
-    });
-
-    await screen.rerender(<MediaVideoPlayer src="/asset/clip.mp4" label="clip" className="w-48" />);
-
-    expect(pause).not.toHaveBeenCalled();
-  });
 });

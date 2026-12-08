@@ -1,4 +1,4 @@
-import { scopedProjectKey, scopeProjectRef } from "@onicode/client-runtime/environment";
+import { scopedProjectKey } from "@onicode/client-runtime/environment";
 import {
   EnvironmentId,
   ProjectId,
@@ -7,9 +7,8 @@ import {
   type PullRequestRef,
 } from "@onicode/contracts";
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
-import { Cause } from "effect";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { act, render } from "../../../test/render";
@@ -18,10 +17,8 @@ import {
   holdSendForWorkspaceDefault,
   readPendingWorkspaceDefault,
 } from "~/lib/draftWorkspaceDefaults";
-import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { ToastProvider } from "../ui/toast";
 import type { EnvironmentPullRequestEntry } from "./pullRequestList.logic";
-import { PullRequestSpeedActions, PullRequestSpeedModeContext } from "./PullRequestSpeedActions";
 import {
   usePullRequestActionRunner,
   usePullRequestCloseBatch,
@@ -267,56 +264,6 @@ function CheckOutButton({
   );
 }
 
-it("clears a superseded checkout without adding its task to the draft", async () => {
-  setup();
-  const draftId = DraftId.make("shared-checkout-draft");
-  const threadId = ThreadId.make("shared-checkout-thread");
-  state.newThread.mockImplementation(async (projectRef) => {
-    useComposerDraftStore
-      .getState()
-      .setLogicalProjectDraftThreadId(scopedProjectKey(projectRef), projectRef, draftId, {
-        threadId,
-      });
-    return { draftId, threadId };
-  });
-  const success = (number: number) => ({
-    _tag: "Success" as const,
-    value: {
-      branch: `pr-${number}`,
-      worktreePath: `/repo-worktrees/pr-${number}`,
-      isOnPullRequestHead: true,
-      pullRequest: { url: `https://github.com/owner/repo/pull/${number}` },
-    },
-  });
-  const first = deferred<ReturnType<typeof success>>();
-  const second = deferred<ReturnType<typeof success>>();
-  state.prepareThread.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
-  await using screen = await render(
-    <ToastProvider>
-      <CheckOutButton label="First checkout" prompt="Review the first pull request" />
-      <CheckOutButton number={2} label="Second checkout" />
-    </ToastProvider>,
-  );
-  const firstButton = screen.getByRole("button", { name: "First checkout" });
-  const secondButton = screen.getByRole("button", { name: "Second checkout" });
-  await userEvent.click(firstButton);
-  await userEvent.click(secondButton);
-  await expect.element(secondButton).toBeDisabled();
-
-  await act(async () => first.resolve(success(1)));
-
-  await expect.element(firstButton).toBeEnabled();
-  expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.prompt ?? "").toBe("");
-
-  await act(async () => second.resolve(success(2)));
-
-  await expect.element(screen.getByRole("dialog", { name: "Checked out" })).toBeVisible();
-  await expect
-    .element(screen.getByRole("dialog", { name: "Preparing the pull request checkout…" }))
-    .not.toBeInTheDocument();
-  expect(useComposerDraftStore.getState().getDraftSession(draftId)?.branch).toBe("pr-2");
-});
-
 it("moves the draft the user typed into during a checkout onto the checkout", async () => {
   setup();
   const prepared = deferred<{
@@ -382,68 +329,6 @@ it("moves the draft the user typed into during a checkout onto the checkout", as
   expect(readPendingWorkspaceDefault(opened)).toBeNull();
 });
 
-it("keeps the destination branch and skips the task when checkout succeeds after a move", async () => {
-  setup();
-  const draftId = DraftId.make("draft-moved-during-checkout");
-  const threadId = ThreadId.make("thread-moved-during-checkout");
-  const store = useComposerDraftStore.getState();
-  const prepared = Promise.withResolvers<{
-    _tag: "Success";
-    value: {
-      branch: string;
-      worktreePath: string;
-      isOnPullRequestHead: boolean;
-      pullRequest: { url: string };
-    };
-  }>();
-  state.newThread.mockImplementation(async (projectRef) => {
-    store.setLogicalProjectDraftThreadId(scopedProjectKey(projectRef), projectRef, draftId, {
-      threadId,
-    });
-    return { draftId, threadId };
-  });
-  state.prepareThread.mockReturnValueOnce(prepared.promise);
-  await using screen = await render(
-    <ToastProvider>
-      <FixChecksButton />
-    </ToastProvider>,
-  );
-
-  await userEvent.click(screen.getByRole("button", { name: "Fix" }));
-  await expect.poll(() => state.prepareThread.mock.calls.length).toBe(1);
-  store.setPrompt(draftId, "My draft");
-  const waitingSend = readPendingWorkspaceDefault(draftId);
-
-  const destination = scopeProjectRef(EnvironmentId.make("environment"), ProjectId.make("other"));
-  store.setLogicalProjectDraftThreadId(scopedProjectKey(destination), destination, draftId, {
-    branch: "destination",
-  });
-  // A waiting send is released as soon as the draft moves, before the checkout finishes.
-  await expect(waitingSend).resolves.toBe("moved");
-
-  await act(async () => {
-    prepared.resolve({
-      _tag: "Success",
-      value: {
-        branch: "pr-1",
-        worktreePath: "/repo-worktrees/pr-1",
-        isOnPullRequestHead: true,
-        pullRequest: { url: "https://github.com/owner/repo/pull/1" },
-      },
-    });
-    await prepared.promise;
-  });
-  await expect
-    .element(screen.getByRole("dialog", { name: "Preparing the pull request checkout…" }))
-    .not.toBeInTheDocument();
-  expect(store.getComposerDraft(draftId)?.prompt).toBe("My draft");
-  expect(store.getDraftSession(draftId)).toMatchObject({
-    projectId: destination.projectId,
-    branch: "destination",
-    worktreePath: null,
-  });
-});
-
 function batchPullRequestEntry(number: number): EnvironmentPullRequestEntry {
   return {
     environmentId: EnvironmentId.make("environment"),
@@ -479,72 +364,3 @@ function BatchCloseButton({ entries }: { entries: readonly EnvironmentPullReques
   );
 }
 
-it("uses singular wording when a single-entry batch close fails and plural for multi-entry batches", async () => {
-  setup();
-  state.runAction
-    .mockResolvedValueOnce({
-      _tag: "Failure",
-      cause: Cause.fail(new Error("Permission denied")),
-    })
-    .mockResolvedValueOnce({ _tag: "Success", value: undefined })
-    .mockResolvedValueOnce({
-      _tag: "Failure",
-      cause: Cause.fail(new Error("Permission denied")),
-    });
-
-  await using screen = await render(
-    <ToastProvider>
-      <BatchCloseButton entries={[batchPullRequestEntry(1)]} />
-    </ToastProvider>,
-  );
-
-  await userEvent.click(screen.getByRole("button", { name: "Close batch" }));
-  const firstToast = page.getByRole("dialog");
-  await expect
-    .element(page.getByRole("dialog", { name: "Closed 0 of 1 pull request", exact: true }))
-    .toBeVisible();
-  await userEvent.click(firstToast.getByRole("button", { name: "Dismiss notification" }));
-  await expect.element(firstToast).not.toBeInTheDocument();
-
-  await screen.rerender(
-    <ToastProvider>
-      <BatchCloseButton entries={[batchPullRequestEntry(2), batchPullRequestEntry(3)]} />
-    </ToastProvider>,
-  );
-
-  await userEvent.click(screen.getByRole("button", { name: "Close batch" }));
-  await expect
-    .element(page.getByRole("dialog", { name: "Closed 1 of 2 pull requests", exact: true }))
-    .toBeVisible();
-});
-
-it("shows the stacked Merge quick action's tooltip without letting it merge", async () => {
-  setup();
-  const hostActions = new Set(["merge"] as const);
-  const renderActions = (closing: boolean) => (
-    <SharedTooltipProvider>
-      <PullRequestSpeedModeContext value={true}>
-        <PullRequestSpeedActions
-          entry={{ ...batchPullRequestEntry(1), stack: { number: 1, position: 1, size: 2 } }}
-          hostActions={hostActions}
-          terminology={sourceControlClients.get("github").changeRequest}
-          closing={closing}
-        />
-      </PullRequestSpeedModeContext>
-    </SharedTooltipProvider>
-  );
-
-  await using screen = await render(renderActions(false));
-  const merge = screen.getByRole("button", { name: "Merge #1" });
-  await expect.element(merge).toHaveAttribute("aria-disabled", "true");
-
-  await userEvent.hover(merge);
-  await expect
-    .element(page.getByText("Open this pull request to merge its stack", { exact: true }))
-    .toBeVisible();
-  await userEvent.click(merge, { force: true });
-  expect(state.runAction).not.toHaveBeenCalled();
-
-  await screen.rerender(renderActions(true));
-  await expect.element(merge).toBeDisabled();
-});

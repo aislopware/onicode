@@ -134,26 +134,3 @@ it("filters restricted licenses, unsupported roles, engines, architectures and f
   }
 });
 
-it("rejects missing defaults, unpinned or corrupt metadata, collisions, and unreviewed engine/schema changes", () => {
-  const model = catalog.models[0]!;
-  const file = model.files[model.quant]!;
-  for (const override of [
-    { files: {} },
-    { revision: "main" },
-    { repository: "../model" },
-    { languages: [] },
-    ...[{ sha256: "bad" }, { size: 0 }, { size: 1.5 }].map((entry) => ({
-      files: { [model.quant]: { ...file, ...entry } },
-    })),
-  ]) {
-    expect(() => generate([{ ...model, ...override }])).toThrow();
-  }
-  expect(() => generate([model, model])).toThrow(/Duplicate/);
-  expect(() => generate([model, { ...model, repository: "handy-computer/another" }])).toThrow(
-    /Duplicate/,
-  );
-  expect(() => generateSpeechCatalog(catalog.data, "0.2.3", "0.5.3")).toThrow(/loader support/);
-  expect(() =>
-    generateSpeechCatalog({ ...catalog.data, schema: 3 as 2 }, "0.2.3", "0.5.2"),
-  ).toThrow(/schema/);
-});

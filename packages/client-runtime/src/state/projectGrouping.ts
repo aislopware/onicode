@@ -126,7 +126,7 @@ export function groupIconFallbacks<
  * The members whose icons a checkout's rows fall back to, in the order its group's own row tries
  * them: the representative first, then the rest, never the checkout itself.
  */
-export function memberIconFallbacks<
+function memberIconFallbacks<
   TProject extends Pick<EnvironmentProject, "environmentId" | "id" | "archivedAt">,
 >(
   members: ReadonlyArray<TProject>,

@@ -1,7 +1,7 @@
 import { RegistryContext } from "@effect/atom-react";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import type { ReactNode } from "react";
-import { act, Profiler } from "react";
+import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -48,31 +48,6 @@ vi.mock("../state/assets", async () => {
 import { EnvironmentId } from "@onicode/contracts";
 
 import { ProjectFavicon } from "./ProjectFavicon";
-
-it("mounts the favicon image in the first commit", async () => {
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  const container = document.createElement("div");
-  const root = createRoot(container);
-  const commits: string[] = [];
-  try {
-    await act(async () =>
-      root.render(
-        <Profiler id="favicon" onRender={(_id, phase) => commits.push(phase)}>
-          <ProjectFavicon
-            environmentId={EnvironmentId.make("env-1")}
-            projectTitle="Project"
-            workspaceRoot="/repo"
-          />
-        </Profiler>,
-      ),
-    );
-    expect(container.querySelector("img")).not.toBeNull();
-    expect(commits).toEqual(["mount"]);
-  } finally {
-    await act(async () => root.unmount());
-    harness.imageProps = null;
-  }
-});
 
 it("refreshes an expired remote favicon URL once on load error and recovers after reload", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -137,33 +112,3 @@ it("refreshes an expired remote favicon URL once on load error and recovers afte
   }
 });
 
-it("shows the next project's icon when a group's own project has none", async () => {
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  const container = document.createElement("div");
-  const root = createRoot(container);
-  const environmentId = EnvironmentId.make("env-1");
-  try {
-    await act(async () =>
-      root.render(
-        <ProjectFavicon
-          environmentId={environmentId}
-          projectTitle="Project"
-          workspaceRoot="/repo-without-icon"
-          fallbackProjects={[
-            {
-              environmentId,
-              workspaceRoot: "/repo/apps/web",
-              faviconPath: null,
-              projectIcon: null,
-            },
-          ]}
-        />,
-      ),
-    );
-    expect(container.querySelector("img")?.getAttribute("src")).toBe(
-      "https://example.test/favicon.png",
-    );
-  } finally {
-    await act(async () => root.unmount());
-  }
-});

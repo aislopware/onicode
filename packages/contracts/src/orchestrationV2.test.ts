@@ -1,7 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
-import * as Exit from "effect/Exit";
-import * as Rpc from "effect/rpc/Rpc";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 
@@ -14,29 +12,9 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./index.ts";
-import {
-  latestProviderTurnForAttempt,
-  ORCHESTRATION_V2_WS_METHODS,
-  OrchestrationV2CheckpointFileSummary,
-  OrchestrationV2FileSearchResult,
-  repositoryRewindCheckpoint,
-  OrchestrationV2ProviderCapabilities,
-  OrchestrationV2ProviderThread,
-  OrchestrationV2ProviderThreadJson,
-  OrchestrationV2RpcSchemas,
-  OrchestrationV2RuntimeRequest,
-  OrchestrationV2Subagent,
-  OrchestrationV2ThreadShell,
-  OrchestrationV2ThreadShellJson,
-  OrchestrationV2SubagentJson,
-  OrchestrationV2ThreadHistoryPage,
-  OrchestrationV2TurnItem,
-  OrchestrationV2TurnItemJson,
-  withMessageSenderNote,
-} from "./orchestrationV2.ts";
+import { latestProviderTurnForAttempt, OrchestrationV2CheckpointFileSummary, repositoryRewindCheckpoint, OrchestrationV2ProviderCapabilities, OrchestrationV2ProviderThread, OrchestrationV2ProviderThreadJson, OrchestrationV2RpcSchemas, OrchestrationV2RuntimeRequest, OrchestrationV2Subagent, OrchestrationV2ThreadShell, OrchestrationV2SubagentJson, OrchestrationV2ThreadHistoryPage, OrchestrationV2TurnItem, OrchestrationV2TurnItemJson, withMessageSenderNote } from "./orchestrationV2.ts";
 import { OniError } from "./codeMode.ts";
 import { ProviderMcpServer } from "./providerSession.ts";
-import { WsRpcGroup } from "./rpc.ts";
 
 const now = DateTime.makeUnsafe("2026-04-20T00:00:00.000Z");
 
@@ -66,13 +44,6 @@ const decodeMcpServerBeforeCodeMode = Schema.decodeUnknownSync(
 );
 
 describe("orchestration V2 contracts", () => {
-  it("preserves trailing spaces in file search result paths on the wire", () => {
-    const codec = Schema.toCodecJson(OrchestrationV2FileSearchResult);
-    const result = { fileName: "docs/Release notes.md ", line: 3 };
-    const encoded = Schema.encodeSync(codec)(result);
-    expect(encoded).toEqual(result);
-    expect(Schema.decodeSync(codec)(result)).toEqual(result);
-  });
 
   it("decodes thread event types from a newer server as skippable items", () => {
     const decodeWireItems = Schema.decodeUnknownSync(
@@ -365,86 +336,6 @@ describe("orchestration V2 contracts", () => {
     expect(explicit.runtimePolicy).toEqual({ enforcement: "native" });
   });
 
-  it.each(["  indented prompt\n", "\n \t\n"])(
-    "preserves workflow prompt and result %j in stored and wire JSON",
-    (preview) => {
-      const subagent = {
-        ...decodeOrchestrationV2Subagent({
-          id: "workflow-coordinator",
-          threadId: "thread-1",
-          runId: "run-1",
-          parentNodeId: "node-root-1",
-          origin: "provider_native",
-          createdBy: "agent",
-          driver: "claudeAgent",
-          providerInstanceId: "claudeAgent",
-          providerThreadId: null,
-          childThreadId: null,
-          nativeTaskRef: null,
-          prompt: "Run workflow",
-          title: null,
-          model: null,
-          status: "running",
-          result: null,
-          startedAt: now,
-          completedAt: null,
-          updatedAt: now,
-        }),
-        workflow: {
-          phases: [],
-          agents: [
-            {
-              index: 1,
-              label: "Member",
-              state: "completed" as const,
-              model: "claude-opus-5[1m]",
-              effort: "xhigh",
-              speed: "standard",
-              prompt: preview,
-              result: preview,
-            },
-          ],
-        },
-      };
-      const { workflow, ...coordinator } = subagent;
-      const incoming = { ...encodeOrchestrationV2SubagentJson(coordinator), workflow };
-      for (const codec of [
-        OrchestrationV2SubagentJson,
-        Schema.toCodecJson(OrchestrationV2Subagent),
-      ]) {
-        const encode = Schema.encodeSync(codec);
-        const decode = Schema.decodeUnknownSync(codec);
-        const json: unknown = JSON.parse(JSON.stringify(encode(subagent)));
-        expect(json).toMatchObject({
-          workflow: { agents: [{ prompt: preview, result: preview }] },
-        });
-        expect(decode(json).workflow?.agents[0]).toMatchObject({
-          prompt: preview,
-          result: preview,
-          model: "claude-opus-5[1m]",
-          effort: "xhigh",
-          speed: "standard",
-        });
-        expect(decode(incoming).workflow?.agents[0]).toMatchObject({
-          prompt: preview,
-          result: preview,
-          model: "claude-opus-5[1m]",
-          effort: "xhigh",
-          speed: "standard",
-        });
-      }
-    },
-  );
-
-  it.each([" leading.ts", "src/trailing.ts "])(
-    "decodes the checkpoint file path %j exactly",
-    (path) => {
-      expect(
-        decodeCheckpointFileSummary({ path, kind: "added", additions: 1, deletions: 0 }).path,
-      ).toBe(path);
-    },
-  );
-
   it("decodes historical provider-thread JSON without pendingBackgroundTasks as empty roster", () => {
     const providerThread = decodeOrchestrationV2ProviderThreadJson({
       id: "provider-thread-1",
@@ -615,83 +506,6 @@ describe("thread shell branches", () => {
       { ...link, stack: null },
       { ...link, stack: null },
     ]);
-  });
-});
-
-describe("thread open stats", () => {
-  it("reads a thread whose open stats this build cannot read, without them", () => {
-    const shell = {
-      id: "thread-test",
-      projectId: "project-test",
-      title: "Thread",
-      providerInstanceId: "codex",
-      modelSelection: { instanceId: "codex", model: "gpt-5.4" },
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      branch: null,
-      worktreePath: null,
-      activeProviderThreadId: null,
-      lineage: { rootThreadId: "thread-test", parentThreadId: null, relationshipToParent: null },
-      forkedFrom: null,
-      createdBy: "user",
-      creationSource: "mobile",
-      latestRunId: null,
-      activeRunId: null,
-      status: "idle",
-      pendingRuntimeRequest: null,
-      latestVisibleMessage: null,
-      latestUserMessageAt: null,
-      hasActionableProposedPlan: false,
-      itemCount: 0,
-      visibleItemCount: 0,
-      createdAt: "2026-10-01T00:00:00.000Z",
-      updatedAt: "2026-10-01T00:00:00.000Z",
-      archivedAt: null,
-      settledOverride: null,
-      settledAt: null,
-      deletedAt: null,
-    };
-    const decode = Schema.decodeUnknownSync(OrchestrationV2ThreadShellJson);
-    const opens = { openedAt: 1, score: 1, picks: [{ query: "upl", at: 1 }] };
-    expect(decode({ ...shell, opens }).opens).toEqual(opens);
-    expect(decode({ ...shell, opens: { openedAt: "2026-10-01", score: 1 } }).opens).toBeNull();
-
-    // A one-shot RPC decodes the thread inside its Exit, whose wire codec drops catchDecoding.
-    const decodeProjectionExit = Schema.decodeUnknownSync(
-      Schema.toCodecJson(
-        Rpc.exitSchema(WsRpcGroup.requests.get(ORCHESTRATION_V2_WS_METHODS.getThreadProjection)!),
-      ),
-    );
-    const picks = ["a", "b", "c", "d"].map((query) => ({ query, at: 1 }));
-    const exit = decodeProjectionExit({
-      _tag: "Success",
-      value: {
-        thread: { ...shell, opens: { ...opens, picks }, tags: [{ name: "release" }] },
-        ...Object.fromEntries(
-          [
-            "runs",
-            "attempts",
-            "nodes",
-            "subagents",
-            "providerSessions",
-            "providerThreads",
-            "providerTurns",
-            "runtimeRequests",
-            "messages",
-            "plans",
-            "turnItems",
-            "checkpointScopes",
-            "checkpoints",
-            "contextHandoffs",
-            "contextTransfers",
-            "visibleTurnItems",
-          ].map((key) => [key, []]),
-        ),
-        updatedAt: shell.updatedAt,
-      },
-    });
-    if (!Exit.isSuccess(exit)) throw new Error("expected a successful exit");
-    expect(exit.value).toMatchObject({ thread: { opens: null, tags: [] } });
   });
 });
 

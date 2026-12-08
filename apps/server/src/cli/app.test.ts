@@ -17,7 +17,6 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
 import { describe, expect } from "vite-plus/test";
 
@@ -181,62 +180,6 @@ describe("onicode server command safety", () => {
     ),
   );
 
-  it.effect("does not offer auto-bootstrap in serve help, since serve never bootstraps", () =>
-    Effect.gen(function* () {
-      yield* runCli(["serve", "--help"]);
-      const help = (yield* TestConsole.logLines).join("\n");
-      expect(help).toContain("--port");
-      expect(help).not.toContain("--auto-bootstrap-project-from-cwd");
-    }).pipe(Effect.provide(Layer.fresh(TestConsole.layer))),
-  );
-
-  it.effect("refuses manual startup over a live server before creating directories", () =>
-    withTempDirectory("oni-cli-running-", (root) =>
-      Effect.gen(function* () {
-        const baseDir = NodePath.join(root, "home");
-        const stateDir = NodePath.join(baseDir, "userdata");
-        const statePath = NodePath.join(stateDir, "server-runtime.json");
-        const child = yield* liveProcess;
-        assert(child.pid !== undefined);
-        const record = yield* encodeRuntimeState({
-          version: 1,
-          pid: child.pid,
-          port: 3773,
-          origin: "http://127.0.0.1:3773",
-          // A pre-lock record is trusted only when written after its pid started.
-          startedAt: "2099-01-01T00:00:00.000Z",
-          serviceManaged: true,
-        });
-        yield* Effect.promise(() => NodeFSP.mkdir(stateDir, { recursive: true }));
-        yield* Effect.promise(() => NodeFSP.writeFile(statePath, record));
-        const newDirectory = NodePath.join(root, "new-project");
-        const platform = yield* HostProcess.Platform;
-        for (const args of [
-          [],
-          ["start"],
-          ["."],
-          ["node_modules"],
-          ["C:new-project"],
-          [newDirectory],
-          ["start", newDirectory],
-        ]) {
-          const error = yield* runCli(args, { ONICODE_HOME: baseDir }).pipe(
-            Effect.provideService(
-              HostProcess.Platform,
-              args[0] === "C:new-project" ? "win32" : platform,
-            ),
-            Effect.flip,
-          );
-          expect(String(error)).toContain("An Onicode server is already running");
-          expect(yield* Effect.promise(() => NodeFSP.readFile(statePath, "utf8"))).toBe(record);
-          expect(yield* pathExists(newDirectory)).toBe(false);
-          expect(yield* Effect.promise(() => NodeFSP.readdir(stateDir))).toEqual([
-            "server-runtime.json",
-          ]);
-        }
-      }),
-    ),
-  );
 });
 
 describe("onicode app", () => {
@@ -308,36 +251,6 @@ describe("onicode app", () => {
     ),
   );
 
-  it.effect("prefers the installed desktop app when a dev desktop is also running", () =>
-    withTempDirectory("oni-app-preferred-test-", (root) =>
-      Effect.gen(function* () {
-        const baseDir = NodePath.join(root, ".onicode");
-        const desktop = yield* fakeDesktop({ baseDir });
-        const development = yield* fakeDesktop({ baseDir, stateSubdirectory: "dev" });
-
-        yield* runCli(["app"]);
-
-        expect(desktop.received).toHaveLength(1);
-        expect(development.received).toHaveLength(0);
-      }).pipe(Effect.provideService(HostProcess.HomeDirectory, root), Effect.scoped),
-    ),
-  );
-
-  it.effect("finds the dev desktop when the default desktop socket is absent", () =>
-    withTempDirectory("oni-app-dev-test-", (root) =>
-      Effect.gen(function* () {
-        const baseDir = NodePath.join(root, ".onicode");
-        const development = yield* fakeDesktop({ baseDir, stateSubdirectory: "dev" });
-
-        yield* runCli(["app"]);
-        yield* runCli(["app"], { ONICODE_HOME: "   " });
-
-        expect(development.received).toHaveLength(2);
-        expect(yield* pathExists(baseDir)).toBe(false);
-      }).pipe(Effect.provideService(HostProcess.HomeDirectory, root), Effect.scoped),
-    ),
-  );
-
   it.effect("never searches a dev state directory for an explicit Onicode home", () =>
     withTempDirectory("oni-app-explicit-test-", (root) =>
       Effect.gen(function* () {
@@ -354,51 +267,4 @@ describe("onicode app", () => {
     ),
   );
 
-  it.effect.each(["failure", "invalid"] as const)(
-    "never falls back after the default desktop sends a %s response",
-    (responseKind) =>
-      withTempDirectory("oni-app-response-test-", (root) =>
-        Effect.gen(function* () {
-          const baseDir = NodePath.join(root, ".onicode");
-          const desktop = yield* fakeDesktop({
-            baseDir,
-            reply: (request) =>
-              responseKind === "failure"
-                ? {
-                    version: 1,
-                    requestId: request.requestId,
-                    ok: false,
-                    code: "project-create-failed",
-                    message: "The project path is not available.",
-                  }
-                : { invalid: true },
-          });
-          const development = yield* fakeDesktop({ baseDir, stateSubdirectory: "dev" });
-
-          const error = yield* runCli(["app"]).pipe(Effect.flip);
-
-          expect(desktop.received).toHaveLength(1);
-          expect(development.received).toHaveLength(0);
-          if (responseKind === "failure") {
-            expect(error).toMatchObject({
-              _tag: "DesktopAppRequestFailedError",
-              code: "project-create-failed",
-              requestId: desktop.received[0]?.requestId,
-              workspaceRoot: yield* HostProcess.WorkingDirectory,
-              message: expect.stringContaining("project-create-failed"),
-              cause: {
-                ok: false,
-                code: "project-create-failed",
-                message: "The project path is not available.",
-              },
-            });
-          } else {
-            expect(error).toMatchObject({
-              _tag: "DesktopAppUnreachableError",
-              cause: { message: "The desktop app response is invalid." },
-            });
-          }
-        }).pipe(Effect.provideService(HostProcess.HomeDirectory, root), Effect.scoped),
-      ),
-  );
 });

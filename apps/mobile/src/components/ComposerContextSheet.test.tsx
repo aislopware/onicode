@@ -1,7 +1,7 @@
 import { act, useEffect, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
-import { ComposerContextId, EnvironmentId, type ComposerContextRecord } from "@onicode/contracts";
+import { ComposerContextId, type ComposerContextRecord } from "@onicode/contracts";
 
 import type { FilePreviewModalProps, FilePreviewViewerProps } from "./ui/FilePreviewModal.types";
 
@@ -92,39 +92,6 @@ const imageRecord = (id: string): ComposerContextRecord => ({
   name: `${id}.png`,
   mimeType: "image/png",
   sizeBytes: 3,
-});
-
-it("presents a chip's image once across re-renders and a newly selected chip's image", async () => {
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  const first = imageRecord("first");
-  const second = imageRecord("second");
-  const root = createRoot(document.createElement("div"));
-  await using _root = { [Symbol.asyncDispose]: () => act(async () => root.unmount()) };
-  // A draft update, such as an upload landing, hands the open sheet new props.
-  const render = (record: ComposerContextRecord) =>
-    act(async () =>
-      root.render(
-        <ComposerContextSheet
-          label={record.label}
-          record={record}
-          records={[first, second]}
-          attachments={[]}
-          environmentId={EnvironmentId.make("environment")}
-          onClose={() => {}}
-        />,
-      ),
-    );
-  await render(first);
-  expect(harness.presentations).toBe(1);
-
-  // The native viewer has closed, but its close has not reached the sheet yet.
-  harness.finished = true;
-  await render(first);
-  expect(harness.presentations).toBe(1);
-
-  // Tapping another chip before that close lands replaces the selection without unmounting.
-  await render(second);
-  expect(harness.presentations).toBe(2);
 });
 
 it("offers Draw on a draft image opened from its chip, and draws in place of closing", async () => {

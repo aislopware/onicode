@@ -381,39 +381,6 @@ const startSingleBranchRun = (input: {
     };
   });
 
-it.each([
-  { prefixLength: 198, ending: "🚀…" },
-  { prefixLength: 199, ending: "…" },
-])(
-  "truncates a resolved remark with an emoji after $prefixLength characters",
-  ({ prefixLength, ending }) => {
-    const prefix = "a".repeat(prefixLength);
-    const thread: PullRequestActivity["reviewThreads"][number] = {
-      id: "thread-1",
-      path: "file.ts",
-      line: 1,
-      side: "right",
-      isResolved: true,
-      isOutdated: false,
-      comments: [
-        {
-          id: "comment-1",
-          author: null,
-          body: `${prefix}🚀 more`,
-          createdAt: "2026-01-01T00:00:00Z",
-          url: null,
-        },
-      ],
-    };
-    const input = reviewGuideInputFromPullRequest(
-      detail("/work/app", "abc123"),
-      { ...activity, reviewThreads: [thread], overviewThreads: [] },
-      "abc123",
-    );
-    assert.strictEqual(input.settledReview, `- file.ts (resolved, ghost): ${prefix}${ending}`);
-  },
-);
-
 it("drops abrupt and unclosed HTML comments from a settled remark", () => {
   const body = "Keep <!-->this<!--->.\n<!-- left open\nhidden";
   const input = reviewGuideInputFromPullRequest(

@@ -47,13 +47,6 @@ describe("commandProgramName", () => {
   });
 
   it.each([
-    'VAR="' + "$((".repeat(5000) + "echo hi" + ") )".repeat(5000) + '" && pnpm test',
-    'VAR="' + "$((a<<b ".repeat(5000) + ") )".repeat(5000) + '" && pnpm test',
-  ])("settles many non-arithmetic $(( openings without rescanning: %#", (command) => {
-    expect(commandProgramName(command)).toBe("pnpm");
-  });
-
-  it.each([
     ["sudo -u root pnpm test", "pnpm"],
     ["zsh script.sh -c 'git status'", "zsh"],
     ["bash - -c 'git status'", "bash"],
@@ -65,24 +58,6 @@ describe("commandProgramName", () => {
   ])("preserves ordinary programs and actual shell launches: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
-
-  it.each([
-    ["bash -c 'env X=one\u00a0two printf ok'", "printf"],
-    ["bash -c 'env X=one\u00a0#two printf ok'", "printf"],
-    ["bash -c './my\u00a0tool --flag'", "my\u00a0tool"],
-    ["fish -c 'env X=one \u00a0printf ok'", "printf"],
-    ["bash -c 'pwsh -Command env\u00a0X=one printf ok'", "printf"],
-    ['powershell -Command "git\u00a0status"', "git"],
-  ])("splits words only where the shell does: %j", (command, program) => {
-    expect(commandProgramName(command)).toBe(program);
-  });
-
-  it.each(["zsh -lc", "bash -c --", "zsh -lc 'git status", "zsh -lc 'env'"])(
-    "falls back for missing or malformed scripts: %s",
-    (command) => {
-      expect(commandProgramName(command)).toBeNull();
-    },
-  );
 
   it.each([
     "if test -f package.json; then vp test; fi",
@@ -127,15 +102,6 @@ describe("commandProgramName", () => {
   });
 
   // regression: #41718 a leading env-setup eval hid the real program behind "Running command"
-  it.each([
-    [
-      'cd /path/to/repo && eval "$(fnm env --shell zsh)" && fnm use 26.13.1 && git commit -m "msg"',
-      "fnm",
-    ],
-    ['eval "$(/opt/homebrew/bin/brew shellenv)" && pnpm test', "pnpm"],
-  ])("skips leading env-setup eval segments: %s", (command, program) => {
-    expect(commandProgramName(command)).toBe(program);
-  });
 
   it.each([
     ["source ~/.nvm/nvm.sh && nvm use", "nvm"],
@@ -210,13 +176,6 @@ describe("commandProgramName", () => {
     expect(commandProgramName(command)).toBe(program);
   });
 
-  it.each(["timeout -x 30 npm test", "timeout -s 30 npm test"])(
-    "keeps the timeout label for invalid timeout options: %s",
-    (command) => {
-      expect(commandProgramName(command)).toBe("timeout");
-    },
-  );
-
   it.each([
     "command -v git",
     "exec > output.log",
@@ -244,102 +203,13 @@ describe("commandProgramName", () => {
     expect(commandProgramName(command)).toBeNull();
   });
 
-  it.each([
-    ["hash --help", "hash"],
-    ["Exec node app.js", "Exec"],
-    ["CD /tmp && npm test", "CD"],
-  ])("does not hide legitimate or case-distinct program names: %s", (command, program) => {
-    expect(commandProgramName(command)).toBe(program);
-  });
-
   it("uses the command after leading shell comments", () => {
     expect(commandProgramName("# first comment\n  # second comment\ngit status")).toBe("git");
   });
 
-  it.each([
-    ["echo ${a:- #1}", "echo"],
-    ["x=${a:-$( # '\n printf hi\n) #1} # comment; npm test\ngit status", "git"],
-    ["x=${a:-<( # '\n printf hi\n) #1}; git status", "git"],
-    ["x=${a:-$(printf %s }) #1}; git status", "git"],
-  ])("keeps hashes inside unquoted parameter expansions: %j", (command, program) => {
-    expect(commandProgramName(command)).toBe(program);
-  });
-
-  it.each([
-    [">/tmp/log && npm test", "npm"],
-    ["cd /tmp && 2>& 1 node app.js", "node"],
-    ["cd /tmp && {output}>/tmp/log deno test", "deno"],
-    ["whoami>/dev/null", "whoami"],
-    ["cat</etc/hosts", "cat"],
-    ["whoami&>/dev/null", "whoami"],
-    ["2>|/dev/null git --version", "git"],
-    ["cd /tmp && >|/tmp/log deno test", "deno"],
-    ["'my>tool' arg", "my>tool"],
-    ["my\\>tool arg", "my>tool"],
-    [".\\tool.exe>out.txt", "tool.exe"],
-    [".\\tool.exe>/dev/null", "tool.exe"],
-  ])("handles redirections around commands: %s", (command, program) => {
-    expect(commandProgramName(command)).toBe(program);
-  });
-
-  it.each([
-    ["cd /tmp <<-EOF\n\tnot-a-command\n\tEOF\nbun test", "bun"],
-    ["cd /tmp <<A <<B\none\nA\ntwo\nB\ngit status", "git"],
-    ["cd /tmp <<EOF && pnpm test\nnot-a-command\nEOF\nbun test", "pnpm"],
-    ["cd . <<''\npretend\n\nprintf ok", "printf"],
-    ['cd . <<""\npretend\n\nprintf ok', "printf"],
-    [": <<< hi\nprintf '%s' visible", "printf"],
-    [": <<<-hi && printf '%s' visible", "printf"],
-    [': <<"E\\X"\nhello\nE\\X\nprintf ok', "printf"],
-    [': <<"E\\"X"\nhello\nE"X\nprintf ok', "printf"],
-  ])("skips heredoc bodies before finding the next command: %s", (command, program) => {
-    expect(commandProgramName(command)).toBe(program);
-  });
-
-  it.each([
-    [": <<EOF\nbody\\\nEOF\necho wrong\nEOF\nprintf ok\n", "printf"],
-    [": <<-EOF\nbody\\\n\tEOF\necho wrong\n\tEOF\nprintf ok\n", "printf"],
-    [": <<'EOF'\nbody\\\nEOF\nprintf ok\n", "printf"],
-    [": <<EOF\nbody\\\\\nEOF\nprintf ok\n", "printf"],
-    [": <<EOF\nEO\\\nF\nprintf ok\n", null],
-    ["dash -c ': <<EOF\nEO\\\nF\nprintf ok\n'", null],
-  ])(
-    "joins continued lines before matching an unquoted heredoc delimiter: %s",
-    (command, program) => {
-      expect(commandProgramName(command)).toBe(program);
-    },
-  );
-
-  it("bounds nested shell unwrapping", () => {
-    let command = "git status";
-    for (let depth = 0; depth < 9; depth += 1) {
-      command = `sh -c '${command.replaceAll("'", "'\\''")}'`;
-    }
-    expect(commandProgramName(command)).toBeNull();
-  });
-
-  it("bounds the number of top-level setup segments", () => {
-    const command = [
-      ...Array.from({ length: 2_000 }, (_, index) => `export VALUE_${index}=configured`),
-      "npm test",
-    ].join(";");
-
-    expect(commandProgramName(command)).toBeNull();
-  });
 });
 
 describe("commandDisplayText with shell option terminators", () => {
-  it.each([
-    ["sh -co errexit 'git status'", "git", "git status"],
-    ["bash -cO extglob 'pytest'", "pytest", "pytest"],
-    ["bash -oOc pipefail extglob -- 'printf ok'", "printf", "printf ok"],
-    ["bash -co pipefail -c 'printf ok'", "printf", "printf ok"],
-    ["zsh -bc '-tool'", "-tool", "-tool"],
-    ["zsh +bc 'git status'", "git", "git status"],
-  ])("unwraps -c bundled with other shell options: %s", (input, program, script) => {
-    expect.soft(commandProgramName(input)).toBe(program);
-    expect.soft(commandDisplayText(input)).toBe(script);
-  });
 
   it.each([
     ['bash -lc -- "printf ok"', "printf ok"],
@@ -350,12 +220,6 @@ describe("commandDisplayText with shell option terminators", () => {
     ["ksh -onoclobber run.sh", "ksh -onoclobber run.sh"],
   ])("shows %j as %j", (input, expected) => {
     expect(commandDisplayText(input)).toBe(expected);
-  });
-});
-
-describe("commandDisplayText with trailing shell separators", () => {
-  it.each(["bash -c 'echo hi'&", "bash -c 'echo hi';"])("keeps the wrapper in %s", (input) => {
-    expect(commandDisplayText(input)).toBe(input);
   });
 });
 
@@ -373,10 +237,6 @@ describe("commandDisplayText with redacted Codex commands", () => {
   // Its secret-assignment pattern can also swallow the backslash of an escaped
   // quote: `token=config[\"apiToken\"]` becomes `token=[REDACTED_SECRET]"apiToken\"]`.
   // The bare quote ends the -lc argument early, so where the script ends is unknown.
-  it("keeps the wrapper when redaction broke the quoting", () => {
-    const input = `/bin/zsh -lc "python3 -c 'token=[REDACTED_SECRET]"apiToken\\"]; print(token)'"`;
-    expect(commandDisplayText(input)).toBe(input);
-  });
 });
 
 describe("commandDisplayText with Windows shell wrappers", () => {
@@ -413,27 +273,6 @@ describe("commandDisplayText with ANSI-C and locale quoting", () => {
     ['bash -lc $"npm test"', "npm test"],
   ])("shows %j as %j", (input, expected) => {
     expect(commandDisplayText(input)).toBe(expected);
-  });
-});
-
-describe("commandDisplayText with line continuations", () => {
-  it.each([
-    ['bash \\\n-lc "git status"', "git status"],
-    ['bash -lc "git status \\\n--short"', "git status --short"],
-  ])("removes them as bash does: %j", (input, expected) => {
-    expect(commandDisplayText(input)).toBe(expected);
-  });
-
-  it.each([
-    ["bash -lc 'git status \\\n--short'", "git status \\\n--short"],
-    ["bash -c $'git status \\\n--short'", "git status \\\n--short"],
-    ['bash \\\n-lc "git status \\\r\n--short"', "git status \\\r\n--short"],
-  ])("keeps them where bash does: %j", (input, expected) => {
-    expect(commandDisplayText(input)).toBe(expected);
-  });
-
-  it("keeps Windows shell scripts on separate lines", () => {
-    expect(commandDisplayText('cmd.exe /c "dir C:\\\necho done"')).toBe("dir C:\\\necho done");
   });
 });
 

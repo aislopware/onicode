@@ -33,7 +33,6 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Queue from "effect/Queue";
 import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
-import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Exit from "effect/Exit";
 import * as Deferred from "effect/Deferred";
@@ -56,8 +55,6 @@ import * as Statement from "effect/sql/Statement";
 
 import { vi } from "vite-plus/test";
 
-import * as ServerConfig from "../config.ts";
-import * as DatabaseStorage from "../persistence/DatabaseStorage.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { LIVE_STREAM_MAX_ITEMS, LiveStreamBufferError } from "./LiveStreamBudget.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -213,161 +210,6 @@ const seedCompaction = Effect.fnUntraced(function* () {
     rowid, command_id, aggregate_kind, aggregate_id, accepted_at, result_sequence, status, command_type
   ) SELECT n * 2, 'command-' || n, 'thread', 'imported', '2026-10-17', 0, 'accepted', 'legacy' FROM history`;
 });
-
-it.effect("discovers on the reader worker and deletes on the writer", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const filename = path.join(yield* fs.makeTempDirectoryScoped(), "fixture.sqlite");
-    yield* Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* seedCompaction();
-      // Establish the reader before recording statements.
-      yield* sql`SELECT 1`.pipe(NodeSqliteClient.readOnly);
-      workerStatements.length = 0;
-      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
-      const result = yield* maintenance.pruneEventStore();
-      assert.equal(result.deletedEventCount, 150);
-      assert.equal(result.deletedReceiptCount, 100);
-      const writer = workerStatements.filter((statement) => !statement.readOnly);
-      // Only the in-transaction check for rows appended during the pass reads on the writer.
-      assert.deepEqual(
-        writer.filter(({ sql }) => /\bSELECT\b/.test(sql) && !sql.includes("AS prompt_sequence")),
-        [],
-      );
-      assert(workerStatements.some(({ readOnly, sql }) => readOnly && /\bSELECT\b/.test(sql)));
-      assert(writer.some(({ sql }) => sql.includes("DELETE FROM orchestration_events")));
-      assert(writer.some(({ sql }) => sql.includes("DELETE FROM orchestration_command_receipts")));
-    }).pipe(
-      Effect.provide(
-        ProjectionMaintenance.layer.pipe(
-          Layer.provideMerge(SqlitePersistence.layerFromPath(filename)),
-        ),
-      ),
-    );
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
-it.effect("does not reread receipts an earlier pass found nothing to prune in", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const filename = path.join(yield* fs.makeTempDirectoryScoped(), "fixture.sqlite");
-    yield* Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* sql`WITH RECURSIVE receipts(n) AS (
-        SELECT 1 UNION ALL SELECT n + 1 FROM receipts WHERE n < 120
-      ) INSERT INTO orchestration_command_receipts (
-        command_id, aggregate_kind, aggregate_id, accepted_at, result_sequence, status, command_type
-      ) SELECT 'command-' || n, 'thread', 'thread', '2026-10-17', 0, 'accepted', 'thread.turn.start'
-        FROM receipts`;
-      yield* sql`SELECT 1`.pipe(NodeSqliteClient.readOnly);
-      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
-      yield* maintenance.pruneEventStore();
-      workerStatements.length = 0;
-      yield* maintenance.pruneEventStore();
-      const receiptPages = workerStatements.filter(
-        ({ readOnly, sql }) =>
-          readOnly && sql.includes("FROM orchestration_command_receipts AS receipt"),
-      );
-      assert.isAtMost(receiptPages.length, 1);
-    }).pipe(
-      Effect.provide(
-        ProjectionMaintenance.layer.pipe(
-          Layer.provideMerge(SqlitePersistence.layerFromPath(filename)),
-        ),
-      ),
-    );
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
-it.effect("paces scheduled compaction while preserving retention state and fixed scan bounds", () =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const clock = yield* Clock.Clock;
-    yield* seedCompaction();
-    const completed = yield* Deferred.make<void>();
-    const pauseStarted = yield* Deferred.make<void>();
-    let activeNanos = 0n;
-    let eventPages = 0;
-    const pauses: number[] = [];
-    const compactionSpans: Tracer.Span[] = [];
-    const tracer = Tracer.make({
-      span(options) {
-        const span = new Tracer.NativeSpan(options);
-        if (span.name === "ProjectionMaintenance.pruneEventStore") compactionSpans.push(span);
-        const end = span.end.bind(span);
-        span.end = (time, exit) => {
-          end(time, exit);
-          const query = span.attributes.get("db.query.text");
-          if (typeof query !== "string" || !query.includes("LIMIT")) return;
-          if (query.includes("FROM orchestration_events AS event")) {
-            eventPages++;
-          } else if (!query.includes("FROM orchestration_command_receipts AS receipt")) return;
-          // Model a page exceeding the active budget, without wall-clock sleeps.
-          activeNanos += 30_000_000n;
-        };
-        return span;
-      },
-    });
-    yield* Effect.gen(function* () {
-      yield* DatabaseStorage.DatabaseStorage;
-      yield* TestClock.adjust("1 minute");
-      yield* Effect.raceFirst(Deferred.await(pauseStarted), Deferred.await(completed));
-      yield* TestClock.adjust("269 millis");
-      assert.equal(eventPages, 1);
-      assert.deepEqual(pauses, [270]);
-      assert.deepEqual(
-        compactionSpans.map((span) => span.status._tag),
-        ["Started"],
-      );
-      // Foreground commits must not extend the compactor's initial scan bounds.
-      yield* sql`INSERT INTO orchestration_events (
-          event_id, aggregate_kind, stream_id, stream_version, event_type,
-          occurred_at, actor_kind, payload_json, metadata_json, application_event_version
-        ) VALUES ('after-start', 'thread', 'thread', 152, 'thread.visited', '2026-10-17', 'server', '{}', '{}', 2)`;
-      yield* sql`INSERT INTO orchestration_command_receipts (
-          command_id, aggregate_kind, aggregate_id, accepted_at, result_sequence, status, command_type
-        ) VALUES ('after-start', 'thread', 'imported', '2026-10-17', 0, 'accepted', 'legacy')`;
-      yield* TestClock.adjust("10 seconds");
-      yield* Deferred.await(completed);
-    }).pipe(
-      Effect.provide(
-        DatabaseStorage.layer.pipe(
-          Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "compaction-" })),
-          Layer.provide(NodeServices.layer),
-        ),
-      ),
-      Effect.withTracer(tracer),
-      Effect.provideService(Clock.Clock, {
-        ...clock,
-        monotonicTimeNanos: Effect.sync(() => activeNanos),
-        sleep: (duration) => {
-          const millis = Duration.toMillis(duration);
-          if (millis < 60_000) {
-            pauses.push(millis);
-            Deferred.doneUnsafe(pauseStarted, Effect.void);
-          } else if (millis === 6 * 60 * 60_000) {
-            Deferred.doneUnsafe(completed, Effect.void);
-          }
-          return clock.sleep(duration);
-        },
-      }),
-    );
-    assert.deepEqual(pauses, Array(8).fill(270));
-    assert.deepEqual(
-      compactionSpans.map((span) => span.status._tag),
-      ["Ended"],
-    );
-    // 151 stopped being the stream head when 152 committed mid-pass; 152 is past the bound.
-    assert.deepEqual(yield* sql`SELECT sequence FROM orchestration_events ORDER BY sequence`, [
-      { sequence: 152 },
-    ]);
-    assert.deepEqual(yield* sql`SELECT command_id FROM orchestration_command_receipts`, [
-      { command_id: "after-start" },
-    ]);
-  }).pipe(Effect.scoped, Effect.provide(layerTest)),
-);
 
 it.effect(
   "commits an ordered provider batch atomically and publishes only after the outer commit",
@@ -623,78 +465,6 @@ it.effect("commits other threads' writes ahead of a thread's queued provider sna
       ],
     );
   }).pipe(Effect.scoped, Effect.provide(Layer.fresh(layerTest))),
-);
-
-it.effect(
-  "reuses node comparisons and writes thread bookkeeping once per provider transaction",
-  () =>
-    Effect.gen(function* () {
-      const sink = yield* EventSink.EventSinkV2;
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const sql = yield* SqlClient.SqlClient;
-      const now = yield* DateTime.now;
-      const thread = makeThread(ThreadId.make("node-comparison-cache"), now);
-      yield* sink.write({
-        events: [threadCreatedEvent({ id: "node-cache-created", thread, now })],
-      });
-      const event = nodeComparisonEvent(thread, now);
-      const statements = { nodeReads: 0, threadTouches: 0, highWaterWrites: 0 };
-      const observe: Statement.Transformer = (statement) => {
-        const text = statement.compile()[0];
-        if (
-          text.includes("SELECT payload_json FROM orchestration_v2_projection_nodes WHERE node_id")
-        )
-          statements.nodeReads++;
-        if (text.includes("UPDATE orchestration_v2_projection_threads")) statements.threadTouches++;
-        if (text.includes("INSERT INTO orchestration_v2_projection_metadata"))
-          statements.highWaterWrites++;
-        return Effect.succeed(statement);
-      };
-      const lastOccurredAt = DateTime.add(now, { minutes: 3 });
-      yield* sink
-        .withProviderBatch(
-          Effect.gen(function* () {
-            for (let n = 0; n < 21; n++)
-              assert.isFalse(yield* projections.isNodeStored(event.payload));
-            assert.equal(statements.nodeReads, 1);
-            yield* sink.write({ events: [event] });
-            assert.isTrue(yield* projections.isNodeStored(event.payload));
-            for (const minutes of [1, 2, 3]) {
-              yield* sink.write({
-                events: [
-                  {
-                    ...event,
-                    id: EventId.make(`node-cache-touch:${minutes}`),
-                    occurredAt: DateTime.add(now, { minutes }),
-                  },
-                ],
-              });
-            }
-            assert.deepEqual([statements.threadTouches, statements.highWaterWrites], [0, 0]);
-          }),
-        )
-        .pipe(Effect.provideService(Statement.CurrentTransformer, observe));
-      assert.deepEqual([statements.threadTouches, statements.highWaterWrites], [1, 1]);
-      assert.deepEqual(
-        DateTime.toEpochMillis((yield* projections.getThread(thread.id)).updatedAt),
-        DateTime.toEpochMillis(lastOccurredAt),
-      );
-      assert.deepEqual(
-        yield* sql`SELECT last_sequence FROM orchestration_v2_projection_metadata
-        WHERE projection_name = 'thread-projections'`,
-        [{ last_sequence: yield* sink.latestSequence() }],
-      );
-      const completed = { ...event.payload, status: "completed" as const, completedAt: now };
-      yield* sink.write({
-        events: [{ ...event, id: EventId.make("node-cache-completed"), payload: completed }],
-      });
-      yield* sink.withProviderBatch(
-        Effect.gen(function* () {
-          assert.isFalse(yield* projections.isNodeStored(event.payload));
-          assert.isTrue(yield* projections.isNodeStored(completed));
-        }),
-      );
-    }).pipe(Effect.scoped, Effect.provide(Layer.fresh(layerTest))),
 );
 
 it.effect.each(
@@ -4611,60 +4381,6 @@ it.effect.each(["events", "receipts"] as const)(
         assert.deepEqual(retained, [{ id: "pending" }, { id: "after-bound" }]);
       }).pipe(Effect.provide(maintenanceLayer));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
-it.effect("routes projection node lookups to the reader connection", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "projection-reader-" });
-    const database = SqlitePersistence.layerFromPath(path.join(directory, "statev2.sqlite"));
-    const projectionLayer = ProjectionStore.layer.pipe(
-      Layer.provide(NodeCrypto.layerDigest),
-      Layer.provideMerge(database),
-    );
-    yield* Effect.gen(function* () {
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const now = yield* DateTime.now;
-      const nodeId = NodeId.make("node:reader-routing");
-      const node = {
-        id: nodeId,
-        threadId: ThreadId.make("thread:reader-routing"),
-        runId: null,
-        parentNodeId: null,
-        rootNodeId: nodeId,
-        kind: "subagent" as const,
-        status: "running" as const,
-        countsForRun: false,
-        providerThreadId: null,
-        providerTurnId: null,
-        nativeItemRef: null,
-        runtimeRequestId: null,
-        checkpointScopeId: null,
-        startedAt: now,
-        completedAt: null,
-      };
-      const spans: Array<Tracer.Span> = [];
-      const observe: Statement.Transformer = (statement, _sql, _fiber, span) => {
-        const [query] = statement.compile();
-        if (/orchestration_v2_projection_nodes WHERE node_id/.test(query)) {
-          spans.push(span);
-        }
-        return Effect.succeed(statement);
-      };
-      yield* Effect.gen(function* () {
-        assert.isFalse(yield* projections.isNodeStored(node));
-      }).pipe(
-        Effect.provideService(Statement.CurrentTransformer, observe),
-        Effect.provideService(Statement.SpanPropagationEnabled, true),
-      );
-      assert.equal(spans.length, 1);
-      assert.isTrue(
-        spans.every((span) => span.attributes.get("db.connection") === "reader"),
-        JSON.stringify(spans.map((span) => span.attributes.get("db.connection"))),
-      );
-    }).pipe(Effect.provide(projectionLayer));
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect("loads a shell snapshot while the writer connection is occupied", () =>

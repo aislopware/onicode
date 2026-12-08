@@ -8,11 +8,7 @@ import { ComposerHandleContext, type ComposerHandleRef } from "../../composerHan
 import { ComposerContextPermissions } from "../ComposerContextPermissions";
 import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import {
-  focusRequestedPermission,
-  markOpenToPermissions,
-  useComposerMenuProps,
-} from "./composerEventScope";
+import { focusRequestedPermission, useComposerMenuProps } from "./composerEventScope";
 import { ComposerFooterModeControls, ComposerPermissionsSection } from "./ComposerFooterControls";
 import { ComposerPickerFooter } from "./ComposerModelEffort";
 import { resolveRuntimeModeOption, runtimeModeOptions } from "./runtimeModeConfig";
@@ -68,34 +64,12 @@ it("reaches Permissions with arrow keys, previews, and picks with Enter", async 
   await expect.element(trigger).toHaveFocus();
 });
 
-it("marks the current mode as checked and closes on Escape", async () => {
-  await using screen = await render(<OverflowMenu />, { router: false }); // no routes involved
-  await userEvent.tab();
-  await userEvent.keyboard("{ArrowDown}");
-  const fullAccess = page.getByRole("menuitemradio", { name: "Full access" });
-  await expect.element(fullAccess).toHaveAttribute("aria-checked", "true");
-  await userEvent.keyboard("{Escape}");
-  await expect.element(fullAccess).not.toBeInTheDocument();
-  await expect.element(screen.getByRole("button", { name: "More" })).toHaveFocus();
-});
-
 // The real composer menu focus rule (useComposerMenuProps), with a stub composer handle.
 function withComposer(children: ReactNode) {
   const handle = { focusAtEnd: vi.fn() };
   const ref = { current: handle } as unknown as ComposerHandleRef;
   return { handle, ui: <ComposerHandleContext value={ref}>{children}</ComposerHandleContext> };
 }
-
-it("returns focus to the editor after a pick", async () => {
-  const { handle, ui } = withComposer(<OverflowMenu />);
-  await using screen = await render(ui, { router: false }); // no routes involved
-  await userEvent.tab();
-  await userEvent.keyboard("{ArrowDown}");
-  await expect.element(page.getByRole("menuitemradio", { name: "Supervised" })).toHaveFocus();
-  await userEvent.keyboard("{Enter}");
-  await expect.element(screen.getByRole("status")).toHaveTextContent("approval-required");
-  await vi.waitFor(() => expect(handle.focusAtEnd).toHaveBeenCalled());
-});
 
 // Mirrors the model picker: a composer popover whose footer holds the permission modes.
 function PickerWithPermissions() {
@@ -136,19 +110,6 @@ it("picks a permission in the model picker's footer and keeps the picker open", 
     .toHaveAttribute("aria-checked", "true");
 });
 
-it("opens on the checked permission when composer.mode marked the trigger", async () => {
-  await using screen = await render(<OverflowMenu />, { router: false }); // no routes involved
-  const trigger = screen.getByRole("button", { name: "More" });
-  markOpenToPermissions(trigger.element() as HTMLElement);
-  await userEvent.click(trigger);
-  await expect.element(page.getByRole("menuitemradio", { name: "Full access" })).toHaveFocus();
-
-  // The mark is used once: a plain reopen lands on the menu's usual first focus.
-  await userEvent.keyboard("{Escape}");
-  await userEvent.click(trigger);
-  await expect.element(page.getByRole("menuitemradio", { name: "Full access" })).not.toHaveFocus();
-});
-
 // Mirrors ComposerControlsBar: the chip shows only while the mode differs from the default.
 function PermissionsChip() {
   const [mode, setMode] = useState<RuntimeMode>("approval-required");
@@ -168,15 +129,6 @@ function PermissionsChip() {
     </div>
   );
 }
-
-it("returns focus to the editor when picking the default hides the chip", async () => {
-  const { handle, ui } = withComposer(<PermissionsChip />);
-  await using screen = await render(ui, { router: false }); // no routes involved
-  await userEvent.click(screen.getByRole("button", { name: "Permissions: Supervised" }));
-  await userEvent.click(page.getByRole("menuitemradio", { name: "Full access" }));
-  await vi.waitFor(() => expect(handle.focusAtEnd).toHaveBeenCalled());
-  await expect.element(screen.getByRole("button", { name: "Model" })).not.toHaveFocus();
-});
 
 function ContextPermissions() {
   const [mode, setMode] = useState<RuntimeMode>("full-access");

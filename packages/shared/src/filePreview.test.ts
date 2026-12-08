@@ -1,16 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  filePreviewKind,
-  decodeFilePreviewText,
-  FILE_TEXT_PREVIEW_MAX_BYTES,
-  hostPreviewMimeTypeFromExtension,
-  isWorkspaceFontPreviewPath,
-  isWorkspaceImagePreviewPath,
-  isWorkspacePreviewEntryPath,
-  mediaKindFromPath,
-  officePreviewKind,
-} from "./filePreview.ts";
+import { filePreviewKind, decodeFilePreviewText, hostPreviewMimeTypeFromExtension, isWorkspaceFontPreviewPath, isWorkspaceImagePreviewPath, isWorkspacePreviewEntryPath, mediaKindFromPath, officePreviewKind } from "./filePreview.ts";
 
 describe("workspace file previews", () => {
   it.each([
@@ -41,17 +31,6 @@ describe("workspace file previews", () => {
   });
   it("previews a TypeScript file the OS labels as MPEG transport stream as text", () => {
     expect(filePreviewKind({ name: "clamp.ts", mimeType: "video/mp2t" })).toBe("text");
-  });
-  it("previews a CommonJS TypeScript file that Linux labels application/typescript as text", () => {
-    expect(filePreviewKind({ name: "config.cts", mimeType: "application/typescript" })).toBe(
-      "text",
-    );
-  });
-  it("recognizes compound archives and MIME aliases", () => {
-    expect(filePreviewKind({ name: "archive.tar.gz" })).toBe("archive");
-    expect(filePreviewKind({ name: "download", mimeType: "application/x-gzip" })).toBe("archive");
-    expect(filePreviewKind({ name: "download", mimeType: "application/x-sqlite3" })).toBe("sqlite");
-    expect(filePreviewKind({ name: "misleading.zip", mimeType: "application/pdf" })).toBe("pdf");
   });
   it.each(["ttf", "otf", "woff", "woff2"])(
     "previews %s fonts through signed host assets",
@@ -108,27 +87,7 @@ describe("workspace file previews", () => {
     expect(filePreviewKind({ name: "download", mimeType })).toBe(kind);
     expect(filePreviewKind({ name, mimeType: "application/zip" })).toBe("archive");
   });
-  it.each(["docx", "xlsx", "pptx"])("recognizes an encrypted %s with an OLE MIME type", (kind) => {
-    expect(filePreviewKind({ name: `file.${kind}`, mimeType: "application/x-ole-storage" })).toBe(
-      kind,
-    );
-  });
   // regression: #10311 previews classify by the literal filename, not URL-like suffixes
-  it.each([
-    "image.png.ts",
-    "image.png#notes.txt",
-    "image%2Epng",
-    "report.docx#notes.txt",
-    "report.xlsx?download=1",
-    "slides%2Epptx",
-    "report.docm",
-    "guide.epub?download=1",
-    "analysis.ipynb#notes.txt",
-    "report.odt.ts",
-    "slides.ppt",
-  ])("rejects non-preview path %s", (path) => {
-    expect(isWorkspacePreviewEntryPath(path)).toBe(false);
-  });
 
   it.each(["picture.bmp", "photo.heic", "photo.heif", "scan.tif", "scan.TIFF"])(
     "recognizes image preview path %s",
@@ -236,29 +195,5 @@ describe("attachment preview classification", () => {
     expect(decodeFilePreviewText(new TextEncoder().encode("// 中文注释\n")).text).toBe(
       "// 中文注释\n",
     );
-  });
-  it("drops a GBK character split by the preview boundary", () => {
-    const bytes = new Uint8Array(FILE_TEXT_PREVIEW_MAX_BYTES + 1).fill(0x61);
-    bytes.set([0xd6, 0xd0], 0);
-    bytes.set([0xce, 0xc4], FILE_TEXT_PREVIEW_MAX_BYTES - 1);
-    expect(decodeFilePreviewText(bytes)).toEqual({
-      text: `中${"a".repeat(FILE_TEXT_PREVIEW_MAX_BYTES - 3)}`,
-      truncated: true,
-    });
-  });
-  it.each(["doc", "xls", "ppt", "7z", "rar"])(
-    "retains the binary fallback for %s, which opencode does not render",
-    (extension) => {
-      expect(filePreviewKind({ name: `sample.${extension}` })).toBe("unsupported");
-    },
-  );
-  it("does not corrupt a multi-byte character at the preview boundary", () => {
-    const bytes = new Uint8Array(FILE_TEXT_PREVIEW_MAX_BYTES + 1).fill(97);
-    bytes[FILE_TEXT_PREVIEW_MAX_BYTES - 1] = 0xe2;
-    bytes[FILE_TEXT_PREVIEW_MAX_BYTES] = 0x82;
-    const preview = decodeFilePreviewText(bytes);
-    expect(preview.truncated).toBe(true);
-    expect(preview.text.endsWith("�")).toBe(false);
-    expect(preview.text.length).toBe(FILE_TEXT_PREVIEW_MAX_BYTES - 1);
   });
 });

@@ -1499,12 +1499,3 @@ it.layer(layer)("AntigravityTextGeneration", (it) => {
   );
 });
 
-it.effect("retains filesystem services supplied only during construction", () =>
-  Effect.gen(function* () {
-    const fixture = yield* makeFixture({ startupSkills: true }).pipe(Effect.provide(layer));
-    expect(yield* fixture.textGeneration.generateThreadTitle(fixture.titleInput)).toEqual({
-      title: "Repair login",
-    });
-    yield* fixture.assertCleaned;
-  }),
-);

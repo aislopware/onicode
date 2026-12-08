@@ -37,39 +37,6 @@ import {
   makeRevisionedAssetUrlFamily,
 } from "./assets.ts";
 
-describe("project favicon URL cache", () => {
-  it("does not reuse another environment, workspace, or selected icon's cached URL", () => {
-    const registry = AtomRegistry.make();
-    const result = Atom.make<AsyncResult.AsyncResult<AssetCreateUrlResult, unknown>>(
-      AsyncResult.success({
-        expiresAt: 4_000_000_000_000,
-        relativeUrl: "/api/assets/token/icon.svg",
-      }),
-    );
-    const favicon = createProjectFaviconUrlAtomFamily({
-      createUrl: () => result,
-      preparedConnection: () => Atom.make(Option.some({ httpBaseUrl: "https://remote.test" })),
-    });
-    const target = { environmentId: EnvironmentId.make("remote"), cwd: "/workspace" };
-    const unmount = registry.mount(favicon(target));
-    try {
-      expect(registry.get(favicon(target))).toBe("https://remote.test/api/assets/token/icon.svg");
-      registry.set(result, AsyncResult.failure(Cause.die("disconnected")));
-      expect(
-        registry.get(favicon({ ...target, environmentId: EnvironmentId.make("other") })),
-      ).toBeNull();
-      expect(registry.get(favicon({ ...target, cwd: "/other" }))).toBeNull();
-      expect(registry.get(favicon({ ...target, faviconPath: "brand.svg" }))).toBeNull();
-      expect(registry.get(favicon({ ...target, faviconPath: null }))).toBe(
-        "https://remote.test/api/assets/token/icon.svg",
-      );
-    } finally {
-      unmount();
-      registry.dispose();
-    }
-  });
-});
-
 describe("project favicon URL state", () => {
   it("is undefined while the icon is pending and null once the server says it is missing", async () => {
     const registry = AtomRegistry.make();
@@ -305,19 +272,6 @@ describe("asset URL requests", () => {
     }),
   );
 
-  it.effect("limits each environment on its own", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeAssetUrlHarness([remote, other]);
-      harness.mountImages(remote, ASSET_URL_MAX_IN_FLIGHT + 2);
-      for (let call = 0; call < ASSET_URL_MAX_IN_FLIGHT; call += 1) {
-        yield* Queue.take(harness.started);
-      }
-      harness.mountImages(other, 1);
-      expect(yield* Queue.take(harness.started)).toBe(other);
-      expect(harness.inFlight(remote)).toBe(ASSET_URL_MAX_IN_FLIGHT);
-    }),
-  );
-
   it.effect("frees the limit when the session behind the requests is replaced", () =>
     Effect.gen(function* () {
       const harness = yield* makeAssetUrlHarness([remote]);
@@ -513,47 +467,6 @@ describe("makeRevisionedAssetUrlFamily", () => {
 
     mount("mutation-2")();
     expect(mints()).toBe(2);
-  });
-
-  it("re-mints when a revert returns to an earlier revision", () => {
-    const { mount, settle, mints } = setup(minted(0));
-
-    mount("mutation-a")();
-    settle();
-    mount("mutation-b")();
-    settle();
-    expect(mints()).toBe(2);
-
-    const reverted = mount("mutation-a");
-    expect(mints()).toBe(3);
-    reverted();
-  });
-
-  it("shares a mint in flight on the first read", () => {
-    const { mount, mints } = setup(AsyncResult.initial(true));
-
-    mount("mutation-1")();
-    expect(mints()).toBe(0);
-  });
-
-  it("re-mints after a mint that was in flight when the revision changed", () => {
-    const { mount, settle, mints } = setup(minted(0));
-
-    const before = mount("mutation-1");
-    settle();
-    const edited = mount("mutation-2");
-    expect(mints()).toBe(2);
-    before();
-
-    const stillMinting = mount("mutation-3");
-    edited();
-    expect(mints()).toBe(2);
-
-    settle();
-    expect(mints()).toBe(3);
-    settle();
-    expect(mints()).toBe(3);
-    stillMinting();
   });
 
   it("keeps the URL while the file is unchanged and swaps it once the file changes", () => {

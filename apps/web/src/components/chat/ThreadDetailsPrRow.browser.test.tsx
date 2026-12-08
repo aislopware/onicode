@@ -12,7 +12,6 @@ import {
 import { DraftId } from "~/composerDraftStore";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
 
 const state = vi.hoisted(() => ({
   issuesSupported: false,
@@ -142,7 +141,6 @@ import { useComposerDraftStore } from "~/composerDraftStore";
 import { useUiStateStore } from "~/uiStateStore";
 import { ThreadDetailsPrRow } from "./ThreadDetailsPrRow";
 import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
-import { SharedTooltipProvider } from "../ui/shared-tooltip";
 
 const threadRef: ScopedThreadRef = {
   environmentId: EnvironmentId.make("environment"),
@@ -226,45 +224,6 @@ it("merges with the last selected merge method", async () => {
       }),
     }),
   );
-});
-
-it("requires a new merge click after passing checks become pending and pass again", async () => {
-  await using screen = await setup();
-  const { container } = screen;
-  const render = () => (
-    <ThreadDetailsPrRow
-      environmentId={EnvironmentId.make("environment")}
-      pr={null}
-      number={1}
-      status={null}
-      project={repositoryProject}
-      onOpen={vi.fn()}
-    />
-  );
-  const clickMerge = async () =>
-    await act(async () => {
-      [...container.querySelectorAll("button")]
-        .find((button) => button.textContent?.trim() === "Merge")!
-        .click();
-    });
-  const dialogs = () => [...document.querySelectorAll('[role="alertdialog"]')];
-
-  await act(async () => await screen.rerender(render()));
-  await clickMerge();
-  expect(dialogs()).toHaveLength(1);
-  await act(async () => {
-    state.status = "pending";
-    await screen.rerender(render());
-  });
-  expect(dialogs()).toHaveLength(0);
-  await act(async () => {
-    state.status = "success";
-    await screen.rerender(render());
-  });
-  expect(dialogs()).toHaveLength(0);
-  await clickMerge();
-  expect(dialogs()).toHaveLength(1);
-  expect(state.perform).not.toHaveBeenCalled();
 });
 
 async function setup() {
@@ -371,43 +330,6 @@ it.each([
   );
 });
 
-it("names a linked pull request row by its kind, number and title, not its URL", async () => {
-  await using screen = await setup();
-  state.projects = [repositoryProject];
-  state.pullRequests = [
-    {
-      host: "github.com",
-      repository: "owner/repo",
-      number: 1,
-      url: "https://github.com/owner/repo/pull/1",
-      source: "manual",
-      linkedAt: "2026-10-30T00:00:00.000Z",
-      snapshot: null,
-      stack: null,
-    },
-  ];
-  await act(async () => {
-    await screen.rerender(
-      <ThreadDetailsThreadPrRows threadRef={threadRef} project={repositoryProject as never} />,
-    );
-  });
-  const row = [...screen.container.querySelectorAll("button")].find((button) =>
-    button.textContent?.includes("Test PR"),
-  )!;
-  const name = row.getAttribute("aria-label") ?? row.textContent ?? "";
-  expect(name).not.toContain("https://");
-  expect(name).toMatch(/pull request/i);
-  expect(name).toContain("#1");
-  expect(name).toContain("Test PR");
-  const exposedNumbers = [...screen.container.querySelectorAll("span")].filter(
-    (span) =>
-      span.textContent?.trim() === "#1" &&
-      span.closest("button") === null &&
-      span.closest('[aria-hidden="true"]') === null,
-  );
-  expect(exposedNumbers).toHaveLength(0);
-});
-
 it("shows a linked pull request's live title, not the one its snapshot kept", async () => {
   await using screen = await setup();
   state.projects = [repositoryProject];
@@ -491,73 +413,3 @@ it("names a linked issue row by its kind, number and title, not its URL", async 
   expect(externalClick.defaultPrevented).toBe(false);
 });
 
-it("keeps Ready pending when refreshed detail becomes mergeable before the action settles", async () => {
-  await using screen = await setup();
-  const row = () => (
-    <ThreadDetailsPrRow
-      environmentId={EnvironmentId.make("environment")}
-      pr={null}
-      number={1}
-      status={null}
-      project={repositoryProject}
-      onOpen={vi.fn()}
-    />
-  );
-  let finish!: (result: { _tag: "Success"; value: undefined }) => void;
-  const result = new Promise<{ _tag: "Success"; value: undefined }>((resolve) => {
-    finish = resolve;
-  });
-  state.perform.mockReturnValueOnce(result);
-  state.isDraft = true;
-  await screen.rerender(row());
-  await clickButton(screen.container, "Ready");
-  expect(state.perform).toHaveBeenCalledWith(
-    expect.objectContaining({
-      input: expect.objectContaining({
-        projectId: repositoryProject.id,
-        repository: "owner/repo",
-        number: 1,
-        action: "ready",
-      }),
-    }),
-  );
-  await expect.element(screen.getByRole("button", { name: "Marking…" })).toBeDisabled();
-
-  state.isDraft = false;
-  await screen.rerender(row());
-  await expect.element(screen.getByRole("button", { name: "Marking…" })).toBeDisabled();
-  await act(async () => {
-    finish({ _tag: "Success", value: undefined });
-    await result;
-  });
-  await expect.element(screen.getByRole("button", { name: "Merge", exact: true })).toBeEnabled();
-});
-
-it("replaces the focused pull request card with the hovered action tooltip", async () => {
-  await using screen = await setup();
-  await screen.rerender(
-    <div style={{ width: 320, paddingTop: 320 }}>
-      <SharedTooltipProvider>
-        <ThreadDetailsPrRow
-          environmentId={EnvironmentId.make("environment")}
-          pr={null}
-          number={1}
-          status={null}
-          project={repositoryProject}
-          onOpen={vi.fn()}
-        />
-      </SharedTooltipProvider>
-    </div>,
-  );
-  const popups = () => document.querySelectorAll('[data-slot="tooltip-popup"]');
-
-  await userEvent.keyboard("{Tab}");
-  await expect.element(screen.getByRole("button", { name: /Test PR/ })).toHaveFocus();
-  await expect.element(page.getByText("main ← feature")).toBeVisible();
-  expect(popups()).toHaveLength(1);
-
-  await userEvent.hover(screen.getByRole("button", { name: "Merge", exact: true }));
-  await expect.element(page.getByText(/Merge this pull request/)).toBeVisible();
-  await expect.element(page.getByText("main ← feature")).not.toBeInTheDocument();
-  expect(popups()).toHaveLength(1);
-});
