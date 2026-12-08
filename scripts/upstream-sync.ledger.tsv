@@ -7290,3 +7290,4 @@ fa3fbdb009	take	omitted mobile-nitro MainActivity.kt; remapped OniNativeControls
 0c4fc54488	take	updated 5 Onicode Labs items to environment-defaults (omitted absent guest-links and mcp-gateway-beta) and adapted SettingsSearchAvailability test
 21410f0e4a	skip	apps/mobile-nitro/ only; classic NewTaskRouteScreen.tsx already checks isScratchProject
 e26ff10a3d	take	remapped escapeProse bypassDrive logic into shared packages/shared/src/pastedMarkdownLinks.ts (escapeMarkdownProse) preserving label/escapeDrivePath and pairsAsMath
+f6613f4f85	take	fix(web): composer chips show a Windows path's folder name (#50146)
