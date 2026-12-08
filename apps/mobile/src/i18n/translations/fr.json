@@ -18471,7 +18471,7 @@
       "name"
     ]
   ],
-  "703685bb1916cc7e": "Verifying…",
+  "703685bb1916cc7e": "Vérification…",
   "f3df412f1662e110": [
     [
       "percent"
@@ -18521,7 +18521,7 @@
     ]
   ],
   "5022f68899d7f68b": "Rechercher des modèles vocaux",
-  "b04636a77e7686a9": "Recommended",
+  "b04636a77e7686a9": "Recommandé",
   "191adbb054026bc0": "Voix de lecture à voix haute",
   "95392c8b9041ca83": "Voix par défaut",
   "97f5396b2104de65": "Rechercher des voix",
@@ -22700,8 +22700,6 @@
       }
     ]
   ],
-  "de533f3b7a625f7b": "Modèle indisponible",
-  "a7a253c5faa4cd0d": "Configurez ce fournisseur sur le web ou le bureau, ou sélectionnez un autre modèle.",
   "3affeaee1763fbcb": "Favoris",
   "9102cb0042528fe0": "Exécution",
   "eb063890f20c2cbb": "Catalogue",
@@ -22715,12 +22713,11 @@
   "c5d0d5f1f2266b17": "Trouver un modèle",
   "cd31d4062208981f": "Tous les fournisseurs",
   "fd0e3dabf28f6c06": "Paramètres du fil",
-  "92482884b20a2264": "Annuler les paramètres du fil",
+  "172840d0f1bef435": "Fermer les paramètres du fil",
   "686ff5c5493e3e5b": "Filtres de modèles",
   "056a7d2d40da10d3": "Favoris uniquement",
   "c1899370994a56c8": "Fournisseur",
   "3810eda57e4cf9bb": "Afficher les anciens modèles",
-  "6981a79a41fb2188": "Enregistrer",
   "44e006e05711cd76": "Option",
   "7e1628e78b2e4870": "Options",
   "33b3a991b631fde5": [

@@ -18592,7 +18592,7 @@
       "name"
     ]
   ],
-  "703685bb1916cc7e": "Verifying…",
+  "703685bb1916cc7e": "Verificando…",
   "f3df412f1662e110": [
     [
       "percent"
@@ -18642,7 +18642,7 @@
     ]
   ],
   "5022f68899d7f68b": "Pesquisar modelos de voz",
-  "b04636a77e7686a9": "Recommended",
+  "b04636a77e7686a9": "Recomendado",
   "191adbb054026bc0": "Voz de leitura em voz alta",
   "95392c8b9041ca83": "Voz padrão",
   "97f5396b2104de65": "Pesquisar vozes",
@@ -22825,8 +22825,6 @@
       }
     ]
   ],
-  "de533f3b7a625f7b": "Modelo indisponível",
-  "a7a253c5faa4cd0d": "Configure este provedor pela web ou pelo desktop, ou selecione outro modelo.",
   "3affeaee1763fbcb": "Favoritos",
   "9102cb0042528fe0": "Runtime",
   "eb063890f20c2cbb": "Catálogo",
@@ -22840,12 +22838,11 @@
   "c5d0d5f1f2266b17": "Encontrar um modelo",
   "cd31d4062208981f": "Todos os provedores",
   "fd0e3dabf28f6c06": "Configurações da thread",
-  "92482884b20a2264": "Cancelar configurações da thread",
+  "172840d0f1bef435": "Fechar configurações da thread",
   "686ff5c5493e3e5b": "Filtros de modelos",
   "056a7d2d40da10d3": "Somente favoritos",
   "c1899370994a56c8": "Provedor",
   "3810eda57e4cf9bb": "Mostrar modelos legados",
-  "6981a79a41fb2188": "Salvar",
   "44e006e05711cd76": "Opção",
   "7e1628e78b2e4870": "Opções",
   "33b3a991b631fde5": [

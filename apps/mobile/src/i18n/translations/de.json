@@ -18437,7 +18437,7 @@
     ],
     " abbrechen"
   ],
-  "703685bb1916cc7e": "Verifying…",
+  "703685bb1916cc7e": "Wird überprüft…",
   "f3df412f1662e110": [
     [
       "percent"
@@ -18486,7 +18486,7 @@
     ]
   ],
   "5022f68899d7f68b": "Sprachmodelle suchen",
-  "b04636a77e7686a9": "Recommended",
+  "b04636a77e7686a9": "Empfohlen",
   "191adbb054026bc0": "Vorlese-Stimme",
   "95392c8b9041ca83": "Standardstimme",
   "97f5396b2104de65": "Stimmen suchen",
@@ -22701,8 +22701,6 @@
       }
     ]
   ],
-  "de533f3b7a625f7b": "Modell nicht verfügbar",
-  "a7a253c5faa4cd0d": "Richte diesen Anbieter im Web oder auf dem Desktop ein oder wähle ein anderes Modell.",
   "3affeaee1763fbcb": "Favoriten",
   "9102cb0042528fe0": "Laufzeit",
   "eb063890f20c2cbb": "Katalog",
@@ -22716,12 +22714,11 @@
   "c5d0d5f1f2266b17": "Modell suchen",
   "cd31d4062208981f": "Alle Anbieter",
   "fd0e3dabf28f6c06": "Thread-Einstellungen",
-  "92482884b20a2264": "Thread-Einstellungen abbrechen",
+  "172840d0f1bef435": "Thread-Einstellungen schließen",
   "686ff5c5493e3e5b": "Modellfilter",
   "056a7d2d40da10d3": "Nur Favoriten",
   "c1899370994a56c8": "Anbieter",
   "3810eda57e4cf9bb": "Veraltete Modelle anzeigen",
-  "6981a79a41fb2188": "Speichern",
   "44e006e05711cd76": "Option",
   "7e1628e78b2e4870": "Optionen",
   "33b3a991b631fde5": [

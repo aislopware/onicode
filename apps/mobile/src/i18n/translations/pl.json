@@ -24249,7 +24249,7 @@
       "name"
     ]
   ],
-  "703685bb1916cc7e": "Verifying…",
+  "703685bb1916cc7e": "Weryfikowanie…",
   "f3df412f1662e110": [
     "Pobrano ",
     [
@@ -24300,7 +24300,7 @@
     ]
   ],
   "5022f68899d7f68b": "Szukaj modeli mowy",
-  "b04636a77e7686a9": "Recommended",
+  "b04636a77e7686a9": "Zalecane",
   "191adbb054026bc0": "Głos do czytania na głos",
   "95392c8b9041ca83": "Domyślny głos",
   "97f5396b2104de65": "Szukaj głosów",
@@ -28827,8 +28827,6 @@
       }
     ]
   ],
-  "de533f3b7a625f7b": "Model niedostępny",
-  "a7a253c5faa4cd0d": "Skonfiguruj tego dostawcę na webie lub desktopie albo wybierz inny model.",
   "3affeaee1763fbcb": "Ulubione",
   "9102cb0042528fe0": "Środowisko uruchomieniowe",
   "eb063890f20c2cbb": "Katalog",
@@ -28842,12 +28840,11 @@
   "c5d0d5f1f2266b17": "Znajdź model",
   "cd31d4062208981f": "Wszyscy dostawcy",
   "fd0e3dabf28f6c06": "Ustawienia wątku",
-  "92482884b20a2264": "Anuluj ustawienia wątku",
+  "172840d0f1bef435": "Zamknij ustawienia wątku",
   "686ff5c5493e3e5b": "Filtry modeli",
   "056a7d2d40da10d3": "Tylko ulubione",
   "c1899370994a56c8": "Dostawca",
   "3810eda57e4cf9bb": "Pokaż starsze modele",
-  "6981a79a41fb2188": "Zapisz",
   "44e006e05711cd76": "Opcja",
   "7e1628e78b2e4870": "Opcje",
   "33b3a991b631fde5": [

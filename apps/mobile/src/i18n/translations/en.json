@@ -22827,8 +22827,6 @@
       }
     ]
   ],
-  "de533f3b7a625f7b": "Model unavailable",
-  "a7a253c5faa4cd0d": "Set up this provider on web or desktop, or select another model.",
   "3affeaee1763fbcb": "Favorites",
   "9102cb0042528fe0": "Runtime",
   "eb063890f20c2cbb": "Catalog",
@@ -22842,12 +22840,11 @@
   "c5d0d5f1f2266b17": "Find a model",
   "cd31d4062208981f": "All providers",
   "fd0e3dabf28f6c06": "Thread settings",
-  "92482884b20a2264": "Cancel thread settings",
+  "172840d0f1bef435": "Close thread settings",
   "686ff5c5493e3e5b": "Model filters",
   "056a7d2d40da10d3": "Favorites only",
   "c1899370994a56c8": "Provider",
   "3810eda57e4cf9bb": "Show legacy models",
-  "6981a79a41fb2188": "Save",
   "44e006e05711cd76": "Option",
   "7e1628e78b2e4870": "Options",
   "33b3a991b631fde5": [
