@@ -905,8 +905,9 @@ export function workflowAgentSummary(beat: Pick<WorkflowBeat, "result" | "said">
  * Null when all of it fits.
  */
 export function workflowSaidStart(said: string, limit: number): string | null {
-  if (said.length <= limit) return null;
-  const paragraphs = said.split(/\n{2,}/);
+  const normalized = said.replace(/\r\n?/g, "\n");
+  if (normalized.length <= limit) return null;
+  const paragraphs = normalized.split(/\n{2,}/);
   let kept = paragraphs[0]!;
   for (const paragraph of paragraphs.slice(1)) {
     if (kept.length + paragraph.length + 2 > limit) break;
@@ -914,7 +915,7 @@ export function workflowSaidStart(said: string, limit: number): string | null {
   }
   // One paragraph that runs on is cut at a word, which can still split markup but not a word.
   if (kept.length > limit * 2) kept = `${kept.slice(0, wordCutEnd(kept, limit))}…`;
-  return kept === said ? null : kept;
+  return kept === normalized ? null : kept;
 }
 
 const decodeIssueAddress = Schema.decodeUnknownOption(WorkflowIssueAddress);
