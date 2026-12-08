@@ -7546,3 +7546,4 @@ afc9ff500e	take	preserved SideChatSource in useSideChat.ts; kept desktop-only vo
 7c6d78336c	take	fix(server): Codex keeps /goal and its built-in commands while unchecked or after a failed check (#50937)
 5860bfcc94	take	fix(mobile): Android can cite agent text while the agent is working (#50919)
 0efff52d0b	take	fix(server): a hook-rejected first commit no longer leaves files staged in a new repository (#50993)
+5034b6711d	take	fix(server): whole-word regex search finds words past 100 partial hits in a file (#51005)
