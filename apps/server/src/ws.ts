@@ -315,6 +315,8 @@ import { failEnvironmentAuthInvalid, failEnvironmentInternal } from "./auth/http
 import * as SourceControlRateLimit from "@onicode/source-control-core/server/SourceControlRateLimit";
 import { isNetworkPath } from "@onicode/shared/path";
 import {
+  parseSocketAckWindow,
+  SOCKET_ACK_WINDOW_QUERY_PARAM,
   SOCKET_FRAME_PARTS_QUERY_PARAM,
   splitLargeSocketFrames,
 } from "@onicode/shared/socketFrameParts";
@@ -4211,10 +4213,13 @@ export const layer = Layer.unwrap(
           ];
         }
         const reportProfiles = yield* serverBrowser.profileReporter;
+        const ackWindow = parseSocketAckWindow(
+          url.value.searchParams.get(SOCKET_ACK_WINDOW_QUERY_PARAM),
+        );
         const rpcWebSocketHttpEffect = yield* Effect.gen(function* () {
           const { protocol, httpEffect } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
           yield* RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
-            Effect.provideService(RpcServer.Protocol, withOutputWindow(protocol)),
+            Effect.provideService(RpcServer.Protocol, withOutputWindow(protocol, { ackWindow })),
             Effect.provide(
               Layer.merge(RpcAuthorization.layer(session.scopes), rpcInstrumentationLayer),
             ),

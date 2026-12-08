@@ -7171,3 +7171,4 @@ db11a56cfa	take	adapted: preserved LinkedThreadSheet lastLayout check and Thread
 f418582c7f	take	clean port
 a9fb0506a0	take	adapted: omitted mobile-nitro, kept Onicode useEnvironmentQuerySelector in ThreadDetailsMachineLoad, replaced RelayConnectionTarget in threads.test.ts
 005e265698	take	adapted: added Onicode queuedUserRun and repositoryIdentityPending to shell wire policies, omitted absent pendingGuestMessageCount, kept Onicode repositoryIdentityPending resume and skipUnchangedThreadShells (plus closed mock on server.test.ts from #1492)
+f1f5c2b4ee	take	adapted: omitted mobile-nitro Swift file and absent agentFeedback/agentActivityPublishing, kept Relay-free session.ts with SOCKET_COMPRESSION_QUERY_PARAM=off and sendAwaitingReply

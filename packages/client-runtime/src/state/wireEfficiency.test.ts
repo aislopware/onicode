@@ -35,6 +35,7 @@ import {
   type ServerConfig as ServerConfigType,
   type ServerLifecycleStreamEvent,
 } from "@onicode/contracts";
+import { MAX_SOCKET_ACK_WINDOW } from "@onicode/shared/socketFrameParts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -134,6 +135,7 @@ const BASE_SERVER_CONFIG: ServerConfigType = {
     capabilities: {
       repositoryIdentity: true,
       connectionProbe: true,
+      wsAckWindow: MAX_SOCKET_ACK_WINDOW,
     },
   },
   auth: {

@@ -5,6 +5,7 @@ import {
   type ExecutionEnvironmentDescriptor,
 } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
+import { MAX_SOCKET_ACK_WINDOW } from "@onicode/shared/socketFrameParts";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -328,6 +329,7 @@ export const make = Effect.gen(function* () {
       shellOlderSettled: true,
       hostHardware: true,
       htmlPreviewTheme: true,
+      wsAckWindow: MAX_SOCKET_ACK_WINDOW,
     },
   };
 
