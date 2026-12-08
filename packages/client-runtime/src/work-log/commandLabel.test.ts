@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { commandDisplayText, commandProgramName } from "./commandLabel.ts";
+import {
+  commandDisplayText,
+  commandHighlightLanguage,
+  commandProgramName,
+} from "./commandLabel.ts";
 
 describe("commandProgramName", () => {
   it.each([
@@ -305,5 +309,16 @@ describe("commandDisplayText control characters", () => {
     ["printf 'a\\tb'\r\necho done", "printf 'a\\tb'\r\necho done"],
   ])("shows %j as %j", (input, expected) => {
     expect(commandDisplayText(input)).toBe(expected);
+  });
+});
+
+describe("commandHighlightLanguage", () => {
+  it.each([
+    ["& ./build.ps1 -Release", "powershell"],
+    ["&'C:\\tools\\run.ps1'", "powershell"],
+    ["&>/dev/null npm test", "shellscript"],
+    ["&>>build.log make", "shellscript"],
+  ] as const)("detects %s as %s", (command, language) => {
+    expect(commandHighlightLanguage(command)).toBe(language);
   });
 });
