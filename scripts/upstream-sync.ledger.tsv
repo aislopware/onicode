@@ -7374,3 +7374,4 @@ fd6e6558bf	take	fix(server): find non-ASCII capitals in content search with matc
 ca5da0111d	take	fix(client-runtime): a workflow step's one-line summary ends at a full-width sentence mark (#50331)
 3d958ee7cd	skip	apps/server/src/feedback/ does not exist on Onicode (removed T3 feedback surface)
 99b441e883	take	fix(web): find accented destination threads with decomposed accents in web scheduled tasks (#50334)
+8aeac96b1f	skip	apps/mobile-nitro/ only; classic RN PullRequestsScreen.tsx already keys errors uniquely
