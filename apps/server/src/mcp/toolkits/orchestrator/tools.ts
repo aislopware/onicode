@@ -26,6 +26,8 @@ import {
   OrchestratorMcpTaskCancelInput,
   OrchestratorMcpTaskCancelResult,
   OrchestratorMcpTaskStatusInput,
+  OrchestrationV2ForceStopThreadResult,
+  OrchestratorMcpThreadForceStopInput,
   OrchestratorMcpThreadInterruptInput,
   OrchestratorMcpThreadInterruptResult,
   OrchestratorMcpThreadListInput,
@@ -329,6 +331,19 @@ const ThreadInterruptTool = Tool.make("oni_thread_interrupt", {
   .annotate(Tool.Title, "Interrupt an Onicode thread")
   .annotate(Tool.Destructive, true);
 
+const ThreadForceStopTool = Tool.make("oni_thread_force_stop", {
+  description:
+    "Force stop a thread's specified run after it ignores Stop. Can kill the thread's agent process. Use only when the user asks to force stop. For a delegate, use `task_cancel`.",
+  parameters: OrchestratorMcpThreadForceStopInput,
+  success: OrchestrationV2ForceStopThreadResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Force stop an Onicode thread")
+  .annotate(Tool.Destructive, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromThreads);
+
 const ThreadHandoffTool = Tool.make("oni_thread_handoff", {
   description:
     "Ask the user, in a card, to move THIS thread with its code and edits to another machine. The card also links a machine that is not linked. `environmentId` suggests one.",
@@ -403,6 +418,7 @@ export const OrchestratorToolkit = Toolkit.make(
   ThreadSendTool,
   ThreadWaitTool,
   ThreadInterruptTool,
+  ThreadForceStopTool,
   EnvironmentLinksTool,
   EnvironmentLinkTool,
   EnvironmentUnlinkTool,

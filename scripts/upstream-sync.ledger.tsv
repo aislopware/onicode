@@ -7661,3 +7661,4 @@ c2c02575a1	take	fix(server): deleting a thread keeps a worktree another thread u
 a8bcb12917	skip	adopt-vs-keep: kept Onicode centralized canPromoteQueuedRun/resolveQueuedRunSendNow in threadWorkflows.{ts,test.ts} across all 3 UIs; 4th file is removed mobile-nitro
 fc0553ac85	take	fix(shared): match and highlight joined words with decomposed accents in palette search (#50816)
 0af7bd77d2	take	fix(web): Space scrolls Diff panel and read-only source previews (#50803)
+755b2db10f	take	feat(server): let external MCP clients force stop stuck runs (oni_thread_force_stop; kept Onicode retireThread/settled flow + added DispatchModeLimit check; mocked ManagedProjectFolders/TaskFolders in ThreadStop.test; updated builtInToolkits.test for oni_thread_force_stop & Wave 43 oni_thread_group)

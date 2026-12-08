@@ -1793,6 +1793,20 @@ const make = Effect.gen(function* () {
               ["runs", "providerThreads"],
               { stopRunIds: [] },
             );
+            const limit = yield* DispatchModeLimit;
+            const exceeded =
+              limit === undefined ? undefined : exceededDispatchModeLimit(limit, records.thread);
+            if (limit !== undefined && exceeded !== undefined) {
+              if (limit.refused !== undefined) {
+                yield* Ref.set(limit.refused, {
+                  threadId: input.threadId,
+                  runtimeMode: records.thread.runtimeMode,
+                  interactionMode: records.thread.interactionMode,
+                  mode: exceeded,
+                });
+              }
+              return yield* new OrchestrationV2ForceStopThreadError({ threadId: input.threadId });
+            }
             // The run Force stop acts on: the active one, else the last that ran, as Stop picks it.
             // Messages that never ran neither count as targets nor supersede the request.
             const target = latestActiveRun(records) ?? latestExecutedRun(records.runs) ?? undefined;
