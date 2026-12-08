@@ -201,6 +201,8 @@ const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListV2Status, StatusLabel>> =
 };
 /** A row whose environment is checking in, so its content can be out of date. */
 const SYNC_DIMMED_STYLE = { opacity: 0.76 } as const;
+const FADE_CARD_STYLE = { opacity: 0.55 } as const;
+const EMPTY_PROVIDERS: ReadonlyArray<ThreadListProvider> = [];
 const DONE_STATUS_LABEL: StatusLabel = {
   label: msg({ context: "thread status, turn finished" })`Done`,
   icon: "checkmark.circle",
@@ -1088,6 +1090,43 @@ function ThreadSelectionCheckbox(props: {
   );
 }
 
+function ThreadRowOutlineFrame(props: {
+  readonly outline: ThreadGroupRow | undefined;
+  readonly fadeCard: boolean;
+  readonly syncDimmed: boolean;
+  readonly snoozedWakeText: string | null;
+  readonly snoozedTextClassName: string;
+  readonly headingColorClassName: string;
+  readonly children: ReactNode;
+}) {
+  const body = props.fadeCard ? (
+    <View style={FADE_CARD_STYLE}>{props.children}</View>
+  ) : props.syncDimmed ? (
+    <View style={SYNC_DIMMED_STYLE}>{props.children}</View>
+  ) : (
+    props.children
+  );
+  if (!props.outline) return body;
+  return (
+    <View>
+      {props.outline.heading ? (
+        <Text
+          className={cn("mb-2 font-oni-medium text-sm", props.headingColorClassName)}
+          numberOfLines={1}
+        >
+          {props.outline.heading}
+        </Text>
+      ) : null}
+      <View className="ml-1 border-l border-border-subtle pl-3">
+        {body}
+        {props.snoozedWakeText ? (
+          <Text className={cn("text-xs", props.snoozedTextClassName)}>{props.snoozedWakeText}</Text>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
 function withRowHoverBackground<T extends object>(
   style: T | undefined,
   active: boolean,
@@ -1897,7 +1936,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           nameLabel: props.outline?.differences.model
             ? formatModelSlugName(thread.modelSelection.model)
             : providerNameLabel,
-          earlier: props.outline ? [] : providerStack.slice(0, -1),
+          earlier: props.outline ? EMPTY_PROVIDERS : providerStack.slice(0, -1),
         }
       : null,
     subagents: thread.runningSubagentCount ?? 0,
@@ -1998,41 +2037,23 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     />
   );
 
-  const fadedCardContent = props.outline ? (
-    <View>
-      {props.outline.heading ? (
-        <Text
-          className={cn(
-            "mb-2 font-oni-medium text-sm",
-            selected
-              ? selectedThreadRowColors.foregroundClassName
-              : rowAppearance.foregroundClassName,
-          )}
-          numberOfLines={1}
-        >
-          {props.outline.heading}
-        </Text>
-      ) : null}
-      <View className="ml-1 border-l border-border-subtle pl-3">
-        {fadeCard ? (
-          <View style={{ opacity: 0.55 }}>{cardContent}</View>
-        ) : syncDimmed ? (
-          <View style={SYNC_DIMMED_STYLE}>{cardContent}</View>
-        ) : (
-          cardContent
-        )}
-        {snoozedRow && snoozeWakeLabelText ? (
-          <Text className={cn("text-xs", rowItemContent.tone.text)}>{snoozeWakeLabelText}</Text>
-        ) : null}
-      </View>
-    </View>
-  ) : fadeCard ? (
-    <View style={{ opacity: 0.55 }}>{cardContent}</View>
-  ) : syncDimmed ? (
-    <View style={SYNC_DIMMED_STYLE}>{cardContent}</View>
-  ) : (
-    cardContent
-  );
+  const fadedCardContent =
+    props.outline || fadeCard || syncDimmed ? (
+      <ThreadRowOutlineFrame
+        outline={props.outline}
+        fadeCard={fadeCard}
+        syncDimmed={syncDimmed}
+        snoozedWakeText={snoozedRow && snoozeWakeLabelText ? snoozeWakeLabelText : null}
+        snoozedTextClassName={rowItemContent.tone.text}
+        headingColorClassName={
+          selected ? selectedThreadRowColors.foregroundClassName : rowAppearance.foregroundClassName
+        }
+      >
+        {cardContent}
+      </ThreadRowOutlineFrame>
+    ) : (
+      cardContent
+    );
 
   const selectionCheckbox = selectionMode ? (
     <ThreadSelectionCheckbox

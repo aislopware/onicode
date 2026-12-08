@@ -73,6 +73,7 @@ const testState = vi.hoisted(() => {
             interactionMode: "default",
           }
         : {
+            ...draftSession,
             logicalProjectKey: "remote-project",
             promotedTo: null,
             startFromOrigin: false,

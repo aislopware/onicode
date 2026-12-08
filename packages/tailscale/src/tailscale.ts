@@ -307,7 +307,6 @@ export const parseTailscaleStatus = (
 const spawnTailscale = Effect.fnUntraced(function* (
   subcommand: TailscaleSubcommand,
   args: readonly string[],
-  timeout: Duration.Duration = TAILSCALE_STATUS_TIMEOUT,
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const invocations = tailscaleInvocations(yield* HostProcess.Platform);

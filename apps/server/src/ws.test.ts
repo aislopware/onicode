@@ -2381,7 +2381,9 @@ it.effect("a scratch folder whose Git check recovers after the snapshot reaches 
       }),
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
         scratchRoot: Effect.succeedNone,
-        settledScratchRoot: Deferred.await(gitAnswers).pipe(Effect.as(Option.some("/onicode/scratch"))),
+        settledScratchRoot: Deferred.await(gitAnswers).pipe(
+          Effect.as(Option.some("/onicode/scratch")),
+        ),
         namedProjectsRoot: process.cwd(),
       }),
       Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),

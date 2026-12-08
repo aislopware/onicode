@@ -1459,6 +1459,9 @@ function ThreadRouteContent(
       serverOwned: false,
     };
   })();
+  const environmentUnconfirmed = useAtomValue(
+    environmentId === null ? NO_ENVIRONMENT_ATOM : unconfirmedEnvironmentAtom(environmentId),
+  );
   // Queued creation displays its prompt before server creation; temporary not-found is expected.
   // A boolean of its own, so a new detail object does not rebuild the presentation.
   const hasDetail = selectedThreadDetail !== null;
@@ -1478,9 +1481,6 @@ function ThreadRouteContent(
       connectionState: routeConnectionState,
     },
     m,
-  );
-  const environmentUnconfirmed = useAtomValue(
-    environmentId === null ? NO_ENVIRONMENT_ATOM : unconfirmedEnvironmentAtom(environmentId),
   );
   const syncError = Option.isSome(selectedThreadDetailState.error);
   // A thread this client is creating has nothing older to sync, and cached messages only sync on

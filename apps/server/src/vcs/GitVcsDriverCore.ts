@@ -448,10 +448,7 @@ function filterBranchesForListQuery(
     foldRefSearchText(refName.name) === normalizedQuery ||
     foldRefSearchText(refName.name.normalize("NFD")) === normalizedNfdQuery;
   // The exact name leads, so a picker deciding whether to offer a create sees it on the first page.
-  return [
-    ...matches.filter(isExact),
-    ...matches.filter((refName) => !isExact(refName)),
-  ];
+  return [...matches.filter(isExact), ...matches.filter((refName) => !isExact(refName))];
 }
 
 function paginateBranches(input: {

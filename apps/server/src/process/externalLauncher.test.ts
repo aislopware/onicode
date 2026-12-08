@@ -239,50 +239,48 @@ it.effect.skipIf(windowsHost)("launched editors do not inherit ELECTRON_RUN_AS_N
 );
 
 // zsh rewrites argv[0] from an inherited ARGV0, which breaks argv[0]-dispatched tools like mise.
-it.effect.skipIf(windowsHost)(
-  "launched editors do not inherit the AppImage runtime env",
-  () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-editors-" });
-      const codePath = path.join(binDir, "code");
-      yield* fileSystem.writeFileString(codePath, "#!/bin/sh\n");
-      yield* fileSystem.chmod(codePath, 0o755);
-      const appDir = "/tmp/.mount_OnicodeAbc";
+it.effect.skipIf(windowsHost)("launched editors do not inherit the AppImage runtime env", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-editors-" });
+    const codePath = path.join(binDir, "code");
+    yield* fileSystem.writeFileString(codePath, "#!/bin/sh\n");
+    yield* fileSystem.chmod(codePath, 0o755);
+    const appDir = "/tmp/.mount_OnicodeAbc";
 
-      const spawned: ChildProcess.StandardCommand[] = [];
-      yield* Effect.gen(function* () {
-        const launcher = yield* ExternalLauncher.ExternalLauncher;
-        yield* launcher.launchEditor({ editor: "vscode", cwd: "/workspace" });
-      }).pipe(
-        Effect.provide(
-          layerTest({
-            platform: "linux",
-            env: { PATH: binDir, DISPLAY: ":0" },
-            onSpawn: (command) => spawned.push(command),
-          }),
-        ),
-        Effect.provideService(HostProcess.Environment, {
-          PATH: `${appDir}/usr/bin:${binDir}`,
-          DISPLAY: ":0",
-          APPIMAGE: "/home/user/Onicode.AppImage",
-          APPDIR: appDir,
-          ARGV0: "/home/user/Onicode.AppImage",
-          OWD: "/home/user",
+    const spawned: ChildProcess.StandardCommand[] = [];
+    yield* Effect.gen(function* () {
+      const launcher = yield* ExternalLauncher.ExternalLauncher;
+      yield* launcher.launchEditor({ editor: "vscode", cwd: "/workspace" });
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          platform: "linux",
+          env: { PATH: binDir, DISPLAY: ":0" },
+          onSpawn: (command) => spawned.push(command),
         }),
-      );
+      ),
+      Effect.provideService(HostProcess.Environment, {
+        PATH: `${appDir}/usr/bin:${binDir}`,
+        DISPLAY: ":0",
+        APPIMAGE: "/home/user/Onicode.AppImage",
+        APPDIR: appDir,
+        ARGV0: "/home/user/Onicode.AppImage",
+        OWD: "/home/user",
+      }),
+    );
 
-      assert.deepEqual(
-        spawned.map((command) => ({ command: command.command, env: command.options.env })),
-        [
-          {
-            command: "code",
-            env: { PATH: binDir, DISPLAY: ":0" },
-          },
-        ],
-      );
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    assert.deepEqual(
+      spawned.map((command) => ({ command: command.command, env: command.options.env })),
+      [
+        {
+          command: "code",
+          env: { PATH: binDir, DISPLAY: ":0" },
+        },
+      ],
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 // xdg-mime falls back to `xprop -root` on desktops it does not recognize, which makes a

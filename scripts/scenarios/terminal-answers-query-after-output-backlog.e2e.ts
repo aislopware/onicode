@@ -45,7 +45,11 @@ test(
   WEB,
   async ({ onicode, app, browser, screen }) => {
     const cwd = await onicode.project("demo", { "probe.mjs": PROBE });
-    const thread = await onicode.thread({ project: cwd, title: "Terminal output", messages: ["hello"] });
+    const thread = await onicode.thread({
+      project: cwd,
+      title: "Terminal output",
+      messages: ["hello"],
+    });
     const terminal = { threadId: ThreadId.make(thread.threadId), terminalId: DEFAULT_TERMINAL_ID };
     const connect = rpcClient(ONICODE_HOME, app.baseUrl ?? "");
     await runPromise(
@@ -58,7 +62,11 @@ test(
         );
         yield* fs.chmod(shell, 0o755);
         const client = yield* connect;
-        yield* client["terminal.open"]({ ...terminal, cwd, env: { ONICODE_TERMINAL_SHELL: shell } });
+        yield* client["terminal.open"]({
+          ...terminal,
+          cwd,
+          env: { ONICODE_TERMINAL_SHELL: shell },
+        });
       }).pipe(Effect.scoped),
     );
 
@@ -110,8 +118,7 @@ test(
           window.addEventListener(
             "copy",
             (event) => {
-              document.body.dataset.terminalCopy =
-                event.clipboardData?.getData("text/plain") ?? "";
+              document.body.dataset.terminalCopy = event.clipboardData?.getData("text/plain") ?? "";
             },
             { once: true },
           );
