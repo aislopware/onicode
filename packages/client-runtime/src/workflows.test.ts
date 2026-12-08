@@ -1,7 +1,26 @@
 import { applyWorkflowRunsUpdate, type WorkflowQuestion, type WorkflowRun, type WorkflowStep } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { allWorkflowRunNodes, buildWorkflowFeed, buildWorkflowTimeline, defaultWorkflowListTab, defaultWorkflowRunId, groupWorkflowRuns, readWorkflowQuestion, workflowAgentSummary, workflowFlowFocus, workflowPausedBeat, workflowRunInvolves, workflowRunLists, workflowRunNow, workflowRunRefreshKey, workflowRunState, workflowOneLine, workflowTriggerLine } from "./workflows.ts";
+import {
+  allWorkflowRunNodes,
+  buildWorkflowFeed,
+  buildWorkflowTimeline,
+  defaultWorkflowListTab,
+  defaultWorkflowRunId,
+  groupWorkflowRuns,
+  readWorkflowQuestion,
+  workflowAgentSummary,
+  workflowFlowFocus,
+  workflowPausedBeat,
+  workflowRunInvolves,
+  workflowRunLists,
+  workflowRunNow,
+  workflowRunRefreshKey,
+  workflowRunChildren,
+  workflowRunState,
+  workflowOneLine,
+  workflowTriggerLine,
+} from "./workflows.ts";
 
 const two = (value: number) => String(value).padStart(2, "0");
 const at = (minute: number, second = 0) => `2026-11-01T00:${two(minute)}:${two(second)}.000Z`;
@@ -306,6 +325,21 @@ describe("buildWorkflowTimeline", () => {
     );
   });
 
+});
+
+describe("workflowRunChildren", () => {
+  it("keeps invoked runs the list has dropped, and prefers the list's live copy", () => {
+    const parent = run("r", { status: "completed", endedAt: at(5) });
+    const old = run("old", { parentRunId: "r", parentStep: "a", status: "completed" });
+    const stale = run("now", { parentRunId: "r", parentStep: "b", status: "running" });
+    const live = { ...stale, status: "completed" as const };
+    const [node] = allWorkflowRunNodes(groupWorkflowRuns([], [parent, live], []));
+    expect(
+      workflowRunChildren(node!, { children: [old, stale] }).map(
+        (child) => `${child.runId}:${child.status}`,
+      ),
+    ).toEqual(["old:completed", "now:completed"]);
+  });
 });
 
 describe("readWorkflowQuestion", () => {

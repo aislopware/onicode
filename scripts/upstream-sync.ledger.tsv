@@ -7030,3 +7030,4 @@ d7e2aff88d	take	Preserved Onicode PresentationSource/recycleItems/landingFallbac
 5f93716816	take	Unified clearTerminatedBackgroundWork with Onicode settleWorkLostWithAgent (background_work.lost), stoppedToolCallIds, outcomeResumeFiber, and pendingBackgroundWork
 c0eed7328d	take	Rebranded LINUX_REQUIRED_RESOURCE_EXECUTABLES to oni-* and updated Onicode Linux self-check fixture to stage host-arch ELF helpers
 8b306d5d8f	take	Preserved rejectIfRetired/additionalContextByThread/startingMcpServers alongside pendingTurn.startSent tracking in CodexAdapterV2.ts
+583992c03e	take	Omitted 3 absent mobile-nitro files and preserved step threadModel enrichment in WorkflowEngine.ts
