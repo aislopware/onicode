@@ -7176,3 +7176,4 @@ d7cdf038b0	take	adapted: resolved merge conflicts keeping Onicode attemptSynchro
 40c1c3c85d	take	adapted: added unrequested cancel check into Onicode failsAtExit/heldAtExit preserving outcomeResumeFiber, mcpSessions.clearToolResults, and codeModeGrants.endTurn
 6be57a8730	take	adapted: omitted 5 absent Guest files, traceRelayRequest, and SPA static routes; adapted httpCors/http.test to Onicode layerApiCors; preserved readMcpAppHtml(asset.path, asset.file), OpenMediaFile bounded file-preview hashing, and html-render
 31b54575f6	take	adapted: omitted mobile-nitro/connection/runtime.ts, absent agentFeedback, DesktopUpdateChannelSchema, and Relay imports; preserved editorUpdates/editorsUpdated and #968 ServerSettings defaults; updated loopback-browser fixtures and pullRequest/http.test.ts principal
+21149166c6	take	fix(server): listing projects no longer starts every folder scan at once (#49867)
