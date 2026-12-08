@@ -7558,3 +7558,106 @@ afc9ff500e	take	preserved SideChatSource in useSideChat.ts; kept desktop-only vo
 3a9e9d0d64	take	verified all 9 ::highlight(oni-*) selectors and readAloudHighlight.ts oni-read-aloud-* preserved
 2558a5ae35	take	perf(server): streaming thread shell refreshes no longer reread every finished tool (#50372)
 d6af543d8f	skip	upstream v0.1.15 release version bump
+29426f3f6a	take	feat(server): show Input when a background wait needs the user (omitted removed Relay files; wired childThreadRequest for PushNotifications; preserved #968 Claude phrasing & measured agentContextBudget 4289/3866/81443)
+fd808ea042	take	fix(server): terminals open right away while Commit & Push runs (preserved canonicalized symlink-safe workspaceLease, withWorkspaceLeaseOrElse, and SharedCheckoutGuard)
+c94657dc51	take	fix(server): container memory warning follows the container's own cgroup (wired ownCgroup helper)
+3e503945cc	skip	apps/mobile-nitro/ only (removed); classic RN apps/mobile already has userMessage disabling math, awaitsRepositoryChoice, matchComposerProjectItems, and swipe-dismiss
+58398cdd85	take	fix(web,mobile): MCP App thread links open the thread in Onicode (omitted removed apps/mobile-nitro/; used oni-thread:// link in McpAppFrame.browser.test.tsx)
+e7f20c0d91	take	fix(tailscale): Serve comes back after a slow or failed startup check (kept timeoutContext and reportProblem)
+fe13da2e66	take	fix(server): a queued fresh-context send ends the old Claude session (remapped test update to split ProviderSwitch.scheduled.integration.test.ts)
+3e9ce2748b	take	fix(server): Claude picker keeps the gateway model the default-model variables point at (#51120)
+f1217dbc05	take	fix(server): editors opened from the AppImage no longer inherit its runtime env (omitted absent launchBrowser from externalLauncher.test.ts)
+c91e94830d	take	feat(web): add a provider straight from the model picker (adapted #486 ModelPickerProviderTabs with ~/icons PlusIcon + SharedTooltipTrigger in place of absent ModelPickerSidebar)
+60e30d5237	take	feat(threads): EXPERIMENTAL group related threads across projects and machines (omitted 3 mobile-nitro + absent client-runtime/threadListV2; added UngroupIcon to ~/icons; oni_thread_group/oni_thread_*; kept useSidebarThreadSearchResults & Guest/Feedback-free settings/root; measured agentContextBudget 4289/3866/82194; 22 locales + docs adapted)
+1526a5e829	skip	apps/server/src/relay/AgentAwarenessRelay.ts only (removed Relay surface)
+0b8ded84f1	take	fix(server): Antigravity checks no longer stall the server when its environment is large
+aa1e4041ce	take	perf(azure-devops): work item details no longer wait on three az rounds (kept Effect.zipWith)
+c126578968	take	fix(client-runtime): CUDA files (.cu, .cuh) get syntax colours (#51146)
+3f8d8961ea	skip	apps/mobile-nitro/src/App.tsx only (removed); classic RN already sets initialRouteName: Home
+15a3ce8d56	take	fix(web): thread group connector lines no longer have gaps or bright spots (kept motion-reduce:transition-none!)
+0aa73de7a8	take	fix(web): question option badges can be picked from the answer box (#37353)
+c91eac11d4	take	fix(client-runtime): undoing Settle keeps a pinned thread's Active position (#50606)
+cf9720cd6e	take	fix(shared): branch search finds names typed with decomposed accents (omitted removed mobile-nitro; kept exact-match-first ordering in GitVcsDriverCore)
+3fcb5a5d98	take	fix(client-runtime): searching a provider in the model picker keeps newest models first (#50617)
+dd4fe805d8	take	fix(mobile): returning to cached threads shows syncing instead of stale Done (omitted 9 mobile-nitro + absent client-runtime/workspace.ts; kept existing Syncing threads… ellipsis, font-oni-bold, HostPressureAlertContext, and Wave 42 #1844 steadyShellsHoldingEnvironmentIdsAtom)
+03d5aa99a1	take	fix(mobile): Android PDF Try again picks up a reconnected address (kept Loading PDF… ellipsis & onicode/no-unreasoned-state-sync)
+27619955e1	take	fix(desktop): in-page URL changes no longer drop an open preview annotation
+5921dbc637	take	fix(server): preview automation selects the named option when choices share a value (kept pageAnswer deadline guard)
+24568b7b83	take	fix(server): omit nested field results inside Word field codes (used ReadonlySet boundaries matching Onicode all())
+d6b0620d0f	take	fix(client-runtime): cmd commands with unquoted relative paths keep the program name (preserved UNC path check)
+3ae7a6cfdf	take	fix(server): Back turns off when a Browser page fails or crashes (omitted removed apps/mobile-nitro/src/state/preview.ts)
+d3f63529b5	take	fix(server): thread moves carry Git LFS repositories and subagent work (kept toolOverrides & Onicode handoff refs/prefix/docs)
+128fdfd476	take	fix(server): a stash no longer blocks moving a thread from a clean submodule checkout (#50614)
+5c90723ab3	take	feat(workflows): page runs() and onicode workflow list past 500 runs (remapped skills/oni-workflows/SKILL.md; kept Schema.toType(WorkflowStep) & lastResult helper)
+ee2db3f1fd	take	fix(server): cancelling a queued remote task no longer stops its whole thread when its status can't be read (kept refuseFromStart & oni_thread_send)
+3e66cd8a0e	skip	apps/mobile-nitro/ only (removed); classic RN uses EnrichedMarkdownText, no extractMarkdownImages
+681fbc6a2c	take	fix(server): reject false whole-word regex results on long lines (#50631)
+25330c81fa	skip	removed Relay / infra/relay / apps/mobile-nitro / absent contracts/relay.ts and managedRelay.ts
+d22119806b	take	fix(server): settling a Windows thread keeps a running nested PowerShell open (used manager.list in test)
+6d5c6839af	take	fix(desktop): cancelling an annotation restores inline !important styles
+7939e63b3c	take	fix(server): moving a thread mid-merge asks you to resolve the conflict first (#50647)
+f6f34811f1	take	fix(desktop): freehand annotations follow the pointer after the preview is resized (#50642)
+8533e7f05b	skip	apps/mobile-nitro/ only (removed); classic RN new-task-flow-provider.tsx already guards mode === worktree
+7d7e99398f	take	fix(server): Codex hook warnings now show in the chat
+fa816b363b	take	fix(server): a move confirms after its source checkout is removed (#50625)
+85a1dfb2b1	take	fix(server): a Browser popup that loads before it is adopted shows Refresh
+70088d8ba4	take	fix(server): keep unrelated link wakes from holding remote follow-ups (#50635)
+3520bf5c44	skip	T3 Connect / Relay direct pairing over relay-learned routes (removed surface, 44/44 files)
+09c1272211	take	fix(server): thread moves try other remotes when the first one times out (#50611)
+160403dd89	take	fix(server): Windows sessions no longer close under an agent's running dev server (OniProcessEnvironment, isServerChild, requestAgentScan)
+0f926682ac	take	fix(mobile): closing a context sheet no longer leaves an attachment error dialog (kept FilePreviewSource preview state)
+e875148eba	take	fix(client-runtime): label PowerShell call-operator commands without space before quoted executables (#50664)
+37d4f0306c	take	fix(server): workflow run titles, details, and previews keep flags, joined emoji, and combining marks whole (shared cutGraphemes/detailCut in workflows/labels.ts)
+cba4639636	take	fix(server): a move accepted during startup recovery departs when its turn ends (omitted absent AgentAwarenessRelay.test.ts; kept snapshotReady/ServerActivation with streamDomainEventsFrom)
+ab30ad7e92	take	kept fileDisplayName and nested-bracket FILE_LINK_LABEL_CHAR with SCRIPT_PUNCTUATION
+70f6c021f7	take	fix(evals): an interrupted model reply no longer stops workflow evals from saving the run (#50698)
+9cc26af7c9	take	perf(azure-devops): work item details start fewer az processes when several load together (#51203)
+e4cf750abd	take	rebranded headless browser unavailable strings
+5c5a28e1f9	take	rebranded oni-read-aloud-block/word highlight names in test
+5ae847b3b0	take	fix(shared): equal thread matches at the use cap now order by use (#51201)
+75d7608ed4	take	fix(mobile): pending tasks stay unsent while their Delete confirmation is open (#50628)
+c5be9f9d12	take	fix(evals): arm comparison no longer counts cut-short samples as passes (#50679)
+a1fefdf441	take	fix(evals): arm comparison finds its default cases in checkouts with spaces (#50684)
+8c4619c794	take	fix(evals): workflow authoring compares a rerun against the baseline it was given (#50686)
+aa164b7092	take	fix(mobile): searching transcription models by language name finds them (#50687)
+6d64db5424	take	kept symlink-aware scratchProjectRoot and withLateConfigDiscovery editorUpdates/discoveryDeltas
+4f7fcb929d	take	kept Onicode's graphemeFloor (UTF-16 offsets) instead of skipped graphemeCutIndex
+3166688799	take	fix(web): Set price lets you choose where to apply the price (#50692)
+e4a411e4aa	take	fix(web): clearing a cache price no longer asks for prices on environments using automatic pricing (#50685)
+ad292400a2	take	fix(shared): count Indic and Sinhala conjuncts as one grapheme in project monogram validation (#50730)
+ed985c5854	take	kept useProjectIconFallbacksByKey with hoisted hasSearchQuery
+260504fbb0	take	omitted removed mobile-nitro VoiceScreens.tsx; merged +2 mobile i18n keys
+85a9e0abfc	take	merged +3 mobile i18n keys cleanly
+55d1301ae4	skip	apps/mobile-nitro/Modules/T3UIKit/ios/HybridT3UIKit.swift only (matching classic apps/mobile)
+fe9a070fa9	take	adapted desktop scenario for macOS Meta+a/Meta+Shift+C and reversible WS ACK hook in try/finally
+d7ee6db4c8	take	fix(web): holding Cmd no longer shifts a hovered grouped thread row (#51198)
+40488796ca	skip	T3 Connect CloudLink/ConnectReachability/http removed on Onicode
+d817c7a49a	skip	apps/mobile-nitro/ only; classic RN thread-undo-notice.ts already clears/resets timer cleanly
+57a9002ae4	skip	removed T3 Connect client-runtime/src/relay/discovery.*
+2f087fd804	take	fix(client-runtime): keep backticks literal in single-quoted PowerShell call paths (#50759)
+6b3a486a5d	take	fix(server): long tracked folder names no longer end in half a flag or joined emoji (#50765)
+7b41bb702f	take	fix(client-runtime): picking a PR author in Filters clears two different typed authors (#50769)
+9f9880954d	take	kept useFormattingLocale alongside expandable/expanded
+298fdda00e	take	fix(shared): keep Indic and Thai vowel signs intact when grading unquoted palette matches (#50771)
+05ec92bfa6	take	fix(mobile): HTML file previews open links to other sites in the browser (#51238)
+58be4edcad	take	fix(shared): ignore footnote look-alikes inside TeX math delimiters in prose (#50751)
+ac6502700c	skip	T3 Connect/managed-relay ConfiguredSettingsNotificationsRouteScreen absent on Onicode; omit 11 unused mobile i18n keys
+875b1eff54	take	kept releaseHeldSteer with queuePosition and RunExecutionService.checkpointCaptureEffectId in runtimeLayer.test.ts
+9c911182ed	take	omitted removed mobile-nitro ScheduledTaskPickers.tsx
+da1cc212c2	take	rebranded oni-case-rename-restore- and refs/onicode/checkpoints/case-rename
+10b0950500	take	kept snapshotReady/ServerActivation with forked per-thread settle; reserved concurrent preferred worktreePath in HandoffImport; set threadImport capability on healthy box test
+12f62ee7b8	take	fix(client-runtime): workflow summaries no longer end at punctuation inside inline code (#50770)
+fe6344830b	take	fix(shared): single-file grep results stay under the searched file instead of a fake filename (#50755)
+fa7d6eef7c	take	fix(web): Space scrolls Word and slides previews (#50672)
+32cc2a8b3b	take	kept startedAt for usageIsStale and fixed capabilityUsage to call enabledForCaller(provider)
+44363d1c01	take	fix(server): cleanup finishes a deleted worktree once its reverted edits are gone (#50789)
+fd42bd080f	take	kept scheduledSessionProviderThreadIds alongside attempts in contextWindow
+504890ecf6	take	fix(server): workflow load errors point at the workflow file's line, not a helper whose name ends the same (#50742)
+647fed2fa7	take	kept Onicode RestartBackgroundNote/contextBoundary imports and delegatedWorkResult(settleSteer !== false)
+c2c02575a1	take	fix(server): deleting a thread keeps a worktree another thread uses inside it (#50790)
+5613d5b3a3	take	kept onicode@ in ServerUpdateAction.tsx and Relay-free clearBlock in outdatedHostUpdate.ts; updated test 1 assertion
+6bc709e7f0	take	kept Onicode locale formatDiffCount/formatCompactDiffCount, text-diff-*-foreground, and Unicode minus with aria-label/sr-only
+3738d509f7	take	fix(server): compacted reasoning previews keep flags, joined emoji, and combining marks whole (#50815)
+a8bcb12917	skip	adopt-vs-keep: kept Onicode centralized canPromoteQueuedRun/resolveQueuedRunSendNow in threadWorkflows.{ts,test.ts} across all 3 UIs; 4th file is removed mobile-nitro
+fc0553ac85	take	fix(shared): match and highlight joined words with decomposed accents in palette search (#50816)
+0af7bd77d2	take	fix(web): Space scrolls Diff panel and read-only source previews (#50803)

@@ -152,13 +152,14 @@ const WorkflowStopTool = Tool.make("oni_workflow_stop", {
 
 const BackgroundWaitTool = Tool.make("oni_background_wait", {
   description:
-    "Keep thread Working for a background shell/Monitor: pass `taskIds` once started (not subagents, delegates, dev servers). `waiting=false` clears.",
+    "Keep thread Working for background shells/Monitors (not subagents, dev servers). `waiting=false` clears.",
   parameters: Schema.Struct({
     taskIds: Schema.Array(TrimmedNonEmptyString).check(
       Schema.isMinLength(1),
       Schema.isMaxLength(20),
     ),
     waiting: Schema.optional(Schema.Boolean),
+    needsUserAction: Schema.optional(Schema.Boolean),
   }),
   success: Schema.Struct({
     matched: Schema.Array(Schema.String),

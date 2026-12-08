@@ -7,6 +7,7 @@ import {
 } from "@onicode/contracts";
 import { request } from "../rpc/client.ts";
 import { scoreQueryMatch } from "@onicode/shared/searchRanking";
+import { graphemeFloor } from "@onicode/shared/String";
 import { Atom } from "effect/reactivity";
 
 import { mFallback, msg } from "gt-i18n";
@@ -169,7 +170,15 @@ export function getFilesystemBrowseTabCompletion(
   if (first === undefined) return null;
   if (rest.length === 0) return { name: first.name, isComplete: true };
   const rawName = sharedNamePrefix(prefixEntries, lowerQuery, (entryName) => entryName);
-  if (rawName !== null) return { name: rawName, isComplete: false };
+  if (rawName !== null) {
+    const lowerNormalizedRawName = rawName.normalize("NFC").toLowerCase();
+    if (
+      rawName.toLowerCase().startsWith(lowerQuery) ||
+      (lowerNormalizedRawName.length > lowerNormalizedQuery.length &&
+        lowerNormalizedRawName.startsWith(lowerNormalizedQuery))
+    )
+      return { name: rawName, isComplete: false };
+  }
   // A shared accented prefix spelled decomposed (macOS) and composed has no raw match;
   // compare composed forms, which must still extend the composed query.
   const composedName = sharedNamePrefix(prefixEntries, lowerNormalizedQuery, (entryName) =>
@@ -180,29 +189,56 @@ export function getFilesystemBrowseTabCompletion(
     : null;
 }
 
+function spellEntry(name: string, spell: (name: string) => string) {
+  const spelled = spell(name);
+  const characters = Array.from(spelled);
+  const offsets = [0];
+  let offset = 0;
+  for (const ch of characters) {
+    offset += ch.length;
+    offsets.push(offset);
+  }
+  return { spelled, characters, offsets };
+}
+
 function sharedNamePrefix(
   entries: ReadonlyArray<FilesystemBrowseEntry>,
   lowerQuery: string,
   spell: (name: string) => string,
 ): string | null {
-  const [first, ...rest] = entries;
-  if (first === undefined) return null;
-  let prefix = Array.from(spell(first.name));
+  const [firstEntry, ...rest] = entries;
+  if (firstEntry === undefined) return null;
+  const first = spellEntry(firstEntry.name, spell);
+  const allSpelled = [first];
+  let length = first.characters.length;
   for (const entry of rest) {
-    const characters = Array.from(spell(entry.name));
-    let length = 0;
+    const item = spellEntry(entry.name, spell);
+    allSpelled.push(item);
+    let common = 0;
     while (
-      length < prefix.length &&
-      prefix[length]?.toLowerCase() === characters[length]?.toLowerCase()
+      common < length &&
+      first.characters[common]?.toLowerCase() === item.characters[common]?.toLowerCase()
     )
-      length += 1;
-    prefix = prefix.slice(0, length);
-    if (prefix.length === 0) return null;
+      common += 1;
+    length = common;
+    if (length === 0) return null;
   }
-  const name = prefix.join("");
+  let settled = false;
+  while (!settled && length > 0) {
+    settled = true;
+    for (const item of allSpelled) {
+      const cutOffset = graphemeFloor(item.spelled, item.offsets[length]!);
+      if (cutOffset < item.offsets[length]!) {
+        while (length > 0 && item.offsets[length]! > cutOffset) length -= 1;
+        if (length === 0) return null;
+        settled = false;
+      }
+    }
+  }
+  const name = first.spelled.slice(0, first.offsets[length]!);
   const lowerName = name.toLowerCase();
   return lowerName.length > lowerQuery.length &&
-    entries.every((entry) => spell(entry.name).toLowerCase().startsWith(lowerName))
+    allSpelled.every((item) => item.spelled.toLowerCase().startsWith(lowerName))
     ? name
     : null;
 }

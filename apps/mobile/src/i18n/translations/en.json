@@ -14688,5 +14688,12 @@
   "a7a253c5faa4cd0d": "Set up this provider on web or desktop, or select another model.",
   "92482884b20a2264": "Cancel thread settings",
   "6981a79a41fb2188": "Save",
-  "9cbfb8fc9be6b579": ["Watching pull requests ", ["references"]]
+  "9cbfb8fc9be6b579": ["Watching pull requests ", ["references"]],
+  "af6b4f3907152a1f": "Keep a machine's related threads together in the thread list, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. Create and edit groups on web or desktop.",
+  "2f50aa20dc2b1bf0": "Thread groups",
+  "45ec8af7ad5160ba": "Couldn’t load transcription models",
+  "7ee572efc5170f66": [["environment"], " didn’t return its model list."],
+  "4caa6ffee1092bb4": "read aloud",
+  "546215171deda60b": "text to speech",
+  "2146c98fa97a90de": "speech provider"
 }

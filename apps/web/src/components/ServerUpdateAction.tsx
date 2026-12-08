@@ -386,12 +386,14 @@ export function OutdatedServerUpdateAction({
   serverLabel,
   fromVersion,
   targetVersion,
+  switchedOn,
   label,
 }: {
   readonly environmentId: EnvironmentId;
   readonly serverLabel: string;
   readonly fromVersion: string | undefined;
   readonly targetVersion: string;
+  readonly switchedOn: boolean;
   readonly label?: string;
 }) {
   const gt = useGT();
@@ -417,7 +419,11 @@ export function OutdatedServerUpdateAction({
     toastManager.add({
       type: "success",
       title: m(msg`${{ serverLabel }} updated`),
-      description: m(msg`Reconnected on onicode@${{ version: result.value.targetVersion }}.`),
+      ...(switchedOn
+        ? {
+            description: m(msg`Reconnected on onicode@${{ version: result.value.targetVersion }}.`),
+          }
+        : {}),
     });
   };
   return (

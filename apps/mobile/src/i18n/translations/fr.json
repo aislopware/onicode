@@ -14910,5 +14910,12 @@
   "a7a253c5faa4cd0d": "Configurez ce fournisseur sur le web ou le bureau, ou sélectionnez un autre modèle.",
   "92482884b20a2264": "Annuler les paramètres du fil",
   "6981a79a41fb2188": "Enregistrer",
-  "9cbfb8fc9be6b579": ["Suivi des demandes de fusion ", ["references"]]
+  "9cbfb8fc9be6b579": ["Suivi des demandes de fusion ", ["references"]],
+  "af6b4f3907152a1f": "Garde ensemble dans la liste des fils les fils liés d'une machine, avec des fils d'autres projets et machines. Ses agents peuvent lire et modifier les groupes. Activez-le pour chaque machine. Créez et modifiez les groupes sur le Web ou sur ordinateur.",
+  "2f50aa20dc2b1bf0": "Groupes de fils",
+  "45ec8af7ad5160ba": "Impossible de charger les modèles de transcription",
+  "7ee572efc5170f66": [["environment"], " n’a pas renvoyé sa liste de modèles."],
+  "4caa6ffee1092bb4": "lecture à voix haute",
+  "546215171deda60b": "synthèse vocale",
+  "2146c98fa97a90de": "fournisseur vocal"
 }

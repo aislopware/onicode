@@ -38,7 +38,7 @@ import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import {
   withCheckoutSwitchReservation,
   withCheckoutSwitchReservationOrElse,
-  withWorkspaceLease,
+  withGitCheckoutLease,
   withWorkspaceLeaseOrElse,
 } from "../workspace/workspaceLease.ts";
 
@@ -230,7 +230,7 @@ export const make = Effect.gen(function* () {
 
   // Nested projects and path aliases must share the checkout's branch-mutation lease.
   const withCheckoutLease = <A, E, R>(rootPath: string, effect: Effect.Effect<A, E, R>) =>
-    withWorkspaceLease(fileSystem, path, rootPath, effect);
+    withGitCheckoutLease(fileSystem, path, rootPath, effect);
 
   const headRef = (cwd: string) =>
     git

@@ -4,11 +4,25 @@ import type { WorkflowDefinition } from "./workflow.ts";
 
 // Kept apart from workflow.ts so the runtime can name runs without loading `effect/workflow`.
 
+const textGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+// Cut between grapheme clusters so a flag, joined emoji, or combining mark is never split.
+export const cutGraphemes = (text: string, maxLength: number): string => {
+  if (maxLength <= 0) return "";
+  if (text.length <= maxLength) return text;
+  let end = 0;
+  for (const { index, segment } of textGraphemes.segment(text)) {
+    if (index + segment.length > maxLength) break;
+    end = index + segment.length;
+  }
+  if (end === 0) {
+    end = splitsSurrogatePair(text, maxLength) ? maxLength - 1 : maxLength;
+  }
+  return text.slice(0, end);
+};
+
 const DETAIL_KEPT = 2_000;
-export const detailCut = (text: string) =>
-  text.length <= DETAIL_KEPT
-    ? text
-    : text.slice(0, splitsSurrogatePair(text, DETAIL_KEPT) ? DETAIL_KEPT - 1 : DETAIL_KEPT);
+export const detailCut = (text: string) => cutGraphemes(text, DETAIL_KEPT);
 
 /** An error as one line for a person, with what caused it when the error only wraps something. */
 export const text = (error: unknown): string => {

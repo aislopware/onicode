@@ -112,6 +112,7 @@ const HINTS: Readonly<Record<string, string>> = {
   oni_thread_configure: "-D-",
   oni_thread_transfer: "-D-",
   oni_thread_organize: "-D-",
+  oni_thread_group: "-D-",
   oni_pending_request: "-D-",
   oni_queue: "-D-",
   oni_skills_list: "R-I",

@@ -174,6 +174,8 @@ export interface McpInvocationScope {
   readonly publicRequest?: boolean;
   /** The broadest runtime mode an administrator lets a thread run in here. Unset is full access. */
   readonly runtimeModeCeiling?: RuntimeMode | undefined;
+  /** True while Labs → Thread groups is on here; `/mcp` reads it per request. Unset is off. */
+  readonly threadGroups?: boolean;
   /**
    * The origin this `/mcp` request reached, e.g. a peer over Tailscale. Remote clients cannot
    * see the URL they were configured with, so links they must fetch carry it. Unset in-process.
@@ -280,6 +282,12 @@ export const hiddenWhileLinksOff = (): boolean => {
   return scope?.linkedEnvironments !== false;
 };
 
+/** `McpSchema.EnabledWhen` for thread group tools. Discovery only: the handler refuses the call too. */
+export const hiddenWhileThreadGroupsOff = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope?.threadGroups === true;
+};
 /** `McpSchema.EnabledWhen` for workflow event types: outside clients only, while Workflows is on. */
 export const hiddenUnlessWorkflowEvents = (): boolean => {
   const fiber = Fiber.getCurrent();

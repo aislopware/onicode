@@ -418,6 +418,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   onFocusEffort?: () => void;
   /** Closes the list. */
   listFooter?: ReactNode;
+  onAddProvider?: () => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -921,6 +922,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       entries={tabEntries}
       badgedInstanceIds={badgedInstanceIds}
       isLockedOut={(entry) => !matchesLockedProvider(entry)}
+      {...(props.onAddProvider ? { onAddProvider: props.onAddProvider } : {})}
     />
   ) : null;
   const modelListExtraData = {

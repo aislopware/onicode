@@ -95,6 +95,44 @@ describe("projectThreadAwarenessV2", () => {
     ).toBeNull();
   });
 
+  it("lets a side chat or completed subagent wait on the user reach its parent", () => {
+    expect(
+      childThreadRequest({
+        creationSource: "web",
+        ...v2Thread({
+          status: "completed",
+          activityRunStatus: null,
+          lineage: {
+            rootThreadId: "parent" as ThreadId,
+            parentThreadId: "parent" as ThreadId,
+            relationshipToParent: "fork",
+            sideChat: true,
+          },
+          pendingBackgroundTasks: [
+            { taskId: "login", kind: "command", awaited: true, needsUserAction: true },
+          ],
+        }),
+      }),
+    ).toBe("user_input");
+    expect(
+      childThreadRequest({
+        creationSource: "server",
+        ...v2Thread({
+          status: "completed",
+          activityRunStatus: null,
+          lineage: {
+            rootThreadId: "parent" as ThreadId,
+            parentThreadId: "parent" as ThreadId,
+            relationshipToParent: "subagent",
+          },
+          pendingBackgroundTasks: [
+            { taskId: "login", kind: "command", awaited: true, needsUserAction: true },
+          ],
+        }),
+      }),
+    ).toBe("user_input");
+  });
+
   it("still reports outcomes for threads stored with a null delegatedFrom", () => {
     expect(
       projectThreadAwarenessV2({
@@ -178,6 +216,11 @@ describe("projectThreadAwarenessV2", () => {
       "a command the agent waits on",
       "running",
       [{ taskId: "tests", kind: "command", awaited: true }],
+    ],
+    [
+      "a sign-in only the user can approve",
+      "waiting_for_input",
+      [{ taskId: "login", kind: "command", awaited: true, needsUserAction: true }],
     ],
     [
       "a dev server and a subagent",

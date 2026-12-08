@@ -350,6 +350,7 @@ export function SavedBackendListRow({
           })`${{ label: environment.label }} server`}
           fromVersion={serverVersion ?? undefined}
           targetVersion={APP_VERSION}
+          switchedOn={environment.entry.enabled}
           label={serverUpdateState.status === "failed" ? gt`Retry update` : gt`Update`}
         />
       ) : null}

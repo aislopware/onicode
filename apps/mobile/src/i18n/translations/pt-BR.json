@@ -14884,5 +14884,12 @@
   "a7a253c5faa4cd0d": "Configure este provedor pela web ou pelo desktop, ou selecione outro modelo.",
   "92482884b20a2264": "Cancelar configurações da thread",
   "6981a79a41fb2188": "Salvar",
-  "9cbfb8fc9be6b579": ["Monitorando os pull requests ", ["references"]]
+  "9cbfb8fc9be6b579": ["Monitorando os pull requests ", ["references"]],
+  "af6b4f3907152a1f": "Mantém threads relacionadas de uma máquina juntas na lista de threads, com threads de outros projetos e máquinas. Os agentes dela podem ler e alterar grupos. Ative em cada máquina. Crie e edite grupos na web ou no desktop.",
+  "2f50aa20dc2b1bf0": "Grupos de threads",
+  "45ec8af7ad5160ba": "Não foi possível carregar os modelos de transcrição",
+  "7ee572efc5170f66": [["environment"], " não retornou a lista de modelos."],
+  "4caa6ffee1092bb4": "ler em voz alta",
+  "546215171deda60b": "texto para fala",
+  "2146c98fa97a90de": "provedor de voz"
 }

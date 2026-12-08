@@ -78,15 +78,12 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
     const webSocketConstructor = yield* Socket.WebSocketConstructor;
     const httpClient = yield* HttpClient.HttpClient;
     const { entry, prepared, descriptor } = yield* reachOutdatedHost(environmentId);
-    const switchBackOn = Effect.gen(function* () {
-      yield* registry.setCompatibility(environmentId, null);
-      yield* registry.setEnabled(environmentId, true);
-    });
+    const clearBlock = registry.setCompatibility(environmentId, null);
 
     // A host updated by hand is already compatible, and a bare socket would be
     // rejected with 426, so there is nothing to update.
     if (isCompatibleDescriptor(descriptor)) {
-      yield* switchBackOn;
+      yield* clearBlock;
       return { targetVersion: descriptor.serverVersion };
     }
 
@@ -227,7 +224,7 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
       });
     }
 
-    yield* switchBackOn;
+    yield* clearBlock;
     return { ...result, targetVersion: resumed.value.serverVersion };
   },
 );

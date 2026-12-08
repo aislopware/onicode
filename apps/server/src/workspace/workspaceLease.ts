@@ -5,28 +5,41 @@ import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
 import * as Semaphore from "effect/Semaphore";
 
-const leases = new Map<string, { semaphore: Semaphore.Semaphore; users: number }>();
+const EXCLUSIVE = Number.MAX_SAFE_INTEGER;
 
-const useLease = <A, E, R>(
-  key: string,
-  use: (semaphore: Semaphore.Semaphore) => Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, R> =>
-  Effect.suspend(() => {
-    const lease = leases.get(key) ?? { semaphore: Semaphore.makeUnsafe(1), users: 0 };
-    leases.set(key, lease);
-    lease.users++;
-    return use(lease.semaphore).pipe(
-      Effect.ensuring(
-        Effect.sync(() => {
-          lease.users--;
-          if (lease.users === 0) leases.delete(key);
-        }),
-      ),
-    );
-  });
+const makeKeyedLease = () => {
+  const leases = new Map<string, { semaphore: Semaphore.Semaphore; users: number }>();
+  return <A, E, R>(
+    key: string,
+    use: (semaphore: Semaphore.Semaphore) => Effect.Effect<A, E, R>,
+  ): Effect.Effect<A, E, R> =>
+    Effect.suspend(() => {
+      const lease = leases.get(key) ?? { semaphore: Semaphore.makeUnsafe(EXCLUSIVE), users: 0 };
+      leases.set(key, lease);
+      lease.users++;
+      return use(lease.semaphore).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            lease.users--;
+            if (lease.users === 0) leases.delete(key);
+          }),
+        ),
+      );
+    });
+};
+
+const workspaceLease = makeKeyedLease();
+const checkoutLease = makeKeyedLease();
+const terminalLease = makeKeyedLease();
 
 const holdLease = <A, E, R>(key: string, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
-  useLease(key, (semaphore) => semaphore.withPermit(effect));
+  workspaceLease(key, (semaphore) => semaphore.withPermits(EXCLUSIVE)(effect));
+
+/** Waits out exclusive holders of the folder; shared holders never wait on each other. */
+const holdSharedWorkspaceLease = <A, E, R>(
+  key: string,
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> => workspaceLease(key, (semaphore) => semaphore.withPermits(1)(effect));
 
 /** Keyed by the real path, so callers that name one checkout through a symlink share its lease. */
 export const withWorkspaceLease = <A, E, R>(
@@ -39,6 +52,38 @@ export const withWorkspaceLease = <A, E, R>(
     Effect.flatMap((key) => holdLease(key, effect)),
   );
 
+// Git mutations exclude each other, but hold the folder shared so a long commit
+// or push does not keep terminals from opening there.
+export const withGitCheckoutLease = <A, E, R>(
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+  cwd: string,
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> =>
+  canonicalize(fileSystem, path, path.resolve(cwd)).pipe(
+    Effect.flatMap((key) =>
+      checkoutLease(key, (semaphore) =>
+        semaphore.withPermits(EXCLUSIVE)(holdSharedWorkspaceLease(key, effect)),
+      ),
+    ),
+  );
+
+// Terminal startup can recreate a removed worktree, so opens on one path exclude
+// each other; they hold the folder shared so they do not wait for Git work.
+export const withTerminalLease = <A, E, R>(
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+  cwd: string,
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> =>
+  canonicalize(fileSystem, path, path.resolve(cwd)).pipe(
+    Effect.flatMap((key) =>
+      terminalLease(key, (semaphore) =>
+        semaphore.withPermits(EXCLUSIVE)(holdSharedWorkspaceLease(key, effect)),
+      ),
+    ),
+  );
+
 /** As withWorkspaceLease, but runs `onBusy` instead of waiting while another holder has it. */
 export const withWorkspaceLeaseOrElse = <A, E, R, A2, E2, R2>(
   fileSystem: FileSystem.FileSystem,
@@ -49,7 +94,7 @@ export const withWorkspaceLeaseOrElse = <A, E, R, A2, E2, R2>(
 ): Effect.Effect<A | A2, E | E2, R | R2> =>
   canonicalize(fileSystem, path, path.resolve(cwd)).pipe(
     Effect.flatMap((key) =>
-      useLease(key, (semaphore) => semaphore.withPermitsIfAvailable(1)(effect)),
+      workspaceLease(key, (semaphore) => semaphore.withPermitsIfAvailable(EXCLUSIVE)(effect)),
     ),
     Effect.flatMap((leased): Effect.Effect<A | A2, E2, R2> =>
       Option.isSome(leased) ? Effect.succeed(leased.value) : onBusy(),

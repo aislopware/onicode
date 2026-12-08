@@ -18,6 +18,8 @@ import {
   GitBranchIcon,
   HashIcon,
   type IconComponent,
+  ListTreeIcon,
+  UngroupIcon,
   MailOpenIcon,
   MessageSquareIcon,
   MessageSquarePlusIcon,
@@ -43,6 +45,8 @@ import {
 import type { ThreadActionMenuId } from "./threadActionMenu.logic";
 
 const ICONS: Record<string, IconComponent> = {
+  "list-tree": ListTreeIcon,
+  ungroup: UngroupIcon,
   archive: ArchiveIcon,
   "circle-check": CircleCheckIcon,
   clock: ClockIcon,

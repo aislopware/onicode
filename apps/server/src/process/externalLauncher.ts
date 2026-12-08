@@ -13,6 +13,7 @@ import {
   type FileManagerRevealKind,
   type LaunchEditorInput,
 } from "@onicode/contracts";
+import { stripAppImageRuntimeEnv } from "@onicode/shared/appImageRuntimeEnv";
 import { resolveEditorCommand } from "@onicode/shared/editor";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { windowsEnvironmentVariable } from "@onicode/shared/windowsEnvironmentConfig";
@@ -878,7 +879,7 @@ const launchProcess = Effect.fn("externalLauncher.launchProcess")(function* (
   const { ELECTRON_RUN_AS_NODE: _runAsNode, ...env } = yield* HostProcess.Environment;
   const command = ChildProcess.make(launch.command, launch.args, {
     ...launch.options,
-    env: { ...env, ...launch.options.env },
+    env: { ...stripAppImageRuntimeEnv(env), ...launch.options.env },
     extendEnv: false,
   });
 

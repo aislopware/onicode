@@ -44,7 +44,11 @@ import {
 } from "@onicode/contracts";
 import { splitsSurrogatePair } from "@onicode/shared/assistantCitations";
 import { createLegacyTextEncodingDetector } from "@onicode/shared/filePreview";
-import { dedupeRemoteBranchesWithLocalMatches, foldRefSearchText } from "@onicode/shared/git";
+import {
+  dedupeRemoteBranchesWithLocalMatches,
+  foldRefSearchText,
+  refSearchMatches,
+} from "@onicode/shared/git";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { compactTraceAttributes } from "@onicode/shared/observability";
 import { decodeJsonResult } from "@onicode/shared/schemaJson";
@@ -438,14 +442,13 @@ function filterBranchesForListQuery(
   }
 
   const normalizedQuery = foldRefSearchText(query);
-  const matches = refs.filter((refName) =>
-    foldRefSearchText(refName.name).includes(normalizedQuery),
-  );
+  const normalizedNfdQuery = foldRefSearchText(query.normalize("NFD"));
+  const matches = refs.filter((refName) => refSearchMatches(refName.name, query));
+  const isExact = (refName: VcsRef) =>
+    foldRefSearchText(refName.name) === normalizedQuery ||
+    foldRefSearchText(refName.name.normalize("NFD")) === normalizedNfdQuery;
   // The exact name leads, so a picker deciding whether to offer a create sees it on the first page.
-  return [
-    ...matches.filter((refName) => foldRefSearchText(refName.name) === normalizedQuery),
-    ...matches.filter((refName) => foldRefSearchText(refName.name) !== normalizedQuery),
-  ];
+  return [...matches.filter(isExact), ...matches.filter((refName) => !isExact(refName))];
 }
 
 function paginateBranches(input: {

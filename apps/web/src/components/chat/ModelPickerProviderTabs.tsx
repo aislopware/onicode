@@ -1,7 +1,7 @@
 import { Tabs } from "@base-ui/react/tabs";
 import type { ProviderInstanceId } from "@onicode/contracts";
 import { useGT } from "gt-react";
-import { LayoutGridIcon } from "~/icons";
+import { LayoutGridIcon, PlusIcon } from "~/icons";
 import type { ReactNode } from "react";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -16,6 +16,8 @@ export function ModelPickerProviderTabs(props: {
   entries: ReadonlyArray<ProviderInstanceEntry>;
   badgedInstanceIds: ReadonlySet<ProviderInstanceId>;
   isLockedOut: (entry: ProviderInstanceEntry) => boolean;
+  /** Pins an Add provider action under the scrolling provider list. */
+  onAddProvider?: () => void;
 }) {
   const gt = useGT();
   const tab = (value: ModelPickerTab, label: string, icon: ReactNode, disabled = false) => (
@@ -80,6 +82,25 @@ export function ModelPickerProviderTabs(props: {
           className="pointer-events-none absolute top-0 left-0 -z-1 h-(--active-tab-height) w-(--active-tab-width) translate-x-(--active-tab-left) translate-y-(--active-tab-top) rounded-(--control-radius) bg-card shadow-raised transition-[translate,height] duration-200 ease-out-quint motion-reduce:transition-none in-[[role=tablist]:has(:focus-visible)]:transition-none dark:bg-white/8"
         />
       </Tabs.List>
+      {props.onAddProvider ? (
+        <div className="shrink-0 p-1.5 pt-0">
+          <SharedTooltipTrigger
+            side="left"
+            sideOffset={10}
+            label={gt`Add provider`}
+            render={
+              <button
+                type="button"
+                aria-label={gt`Add provider`}
+                onClick={props.onAddProvider}
+                className="flex h-8 w-full shrink-0 cursor-pointer items-center justify-center rounded-(--control-radius) text-muted-foreground outline-none transition-colors duration-100 hover:bg-foreground/10 hover:text-foreground focus-visible:outline-ring-inset focus-visible:text-foreground"
+              />
+            }
+          >
+            <PlusIcon className="size-3.5 shrink-0" aria-hidden />
+          </SharedTooltipTrigger>
+        </div>
+      ) : null}
     </Tabs.Root>
   );
 }
