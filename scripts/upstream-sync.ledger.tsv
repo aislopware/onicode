@@ -7357,3 +7357,4 @@ e7e0c3ae67	take	fix(web): file chips inside italic text no longer clip the last 
 2e15cf77ad	take	Adapted measureLoads to Onicode appUrl(path) and kept Electron load-the-app wait instead of web pairingUrl
 c51bab12b8	take	Preserved Onicode [overflow-anchor:none] alongside aria-keyshortcuts in VirtualTablePreview.tsx
 1d13b3301a	take	Preserved Onicode FILE_LINK_LABEL_CHAR balanced-bracket label pattern while adopting trailing sentence punctuation lookahead
+635c19b29f	skip	mobile-nitro only; RN apps/mobile/src/features/usage/usageAxisLabels.ts already passes locale
