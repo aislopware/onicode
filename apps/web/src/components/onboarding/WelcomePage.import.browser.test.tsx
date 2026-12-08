@@ -414,7 +414,7 @@ it("leaves projects already in Onicode out of the default import, unless the box
   ]);
   {
     await using _screen = await mountWelcome();
-    await vi.waitFor(() => expect(pageText()).toContain("Import 1 project and their threads"));
+    await vi.waitFor(() => expect(pageText()).toContain("Import 1 project and its threads"));
   }
 
   // With every project already in Onicode, checking the box still picks them.

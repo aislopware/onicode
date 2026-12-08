@@ -1045,6 +1045,55 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
   );
 });
 
+const SELECTION_CHECKBOX_STYLE = {
+  width: 22,
+  height: 22,
+  borderRadius: 11,
+  borderWidth: 1.75,
+} as const;
+
+function ThreadSelectionCheckbox(props: {
+  readonly checked: boolean;
+  readonly height?: number | undefined;
+}) {
+  return (
+    <View
+      pointerEvents="none"
+      importantForAccessibility="no-hide-descendants"
+      className="justify-center"
+      style={props.height !== undefined ? { height: props.height } : undefined}
+    >
+      <View
+        className={cn(
+          "items-center justify-center",
+          props.checked ? "border-primary bg-primary" : "border-secondary-border bg-transparent",
+        )}
+        style={SELECTION_CHECKBOX_STYLE}
+      >
+        {props.checked ? (
+          <SymbolView
+            name="checkmark"
+            size={12}
+            tintColorClassName="accent-primary-foreground"
+            type="monochrome"
+            weight="bold"
+          />
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
+function withRowHoverBackground<T extends object>(
+  style: T | undefined,
+  active: boolean,
+  backgroundColor: string,
+): (T & { readonly backgroundColor: string }) | T | undefined {
+  return active
+    ? ({ ...style, backgroundColor } as T & { readonly backgroundColor: string })
+    : style;
+}
+
 export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly thread: EnvironmentThreadShell;
   readonly variant: ThreadListV2Variant;
@@ -1938,35 +1987,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   );
 
   const selectionCheckbox = selectionMode ? (
-    <View
-      pointerEvents="none"
-      importantForAccessibility="no-hide-descendants"
-      className="justify-center"
-      style={variant === "card" ? { height: metrics.titleLineHeight } : undefined}
-    >
-      <View
-        className={cn(
-          "items-center justify-center",
-          multiSelected ? "border-primary bg-primary" : "border-secondary-border bg-transparent",
-        )}
-        style={{
-          width: 22,
-          height: 22,
-          borderRadius: 11,
-          borderWidth: 1.75,
-        }}
-      >
-        {multiSelected ? (
-          <SymbolView
-            name="checkmark"
-            size={12}
-            tintColorClassName="accent-primary-foreground"
-            type="monochrome"
-            weight="bold"
-          />
-        ) : null}
-      </View>
-    </View>
+    <ThreadSelectionCheckbox
+      checked={multiSelected}
+      height={variant === "card" ? metrics.titleLineHeight : undefined}
+    />
   ) : null;
 
   const selectableCardContent = selectionMode ? (
@@ -2004,14 +2028,17 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
 
   const selectionHint = multiSelected ? gt`Deselects this thread.` : gt`Selects this thread.`;
   const rowBackgroundClassName = rowAppearance.className;
-  const cardStyle =
-    multiSelected && !selected
-      ? { ...rowAppearance.cardStyle, backgroundColor: theme["--color-thread-hover"] }
-      : rowAppearance.cardStyle;
-  const slimStyle =
-    multiSelected && !selected
-      ? { ...rowAppearance.style, backgroundColor: theme["--color-thread-hover"] }
-      : rowAppearance.style;
+  const multiSelectedHover = multiSelected && !selected;
+  const cardStyle = withRowHoverBackground(
+    rowAppearance.cardStyle,
+    multiSelectedHover,
+    theme["--color-thread-hover"],
+  );
+  const slimStyle = withRowHoverBackground(
+    rowAppearance.style,
+    multiSelectedHover,
+    theme["--color-thread-hover"],
+  );
 
   const rowContent = (close: () => void) =>
     variant === "card" ? (

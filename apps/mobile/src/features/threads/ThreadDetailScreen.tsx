@@ -618,8 +618,7 @@ function ThreadDetailBody(
     workspaceThreadReturnPosition(props.environmentId, props.selectedThread.id),
   );
   const leaveReadingPosition = useEffectEvent(() => {
-    const { environmentId, selectedThread } = props;
-    if (!workspaceThreadKeepsPosition(environmentId, selectedThread.id)) return;
+    if (!workspaceThreadKeepsPosition(props.environmentId, props.selectedThread.id)) return;
     const list = listRef.current;
     const state = list?.getState();
     const first =
@@ -627,8 +626,8 @@ function ThreadDetailBody(
         ? undefined
         : list.anchorVisibleContent({ hold: false });
     leaveWorkspaceThreadPosition(
-      environmentId,
-      selectedThread.id,
+      props.environmentId,
+      props.selectedThread.id,
       first && state
         ? { rowId: first.key, offsetWithinRow: first.offset, scrollOffset: state.scroll }
         : undefined,
