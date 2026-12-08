@@ -336,7 +336,6 @@ export function V5StackHeader(props: {
     <HeaderItemsWidthContext value={itemsWidth}>
       <Stack.HeaderConfig
         hidden={options.headerShown === false}
-        transparent={options.headerTransparent}
         title={title}
         subtitle={options.unstable_headerSubtitle ?? options.headerSubtitle}
         backButtonHidden={options.headerBackVisible === false}

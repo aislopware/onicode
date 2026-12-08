@@ -63,7 +63,7 @@ import { subscribeComposerDraftModelReconciliation } from "./state/use-composer-
 import { environmentThreadShells, threadEnvironment } from "./state/threads";
 import { environmentShell, shellCachesReadAtom } from "./state/shell";
 import { OverlayPortalHost } from "./components/ui/OverlayPortal";
-import { shouldHandleAppLink, restoreDraftLinkState } from "./lib/appLinking";
+import { fileLinkPath, restoreDraftLinkState, shouldHandleAppLink } from "./lib/appLinking";
 import { takeScheduledTaskNewLink } from "./features/settings/scheduled-task-editor-state";
 import {
   pairingFormLinkAction,
@@ -142,7 +142,7 @@ function getAppStateFromPath(path: string, options: Parameters<typeof getStateFr
   // No navigation: React Navigation ignores a link that parses to no state.
   if (takeDevConnectionRemoveLink(path)) return undefined;
   return pipe(
-    getStateFromPath(pairingFormLinkPath(path), options),
+    getStateFromPath(fileLinkPath(pairingFormLinkPath(path)), options),
     (state) => restoreDraftLinkState(state, path),
     (state) => restoreSettingsLinkState(state, settingsLinkPage()),
     takeThreadPromptLink,
