@@ -584,7 +584,13 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
       path.join(path.dirname(executablePath), "node_modules", "@openai", "codex", "package.json"),
     );
   });
-  const localProbeCache = makeLocalBinaryProbeCache({ probePath: localProbePath, fs, path });
+  // A failed or timed-out check can be temporary, so it is retried instead of cached until restart.
+  const localProbeCache = makeLocalBinaryProbeCache({
+    probePath: localProbePath,
+    fs,
+    path,
+    shouldRetry: (version) => version === null,
+  });
   const resolveLocal = Effect.fn("CodexInstallation.resolveLocal")(
     function* () {
       const executablePath = yield* resolveCommandPath("codex", { env: environment }).pipe(

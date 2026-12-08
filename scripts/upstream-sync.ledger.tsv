@@ -7210,3 +7210,4 @@ a279138b98	take	Kept Onicode AntigravityProvider throttle check, Onicode provide
 63e3dfc951	take	Extracted backgroundActivity.{ts,test.ts} to packages/client-runtime/src/rpc, replaced mobile wrapper and removed background-activity-scopes.ts/test, kept findDirectories, userPresentAtom, and Onicode layerWsRpc/AuthDescriptor in ws.test.ts
 9fbc9883a8	take	Kept Onicode settingsAtPress and resendAfterSocketLoss alongside trimMessageText
 a439804003	take	Omitted 6 mobile-nitro files, kept graphemeCeil/Floor, locale formatDiffCount, executeGitWithStableDiagnostics, DiffPanel useTurnItemDetail messages, scenario try/finally cleanup, and gated completionDelta short-circuit on completionDelta===true
+48db2550fc	take	Kept Onicode 4-layout test table alongside upstream probe-retry test
