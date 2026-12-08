@@ -225,6 +225,68 @@ const linkText = (_link: string, _open: string, label: string) =>
 
 // Result rows show one line, so the match must sit near the start to be seen.
 const SNIPPET_LEAD = 24;
+const SNIPPET_MARKS = /`+|\*\*|\n[^\S\n]*\n/g;
+
+/**
+ * `text` from `start` to `end` without the bold and code marks a thread hides. Stars that are
+ * not a bold pair stay: inside a code span, with a space on the wrong side, or unpaired.
+ * Marks pair over the whole paragraphs around the range, because the excerpt can hold only
+ * one end of a span.
+ */
+function sliceWithoutMarks(text: string, start: number, end: number): string {
+  // A missed blank line only widens the context; the scan below finds every paragraph break.
+  const from = Math.max(0, text.lastIndexOf("\n\n", start), text.lastIndexOf("\n\r\n", start));
+  const breaks = [text.indexOf("\n\n", end - 1), text.indexOf("\n\r\n", end - 1)];
+  const to = Math.max(end, Math.min(text.length, ...breaks.filter((index) => index !== -1)));
+  const context = text.slice(from, to);
+  const marks = Array.from(context.matchAll(SNIPPET_MARKS), (found) => ({
+    at: found.index,
+    mark: found[0],
+  }));
+  const codeClosers = new Map<number, number>();
+  const laterRuns = new Map<string, number>();
+  for (let index = marks.length - 1; index >= 0; index--) {
+    const mark = marks[index]!.mark;
+    if (mark.startsWith("\n")) {
+      laterRuns.clear();
+    } else if (mark.startsWith("`")) {
+      const closer = laterRuns.get(mark);
+      if (closer !== undefined) codeClosers.set(index, closer);
+      laterRuns.set(mark, index);
+    }
+  }
+  const hidden = new Set<number>();
+  let opener: number | undefined;
+  for (let index = 0; index < marks.length; index++) {
+    const { at, mark } = marks[index]!;
+    if (mark.startsWith("\n")) {
+      opener = undefined;
+    } else if (mark.startsWith("`")) {
+      hidden.add(index);
+      const closer = codeClosers.get(index);
+      if (closer !== undefined) {
+        hidden.add(closer);
+        index = closer;
+      }
+    } else if (opener !== undefined && /\S/.test(context[at - 1] ?? " ")) {
+      hidden.add(opener).add(index);
+      opener = undefined;
+    } else if (/\S/.test(context[at + 2] ?? " ")) {
+      opener = index;
+    }
+  }
+  const last = end - from;
+  let cursor = start - from;
+  let shown = "";
+  for (const index of Array.from(hidden).sort((a, b) => a - b)) {
+    const { at, mark } = marks[index]!;
+    if (at >= last) break;
+    if (at + mark.length <= cursor) continue;
+    shown += context.slice(cursor, Math.max(cursor, at));
+    cursor = at + mark.length;
+  }
+  return shown + context.slice(cursor, last);
+}
 
 /**
  * Up to 240 characters starting a few words before the match at `matchStart`,
@@ -245,12 +307,7 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
   }
   // Collapsing whitespace shortens the text, so read more of it.
   const rawEnd = graphemeCeil(text, start + SNIPPET_LENGTH * 2);
-  // Emphasis and code marks do not show in a thread either.
-  const shown = text
-    .slice(start, rawEnd)
-    .replace(/\*\*|`+/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
+  const shown = sliceWithoutMarks(text, start, rawEnd).replace(/\s+/g, " ").trim();
   const end = graphemeFloor(shown, SNIPPET_LENGTH - 2);
   const cut = end < shown.length || rawEnd < text.length;
   return `${start > 0 ? "…" : ""}${shown.slice(0, end)}${cut ? "…" : ""}`;
