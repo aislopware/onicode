@@ -10,7 +10,7 @@ import { useState, type DragEvent, type ReactNode } from "react";
 import { queueDesktopAppActivation } from "../../desktopAppActivation";
 import { useOpenLocalWorkspace } from "../../hooks/useOpenLocalWorkspace";
 import { randomUUID } from "../../lib/utils";
-import { resolveDroppedFolderPath } from "../chat/folderDrop";
+import { resolveLocalFilePath } from "../chat/folderDrop";
 import { splitTransferredFiles } from "../chat/workspaceFileDrop";
 import { setFileDragActive } from "../Sidebar.logic";
 import { toastManager } from "../ui/toast";
@@ -62,7 +62,7 @@ export function SidebarFolderDrop(props: { children: ReactNode }) {
     // The whole drop takes one turn among opens, so its last folder is the one left open.
     await queueDesktopAppActivation(async () => {
       for (const folder of folders) {
-        const workspaceRoot = resolveDroppedFolderPath(folder, bridge.getPathForFile);
+        const workspaceRoot = resolveLocalFilePath(folder, bridge.getPathForFile);
         const response =
           workspaceRoot === null
             ? undefined
