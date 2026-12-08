@@ -7742,3 +7742,4 @@ e7a30e193d	skip	kept Onicode's bf621299b47: identical fs.realPath(target) launch
 6897bc32f6	take	take-adapted: remap cloud/pinnedRuntime.ts to service/pinnedRuntime.ts preserving service.pinned_runtime.* spans; rebrand launcher tests
 cf13534fdb	take	take-adapted: combine upstream lazy EPUB package loading with Onicode's OCF-raw-first and invalid-percent normalization in documentTextWorker.ts
 2250b38be8	take	take-adapted: raise Antigravity inbox/child caps with O_NOFOLLOW streaming while preserving Onicode JSON.parse unknown-shape skipping, reportedChildId idle check, and childAtWorkSinceReport
+3f337f7141	take	take-adapted: kept Onicode's stricter service/serviceLauncherClient.ts directory-only realPath check (already handles symlinked Onicode home from e90d520d3b5) and added symlinked-home test case to service/serviceLauncherClient.test.ts
