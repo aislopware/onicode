@@ -7526,3 +7526,4 @@ e585bf03fb	take	fix(desktop): refreshing a frozen preview from the keyboard relo
 439e1bf987	take	fix(client-runtime): a backtick in a triple-backtick line no longer hides PR media below it (#50623)
 653b7aaf0e	take	fix(web): align RTL prompt suggestions in the composer (#50598)
 54d2d6da16	skip	infra/relay/ and Relay-only SECURITY.md hunk (removed in Onicode)
+59cc490082	take	fix(server): merged worktree cleanup runs approved teardown for nested layouts (#50792)
