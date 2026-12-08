@@ -7624,3 +7624,4 @@ aa164b7092	take	fix(mobile): searching transcription models by language name fin
 4f7fcb929d	take	kept Onicode's graphemeFloor (UTF-16 offsets) instead of skipped graphemeCutIndex
 3166688799	take	fix(web): Set price lets you choose where to apply the price (#50692)
 e4a411e4aa	take	fix(web): clearing a cache price no longer asks for prices on environments using automatic pricing (#50685)
+ad292400a2	take	fix(shared): count Indic and Sinhala conjuncts as one grapheme in project monogram validation (#50730)
