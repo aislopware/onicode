@@ -76,7 +76,7 @@ import {
   apiCorsExposedHeaders,
   MCP_HTTP_PATH,
 } from "./httpCors.ts";
-import { matchesConditionalHeaders, matchesIfNoneMatch, weakFileEtag } from "./httpConditional.ts";
+import { matchesIfNoneMatch, weakFileEtag } from "./httpConditional.ts";
 import { requestUrl } from "./requestUrl.ts";
 
 const OTLP_TRACES_PROXY_PATH = "/api/observability/v1/traces";

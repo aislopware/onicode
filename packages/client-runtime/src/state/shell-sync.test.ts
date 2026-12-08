@@ -662,9 +662,7 @@ describe("environment shell cold start", () => {
           }),
         ),
     } as unknown as WsRpcProtocolClient;
-    const activeSession = yield* SubscriptionRef.make(
-      Option.some(session(client, options.config)),
-    );
+    const activeSession = yield* SubscriptionRef.make(Option.some(session(client, options.config)));
     const prepared = yield* SubscriptionRef.make(Option.some(PREPARED));
     const connectionState = yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE);
     const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({

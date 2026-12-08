@@ -2665,7 +2665,6 @@ it("caps live thought previews while preserving reasoning detail", () => {
   expect(activity.getCopyText()).toContain(text);
 });
 
-
 it("marks compacted reasoning as expandable detail-fetch and preserves checkpoint changed-file counts", () => {
   const at = "2026-06-20T00:00:02.000Z";
   const reasoning: OrchestrationV2TurnItem = {

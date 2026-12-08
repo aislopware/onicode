@@ -28,7 +28,6 @@ import {
   MAX_AUTO_CONTINUE_HISTORY_PAGES,
   mergeOlderHistoryIntoProjection,
   mergeOlderMessagesIntoProjection,
-  mergeOlderSubagentsIntoProjection,
   mergeRestoredHistoryMessagesIntoProjection,
   nextEarlierHistoryContinuationBudget,
   type ThreadHistoryMeta,

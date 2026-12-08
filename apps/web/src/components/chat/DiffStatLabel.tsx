@@ -1,25 +1,25 @@
 import { useGT } from "gt-react";
 import { memo } from "react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { getFormattingLocale } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 
-const defaultDecimalFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
-
-export function formatCompactDiffCount(
-  value: number,
-  decimal: Intl.NumberFormat = defaultDecimalFormat,
-): string {
+export function formatCompactDiffCount(value: number, decimal?: Intl.NumberFormat): string {
   if (value < 1000) return String(value);
+  const format = (n: number) =>
+    (decimal ?? new Intl.NumberFormat(getFormattingLocale(), { maximumFractionDigits: 1 })).format(
+      n,
+    );
   if (value < 999_500) {
     const k = value / 1000;
-    return `${k < 10 ? decimal.format(Math.round(value / 100) / 10) : Math.round(k)}k`;
+    return `${k < 10 ? format(Math.round(value / 100) / 10) : Math.round(k)}k`;
   }
   if (value < 999_500_000) {
     const m = value / 1_000_000;
-    return `${m < 10 ? decimal.format(Math.round(value / 100_000) / 10) : Math.round(m)}m`;
+    return `${m < 10 ? format(Math.round(value / 100_000) / 10) : Math.round(m)}m`;
   }
   const b = value / 1_000_000_000;
-  return `${b < 10 ? decimal.format(Math.round(value / 100_000_000) / 10) : Math.round(b)}b`;
+  return `${b < 10 ? format(Math.round(value / 100_000_000) / 10) : Math.round(b)}b`;
 }
 
 export const DiffStatLabel = memo(function DiffStatLabel(props: {

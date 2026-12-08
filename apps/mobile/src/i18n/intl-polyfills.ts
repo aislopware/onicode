@@ -92,12 +92,7 @@ if (Platform.OS === "android") {
       // zone, and naming the current zone would mean building a formatter per call.
       const tags = typeof locales === "object" ? [locales].flat().map(String) : locales;
       const local = options?.timeZone === undefined;
-      const key = JSON.stringify([
-        required,
-        defaults,
-        tags,
-        options,
-      ]);
+      const key = JSON.stringify([required, defaults, tags, options]);
       let formatter = formatters.get(key);
       if (!formatter) {
         const has = (fields: ReadonlyArray<keyof Intl.DateTimeFormatOptions>) =>

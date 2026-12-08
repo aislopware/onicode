@@ -26,7 +26,9 @@ const antigravityDefaultWithoutThoughtLevel =
 const antigravityResumeThoughtLevel = process.env.ONICODE_ACP_RESUME_THOUGHT_LEVEL;
 // Google-account agy can answer a reopened session without its model list.
 const loadOmitsConfigOptions = process.env.ONICODE_ACP_LOAD_OMITS_CONFIG_OPTIONS === "1";
-let resumesOmittingConfigOptions = Number(process.env.ONICODE_ACP_RESUMES_OMITTING_CONFIG_OPTIONS ?? 0);
+let resumesOmittingConfigOptions = Number(
+  process.env.ONICODE_ACP_RESUMES_OMITTING_CONFIG_OPTIONS ?? 0,
+);
 // GitHub Copilot CLI advertises URL-shaped session mode ids.
 const copilotModesProfile = process.env.ONICODE_ACP_COPILOT_MODES === "1";
 const copilotModeId = (name: string) =>

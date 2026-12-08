@@ -180,19 +180,19 @@ and enable the providers you use. Installation, login, and configuration belong
 to that environment's machine, even when you connect from a phone or another
 computer.
 
-| Provider            | Install and authenticate                                                                                                                                  | Guide                                     |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
-| **Codex**           | **Set up** on the Welcome page installs [Codex CLI](https://developers.openai.com/codex/cli) and signs in, or run `codex login`.                          | [Codex](./providers-codex.md)             |
-| **Claude**          | **Set up** on the Welcome page installs [Claude Code](https://claude.com/product/claude-code) and signs in, or run `claude auth login`.                   | [Claude](./providers-claude.md)           |
-| **Grok Build**      | Enable Grok Build and sign in in Settings, or set `CURSOR_API_KEY`.                                                                                       | [Grok Build](./providers-grok.md)         |
-| **Command Code**    | Install [Command Code](./providers-command-code.md#set-up-command-code) with Node.js 22 or newer, then run `command-code login`.                          | [Command Code](./providers-command-code.md) |
-| **Antigravity**     | **Set up** on the Welcome page installs Google's CLI (or the managed runtime) and signs in with Google.                                                   | [Antigravity](./providers-antigravity.md) |
-| **OpenCode**        | Install [OpenCode](https://opencode.ai) and run `opencode auth login`.                                                                                    | [OpenCode](./providers-opencode.md)       |
-| **Kiro**            | Install [Kiro CLI](https://kiro.dev/docs/cli/) and run `kiro-cli login`.                                                                                  | [Kiro](./providers-kiro.md)               |
-| **Pi**              | Install [Pi](./providers-pi.md#set-up-pi) (Node.js 22.19+) and run `pi` → `/login`.                                                                       | [Pi](./providers-pi.md)                   |
-| **Muse Code**       | Install [Muse Code](https://dev.meta.ai/docs/muse-code) and run `muse login`.                                                                             | [Muse Code](./providers-muse.md)          |
-| **fx**              | Install [fx](https://fx.sh) with `curl -fsSL https://fx.sh/setup.sh \| bash`, then run `fx login`.                                                        | [fx](./providers-fx.md)                   |
-| **ACP Registry**    | Add GitHub Copilot and other agents in **Settings → Providers → Add provider → Show more**.                                                               | [ACP](./providers-acp.md)                 |
+| Provider         | Install and authenticate                                                                                                                | Guide                                       |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| **Codex**        | **Set up** on the Welcome page installs [Codex CLI](https://developers.openai.com/codex/cli) and signs in, or run `codex login`.        | [Codex](./providers-codex.md)               |
+| **Claude**       | **Set up** on the Welcome page installs [Claude Code](https://claude.com/product/claude-code) and signs in, or run `claude auth login`. | [Claude](./providers-claude.md)             |
+| **Grok Build**   | Enable Grok Build and sign in in Settings, or set `CURSOR_API_KEY`.                                                                     | [Grok Build](./providers-grok.md)           |
+| **Command Code** | Install [Command Code](./providers-command-code.md#set-up-command-code) with Node.js 22 or newer, then run `command-code login`.        | [Command Code](./providers-command-code.md) |
+| **Antigravity**  | **Set up** on the Welcome page installs Google's CLI (or the managed runtime) and signs in with Google.                                 | [Antigravity](./providers-antigravity.md)   |
+| **OpenCode**     | Install [OpenCode](https://opencode.ai) and run `opencode auth login`.                                                                  | [OpenCode](./providers-opencode.md)         |
+| **Kiro**         | Install [Kiro CLI](https://kiro.dev/docs/cli/) and run `kiro-cli login`.                                                                | [Kiro](./providers-kiro.md)                 |
+| **Pi**           | Install [Pi](./providers-pi.md#set-up-pi) (Node.js 22.19+) and run `pi` → `/login`.                                                     | [Pi](./providers-pi.md)                     |
+| **Muse Code**    | Install [Muse Code](https://dev.meta.ai/docs/muse-code) and run `muse login`.                                                           | [Muse Code](./providers-muse.md)            |
+| **fx**           | Install [fx](https://fx.sh) with `curl -fsSL https://fx.sh/setup.sh \| bash`, then run `fx login`.                                      | [fx](./providers-fx.md)                     |
+| **ACP Registry** | Add GitHub Copilot and other agents in **Settings → Providers → Add provider → Show more**.                                             | [ACP](./providers-acp.md)                   |
 
 - **Binary path**: If a CLI isn't on the server's `PATH` (common with version managers), set **Binary path** in the provider's settings.
 - **Updates**: Click **Update now** on outdated provider cards (supports Homebrew, mise `latest`, npm/pnpm/Yarn/Bun/Volta/Vite+, or the CLI's own updater; update Nix, Chocolatey, or pinned mise installs manually).

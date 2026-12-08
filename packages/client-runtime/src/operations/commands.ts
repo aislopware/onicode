@@ -52,7 +52,6 @@ import {
   requestInSession,
 } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
-import { repositoryCheckpointScopeIds } from "../state/threadRepositories.ts";
 import { compareQueuedRuns, getUserQueuedThreadRuns } from "../state/threadWorkflows.ts";
 import { copySorted } from "@onicode/shared/Array";
 import { findRevertCheckpoint } from "../state/threadCheckpoints.ts";

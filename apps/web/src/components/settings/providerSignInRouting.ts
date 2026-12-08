@@ -11,7 +11,7 @@ import { readPreparedConnection } from "../../state/session";
  * Whether the server runs on this client's machine. An SSH tunnel also gives a loopback URL, but
  * only for the forwarded API port, so the provider's callback port on the remote stays unreachable.
  */
-export const isLocalConnection = (connection: PreparedConnection | null) =>
+const isLocalConnection = (connection: PreparedConnection | null) =>
   connection !== null &&
   connection.target._tag !== "SshConnectionTarget" &&
   isLoopbackHost(new URL(connection.httpBaseUrl).hostname);
@@ -31,8 +31,7 @@ export function readProviderAuthCallbackMode(environmentId: EnvironmentId): "ser
 
 // A loopback server can receive the provider's callback itself, unless the
 // desktop shell offers to catch it on the client.
-export const prefersClientCallback = (local: boolean) =>
-  !local || window.desktopBridge !== undefined;
+const prefersClientCallback = (local: boolean) => !local || window.desktopBridge !== undefined;
 
 /**
  * How a ChatGPT account sign-in started now reaches the provider. The desktop shell catches that
