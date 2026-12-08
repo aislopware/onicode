@@ -7098,3 +7098,4 @@ e9b004e024	take	preserved markThroughFailed alongside linkFailureToast and kept 
 21db3ef3cd	take	fix(web): MCP servers whose URL comes from a variable can be edited in Settings (#49646)
 7d1122630c	take	preserved Onicode heredoc body branch alongside here-string branch
 c127d26b49	skip	removed-only: .agents/skills/launch-video/ marketing skill absent
+7d2d530e9f	skip	removed-only: apps/mobile-nitro/ absent
