@@ -7014,3 +7014,4 @@ edcdc5e959	take	fix(server): cancelling a new project no longer leaves its folde
 ba657bf140	take	Resolved test conflicts in ThreadManagementService.test.ts and runtimeLayer.test.ts
 e6219c33a5	take	fix(web): model and skill mentions in markdown table cells render as chips (#49403)
 3ab8694e2d	take	Adapted onto Onicode unified pullRequestWatch owes/finished state machine
+dee2e69e45	take	Added isShown to DesktopBrowserHost mock in apps/desktop/src/preview/Manager.test.ts
