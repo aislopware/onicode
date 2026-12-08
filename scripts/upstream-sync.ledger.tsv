@@ -7441,3 +7441,4 @@ b132634b56	skip	apps/mobile-nitro/ only (7 files)
 fbafa84905	take	fix(shared): keep file-chip folder labels across list items with unmatched backticks (#50468)
 f7a45f1ef6	take	kept Onicode MEDIA_CONTROLS_SELECTOR alongside SPACE_ACTIVATED_SELECTOR
 f55cbd707b	take	omitted 9 absent infra/task-cache/ files; kept Onicode weightPriorityPrefix and ONICODE_CACHED_TEST_* env vars
+0df5a4422d	take	fix(shared): CSV attachments from Windows with Excel preview as tables (#50472)
