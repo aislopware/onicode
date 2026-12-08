@@ -177,13 +177,6 @@ export function projectThreadAwarenessV2(
       : phase === "failed"
         ? "The agent run failed."
         : undefined;
-  const isTerminal = phase === "completed" || phase === "failed";
-  // Terminal rows age from run completion, not later metadata/checkpoint/detach bumps to updatedAt.
-  const updatedAt = DateTime.formatIso(
-    isTerminal && thread.latestRunCompletedAt != null
-      ? thread.latestRunCompletedAt
-      : thread.updatedAt,
-  );
   const ownRequest = thread.pendingRuntimeRequest;
   const ownAsked = ownRequest !== null && ownRequest.kind !== "auth_refresh";
   const ownBgActionId = backgroundWorkUserActionId(thread.pendingBackgroundTasks ?? []);
@@ -209,7 +202,7 @@ export function projectThreadAwarenessV2(
     ...(thread.latestRunId != null ? { latestRunId: thread.latestRunId } : {}),
     ...(pendingRequestId === undefined ? {} : { pendingRequestId }),
     modelTitle: thread.modelSelection.model,
-    updatedAt,
+    updatedAt: DateTime.formatIso(thread.updatedAt),
     deepLink: buildAgentAwarenessDeepLink({ environmentId, threadId: thread.id }),
   };
 }

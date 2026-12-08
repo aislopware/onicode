@@ -299,9 +299,9 @@ describe("projectThreadAwarenessV2", () => {
   });
 
   it.each(["completed", "failed"] as const)(
-    "uses latestRunCompletedAt for %s threads so later metadata edits do not resurrect them",
+    "preserves thread.updatedAt and propagates latestRunId for %s threads",
     (status) => {
-      const completedAt = DateTime.subtract(updatedAt, { hours: 6 });
+      const completedAt = DateTime.subtract(updatedAt, { minutes: 5 });
       const projected = projectThreadAwarenessV2({
         environmentId: "env-1" as EnvironmentId,
         project,
@@ -310,16 +310,9 @@ describe("projectThreadAwarenessV2", () => {
           latestRunId: "run-42" as never,
         },
       });
-      expect(projected?.updatedAt).toBe(DateTime.formatIso(completedAt));
+      // Held background work releases completion at thread.updatedAt, after latestRunCompletedAt.
+      expect(projected?.updatedAt).toBe(DateTime.formatIso(updatedAt));
       expect(projected?.latestRunId).toBe("run-42");
-
-      // Legacy threads without latestRunCompletedAt fall back to thread.updatedAt.
-      const fallback = projectThreadAwarenessV2({
-        environmentId: "env-1" as EnvironmentId,
-        project,
-        thread: v2Thread({ status, latestRunCompletedAt: null }),
-      });
-      expect(fallback?.updatedAt).toBe(DateTime.formatIso(updatedAt));
     },
   );
 });

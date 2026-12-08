@@ -1366,8 +1366,8 @@ export function applyToProjection(
       };
     case "provider-session.detached":
       return {
-        ...base,
-        providerSessions: base.providerSessions.filter(
+        ...projection,
+        providerSessions: projection.providerSessions.filter(
           (session) => session.id !== event.payload.providerSessionId,
         ),
       };
@@ -3928,7 +3928,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             event.type !== "thread.runtime-mode-updated" &&
             event.type !== "thread.interaction-mode-updated" &&
             event.type !== "thread.model-selection-updated" &&
-            event.type !== "thread.provider-switched"
+            event.type !== "thread.provider-switched" &&
+            event.type !== "provider-session.detached"
           ) {
             const updatedAt = yield* encodeThreadUpdatedAt(event.occurredAt);
             if (batch !== undefined) batch.threadTouches.set(event.threadId, updatedAt);

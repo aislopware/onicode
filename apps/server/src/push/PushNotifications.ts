@@ -1079,8 +1079,19 @@ const make = Effect.gen(function* () {
     }
     const thread = found === undefined || found.archivedAt !== null ? undefined : found;
     const projected = thread === undefined ? null : yield* project(thread);
-    const next = projected !== null && isExpiredTerminal(projected, now) ? null : projected;
     const previous = states.get(threadId);
+    // Keep the original completion timestamp for the same run so late checkpoint/provider updates
+    // cannot extend its 15-minute expiry window or trigger a duplicate alert.
+    const stabilized =
+      projected !== null &&
+      previous !== undefined &&
+      isTerminal(previous.phase) &&
+      projected.phase === previous.phase &&
+      previous.latestRunId !== undefined &&
+      projected.latestRunId === previous.latestRunId
+        ? { ...projected, updatedAt: previous.updatedAt }
+        : projected;
+    const next = stabilized !== null && isExpiredTerminal(stabilized, now) ? null : stabilized;
     const runStatus = thread === undefined ? null : (thread.activityRunStatus ?? thread.status);
     // Delay actual run completions (continuation grace) and unseen failures (watching-client visit grace);
     // stops, interrupts, cancels, archives and deletes apply immediately.
