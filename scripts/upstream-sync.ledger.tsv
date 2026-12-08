@@ -7651,3 +7651,4 @@ fe6344830b	take	fix(shared): single-file grep results stay under the searched fi
 fa7d6eef7c	take	fix(web): Space scrolls Word and slides previews (#50672)
 32cc2a8b3b	take	kept startedAt for usageIsStale and fixed capabilityUsage to call enabledForCaller(provider)
 44363d1c01	take	fix(server): cleanup finishes a deleted worktree once its reverted edits are gone (#50789)
+fd42bd080f	take	kept scheduledSessionProviderThreadIds alongside attempts in contextWindow
