@@ -7154,3 +7154,4 @@ dc133d53a7	take	Preserved workflowStep in listActiveSubagentThreadIds using inde
 818ab05015	take	Replaced PaletteProjectFavicon wrapper with upstream groupIconFallbacks(input.projectGroupByTargetKey) directly; web typecheck passed
 60ac9a61d6	take	Applied cleanly with oni-space-home-/oni-space-data- prefixes; DatabaseMaintenance tests passed
 90306f3fa4	take	Kept queueDesktopAppActivation in SidebarFolderDrop, localEnvironmentDiscoverySettledAtom in primaryEnvironment, desktop-only folderDropTarget (no isDesktopRenderer), oni-context:// scheme + explicit desktop viewport in ChatView.browser.test.tsx; all tests passed
+9d4413a926	take	Omitted absent AgentAwarenessRelay.test.ts and preserved promotedSteerAhead in Orchestrator.ts; SecretRequestRecord and OrchestratorMcpService.activity tests passed
