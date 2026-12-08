@@ -21,6 +21,8 @@ const sessionListNextCursor = process.env.ONICODE_ACP_SESSION_LIST_NEXT_CURSOR;
 const listedAdditionalDirectory = process.env.ONICODE_ACP_LIST_ADDITIONAL_DIRECTORY;
 const antigravityProfile = process.env.ONICODE_ACP_ANTIGRAVITY === "1";
 const antigravityThoughtLevel = process.env.ONICODE_ACP_ANTIGRAVITY_THOUGHT_LEVEL === "1";
+const antigravityDefaultWithoutThoughtLevel =
+  process.env.ONICODE_ACP_ANTIGRAVITY_DEFAULT_WITHOUT_THOUGHT_LEVEL === "1";
 const antigravityResumeThoughtLevel = process.env.ONICODE_ACP_RESUME_THOUGHT_LEVEL;
 // GitHub Copilot CLI advertises URL-shaped session mode ids.
 const copilotModesProfile = process.env.ONICODE_ACP_COPILOT_MODES === "1";
@@ -173,6 +175,9 @@ function configOptions(): ReadonlyArray<AcpSchema.SessionConfigOption> {
     return [];
   }
   if (antigravityProfile) {
+    const hasThoughtLevel =
+      antigravityThoughtLevel &&
+      (!antigravityDefaultWithoutThoughtLevel || currentModelId !== "gemini-test-low");
     return [
       {
         configId: "model",
@@ -190,7 +195,7 @@ function configOptions(): ReadonlyArray<AcpSchema.SessionConfigOption> {
         currentValue: currentModeId,
         options: availableModes.map((mode) => ({ value: mode.id, name: mode.name })),
       },
-      ...(antigravityThoughtLevel
+      ...(hasThoughtLevel
         ? [
             {
               configId: "thought_level",
