@@ -7788,3 +7788,4 @@ ab22318c10	take	fix(web): /clear then another agent no longer shows "Context han
 ce0bf46879	take	fix(client-runtime): quoted thread title searches match in scheduled task pickers (#51469)
 c7786d6d29	take	take-adapted: update existing INDENTED_CODE at line 233 instead of duplicating and reset afterQuotedTextDepth/afterQuotedList/afterQuotedDefinition in held rewind
 5371183d88	take	fix(web): an agent's browser tab shows again after its float was closed (#51465)
+c4dadbdde5	take	fix(web): the agent picker no longer selects a hidden plan agent (#51475)
