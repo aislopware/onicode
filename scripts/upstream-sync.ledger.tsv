@@ -7208,3 +7208,4 @@ dd0f472a53	take	Omitted 4 mobile-nitro files, stripped feedback_request from pac
 4515d96078	take	Kept Onicode perKeyOverrides test alongside upstream tests
 a279138b98	take	Kept Onicode AntigravityProvider throttle check, Onicode provider tests, #968 Antigravity/usage docs, and merged 11 mobile + 11 web locales
 63e3dfc951	take	Extracted backgroundActivity.{ts,test.ts} to packages/client-runtime/src/rpc, replaced mobile wrapper and removed background-activity-scopes.ts/test, kept findDirectories, userPresentAtom, and Onicode layerWsRpc/AuthDescriptor in ws.test.ts
+9fbc9883a8	take	Kept Onicode settingsAtPress and resendAfterSocketLoss alongside trimMessageText
