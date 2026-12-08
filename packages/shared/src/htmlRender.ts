@@ -4,6 +4,7 @@ import {
   type ThemeAppearance,
   type ThemeColors,
 } from "./themePalettes.ts";
+import { GENERIC_MIME_TYPES } from "./image.ts";
 import { EVENT_CODE_SHORTCUT_KEYS } from "./keybindings.ts";
 import { HTML_COMMENT, HTML_TAG_ATTRIBUTES } from "./htmlSyntax.ts";
 import { graphemeFloor } from "./String.ts";
@@ -342,8 +343,18 @@ interface HtmlRenderImage {
   readonly name: string;
 }
 
+function isHtmlRenderImageSource(src: string): boolean {
+  if (/^https?:\/\//i.test(src)) return true;
+  if (!/^data:/i.test(src)) return false;
+  const end = src.search(/[;,]/);
+  if (end < 0) return false;
+  // Browsers sniff the bytes of untyped or generic data URLs, so the page renders them.
+  const mimeType = src.slice(5, end).trim().toLowerCase();
+  return mimeType.startsWith("image/") || mimeType === "" || GENERIC_MIME_TYPES.has(mimeType);
+}
+
 function readHtmlRenderImage(src: unknown, name: unknown): HtmlRenderImage | undefined {
-  if (typeof src !== "string" || !/^(?:https?:\/\/|data:image\/)/i.test(src)) return undefined;
+  if (typeof src !== "string" || !isHtmlRenderImageSource(src)) return undefined;
   const trimmed = typeof name === "string" ? name.trim() : "";
   // The page sends any alt text; never end the label on half an emoji.
   const label = trimmed.slice(0, graphemeFloor(trimmed, HTML_RENDER_MAX_TITLE_LENGTH));
