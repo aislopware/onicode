@@ -7785,3 +7785,4 @@ c11390fa83	take	take-adapted: wire footnoteParagraphOpen into finishFootnoteDef,
 0194959a03	take	take-adapted: preserve FILE_LINK_LABEL_CHAR balanced-bracket pattern in FILE_LINK_OPEN_REGEX
 ab22318c10	take	fix(web): /clear then another agent no longer shows "Context handoff pending" (#51434)
 42ca3a9fab	take	fix(web): find in rendered Markdown counts off-screen document chips (#51470)
+ce0bf46879	take	fix(client-runtime): quoted thread title searches match in scheduled task pickers (#51469)
