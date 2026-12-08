@@ -7196,3 +7196,4 @@ e06fbd9589	take	Omitted 5 absent mobile-nitro files; preserved isProviderPickerR
 889e11f5f0	take	Preserved #968 Code Mode run_code MCP App fast-path guard in toolOutput.ts and omitted Clerk shell in main.tsx while keeping desktop /_chat chunk preload
 caf7f0a60d	take	Applied cleanly
 3e81f8a7ad	take	Rebranded isOniStorage/onicode, kept formatBytes(bytes,locale,messages) and HostResources volume pressure discovery, regenerated 11 web locales
+8e5ae19e07	take	Kept Onicode scope finalizer and existing write-exit tests alongside upstream preferProcessExit
