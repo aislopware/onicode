@@ -14,7 +14,12 @@ it("offers the full eligible catalog through one canonical registry", () => {
   expect(ids.size).toBe(SPEECH_MODELS.length);
   expect(new Set(SPEECH_MODELS.map((model) => model.filename)).size).toBe(SPEECH_MODELS.length);
   expect(getSpeechModel(DEFAULT_SPEECH_MODEL_ID)).toBeDefined();
-  for (const id of ["parakeet-ultra", "orukeet", "granite-speech-5.0-470m-turboctc"]) {
+  for (const id of [
+    "cohere-transcribe-2.0",
+    "parakeet-ultra",
+    "orukeet",
+    "granite-speech-5.0-470m-turboctc",
+  ]) {
     expect(getSpeechModel(`handy-computer/${id}-gguf`)).toBeDefined();
   }
   for (const id of [
