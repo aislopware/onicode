@@ -104,7 +104,7 @@ overrides:
   expo-audio: 58.0.12
   expo-network: 58.0.6
   expo-paste-input: 0.2.2
-  "@cursor/sdk": 1.5.4
+  "@cursor/sdk": 1.5.5
   expo-sharing: 58.0.24
   expo-widgets: 58.0.31
   "@ff-labs/fff-node": 0.11.0
@@ -278,7 +278,7 @@ patchedDependencies:
   react-native-pdf-jsi@6.2.1: patches/react-native-pdf-jsi@6.2.1.patch
   # Local agents report startup progress, offer background shells to the host,
   # and refresh a cached model list on a miss.
-  "@cursor/sdk@1.5.4": patches/@cursor__sdk@1.5.4.patch
+  "@cursor/sdk@1.5.5": patches/@cursor__sdk@1.5.5.patch
   # A scenario screenshot no longer waits forever on the frame an Electron <webview> leaves in
   # its embedder: Playwright gets no script context for it, so its mask locator never resolves.
   "@e2e-dev/web@0.17.2": patches/@e2e-dev__web@0.17.2.patch
@@ -341,12 +341,12 @@ minimumReleaseAgeExclude:
   - "@cloudflare/runtime-types@0.1.38"
   - "@cloudflare/vite-plugin@2.0.0-rc.9"
   - "@cloudflare/workers-types@5.20261202.1"
-  - "@cursor/sdk-darwin-arm64@1.5.4"
-  - "@cursor/sdk-darwin-x64@1.5.4"
-  - "@cursor/sdk-linux-arm64@1.5.4"
-  - "@cursor/sdk-linux-x64@1.5.4"
-  - "@cursor/sdk-win32-x64@1.5.4"
-  - "@cursor/sdk@1.5.4"
+  - "@cursor/sdk-darwin-arm64@1.5.5"
+  - "@cursor/sdk-darwin-x64@1.5.5"
+  - "@cursor/sdk-linux-arm64@1.5.5"
+  - "@cursor/sdk-linux-x64@1.5.5"
+  - "@cursor/sdk-win32-x64@1.5.5"
+  - "@cursor/sdk@1.5.5"
   - "@effect/tsgo-darwin-arm64@0.74.4"
   - "@effect/tsgo-darwin-x64@0.74.4"
   - "@effect/tsgo-linux-arm64@0.74.4"
