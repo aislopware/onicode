@@ -7188,3 +7188,4 @@ fc9af1f948	take	Omitted absent mobile-nitro files; preserved DirectEndpoints tai
 5ece1a92cb	take	Applied cleanly with oni-v2-project-* translated
 282678e9c4	take	Omitted absent traceLocalHandlerWork and mergeOlderSubagentsIntoProjection; preserved Onicode's controlBytes pinned-message reserve and settled delegatedCompletion wake-message omission
 b3903dc49a	skip	removed agentFeedback surface in SettingInheritance
+0c22301e27	take	Omitted absent mobile-nitro/previewPromptText.ts; preserved ServerBrowser onLoad initial-still retry, ServerBrowserPage noFrames/withinFrameDeadline/redrawInPage, ServerBrowserSurface per-connection painted state with documentHidden timer sync, ThreadTerminalDrawer abortTerminalPlainWrite (+ mock in browser test), TerminalListEntry, and mobile preview-stream setPaused mock
