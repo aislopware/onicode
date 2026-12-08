@@ -7254,3 +7254,4 @@ ae09a88a5f	take	fix(web): read-aloud speeds use the app language's decimal separ
 c64c08e028	take	kept Onicode leading context reference extraction in parseSideChatCommand alongside trimMessageText indentation preservation
 a368e4d82b	take	fix(shared): read aloud highlights the right word after a key symbol or emoji (#50042)
 af3aa4fb8a	take	kept resolveShortcutBinding returning binding for isSidebarToggleShortcut, sharedContexts in lazy readContext, and onicode/no-unreasoned-state-sync
+400ee5fe05	skip	.repos/alchemy-effect/ does not exist on Onicode
