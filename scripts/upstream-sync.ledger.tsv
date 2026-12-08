@@ -7564,3 +7564,4 @@ c94657dc51	take	fix(server): container memory warning follows the container's ow
 3e503945cc	skip	apps/mobile-nitro/ only (removed); classic RN apps/mobile already has userMessage disabling math, awaitsRepositoryChoice, matchComposerProjectItems, and swipe-dismiss
 58398cdd85	take	fix(web,mobile): MCP App thread links open the thread in Onicode (omitted removed apps/mobile-nitro/; used oni-thread:// link in McpAppFrame.browser.test.tsx)
 e7f20c0d91	take	fix(tailscale): Serve comes back after a slow or failed startup check (kept timeoutContext and reportProblem)
+fe13da2e66	take	fix(server): a queued fresh-context send ends the old Claude session (remapped test update to split ProviderSwitch.scheduled.integration.test.ts)
