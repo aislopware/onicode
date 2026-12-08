@@ -7618,3 +7618,4 @@ e4cf750abd	take	rebranded headless browser unavailable strings
 75d7608ed4	take	fix(mobile): pending tasks stay unsent while their Delete confirmation is open (#50628)
 c5be9f9d12	take	fix(evals): arm comparison no longer counts cut-short samples as passes (#50679)
 a1fefdf441	take	fix(evals): arm comparison finds its default cases in checkouts with spaces (#50684)
+8c4619c794	take	fix(evals): workflow authoring compares a rerun against the baseline it was given (#50686)
