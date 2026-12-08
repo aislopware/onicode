@@ -7641,3 +7641,4 @@ d817c7a49a	skip	apps/mobile-nitro/ only; classic RN thread-undo-notice.ts alread
 298fdda00e	take	fix(shared): keep Indic and Thai vowel signs intact when grading unquoted palette matches (#50771)
 05ec92bfa6	take	fix(mobile): HTML file previews open links to other sites in the browser (#51238)
 58be4edcad	take	fix(shared): ignore footnote look-alikes inside TeX math delimiters in prose (#50751)
+ac6502700c	skip	T3 Connect/managed-relay ConfiguredSettingsNotificationsRouteScreen absent on Onicode; omit 11 unused mobile i18n keys
