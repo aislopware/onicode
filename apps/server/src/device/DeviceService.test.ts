@@ -742,6 +742,37 @@ it.effect(
     }).pipe(Effect.scoped),
 );
 
+it.effect("disabling device support interrupts an in-flight reconcileEndedDevices refresh", () =>
+  Effect.gen(function* () {
+    let holdList = false;
+    const listStarted = yield* Deferred.make<void>();
+    const listInterrupted = yield* Deferred.make<void>();
+    const { service } = yield* fixture(Effect.void, undefined, false, undefined, false, undefined, {
+      endsDevices: true,
+      onList: Effect.suspend(() =>
+        holdList
+          ? Deferred.succeed(listStarted, undefined).pipe(
+              Effect.andThen(Effect.never),
+              Effect.onInterrupt(() => Deferred.succeed(listInterrupted, undefined)),
+            )
+          : Effect.void,
+      ),
+    });
+    yield* service.configure({ enabled: true });
+    yield* service.open({
+      threadId: ThreadId.make("reconcile-disable"),
+      deviceId: "Pixel_API_35",
+      platform: "android",
+    });
+    holdList = true;
+    yield* service.reconcileEndedDevices(LOCAL_DEVICE_HOST_ID, DeviceId.make("emulator-5554"));
+    yield* Deferred.await(listStarted);
+    yield* service.configure({ enabled: false });
+    yield* Deferred.await(listInterrupted);
+    expect((yield* service.state).sessions).toEqual([]);
+  }).pipe(Effect.scoped),
+);
+
 describe("device discovery after server restart", () => {
   it.effect("captures an explicit device before any client lists devices", () =>
     Effect.gen(function* () {
