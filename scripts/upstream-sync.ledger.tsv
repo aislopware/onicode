@@ -7805,3 +7805,4 @@ f9f71915f1	take	fix(server): Windows agent tools start when an unusable powershe
 a6ecafb93b	take	clean port
 95baa49923	take	ported cleanly with @onicode/shared/threadSearch
 f1484a8cba	take	ported cleanly with @onicode/shared/markdownLinks
+e888295a7e	take	omitted absent packages/client-runtime/src/state/threadListV2.ts; remapped threadOrder.ts changes to apps/mobile/src/features/threads/threadOrder.ts
