@@ -7962,3 +7962,4 @@ b6d672fdde	skip	kept Onicode's PushNotifications 8m keepalive + push-gateway sta
 bb3d32f7cd	take	clean port
 d21f9b5936	take	ported 21 Kotlin files across 6 oni-* modules (omitted removed T3DpopKeys.kt; adapted SocksListener.kt & OniTunnelWebView.kt); vp run lint:mobile clean
 ab8bcf753f	skip	Onicode ci.yml has zero apt-get calls and zero Blacksmith runners
+3044b8ba5b	take	clean 1:1 port of schemaJson.{ts,test.ts}
