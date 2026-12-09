@@ -23526,5 +23526,7 @@
   "56a3cb02e961194c": "Inga subagenter ännu",
   "1108860eb12b1a2c": "Öppna panelerna för subagenter, pull requests och ändringar proaktivt",
   "5343a6d5a58c9fee": "Öppna aktiva subagenter och länkade pull requests först. Annars öppnas Ändringar för redigeringar av minst 3 filer eller 50 rader.",
-  "03f05e395eb0ecad": "proaktiv öppna automatiskt subagenter agenter diff pull request pr högerpanel agent slutförd"
+  "03f05e395eb0ecad": "proaktiv öppna automatiskt subagenter agenter diff pull request pr högerpanel agent slutförd",
+  "44217ed844aab32e": ["Fråga inte igen om inloggning till ", ["server"]],
+  "7833bb766b06f6d4": "Fråga inte igen"
 }
