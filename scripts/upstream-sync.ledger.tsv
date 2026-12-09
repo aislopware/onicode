@@ -7928,3 +7928,4 @@ a4509decf0	take	preserved Onicode xmlns/xmlns: attribute protection while adding
 7d3946f7ac	take	clean port preserving Relay/Clerk-free appHosts
 29f1630807	take	clean port
 4f1d545f56	take	clean port
+24839dbcdf	take	preserved appContextDelivered alongside readLatestProviderTurnOrdinal
