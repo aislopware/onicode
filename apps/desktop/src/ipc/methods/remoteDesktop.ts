@@ -20,6 +20,7 @@ import { loadMacInputPoster } from "../../remoteDesktop/MacInputPoster.ts";
 import { makeMacInputTranslator, type MacInputTranslator } from "../../remoteDesktop/macInput.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
+import { holdBackgroundThrottlingOff } from "../../window/backgroundThrottling.ts";
 
 class RemoteDesktopIpcUnauthorizedSenderError extends Schema.TaggedError<RemoteDesktopIpcUnauthorizedSenderError>()(
   "RemoteDesktopIpcUnauthorizedSenderError",
@@ -166,7 +167,7 @@ export const installRemoteDesktop = Effect.fn("desktop.ipc.installRemoteDesktop"
         const window = yield* mainWindow(event);
         hosting = active;
         // A hidden host still answers new viewers; throttled timers would stall that.
-        window.webContents.setBackgroundThrottling(!active);
+        holdBackgroundThrottlingOff(window.webContents, "remote-desktop", active);
         if (active) keepWindow(window);
       }),
     }),
