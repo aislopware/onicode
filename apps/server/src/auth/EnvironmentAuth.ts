@@ -913,9 +913,12 @@ export const make = Effect.gen(function* () {
           const session = yield* sessions
             .verifyWebSocketToken(websocketTicket)
             .pipe(mapSessionVerificationErrors, Effect.flatMap(rejectMcpClientAudience));
-          if (session.audience !== undefined && session.audience !== use) {
+          if (
+            (use === "profile-pipe" && session.audience !== "profile-pipe") ||
+            (session.audience !== undefined && session.audience !== use)
+          ) {
             return yield* new ServerAuthInvalidCredentialError({
-              diagnostic: `WebSocket ticket was issued for the ${session.audience} route.`,
+              diagnostic: `WebSocket ticket was issued for the ${session.audience ?? "legacy"} route.`,
             });
           }
           return {

@@ -23,6 +23,14 @@ export const CLIENT_CAPABILITIES_QUERY_PARAM = "clientCapabilities";
 export const SETTINGS_SECRET_REFERENCES_CAPABILITY = "settingsSecretReferences";
 /** Usage limit sources may be of kind "http", not only "cliproxy". */
 export const HTTP_USAGE_LIMIT_SOURCES_CAPABILITY = "httpUsageLimitSources";
+/** MCP server variables and OAuth client secrets may hold a SecretReference. */
+export const MCP_SECRET_REFERENCES_CAPABILITY = "mcpSecretReferences";
+/** Plugin userConfig entries may hold a SecretReference beside `{ stored: true }`. */
+export const PLUGIN_SECRET_REFERENCES_CAPABILITY = "pluginSecretReferences";
+/** Issue tracker account tokens may hold a SecretReference. */
+export const ISSUE_TRACKER_SECRET_REFERENCES_CAPABILITY = "issueTrackerSecretReferences";
+/** Client understands Sync Profiles and skips legacy multi-env fan-out for same-profile environments. */
+export const PROFILE_SYNC_CAPABILITY = "profileSync";
 
 export const ExecutionEnvironmentPlatformOs = Schema.Literals([
   "darwin",
@@ -275,6 +283,18 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   issueTrackerAccounts: Schema.optionalKey(Schema.Boolean),
   /** Max count-windowed stream chunks a single WebSocket Ack releases when `?ackWindow=<n>` is set. */
   wsAckWindow: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
+  /** Server supports cross-environment Sync Profiles (`profileSync.*` and `/profile-sync`). */
+  profileSync: Schema.optionalKey(Schema.Boolean),
+  /** Server accepts `/profile-sync/pipe` blind E2E SIGMA-I pipes for remote-only desktops. */
+  profilePipe: Schema.optionalKey(Schema.Boolean),
+  /** Server supports `SecretReference` in MCP server variables and OAuth client secrets. */
+  mcpSecretReferences: Schema.optionalKey(Schema.Boolean),
+  /** Server supports `SecretReference` in plugin `userConfig` values. */
+  pluginSecretReferences: Schema.optionalKey(Schema.Boolean),
+  /** Server supports `SecretReference` in standalone issue tracker accounts. */
+  issueTrackerSecretReferences: Schema.optionalKey(Schema.Boolean),
+  /** Server exposes interactive secret provider lifecycle RPCs (`status`, `unlock`, `searchItems`). */
+  secretProviderLifecycle: Schema.optionalKey(Schema.Boolean),
 });
 export type ExecutionEnvironmentCapabilities = typeof ExecutionEnvironmentCapabilities.Type;
 
@@ -326,6 +346,19 @@ export type RepositoryIdentity = typeof RepositoryIdentity.Type;
 
 export function repositoryGroupingKeyOf(identity: RepositoryIdentity): string {
   return identity.origin?.canonicalKey ?? identity.canonicalKey;
+}
+
+/** Monorepo-safe canonical scope key for synced repo settings, instructions, and bindings. */
+export function repoScopeKeyOf(
+  identity: RepositoryIdentity,
+  relativeProjectPath?: string | null,
+): string {
+  const groupingKey = repositoryGroupingKeyOf(identity);
+  const normalized = relativeProjectPath
+    ?.replaceAll("\\", "/")
+    .replace(/^\/+|\/+$/g, "")
+    .trim();
+  return normalized && normalized.length > 0 ? `${groupingKey}::${normalized}` : groupingKey;
 }
 
 export function repositoryGroupingDisplayNameOf(identity: RepositoryIdentity): string | undefined {

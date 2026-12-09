@@ -126,7 +126,7 @@ describe("RPC authorization scopes", () => {
     );
   });
 
-  it("lets thread readers list and read skills and takes the settings grant to fetch or change them", () => {
+  it("lets thread readers list and read skills and takes provider management to fetch or change them", () => {
     for (const method of [
       WS_METHODS.skillsList,
       WS_METHODS.skillsSubscribe,
@@ -134,7 +134,7 @@ describe("RPC authorization scopes", () => {
     ]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
     }
-    // A preview or search reaches the network on the environment's behalf.
+    // Skills steer and execute tools in every agent session, as plugins and instructions do.
     for (const method of [
       WS_METHODS.skillsSearch,
       WS_METHODS.skillsPreview,
@@ -145,8 +145,8 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.skillsImport,
       WS_METHODS.skillsSetEnabled,
     ]) {
-      expect(requiredScopeForRpcMethod(method)).toBe(AuthSettingsWriteScope);
-      expect(CLIENT_GUARDED_RPC_SCOPES[method]).toBe(AuthSettingsWriteScope);
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthProvidersManageScope);
+      expect(CLIENT_GUARDED_RPC_SCOPES[method]).toBe(AuthProvidersManageScope);
     }
   });
 });

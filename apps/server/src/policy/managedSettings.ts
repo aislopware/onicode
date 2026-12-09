@@ -145,6 +145,8 @@ export interface ManagedSettings {
    * default runtime modes above the policy's ceiling to it.
    */
   readonly applyLocks: (settings: ServerSettings) => ServerSettings;
+  /** Lay locked values and `maxRuntimeMode` over synced `repo-settings/<repoScopeKey>` overrides. */
+  readonly applyRepoLocks: (overrides: ProjectSettingsOverrides) => ProjectSettingsOverrides;
   /**
    * Vet a write from `current` to `next`. It is refused when it tries to move a locked path off
    * its locked value, whether set in `patch` or changed by another route such as a legacy patch
@@ -180,6 +182,7 @@ export const unmanagedSettings: ManagedSettings = {
   withDefaults: (persisted) => persisted,
   defaults: DEFAULT_SERVER_SETTINGS,
   applyLocks: (settings) => settings,
+  applyRepoLocks: (overrides) => overrides,
   vetWrite: (_current, next) => ({ _tag: "Allowed", settings: next }),
   lockedPaths: [],
 };
@@ -495,6 +498,37 @@ export function makeManagedSettings(
     return result;
   };
 
+  const decodeRepoOverrides = Schema.decodeUnknownSync(ProjectSettingsOverrides);
+  const encodeRepoOverrides = Schema.encodeSync(ProjectSettingsOverrides);
+  const applyRepoLocks = (overrides: ProjectSettingsOverrides): ProjectSettingsOverrides => {
+    if (locks.length === 0 && maxRuntimeMode === undefined) return overrides;
+    const locked =
+      locks.length === 0
+        ? overrides
+        : decodeRepoOverrides(
+            locks.reduce<unknown>((tree, entry) => {
+              const [head] = entry.segments;
+              if (
+                head === undefined ||
+                !PROJECT_OVERRIDE_KEYS.has(head) ||
+                !isRecord(tree) ||
+                tree[head] === undefined
+              ) {
+                return tree;
+              }
+              return setPath(tree, entry.segments, projectLockValue(entry.segments, entry.value));
+            }, encodeRepoOverrides(overrides)),
+          );
+    if (
+      maxRuntimeMode !== undefined &&
+      locked.defaultRuntimeMode !== undefined &&
+      isRuntimeModeAbove(locked.defaultRuntimeMode, maxRuntimeMode)
+    ) {
+      return { ...locked, defaultRuntimeMode: maxRuntimeMode };
+    }
+    return locked;
+  };
+
   const vetWrite: ManagedSettings["vetWrite"] = (current, next, patch) => {
     if (locks.length === 0) return { _tag: "Allowed", settings: next };
     const before = encodeSettings(current);
@@ -596,6 +630,7 @@ export function makeManagedSettings(
         ),
       ),
       applyLocks,
+      applyRepoLocks,
       vetWrite,
       lockedPaths,
     },

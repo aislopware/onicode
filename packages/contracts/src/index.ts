@@ -90,3 +90,4 @@ export * from "./clientRpcPermissions.ts";
 export * from "./codeMode.ts";
 export * from "./instructions.ts";
 export * from "./readAloud.ts";
+export * from "./profileSync.ts";

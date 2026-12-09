@@ -46,15 +46,15 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Stopping a server signals its processes, as closing a terminal does.
   [WS_METHODS.previewStopLocalServer]: AuthTerminalOperateScope,
   [WS_METHODS.serverUpdateSettings]: AuthSettingsWriteScope,
-  // Installing a skill changes what every agent on the environment runs, as settings do.
-  [WS_METHODS.skillsSearch]: AuthSettingsWriteScope,
-  [WS_METHODS.skillsPreview]: AuthSettingsWriteScope,
-  [WS_METHODS.skillsInstall]: AuthSettingsWriteScope,
-  [WS_METHODS.skillsCheckUpdate]: AuthSettingsWriteScope,
-  [WS_METHODS.skillsApplyUpdate]: AuthSettingsWriteScope,
-  [WS_METHODS.skillsRemove]: AuthSettingsWriteScope,
-  [WS_METHODS.skillsImport]: AuthSettingsWriteScope,
-  [WS_METHODS.skillsSetEnabled]: AuthSettingsWriteScope,
+  // Skills steer and execute tools in every agent session, as plugins and instructions do.
+  [WS_METHODS.skillsSearch]: AuthProvidersManageScope,
+  [WS_METHODS.skillsPreview]: AuthProvidersManageScope,
+  [WS_METHODS.skillsInstall]: AuthProvidersManageScope,
+  [WS_METHODS.skillsCheckUpdate]: AuthProvidersManageScope,
+  [WS_METHODS.skillsApplyUpdate]: AuthProvidersManageScope,
+  [WS_METHODS.skillsRemove]: AuthProvidersManageScope,
+  [WS_METHODS.skillsImport]: AuthProvidersManageScope,
+  [WS_METHODS.skillsSetEnabled]: AuthProvidersManageScope,
   [WS_METHODS.serverRunStorageCleanup]: AuthSettingsWriteScope,
   // Restarts the server, as an update does.
   [WS_METHODS.serverReclaimDatabaseSpace]: AuthEnvironmentMaintainScope,

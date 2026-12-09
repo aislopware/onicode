@@ -1,7 +1,8 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { EnvironmentId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { SecretReference } from "./secretReference.ts";
 
 /**
  * Plugins the user installs into an environment: a folder in one of the plugin formats agents use,
@@ -163,23 +164,35 @@ export const PluginUserConfigField = Schema.Struct({
 });
 export type PluginUserConfigField = typeof PluginUserConfigField.Type;
 
-/** A value as the client sends it: a literal, or "keep the stored one". */
+/** A value as the client sends it: a literal, a secret reference, or "keep the stored one". */
 export const PluginUserConfigInput = Schema.Union([
   Schema.String,
   Schema.Number,
   Schema.Boolean,
-  Schema.Struct({ stored: Schema.Literal(true) }),
+  Schema.Struct({
+    stored: Schema.Literal(true),
+    secret: Schema.optionalKey(SecretReference),
+  }),
 ]);
 export type PluginUserConfigInput = typeof PluginUserConfigInput.Type;
 
-/** A value as clients see it: a sensitive one only as whether it is stored. */
+/** A value as clients see it: a sensitive one carries `{ stored: true }` and an optional reference. */
 export const PluginUserConfigValue = Schema.Union([
   Schema.String,
   Schema.Number,
   Schema.Boolean,
-  Schema.Struct({ stored: Schema.Boolean }),
+  Schema.Struct({
+    stored: Schema.Boolean,
+    secret: Schema.optionalKey(SecretReference),
+  }),
 ]);
 export type PluginUserConfigValue = typeof PluginUserConfigValue.Type;
+
+export const PluginSyncedFrom = Schema.Struct({
+  environmentId: EnvironmentId,
+  label: TrimmedNonEmptyString,
+});
+export type PluginSyncedFrom = typeof PluginSyncedFrom.Type;
 
 export const PluginSummary = Schema.Struct({
   id: PluginId,
@@ -207,6 +220,10 @@ export const PluginSummary = Schema.Struct({
    * (checking for an update reviews it), `removed` when the provider no longer has it.
    */
   nativeChange: Schema.optionalKey(Schema.Literals(["updated", "removed"])),
+  /** Present when installed through a Sync Profile without widening `PluginSource`. */
+  syncedFrom: Schema.optionalKey(PluginSyncedFrom),
+  /** Whether a native-imported plugin is explicitly shared with synced machines. */
+  shareWithMachines: Schema.optionalKey(Schema.Boolean),
 });
 export type PluginSummary = typeof PluginSummary.Type;
 
