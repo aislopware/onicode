@@ -7970,3 +7970,4 @@ b5038e5b58	take	clean 1:1 port of threadNotifications.ts
 178dc2a877	take	kept Onicode markdownFrontmatter imports alongside markdownLinkDestinationScanner in markdownChunks.ts
 3afb99af90	take	omitted absent primaryAuth.resolveInitialServerAuthGateState in Sidebar.search.browser.test.tsx
 d8438c9b60	take	preserved hover ? forward() branch while passing sessionId into holdFocus in DesktopBrowserHost.ts
+3437fda0c3	take	omitted removed apps/mobile-nitro; preserved withoutDisabledSkills in use-composer-command-menu.ts
