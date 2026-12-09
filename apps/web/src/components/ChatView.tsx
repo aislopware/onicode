@@ -258,6 +258,7 @@ import {
   resolveThreadOpenRoute,
   type SideChatParentPanel,
 } from "~/lib/sideChatPane";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import {
   NO_PROVIDER_MODEL_SELECTION,
   providerInstanceEntriesFor,
@@ -447,6 +448,7 @@ import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
 import { ThreadNow, ThreadSyncStatus } from "./chat/ThreadNow";
 import { threadRuntimeIsActive, type ThreadStructure } from "@onicode/client-runtime/state/shell";
+import { resolveUnstartedThreadModelSelection } from "@onicode/client-runtime/state/unstarted-thread-model";
 import { useDelayedStatus } from "../hooks/useDelayedStatus";
 import { useTimelineFollow } from "./chat/useTimelineFollow";
 import {
@@ -1000,7 +1002,24 @@ export default function ChatView(props: ChatViewProps) {
       )
     : undefined;
   const isServerThread = serverThread !== null;
-  const activeThread = isServerThread ? serverThread : localDraftThread;
+  const serverThreadProviders = serverThread
+    ? (providersByEnvironment.get(serverThread.environmentId) ?? [])
+    : [];
+  const serverThreadModelSelection = serverThread
+    ? resolveUnstartedThreadModelSelection(serverThread, serverThreadProviders, () =>
+        resolveProjectDefaultProviderModelSelection(
+          serverThreadProviders.filter((provider) => provider.installed),
+          settings,
+          serverThread.projectId,
+        ),
+      )
+    : null;
+  const activeThread =
+    serverThread && serverThreadModelSelection
+      ? serverThreadModelSelection === serverThread.modelSelection
+        ? serverThread
+        : { ...serverThread, modelSelection: serverThreadModelSelection }
+      : localDraftThread;
   const serverLatestRun =
     serverProjection === null ? null : deriveLatestThreadRun(serverProjection);
   const serverActivityRun =
@@ -1987,6 +2006,7 @@ export default function ChatView(props: ChatViewProps) {
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const backgroundThread = use(BackgroundThreadContext);
   const hiddenThread = use(HiddenThreadContext);
+  const ownerDocument = useOwnerWindow().document;
   const scriptKeybindings =
     useAtomValue(serverEnvironment.configValueAtom(environmentId))?.keybindings ??
     DEFAULT_RESOLVED_KEYBINDINGS;
@@ -3131,30 +3151,37 @@ export default function ChatView(props: ChatViewProps) {
     setTerminalUiLaunchContext(null);
   }
 
-  const getShortcutContext = (eventTarget: EventTarget | null = document.activeElement) => ({
-    terminalFocus: getTerminalFocusOwner() !== null,
-    terminalOpen: Boolean(terminalUiState.terminalOpen),
-    previewFocus: isPreviewFocused(),
-    previewOpen: previewPanelOpen,
-    rightPanelOpen,
-    editableFocus: isEditableFocused(eventTarget),
-    modelPickerOpen: composerRef.current?.isModelPickerOpen() ?? false,
-    composerFocus:
-      document.activeElement?.getAttribute("data-testid") === "composer-editor" &&
-      isInSideChatPane(document.activeElement) === embedded,
-    draftThreadRoute: routeKind === "draft",
-    turnRunning: phase === "running" || phase === "connecting",
-    // A queued-message edit, question answer, active dictation, or resolving attachment owns the composer.
-    composerEmpty:
-      !queuedRunEdit.isEditing &&
-      pendingUserInputs.length === 0 &&
-      !composerHasNonPromptContent &&
-      countPreparingComposerImages(composerDraftTargetKey) === 0 &&
-      !pendingDraftWork.has(composerDraftTargetKey) &&
-      !(composerRef.current?.isVoiceInputActive() ?? false) &&
-      promptRef.current.trim().length === 0,
-    composerRequiresModifier: composerRequiresModifier(settings.sendShortcut, promptRef.current),
-  });
+  const getShortcutContext = (target?: EventTarget | null) => {
+    // A thread pop-out has its own window and focus. The terminal and the preview are in the
+    // main window, and keep their focus there while it is in the back.
+    const inMainWindow = ownerDocument === document;
+    const activeElement = ownerDocument.activeElement;
+    const eventTarget = target === undefined ? activeElement : target;
+    return {
+      terminalFocus: inMainWindow && getTerminalFocusOwner() !== null,
+      terminalOpen: Boolean(terminalUiState.terminalOpen),
+      previewFocus: inMainWindow && isPreviewFocused(),
+      previewOpen: previewPanelOpen,
+      rightPanelOpen,
+      editableFocus: isEditableFocused(eventTarget),
+      modelPickerOpen: composerRef.current?.isModelPickerOpen() ?? false,
+      composerFocus:
+        activeElement?.getAttribute("data-testid") === "composer-editor" &&
+        isInSideChatPane(activeElement) === embedded,
+      draftThreadRoute: routeKind === "draft",
+      turnRunning: phase === "running" || phase === "connecting",
+      // A queued-message edit, question answer, active dictation, or resolving attachment owns the composer.
+      composerEmpty:
+        !queuedRunEdit.isEditing &&
+        pendingUserInputs.length === 0 &&
+        !composerHasNonPromptContent &&
+        countPreparingComposerImages(composerDraftTargetKey) === 0 &&
+        !pendingDraftWork.has(composerDraftTargetKey) &&
+        !(composerRef.current?.isVoiceInputActive() ?? false) &&
+        promptRef.current.trim().length === 0,
+      composerRequiresModifier: composerRequiresModifier(settings.sendShortcut, promptRef.current),
+    };
+  };
   const getShortcutContextStable = useStableCallback(getShortcutContext);
   const timelineSkills = activeProviderStatus
     ? resolveProviderSkillsForCwd(activeProviderStatus, gitCwd)

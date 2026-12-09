@@ -15,6 +15,7 @@ import type { useNavigate } from "@tanstack/react-router";
 
 import { getClientSettings } from "../hooks/useSettings";
 import { linkedThreadRouteParams } from "../linkedThreadSurface";
+import { isElementOfAnyWindow } from "./ownerWindow";
 import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
 
 export const SIDE_CHAT_PANE_SELECTOR = "[data-side-chat-pane]";
@@ -30,7 +31,7 @@ const matching = (root: Element, selector: string) => [
  * portaled popovers and menus whose ARIA owner sits inside that pane.
  */
 export function isInSideChatPane(target: EventTarget | null): boolean {
-  if (!(target instanceof Element)) return false;
+  if (!isElementOfAnyWindow(target)) return false;
   if (target.closest(SIDE_CHAT_PANE_SELECTOR) !== null) return true;
   if (target.closest(FLOATING_PORTAL_SELECTOR) === null) return false;
   const doc = target.ownerDocument;

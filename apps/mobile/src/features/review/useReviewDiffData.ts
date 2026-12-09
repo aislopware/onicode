@@ -2,7 +2,8 @@ import { msg, useLocale, useMessages } from "gt-react-native";
 import { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { formatDiffCount } from "@onicode/client-runtime/diff-count";
 
-import { parseReviewInlineComments } from "./reviewCommentSelection";
+import { parseReviewInlineComments, relocateDraftReviewComments } from "./reviewCommentSelection";
+import { setComposerDraftContext, setComposerDraftText } from "../../state/use-composer-drafts";
 import { getCachedNativeReviewDiffData } from "./nativeReviewDiffAdapter";
 import { getCachedReviewParsedDiff } from "./reviewState";
 import {
@@ -289,6 +290,19 @@ export function useReviewDiffData(input: {
     () => formatHeaderDiffSummary(parsedDiff, selectedSection?.files, formattingLocale),
     [parsedDiff, selectedSection?.files, formattingLocale],
   );
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- queued comments live in the composer draft; a refreshed diff moves the lines they quote, so their chip, range and excerpt follow
+  useEffect(() => {
+    if (!threadKey || !selectedSectionId || parsedDiff.kind !== "files") return;
+    const moved = relocateDraftReviewComments(
+      draftMessage,
+      draftContext,
+      selectedSectionId,
+      parsedDiff.files,
+    );
+    if (!moved) return;
+    setComposerDraftContext(threadKey, moved.context);
+    setComposerDraftText(threadKey, moved.text);
+  }, [draftContext, draftMessage, parsedDiff, selectedSectionId, threadKey]);
   const inlineReviewComments = parseReviewInlineComments(draftMessage, draftContext, messages);
   const selectedSectionInlineComments = useMemo(() => {
     if (!selectedSectionId || inlineReviewComments.length === 0) {

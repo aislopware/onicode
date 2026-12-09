@@ -8,10 +8,14 @@ import { Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "../../connection/catalog";
 import { useThreadHtmlPreviewTheme } from "../../hooks/useHtmlRenderTheme";
+import { getDocumentActivity, subscribeDocumentActivity } from "../../lib/documentActivity";
+import { useOwnerWindow } from "../../lib/ownerWindow";
 import { userPresentAtom } from "../../lib/userPresence";
 import { useUiStateStore } from "../../uiStateStore";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
 
+// A thread pop-out is viewed through its own window, so each window has its own tracker.
+const threadVisitTrackers = new WeakMap<Window, ReturnType<typeof createThreadVisitTracker>>();
 // A scheduled wake can take effect without a newer server update, so the
 // tracker is told when one does and can clear Woke at once.
 const wakeAwareVisitShell = Atom.family((key: string) => {
@@ -32,22 +36,38 @@ const wakeAwareVisitShell = Atom.family((key: string) => {
     return { ...shell, wokeAt };
   }).pipe(Atom.withLabel(`web-thread-visit-shell:${key}`));
 });
-const threadVisitTracker = createThreadVisitTracker({
-  threadShellAtom: (ref) => wakeAwareVisitShell(threadKey(ref)),
-  sessionGenerationAtom: environmentCatalog.sessionGenerationAtom,
-  visit: threadEnvironment.visit,
-  markLocalVisit: (ref, visitedAt) =>
-    useUiStateStore.getState().markThreadVisited(scopedThreadKey(ref), visitedAt),
-  // A thread shown to an empty room has not been seen: a result that lands then stays unread,
-  // here and on a phone.
-  viewingAtom: userPresentAtom,
-});
+function threadVisitTrackerFor(view: Window) {
+  const existing = threadVisitTrackers.get(view);
+  if (existing) return existing;
+  const isViewed = () => {
+    const activity = getDocumentActivity(view);
+    return activity.visible && activity.focused;
+  };
+  // The main window requires recent user input so an unattended host leaves results unread.
+  const viewingAtom =
+    typeof window !== "undefined" && view === window
+      ? userPresentAtom
+      : Atom.make((get) => {
+          get.addFinalizer(subscribeDocumentActivity(() => get.setSelf(isViewed()), view));
+          return isViewed();
+        }).pipe(Atom.withLabel("document-viewed"));
+  const tracker = createThreadVisitTracker({
+    threadShellAtom: (ref) => wakeAwareVisitShell(threadKey(ref)),
+    sessionGenerationAtom: environmentCatalog.sessionGenerationAtom,
+    visit: threadEnvironment.visit,
+    markLocalVisit: (ref, visitedAt) =>
+      useUiStateStore.getState().markThreadVisited(scopedThreadKey(ref), visitedAt),
+    viewingAtom,
+  });
+  threadVisitTrackers.set(view, tracker);
+  return tracker;
+}
 
 // The visit watermark is the one part of the chat view that follows the
 // shell's updatedAt, which ticks while a run streams. The tracker subscribes to
 // it outside React, so ChatView keeps reading the quiet shell.
 export function ThreadVisitWatermark(props: { readonly threadRef: ScopedThreadRef }) {
-  useAtomMount(threadVisitTracker(props.threadRef));
+  useAtomMount(threadVisitTrackerFor(useOwnerWindow())(props.threadRef));
   useThreadHtmlPreviewTheme(props.threadRef);
   return null;
 }

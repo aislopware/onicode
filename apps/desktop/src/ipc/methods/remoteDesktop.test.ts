@@ -63,6 +63,7 @@ import * as ElectronApp from "../../electron/ElectronApp.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as MacPermissions from "../../permissions/MacPermissions.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
+import { holdBackgroundThrottlingOff } from "../../window/backgroundThrottling.ts";
 import { installRemoteDesktop } from "./remoteDesktop.ts";
 
 it.effect("posts input and keeps its window only while the main window is hosting", () =>
@@ -165,7 +166,20 @@ it.effect("posts input and keeps its window only while the main window is hostin
         native.appListeners.get("before-quit")!();
         expect(close()).toBe(false);
 
+        // Releasing remote desktop hosting must not re-throttle while another hold is active.
+        holdBackgroundThrottlingOff(
+          window.webContents as unknown as Electron.WebContents,
+          "thread-popouts",
+          true,
+        );
         yield* call("desktop:remote-desktop-set-hosting", main, false);
+        expect(window.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(false);
+        holdBackgroundThrottlingOff(
+          window.webContents as unknown as Electron.WebContents,
+          "thread-popouts",
+          false,
+        );
+        expect(window.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(true);
         yield* call("desktop:remote-desktop-input", main, press);
         expect(native.post.mock.calls.length).toBe(posted + 1);
       }),

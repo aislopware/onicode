@@ -7797,3 +7797,18 @@ c4dadbdde5	take	fix(web): the agent picker no longer selects a hidden plan agent
 7561767b47	take	take-adapted: swap new JSZip() to new TestArchive() in FilePreviewPanel.test.ts
 bb18f08ce5	take	fix(shared): read aloud highlights the word before an &nbsp; question mark (#51467)
 f9f71915f1	take	fix(server): Windows agent tools start when an unusable powershell.exe is on PATH (#51462)
+48498f15a5	take	ported cleanly with @onicode/client-runtime/state/shell and onicode/no-unreasoned-state-sync
+0dc4875d38	take	clean port
+28cd326822	take	clean port
+5d330f05a6	take	clean port
+194c0fba61	take	rebranded oni-thread-popout:, onicode/no-unreasoned-state-sync, desktopBridge detection, Clerk/Guest-free LabsSettingsPanel/__root, kept userPresentAtom on main window + ARIA portal traversal + remoteKeyboard guard, merged 8 web i18n keys across 11 locales
+a6ecafb93b	take	clean port
+95baa49923	take	ported cleanly with @onicode/shared/threadSearch
+f1484a8cba	take	ported cleanly with @onicode/shared/markdownLinks
+e888295a7e	take	omitted absent packages/client-runtime/src/state/threadListV2.ts; remapped threadOrder.ts changes to apps/mobile/src/features/threads/threadOrder.ts
+affd38eb8b	take	ported cleanly with @onicode/client-runtime/state/project-grouping
+51a2cae15e	take	clean port
+89a929d660	take	kept Onicode's @onicode/client-runtime/byteSize formatDecimal (omitted absent apps/web/src/lib/formatBytes.ts); preserved allOni and formatBytes(..., locale, messages)
+710c9af096	take	omitted 3 apps/mobile-nitro/ files; preserved (press ?? draft) held-image send in use-thread-composer-state.ts; added primary/target fakeEnvironment mock in ChatView.bootstrapThreadModel.browser.test.tsx; OniServerConfig & onicode comments
+2f54ed5f86	take	imported effect/Cause and used madeIn.delete(repository.path) in TaskFolders.ts; passed explicit named repositories in Onicode's extra rollback cases in TaskFolders.test.ts
+10e01ce3de	take	omitted 3 apps/mobile-nitro/ files; placed relocateReviewComment in apps/mobile/src/features/review/reviewCommentSelection.ts (omitted absent reviewCommentFormat.ts); adapted queued-diff-comment-follows-quoted-line.e2e.ts to ./onicode.ts with try/finally 1280x800 viewport restore

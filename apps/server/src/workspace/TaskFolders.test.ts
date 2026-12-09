@@ -979,7 +979,8 @@ it.live("removes what it created when one repository fails", () =>
       state.trackedFolders = tracked(api, broken);
       const config = yield* ServerConfig.ServerConfig;
 
-      const error = yield* create("feature").pipe(Effect.flip);
+      // Named, so neither may be left out.
+      const error = yield* create("feature", [{ path: api }, { path: broken }]).pipe(Effect.flip);
 
       assert.include(String((error as { readonly detail?: string }).detail), "broken worktree");
       assert.equal(yield* worktreeCount(api), 1);
@@ -990,7 +991,7 @@ it.live("removes what it created when one repository fails", () =>
 
       // The failed checkout removed the branch it made; a writer that takes the name next keeps it.
       state.afterCreateWorktreeFailure = run(broken, "branch", "feature").pipe(Effect.ignore);
-      yield* create("feature").pipe(Effect.flip);
+      yield* create("feature", [{ path: api }, { path: broken }]).pipe(Effect.flip);
       delete state.afterCreateWorktreeFailure;
       assert.deepEqual((yield* run(broken, "branch", "--format=%(refname:short)")).split("\n"), [
         "feature",
@@ -1001,7 +1002,7 @@ it.live("removes what it created when one repository fails", () =>
       const web = yield* repository("shop/web");
       state.trackedFolders = tracked(api, web);
       state.beforeCreateWorktree = run(web, "branch", "feature").pipe(Effect.ignore);
-      yield* create("feature").pipe(Effect.flip);
+      yield* create("feature", [{ path: api }, { path: web }]).pipe(Effect.flip);
       assert.equal(yield* run(api, "branch", "--format=%(refname:short)"), "main");
       assert.deepEqual((yield* run(web, "branch", "--format=%(refname:short)")).split("\n"), [
         "feature",
@@ -1013,7 +1014,11 @@ it.live("removes what it created when one repository fails", () =>
         Effect.ignore,
         Effect.andThen(Effect.interrupt),
       );
-      assert.isTrue(Exit.hasInterrupts(yield* create("feature").pipe(Effect.exit)));
+      assert.isTrue(
+        Exit.hasInterrupts(
+          yield* create("feature", [{ path: api }, { path: web }]).pipe(Effect.exit),
+        ),
+      );
       assert.equal(yield* run(api, "branch", "--format=%(refname:short)"), "main");
       assert.deepEqual((yield* run(web, "branch", "--format=%(refname:short)")).split("\n"), [
         "feature",
@@ -1030,6 +1035,77 @@ it.live("removes what it created when one repository fails", () =>
       assert.isTrue(Exit.hasInterrupts(stopped));
       assert.equal(yield* run(ctx, "branch", "--format=%(refname:short)"), "main");
       assert.equal(yield* worktreeCount(ctx), 1);
+    }),
+  ),
+);
+
+it.live("leaves out a repository found in the project when its worktree fails", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, run, repository, worktreeCount } = yield* fixture;
+      const project = yield* repository("p");
+      yield* fileSystem.writeFileString(path.join(project, ".gitignore"), "tmp/\n");
+      yield* run(project, "add", ".");
+      yield* run(project, "commit", "-m", "ignore tmp");
+      const lib = yield* repository("p/vendor/lib");
+      // A stray copy nobody added; Git keeps its worktrees in a folder of this name.
+      const copy = yield* repository("p/tmp/copy");
+      yield* fileSystem.writeFileString(path.join(copy, ".git", "worktrees"), "");
+      state.workspaceRoot = project;
+      state.trackedFolders = [];
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      const plan = yield* taskFolders.plan({ projectId });
+      assert.deepEqual(plan?.optionalRepositories?.toSorted(), [copy, lib].toSorted());
+
+      const { taskFolder, skippedRepositories } = yield* create("feature");
+
+      assert.deepEqual(
+        taskFolder.repositories.map((checkout) => checkout.repositoryPath),
+        [lib],
+      );
+      assert.deepEqual(
+        skippedRepositories.map((skipped) => skipped.path),
+        [copy],
+      );
+      assert.include(skippedRepositories[0]!.detail, "copy worktree");
+      assert.include(
+        TaskFolders.leftOutRepositoriesDetail(skippedRepositories),
+        "Continued without it.",
+      );
+      assert.equal(yield* worktreeCount(copy), 1);
+      assert.equal(
+        yield* run(taskFolder.projectPath, "symbolic-ref", "--short", "HEAD"),
+        "feature",
+      );
+      assert.lengthOf(yield* (yield* TaskFolderStore.TaskFolderStore).list, 1);
+
+      // A worktree request with no way to show a warning leaves nothing out.
+      const error = yield* taskFolders
+        .createForProjectFolder(
+          { cwd: project, refName: "main", newRefName: "other", path: null },
+          { projectCommands: "permitted" },
+        )
+        .pipe(Effect.flip);
+      assert.include(error.detail, "copy worktree");
+      assert.lengthOf(yield* (yield* TaskFolderStore.TaskFolderStore).list, 1);
+    }),
+  ),
+);
+
+it.live("fails a plain folder whose every found repository fails", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, repository } = yield* fixture;
+      const broken = yield* repository("shop/broken");
+      yield* fileSystem.writeFileString(path.join(broken, ".git", "worktrees"), "");
+      state.workspaceRoot = path.join(tmp, "shop");
+      state.trackedFolders = [];
+
+      const error = yield* create("feature").pipe(Effect.flip);
+
+      assert.include(String((error as { readonly detail?: string }).detail), "broken worktree");
+      assert.isDefined((error as { readonly cause?: unknown }).cause);
+      assert.deepEqual(yield* (yield* TaskFolderStore.TaskFolderStore).list, []);
     }),
   ),
 );
