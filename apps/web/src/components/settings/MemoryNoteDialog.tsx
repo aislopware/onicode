@@ -206,7 +206,7 @@ export function MemoryNoteDialog({
         ) : loaded !== null && note !== null ? (
           mode === "edit" && live && canEdit ? (
             <NoteEditView
-              key={`${note.name}:edit`}
+              key={`${note.name}:edit:${note.updatedAt ?? ""}`}
               environmentId={environmentId}
               scope={scope}
               note={note}
