@@ -7950,3 +7950,4 @@ e859acbed8	take	preserved Onicode extra imports and unmount/blur/disabled animat
 941072dbdc	take	rebranded @onicode/provider-core import in evals/pr-content/grade.ts; updated stale GitManager.test.ts:6311 assertion from Change produced by to Implementation metadata
 c3c0c17bf4	take	clean port
 34b5f5711e	take	clean port
+df1b43e488	take	applied composedCharacters in shared queryCharsOf so both fileMatchesQuery and getProjectFilePickerMatches match NFC/NFD
