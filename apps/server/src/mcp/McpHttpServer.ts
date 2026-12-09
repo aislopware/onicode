@@ -839,15 +839,20 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
                   : undefined;
               // Untraced: inside the MCP preview_snapshot tool request span.
               const validatePreviewPng = Effect.fnUntraced(function* (imageBytes: Uint8Array) {
-                const validated = validateImageBytes(imageBytes);
-                if (!validated.ok) {
+                const validated = validateImageBytes(imageBytes, {
+                  declaredMimeType: "image/png",
+                });
+                if (!validated.ok || validated.mimeType !== "image/png") {
+                  const detail = validated.ok
+                    ? `expected image/png, got ${validated.mimeType}`
+                    : validated.detail;
                   yield* FeatureMetrics.count(FeatureMetrics.mediaImageRejections, {
                     stage: "code_mode",
                     format: FeatureMetrics.imageFormatLabel(validated.mimeType ?? "image/png"),
                   });
                   return yield* new OrchestratorMcpFailure({
                     code: "invalid_request",
-                    message: `Preview snapshot produced an invalid image (${imageBytes.byteLength} bytes: ${validated.detail}).`,
+                    message: `Preview snapshot produced an invalid image (${imageBytes.byteLength} bytes: ${detail}).`,
                   });
                 }
               });

@@ -106,6 +106,7 @@ const ADAM7_ROW_STEP = [8, 8, 8, 4, 4, 2, 2] as const;
 const ADAM7_COL_STEP = [8, 8, 4, 4, 2, 2, 1] as const;
 
 interface PngPassLayout {
+  readonly width: number;
   readonly rows: number;
   readonly stride: number;
 }
@@ -125,7 +126,7 @@ function pngExpectedLayout(
       totalBytes,
       passes:
         totalBytes <= BigInt(MAX_PNG_DECODED_BYTES)
-          ? [{ rows: height, stride: Number(stride) }]
+          ? [{ width, rows: height, stride: Number(stride) }]
           : [],
     };
   }
@@ -143,10 +144,99 @@ function pngExpectedLayout(
     const stride = 1n + (BigInt(passWidth) * bpp + 7n) / 8n;
     totalBytes += BigInt(passHeight) * stride;
     if (totalBytes <= BigInt(MAX_PNG_DECODED_BYTES)) {
-      passes.push({ rows: passHeight, stride: Number(stride) });
+      passes.push({ width: passWidth, rows: passHeight, stride: Number(stride) });
     }
   }
   return { totalBytes, passes };
+}
+
+function pngPaethPredictor(a: number, b: number, c: number): number {
+  const p = a + b - c;
+  const pa = Math.abs(p - a);
+  const pb = Math.abs(p - b);
+  const pc = Math.abs(p - c);
+  if (pa <= pb && pa <= pc) return a;
+  if (pb <= pc) return b;
+  return c;
+}
+
+function unfilterPngRowBpp1(
+  filterType: number,
+  inflated: Buffer,
+  rowDataOffset: number,
+  rowDataBytes: number,
+  prev: Uint8Array,
+  curr: Uint8Array,
+  hasPrev: boolean,
+): void {
+  switch (filterType) {
+    case 0:
+      for (let i = 0; i < rowDataBytes; i += 1) {
+        curr[i] = inflated[rowDataOffset + i]!;
+      }
+      return;
+    case 1:
+      for (let i = 0; i < rowDataBytes; i += 1) {
+        const a = i > 0 ? curr[i - 1]! : 0;
+        curr[i] = (inflated[rowDataOffset + i]! + a) & 0xff;
+      }
+      return;
+    case 2:
+      for (let i = 0; i < rowDataBytes; i += 1) {
+        const b = hasPrev ? prev[i]! : 0;
+        curr[i] = (inflated[rowDataOffset + i]! + b) & 0xff;
+      }
+      return;
+    case 3:
+      for (let i = 0; i < rowDataBytes; i += 1) {
+        const a = i > 0 ? curr[i - 1]! : 0;
+        const b = hasPrev ? prev[i]! : 0;
+        curr[i] = (inflated[rowDataOffset + i]! + ((a + b) >>> 1)) & 0xff;
+      }
+      return;
+    case 4:
+      for (let i = 0; i < rowDataBytes; i += 1) {
+        const a = i > 0 ? curr[i - 1]! : 0;
+        const b = hasPrev ? prev[i]! : 0;
+        const c = hasPrev && i > 0 ? prev[i - 1]! : 0;
+        curr[i] = (inflated[rowDataOffset + i]! + pngPaethPredictor(a, b, c)) & 0xff;
+      }
+      return;
+  }
+}
+
+function validateIndexedRowPaletteBounds(
+  row: Uint8Array,
+  width: number,
+  bitDepth: number,
+  plteEntries: number,
+): boolean {
+  if (bitDepth === 8) {
+    for (let x = 0; x < width; x += 1) {
+      if (row[x]! >= plteEntries) return false;
+    }
+    return true;
+  }
+  if (bitDepth === 4) {
+    for (let x = 0; x < width; x += 1) {
+      const byte = row[x >>> 1]!;
+      const index = (x & 1) === 0 ? byte >>> 4 : byte & 0x0f;
+      if (index >= plteEntries) return false;
+    }
+    return true;
+  }
+  if (bitDepth === 2) {
+    for (let x = 0; x < width; x += 1) {
+      const shift = 6 - ((x & 3) << 1);
+      if (((row[x >>> 2]! >>> shift) & 0x03) >= plteEntries) return false;
+    }
+    return true;
+  }
+  for (let x = 0; x < width; x += 1) {
+    const shift = 7 - (x & 7);
+    if (((row[x >>> 3]! >>> shift) & 0x01) >= plteEntries) return false;
+  }
+  return true;
 }
 
 function validatePngImageStream(
@@ -158,6 +248,7 @@ function validatePngImageStream(
   interlace: number,
   remainingBudget: { bytes: number },
   label: string,
+  plteEntries?: number,
 ): string | null {
   const layout = pngExpectedLayout(width, height, bitsPerPixel, interlace);
   if (layout.totalBytes > BigInt(remainingBudget.bytes)) {
@@ -178,11 +269,25 @@ function validatePngImageStream(
   if (inflated.byteLength < expectedBytes) {
     return `truncated ${label} scanlines (decoded ${inflated.byteLength} of ${expectedBytes} bytes)`;
   }
+  const checkPalette = plteEntries !== undefined && plteEntries < 1 << bitsPerPixel;
   let scanOffset = 0;
   for (const pass of layout.passes) {
+    const rowDataBytes = pass.stride - 1;
+    let prev = checkPalette ? new Uint8Array(rowDataBytes) : null;
+    let curr = checkPalette ? new Uint8Array(rowDataBytes) : null;
     for (let row = 0; row < pass.rows; row += 1) {
-      if (inflated[scanOffset]! > 4) {
+      const filterType = inflated[scanOffset]!;
+      if (filterType > 4) {
         return `corrupted ${label} scanline filter type`;
+      }
+      if (checkPalette && prev !== null && curr !== null) {
+        unfilterPngRowBpp1(filterType, inflated, scanOffset + 1, rowDataBytes, prev, curr, row > 0);
+        if (!validateIndexedRowPaletteBounds(curr, pass.width, bitsPerPixel, plteEntries)) {
+          return `corrupted ${label} palette index out of range`;
+        }
+        const swap = prev;
+        prev = curr;
+        curr = swap;
       }
       scanOffset += pass.stride;
     }
@@ -204,6 +309,7 @@ function validatePng(bytes: Uint8Array): ImageValidationResult {
   let samples = 0;
   let sawIhdr = false;
   let sawPlte = false;
+  let plteEntries = 0;
   let sawIdat = false;
   let endedIdat = false;
   let sawIend = false;
@@ -290,6 +396,7 @@ function validatePng(bytes: Uint8Array): ImageValidationResult {
         return fail("image/png", "invalid PNG PLTE chunk length");
       }
       sawPlte = true;
+      plteEntries = chunkLength / 3;
     } else if (type === "IDAT") {
       if (endedIdat) return fail("image/png", "non-contiguous PNG IDAT chunks");
       sawIdat = true;
@@ -383,6 +490,7 @@ function validatePng(bytes: Uint8Array): ImageValidationResult {
   }
 
   const budget = { bytes: MAX_PNG_DECODED_BYTES };
+  const indexedPaletteEntries = colorType === 3 ? plteEntries : undefined;
   const idatError = validatePngImageStream(
     idatChunks,
     totalIdatBytes,
@@ -392,6 +500,7 @@ function validatePng(bytes: Uint8Array): ImageValidationResult {
     interlace,
     budget,
     "PNG",
+    indexedPaletteEntries,
   );
   if (idatError !== null) return fail("image/png", idatError);
   for (const frame of apngFrames) {
@@ -404,6 +513,7 @@ function validatePng(bytes: Uint8Array): ImageValidationResult {
       interlace,
       budget,
       "APNG fdAT",
+      indexedPaletteEntries,
     );
     if (frameError !== null) return fail("image/png", frameError);
   }
@@ -1573,7 +1683,7 @@ function validateBmp(bytes: Uint8Array): ImageValidationResult {
   if (compression === 0 || compression === 3 || compression === 6) {
     const rowStride = Math.floor((width * bpp + 31) / 32) * 4;
     const pixelBytes = BigInt(rowStride) * BigInt(height);
-    if (BigInt(pixelOffset) + pixelBytes > BigInt(bytes.length)) {
+    if (BigInt(pixelOffset) + pixelBytes > BigInt(declaredSize)) {
       return fail("image/bmp", "truncated BMP pixel data");
     }
   } else if (compression === 1 || compression === 2) {
@@ -1581,7 +1691,14 @@ function validateBmp(bytes: Uint8Array): ImageValidationResult {
     if (bpp !== expectedBpp) {
       return fail("image/bmp", `invalid BMP RLE${expectedBpp} bit depth ${bpp}`);
     }
-    const rleError = validateBmpRle(bytes, pixelOffset, width, height, compression === 2);
+    const rleError = validateBmpRle(
+      bytes,
+      pixelOffset,
+      declaredSize,
+      width,
+      height,
+      compression === 2,
+    );
     if (rleError !== null) return fail("image/bmp", rleError);
   }
   return { ok: true, mimeType: "image/bmp", width, height };
@@ -1590,6 +1707,7 @@ function validateBmp(bytes: Uint8Array): ImageValidationResult {
 function validateBmpRle(
   bytes: Uint8Array,
   pixelOffset: number,
+  endOffset: number,
   width: number,
   height: number,
   isRle4: boolean,
@@ -1597,8 +1715,8 @@ function validateBmpRle(
   let pos = pixelOffset;
   let x = 0;
   let y = 0;
-  if (pos >= bytes.length) return "truncated BMP RLE pixel data";
-  while (pos + 2 <= bytes.length) {
+  if (pos >= endOffset) return "truncated BMP RLE pixel data";
+  while (pos + 2 <= endOffset) {
     const count = bytes[pos]!;
     const value = bytes[pos + 1]!;
     pos += 2;
@@ -1618,7 +1736,7 @@ function validateBmpRle(
       return null;
     }
     if (value === 2) {
-      if (pos + 2 > bytes.length) return "truncated BMP RLE delta";
+      if (pos + 2 > endOffset) return "truncated BMP RLE delta";
       x += bytes[pos]!;
       y += bytes[pos + 1]!;
       pos += 2;
@@ -1627,7 +1745,7 @@ function validateBmpRle(
     }
     const dataBytes = isRle4 ? Math.ceil(value / 2) : value;
     const paddedBytes = (dataBytes + 1) & ~1;
-    if (pos + paddedBytes > bytes.length) return "truncated BMP RLE absolute run";
+    if (pos + paddedBytes > endOffset) return "truncated BMP RLE absolute run";
     if (y >= height || x + value > width) {
       return "corrupted BMP RLE absolute run exceeds image bounds";
     }

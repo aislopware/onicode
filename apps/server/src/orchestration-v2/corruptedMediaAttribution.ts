@@ -30,6 +30,9 @@ const MAX_CANDIDATE_FILES = 20;
 const MAX_PRIOR_RUNS_TO_SCAN = 5;
 const MAX_FAILURE_MESSAGE_CHARS = 4_096;
 const CANDIDATE_READ_TIMEOUT = "500 millis";
+const MAX_ATTRIBUTION_INPUT_BYTES = 16 * 1024 * 1024;
+const MAX_ATTRIBUTION_DECODED_PIXELS = 16_000_000;
+const MAX_ATTRIBUTION_VALIDATION_MS = 200;
 
 const VALIDATABLE_VIEWED_MIME_BY_EXT: Readonly<Record<string, string>> = {
   ".png": "image/png",
@@ -39,6 +42,17 @@ const VALIDATABLE_VIEWED_MIME_BY_EXT: Readonly<Record<string, string>> = {
   ".gif": "image/gif",
   ".bmp": "image/bmp",
 };
+
+const VALIDATABLE_IMAGE_MIME_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/jpg",
+  "image/webp",
+  "image/gif",
+  "image/bmp",
+  "image/x-ms-bmp",
+  "image/x-bmp",
+]);
 
 interface ImageCandidate {
   readonly itemId: TurnItemId;
@@ -291,7 +305,18 @@ export const enrichCorruptedMediaFailure = Effect.fn("orchestrationV2.enrichCorr
         ? `; provider error: ${rawDetail.length > 140 ? `${rawDetail.slice(0, 139)}…` : rawDetail}`
         : "";
 
+    let totalInputBytes = 0;
+    let totalDecodedPixels = 0;
+    const scanStartedAt = performance.now();
+
     for (const candidate of candidates) {
+      if (
+        totalInputBytes >= MAX_ATTRIBUTION_INPUT_BYTES ||
+        totalDecodedPixels >= MAX_ATTRIBUTION_DECODED_PIXELS ||
+        performance.now() - scanStartedAt >= MAX_ATTRIBUTION_VALIDATION_MS
+      ) {
+        break;
+      }
       let bytes: Buffer | null = null;
       if (candidate.filePath !== null) {
         bytes = yield* readRegularCandidateBytes(fileSystem, candidate.filePath);
@@ -302,27 +327,35 @@ export const enrichCorruptedMediaFailure = Effect.fn("orchestrationV2.enrichCorr
         bytes = Buffer.from(candidate.inlineBase64, "base64");
       }
       if (bytes === null || bytes.byteLength > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) continue;
+      if (totalInputBytes > 0 && totalInputBytes + bytes.byteLength > MAX_ATTRIBUTION_INPUT_BYTES) {
+        continue;
+      }
+      totalInputBytes += bytes.byteLength;
+      yield* Effect.yieldNow;
       const validated = validateImageBytes(bytes, {
         declaredMimeType: candidate.declaredMimeType,
       });
-      if (!validated.ok) {
-        // Avoid blaming non-raster viewed files whose format validateImageBytes does not inspect.
-        if (
-          validated.mimeType === null &&
-          bytes.byteLength > 0 &&
-          candidate.declaredMimeType === undefined
-        ) {
-          continue;
-        }
-        return {
-          ...input.failure,
-          code: canonicalCode,
-          retryable: input.failure.retryable ?? true,
-          message: clampMessage(
-            `${harness} rejected corrupted media (likely cause: ${formatCandidateLabel(candidate)}, ${bytes.byteLength} bytes: ${validated.detail}${rawSnippet}). ${recoveryTail}`,
-          ),
-        };
+      if (validated.ok) {
+        totalDecodedPixels += validated.width * validated.height;
+        continue;
       }
+      const normalizedDeclared = candidate.declaredMimeType?.split(";", 1)[0]?.trim().toLowerCase();
+      // Avoid blaming formats validateImageBytes does not inspect (e.g. SVG, HEIC, or untyped viewed files).
+      if (
+        validated.mimeType === null &&
+        bytes.byteLength > 0 &&
+        (normalizedDeclared === undefined || !VALIDATABLE_IMAGE_MIME_TYPES.has(normalizedDeclared))
+      ) {
+        continue;
+      }
+      return {
+        ...input.failure,
+        code: canonicalCode,
+        retryable: input.failure.retryable ?? true,
+        message: clampMessage(
+          `${harness} rejected corrupted media (likely cause: ${formatCandidateLabel(candidate)}, ${bytes.byteLength} bytes: ${validated.detail}${rawSnippet}). ${recoveryTail}`,
+        ),
+      };
     }
 
     const recentInFailingRun =

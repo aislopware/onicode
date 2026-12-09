@@ -559,5 +559,79 @@ describe("validateImageBytes", () => {
       mimeType: "image/png",
       detail: expect.stringMatching(/APNG fdAT/i),
     });
+
+    // Indexed 1-bit PNG with 1 palette entry: pixel index 1 must fail, index 0 (even with 1 padding bits) passes.
+    const makeIndexed1BitPng = (scanlineByte: number) => {
+      const ihdr = Buffer.alloc(13);
+      ihdr.writeUInt32BE(1, 0);
+      ihdr.writeUInt32BE(1, 4);
+      ihdr[8] = 1; // 1-bit
+      ihdr[9] = 3; // indexed
+      const plte = Buffer.from([255, 0, 0]); // 1 entry (valid index = 0 only)
+      const idat = NodeZlib.deflateSync(Buffer.from([0x00, scanlineByte]));
+      return Buffer.concat([
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        pngChunkWithCrc("IHDR", ihdr),
+        pngChunkWithCrc("PLTE", plte),
+        pngChunkWithCrc("IDAT", idat),
+        pngChunkWithCrc("IEND", Buffer.alloc(0)),
+      ]);
+    };
+    expect(validateImageBytes(makeIndexed1BitPng(0x80))).toEqual({
+      ok: false,
+      mimeType: "image/png",
+      detail: expect.stringMatching(/palette index/i),
+    });
+    expect(validateImageBytes(makeIndexed1BitPng(0x7f))).toEqual({
+      ok: true,
+      mimeType: "image/png",
+      width: 1,
+      height: 1,
+    });
+
+    // Indexed 8-bit PNG using Sub filter producing out-of-range index on pixel 1 must fail.
+    const makeIndexed8BitSubPng = (secondDelta: number) => {
+      const ihdr = Buffer.alloc(13);
+      ihdr.writeUInt32BE(2, 0);
+      ihdr.writeUInt32BE(1, 4);
+      ihdr[8] = 8;
+      ihdr[9] = 3;
+      const plte = Buffer.from([0, 0, 0, 255, 255, 255]); // 2 entries: 0, 1
+      const idat = NodeZlib.deflateSync(Buffer.from([0x01, 0x01, secondDelta]));
+      return Buffer.concat([
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        pngChunkWithCrc("IHDR", ihdr),
+        pngChunkWithCrc("PLTE", plte),
+        pngChunkWithCrc("IDAT", idat),
+        pngChunkWithCrc("IEND", Buffer.alloc(0)),
+      ]);
+    };
+    expect(validateImageBytes(makeIndexed8BitSubPng(0x01))).toEqual({
+      ok: false,
+      mimeType: "image/png",
+      detail: expect.stringMatching(/palette index/i),
+    });
+    expect(validateImageBytes(makeIndexed8BitSubPng(0x00))).toEqual({
+      ok: true,
+      mimeType: "image/png",
+      width: 2,
+      height: 1,
+    });
+
+    // BMP declaring bfSize shorter than pixelOffset + pixelBytes must fail even when backing buffer is larger.
+    const bmpShortDeclared = Buffer.alloc(64);
+    bmpShortDeclared.write("BM", 0, "ascii");
+    bmpShortDeclared.writeUInt32LE(56, 2); // 54 + 2 bytes, shorter than 1x1 24-bit 4-byte padded row
+    bmpShortDeclared.writeUInt32LE(54, 10);
+    bmpShortDeclared.writeUInt32LE(40, 14);
+    bmpShortDeclared.writeInt32LE(1, 18);
+    bmpShortDeclared.writeInt32LE(1, 22);
+    bmpShortDeclared.writeUInt16LE(1, 26);
+    bmpShortDeclared.writeUInt16LE(24, 28);
+    expect(validateImageBytes(bmpShortDeclared, { declaredMimeType: "image/bmp" })).toEqual({
+      ok: false,
+      mimeType: "image/bmp",
+      detail: expect.stringMatching(/truncated BMP pixel data/i),
+    });
   });
 });
