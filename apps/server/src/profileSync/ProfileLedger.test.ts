@@ -2,6 +2,7 @@
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
 
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -41,6 +42,7 @@ import {
   memberAdmitKey,
   memberRemovedKey,
   memberReplicaKey,
+  resolveRoster,
 } from "./ProfileMembership.ts";
 
 const ENCODER = new TextEncoder();
@@ -1309,6 +1311,556 @@ describe("ProfileLedger", () => {
             assert.equal(overflowRes.failure.reason, "roster_limit_exceeded");
           }
         }
+
+        // R2 Blocker #5: removing 1 active member frees a slot for local authoring, AND concurrent remote 63->64 admits converge!
+        yield* capLedger.authorEntry({
+          ns: MEMBER_NAMESPACE,
+          key: memberRemovedKey(mid("m1"), mid("m0")),
+          value: encodeMemberRemovedValue({
+            removedBy: mid("m0"),
+            keepAdmitted: [],
+            removedAt: ISO_T0,
+          }),
+          wallNowMs: T0 + 1100,
+          signPrivDer: founderKeys.signPrivDer,
+        });
+        yield* capLedger.authorEntry({
+          ns: MEMBER_NAMESPACE,
+          key: memberAdmitKey(mid("m-overflow"), mid("m0")),
+          value: encodeMemberAdmitValue({
+            memberId: mid("m-overflow"),
+            environmentId: eid("env-overflow"),
+            signPubKeyB64: overflowKeys.signPubB64,
+            encPubKeyB64: overflowKeys.encPubB64,
+            admittedBy: mid("m0"),
+            admittedAt: ISO_T0,
+          }),
+          wallNowMs: T0 + 1200,
+          signPrivDer: founderKeys.signPrivDer,
+        });
+        // Remote 65th active member (concurrent 63->64 admit from another replica) MUST be accepted on merge!
+        const concurrentKeys = generateMemberKeys();
+        const remoteAdmit65 = makeSignedCustomEntry({
+          profileId: pid("prof-cap"),
+          ns: MEMBER_NAMESPACE,
+          key: memberAdmitKey(mid("m-concurrent"), mid("m0")),
+          purgeGen: 0,
+          hlcWall: T0 + 1300,
+          hlcCnt: 0,
+          originMemberId: mid("m0"),
+          originReplicaId: rid("rep-m0-peer"),
+          originSeq: 1,
+          schemaVer: 1,
+          deleted: 0,
+          value: encodeMemberAdmitValue({
+            memberId: mid("m-concurrent"),
+            environmentId: eid("env-concurrent"),
+            signPubKeyB64: concurrentKeys.signPubB64,
+            encPubKeyB64: concurrentKeys.encPubB64,
+            admittedBy: mid("m0"),
+            admittedAt: ISO_T0,
+          }),
+          blobHashes: [],
+          signPrivDer: founderKeys.signPrivDer,
+        });
+        const remote65Merge = yield* capLedger.mergeEntry(remoteAdmit65, { wallNowMs: T0 + 1300 });
+        assert.equal(remote65Merge.outcome, "applied");
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "R2 Blockers #1, #3, #4, #5, #8: equivocation tiebreak, identity-only admit idempotency, atomic removal, projection hashes, no member withdrawals, and BFS depth conflict rejection",
+    () =>
+      Effect.gen(function* () {
+        const tmpDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "oni-r2-ledger-"));
+        const dbPath = NodePath.join(tmpDir, "profile.sqlite");
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => NodeFS.rmSync(tmpDir, { recursive: true, force: true })),
+        );
+
+        const ledger1 = yield* openProfileLedger(dbPath);
+        const ledger2 = yield* openProfileLedger(":memory:");
+        const founder = generateMemberKeys();
+        const mallory = generateMemberKeys();
+        const bob = generateMemberKeys();
+        const childKept = generateMemberKeys();
+        const childUnkept = generateMemberKeys();
+        const spoof = generateMemberKeys();
+        const profileId = pid("prof-r2-suite");
+
+        // Verify renamed member-scoped SQLite indexes exist on disk.
+        const inspectDb = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
+        try {
+          const indexes = inspectDb
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'index'")
+            .all()
+            .map((row) => String(row.name));
+          assert.isTrue(indexes.includes("idx_entries_member_replica_seq_v2"));
+          assert.isTrue(indexes.includes("idx_withdrawals_member_replica_v2"));
+          assert.isFalse(indexes.includes("idx_entries_origin_seq"));
+          assert.isFalse(indexes.includes("idx_withdrawals_replica"));
+        } finally {
+          inspectDb.close();
+        }
+
+        for (const [ledger, replica] of [
+          [ledger1, rid("rep-f1")],
+          [ledger2, rid("rep-f2")],
+        ] as const) {
+          yield* ledger.initializeProfile({
+            profileId,
+            founderMemberId: mid("F"),
+            memberId: mid("F"),
+            replicaId: replica,
+            wallNowMs: T0,
+          });
+        }
+
+        const admitF = yield* ledger1.authorEntry({
+          ns: MEMBER_NAMESPACE,
+          key: memberAdmitKey(mid("F"), mid("F")),
+          value: encodeMemberAdmitValue({
+            memberId: mid("F"),
+            environmentId: eid("env-F"),
+            signPubKeyB64: founder.signPubB64,
+            encPubKeyB64: founder.encPubB64,
+            admittedBy: mid("F"),
+            admittedAt: ISO_T0,
+          }),
+          wallNowMs: T0 + 1,
+          signPrivDer: founder.signPrivDer,
+        });
+        const admitMallory = yield* ledger1.authorEntry({
+          ns: MEMBER_NAMESPACE,
+          key: memberAdmitKey(mid("Mallory"), mid("F")),
+          value: encodeMemberAdmitValue({
+            memberId: mid("Mallory"),
+            environmentId: eid("env-Mallory"),
+            signPubKeyB64: mallory.signPubB64,
+            encPubKeyB64: mallory.encPubB64,
+            admittedBy: mid("F"),
+            admittedAt: ISO_T0,
+          }),
+          wallNowMs: T0 + 2,
+          signPrivDer: founder.signPrivDer,
+        });
+        yield* ledger2.mergeBatch([admitF, admitMallory], { wallNowMs: T0 + 5 });
+
+        // R2 Blocker #4: re-authoring an admit edge with identical identity & a fresh admittedAt is a no-op!
+        const seqBeforeReendorse = (yield* ledger1.getProfile())!.nextOriginSeq;
+        const reendorsed = yield* ledger1.authorEntry({
+          ns: MEMBER_NAMESPACE,
+          key: memberAdmitKey(mid("Mallory"), mid("F")),
+          value: encodeMemberAdmitValue({
+            memberId: mid("Mallory"),
+            environmentId: eid("env-Mallory"),
+            signPubKeyB64: mallory.signPubB64,
+            encPubKeyB64: mallory.encPubB64,
+            admittedBy: mid("F"),
+            admittedAt: "2026-10-16T00:00:00.000Z" as IsoDateTime,
+          }),
+          wallNowMs: T0 + 10,
+          signPrivDer: founder.signPrivDer,
+        });
+        assert.equal(reendorsed.entryId, admitMallory.entryId);
+        assert.equal((yield* ledger1.getProfile())!.nextOriginSeq, seqBeforeReendorse);
+
+        // R2 Blocker #4: same-key equivocation on member/<t>/removed/<r> resolves by lowest entryId in BOTH orders and raises attention!
+        const eqRemA = makeSignedCustomEntry({
+          profileId,
+          ns: MEMBER_NAMESPACE,
+          key: memberRemovedKey(mid("Mallory"), mid("Mallory")),
+          purgeGen: 0,
+          hlcWall: T0 + 100,
+          hlcCnt: 0,
+          originMemberId: mid("Mallory"),
+          originReplicaId: rid("rep-m-1"),
+          originSeq: 1,
+          schemaVer: 1,
+          deleted: 0,
+          value: encodeMemberRemovedValue({
+            removedBy: mid("Mallory"),
+            keepAdmitted: [],
+            reason: "reason-a",
+            removedAt: ISO_T0,
+          }),
+          blobHashes: [],
+          signPrivDer: mallory.signPrivDer,
+        });
+        const eqRemB = makeSignedCustomEntry({
+          profileId,
+          ns: MEMBER_NAMESPACE,
+          key: memberRemovedKey(mid("Mallory"), mid("Mallory")),
+          purgeGen: 0,
+          hlcWall: T0 + 200,
+          hlcCnt: 0,
+          originMemberId: mid("Mallory"),
+          originReplicaId: rid("rep-m-2"),
+          originSeq: 1,
+          schemaVer: 1,
+          deleted: 0,
+          value: encodeMemberRemovedValue({
+            removedBy: mid("Mallory"),
+            keepAdmitted: [mid("F")],
+            reason: "reason-b",
+            removedAt: ISO_T0,
+          }),
+          blobHashes: [],
+          signPrivDer: mallory.signPrivDer,
+        });
+        const expectedLowestId = eqRemA.entryId < eqRemB.entryId ? eqRemA.entryId : eqRemB.entryId;
+
+        const eqPeer1 = yield* openProfileLedger(":memory:");
+        const eqPeer2 = yield* openProfileLedger(":memory:");
+        for (const p of [eqPeer1, eqPeer2]) {
+          yield* p.initializeProfile({
+            profileId,
+            founderMemberId: mid("F"),
+            memberId: mid("F"),
+            replicaId: rid("rep-eq"),
+            wallNowMs: T0,
+          });
+          yield* p.mergeBatch([admitF, admitMallory], { wallNowMs: T0 + 5 });
+        }
+        yield* eqPeer1.mergeEntry(eqRemA, { wallNowMs: T0 + 210 });
+        const eq1Second = yield* eqPeer1.mergeEntry(eqRemB, { wallNowMs: T0 + 220 });
+        yield* eqPeer2.mergeEntry(eqRemB, { wallNowMs: T0 + 210 });
+        const eq2Second = yield* eqPeer2.mergeEntry(eqRemA, { wallNowMs: T0 + 220 });
+
+        assert.equal(
+          (yield* eqPeer1.getEntry(
+            MEMBER_NAMESPACE,
+            memberRemovedKey(mid("Mallory"), mid("Mallory")),
+          ))!.entryId,
+          expectedLowestId,
+        );
+        assert.equal(
+          (yield* eqPeer2.getEntry(
+            MEMBER_NAMESPACE,
+            memberRemovedKey(mid("Mallory"), mid("Mallory")),
+          ))!.entryId,
+          expectedLowestId,
+        );
+        assert.deepEqual(
+          yield* eqPeer1.computeNamespaceDigests(),
+          yield* eqPeer2.computeNamespaceDigests(),
+        );
+        if (eq1Second.outcome === "applied" || eq1Second.outcome === "lost") {
+          assert.isTrue(eq1Second.duplicateReplicaDetected);
+        }
+        if (eq2Second.outcome === "applied" || eq2Second.outcome === "lost") {
+          assert.isTrue(eq2Second.duplicateReplicaDetected);
+        }
+        const eqAlerts1 = yield* eqPeer1.listAttention("duplicate_replica");
+        const eqAlerts2 = yield* eqPeer2.listAttention("duplicate_replica");
+        assert.isTrue(eqAlerts1.some((a) => a.detailJson.includes("member_edge_equivocation")));
+        assert.isTrue(eqAlerts2.some((a) => a.detailJson.includes("member_edge_equivocation")));
+
+        // R2 Blocker #8: Mallory HLC=0 spoof for Bob is rejected after Founder admits Bob; if Mallory arrives first, Founder still overrides!
+        const founderAdmitBob = yield* ledger1.authorEntry({
+          ns: MEMBER_NAMESPACE,
+          key: memberAdmitKey(mid("Bob"), mid("F")),
+          value: encodeMemberAdmitValue({
+            memberId: mid("Bob"),
+            environmentId: eid("env-Bob"),
+            signPubKeyB64: bob.signPubB64,
+            encPubKeyB64: bob.encPubB64,
+            admittedBy: mid("F"),
+            admittedAt: ISO_T0,
+          }),
+          wallNowMs: T0 + 300,
+          signPrivDer: founder.signPrivDer,
+        });
+        const mallorySpoofBob = makeSignedCustomEntry({
+          profileId,
+          ns: MEMBER_NAMESPACE,
+          key: memberAdmitKey(mid("Bob"), mid("Mallory")),
+          purgeGen: 0,
+          hlcWall: 0,
+          hlcCnt: 0,
+          originMemberId: mid("Mallory"),
+          originReplicaId: rid("rep-m"),
+          originSeq: 1,
+          schemaVer: 1,
+          deleted: 0,
+          value: encodeMemberAdmitValue({
+            memberId: mid("Bob"),
+            environmentId: eid("env-spoof"),
+            signPubKeyB64: spoof.signPubB64,
+            encPubKeyB64: spoof.encPubB64,
+            admittedBy: mid("Mallory"),
+            admittedAt: ISO_T0,
+          }),
+          blobHashes: [],
+          signPrivDer: mallory.signPrivDer,
+        });
+        // On ledger1 (Founder admitted Bob first): Mallory's conflicting admit is rejected with member_identity_mismatch!
+        const spoofRejected = yield* Effect.result(
+          ledger1.mergeEntry(mallorySpoofBob, { wallNowMs: T0 + 310 }),
+        );
+        assert.equal(spoofRejected._tag, "Failure");
+        if (
+          spoofRejected._tag === "Failure" &&
+          spoofRejected.failure._tag === "InvalidEnvelopeError"
+        ) {
+          assert.equal(spoofRejected.failure.reason, "member_identity_mismatch");
+        }
+        // On ledger2 (Mallory's spoof arrives FIRST): Founder's admit is STILL accepted and overrides Mallory by BFS depth!
+        const spoofFirst = yield* ledger2.mergeEntry(mallorySpoofBob, { wallNowMs: T0 + 310 });
+        assert.equal(spoofFirst.outcome, "applied");
+        const founderOverride = yield* ledger2.mergeEntry(founderAdmitBob, { wallNowMs: T0 + 320 });
+        assert.equal(founderOverride.outcome, "applied");
+        const roster2 = resolveRoster(yield* ledger2.listEntries(MEMBER_NAMESPACE), mid("F"));
+        assert.equal(roster2.identities.get(mid("Bob"))?.signPubKeyB64, bob.signPubB64);
+
+        // R2 Blocker #5: member/* entries can NEVER be withdrawn or hidden from digests/manifests.
+        const memberSeqBeforeWithdraw = admitF.originSeq;
+        const settingToWithdraw = yield* ledger1.authorEntry({
+          ns: "settings",
+          key: "skewed",
+          value: ENCODER.encode('"future"'),
+          wallNowMs: T0 + 10 * 60 * 60 * 1000,
+          signPrivDer: founder.signPrivDer,
+        });
+        const w = yield* ledger1.authorWithdrawWithReplacements({
+          seqFrom: memberSeqBeforeWithdraw,
+          seqTo: settingToWithdraw.originSeq,
+          wallNowMs: T0 + 400,
+          measuredSkewMs: 10 * 60 * 60 * 1000,
+          signPrivDer: founder.signPrivDer,
+        });
+        assert.isFalse(w.replacements.some((r) => r.ns === MEMBER_NAMESPACE));
+        assert.isNotNull(
+          yield* ledger1.getEntry(MEMBER_NAMESPACE, memberAdmitKey(mid("F"), mid("F"))),
+        );
+        const memberManifest = yield* ledger1.listManifest(MEMBER_NAMESPACE);
+        assert.isTrue(memberManifest.some((m) => m.key === memberAdmitKey(mid("F"), mid("F"))));
+
+        // Incoming withdrawal containing a member/* replacement is explicitly rejected.
+        const forgedMemberWithdraw = signWithdraw(
+          {
+            profileId,
+            originMemberId: mid("F"),
+            originReplicaId: rid("rep-f1"),
+            seqFrom: 1,
+            seqTo: 1,
+            replacementEntryIds: [admitF.entryId],
+          },
+          founder.signPrivDer,
+        );
+        const badW: SignedWithdrawal = {
+          withdrawId: forgedMemberWithdraw.withdrawId,
+          profileId,
+          originMemberId: mid("F"),
+          originReplicaId: rid("rep-f1"),
+          seqFrom: 1,
+          seqTo: 1,
+          replacements: [admitF],
+          sig: forgedMemberWithdraw.sig,
+        };
+        const badWRes = yield* Effect.result(
+          ledger2.applyWithdrawWithReplacements(badW, { wallNowMs: T0 + 450 }),
+        );
+        assert.equal(badWRes._tag, "Failure");
+        if (badWRes._tag === "Failure" && badWRes.failure._tag === "InvalidEnvelopeError") {
+          assert.equal(badWRes.failure.reason, "member_withdrawal_forbidden");
+        }
+
+        // R2 Blocker #3: removeMemberAtomic keeps kept child idempotently, re-authors live + tombstone entries preserving HLC, and purges unkept child in ONE tx!
+        const admitChildKeptByMallory = makeSignedCustomEntry({
+          profileId,
+          ns: MEMBER_NAMESPACE,
+          key: memberAdmitKey(mid("ChildKept"), mid("Mallory")),
+          purgeGen: 0,
+          hlcWall: T0 + 500,
+          hlcCnt: 0,
+          originMemberId: mid("Mallory"),
+          originReplicaId: rid("rep-m"),
+          originSeq: 2,
+          schemaVer: 1,
+          deleted: 0,
+          value: encodeMemberAdmitValue({
+            memberId: mid("ChildKept"),
+            environmentId: eid("env-kept"),
+            signPubKeyB64: childKept.signPubB64,
+            encPubKeyB64: childKept.encPubB64,
+            admittedBy: mid("Mallory"),
+            admittedAt: ISO_T0,
+          }),
+          blobHashes: [],
+          signPrivDer: mallory.signPrivDer,
+        });
+        const admitChildUnkeptByMallory = makeSignedCustomEntry({
+          profileId,
+          ns: MEMBER_NAMESPACE,
+          key: memberAdmitKey(mid("ChildUnkept"), mid("Mallory")),
+          purgeGen: 0,
+          hlcWall: T0 + 501,
+          hlcCnt: 0,
+          originMemberId: mid("Mallory"),
+          originReplicaId: rid("rep-m"),
+          originSeq: 3,
+          schemaVer: 1,
+          deleted: 0,
+          value: encodeMemberAdmitValue({
+            memberId: mid("ChildUnkept"),
+            environmentId: eid("env-unkept"),
+            signPubKeyB64: childUnkept.signPubB64,
+            encPubKeyB64: childUnkept.encPubB64,
+            admittedBy: mid("Mallory"),
+            admittedAt: ISO_T0,
+          }),
+          blobHashes: [],
+          signPrivDer: mallory.signPrivDer,
+        });
+        const malloryLive = makeSignedCustomEntry({
+          profileId,
+          ns: "settings",
+          key: "malloryLive",
+          purgeGen: 0,
+          hlcWall: T0 + 510,
+          hlcCnt: 2,
+          originMemberId: mid("Mallory"),
+          originReplicaId: rid("rep-m"),
+          originSeq: 4,
+          schemaVer: 1,
+          deleted: 0,
+          value: ENCODER.encode('"keep-me"'),
+          blobHashes: [],
+          signPrivDer: mallory.signPrivDer,
+        });
+        const malloryTombstone = makeSignedCustomEntry({
+          profileId,
+          ns: "settings",
+          key: "malloryDeleted",
+          purgeGen: 0,
+          hlcWall: T0 + 511,
+          hlcCnt: 3,
+          originMemberId: mid("Mallory"),
+          originReplicaId: rid("rep-m"),
+          originSeq: 5,
+          schemaVer: 1,
+          deleted: 1,
+          value: null,
+          blobHashes: [],
+          signPrivDer: mallory.signPrivDer,
+        });
+        const unkeptEntry = makeSignedCustomEntry({
+          profileId,
+          ns: "settings",
+          key: "fromUnkeptChild",
+          purgeGen: 0,
+          hlcWall: T0 + 520,
+          hlcCnt: 0,
+          originMemberId: mid("ChildUnkept"),
+          originReplicaId: rid("rep-u"),
+          originSeq: 1,
+          schemaVer: 1,
+          deleted: 0,
+          value: ENCODER.encode('"drop-me"'),
+          blobHashes: [],
+          signPrivDer: childUnkept.signPrivDer,
+        });
+        yield* ledger1.mergeBatch(
+          [
+            admitChildKeptByMallory,
+            admitChildUnkeptByMallory,
+            malloryLive,
+            malloryTombstone,
+            unkeptEntry,
+          ],
+          { wallNowMs: T0 + 530 },
+        );
+
+        const atomicRes = yield* ledger1.removeMemberAtomic({
+          targetMemberId: mid("Mallory"),
+          removerMemberId: mid("F"),
+          keepAdmitted: [mid("ChildKept")],
+          keepAdmitItems: [
+            {
+              ns: MEMBER_NAMESPACE,
+              key: memberAdmitKey(mid("ChildKept"), mid("F")),
+              value: encodeMemberAdmitValue({
+                memberId: mid("ChildKept"),
+                environmentId: eid("env-kept"),
+                signPubKeyB64: childKept.signPubB64,
+                encPubKeyB64: childKept.encPubB64,
+                admittedBy: mid("F"),
+                admittedAt: ISO_T0,
+              }),
+            },
+          ],
+          reason: "compromised",
+          wallNowMs: T0 + 600,
+          removedAt: ISO_T0,
+          signPrivDer: founder.signPrivDer,
+        });
+        assert.equal(atomicRes.authoredEntries.length, 2);
+        assert.equal(atomicRes.reauthored.length, 2);
+        assert.deepEqual(atomicRes.unkeptChildren, [mid("ChildUnkept")]);
+        assert.equal(atomicRes.purgedEntries, 1);
+
+        const keptLive = (yield* ledger1.getEntry("settings", "malloryLive"))!;
+        assert.equal(keptLive.originMemberId, mid("F"));
+        assert.equal(keptLive.hlcWall, malloryLive.hlcWall);
+        assert.equal(keptLive.hlcCnt, malloryLive.hlcCnt);
+        const keptTomb = (yield* ledger1.getEntry("settings", "malloryDeleted"))!;
+        assert.equal(keptTomb.originMemberId, mid("F"));
+        assert.equal(keptTomb.deleted, 1);
+        assert.equal(keptTomb.hlcWall, malloryTombstone.hlcWall);
+        assert.equal(keptTomb.hlcCnt, malloryTombstone.hlcCnt);
+        assert.isNull(yield* ledger1.getEntry("settings", "fromUnkeptChild"));
+
+        // R2 Blocker #1: applied_projection_hashes CRUD + cleared on startCleanEpoch.
+        yield* ledger1.setAppliedProjectionHash({
+          ns: "settings",
+          key: "defaultTheme",
+          entryId: "e-1",
+          contentHash: "h-1",
+        });
+        yield* ledger1.setAppliedProjectionHash({
+          ns: "theme",
+          key: "nord",
+          entryId: "e-2",
+          contentHash: "h-2",
+        });
+        assert.deepEqual(yield* ledger1.listAppliedProjectionHashes(), [
+          { ns: "settings", key: "defaultTheme", entryId: "e-1", contentHash: "h-1" },
+          { ns: "theme", key: "nord", entryId: "e-2", contentHash: "h-2" },
+        ]);
+        yield* ledger1.deleteAppliedProjectionHash("theme", "nord");
+        assert.equal((yield* ledger1.listAppliedProjectionHashes()).length, 1);
+        yield* ledger1.startCleanEpoch({
+          newProfileId: pid("prof-r2-epoch-2"),
+          newReplicaId: rid("rep-f-epoch-2"),
+          founderMemberId: mid("F"),
+          memberId: mid("F"),
+          wallNowMs: T0 + 1000,
+          signPrivDer: founder.signPrivDer,
+          activeMemberEntries: [
+            {
+              ns: MEMBER_NAMESPACE,
+              key: memberAdmitKey(mid("F"), mid("F")),
+              value: encodeMemberAdmitValue({
+                memberId: mid("F"),
+                environmentId: eid("env-F"),
+                signPubKeyB64: founder.signPubB64,
+                encPubKeyB64: founder.encPubB64,
+                admittedBy: mid("F"),
+                admittedAt: ISO_T0,
+              }),
+            },
+          ],
+        });
+        assert.deepEqual(yield* ledger1.listAppliedProjectionHashes(), []);
+        yield* ledger1.setAppliedProjectionHash({
+          ns: "settings",
+          key: "k",
+          entryId: "e-3",
+          contentHash: "h-3",
+        });
+        yield* ledger1.clearAppliedProjectionHashes();
+        assert.deepEqual(yield* ledger1.listAppliedProjectionHashes(), []);
       }).pipe(Effect.scoped),
   );
 });

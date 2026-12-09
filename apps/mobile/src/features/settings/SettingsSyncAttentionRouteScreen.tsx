@@ -307,7 +307,7 @@ function EnvironmentAttentionBlock(props: {
         <AutoAcceptedSkillUpdatesSection
           environmentId={environmentId}
           machineLabel={environment.label}
-          title={heading(gt`Auto-accepted skill updates`)}
+          title={heading(gt`Recent skill updates`)}
           joined={joined}
         />
       </View>
@@ -569,7 +569,7 @@ function EnvironmentAttentionBlock(props: {
       <AutoAcceptedSkillUpdatesSection
         environmentId={environmentId}
         machineLabel={environment.label}
-        title={heading(gt`Auto-accepted skill updates`)}
+        title={heading(gt`Recent skill updates`)}
         joined={joined}
       />
     </View>
@@ -680,7 +680,7 @@ export function AutoAcceptedSkillUpdatesSection(props: {
   return (
     <SettingsSection
       title={title}
-      footer={gt`Skills updated automatically on ${{ machine: machineLabel }} can be revoked or rolled back to their previous approved version.`}
+      footer={gt`Recently updated skills on ${{ machine: machineLabel }} can be rolled back to their previous approved version, or have auto-accept revoked.`}
     >
       {error !== null ? (
         <Text accessibilityRole="alert" className="px-4 pt-3 text-sm text-danger-foreground">

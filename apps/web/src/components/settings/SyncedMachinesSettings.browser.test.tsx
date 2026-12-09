@@ -355,4 +355,65 @@ describe("SyncedMachinesSettings", () => {
     await expect.element(screen.getByRole("button", { name: /Choose file/ })).toBeDisabled();
     await expect.element(screen.getByRole("button", { name: "Import backup" })).toBeDisabled();
   });
+
+  it("allows removing disputed and unendorsed members and disables Disable relay when relay is already off", async () => {
+    setup({ permitted: true });
+    mockState.status = makeStatus({ relay: null });
+    mockState.members = [
+      makeMembers()[0]!,
+      {
+        ...makeMembers()[1]!,
+        memberId: ProfileMemberId.make("mem-disputed"),
+        label: "Disputed Laptop",
+        status: "disputed",
+        isSelf: false,
+      },
+      {
+        ...makeMembers()[2]!,
+        memberId: ProfileMemberId.make("mem-unendorsed"),
+        label: "Unendorsed Box",
+        status: "unendorsed",
+        isSelf: false,
+      },
+      {
+        ...makeMembers()[2]!,
+        memberId: ProfileMemberId.make("mem-removed"),
+        label: "Retired Box",
+        status: "removed",
+        isSelf: false,
+      },
+    ];
+
+    await using screen = await render(<SyncedMachinesSettings initialTab="machines" />);
+
+    await expect.element(screen.getByText("Disputed Laptop")).toBeVisible();
+    await expect.element(screen.getByText("Unendorsed Box")).toBeVisible();
+    await expect.element(screen.getByText("Retired Box")).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: /Remove & revoke/ })).toHaveLength(2);
+
+    await screen.rerender(<SyncedMachinesSettings initialTab="relay" />);
+    await expect.element(screen.getByRole("button", { name: "Disable relay" })).toBeDisabled();
+
+    mockState.status = makeStatus({
+      relay: {
+        kind: "folder",
+        enabled: true,
+        lastSyncedAt: null,
+        localPath: "/tmp/onicode-relay",
+      },
+    });
+    await screen.rerender(<SyncedMachinesSettings initialTab="relay" />);
+    await expect.element(screen.getByRole("button", { name: "Save relay" })).toBeEnabled();
+
+    await userEvent.click(screen.getByRole("combobox", { name: "Relay backend" }));
+    await userEvent.click(page.getByRole("option", { name: "Disabled" }));
+
+    const disableButton = screen.getByRole("button", { name: "Disable relay" });
+    await expect.element(disableButton).toBeEnabled();
+    await userEvent.click(disableButton);
+    expect(mockState.configureRelay).toHaveBeenCalledExactlyOnceWith({
+      environmentId: laptopEnvId,
+      input: { config: null },
+    });
+  });
 });

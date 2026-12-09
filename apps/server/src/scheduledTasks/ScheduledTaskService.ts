@@ -714,25 +714,23 @@ export const layer = Layer.effect(
     const reconcileGate = yield* Effect.serviceOption(ScheduledTaskReconcileGate);
     const gateOpenedAtRef = yield* Ref.make<number | null>(null);
     const remoteSchedulesRef = yield* Ref.make<ReadonlyMap<string, ScheduleReplica>>(new Map());
-    yield* sql`
-      CREATE TABLE IF NOT EXISTS scheduled_task_moved_from (
-        task_id TEXT PRIMARY KEY,
-        member_id TEXT NOT NULL,
-        source_task_id TEXT NOT NULL
-      )
-    `.pipe(Effect.ignore);
     const initialMovedRows = yield* sql<{
       readonly task_id: string;
-      readonly member_id: string;
+      readonly source_member_id: string;
       readonly source_task_id: string;
-    }>`SELECT task_id, member_id, source_task_id FROM scheduled_task_moved_from`.pipe(
-      Effect.orElseSucceed(() => []),
+    }>`SELECT task_id, source_member_id, source_task_id FROM scheduled_task_moved_from`.pipe(
+      NodeSqliteClient.readOnly,
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not load scheduled_task_moved_from rows", { cause }).pipe(
+          Effect.as([]),
+        ),
+      ),
     );
     const movedFromByTaskIdRef = yield* Ref.make<ReadonlyMap<ScheduledTaskId, ScheduleMovedFrom>>(
       new Map(
         initialMovedRows.map((row) => [
           ScheduledTaskId.make(row.task_id),
-          { memberId: row.member_id, taskId: row.source_task_id },
+          { memberId: row.source_member_id, taskId: row.source_task_id },
         ]),
       ),
     );
@@ -2044,16 +2042,6 @@ export const layer = Layer.effect(
       // of silently resetting an existing row.
       const stored = yield* findStored(id);
       const resolvedMovedFrom = options?.movedFrom ?? input.movedFrom;
-      if (resolvedMovedFrom !== undefined) {
-        yield* sql`
-          INSERT INTO scheduled_task_moved_from (task_id, member_id, source_task_id)
-          VALUES (${id}, ${resolvedMovedFrom.memberId}, ${resolvedMovedFrom.taskId})
-          ON CONFLICT(task_id) DO UPDATE SET
-            member_id = excluded.member_id,
-            source_task_id = excluded.source_task_id
-        `.pipe(Effect.ignore);
-        yield* Ref.update(movedFromByTaskIdRef, (map) => new Map(map).set(id, resolvedMovedFrom));
-      }
       const existingTask = stored?.task ?? null;
       const sameProject = existingTask?.projectId === input.projectId ? existingTask : null;
       const keepsModelSelection = options?.keepModelSelection === true && sameProject !== null;
@@ -2256,6 +2244,23 @@ export const layer = Layer.effect(
         },
         webhook,
       );
+      if (resolvedMovedFrom !== undefined) {
+        yield* sql`
+          INSERT INTO scheduled_task_moved_from (
+            task_id, source_member_id, source_task_id, updated_at
+          )
+          VALUES (${id}, ${resolvedMovedFrom.memberId}, ${resolvedMovedFrom.taskId}, ${iso(now)})
+          ON CONFLICT(task_id) DO UPDATE SET
+            source_member_id = excluded.source_member_id,
+            source_task_id = excluded.source_task_id,
+            updated_at = excluded.updated_at
+        `.pipe(
+          Effect.mapError((cause) =>
+            taskError("Could not record moved schedule provenance.", { taskId: id, cause }),
+          ),
+        );
+        yield* Ref.update(movedFromByTaskIdRef, (map) => new Map(map).set(id, resolvedMovedFrom));
+      }
       yield* notifyChanged;
       return { task: (yield* findTask(id)) ?? task };
     });
@@ -2369,6 +2374,10 @@ export const layer = Layer.effect(
             DELETE FROM scheduled_task_webhook_deliveries
             WHERE task_id IN (SELECT task_id FROM scheduled_tasks WHERE thread_id = ${threadId})
           `;
+            yield* sql`
+            DELETE FROM scheduled_task_moved_from
+            WHERE task_id IN (SELECT task_id FROM scheduled_tasks WHERE thread_id = ${threadId})
+          `;
             return yield* sql<{ task_id: ScheduledTaskId }>`
             DELETE FROM scheduled_tasks WHERE thread_id = ${threadId} RETURNING task_id
           `;
@@ -2385,7 +2394,18 @@ export const layer = Layer.effect(
           forgetWebhookTask(task_id).pipe(Effect.andThen(stopScheduledScripts(task_id))),
         { discard: true },
       );
-      if (removed.length > 0) yield* notifyChanged;
+      if (removed.length > 0) {
+        const removedIds = new Set(removed.map((r) => r.task_id));
+        yield* Ref.update(movedFromByTaskIdRef, (map) => {
+          let changed = false;
+          const next = new Map(map);
+          for (const taskId of removedIds) {
+            if (next.delete(taskId)) changed = true;
+          }
+          return changed ? next : map;
+        });
+        yield* notifyChanged;
+      }
     });
 
     const moveThreadTasks: ScheduledTaskService["Service"]["moveThreadTasks"] = Effect.fn(
@@ -3242,16 +3262,20 @@ export const layer = Layer.effect(
       Effect.fn("ScheduledTaskService.applyRemoteScheduleReplicas")(
         function* (replicas, localMemberId) {
           const autoDisabledTaskIds: Array<ScheduledTaskId> = [];
+          const validRemoteReplicas = replicas.filter(
+            (replica) =>
+              replica.ownerMemberId.trim().length > 0 &&
+              replica.taskId.trim().length > 0 &&
+              replica.ownerMemberId !== localMemberId,
+          );
           yield* Ref.update(remoteSchedulesRef, (map) => {
             const next = new Map(map);
-            for (const replica of replicas) {
-              if (replica.ownerMemberId === localMemberId) continue;
+            for (const replica of validRemoteReplicas) {
               next.set(`${replica.ownerMemberId}/${replica.taskId}`, replica);
             }
             return next;
           });
-          for (const replica of replicas) {
-            if (replica.ownerMemberId === localMemberId) continue;
+          for (const replica of validRemoteReplicas) {
             if (replica.movedFrom === undefined || replica.movedFrom.memberId !== localMemberId) {
               continue;
             }

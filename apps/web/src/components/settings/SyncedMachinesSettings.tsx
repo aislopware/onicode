@@ -553,7 +553,7 @@ function SyncedMachinesBody({
                     key={member.memberId}
                     member={member}
                     relayEnabled={status.relay?.enabled === true}
-                    canRemove={canRemoveMember && !member.isSelf && member.status === "active"}
+                    canRemove={canRemoveMember && !member.isSelf && member.status !== "removed"}
                     onRemove={() => setRemovingMember(member)}
                   />
                 ))
@@ -1295,6 +1295,7 @@ function RelayAndBackupTab({
   const [s3SessionToken, setS3SessionToken] = useState("");
   const [savingRelay, setSavingRelay] = useState(false);
 
+  const relayConfigured = relayStatus?.enabled === true;
   const relayKind: "none" | "folder" | "s3" =
     relayKindDraft ?? (relayStatus?.enabled ? relayStatus.kind : "none");
   const folderPath = folderPathDraft ?? relayStatus?.localPath ?? "";
@@ -1455,7 +1456,7 @@ function RelayAndBackupTab({
   const canSubmitRelay =
     !relayReadOnly &&
     !savingRelay &&
-    (relayKind === "none" ||
+    ((relayKind === "none" && relayConfigured) ||
       (relayKind === "folder" && folderPath.trim().length > 0) ||
       (relayKind === "s3" && s3Endpoint.trim().length > 0 && s3Bucket.trim().length > 0));
 
@@ -1663,7 +1664,12 @@ function RelayAndBackupTab({
         ) : null}
 
         <div className="flex justify-end px-4 py-3">
-          <Button size="sm" disabled={!canSubmitRelay} onClick={() => void handleSaveRelay()}>
+          <Button
+            size="sm"
+            variant={relayKind === "none" ? "outline" : "default"}
+            disabled={!canSubmitRelay}
+            onClick={() => void handleSaveRelay()}
+          >
             {savingRelay ? <Spinner size="sm" /> : null}
             {relayKind === "none" ? <T>Disable relay</T> : <T>Save relay</T>}
           </Button>

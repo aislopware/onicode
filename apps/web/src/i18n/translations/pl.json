@@ -15580,7 +15580,7 @@
   "452fd89bfdeb4c12": ["Nie udało się cofnąć automatycznego akceptowania dla ", ["skill"]],
   "34583d6e6e45ae54": ["Wycofano zmiany w ", ["skill"]],
   "271e5fa1963eb710": ["Nie udało się wycofać zmian w ", ["skill"]],
-  "518e3cf42d8d9325": ["Automatycznie zaakceptowane aktualizacje umiejętności na ", ["machine"]],
+  "e6f607d60a1aeeb5": ["Ostatnie aktualizacje umiejętności na ", ["machine"]],
   "0157f2ca0b063755": "Umiejętność",
   "4eb369bdc08b8895": "Wtyczka",
   "4bbcf45a5431af18": "Serwer MCP",
@@ -15636,7 +15636,7 @@
   "0ada1db07f111bc0": "Pozostaw odizolowane",
   "e321d312eb7386a8": "Zastosuj",
   "c9030e703a03c895": "Otwórz Zsynchronizowane komputery",
-  "e4d5ad9aedca350e": "Automatycznie zaakceptowane aktualizacje umiejętności",
+  "90d172466274a50d": "Ostatnie aktualizacje umiejętności",
   "b3576ada75d19ec0": "Cofnij autoakceptację",
   "7193ce455921f6a8": "Cofnij",
   "02b90d6452c5c476": "Zmieniono zdalne repozytorium",
@@ -21906,7 +21906,6 @@
     " przy użyciu osobistego klucza API. Poświadczenia są przekazywane bezpośrednio do serwera i nigdy nie są synchronizowane."
   ],
   "a66dcd5fb334e570": "Logowanie za pomocą klucza API Bitwarden wymaga localhost, HTTPS, Tailscale lub tunelu SSH.",
-  "59239403bc410f31": "E-mail konta (opcjonalnie)",
   "9a55a35bbf505ab4": [
     "Odblokuj ",
     {

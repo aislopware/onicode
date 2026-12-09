@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
+import * as NodeWS from "@effect/platform-node/NodeWS";
 import {
   AuthAccessWriteScope,
   PROFILE_SYNC_MAX_PLUGIN_BUNDLE_BYTES,
@@ -82,7 +83,8 @@ const PROFILE_SYNC_PIPE_MAX_FRAME_BYTES = 1024 * 1024;
 const PROFILE_SYNC_PIPE_MAX_BYTES_PER_SEC = 16 * 1024 * 1024;
 
 const PROFILE_SYNC_MAX_PRE_AUTH_CONNECTIONS = 16;
-const PROFILE_SYNC_MAX_FRAME_BYTES = 1024 * 1024;
+export const PROFILE_SYNC_MAX_PRE_AUTH_PER_IP = 4;
+export const PROFILE_SYNC_MAX_FRAME_BYTES = 1024 * 1024;
 const PROFILE_SYNC_MAX_BUFFERED_FRAMES = 64;
 const PROFILE_SYNC_MAX_BUFFERED_BYTES = 8 * 1024 * 1024;
 
@@ -1235,21 +1237,38 @@ function buildProfileSyncWsUrl(baseUrl: string): Result.Result<string, ProfileTr
 }
 
 export const dialProfileSyncWebSocket = Effect.fn("ProfileSync.dialProfileSyncWebSocket")(
-  function* (baseUrl: string, options?: { readonly connectTimeoutMs?: number }) {
+  function* (
+    baseUrl: string,
+    options?: { readonly connectTimeoutMs?: number; readonly maxFrameBytes?: number },
+  ) {
     const wsUrl = yield* Effect.fromResult(buildProfileSyncWsUrl(baseUrl));
     const timeoutMs = options?.connectTimeoutMs ?? PROFILE_SYNC_DEFAULT_HANDSHAKE_TIMEOUT_MS;
+    const maxFrameBytes = options?.maxFrameBytes ?? PROFILE_SYNC_MAX_FRAME_BYTES;
     const maybeStream = yield* Effect.callback<SyncByteStream, ProfileTransportError>((resume) => {
       let settled = false;
-      const ws = new WebSocket(wsUrl);
+      const ws = new NodeWS.WebSocket(wsUrl, {
+        maxPayload: maxFrameBytes,
+        perMessageDeflate: false,
+      });
       ws.binaryType = "arraybuffer";
+      const cleanupHandshakeListeners = () => {
+        ws.removeEventListener("open", onOpen);
+        ws.removeEventListener("error", onError);
+        ws.removeEventListener("close", onClose);
+      };
       const onOpen = () => {
         if (settled) return;
         settled = true;
-        resume(Effect.succeed(webSocketToSyncByteStream(ws as unknown as WebSocketLike)));
+        const stream = webSocketToSyncByteStream(ws as unknown as WebSocketLike, {
+          maxFrameBytes,
+        });
+        cleanupHandshakeListeners();
+        resume(Effect.succeed(stream));
       };
       const onError = () => {
         if (settled) return;
         settled = true;
+        cleanupHandshakeListeners();
         resume(
           Effect.fail(
             new ProfileTransportError({
@@ -1262,6 +1281,7 @@ export const dialProfileSyncWebSocket = Effect.fn("ProfileSync.dialProfileSyncWe
       const onClose = () => {
         if (settled) return;
         settled = true;
+        cleanupHandshakeListeners();
         resume(
           Effect.fail(
             new ProfileTransportError({
@@ -1275,9 +1295,7 @@ export const dialProfileSyncWebSocket = Effect.fn("ProfileSync.dialProfileSyncWe
       ws.addEventListener("error", onError);
       ws.addEventListener("close", onClose);
       return Effect.sync(() => {
-        ws.removeEventListener("open", onOpen);
-        ws.removeEventListener("error", onError);
-        ws.removeEventListener("close", onClose);
+        cleanupHandshakeListeners();
         if (!settled && (ws.readyState === 0 || ws.readyState === 1)) {
           try {
             ws.close(1000, "cancelled");
@@ -2228,6 +2246,9 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
         yield* refreshRoster();
         for (const removedMemberId of currentRoster.removedMembers) {
           yield* ledger.purgeRemovedOriginEntries(removedMemberId).pipe(Effect.ignore);
+        }
+        for (const unkeptMemberId of currentRoster.unkeptChildren) {
+          yield* ledger.purgeRemovedOriginEntries(unkeptMemberId).pipe(Effect.ignore);
         }
       }
       return mergedCount;
@@ -3620,7 +3641,26 @@ function sessionOutcomeForTransportError(
 interface PreAuthConnectionLimiter {
   active: number;
   readonly limit: number;
+  readonly perIpLimit: number;
+  readonly activeByIp: Map<string, number>;
   readonly maxFrameBytes: number;
+}
+
+function extractPreAuthRemoteIp(request: HttpServerRequest.HttpServerRequest): string {
+  try {
+    const incoming = NodeHttpServerRequest.toIncomingMessage(request);
+    const raw = incoming.socket?.remoteAddress;
+    if (typeof raw === "string" && raw.length > 0) {
+      return raw.startsWith("::ffff:") ? raw.slice("::ffff:".length) : raw;
+    }
+  } catch {
+    // Non-Node test requests fall back to HttpServerRequest.remoteAddress.
+  }
+  const fallback = Option.getOrUndefined(request.remoteAddress);
+  if (typeof fallback === "string" && fallback.length > 0) {
+    return fallback.startsWith("::ffff:") ? fallback.slice("::ffff:".length) : fallback;
+  }
+  return "unknown";
 }
 
 const handleProfileSyncUpgrade = Effect.fn("ProfileSync.handleProfileSyncUpgrade")(function* (
@@ -3652,7 +3692,13 @@ const handleProfileSyncUpgrade = Effect.fn("ProfileSync.handleProfileSyncUpgrade
     });
   }
 
-  if (preAuthLimiter !== undefined && preAuthLimiter.active >= preAuthLimiter.limit) {
+  const remoteIp = preAuthLimiter !== undefined ? extractPreAuthRemoteIp(request) : "";
+  const activeForIp =
+    preAuthLimiter !== undefined ? (preAuthLimiter.activeByIp.get(remoteIp) ?? 0) : 0;
+  if (
+    preAuthLimiter !== undefined &&
+    (preAuthLimiter.active >= preAuthLimiter.limit || activeForIp >= preAuthLimiter.perIpLimit)
+  ) {
     yield* FeatureMetrics.count(FeatureMetrics.profileSyncSessions, {
       transport: "direct",
       outcome: "rejected",
@@ -3665,11 +3711,18 @@ const handleProfileSyncUpgrade = Effect.fn("ProfileSync.handleProfileSyncUpgrade
   let releasedPreAuthSlot = false;
   if (preAuthLimiter !== undefined) {
     preAuthLimiter.active += 1;
+    preAuthLimiter.activeByIp.set(remoteIp, activeForIp + 1);
   }
   const releasePreAuthSlot = () => {
     if (preAuthLimiter === undefined || releasedPreAuthSlot) return;
     releasedPreAuthSlot = true;
     preAuthLimiter.active = Math.max(0, preAuthLimiter.active - 1);
+    const nextForIp = (preAuthLimiter.activeByIp.get(remoteIp) ?? 1) - 1;
+    if (nextForIp <= 0) {
+      preAuthLimiter.activeByIp.delete(remoteIp);
+    } else {
+      preAuthLimiter.activeByIp.set(remoteIp, nextForIp);
+    }
   };
 
   const maxFrameBytes = preAuthLimiter?.maxFrameBytes ?? PROFILE_SYNC_MAX_FRAME_BYTES;
@@ -3735,12 +3788,15 @@ export function makeProfileSyncRouteLayer(
   mode: "oneshot" | "persistent" = "oneshot",
   routeOptions?: {
     readonly maxPreAuthConnections?: number;
+    readonly maxPreAuthConnectionsPerIp?: number;
     readonly maxFrameBytes?: number;
   },
 ) {
   const preAuthLimiter: PreAuthConnectionLimiter = {
     active: 0,
     limit: routeOptions?.maxPreAuthConnections ?? PROFILE_SYNC_MAX_PRE_AUTH_CONNECTIONS,
+    perIpLimit: routeOptions?.maxPreAuthConnectionsPerIp ?? PROFILE_SYNC_MAX_PRE_AUTH_PER_IP,
+    activeByIp: new Map<string, number>(),
     maxFrameBytes: routeOptions?.maxFrameBytes ?? PROFILE_SYNC_MAX_FRAME_BYTES,
   };
   return HttpRouter.add(

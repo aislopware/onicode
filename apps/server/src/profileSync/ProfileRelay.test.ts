@@ -1215,4 +1215,267 @@ describe("ProfileRelay", () => {
         }
       }).pipe(Effect.scoped),
   );
+
+  it.effect(
+    "R2 Blockers #6, #9 & hardening: blocks MagicDNS SSRF, purges unkeptChildren, recovers wiped relay & clean seq=1 reset without false fork, prunes obsolete own heads, and ignores foreign blob uploaders",
+    () =>
+      Effect.gen(function* () {
+        // SSRF blocks Tailscale MagicDNS IPv4 (100.100.100.100) and IPv6 (fd7a:115c:a1e0::53).
+        assert.equal(isBlockedRelayIp("100.100.100.100"), true);
+        assert.equal(isBlockedRelayIp("fd7a:115c:a1e0::53"), true);
+        assert.equal(isPrivateLanOrTailscaleIp("100.100.100.100"), false);
+        assert.equal(isPrivateLanOrTailscaleIp("fd7a:115c:a1e0::53"), false);
+
+        // R2 Blocker #9: pullFromRelay purges entries of unkeptChildren as well as removedMembers.
+        const dirPurge = yield* makeTempFolder();
+        const storePurge = createFolderRelayStore(dirPurge);
+        const [nodeF, nodeB, nodeX] = yield* createRelayFleet(pid("prof-r2-unkept"), [
+          "member-f",
+          "member-b",
+          "member-x",
+        ]);
+        const keysS = generateMemberKeys();
+        const ledgerS = yield* openProfileLedger(":memory:");
+        const memberS = mid("member-s");
+        yield* ledgerS.initializeProfile({
+          profileId: pid("prof-r2-unkept"),
+          founderMemberId: nodeF!.memberId,
+          memberId: memberS,
+          replicaId: rid("rep-s-1"),
+          wallNowMs: T0,
+        });
+        const admitS = yield* nodeX!.ledger.authorEntry({
+          ns: MEMBER_NAMESPACE,
+          key: memberAdmitKey(memberS, nodeX!.memberId),
+          value: encodeMemberAdmitValue({
+            memberId: memberS,
+            environmentId: eid("env-s"),
+            signPubKeyB64: keysS.signPubB64,
+            encPubKeyB64: keysS.encPubB64,
+            admittedBy: nodeX!.memberId,
+            admittedAt: ISO_T0,
+          }),
+          wallNowMs: T0 + 5,
+          signPrivDer: nodeX!.keys.signPrivDer,
+        });
+        yield* ledgerS.mergeBatch(yield* nodeX!.ledger.listEntries(MEMBER_NAMESPACE), {
+          wallNowMs: T0 + 5,
+        });
+        yield* ledgerS.authorEntry({
+          ns: "settings",
+          key: "fromUnkeptS",
+          value: ENCODER.encode('"sybil-data"'),
+          wallNowMs: T0 + 10,
+          signPrivDer: keysS.signPrivDer,
+        });
+        const relayF = createProfileRelaySync({
+          store: storePurge,
+          ledger: nodeF!.ledger,
+          keys: nodeF!.keys,
+        });
+        const relayB = createProfileRelaySync({
+          store: storePurge,
+          ledger: nodeB!.ledger,
+          keys: nodeB!.keys,
+        });
+        const relayX = createProfileRelaySync({
+          store: storePurge,
+          ledger: nodeX!.ledger,
+          keys: nodeX!.keys,
+        });
+        const relayS = createProfileRelaySync({
+          store: storePurge,
+          ledger: ledgerS,
+          keys: keysS,
+        });
+        yield* relayX.pushToRelay({ nowMs: T0 + 12 });
+        yield* relayS.pushToRelay({ nowMs: T0 + 14 });
+        yield* relayB.pullFromRelay({ nowMs: T0 + 20 });
+        assert.isNotNull(yield* nodeB!.ledger.getEntry("settings", "fromUnkeptS"));
+
+        // Founder F pulls X's admit of S, then removes X without keeping S and pushes.
+        yield* relayF.pullFromRelay({ nowMs: T0 + 22 });
+        assert.isNotNull(yield* nodeF!.ledger.getEntry(MEMBER_NAMESPACE, admitS.key));
+        yield* nodeF!.ledger.authorEntry({
+          ns: MEMBER_NAMESPACE,
+          key: memberRemovedKey(nodeX!.memberId, nodeF!.memberId),
+          value: encodeMemberRemovedValue({
+            removedBy: nodeF!.memberId,
+            keepAdmitted: [],
+            removedAt: ISO_T0,
+          }),
+          wallNowMs: T0 + 30,
+          signPrivDer: nodeF!.keys.signPrivDer,
+        });
+        yield* relayF.pushToRelay({ nowMs: T0 + 35 });
+
+        // B pulls F's removal of X -> S becomes an unkeptChild and S's entry MUST be purged on B!
+        yield* relayB.pullFromRelay({ nowMs: T0 + 40 });
+        assert.isNull(yield* nodeB!.ledger.getEntry("settings", "fromUnkeptS"));
+
+        // R2 Blocker #6 + head pruning: relay wipe recovery advances past localSelfState and reader re-baselines cleanly.
+        const dirReset = yield* makeTempFolder();
+        const storeReset = createFolderRelayStore(dirReset);
+        const [nodeA, nodePeer] = yield* createRelayFleet(pid("prof-r2-reset"), [
+          "member-a",
+          "member-p",
+        ]);
+        const relayA = createProfileRelaySync({
+          store: storeReset,
+          ledger: nodeA!.ledger,
+          keys: nodeA!.keys,
+        });
+        const relayP = createProfileRelaySync({
+          store: storeReset,
+          ledger: nodePeer!.ledger,
+          keys: nodePeer!.keys,
+        });
+
+        // Push heads 1 (snap), 2 (delta), 3 (delta), 4 (snap) and verify obsolete delta heads < 3 are pruned.
+        for (let i = 1; i <= 4; i += 1) {
+          yield* nodeA!.ledger.authorEntry({
+            ns: "settings",
+            key: `k${i}`,
+            value: ENCODER.encode(`"v${i}"`),
+            wallNowMs: T0 + i * 10,
+            signPrivDer: nodeA!.keys.signPrivDer,
+          });
+          yield* relayA.pushToRelay({
+            nowMs: T0 + i * 10 + 5,
+            ...(i === 4 ? { forceSnapshot: true } : {}),
+          });
+        }
+        const headsAfterSnap = yield* storeReset.list(`heads/${nodeA!.memberId}/`);
+        assert.equal(headsAfterSnap.includes(formatRelayHeadPath(nodeA!.memberId, 1)), false);
+        assert.equal(headsAfterSnap.includes(formatRelayHeadPath(nodeA!.memberId, 2)), false);
+        assert.equal(headsAfterSnap.includes(formatRelayHeadPath(nodeA!.memberId, 4)), true);
+
+        const pullBeforeWipe = yield* relayP.pullFromRelay({ nowMs: T0 + 100 });
+        assert.equal(pullBeforeWipe.cloneDetected, false);
+        assert.equal(
+          (yield* nodePeer!.ledger.getRelayPeerState(nodeA!.memberId))?.lastSeenHeadSeq,
+          4,
+        );
+
+        // Wipe the entire relay directory, restart relayA (fresh instance), push new entry:
+        // recoverOwnRelayState must advance past localSelfState (4 -> 5) with prevHeadHash=ZERO_HASH + snapshot!
+        NodeFS.rmSync(dirReset, { recursive: true, force: true });
+        NodeFS.mkdirSync(dirReset, { recursive: true });
+        const relayARestarted = createProfileRelaySync({
+          store: storeReset,
+          ledger: nodeA!.ledger,
+          keys: nodeA!.keys,
+        });
+        yield* nodeA!.ledger.authorEntry({
+          ns: "settings",
+          key: "afterWipe",
+          value: ENCODER.encode('"recovered"'),
+          wallNowMs: T0 + 200,
+          signPrivDer: nodeA!.keys.signPrivDer,
+        });
+        const wipedPush = yield* relayARestarted.pushToRelay({ nowMs: T0 + 205 });
+        assert.equal(wipedPush.pushed, true);
+        assert.equal(wipedPush.headSeq, 5);
+        assert.equal(wipedPush.wroteSnapshot, true);
+
+        const pullAfterWipe = yield* relayP.pullFromRelay({ nowMs: T0 + 210 });
+        assert.equal(pullAfterWipe.cloneDetected, false);
+        assert.equal((yield* nodePeer!.ledger.listAttention("duplicate_replica")).length, 0);
+        assert.equal(
+          (yield* nodePeer!.ledger.getRelayPeerState(nodeA!.memberId))?.lastSeenHeadSeq,
+          5,
+        );
+        assert.equal(
+          DECODER.decode((yield* nodePeer!.ledger.getEntry("settings", "afterWipe"))!.value!),
+          '"recovered"',
+        );
+
+        // Reader clean relay bucket reset at head_seq = 1 with signed snapshot re-baselines without false fork alarm!
+        const dirFreshBucket = yield* makeTempFolder();
+        const storeFreshBucket = createFolderRelayStore(dirFreshBucket);
+        // Simulate A starting at head_seq = 1 on a switched bucket (resetting A's own relay_peer_state to 0).
+        yield* nodeA!.ledger.upsertRelayPeerState({
+          memberId: nodeA!.memberId,
+          lastSeenHeadSeq: 0,
+          lastSeenHeadHash: "0".repeat(64),
+          lastSeenAt: T0 + 300,
+        });
+        const relayAFreshBucket = createProfileRelaySync({
+          store: storeFreshBucket,
+          ledger: nodeA!.ledger,
+          keys: nodeA!.keys,
+        });
+        yield* nodeA!.ledger.authorEntry({
+          ns: "settings",
+          key: "onFreshBucket",
+          value: ENCODER.encode('"bucket-2"'),
+          wallNowMs: T0 + 310,
+          signPrivDer: nodeA!.keys.signPrivDer,
+        });
+        const freshBucketPush = yield* relayAFreshBucket.pushToRelay({ nowMs: T0 + 315 });
+        assert.equal(freshBucketPush.headSeq, 1);
+        assert.equal(freshBucketPush.wroteSnapshot, true);
+
+        const relayPFreshBucket = createProfileRelaySync({
+          store: storeFreshBucket,
+          ledger: nodePeer!.ledger,
+          keys: nodePeer!.keys,
+        });
+        const pullFreshBucket = yield* relayPFreshBucket.pullFromRelay({ nowMs: T0 + 320 });
+        assert.equal(pullFreshBucket.cloneDetected, false);
+        assert.equal((yield* nodePeer!.ledger.listAttention("duplicate_replica")).length, 0);
+        assert.equal(
+          (yield* nodePeer!.ledger.getRelayPeerState(nodeA!.memberId))?.lastSeenHeadSeq,
+          1,
+        );
+        assert.equal(
+          DECODER.decode((yield* nodePeer!.ledger.getEntry("settings", "onFreshBucket"))!.value!),
+          '"bucket-2"',
+        );
+
+        // Foreign uploaderMemberId claim in a peer's head is ignored and never inserted into relay_blob_index.
+        const dirForeign = yield* makeTempFolder();
+        const storeForeign = createFolderRelayStore(dirForeign);
+        const [fA, fB, fC] = yield* createRelayFleet(pid("prof-r2-foreign"), [
+          "member-a",
+          "member-b",
+          "member-c",
+        ]);
+        const rFA = createProfileRelaySync({
+          store: storeForeign,
+          ledger: fA!.ledger,
+          keys: fA!.keys,
+        });
+        const rFB = createProfileRelaySync({
+          store: storeForeign,
+          ledger: fB!.ledger,
+          keys: fB!.keys,
+        });
+        const rFC = createProfileRelaySync({
+          store: storeForeign,
+          ledger: fC!.ledger,
+          keys: fC!.keys,
+        });
+        const { hash: foreignBlobHash } = yield* fA!.ledger.putBlob(
+          ENCODER.encode("owned-by-a"),
+          T0 + 10,
+        );
+        yield* fA!.ledger.authorEntry({
+          ns: "skill",
+          key: "a-skill",
+          value: ENCODER.encode('{"slug":"a-skill"}'),
+          blobHashes: [foreignBlobHash],
+          wallNowMs: T0 + 10,
+          signPrivDer: fA!.keys.signPrivDer,
+        });
+        yield* rFA.pushToRelay({ nowMs: T0 + 15 });
+        yield* rFB.pullFromRelay({ nowMs: T0 + 20 });
+        // B's snapshot re-lists A's blob with uploaderMemberId = member-a (foreign to peer B).
+        yield* rFB.pushToRelay({ nowMs: T0 + 25, forceSnapshot: true });
+        // Remove A's head so C only sees B's foreign uploaderMemberId claim.
+        yield* storeForeign.delete(formatRelayHeadPath(fA!.memberId, 1));
+        yield* rFC.pullFromRelay({ nowMs: T0 + 30 });
+        assert.isNull(yield* fC!.ledger.getRelayBlobIndex(foreignBlobHash));
+      }).pipe(Effect.scoped),
+  );
 });

@@ -14,6 +14,7 @@ import {
   type AgentInstructionsEntry,
   type AgentInstructionsScope,
   type EnvironmentId,
+  type ProfileId,
   type ProjectId,
   type SyncedInstructionsEntry,
   type SyncedInstructionsScope,
@@ -21,7 +22,7 @@ import {
 import * as Schema from "effect/Schema";
 import { useNavigation, usePreventRemove, type StaticScreenProps } from "@react-navigation/native";
 import { T, useGT, useMessages } from "gt-react-native";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -33,6 +34,7 @@ import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { cn } from "../../lib/cn";
 import { useProject } from "../../state/entities";
 import { instructionsEnvironment } from "../../state/instructions";
+import { offersProfileSync, profileSyncEnvironment } from "../../state/profileSync";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -63,9 +65,18 @@ interface InstructionsEditorGroupTarget {
   readonly key: string;
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
+  readonly supportsProfileSync: boolean;
+  readonly serverProfileId: ProfileId | null;
   readonly projectId?: ProjectId;
   readonly projectTitle?: string;
 }
+
+const EMPTY_SHARED_INSTRUCTIONS_ENTRY: SyncedInstructionsEntry = {
+  scope: { type: "shared" },
+  text: "",
+  updatedAt: null,
+  bytes: 0,
+};
 
 const draftKey = (
   environmentId: EnvironmentId,
@@ -104,6 +115,8 @@ export function SettingsInstructionsRouteScreen({
     key: `env:${target.environmentId}`,
     environmentId: target.environmentId,
     environmentLabel: target.label,
+    supportsProfileSync: offersProfileSync(target.serverConfig),
+    serverProfileId: target.serverConfig.profileId ?? null,
   }));
 
   const projectGroups: ReadonlyArray<InstructionsEditorGroupTarget> = (
@@ -125,6 +138,8 @@ export function SettingsInstructionsRouteScreen({
     key: `project:${target.environmentId}:${projectId}`,
     environmentId: target.environmentId,
     environmentLabel: target.label,
+    supportsProfileSync: offersProfileSync(target.serverConfig),
+    serverProfileId: target.serverConfig.profileId ?? null,
     projectId,
     projectTitle,
   }));
@@ -217,7 +232,14 @@ function InstructionsTierGroup(props: {
   const gt = useGT();
   const m = useMessages();
   const locale = useFormattingLocale();
-  const { environmentId, environmentLabel, projectId, projectTitle } = props.group;
+  const {
+    environmentId,
+    environmentLabel,
+    supportsProfileSync,
+    serverProfileId,
+    projectId,
+    projectTitle,
+  } = props.group;
   const canWriteLocal = useAtomValue(instructionsEnvironment.write.permissionAtom(environmentId));
   const canWriteShared = useAtomValue(
     instructionsEnvironment.writeShared.permissionAtom(environmentId),
@@ -229,6 +251,21 @@ function InstructionsTierGroup(props: {
           input: projectId === undefined ? {} : { projectId },
         })
       : null,
+  );
+  const profileSyncStatusQuery = useEnvironmentQuery(
+    supportsProfileSync ? profileSyncEnvironment.status({ environmentId, input: {} }) : null,
+  );
+  const isJoinedToProfile =
+    supportsProfileSync &&
+    (profileSyncStatusQuery.data !== null
+      ? profileSyncStatusQuery.data.profileId !== null
+      : serverProfileId !== null);
+  const emptyRepoEntry = useMemo<SyncedInstructionsEntry | undefined>(
+    () =>
+      projectId === undefined
+        ? undefined
+        : { scope: { type: "repo", projectId }, text: "", updatedAt: null, bytes: 0 },
+    [projectId],
   );
 
   const fallbackTitle =
@@ -270,6 +307,13 @@ function InstructionsTierGroup(props: {
   const data = query.data;
   const warnBytes = data.warnBytes ?? INSTRUCTIONS_WARN_BYTES;
   const isProjectView = projectId !== undefined;
+  const sharedEntry: SyncedInstructionsEntry | undefined =
+    data.shared ?? (isJoinedToProfile ? EMPTY_SHARED_INSTRUCTIONS_ENTRY : undefined);
+  const repoEntry: SyncedInstructionsEntry | undefined =
+    data.repo ??
+    (isProjectView && isJoinedToProfile && data.repoScopeKey !== undefined
+      ? emptyRepoEntry
+      : undefined);
 
   const sharedKey = draftKey(environmentId, "shared");
   const envKey = draftKey(environmentId, "environment");
@@ -277,11 +321,11 @@ function InstructionsTierGroup(props: {
   const projectKey = draftKey(environmentId, "project", projectId);
 
   const combinedTexts: string[] = [
-    props.drafts[sharedKey]?.text ?? data.shared?.text ?? "",
+    props.drafts[sharedKey]?.text ?? sharedEntry?.text ?? "",
     props.drafts[envKey]?.text ?? data.environment.text,
     ...(isProjectView
       ? [
-          props.drafts[repoKey]?.text ?? data.repo?.text ?? "",
+          props.drafts[repoKey]?.text ?? repoEntry?.text ?? "",
           props.drafts[projectKey]?.text ?? data.project?.text ?? "",
         ]
       : []),
@@ -292,7 +336,7 @@ function InstructionsTierGroup(props: {
     <View className="gap-5">
       {isProjectView ? (
         <>
-          {data.repo !== undefined ? (
+          {repoEntry !== undefined ? (
             <SyncedInstructionsCard
               environmentId={environmentId}
               title={gt`This repo, all machines`}
@@ -302,7 +346,7 @@ function InstructionsTierGroup(props: {
                   : gt`Synced across every bound checkout of this repository`
               }
               scope={{ type: "repo", projectId }}
-              read={data.repo}
+              read={repoEntry}
               warnBytes={warnBytes}
               permitted={canWriteShared}
               draft={props.drafts[repoKey]}
@@ -314,7 +358,7 @@ function InstructionsTierGroup(props: {
             <LocalInstructionsCard
               environmentId={environmentId}
               title={
-                data.repo !== undefined
+                repoEntry !== undefined
                   ? gt`This checkout (${{ environment: environmentLabel }})`
                   : gt`${{ project: projectTitle ?? gt`This project` }} on ${{ environment: environmentLabel }}`
               }
@@ -330,13 +374,13 @@ function InstructionsTierGroup(props: {
         </>
       ) : (
         <>
-          {data.shared !== undefined ? (
+          {sharedEntry !== undefined ? (
             <SyncedInstructionsCard
               environmentId={environmentId}
               title={gt`All my machines`}
               subtitle={gt`Synced across your profile`}
               scope={{ type: "shared" }}
-              read={data.shared}
+              read={sharedEntry}
               warnBytes={warnBytes}
               permitted={canWriteShared}
               draft={props.drafts[sharedKey]}
@@ -347,7 +391,7 @@ function InstructionsTierGroup(props: {
           <LocalInstructionsCard
             environmentId={environmentId}
             title={
-              data.shared !== undefined
+              sharedEntry !== undefined
                 ? gt`This machine (${{ environment: environmentLabel }})`
                 : gt`Every project on ${{ environment: environmentLabel }}`
             }

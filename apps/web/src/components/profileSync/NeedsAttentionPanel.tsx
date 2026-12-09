@@ -1012,9 +1012,9 @@ function AutoAcceptedSkillHistory({
     <div className="flex flex-col gap-2 rounded-lg border border-border bg-card p-3.5">
       <h4 className="text-xs font-medium text-muted-foreground">
         {machineLabel ? (
-          gt`Auto-accepted skill updates on ${{ machine: machineLabel }}`
+          gt`Recent skill updates on ${{ machine: machineLabel }}`
         ) : (
-          <T>Auto-accepted skill updates</T>
+          <T>Recent skill updates</T>
         )}
       </h4>
       <ul className="divide-y divide-border">

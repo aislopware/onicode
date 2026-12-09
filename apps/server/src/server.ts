@@ -12,10 +12,12 @@ import * as OrchestrationMilestones from "./milestones/OrchestrationMilestones.t
 // Effect wraps this raw Node HTTP server after its startup and write-error guards attach.
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeHttp from "node:http";
+import type * as NodeStream from "node:stream";
 
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeWS from "@effect/platform-node/NodeWS";
 import { EnvironmentHttpApi, type RepositoryIdentity } from "@onicode/contracts";
 import * as FeatureFlags from "@onicode/shared/FeatureFlags";
 import * as HostProcess from "@onicode/shared/HostProcess";
@@ -27,6 +29,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { FetchHttpClient, HttpMiddleware, HttpRouter, HttpServer } from "effect/http";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
@@ -81,6 +84,11 @@ import * as ProfileCrypto from "./profileSync/ProfileCrypto.ts";
 import { canonicalizeJson, sha256Hex } from "./profileSync/ProfileCrypto.ts";
 import * as ProfileLedger from "./profileSync/ProfileLedger.ts";
 import * as ProfileSyncService from "./profileSync/ProfileSyncService.ts";
+import {
+  PROFILE_SYNC_MAX_FRAME_BYTES,
+  PROFILE_SYNC_PATH,
+  PROFILE_SYNC_PIPE_PATH,
+} from "./profileSync/ProfileTransport.ts";
 import * as PluginRepository from "./persistence/Plugins.ts";
 import * as PluginService from "./plugins/PluginService.ts";
 import * as PullRequestFilesViewed from "./persistence/PullRequestFilesViewed.ts";
@@ -404,6 +412,20 @@ const layerResourceDiagnostics = Layer.mergeAll(
 const layerSpawner = SpawnWorker.layerServer.pipe(Layer.provide(NodeServices.layer));
 const layerFileSystem = AsarSafeFileSystem.layer.pipe(Layer.provide(NodeServices.layer));
 
+type HttpServerServe = Parameters<typeof HttpServer.make>[0]["serve"];
+type UpgradeListener = (
+  req: NodeHttp.IncomingMessage,
+  socket: NodeStream.Duplex,
+  head: Buffer,
+) => void;
+
+const isProfileSyncUpgradePath = (rawUrl: string | undefined): boolean => {
+  if (rawUrl === undefined) return false;
+  const queryIndex = rawUrl.indexOf("?");
+  const pathname = queryIndex === -1 ? rawUrl : rawUrl.slice(0, queryIndex);
+  return pathname === PROFILE_SYNC_PATH || pathname === PROFILE_SYNC_PIPE_PATH;
+};
+
 const layerHttpServer = Layer.unwrap(
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
@@ -418,34 +440,148 @@ const layerHttpServer = Layer.unwrap(
     });
     yield* ManagedLimits.closeTailscaleServeTo(policy, { host: bindHost, port: config.port });
     const runSync = Effect.runSyncWith(yield* Effect.context<never>());
-    return NodeHttpServer.layer(
-      () => {
-        const server = rejectRequestsUntilServing(
-          keepIdleConnections(guardHttpResponseWriteErrors(NodeHttp.createServer())),
-          () => Ref.getUnsafe(migrationProgress.current),
+    const layerServer = Layer.effect(
+      HttpServer.HttpServer,
+      Effect.gen(function* () {
+        let rawServer: NodeHttp.Server | null = null;
+        const baseServer = yield* NodeHttpServer.make(
+          () => {
+            const server = rejectRequestsUntilServing(
+              keepIdleConnections(guardHttpResponseWriteErrors(NodeHttp.createServer())),
+              () => Ref.getUnsafe(migrationProgress.current),
+            );
+            if (config.tailnetOnly) {
+              runSync(closeNonPrivateNetworkConnections(server, "tailnet"));
+            } else if (config.privateNetworkOnly) {
+              runSync(closeNonPrivateNetworkConnections(server));
+            }
+            rawServer = server;
+            return server;
+          },
+          {
+            host: bindHost,
+            port: config.port,
+            gracefulShutdownTimeout: HTTP_PREEMPTIVE_SHUTDOWN_GRACE_MS,
+            // Context takeover stays enabled (ws default) so the compression
+            // window is shared across frames — that also makes small frames cheap
+            // to compress, so no size threshold is set (ws only honors
+            // `threshold` when context takeover is disabled).
+            websocket: { perMessageDeflate: true },
+          },
         );
-        if (config.tailnetOnly) {
-          runSync(closeNonPrivateNetworkConnections(server, "tailnet"));
-        } else if (config.privateNetworkOnly) {
-          runSync(closeNonPrivateNetworkConnections(server));
-        }
-        return server;
-      },
-      {
-        host: bindHost,
-        port: config.port,
-        gracefulShutdownTimeout: HTTP_PREEMPTIVE_SHUTDOWN_GRACE_MS,
-        // Context takeover stays enabled (ws default) so the compression
-        // window is shared across frames — that also makes small frames cheap
-        // to compress, so no size threshold is set (ws only honors
-        // `threshold` when context takeover is disabled).
-        websocket: { perMessageDeflate: true },
-      },
-    ).pipe(Layer.merge(layerSpawner), Layer.merge(layerFileSystem));
+        // Dedicated WS server enforces 1 MiB maxPayload and disables compression on /profile-sync* upgrades.
+        const profileSyncWsServer = yield* Effect.acquireRelease(
+          Effect.sync(
+            () =>
+              new NodeWS.WebSocketServer({
+                noServer: true,
+                maxPayload: PROFILE_SYNC_MAX_FRAME_BYTES,
+                perMessageDeflate: false,
+              }),
+          ),
+          (wss) =>
+            Effect.callback<void>((resume) => {
+              for (const client of wss.clients) {
+                client.terminate();
+              }
+              wss.close(() => resume(Effect.void));
+            }),
+        );
+
+        // Shares baseServer.serve's tracing boundary.
+        const serve: HttpServerServe = Effect.fnUntraced(function* (
+          httpApp: Parameters<HttpServerServe>[0],
+          middleware?: Parameters<HttpServerServe>[1],
+        ) {
+          const serveScope = yield* Effect.scope;
+          const profileUpgradeScope = yield* Scope.fork(serveScope);
+          const beforeUpgradeListeners =
+            rawServer !== null
+              ? (rawServer.listeners("upgrade") as ReadonlyArray<UpgradeListener>)
+              : [];
+
+          if (middleware !== undefined) {
+            // @effect-diagnostics-next-line anyUnknownInErrorContext:off
+            yield* baseServer.serve(httpApp, middleware);
+          } else {
+            // @effect-diagnostics-next-line anyUnknownInErrorContext:off
+            yield* baseServer.serve(httpApp);
+          }
+
+          if (rawServer === null) return;
+          const server = rawServer;
+          const afterUpgradeListeners = server.listeners(
+            "upgrade",
+          ) as ReadonlyArray<UpgradeListener>;
+          const addedUpgradeListeners = afterUpgradeListeners.filter(
+            (listener) => !beforeUpgradeListeners.includes(listener),
+          );
+          if (addedUpgradeListeners.length === 0) return;
+
+          // @effect-diagnostics-next-line anyUnknownInErrorContext:off
+          const profileSyncUpgradeHandler = yield* NodeHttpServer.makeUpgradeHandler(
+            Effect.succeed(profileSyncWsServer),
+            // @effect-diagnostics-next-line anyUnknownInErrorContext:off
+            httpApp,
+            { scope: profileUpgradeScope, middleware },
+          );
+
+          for (const listener of addedUpgradeListeners) {
+            server.off("upgrade", listener);
+          }
+
+          let profileUpgradesClosed = false;
+          const profileSyncSockets = new Set<NodeStream.Duplex>();
+          const routedUpgrade: UpgradeListener = (req, socket, head) => {
+            if (isProfileSyncUpgradePath(req.url)) {
+              if (profileUpgradesClosed) {
+                socket.destroy();
+                return;
+              }
+              profileSyncSockets.add(socket);
+              socket.once("close", () => {
+                profileSyncSockets.delete(socket);
+              });
+              profileSyncUpgradeHandler(req, socket, head);
+              return;
+            }
+            for (const listener of addedUpgradeListeners) {
+              listener(req, socket, head);
+            }
+          };
+
+          server.on("upgrade", routedUpgrade);
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              profileUpgradesClosed = true;
+              for (const client of profileSyncWsServer.clients) {
+                client.close(1001);
+              }
+              for (const socket of profileSyncSockets) {
+                socket.destroy();
+              }
+              profileSyncSockets.clear();
+              server.off("upgrade", routedUpgrade);
+            }),
+          );
+        });
+
+        return HttpServer.make({
+          address: baseServer.address,
+          serve,
+        });
+      }),
+    );
+
+    return layerServer.pipe(
+      Layer.merge(NodeHttpServer.layerHttpServices),
+      Layer.merge(layerSpawner),
+      Layer.merge(layerFileSystem),
+    );
   }),
 ).pipe(
   Layer.provide(ManagedPolicy.layer),
-  // NodeHttpServer.layer also outputs NodeServices, whose spawner would shadow the wrapped one.
+  // NodeHttpServer.layerHttpServices also outputs NodeServices, whose spawner would shadow the wrapped one.
   (layer) => ProcessLauncher.layerServer.pipe(Layer.provideMerge(layer)),
 );
 
@@ -539,7 +675,6 @@ const layerProfileSyncWatchers = Layer.effectDiscard(
     yield* skillChanges.pipe(
       Stream.runForEach(() =>
         Effect.gen(function* () {
-          if (yield* profileSync.isApplyingProjection) return;
           const syncStatus = yield* profileSync.status().pipe(Effect.orElseSucceed(() => null));
           if (syncStatus === null || !syncStatus.enabled || syncStatus.profileId === null) return;
           const exported = yield* skillStore.exportSyncableSkills().pipe(
@@ -638,7 +773,6 @@ const layerProfileSyncWatchers = Layer.effectDiscard(
     yield* environmentTheme.streamChanges.pipe(
       Stream.runForEach(() =>
         Effect.gen(function* () {
-          if (yield* profileSync.isApplyingProjection) return;
           const syncStatus = yield* profileSync.status().pipe(Effect.orElseSucceed(() => null));
           if (syncStatus === null || !syncStatus.enabled || syncStatus.profileId === null) return;
           const exported = yield* environmentTheme.exportSyncableThemes();

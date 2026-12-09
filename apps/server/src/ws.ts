@@ -9,7 +9,12 @@ import {
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
 import * as FeatureFlags from "@onicode/shared/FeatureFlags";
-import { isLocalLoopbackHost, isTailnetHost } from "@onicode/shared/hostClassification";
+import {
+  isLocalLoopbackHost,
+  isSharedAddressSpaceHost,
+  isTailnetHost,
+} from "@onicode/shared/hostClassification";
+import { readTailscaleWhois } from "@onicode/tailscale";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as HttpObservability from "@onicode/shared/httpObservability";
 import {
@@ -48,6 +53,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -1353,19 +1359,40 @@ function normalizeSocketIp(address: string | undefined): string {
   return trimmed;
 }
 
-function readWsUnlockTransportContext(
+const TAILNET_WHOIS_TIMEOUT = Duration.millis(1_500);
+
+export const readWsUnlockTransportContext = Effect.fn("ws.readWsUnlockTransportContext")(function* (
   request: HttpServerRequest.HttpServerRequest,
   url: URL,
   session: EnvironmentAuth.AuthenticatedSession,
-  options?: { readonly tailscaleServeEnabled?: boolean },
-): BitwardenDriver.BitwardenUnlockTransportContext {
+  options?: {
+    readonly tailscaleServeEnabled?: boolean;
+    readonly childProcessSpawner?: Option.Option<
+      ChildProcessSpawner.ChildProcessSpawner["Service"]
+    >;
+    readonly verifyTailnetPeer?: (target: string) => Effect.Effect<boolean>;
+  },
+) {
   if (session.subject === "desktop-bootstrap") {
-    return { isLoopback: true, isTls: false, isTailscale: false };
+    return {
+      isLoopback: true,
+      isTls: false,
+      isTailscale: false,
+    } satisfies BitwardenDriver.BitwardenUnlockTransportContext;
   }
   const source = request.source as
-    | { readonly socket?: { readonly remoteAddress?: string; readonly encrypted?: boolean } }
+    | {
+        readonly socket?: {
+          readonly remoteAddress?: string;
+          readonly remotePort?: number;
+          readonly localAddress?: string;
+          readonly encrypted?: boolean;
+        };
+      }
     | undefined;
   const peerIp = normalizeSocketIp(source?.socket?.remoteAddress);
+  const localIp = normalizeSocketIp(source?.socket?.localAddress);
+  const peerPort = source?.socket?.remotePort;
   // Only trust actual socket TLS state; never spoofable X-Forwarded-Proto or url.protocol.
   const directTls = source?.socket?.encrypted === true;
   const peerIsLoopback = peerIp.length > 0 && isLocalLoopbackHost(peerIp);
@@ -1376,22 +1403,59 @@ function readWsUnlockTransportContext(
   if (peerIsLoopback) {
     const forwarded = normalizeSocketIp(request.headers["x-forwarded-for"]?.split(",").at(-1));
     if (forwarded.length === 0 || isLocalLoopbackHost(forwarded)) {
-      return { isLoopback: true, isTls: directTls, isTailscale: sessionIsTailnet };
+      return {
+        isLoopback: true,
+        isTls: directTls,
+        isTailscale: sessionIsTailnet,
+      } satisfies BitwardenDriver.BitwardenUnlockTransportContext;
     }
     const serveTailnet = options?.tailscaleServeEnabled === true && isTailnetHost(url.hostname);
     return {
       isLoopback: false,
       isTls: directTls,
       isTailscale: sessionIsTailnet || serveTailnet || isTailnetHost(forwarded),
-    };
+    } satisfies BitwardenDriver.BitwardenUnlockTransportContext;
+  }
+
+  let isTailscale = sessionIsTailnet || (peerIp.length > 0 && isTailnetHost(peerIp));
+  // Paired token sessions over plain ws:// on Tailscale IPv4 (100.64.0.0/10) must be confirmed
+  // by tailscaled whois with both socket ends on the tailnet, keeping unverified CGNAT blocked.
+  if (
+    !isTailscale &&
+    !directTls &&
+    peerIp.length > 0 &&
+    peerPort !== undefined &&
+    isSharedAddressSpaceHost(peerIp) &&
+    localIp.length > 0 &&
+    (isSharedAddressSpaceHost(localIp) || isTailnetHost(localIp))
+  ) {
+    const target = peerIp.includes(":") ? `[${peerIp}]:${peerPort}` : `${peerIp}:${peerPort}`;
+    if (options?.verifyTailnetPeer !== undefined) {
+      isTailscale = yield* options
+        .verifyTailnetPeer(target)
+        .pipe(Effect.orElseSucceed(() => false));
+    } else if (
+      options?.childProcessSpawner !== undefined &&
+      Option.isSome(options.childProcessSpawner)
+    ) {
+      isTailscale = yield* readTailscaleWhois(target).pipe(
+        Effect.provideService(
+          ChildProcessSpawner.ChildProcessSpawner,
+          options.childProcessSpawner.value,
+        ),
+        Effect.timeoutOption(TAILNET_WHOIS_TIMEOUT),
+        Effect.map((result) => Option.isSome(result)),
+        Effect.orElseSucceed(() => false),
+      );
+    }
   }
 
   return {
     isLoopback: false,
     isTls: directTls,
-    isTailscale: sessionIsTailnet || (peerIp.length > 0 && isTailnetHost(peerIp)),
-  };
-}
+    isTailscale,
+  } satisfies BitwardenDriver.BitwardenUnlockTransportContext;
+});
 
 function shouldUseBoundedThreadSnapshot(input: {
   readonly acceptBoundedSnapshot?: boolean;
@@ -5528,6 +5592,9 @@ export const layer = Layer.unwrap(
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
     const sql = yield* SqlClient.SqlClient;
+    const childProcessSpawner = yield* Effect.serviceOption(
+      ChildProcessSpawner.ChildProcessSpawner,
+    );
     return HttpRouter.add(
       "GET",
       "/ws",
@@ -5564,6 +5631,10 @@ export const layer = Layer.unwrap(
         const ackWindow = parseSocketAckWindow(
           url.value.searchParams.get(SOCKET_ACK_WINDOW_QUERY_PARAM),
         );
+        const unlockTransport = yield* readWsUnlockTransportContext(request, url.value, session, {
+          tailscaleServeEnabled: serverConfig.tailscaleServeEnabled,
+          childProcessSpawner,
+        });
         const rpcWebSocketHttpEffect = yield* Effect.gen(function* () {
           const { protocol, httpEffect } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
           yield* RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
@@ -5581,9 +5652,7 @@ export const layer = Layer.unwrap(
               serverBrowser,
               reportProfiles,
               readSettingsClient(url.value),
-              readWsUnlockTransportContext(request, url.value, session, {
-                tailscaleServeEnabled: serverConfig.tailscaleServeEnabled,
-              }),
+              unlockTransport,
             ).pipe(
               Layer.provideMerge(RpcSerialization.layerJson),
               // Handler-context reporters see only request defects, not server-wide defects.

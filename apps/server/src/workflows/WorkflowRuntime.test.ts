@@ -29,6 +29,7 @@ import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/149_Wo
 import { type AgentResult, WorkflowAgents } from "./WorkflowAgents.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
 import * as WorkflowRuntime from "./WorkflowRuntime.ts";
+import { makeFileWorkflowTriggerControl } from "./workflowTriggerControl.ts";
 import type { WorkflowDefinition } from "./workflow.ts";
 import * as Workflows from "./Workflows.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
@@ -1017,6 +1018,102 @@ Onicode.workflow("ab-under", { version: 1, payload: Schema.Struct({}), returns: 
         assert.isTrue(
           yield* fileSystem.exists(path.join(at(underState.closureDir!), "lib", "v.ts")),
         );
+      }).pipe(Effect.provide(runtime), Effect.scoped);
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.live(
+  "quarantines corrupt workflow-triggers.json and fails closed for unrecognized workflows",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-wf-corrupt-ctrl-" });
+      const controlPath = path.join(dir, "workflow-triggers.json");
+      yield* fs.writeFileString(controlPath, "{ corrupt json !!!");
+
+      const control = yield* makeFileWorkflowTriggerControl(controlPath);
+
+      // Original corrupt file quarantined to `<filePath>.corrupt.<nowMs>`.
+      assert.isFalse(yield* fs.exists(controlPath));
+      const entries = yield* fs.readDirectory(dir);
+      assert.isTrue(entries.some((name) => name.startsWith("workflow-triggers.json.corrupt.")));
+
+      // Fail-closed: any unrecognized workflow defaults to triggersEnabled=false.
+      assert.isTrue(yield* control.isQuarantined!());
+      const state = yield* control.getState("synced-wf");
+      assert.isFalse(state.triggersEnabled);
+      assert.isFalse(yield* control.isTriggersAllowed("synced-wf"));
+
+      // Explicitly enabling one workflow persists it while other unrecognized workflows stay disabled.
+      yield* control.setState("allowed-wf", { triggersEnabled: true, draining: false });
+      assert.isTrue(yield* control.isTriggersAllowed("allowed-wf"));
+      assert.isFalse(yield* control.isTriggersAllowed("still-unrecognized-wf"));
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.live(
+  "aborts synced workflow install atomically without leaving partial files when a helper write fails",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const srcDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-wf-atomic-src-" });
+      const stagingRoot = yield* fs.makeTempDirectoryScoped({ prefix: "oni-wf-atomic-stage-" });
+
+      yield* fs.makeDirectory(path.join(srcDir, "lib"), { recursive: true });
+      yield* fs.writeFileString(path.join(srcDir, "lib", "a.ts"), "export const A = 'a';\n");
+      yield* fs.writeFileString(path.join(srcDir, "lib", "b.ts"), "export const B = 'b';\n");
+      yield* fs.writeFileString(
+        path.join(srcDir, "atomic.ts"),
+        `import { A } from "./lib/a.ts";
+import { B } from "./lib/b.ts";
+Onicode.workflow("atomic", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () =>
+  Effect.succeed(A + B),
+);
+`,
+      );
+      const closure = yield* WorkflowRuntime.collectWorkflowImportClosure(srcDir, "atomic.ts");
+
+      let failHelperB = true;
+      const { fileSystem, at, runtime } = yield* setup((inner) => ({
+        ...inner,
+        writeFileString: (target, data, opts) => {
+          if (failHelperB && target.includes("_synced") && target.endsWith("b.ts")) {
+            return Effect.fail(new Error("simulated helper write EIO") as never);
+          }
+          return inner.writeFileString(target, data, opts);
+        },
+      }));
+
+      yield* Effect.gen(function* () {
+        const defs = yield* WorkflowRuntime.WorkflowDefinitions;
+
+        // Helper write failure returns refusal, leaves no entry file, no helper dir, and no temp dir.
+        const failed = yield* defs.applyApprovedSyncedWorkflow({
+          workflowKey: "atomic.ts",
+          stagingRoot,
+          closure,
+        });
+        assert.isFalse(failed.changed);
+        assert.isAtLeast(failed.problems.length, 1);
+        assert.isFalse(yield* fileSystem.exists(at("atomic.ts")));
+        const syncedDirExists = yield* fileSystem.exists(at("_synced"));
+        if (syncedDirExists) {
+          const children = yield* fileSystem.readDirectory(at("_synced"));
+          assert.deepStrictEqual(children, []);
+        }
+
+        // Clearing the transient fault allows a subsequent install to succeed cleanly.
+        failHelperB = false;
+        const ok = yield* defs.applyApprovedSyncedWorkflow({
+          workflowKey: "atomic.ts",
+          stagingRoot,
+          closure,
+        });
+        assert.isTrue(ok.changed);
+        assert.deepStrictEqual(ok.problems, []);
+        assert.isTrue(yield* fileSystem.exists(at("atomic.ts")));
       }).pipe(Effect.provide(runtime), Effect.scoped);
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

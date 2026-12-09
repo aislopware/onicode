@@ -14,6 +14,7 @@ import type {
   WorkflowDefinitionProblem,
 } from "@onicode/contracts";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -1137,8 +1138,26 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     return deleted as ReadonlyArray<string>;
   });
 
-  // Restore any persisted draining synced workflows across server restarts.
+  // Restore any persisted draining synced workflows across server restarts, and fail-closed any
+  // workflow importing from `_synced/` that lost its trigger control entry (e.g. corrupt control file).
   const persistedControls = yield* triggerControl.listStates();
+  const SYNCED_CLOSURE_IMPORT_PATTERN = /["']\.\/_synced\/[^"']+["']/;
+  for (const [fileName, defs] of good.entries()) {
+    const source = yield* fileSystem
+      .readFileString(path.join(directory, fileName))
+      .pipe(Effect.orElseSucceed(() => ""));
+    if (!SYNCED_CLOSURE_IMPORT_PATTERN.test(source)) continue;
+    for (const def of defs) {
+      if (!persistedControls.has(def.name)) {
+        yield* triggerControl.setState(def.name, {
+          triggersEnabled: false,
+          draining: false,
+          syncOwned: true,
+          fileName,
+        });
+      }
+    }
+  }
   const persistedDrainingByFile = new Map<
     string,
     { readonly workflowNames: Array<string>; closureDir?: string }
@@ -1474,22 +1493,87 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
         }
       }
 
-      // Write isolated helpers into `<home>/workflows/_synced/<sha256Prefix>/` after validation.
+      // Stage isolated helpers into a temp dir beside `_synced/<sha256Prefix>/` before touching live files.
+      let helperRoot: string | undefined = undefined;
+      let stagingHelperRoot: string | undefined = undefined;
+      let backupHelperRoot: string | undefined = undefined;
+      let hadExistingHelperRoot = false;
       if (closureSubdir !== undefined) {
-        const helperRoot = path.join(directory, ...closureSubdir.split("/"));
-        yield* fileSystem.remove(helperRoot, { recursive: true, force: true }).pipe(Effect.ignore);
-        for (const helper of helperFiles) {
-          const targetHelper = path.join(helperRoot, ...helper.relativePath.split("/"));
+        const syncedRoot = path.join(directory, SYNCED_CLOSURE_ROOT);
+        const helperDirName = syncedWorkflowClosureDirName(input.workflowKey);
+        helperRoot = path.join(syncedRoot, helperDirName);
+        const nowMs = yield* Clock.currentTimeMillis;
+        stagingHelperRoot = path.join(syncedRoot, `.tmp-${helperDirName}-${process.pid}-${nowMs}`);
+        backupHelperRoot = path.join(syncedRoot, `.bak-${helperDirName}-${process.pid}-${nowMs}`);
+
+        const stageResult = yield* Effect.gen(function* () {
+          yield* fileSystem.makeDirectory(stagingHelperRoot!, { recursive: true });
+          for (const helper of helperFiles) {
+            const targetHelper = path.join(stagingHelperRoot!, ...helper.relativePath.split("/"));
+            yield* fileSystem.makeDirectory(path.dirname(targetHelper), { recursive: true });
+            yield* fileSystem.writeFileString(targetHelper, helper.content);
+          }
+        }).pipe(Effect.result);
+
+        if (stageResult._tag === "Failure") {
           yield* fileSystem
-            .makeDirectory(path.dirname(targetHelper), { recursive: true })
+            .remove(stagingHelperRoot, { recursive: true, force: true })
             .pipe(Effect.ignore);
-          yield* fileSystem.writeFileString(targetHelper, helper.content).pipe(Effect.ignore);
+          return refusal([
+            {
+              message: `Could not stage workflow helper files: ${text(stageResult.failure)}`,
+              file: input.closure.entryFile,
+            },
+          ]);
+        }
+
+        hadExistingHelperRoot = yield* fileSystem
+          .exists(helperRoot)
+          .pipe(Effect.orElseSucceed(() => false));
+        if (hadExistingHelperRoot) {
+          yield* fileSystem
+            .remove(backupHelperRoot, { recursive: true, force: true })
+            .pipe(Effect.ignore);
+          const backupRes = yield* fileSystem
+            .rename(helperRoot, backupHelperRoot)
+            .pipe(Effect.result);
+          if (backupRes._tag === "Failure") {
+            yield* fileSystem
+              .remove(stagingHelperRoot, { recursive: true, force: true })
+              .pipe(Effect.ignore);
+            return refusal([
+              {
+                message: `Could not back up existing workflow helper directory ${helperRoot}: ${text(backupRes.failure)}`,
+                file: input.closure.entryFile,
+              },
+            ]);
+          }
+        }
+
+        const swapRes = yield* fileSystem.rename(stagingHelperRoot, helperRoot).pipe(Effect.result);
+        if (swapRes._tag === "Failure") {
+          if (hadExistingHelperRoot) {
+            yield* fileSystem.rename(backupHelperRoot, helperRoot).pipe(Effect.ignore);
+          }
+          yield* fileSystem
+            .remove(stagingHelperRoot, { recursive: true, force: true })
+            .pipe(Effect.ignore);
+          return refusal([
+            {
+              message: `Could not activate workflow helper directory ${helperRoot}: ${text(swapRes.failure)}`,
+              file: input.closure.entryFile,
+            },
+          ]);
         }
       }
 
       // Default `triggersEnabled: false` for new installs; preserve user toggle on synced updates.
+      const previousControlStates: Array<readonly [string, WorkflowLocalControlState | undefined]> =
+        [];
       for (const definition of definitions) {
+        const hadExisting = allControlStates.has(definition.name);
         const existingState = yield* triggerControl.getState(definition.name);
+        previousControlStates.push([definition.name, hadExisting ? existingState : undefined]);
         const triggersEnabled =
           input.triggersEnabled !== undefined
             ? input.triggersEnabled
@@ -1510,7 +1594,27 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
         .writeFileString(targetFile, entrySource)
         .pipe(Effect.result);
       if (written._tag === "Failure") {
+        if (helperRoot !== undefined) {
+          yield* fileSystem
+            .remove(helperRoot, { recursive: true, force: true })
+            .pipe(Effect.ignore);
+          if (hadExistingHelperRoot && backupHelperRoot !== undefined) {
+            yield* fileSystem.rename(backupHelperRoot, helperRoot).pipe(Effect.ignore);
+          }
+        }
+        for (const [name, prevState] of previousControlStates) {
+          if (prevState === undefined) {
+            yield* triggerControl.deleteState(name);
+          } else {
+            yield* triggerControl.setState(name, prevState);
+          }
+        }
         return refusal([{ message: `Could not write ${targetFile}: ${text(written.failure)}` }]);
+      }
+      if (hadExistingHelperRoot && backupHelperRoot !== undefined) {
+        yield* fileSystem
+          .remove(backupHelperRoot, { recursive: true, force: true })
+          .pipe(Effect.ignore);
       }
       for (const oldDir of obsoleteClosureDirs) {
         yield* fileSystem

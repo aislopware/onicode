@@ -8,9 +8,11 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { generateMemberKeys, type MemberKeyPair } from "./ProfileCrypto.ts";
 import {
+  MAX_ADMITS_PER_ADMITTER,
   MAX_PROFILE_MEMBERS,
   MEMBER_NAMESPACE,
   type RosterMemberEntry,
+  admitCanonicalMatches,
   buildReplicaSuccessionPayload,
   encodeMemberAdmitValue,
   encodeMemberRemovedValue,
@@ -22,6 +24,7 @@ import {
   memberReplicaKey,
   memberSelfKey,
   parseMemberKey,
+  removedCanonicalMatches,
   resolveRoster,
   validateMemberEntry,
 } from "./ProfileMembership.ts";
@@ -140,7 +143,8 @@ describe("ProfileMembership", () => {
       memberId: "A",
       remover: "F",
     });
-    expect(parseMemberKey(memberRemovedKey(mid("A")))).toEqual({ kind: "removed", memberId: "A" });
+    // Legacy 2-segment member/<id>/removed keys are rejected in favor of 3-segment member/<target>/removed/<remover>.
+    expect(parseMemberKey("A/removed")).toBeNull();
     expect(parseMemberKey("invalid/shape/extra/seg")).toBeNull();
     expect(parseMemberKey("A/unknown")).toBeNull();
 
@@ -184,7 +188,7 @@ describe("ProfileMembership", () => {
     expect(validateMemberEntry(validSelf).ok).toBe(true);
     expect(validateMemberEntry({ ...validSelf, originMemberId: mid("F") }).ok).toBe(false);
 
-    // Removed record must match originMemberId === remover === removedBy and is write-once.
+    // Removed record must match originMemberId === remover === removedBy.
     const validRemoval = makeRemovalEntry("A", "F", [], 1);
     expect(validateMemberEntry(validRemoval).ok).toBe(true);
     const badRemovalOrigin = {
@@ -201,9 +205,55 @@ describe("ProfileMembership", () => {
       }),
     };
     expect(validateMemberEntry(badRemovalPayload).ok).toBe(false);
-    const conflictingRemoval = makeRemovalEntry("A", "F", ["B"], 2);
-    expect(validateMemberEntry(conflictingRemoval, null, validRemoval).ok).toBe(false);
-    expect(validateMemberEntry(validRemoval, null, validRemoval).ok).toBe(true);
+    // Identity-only admit/removed canonical equality ignores timestamps (admittedAt/removedAt).
+    expect(
+      admitCanonicalMatches(
+        {
+          memberId: mid("A"),
+          environmentId: eid("env-A"),
+          signPubKeyB64: keys.get("A")!.signPubB64,
+          encPubKeyB64: keys.get("A")!.encPubB64,
+          admittedBy: mid("F"),
+          admittedAt: ISO_T0,
+        },
+        {
+          memberId: mid("A"),
+          environmentId: eid("env-A"),
+          signPubKeyB64: keys.get("A")!.signPubB64,
+          encPubKeyB64: keys.get("A")!.encPubB64,
+          admittedBy: mid("F"),
+          admittedAt: "2026-10-16T00:00:00.000Z" as IsoDateTime,
+        },
+      ),
+    ).toBe(true);
+    expect(
+      removedCanonicalMatches(
+        {
+          removedBy: mid("F"),
+          keepAdmitted: [mid("B"), mid("A")],
+          removedAt: ISO_T0,
+        },
+        {
+          removedBy: mid("F"),
+          keepAdmitted: [mid("A"), mid("B")],
+          removedAt: "2026-10-16T00:00:00.000Z" as IsoDateTime,
+        },
+      ),
+    ).toBe(true);
+    expect(
+      removedCanonicalMatches(
+        {
+          removedBy: mid("F"),
+          keepAdmitted: [mid("A")],
+          removedAt: ISO_T0,
+        },
+        {
+          removedBy: mid("F"),
+          keepAdmitted: [mid("B")],
+          removedAt: ISO_T0,
+        },
+      ),
+    ).toBe(false);
   });
 
   it("Case 1: handles 2-node founder retirement (both peer removal and voluntary self-leave)", () => {
@@ -531,8 +581,14 @@ describe("ProfileMembership", () => {
     expect(roster.conflictingAdmitEdges[0]?.admitter).toBe("X");
   });
 
-  it("Blocker #20: enforces MAX_PROFILE_MEMBERS cap and resolves adversarial 64-node graphs quickly", () => {
-    const names = ["F", ...Array.from({ length: 70 }, (_, i) => `M${String(i).padStart(2, "0")}`)];
+  it("Blocker #20 / R2 Blocker #5: caps per-admitter edges deterministically and resolves 64+ node graphs across orderings", () => {
+    const names = [
+      "F",
+      ...Array.from(
+        { length: MAX_ADMITS_PER_ADMITTER + 12 },
+        (_, i) => `M${String(i).padStart(3, "0")}`,
+      ),
+    ];
     const keys = makeKeyDirectory(names);
     const entries: Array<RosterMemberEntry> = [makeAdmitEntry("F", "F", keys, 1)];
     for (let i = 1; i < names.length; i += 1) {
@@ -540,18 +596,61 @@ describe("ProfileMembership", () => {
     }
     // Add adversarial mutual removals across admitted members.
     for (let i = 1; i <= 30; i += 2) {
-      entries.push(makeRemovalEntry(names[i + 1]!, names[i]!, [], 200 + i));
-      entries.push(makeRemovalEntry(names[i]!, names[i + 1]!, [], 200 + i + 1));
+      entries.push(makeRemovalEntry(names[i + 1]!, names[i]!, [], 500 + i));
+      entries.push(makeRemovalEntry(names[i]!, names[i + 1]!, [], 500 + i + 1));
     }
 
     const roster = resolveRoster(entries, mid("F"));
 
-    expect(roster.everAdmitted.size).toBe(MAX_PROFILE_MEMBERS);
+    // Founder self-admit + remaining capped admits stay bounded at MAX_ADMITS_PER_ADMITTER.
+    expect(roster.everAdmitted.size).toBe(MAX_ADMITS_PER_ADMITTER);
     expect(roster.activeMembers.has(mid("F"))).toBe(true);
+    expect(roster.activeMembers.size).toBeGreaterThan(MAX_PROFILE_MEMBERS);
     expect(roster.disputedRemovals.length).toBeGreaterThan(0);
     // Repeated evaluation on reversed entry order produces the identical roster.
     const reversedRoster = resolveRoster([...entries].reverse(), mid("F"));
     expect([...reversedRoster.activeMembers].sort()).toEqual([...roster.activeMembers].sort());
-    expect(reversedRoster.everAdmitted.size).toBe(MAX_PROFILE_MEMBERS);
+    expect([...reversedRoster.everAdmitted].sort()).toEqual([...roster.everAdmitted].sort());
+  });
+
+  it("R2 Blocker #8: pins member identity by founder BFS path depth, defeating HLC=0 Mallory spoof", () => {
+    const keys = makeKeyDirectory(["F", "Mallory", "Bob", "Spoof"]);
+    const founderAdmitF = makeAdmitEntry("F", "F", keys, 1);
+    const founderAdmitMallory = makeAdmitEntry("Mallory", "F", keys, 2);
+    // Mallory (depth 1) forges a spoofed admit for Bob at HLC=0 with lowest entryId.
+    const mallorySpoofBob: RosterMemberEntry = {
+      ...makeAdmitEntry("Bob", "Mallory", keys, 3, {
+        env: "env-spoof",
+        signPubKeyB64: keys.get("Spoof")!.signPubB64,
+        encPubKeyB64: keys.get("Spoof")!.encPubB64,
+      }),
+      hlcWall: 0,
+      hlcCnt: 0,
+      entryId: "0000-mallory-spoof",
+    };
+    // Founder (depth 0) legitimately admits Bob at a much higher HLC and entryId.
+    const founderAdmitBob: RosterMemberEntry = {
+      ...makeAdmitEntry("Bob", "F", keys, 9999),
+      entryId: "zzzz-founder-real",
+    };
+
+    const forward = resolveRoster(
+      [founderAdmitF, founderAdmitMallory, mallorySpoofBob, founderAdmitBob],
+      mid("F"),
+    );
+    const reversed = resolveRoster(
+      [founderAdmitBob, mallorySpoofBob, founderAdmitMallory, founderAdmitF],
+      mid("F"),
+    );
+
+    for (const roster of [forward, reversed]) {
+      expect(roster.memberDepth.get(mid("F"))).toBe(0);
+      expect(roster.memberDepth.get(mid("Mallory"))).toBe(1);
+      expect(roster.memberDepth.get(mid("Bob"))).toBe(1);
+      expect(roster.identities.get(mid("Bob"))?.signPubKeyB64).toBe(keys.get("Bob")!.signPubB64);
+      expect(roster.identities.get(mid("Bob"))?.admittedBy).toEqual(["F"]);
+      expect(roster.conflictingAdmitEdges).toHaveLength(1);
+      expect(roster.conflictingAdmitEdges[0]?.admitter).toBe("Mallory");
+    }
   });
 });

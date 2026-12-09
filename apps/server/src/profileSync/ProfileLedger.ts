@@ -4,6 +4,7 @@ import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
 import {
+  type IsoDateTime,
   KNOWN_PROFILE_NAMESPACES,
   type KnownProfileNamespace,
   PROFILE_SYNC_CLOCK_SKEW_TOLERANCE_MS,
@@ -41,14 +42,22 @@ import {
   verifyWithdraw,
 } from "./ProfileCrypto.ts";
 import {
+  MAX_ADMITS_PER_ADMITTER,
   MAX_PROFILE_MEMBERS,
   MEMBER_NAMESPACE,
   PROFILE_MIN_PROTOCOL_KEY,
   PROFILE_NAMESPACE,
   type ResolvedRoster,
+  admitCanonicalMatches,
+  admitIdentityMatches,
   decodeMemberAdmitValue,
+  decodeMemberRemovedValue,
   decodeMemberReplicaValue,
+  encodeMemberRemovedValue,
+  memberAdmitKey,
+  memberRemovedKey,
   parseMemberKey,
+  removedCanonicalMatches,
   resolveRoster,
   validateMemberEntry,
 } from "./ProfileMembership.ts";
@@ -176,6 +185,8 @@ export const ProfileLedgerWriteErrorSchema = Schema.Union([
 export type ProfileLedgerWriteError = typeof ProfileLedgerWriteErrorSchema.Type;
 const isProfileLedgerWriteError = Schema.is(ProfileLedgerWriteErrorSchema);
 const isProfileNotInitializedError = Schema.is(ProfileNotInitializedError);
+const isInvalidEnvelopeError = Schema.is(InvalidEnvelopeError);
+const isProfileProtocolTooOldError = Schema.is(ProfileProtocolTooOldError);
 
 export interface ProfileStateRow {
   readonly profileId: ProfileId;
@@ -379,6 +390,13 @@ export interface RelayBlobIndexRecord {
   readonly unreferencedSince: number | null;
 }
 
+export interface AppliedProjectionHashRecord {
+  readonly ns: string;
+  readonly key: string;
+  readonly entryId: string;
+  readonly contentHash: string;
+}
+
 export interface BlobGcResult {
   readonly deletedCount: number;
   readonly freedBytes: number;
@@ -456,7 +474,8 @@ CREATE TABLE IF NOT EXISTS entries (
 );
 CREATE INDEX IF NOT EXISTS idx_entries_feed ON entries(feed_seq);
 CREATE INDEX IF NOT EXISTS idx_entries_ns_key ON entries(ns, key);
-CREATE INDEX IF NOT EXISTS idx_entries_origin_seq ON entries(origin_member_id, origin_replica_id, origin_seq);
+DROP INDEX IF EXISTS idx_entries_origin_seq;
+CREATE INDEX IF NOT EXISTS idx_entries_member_replica_seq_v2 ON entries(origin_member_id, origin_replica_id, origin_seq);
 
 CREATE TABLE IF NOT EXISTS future_fallback_entries (
   ns TEXT NOT NULL,
@@ -498,7 +517,8 @@ CREATE TABLE IF NOT EXISTS withdrawals (
   received_at INTEGER NOT NULL,
   feed_seq INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_withdrawals_replica ON withdrawals(origin_member_id, origin_replica_id, seq_from, seq_to);
+DROP INDEX IF EXISTS idx_withdrawals_replica;
+CREATE INDEX IF NOT EXISTS idx_withdrawals_member_replica_v2 ON withdrawals(origin_member_id, origin_replica_id, seq_from, seq_to);
 CREATE INDEX IF NOT EXISTS idx_withdrawals_feed ON withdrawals(feed_seq);
 
 CREATE TABLE IF NOT EXISTS blobs (
@@ -587,6 +607,14 @@ CREATE TABLE IF NOT EXISTS relay_blob_index (
   blob_cek BLOB NOT NULL,
   uploaded_at INTEGER NOT NULL,
   unreferenced_since INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS applied_projection_hashes (
+  ns TEXT NOT NULL,
+  key TEXT NOT NULL,
+  entry_id TEXT NOT NULL,
+  content_hash TEXT NOT NULL,
+  PRIMARY KEY (ns, key)
 );
 `;
 
@@ -908,6 +936,28 @@ export class ProfileLedger extends Context.Service<
       { readonly purgedEntries: number; readonly purgedWithdrawals: number },
       ProfileLedgerError | ProfileNotInitializedError
     >;
+    readonly removeMemberAtomic: (input: {
+      readonly targetMemberId: ProfileMemberId;
+      readonly removerMemberId: ProfileMemberId;
+      readonly keepAdmitted: ReadonlyArray<ProfileMemberId>;
+      readonly keepAdmitItems: ReadonlyArray<AuthorBatchItem>;
+      readonly reason?: string;
+      readonly wallNowMs: number;
+      readonly removedAt: IsoDateTime;
+      readonly signPrivDer: Uint8Array;
+    }) => Effect.Effect<
+      {
+        readonly authoredEntries: ReadonlyArray<SignedLedgerEntry>;
+        readonly reauthored: ReadonlyArray<SignedLedgerEntry>;
+        readonly purgedEntries: number;
+        readonly purgedWithdrawals: number;
+        readonly unkeptChildren: ReadonlyArray<ProfileMemberId>;
+      },
+      | ProfileLedgerError
+      | ProfileNotInitializedError
+      | InvalidEnvelopeError
+      | ProfileProtocolTooOldError
+    >;
     readonly getEntry: (
       ns: string,
       key: string,
@@ -1053,6 +1103,18 @@ export class ProfileLedger extends Context.Service<
     readonly listUnreferencedRelayBlobs: (
       olderThanMs: number,
     ) => Effect.Effect<ReadonlyArray<RelayBlobIndexRecord>, ProfileLedgerError>;
+    readonly listAppliedProjectionHashes: () => Effect.Effect<
+      ReadonlyArray<AppliedProjectionHashRecord>,
+      ProfileLedgerError
+    >;
+    readonly setAppliedProjectionHash: (
+      input: AppliedProjectionHashRecord,
+    ) => Effect.Effect<void, ProfileLedgerError>;
+    readonly deleteAppliedProjectionHash: (
+      ns: string,
+      key: string,
+    ) => Effect.Effect<void, ProfileLedgerError>;
+    readonly clearAppliedProjectionHashes: () => Effect.Effect<void, ProfileLedgerError>;
     readonly startCleanEpoch: (
       input: StartCleanEpochInput,
     ) => Effect.Effect<
@@ -1190,11 +1252,25 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
     return nextMin;
   };
 
-  const readRosterStateSync = (
-    profile: ProfileStateRow,
-  ): { readonly hasRoster: boolean; readonly roster: ResolvedRoster } => {
+  interface RosterStateSnapshot {
+    readonly hasRoster: boolean;
+    readonly roster: ResolvedRoster;
+    readonly admitCountByAdmitter: ReadonlyMap<ProfileMemberId, number>;
+  }
+
+  const readRosterStateSync = (profile: ProfileStateRow): RosterStateSnapshot => {
     const memberRows = db.prepare("SELECT * FROM entries WHERE ns = ?").all(MEMBER_NAMESPACE);
     const memberEntries = memberRows.map((row) => decodeEntryRow(row, profile.profileId));
+    const admitCountByAdmitter = new Map<ProfileMemberId, number>();
+    for (const entry of memberEntries) {
+      const parsed = parseMemberKey(entry.key);
+      if (parsed !== null && parsed.kind === "admit") {
+        admitCountByAdmitter.set(
+          parsed.admitter,
+          (admitCountByAdmitter.get(parsed.admitter) ?? 0) + 1,
+        );
+      }
+    }
     const decisionRows = db.prepare("SELECT kind, target_id, decision FROM local_decisions").all();
     const decisions = decisionRows.map((row) => ({
       kind: String(row.kind),
@@ -1204,11 +1280,12 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
     return {
       hasRoster: memberEntries.length > 0,
       roster: resolveRoster(memberEntries, profile.founderMemberId, decisions),
+      admitCountByAdmitter,
     };
   };
 
   const buildExcludedOriginsSync = (
-    rosterState: { readonly hasRoster: boolean; readonly roster: ResolvedRoster },
+    rosterState: RosterStateSnapshot,
     extraRemoved?: ReadonlySet<ProfileMemberId>,
   ): Set<ProfileMemberId> => {
     const excluded = new Set<ProfileMemberId>();
@@ -1236,47 +1313,77 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
     return row !== undefined;
   };
 
-  const findExistingAdmitForMemberSync = (
-    memberId: ProfileMemberId,
+  // Pin conflict checks by founder BFS depth (never HLC), excluding same-key equivocation and founder overrides.
+  const findCanonicalAdmitConflictSync = (
+    targetMemberId: ProfileMemberId,
+    incomingAdmitter: ProfileMemberId,
     profile: ProfileStateRow,
-    rosterState: { readonly hasRoster: boolean; readonly roster: ResolvedRoster },
+    rosterState: RosterStateSnapshot,
   ) => {
-    if (memberId === profile.founderMemberId) {
+    if (incomingAdmitter === profile.founderMemberId) {
+      return null;
+    }
+    if (targetMemberId === profile.founderMemberId) {
       const selfRow = db
         .prepare("SELECT value FROM entries WHERE ns = ? AND key = ? AND deleted = 0 LIMIT 1")
-        .get(MEMBER_NAMESPACE, `${memberId}/admit/${memberId}`);
+        .get(MEMBER_NAMESPACE, memberAdmitKey(targetMemberId, targetMemberId));
       if (selfRow !== undefined && selfRow.value instanceof Uint8Array) {
         return decodeMemberAdmitValue(selfRow.value);
       }
     }
+    const incomingDepth =
+      rosterState.roster.memberDepth.get(incomingAdmitter) ?? Number.MAX_SAFE_INTEGER;
     const rows = db
       .prepare(
-        `SELECT origin_member_id, value FROM entries
-         WHERE ns = ? AND key LIKE ? AND deleted = 0
-         ORDER BY hlc_wall ASC, hlc_cnt ASC, key ASC`,
+        "SELECT key, origin_member_id, value FROM entries WHERE ns = ? AND key LIKE ? AND deleted = 0",
       )
-      .all(MEMBER_NAMESPACE, `${memberId}/admit/%`);
-    // Only pin signing identity from currently active admitters so removed/unendorsed edges cannot poison keys.
+      .all(MEMBER_NAMESPACE, `${targetMemberId}/admit/%`);
+    let best: {
+      readonly depth: number;
+      readonly admitter: ProfileMemberId;
+      readonly payload: NonNullable<ReturnType<typeof decodeMemberAdmitValue>>;
+    } | null = null;
     for (const row of rows) {
-      const admitter = String(row.origin_member_id) as ProfileMemberId;
+      const parsed = parseMemberKey(String(row.key));
       if (
-        rosterState.hasRoster &&
-        !rosterState.roster.activeMembers.has(admitter) &&
-        admitter !== profile.founderMemberId
+        parsed === null ||
+        parsed.kind !== "admit" ||
+        parsed.memberId !== targetMemberId ||
+        parsed.admitter === incomingAdmitter
       ) {
         continue;
       }
-      if (row.value instanceof Uint8Array) {
-        const decoded = decodeMemberAdmitValue(row.value);
-        if (decoded !== null) return decoded;
+      if (
+        rosterState.hasRoster &&
+        !rosterState.roster.activeMembers.has(parsed.admitter) &&
+        parsed.admitter !== profile.founderMemberId
+      ) {
+        continue;
       }
+      if (!(row.value instanceof Uint8Array)) continue;
+      const decoded = decodeMemberAdmitValue(row.value);
+      if (decoded === null) continue;
+      const depth =
+        parsed.admitter === profile.founderMemberId
+          ? 0
+          : (rosterState.roster.memberDepth.get(parsed.admitter) ?? Number.MAX_SAFE_INTEGER);
+      if (
+        best === null ||
+        depth < best.depth ||
+        (depth === best.depth && compareLex(parsed.admitter, best.admitter) < 0)
+      ) {
+        best = { depth, admitter: parsed.admitter, payload: decoded };
+      }
+    }
+    if (best !== null && best.depth <= incomingDepth) {
+      return best.payload;
     }
     return null;
   };
 
   const resolvePubKeyFromLedgerSync = (
     memberId: ProfileMemberId,
-    rosterState: { readonly hasRoster: boolean; readonly roster: ResolvedRoster },
+    rosterState: RosterStateSnapshot,
     fallback?: SignPubKeyResolver,
   ): Uint8Array | string | null => {
     const identity = rosterState.roster.identities.get(memberId);
@@ -1289,7 +1396,7 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
   const validateIncomingEntrySync = (
     entry: SignedLedgerEntry,
     profile: ProfileStateRow,
-    rosterState: { readonly hasRoster: boolean; readonly roster: ResolvedRoster },
+    rosterState: RosterStateSnapshot,
     resolveSignPubKey?: SignPubKeyResolver,
   ): InvalidEnvelopeError | null => {
     if (entry.envelopeVer !== PROFILE_SYNC_ENVELOPE_VERSION) {
@@ -1362,40 +1469,49 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
 
     let bootstrapFounderPubKey: string | null = null;
     if (entry.ns === MEMBER_NAMESPACE) {
+      const isFounderBootstrapSelfAdmit =
+        entry.originMemberId === profile.founderMemberId &&
+        entry.key === memberAdmitKey(profile.founderMemberId, profile.founderMemberId);
+      if (
+        rosterState.hasRoster &&
+        !isFounderBootstrapSelfAdmit &&
+        !rosterState.roster.everAdmitted.has(entry.originMemberId)
+      ) {
+        return new InvalidEnvelopeError({
+          reason: "unknown_origin",
+          detail: `Origin member ${entry.originMemberId} is not admitted in the profile roster.`,
+        });
+      }
       // Store newer member/* schema_ver entries opaquely after signature verification (Forward-Compat Floor).
       if (!isUnsupportedSchemaVersion(MEMBER_NAMESPACE, entry.schemaVer)) {
-        const parsed = parseMemberKey(entry.key);
-        const existingAdmit =
-          parsed !== null && parsed.kind === "admit"
-            ? findExistingAdmitForMemberSync(parsed.memberId, profile, rosterState)
-            : null;
-        const existingSameKey = readEntrySync(MEMBER_NAMESPACE, entry.key, profile.profileId);
-        const memberCheck = validateMemberEntry(entry, existingAdmit, existingSameKey);
+        const memberCheck = validateMemberEntry(entry);
         if (!memberCheck.ok) {
           return new InvalidEnvelopeError({
             reason: "invalid_member_entry",
             detail: memberCheck.reason,
           });
         }
-        if (
-          memberCheck.parsedKey.kind === "admit" &&
-          rosterState.hasRoster &&
-          !rosterState.roster.everAdmitted.has(memberCheck.parsedKey.memberId) &&
-          rosterState.roster.everAdmitted.size >= MAX_PROFILE_MEMBERS
-        ) {
-          return new InvalidEnvelopeError({
-            reason: "roster_limit_exceeded",
-            detail: `Profile roster cannot exceed ${MAX_PROFILE_MEMBERS} members.`,
-          });
-        }
-        if (
-          memberCheck.parsedKey.kind === "admit" &&
-          memberCheck.parsedKey.memberId === profile.founderMemberId &&
-          memberCheck.parsedKey.admitter === profile.founderMemberId
-        ) {
+        if (memberCheck.parsedKey.kind === "admit") {
           const admitPayload = decodeMemberAdmitValue(entry.value);
           if (admitPayload !== null) {
-            bootstrapFounderPubKey = admitPayload.signPubKeyB64;
+            const canonicalConflict = findCanonicalAdmitConflictSync(
+              memberCheck.parsedKey.memberId,
+              memberCheck.parsedKey.admitter,
+              profile,
+              rosterState,
+            );
+            if (
+              canonicalConflict !== null &&
+              !admitIdentityMatches(admitPayload, canonicalConflict)
+            ) {
+              return new InvalidEnvelopeError({
+                reason: "member_identity_mismatch",
+                detail: "Member admit identity conflicts with an existing founder-path admit edge.",
+              });
+            }
+            if (isFounderBootstrapSelfAdmit) {
+              bootstrapFounderPubKey = admitPayload.signPubKeyB64;
+            }
           }
         }
       }
@@ -1590,6 +1706,70 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
       toleranceMs,
     });
 
+    // Write-once member admit/removed edges resolve deterministically by lowest entryId (arrival-order independent).
+    if (entry.ns === MEMBER_NAMESPACE && existing !== null) {
+      const parsed = parseMemberKey(entry.key);
+      if (parsed !== null && (parsed.kind === "admit" || parsed.kind === "removed")) {
+        let sameCanonical = false;
+        if (parsed.kind === "admit") {
+          const incomingAdmit = decodeMemberAdmitValue(entry.value);
+          const existingAdmit = decodeMemberAdmitValue(existing.value);
+          sameCanonical =
+            incomingAdmit !== null &&
+            existingAdmit !== null &&
+            admitCanonicalMatches(incomingAdmit, existingAdmit);
+        } else {
+          const incomingRemoved = decodeMemberRemovedValue(entry.value);
+          const existingRemoved = decodeMemberRemovedValue(existing.value);
+          sameCanonical =
+            incomingRemoved !== null &&
+            existingRemoved !== null &&
+            removedCanonicalMatches(incomingRemoved, existingRemoved);
+        }
+        const equivocationDetected = !sameCanonical;
+        if (equivocationDetected) {
+          recordAttentionSync(
+            `member_edge_equivocation:${entry.key}`,
+            entry.ns,
+            entry.key,
+            "duplicate_replica",
+            {
+              reason: "member_edge_equivocation",
+              originMemberId: entry.originMemberId,
+              key: entry.key,
+              existingEntryId: existing.entryId,
+              conflictingEntryId: entry.entryId,
+            },
+            String(options.wallNowMs),
+          );
+        }
+        const mergedDuplicateFlag = duplicateReplicaDetected || equivocationDetected;
+        if (compareLex(entry.entryId, existing.entryId) >= 0) {
+          db.prepare("UPDATE profile SET hlc_wall = ?, hlc_cnt = ? WHERE id = 1").run(
+            nextHlc.hlcWall,
+            nextHlc.hlcCnt,
+          );
+          return {
+            outcome: "lost",
+            winner: existing,
+            loser: entry,
+            duplicateReplicaDetected: mergedDuplicateFlag,
+          };
+        }
+        const feedSeq = profile.nextFeedSeq;
+        upsertEntryRowSync(entry, feedSeq);
+        db.prepare(
+          "UPDATE profile SET next_feed_seq = ?, hlc_wall = ?, hlc_cnt = ? WHERE id = 1",
+        ).run(feedSeq + 1, nextHlc.hlcWall, nextHlc.hlcCnt);
+        return {
+          outcome: "applied",
+          entry: { ...entry, feedSeq },
+          replaced: existing,
+          duplicateReplicaDetected: mergedDuplicateFlag,
+        };
+      }
+    }
+
     // Active member entries (including re-authored winners) always beat removed/excluded origins regardless of lexical ID order.
     const existingOwnedByExcluded =
       existing !== null &&
@@ -1668,7 +1848,12 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
     wallNowMs: number,
     signPrivDer: Uint8Array,
     bypassMinProtocolCheck: boolean,
-  ): { readonly entry: SignedLedgerEntry; readonly nextProfile: ProfileStateRow } => {
+    cachedRosterState?: RosterStateSnapshot,
+  ): {
+    readonly entry: SignedLedgerEntry;
+    readonly nextProfile: ProfileStateRow;
+    readonly mutated: boolean;
+  } => {
     if (!bypassMinProtocolCheck && profile.minProtocol > profile.protocol) {
       throw new ProfileProtocolTooOldError({
         localProtocol: profile.protocol,
@@ -1720,7 +1905,68 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
     }
 
     const valueBytes = deleted > 0 ? null : item.value;
-    const rosterState = readRosterStateSync(profile);
+    const rosterState = cachedRosterState ?? readRosterStateSync(profile);
+
+    // Idempotent local no-op for write-once member admit/removed edges matching canonical fields.
+    if (item.ns === MEMBER_NAMESPACE) {
+      const parsed = parseMemberKey(item.key);
+      if (parsed === null) {
+        throw new InvalidEnvelopeError({
+          reason: "invalid_member_entry",
+          detail: "Unrecognized member key shape.",
+        });
+      }
+      if (existing !== null && parsed.kind === "admit") {
+        const incomingAdmit = decodeMemberAdmitValue(valueBytes);
+        const existingAdmit = decodeMemberAdmitValue(existing.value);
+        if (
+          deleted === 0 &&
+          incomingAdmit !== null &&
+          existingAdmit !== null &&
+          admitCanonicalMatches(incomingAdmit, existingAdmit)
+        ) {
+          return { entry: existing, nextProfile: profile, mutated: false };
+        }
+        throw new InvalidEnvelopeError({
+          reason: "invalid_member_entry",
+          detail:
+            "Member admit edge is write-once and cannot be overwritten with different identity.",
+        });
+      }
+      if (existing !== null && parsed.kind === "removed") {
+        const incomingRemoved = decodeMemberRemovedValue(valueBytes);
+        const existingRemoved = decodeMemberRemovedValue(existing.value);
+        if (
+          deleted === 0 &&
+          incomingRemoved !== null &&
+          existingRemoved !== null &&
+          removedCanonicalMatches(incomingRemoved, existingRemoved)
+        ) {
+          return { entry: existing, nextProfile: profile, mutated: false };
+        }
+        throw new InvalidEnvelopeError({
+          reason: "invalid_member_entry",
+          detail:
+            "Member removal edge is write-once and cannot be overwritten with different content.",
+        });
+      }
+      const isFounderBootstrapSelfAdmit =
+        !rosterState.hasRoster &&
+        profile.memberId === profile.founderMemberId &&
+        parsed.kind === "admit" &&
+        parsed.memberId === profile.founderMemberId &&
+        parsed.admitter === profile.founderMemberId;
+      if (
+        rosterState.hasRoster &&
+        !isFounderBootstrapSelfAdmit &&
+        !rosterState.roster.activeMembers.has(profile.memberId)
+      ) {
+        throw new InvalidEnvelopeError({
+          reason: "inactive_member",
+          detail: `Member ${profile.memberId} is not active in the profile roster.`,
+        });
+      }
+    }
 
     // Skip minting a fresh HLC when re-saving identical content so restarts never clobber remote edits.
     if (
@@ -1740,7 +1986,7 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
         !excluded.has(existing.originMemberId) &&
         !isWithdrawnSync(existing.originMemberId, existing.originReplicaId, existing.originSeq)
       ) {
-        return { entry: existing, nextProfile: profile };
+        return { entry: existing, nextProfile: profile, mutated: false };
       }
     }
 
@@ -1783,28 +2029,49 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
     };
 
     if (item.ns === MEMBER_NAMESPACE) {
-      const parsed = parseMemberKey(item.key);
-      const existingAdmit =
-        parsed !== null && parsed.kind === "admit"
-          ? findExistingAdmitForMemberSync(parsed.memberId, profile, rosterState)
-          : null;
-      const memberCheck = validateMemberEntry(signed, existingAdmit, existing);
+      const memberCheck = validateMemberEntry(signed);
       if (!memberCheck.ok) {
         throw new InvalidEnvelopeError({
           reason: "invalid_member_entry",
           detail: memberCheck.reason,
         });
       }
-      if (
-        memberCheck.parsedKey.kind === "admit" &&
-        rosterState.hasRoster &&
-        !rosterState.roster.everAdmitted.has(memberCheck.parsedKey.memberId) &&
-        rosterState.roster.everAdmitted.size >= MAX_PROFILE_MEMBERS
-      ) {
-        throw new InvalidEnvelopeError({
-          reason: "roster_limit_exceeded",
-          detail: `Profile roster cannot exceed ${MAX_PROFILE_MEMBERS} members.`,
-        });
+      if (memberCheck.parsedKey.kind === "admit") {
+        const admitPayload = decodeMemberAdmitValue(signed.value);
+        if (admitPayload !== null) {
+          const canonicalConflict = findCanonicalAdmitConflictSync(
+            memberCheck.parsedKey.memberId,
+            memberCheck.parsedKey.admitter,
+            profile,
+            rosterState,
+          );
+          if (
+            canonicalConflict !== null &&
+            !admitIdentityMatches(admitPayload, canonicalConflict)
+          ) {
+            throw new InvalidEnvelopeError({
+              reason: "member_identity_mismatch",
+              detail: "Member admit identity conflicts with an existing founder-path admit edge.",
+            });
+          }
+        }
+        if (
+          rosterState.hasRoster &&
+          !rosterState.roster.activeMembers.has(memberCheck.parsedKey.memberId) &&
+          rosterState.roster.activeMembers.size >= MAX_PROFILE_MEMBERS
+        ) {
+          throw new InvalidEnvelopeError({
+            reason: "roster_limit_exceeded",
+            detail: `Profile roster cannot exceed ${MAX_PROFILE_MEMBERS} active members.`,
+          });
+        }
+        const admitCount = rosterState.admitCountByAdmitter.get(profile.memberId) ?? 0;
+        if (admitCount >= MAX_ADMITS_PER_ADMITTER) {
+          throw new InvalidEnvelopeError({
+            reason: "admitter_limit_exceeded",
+            detail: `Admitter ${profile.memberId} cannot exceed ${MAX_ADMITS_PER_ADMITTER} admit edges.`,
+          });
+        }
       }
     }
 
@@ -1848,7 +2115,7 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
       nextProfile.hlcCnt,
     );
 
-    return { entry: signed, nextProfile };
+    return { entry: signed, nextProfile, mutated: true };
   };
 
   const wrapLedgerError =
@@ -2006,6 +2273,7 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
             if (profile === null) {
               throw new ProfileNotInitializedError({ operation: "authorBatch" });
             }
+            let rosterState = readRosterStateSync(profile);
             const authored: Array<SignedLedgerEntry> = [];
             for (const item of input.items) {
               const step = authorOneInTxSync(
@@ -2014,9 +2282,13 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
                 input.wallNowMs,
                 input.signPrivDer,
                 input.bypassMinProtocolCheck === true,
+                rosterState,
               );
               authored.push(step.entry);
               profile = step.nextProfile;
+              if (step.mutated && item.ns === MEMBER_NAMESPACE) {
+                rosterState = readRosterStateSync(profile);
+              }
             }
             return authored;
           }),
@@ -2056,10 +2328,11 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
     const doomedRows = db
       .prepare(
         `SELECT ns, key FROM entries
-         WHERE origin_member_id = ? AND origin_replica_id = ? AND origin_seq BETWEEN ? AND ?
+         WHERE ns != ? AND origin_member_id = ? AND origin_replica_id = ? AND origin_seq BETWEEN ? AND ?
          ORDER BY ns ASC, key ASC`,
       )
       .all(
+        MEMBER_NAMESPACE,
         withdrawal.originMemberId,
         withdrawal.originReplicaId,
         withdrawal.seqFrom,
@@ -2070,16 +2343,18 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
       key: String(row.key),
     }));
     db.prepare(
-      "DELETE FROM entries WHERE origin_member_id = ? AND origin_replica_id = ? AND origin_seq BETWEEN ? AND ?",
+      "DELETE FROM entries WHERE ns != ? AND origin_member_id = ? AND origin_replica_id = ? AND origin_seq BETWEEN ? AND ?",
     ).run(
+      MEMBER_NAMESPACE,
       withdrawal.originMemberId,
       withdrawal.originReplicaId,
       withdrawal.seqFrom,
       withdrawal.seqTo,
     );
     db.prepare(
-      "DELETE FROM future_fallback_entries WHERE origin_member_id = ? AND origin_replica_id = ? AND origin_seq BETWEEN ? AND ?",
+      "DELETE FROM future_fallback_entries WHERE ns != ? AND origin_member_id = ? AND origin_replica_id = ? AND origin_seq BETWEEN ? AND ?",
     ).run(
+      MEMBER_NAMESPACE,
       withdrawal.originMemberId,
       withdrawal.originReplicaId,
       withdrawal.seqFrom,
@@ -2136,7 +2411,10 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
             if (entry.ns !== MEMBER_NAMESPACE && excludedOrigins.has(entry.originMemberId)) {
               return { outcome: "ignored_removed_origin" } satisfies MergeEntryOutcome;
             }
-            if (isWithdrawnSync(entry.originMemberId, entry.originReplicaId, entry.originSeq)) {
+            if (
+              entry.ns !== MEMBER_NAMESPACE &&
+              isWithdrawnSync(entry.originMemberId, entry.originReplicaId, entry.originSeq)
+            ) {
               return { outcome: "ignored_withdrawn" } satisfies MergeEntryOutcome;
             }
             const validationError = validateIncomingEntrySync(
@@ -2165,6 +2443,7 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
             }
             const outcomes: Array<MergeEntryOutcome | undefined> = new Array(entries.length);
             let rosterState = readRosterStateSync(initialProfile);
+            let excludedOrigins = buildExcludedOriginsSync(rosterState, options.removedMembers);
             let pending: Array<number> = entries.map((_, idx) => idx);
             let progress = true;
 
@@ -2174,15 +2453,14 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
               for (const idx of pending) {
                 const entry = entries[idx]!;
                 const currentProfile = readProfileSync()!;
-                const excludedOrigins = buildExcludedOriginsSync(
-                  rosterState,
-                  options.removedMembers,
-                );
                 if (entry.ns !== MEMBER_NAMESPACE && excludedOrigins.has(entry.originMemberId)) {
                   outcomes[idx] = { outcome: "ignored_removed_origin" };
                   continue;
                 }
-                if (isWithdrawnSync(entry.originMemberId, entry.originReplicaId, entry.originSeq)) {
+                if (
+                  entry.ns !== MEMBER_NAMESPACE &&
+                  isWithdrawnSync(entry.originMemberId, entry.originReplicaId, entry.originSeq)
+                ) {
                   outcomes[idx] = { outcome: "ignored_withdrawn" };
                   continue;
                 }
@@ -2216,6 +2494,7 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
                   progress = true;
                   if (entry.ns === MEMBER_NAMESPACE) {
                     rosterState = readRosterStateSync(currentProfile);
+                    excludedOrigins = buildExcludedOriginsSync(rosterState, options.removedMembers);
                   }
                 }
               }
@@ -2268,10 +2547,16 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
             const rows = db
               .prepare(
                 `SELECT * FROM entries
-                 WHERE origin_member_id = ? AND origin_replica_id = ? AND origin_seq BETWEEN ? AND ?
+                 WHERE ns != ? AND origin_member_id = ? AND origin_replica_id = ? AND origin_seq BETWEEN ? AND ?
                  ORDER BY ns ASC, key ASC`,
               )
-              .all(profile.memberId, profile.replicaId, input.seqFrom, input.seqTo);
+              .all(
+                MEMBER_NAMESPACE,
+                profile.memberId,
+                profile.replicaId,
+                input.seqFrom,
+                input.seqTo,
+              );
 
             let nextOriginSeq = profile.nextOriginSeq;
             const replacements: Array<SignedLedgerEntry> = [];
@@ -2428,6 +2713,12 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
             }
 
             for (const replacement of withdrawal.replacements) {
+              if (replacement.ns === MEMBER_NAMESPACE) {
+                throw new InvalidEnvelopeError({
+                  reason: "member_withdrawal_forbidden",
+                  detail: "Member namespace entries cannot be withdrawn or replaced.",
+                });
+              }
               if (replacement.originMemberId !== withdrawal.originMemberId) {
                 throw new InvalidEnvelopeError({
                   reason: "replacement_origin_mismatch",
@@ -2487,6 +2778,81 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
       }),
   );
 
+  const reauthorEntriesOfInTxSync = (
+    targetMemberId: ProfileMemberId,
+    profile: ProfileStateRow,
+    signPrivDer: Uint8Array,
+  ): {
+    readonly reauthored: ReadonlyArray<SignedLedgerEntry>;
+    readonly nextProfile: ProfileStateRow;
+  } => {
+    // Preserve exact (purgeGen, hlcWall, hlcCnt) including tombstones so partitioned peers cannot clobber newer edits.
+    const rows = db
+      .prepare(
+        `SELECT * FROM entries
+         WHERE ns != ? AND origin_member_id = ?
+         ORDER BY ns ASC, key ASC`,
+      )
+      .all(MEMBER_NAMESPACE, targetMemberId);
+
+    let nextOriginSeq = profile.nextOriginSeq;
+    let nextFeedSeq = profile.nextFeedSeq;
+    const reauthored: Array<SignedLedgerEntry> = [];
+
+    for (const row of rows) {
+      const original = decodeEntryRow(row, profile.profileId);
+      const originSeq = nextOriginSeq;
+      const feedSeq = nextFeedSeq;
+      nextOriginSeq += 1;
+      nextFeedSeq += 1;
+
+      const signInput = {
+        envelopeVer: PROFILE_SYNC_ENVELOPE_VERSION,
+        profileId: profile.profileId,
+        ns: original.ns,
+        key: original.key,
+        purgeGen: original.purgeGen,
+        hlcWall: original.hlcWall,
+        hlcCnt: original.hlcCnt,
+        originMemberId: profile.memberId,
+        originReplicaId: profile.replicaId,
+        originSeq,
+        schemaVer: original.schemaVer,
+        deleted: original.deleted,
+        contentHash: original.contentHash,
+        blobHashes: original.blobHashes,
+      };
+      const { entryId, sig } = signEntry(signInput, signPrivDer);
+      const signed: SignedLedgerEntry = {
+        ...signInput,
+        value: original.value,
+        entryId,
+        sig,
+        feedSeq,
+      };
+
+      upsertEntryRowSync(signed, feedSeq);
+      db.prepare(
+        "INSERT OR IGNORE INTO origin_seq_seen (origin_member_id, origin_replica_id, origin_seq, entry_id) VALUES (?, ?, ?, ?)",
+      ).run(profile.memberId, profile.replicaId, originSeq, entryId);
+      reauthored.push(signed);
+    }
+
+    db.prepare("UPDATE profile SET next_origin_seq = ?, next_feed_seq = ? WHERE id = 1").run(
+      nextOriginSeq,
+      nextFeedSeq,
+    );
+
+    return {
+      reauthored,
+      nextProfile: {
+        ...profile,
+        nextOriginSeq,
+        nextFeedSeq,
+      },
+    };
+  };
+
   const reauthorEntriesOf = Effect.fn("ProfileSync.reauthorEntriesOf")(
     (input: { readonly targetMemberId: ProfileMemberId; readonly signPrivDer: Uint8Array }) =>
       Effect.try({
@@ -2496,63 +2862,8 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
             if (profile === null) {
               throw new ProfileNotInitializedError({ operation: "reauthorEntriesOf" });
             }
-            // Preserve exact (purgeGen, hlcWall, hlcCnt) including tombstones so partitioned peers cannot clobber newer edits.
-            const rows = db
-              .prepare(
-                `SELECT * FROM entries
-               WHERE ns != ? AND origin_member_id = ?
-               ORDER BY ns ASC, key ASC`,
-              )
-              .all(MEMBER_NAMESPACE, input.targetMemberId);
-
-            let nextOriginSeq = profile.nextOriginSeq;
-            let nextFeedSeq = profile.nextFeedSeq;
-            const reauthored: Array<SignedLedgerEntry> = [];
-
-            for (const row of rows) {
-              const original = decodeEntryRow(row, profile.profileId);
-              const originSeq = nextOriginSeq;
-              const feedSeq = nextFeedSeq;
-              nextOriginSeq += 1;
-              nextFeedSeq += 1;
-
-              const signInput = {
-                envelopeVer: PROFILE_SYNC_ENVELOPE_VERSION,
-                profileId: profile.profileId,
-                ns: original.ns,
-                key: original.key,
-                purgeGen: original.purgeGen,
-                hlcWall: original.hlcWall,
-                hlcCnt: original.hlcCnt,
-                originMemberId: profile.memberId,
-                originReplicaId: profile.replicaId,
-                originSeq,
-                schemaVer: original.schemaVer,
-                deleted: original.deleted,
-                contentHash: original.contentHash,
-                blobHashes: original.blobHashes,
-              };
-              const { entryId, sig } = signEntry(signInput, input.signPrivDer);
-              const signed: SignedLedgerEntry = {
-                ...signInput,
-                value: original.value,
-                entryId,
-                sig,
-                feedSeq,
-              };
-
-              upsertEntryRowSync(signed, feedSeq);
-              db.prepare(
-                "INSERT OR IGNORE INTO origin_seq_seen (origin_member_id, origin_replica_id, origin_seq, entry_id) VALUES (?, ?, ?, ?)",
-              ).run(profile.memberId, profile.replicaId, originSeq, entryId);
-              reauthored.push(signed);
-            }
-
-            db.prepare(
-              "UPDATE profile SET next_origin_seq = ?, next_feed_seq = ? WHERE id = 1",
-            ).run(nextOriginSeq, nextFeedSeq);
-
-            return reauthored;
+            return reauthorEntriesOfInTxSync(input.targetMemberId, profile, input.signPrivDer)
+              .reauthored;
           }),
         catch: (cause) =>
           isProfileNotInitializedError(cause) ? cause : wrapLedgerError("reauthorEntriesOf")(cause),
@@ -2587,6 +2898,135 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
           isProfileNotInitializedError(cause)
             ? cause
             : wrapLedgerError("purgeRemovedOriginEntries")(cause),
+      }),
+  );
+
+  const removeMemberAtomic = Effect.fn("ProfileSync.removeMemberAtomic")(
+    (input: {
+      readonly targetMemberId: ProfileMemberId;
+      readonly removerMemberId: ProfileMemberId;
+      readonly keepAdmitted: ReadonlyArray<ProfileMemberId>;
+      readonly keepAdmitItems: ReadonlyArray<AuthorBatchItem>;
+      readonly reason?: string;
+      readonly wallNowMs: number;
+      readonly removedAt: IsoDateTime;
+      readonly signPrivDer: Uint8Array;
+    }) =>
+      Effect.try({
+        try: () =>
+          withTx("full", () => {
+            let profile = readProfileSync();
+            if (profile === null) {
+              throw new ProfileNotInitializedError({ operation: "removeMemberAtomic" });
+            }
+            if (input.removerMemberId !== profile.memberId) {
+              throw new InvalidEnvelopeError({
+                reason: "invalid_member_entry",
+                detail: "removeMemberAtomic removerMemberId must match local memberId.",
+              });
+            }
+            let rosterState = readRosterStateSync(profile);
+            const authoredEntries: Array<SignedLedgerEntry> = [];
+
+            // 1. Author keepAdmit endorsements idempotently (canonical identity match skips re-authoring).
+            for (const item of input.keepAdmitItems) {
+              if (item.ns !== MEMBER_NAMESPACE) {
+                throw new InvalidEnvelopeError({
+                  reason: "invalid_member_entry",
+                  detail: "keepAdmitItems must belong to the member namespace.",
+                });
+              }
+              const step = authorOneInTxSync(
+                item,
+                profile,
+                input.wallNowMs,
+                input.signPrivDer,
+                false,
+                rosterState,
+              );
+              if (step.mutated) {
+                authoredEntries.push(step.entry);
+                profile = step.nextProfile;
+                rosterState = readRosterStateSync(profile);
+              }
+            }
+
+            // 2. Author the member/<target>/removed/<remover> edge idempotently.
+            const removalStep = authorOneInTxSync(
+              {
+                ns: MEMBER_NAMESPACE,
+                key: memberRemovedKey(input.targetMemberId, input.removerMemberId),
+                value: encodeMemberRemovedValue({
+                  removedBy: input.removerMemberId,
+                  keepAdmitted: [...input.keepAdmitted],
+                  ...(input.reason !== undefined ? { reason: input.reason } : {}),
+                  removedAt: input.removedAt,
+                }),
+              },
+              profile,
+              input.wallNowMs,
+              input.signPrivDer,
+              false,
+              rosterState,
+            );
+            if (removalStep.mutated) {
+              authoredEntries.push(removalStep.entry);
+              profile = removalStep.nextProfile;
+            }
+
+            // 3. Re-author target's winning non-member entries (including tombstones) preserving (purge_gen, hlc_wall, hlc_cnt).
+            let reauthored: ReadonlyArray<SignedLedgerEntry> = [];
+            if (input.targetMemberId !== input.removerMemberId) {
+              const reauthorResult = reauthorEntriesOfInTxSync(
+                input.targetMemberId,
+                profile,
+                input.signPrivDer,
+              );
+              reauthored = reauthorResult.reauthored;
+              profile = reauthorResult.nextProfile;
+            }
+
+            // 4. Recompute roster and purge target + all unkeptChildren in the same transaction.
+            const finalRosterState = readRosterStateSync(profile);
+            const purgeTargets = new Set<ProfileMemberId>([input.targetMemberId]);
+            for (const unkeptId of finalRosterState.roster.unkeptChildren) {
+              purgeTargets.add(unkeptId);
+            }
+            let purgedEntries = 0;
+            let purgedWithdrawals = 0;
+            for (const memberToPurge of purgeTargets) {
+              const entryRes = db
+                .prepare("DELETE FROM entries WHERE ns != ? AND origin_member_id = ?")
+                .run(MEMBER_NAMESPACE, memberToPurge);
+              db.prepare(
+                "DELETE FROM future_fallback_entries WHERE ns != ? AND origin_member_id = ?",
+              ).run(MEMBER_NAMESPACE, memberToPurge);
+              const withdrawalRes = db
+                .prepare("DELETE FROM withdrawals WHERE origin_member_id = ?")
+                .run(memberToPurge);
+              purgedEntries += Number(entryRes.changes);
+              purgedWithdrawals += Number(withdrawalRes.changes);
+            }
+            recomputeMinProtocolInTxSync();
+
+            return {
+              authoredEntries,
+              reauthored,
+              purgedEntries,
+              purgedWithdrawals,
+              unkeptChildren: [...finalRosterState.roster.unkeptChildren].sort(compareLex),
+            };
+          }),
+        catch: (cause) => {
+          if (
+            isProfileNotInitializedError(cause) ||
+            isInvalidEnvelopeError(cause) ||
+            isProfileProtocolTooOldError(cause)
+          ) {
+            return cause;
+          }
+          return wrapLedgerError("removeMemberAtomic")(cause);
+        },
       }),
   );
 
@@ -2696,15 +3136,18 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
           .prepare(
             `SELECT e.ns, e.entry_id
              FROM entries e
-             WHERE NOT EXISTS (
-               SELECT 1 FROM withdrawals w
-               WHERE w.origin_member_id = e.origin_member_id
-                 AND w.origin_replica_id = e.origin_replica_id
-                 AND e.origin_seq BETWEEN w.seq_from AND w.seq_to
+             WHERE (
+               e.ns = ?
+               OR NOT EXISTS (
+                 SELECT 1 FROM withdrawals w
+                 WHERE w.origin_member_id = e.origin_member_id
+                   AND w.origin_replica_id = e.origin_replica_id
+                   AND e.origin_seq BETWEEN w.seq_from AND w.seq_to
+               )
              )
              ORDER BY e.ns ASC, e.key ASC`,
           )
-          .all();
+          .all(MEMBER_NAMESPACE);
 
         const byNs = new Map<string, Array<Uint8Array>>();
         for (const row of rows) {
@@ -2734,15 +3177,18 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
             `SELECT e.key, e.entry_id
              FROM entries e
              WHERE e.ns = ?
-               AND NOT EXISTS (
-                 SELECT 1 FROM withdrawals w
-                 WHERE w.origin_member_id = e.origin_member_id
-                   AND w.origin_replica_id = e.origin_replica_id
-                   AND e.origin_seq BETWEEN w.seq_from AND w.seq_to
+               AND (
+                 e.ns = ?
+                 OR NOT EXISTS (
+                   SELECT 1 FROM withdrawals w
+                   WHERE w.origin_member_id = e.origin_member_id
+                     AND w.origin_replica_id = e.origin_replica_id
+                     AND e.origin_seq BETWEEN w.seq_from AND w.seq_to
+                 )
                )
              ORDER BY e.key ASC`,
           )
-          .all(ns);
+          .all(ns, MEMBER_NAMESPACE);
         return rows.map((row) => ({
           key: String(row.key),
           entryId: String(row.entry_id),
@@ -3533,6 +3979,60 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
       }),
   );
 
+  const listAppliedProjectionHashes = Effect.fn("ProfileSync.listAppliedProjectionHashes")(() =>
+    Effect.try({
+      try: () => {
+        const rows = db
+          .prepare(
+            "SELECT ns, key, entry_id, content_hash FROM applied_projection_hashes ORDER BY ns ASC, key ASC",
+          )
+          .all();
+        return rows.map((row) => ({
+          ns: String(row.ns),
+          key: String(row.key),
+          entryId: String(row.entry_id),
+          contentHash: String(row.content_hash),
+        }));
+      },
+      catch: wrapLedgerError("listAppliedProjectionHashes"),
+    }),
+  );
+
+  const setAppliedProjectionHash = Effect.fn("ProfileSync.setAppliedProjectionHash")(
+    (input: AppliedProjectionHashRecord) =>
+      Effect.try({
+        try: () => {
+          db.prepare(
+            `INSERT INTO applied_projection_hashes (ns, key, entry_id, content_hash)
+             VALUES (?, ?, ?, ?)
+             ON CONFLICT(ns, key) DO UPDATE SET
+               entry_id = excluded.entry_id,
+               content_hash = excluded.content_hash`,
+          ).run(input.ns, input.key, input.entryId, input.contentHash);
+        },
+        catch: wrapLedgerError("setAppliedProjectionHash"),
+      }),
+  );
+
+  const deleteAppliedProjectionHash = Effect.fn("ProfileSync.deleteAppliedProjectionHash")(
+    (ns: string, key: string) =>
+      Effect.try({
+        try: () => {
+          db.prepare("DELETE FROM applied_projection_hashes WHERE ns = ? AND key = ?").run(ns, key);
+        },
+        catch: wrapLedgerError("deleteAppliedProjectionHash"),
+      }),
+  );
+
+  const clearAppliedProjectionHashes = Effect.fn("ProfileSync.clearAppliedProjectionHashes")(() =>
+    Effect.try({
+      try: () => {
+        db.exec("DELETE FROM applied_projection_hashes;");
+      },
+      catch: wrapLedgerError("clearAppliedProjectionHashes"),
+    }),
+  );
+
   const startCleanEpoch = Effect.fn("ProfileSync.startCleanEpoch")((input: StartCleanEpochInput) =>
     Effect.try({
       try: () =>
@@ -3554,6 +4054,7 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
               DELETE FROM cursors;
               DELETE FROM relay_peer_state;
               DELETE FROM relay_blob_index;
+              DELETE FROM applied_projection_hashes;
             `);
 
           db.prepare(
@@ -3578,6 +4079,7 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
           );
 
           let profile = readProfileSync()!;
+          let rosterState = readRosterStateSync(profile);
           let authoredCount = 0;
 
           for (const memberItem of input.activeMemberEntries) {
@@ -3587,8 +4089,12 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
               input.wallNowMs,
               input.signPrivDer,
               true,
+              rosterState,
             );
             profile = step.nextProfile;
+            if (step.mutated && memberItem.ns === MEMBER_NAMESPACE) {
+              rosterState = readRosterStateSync(profile);
+            }
             authoredCount += 1;
           }
 
@@ -3606,6 +4112,7 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
               input.wallNowMs,
               input.signPrivDer,
               true,
+              rosterState,
             );
             profile = step.nextProfile;
             authoredCount += 1;
@@ -3644,6 +4151,7 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
               DELETE FROM approvals;
               DELETE FROM local_decisions;
               DELETE FROM attention;
+              DELETE FROM applied_projection_hashes;
             `);
 
             const protocol = input.protocol ?? PROFILE_SYNC_PROTOCOL_VERSION;
@@ -3683,6 +4191,7 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
             }
 
             let profile = readProfileSync()!;
+            let rosterState = readRosterStateSync(profile);
             for (const item of input.items) {
               const step = authorOneInTxSync(
                 item,
@@ -3690,8 +4199,12 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
                 input.wallNowMs,
                 input.signPrivDer,
                 true,
+                rosterState,
               );
               profile = step.nextProfile;
+              if (step.mutated && item.ns === MEMBER_NAMESPACE) {
+                rosterState = readRosterStateSync(profile);
+              }
             }
             return readProfileSync()!;
           }),
@@ -3731,6 +4244,7 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
     applyWithdrawWithReplacements,
     reauthorEntriesOf,
     purgeRemovedOriginEntries,
+    removeMemberAtomic,
     getEntry,
     getEntryById,
     listEntries,
@@ -3778,6 +4292,10 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
     upsertRelayBlobIndex,
     deleteRelayBlobIndex,
     listUnreferencedRelayBlobs,
+    listAppliedProjectionHashes,
+    setAppliedProjectionHash,
+    deleteAppliedProjectionHash,
+    clearAppliedProjectionHashes,
     startCleanEpoch,
     importBackupAtomic,
     getPragmas,

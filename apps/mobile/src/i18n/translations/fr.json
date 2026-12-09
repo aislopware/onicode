@@ -12184,7 +12184,7 @@
   ],
   "6259b6bf43690cf3": "Impossible d’écarter l’entrée future.",
   "b5dfbcaffe0d655a": "Impossible de résoudre le conflit.",
-  "0815cbb2d8a56b76": "Mises à jour de skills acceptées automatiquement",
+  "91de4f70015eb449": "Mises à jour récentes des skills",
   "28a6f12ccddf0941": "Approbations en attente",
   "2f00cc4d4a0a7695": "Les éléments exécutables synchronisés restent désactivés sur cette machine jusqu’à ce que vous les examiniez et les approuviez.",
   "6dc6e15aee107fc5": ["Depuis ", ["origin"]],
@@ -12216,10 +12216,10 @@
     " et met en pause les mises à jour automatiques."
   ],
   "2c2613721b3f9d01": "Impossible de restaurer la skill.",
-  "67abffb3107aefe2": [
-    "Les skills mis à jour automatiquement sur ",
+  "1cfe802e69c79864": [
+    "Les skills récemment mis à jour sur ",
     ["machine"],
-    " peuvent être révoqués ou restaurés à leur version approuvée précédente."
+    " peuvent être restaurés à leur version approuvée précédente ou voir leur acceptation automatique révoquée."
   ],
   "4a23617c29ecbe77": "Révoquer l'acceptation automatique",
   "af3b4e84f72a4aa4": "Pas encore rejoint un profil de synchronisation.",

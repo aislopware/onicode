@@ -14194,7 +14194,7 @@
   "452fd89bfdeb4c12": ["Kunde inte återkalla automatiskt godkännande för ", ["skill"]],
   "34583d6e6e45ae54": ["Återställde ", ["skill"]],
   "271e5fa1963eb710": ["Kunde inte återställa ", ["skill"]],
-  "518e3cf42d8d9325": ["Automatiskt godkända skill-uppdateringar på ", ["machine"]],
+  "e6f607d60a1aeeb5": ["Senaste skill-uppdateringarna på ", ["machine"]],
   "0157f2ca0b063755": "Skill",
   "4eb369bdc08b8895": "Plugin",
   "4bbcf45a5431af18": "MCP-server",
@@ -14250,7 +14250,7 @@
   "0ada1db07f111bc0": "Håll isolerad",
   "e321d312eb7386a8": "Tillämpa",
   "c9030e703a03c895": "Öppna Synkade datorer",
-  "e4d5ad9aedca350e": "Automatiskt godkända skill-uppdateringar",
+  "90d172466274a50d": "Senaste skill-uppdateringarna",
   "b3576ada75d19ec0": "Återkalla auto-acceptera",
   "7193ce455921f6a8": "Återställ",
   "02b90d6452c5c476": "Repots fjärradress har ändrats",
@@ -20141,7 +20141,6 @@
     " med din personliga API-nyckel. Inloggningsuppgifterna skickas direkt till servern och synkas aldrig."
   ],
   "a66dcd5fb334e570": "Inloggning med en Bitwarden API-nyckel kräver localhost, HTTPS, Tailscale eller en SSH-tunnel.",
-  "59239403bc410f31": "Kontots e-post (valfritt)",
   "9a55a35bbf505ab4": [
     "Lås upp ",
     {

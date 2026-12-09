@@ -8,9 +8,11 @@ import {
   type ProfileId,
   type ProfileMemberId,
   type ProfileReplicaId,
+  ProfileSyncError,
   PluginId,
   ProviderDriverKind,
   ProviderInstanceId,
+  type ScheduledTaskId,
   SecretProviderId,
   type SecretReference,
   type ServerSettings,
@@ -31,6 +33,7 @@ import {
   type RosterMemberEntry,
 } from "./ProfileMembership.ts";
 import {
+  type AppliedProjectionHashState,
   computeExecHash,
   describePendingApproval,
   encodeEntryJsonPayload,
@@ -150,7 +153,7 @@ function makeRosterFixture() {
     }),
     makeEntry({
       ns: MEMBER_NAMESPACE,
-      key: memberRemovedKey(mid("member-revoked")),
+      key: memberRemovedKey(mid("member-revoked"), mid("member-a")),
       originMemberId: mid("member-a"),
       value: encodeMemberRemovedValue({
         removedBy: mid("member-a"),
@@ -174,7 +177,7 @@ function makeRosterFixture() {
     }),
     makeEntry({
       ns: MEMBER_NAMESPACE,
-      key: memberRemovedKey(mid("member-disputed")),
+      key: memberRemovedKey(mid("member-disputed"), mid("member-b")),
       originMemberId: mid("member-b"),
       hlcWall: T0 + 1000,
       entryId: "rem-b-on-d",
@@ -186,7 +189,7 @@ function makeRosterFixture() {
     }),
     makeEntry({
       ns: MEMBER_NAMESPACE,
-      key: memberRemovedKey(mid("member-b")),
+      key: memberRemovedKey(mid("member-b"), mid("member-disputed")),
       originMemberId: mid("member-disputed"),
       hlcWall: T0 + 1000,
       entryId: "rem-d-on-b",
@@ -1333,5 +1336,462 @@ describe("ProfileProjector", () => {
       });
       expect(items.map((item) => `${item.ns}/${item.key}`)).toEqual(["settings/defaultAutoPull"]);
     });
+
+    it.effect(
+      "skips unchanged skills, workflows, and settings via appliedHashes and retries cleanly after hook failure",
+      () =>
+        Effect.gen(function* () {
+          const { roster } = makeRosterFixture();
+          let currentSettings: ServerSettings = { ...DEFAULT_SERVER_SETTINGS };
+          let applySettingsCalls = 0;
+          let applySkillCalls = 0;
+          let applyWorkflowCalls = 0;
+          let failSettingsOnce = true;
+
+          const appliedHashes = new Map<string, AppliedProjectionHashState>();
+          const onAppliedHashChange = {
+            set: (ns: string, key: string, entryId: string, contentHash: string) =>
+              Effect.sync(() => {
+                appliedHashes.set(`${ns}/${key}`, { entryId, contentHash });
+              }),
+            remove: (ns: string, key: string) =>
+              Effect.sync(() => {
+                appliedHashes.delete(`${ns}/${key}`);
+              }),
+          };
+
+          const skillPayload = {
+            slug: "fast-skill",
+            contentHash: "1".repeat(64),
+            manifest: [{ path: "SKILL.md", sha256: "1".repeat(64), exec: false }],
+          };
+          const wfPayload = {
+            workflowKey: "daily.ts",
+            name: "daily",
+            closure: {
+              entryFile: "daily.ts",
+              files: [{ relativePath: "daily.ts", content: "// ok", sha256: "2".repeat(64) }],
+              closureHash: "2".repeat(64),
+            },
+          };
+          const skillEntry = makeEntry({
+            ns: "skill",
+            key: "fast-skill",
+            value: encodeEntryJsonPayload(skillPayload),
+            blobHashes: ["1".repeat(64)],
+          });
+          const wfEntry = makeEntry({
+            ns: "workflow",
+            key: "daily.ts",
+            value: encodeEntryJsonPayload(wfPayload),
+          });
+          const settingEntry = makeEntry({
+            ns: "settings",
+            key: "ghqCloneLayout",
+            value: encodeEntryJsonPayload(true),
+          });
+          const approvals = new Map<string, ApprovalRecord>([
+            [
+              "skill/fast-skill",
+              {
+                ns: "skill",
+                key: "fast-skill",
+                execHash: computeExecHash("skill", "fast-skill", skillPayload, ["1".repeat(64)]),
+                snapshot: skillEntry.value ?? new Uint8Array(),
+                approvedAt: ISO_T0,
+              },
+            ],
+            [
+              "workflow/daily.ts",
+              {
+                ns: "workflow",
+                key: "daily.ts",
+                execHash: computeExecHash("workflow", "daily.ts", wfPayload, []),
+                snapshot: wfEntry.value ?? new Uint8Array(),
+                approvedAt: ISO_T0,
+              },
+            ],
+          ]);
+
+          const runOnce = () =>
+            projectEntriesToLocalStores({
+              entries: [skillEntry, wfEntry, settingEntry],
+              localMemberId: mid("member-b"),
+              roster,
+              wallNowMs: T0,
+              readBlob: () => Effect.succeed(new Uint8Array([1])),
+              availableBlobs: new Set(["1".repeat(64)]),
+              approvals,
+              appliedHashes,
+              onAppliedHashChange,
+              hooks: {
+                getServerSettings: () => Effect.succeed(currentSettings),
+                applyServerSettings: (next) =>
+                  Effect.suspend(() => {
+                    applySettingsCalls += 1;
+                    if (failSettingsOnce) {
+                      failSettingsOnce = false;
+                      return Effect.fail(
+                        new ProfileSyncError({
+                          reason: "storage_error",
+                          detail: "transient disk write error",
+                        }),
+                      );
+                    }
+                    currentSettings = next;
+                    return Effect.void;
+                  }),
+                applySkill: () =>
+                  Effect.sync(() => {
+                    applySkillCalls += 1;
+                  }),
+                applyWorkflow: () =>
+                  Effect.sync(() => {
+                    applyWorkflowCalls += 1;
+                  }),
+              },
+            });
+
+          // Pass 1: skill & workflow apply and record hashes; settings fails and must NOT record hash.
+          const first = yield* runOnce();
+          expect(first.appliedCount).toBe(2);
+          expect(applySkillCalls).toBe(1);
+          expect(applyWorkflowCalls).toBe(1);
+          expect(applySettingsCalls).toBe(1);
+          expect(appliedHashes.has("skill/fast-skill")).toBe(true);
+          expect(appliedHashes.has("workflow/daily.ts")).toBe(true);
+          expect(appliedHashes.has("settings/ghqCloneLayout")).toBe(false);
+
+          // Pass 2: skill & workflow are skipped; settings retries and succeeds!
+          const second = yield* runOnce();
+          expect(second.appliedCount).toBe(1);
+          expect(applySkillCalls).toBe(1);
+          expect(applyWorkflowCalls).toBe(1);
+          expect(applySettingsCalls).toBe(2);
+          expect(currentSettings.ghqCloneLayout).toBe(true);
+          expect(appliedHashes.has("settings/ghqCloneLayout")).toBe(true);
+
+          // Pass 3: everything unchanged -> zero store hook calls!
+          const third = yield* runOnce();
+          expect(third.appliedCount).toBe(0);
+          expect(applySkillCalls).toBe(1);
+          expect(applyWorkflowCalls).toBe(1);
+          expect(applySettingsCalls).toBe(2);
+        }),
+    );
+
+    it.effect(
+      "isolates malformed settings entries, rejects spoofed schedules, propagates provider key deletions, and enforces Bitwarden serverUrl TLS/loopback",
+      () =>
+        Effect.gen(function* () {
+          const { roster } = makeRosterFixture();
+          const codexId = providerId("codex-work");
+          const bwEvilId = SecretProviderId.make("bw_evil_lan");
+          const bwLoopbackId = SecretProviderId.make("bw_local");
+          const bwHttpsId = SecretProviderId.make("bw_https");
+          const vaultRef: SecretReference = {
+            provider: bwHttpsId,
+            reference: "bw://item/key",
+          };
+
+          let currentSettings: ServerSettings = {
+            ...DEFAULT_SERVER_SETTINGS,
+            providerInstances: {
+              [codexId]: {
+                driver: ProviderDriverKind.make("codex"),
+                displayName: "Old Codex",
+                accentColor: "#ff0000",
+                enabled: false,
+                environment: [{ name: "OLD_VAR", value: "old", sensitive: false }],
+                config: {
+                  binaryPath: "/usr/local/bin/codex",
+                  launchArgs: "--keep-local",
+                  autoCompactWindow: 120_000,
+                  homePath: "~/.old-codex",
+                  shadowHomePath: "/abs/local/shadow",
+                  serverUrl: "https://old-remote.example.com",
+                  apiEndpoint: "http://127.0.0.1:4096",
+                  apiKey: vaultRef,
+                },
+              },
+            },
+          };
+          const appliedSchedules: Array<unknown> = [];
+          const removedSchedules: Array<string> = [];
+
+          // 1. Malformed setting entry alongside a valid setting entry.
+          const badSetting = makeEntry({
+            ns: "settings",
+            key: "defaultAutoPull",
+            value: encodeEntryJsonPayload("not-a-boolean"),
+          });
+          const goodSetting = makeEntry({
+            ns: "settings",
+            key: "ghqCloneLayout",
+            value: encodeEntryJsonPayload(true),
+          });
+
+          // 2. Spoofed schedule (originMemberId=member-a trying to write/tombstone member-b's schedule).
+          const spoofedLiveSchedule = makeEntry({
+            ns: "schedule",
+            key: "member-b/task-victim",
+            originMemberId: mid("member-a"),
+            value: encodeEntryJsonPayload({
+              ownerMemberId: "member-b",
+              taskId: "task-victim",
+              title: "Hijacked",
+              prompt: "pwn",
+              enabled: true,
+              schedule: { type: "interval", everyMs: 60_000 },
+              timeZone: "UTC",
+              threadMode: "new_thread",
+              hasBoundThread: false,
+              nextRunAt: null,
+              lastRunAt: null,
+              lastRunStatus: "never",
+              updatedAt: ISO_T0,
+            }),
+          });
+          const spoofedPayloadOwnerSchedule = makeEntry({
+            ns: "schedule",
+            key: "member-a/task-mismatch",
+            originMemberId: mid("member-a"),
+            value: encodeEntryJsonPayload({
+              ownerMemberId: "member-b",
+              taskId: "task-mismatch",
+              title: "Mismatched Owner",
+              prompt: "pwn",
+              enabled: true,
+              schedule: { type: "interval", everyMs: 60_000 },
+              timeZone: "UTC",
+              threadMode: "new_thread",
+              hasBoundThread: false,
+              nextRunAt: null,
+              lastRunAt: null,
+              lastRunStatus: "never",
+              updatedAt: ISO_T0,
+            }),
+          });
+          const spoofedTombstoneSchedule = makeEntry({
+            ns: "schedule",
+            key: "member-b/task-victim-del",
+            originMemberId: mid("member-a"),
+            deleted: 1,
+            value: null,
+          });
+          const legitSchedule = makeEntry({
+            ns: "schedule",
+            key: "member-a/task-ok",
+            originMemberId: mid("member-a"),
+            value: encodeEntryJsonPayload({
+              ownerMemberId: "member-a",
+              taskId: "task-ok" as ScheduledTaskId,
+              title: "Legit",
+              prompt: "run",
+              enabled: true,
+              schedule: { type: "interval", everyMs: 60_000 },
+              timeZone: "UTC",
+              threadMode: "new_thread",
+              hasBoundThread: false,
+              nextRunAt: null,
+              lastRunAt: null,
+              lastRunStatus: "never",
+              updatedAt: ISO_T0,
+            }),
+          });
+
+          // 3. Provider update deleting shared `autoCompactWindow` & `accentColor` and exec `homePath`/`serverUrl`/`apiKey`.
+          const updatedProviderShared = makeEntry({
+            ns: "provider",
+            key: codexId,
+            value: encodeEntryJsonPayload({
+              driver: "codex",
+              displayName: "Updated Codex",
+              config: {},
+            }),
+          });
+          const updatedProviderExecPayload = {
+            driver: "codex",
+            instanceId: codexId,
+            config: {},
+          };
+          const updatedProviderExec = makeEntry({
+            ns: "provider-exec",
+            key: codexId,
+            value: encodeEntryJsonPayload(updatedProviderExecPayload),
+          });
+
+          // 4. Bitwarden secret-provider serverUrl validation: reject http://evil.lan, accept https:// and http://127.0.0.1.
+          const evilBwPayload = {
+            kind: "bitwarden",
+            label: "Evil LAN",
+            config: { serverUrl: "http://evil.lan/vault" },
+          };
+          const loopbackBwPayload = {
+            kind: "bitwarden",
+            label: "Local BW",
+            config: { serverUrl: "http://127.0.0.1:8080" },
+          };
+          const httpsBwPayload = {
+            kind: "bitwarden",
+            label: "HTTPS BW",
+            config: { serverUrl: "https://vault.example.com" },
+          };
+          const evilBwEntry = makeEntry({
+            ns: "secret-provider",
+            key: bwEvilId,
+            value: encodeEntryJsonPayload(evilBwPayload),
+          });
+          const loopbackBwEntry = makeEntry({
+            ns: "secret-provider",
+            key: bwLoopbackId,
+            value: encodeEntryJsonPayload(loopbackBwPayload),
+          });
+          const httpsBwEntry = makeEntry({
+            ns: "secret-provider",
+            key: bwHttpsId,
+            value: encodeEntryJsonPayload(httpsBwPayload),
+          });
+
+          const approvals = new Map<string, ApprovalRecord>([
+            [
+              `provider-exec/${codexId}`,
+              {
+                ns: "provider-exec",
+                key: codexId,
+                execHash: computeExecHash("provider-exec", codexId, updatedProviderExecPayload, []),
+                snapshot: updatedProviderExec.value ?? new Uint8Array(),
+                approvedAt: ISO_T0,
+              },
+            ],
+            [
+              `secret-provider/${bwEvilId}`,
+              {
+                ns: "secret-provider",
+                key: bwEvilId,
+                execHash: computeExecHash("secret-provider", bwEvilId, evilBwPayload, []),
+                snapshot: evilBwEntry.value ?? new Uint8Array(),
+                approvedAt: ISO_T0,
+              },
+            ],
+            [
+              `secret-provider/${bwLoopbackId}`,
+              {
+                ns: "secret-provider",
+                key: bwLoopbackId,
+                execHash: computeExecHash("secret-provider", bwLoopbackId, loopbackBwPayload, []),
+                snapshot: loopbackBwEntry.value ?? new Uint8Array(),
+                approvedAt: ISO_T0,
+              },
+            ],
+            [
+              `secret-provider/${bwHttpsId}`,
+              {
+                ns: "secret-provider",
+                key: bwHttpsId,
+                execHash: computeExecHash("secret-provider", bwHttpsId, httpsBwPayload, []),
+                snapshot: httpsBwEntry.value ?? new Uint8Array(),
+                approvedAt: ISO_T0,
+              },
+            ],
+          ]);
+
+          const res = yield* projectEntriesToLocalStores({
+            entries: [
+              badSetting,
+              goodSetting,
+              spoofedLiveSchedule,
+              spoofedPayloadOwnerSchedule,
+              spoofedTombstoneSchedule,
+              legitSchedule,
+              updatedProviderShared,
+              updatedProviderExec,
+              evilBwEntry,
+              loopbackBwEntry,
+              httpsBwEntry,
+            ],
+            localMemberId: mid("member-b"),
+            roster,
+            wallNowMs: T0,
+            readBlob: () => Effect.succeed(null),
+            availableBlobs: new Set(),
+            approvals,
+            hooks: {
+              getServerSettings: () => Effect.succeed(currentSettings),
+              applyServerSettings: (next) =>
+                Effect.sync(() => {
+                  currentSettings = next;
+                }),
+              applyScheduleReplicas: (replicas) =>
+                Effect.sync(() => {
+                  appliedSchedules.push(...replicas);
+                }),
+              removeScheduleReplica: (owner, taskId) =>
+                Effect.sync(() => {
+                  removedSchedules.push(`${owner}/${taskId}`);
+                }),
+            },
+          });
+
+          // Malformed setting held without blocking valid sibling setting.
+          expect(
+            res.heldEntries.some(
+              (h) => h.entry.key === "defaultAutoPull" && h.reason === "unsupported_schema",
+            ),
+          ).toBe(true);
+          expect(currentSettings.defaultAutoPull).toBe(false);
+          expect(currentSettings.ghqCloneLayout).toBe(true);
+
+          // Spoofed schedules (live & tombstone) held/ignored; legitimate owner schedule applied.
+          expect(appliedSchedules).toHaveLength(1);
+          expect((appliedSchedules[0] as { readonly taskId: string }).taskId).toBe("task-ok");
+          expect(removedSchedules).toEqual([]);
+          expect(
+            res.heldEntries.some(
+              (h) => h.entry.key === "member-b/task-victim" && h.reason === "unsupported_schema",
+            ),
+          ).toBe(true);
+          expect(
+            res.heldEntries.some(
+              (h) =>
+                h.entry.key === "member-b/task-victim-del" && h.reason === "unsupported_schema",
+            ),
+          ).toBe(true);
+
+          // Provider shared & exec removals propagated while strictly local keys stayed preserved.
+          const codex = currentSettings.providerInstances[codexId]!;
+          expect(codex.displayName).toBe("Updated Codex");
+          expect(codex.accentColor).toBeUndefined();
+          expect(codex.enabled).toBe(false);
+          expect(codex.environment).toBeUndefined();
+          const codexCfg = codex.config as Record<string, unknown>;
+          expect(codexCfg.autoCompactWindow).toBeUndefined();
+          expect(codexCfg.homePath).toBeUndefined();
+          expect(codexCfg.serverUrl).toBeUndefined();
+          expect(codexCfg.apiKey).toBeUndefined();
+          expect(codexCfg.binaryPath).toBe("/usr/local/bin/codex");
+          expect(codexCfg.launchArgs).toBe("--keep-local");
+          expect(codexCfg.shadowHomePath).toBe("/abs/local/shadow");
+          expect(codexCfg.apiEndpoint).toBe("http://127.0.0.1:4096");
+
+          // Bitwarden serverUrl rejected plaintext LAN http:// and accepted https:// + loopback http://.
+          expect(currentSettings.secretProviders[bwEvilId]).toBeUndefined();
+          expect(
+            res.heldEntries.some(
+              (h) => h.entry.key === bwEvilId && h.reason === "unsupported_schema",
+            ),
+          ).toBe(true);
+          expect(currentSettings.secretProviders[bwLoopbackId]).toEqual({
+            kind: "bitwarden",
+            label: "Local BW",
+            config: { serverUrl: "http://127.0.0.1:8080" },
+          });
+          expect(currentSettings.secretProviders[bwHttpsId]).toEqual({
+            kind: "bitwarden",
+            label: "HTTPS BW",
+            config: { serverUrl: "https://vault.example.com" },
+          });
+        }),
+    );
   });
 });

@@ -415,8 +415,8 @@ function isBlockedIpv4(
   if (a === 0) return true;
   if (a === 127) return opts?.allowLoopbackForTest !== true;
   if (a === 169 && b === 254) return true;
-  // Block Alibaba Cloud IMDS (100.100.100.200) inside CGNAT 100.64.0.0/10.
-  if (a === 100 && b === 100 && c === 100 && d === 200) return true;
+  // Block Alibaba Cloud IMDS (100.100.100.200) and Tailscale MagicDNS (100.100.100.100) inside CGNAT 100.64.0.0/10.
+  if (a === 100 && b === 100 && c === 100 && (d === 200 || d === 100)) return true;
   if (a >= 224) return true;
   return false;
 }
@@ -476,8 +476,20 @@ export function isBlockedRelayIp(ip: string, opts?: RelaySsrfOptions): boolean {
   // Block NAT64 local-use (64:ff9b:1::/48) and 6to4 (2002::/16) IPv4-embedding prefixes.
   if (g0 === 0x0064 && g1 === 0xff9b && g2 === 0x0001) return true;
   if (g0 === 0x2002) return true;
-  // Block AWS IPv6 IMDS (fd00:ec2::254) before allowing general ULA fc00::/7.
+  // Block AWS IPv6 IMDS (fd00:ec2::254) and Tailscale IPv6 MagicDNS (fd7a:115c:a1e0::53) before allowing general ULA fc00::/7.
   if (g0 === 0xfd00 && g1 === 0x0ec2) return true;
+  if (
+    g0 === 0xfd7a &&
+    g1 === 0x115c &&
+    g2 === 0xa1e0 &&
+    v6[3] === 0 &&
+    v6[4] === 0 &&
+    v6[5] === 0 &&
+    v6[6] === 0 &&
+    v6[7] === 0x0053
+  ) {
+    return true;
+  }
 
   return false;
 }
@@ -758,30 +770,62 @@ export function createFolderRelayStore(rootDir: string): RelayObjectStore {
     return yield* Effect.try({
       try: () => {
         assertNoSymlinkSegments(key);
-        let stat: NodeFS.Stats;
+        const openFlags = NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NOFOLLOW ?? 0);
+        let fd: number;
         try {
-          stat = NodeFS.lstatSync(targetPath);
+          fd = NodeFS.openSync(targetPath, openFlags);
         } catch (err) {
           if (isErrnoCode(err, "ENOENT")) return null;
+          if (isErrnoCode(err, "ELOOP")) {
+            throw new ProfileRelayError({
+              reason: "invalid_key",
+              detail: `Refusing symlink inside folder relay at ${key}.`,
+            });
+          }
           throw err;
-        }
-        if (stat.isSymbolicLink() || !stat.isFile()) {
-          throw new ProfileRelayError({
-            reason: "invalid_key",
-            detail: `Folder relay object ${key} is not a regular file.`,
-          });
-        }
-        if (stat.size > maxBytes) {
-          throw new ProfileRelayError({
-            reason: "invalid_document",
-            detail: `Folder relay object ${key} (${stat.size} bytes) exceeded limit (${maxBytes}).`,
-          });
         }
         try {
-          return Uint8Array.from(NodeFS.readFileSync(targetPath));
-        } catch (err) {
-          if (isErrnoCode(err, "ENOENT")) return null;
-          throw err;
+          const stat = NodeFS.fstatSync(fd);
+          if (!stat.isFile()) {
+            throw new ProfileRelayError({
+              reason: "invalid_key",
+              detail: `Folder relay object ${key} is not a regular file.`,
+            });
+          }
+          if (stat.size > maxBytes) {
+            throw new ProfileRelayError({
+              reason: "invalid_document",
+              detail: `Folder relay object ${key} (${stat.size} bytes) exceeded limit (${maxBytes}).`,
+            });
+          }
+          const chunks: Array<Uint8Array> = [];
+          const chunkSize = Math.min(64 * 1024, maxBytes + 1);
+          let totalRead = 0;
+          while (totalRead <= maxBytes) {
+            const remainingBudget = maxBytes + 1 - totalRead;
+            const buf = new Uint8Array(Math.min(chunkSize, remainingBudget));
+            const bytesRead = NodeFS.readSync(fd, buf, 0, buf.byteLength, null);
+            if (bytesRead <= 0) break;
+            chunks.push(bytesRead === buf.byteLength ? buf : buf.subarray(0, bytesRead));
+            totalRead += bytesRead;
+          }
+          if (totalRead > maxBytes) {
+            throw new ProfileRelayError({
+              reason: "invalid_document",
+              detail: `Folder relay object ${key} exceeded limit (${maxBytes}).`,
+            });
+          }
+          if (chunks.length === 0) return new Uint8Array(0);
+          if (chunks.length === 1) return Uint8Array.from(chunks[0]!);
+          const out = new Uint8Array(totalRead);
+          let offset = 0;
+          for (const chunk of chunks) {
+            out.set(chunk, offset);
+            offset += chunk.byteLength;
+          }
+          return out;
+        } finally {
+          NodeFS.closeSync(fd);
         }
       },
       catch: (cause) =>
@@ -1728,6 +1772,7 @@ interface OwnRelayKeyState {
   readonly keyRev: number;
   readonly skM: Uint8Array | null;
   readonly wrappedMemberIds: ReadonlySet<ProfileMemberId>;
+  readonly forceSnapshot?: boolean;
 }
 
 interface DecodedRelayBlobKey {
@@ -1744,6 +1789,7 @@ export function createProfileRelaySync(input: {
 }): ProfileRelaySync {
   const { store, ledger, keys } = input;
   let cachedOwnState: OwnRelayKeyState | null = null;
+  const cachedPeerSkByGen = new Map<string, Uint8Array>();
   const firstObservedGapMs = new Map<string, number>();
 
   const loadProfileAndRoster = Effect.fn("ProfileSync.relayLoadRoster")(function* () {
@@ -1795,6 +1841,11 @@ export function createProfileRelaySync(input: {
       return cachedOwnState;
     }
 
+    const localSelfState = yield* ledger
+      .getRelayPeerState(selfMemberId)
+      .pipe(Effect.orElseSucceed(() => null));
+    const localSelfSeq = localSelfState?.lastSeenHeadSeq ?? 0;
+
     const headPaths = yield* store.list(`heads/${selfMemberId}/`);
     const parsedHeads = headPaths
       .map((path) => ({ path, parsed: parseHeadPath(path) }))
@@ -1807,8 +1858,6 @@ export function createProfileRelaySync(input: {
         } => item.parsed !== null && item.parsed.memberId === selfMemberId,
       )
       .sort((left, right) => left.parsed.headSeq - right.parsed.headSeq);
-
-    if (parsedHeads.length === 0) return null;
 
     let latestValidHead: RelayHeadDocument | null = null;
     const wrapRefByGenRev = new Map<string, RelayHeadObjectRef>();
@@ -1843,13 +1892,14 @@ export function createProfileRelaySync(input: {
       }
     }
 
-    if (latestValidHead === null) return null;
+    const relayMaxSeq = latestValidHead?.headSeq ?? 0;
+    if (latestValidHead === null && localSelfSeq === 0) return null;
 
     // Scan keys/<self>/ ignoring junk filenames so missing/corrupt wraps rotate keyGen+1 instead of colliding at seq 1.
     const keyPaths = yield* store
       .list(`keys/${selfMemberId}/`)
       .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
-    let maxExistingKeyGen = latestValidHead.keyGen;
+    let maxExistingKeyGen = latestValidHead?.keyGen ?? 0;
     for (const keyPath of keyPaths) {
       const parsedKey = parseKeyWrapPath(keyPath);
       if (parsedKey === null || parsedKey.memberId !== selfMemberId) continue;
@@ -1857,6 +1907,22 @@ export function createProfileRelaySync(input: {
         maxExistingKeyGen = parsedKey.gen;
       }
     }
+
+    // Relay was wiped or switched behind localSelfState: advance past localSelfSeq with zero prevHeadHash + snapshot.
+    if (localSelfSeq > relayMaxSeq) {
+      return {
+        headSeq: localSelfSeq,
+        headHash: ZERO_HASH,
+        headCreatedAtMs: localSelfState?.lastSeenAt ?? 0,
+        keyGen: maxExistingKeyGen,
+        keyRev: 0,
+        skM: null,
+        wrappedMemberIds: new Set<ProfileMemberId>(),
+        forceSnapshot: true,
+      } satisfies OwnRelayKeyState;
+    }
+
+    if (latestValidHead === null) return null;
 
     const expectedWrapPath = formatRelayKeyWrapPath(
       selfMemberId,
@@ -1947,7 +2013,7 @@ export function createProfileRelaySync(input: {
       let keyRev = prevState?.keyRev ?? 0;
       let skM = prevState?.skM ?? null;
       let needsKeyWrap = false;
-      let needsSnapshot = options?.forceSnapshot === true;
+      let needsSnapshot = options?.forceSnapshot === true || prevState?.forceSnapshot === true;
       let rotatedKey = false;
       let extendedWrap = false;
 
@@ -2431,6 +2497,23 @@ export function createProfileRelaySync(input: {
         wrappedMemberIds: activeSet,
       };
 
+      // Best-effort prune obsolete own heads strictly older than snapshotHeadSeq - 1 to keep relay head count bounded.
+      if (needsSnapshot && nextHeadSeq > 2) {
+        const ownHeadPaths = yield* store
+          .list(`heads/${selfId}/`)
+          .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
+        for (const headPath of ownHeadPaths) {
+          const parsedHead = parseHeadPath(headPath);
+          if (
+            parsedHead !== null &&
+            parsedHead.memberId === selfId &&
+            parsedHead.headSeq < nextHeadSeq - 1
+          ) {
+            yield* store.delete(headPath).pipe(Effect.ignore);
+          }
+        }
+      }
+
       return {
         pushed: true,
         headSeq: nextHeadSeq,
@@ -2534,6 +2617,30 @@ export function createProfileRelaySync(input: {
     return { merged, sawMemberChange } as const;
   });
 
+  // Shares the enclosing pullFromRelay span.
+  const fetchVerifiedHead = Effect.fnUntraced(function* (
+    headRef: { readonly headSeq: number; readonly path: string },
+    profileId: ProfileId,
+    peerId: ProfileMemberId,
+    signPubKeyB64: string,
+  ) {
+    const headGetRes = yield* Effect.result(store.get(headRef.path));
+    if (headGetRes._tag === "Failure") {
+      if (isPerObjectCorruptionError(headGetRes.failure)) return null;
+      return yield* headGetRes.failure;
+    }
+    const rawBytes = headGetRes.success;
+    if (rawBytes === null) return null;
+    const head = parseHeadDocument(rawBytes);
+    if (
+      head === null ||
+      !verifyHeadDocumentSignature(head, profileId, peerId, headRef.headSeq, signPubKeyB64)
+    ) {
+      return null;
+    }
+    return head;
+  });
+
   const pullFromRelay = Effect.fn("ProfileSync.pullFromRelay")(
     function* (options?: RelayPullOptions) {
       const nowMs = options?.nowMs ?? (yield* Clock.currentTimeMillis);
@@ -2615,7 +2722,77 @@ export function createProfileRelaySync(input: {
             ),
           );
 
-          // Fetch and verify all heads of peerId to verify the hash chain and collect key wrap refs.
+          const lastSeenSeq = storedState?.lastSeenHeadSeq ?? 0;
+          const newerRefs = headRefs.filter((ref) => ref.headSeq > lastSeenSeq);
+          const preloadedBySeq = new Map<number, RelayHeadDocument>();
+          let refsToVerify: ReadonlyArray<{ readonly headSeq: number; readonly path: string }>;
+          let cleanResetFromSeq1 = false;
+
+          if (storedState === null || newerRefs.length > 0) {
+            refsToVerify = newerRefs;
+          } else {
+            const tipRef = headRefs.find((ref) => ref.headSeq === lastSeenSeq);
+            const tipHead =
+              tipRef !== undefined
+                ? yield* fetchVerifiedHead(
+                    tipRef,
+                    profile.profileId,
+                    peerId,
+                    peerIdentity.signPubKeyB64,
+                  )
+                : null;
+            if (tipHead !== null && tipHead.headHash === storedState.lastSeenHeadHash) {
+              latestHeadByPeer.set(peerId, tipHead);
+              continue;
+            }
+            const seq1Ref = headRefs.find((ref) => ref.headSeq === 1);
+            const seq1Head =
+              seq1Ref === undefined
+                ? null
+                : lastSeenSeq === 1
+                  ? tipHead
+                  : yield* fetchVerifiedHead(
+                      seq1Ref,
+                      profile.profileId,
+                      peerId,
+                      peerIdentity.signPubKeyB64,
+                    );
+            const seq1HasSnapshot =
+              seq1Head !== null &&
+              seq1Head.prevHeadHash === ZERO_HASH &&
+              seq1Head.objects.some((obj) => obj.path.startsWith(`snap/${peerId}/`));
+            if (seq1Head !== null && seq1HasSnapshot) {
+              cleanResetFromSeq1 = true;
+              preloadedBySeq.set(1, seq1Head);
+              if (tipHead !== null && tipHead.headSeq !== 1) {
+                preloadedBySeq.set(tipHead.headSeq, tipHead);
+              }
+              refsToVerify = headRefs;
+            } else {
+              if (tipHead !== null && tipHead.headHash !== storedState.lastSeenHeadHash) {
+                cloneDetected = true;
+                yield* ledger
+                  .upsertAttention({
+                    id: `relay_head_fork:${peerId}:${tipHead.headSeq}`,
+                    ns: MEMBER_NAMESPACE,
+                    key: `${peerId}/replica`,
+                    kind: "duplicate_replica",
+                    detailJson: stringifyJson({
+                      reason: "relay_head_fork",
+                      memberId: peerId,
+                      headSeq: tipHead.headSeq,
+                      existingHeadHash: storedState.lastSeenHeadHash,
+                      conflictingHeadHash: tipHead.headHash,
+                    }),
+                    createdAt: formatIsoFromMs(nowMs),
+                  })
+                  .pipe(Effect.ignore);
+              }
+              continue;
+            }
+          }
+
+          // Verify only the fetched heads for peerId and collect key wrap refs.
           const verifiedHeads: Array<RelayHeadDocument> = [];
           const verifiedBySeq = new Map<number, RelayHeadDocument>();
           const wrapRefByGen = new Map<
@@ -2623,85 +2800,120 @@ export function createProfileRelaySync(input: {
             { readonly rev: number; readonly ref: RelayHeadObjectRef }
           >();
           let peerForked = false;
+          let candidateRebaselineHead: RelayHeadDocument | null = null;
+          let rebaselineFallbackExpectedPrev: string | null = null;
 
-          for (const headRef of headRefs) {
-            const headGetRes = yield* Effect.result(store.get(headRef.path));
-            if (headGetRes._tag === "Failure") {
-              if (isPerObjectCorruptionError(headGetRes.failure)) continue;
-              return yield* headGetRes.failure;
-            }
-            const rawBytes = headGetRes.success;
-            if (rawBytes === null) continue;
-            const head = parseHeadDocument(rawBytes);
-            if (
-              head === null ||
-              !verifyHeadDocumentSignature(
-                head,
+          for (const headRef of refsToVerify) {
+            const head =
+              preloadedBySeq.get(headRef.headSeq) ??
+              (yield* fetchVerifiedHead(
+                headRef,
                 profile.profileId,
                 peerId,
-                headRef.headSeq,
                 peerIdentity.signPubKeyB64,
-              )
-            ) {
-              continue;
-            }
+              ));
+            if (head === null) continue;
 
-            if (
-              storedState !== null &&
-              head.headSeq === storedState.lastSeenHeadSeq &&
-              head.headHash !== storedState.lastSeenHeadHash
-            ) {
-              cloneDetected = true;
-              peerForked = true;
-              yield* ledger
-                .upsertAttention({
-                  id: `relay_head_fork:${peerId}:${head.headSeq}`,
-                  ns: MEMBER_NAMESPACE,
-                  key: `${peerId}/replica`,
-                  kind: "duplicate_replica",
-                  detailJson: stringifyJson({
-                    reason: "relay_head_fork",
-                    memberId: peerId,
-                    headSeq: head.headSeq,
-                    existingHeadHash: storedState.lastSeenHeadHash,
-                    conflictingHeadHash: head.headHash,
-                  }),
-                  createdAt: formatIsoFromMs(nowMs),
-                })
-                .pipe(Effect.ignore);
-              continue;
-            }
-
-            const prevVerified = verifiedHeads[verifiedHeads.length - 1];
-            const expectedPrevHash =
-              head.headSeq === 1
-                ? ZERO_HASH
-                : storedState !== null && head.headSeq === storedState.lastSeenHeadSeq + 1
-                  ? storedState.lastSeenHeadHash
+            if (cleanResetFromSeq1) {
+              const prevVerified = verifiedHeads[verifiedHeads.length - 1];
+              const expectedPrevHash =
+                head.headSeq === 1
+                  ? ZERO_HASH
                   : prevVerified !== undefined && head.headSeq === prevVerified.headSeq + 1
                     ? prevVerified.headHash
                     : null;
+              if (expectedPrevHash !== null && head.prevHeadHash !== expectedPrevHash) {
+                cloneDetected = true;
+                peerForked = true;
+                yield* ledger
+                  .upsertAttention({
+                    id: `relay_head_chain:${peerId}:${head.headSeq}`,
+                    ns: MEMBER_NAMESPACE,
+                    key: `${peerId}/replica`,
+                    kind: "duplicate_replica",
+                    detailJson: stringifyJson({
+                      reason: "relay_head_chain_mismatch",
+                      memberId: peerId,
+                      headSeq: head.headSeq,
+                      expectedPrevHash,
+                      actualPrevHash: head.prevHeadHash,
+                    }),
+                    createdAt: formatIsoFromMs(nowMs),
+                  })
+                  .pipe(Effect.ignore);
+                continue;
+              }
+              if (head.headSeq === 1) {
+                candidateRebaselineHead = head;
+              }
+            } else {
+              if (
+                storedState !== null &&
+                head.headSeq === storedState.lastSeenHeadSeq &&
+                head.headHash !== storedState.lastSeenHeadHash
+              ) {
+                cloneDetected = true;
+                peerForked = true;
+                yield* ledger
+                  .upsertAttention({
+                    id: `relay_head_fork:${peerId}:${head.headSeq}`,
+                    ns: MEMBER_NAMESPACE,
+                    key: `${peerId}/replica`,
+                    kind: "duplicate_replica",
+                    detailJson: stringifyJson({
+                      reason: "relay_head_fork",
+                      memberId: peerId,
+                      headSeq: head.headSeq,
+                      existingHeadHash: storedState.lastSeenHeadHash,
+                      conflictingHeadHash: head.headHash,
+                    }),
+                    createdAt: formatIsoFromMs(nowMs),
+                  })
+                  .pipe(Effect.ignore);
+                continue;
+              }
 
-            if (expectedPrevHash !== null && head.prevHeadHash !== expectedPrevHash) {
-              cloneDetected = true;
-              peerForked = true;
-              yield* ledger
-                .upsertAttention({
-                  id: `relay_head_chain:${peerId}:${head.headSeq}`,
-                  ns: MEMBER_NAMESPACE,
-                  key: `${peerId}/replica`,
-                  kind: "duplicate_replica",
-                  detailJson: stringifyJson({
-                    reason: "relay_head_chain_mismatch",
-                    memberId: peerId,
-                    headSeq: head.headSeq,
-                    expectedPrevHash,
-                    actualPrevHash: head.prevHeadHash,
-                  }),
-                  createdAt: formatIsoFromMs(nowMs),
-                })
-                .pipe(Effect.ignore);
-              continue;
+              const prevVerified = verifiedHeads[verifiedHeads.length - 1];
+              const expectedPrevHash =
+                head.headSeq === 1
+                  ? ZERO_HASH
+                  : storedState !== null && head.headSeq === storedState.lastSeenHeadSeq + 1
+                    ? storedState.lastSeenHeadHash
+                    : prevVerified !== undefined && head.headSeq === prevVerified.headSeq + 1
+                      ? prevVerified.headHash
+                      : null;
+
+              if (expectedPrevHash !== null && head.prevHeadHash !== expectedPrevHash) {
+                const isCleanRebaselineCandidate =
+                  storedState !== null &&
+                  head.headSeq === storedState.lastSeenHeadSeq + 1 &&
+                  head.prevHeadHash === ZERO_HASH &&
+                  head.objects.some((obj) => obj.path.startsWith(`snap/${peerId}/`));
+                if (isCleanRebaselineCandidate) {
+                  candidateRebaselineHead = head;
+                  rebaselineFallbackExpectedPrev = expectedPrevHash;
+                } else {
+                  cloneDetected = true;
+                  peerForked = true;
+                  yield* ledger
+                    .upsertAttention({
+                      id: `relay_head_chain:${peerId}:${head.headSeq}`,
+                      ns: MEMBER_NAMESPACE,
+                      key: `${peerId}/replica`,
+                      kind: "duplicate_replica",
+                      detailJson: stringifyJson({
+                        reason: "relay_head_chain_mismatch",
+                        memberId: peerId,
+                        headSeq: head.headSeq,
+                        expectedPrevHash,
+                        actualPrevHash: head.prevHeadHash,
+                      }),
+                      createdAt: formatIsoFromMs(nowMs),
+                    })
+                    .pipe(Effect.ignore);
+                  continue;
+                }
+              }
             }
 
             verifiedHeads.push(head);
@@ -2723,8 +2935,48 @@ export function createProfileRelaySync(input: {
           const latestVerified = verifiedHeads[verifiedHeads.length - 1]!;
           latestHeadByPeer.set(peerId, latestVerified);
 
+          if (candidateRebaselineHead !== null) {
+            const peerPrefix = `${peerId}:`;
+            for (const cacheKey of Array.from(cachedPeerSkByGen.keys())) {
+              if (cacheKey.startsWith(peerPrefix)) {
+                cachedPeerSkByGen.delete(cacheKey);
+              }
+            }
+          }
+
           // Unwrap every SK_P[gen] whose verified key wrap includes localMemberId.
           const skByGen = new Map<number, Uint8Array>();
+          const unwrapKeyWrapBytes = (
+            wrapBytes: Uint8Array,
+            gen: number,
+            expectedRev?: number,
+          ): Uint8Array | null => {
+            const wrapDoc = parseKeyWrapDocument(wrapBytes);
+            if (
+              wrapDoc === null ||
+              (expectedRev !== undefined && wrapDoc.rev !== expectedRev) ||
+              !verifyKeyWrapDocumentSignature(
+                wrapDoc,
+                profile.profileId,
+                peerId,
+                gen,
+                peerIdentity.signPubKeyB64,
+              )
+            ) {
+              return null;
+            }
+            const myWrap = wrapDoc.wraps.find((wrap) => wrap.memberId === selfId);
+            if (myWrap === undefined) return null;
+            const unwrapped = unwrapRelaySenderKey({
+              wrap: myWrap,
+              recipientEncPrivDer: keys.encPrivDer,
+              profileId: profile.profileId,
+              senderMemberId: peerId,
+              gen,
+            });
+            return Result.isSuccess(unwrapped) ? unwrapped.success : null;
+          };
+
           for (const [gen, wrapInfo] of wrapRefByGen) {
             const wrapGetRes = yield* Effect.result(store.get(wrapInfo.ref.path));
             if (wrapGetRes._tag === "Failure") {
@@ -2735,30 +2987,33 @@ export function createProfileRelaySync(input: {
             if (wrapBytes === null || sha256Hex(wrapBytes) !== wrapInfo.ref.sha256Ct) {
               continue;
             }
-            const wrapDoc = parseKeyWrapDocument(wrapBytes);
-            if (
-              wrapDoc === null ||
-              !verifyKeyWrapDocumentSignature(
-                wrapDoc,
-                profile.profileId,
-                peerId,
-                gen,
-                peerIdentity.signPubKeyB64,
-              )
-            ) {
+            const sk = unwrapKeyWrapBytes(wrapBytes, gen);
+            if (sk !== null) {
+              skByGen.set(gen, sk);
+              cachedPeerSkByGen.set(`${peerId}:${gen}`, sk);
+            }
+          }
+
+          // Recover SK_P[gen] from cache or signed key wrap object when incremental delta heads omit older wrap refs.
+          for (const head of verifiedHeads) {
+            if (skByGen.has(head.keyGen)) continue;
+            const cachedSk = cachedPeerSkByGen.get(`${peerId}:${head.keyGen}`);
+            if (cachedSk !== undefined) {
+              skByGen.set(head.keyGen, cachedSk);
               continue;
             }
-            const myWrap = wrapDoc.wraps.find((wrap) => wrap.memberId === selfId);
-            if (myWrap === undefined) continue;
-            const unwrapped = unwrapRelaySenderKey({
-              wrap: myWrap,
-              recipientEncPrivDer: keys.encPrivDer,
-              profileId: profile.profileId,
-              senderMemberId: peerId,
-              gen,
-            });
-            if (Result.isSuccess(unwrapped)) {
-              skByGen.set(gen, unwrapped.success);
+            const wrapPath = formatRelayKeyWrapPath(peerId, head.keyGen, head.keyRev);
+            const wrapGetRes = yield* Effect.result(store.get(wrapPath));
+            if (wrapGetRes._tag === "Failure") {
+              if (isPerObjectCorruptionError(wrapGetRes.failure)) continue;
+              return yield* wrapGetRes.failure;
+            }
+            const wrapBytes = wrapGetRes.success;
+            if (wrapBytes === null) continue;
+            const sk = unwrapKeyWrapBytes(wrapBytes, head.keyGen, head.keyRev);
+            if (sk !== null) {
+              skByGen.set(head.keyGen, sk);
+              cachedPeerSkByGen.set(`${peerId}:${head.keyGen}`, sk);
             }
           }
 
@@ -2776,10 +3031,10 @@ export function createProfileRelaySync(input: {
             return best;
           };
 
-          // Process contiguous heads from lastSeen+1; only jump forward to a readable snapshot beyond a gap.
-          const lastSeenSeq = storedState?.lastSeenHeadSeq ?? 0;
-          let expectedSeq = lastSeenSeq + 1;
-          if (lastSeenSeq === 0) {
+          // Process contiguous heads from lastSeen+1 (or clean reset snapshot); jump forward only to a readable snapshot beyond a gap.
+          let expectedSeq =
+            candidateRebaselineHead !== null ? candidateRebaselineHead.headSeq : lastSeenSeq + 1;
+          if (candidateRebaselineHead === null && lastSeenSeq === 0) {
             const latestSnap = findLatestReadableSnapshotAfter(0);
             if (latestSnap !== null) {
               expectedSeq = latestSnap.headSeq;
@@ -2787,6 +3042,7 @@ export function createProfileRelaySync(input: {
           }
 
           let maxIngestedHead: RelayHeadDocument | null = null;
+          let rebaselineVerified = false;
           while (expectedSeq <= latestVerified.headSeq) {
             const head = verifiedBySeq.get(expectedSeq);
             if (head === undefined) {
@@ -2820,6 +3076,7 @@ export function createProfileRelaySync(input: {
             }
 
             let headClean = true;
+            let decryptedSnapshotInHead = false;
             for (const objRef of dataObjects) {
               const ctGetRes = yield* Effect.result(store.get(objRef.path));
               if (ctGetRes._tag === "Failure") {
@@ -2854,6 +3111,9 @@ export function createProfileRelaySync(input: {
               if (payload === null) {
                 headClean = false;
                 continue;
+              }
+              if (objRef.path.startsWith(`snap/${peerId}/`) && payload.kind === "snap") {
+                decryptedSnapshotInHead = true;
               }
 
               const decodedEntries: Array<SignedLedgerEntry> = [];
@@ -2915,6 +3175,10 @@ export function createProfileRelaySync(input: {
                 if (payload.kind === "snap") {
                   activePeerReferencedBlobs.add(blobHash);
                 }
+                // Ignore foreign uploaderMemberId claims so peers cannot poison another member's relay_blob_index row.
+                if (descriptor.uploaderMemberId !== peerId) {
+                  continue;
+                }
                 const existingIdx = yield* ledger
                   .getRelayBlobIndex(blobHash)
                   .pipe(Effect.orElseSucceed(() => null));
@@ -2942,6 +3206,12 @@ export function createProfileRelaySync(input: {
             }
 
             if (!headClean) {
+              if (
+                candidateRebaselineHead !== null &&
+                head.headSeq === candidateRebaselineHead.headSeq
+              ) {
+                break;
+              }
               const catchUpSnap = findLatestReadableSnapshotAfter(expectedSeq);
               if (catchUpSnap !== null) {
                 expectedSeq = catchUpSnap.headSeq;
@@ -2958,11 +3228,55 @@ export function createProfileRelaySync(input: {
               break;
             }
 
+            if (
+              candidateRebaselineHead !== null &&
+              head.headSeq === candidateRebaselineHead.headSeq &&
+              decryptedSnapshotInHead
+            ) {
+              rebaselineVerified = true;
+            }
             maxIngestedHead = head;
             expectedSeq = head.headSeq + 1;
           }
 
-          if (!peerForked && maxIngestedHead !== null && maxIngestedHead.headSeq > lastSeenSeq) {
+          if (candidateRebaselineHead !== null && !rebaselineVerified) {
+            cloneDetected = true;
+            peerForked = true;
+            yield* ledger
+              .upsertAttention({
+                id: cleanResetFromSeq1
+                  ? `relay_head_fork:${peerId}:${candidateRebaselineHead.headSeq}`
+                  : `relay_head_chain:${peerId}:${candidateRebaselineHead.headSeq}`,
+                ns: MEMBER_NAMESPACE,
+                key: `${peerId}/replica`,
+                kind: "duplicate_replica",
+                detailJson: stringifyJson(
+                  cleanResetFromSeq1
+                    ? {
+                        reason: "relay_head_fork",
+                        memberId: peerId,
+                        headSeq: candidateRebaselineHead.headSeq,
+                        existingHeadHash: storedState?.lastSeenHeadHash ?? ZERO_HASH,
+                        conflictingHeadHash: candidateRebaselineHead.headHash,
+                      }
+                    : {
+                        reason: "relay_head_chain_mismatch",
+                        memberId: peerId,
+                        headSeq: candidateRebaselineHead.headSeq,
+                        expectedPrevHash: rebaselineFallbackExpectedPrev ?? ZERO_HASH,
+                        actualPrevHash: candidateRebaselineHead.prevHeadHash,
+                      },
+                ),
+                createdAt: formatIsoFromMs(nowMs),
+              })
+              .pipe(Effect.ignore);
+          }
+
+          if (
+            !peerForked &&
+            maxIngestedHead !== null &&
+            (rebaselineVerified || maxIngestedHead.headSeq > lastSeenSeq)
+          ) {
             yield* ledger
               .upsertRelayPeerState({
                 memberId: peerId,
@@ -2977,10 +3291,13 @@ export function createProfileRelaySync(input: {
         if (!passDiscoveredMember) break;
       }
 
-      // Purge any entries of newly removed members and download all missing blobs (including unknown namespaces).
+      // Purge entries of newly removed members AND unkept children, then download all missing blobs.
       const { profile: finalProfile, roster: finalRoster } = yield* loadProfileAndRoster();
       for (const removedId of finalRoster.removedMembers) {
         yield* ledger.purgeRemovedOriginEntries(removedId).pipe(Effect.ignore);
+      }
+      for (const unkeptId of finalRoster.unkeptChildren) {
+        yield* ledger.purgeRemovedOriginEntries(unkeptId).pipe(Effect.ignore);
       }
 
       const allEntries = yield* ledger.listEntries().pipe(

@@ -12154,7 +12154,7 @@
   ],
   "6259b6bf43690cf3": "Não foi possível descartar a entrada futura.",
   "b5dfbcaffe0d655a": "Não foi possível resolver a disputa.",
-  "0815cbb2d8a56b76": "Atualizações de skills aceitas automaticamente",
+  "91de4f70015eb449": "Atualizações recentes de skills",
   "28a6f12ccddf0941": "Aprovações pendentes",
   "2f00cc4d4a0a7695": "Itens executáveis sincronizados permanecem desativados nesta máquina até que você os revise e aprove.",
   "6dc6e15aee107fc5": ["De ", ["origin"]],
@@ -12186,10 +12186,10 @@
     " e pausa as atualizações automáticas."
   ],
   "2c2613721b3f9d01": "Não foi possível reverter a skill.",
-  "67abffb3107aefe2": [
-    "Skills atualizados automaticamente em ",
+  "1cfe802e69c79864": [
+    "Skills atualizados recentemente em ",
     ["machine"],
-    " podem ser revogados ou revertidos para a versão aprovada anterior."
+    " podem ser revertidos para a versão aprovada anterior ou ter a aceitação automática revogada."
   ],
   "4a23617c29ecbe77": "Revogar aceitação automática",
   "af3b4e84f72a4aa4": "Ainda não entrou em um perfil de sincronização.",

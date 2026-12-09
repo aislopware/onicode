@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
   AgentInstructionsScope,
+  AuthSessionId,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   EnvironmentThemeId,
@@ -30,6 +31,7 @@ import * as BitwardenDriver from "@onicode/secret-provider-bitwarden/server/driv
 import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import type { HttpServerRequest } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -37,6 +39,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { themesForClient } from "../environmentTheme.ts";
 import * as InstructionsService from "../instructions/InstructionsService.ts";
 import {
@@ -59,6 +62,7 @@ import {
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { redactServerSettingsForClient } from "../serverSettings.ts";
 import { withEchoedSecretReferences } from "../settingsSecrets.ts";
+import { readWsUnlockTransportContext } from "../ws.ts";
 import { generateMemberKeys, type MemberKeyPair, ProfileCrypto } from "./ProfileCrypto.ts";
 import { openProfileLedger, ProfileLedger } from "./ProfileLedger.ts";
 import { makeWithOptions } from "./ProfileSyncService.ts";
@@ -866,6 +870,115 @@ describe("Old-Mobile Wire-Compatibility Matrix (8 frozen shapes)", () => {
         if (transport?.type === "http") {
           assert.strictEqual(transport.headers[0]?.value, "secret-token-123");
         }
+      }),
+  );
+
+  it.effect(
+    "10. verifies Tailscale IPv4 CGNAT peers via whois for Bitwarden unlock while blocking unverified CGNAT and LAN",
+    () =>
+      Effect.gen(function* () {
+        const pairedSession: EnvironmentAuth.AuthenticatedSession = {
+          sessionId: AuthSessionId.make("sess-paired"),
+          subject: "paired:device-1",
+          scopes: [],
+        };
+        const tailnetSession: EnvironmentAuth.AuthenticatedSession = {
+          sessionId: AuthSessionId.make("sess-tailnet"),
+          subject: `${EnvironmentAuth.TAILNET_SESSION_SUBJECT_PREFIX}node-123`,
+          scopes: [],
+        };
+        const makeReq = (socket: {
+          readonly remoteAddress: string;
+          readonly remotePort: number;
+          readonly localAddress: string;
+          readonly encrypted?: boolean;
+        }) =>
+          ({
+            headers: {},
+            source: { socket },
+          }) as unknown as HttpServerRequest.HttpServerRequest;
+
+        const wsUrl = new URL("ws://100.64.1.1:3773/ws");
+
+        // Confirmed Tailscale IPv4 peer (both ends on 100.64.0.0/10 + whois ok) -> allowed.
+        let whoisQueried: string | null = null;
+        const verifiedCtx = yield* readWsUnlockTransportContext(
+          makeReq({
+            remoteAddress: "100.64.1.2",
+            remotePort: 54321,
+            localAddress: "100.64.1.1",
+            encrypted: false,
+          }),
+          wsUrl,
+          pairedSession,
+          {
+            verifyTailnetPeer: (target) => {
+              whoisQueried = target;
+              return Effect.succeed(true);
+            },
+          },
+        );
+        assert.strictEqual(whoisQueried, "100.64.1.2:54321");
+        assert.isTrue(verifiedCtx.isTailscale);
+        yield* BitwardenDriver.assertSecureBitwardenUnlockTransport({
+          ...verifiedCtx,
+          providerId: "bw-1",
+          operation: "unlock",
+        });
+
+        // Unverified CGNAT peer (whois returns false) -> stays blocked.
+        const unverifiedCgnatCtx = yield* readWsUnlockTransportContext(
+          makeReq({
+            remoteAddress: "100.64.1.2",
+            remotePort: 54321,
+            localAddress: "100.64.1.1",
+            encrypted: false,
+          }),
+          wsUrl,
+          pairedSession,
+          { verifyTailnetPeer: () => Effect.succeed(false) },
+        );
+        assert.isFalse(unverifiedCgnatCtx.isTailscale);
+        const cgnatErr = yield* BitwardenDriver.assertSecureBitwardenUnlockTransport({
+          ...unverifiedCgnatCtx,
+          providerId: "bw-1",
+          operation: "unlock",
+        }).pipe(Effect.flip);
+        assert.strictEqual(cgnatErr.reason, "insecure_transport");
+
+        // Plain LAN peer -> stays blocked (never queries whois).
+        let lanQueried = false;
+        const lanCtx = yield* readWsUnlockTransportContext(
+          makeReq({
+            remoteAddress: "192.168.1.50",
+            remotePort: 54321,
+            localAddress: "192.168.1.10",
+            encrypted: false,
+          }),
+          new URL("ws://192.168.1.10:3773/ws"),
+          pairedSession,
+          {
+            verifyTailnetPeer: () => {
+              lanQueried = true;
+              return Effect.succeed(true);
+            },
+          },
+        );
+        assert.isFalse(lanQueried);
+        assert.isFalse(lanCtx.isTailscale);
+
+        // Session authenticated with tailnet: subject -> trusted without extra whois.
+        const tailnetSubjectCtx = yield* readWsUnlockTransportContext(
+          makeReq({
+            remoteAddress: "100.64.1.2",
+            remotePort: 54321,
+            localAddress: "100.64.1.1",
+            encrypted: false,
+          }),
+          wsUrl,
+          tailnetSession,
+        );
+        assert.isTrue(tailnetSubjectCtx.isTailscale);
       }),
   );
 });

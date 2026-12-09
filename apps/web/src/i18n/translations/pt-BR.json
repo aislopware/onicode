@@ -14270,7 +14270,7 @@
   "452fd89bfdeb4c12": ["Não foi possível revogar a aceitação automática de ", ["skill"]],
   "34583d6e6e45ae54": [["skill"], " revertida"],
   "271e5fa1963eb710": ["Não foi possível reverter ", ["skill"]],
-  "518e3cf42d8d9325": ["Atualizações de skills aceitas automaticamente em ", ["machine"]],
+  "e6f607d60a1aeeb5": ["Atualizações recentes de skills em ", ["machine"]],
   "0157f2ca0b063755": "Skill",
   "4eb369bdc08b8895": "Plugin",
   "4bbcf45a5431af18": "Servidor MCP",
@@ -14326,7 +14326,7 @@
   "0ada1db07f111bc0": "Manter isolado",
   "e321d312eb7386a8": "Aplicar",
   "c9030e703a03c895": "Abrir Máquinas sincronizadas",
-  "e4d5ad9aedca350e": "Atualizações de skills aceitas automaticamente",
+  "90d172466274a50d": "Atualizações recentes de skills",
   "b3576ada75d19ec0": "Revogar aceitação automática",
   "7193ce455921f6a8": "Reverter",
   "02b90d6452c5c476": "O remoto do repositório mudou",
@@ -20264,7 +20264,6 @@
     " com sua chave de API pessoal. As credenciais são enviadas diretamente ao servidor e nunca são sincronizadas."
   ],
   "a66dcd5fb334e570": "Entrar com uma chave de API do Bitwarden requer localhost, HTTPS, Tailscale ou um túnel SSH.",
-  "59239403bc410f31": "E-mail da conta (opcional)",
   "9a55a35bbf505ab4": [
     "Desbloquear ",
     {

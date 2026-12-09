@@ -11,10 +11,12 @@ import {
   type ServerSettings,
 } from "@onicode/contracts";
 import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as TestClock from "effect/testing/TestClock";
 
 import { SyncToolkit } from "../mcp/toolkits/sync/tools.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -66,13 +68,15 @@ const makeNode = (input: {
   readonly initialSettings?: ServerSettings;
   readonly rawStoredSettings?: Readonly<Record<string, unknown>>;
   readonly managedPolicyDoc?: ManagedPolicyDocument;
+  readonly wrapLedger?: (ledger: ProfileLedger["Service"]) => ProfileLedger["Service"];
   readonly options?: Omit<
     ProfileSyncServiceOptions,
     "environmentId" | "label" | "platform" | "readRawUserSettings"
   >;
 }) =>
   Effect.gen(function* () {
-    const ledger = yield* openProfileLedger(":memory:");
+    const rawLedger = yield* openProfileLedger(":memory:");
+    const ledger = input.wrapLedger !== undefined ? input.wrapLedger(rawLedger) : rawLedger;
     const crypto = yield* makeMemoryCrypto();
     const policy = yield* ManagedPolicy.fromDocument(
       "/test/managed-policy.json",
@@ -82,6 +86,7 @@ const makeNode = (input: {
     let settings: ServerSettings = input.initialSettings ?? DEFAULT_SERVER_SETTINGS;
     let rawStored: Readonly<Record<string, unknown>> | undefined = input.rawStoredSettings;
     const appliedSkills: Array<{ readonly slug: string; readonly contentHash: string }> = [];
+    let applySettingsCalls = 0;
 
     const serviceLayer = Layer.mergeAll(
       Layer.succeed(ProfileLedger, ledger),
@@ -99,6 +104,7 @@ const makeNode = (input: {
         getServerSettings: () => Effect.succeed(settings),
         applyServerSettings: (next) =>
           Effect.sync(() => {
+            applySettingsCalls += 1;
             settings = next;
           }),
         applySkill: ({ slug, payload }) =>
@@ -114,6 +120,7 @@ const makeNode = (input: {
       ledger,
       crypto,
       getSettings: () => settings,
+      getApplySettingsCalls: () => applySettingsCalls,
       setSettings: (next: ServerSettings, nextRaw?: Readonly<Record<string, unknown>>) => {
         settings = next;
         rawStored = nextRaw;
@@ -646,7 +653,7 @@ describe("ProfileSyncService", () => {
   });
 
   it.effect(
-    "inbound getTransportContext() projects merged entries immediately, suppresses re-publish echo loops, and populates member.transport",
+    "coalesces inbound getTransportContext() merges into one projection, skips echo loops without dropping concurrent user edits, and populates member.transport",
     () =>
       Effect.gen(function* () {
         const nodeA = yield* makeNode({
@@ -657,9 +664,11 @@ describe("ProfileSyncService", () => {
         const statusA = yield* nodeA.sync.createProfile({ profileName: "Echo Guard Fleet" });
 
         let echoPublishedCount = -1;
-        let sawApplyingDuringHook = false;
+        let concurrentEditPublishedCount = -1;
+        let applyHookCount = 0;
         let nodeBSyncRef: ProfileSyncService["Service"] | null = null;
         let nodeBSettings: ServerSettings = DEFAULT_SERVER_SETTINGS;
+        const coalescedProjected = yield* Deferred.make<void>();
 
         const nodeB = yield* makeNode({
           environmentId: "env-b",
@@ -670,16 +679,27 @@ describe("ProfileSyncService", () => {
               getServerSettings: () => Effect.succeed(nodeBSettings),
               applyServerSettings: (next) =>
                 Effect.gen(function* () {
+                  applyHookCount += 1;
                   nodeBSettings = next;
-                  if (nodeBSyncRef !== null) {
-                    sawApplyingDuringHook = yield* nodeBSyncRef.isApplyingProjection;
-                    const res = yield* nodeBSyncRef
+                  if (nodeBSyncRef !== null && next.ghqCloneLayout === true) {
+                    // Identical echo is a content-equality no-op (0 published) without global suppression.
+                    const echoRes = yield* nodeBSyncRef
                       .publishLocalSettingsChange({
                         userSettings: next,
                         explicitlyChangedKeys: new Set(["ghqCloneLayout"]),
                       })
                       .pipe(Effect.orElseSucceed(() => ({ publishedCount: -99 })));
-                    echoPublishedCount = res.publishedCount;
+                    echoPublishedCount = echoRes.publishedCount;
+
+                    // Concurrent distinct user edit during projection MUST succeed (never silently dropped!).
+                    const concurrentRes = yield* nodeBSyncRef
+                      .publishLocalSettingsChange({
+                        userSettings: { ...next, reviewGuidesEnabled: true },
+                        explicitlyChangedKeys: new Set(["reviewGuidesEnabled"]),
+                      })
+                      .pipe(Effect.orElseSucceed(() => ({ publishedCount: -99 })));
+                    concurrentEditPublishedCount = concurrentRes.publishedCount;
+                    yield* Deferred.succeed(coalescedProjected, undefined);
                   }
                 }),
             },
@@ -690,32 +710,49 @@ describe("ProfileSyncService", () => {
         const candidate = yield* nodeB.sync.prepareJoin();
         const bundle = yield* nodeA.sync.admitMember({ candidate });
         yield* nodeB.sync.completeJoin(bundle);
+        const callsAfterJoin = applyHookCount;
 
-        // Node A publishes ghqCloneLayout=true; merge via Node B's inbound transport context.
+        // Node A publishes two settings; merge both individually via Node B's inbound transport context.
         yield* nodeA.sync.publishLocalSettingsChange({
-          userSettings: { ...DEFAULT_SERVER_SETTINGS, ghqCloneLayout: true },
-          explicitlyChangedKeys: new Set(["ghqCloneLayout"]),
+          userSettings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            ghqCloneLayout: true,
+            defaultAutoPull: true,
+          },
+          explicitlyChangedKeys: new Set(["ghqCloneLayout", "defaultAutoPull"]),
         });
-        const entryFromA = yield* nodeA.ledger.getEntry("settings", "ghqCloneLayout");
-        expect(entryFromA).not.toBeNull();
+        const entryGhq = yield* nodeA.ledger.getEntry("settings", "ghqCloneLayout");
+        const entryPull = yield* nodeA.ledger.getEntry("settings", "defaultAutoPull");
+        expect(entryGhq).not.toBeNull();
+        expect(entryPull).not.toBeNull();
 
         const transportCtx = yield* nodeB.sync.getTransportContext();
         expect(transportCtx).not.toBeNull();
         const memberEntries = yield* nodeA.ledger.listEntries("member");
         const roster = resolveRoster(memberEntries, statusA.memberId!, []);
         const wallNowMs = yield* Clock.currentTimeMillis;
+        const resolveSignPubKey = (memberId: ProfileMemberId) =>
+          roster.identities.get(memberId)?.signPubKeyB64 ?? null;
 
-        yield* transportCtx!.ledger.mergeEntry(entryFromA!, {
-          wallNowMs,
-          resolveSignPubKey: (memberId) => roster.identities.get(memberId)?.signPubKeyB64 ?? null,
-        });
+        yield* transportCtx!.ledger.mergeEntry(entryGhq!, { wallNowMs, resolveSignPubKey });
+        yield* transportCtx!.ledger.mergeEntry(entryPull!, { wallNowMs, resolveSignPubKey });
 
-        // Inbound merge projected immediately without manual reconcileNow(), and echo publish was suppressed.
+        // Inbound merges coalesce rather than projecting synchronously on every entry.
+        expect(applyHookCount).toBe(callsAfterJoin);
+
+        // Advancing past the 150ms coalesce window runs ONE single incremental projection for both entries.
+        yield* TestClock.adjust("200 millis");
+        yield* Deferred.await(coalescedProjected);
+        expect(applyHookCount).toBe(callsAfterJoin + 1);
         expect(nodeBSettings.ghqCloneLayout).toBe(true);
-        expect(sawApplyingDuringHook).toBe(true);
+        expect(nodeBSettings.defaultAutoPull).toBe(true);
         expect(echoPublishedCount).toBe(0);
+        expect(concurrentEditPublishedCount).toBe(1);
+
         const entryOnB = yield* nodeB.ledger.getEntry("settings", "ghqCloneLayout");
         expect(entryOnB?.originMemberId).toBe(statusA.memberId);
+        const concurrentEntryOnB = yield* nodeB.ledger.getEntry("settings", "reviewGuidesEnabled");
+        expect(concurrentEntryOnB).not.toBeNull();
 
         const membersB = yield* nodeB.sync.members();
         const selfB = membersB.find((m) => m.isSelf);
@@ -994,6 +1031,230 @@ describe("ProfileSyncService", () => {
             (item) => item.kind === "future_clock" && item.key === "ghqCloneLayout",
           ),
         ).toBe(false);
+      }),
+  );
+
+  it.effect(
+    "uses single-tx removeMemberAtomic, skips unchanged items on repeated reconcile, records real skill diff summaries, and ages out stale direct transport after 4 minutes",
+    () =>
+      Effect.gen(function* () {
+        let removeMemberAtomicCalls = 0;
+        let separateReauthorCalls = 0;
+        let separatePurgeCalls = 0;
+
+        const nodeA = yield* makeNode({
+          environmentId: "env-r2-a",
+          label: "Host A",
+          initialSettings: { ...DEFAULT_SERVER_SETTINGS, ghqCloneLayout: true },
+          rawStoredSettings: { ghqCloneLayout: true },
+          wrapLedger: (inner) => ({
+            ...inner,
+            removeMemberAtomic: (input) => {
+              removeMemberAtomicCalls += 1;
+              return inner.removeMemberAtomic(input);
+            },
+            reauthorEntriesOf: (input) => {
+              separateReauthorCalls += 1;
+              return inner.reauthorEntriesOf(input);
+            },
+            purgeRemovedOriginEntries: (memberId) => {
+              separatePurgeCalls += 1;
+              return inner.purgeRemovedOriginEntries(memberId);
+            },
+          }),
+        });
+        const statusA = yield* nodeA.sync.createProfile({ profileName: "R2 Verification" });
+
+        const nodeB = yield* makeNode({ environmentId: "env-r2-b", label: "Host B" });
+        const candB = yield* nodeB.sync.prepareJoin();
+        const bundleB = yield* nodeA.sync.admitMember({ candidate: candB });
+        const statusB = yield* nodeB.sync.completeJoin(bundleB);
+
+        // Incremental projection: repeated reconcileNow({ force: true }) skips unchanged settings & skills.
+        const settingsCallsAfterJoin = nodeB.getApplySettingsCalls();
+        const idleReconcile = yield* nodeB.sync.reconcileNow({ force: false });
+        expect(idleReconcile.appliedCount).toBe(0);
+        expect(nodeB.getApplySettingsCalls()).toBe(settingsCallsAfterJoin);
+
+        const forcedReconcile = yield* nodeB.sync.reconcileNow({ force: true });
+        expect(forcedReconcile.appliedCount).toBe(0);
+        expect(nodeB.getApplySettingsCalls()).toBe(settingsCallsAfterJoin);
+
+        // Skill diff summary on manual approve and auto-accept.
+        const f1v1 = UTF8_ENCODER.encode("# Skill v1");
+        const h1v1 = sha256Hex(f1v1);
+        const oldFile = UTF8_ENCODER.encode("old helper");
+        const hOld = sha256Hex(oldFile);
+        const skillV1: SyncedSkillPayload = {
+          slug: "diff-skill",
+          contentHash: sha256Hex(UTF8_ENCODER.encode("v1")),
+          manifest: [
+            { path: "SKILL.md", sha256: h1v1, exec: false },
+            { path: "legacy.txt", sha256: hOld, exec: false },
+          ],
+        };
+        yield* nodeA.sync.publishLocalSkillChange({
+          source: "watcher_scan",
+          storeReadable: true,
+          previousCount: 0,
+          skills: [
+            {
+              slug: "diff-skill",
+              payload: skillV1,
+              blobs: new Map([
+                [h1v1, f1v1],
+                [hOld, oldFile],
+              ]),
+            },
+          ],
+          deletedSlugs: [],
+        });
+        yield* syncLedgerEntries(nodeA.ledger, nodeB.ledger);
+        const pV1 = (yield* nodeB.sync.pendingApprovals()).find((p) => p.key === "diff-skill")!;
+        yield* nodeB.sync.approve({ ns: "skill", key: "diff-skill", execHash: pV1.execHash });
+        expect(nodeB.appliedSkills).toHaveLength(1);
+
+        // Repeated forced reconcile must NOT re-apply unchanged skill.
+        yield* nodeB.sync.reconcileNow({ force: true });
+        expect(nodeB.appliedSkills).toHaveLength(1);
+
+        // v2: modifies SKILL.md, adds run.sh, keeps legacy.txt -> manual approve records diff summary.
+        const f1v2 = UTF8_ENCODER.encode("# Skill v2");
+        const h1v2 = sha256Hex(f1v2);
+        const addedSh = UTF8_ENCODER.encode("#!/bin/sh\necho hi");
+        const hSh = sha256Hex(addedSh);
+        const skillV2: SyncedSkillPayload = {
+          slug: "diff-skill",
+          contentHash: sha256Hex(UTF8_ENCODER.encode("v2")),
+          manifest: [
+            { path: "SKILL.md", sha256: h1v2, exec: false },
+            { path: "legacy.txt", sha256: hOld, exec: false },
+            { path: "run.sh", sha256: hSh, exec: true },
+          ],
+        };
+        yield* nodeA.sync.publishLocalSkillChange({
+          source: "watcher_scan",
+          storeReadable: true,
+          previousCount: 1,
+          skills: [
+            {
+              slug: "diff-skill",
+              payload: skillV2,
+              blobs: new Map([
+                [h1v2, f1v2],
+                [hOld, oldFile],
+                [hSh, addedSh],
+              ]),
+            },
+          ],
+          deletedSlugs: [],
+        });
+        yield* syncLedgerEntries(nodeA.ledger, nodeB.ledger);
+        const pV2 = (yield* nodeB.sync.pendingApprovals()).find((p) => p.key === "diff-skill")!;
+        yield* nodeB.sync.approve({ ns: "skill", key: "diff-skill", execHash: pV2.execHash });
+
+        const manualHistory = yield* nodeB.sync.history({
+          kind: "settings",
+          ns: "skill-rollback",
+          key: "diff-skill",
+        });
+        expect(manualHistory.settings?.[0]?.diffSummary).toContain(
+          "Approved: +1 added, ~1 modified, -0 removed",
+        );
+        expect(manualHistory.settings?.[0]?.diffSummary).toContain("+run.sh");
+        expect(manualHistory.settings?.[0]?.diffSummary).toContain("~SKILL.md");
+
+        // Enable auto-accept and publish v3 removing legacy.txt -> records Auto-accepted diff summary.
+        yield* nodeB.sync.trustSkillOrigin({
+          skillSlug: "diff-skill",
+          originMemberId: statusA.memberId!,
+          enabled: true,
+        });
+        const skillV3: SyncedSkillPayload = {
+          slug: "diff-skill",
+          contentHash: sha256Hex(UTF8_ENCODER.encode("v3")),
+          manifest: [
+            { path: "SKILL.md", sha256: h1v2, exec: false },
+            { path: "run.sh", sha256: hSh, exec: true },
+          ],
+        };
+        yield* nodeA.sync.publishLocalSkillChange({
+          source: "watcher_scan",
+          storeReadable: true,
+          previousCount: 1,
+          skills: [
+            {
+              slug: "diff-skill",
+              payload: skillV3,
+              blobs: new Map([
+                [h1v2, f1v2],
+                [hSh, addedSh],
+              ]),
+            },
+          ],
+          deletedSlugs: [],
+        });
+        yield* syncLedgerEntries(nodeA.ledger, nodeB.ledger);
+        yield* nodeB.sync.reconcileNow();
+
+        const autoHistory = yield* nodeB.sync.history({
+          kind: "settings",
+          ns: "skill-rollback",
+          key: "diff-skill",
+        });
+        expect(
+          autoHistory.settings?.some(
+            (row) =>
+              row.diffSummary?.includes("Auto-accepted: +0 added, ~0 modified, -1 removed") &&
+              row.diffSummary?.includes("-legacy.txt"),
+          ),
+        ).toBe(true);
+
+        // Stale direct transport ages out after 4 minutes when disconnected.
+        const transportB = yield* nodeB.sync.getTransportContext();
+        const connectedAtMs = yield* Clock.currentTimeMillis;
+        transportB!.sessionOptions.sessionRegistry!.register({
+          sessionId: "sess-a-1",
+          memberId: statusA.memberId!,
+          replicaId: statusA.replicaId!,
+          connectedAtMs,
+        });
+        transportB!.sessionOptions.sessionRegistry!.unregister("sess-a-1");
+
+        // Immediately after disconnect (recent sync): still reports "direct".
+        const recentPeerA = (yield* nodeB.sync.members()).find(
+          (m) => m.memberId === statusA.memberId,
+        );
+        expect(recentPeerA?.connected).toBe(false);
+        expect(recentPeerA?.transport).toBe("direct");
+
+        // After >4 minutes disconnected without relay: falls back to "offline".
+        yield* TestClock.adjust("5 minutes");
+        const stalePeerAOffline = (yield* nodeB.sync.members()).find(
+          (m) => m.memberId === statusA.memberId,
+        );
+        expect(stalePeerAOffline?.transport).toBe("offline");
+
+        // With relay configured while stale/disconnected: falls back to "relay".
+        yield* nodeB.sync.configureRelay({
+          config: { kind: "folder", enabled: true, localPath: "/tmp/stale-fallback-relay" },
+        });
+        const stalePeerARelay = (yield* nodeB.sync.members()).find(
+          (m) => m.memberId === statusA.memberId,
+        );
+        expect(stalePeerARelay?.transport).toBe("relay");
+
+        // removeMember uses single-tx removeMemberAtomic without calling separate reauthor/purge methods.
+        yield* nodeB.sync.publishLocalSharedInstruction({ scope: "shared", text: "From B" });
+        yield* syncLedgerEntries(nodeB.ledger, nodeA.ledger);
+        yield* nodeA.sync.removeMember({
+          memberId: statusB.memberId!,
+          keepAdmitted: [],
+          reason: "retired",
+        });
+        expect(removeMemberAtomicCalls).toBe(1);
+        expect(separateReauthorCalls).toBe(0);
+        expect(separatePurgeCalls).toBe(0);
       }),
   );
 });

@@ -14319,7 +14319,7 @@
   "452fd89bfdeb4c12": ["Impossible de révoquer l'acceptation automatique pour ", ["skill"]],
   "34583d6e6e45ae54": [["skill"], " restaurée"],
   "271e5fa1963eb710": ["Impossible de restaurer ", ["skill"]],
-  "518e3cf42d8d9325": ["Mises à jour de skills acceptées automatiquement sur ", ["machine"]],
+  "e6f607d60a1aeeb5": ["Mises à jour récentes des skills sur ", ["machine"]],
   "0157f2ca0b063755": "Skill",
   "4eb369bdc08b8895": "Plugin",
   "4bbcf45a5431af18": "Serveur MCP",
@@ -14375,7 +14375,7 @@
   "0ada1db07f111bc0": "Garder isolé",
   "e321d312eb7386a8": "Appliquer",
   "c9030e703a03c895": "Ouvrir Machines synchronisées",
-  "e4d5ad9aedca350e": "Mises à jour de skills acceptées automatiquement",
+  "90d172466274a50d": "Mises à jour récentes des skills",
   "b3576ada75d19ec0": "Révoquer l’acceptation auto",
   "7193ce455921f6a8": "Revenir en arrière",
   "02b90d6452c5c476": "Le dépôt distant a changé",
@@ -20346,7 +20346,6 @@
     " avec votre clé API personnelle. Les identifiants sont transmis directement au serveur et ne sont jamais synchronisés."
   ],
   "a66dcd5fb334e570": "La connexion avec une clé API Bitwarden nécessite localhost, HTTPS, Tailscale ou un tunnel SSH.",
-  "59239403bc410f31": "E-mail du compte (facultatif)",
   "9a55a35bbf505ab4": [
     "Déverrouiller ",
     {

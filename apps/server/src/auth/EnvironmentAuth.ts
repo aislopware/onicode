@@ -91,6 +91,8 @@ const MCP_CLIENT_SESSION_TTL = Duration.days(30);
 // A peer link's session moves back out to its full lifetime when a call finds it this far
 // short, so a used link never expires and a busy one writes at most once per step.
 const PEER_LINK_RENEWAL_STEP = Duration.days(1);
+const REDEEMED_PIPE_TICKET_TTL_MS = 5 * 60 * 1000;
+const MAX_REDEEMED_PIPE_TICKETS = 4_096;
 
 export interface McpClientSession {
   readonly sessionId: AuthSessionId;
@@ -586,6 +588,8 @@ export const make = Effect.gen(function* () {
   // issues its session here, under the lock the run holds, so it cannot leave a session behind.
   const otherSessionRevocations = yield* Ref.make(0);
   const otherSessionRevocationLock = yield* Semaphore.make(1);
+  // Track redeemed single-use /profile-sync/pipe WebSocket tickets across their 5-minute TTL.
+  const redeemedPipeTickets = yield* Ref.make(new Map<string, number>());
   const issueUnlessOthersRevokedSince = <A, E>(since: number, issue: Effect.Effect<A, E>) =>
     Ref.get(otherSessionRevocations).pipe(
       Effect.flatMap((count): Effect.Effect<A, E | ServerAuthInvalidCredentialError> =>
@@ -920,6 +924,34 @@ export const make = Effect.gen(function* () {
             return yield* new ServerAuthInvalidCredentialError({
               diagnostic: `WebSocket ticket was issued for the ${session.audience ?? "legacy"} route.`,
             });
+          }
+          if (use === "profile-pipe") {
+            const nowMs = (yield* DateTime.now).epochMilliseconds;
+            const dotIndex = websocketTicket.lastIndexOf(".");
+            const ticketKey = dotIndex >= 0 ? websocketTicket.slice(dotIndex + 1) : websocketTicket;
+            const alreadyRedeemed = yield* Ref.modify(redeemedPipeTickets, (current) => {
+              const next = new Map<string, number>();
+              for (const [key, expiresAtMs] of current) {
+                if (expiresAtMs > nowMs) {
+                  next.set(key, expiresAtMs);
+                }
+              }
+              if (next.has(ticketKey)) {
+                return [true, next] as const;
+              }
+              while (next.size >= MAX_REDEEMED_PIPE_TICKETS) {
+                const oldestKey = next.keys().next().value;
+                if (oldestKey === undefined) break;
+                next.delete(oldestKey);
+              }
+              next.set(ticketKey, nowMs + REDEEMED_PIPE_TICKET_TTL_MS);
+              return [false, next] as const;
+            });
+            if (alreadyRedeemed) {
+              return yield* new ServerAuthInvalidCredentialError({
+                diagnostic: "Profile pipe WebSocket ticket has already been redeemed.",
+              });
+            }
           }
           return {
             sessionId: session.sessionId,

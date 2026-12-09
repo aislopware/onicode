@@ -2,6 +2,7 @@
 import * as NodeHttp from "node:http";
 
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import * as NodeWS from "@effect/platform-node/NodeWS";
 import { assert, describe, expect, it } from "@effect/vitest";
 import type {
   EnvironmentId,
@@ -32,6 +33,7 @@ import {
   memberSelfKey,
 } from "./ProfileMembership.ts";
 import {
+  PROFILE_SYNC_MAX_PRE_AUTH_PER_IP,
   PROFILE_SYNC_PATH,
   type SyncByteStream,
   createBlindBinaryPipe,
@@ -975,6 +977,114 @@ describe("ProfileTransport", () => {
             sigB64: "not!!valid",
           }),
         );
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "R2 Blocker #7 & per-IP cap: enforces per-IP pre-auth 429 cap and NodeWS maxPayload/no-deflate in dialProfileSyncWebSocket",
+    () =>
+      Effect.gen(function* () {
+        const [, peerB] = yield* createPairedPeers({ profileId: pid("prof-perip-cap") });
+        const routeLayer = makeProfileSyncRouteLayer(
+          () =>
+            Effect.succeed({
+              ledger: peerB.ledger,
+              keys: peerB.keys,
+              sessionOptions: {
+                wallNowMs: () => T0,
+                handshakeTimeoutMs: 5_000,
+              },
+            }),
+          "oneshot",
+          { maxPreAuthConnections: 16 },
+        );
+        const services = yield* Layer.build(
+          HttpRouter.serve(routeLayer, { disableListenLog: true }).pipe(
+            Layer.provideMerge(NodeHttpServer.layerTest),
+          ),
+        );
+        const server = Context.get(services, HttpServer.HttpServer);
+        const baseUrl = HttpServer.formatAddress(server.address);
+        const wsUrl = `${baseUrl.replace(/^http:/, "ws:")}${PROFILE_SYNC_PATH}`;
+
+        const openIdleSocket = () =>
+          Effect.promise(
+            () =>
+              new Promise<NodeWS.WebSocket>((resolve, reject) => {
+                const ws = new NodeWS.WebSocket(wsUrl);
+                ws.once("open", () => resolve(ws));
+                ws.once("error", () => reject(new Error("ws_open_failed")));
+              }),
+          );
+
+        const opened: Array<NodeWS.WebSocket> = [];
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            for (const ws of opened) ws.close();
+          }),
+        );
+        for (let i = 0; i < PROFILE_SYNC_MAX_PRE_AUTH_PER_IP; i += 1) {
+          opened.push(yield* openIdleSocket());
+        }
+
+        // The 5th unauthenticated socket from the same IP must be rejected with 429 even though global limit is 16.
+        const perIpCappedStatus = yield* Effect.promise(() =>
+          rawHttpStatus(`${baseUrl}${PROFILE_SYNC_PATH}`, {
+            upgrade: "websocket",
+            connection: "Upgrade",
+            "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
+            "sec-websocket-version": "13",
+          }),
+        );
+        assert.equal(perIpCappedStatus, 429);
+
+        // dialProfileSyncWebSocket enforces ws maxPayload and disables permessage-deflate negotiation.
+        let sawDeflateHeader: string | undefined;
+        const rawWss = yield* Effect.acquireRelease(
+          Effect.promise(
+            () =>
+              new Promise<{
+                readonly wss: NodeWS.WebSocketServer;
+                readonly port: number;
+              }>((resolve, reject) => {
+                const wss = new NodeWS.WebSocketServer(
+                  { host: "127.0.0.1", port: 0, perMessageDeflate: true },
+                  () => {
+                    const addr = wss.address();
+                    if (addr === null || typeof addr === "string") {
+                      reject(new Error("unexpected_ws_addr"));
+                      return;
+                    }
+                    resolve({ wss, port: addr.port });
+                  },
+                );
+                wss.on("connection", (client, req) => {
+                  sawDeflateHeader = req.headers["sec-websocket-extensions"];
+                  // Send a frame larger than maxFrameBytes to verify client-side ws maxPayload closes the socket.
+                  client.send(new Uint8Array(8192).fill(0x41));
+                });
+              }),
+          ),
+          ({ wss }) =>
+            Effect.callback<void>((resume) => {
+              for (const client of wss.clients) client.terminate();
+              wss.close(() => resume(Effect.void));
+            }),
+        );
+
+        const dialed = yield* dialProfileSyncWebSocket(
+          `http://127.0.0.1:${rawWss.port}${PROFILE_SYNC_PATH}`,
+          { connectTimeoutMs: 2_000, maxFrameBytes: 1024 },
+        );
+        const closedInfo = yield* Effect.promise(
+          () =>
+            new Promise<{ readonly code?: number; readonly reason?: string }>((resolve) => {
+              dialed.onClose((info) => resolve(info));
+            }),
+        );
+        assert.isUndefined(sawDeflateHeader);
+        assert.isTrue(dialed.isClosed?.() ?? false);
+        assert.isDefined(closedInfo.code);
       }).pipe(Effect.scoped),
   );
 });

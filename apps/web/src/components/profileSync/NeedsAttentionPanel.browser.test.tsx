@@ -271,7 +271,7 @@ describe("NeedsAttentionPanel", () => {
     });
   });
 
-  it("renders auto-accepted skill history with revoke and rollback even when 0 pending approvals exist", async () => {
+  it("renders recent skill update history with revoke and rollback even when 0 pending approvals exist", async () => {
     mockSyncState.joinedEnvironments = [{ environmentId: laptopEnvId, label: "Laptop" }];
     mockSyncState.historyRecords = [
       {
@@ -295,7 +295,7 @@ describe("NeedsAttentionPanel", () => {
     );
 
     await expect.element(screen.getByText("Everything is up to date")).toBeVisible();
-    await expect.element(screen.getByText("Auto-accepted skill updates")).toBeVisible();
+    await expect.element(screen.getByText("Recent skill updates")).toBeVisible();
     await expect
       .element(screen.getByText("Auto-accepted skill update for deploy-helper"))
       .toBeVisible();

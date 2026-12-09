@@ -14356,7 +14356,7 @@
   "452fd89bfdeb4c12": ["Automatische Annahme für ", ["skill"], " konnte nicht widerrufen werden"],
   "34583d6e6e45ae54": [["skill"], " zurückgesetzt"],
   "271e5fa1963eb710": [["skill"], " konnte nicht zurückgesetzt werden"],
-  "518e3cf42d8d9325": ["Automatisch angenommene Skill-Updates auf ", ["machine"]],
+  "e6f607d60a1aeeb5": ["Aktuelle Skill-Updates auf ", ["machine"]],
   "0157f2ca0b063755": "Skill",
   "4eb369bdc08b8895": "Plugin",
   "4bbcf45a5431af18": "MCP-Server",
@@ -14412,7 +14412,7 @@
   "0ada1db07f111bc0": "Isoliert lassen",
   "e321d312eb7386a8": "Anwenden",
   "c9030e703a03c895": "Synchronisierte Rechner öffnen",
-  "e4d5ad9aedca350e": "Automatisch angenommene Skill-Updates",
+  "90d172466274a50d": "Aktuelle Skill-Updates",
   "b3576ada75d19ec0": "Auto-Akzeptieren widerrufen",
   "7193ce455921f6a8": "Zurücksetzen",
   "02b90d6452c5c476": "Git-Remote des Repositorys geändert",
@@ -20290,7 +20290,6 @@
     " mit deinem persönlichen API-Schlüssel. Zugangsdaten werden direkt an den Server gesendet und niemals synchronisiert."
   ],
   "a66dcd5fb334e570": "Die Anmeldung mit einem Bitwarden-API-Schlüssel erfordert localhost, HTTPS, Tailscale oder einen SSH-Tunnel.",
-  "59239403bc410f31": "Konto-E-Mail (optional)",
   "9a55a35bbf505ab4": [
     {
       "i": 1,

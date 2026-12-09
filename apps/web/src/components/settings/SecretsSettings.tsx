@@ -235,7 +235,6 @@ function EnvironmentSecretProviders({
                       providerId={id}
                       providerLabel={config.label}
                       kind={classified.kind}
-                      defaultAccount={classified.account}
                       readOnly={readOnly}
                     />
                   ) : undefined
@@ -298,14 +297,12 @@ function SecretProviderLifecycleBar({
   providerId,
   providerLabel,
   kind,
-  defaultAccount,
   readOnly,
 }: {
   readonly environment: EnvironmentPresentation;
   readonly providerId: SecretProviderId;
   readonly providerLabel: string;
   readonly kind: SupportedSecretProviderKind;
-  readonly defaultAccount: string;
   readonly readOnly: boolean;
 }) {
   const gt = useGT();
@@ -327,8 +324,9 @@ function SecretProviderLifecycleBar({
     isTailscaleRoute: activeRouteKind === "tailnet",
     isSshTunnel:
       activeRouteKind === "ssh" ||
-      environment.entry.target._tag === "SshConnectionTarget" ||
-      (Option.isSome(prepared) && prepared.value.target._tag === "SshConnectionTarget"),
+      (Option.isSome(prepared)
+        ? prepared.value.target._tag === "SshConnectionTarget"
+        : environment.entry.target._tag === "SshConnectionTarget"),
   });
 
   const canStatus = useAtomValue(secretProvidersEnvironment.status.permissionAtom(environmentId));
@@ -538,7 +536,6 @@ function SecretProviderLifecycleBar({
           environmentLabel={environmentLabel}
           providerId={providerId}
           providerLabel={providerLabel}
-          defaultAccount={defaultAccount}
           insecureTransport={insecureTransport}
           onClose={() => setAuthDialogOpen(false)}
           onAuthenticated={() => {
@@ -571,7 +568,6 @@ function BitwardenAuthenticateDialog({
   environmentLabel,
   providerId,
   providerLabel,
-  defaultAccount,
   insecureTransport,
   onClose,
   onAuthenticated,
@@ -580,7 +576,6 @@ function BitwardenAuthenticateDialog({
   readonly environmentLabel: string;
   readonly providerId: SecretProviderId;
   readonly providerLabel: string;
-  readonly defaultAccount: string;
   readonly insecureTransport: boolean;
   readonly onClose: () => void;
   readonly onAuthenticated: () => void;
@@ -591,7 +586,6 @@ function BitwardenAuthenticateDialog({
   });
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
-  const [account, setAccount] = useState(defaultAccount);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -605,14 +599,12 @@ function BitwardenAuthenticateDialog({
     if (!canSubmit) return;
     setSubmitting(true);
     setError(null);
-    const trimmedAccount = account.trim();
     const result = await authenticate({
       environmentId,
       input: {
         providerId,
         clientId: clientId.trim(),
         clientSecret: clientSecret.trim(),
-        ...(trimmedAccount.length > 0 ? { account: trimmedAccount } : {}),
       },
     });
     setSubmitting(false);
@@ -694,20 +686,6 @@ function BitwardenAuthenticateDialog({
                 autoComplete="off"
                 value={clientSecret}
                 onChange={(event) => setClientSecret(event.target.value)}
-                disabled={submitting || insecureTransport}
-              />
-            </div>
-            <div className="grid gap-1.5">
-              <Label htmlFor="bitwarden-auth-account">
-                <T>Account email (optional)</T>
-              </Label>
-              <Input
-                id="bitwarden-auth-account"
-                type="text"
-                autoComplete="off"
-                placeholder="you@example.com"
-                value={account}
-                onChange={(event) => setAccount(event.target.value)}
                 disabled={submitting || insecureTransport}
               />
             </div>

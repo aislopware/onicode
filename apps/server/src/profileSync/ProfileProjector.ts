@@ -2,35 +2,46 @@ import {
   type DefaultAppearancePreference,
   type DefaultThemePreference,
   DEFAULT_SERVER_SETTINGS,
+  EasDeviceHostConfig,
+  FarmDeviceHostConfig,
   type KeybindingRule,
   type ManagedPolicySummary,
   type McpServerConfig,
+  McpServerName,
   type McpServerOAuth,
   type McpServerProjectOverride,
-  type McpServerTransport,
+  McpServerTransport,
   type McpServerVariable,
   MemoryScopeId,
+  ModelFavorite,
   PROFILE_SYNC_MAX_PLUGIN_BUNDLE_BYTES,
   PROFILE_SYNC_MAX_SKILL_BUNDLE_BYTES,
   PROFILE_SYNC_MAX_THEME_BACKGROUND_BYTES,
   PluginId,
   type ProfileMemberId,
+  ProfileSyncError,
   type ProfileSyncHeldReason,
   type ProfileSyncPendingApproval,
   PROJECT_SCOPED_SYNC_RULES,
+  ProjectScript,
   type ProjectProviderInstanceOverride,
   type ProjectScopedServerSettingKey,
   type ProjectSettingsOverrides,
-  type ProviderDriverKind,
+  ProviderDriverKind,
   type ProviderInstanceConfig,
-  type ProviderInstanceId,
+  ProviderInstanceEnvironmentVariableName,
+  ProviderInstanceId,
   type ScheduledTaskId,
-  type SecretProviderConfig,
+  SecretProviderConfig,
   SecretProviderId,
-  type SecretReference,
+  SecretReference,
   SERVER_SETTINGS_SYNC,
-  type ServerSettings,
+  ServerSettings,
   type ServerSettingsPatch,
+  SshDeviceHostConfig,
+  TextGeneratorConfig,
+  UsageLimitSourceConfig,
+  UsageLimitSourceId,
   isManagedDriverAllowed,
   isManagedSettingPath,
   isSecretReference,
@@ -45,6 +56,7 @@ import { themeCssLoadsRemoteFiles } from "@onicode/shared/themeCss";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import type {
@@ -154,6 +166,49 @@ const SOURCE_CONTROL_SHARED_HOST_FIELDS: ReadonlySet<string> = new Set([
 const ONE_PASSWORD_ACCOUNT_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$/;
 const isValidPluginId = Schema.is(PluginId);
 const isValidSecretProviderId = Schema.is(SecretProviderId);
+const isValidProviderInstanceId = Schema.is(ProviderInstanceId);
+const isValidProviderDriverKind = Schema.is(ProviderDriverKind);
+const isValidMcpServerName = Schema.is(McpServerName);
+const isValidUsageLimitSourceId = Schema.is(UsageLimitSourceId);
+
+const UnknownJsonSchema = Schema.fromJsonString(Schema.Unknown);
+const decodeUnknownJsonOption = Schema.decodeUnknownOption(UnknownJsonSchema);
+const decodeServerSettingsOption = Schema.decodeUnknownOption(ServerSettings);
+const decodeProjectScriptsOption = Schema.decodeUnknownOption(Schema.Array(ProjectScript));
+const decodeMcpServerTransportOption = Schema.decodeUnknownOption(McpServerTransport);
+const decodeModelFavoriteOption = Schema.decodeUnknownOption(ModelFavorite);
+const ProviderModelPreferenceEntry = Schema.Struct({
+  hiddenModels: Schema.Array(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  modelOrder: Schema.Array(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+});
+const decodeModelPrefEntryOption = Schema.decodeUnknownOption(ProviderModelPreferenceEntry);
+const decodeTextGeneratorOption = Schema.decodeUnknownOption(TextGeneratorConfig);
+const decodeUsageLimitSourceOption = Schema.decodeUnknownOption(UsageLimitSourceConfig);
+const decodeSecretProviderOption = Schema.decodeUnknownOption(SecretProviderConfig);
+const decodeSshDeviceHostOption = Schema.decodeUnknownOption(SshDeviceHostConfig);
+const decodeEasDeviceHostOption = Schema.decodeUnknownOption(EasDeviceHostConfig);
+const decodeFarmDeviceHostOption = Schema.decodeUnknownOption(FarmDeviceHostConfig);
+const SyncedProviderEnvVariable = Schema.Struct({
+  name: ProviderInstanceEnvironmentVariableName,
+  value: Schema.Union([Schema.String, SecretReference]),
+  sensitive: Schema.Boolean,
+  valueRedacted: Schema.optionalKey(Schema.Boolean),
+});
+const decodeSyncedProviderEnvOption = Schema.decodeUnknownOption(
+  Schema.Array(SyncedProviderEnvVariable),
+);
+
+function decodeSingleServerSetting(
+  key: keyof ServerSettings,
+  value: unknown,
+): Option.Option<unknown> {
+  if (value === undefined) return Option.none();
+  const decoded = decodeServerSettingsOption({ [key]: value });
+  if (Option.isNone(decoded)) return Option.none();
+  const fieldVal = decoded.value[key];
+  if (fieldVal === undefined && value !== null) return Option.none();
+  return Option.some(fieldVal);
+}
 
 const compareLex = (left: string, right: string): number =>
   left < right ? -1 : left > right ? 1 : 0;
@@ -166,13 +221,17 @@ export function isClassBApprovalTarget(ns: string, _key?: string): boolean {
   return CLASS_B_APPROVAL_NAMESPACES.has(ns);
 }
 
+function tryDecodeEntryJsonPayload(
+  value: Uint8Array | null,
+): { readonly ok: true; readonly value: unknown } | { readonly ok: false } {
+  if (value === null || value.byteLength === 0) return { ok: true, value: null };
+  const decoded = decodeUnknownJsonOption(UTF8_DECODER.decode(value));
+  return Option.isSome(decoded) ? { ok: true, value: decoded.value } : { ok: false };
+}
+
 export function decodeEntryJsonPayload(value: Uint8Array | null): unknown {
-  if (value === null || value.byteLength === 0) return null;
-  try {
-    return JSON.parse(UTF8_DECODER.decode(value)) as unknown;
-  } catch {
-    return null;
-  }
+  const decoded = tryDecodeEntryJsonPayload(value);
+  return decoded.ok ? decoded.value : null;
 }
 
 export function encodeEntryJsonPayload(value: unknown): Uint8Array {
@@ -504,6 +563,11 @@ export function evaluateProjectionDetailed(
   // 8. ManagedPolicy lock or capability denial.
   if (isEntryPolicyLocked(entry, payload, input.managedPolicySummary)) {
     return { held: "policy_locked", execHash: null, autoAcceptedSkillUpdate: false };
+  }
+
+  // Schedule entries (both live and tombstone) are strictly single-writer by their owner member.
+  if (entry.ns === "schedule" && !hasValidScheduleOwnership(entry, payload)) {
+    return { held: "unsupported_schema", execHash: null, autoAcceptedSkillUpdate: false };
   }
 
   // Tombstones skip content-only gates (shadowed_native, too_large, approval).
@@ -1021,7 +1085,8 @@ function sanitizeSecretProviderForSync(raw: unknown): SecretProviderConfig | nul
         const parsed = URL.parse(serverUrl);
         if (
           parsed === null ||
-          (parsed.protocol !== "https:" && parsed.protocol !== "http:") ||
+          (parsed.protocol !== "https:" &&
+            !(parsed.protocol === "http:" && isLocalLoopbackHost(parsed.hostname))) ||
           parsed.username !== "" ||
           parsed.password !== ""
         ) {
@@ -1601,38 +1666,56 @@ export interface SyncedRepoSettingsPayload {
   readonly issueTrackerBinding?: PortableIssueTrackerRepoBinding | null;
 }
 
+export interface AppliedProjectionHashState {
+  readonly entryId: string;
+  readonly contentHash: string;
+}
+
+export interface AppliedProjectionHashCallback {
+  readonly set: (
+    ns: string,
+    key: string,
+    entryId: string,
+    contentHash: string,
+  ) => Effect.Effect<void>;
+  readonly remove: (ns: string, key: string) => Effect.Effect<void>;
+}
+
 export interface ProjectorStoreHooks {
-  readonly getServerSettings?: () => Effect.Effect<ServerSettings>;
+  readonly getServerSettings?: () => Effect.Effect<ServerSettings, ProfileSyncError>;
   readonly applyServerSettings?: (
     nextSettings: ServerSettings,
     patch: ServerSettingsPatch,
-  ) => Effect.Effect<void>;
+  ) => Effect.Effect<void, ProfileSyncError>;
   readonly applyRepoSettings?: (
     repoScopeKey: string,
     payload: SyncedRepoSettingsPayload,
-  ) => Effect.Effect<void>;
+  ) => Effect.Effect<void, ProfileSyncError>;
   readonly applyRepoExec?: (input: {
     readonly repoScopeKey: string;
     readonly itemKey: string;
     readonly payload: unknown;
     readonly deleted: boolean;
-  }) => Effect.Effect<void>;
+  }) => Effect.Effect<void, ProfileSyncError>;
   readonly applyInstruction?: (input: {
     readonly scope: "shared" | "repo";
     readonly repoScopeKey?: string;
     readonly text: string;
     readonly originMemberId: ProfileMemberId;
     readonly savedAt: string;
-  }) => Effect.Effect<{ readonly changed: boolean; readonly previousText: string }>;
+  }) => Effect.Effect<
+    { readonly changed: boolean; readonly previousText: string },
+    ProfileSyncError
+  >;
   readonly applyMemoryBatch?: (
     entries: ReadonlyArray<SyncedMemoryBatchEntry>,
-  ) => Effect.Effect<void>;
+  ) => Effect.Effect<void, ProfileSyncError>;
   readonly applySkill?: (input: {
     readonly slug: string;
     readonly payload: SyncedSkillPayload;
     readonly readBlob: (sha256: string) => Effect.Effect<Uint8Array | null>;
-  }) => Effect.Effect<void>;
-  readonly removeSkill?: (slug: string) => Effect.Effect<void>;
+  }) => Effect.Effect<void, ProfileSyncError>;
+  readonly removeSkill?: (slug: string) => Effect.Effect<void, ProfileSyncError>;
   readonly applyPlugin?: (input: {
     readonly id: PluginId;
     readonly payload: SyncedPluginPayload;
@@ -1642,39 +1725,47 @@ export interface ProjectorStoreHooks {
     readonly readBlob: (sha256: string) => Effect.Effect<Uint8Array | null>;
     readonly resolveShadowedNative?: "use_shared" | "keep_local";
     readonly maxBundleBytes?: number;
-  }) => Effect.Effect<void>;
-  readonly removePlugin?: (id: PluginId) => Effect.Effect<void>;
+  }) => Effect.Effect<void, ProfileSyncError>;
+  readonly removePlugin?: (id: PluginId) => Effect.Effect<void, ProfileSyncError>;
   readonly applyWorkflow?: (input: {
     readonly workflowKey: string;
     readonly payload: SyncedWorkflowPayload;
     readonly readBlob: (sha256: string) => Effect.Effect<Uint8Array | null>;
-  }) => Effect.Effect<void>;
-  readonly removeWorkflow?: (workflowKey: string, name: string) => Effect.Effect<void>;
+  }) => Effect.Effect<void, ProfileSyncError>;
+  readonly removeWorkflow?: (
+    workflowKey: string,
+    name: string,
+  ) => Effect.Effect<void, ProfileSyncError>;
   readonly applyScheduleReplicas?: (
     replicas: ReadonlyArray<ScheduleReplica>,
     localMemberId: ProfileMemberId,
-  ) => Effect.Effect<void>;
+  ) => Effect.Effect<void, ProfileSyncError>;
   readonly removeScheduleReplica?: (
     ownerMemberId: ProfileMemberId,
     taskId: ScheduledTaskId,
-  ) => Effect.Effect<void>;
+  ) => Effect.Effect<void, ProfileSyncError>;
   readonly applyTheme?: (input: {
     readonly themeId: string;
     readonly theme: SyncedThemeFile;
     readonly background?: SyncedThemeBackground | null;
-  }) => Effect.Effect<void>;
-  readonly removeTheme?: (themeId: string) => Effect.Effect<void>;
-  readonly applyThemeCss?: (themeId: string, css: string | null) => Effect.Effect<void>;
-  readonly applyAtomicThemeDefault?: (input: AtomicThemeDefaultInput) => Effect.Effect<void>;
+  }) => Effect.Effect<void, ProfileSyncError>;
+  readonly removeTheme?: (themeId: string) => Effect.Effect<void, ProfileSyncError>;
+  readonly applyThemeCss?: (
+    themeId: string,
+    css: string | null,
+  ) => Effect.Effect<void, ProfileSyncError>;
+  readonly applyAtomicThemeDefault?: (
+    input: AtomicThemeDefaultInput,
+  ) => Effect.Effect<void, ProfileSyncError>;
   readonly applyKeybindingDeltas?: (input: {
     readonly platform: KeybindingSyncPlatform;
     readonly entries: ReadonlyArray<SyncedKeybindingDeltaPatch>;
-  }) => Effect.Effect<void>;
+  }) => Effect.Effect<void, ProfileSyncError>;
   readonly applyIssueTrackerAccount?: (input: {
     readonly key: string;
     readonly payload: unknown;
     readonly deleted: boolean;
-  }) => Effect.Effect<void>;
+  }) => Effect.Effect<void, ProfileSyncError>;
   readonly recordInstructionHistory?: (record: InstructionHistoryRecord) => Effect.Effect<void>;
   readonly recordSettingsRestoreLog?: (record: SettingsRestoreLogRecord) => Effect.Effect<void>;
   readonly recordSkillAutoAccept?: (input: {
@@ -1708,8 +1799,12 @@ export interface ProjectEntriesInput {
   readonly skillAutoAccepts?: ReadonlySet<string>;
   readonly clockOrEquivocationAlarmMemberIds?: ReadonlySet<string>;
   readonly localClockState?: "ok" | "ahead" | "behind_suspected";
+  readonly appliedHashes?: ReadonlyMap<string, AppliedProjectionHashState>;
+  readonly onAppliedHashChange?: AppliedProjectionHashCallback;
   readonly hooks: ProjectorStoreHooks;
 }
+
+export type ProjectLedgerInput = ProjectEntriesInput;
 
 export interface ProjectEntriesResult {
   readonly appliedCount: number;
@@ -1727,6 +1822,7 @@ function mergeProviderInstanceSharedAndExec(
   existing: ProviderInstanceConfig | undefined,
   shared: Record<string, unknown> | undefined,
   exec: Record<string, unknown> | undefined,
+  execDeleted = false,
 ): ProviderInstanceConfig | undefined {
   const driver =
     existing?.driver ??
@@ -1777,15 +1873,57 @@ function mergeProviderInstanceSharedAndExec(
         })()
       : undefined;
 
-  // Always preserve local machine `enabled`, `usageAccess`, `binaryPath`, `launchArgs`, `setupMode`, `commandPath`, `commandArgs`.
+  // Strip previously synced shared/exec config keys before overlaying so peer deletions propagate,
+  // while always preserving strictly local keys (`binaryPath`, `launchArgs`, non-tilde paths, loopback URLs, raw secrets).
+  const baseConfig: Record<string, unknown> = { ...existingConfig };
+  if (shared !== undefined) {
+    for (const field of SHARED_PROVIDER_CONFIG_KEYS) {
+      delete baseConfig[field];
+    }
+  }
+  if (exec !== undefined || execDeleted) {
+    for (const field of TILDE_PATH_PROVIDER_KEYS) {
+      if (isTildeRelativePath(baseConfig[field])) {
+        delete baseConfig[field];
+      }
+    }
+    for (const field of NON_LOOPBACK_URL_PROVIDER_KEYS) {
+      const val = baseConfig[field];
+      if (typeof val === "string" && val.trim().length > 0 && !isLoopbackHttpUrl(val)) {
+        delete baseConfig[field];
+      }
+    }
+    for (const field of SECRET_REF_PROVIDER_KEYS) {
+      if (isSecretReference(baseConfig[field])) {
+        delete baseConfig[field];
+      }
+    }
+    if (driver === "acpRegistry" && baseConfig.source !== "local") {
+      if (baseConfig.source === "registry") {
+        delete baseConfig.source;
+      }
+      delete baseConfig.agentId;
+      delete baseConfig.distribution;
+    }
+  }
+
   const mergedConfig: Record<string, unknown> = {
-    ...existingConfig,
+    ...baseConfig,
     ...sanitizedSharedConfig,
     ...sanitizedExec?.config,
   };
 
+  const baseRecord: Record<string, unknown> = existing !== undefined ? { ...existing } : {};
+  if (shared !== undefined) {
+    delete baseRecord.displayName;
+    delete baseRecord.accentColor;
+  }
+  if (exec !== undefined || execDeleted) {
+    delete baseRecord.environment;
+  }
+
   return {
-    ...existing,
+    ...(baseRecord as Partial<ProviderInstanceConfig>),
     driver,
     ...(typeof shared?.displayName === "string" ? { displayName: shared.displayName } : {}),
     ...(typeof shared?.accentColor === "string" ? { accentColor: shared.accentColor } : {}),
@@ -1817,6 +1955,19 @@ function parseScheduleKey(
   };
 }
 
+function hasValidScheduleOwnership(entry: SignedLedgerEntry, payload: unknown): boolean {
+  const parsed = parseScheduleKey(entry.key);
+  if (parsed === null || parsed.ownerMemberId !== entry.originMemberId) {
+    return false;
+  }
+  if (entry.deleted === 0) {
+    if (!isRecord(payload)) return false;
+    if (payload.ownerMemberId !== entry.originMemberId) return false;
+    if (typeof payload.taskId !== "string" || payload.taskId !== parsed.taskId) return false;
+  }
+  return true;
+}
+
 function parseKeybindingKey(
   key: string,
 ): { readonly platform: KeybindingSyncPlatform; readonly ruleKey: string } | null {
@@ -1827,9 +1978,43 @@ function parseKeybindingKey(
   return { platform: bucket, ruleKey: key.slice(sep + 1) };
 }
 
+interface PendingAppliedHash {
+  readonly ns: string;
+  readonly key: string;
+  readonly entryId: string;
+  readonly contentHash: string;
+}
+
+function effectiveAppliedContentHash(
+  entry: SignedLedgerEntry,
+  detail: EvaluateProjectionResult,
+): string {
+  if (entry.deleted > 0) {
+    return `deleted:${entry.deleted}:${entry.contentHash}`;
+  }
+  if (detail.execHash !== null) {
+    return `exec:${detail.execHash}:${entry.contentHash}`;
+  }
+  return entry.contentHash;
+}
+
+function isAlreadyApplied(
+  appliedHashes: ReadonlyMap<string, AppliedProjectionHashState> | undefined,
+  entry: SignedLedgerEntry,
+  effectiveContentHash: string,
+): boolean {
+  if (appliedHashes === undefined) return false;
+  const existing = appliedHashes.get(`${entry.ns}/${entry.key}`);
+  return (
+    existing !== undefined &&
+    existing.entryId === entry.entryId &&
+    existing.contentHash === effectiveContentHash
+  );
+}
+
 export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntriesToLocalStores")(
   function* (input: ProjectEntriesInput) {
-    const { hooks, roster, wallNowMs, localMemberId } = input;
+    const { hooks, roster, wallNowMs, localMemberId, appliedHashes, onAppliedHashChange } = input;
     const nowIso = DateTime.formatIso(DateTime.makeUnsafe(wallNowMs));
     const managedSettings = input.managedSettings ?? unmanagedSettings;
     const overrides = input.machineOverrideKeys ?? new Set<string>();
@@ -1863,6 +2048,32 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
 
     const heldByReason = new Map<ProfileSyncHeldReason, number>();
 
+    const clearAppliedHashIfPresent = Effect.fnUntraced(function* (ns: string, key: string) {
+      if (onAppliedHashChange !== undefined && appliedHashes?.has(`${ns}/${key}`)) {
+        yield* onAppliedHashChange.remove(ns, key);
+      }
+    });
+
+    const recordAppliedHash = Effect.fnUntraced(function* (record: PendingAppliedHash) {
+      if (onAppliedHashChange !== undefined) {
+        yield* onAppliedHashChange.set(record.ns, record.key, record.entryId, record.contentHash);
+      }
+    });
+
+    const holdMalformedEntry = Effect.fnUntraced(function* (
+      entry: SignedLedgerEntry,
+      detail: string,
+    ) {
+      heldEntries.push({ entry, reason: "unsupported_schema" });
+      heldByReason.set("unsupported_schema", (heldByReason.get("unsupported_schema") ?? 0) + 1);
+      yield* clearAppliedHashIfPresent(entry.ns, entry.key);
+      yield* Effect.logWarning("Holding malformed synced profile entry", {
+        ns: entry.ns,
+        key: entry.key,
+        detail,
+      });
+    });
+
     for (const entry of input.entries) {
       if (entry.ns === MEMBER_NAMESPACE || entry.ns === PROFILE_NAMESPACE) continue;
       const detail = evaluateProjectionDetailed({
@@ -1895,6 +2106,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
       if (detail.held !== null) {
         heldEntries.push({ entry, reason: detail.held });
         heldByReason.set(detail.held, (heldByReason.get(detail.held) ?? 0) + 1);
+        yield* clearAppliedHashIfPresent(entry.ns, entry.key);
         if (detail.held === "approval") {
           const existingApproval = input.approvals?.get(`${entry.ns}/${entry.key}`);
           pendingApprovals.push(
@@ -1906,13 +2118,19 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
       readyEntries.push({ entry, detail });
     }
 
-    for (const [reason, count] of heldByReason) {
-      yield* FeatureMetrics.count(FeatureMetrics.profileSyncHeld, { reason }, count);
-    }
-
     // Group server-settings mutations so settings.json writes happen cleanly with MCP secret preservation.
-    const currentSettings =
-      hooks.getServerSettings !== undefined ? yield* hooks.getServerSettings() : null;
+    let currentSettings: ServerSettings | null = null;
+    if (hooks.getServerSettings !== undefined) {
+      const settingsRes = yield* Effect.result(hooks.getServerSettings());
+      if (settingsRes._tag === "Success") {
+        currentSettings = settingsRes.success;
+      } else {
+        yield* Effect.logWarning(
+          "Failed to read local server settings during profile sync projection",
+          { error: settingsRes.failure },
+        );
+      }
+    }
     const settingsPatch: Record<string, unknown> = {};
     const workingSettings: Record<string, unknown> | null =
       currentSettings !== null
@@ -1922,23 +2140,37 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           }
         : null;
     let settingsMutated = false;
+    const pendingSettingsAppliedHashes: Array<PendingAppliedHash> = [];
 
     const providerSharedById = new Map<string, Record<string, unknown>>();
     const providerDeletedIds = new Set<string>();
     const providerExecById = new Map<string, Record<string, unknown>>();
+    const providerExecDeletedIds = new Set<string>();
+    const dirtyProviderIds = new Set<string>();
+    const pendingProviderHashes: Array<PendingAppliedHash> = [];
+
     const mcpTransportByName = new Map<string, McpServerTransport | null>();
     const mcpSwitchByName = new Map<string, boolean>();
+    const dirtyMcpNames = new Set<string>();
+    const pendingMcpHashes: Array<PendingAppliedHash> = [];
+
     const favoritesMap = new Map<string, NonNullable<ServerSettings["favorites"]>[number]>();
-    let sawModelFavorites = false;
+    const pendingFavoriteHashes: Array<PendingAppliedHash> = [];
+
     const modelPrefsPatch: Record<string, unknown> = {};
     const deletedModelPrefKeys = new Set<string>();
-    let sawModelPrefs = false;
+    const pendingModelPrefHashes: Array<PendingAppliedHash> = [];
 
     const memoryBatch: Array<SyncedMemoryBatchEntry> = [];
+    const pendingMemoryHashes: Array<PendingAppliedHash> = [];
     const scheduleReplicas: Array<ScheduleReplica> = [];
+    const pendingScheduleHashes: Array<PendingAppliedHash> = [];
     const keybindingDeltasByPlatform = new Map<
       KeybindingSyncPlatform,
-      Array<SyncedKeybindingDeltaPatch>
+      {
+        readonly entries: Array<SyncedKeybindingDeltaPatch>;
+        readonly hashes: Array<PendingAppliedHash>;
+      }
     >();
 
     const appliedByClass = new Map<FeatureMetrics.ProfileSyncEntryClass, number>();
@@ -1950,16 +2182,42 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
 
     for (const { entry, detail } of readyEntries) {
       const compositeKey = `${entry.ns}/${entry.key}`;
-      const payload = entry.deleted === 0 ? decodeEntryJsonPayload(entry.value) : null;
+      const effHash = effectiveAppliedContentHash(entry, detail);
+      const alreadyApplied = isAlreadyApplied(appliedHashes, entry, effHash);
+      const hashRecord: PendingAppliedHash = {
+        ns: entry.ns,
+        key: entry.key,
+        entryId: entry.entryId,
+        contentHash: effHash,
+      };
+      const decodedPayload =
+        entry.deleted === 0
+          ? tryDecodeEntryJsonPayload(entry.value)
+          : { ok: true as const, value: null };
+      if (!decodedPayload.ok) {
+        yield* holdMalformedEntry(entry, "Invalid JSON payload.");
+        continue;
+      }
+      const payload = decodedPayload.value;
 
       if (entry.ns === "settings") {
         if (overrides.has(compositeKey)) {
           skippedOverrideCount += 1;
+          yield* clearAppliedHashIfPresent(entry.ns, entry.key);
           continue;
         }
+        if (alreadyApplied) continue;
         if (entry.key.startsWith("sourceControlHost.")) {
           const kind = entry.key.slice("sourceControlHost.".length);
-          if (workingSettings !== null && entry.deleted === 0 && isRecord(payload)) {
+          if (entry.deleted > 0) {
+            yield* recordAppliedHash(hashRecord);
+            continue;
+          }
+          if (!isRecord(payload)) {
+            yield* holdMalformedEntry(entry, "Expected object for sourceControlHost settings.");
+            continue;
+          }
+          if (workingSettings !== null) {
             const cleanShared = sanitizeSourceControlSharedHostPayload(payload);
             if (Object.keys(cleanShared).length > 0) {
               const hosts = workingSettings.sourceControlHosts as Record<string, unknown>;
@@ -1967,45 +2225,85 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
               hosts[kind] = { ...existingHost, ...cleanShared };
               settingsPatch.sourceControlHosts = hosts;
               settingsMutated = true;
-              markApplied(entry.ns);
+              pendingSettingsAppliedHashes.push(hashRecord);
+            } else {
+              yield* recordAppliedHash(hashRecord);
             }
           }
           continue;
         }
-        if (entry.deleted === 0 && Object.hasOwn(SERVER_SETTINGS_SYNC, entry.key)) {
+        if (entry.deleted > 0) {
+          yield* recordAppliedHash(hashRecord);
+          continue;
+        }
+        if (Object.hasOwn(SERVER_SETTINGS_SYNC, entry.key)) {
           if (SERVER_SETTINGS_SYNC[entry.key as keyof ServerSettings] === "shared") {
-            settingsPatch[entry.key] = payload;
+            const decodedField = decodeSingleServerSetting(
+              entry.key as keyof ServerSettings,
+              payload,
+            );
+            if (Option.isNone(decodedField)) {
+              yield* holdMalformedEntry(
+                entry,
+                `Settings value failed schema validation for "${entry.key}".`,
+              );
+              continue;
+            }
+            const validated = decodedField.value;
+            settingsPatch[entry.key] = validated;
             if (workingSettings !== null) {
-              workingSettings[entry.key] = payload;
-              if (entry.key === "idleCompaction" && typeof payload === "string") {
+              workingSettings[entry.key] = validated;
+              if (entry.key === "idleCompaction" && typeof validated === "string") {
                 Object.assign(
                   workingSettings,
                   withIdleCompaction(
                     workingSettings as unknown as ServerSettings,
-                    payload as NonNullable<ServerSettings["idleCompaction"]>,
+                    validated as NonNullable<ServerSettings["idleCompaction"]>,
                   ),
                 );
               }
             }
             settingsMutated = true;
-            markApplied(entry.ns);
+            pendingSettingsAppliedHashes.push(hashRecord);
           }
         }
         continue;
       }
 
       if (entry.ns === "settings-exec") {
+        if (alreadyApplied) continue;
         if (entry.key === "defaultProjectScripts") {
-          const scripts = entry.deleted === 0 && Array.isArray(payload) ? payload : [];
+          let scripts: ServerSettings["defaultProjectScripts"];
+          if (entry.deleted > 0) {
+            scripts = [];
+          } else {
+            const decodedScripts = decodeProjectScriptsOption(payload);
+            if (Option.isNone(decodedScripts)) {
+              yield* holdMalformedEntry(entry, "Invalid defaultProjectScripts payload.");
+              continue;
+            }
+            scripts = decodedScripts.value;
+          }
           settingsPatch.defaultProjectScripts = scripts;
           if (workingSettings !== null) {
-            workingSettings.defaultProjectScripts =
-              scripts as ServerSettings["defaultProjectScripts"];
+            workingSettings.defaultProjectScripts = scripts;
           }
           settingsMutated = true;
-          markApplied(entry.ns);
+          pendingSettingsAppliedHashes.push(hashRecord);
         } else if (entry.key === "otlpUrls" && workingSettings !== null) {
-          const urls = isRecord(payload) ? payload : {};
+          if (entry.deleted === 0 && !isRecord(payload)) {
+            yield* holdMalformedEntry(entry, "Invalid otlpUrls payload.");
+            continue;
+          }
+          const urls = entry.deleted === 0 && isRecord(payload) ? payload : {};
+          if (
+            (urls.otlpTracesUrl !== undefined && typeof urls.otlpTracesUrl !== "string") ||
+            (urls.otlpMetricsUrl !== undefined && typeof urls.otlpMetricsUrl !== "string") ||
+            (urls.otlpLogsUrl !== undefined && typeof urls.otlpLogsUrl !== "string")
+          ) {
+            yield* holdMalformedEntry(entry, "OTLP endpoint URLs must be strings.");
+            continue;
+          }
           const currentObs = workingSettings.observability as ServerSettings["observability"];
           const observability = {
             ...currentObs,
@@ -2023,25 +2321,38 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           settingsPatch.observability = observability;
           workingSettings.observability = observability;
           settingsMutated = true;
-          markApplied(entry.ns);
-        } else if (
-          entry.key === "cloudSpeechCredentials" &&
-          workingSettings !== null &&
-          isRecord(payload)
-        ) {
+          pendingSettingsAppliedHashes.push(hashRecord);
+        } else if (entry.key === "cloudSpeechCredentials" && workingSettings !== null) {
+          if (entry.deleted > 0) {
+            yield* recordAppliedHash(hashRecord);
+            continue;
+          }
+          if (!isRecord(payload)) {
+            yield* holdMalformedEntry(entry, "Invalid cloudSpeechCredentials payload.");
+            continue;
+          }
           const nextCreds = {
             ...(workingSettings.cloudSpeechCredentials as ServerSettings["cloudSpeechCredentials"]),
           };
+          let invalidCred = false;
           for (const provider of ["openai", "xai", "openrouter", "elevenlabs"] as const) {
             const candidate = payload[provider];
+            if (candidate === undefined) continue;
             if (isSecretReference(candidate)) {
               nextCreds[provider] = candidate;
+            } else if (candidate !== "") {
+              invalidCred = true;
+              break;
             }
+          }
+          if (invalidCred) {
+            yield* holdMalformedEntry(entry, "Invalid cloudSpeechCredentials secret reference.");
+            continue;
           }
           settingsPatch.cloudSpeechCredentials = nextCreds;
           workingSettings.cloudSpeechCredentials = nextCreds;
           settingsMutated = true;
-          markApplied(entry.ns);
+          pendingSettingsAppliedHashes.push(hashRecord);
         }
         continue;
       }
@@ -2049,22 +2360,68 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
       if (entry.ns === "provider") {
         if (overrides.has(compositeKey)) {
           skippedOverrideCount += 1;
+          yield* clearAppliedHashIfPresent(entry.ns, entry.key);
+          continue;
+        }
+        if (!isValidProviderInstanceId(entry.key)) {
+          yield* holdMalformedEntry(entry, "Invalid provider instance ID.");
           continue;
         }
         if (entry.deleted > 0) {
           providerDeletedIds.add(entry.key);
-          markApplied(entry.ns);
-        } else if (isRecord(payload)) {
+          if (!alreadyApplied) {
+            dirtyProviderIds.add(entry.key);
+            pendingProviderHashes.push(hashRecord);
+          }
+        } else {
+          if (
+            !isRecord(payload) ||
+            typeof payload.driver !== "string" ||
+            !isValidProviderDriverKind(payload.driver) ||
+            (payload.displayName !== undefined && typeof payload.displayName !== "string") ||
+            (payload.accentColor !== undefined && typeof payload.accentColor !== "string") ||
+            (payload.config !== undefined && !isRecord(payload.config))
+          ) {
+            yield* holdMalformedEntry(entry, "Invalid provider payload.");
+            continue;
+          }
           providerSharedById.set(entry.key, payload);
-          markApplied(entry.ns);
+          if (!alreadyApplied) {
+            dirtyProviderIds.add(entry.key);
+            pendingProviderHashes.push(hashRecord);
+          }
         }
         continue;
       }
 
       if (entry.ns === "provider-exec") {
-        if (entry.deleted === 0 && isRecord(payload)) {
+        if (!isValidProviderInstanceId(entry.key)) {
+          yield* holdMalformedEntry(entry, "Invalid provider-exec instance ID.");
+          continue;
+        }
+        if (entry.deleted > 0) {
+          providerExecDeletedIds.add(entry.key);
+          if (!alreadyApplied) {
+            dirtyProviderIds.add(entry.key);
+            pendingProviderHashes.push(hashRecord);
+          }
+        } else {
+          if (
+            !isRecord(payload) ||
+            (payload.driver !== undefined &&
+              (typeof payload.driver !== "string" || !isValidProviderDriverKind(payload.driver))) ||
+            (payload.config !== undefined && !isRecord(payload.config)) ||
+            (payload.environment !== undefined &&
+              Option.isNone(decodeSyncedProviderEnvOption(payload.environment)))
+          ) {
+            yield* holdMalformedEntry(entry, "Invalid provider-exec payload.");
+            continue;
+          }
           providerExecById.set(entry.key, payload);
-          markApplied(entry.ns);
+          if (!alreadyApplied) {
+            dirtyProviderIds.add(entry.key);
+            pendingProviderHashes.push(hashRecord);
+          }
         }
         continue;
       }
@@ -2072,83 +2429,137 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
       if (entry.ns === "model-favorite") {
         if (overrides.has("settings/favorites")) {
           skippedOverrideCount += 1;
+          yield* clearAppliedHashIfPresent(entry.ns, entry.key);
           continue;
         }
-        sawModelFavorites = true;
-        if (
-          entry.deleted === 0 &&
-          isRecord(payload) &&
-          typeof payload.provider === "string" &&
-          typeof payload.model === "string"
-        ) {
-          favoritesMap.set(entry.key, {
-            provider: payload.provider as ProviderInstanceId,
-            model: payload.model,
-          });
+        if (entry.deleted === 0) {
+          const decodedFav = decodeModelFavoriteOption(payload);
+          if (Option.isNone(decodedFav)) {
+            yield* holdMalformedEntry(entry, "Invalid model-favorite payload.");
+            continue;
+          }
+          favoritesMap.set(entry.key, decodedFav.value);
         } else {
           favoritesMap.delete(entry.key);
         }
-        markApplied(entry.ns);
+        if (!alreadyApplied) {
+          pendingFavoriteHashes.push(hashRecord);
+        }
         continue;
       }
 
       if (entry.ns === "model-pref") {
         if (overrides.has("settings/providerModelPreferences")) {
           skippedOverrideCount += 1;
+          yield* clearAppliedHashIfPresent(entry.ns, entry.key);
           continue;
         }
-        sawModelPrefs = true;
+        if (alreadyApplied) continue;
+        if (!isValidProviderInstanceId(entry.key)) {
+          yield* holdMalformedEntry(entry, "Invalid model-pref provider instance ID.");
+          continue;
+        }
         if (entry.deleted > 0) {
           deletedModelPrefKeys.add(entry.key);
-        } else if (isRecord(payload)) {
-          modelPrefsPatch[entry.key] = payload;
+          pendingModelPrefHashes.push(hashRecord);
+        } else {
+          const decodedPref = decodeModelPrefEntryOption(payload);
+          if (Option.isNone(decodedPref)) {
+            yield* holdMalformedEntry(entry, "Invalid model-pref payload.");
+            continue;
+          }
+          modelPrefsPatch[entry.key] = decodedPref.value;
+          pendingModelPrefHashes.push(hashRecord);
         }
-        markApplied(entry.ns);
         continue;
       }
 
       if (entry.ns === "mcp") {
+        if (!isValidMcpServerName(entry.key)) {
+          yield* holdMalformedEntry(entry, "Invalid MCP server name.");
+          continue;
+        }
         if (entry.deleted > 0) {
           mcpTransportByName.set(entry.key, null);
-        } else if (isRecord(payload) && isRecord(payload.transport)) {
-          mcpTransportByName.set(entry.key, payload.transport as unknown as McpServerTransport);
+        } else {
+          const decodedTransport = isRecord(payload)
+            ? decodeMcpServerTransportOption(payload.transport)
+            : Option.none();
+          if (Option.isNone(decodedTransport)) {
+            yield* holdMalformedEntry(entry, "Invalid MCP transport payload.");
+            continue;
+          }
+          mcpTransportByName.set(entry.key, decodedTransport.value);
         }
-        markApplied(entry.ns);
+        if (!alreadyApplied) {
+          dirtyMcpNames.add(entry.key);
+          pendingMcpHashes.push(hashRecord);
+        }
         continue;
       }
 
       if (entry.ns === "mcp-switch") {
         if (overrides.has(compositeKey)) {
           skippedOverrideCount += 1;
+          yield* clearAppliedHashIfPresent(entry.ns, entry.key);
           continue;
         }
-        if (entry.deleted === 0 && isRecord(payload) && typeof payload.enabled === "boolean") {
-          mcpSwitchByName.set(entry.key, payload.enabled);
-          markApplied(entry.ns);
+        if (!isValidMcpServerName(entry.key)) {
+          yield* holdMalformedEntry(entry, "Invalid MCP switch server name.");
+          continue;
+        }
+        if (entry.deleted > 0) {
+          if (!alreadyApplied) {
+            yield* recordAppliedHash(hashRecord);
+          }
+          continue;
+        }
+        if (!isRecord(payload) || typeof payload.enabled !== "boolean") {
+          yield* holdMalformedEntry(entry, "Invalid MCP switch payload.");
+          continue;
+        }
+        mcpSwitchByName.set(entry.key, payload.enabled);
+        if (!alreadyApplied) {
+          dirtyMcpNames.add(entry.key);
+          pendingMcpHashes.push(hashRecord);
         }
         continue;
       }
 
       if (entry.ns === "text-generator" && workingSettings !== null) {
+        if (alreadyApplied) continue;
+        if (!isValidProviderInstanceId(entry.key)) {
+          yield* holdMalformedEntry(entry, "Invalid text-generator ID.");
+          continue;
+        }
         const currentMap = workingSettings.textGenerators as ServerSettings["textGenerators"];
         const nextMap: Record<string, ServerSettings["textGenerators"][ProviderInstanceId]> = {
           ...currentMap,
         };
         if (entry.deleted > 0) {
           delete nextMap[entry.key];
-        } else if (isRecord(payload)) {
-          nextMap[entry.key] =
-            payload as unknown as ServerSettings["textGenerators"][ProviderInstanceId];
+        } else {
+          const decodedGen = decodeTextGeneratorOption(payload);
+          if (Option.isNone(decodedGen)) {
+            yield* holdMalformedEntry(entry, "Invalid text-generator payload.");
+            continue;
+          }
+          nextMap[entry.key] = decodedGen.value;
         }
         const typedMap = nextMap as ServerSettings["textGenerators"];
         settingsPatch.textGenerators = typedMap;
         workingSettings.textGenerators = typedMap;
         settingsMutated = true;
-        markApplied(entry.ns);
+        pendingSettingsAppliedHashes.push(hashRecord);
         continue;
       }
 
       if (entry.ns === "usage-source" && workingSettings !== null) {
+        if (alreadyApplied) continue;
+        if (!isValidUsageLimitSourceId(entry.key)) {
+          yield* holdMalformedEntry(entry, "Invalid usage-source ID.");
+          continue;
+        }
         const currentMap = workingSettings.usageLimitSources as ServerSettings["usageLimitSources"];
         const nextMap: Record<
           string,
@@ -2156,20 +2567,28 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
         > = { ...currentMap };
         if (entry.deleted > 0) {
           delete nextMap[entry.key];
-        } else if (isRecord(payload)) {
-          nextMap[entry.key] =
-            payload as unknown as ServerSettings["usageLimitSources"][keyof ServerSettings["usageLimitSources"]];
+        } else {
+          const decodedSource = decodeUsageLimitSourceOption(payload);
+          if (Option.isNone(decodedSource)) {
+            yield* holdMalformedEntry(entry, "Invalid usage-source payload.");
+            continue;
+          }
+          nextMap[entry.key] = decodedSource.value;
         }
         const typedMap = nextMap as ServerSettings["usageLimitSources"];
         settingsPatch.usageLimitSources = typedMap;
         workingSettings.usageLimitSources = typedMap;
         settingsMutated = true;
-        markApplied(entry.ns);
+        pendingSettingsAppliedHashes.push(hashRecord);
         continue;
       }
 
       if (entry.ns === "secret-provider" && workingSettings !== null) {
-        if (!isValidSecretProviderId(entry.key)) continue;
+        if (alreadyApplied) continue;
+        if (!isValidSecretProviderId(entry.key)) {
+          yield* holdMalformedEntry(entry, "Invalid secret-provider ID.");
+          continue;
+        }
         const currentMap = workingSettings.secretProviders as ServerSettings["secretProviders"];
         const nextMap: Record<
           string,
@@ -2179,123 +2598,188 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           delete nextMap[entry.key];
         } else {
           const sanitized = sanitizeSecretProviderForSync(payload);
-          if (sanitized === null) continue;
-          nextMap[entry.key] = sanitized;
+          const decodedProvider =
+            sanitized !== null ? decodeSecretProviderOption(sanitized) : Option.none();
+          if (Option.isNone(decodedProvider)) {
+            yield* holdMalformedEntry(entry, "Invalid or unsafe secret-provider payload.");
+            continue;
+          }
+          nextMap[entry.key] = decodedProvider.value;
         }
         const typedMap = nextMap as ServerSettings["secretProviders"];
         settingsPatch.secretProviders = typedMap;
         workingSettings.secretProviders = typedMap;
         settingsMutated = true;
-        markApplied(entry.ns);
+        pendingSettingsAppliedHashes.push(hashRecord);
         continue;
       }
 
       if (entry.ns === "source-control-exec" && workingSettings !== null) {
+        if (alreadyApplied) continue;
+        if (entry.deleted > 0) {
+          yield* recordAppliedHash(hashRecord);
+          continue;
+        }
+        if (!isRecord(payload)) {
+          yield* holdMalformedEntry(entry, "Invalid source-control-exec payload.");
+          continue;
+        }
         const hosts = workingSettings.sourceControlHosts as Record<string, unknown>;
         const rawExisting = hosts[entry.key];
         const existingHost = isRecord(rawExisting) ? rawExisting : {};
-        if (entry.deleted === 0 && isRecord(payload)) {
-          const splitExec = splitSourceControlHostForSync(entry.key, payload).exec;
-          if (splitExec !== null) {
-            const { kind: _omitKind, ...rest } = splitExec;
-            hosts[entry.key] = { ...existingHost, ...rest };
-            settingsPatch.sourceControlHosts = hosts;
-            settingsMutated = true;
-            markApplied(entry.ns);
-          }
+        const splitExec = splitSourceControlHostForSync(entry.key, payload).exec;
+        if (splitExec !== null) {
+          const { kind: _omitKind, ...rest } = splitExec;
+          hosts[entry.key] = { ...existingHost, ...rest };
+          settingsPatch.sourceControlHosts = hosts;
+          settingsMutated = true;
+          pendingSettingsAppliedHashes.push(hashRecord);
+        } else {
+          yield* recordAppliedHash(hashRecord);
         }
         continue;
       }
 
       if (entry.ns === "device-host" && workingSettings !== null) {
+        if (alreadyApplied) continue;
         if (entry.key.startsWith("ssh/")) {
           const id = entry.key.slice("ssh/".length);
           const currentList = workingSettings.deviceHosts as ServerSettings["deviceHosts"];
           const filtered = currentList.filter((h) => h.id !== id);
-          const nextList =
-            entry.deleted > 0 || !isRecord(payload)
-              ? filtered
-              : [...filtered, payload as unknown as ServerSettings["deviceHosts"][number]];
-          settingsPatch.deviceHosts = nextList;
-          workingSettings.deviceHosts = nextList;
+          if (entry.deleted > 0) {
+            settingsPatch.deviceHosts = filtered;
+            workingSettings.deviceHosts = filtered;
+          } else {
+            const decodedHost = decodeSshDeviceHostOption(payload);
+            if (Option.isNone(decodedHost) || decodedHost.value.id !== id) {
+              yield* holdMalformedEntry(entry, "Invalid SSH device-host payload.");
+              continue;
+            }
+            const nextList = [...filtered, decodedHost.value];
+            settingsPatch.deviceHosts = nextList;
+            workingSettings.deviceHosts = nextList;
+          }
           settingsMutated = true;
-          markApplied(entry.ns);
+          pendingSettingsAppliedHashes.push(hashRecord);
         } else if (entry.key.startsWith("eas/")) {
           const id = entry.key.slice("eas/".length);
           const currentList = workingSettings.easDeviceHosts as ServerSettings["easDeviceHosts"];
           const filtered = currentList.filter((h) => h.id !== id);
-          const nextList =
-            entry.deleted > 0 || !isRecord(payload)
-              ? filtered
-              : [...filtered, payload as unknown as ServerSettings["easDeviceHosts"][number]];
-          settingsPatch.easDeviceHosts = nextList;
-          workingSettings.easDeviceHosts = nextList;
+          if (entry.deleted > 0) {
+            settingsPatch.easDeviceHosts = filtered;
+            workingSettings.easDeviceHosts = filtered;
+          } else {
+            const decodedHost = decodeEasDeviceHostOption(payload);
+            if (Option.isNone(decodedHost) || decodedHost.value.id !== id) {
+              yield* holdMalformedEntry(entry, "Invalid EAS device-host payload.");
+              continue;
+            }
+            const nextList = [...filtered, decodedHost.value];
+            settingsPatch.easDeviceHosts = nextList;
+            workingSettings.easDeviceHosts = nextList;
+          }
           settingsMutated = true;
-          markApplied(entry.ns);
+          pendingSettingsAppliedHashes.push(hashRecord);
         } else if (entry.key.startsWith("farm/")) {
           const id = entry.key.slice("farm/".length);
           const currentList = workingSettings.farmDeviceHosts as ServerSettings["farmDeviceHosts"];
           const filtered = currentList.filter((h) => h.id !== id);
-          const nextList =
-            entry.deleted > 0 || !isRecord(payload)
-              ? filtered
-              : [...filtered, payload as unknown as ServerSettings["farmDeviceHosts"][number]];
-          settingsPatch.farmDeviceHosts = nextList;
-          workingSettings.farmDeviceHosts = nextList;
+          if (entry.deleted > 0) {
+            settingsPatch.farmDeviceHosts = filtered;
+            workingSettings.farmDeviceHosts = filtered;
+          } else {
+            const decodedHost = decodeFarmDeviceHostOption(payload);
+            if (Option.isNone(decodedHost) || decodedHost.value.id !== id) {
+              yield* holdMalformedEntry(entry, "Invalid farm device-host payload.");
+              continue;
+            }
+            const nextList = [...filtered, decodedHost.value];
+            settingsPatch.farmDeviceHosts = nextList;
+            workingSettings.farmDeviceHosts = nextList;
+          }
           settingsMutated = true;
-          markApplied(entry.ns);
+          pendingSettingsAppliedHashes.push(hashRecord);
+        } else {
+          yield* holdMalformedEntry(entry, "Unknown device-host key prefix.");
         }
         continue;
       }
 
       if (entry.ns === "repo-settings") {
-        if (hooks.applyRepoSettings !== undefined && entry.deleted === 0 && isRecord(payload)) {
+        if (alreadyApplied) continue;
+        if (entry.deleted > 0) {
+          yield* recordAppliedHash(hashRecord);
+          continue;
+        }
+        if (hooks.applyRepoSettings !== undefined && isRecord(payload)) {
           const rawOverrides = isRecord(payload.overrides) ? payload.overrides : {};
           const sanitizedOverrides = sanitizeSharedRepoOverridesForSync(
             rawOverrides,
             currentSettings,
           );
           const lockedOverrides = managedSettings.applyRepoLocks(sanitizedOverrides);
-          yield* hooks.applyRepoSettings(entry.key, {
-            overrides: lockedOverrides,
-            ...(payload.projectIcon !== undefined ? { projectIcon: payload.projectIcon } : {}),
-            ...(Array.isArray(payload.trackedFolders)
-              ? {
-                  trackedFolders: payload.trackedFolders as ReadonlyArray<{
-                    readonly path: string;
-                    readonly name: string;
-                  }>,
-                }
-              : {}),
-            ...(payload.issueTrackerBinding !== undefined
-              ? {
-                  issueTrackerBinding:
-                    payload.issueTrackerBinding as PortableIssueTrackerRepoBinding | null,
-                }
-              : {}),
-          });
-          markApplied(entry.ns);
+          const applyRes = yield* Effect.result(
+            hooks.applyRepoSettings(entry.key, {
+              overrides: lockedOverrides,
+              ...(payload.projectIcon !== undefined ? { projectIcon: payload.projectIcon } : {}),
+              ...(Array.isArray(payload.trackedFolders)
+                ? {
+                    trackedFolders: payload.trackedFolders as ReadonlyArray<{
+                      readonly path: string;
+                      readonly name: string;
+                    }>,
+                  }
+                : {}),
+              ...(payload.issueTrackerBinding !== undefined
+                ? {
+                    issueTrackerBinding:
+                      payload.issueTrackerBinding as PortableIssueTrackerRepoBinding | null,
+                  }
+                : {}),
+            }),
+          );
+          if (applyRes._tag === "Success") {
+            markApplied(entry.ns);
+            yield* recordAppliedHash(hashRecord);
+          } else {
+            yield* Effect.logWarning("Failed to apply projected repo-settings; will retry", {
+              key: entry.key,
+              error: applyRes.failure,
+            });
+          }
         }
         continue;
       }
 
       if (entry.ns === "repo-exec") {
+        if (alreadyApplied) continue;
         if (hooks.applyRepoExec !== undefined) {
           const sep = entry.key.indexOf("/");
           if (sep > 0 && sep < entry.key.length - 1) {
-            yield* hooks.applyRepoExec({
-              repoScopeKey: entry.key.slice(0, sep),
-              itemKey: entry.key.slice(sep + 1),
-              payload,
-              deleted: entry.deleted > 0,
-            });
-            markApplied(entry.ns);
+            const applyRes = yield* Effect.result(
+              hooks.applyRepoExec({
+                repoScopeKey: entry.key.slice(0, sep),
+                itemKey: entry.key.slice(sep + 1),
+                payload,
+                deleted: entry.deleted > 0,
+              }),
+            );
+            if (applyRes._tag === "Success") {
+              markApplied(entry.ns);
+              yield* recordAppliedHash(hashRecord);
+            } else {
+              yield* Effect.logWarning("Failed to apply projected repo-exec; will retry", {
+                key: entry.key,
+                error: applyRes.failure,
+              });
+            }
           }
         }
         continue;
       }
 
       if (entry.ns === "instructions") {
+        if (alreadyApplied) continue;
         if (hooks.applyInstruction !== undefined) {
           const text =
             entry.deleted > 0
@@ -2310,33 +2794,45 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             ? entry.key.slice("repo/".length)
             : undefined;
           if (isShared || repoScopeKey !== undefined) {
-            const res = yield* hooks.applyInstruction({
-              scope: isShared ? "shared" : "repo",
-              ...(repoScopeKey !== undefined ? { repoScopeKey } : {}),
-              text,
-              originMemberId: entry.originMemberId,
-              savedAt: nowIso,
-            });
-            if (
-              res.changed &&
-              res.previousText.length > 0 &&
-              hooks.recordInstructionHistory !== undefined
-            ) {
-              yield* hooks.recordInstructionHistory({
-                id: `${entry.key}:${entry.entryId}`,
-                scopeKey: entry.key,
-                savedAt: nowIso,
+            const applyRes = yield* Effect.result(
+              hooks.applyInstruction({
+                scope: isShared ? "shared" : "repo",
+                ...(repoScopeKey !== undefined ? { repoScopeKey } : {}),
+                text,
                 originMemberId: entry.originMemberId,
-                text: res.previousText,
+                savedAt: nowIso,
+              }),
+            );
+            if (applyRes._tag === "Success") {
+              const res = applyRes.success;
+              if (
+                res.changed &&
+                res.previousText.length > 0 &&
+                hooks.recordInstructionHistory !== undefined
+              ) {
+                yield* hooks.recordInstructionHistory({
+                  id: `${entry.key}:${entry.entryId}`,
+                  scopeKey: entry.key,
+                  savedAt: nowIso,
+                  originMemberId: entry.originMemberId,
+                  text: res.previousText,
+                });
+              }
+              markApplied(entry.ns);
+              yield* recordAppliedHash(hashRecord);
+            } else {
+              yield* Effect.logWarning("Failed to apply projected instructions; will retry", {
+                key: entry.key,
+                error: applyRes.failure,
               });
             }
-            markApplied(entry.ns);
           }
         }
         continue;
       }
 
       if (entry.ns === "memory") {
+        if (alreadyApplied) continue;
         const parsedKey = parseMemoryKey(entry.key);
         if (parsedKey !== null) {
           if (entry.deleted === 1 || entry.deleted === 2) {
@@ -2345,6 +2841,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
               name: parsedKey.name,
               deleted: entry.deleted,
             });
+            pendingMemoryHashes.push(hashRecord);
           } else if (isRecord(payload) && isRecord(payload.note)) {
             const note = payload.note as unknown as SyncedMemoryNote;
             const originEnvId = roster.identities.get(entry.originMemberId)?.environmentId;
@@ -2359,55 +2856,83 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
                 ...(originEnvId !== undefined ? { originEnvironmentId: originEnvId } : {}),
               },
             });
+            pendingMemoryHashes.push(hashRecord);
           }
-          markApplied(entry.ns);
         }
         continue;
       }
 
       if (entry.ns === "skill") {
+        if (alreadyApplied) continue;
         if (entry.deleted > 0) {
           if (hooks.removeSkill !== undefined) {
-            yield* hooks.removeSkill(entry.key);
-            markApplied(entry.ns);
+            const removeRes = yield* Effect.result(hooks.removeSkill(entry.key));
+            if (removeRes._tag === "Success") {
+              markApplied(entry.ns);
+              yield* recordAppliedHash(hashRecord);
+            } else {
+              yield* Effect.logWarning("Failed to remove projected skill; will retry", {
+                slug: entry.key,
+                error: removeRes.failure,
+              });
+            }
           }
         } else if (isRecord(payload) && Array.isArray(payload.manifest)) {
           if (hooks.applySkill !== undefined) {
-            yield* hooks.applySkill({
-              slug: entry.key,
-              payload: payload as unknown as SyncedSkillPayload,
-              readBlob: input.readBlob,
-            });
-            if (detail.autoAcceptedSkillUpdate && detail.execHash !== null) {
-              autoAcceptedSkills.push(entry.key);
-              yield* FeatureMetrics.count(FeatureMetrics.profileSyncApprovals, {
-                decision: "auto_accepted",
-                namespace: "skill",
-              });
-              if (hooks.recordSkillAutoAccept !== undefined) {
-                const prevApproval = input.approvals?.get(`skill/${entry.key}`);
-                yield* hooks.recordSkillAutoAccept({
-                  slug: entry.key,
-                  execHash: detail.execHash,
-                  snapshot: entry.value ?? new Uint8Array(),
-                  previousSnapshot: prevApproval?.snapshot ?? null,
-                  originMemberId: entry.originMemberId,
-                  approvedAt: nowIso,
+            const applyRes = yield* Effect.result(
+              hooks.applySkill({
+                slug: entry.key,
+                payload: payload as unknown as SyncedSkillPayload,
+                readBlob: input.readBlob,
+              }),
+            );
+            if (applyRes._tag === "Success") {
+              if (detail.autoAcceptedSkillUpdate && detail.execHash !== null) {
+                autoAcceptedSkills.push(entry.key);
+                yield* FeatureMetrics.count(FeatureMetrics.profileSyncApprovals, {
+                  decision: "auto_accepted",
+                  namespace: "skill",
                 });
+                if (hooks.recordSkillAutoAccept !== undefined) {
+                  const prevApproval = input.approvals?.get(`skill/${entry.key}`);
+                  yield* hooks.recordSkillAutoAccept({
+                    slug: entry.key,
+                    execHash: detail.execHash,
+                    snapshot: entry.value ?? new Uint8Array(),
+                    previousSnapshot: prevApproval?.snapshot ?? null,
+                    originMemberId: entry.originMemberId,
+                    approvedAt: nowIso,
+                  });
+                }
               }
+              markApplied(entry.ns);
+              yield* recordAppliedHash(hashRecord);
+            } else {
+              yield* Effect.logWarning("Failed to apply projected skill; will retry", {
+                slug: entry.key,
+                error: applyRes.failure,
+              });
             }
-            markApplied(entry.ns);
           }
         }
         continue;
       }
 
       if (entry.ns === "plugin") {
+        if (alreadyApplied) continue;
         if (!isValidPluginId(entry.key)) continue;
         if (entry.deleted > 0) {
           if (hooks.removePlugin !== undefined) {
-            yield* hooks.removePlugin(entry.key);
-            markApplied(entry.ns);
+            const removeRes = yield* Effect.result(hooks.removePlugin(entry.key));
+            if (removeRes._tag === "Success") {
+              markApplied(entry.ns);
+              yield* recordAppliedHash(hashRecord);
+            } else {
+              yield* Effect.logWarning("Failed to remove projected plugin; will retry", {
+                id: entry.key,
+                error: removeRes.failure,
+              });
+            }
           }
         } else if (isRecord(payload) && hooks.applyPlugin !== undefined) {
           if (payload.id !== undefined && payload.id !== entry.key) continue;
@@ -2415,31 +2940,50 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           const originLabel =
             roster.selfRecords.get(entry.originMemberId)?.label ?? entry.originMemberId;
           const shadow = input.shadowedNatives?.get(`plugin/${entry.key}`);
-          yield* hooks.applyPlugin({
-            id: entry.key,
-            payload: payload as unknown as SyncedPluginPayload,
-            originMemberId: entry.originMemberId,
-            originLabel,
-            ...(originIdentity?.environmentId !== undefined
-              ? { originEnvironmentId: originIdentity.environmentId }
-              : {}),
-            readBlob: input.readBlob,
-            ...(shadow?.resolution !== undefined
-              ? { resolveShadowedNative: shadow.resolution }
-              : {}),
-            maxBundleBytes: maxCapBytesForEntry("plugin", input.managedPolicySummary),
-          });
-          markApplied(entry.ns);
+          const applyRes = yield* Effect.result(
+            hooks.applyPlugin({
+              id: entry.key,
+              payload: payload as unknown as SyncedPluginPayload,
+              originMemberId: entry.originMemberId,
+              originLabel,
+              ...(originIdentity?.environmentId !== undefined
+                ? { originEnvironmentId: originIdentity.environmentId }
+                : {}),
+              readBlob: input.readBlob,
+              ...(shadow?.resolution !== undefined
+                ? { resolveShadowedNative: shadow.resolution }
+                : {}),
+              maxBundleBytes: maxCapBytesForEntry("plugin", input.managedPolicySummary),
+            }),
+          );
+          if (applyRes._tag === "Success") {
+            markApplied(entry.ns);
+            yield* recordAppliedHash(hashRecord);
+          } else {
+            yield* Effect.logWarning("Failed to apply projected plugin; will retry", {
+              id: entry.key,
+              error: applyRes.failure,
+            });
+          }
         }
         continue;
       }
 
       if (entry.ns === "workflow") {
+        if (alreadyApplied) continue;
         if (!isValidSyncedWorkflowFilename(entry.key)) continue;
         if (entry.deleted > 0) {
           if (hooks.removeWorkflow !== undefined) {
-            yield* hooks.removeWorkflow(entry.key, entry.key);
-            markApplied(entry.ns);
+            const removeRes = yield* Effect.result(hooks.removeWorkflow(entry.key, entry.key));
+            if (removeRes._tag === "Success") {
+              markApplied(entry.ns);
+              yield* recordAppliedHash(hashRecord);
+            } else {
+              yield* Effect.logWarning("Failed to remove projected workflow; will retry", {
+                workflowKey: entry.key,
+                error: removeRes.failure,
+              });
+            }
           }
         } else if (isRecord(payload) && hooks.applyWorkflow !== undefined) {
           if (
@@ -2450,37 +2994,77 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           ) {
             continue;
           }
-          yield* hooks.applyWorkflow({
-            workflowKey: entry.key,
-            payload: payload as unknown as SyncedWorkflowPayload,
-            readBlob: input.readBlob,
-          });
-          markApplied(entry.ns);
+          const applyRes = yield* Effect.result(
+            hooks.applyWorkflow({
+              workflowKey: entry.key,
+              payload: payload as unknown as SyncedWorkflowPayload,
+              readBlob: input.readBlob,
+            }),
+          );
+          if (applyRes._tag === "Success") {
+            markApplied(entry.ns);
+            yield* recordAppliedHash(hashRecord);
+          } else {
+            yield* Effect.logWarning("Failed to apply projected workflow; will retry", {
+              workflowKey: entry.key,
+              error: applyRes.failure,
+            });
+          }
         }
         continue;
       }
 
       if (entry.ns === "schedule") {
+        if (!hasValidScheduleOwnership(entry, payload)) {
+          yield* holdMalformedEntry(
+            entry,
+            "Schedule ownerMemberId/key prefix does not match originMemberId.",
+          );
+          continue;
+        }
+        if (alreadyApplied) continue;
         const parsed = parseScheduleKey(entry.key);
         if (parsed !== null) {
           if (entry.deleted > 0) {
             if (hooks.removeScheduleReplica !== undefined) {
-              yield* hooks.removeScheduleReplica(parsed.ownerMemberId, parsed.taskId);
-              markApplied(entry.ns);
+              const removeRes = yield* Effect.result(
+                hooks.removeScheduleReplica(parsed.ownerMemberId, parsed.taskId),
+              );
+              if (removeRes._tag === "Success") {
+                markApplied(entry.ns);
+                yield* recordAppliedHash(hashRecord);
+              } else {
+                yield* Effect.logWarning(
+                  "Failed to remove projected schedule replica; will retry",
+                  {
+                    key: entry.key,
+                    error: removeRes.failure,
+                  },
+                );
+              }
             }
           } else if (isRecord(payload)) {
             scheduleReplicas.push(payload as unknown as ScheduleReplica);
-            markApplied(entry.ns);
+            pendingScheduleHashes.push(hashRecord);
           }
         }
         continue;
       }
 
       if (entry.ns === "theme") {
+        if (alreadyApplied) continue;
         if (entry.deleted > 0) {
           if (hooks.removeTheme !== undefined) {
-            yield* hooks.removeTheme(entry.key);
-            markApplied(entry.ns);
+            const removeRes = yield* Effect.result(hooks.removeTheme(entry.key));
+            if (removeRes._tag === "Success") {
+              markApplied(entry.ns);
+              yield* recordAppliedHash(hashRecord);
+            } else {
+              yield* Effect.logWarning("Failed to remove projected theme; will retry", {
+                themeId: entry.key,
+                error: removeRes.failure,
+              });
+            }
           }
         } else if (hooks.applyTheme !== undefined && isRecord(payload) && isRecord(payload.theme)) {
           let background: SyncedThemeBackground | null | undefined = undefined;
@@ -2500,17 +3084,28 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
               };
             }
           }
-          yield* hooks.applyTheme({
-            themeId: entry.key,
-            theme: payload.theme as unknown as SyncedThemeFile,
-            ...(background !== undefined ? { background } : {}),
-          });
-          markApplied(entry.ns);
+          const applyRes = yield* Effect.result(
+            hooks.applyTheme({
+              themeId: entry.key,
+              theme: payload.theme as unknown as SyncedThemeFile,
+              ...(background !== undefined ? { background } : {}),
+            }),
+          );
+          if (applyRes._tag === "Success") {
+            markApplied(entry.ns);
+            yield* recordAppliedHash(hashRecord);
+          } else {
+            yield* Effect.logWarning("Failed to apply projected theme; will retry", {
+              themeId: entry.key,
+              error: applyRes.failure,
+            });
+          }
         }
         continue;
       }
 
       if (entry.ns === "theme-css") {
+        if (alreadyApplied) continue;
         if (hooks.applyThemeCss !== undefined) {
           const css =
             entry.deleted > 0
@@ -2520,8 +3115,16 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
                 : typeof payload === "string"
                   ? payload
                   : null;
-          yield* hooks.applyThemeCss(entry.key, css);
-          markApplied(entry.ns);
+          const applyRes = yield* Effect.result(hooks.applyThemeCss(entry.key, css));
+          if (applyRes._tag === "Success") {
+            markApplied(entry.ns);
+            yield* recordAppliedHash(hashRecord);
+          } else {
+            yield* Effect.logWarning("Failed to apply projected theme CSS; will retry", {
+              themeId: entry.key,
+              error: applyRes.failure,
+            });
+          }
         }
         continue;
       }
@@ -2529,8 +3132,10 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
       if (entry.ns === "theme-default") {
         if (overrides.has(compositeKey)) {
           skippedOverrideCount += 1;
+          yield* clearAppliedHashIfPresent(entry.ns, entry.key);
           continue;
         }
+        if (alreadyApplied) continue;
         if (
           hooks.applyAtomicThemeDefault !== undefined &&
           entry.deleted === 0 &&
@@ -2541,57 +3146,92 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             typeof payload.defaultTheme === "string" &&
             typeof payload.defaultThemeSetAt === "string"
           ) {
-            yield* hooks.applyAtomicThemeDefault({
-              kind: "theme",
-              value: {
-                defaultTheme: payload.defaultTheme as DefaultThemePreference,
-                defaultThemeSetAt: payload.defaultThemeSetAt,
-              },
-            });
-            markApplied(entry.ns);
+            const applyRes = yield* Effect.result(
+              hooks.applyAtomicThemeDefault({
+                kind: "theme",
+                value: {
+                  defaultTheme: payload.defaultTheme as DefaultThemePreference,
+                  defaultThemeSetAt: payload.defaultThemeSetAt,
+                },
+              }),
+            );
+            if (applyRes._tag === "Success") {
+              markApplied(entry.ns);
+              yield* recordAppliedHash(hashRecord);
+            } else {
+              yield* Effect.logWarning("Failed to apply projected theme default; will retry", {
+                key: entry.key,
+                error: applyRes.failure,
+              });
+            }
           } else if (
             entry.key === "appearance" &&
             typeof payload.defaultAppearance === "string" &&
             typeof payload.defaultAppearanceSetAt === "string"
           ) {
-            yield* hooks.applyAtomicThemeDefault({
-              kind: "appearance",
-              value: {
-                defaultAppearance: payload.defaultAppearance as DefaultAppearancePreference,
-                defaultAppearanceSetAt: payload.defaultAppearanceSetAt,
-              },
-            });
-            markApplied(entry.ns);
+            const applyRes = yield* Effect.result(
+              hooks.applyAtomicThemeDefault({
+                kind: "appearance",
+                value: {
+                  defaultAppearance: payload.defaultAppearance as DefaultAppearancePreference,
+                  defaultAppearanceSetAt: payload.defaultAppearanceSetAt,
+                },
+              }),
+            );
+            if (applyRes._tag === "Success") {
+              markApplied(entry.ns);
+              yield* recordAppliedHash(hashRecord);
+            } else {
+              yield* Effect.logWarning("Failed to apply projected appearance default; will retry", {
+                key: entry.key,
+                error: applyRes.failure,
+              });
+            }
           }
         }
         continue;
       }
 
       if (entry.ns === "keybinding") {
+        if (alreadyApplied) continue;
         const parsed = parseKeybindingKey(entry.key);
         if (parsed !== null) {
-          const list = keybindingDeltasByPlatform.get(parsed.platform) ?? [];
-          list.push({
+          const group = keybindingDeltasByPlatform.get(parsed.platform) ?? {
+            entries: [],
+            hashes: [],
+          };
+          group.entries.push({
             ruleKey: parsed.ruleKey,
             rule:
               entry.deleted > 0 || !isRecord(payload)
                 ? null
                 : (payload as unknown as KeybindingRule),
           });
-          keybindingDeltasByPlatform.set(parsed.platform, list);
-          markApplied(entry.ns);
+          group.hashes.push(hashRecord);
+          keybindingDeltasByPlatform.set(parsed.platform, group);
         }
         continue;
       }
 
       if (entry.ns === "issue-tracker-account") {
+        if (alreadyApplied) continue;
         if (hooks.applyIssueTrackerAccount !== undefined) {
-          yield* hooks.applyIssueTrackerAccount({
-            key: entry.key,
-            payload,
-            deleted: entry.deleted > 0,
-          });
-          markApplied(entry.ns);
+          const applyRes = yield* Effect.result(
+            hooks.applyIssueTrackerAccount({
+              key: entry.key,
+              payload,
+              deleted: entry.deleted > 0,
+            }),
+          );
+          if (applyRes._tag === "Success") {
+            markApplied(entry.ns);
+            yield* recordAppliedHash(hashRecord);
+          } else {
+            yield* Effect.logWarning(
+              "Failed to apply projected issue-tracker account; will retry",
+              { key: entry.key, error: applyRes.failure },
+            );
+          }
         }
       }
     }
@@ -2599,25 +3239,21 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
     // Flush aggregated providerInstances, MCP servers, favorites, and model prefs onto settings.
     let nextSettings = workingSettings as unknown as ServerSettings | null;
     if (nextSettings !== null) {
-      if (providerSharedById.size > 0 || providerExecById.size > 0 || providerDeletedIds.size > 0) {
-        const allIds = new Set<string>([
-          ...Array.from(providerSharedById.keys()),
-          ...Array.from(providerExecById.keys()),
-        ]);
+      if (dirtyProviderIds.size > 0) {
         const nextInstances: Record<string, ProviderInstanceConfig> = {
           ...nextSettings.providerInstances,
         };
-        for (const deletedId of Array.from(providerDeletedIds)) {
-          if (!providerSharedById.has(deletedId)) {
-            delete nextInstances[deletedId];
+        for (const id of Array.from(dirtyProviderIds)) {
+          if (providerDeletedIds.has(id) && !providerSharedById.has(id)) {
+            delete nextInstances[id];
+            continue;
           }
-        }
-        for (const id of Array.from(allIds)) {
           const merged = mergeProviderInstanceSharedAndExec(
             id,
             nextInstances[id],
             providerSharedById.get(id),
             providerExecById.get(id),
+            providerExecDeletedIds.has(id),
           );
           if (merged !== undefined) {
             nextInstances[id] = merged;
@@ -2629,25 +3265,28 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           providerInstances: nextInstances as ServerSettings["providerInstances"],
         };
         settingsMutated = true;
+        pendingSettingsAppliedHashes.push(...pendingProviderHashes);
       }
 
-      if (mcpTransportByName.size > 0 || mcpSwitchByName.size > 0) {
+      if (dirtyMcpNames.size > 0) {
         const nextMcp: Record<string, McpServerConfig> = { ...nextSettings.mcpServers };
-        for (const [name, transport] of Array.from(mcpTransportByName.entries())) {
-          if (transport === null) {
-            delete nextMcp[name];
-          } else {
+        for (const name of Array.from(dirtyMcpNames)) {
+          if (mcpTransportByName.has(name)) {
+            const transport = mcpTransportByName.get(name);
+            if (transport === null || transport === undefined) {
+              delete nextMcp[name];
+            } else {
+              const existing = nextMcp[name];
+              nextMcp[name] = {
+                enabled: mcpSwitchByName.get(name) ?? existing?.enabled ?? true,
+                transport,
+              };
+            }
+          } else if (mcpSwitchByName.has(name)) {
             const existing = nextMcp[name];
-            nextMcp[name] = {
-              enabled: mcpSwitchByName.get(name) ?? existing?.enabled ?? true,
-              transport,
-            };
-          }
-        }
-        for (const [name, enabled] of Array.from(mcpSwitchByName.entries())) {
-          const existing = nextMcp[name];
-          if (existing !== undefined) {
-            nextMcp[name] = { ...existing, enabled };
+            if (existing !== undefined) {
+              nextMcp[name] = { ...existing, enabled: mcpSwitchByName.get(name)! };
+            }
           }
         }
         const candidateSettings: ServerSettings = {
@@ -2661,16 +3300,18 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             : candidateSettings;
         settingsPatch.mcpServers = nextSettings.mcpServers;
         settingsMutated = true;
+        pendingSettingsAppliedHashes.push(...pendingMcpHashes);
       }
 
-      if (sawModelFavorites) {
+      if (pendingFavoriteHashes.length > 0) {
         const list = Array.from(favoritesMap.values());
         settingsPatch.favorites = list;
         nextSettings = { ...nextSettings, favorites: list };
         settingsMutated = true;
+        pendingSettingsAppliedHashes.push(...pendingFavoriteHashes);
       }
 
-      if (sawModelPrefs) {
+      if (pendingModelPrefHashes.length > 0) {
         const mergedPrefs: Record<string, unknown> = {
           ...nextSettings.providerModelPreferences,
           ...modelPrefsPatch,
@@ -2684,25 +3325,84 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
         settingsPatch.providerModelPreferences = typedPrefs;
         nextSettings = { ...nextSettings, providerModelPreferences: typedPrefs };
         settingsMutated = true;
+        pendingSettingsAppliedHashes.push(...pendingModelPrefHashes);
       }
 
       if (settingsMutated && hooks.applyServerSettings !== undefined) {
-        yield* hooks.applyServerSettings(nextSettings, settingsPatch as ServerSettingsPatch);
+        const applyRes = yield* Effect.result(
+          hooks.applyServerSettings(nextSettings, settingsPatch as ServerSettingsPatch),
+        );
+        if (applyRes._tag === "Success") {
+          for (const record of pendingSettingsAppliedHashes) {
+            markApplied(record.ns);
+            yield* recordAppliedHash(record);
+          }
+        } else {
+          yield* Effect.logWarning(
+            "Failed to apply projected server settings; affected entries will retry",
+            {
+              keys: pendingSettingsAppliedHashes.map((item) => `${item.ns}/${item.key}`),
+              error: applyRes.failure,
+            },
+          );
+        }
       }
     }
 
     if (memoryBatch.length > 0 && hooks.applyMemoryBatch !== undefined) {
-      yield* hooks.applyMemoryBatch(memoryBatch);
+      const applyRes = yield* Effect.result(hooks.applyMemoryBatch(memoryBatch));
+      if (applyRes._tag === "Success") {
+        for (const record of pendingMemoryHashes) {
+          markApplied(record.ns);
+          yield* recordAppliedHash(record);
+        }
+      } else {
+        yield* Effect.logWarning("Failed to apply projected memory batch; will retry", {
+          count: memoryBatch.length,
+          error: applyRes.failure,
+        });
+      }
     }
 
     if (scheduleReplicas.length > 0 && hooks.applyScheduleReplicas !== undefined) {
-      yield* hooks.applyScheduleReplicas(scheduleReplicas, localMemberId);
+      const applyRes = yield* Effect.result(
+        hooks.applyScheduleReplicas(scheduleReplicas, localMemberId),
+      );
+      if (applyRes._tag === "Success") {
+        for (const record of pendingScheduleHashes) {
+          markApplied(record.ns);
+          yield* recordAppliedHash(record);
+        }
+      } else {
+        yield* Effect.logWarning("Failed to apply projected schedule replicas; will retry", {
+          count: scheduleReplicas.length,
+          error: applyRes.failure,
+        });
+      }
     }
 
     if (keybindingDeltasByPlatform.size > 0 && hooks.applyKeybindingDeltas !== undefined) {
-      for (const [platform, entries] of Array.from(keybindingDeltasByPlatform.entries())) {
-        yield* hooks.applyKeybindingDeltas({ platform, entries });
+      for (const [platform, group] of Array.from(keybindingDeltasByPlatform.entries())) {
+        const applyRes = yield* Effect.result(
+          hooks.applyKeybindingDeltas({ platform, entries: group.entries }),
+        );
+        if (applyRes._tag === "Success") {
+          for (const record of group.hashes) {
+            markApplied(record.ns);
+            yield* recordAppliedHash(record);
+          }
+        } else {
+          yield* Effect.logWarning("Failed to apply projected keybinding deltas; will retry", {
+            platform,
+            count: group.entries.length,
+            error: applyRes.failure,
+          });
+        }
       }
+    }
+
+    for (const [reason, count] of heldByReason) {
+      yield* FeatureMetrics.count(FeatureMetrics.profileSyncHeld, { reason }, count);
     }
 
     for (const [entryClass, count] of appliedByClass) {

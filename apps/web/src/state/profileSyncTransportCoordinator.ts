@@ -70,17 +70,21 @@ const syncTransportNodesAtom = Atom.make((get): ReadonlyArray<ConnectedSyncNode>
     const disconnectedPeerMemberIds = new Set<ProfileMemberId>();
     if (AsyncResult.isSuccess(membersResult)) {
       for (const member of membersResult.value.members) {
-        if (!member.isSelf && member.status === "active" && !member.connected) {
+        const directlyReachable =
+          member.transport === "direct" ||
+          member.transport === "ssh" ||
+          (member.transport === undefined && member.connected);
+        if (!member.isSelf && member.status === "active" && !directlyReachable) {
           disconnectedPeerMemberIds.add(member.memberId);
         }
       }
     }
 
-    const prepared = Option.getOrNull(
-      get(environmentSession.preparedConnectionValueAtom(environmentId)),
-    );
-    const httpBaseUrl = prepared?.httpBaseUrl ?? null;
-    const isSshTunnel = presentation.entry.target._tag === "SshConnectionTarget";
+    const prepared = get(environmentSession.preparedConnectionValueAtom(environmentId));
+    const httpBaseUrl = Option.isSome(prepared) ? prepared.value.httpBaseUrl : null;
+    const isSshTunnel = Option.isSome(prepared)
+      ? prepared.value.target._tag === "SshConnectionTarget"
+      : presentation.entry.target._tag === "SshConnectionTarget";
 
     nodes.push({
       environmentId,
@@ -159,6 +163,7 @@ export function startProfileSyncTransportCoordinator(): () => void {
       }
 
       // 1. Topology 2: offer SSH loopback tunnel route to local server (RAM-only on server).
+      const offeredPairs = new Set<string>();
       if (
         localNode !== null &&
         readEnvironmentScope(localNode.environmentId, AuthSettingsWriteScope)
@@ -170,7 +175,10 @@ export function startProfileSyncTransportCoordinator(): () => void {
           if (!remote.isSshTunnel || remote.loopbackHttpUrl === null) continue;
           const routeKey = `${localNode.environmentId}:${remote.memberId}:${remote.loopbackHttpUrl}`;
           const lastAt = lastOfferedAt.get(routeKey) ?? 0;
-          if (now - lastAt < OFFER_ROUTE_REFRESH_MS) continue;
+          if (now - lastAt < OFFER_ROUTE_REFRESH_MS) {
+            offeredPairs.add(pairKeyOf(localNode.environmentId, remote.environmentId));
+            continue;
+          }
           const result = await runAtomCommand(
             appAtomRegistry,
             profileSyncEnvironment.offerRoute,
@@ -186,6 +194,7 @@ export function startProfileSyncTransportCoordinator(): () => void {
           );
           if (AsyncResult.isSuccess(result)) {
             lastOfferedAt.set(routeKey, Date.now());
+            offeredPairs.add(pairKeyOf(localNode.environmentId, remote.environmentId));
           }
         }
       }
@@ -229,6 +238,7 @@ export function startProfileSyncTransportCoordinator(): () => void {
             // Deterministic initiator convention: smaller memberId is endpointA.
             const [first, second] = left.memberId < right.memberId ? [left, right] : [right, left];
             const pairKey = pairKeyOf(first.environmentId, second.environmentId);
+            if (offeredPairs.has(pairKey)) continue;
             desiredPairs.add(pairKey);
 
             if (activePipesByPair.has(pairKey)) continue;

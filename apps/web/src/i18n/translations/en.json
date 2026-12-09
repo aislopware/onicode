@@ -14037,7 +14037,7 @@
   "452fd89bfdeb4c12": ["Could not revoke auto-accept for ", ["skill"]],
   "34583d6e6e45ae54": ["Rolled back ", ["skill"]],
   "271e5fa1963eb710": ["Could not roll back ", ["skill"]],
-  "518e3cf42d8d9325": ["Auto-accepted skill updates on ", ["machine"]],
+  "e6f607d60a1aeeb5": ["Recent skill updates on ", ["machine"]],
   "0157f2ca0b063755": "Skill",
   "4eb369bdc08b8895": "Plugin",
   "4bbcf45a5431af18": "MCP server",
@@ -14093,7 +14093,7 @@
   "0ada1db07f111bc0": "Keep isolated",
   "e321d312eb7386a8": "Apply",
   "c9030e703a03c895": "Open Synced Machines",
-  "e4d5ad9aedca350e": "Auto-accepted skill updates",
+  "90d172466274a50d": "Recent skill updates",
   "b3576ada75d19ec0": "Revoke auto-accept",
   "7193ce455921f6a8": "Roll back",
   "02b90d6452c5c476": "Repository remote changed",
@@ -20028,7 +20028,6 @@
     " using your personal API key. Credentials are passed directly to the server and never synced."
   ],
   "a66dcd5fb334e570": "Signing in with a Bitwarden API key requires localhost, HTTPS, Tailscale, or an SSH tunnel.",
-  "59239403bc410f31": "Account email (optional)",
   "9a55a35bbf505ab4": [
     "Unlock ",
     {

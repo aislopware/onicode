@@ -985,7 +985,7 @@ function EnvironmentSyncSection(props: {
       <AutoAcceptedSkillUpdatesSection
         environmentId={environmentId}
         machineLabel={environment.label}
-        title={sectionTitle(gt`Auto-accepted skill updates`)}
+        title={sectionTitle(gt`Recent skill updates`)}
         joined={joined}
       />
 

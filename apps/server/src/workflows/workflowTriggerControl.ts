@@ -27,6 +27,11 @@ export const DEFAULT_WORKFLOW_CONTROL_STATE: WorkflowLocalControlState = {
   draining: false,
 };
 
+const FAIL_CLOSED_WORKFLOW_CONTROL_STATE: WorkflowLocalControlState = {
+  triggersEnabled: false,
+  draining: false,
+};
+
 const PersistedWorkflowControlState = Schema.Struct({
   triggersEnabled: Schema.Boolean,
   draining: Schema.Boolean,
@@ -57,6 +62,7 @@ export class WorkflowTriggerControl extends Context.Service<
       state: WorkflowLocalControlState,
     ) => Effect.Effect<void>;
     readonly deleteState: (workflowName: string) => Effect.Effect<void>;
+    readonly isQuarantined?: () => Effect.Effect<boolean>;
   }
 >()("onicode/workflows/workflowTriggerControl") {}
 
@@ -99,92 +105,134 @@ export const makeInMemoryWorkflowTriggerControl = Effect.fn("WorkflowTriggerCont
   },
 );
 
-const makeFileWorkflowTriggerControl = Effect.fn("WorkflowTriggerControl.makeFile")(function* (
-  filePath: string,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const writeLock = yield* Semaphore.make(1);
+export const makeFileWorkflowTriggerControl = Effect.fn("WorkflowTriggerControl.makeFile")(
+  function* (filePath: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const writeLock = yield* Semaphore.make(1);
 
-  const initialEntries = new Map<string, WorkflowLocalControlState>();
-  const raw = yield* fs.readFileString(filePath).pipe(Effect.option);
-  if (Option.isSome(raw)) {
-    const decoded = decodePersistedControlFile(raw.value);
-    if (Option.isSome(decoded)) {
-      for (const [name, entry] of Object.entries(decoded.value.workflows)) {
-        initialEntries.set(name, entry);
+    let quarantined = false;
+    const initialEntries = new Map<string, WorkflowLocalControlState>();
+    const raw = yield* fs.readFileString(filePath).pipe(Effect.option);
+    if (Option.isSome(raw)) {
+      const decoded = decodePersistedControlFile(raw.value);
+      if (Option.isSome(decoded)) {
+        for (const [name, entry] of Object.entries(decoded.value.workflows)) {
+          initialEntries.set(name, entry);
+        }
+      } else {
+        quarantined = true;
+        const nowMs = yield* Clock.currentTimeMillis;
+        const quarantinePath = `${filePath}.corrupt.${nowMs}`;
+        yield* fs.rename(filePath, quarantinePath).pipe(
+          Effect.tap(() =>
+            Effect.logError(
+              "Quarantined corrupt workflow trigger control file; failing closed for unrecognized workflows",
+              { filePath, quarantinePath },
+            ),
+          ),
+          Effect.catch((cause) =>
+            Effect.logError(
+              "Failed to quarantine corrupt workflow trigger control file; failing closed for unrecognized workflows",
+              { filePath, quarantinePath, cause },
+            ),
+          ),
+        );
       }
-    } else {
-      yield* Effect.logWarning("Ignoring malformed workflow trigger control file", { filePath });
     }
-  }
 
-  const map = yield* Ref.make<ReadonlyMap<string, WorkflowLocalControlState>>(initialEntries);
+    const map = yield* Ref.make<ReadonlyMap<string, WorkflowLocalControlState>>(initialEntries);
 
-  const persistLocked = Effect.fn("WorkflowTriggerControl.persistLocked")(function* (
-    next: ReadonlyMap<string, WorkflowLocalControlState>,
-  ) {
-    const parent = path.dirname(filePath);
-    yield* fs.makeDirectory(parent, { recursive: true }).pipe(Effect.ignore);
-    const nowMs = yield* Clock.currentTimeMillis;
-    const staging = `${filePath}.tmp.${process.pid}.${nowMs}`;
-    const serialized = encodePersistedControlFile({
-      version: 1,
-      workflows: Object.fromEntries(next.entries()),
-    });
-    yield* fs.writeFileString(staging, `${serialized}\n`).pipe(
-      Effect.andThen(fs.rename(staging, filePath)),
-      Effect.tapError(() => fs.remove(staging, { force: true }).pipe(Effect.ignore)),
-      Effect.catch((cause) =>
-        Effect.logWarning("Failed to persist workflow trigger control state", {
+    const persistLocked = Effect.fn("WorkflowTriggerControl.persistLocked")(function* (
+      next: ReadonlyMap<string, WorkflowLocalControlState>,
+    ) {
+      const parent = path.dirname(filePath);
+      const mkdirResult = yield* fs.makeDirectory(parent, { recursive: true }).pipe(Effect.result);
+      if (mkdirResult._tag === "Failure") {
+        yield* Effect.logError("Failed to create workflow trigger control directory", {
           filePath,
-          cause,
-        }),
+          parent,
+          cause: mkdirResult.failure,
+        });
+        return;
+      }
+      const nowMs = yield* Clock.currentTimeMillis;
+      const staging = `${filePath}.tmp.${process.pid}.${nowMs}`;
+      const serialized = encodePersistedControlFile({
+        version: 1,
+        workflows: Object.fromEntries(next.entries()),
+      });
+      yield* fs.writeFileString(staging, `${serialized}\n`).pipe(
+        Effect.andThen(fs.rename(staging, filePath)),
+        Effect.tapError(() =>
+          fs.remove(staging, { force: true }).pipe(
+            Effect.catch((cleanupCause) =>
+              Effect.logWarning("Failed to clean up workflow trigger staging file", {
+                staging,
+                cause: cleanupCause,
+              }),
+            ),
+          ),
+        ),
+        Effect.catch((cause) =>
+          Effect.logError("Failed to persist workflow trigger control state", {
+            filePath,
+            staging,
+            cause,
+          }),
+        ),
+      );
+    });
+
+    const getState = Effect.fn("WorkflowTriggerControl.getState")(function* (workflowName: string) {
+      const existing = (yield* Ref.get(map)).get(workflowName);
+      if (existing !== undefined) return existing;
+      return quarantined ? FAIL_CLOSED_WORKFLOW_CONTROL_STATE : DEFAULT_WORKFLOW_CONTROL_STATE;
+    });
+
+    return WorkflowTriggerControl.of({
+      getState,
+      listStates: Effect.fn("WorkflowTriggerControl.listStates")(() => Ref.get(map)),
+      isQuarantined: Effect.fn("WorkflowTriggerControl.isQuarantined")(() =>
+        Effect.succeed(quarantined),
       ),
-    );
-  });
-
-  const getState = Effect.fn("WorkflowTriggerControl.getState")(function* (workflowName: string) {
-    return (yield* Ref.get(map)).get(workflowName) ?? DEFAULT_WORKFLOW_CONTROL_STATE;
-  });
-
-  return WorkflowTriggerControl.of({
-    getState,
-    listStates: Effect.fn("WorkflowTriggerControl.listStates")(() => Ref.get(map)),
-    isTriggersAllowed: Effect.fn("WorkflowTriggerControl.isTriggersAllowed")(function* (
-      workflowName: string,
-    ) {
-      const s = yield* getState(workflowName);
-      return s.triggersEnabled && !s.draining;
-    }),
-    isDraining: Effect.fn("WorkflowTriggerControl.isDraining")(function* (workflowName: string) {
-      return (yield* getState(workflowName)).draining;
-    }),
-    setState: Effect.fn("WorkflowTriggerControl.setState")(function* (
-      workflowName: string,
-      state: WorkflowLocalControlState,
-    ) {
-      yield* writeLock.withPermits(1)(
-        Effect.gen(function* () {
-          const next = new Map(yield* Ref.get(map));
-          next.set(workflowName, state);
-          yield* Ref.set(map, next);
-          yield* persistLocked(next);
-        }),
-      );
-    }),
-    deleteState: Effect.fn("WorkflowTriggerControl.deleteState")(function* (workflowName: string) {
-      yield* writeLock.withPermits(1)(
-        Effect.gen(function* () {
-          const next = new Map(yield* Ref.get(map));
-          if (!next.delete(workflowName)) return;
-          yield* Ref.set(map, next);
-          yield* persistLocked(next);
-        }),
-      );
-    }),
-  });
-});
+      isTriggersAllowed: Effect.fn("WorkflowTriggerControl.isTriggersAllowed")(function* (
+        workflowName: string,
+      ) {
+        const s = yield* getState(workflowName);
+        return s.triggersEnabled && !s.draining;
+      }),
+      isDraining: Effect.fn("WorkflowTriggerControl.isDraining")(function* (workflowName: string) {
+        return (yield* getState(workflowName)).draining;
+      }),
+      setState: Effect.fn("WorkflowTriggerControl.setState")(function* (
+        workflowName: string,
+        state: WorkflowLocalControlState,
+      ) {
+        yield* writeLock.withPermits(1)(
+          Effect.gen(function* () {
+            const next = new Map(yield* Ref.get(map));
+            next.set(workflowName, state);
+            yield* Ref.set(map, next);
+            yield* persistLocked(next);
+          }),
+        );
+      }),
+      deleteState: Effect.fn("WorkflowTriggerControl.deleteState")(function* (
+        workflowName: string,
+      ) {
+        yield* writeLock.withPermits(1)(
+          Effect.gen(function* () {
+            const next = new Map(yield* Ref.get(map));
+            if (!next.delete(workflowName)) return;
+            yield* Ref.set(map, next);
+            yield* persistLocked(next);
+          }),
+        );
+      }),
+    });
+  },
+);
 
 export const layer = Layer.effect(
   WorkflowTriggerControl,

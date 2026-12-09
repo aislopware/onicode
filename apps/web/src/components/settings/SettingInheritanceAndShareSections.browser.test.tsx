@@ -2,7 +2,9 @@ import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   ProfileId,
+  ProjectId,
   ProviderInstanceId,
+  type InstructionsReadResult,
   type ServerProvider,
   type ServerSettings,
 } from "@onicode/contracts";
@@ -12,6 +14,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
+import { TieredInstructionsEditors } from "../InstructionsEditor";
 import { ShareSectionsDialog } from "../ShareSectionsDialog";
 import { SettingInheritance } from "./SettingInheritance";
 import type { ScopedSettingsTarget } from "./scopedSettings";
@@ -19,20 +22,80 @@ import type { ScopedSettingsTarget } from "./scopedSettings";
 const laptopEnvId = EnvironmentId.make("env-laptop");
 const profileId = ProfileId.make("prof-sync");
 const trueAtom = Atom.make(true);
+const presentationAtom = Atom.make({
+  serverConfig: {
+    profileId: null as ProfileId | null,
+    environment: { capabilities: { profileSync: true } },
+  },
+});
 
 const mockProviders = vi.hoisted(() => ({
   byEnvironment: new Map<EnvironmentId, ReadonlyArray<ServerProvider>>(),
+}));
+
+const mockInstructions = vi.hoisted(() => ({
+  readData: null as InstructionsReadResult | null,
+  profileId: null as ProfileId | null,
+  offersSync: true,
+  writeShared: vi.fn(),
+  writeLocal: vi.fn(),
 }));
 
 vi.mock("../../state/environments", () => ({
   useEnvironmentProviders: () => mockProviders.byEnvironment,
 }));
 
+vi.mock("../../state/presentation", () => ({
+  environmentPresentations: {
+    presentationAtom: () => presentationAtom,
+  },
+}));
+
+vi.mock("../../state/instructions", () => ({
+  instructionsAvailabilityAtom: () => Atom.make("available"),
+  instructionsEnvironment: {
+    read: () => ({ kind: "instructionsRead" }),
+    write: { tag: "writeLocal", permissionAtom: () => trueAtom },
+    writeShared: { tag: "writeShared", permissionAtom: () => trueAtom },
+  },
+}));
+
+vi.mock("../../state/query", () => ({
+  useEnvironmentQuery: (request: { readonly kind?: string } | null) => {
+    if (request?.kind === "instructionsRead") {
+      return {
+        data: mockInstructions.readData,
+        error: null,
+        isPending: false,
+        refresh: vi.fn(),
+      };
+    }
+    if (request?.kind === "profileSyncStatus") {
+      return {
+        data: { profileId: mockInstructions.profileId },
+        error: null,
+        isPending: false,
+        refresh: vi.fn(),
+      };
+    }
+    return { data: null, error: null, isPending: false, refresh: vi.fn() };
+  },
+}));
+
+vi.mock("../../state/use-atom-command", () => ({
+  useAtomCommand: (cmd: { readonly tag?: string }) => {
+    if (cmd?.tag === "writeShared") return mockInstructions.writeShared;
+    if (cmd?.tag === "writeLocal") return mockInstructions.writeLocal;
+    return vi.fn().mockResolvedValue({ _tag: "Success", value: {} });
+  },
+}));
+
 vi.mock("../../state/profileSync", () => ({
-  offersProfileSync: () => true,
+  offersProfileSync: () => mockInstructions.offersSync,
   profileSyncMachineOverridesListAtom: () => Atom.make([]),
   repoBindingsListAtom: () => Atom.make([]),
   profileSyncEnvironment: {
+    status: () => ({ kind: "profileSyncStatus" }),
     environmentProfileIdMapAtom: () => Atom.make(new Map([[laptopEnvId, profileId]])),
     setMachineOverride: { permissionAtom: () => trueAtom },
     resetToShared: { permissionAtom: () => trueAtom },
@@ -201,5 +264,109 @@ describe("ShareSectionsDialog", () => {
     expect(applied.nextLocalText).toContain("## Local workspace paths");
     expect(applied.nextLocalText).not.toContain("## Coding style");
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("TieredInstructionsEditors", () => {
+  it("renders empty All my machines editor and Share sections button on a joined profile even when data.shared is undefined", async () => {
+    mockInstructions.offersSync = true;
+    mockInstructions.profileId = profileId;
+    mockInstructions.readData = {
+      environment: {
+        scope: { type: "environment" },
+        text: "## Style\nUse pnpm.",
+        updatedAt: "2026-12-09T09:00:00.000Z",
+        bytes: 18,
+      },
+      warnBytes: 32_768,
+    };
+    mockInstructions.writeShared.mockReset().mockResolvedValue({
+      _tag: "Success",
+      value: {
+        entry: {
+          scope: { type: "shared" },
+          text: "Prefer concise replies.",
+          updatedAt: "2026-12-09T10:00:00.000Z",
+          bytes: 23,
+        },
+        oversized: false,
+      },
+    });
+
+    await using screen = await render(
+      <TieredInstructionsEditors environmentId={laptopEnvId} projectId={null} />,
+    );
+
+    await expect.element(screen.getByRole("heading", { name: "All my machines" })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: /Share sections/ })).toBeVisible();
+
+    await userEvent.fill(
+      screen.getByRole("textbox", { name: "All my machines" }),
+      "Prefer concise replies.",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Save" }).first());
+
+    expect(mockInstructions.writeShared).toHaveBeenCalledExactlyOnceWith({
+      environmentId: laptopEnvId,
+      input: {
+        scope: { type: "shared" },
+        text: "Prefer concise replies.",
+        expectedUpdatedAt: null,
+      },
+    });
+  });
+
+  it("renders empty This repo, all machines editor for bound checkouts on a joined profile and hides synced editors when unjoined", async () => {
+    const repoProjectId = ProjectId.make("proj-repo");
+    mockInstructions.offersSync = true;
+    mockInstructions.profileId = profileId;
+    mockInstructions.readData = {
+      environment: {
+        scope: { type: "environment" },
+        text: "",
+        updatedAt: null,
+        bytes: 0,
+      },
+      project: {
+        scope: { type: "project", projectId: repoProjectId },
+        text: "",
+        updatedAt: null,
+        bytes: 0,
+      },
+      repoScopeKey: "github.com/aislopware/onicode",
+      warnBytes: 32_768,
+    };
+
+    await using screen = await render(
+      <TieredInstructionsEditors environmentId={laptopEnvId} projectId={repoProjectId} />,
+    );
+
+    await expect
+      .element(screen.getByRole("heading", { name: "This repo, all machines" }))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("textbox", { name: "This repo, all machines" }))
+      .toBeVisible();
+
+    mockInstructions.profileId = null;
+    mockInstructions.readData = {
+      environment: {
+        scope: { type: "environment" },
+        text: "Local rule.",
+        updatedAt: "2026-12-09T09:00:00.000Z",
+        bytes: 11,
+      },
+      warnBytes: 32_768,
+    };
+    await screen.rerender(
+      <TieredInstructionsEditors environmentId={laptopEnvId} projectId={null} />,
+    );
+
+    await expect
+      .element(screen.getByRole("heading", { name: "All my machines" }))
+      .not.toBeInTheDocument();
+    await expect
+      .element(screen.getByRole("button", { name: /Share sections/ }))
+      .not.toBeInTheDocument();
   });
 });

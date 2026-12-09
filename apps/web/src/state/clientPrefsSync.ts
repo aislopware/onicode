@@ -196,6 +196,52 @@ function reconcileClientPrefsWithShadow(input: {
   };
 }
 
+function reconcilePostWriteReadback(input: {
+  readonly pushed: ReadonlyArray<ProfileSyncWriteClientPrefItem>;
+  readonly remoteEntries: Readonly<Record<string, ProfileSyncClientPrefEntry>> | null;
+  readonly baseKeys: Readonly<Record<string, DesktopClientSyncShadowEntry>>;
+  readonly pendingKeys: ReadonlySet<keyof ClientSettings>;
+  readonly fallbackWall: number;
+}): {
+  readonly nextKeys: Record<string, DesktopClientSyncShadowEntry>;
+  readonly concurrentRemotePatch: ClientSettingsPatch;
+} {
+  const nextKeys: Record<string, DesktopClientSyncShadowEntry> = { ...input.baseKeys };
+  const concurrentRemotePatch: Record<string, unknown> = {};
+
+  for (const item of input.pushed) {
+    const pushedHash = hashClientPrefValue(item.value);
+    const remote = input.remoteEntries?.[item.key];
+    if (remote !== undefined) {
+      const remoteHash = hashClientPrefValue(remote.value);
+      if (
+        remoteHash !== pushedHash &&
+        isSharedClientSettingKey(item.key) &&
+        !input.pendingKeys.has(item.key)
+      ) {
+        concurrentRemotePatch[item.key] = remote.value;
+      }
+      nextKeys[item.key] = {
+        hlcWall: remote.hlcWall,
+        hlcCnt: remote.hlcCnt,
+        valueHash: remoteHash,
+      };
+    } else {
+      const previousEntry = nextKeys[item.key];
+      nextKeys[item.key] = {
+        hlcWall: Math.max(previousEntry?.hlcWall ?? 0, input.fallbackWall),
+        hlcCnt: 0,
+        valueHash: pushedHash,
+      };
+    }
+  }
+
+  return {
+    nextKeys,
+    concurrentRemotePatch: concurrentRemotePatch as ClientSettingsPatch,
+  };
+}
+
 interface SyncCandidate {
   readonly environmentId: EnvironmentId;
   readonly profileId: ProfileId;
@@ -325,30 +371,27 @@ export function startClientPrefsSync(): () => void {
         }
         if (wroteOn === null) continue;
 
-        // Read back server-assigned HLCs so pushed keys never persist hlcWall: 0 in client_sync_shadow.
+        // Read back server-assigned HLCs and verify no concurrent remote edit won while our write was in flight.
         const readAfter = await runAtomCommand(
           appAtomRegistry,
           profileSyncEnvironment.readClientPrefs,
           { environmentId: wroteOn.environmentId, input: {} },
           { reportFailure: false },
         );
-        const updatedKeys: Record<string, DesktopClientSyncShadowEntry> = { ...nextShadow.keys };
-        const fallbackWall = Date.now();
-        for (const pushed of plan.pushToRemote) {
-          const remote = AsyncResult.isSuccess(readAfter)
-            ? readAfter.value.entries[pushed.key]
-            : undefined;
-          const previousEntry = updatedKeys[pushed.key];
-          updatedKeys[pushed.key] = {
-            hlcWall: remote?.hlcWall ?? Math.max(previousEntry?.hlcWall ?? 0, fallbackWall),
-            hlcCnt: remote?.hlcCnt ?? 0,
-            valueHash: previousEntry?.valueHash ?? hashClientPrefValue(pushed.value),
-          };
+        const readback = reconcilePostWriteReadback({
+          pushed: plan.pushToRemote,
+          remoteEntries: AsyncResult.isSuccess(readAfter) ? readAfter.value.entries : null,
+          baseKeys: nextShadow.keys,
+          pendingKeys: pendingWriteKeys,
+          fallbackWall: Date.now(),
+        });
+        if (Object.keys(readback.concurrentRemotePatch).length > 0) {
+          await applySyncedClientSettingsPatch(readback.concurrentRemotePatch);
         }
         nextShadow = {
           version: 1,
           profileId: targetProfileId,
-          keys: updatedKeys,
+          keys: readback.nextKeys,
         };
       }
 
@@ -422,18 +465,19 @@ export function startClientPrefsSync(): () => void {
         { reportFailure: false },
       );
       const previousShadow = (await readShadow()) ?? emptyShadow(targetProfileId);
-      const nextKeys: Record<string, DesktopClientSyncShadowEntry> =
+      const baseKeys: Record<string, DesktopClientSyncShadowEntry> =
         previousShadow.profileId === targetProfileId ? { ...previousShadow.keys } : {};
-      const nowWall = Date.now();
-      for (const key of keysToPush) {
-        const remote = AsyncResult.isSuccess(readAfter) ? readAfter.value.entries[key] : undefined;
-        nextKeys[key] = {
-          hlcWall: remote?.hlcWall ?? nowWall,
-          hlcCnt: remote?.hlcCnt ?? 0,
-          valueHash: hashClientPrefValue(currentSettings[key]),
-        };
+      const readback = reconcilePostWriteReadback({
+        pushed: entries,
+        remoteEntries: AsyncResult.isSuccess(readAfter) ? readAfter.value.entries : null,
+        baseKeys,
+        pendingKeys: pendingWriteKeys,
+        fallbackWall: Date.now(),
+      });
+      if (Object.keys(readback.concurrentRemotePatch).length > 0) {
+        await applySyncedClientSettingsPatch(readback.concurrentRemotePatch);
       }
-      await writeShadow({ version: 1, profileId: targetProfileId, keys: nextKeys });
+      await writeShadow({ version: 1, profileId: targetProfileId, keys: readback.nextKeys });
       return;
     }
 

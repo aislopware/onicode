@@ -25,6 +25,7 @@ import {
   openProfileLedger,
 } from "./ProfileLedger.ts";
 import {
+  MAX_PROFILE_MEMBERS,
   MEMBER_NAMESPACE,
   PROFILE_MIN_PROTOCOL_KEY,
   PROFILE_NAMESPACE,
@@ -213,7 +214,26 @@ const reconcilePair = (
       }>,
     ) =>
       Effect.gen(function* () {
-        for (const { entry, blobs } of packets) {
+        const memberPackets = packets.filter((p) => p.entry.ns === MEMBER_NAMESPACE);
+        const otherPackets = packets.filter((p) => p.entry.ns !== MEMBER_NAMESPACE);
+        if (memberPackets.length > 0) {
+          const resolveSignPubKey = (memberId: ProfileMemberId) =>
+            keyMap.get(memberId)?.signPubB64 ?? null;
+          const { excluded } = yield* currentRemovedSet(dst, founderMemberId);
+          yield* dst.ledger.mergeBatch(
+            memberPackets.map((p) => p.entry),
+            {
+              wallNowMs: wallNowMs + dst.clockOffsetMs,
+              resolveSignPubKey,
+              removedMembers: excluded,
+            },
+          );
+          const { excluded: afterExcluded } = yield* currentRemovedSet(dst, founderMemberId);
+          for (const removedId of afterExcluded) {
+            yield* dst.ledger.purgeRemovedOriginEntries(removedId);
+          }
+        }
+        for (const { entry, blobs } of otherPackets) {
           yield* applyPacket(
             dst,
             { kind: "entry", from: src.id, to: dst.id, entry },
@@ -1722,6 +1742,289 @@ describe("ProfileSim DST & Property Oracles", () => {
         assert.equal(aEntry?.entryId, healthyB.entryId);
         assert.equal(bEntry?.entryId, healthyB.entryId);
         assert.equal(DECODER.decode(aEntry!.value!), '"healthy-B"');
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "R2 DST: concurrent 63->64 admits, member edge equivocation, and Mallory HLC=0 spoof converge deterministically",
+    () =>
+      Effect.gen(function* () {
+        // 1. Concurrent 63->64 admits on two replicas converge identically on reconcile.
+        const capProfileId = pid("prof-r2-dst-cap");
+        const founderId = mid("M00");
+        const nodeA = yield* makeSimNode({
+          profileId: capProfileId,
+          founderMemberId: founderId,
+          memberId: founderId,
+          replicaId: rid("rep-M00"),
+          wallNowMs: T0,
+        });
+        const nodeB = yield* makeSimNode({
+          profileId: capProfileId,
+          founderMemberId: founderId,
+          memberId: mid("M01"),
+          replicaId: rid("rep-M01"),
+          wallNowMs: T0,
+        });
+        const capKeyMap = new Map<ProfileMemberId, MemberKeyPair>([
+          [nodeA.id, nodeA.keys],
+          [nodeB.id, nodeB.keys],
+        ]);
+
+        // Admit 63 active members total (M00..M62).
+        for (let i = 0; i < MAX_PROFILE_MEMBERS - 1; i += 1) {
+          const memberId = mid(`M${String(i).padStart(2, "0")}`);
+          const keys = i === 0 ? nodeA.keys : i === 1 ? nodeB.keys : generateMemberKeys();
+          capKeyMap.set(memberId, keys);
+          yield* nodeA.ledger.authorEntry({
+            ns: MEMBER_NAMESPACE,
+            key: memberAdmitKey(memberId, founderId),
+            value: encodeMemberAdmitValue({
+              memberId,
+              environmentId: eid(`env-${memberId}`),
+              signPubKeyB64: keys.signPubB64,
+              encPubKeyB64: keys.encPubB64,
+              admittedBy: founderId,
+              admittedAt: ISO_T0,
+            }),
+            wallNowMs: T0 + i,
+            signPrivDer: nodeA.keys.signPrivDer,
+          });
+        }
+        yield* reconcilePair(nodeA, nodeB, founderId, T0 + 100, capKeyMap);
+
+        // Both M00 and M01 concurrently admit different 64th members while partitioned.
+        const keys64A = generateMemberKeys();
+        const keys64B = generateMemberKeys();
+        capKeyMap.set(mid("M64A"), keys64A);
+        capKeyMap.set(mid("M64B"), keys64B);
+        yield* nodeA.ledger.authorEntry({
+          ns: MEMBER_NAMESPACE,
+          key: memberAdmitKey(mid("M64A"), nodeA.id),
+          value: encodeMemberAdmitValue({
+            memberId: mid("M64A"),
+            environmentId: eid("env-M64A"),
+            signPubKeyB64: keys64A.signPubB64,
+            encPubKeyB64: keys64A.encPubB64,
+            admittedBy: nodeA.id,
+            admittedAt: ISO_T0,
+          }),
+          wallNowMs: T0 + 200,
+          signPrivDer: nodeA.keys.signPrivDer,
+        });
+        yield* nodeB.ledger.authorEntry({
+          ns: MEMBER_NAMESPACE,
+          key: memberAdmitKey(mid("M64B"), nodeB.id),
+          value: encodeMemberAdmitValue({
+            memberId: mid("M64B"),
+            environmentId: eid("env-M64B"),
+            signPubKeyB64: keys64B.signPubB64,
+            encPubKeyB64: keys64B.encPubB64,
+            admittedBy: nodeB.id,
+            admittedAt: ISO_T0,
+          }),
+          wallNowMs: T0 + 200,
+          signPrivDer: nodeB.keys.signPrivDer,
+        });
+
+        yield* reconcilePair(nodeA, nodeB, founderId, T0 + 300, capKeyMap);
+        assert.deepEqual(
+          yield* nodeA.ledger.computeNamespaceDigests(),
+          yield* nodeB.ledger.computeNamespaceDigests(),
+        );
+        const rosterA = resolveRoster(yield* nodeA.ledger.listEntries(MEMBER_NAMESPACE), founderId);
+        assert.equal(rosterA.activeMembers.size, MAX_PROFILE_MEMBERS + 1);
+        assert.isTrue(rosterA.activeMembers.has(mid("M64A")));
+        assert.isTrue(rosterA.activeMembers.has(mid("M64B")));
+
+        // 2. Mallory HLC=0 spoof arriving before Founder's admit is overridden by Founder depth-0 admit.
+        const spoofProfileId = pid("prof-r2-dst-spoof");
+        const nodeF = yield* makeSimNode({
+          profileId: spoofProfileId,
+          founderMemberId: mid("F"),
+          memberId: mid("F"),
+          replicaId: rid("rep-F"),
+          wallNowMs: T0,
+        });
+        const nodeM = yield* makeSimNode({
+          profileId: spoofProfileId,
+          founderMemberId: mid("F"),
+          memberId: mid("M"),
+          replicaId: rid("rep-M"),
+          wallNowMs: T0,
+        });
+        const nodeP = yield* makeSimNode({
+          profileId: spoofProfileId,
+          founderMemberId: mid("F"),
+          memberId: mid("P"),
+          replicaId: rid("rep-P"),
+          wallNowMs: T0,
+        });
+        const realBobKeys = generateMemberKeys();
+        const fakeBobKeys = generateMemberKeys();
+        const spoofKeyMap = new Map<ProfileMemberId, MemberKeyPair>([
+          [nodeF.id, nodeF.keys],
+          [nodeM.id, nodeM.keys],
+          [nodeP.id, nodeP.keys],
+          [mid("Bob"), realBobKeys],
+        ]);
+        yield* bootstrapAdmits(nodeF, [nodeF, nodeM, nodeP], T0);
+        yield* reconcileEdges(
+          [
+            [nodeF, nodeM],
+            [nodeF, nodeP],
+          ],
+          mid("F"),
+          T0 + 50,
+          spoofKeyMap,
+        );
+
+        const spoofVal = encodeMemberAdmitValue({
+          memberId: mid("Bob"),
+          environmentId: eid("env-fake-bob"),
+          signPubKeyB64: fakeBobKeys.signPubB64,
+          encPubKeyB64: fakeBobKeys.encPubB64,
+          admittedBy: nodeM.id,
+          admittedAt: ISO_T0,
+        });
+        const spoofHash = computeContentHash(spoofVal, 0);
+        const spoofInput = {
+          envelopeVer: PROFILE_SYNC_ENVELOPE_VERSION,
+          profileId: spoofProfileId,
+          ns: MEMBER_NAMESPACE,
+          key: memberAdmitKey(mid("Bob"), nodeM.id),
+          purgeGen: 0,
+          hlcWall: 0,
+          hlcCnt: 0,
+          originMemberId: nodeM.id,
+          originReplicaId: nodeM.replicaId,
+          originSeq: 99,
+          schemaVer: 1,
+          deleted: 0,
+          contentHash: spoofHash,
+          blobHashes: [] as ReadonlyArray<string>,
+        };
+        const spoofSig = signEntry(spoofInput, nodeM.keys.signPrivDer);
+        const mallorySpoof: SignedLedgerEntry = {
+          ...spoofInput,
+          value: spoofVal,
+          entryId: spoofSig.entryId,
+          sig: spoofSig.sig,
+        };
+
+        // Deliver Mallory's HLC=0 spoof to P BEFORE Founder admits Bob.
+        yield* applyPacket(
+          nodeP,
+          { kind: "entry", from: nodeM.id, to: nodeP.id, entry: mallorySpoof },
+          mid("F"),
+          T0 + 100,
+          spoofKeyMap,
+        );
+        const founderAdmitBob = yield* nodeF.ledger.authorEntry({
+          ns: MEMBER_NAMESPACE,
+          key: memberAdmitKey(mid("Bob"), nodeF.id),
+          value: encodeMemberAdmitValue({
+            memberId: mid("Bob"),
+            environmentId: eid("env-real-bob"),
+            signPubKeyB64: realBobKeys.signPubB64,
+            encPubKeyB64: realBobKeys.encPubB64,
+            admittedBy: nodeF.id,
+            admittedAt: ISO_T0,
+          }),
+          wallNowMs: T0 + 200,
+          signPrivDer: nodeF.keys.signPrivDer,
+        });
+        // Deliver Founder's depth-0 admit to P (overrides Mallory's HLC=0 spoof) and verify F rejects Mallory's spoof.
+        yield* applyPacket(
+          nodeP,
+          { kind: "entry", from: nodeF.id, to: nodeP.id, entry: founderAdmitBob },
+          mid("F"),
+          T0 + 300,
+          spoofKeyMap,
+        );
+        const fRejectsSpoof = yield* Effect.result(
+          nodeF.ledger.mergeEntry(mallorySpoof, { wallNowMs: T0 + 300 }),
+        );
+        assert.equal(fRejectsSpoof._tag, "Failure");
+        if (
+          fRejectsSpoof._tag === "Failure" &&
+          fRejectsSpoof.failure._tag === "InvalidEnvelopeError"
+        ) {
+          assert.equal(fRejectsSpoof.failure.reason, "member_identity_mismatch");
+        }
+
+        const rosterF = resolveRoster(yield* nodeF.ledger.listEntries(MEMBER_NAMESPACE), mid("F"));
+        const rosterP = resolveRoster(yield* nodeP.ledger.listEntries(MEMBER_NAMESPACE), mid("F"));
+        assert.equal(rosterF.identities.get(mid("Bob"))?.signPubKeyB64, realBobKeys.signPubB64);
+        assert.equal(rosterP.identities.get(mid("Bob"))?.signPubKeyB64, realBobKeys.signPubB64);
+
+        // 3. Member edge equivocation delivered in opposite orders converges to identical lowest entryId & digest.
+        const makeEquivocatingRemoval = (
+          replicaSuffix: string,
+          reason: string,
+        ): SignedLedgerEntry => {
+          const val = encodeMemberRemovedValue({
+            removedBy: nodeM.id,
+            keepAdmitted: [],
+            reason,
+            removedAt: ISO_T0,
+          });
+          const input = {
+            envelopeVer: PROFILE_SYNC_ENVELOPE_VERSION,
+            profileId: spoofProfileId,
+            ns: MEMBER_NAMESPACE,
+            key: memberRemovedKey(nodeM.id, nodeM.id),
+            purgeGen: 0,
+            hlcWall: T0 + 400,
+            hlcCnt: 0,
+            originMemberId: nodeM.id,
+            originReplicaId: rid(`rep-M-${replicaSuffix}`),
+            originSeq: 1,
+            schemaVer: 1,
+            deleted: 0,
+            contentHash: computeContentHash(val, 0),
+            blobHashes: [] as ReadonlyArray<string>,
+          };
+          const sig = signEntry(input, nodeM.keys.signPrivDer);
+          return { ...input, value: val, entryId: sig.entryId, sig: sig.sig };
+        };
+        const eq1 = makeEquivocatingRemoval("a", "leave-a");
+        const eq2 = makeEquivocatingRemoval("b", "leave-b");
+        const lowestEqId = eq1.entryId < eq2.entryId ? eq1.entryId : eq2.entryId;
+
+        const eqNode1 = yield* makeSimNode({
+          profileId: spoofProfileId,
+          founderMemberId: mid("F"),
+          memberId: mid("EQ1"),
+          replicaId: rid("rep-EQ1"),
+          wallNowMs: T0,
+        });
+        const eqNode2 = yield* makeSimNode({
+          profileId: spoofProfileId,
+          founderMemberId: mid("F"),
+          memberId: mid("EQ2"),
+          replicaId: rid("rep-EQ2"),
+          wallNowMs: T0,
+        });
+        const baseMemberEntries = yield* nodeF.ledger.listEntries(MEMBER_NAMESPACE);
+        yield* eqNode1.ledger.mergeBatch(baseMemberEntries, { wallNowMs: T0 + 350 });
+        yield* eqNode2.ledger.mergeBatch(baseMemberEntries, { wallNowMs: T0 + 350 });
+        yield* eqNode1.ledger.mergeBatch([eq1, eq2], { wallNowMs: T0 + 410 });
+        yield* eqNode2.ledger.mergeBatch([eq2, eq1], { wallNowMs: T0 + 410 });
+        assert.equal(
+          (yield* eqNode1.ledger.getEntry(MEMBER_NAMESPACE, memberRemovedKey(nodeM.id, nodeM.id)))!
+            .entryId,
+          lowestEqId,
+        );
+        assert.equal(
+          (yield* eqNode2.ledger.getEntry(MEMBER_NAMESPACE, memberRemovedKey(nodeM.id, nodeM.id)))!
+            .entryId,
+          lowestEqId,
+        );
+        assert.deepEqual(
+          yield* eqNode1.ledger.computeNamespaceDigests(),
+          yield* eqNode2.ledger.computeNamespaceDigests(),
+        );
       }).pipe(Effect.scoped),
   );
 });

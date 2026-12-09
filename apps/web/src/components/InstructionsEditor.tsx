@@ -22,6 +22,8 @@ import {
   instructionsEnvironment,
   type InstructionsAvailability,
 } from "../state/instructions";
+import { environmentPresentations } from "../state/presentation";
+import { offersProfileSync, profileSyncEnvironment } from "../state/profileSync";
 import { useEnvironmentQuery } from "../state/query";
 import { useAtomCommand } from "../state/use-atom-command";
 import {
@@ -40,6 +42,13 @@ import { toastManager } from "./ui/toast";
 
 /** Antigravity drops instruction content beyond 24,000 bytes (AGENTS.md:3). */
 const ANTIGRAVITY_INSTRUCTIONS_WARN_BYTES = 24_000;
+
+const EMPTY_SHARED_INSTRUCTIONS_ENTRY: SyncedInstructionsEntry = {
+  scope: { type: "shared" },
+  text: "",
+  updatedAt: null,
+  bytes: 0,
+};
 
 export function useInstructionsAvailability(environmentId: EnvironmentId) {
   return useAtomValue(instructionsAvailabilityAtom(environmentId));
@@ -99,6 +108,17 @@ export function TieredInstructionsEditors({
     }),
     m,
   );
+  const presentation = useAtomValue(environmentPresentations.presentationAtom(environmentId));
+  const supportsProfileSync = offersProfileSync(presentation?.serverConfig);
+  const profileSyncStatusQuery = useEnvironmentQuery(
+    supportsProfileSync ? profileSyncEnvironment.status({ environmentId, input: {} }) : null,
+    m,
+  );
+  const isJoinedToProfile =
+    supportsProfileSync &&
+    (profileSyncStatusQuery.data !== null
+      ? profileSyncStatusQuery.data.profileId !== null
+      : (presentation?.serverConfig?.profileId ?? null) !== null);
   const canWriteShared = useAtomValue(
     instructionsEnvironment.writeShared.permissionAtom(environmentId),
   );
@@ -132,7 +152,12 @@ export function TieredInstructionsEditors({
   const data = query.data;
   const localEntry = projectId === null ? data.environment : data.project;
   const syncedEntry: SyncedInstructionsEntry | undefined =
-    projectId === null ? data.shared : data.repo;
+    projectId === null
+      ? (data.shared ?? (isJoinedToProfile ? EMPTY_SHARED_INSTRUCTIONS_ENTRY : undefined))
+      : (data.repo ??
+        (isJoinedToProfile && data.repoScopeKey !== undefined
+          ? { scope: { type: "repo", projectId }, text: "", updatedAt: null, bytes: 0 }
+          : undefined));
 
   // Combined bytes across all active tiers that an agent receives on this scope.
   const combinedBytes =
