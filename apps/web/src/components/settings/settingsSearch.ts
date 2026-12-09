@@ -1740,7 +1740,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/providers": null,
   "/settings/instructions": null,
   "/settings/threads": null,
-  "/settings/memory": "environment",
+  "/settings/memory": null,
   "/settings/browser": null,
   "/settings/devices": null,
   "/settings/source-control": "environment-defaults",

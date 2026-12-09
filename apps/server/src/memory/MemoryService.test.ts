@@ -7,6 +7,7 @@ import {
   InstructionsError,
   type MemoryError,
   ProviderInstanceId,
+  RunId,
   type ScheduledTaskUpsertInput,
   MemoryScopeId,
   ProjectId,
@@ -25,6 +26,8 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
+import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
+import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import * as InstructionsService from "../instructions/InstructionsService.ts";
 import { MemoryProjects } from "./MemoryProjects.ts";
@@ -814,5 +817,146 @@ describe("MemoryService", () => {
           );
         }),
       ),
+  );
+
+  it.effect("reports note byte sizes, index stats, and runs on-demand tidy", () =>
+    withMemory(() =>
+      Effect.gen(function* () {
+        const memory = yield* MemoryService;
+        yield* memory.write({
+          scope: repo,
+          type: "feedback",
+          title: "Prefer bunx",
+          description: "Use bunx instead of npx for one-off CLIs",
+          body: "Bun is installed globally.",
+        });
+        const listed = yield* memory.list;
+        const entry = listed.scopes.find((candidate) => candidate.scope === repo);
+        assert.isDefined(entry);
+        assert.isAbove(entry.notes[0]?.sizeBytes ?? 0, 0);
+        assert.isAbove(entry.indexBytes ?? 0, 0);
+        assert.strictEqual(entry.indexOmitted, 0);
+
+        const model = { instanceId: ProviderInstanceId.make("claude"), model: "haiku" };
+        const settings = Layer.mock(ServerSettingsService)({
+          getSettings: Effect.succeed({ ...DEFAULT_SERVER_SETTINGS, defaultModelSelection: model }),
+        });
+        const launchedPrompts: Array<string> = [];
+        const tidyRunId = RunId.make("tidy-run-1");
+        let activeRunId: RunId | null = tidyRunId;
+        let launchedThreadId: ThreadId | undefined;
+        let earlyGlobalError: MemoryError | undefined;
+        const launcher = Layer.mock(ThreadLaunchService)({
+          launch: (input) =>
+            Effect.gen(function* () {
+              launchedPrompts.push(input.initialMessage?.text ?? "");
+              assert.isDefined(input.threadId);
+              launchedThreadId = input.threadId;
+              // Scope fence must already be installed before launch returns.
+              earlyGlobalError = yield* memory
+                .agentSave(
+                  agent({ threadId: input.threadId, turnKey: `${input.threadId}:early` }),
+                  {
+                    ...note({ name: "early-global" }),
+                    scope: "global",
+                  },
+                )
+                .pipe(Effect.flip, Effect.orDie);
+              return {
+                threadId: input.threadId,
+                projection: { thread: { latestRunId: tidyRunId }, runs: [{ id: tidyRunId }] },
+              } as never;
+            }),
+        });
+        const projections = Layer.mock(ProjectionStoreV2)({
+          getThreadShell: () => Effect.succeed({ activeRunId } as never),
+        });
+        const tidyLayers = Layer.mergeAll(settings, launcher, projections);
+        const result = yield* memory.tidy({ projectId }).pipe(Effect.provide(tidyLayers));
+        assert.isDefined(launchedThreadId);
+        assert.deepStrictEqual(result, { scope: repo, threadId: launchedThreadId });
+        assert.strictEqual(earlyGlobalError?.code, "refused");
+        assert.strictEqual(launchedPrompts.length, 1);
+        assert.include(launchedPrompts[0] ?? "", "Consolidate this repository's Onicode memory.");
+
+        // Concurrent tidy while the launched run is active fails with conflict.
+        const conflict = yield* memory
+          .tidy({ projectId })
+          .pipe(Effect.provide(tidyLayers), Effect.flip);
+        assert.strictEqual(conflict.code, "conflict");
+
+        // The tidy turn cannot change global notes, only its own repository's notes.
+        const globalRefused = yield* memory
+          .agentSave(
+            agent({ threadId: launchedThreadId, turnKey: `${launchedThreadId}:${tidyRunId}` }),
+            {
+              ...note({ name: "global-touch" }),
+              scope: "global",
+            },
+          )
+          .pipe(Effect.flip);
+        assert.strictEqual(globalRefused.code, "refused");
+
+        // A later turn in the same thread reverts to normal scope rules.
+        activeRunId = null;
+        const laterTurn = yield* memory.agentSave(
+          agent({ threadId: launchedThreadId, turnKey: `${launchedThreadId}:later-run` }),
+          { ...note({ name: "global-touch" }), scope: "global" },
+        );
+        assert.strictEqual(laterTurn.scope, GLOBAL_SCOPE);
+
+        // Scheduled consolidation branch also enforces per-scope concurrency while active.
+        const taskId = ScheduledTaskId.make("task-tidy-1");
+        const scheduledRunId = RunId.make("sched-run-1");
+        let runNowCalls = 0;
+        const scheduled = Layer.mock(ScheduledTaskService)({
+          upsert: () => Effect.succeed({ task: { id: taskId } } as never),
+          list: () =>
+            Effect.succeed({
+              tasks: [{ id: taskId, enabled: true, projectId }],
+            } as never),
+          runNow: () =>
+            Effect.sync(() => {
+              runNowCalls += 1;
+              activeRunId = scheduledRunId;
+              return { task: { id: taskId }, threadId: ThreadId.make("sched-thread-1") } as never;
+            }),
+        });
+        const schedLayers = Layer.mergeAll(tidyLayers, scheduled);
+        yield* memory
+          .setConsolidation({ projectId, enabled: true })
+          .pipe(Effect.provide(schedLayers));
+        const schedResult = yield* memory.tidy({ projectId }).pipe(Effect.provide(schedLayers));
+        assert.deepStrictEqual(schedResult, {
+          scope: repo,
+          threadId: ThreadId.make("sched-thread-1"),
+        });
+        assert.strictEqual(runNowCalls, 1);
+        const schedConflict = yield* memory
+          .tidy({ projectId })
+          .pipe(Effect.provide(schedLayers), Effect.flip);
+        assert.strictEqual(schedConflict.code, "conflict");
+        assert.strictEqual(runNowCalls, 1);
+
+        // Bulk restore precondition (`onlyIfDeleted`) refuses to overwrite a live note.
+        const removed = yield* memory.remove({ scope: repo, name: "prefer-bunx" });
+        assert.isDefined(removed.revisionId);
+        yield* memory.restore({
+          scope: repo,
+          name: "prefer-bunx",
+          revisionId: removed.revisionId,
+          onlyIfDeleted: true,
+        });
+        const liveConflict = yield* memory
+          .restore({
+            scope: repo,
+            name: "prefer-bunx",
+            revisionId: removed.revisionId,
+            onlyIfDeleted: true,
+          })
+          .pipe(Effect.flip);
+        assert.strictEqual(liveConflict.code, "conflict");
+      }),
+    ),
   );
 });

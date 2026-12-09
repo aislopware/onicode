@@ -3399,11 +3399,7 @@
   "061db4286660c980": "Den här enheten är offline",
   "39815d187e40e09b": [["host"], " kör en äldre Onicode"],
   "bd4cc54e0b51e479": ["En annan Onicode svarar på adressen till ", ["host"]],
-  "4b3c32488aeb6888": ["Den här enhetens session på ", ["host"], " har gått ut"],
-  "4f999b756625e3c9": ["Den här enhetens åtkomst till ", ["host"], " har återkallats"],
-  "b997cb14745821fe": ["Onicode på ", ["host"], " tog inte emot den här enhetens inloggning"],
   "0e7c41f9168ff3d4": "Den här enheten kunde inte förbereda anslutningen",
-  "99764ff16fb386f2": ["Den här enheten har inte behörighet att komma åt ", ["host"]],
   "a3cef4dfb271a459": ["Onicode på ", ["host"], " godtog inte den här enheten"],
   "775c496e0a449680": ["Det gick inte att ansluta till Onicode på ", ["host"]],
   "a631a1a00876b7ac": ["Onicode på ", ["host"], " svarade inte"],
@@ -3418,38 +3414,10 @@
     ["host"],
     " och parkopplar det igen."
   ],
-  "296de0abdaad2844": [
-    "Den här enhetens session på ",
-    ["host"],
-    " har gått ut. Parkoppla den igen med en ny parkopplingslänk från ",
-    ["host"],
-    "."
-  ],
-  "f74bda2f439dc17e": [
-    "Den här enhetens åtkomst till ",
-    ["host"],
-    " har återkallats. Parkoppla den igen med en ny parkopplingslänk från ",
-    ["host"],
-    "."
-  ],
-  "16c7db717f07a9cc": [
-    "Kontrollera om en omvänd proxy framför ",
-    ["host"],
-    " tar bort Authorization-huvudet, eller parkoppla den här enheten igen med en ny parkopplingslänk från ",
-    ["host"],
-    "."
-  ],
   "a06bdd94d9a766d7": [
     "Om det fortsätter att misslyckas, ta bort ",
     ["host"],
     " från den här enheten och lägg till den igen."
-  ],
-  "be9c037310085460": [
-    "Den här enhetens inloggning till ",
-    ["host"],
-    " ger inte den åtkomst som krävs. Parkoppla den igen med en parkopplingslänk från ",
-    ["host"],
-    " som ger de behörigheter som behövs."
   ],
   "a13e24621d73dee1": [
     "Den här enhetens inloggning till ",
@@ -3478,9 +3446,6 @@
   ],
   "bf4c2c7d2c36677e": "En annan Onicode-installation svarar på den här adressen.",
   "49e6b7ec1a79408a": "Den datorn loggar inte in den här enheten från tailnet. Parkoppla den med en kod från den datorn i stället.",
-  "57b997ea239b01eb": "Miljön tog inte emot några autentiseringsuppgifter för den här begäran.",
-  "4e35f20768655e8d": "Miljösessionen har gått ut.",
-  "3db2fe8775c0c11c": "Miljösessionen har återkallats.",
   "6a7eefcdebd51956": "Miljöns autentiseringsuppgift är ogiltig.",
   "0a923bdf389555ac": "Miljöns autentiseringsuppgift ger inte den åtkomst som krävs.",
   "b554ce38015db36b": "Miljön avvisade autentiseringsbegäran.",
@@ -3962,8 +3927,6 @@
   "bebcd316dae945d9": "Det här tar bara bort projektposterna, inte filerna på disken.",
   "35dbd4fa0d95b57e": "Andra poster i det här grupperade projektet påverkas inte.",
   "0e54bead1984a4c7": "Den här åtgärden kan inte ångras.",
-  "dfed99393c514126": "Den här miljösessionen har gått ut. Uppdatera sidan eller parkoppla den här enheten igen.",
-  "e86e515f1ecc08b7": "Den här miljösessionen har återkallats. Parkoppla den här enheten igen för att återställa åtkomsten.",
   "4c754cb7b77914db": "Den här miljösessionen är inte längre giltig (invalid_credential). Uppdatera sidan eller avsluta och öppna Onicode igen.",
   "f35ed412353e4761": "Miljön svarade inte på PR-begäran.",
   "fbd8f6c6e68baa18": "Miljön togs bort.",
@@ -10800,6 +10763,7 @@
   "880d3e6e7ff86899": "Adressen till sidan som webbläsaren öppnade",
   "e52585cdfcf317cf": "Slutför inloggningen",
   "03f491b712fb39ed": "Kunde inte ångra sparningen i minnet",
+  "68ffae44a05d622b": "Öppna sparat minne i Inställningar",
   "92f054f38fa2f11d": "Ångra sparning i minnet",
   "eb2762ced90b31fa": "Ångrat",
   "f510356291976f4f": "Ångra",
@@ -18267,46 +18231,361 @@
   "8c58981aef178b97": "Före en återställning",
   "935d7f5eefbe0952": "Före en import",
   "4d833dde8892fc5e": "Innan den bekräftades",
-  "3a3ae2f4f40d974f": "Kunde inte läsa in minnet",
-  "d3b85641a996d7ab": ["Öppna borttagen anteckning ", ["title"]],
-  "02af1840fb9dcf29": ["Öppna anteckning ", ["title"]],
-  "62f2db47f10293ca": "Städa minnet varje natt",
   "8aee23987f89a680": "Ny anteckning",
+  "73e52fdcf58d33cc": ["Historik · ", ["title"]],
+  "109e1e57a230ca20": "Kunde inte öppna en tråd för att uppdatera anteckningen",
+  "74625896611f4db0": "Öppna ett projekt i den här miljön först så att Onicode kan redigera anteckningen.",
+  "9c963087a14a2aad": "Kunde inte öppna en ny tråd.",
+  "2f2ea701220e5166": ["Uppdaterad ", ["time"]],
+  "7db550208d444509": "Be Onicode uppdatera anteckningen",
+  "996f761029e8de18": "Be Onicode uppdatera, kontrollera eller glömma denna anteckning…",
+  "752d62d5ec57bd05": "Fler anteckningsåtgärder",
+  "297f415036fbc412": "Historik",
+  "f00d7aef855de9f8": [["title"], " (arkiverad)"],
+  "d4d03aab85351445": "Kunde inte återställa versionen.",
   "4885dce2603b73f5": [
     "Den läggs till i instruktionerna för ",
     ["project"],
     ", som alla trådar där följer, och lämnar minnet."
   ],
   "75de69a1c43caf92": ["Ta bort ", ["title"], " för alltid?"],
-  "a9a2220a7676e90e": "Ingen miljö ansluten",
-  "2e22fea5e4c74f16": "Anslut en miljö för att se anteckningarna som dess agenter har sparat.",
-  "511b55e2fad87d1d": "Minnet kräver en nyare server",
-  "258eef79490398d5": "Den här miljöns server sparar inget minne. Uppdatera Onicode där för att använda det.",
-  "a363437c94a97dae": "Agenter sparar anteckningar här som senare trådar ser, hos alla leverantörer. Anteckningar från minnet i Claude Code och Codex kopieras in, och deras eget minne förblir avstängt i Onicode-trådar.",
-  "90567527ce7fbc9e": "Lagras i",
-  "e807fee27e5cd426": "Ny anteckning",
-  "9c8054771608b879": "Inga anteckningar än",
-  "efa663ebbd38bdfd": "Agenter lägger till anteckningar när de lär sig dina preferenser och den här koden.",
+  "68196abfc18026cb": "Preferens",
+  "6bb82148b1197bac": "Fakta",
   "d6c8fad26b565faa": "Borttagen",
-  "115c69de3202f664": "Öppna",
+  "50038baf6f214358": "Den här anteckningen har ingen brödtext utöver sin korta beskrivning.",
+  "60bf6caa4302c829": "Fråga Onicode",
   "9b0060a7582bddfe": "Bekräftad",
-  "15b1f19d9811729d": "Städa minnet varje natt",
-  "f5a8f0b8f2297b72": "En schemalagd uppgift kl. 4:00 slår ihop dubbla anteckningar och rättar eller tar bort inaktuella, med projektets standardmodell.",
+  "7611dd11b9c280aa": "Ser rätt ut",
+  "191733cdbbea0571": "Mer",
+  "faf37da55b06d0e8": "Flytta till instruktioner…",
+  "4f87a0ed0dc2aa9c": "Redigera manuellt",
+  "46a657fe52944e57": "Radera anteckning",
+  "4fc630d6b2bf647f": "Återställ",
+  "1634284963571239": "Historik",
+  "e6c1109fa39e2f8d": "Ta bort för alltid",
+  "ef6a0cc9208d15dc": "Visar",
+  "5f6f945bcbdb9943": "Visa",
+  "d4fe0fc14ecc247e": "Tillbaka till anteckning",
+  "040c4ff1f68297da": "Återställ denna version",
   "3ac8ed47fe50bd34": "Titel",
   "35dfd187a3f73c68": "Sort",
   "6c95f544aeab1b7c": "Den rad som varje tråd ser i sitt minnesindex.",
   "16062ac4bcd9ab9e": "Anteckning",
-  "1634284963571239": "Historik",
-  "4fc630d6b2bf647f": "Återställ",
-  "aba29e77e52bca46": "Radera",
-  "9f339ffdddca80ac": "Ta bort bekräftelse",
   "4e3fc0fd5484575f": "Lägg till anteckning",
-  "672e5e7b00d63e8d": "Flytta till instruktioner",
   "17f2f29bd6264a1d": "Flytta till instruktioner?",
   "1f3e43c9417b9fff": "Den läggs till i den här miljöns instruktioner, som alla trådar i alla projekt följer, och lämnar minnet.",
   "80d58a3fd4e4212a": "Projekt",
-  "e6c1109fa39e2f8d": "Ta bort för alltid",
+  "672e5e7b00d63e8d": "Flytta till instruktioner",
   "1914cc84f43d91eb": "Anteckningen och alla dess tidigare versioner tas bort. Det går inte att ångra.",
+  "3a3ae2f4f40d974f": "Kunde inte läsa in minnet",
+  "f8394ba539158d3c": ["Raderade ”", ["title"], "”"],
+  "5ae6f8418341bf7d": "Du kan fortfarande återställa den från Nyligen raderade.",
+  "43706c14eeb1bb77": ["Det gick inte att återställa ”", ["title"], "”"],
+  "cfda9bd75efbf07a": "Allt minne",
+  "1d5257cdb4a5c923": "Kopierade mappsökväg",
+  "79e8f76fda024093": "Det gick inte att kopiera mappsökvägen",
+  "73c5f9b210c8aef2": "Minnesmapp och åtgärder",
+  "c4119dc5135ee61b": "Sök områden eller anteckningar",
+  "30ace1d1f40a393f": "Sök arkiv eller anteckningar…",
+  "7396d44bd1e6a2d7": "Rensa sökning",
+  "7678fa3ca3724a17": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "anteckning",
+        "other": "anteckningar"
+      }
+    ]
+  ],
+  "d5ebfe1149c7bea8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "preferens",
+        "other": "preferenser"
+      }
+    ]
+  ],
+  "55b2f0454a3e94a3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "aktivt arkiv",
+        "other": "aktiva arkiv"
+      }
+    ]
+  ],
+  "db54cc84af3c4999": "Aktiva arkiv",
+  "62884fe59e2efa2d": [
+    "Inget aktivt projekt · ",
+    [
+      "folders",
+      "plural",
+      {
+        "one": [["folders"], " mapp"],
+        "other": [["folders"], " mappar"]
+      }
+    ],
+    " · ",
+    [
+      "notes",
+      "plural",
+      {
+        "one": [["notes"], " anteckning"],
+        "other": [["notes"], " anteckningar"]
+      }
+    ],
+    " · ",
+    ["size"]
+  ],
+  "9ffeb007807ddab6": [
+    "Inget aktivt projekt · ",
+    [
+      "folders",
+      "plural",
+      {
+        "one": [["folders"], " mapp"],
+        "other": [["folders"], " mappar"]
+      }
+    ],
+    " · ",
+    [
+      "notes",
+      "plural",
+      {
+        "one": [["notes"], " anteckning"],
+        "other": [["notes"], " anteckningar"]
+      }
+    ]
+  ],
+  "1732c4811bf5821b": "Delas i alla projekt",
+  "ebcc2a224b549e1c": [
+    [
+      "preferences",
+      "plural",
+      {
+        "one": [["preferences"], " preferens"],
+        "other": [["preferences"], " preferenser"]
+      }
+    ],
+    ", ",
+    [
+      "facts",
+      "plural",
+      {
+        "one": [["facts"], " fakta"],
+        "other": [["facts"], " fakta"]
+      }
+    ]
+  ],
+  "3a1479134548dc43": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " raderad anteckning"],
+        "other": [["count"], " raderade anteckningar"]
+      }
+    ]
+  ],
+  "bbbd136830f44c8a": "Inga anteckningar ännu",
+  "15d861f29849d0a2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " anteckning får inte plats i omgångsindexet (fortfarande sökbar)"],
+        "other": [["count"], " anteckningar får inte plats i omgångsindexet (fortfarande sökbara)"]
+      }
+    ]
+  ],
+  "b150ce26fbc57c42": "Nattlig städning är på",
+  "63ef8658a24c37c4": "Matchande arkiv",
+  "2468f5bc4c19fe12": "Matchande anteckningar",
+  "5ec2b576c38f7e47": ["Visa alla ", ["count"], " matchande anteckningar"],
+  "850be5871b726e45": "Överallt",
+  "f013408af7f516d5": "Kunde inte ändra nattlig städning.",
+  "e6c9590ac9bcc8ac": "Kunde inte starta städning.",
+  "b377294f316c50e5": "Det gick inte att starta en städtråd just nu.",
+  "6b3c7f2a60e9a7c9": ["Städar minnet för ", ["scope"]],
+  "71002213f8e6514a": "En agent letar efter dubbletter och inaktuella fakta.",
+  "8d310750adabab46": ["Flyttade anteckningar från ", ["scope"], " till Nyligen raderade"],
+  "849c07cacbd0e917": "Vissa anteckningar kunde inte raderas",
+  "9ab79d71105f1bb5": ["Återställde raderade anteckningar för ", ["scope"]],
+  "0dd74b6dda3b10c6": "Vissa anteckningar kunde inte återställas",
+  "02323d982e107760": [["schedule"], " · Senaste körningen misslyckades (", ["when"], ")"],
+  "f1b55f11a1a22ae5": ["Senaste körningen misslyckades (", ["when"], ")"],
+  "1b66010c1f1f7ae4": [["schedule"], " · Senast städat ", ["when"]],
+  "876d547fdffef3f8": ["Senast städat ", ["when"]],
+  "dcc1fd7621bafbf5": [["schedule"], " med projektets standardmodell."],
+  "ed974b84d9d782ee": "Schemalagd automatiskt med projektets standardmodell.",
+  "c006e221e02b6479": "Slår ihop dubbletter och rättar eller tar bort inaktuella fakta med projektets standardmodell.",
+  "465a122f05c99e26": "Fler arkivåtgärder",
+  "62f2db47f10293ca": "Städa minnet varje natt",
+  "a8576614213993a3": [
+    [
+      "omitted",
+      "plural",
+      {
+        "one": [
+          ["omitted"],
+          " anteckning får inte plats i omgångsindexet (",
+          ["used"],
+          " / ",
+          ["cap"],
+          ", fortfarande nåbar via sökning). Kör Städa nu för att slå ihop dubbletter."
+        ],
+        "other": [
+          ["omitted"],
+          " anteckningar får inte plats i omgångsindexet (",
+          ["used"],
+          " / ",
+          ["cap"],
+          ", fortfarande nåbara via sökning). Kör Städa nu för att slå ihop dubbletter."
+        ]
+      }
+    ]
+  ],
+  "df1a07ceae53f271": [
+    [
+      "omitted",
+      "plural",
+      {
+        "one": [
+          ["omitted"],
+          " anteckning får inte plats i omgångsindexet (",
+          ["used"],
+          " / ",
+          ["cap"],
+          ", fortfarande nåbar via sökning)."
+        ],
+        "other": [
+          ["omitted"],
+          " anteckningar får inte plats i omgångsindexet (",
+          ["used"],
+          " / ",
+          ["cap"],
+          ", fortfarande nåbara via sökning)."
+        ]
+      }
+    ]
+  ],
+  "005ca6a0f7b7b789": [
+    [
+      "omitted",
+      "plural",
+      {
+        "one": [
+          ["omitted"],
+          " anteckning får inte plats i omgångsindexet (fortfarande nåbar via sökning). Kör Städa nu för att slå ihop dubbletter."
+        ],
+        "other": [
+          ["omitted"],
+          " anteckningar får inte plats i omgångsindexet (fortfarande nåbara via sökning). Kör Städa nu för att slå ihop dubbletter."
+        ]
+      }
+    ]
+  ],
+  "87396767e3dd5d41": [
+    [
+      "omitted",
+      "plural",
+      {
+        "one": [
+          ["omitted"],
+          " anteckning får inte plats i omgångsindexet (fortfarande nåbar via sökning)."
+        ],
+        "other": [
+          ["omitted"],
+          " anteckningar får inte plats i omgångsindexet (fortfarande nåbara via sökning)."
+        ]
+      }
+    ]
+  ],
+  "9b7d8b3ce2300065": "Filtrera anteckningar i detta arkiv",
+  "53e8ddc846f5b8d0": "Filtrera anteckningar…",
+  "c71af6bb89783277": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " anteckning"],
+        "other": [["count"], " anteckningar"]
+      }
+    ],
+    " · ",
+    ["size"]
+  ],
+  "67d8d81163c601bc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " anteckning"],
+        "other": [["count"], " anteckningar"]
+      }
+    ]
+  ],
+  "ebcf9e0f8ec593eb": ["Glöm alla anteckningar i ", ["scope"], "?"],
+  "1f19cb77c8202193": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Den här anteckningen flyttas till Nyligen raderade, där du fortfarande kan återställa den eller radera den permanent.",
+        "other": [
+          "Alla ",
+          ["count"],
+          " anteckningar flyttas till Nyligen raderade, där du fortfarande kan återställa dem eller radera dem permanent."
+        ]
+      }
+    ]
+  ],
+  "a9a2220a7676e90e": "Ingen miljö ansluten",
+  "2e22fea5e4c74f16": "Anslut en miljö för att se anteckningarna som dess agenter har sparat.",
+  "511b55e2fad87d1d": "Minnet kräver en nyare server",
+  "258eef79490398d5": "Den här miljöns server sparar inget minne. Uppdatera Onicode där för att använda det.",
+  "972c996d8cad1f5a": "Anteckningen är inte tillgänglig i det här omfånget",
+  "3d576f2a52b7bf40": "Den begärda minnesanteckningen tillhör ett annat arkiv utanför det aktuella filtret.",
+  "1d9f5ac433c74f87": "Anteckningar som Onicode minns mellan trådar och leverantörer. Öppna ett arkiv för att granska eller be Onicode uppdatera dem.",
+  "d14524394068bdfd": "Lägg till global anteckning manuellt",
+  "6793bd16fe9e2283": "Dölj lagringsmapp",
+  "c243b92be2863705": "Visa lagringsmapp",
+  "46f41f7c79b36bc7": "Kopiera mappsökväg",
+  "0cf736e2dba720db": "nattlig städning på",
+  "7245d8521ab7822d": "raderade",
+  "90567527ce7fbc9e": "Lagras i",
+  "ffd3cdd328e21c9d": "Kopiera",
+  "33b1f00f6d37788e": "Inga arkivanteckningar ännu",
+  "2ccc1f1c4a6c3644": "Agenter lägger till anteckningar när de lär sig dina preferenser och arkiv.",
+  "c5083991a9051fa7": "Överallt",
+  "9eda62107551fc6d": "Alla projekt",
+  "a8d78bdbfe6e44d1": "Lokal mapp",
+  "8204875f905524ef": "Inget matchande minne",
+  "838f58d9d0334a60": "Prova ett annat sökord, projektnamn eller en preferens.",
+  "7547c9860749fed4": "Lägg till anteckning manuellt",
+  "d0afcce21027a499": "Kopiera minnesmappens sökväg",
+  "c3868273e7661879": "Glöm alla anteckningar i mappen…",
+  "c55120a680cd85a2": "Inget aktivt projekt",
+  "9c006fd1364b8929": "Automatisk städning",
+  "bba1e3a22505b87f": "Startar…",
+  "5dc9a57b98e848bc": "Städa nu",
+  "f1d3e7f7f7ee0abd": "Indexet är fullt",
+  "1594e99201ab43a1": "Preferenser",
+  "df599d5d28354057": "Fakta",
+  "b898d2a7a7b71856": "Inga anteckningar matchar filtret",
+  "fb79b3edec0422cc": "Inga preferenser sparade här ännu",
+  "387a53e67477bb46": "Inga fakta sparade här ännu",
+  "10cb28cd1c3312d2": "Rensa filtret eller byt flik.",
+  "360052ddc40fbe71": "Preferenser sparar hur du vill att agenter ska arbeta och rättelser du gett.",
+  "f8b7ba317f93870c": "Fakta fångar detaljer och referenser i arkivet som agenter kontrollerar igen vid behov.",
+  "7a8ec4ce7cf50dc7": "Nyligen raderade",
+  "3492c705b7857371": "Återställ alla",
+  "8cadc2eb228de841": "Glömmer…",
+  "96eefd49e6c18b38": "Glöm alla anteckningar",
   "cf6dd5eb5d624b4b": "Mikrofoner, föredragen först",
   "77ed3a8ee4c895f3": ["Flytta upp ", ["name"]],
   "efea9381e4240de0": ["Flytta ned ", ["name"]],
@@ -19437,7 +19716,6 @@
   "b1c1013f48732aec": ["Ge denna URL till en agent som kan nå den här miljön: ", ["url"]],
   "579a261154e2db62": "Kopiera MCP-URL",
   "4a1e6124e121d54f": "Kopiera spårnings-ID",
-  "ffd3cdd328e21c9d": "Kopiera",
   "903d91cbbe864b52": "Inga sparade fjärrmiljöer",
   "942ef46648d0a37b": "Klicka på ”Lägg till miljö” för att parkoppla en annan miljö.",
   "b7ea7dfbb8ca647c": "Sö",
@@ -20295,6 +20573,7 @@
   "16404f8cc944920b": "Visa SKILL.md",
   "101db0f3cd98abd8": "Sök efter uppdatering",
   "59208fb471d35a57": "Kopiera till Onicode",
+  "aba29e77e52bca46": "Radera",
   "2c0ec330ab40ba9f": "Granska vad som ändras. Inget ändras förrän du tillämpar det.",
   "19d4b890532a5103": "Tillagd",
   "234071c48c049844": "Borttagen",
@@ -23124,6 +23403,7 @@
   "e5f0a740f34abf81": "öppna körning",
   "b64bad46b0393fcc": "läs körningen",
   "8779da9f65deb1b4": "filtrera",
+  "115c69de3202f664": "Öppna",
   "a7cada74ffde72c4": [
     [
       "count",
@@ -23442,16 +23722,6 @@
     " finns inte i den inlästa diffen."
   ],
   "400e883fd0e1a9b6": "Öppna i Kod",
-  "67d8d81163c601bc": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " anteckning"],
-        "other": [["count"], " anteckningar"]
-      }
-    ]
-  ],
   "00e01016036ec853": "Anteckningar för det här stoppet",
   "21f01eabc7b5096e": "Granskningsrundtur",
   "16d94435a8c5fa70": [
@@ -23512,6 +23782,43 @@
   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
   "3c0251c48f1b09b1": "Öppna guiden",
   "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
+  "4b3c32488aeb6888": ["Den här enhetens session på ", ["host"], " har gått ut"],
+  "4f999b756625e3c9": ["Den här enhetens åtkomst till ", ["host"], " har återkallats"],
+  "b997cb14745821fe": ["Onicode på ", ["host"], " tog inte emot den här enhetens inloggning"],
+  "99764ff16fb386f2": ["Den här enheten har inte behörighet att komma åt ", ["host"]],
+  "296de0abdaad2844": [
+    "Den här enhetens session på ",
+    ["host"],
+    " har gått ut. Parkoppla den igen med en ny parkopplingslänk från ",
+    ["host"],
+    "."
+  ],
+  "f74bda2f439dc17e": [
+    "Den här enhetens åtkomst till ",
+    ["host"],
+    " har återkallats. Parkoppla den igen med en ny parkopplingslänk från ",
+    ["host"],
+    "."
+  ],
+  "16c7db717f07a9cc": [
+    "Kontrollera om en omvänd proxy framför ",
+    ["host"],
+    " tar bort Authorization-huvudet, eller parkoppla den här enheten igen med en ny parkopplingslänk från ",
+    ["host"],
+    "."
+  ],
+  "be9c037310085460": [
+    "Den här enhetens inloggning till ",
+    ["host"],
+    " ger inte den åtkomst som krävs. Parkoppla den igen med en parkopplingslänk från ",
+    ["host"],
+    " som ger de behörigheter som behövs."
+  ],
+  "57b997ea239b01eb": "Miljön tog inte emot några autentiseringsuppgifter för den här begäran.",
+  "4e35f20768655e8d": "Miljösessionen har gått ut.",
+  "3db2fe8775c0c11c": "Miljösessionen har återkallats.",
+  "dfed99393c514126": "Den här miljösessionen har gått ut. Uppdatera sidan eller parkoppla den här enheten igen.",
+  "e86e515f1ecc08b7": "Den här miljösessionen har återkallats. Parkoppla den här enheten igen för att återställa åtkomsten.",
   "1157f537c401b4c1": "Visa subagenter",
   "812a2837be6f89a7": "Den här tråden har inga subagenter ännu.",
   "af78759c2937cec5": "Inga subagenter i den här tråden ännu.",

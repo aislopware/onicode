@@ -3127,6 +3127,7 @@ export const layerWsRpc = (
         [WS_METHODS.memoryConfirm]: (input) => memory.confirm(input),
         [WS_METHODS.memoryPromote]: (input) => memory.promote(input),
         [WS_METHODS.memorySetConsolidation]: (input) => memory.setConsolidation(input),
+        [WS_METHODS.memoryTidy]: (input) => memory.tidy(input),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
           scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
         // A save from a client is the user's, so it also takes back a task an agent last edited.

@@ -4183,11 +4183,7 @@
   "061db4286660c980": "To urządzenie jest offline",
   "39815d187e40e09b": [["host"], " uruchamia starszy Onicode"],
   "bd4cc54e0b51e479": ["Pod adresem ", ["host"], " odpowiada inne Onicode"],
-  "4b3c32488aeb6888": ["Sesja tego urządzenia na ", ["host"], " wygasła"],
-  "4f999b756625e3c9": ["Dostęp tego urządzenia do ", ["host"], " został odwołany"],
-  "b997cb14745821fe": ["Onicode na ", ["host"], " nie otrzymał logowania tego urządzenia"],
   "0e7c41f9168ff3d4": "To urządzenie nie mogło przygotować połączenia",
-  "99764ff16fb386f2": ["To urządzenie nie ma uprawnień do dostępu do ", ["host"]],
   "a3cef4dfb271a459": ["Onicode na ", ["host"], " nie zaakceptował tego urządzenia"],
   "775c496e0a449680": ["Nie udało się połączyć z Onicode na ", ["host"]],
   "a631a1a00876b7ac": ["Onicode na ", ["host"], " nie odpowiedział"],
@@ -4202,38 +4198,10 @@
     ["host"],
     " i sparuj je ponownie."
   ],
-  "296de0abdaad2844": [
-    "Sesja tego urządzenia na ",
-    ["host"],
-    " wygasła. Sparuj je ponownie z nowym linkiem parowania z ",
-    ["host"],
-    "."
-  ],
-  "f74bda2f439dc17e": [
-    "Dostęp tego urządzenia do ",
-    ["host"],
-    " został odwołany. Sparuj je ponownie z nowym linkiem parowania z ",
-    ["host"],
-    "."
-  ],
-  "16c7db717f07a9cc": [
-    "Sprawdź, czy reverse proxy przed ",
-    ["host"],
-    " nie usuwa nagłówka Authorization, albo sparuj to urządzenie ponownie z nowym linkiem parowania z ",
-    ["host"],
-    "."
-  ],
   "a06bdd94d9a766d7": [
     "Jeśli problem się powtarza, usuń ",
     ["host"],
     " z tego urządzenia i dodaj ponownie."
-  ],
-  "be9c037310085460": [
-    "Logowanie tego urządzenia do ",
-    ["host"],
-    " nie przyznaje wymaganego dostępu. Sparuj je ponownie za pomocą linku parowania z ",
-    ["host"],
-    ", który przyznaje potrzebne uprawnienia."
   ],
   "a13e24621d73dee1": [
     "Logowanie tego urządzenia do ",
@@ -4258,9 +4226,6 @@
   "1b71a62f4551088c": ["Poświadczenie połączenia ", ["connectionId"], " jest niedostępne."],
   "bf4c2c7d2c36677e": "Pod tym adresem odpowiada inna instalacja Onicode.",
   "49e6b7ec1a79408a": "Ten komputer nie loguje tego urządzenia z tailnetu. Zamiast tego sparuj je kodem z tamtego komputera.",
-  "57b997ea239b01eb": "Środowisko nie otrzymało poświadczeń dla tego żądania.",
-  "4e35f20768655e8d": "Sesja środowiska wygasła.",
-  "3db2fe8775c0c11c": "Sesja środowiska została odwołana.",
   "6a7eefcdebd51956": "Poświadczenie środowiska jest nieprawidłowe.",
   "0a923bdf389555ac": "Poświadczenie środowiska nie przyznaje wymaganego dostępu.",
   "b554ce38015db36b": "Środowisko odrzuciło żądanie uwierzytelnienia.",
@@ -4783,8 +4748,6 @@
   "bebcd316dae945d9": "To usuwa tylko wpisy projektów, a nie pliki na dysku.",
   "35dbd4fa0d95b57e": "Inne wpisy w tym zgrupowanym projekcie pozostają bez zmian.",
   "0e54bead1984a4c7": "Tej akcji nie można cofnąć.",
-  "dfed99393c514126": "Ta sesja środowiska wygasła. Odśwież stronę lub sparuj to urządzenie ponownie.",
-  "e86e515f1ecc08b7": "Ta sesja środowiska została odwołana. Sparuj to urządzenie ponownie, aby przywrócić dostęp.",
   "4c754cb7b77914db": "Ta sesja środowiska nie jest już ważna (invalid_credential). Odśwież stronę albo wyjdź i otwórz ponownie Onicode.",
   "f35ed412353e4761": "Środowisko nie odpowiedziało na żądanie PR.",
   "fbd8f6c6e68baa18": "Środowisko zostało usunięte.",
@@ -7832,6 +7795,7 @@
   "16da8b4d8924a6a2": "Czat",
   "c1d65ff684515b18": "Zaplanowane zadania",
   "9a7160012020a576": "Pamięć",
+  "97768279bb2c7c63": "Inne foldery",
   "7993f585e987a780": "Notatka w pamięci",
   "323911d52a848a99": "Nowe zaplanowane zadanie",
   "e16a5f04ad34bea6": "Edytuj zaplanowane zadanie",
@@ -10255,7 +10219,6 @@
   "c994fd04f92ed6ed": "Na tej maszynie",
   "abd95723403df0ca": ["Nowy wątek w ", ["project"]],
   "8253bf01dd74b3f5": "Przejdź do pliku",
-  "ee4d104c54e60bd3": "Agenci",
   "b0fa7077d63b1b71": "Otwórz terminal",
   "e5303c69b96c06dc": "Przejrzyj zmiany",
   "d06b4f34bb41ab30": "Skopiuj link PR lub wątek",
@@ -12330,6 +12293,7 @@
   "764828e4b7507466": "Zdalny pulpit",
   "880078d5909f2abe": "Wyświetl ekran",
   "9ab5c295738af58a": "Oglądaj ten komputer i steruj nim, gdy jego aplikacja desktopowa go udostępnia.",
+  "ee4d104c54e60bd3": "Agenci",
   "320deaf240a0a6d1": "Dodawaj, edytuj i loguj się do serwerów MCP dostępnych dla każdego agenta tutaj.",
   "f3bf872514930a0b": "Dodawaj, aktualizuj i przełączaj umiejętności, które dostaje tu każdy agent.",
   "034a77be6f19e5b8": "Odśwież dostawców",
@@ -12692,6 +12656,8 @@
   "06cd6b2977eca575": "Dotyczy kompozytora, gdy podłączona jest klawiatura sprzętowa.",
   "2d305326dda2e5da": "Domyślne systemowe",
   "4a2528bddfc4b083": "Żądanie nie powiodło się.",
+  "30ace1d1f40a393f": "Szukaj repozytoriów lub notatek…",
+  "c1bbf74f588cbed6": "Połącz się z tym środowiskiem, aby zobaczyć jego pamięć.",
   "0487a7e8af9d650d": "Połącz środowisko, aby zobaczyć jego pamięć.",
   "88811154ed734369": "Żadne środowiska nie pasują do tych filtrów. Zmień filtr powyżej.",
   "59ded5a598eeb696": [
@@ -12699,36 +12665,185 @@
     ": ten serwer nie przechowuje pamięci. Zaktualizuj na nim Onicode, aby z niej korzystać."
   ],
   "86036a2e9dbe9119": "Serwer tego środowiska nie przechowuje pamięci. Zaktualizuj na nim Onicode, aby z niej korzystać.",
-  "378c4dc256e5e46a": [["environment"], ": ", ["directory"]],
-  "5d7f88cff012483f": "Pamięć jest jeszcze pusta",
-  "7af52b7d61296d03": "Agenci zapisują notatki, gdy poznają Twoje preferencje i ten kod. Możesz też napisać własną.",
-  "8aee23987f89a680": "Nowa notatka",
+  "67d8d81163c601bc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " notatka"],
+        "few": [["count"], " notatki"],
+        "many": [["count"], " notatek"],
+        "other": [["count"], " notatek"]
+      }
+    ]
+  ],
+  "55673da035cedbb9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " preferencja"],
+        "few": [["count"], " preferencje"],
+        "many": [["count"], " preferencji"],
+        "other": [["count"], " preferencji"]
+      }
+    ]
+  ],
+  "2c07c3b55c33e42e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " aktywne repo"],
+        "few": [["count"], " aktywne repo"],
+        "many": [["count"], " aktywnych repo"],
+        "other": [["count"], " aktywnych repo"]
+      }
+    ]
+  ],
+  "2fd8f7b2b667030c": "Brak wyników",
+  "7b2f5135ddd1655e": "Brak pasującej pamięci",
+  "f3803b909da64f8c": "Spróbuj innego słowa kluczowego, nazwy projektu lub preferencji.",
+  "63ef8658a24c37c4": "Pasujące repozytoria",
+  "2468f5bc4c19fe12": "Pasujące notatki",
+  "5ec2b576c38f7e47": ["Pokaż wszystkie ", ["count"], " pasujące notatki"],
+  "db54cc84af3c4999": "Aktywne repozytoria",
+  "d3bac0e5f028524a": "Brak aktywnego projektu",
+  "9d83a31eea8780ee": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " folder"],
+        "few": [["count"], " foldery"],
+        "many": [["count"], " folderów"],
+        "other": [["count"], " folderów"]
+      }
+    ]
+  ],
+  "c46e38ae0c542b13": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fakt"],
+        "few": [["count"], " fakty"],
+        "many": [["count"], " faktów"],
+        "other": [["count"], " faktów"]
+      }
+    ]
+  ],
+  "33cce66e80e65723": "Nocne porządkowanie",
+  "850be5871b726e45": "Wszędzie",
+  "1732c4811bf5821b": "Współdzielona między wszystkimi projektami",
+  "3b57d69490ac0b76": "Brak innych folderów",
+  "aff00f62902889c1": "Cała zapisana pamięć należy do Twoich aktywnych projektów.",
+  "b674c6dc6061cba4": "Nie znaleziono folderu pamięci",
+  "f7a861fba504613d": "To repozytorium mogło zostać usunięte lub przeniesione na inny zdalny serwer.",
+  "f8124f2bd94a7665": "Nie udało się uruchomić porządkowania",
+  "b377294f316c50e5": "Nie można teraz uruchomić wątku porządkowania.",
+  "ae95ba69141733e1": "Porządkowanie pamięci",
+  "71002213f8e6514a": "Agent sprawdza notatki pod kątem duplikatów i nieaktualnych faktów.",
+  "ebcf9e0f8ec593eb": ["Zapomnieć wszystkie notatki w ", ["scope"], "?"],
+  "56ff165240bbb77b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Ta notatka trafi do Ostatnio usuniętych, skąd nadal możesz ją przywrócić.",
+        "other": [
+          "Wszystkie ",
+          ["count"],
+          " notatek trafi do Ostatnio usuniętych, skąd nadal możesz je przywrócić."
+        ]
+      }
+    ]
+  ],
+  "76b1a278aaf03da2": "Zapomnij wszystko",
+  "40e4174b04c6b5df": "Nie udało się usunąć notatek",
+  "475f672350320558": "Nie udało się przywrócić notatek",
+  "02323d982e107760": [["schedule"], " · Ostatnie uruchomienie nie powiodło się (", ["when"], ")"],
+  "f1b55f11a1a22ae5": ["Ostatnie uruchomienie nie powiodło się (", ["when"], ")"],
+  "1b66010c1f1f7ae4": [["schedule"], " · Ostatnie porządkowanie ", ["when"]],
+  "876d547fdffef3f8": ["Ostatnie porządkowanie ", ["when"]],
+  "dcc1fd7621bafbf5": [["schedule"], " na domyślnym modelu projektu."],
+  "c006e221e02b6479": "Łączy duplikaty i poprawia lub usuwa nieaktualne fakty za pomocą domyślnego modelu projektu.",
+  "cbc8c349c33c0b8b": "Więcej",
+  "f4f3d46e7e3bae1b": "Dodaj notatkę ręcznie",
+  "bffc0568e5a8a02f": "Kopiuj ścieżkę folderu",
+  "c2e6f91c11998f93": "Zapomnij wszystkie notatki w folderze…",
+  "53e8ddc846f5b8d0": "Filtruj notatki…",
+  "e9a6ee1559823ad1": "Automatyczne porządkowanie",
   "62f2db47f10293ca": "Porządkuj pamięć co noc",
-  "733dc90a22ce8d01": "Każdej nocy agent scala zduplikowane notatki oraz poprawia lub usuwa te, które straciły aktualność.",
   "a223179a7330b897": "Nie udało się zmienić nocnego porządkowania",
-  "5d235619409bedd6": ["Usunięte · ", ["scope"]],
+  "b464f798aeda63f7": "Uporządkuj teraz",
+  "bf1ccd7b3d4765b0": "Uruchom teraz wątek agenta, aby połączyć duplikaty i sprawdzić fakty.",
+  "5f8824df5279086b": [
+    [
+      "omitted",
+      "plural",
+      {
+        "one": [
+          ["omitted"],
+          " notatka nie mieści się w indeksie tury (",
+          ["used"],
+          " / ",
+          ["cap"],
+          ", nadal możliwa do wyszukania)."
+        ],
+        "other": [
+          ["omitted"],
+          " notatek nie mieści się w indeksie tury (",
+          ["used"],
+          " / ",
+          ["cap"],
+          ", nadal możliwe do wyszukania)."
+        ]
+      }
+    ]
+  ],
+  "31de5c0ca3f6f116": [
+    [
+      "omitted",
+      "plural",
+      {
+        "one": [
+          ["omitted"],
+          " notatka nie mieści się w indeksie tury (nadal możliwa do wyszukania)."
+        ],
+        "other": [
+          ["omitted"],
+          " notatek nie mieści się w indeksie tury (nadal możliwe do wyszukania)."
+        ]
+      }
+    ]
+  ],
+  "9895823c62766cb6": ["Preferencje (", ["count"], ")"],
+  "26ccd4641e002375": ["Fakty (", ["count"], ")"],
+  "aba29d437ae25c42": "Preferencje",
+  "d6cf1b164302ad4b": "Fakty",
+  "875cb323f6d33141": "Żadna notatka nie pasuje do filtra",
+  "7c190a9cacbe1d70": "Brak zapisanych preferencji",
+  "1cb101dbe3833449": "Brak zapisanych faktów",
+  "7fa92316c8559803": "Wyczyść filtr lub przełącz kartę.",
+  "daddb725943be1dc": "Preferencje zapisują sposób pracy agentów i Twoje poprawki.",
+  "a4b3948317ecc18a": "Fakty gromadzą szczegóły repozytorium i odniesienia, które agenci weryfikują w razie potrzeby.",
+  "a6aad44d2a223a87": ["Ostatnio usunięte (", ["count"], ")"],
   "15164e861c8feaa6": "Otwórz usuniętą notatkę, aby ją przywrócić lub usunąć na zawsze.",
+  "eaa44c884905fdbc": "Przywróć wszystkie",
   "a204db1afdee729c": "Potwierdzona",
+  "f00d7aef855de9f8": [["title"], " (zarchiwizowany)"],
+  "a5d6d67660dba773": "Wątek źródłowy",
   "836ea91e7a814dae": "Nie udało się zapisać notatki",
   "2502094cd1639ed2": "Nie udało się przywrócić notatki",
-  "24a80b5b89852823": "Usunięte",
-  "bfc2ae6dff306097": "Notatka",
-  "b8280dcc9dac7ca8": "Tytuł",
-  "d6a09e7ed0fbbb2d": "Jedna linia, która mówi agentowi, kiedy ta notatka ma znaczenie",
-  "e73eb069acce4b24": "Treść",
-  "6345fa1e1439b60a": "Typ",
-  "8de89493e87a4ccf": "Zapisz",
-  "c2d37b90e23fefb5": "Cofnij potwierdzenie",
-  "423bf0fb5c489b8d": "Potwierdź",
-  "6cafcd9986235640": "Oznacz tę notatkę jako sprawdzoną przez Ciebie.",
-  "e49303776b6dd93a": "Nie udało się zmienić notatki",
-  "aefa7d0bde5653ce": "Przenieś do instrukcji",
-  "7005fbeac81412bf": "Każdy wątek w tym środowisku będzie jej przestrzegać, a notatka zniknie z pamięci.",
-  "02f91377ac932f7f": [
-    "Każdy wątek w ",
-    ["project"],
-    " będzie jej przestrzegać, a notatka zniknie z pamięci."
-  ],
+  "170a65c89426fe11": "Nie udało się uruchomić wątku",
+  "563b7873be3bc844": "Brak dostępnego projektu",
+  "74625896611f4db0": "Najpierw otwórz projekt w tym środowisku, aby Onicode mógł edytować tę notatkę.",
+  "ec4ec70cdccf87ed": "Nie udało się otworzyć wątku",
+  "bd3eb121e41826a9": "Nie udało się załadować szkiców.",
+  "fbc93ccd5af5f6cd": "Zaktualizuj pamięć",
+  "8aee23987f89a680": "Nowa notatka",
+  "297f415036fbc412": "Historia",
   "775c5b060cbd7631": "Przenieść do instrukcji?",
   "3351e445fcd08158": "Notatka staje się instrukcją i znika z pamięci. Możesz ją przywrócić z sekcji Usunięte.",
   "aa8f176288a20ba1": [
@@ -12737,22 +12852,55 @@
     " i znika z pamięci. Możesz ją przywrócić z sekcji Usunięte."
   ],
   "c9403ff5411abf38": "Nie udało się przenieść notatki",
-  "bc4488f7d4ceab77": "Możesz ją później przywrócić.",
+  "defd4746199af13a": ["Przenieś do ", ["project"]],
+  "a3a3da10069a858f": "Przenieś do instrukcji…",
+  "a8dba5d260fb035d": ["Historia (", ["count"], ")"],
+  "d4c9cf3787545f93": "Edytuj ręcznie",
+  "ca5f9da157b9e762": "Usuń notatkę",
   "f5f5efe1b07459b8": "Nie udało się usunąć notatki",
+  "43fcfd1dcb02d09d": "Wersje",
+  "e9b744743c641bd0": "Przywrócenie wersji zachowuje bieżącą w historii.",
+  "8b4f6a1d2f589a51": "Wróć do notatki",
+  "b840360edbb64d6b": "Przywróć tę wersję",
+  "01924a7ad03745c7": "Przywrócić tę wersję?",
   "38cff4f1fa314e4a": "Przywróć",
+  "bfc2ae6dff306097": "Notatka",
+  "b8280dcc9dac7ca8": "Tytuł",
+  "d6a09e7ed0fbbb2d": "Jedna linia, która mówi agentowi, kiedy ta notatka ma znaczenie",
+  "e73eb069acce4b24": "Treść",
+  "6345fa1e1439b60a": "Typ",
+  "8de89493e87a4ccf": "Zapisz",
+  "4b809238e23ca1f6": "Preferencja",
+  "8ab5eb6aa1f4a1cf": "Fakt",
+  "24a80b5b89852823": "Usunięte",
+  "cdb78a9b3e4b314f": "Poproś Onicode o aktualizację",
+  "f37060b3ad39d329": "Co powinno się zmienić?",
+  "322ed48ed9c5fc55": "np. Zaktualizuj ten fakt, sprawdź lub zapomnij…",
+  "05997971fe3d210f": "Poproś Onicode",
+  "0d71b46167ed165d": "Potwierdzona",
+  "4ac0d1ab829e23c1": "Wygląda dobrze",
+  "9d58e2251747351c": "Dotknij, aby usunąć potwierdzenie.",
+  "118abc24c34c9113": "Oznacz tę preferencję jako sprawdzoną.",
+  "e49303776b6dd93a": "Nie udało się zmienić notatki",
   "1d9d3be050cc4702": "Usuń na zawsze",
   "65ee336724282cd6": "Usunąć tę notatkę na zawsze?",
   "b08be70619de48a5": "Notatka i cała jej historia zostaną usunięte. Tego nie można cofnąć.",
-  "297f415036fbc412": "Historia",
-  "e9b744743c641bd0": "Przywrócenie wersji zachowuje bieżącą w historii.",
-  "01924a7ad03745c7": "Przywrócić tę wersję?",
+  "34eb59d0956c8bd9": "Przy webhooku",
+  "da84d6f85d459480": ["Raz o ", ["time"]],
+  "6b3d4217064fa954": ["Codziennie o ", ["time"]],
   "9885179d7635238b": "Przed zapisem",
   "8acac05ee01f8915": "Przed edycją",
   "08785b4c59814337": "Przed usunięciem",
   "8c58981aef178b97": "Przed przywróceniem",
   "935d7f5eefbe0952": "Przed importem",
   "33c571062ac792b6": "Przed potwierdzeniem",
-  "bc522c452692b25b": "Agenci zapisują tu notatki, które czytają późniejsze wątki, u każdego dostawcy. Pamięć Claude Code i Codex jest importowana.",
+  "33b1f00f6d37788e": "Brak notatek repozytoriów",
+  "2ccc1f1c4a6c3644": "Agenci dodają notatki, poznając Twoje preferencje i repozytoria.",
+  "fb3824a627896904": "Zapisane foldery pamięci bez aktywnego projektu w tym środowisku. Otwórz folder, aby przejrzeć lub zapomnieć jego notatki.",
+  "157894a45511421d": "Wczytywanie folderów pamięci…",
+  "b2b7060944e3a789": "Wczytywanie pamięci…",
+  "f1d3e7f7f7ee0abd": "Indeks jest pełny",
+  "50038baf6f214358": "Ta notatka nie ma treści poza krótkim opisem.",
   "594e7e2af13a8e52": "Telefony pokazują pierwsze cztery włączone sekcje; paski tabletów Android pokazują wszystkie włączone sekcje. Pozostałe sekcje pojawiają się na górze Ustawień. Ukryte sekcje pojawiają się tylko tutaj. Ustawienia zawsze są na końcu. Zapisane na tym urządzeniu.",
   "e4ae57e5f7524e2b": "Wybierz linki widoczne w nawigacji. Ustawienia są zawsze widoczne. Zapisano na tym urządzeniu.",
   "55e1dbf06069a49a": "Kolejność kart",
@@ -12944,7 +13092,6 @@
   "e0aa6fd386bfdbbc": "Nowy wątek przy każdym uruchomieniu",
   "2c4a1f91841daf05": "Jeden wątek, ta sama rozmowa",
   "f6073c3a3b8a7b7a": "Jeden wątek, świeża sesja",
-  "34eb59d0956c8bd9": "Przy webhooku",
   "4ca0309557e3e88e": ["Jednorazowo, ", ["date"], " o ", ["time"]],
   "dacb40d170b2af7d": "Codziennie",
   "d233ff3336e524e0": [["days"], " o ", ["time"]],
@@ -13726,6 +13873,7 @@
   "06f2a471c549be90": "Ta trasa terminala wymaga aktywnego wątku i obszaru roboczego.",
   "1a7617a039b685ae": ["Zamknąć terminal „", ["label"], "“?"],
   "6d38a02add68cecc": "To zatrzyma działający proces i wyczyści jego historię.",
+  "423bf0fb5c489b8d": "Potwierdź",
   "52b7ac343f4aa5c7": "Nie udało się zamknąć terminala",
   "69b4919df47f81df": "Sprawdź połączenie i spróbuj ponownie.",
   "b3fa1369256921f6": "Terminal niedostępny",
@@ -14037,6 +14185,7 @@
   "08ace06c89b1257e": "Dokończ logowanie",
   "8aecbd38f1facf71": "Zatwierdź dostęp w przeglądarce. Następnie otworzy się strona, która może się nie wczytać: skopiuj adres tej strony i wklej go tutaj.",
   "03f491b712fb39ed": "Nie udało się cofnąć zapisania w pamięci",
+  "68ffae44a05d622b": "Otwórz zapisaną pamięć w Ustawieniach",
   "92f054f38fa2f11d": "Cofnij zapisanie w pamięci",
   "eb2762ced90b31fa": "Cofnięto",
   "f510356291976f4f": "Cofnij",
@@ -14408,7 +14557,6 @@
   "721cb639ea5ceb9c": "Agent zarządzany przez dostawcę. Jego praca pojawia się w transkrypcji.",
   "80c7d5ba3fa1bc47": "Otwiera wątek tego agenta",
   "1d6d80b2f96bbc4e": ["Otwiera widok tylko do odczytu wątku tego agenta na ", ["label"]],
-  "2a61b633ec5035a5": "Brak agentów",
   "f633934087f0e639": "Przypięte",
   "ea787f86d6102a07": "Aktywne",
   "0cf13c0cce4c25bc": "Uśpione",
@@ -14922,6 +15070,7 @@
     ]
   ],
   "ad759f5617a56aad": "Jego wątek nie jest jeszcze dostępny",
+  "2a61b633ec5035a5": "Brak agentów",
   "16b4c53c12aac779": "Wybierz folder",
   "73ec94623d406aa9": "Kontynuuj bez projektu",
   "498701a5b08b60f0": "Przenieś wątek do projektu",
@@ -15381,7 +15530,6 @@
   "96e3b0357ff09b65": ["Wpisz ", ["command"], " zamiast tego."],
   "6e01e12de3f3f856": "Ta maszyna nie może uruchamiać wątków bez projektu.",
   "94a98eaedcb11fe4": "Serwer nie mógł tego przygotować.",
-  "bd3eb121e41826a9": "Nie udało się załadować szkiców.",
   "2fb50136186574af": "Triage",
   "6a39ed6983dfb505": "Nic nie zginie: twoje wątki działają dalej na twoich komputerach, gdy aplikacja się aktualizuje.",
   "ca910cc23088a216": "Nie udało się pobrać aktualizacji.",
@@ -16344,5 +16492,42 @@
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Wywołania narzędzi na czacie",
   "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne.",
+  "4b3c32488aeb6888": ["Sesja tego urządzenia na ", ["host"], " wygasła"],
+  "4f999b756625e3c9": ["Dostęp tego urządzenia do ", ["host"], " został odwołany"],
+  "b997cb14745821fe": ["Onicode na ", ["host"], " nie otrzymał logowania tego urządzenia"],
+  "99764ff16fb386f2": ["To urządzenie nie ma uprawnień do dostępu do ", ["host"]],
+  "296de0abdaad2844": [
+    "Sesja tego urządzenia na ",
+    ["host"],
+    " wygasła. Sparuj je ponownie z nowym linkiem parowania z ",
+    ["host"],
+    "."
+  ],
+  "f74bda2f439dc17e": [
+    "Dostęp tego urządzenia do ",
+    ["host"],
+    " został odwołany. Sparuj je ponownie z nowym linkiem parowania z ",
+    ["host"],
+    "."
+  ],
+  "16c7db717f07a9cc": [
+    "Sprawdź, czy reverse proxy przed ",
+    ["host"],
+    " nie usuwa nagłówka Authorization, albo sparuj to urządzenie ponownie z nowym linkiem parowania z ",
+    ["host"],
+    "."
+  ],
+  "be9c037310085460": [
+    "Logowanie tego urządzenia do ",
+    ["host"],
+    " nie przyznaje wymaganego dostępu. Sparuj je ponownie za pomocą linku parowania z ",
+    ["host"],
+    ", który przyznaje potrzebne uprawnienia."
+  ],
+  "57b997ea239b01eb": "Środowisko nie otrzymało poświadczeń dla tego żądania.",
+  "4e35f20768655e8d": "Sesja środowiska wygasła.",
+  "3db2fe8775c0c11c": "Sesja środowiska została odwołana.",
+  "dfed99393c514126": "Ta sesja środowiska wygasła. Odśwież stronę lub sparuj to urządzenie ponownie.",
+  "e86e515f1ecc08b7": "Ta sesja środowiska została odwołana. Sparuj to urządzenie ponownie, aby przywrócić dostęp.",
   "702686f194689cec": "Nie pytaj ponownie"
 }
