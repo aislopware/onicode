@@ -7929,3 +7929,4 @@ a4509decf0	take	preserved Onicode xmlns/xmlns: attribute protection while adding
 29f1630807	take	clean port
 4f1d545f56	take	clean port
 24839dbcdf	take	preserved appContextDelivered alongside readLatestProviderTurnOrdinal
+3f3643b93e	skip	kept Onicode's Code Mode hub (#968): user MCP servers never enter ACP session mcpServers, so agy cannot duplicate them and filtering by profile name risks dropping Onicode's own computer stdio server
