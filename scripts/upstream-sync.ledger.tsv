@@ -7898,3 +7898,4 @@ d915c2bf39	take	clean port
 596f4999d3	take	kept existing bmp/heif/tiff test entries alongside photo.jfif
 9f86bd2c9b	take	fix(web): mouse wheel scrolls the terminal over its scrollbar (#51766)
 971e6a554a	take	fix(web): Ctrl+Alt+Insert reaches terminal programs while text is selected (#51759)
+5968174353	take	preserved TerminalContrastCache and runtime-layout UNDERLINE/BOLD/etc flag constants in core.ts
