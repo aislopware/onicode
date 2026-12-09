@@ -352,19 +352,22 @@ export const watchAntigravitySteerDelivery = Effect.fn("AntigravitySteerControl.
             truncatedScan = stat.size - readOffset > MAX_TRANSCRIPT_SCAN_BYTES;
             const toRead = Math.min(stat.size - readOffset, MAX_TRANSCRIPT_SCAN_BYTES);
             let remaining = toRead;
-            let text = remainder;
             while (remaining > 0) {
               const chunkSize = Math.min(remaining, TRANSCRIPT_CHUNK_BYTES);
               const buffer = Buffer.allocUnsafe(chunkSize);
               const { bytesRead } = await handle.read(buffer, 0, chunkSize, readOffset);
               if (bytesRead <= 0) break;
-              readOffset += bytesRead;
-              remaining -= bytesRead;
               const chunk = buffer.toString("utf8", 0, bytesRead);
-              if (discardingOversizedLine) {
+              let text = remainder;
+              let nextDiscarding = discardingOversizedLine;
+              if (nextDiscarding) {
                 const newline = chunk.indexOf("\n");
-                if (newline === -1) continue;
-                discardingOversizedLine = false;
+                if (newline === -1) {
+                  readOffset += bytesRead;
+                  remaining -= bytesRead;
+                  continue;
+                }
+                nextDiscarding = false;
                 text = chunk.slice(newline + 1);
               } else {
                 text += chunk;
@@ -386,10 +389,14 @@ export const watchAntigravitySteerDelivery = Effect.fn("AntigravitySteerControl.
                   seenUserInputSteps.add(stepIndex);
                 }
                 text = "";
-                discardingOversizedLine = true;
+                nextDiscarding = true;
               }
+              // Commit cursor and partial-line state together per chunk so a later read error cannot split them.
+              readOffset += bytesRead;
+              remainder = text;
+              discardingOversizedLine = nextDiscarding;
+              remaining -= bytesRead;
             }
-            remainder = text;
           }
           const transcriptDelivered = Math.max(
             0,
@@ -679,10 +686,10 @@ async function readUndeliveredUserMessageMeta(
 async function listUndeliveredUserMessageIds(
   profileDirectory: string,
   sessionId: string,
-): Promise<ReadonlyArray<string>> {
-  if (!NATIVE_ID.test(sessionId)) return [];
+): Promise<ReadonlyArray<string> | undefined> {
+  if (!NATIVE_ID.test(sessionId)) return undefined;
   const profileRoot = await antigravityProfileRoot(profileDirectory);
-  if (profileRoot === undefined) return [];
+  if (profileRoot === undefined) return undefined;
   const messagesSegments = ["antigravity-acp", "brain", sessionId, ".system_generated", "messages"];
   const undeliveredEntry = await antigravityManagedPath(
     profileRoot,
@@ -690,8 +697,14 @@ async function listUndeliveredUserMessageIds(
     "directory",
   );
   if (undeliveredEntry === undefined) return [];
-  const names = await NodeFSP.readdir(undeliveredEntry.path).catch(() => undefined);
-  if (names === undefined || names.length === 0 || names.length > MAX_UNDELIVERED_FILES) return [];
+  let names: ReadonlyArray<string>;
+  try {
+    names = await NodeFSP.readdir(undeliveredEntry.path);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException)?.code === "ENOENT" ? [] : undefined;
+  }
+  if (names.length === 0) return [];
+  if (names.length > MAX_UNDELIVERED_FILES) return undefined;
 
   const userMessages: Array<{ readonly id: string; readonly timestampMs: number }> = [];
   for (const name of names) {
@@ -716,6 +729,7 @@ export interface AntigravityDeleteUndeliveredResult {
   readonly status: "deleted" | "already_delivered" | "unavailable";
   readonly totalFound: number;
   readonly deletedIndices: ReadonlyArray<number>;
+  readonly uncertainIndices?: ReadonlyArray<number>;
 }
 
 /**
@@ -732,8 +746,11 @@ const deleteAntigravityUndeliveredUserSteers = Effect.fn(
 }): Effect.fn.Return<AntigravityDeleteUndeliveredResult> {
   const messageIds = yield* Effect.tryPromise({
     try: () => listUndeliveredUserMessageIds(input.profileDirectory, input.sessionId),
-    catch: () => [] as ReadonlyArray<string>,
-  }).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+    catch: () => undefined,
+  }).pipe(Effect.orElseSucceed((): ReadonlyArray<string> | undefined => undefined));
+  if (messageIds === undefined) {
+    return { status: "unavailable", totalFound: 0, deletedIndices: [] };
+  }
   if (messageIds.length === 0) {
     return { status: "already_delivered", totalFound: 0, deletedIndices: [] };
   }
@@ -743,19 +760,20 @@ const deleteAntigravityUndeliveredUserSteers = Effect.fn(
     return { status: "unavailable", totalFound: messageIds.length, deletedIndices: [] };
   }
   const deletedIndices: Array<number> = [];
-  let hadTransportError = false;
+  const uncertainIndices: Array<number> = [];
   for (let index = 0; index < messageIds.length; index += 1) {
     const messageId = messageIds[index]!;
     const result = yield* deleteAntigravityAgentMessage(input.port, input.sessionId, messageId);
     if (result === "deleted") {
       deletedIndices.push(index);
     } else {
-      if (result === "error") hadTransportError = true;
+      if (result === "error") uncertainIndices.push(index);
       if (deletedIndices.length === 0) {
         return {
-          status: hadTransportError ? "unavailable" : "already_delivered",
+          status: uncertainIndices.length > 0 ? "unavailable" : "already_delivered",
           totalFound: messageIds.length,
           deletedIndices: [],
+          ...(uncertainIndices.length > 0 ? { uncertainIndices } : {}),
         };
       }
     }
@@ -764,6 +782,7 @@ const deleteAntigravityUndeliveredUserSteers = Effect.fn(
     status: "deleted",
     totalFound: messageIds.length,
     deletedIndices,
+    ...(uncertainIndices.length > 0 ? { uncertainIndices } : {}),
   };
 });
 
@@ -855,7 +874,12 @@ export const performAntigravitySteerNow = Effect.fn("AntigravitySteerControl.ste
               expectedCount: expectedInboxCount,
             });
             if (deletion.status !== "deleted") {
-              return { status: deletion.status } as const;
+              return {
+                status: deletion.status,
+                ...(deletion.uncertainIndices === undefined
+                  ? {}
+                  : { uncertainIndices: deletion.uncertainIndices }),
+              } as const;
             }
             const partialDelete = deletion.deletedIndices.length < deletion.totalFound;
             return {
@@ -864,6 +888,9 @@ export const performAntigravitySteerNow = Effect.fn("AntigravitySteerControl.ste
                 totalFound: deletion.totalFound,
                 deletedIndices: deletion.deletedIndices,
               },
+              ...(deletion.uncertainIndices === undefined
+                ? {}
+                : { uncertainIndices: deletion.uncertainIndices }),
               ...(partialDelete ? { skipCancel: true } : {}),
               // Untraced: runs inside AntigravitySteerControl.steerNow's span.
               confirmBeforeCancel: Effect.fnUntraced(function* () {

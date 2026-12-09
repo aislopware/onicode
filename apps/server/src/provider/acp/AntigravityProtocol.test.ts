@@ -1005,6 +1005,41 @@ describe("Antigravity steer-now classification and error matching", () => {
       }),
     ).toEqual({ kind: "cancel_steps", stepIndices: [5] });
 
+    // Daemon after the last planner step with no ACP backgroundToolCallId yet: exercises isDaemonRunCommand directly.
+    expect(
+      selectAntigravitySteerNowAction({
+        steps: [
+          { type: "CORTEX_STEP_TYPE_USER_INPUT", status: "CORTEX_STEP_STATUS_DONE" },
+          { type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", status: "CORTEX_STEP_STATUS_DONE" },
+          {
+            type: "CORTEX_STEP_TYPE_GENERIC",
+            status: "CORTEX_STEP_STATUS_RUNNING",
+            metadata: {
+              toolCall: {
+                id: "call_daemon_unreported",
+                name: "run_command",
+                argumentsJson: '{"CommandLine":"sleep 30","IsDaemon":true}',
+              },
+            },
+          },
+          {
+            type: "CORTEX_STEP_TYPE_GENERIC",
+            status: "CORTEX_STEP_STATUS_RUNNING",
+            metadata: {
+              toolCall: {
+                id: "call_fg_beside_daemon",
+                name: "run_command",
+                argumentsJson: '{"CommandLine":"sleep 15"}',
+              },
+            },
+          },
+        ],
+        hasBackgroundWork: false,
+        backgroundToolCallIds: empty,
+        subagentToolCallIds: empty,
+      }),
+    ).toEqual({ kind: "cancel_steps", stepIndices: [3] });
+
     expect(
       selectAntigravitySteerNowAction({
         steps: [
