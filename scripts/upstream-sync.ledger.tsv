@@ -7917,3 +7917,4 @@ c79dfb7f69	take	preserved rtfCodePage and fontCodePages precedence in extendedDo
 fcfda55538	take	fix(web): Ctrl+C in Kitty keyboard mode cancels a large terminal paste (#51810)
 83df352bd5	take	fix(web): long saved project scripts run instead of failing validation (#51807)
 e4bd3fdeb9	skip	removed surface: Clerk MobileClientsUserProfilePage removed in Onicode (apps/web/src/components/clerk/ absent)
+561a03aee5	take	preserved ANTIGRAVITY_PLUGIN_MARKER skip and ANTIGRAVITY_PLUGIN_MANIFEST_PATHS export
