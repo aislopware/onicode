@@ -7906,3 +7906,4 @@ ef51aa19a4	take	fix(web): reopening voice setup shows the active model download 
 e00a84d1d7	take	fix(web): New Local shortcuts conditioned on draftThreadRoute work from a draft (#51780)
 58fad7a4a9	skip	kept Onicode's readScopedProjectGroups in chatRouteCommands.ts: identical behavior, short-circuits resolveSidebarProjectScopeKeys when boringSidebarEnabled, already unit-tested
 6cfadc488e	skip	removed surface: guest share links are permanently removed in Onicode (apps/web/src/components/guest/ absent)
+c79dfb7f69	take	preserved rtfCodePage and fontCodePages precedence in extendedDocumentPreview.ts + existing text-box test
