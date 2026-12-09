@@ -14772,7 +14772,7 @@ describe("AcpAdapterV2", () => {
               onSteerQueued: () => "defer",
               onSessionUpdate: () => "none",
             }),
-            onSteerNow: (id) => Effect.sync(() => void steerNow.push(id)),
+            onSteerNow: ({ threadId }) => Effect.sync(() => void steerNow.push(threadId)),
           },
           prompt: (_handler, ordinal) =>
             Effect.gen(function* () {

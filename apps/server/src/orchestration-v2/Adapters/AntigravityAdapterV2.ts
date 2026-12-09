@@ -73,6 +73,11 @@ import {
   readAntigravitySubagentTranscript,
 } from "../../provider/acp/AntigravityChildWork.ts";
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
+import {
+  performAntigravitySteerNow,
+  readAntigravityLocalHttpPort,
+  watchAntigravitySteerDelivery,
+} from "../../provider/acp/AntigravitySteerControl.ts";
 import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTurnOutcome.ts";
 import {
   antigravityApprovalOptions,
@@ -87,6 +92,8 @@ import {
   createAntigravityPromptSteerBoundary,
   extractAntigravityElicitationForm,
   extractAntigravityUserInputQuestion,
+  isAntigravityDaemonCommand,
+  isAntigravitySteerWaitingForInteractionError,
   makeAntigravityReadRepair,
   makeAntigravityUpdateStepsPlans,
   makeAntigravityUserInputResponse,
@@ -363,6 +370,19 @@ export function makeAntigravityAcpAdapterFlavor(
     AcpSessionRuntime.AcpSessionRuntime["Service"],
     AcpSessionRuntime.AcpSessionRuntime["Service"]
   >();
+  const runtimeLogFiles = new WeakMap<AcpSessionRuntime.AcpSessionRuntime["Service"], string>();
+  const runtimeHttpPorts = new WeakMap<AcpSessionRuntime.AcpSessionRuntime["Service"], number>();
+  const getRuntimeHttpPort = Effect.fn("AntigravityAdapterV2.getRuntimeHttpPort")(function* (
+    runtime: AcpSessionRuntime.AcpSessionRuntime["Service"],
+  ) {
+    const cached = runtimeHttpPorts.get(runtime);
+    if (cached !== undefined) return cached;
+    const logFile = runtimeLogFiles.get(runtime);
+    if (logFile === undefined) return undefined;
+    const port = yield* readAntigravityLocalHttpPort(logFile);
+    if (port !== undefined) runtimeHttpPorts.set(runtime, port);
+    return port;
+  });
   const contextWindowsByModel = new Map<string, number>();
   const activeModels = new WeakMap<AcpSessionRuntime.AcpSessionRuntime["Service"], string>();
   let rememberedDefaultModel: string | undefined;
@@ -490,6 +510,13 @@ export function makeAntigravityAcpAdapterFlavor(
               "log",
               `acp-server-oni-${yield* randomUuidV4}.log`,
             );
+      if (profileMcpLogFile !== undefined) {
+        // Registered before spawning agy so LIFO scope close stops the child before unlinking its log.
+        yield* Scope.addFinalizer(
+          scope,
+          options.fileSystem.remove(profileMcpLogFile, { force: true }).pipe(Effect.ignore),
+        );
+      }
       let profileMcpChecked = false;
       let stopProfileMcpWait: Deferred.Deferred<void> | undefined;
       const pluginRoute =
@@ -773,6 +800,9 @@ export function makeAntigravityAcpAdapterFlavor(
           ),
       };
       rawRuntimes.set(wrapped, runtime);
+      if (profileMcpLogFile !== undefined) {
+        runtimeLogFiles.set(wrapped, profileMcpLogFile);
+      }
       return wrapped;
     },
     Effect.provideService(SecureRandom.SecureRandom, options.random),
@@ -834,6 +864,7 @@ export function makeAntigravityAcpAdapterFlavor(
     deferFinalizeForBackgroundWork: true,
     wakeOnDetachedRequest: true,
     replyEndsWithUsageUpdate: true,
+    isPersistentBackgroundTool: isAntigravityDaemonCommand,
     toolOutlivesPrompt: antigravityToolOutlivesPrompt,
     // agy sometimes loses the terminal update or wake for a background command, which would
     // hold the turn in Working forever. 30 minutes still leaves long commands room.
@@ -848,6 +879,8 @@ export function makeAntigravityAcpAdapterFlavor(
     // agy steers a running turn with the next prompt from 1.5.0, below the oldest it serves.
     steersWithPrompt: () => true,
     promptSteerBoundary: createAntigravityPromptSteerBoundary,
+    declinesSteerWhileWaitingForUser: true,
+    isSteerBlockedByPendingRequestError: isAntigravitySteerWaitingForInteractionError,
     ...(options.onSessionEvent === undefined ? {} : { onSessionEvent: options.onSessionEvent }),
     getModelContextWindow: (selection, session) => {
       if (selection.instanceId !== options.instanceId) return undefined;
@@ -950,11 +983,24 @@ export function makeAntigravityAcpAdapterFlavor(
           : pushHookServices === undefined
             ? Effect.undefined
             : pushHooksPermission(input, pushHookServices),
-    ...(hubExecControl === undefined
-      ? {}
-      : {
-          onSteerNow: (threadId: ThreadId) => hubExecControl.stopForeground(threadId, "steer_now"),
-        }),
+    onSteerNow: ({
+      threadId,
+      sessionId,
+      runtime,
+      turnStartStepIndex,
+      getBackgroundState,
+      cancelPromptAndResendPendingSteers,
+    }) =>
+      performAntigravitySteerNow({
+        threadId,
+        sessionId,
+        profileDirectory,
+        turnStartStepIndex,
+        getHttpPort: getRuntimeHttpPort(runtime),
+        getBackgroundState,
+        ...(hubExecControl === undefined ? {} : { hubExecControl }),
+        cancelPromptAndResendPendingSteers,
+      }),
     extractPermissionQuestion: (request) => {
       const question = extractAntigravityUserInputQuestion(request);
       if (question === undefined) return undefined;
@@ -980,6 +1026,12 @@ export function makeAntigravityAcpAdapterFlavor(
       : {
           watchPromptOutcome: (sessionId, turnStart) =>
             watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart),
+          watchPromptSteerDelivery: ({ sessionId, isContinuationTurn }) =>
+            watchAntigravitySteerDelivery({
+              profileDirectory,
+              sessionId,
+              isContinuationTurn,
+            }),
           subagentsOutlivingPrompt: ({ sessionId, nativeTaskIds, childSessionIds }) =>
             readAntigravityChildrenAtWork({
               profileDirectory,
