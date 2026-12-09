@@ -1189,7 +1189,7 @@ export function SettingsMemoryNoteRouteScreen({
               icon="bubble.left.and.bubble.right"
               label={gt`Ask Onicode`}
               description={gt`Open a draft thread to update or forget this note.`}
-              disabled={action.busy || openingThread}
+              loading={action.busy || openingThread}
               onPress={askOnicode}
             />
           ) : null}
