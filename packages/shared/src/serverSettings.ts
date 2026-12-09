@@ -483,6 +483,7 @@ export function applyServerSettingsPatch(
     setModelFavorites,
     setModelsHidden,
     setProviderModelOrder,
+    setMcpSignInDismissals,
     providerModelPreferences,
     automaticGitFetchInterval,
     providerHealthRefreshInterval,
@@ -592,11 +593,26 @@ export function applyServerSettingsPatch(
       },
     };
   }
+  const initialDismissedMcpSignIns = patch.dismissedMcpSignIns ?? current.dismissedMcpSignIns;
+  const dismissedMcpSignIns =
+    setMcpSignInDismissals !== undefined
+      ? setMcpSignInDismissals.reduce(
+          (dismissed, change) => {
+            if (change.dismissed) {
+              if (!dismissed.includes(change.server)) dismissed.push(change.server);
+              return dismissed;
+            }
+            return dismissed.filter((server) => server !== change.server);
+          },
+          Array.from(new Set(initialDismissedMcpSignIns)),
+        )
+      : undefined;
   const next = deepMerge(current, patchForMerge);
   const nextWithReplacementsBase = {
     ...next,
     favorites,
     providerModelPreferences: nextModelPreferences,
+    ...(dismissedMcpSignIns === undefined ? {} : { dismissedMcpSignIns }),
     ...(worktreeCleanupPatch === undefined
       ? {}
       : {

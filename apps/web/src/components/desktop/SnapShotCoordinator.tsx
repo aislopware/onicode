@@ -62,19 +62,27 @@ function resolveExistingSnapShotTarget(
   routeThreadRef: ScopedThreadRef | null,
 ): CaptureTarget | null {
   const store = useComposerDraftStore.getState();
-  if (typeof target === "string") {
-    const draftSession = store.getDraftSession(target);
-    if (draftSession?.promotedTo) return draftSession.promotedTo;
-    return draftSession ? target : store.getPromotedDraftRedirect(target);
+  let resolved: CaptureTarget = target;
+  if (typeof resolved === "string") {
+    const draftSession = store.getDraftSession(resolved);
+    if (draftSession?.promotedTo) {
+      resolved = draftSession.promotedTo;
+    } else if (draftSession) {
+      return resolved;
+    } else {
+      const redirect = store.getPromotedDraftRedirect(resolved);
+      if (redirect === null) return null;
+      resolved = redirect;
+    }
   }
   const targetIsCurrentRoute =
     routeThreadRef !== null &&
-    routeThreadRef.environmentId === target.environmentId &&
-    routeThreadRef.threadId === target.threadId;
+    routeThreadRef.environmentId === resolved.environmentId &&
+    routeThreadRef.threadId === resolved.threadId;
   return targetIsCurrentRoute ||
-    store.getDraftSessionByRef(target) !== null ||
-    readThreadShell(target) !== null
-    ? target
+    store.getDraftSessionByRef(resolved) !== null ||
+    readThreadShell(resolved) !== null
+    ? resolved
     : null;
 }
 
@@ -166,8 +174,8 @@ async function afterNextPaint(): Promise<void> {
 export async function deliverSnapShot(
   bridge: DesktopBridge,
   item: DesktopPendingSnapShot,
-  resolveTarget: () => CaptureTarget,
-): Promise<void> {
+  resolveTarget: () => CaptureTarget | null,
+): Promise<boolean> {
   const store = useComposerDraftStore.getState();
   updateSnapShotAnimationSource(item.id, item.source);
   const capture = await bridge.readSnapShot(item.id);
@@ -188,6 +196,10 @@ export async function deliverSnapShot(
   const source = resizeSnapShotSource(capture.source, compressed.imageSize);
   const dataUrl = compressed.recompressed ? await readFileAsDataUrl(file) : capture.dataUrl;
   const target = resolveTarget();
+  if (target === null) {
+    await dismissSnapShotAnimation(item.id);
+    return false;
+  }
   const existingImage = store.getComposerDraft(target)?.images.find(({ id }) => id === capture.id);
   const image: ComposerImageAttachment = existingImage ?? {
     type: "image",
@@ -233,6 +245,7 @@ export async function deliverSnapShot(
   }
   await bridge.acknowledgeSnapShot(capture.id);
   dispatchSnapShotComposerFocus();
+  return true;
 }
 
 export function SnapShotCoordinator() {
@@ -392,14 +405,14 @@ export function SnapShotCoordinator() {
           try {
             // Pending captures may have arrived without a requested event; pin before reading.
             resolveSnapShotAttachmentTarget(questionPinsRef.current, item.id, target);
-            // The draft may be sent while the capture is read, so resolve its target again.
-            await deliverSnapShot(bridge, item, () =>
-              resolveSnapShotAttachmentTarget(
-                questionPinsRef.current,
-                item.id,
-                resolveExistingSnapShotTarget(target, routeThreadRef) ?? target,
-              ),
-            );
+            // The draft may be sent or deleted while the capture is read, so resolve its target again.
+            const delivered = await deliverSnapShot(bridge, item, () => {
+              const currentTarget = resolveExistingSnapShotTarget(target, routeThreadRef);
+              return currentTarget
+                ? resolveSnapShotAttachmentTarget(questionPinsRef.current, item.id, currentTarget)
+                : null;
+            });
+            if (!delivered) continue;
             captureTargetsRef.current.delete(item.id);
             questionPinsRef.current.delete(item.id);
             soundedCaptureIdsRef.current.delete(item.id);

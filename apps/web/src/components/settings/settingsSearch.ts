@@ -1215,6 +1215,7 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [
       msg("tools mcp server add edit remove sign in sign out oauth gateway connector token revoke"),
       msg("import mcp servers claude codex grok cursor kiro antigravity config"),
+      msg("dismissed sign in prompts restore"),
     ],
   },
   {

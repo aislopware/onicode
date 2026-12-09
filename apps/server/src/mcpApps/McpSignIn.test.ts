@@ -189,6 +189,7 @@ const toolsHarness = (
     readonly grants?: ReadonlyArray<string>;
     /** The project the agent's thread belongs to. */
     readonly threadProjectId?: ProjectId;
+    readonly dismissedMcpSignIns?: ReadonlyArray<string>;
   } = {},
 ) => {
   // `old` is switched off in settings but still holds Onicode's sign-in.
@@ -201,6 +202,50 @@ const toolsHarness = (
     notices: [] as Array<string>,
     signedOut: [] as Array<string>,
   };
+  const settingsLayer = ServerSettings.ServerSettingsService.layerTest({
+    ...(options.projectSettingsOverrides === undefined
+      ? {}
+      : { projectSettingsOverrides: options.projectSettingsOverrides }),
+    ...(options.dismissedMcpSignIns === undefined
+      ? {}
+      : { dismissedMcpSignIns: options.dismissedMcpSignIns }),
+    mcpServers: {
+      logs: {
+        enabled: true,
+        transport: {
+          type: "http",
+          url: "https://logs.example/mcp",
+          headers: [{ name: "X-Api-Key", value: "header-secret", sensitive: true }],
+          oauth: {
+            clientId: "client",
+            clientSecret: { value: "client-secret", sensitive: true },
+          },
+        },
+      },
+      docs: {
+        enabled: true,
+        transport: { type: "http", url: "https://docs.example/mcp", headers: [] },
+      },
+      old: {
+        enabled: false,
+        transport: { type: "http", url: "https://old.example/mcp", headers: [] },
+      },
+      plain: {
+        enabled: true,
+        transport: { type: "http", url: "http://plain.example/mcp", headers: [] },
+      },
+      ...options.extraServers,
+      files: {
+        enabled: true,
+        transport: {
+          type: "stdio",
+          command: "files-mcp",
+          args: [],
+          env: [{ name: "FILES_TOKEN", value: "env-secret", sensitive: true }],
+        },
+      },
+    },
+  });
   const layer = McpSignIn.layer.pipe(
     Layer.provide(
       Layer.mock(UpstreamMcpPool.UpstreamMcpPool)({
@@ -242,49 +287,7 @@ const toolsHarness = (
               }),
       }),
     ),
-    Layer.provide(
-      ServerSettings.ServerSettingsService.layerTest({
-        ...(options.projectSettingsOverrides === undefined
-          ? {}
-          : { projectSettingsOverrides: options.projectSettingsOverrides }),
-        mcpServers: {
-          logs: {
-            enabled: true,
-            transport: {
-              type: "http",
-              url: "https://logs.example/mcp",
-              headers: [{ name: "X-Api-Key", value: "header-secret", sensitive: true }],
-              oauth: {
-                clientId: "client",
-                clientSecret: { value: "client-secret", sensitive: true },
-              },
-            },
-          },
-          docs: {
-            enabled: true,
-            transport: { type: "http", url: "https://docs.example/mcp", headers: [] },
-          },
-          old: {
-            enabled: false,
-            transport: { type: "http", url: "https://old.example/mcp", headers: [] },
-          },
-          plain: {
-            enabled: true,
-            transport: { type: "http", url: "http://plain.example/mcp", headers: [] },
-          },
-          ...options.extraServers,
-          files: {
-            enabled: true,
-            transport: {
-              type: "stdio",
-              command: "files-mcp",
-              args: [],
-              env: [{ name: "FILES_TOKEN", value: "env-secret", sensitive: true }],
-            },
-          },
-        },
-      }),
-    ),
+    Layer.provideMerge(settingsLayer),
     Layer.provide(
       Layer.mock(ProjectionStore.ProjectionStoreV2)({
         getThreadShell: () =>
@@ -309,7 +312,11 @@ const toolsHarness = (
     Layer.provide(Layer.mock(ThreadManagementService.ThreadManagementService)({})),
     Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
   );
-  return { calls, signIn: McpSignIn.McpSignIn.pipe(Effect.provide(layer)) };
+  return {
+    calls,
+    layer,
+    signIn: McpSignIn.McpSignIn.pipe(Effect.provide(layer)),
+  };
 };
 
 it.effect("lists the environment's servers without a secret", () =>
@@ -654,4 +661,17 @@ it.effect("signs out the previous grant when a server's OAuth client changes at 
     assert.deepStrictEqual(calls.signedOut, ["logs"]);
     assert.deepStrictEqual(calls.codeModeChanged, ["logs"]);
   }),
+);
+
+it.effect(
+  "restores only the signed-in server's dismissed prompt on gateway sign-in completion",
+  () =>
+    Effect.gen(function* () {
+      const service = yield* McpSignIn.McpSignIn;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      yield* service.gatewaySignInStart({ server: McpServerName.make("logs") });
+      yield* service.gatewaySignInComplete({ server: McpServerName.make("logs"), callbackUrl });
+      const after = yield* settings.getSettings;
+      assert.deepStrictEqual(after.dismissedMcpSignIns, ["other"]);
+    }).pipe(Effect.provide(toolsHarness({ dismissedMcpSignIns: ["logs", "other"] }).layer)),
 );

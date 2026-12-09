@@ -1,13 +1,17 @@
 import {
   AuthSettingsWriteScope,
+  isManagedSettingPath,
   type EnvironmentId,
   type ProviderThreadId,
   type ThreadId,
 } from "@onicode/contracts";
+import { mcpSignInDismissalPatch } from "@onicode/client-runtime/mcp-servers";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT } from "gt-react";
 import { useState, type KeyboardEvent } from "react";
 
+import { useEnvironment } from "../../state/environments";
+import { useManagedPolicy } from "../../state/managedPolicy";
 import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
@@ -42,7 +46,12 @@ export function McpSignInAction({
   const signedIn = useAtomValue(
     threadEnvironment.mcpSignedInAtom(environmentId, { threadId, server, noticeAt }),
   );
-  const canDismiss = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const policy = useManagedPolicy(environmentId);
+  const supportsAtomicDismissals =
+    useEnvironment(environmentId)?.serverConfig?.environment.capabilities
+      .mcpSignInDismissalChanges === true;
+  const canDismiss = canWriteSettings && !isManagedSettingPath(policy, "dismissedMcpSignIns");
   const dismissedServers = useAtomValue(
     serverEnvironment.settingsValueAtom(environmentId),
   )?.dismissedMcpSignIns;
@@ -96,7 +105,14 @@ export function McpSignInAction({
                 setDismissing(true);
                 void updateSettings({
                   environmentId,
-                  input: { patch: { dismissedMcpSignIns: [...dismissedServers, server] } },
+                  input: {
+                    patch: mcpSignInDismissalPatch({
+                      server,
+                      dismissed: true,
+                      currentDismissed: dismissedServers,
+                      supportsAtomicChanges: supportsAtomicDismissals,
+                    }),
+                  },
                 }).finally(() => setDismissing(false));
               }}
               onKeyDown={stopRowToggle}

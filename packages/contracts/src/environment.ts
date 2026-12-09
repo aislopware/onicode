@@ -146,6 +146,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   projectSettingsOverrides: Schema.optionalKey(Schema.Boolean),
   /** Reads `projectSettingsOverrideKeys` patches; older servers drop them, so send whole entries. */
   projectSettingsOverrideKeys: Schema.optionalKey(Schema.Boolean),
+  /** Reads `setMcpSignInDismissals` patches; older servers drop them, so fall back to `dismissedMcpSignIns`. */
+  mcpSignInDismissalChanges: Schema.optionalKey(Schema.Boolean),
   /** Hide the switch when absent; older servers silently drop per-project provider patches. */
   projectProviderInstanceOverrides: Schema.optionalKey(Schema.Boolean),
   threadSnooze: Schema.optionalKey(Schema.Boolean),

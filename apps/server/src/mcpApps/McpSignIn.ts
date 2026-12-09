@@ -144,9 +144,7 @@ const make = Effect.gen(function* () {
           Effect.flatMap((current) =>
             current.dismissedMcpSignIns.includes(server)
               ? settings.value.updateSettings({
-                  dismissedMcpSignIns: current.dismissedMcpSignIns.filter(
-                    (name) => name !== server,
-                  ),
+                  setMcpSignInDismissals: [{ server, dismissed: false }],
                 })
               : Effect.void,
           ),

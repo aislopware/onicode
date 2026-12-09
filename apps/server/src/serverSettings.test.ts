@@ -183,6 +183,44 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.deepEqual(settings.providerModelPreferences?.[provider]?.modelOrder, ["luna", "sol"]);
     }).pipe(Effect.provide(layerServerSettings())),
   );
+  it.effect("serializes concurrent MCP sign-in dismissal edits without losing entries", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      yield* Effect.all(
+        [
+          service.updateSettings({
+            setMcpSignInDismissals: [{ server: "github", dismissed: true }],
+          }),
+          service.updateSettings({
+            setMcpSignInDismissals: [{ server: "github", dismissed: true }],
+          }),
+          service.updateSettings({
+            setMcpSignInDismissals: [{ server: "linear", dismissed: true }],
+          }),
+          service.updateSettings({
+            setMcpSignInDismissals: [{ server: "slack", dismissed: true }],
+          }),
+        ],
+        { concurrency: "unbounded" },
+      );
+      const afterDismiss = yield* service.getSettings;
+      assert.deepEqual(afterDismiss.dismissedMcpSignIns.toSorted(), ["github", "linear", "slack"]);
+
+      yield* Effect.all(
+        [
+          service.updateSettings({
+            setMcpSignInDismissals: [{ server: "linear", dismissed: false }],
+          }),
+          service.updateSettings({
+            setMcpSignInDismissals: [{ server: "jira", dismissed: true }],
+          }),
+        ],
+        { concurrency: "unbounded" },
+      );
+      const afterRestore = yield* service.getSettings;
+      assert.deepEqual(afterRestore.dismissedMcpSignIns.toSorted(), ["github", "jira", "slack"]);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
   it.effect("persists and broadcasts model preferences to other connected clients", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -3923,6 +3961,36 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           }),
         ),
       ),
+    );
+    it.effect(
+      "refuses setMcpSignInDismissals writes when dismissedMcpSignIns is locked even if disk diverges",
+      () =>
+        Effect.gen(function* () {
+          const service = yield* ServerSettingsModule.ServerSettingsService;
+          const config = yield* ServerConfig.ServerConfig;
+          const fs = yield* FileSystem.FileSystem;
+          yield* fs.writeFileString(
+            config.settingsPath,
+            JSON.stringify({ dismissedMcpSignIns: [] }),
+          );
+
+          assert.deepEqual((yield* service.getSettings).dismissedMcpSignIns, ["github"]);
+          const rejected = yield* service
+            .updateSettings({
+              setMcpSignInDismissals: [{ server: "github", dismissed: false }],
+            })
+            .pipe(Effect.flip);
+          assert.equal(rejected.operation, "write-managed-setting");
+          assert.equal(rejected.managedSetting, "dismissedMcpSignIns");
+        }).pipe(
+          Effect.provide(
+            layerServerSettings({
+              schemaVersion: 1,
+              organization: "Example Corp",
+              settings: { dismissedMcpSignIns: { value: ["github"], locked: true } },
+            }),
+          ),
+        ),
     );
     it.effect("holds a skills lock inside a project's per-skill switches", () =>
       Effect.gen(function* () {

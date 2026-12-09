@@ -12,6 +12,7 @@ import {
   mcpServerEntry,
   mcpServerNeedsSignOut,
   mcpServerNote,
+  mcpSignInDismissalPatch,
   newVariableDraft,
   sortAgentMcpServers,
   type McpServerDraft,
@@ -222,6 +223,10 @@ function EnvironmentMcpServers({
   );
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const configs = settings?.mcpServers ?? {};
+  const dismissedSignIns = Array.from(new Set(settings?.dismissedMcpSignIns ?? [])).sort(
+    (left, right) => left.localeCompare(right),
+  );
+  const dismissedSignInSet = new Set(dismissedSignIns);
   const canEdit = canManage && canWriteSettings && settings !== null;
   const policy = config?.managedPolicy;
   const managed = policy ? gt`Managed by ${{ organization: policy.organization }}.` : undefined;
@@ -229,6 +234,11 @@ function EnvironmentMcpServers({
   const addLockedReason = addLocked ? managed : undefined;
   const lockedReason = (name: string) =>
     isManagedSettingPath(policy, `mcpServers.${name}`) ? managed : undefined;
+  const dismissedSignInsLockedReason = isManagedSettingPath(policy, "dismissedMcpSignIns")
+    ? managed
+    : undefined;
+  const canRestoreDismissedSignIns =
+    canWriteSettings && settings !== null && dismissedSignInsLockedReason === undefined;
 
   const query = useEnvironmentQuery(
     serverEnvironment.mcpGatewayServers({ environmentId, input: {} }),
@@ -241,7 +251,11 @@ function EnvironmentMcpServers({
     (entry) => entry.ns === "mcp",
   );
   const signOut = useAtomCommand(serverEnvironment.mcpGatewaySignOut, { reportFailure: false });
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const [signingOut, setSigningOut] = useState<string | null>(null);
+  const [restoringDismissals, setRestoringDismissals] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const [signInServer, setSignInServer] = useState<string | null>(null);
   const [handledSignInParam, setHandledSignInParam] = useState<string | undefined>(undefined);
   if (pendingSignInServer === undefined && handledSignInParam !== undefined) {
@@ -273,6 +287,35 @@ function EnvironmentMcpServers({
     if (result._tag === "Failure") {
       Dialog.alert(
         gt`Couldn't sign out of ${{ server: serverName }}`,
+        formatEnvironmentQueryError(result.cause, m),
+      );
+    }
+  };
+
+  const handleRestoreSignInPrompt = async (serverName: string) => {
+    if (restoringDismissals.has(serverName)) return;
+    setRestoringDismissals((current) => new Set([...current, serverName]));
+    const result = await updateSettings({
+      environmentId,
+      input: {
+        patch: mcpSignInDismissalPatch({
+          server: serverName,
+          dismissed: false,
+          currentDismissed: settings?.dismissedMcpSignIns ?? [],
+          supportsAtomicChanges:
+            config?.environment.capabilities.mcpSignInDismissalChanges === true,
+        }),
+      },
+    }).finally(() =>
+      setRestoringDismissals((current) => {
+        const next = new Set(current);
+        next.delete(serverName);
+        return next;
+      }),
+    );
+    if (result._tag === "Failure") {
+      Dialog.alert(
+        gt`Couldn't restore sign-in prompt for ${{ server: serverName }}`,
         formatEnvironmentQueryError(result.cause, m),
       );
     }
@@ -360,6 +403,7 @@ function EnvironmentMcpServers({
                     key={server.name}
                     server={server}
                     config={mcpServerEntry(configs, server.name)}
+                    signInPromptDismissed={dismissedSignInSet.has(server.name)}
                     canManage={canManage}
                     canEdit={canEdit}
                     lockedReason={lockedReason(server.name)}
@@ -392,6 +436,39 @@ function EnvironmentMcpServers({
           ) : null}
         </>
       )}
+      {dismissedSignIns.length > 0 ? (
+        <SettingsSection
+          title={gt`Dismissed sign-in prompts`}
+          footer={
+            dismissedSignInsLockedReason ??
+            (!canWriteSettings
+              ? gt`This connection lacks permission to change settings on this environment.`
+              : gt`New threads won't ask to sign in to these MCP servers until you sign in or turn prompts back on.`)
+          }
+        >
+          {dismissedSignIns.map((server) => {
+            const busy = restoringDismissals.has(server);
+            return (
+              <ListRowLayout
+                key={server}
+                icon="eye.slash"
+                label={server}
+                accessory={
+                  <Button
+                    label={gt`Show again`}
+                    accessibilityLabel={gt`Show sign-in prompt again for ${{ server }}`}
+                    size="compact"
+                    tone="secondary"
+                    loading={busy}
+                    disabled={!canRestoreDismissedSignIns || busy}
+                    onPress={() => void handleRestoreSignInPrompt(server)}
+                  />
+                }
+              />
+            );
+          })}
+        </SettingsSection>
+      ) : null}
       {canManage ? (
         <AgentMcpServersSection
           environmentId={environmentId}
@@ -419,6 +496,7 @@ function EnvironmentMcpServers({
 function McpGatewayRow({
   server,
   config,
+  signInPromptDismissed,
   canManage,
   canEdit,
   lockedReason,
@@ -431,6 +509,7 @@ function McpGatewayRow({
 }: {
   readonly server: McpGatewayServer;
   readonly config: McpServerConfig | undefined;
+  readonly signInPromptDismissed: boolean;
   readonly canManage: boolean;
   readonly canEdit: boolean;
   readonly lockedReason: string | undefined;
@@ -445,7 +524,7 @@ function McpGatewayRow({
   const rippleStyle = useResolveClassNames("bg-subtle-strong");
   const group = classifyMcpServerGroup(server);
   const offersSignIn = server.signIn === "signed-out" && server.unavailable === undefined;
-  const note = mcpServerNote(server, config);
+  const note = mcpServerNote(server, config, { signInPromptDismissed });
   const noteText = note === null ? undefined : mcpServerNoteLabel(note, gt);
   const editable = config !== undefined && canEdit && lockedReason === undefined;
   const turnedOff = server.unavailable === "turned-off";
@@ -543,6 +622,8 @@ function mcpServerNoteLabel(note: McpServerNote, gt: ReturnType<typeof useGT>): 
     case "labs-off-signed-in":
     case "labs-off-signed-out":
       return gt({ context: "MCP server requires updating Onicode on that machine" })`Update needed`;
+    case "sign-in-dismissed":
+      return gt`Sign-in prompts off`;
     case "code-mode":
       return gt`Code mode`;
     case "unreachable":

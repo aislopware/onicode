@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import {
+  terminalInputWriter,
+  terminalInputWriterKey,
+} from "@onicode/client-runtime/terminal-input-writer";
 import { TERMINAL_WRITE_MAX_LENGTH, type TerminalWriteInput } from "@onicode/contracts";
 import { createTerminalPasteSession } from "./terminalPaste";
 
@@ -92,4 +96,44 @@ describe("terminal paste session", () => {
       ]);
     },
   );
+
+  it("shares ordering with another writer on the same terminal target across idle evictions", async () => {
+    const target = { environmentId: "env-m", threadId: "thread-m", terminalId: "term-m" };
+    const session = createTerminalPasteSession(target);
+    session.reset(true);
+    const order: string[] = [];
+
+    // Go idle once to ensure the session re-resolves the shared keyed writer on each call.
+    await session.write("warmup", async (data) => {
+      order.push(data);
+      return true;
+    });
+
+    const firstChunk = deferred<boolean>();
+    const started = deferred<void>();
+    const large = "l".repeat(TERMINAL_WRITE_MAX_LENGTH + 2);
+    const launch = terminalInputWriter(terminalInputWriterKey(target))(
+      large,
+      async (chunk) => {
+        order.push(`launch:${chunk.length}`);
+        if (order.length === 2) {
+          started.resolve();
+          return firstChunk.promise;
+        }
+        return true;
+      },
+      { plainOnly: true, queueSingle: true, allowInterrupt: false },
+    );
+    await started.promise;
+
+    const key = session.write("k", async (data) => {
+      order.push(`key:${data}`);
+      return true;
+    });
+    expect(order).toEqual(["warmup", `launch:${TERMINAL_WRITE_MAX_LENGTH}`]);
+
+    firstChunk.resolve(true);
+    await Promise.all([launch, key]);
+    expect(order).toEqual(["warmup", `launch:${TERMINAL_WRITE_MAX_LENGTH}`, "launch:2", "key:k"]);
+  });
 });

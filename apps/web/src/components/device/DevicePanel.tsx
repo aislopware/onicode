@@ -153,8 +153,8 @@ export function DevicePanel(props: {
     const device = state.devices.find((candidate) => deviceKey(candidate) === value);
     if (!device) return;
     const settleOperation = startOperation(device);
-    // The new session's snapshot arrives before `open` resolves; the picker reveals it below.
-    const untrack = trackUserDeviceOpen(environmentId, threadId, {
+    // The new session's snapshot can arrive before or after `open` resolves; the picker reveals it below.
+    const finishTracking = trackUserDeviceOpen(environmentId, threadId, {
       hostId: device.hostId,
       deviceId: device.id,
     });
@@ -176,6 +176,9 @@ export function DevicePanel(props: {
         (pickerReplaced || panel.surfaces.some((surface) => surface.id === props.surface.id));
       if (!pickerShown) pickerClosed = true;
     });
+    let openedSession:
+      | Pick<DeviceServiceState["sessions"][number], "hostId" | "deviceId" | "openedAt">
+      | undefined;
     const result = await open({
       environmentId,
       input: {
@@ -184,10 +187,15 @@ export function DevicePanel(props: {
         deviceId: device.id,
         platform: device.platform,
       },
-    }).finally(() => {
-      untrack();
-      stopWatchingPicker();
-    });
+    })
+      .then((settled) => {
+        if (settled._tag === "Success") openedSession = settled.value;
+        return settled;
+      })
+      .finally(() => {
+        finishTracking(openedSession);
+        stopWatchingPicker();
+      });
     if (result._tag === "Failure") settleOperation(formatEnvironmentQueryError(result.cause));
     else {
       // The server opened the device for the starting thread, so its tab opens there.

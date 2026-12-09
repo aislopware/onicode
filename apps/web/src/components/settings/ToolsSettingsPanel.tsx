@@ -65,6 +65,7 @@ import {
   isAgentMcpServerInOnicode,
   mcpServerEntry,
   mcpServerNote,
+  mcpSignInDismissalPatch,
   sortAgentMcpServers,
   type McpServerGroup,
   type McpServerNote,
@@ -103,8 +104,13 @@ export function ToolsSettingsPanel() {
 
 function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
+  const m = useMessages();
   const { scope } = useSettingsScope();
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
+  const [restoringDismissals, setRestoringDismissals] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   // Changing servers and reading other agents' configs both need the providers permission.
   const canManage = useAtomValue(
     serverEnvironment.mcpGatewaySignInStart.permissionAtom(environmentId),
@@ -114,6 +120,10 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
   const showsRepositoryServers = canManage && capabilities?.repositoryMcpServers === true;
   const configs = settings?.mcpServers ?? {};
   const names = new Set(Object.keys(configs));
+  const dismissedSignIns = Array.from(new Set(settings?.dismissedMcpSignIns ?? [])).toSorted(
+    (left, right) => left.localeCompare(right),
+  );
+  const dismissedSignInSet = new Set(dismissedSignIns);
   // A server just added at an address signs in as soon as its row shows it offers one.
   const [signInNext, setSignInNext] = useState<string | null>(null);
   const servers = useMcpServerDialog({
@@ -140,6 +150,47 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
   const lockedReason = (name: string) =>
     isManagedSettingPath(policy, `mcpServers.${name}`) ? managed : undefined;
   const addLockedReason = policy?.lockedSettings.includes("mcpServers") ? managed : undefined;
+  const dismissedSignInsLockedReason = isManagedSettingPath(policy, "dismissedMcpSignIns")
+    ? managed
+    : undefined;
+  const canRestoreDismissedSignIns =
+    canWriteSettings &&
+    settings !== null &&
+    !projectScoped &&
+    dismissedSignInsLockedReason === undefined;
+  const restoreDisabledReason = !canWriteSettings
+    ? gt`This connection lacks permission to change settings on the selected environment.`
+    : projectScoped
+      ? gt`MCP servers apply to the whole environment. Select All projects to change them.`
+      : undefined;
+  const restoreSignInPrompt = async (server: string) => {
+    if (restoringDismissals.has(server)) return;
+    setRestoringDismissals((current) => new Set([...current, server]));
+    const result = await updateSettings({
+      environmentId,
+      input: {
+        patch: mcpSignInDismissalPatch({
+          server,
+          dismissed: false,
+          currentDismissed: settings?.dismissedMcpSignIns ?? [],
+          supportsAtomicChanges: capabilities?.mcpSignInDismissalChanges === true,
+        }),
+      },
+    }).finally(() =>
+      setRestoringDismissals((current) => {
+        const next = new Set(current);
+        next.delete(server);
+        return next;
+      }),
+    );
+    if (result._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title: gt`Couldn't restore sign-in prompt for ${{ server }}`,
+        description: formatEnvironmentQueryError(result.cause, m),
+      });
+    }
+  };
   const checkouts =
     scope.kind === "project" || scope.kind === "checkout"
       ? scope.members.filter((member) => member.environmentId === environmentId)
@@ -164,15 +215,59 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
         <McpServerRows
           environmentId={environmentId}
           configs={configs}
+          dismissedSignIns={dismissedSignInSet}
           canManage={canManage}
           canEdit={canEdit}
+          canRestoreDismissedSignIns={canRestoreDismissedSignIns}
+          restoringDismissals={restoringDismissals}
           editDisabledReason={editDisabledReason}
           lockedReason={lockedReason}
           onEdit={servers.edit}
+          onRestoreSignInPrompt={restoreSignInPrompt}
           signInNext={signInNext}
           onSignInNextHandled={() => setSignInNext(null)}
         />
       </SettingsSection>
+      {dismissedSignIns.length > 0 ? (
+        <SettingsSection
+          id="dismissed-mcp-sign-ins"
+          title={gt`Dismissed sign-in prompts`}
+          description={
+            <T>
+              New threads won't ask to sign in to these MCP servers until you sign in or turn
+              prompts back on.
+            </T>
+          }
+        >
+          {dismissedSignIns.map((server) => {
+            const busy = restoringDismissals.has(server);
+            return (
+              <SettingsRow
+                key={server}
+                title={server}
+                control={
+                  <EditControl
+                    lockedReason={dismissedSignInsLockedReason}
+                    disabledReason={restoreDisabledReason}
+                  >
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={!canRestoreDismissedSignIns || busy}
+                      aria-busy={busy}
+                      aria-label={gt`Show sign-in prompt again for ${{ server }}`}
+                      onClick={() => void restoreSignInPrompt(server)}
+                    >
+                      {busy ? <Spinner size="sm" /> : null}
+                      <T>Show again</T>
+                    </Button>
+                  </EditControl>
+                }
+              />
+            );
+          })}
+        </SettingsSection>
+      ) : null}
       {showsRepositoryServers
         ? checkouts.map((member, index) => (
             <RepositoryMcpServerRows
@@ -204,22 +299,30 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
 function McpServerRows({
   environmentId,
   configs,
+  dismissedSignIns,
   canManage,
   canEdit,
+  canRestoreDismissedSignIns,
+  restoringDismissals,
   editDisabledReason,
   lockedReason,
   onEdit,
+  onRestoreSignInPrompt,
   signInNext,
   onSignInNextHandled,
 }: {
   readonly environmentId: EnvironmentId;
   readonly configs: Readonly<Record<string, McpServerConfig>>;
+  readonly dismissedSignIns: ReadonlySet<string>;
   readonly canManage: boolean;
   readonly canEdit: boolean;
+  readonly canRestoreDismissedSignIns: boolean;
+  readonly restoringDismissals: ReadonlySet<string>;
   readonly editDisabledReason: string | undefined;
   /** Why an administrator's policy keeps this server as it is, if it does. */
   readonly lockedReason: (name: string) => string | undefined;
   readonly onEdit: (name: string, config: McpServerConfig) => void;
+  readonly onRestoreSignInPrompt: (server: string) => Promise<void>;
   readonly signInNext: string | null;
   readonly onSignInNextHandled: () => void;
 }) {
@@ -326,6 +429,9 @@ function McpServerRows({
                 environmentId={environmentId}
                 server={server}
                 config={mcpServerEntry(configs, server.name)}
+                signInPromptDismissed={dismissedSignIns.has(server.name)}
+                canRestoreDismissedSignIns={canRestoreDismissedSignIns}
+                restoringSignInPrompt={restoringDismissals.has(server.name)}
                 canManage={canManage}
                 canEdit={canEdit}
                 isRefreshing={query.isPending}
@@ -336,6 +442,7 @@ function McpServerRows({
                 lockedReason={lockedReason(server.name)}
                 editDisabledReason={editDisabledReason}
                 onEdit={onEdit}
+                onRestoreSignInPrompt={onRestoreSignInPrompt}
                 signInNext={signInNext === server.name}
                 onSignInNextHandled={onSignInNextHandled}
                 onRecheck={() => query.refresh()}
@@ -363,6 +470,9 @@ function McpGatewayServerRow({
   environmentId,
   server,
   config,
+  signInPromptDismissed,
+  canRestoreDismissedSignIns,
+  restoringSignInPrompt,
   canManage,
   canEdit,
   isRefreshing,
@@ -371,6 +481,7 @@ function McpGatewayServerRow({
   lockedReason,
   editDisabledReason,
   onEdit,
+  onRestoreSignInPrompt,
   signInNext,
   onSignInNextHandled,
   onRecheck,
@@ -378,6 +489,9 @@ function McpGatewayServerRow({
   readonly environmentId: EnvironmentId;
   readonly server: McpGatewayServer;
   readonly config: McpServerConfig | undefined;
+  readonly signInPromptDismissed: boolean;
+  readonly canRestoreDismissedSignIns: boolean;
+  readonly restoringSignInPrompt: boolean;
   readonly canManage: boolean;
   /** Changing the server also needs settings:write, and the environment selected. */
   readonly canEdit: boolean;
@@ -388,6 +502,7 @@ function McpGatewayServerRow({
   readonly lockedReason: string | undefined;
   readonly editDisabledReason: string | undefined;
   readonly onEdit: (name: string, config: McpServerConfig) => void;
+  readonly onRestoreSignInPrompt: (server: string) => Promise<void>;
   /** It was just added: start its sign-in if it offers one. */
   readonly signInNext: boolean;
   readonly onSignInNextHandled: () => void;
@@ -467,7 +582,7 @@ function McpGatewayServerRow({
     if (offersSignIn && canManage) void begin();
   }, [signInNext, offersSignIn, canManage, begin, onSignInNextHandled]);
 
-  const note = mcpServerNote(server, config);
+  const note = mcpServerNote(server, config, { signInPromptDismissed });
   const turnedOff = server.unavailable === "turned-off";
 
   const signInControl =
@@ -527,6 +642,14 @@ function McpGatewayServerRow({
             </MenuTrigger>
           </EditControl>
           <MenuPopup align="end">
+            {signInPromptDismissed && canRestoreDismissedSignIns ? (
+              <MenuItem
+                disabled={restoringSignInPrompt}
+                onClick={() => void onRestoreSignInPrompt(server.name)}
+              >
+                <T>Show sign-in prompt again</T>
+              </MenuItem>
+            ) : null}
             <MenuItem onClick={() => onEdit(server.name, config)}>
               <T>Edit</T>
             </MenuItem>
@@ -705,6 +828,11 @@ function mcpServerNoteCopy(
           context: "MCP server requires updating Onicode on that machine",
         })`Update needed`,
         detail: gt`Update Onicode on that machine to sign in here.`,
+      };
+    case "sign-in-dismissed":
+      return {
+        label: gt({ context: "MCP server sign-in prompts are turned off" })`Prompts off`,
+        detail: gt`Sign-in prompts are turned off for new threads on this environment.`,
       };
     case "code-mode":
       return {

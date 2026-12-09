@@ -1,11 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   AuthSettingsWriteScope,
+  isManagedSettingPath,
   type EnvironmentId,
   type ProviderThreadId,
   type ThreadId,
 } from "@onicode/contracts";
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
+import { mcpSignInDismissalPatch } from "@onicode/client-runtime/mcp-servers";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -53,7 +55,11 @@ export function McpSignInSheet(props: {
     reportFailure: false,
     reportDefect: false,
   });
-  const canDismiss = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
+  const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
+  const policy = config?.managedPolicy;
+  const canDismiss =
+    useEnvironmentScope(props.environmentId, AuthSettingsWriteScope) &&
+    !isManagedSettingPath(policy, "dismissedMcpSignIns");
   const dismissedServers = useAtomValue(
     serverEnvironment.settingsValueAtom(props.environmentId),
   )?.dismissedMcpSignIns;
@@ -67,7 +73,15 @@ export function McpSignInSheet(props: {
       ? () =>
           updateSettings({
             environmentId: props.environmentId,
-            input: { patch: { dismissedMcpSignIns: [...dismissedServers, props.target.server] } },
+            input: {
+              patch: mcpSignInDismissalPatch({
+                server: props.target.server,
+                dismissed: true,
+                currentDismissed: dismissedServers,
+                supportsAtomicChanges:
+                  config?.environment.capabilities.mcpSignInDismissalChanges === true,
+              }),
+            },
           })
       : undefined;
   return (

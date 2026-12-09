@@ -15,7 +15,7 @@ import { DevicePanel } from "./DevicePanel";
 import "~/index.css";
 
 type CommandResult =
-  | { _tag: "Success"; value: { hostId: string; deviceId: string } }
+  | { _tag: "Success"; value: { hostId: string; deviceId: string; openedAt?: string } }
   | { _tag: "Failure"; cause: unknown };
 const mocks = vi.hoisted(() => ({
   open: vi.fn<(request: unknown) => Promise<CommandResult>>(),
@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   shutdown: vi.fn<(request: unknown) => Promise<CommandResult>>(),
   openDevice: vi.fn(),
   closeSurface: vi.fn(),
+  finishTracking: vi.fn(),
   panelOpen: true,
   panelListeners: new Set<(store: { byThreadKey: Record<string, unknown> }) => void>(),
 }));
@@ -113,7 +114,7 @@ vi.mock("~/rightPanelStore", () => ({
   }),
 }));
 vi.mock("~/components/preview/agentOpenedPreviews", () => ({
-  trackUserDeviceOpen: () => () => undefined,
+  trackUserDeviceOpen: () => mocks.finishTracking,
 }));
 vi.mock("~/components/device/DeviceHostUpdates", () => ({ DeviceHostUpdates: () => null }));
 vi.mock("~/components/device/DeviceWorkspace", () => ({
@@ -142,7 +143,10 @@ const switches = [
 const threadB = switches[0][1];
 const picker: Extract<RightPanelSurface, { kind: "device" }> = { id: "device", kind: "device" };
 const phoneTarget = { hostId: "local", deviceId: "phone", platform: "ios", name: "Phone" };
-const opened = { _tag: "Success", value: { hostId: "local", deviceId: "phone" } } as const;
+const opened = {
+  _tag: "Success",
+  value: { hostId: "local", deviceId: "phone", openedAt: "2026-01-01T00:05:00.000Z" },
+} as const;
 const failed = { _tag: "Failure", cause: new Error("boom") } as const;
 
 const deferred = () => {
@@ -235,6 +239,7 @@ describe("DevicePanel thread switches", () => {
     await act(async () => booting.settle(opened));
 
     expect(mocks.openDevice).not.toHaveBeenCalled();
+    expect(mocks.finishTracking).toHaveBeenCalledWith(opened.value);
   });
 });
 

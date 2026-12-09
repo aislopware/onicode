@@ -1,5 +1,4 @@
 import {
-  chunkTerminalWrite,
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
   type EnvironmentId,
   type TerminalAttachInput,
@@ -9,7 +8,6 @@ import {
   type TerminalResizeInput,
   type TerminalSummary,
   type TerminalWriteInput,
-  terminalWritePhase,
   type ThreadId,
   WS_METHODS,
 } from "@onicode/contracts";
@@ -37,6 +35,7 @@ import {
   type TerminalBufferState,
 } from "./terminalSession.ts";
 import { terminalOutputText } from "./terminalOutput.ts";
+import { terminalInputWriter, terminalInputWriterKey } from "../terminalInputWriter.ts";
 
 export interface TerminalMetadataFeed {
   readonly terminals: ReadonlyArray<TerminalSummary>;
@@ -455,24 +454,46 @@ export function createTerminalSession(
   // Only a successful resize of the current measured grid may release initial input.
   let shellResized: ReturnType<typeof runAtomCommand> | null = null;
 
-  const writeInitialInput = async (registry: AtomRegistry.AtomRegistry, data: string) => {
-    const chunks = chunkTerminalWrite(data);
-    for (const [index, chunk] of chunks.entries()) {
-      const phase = terminalWritePhase(index, chunks.length);
-      const result = await runAtomCommand(registry, atoms.write, {
-        environmentId,
-        input: { threadId, terminalId, data: chunk, ...(phase ? { plainWrite: phase } : {}) },
-      });
-      if (result._tag === "Success") continue;
-      // A split write the server may have started must be closed, or later input waits behind it.
-      if (phase) {
-        void abortTerminalPlainWrite(registry, atoms.write, {
+  const writeInitialInput = (registry: AtomRegistry.AtomRegistry, data: string) => {
+    const startLifecycle = liveLifecycleVersion;
+    const isCurrent = () =>
+      liveLifecycleVersion !== null &&
+      liveLifecycleVersion === startLifecycle &&
+      commandRegistry === registry &&
+      options.canOperate();
+    return terminalInputWriter(terminalInputWriterKey(options.target))(
+      data,
+      async (chunk, framing) => {
+        if (!isCurrent()) return "not-dispatched";
+        const result = await runAtomCommand(registry, atoms.write, {
           environmentId,
-          input: { threadId, terminalId },
+          input: {
+            threadId,
+            terminalId,
+            data: chunk,
+            ...(framing?.plainWrite ? { plainWrite: framing.plainWrite } : {}),
+          },
         });
-      }
-      return;
-    }
+        return result._tag === "Success";
+      },
+      {
+        plainOnly: true,
+        queueSingle: true,
+        allowInterrupt: false,
+        // Release the server's hold when a split launch write fails or is cancelled on the same PTY.
+        recover: async () => {
+          if (commandRegistry !== registry || !options.canOperate()) return true;
+          if (liveLifecycleVersion !== null && liveLifecycleVersion !== startLifecycle) {
+            return true;
+          }
+          await abortTerminalPlainWrite(registry, atoms.write, {
+            environmentId,
+            input: { threadId, terminalId },
+          });
+          return true;
+        },
+      },
+    );
   };
 
   const sendResize = (retry = false) => {
@@ -501,6 +522,7 @@ export function createTerminalSession(
         resized !== shellResized ||
         !gridMeasured ||
         generation === null ||
+        liveLifecycleVersion === null ||
         !initialInputPending ||
         !data ||
         !options.canOperate()
