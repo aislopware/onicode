@@ -7997,3 +7997,4 @@ aaca97824e	take	clean port
 b59afcdcb0	take	clean port
 5f670db047	take	clean port (kept TestArchive/Map archive.set)
 0b07a9f5db	skip	removed hosted web app shell-less routes (/approve-agent, /connect-agent, /pair, /connect absent; desktop uses AgentSignInDialogHost modal)
+8882a1b938	take	adapted onto rtfCodePage and fontCodePages with ignoreBOM: true

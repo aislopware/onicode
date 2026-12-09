@@ -833,6 +833,8 @@ const RTF_UNDERLINE_WORD =
 
 const RTF_MAC_CYRILLIC = "x-mac-cyrillic";
 
+// Code page decoders set ignoreBOM: each decode reads a text fragment that can begin with a
+// literal U+FEFF.
 const rtfCodePage = (value: number) =>
   (
     {
@@ -1123,7 +1125,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
             255: "ibm866",
           } as Record<number, string>
         )[arg];
-        if (label) fonts.set(state.font, new TextDecoder(label));
+        if (label) fonts.set(state.font, new TextDecoder(label, { ignoreBOM: true }));
       } else if (word === "fontfile") state.fontFile = true;
       else if (word === "upr") {
         const body = unicodeBody(i);
@@ -1134,7 +1136,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         }
       } else if (word === "cpg" && state.fontTable && !state.fontFile && arg !== 0) {
         try {
-          fontCodePages.set(state.font, new TextDecoder(rtfCodePage(arg)));
+          fontCodePages.set(state.font, new TextDecoder(rtfCodePage(arg), { ignoreBOM: true }));
         } catch {
           // An unsupported font code page leaves the font's \fcharset in effect.
         }
@@ -1167,7 +1169,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       else if (word === "mac") state.decoder = new TextDecoder("macintosh");
       else if (word === "ansicpg") {
         try {
-          state.decoder = new TextDecoder(rtfCodePage(arg));
+          state.decoder = new TextDecoder(rtfCodePage(arg), { ignoreBOM: true });
         } catch {
           throw new PreviewError({ code: "rtf-code-page" });
         }
