@@ -14,6 +14,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
+import * as References from "effect/References";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -33,6 +34,7 @@ import type {
 import { DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL } from "@onicode/contracts";
 import { mergeGitStatusParts } from "@onicode/shared/git";
 import * as KeyedLock from "@onicode/shared/KeyedLock";
+import { routineSpan, withoutRoutineSpans } from "@onicode/shared/observability";
 import { resolveProjectSettings } from "@onicode/shared/projectSettings";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
@@ -46,6 +48,8 @@ import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 
 const VCS_STATUS_REFRESH_FAILURE_BASE_DELAY = Duration.seconds(30);
 const VCS_STATUS_REFRESH_FAILURE_MAX_DELAY = Duration.minutes(15);
+// Polls that publish nothing back off up to this; any published change resumes the interval.
+const VCS_STATUS_IDLE_POLL_MAX_DELAY = Duration.minutes(5);
 const VCS_STATUS_CACHE_CAPACITY = 256;
 const MAX_FAILURE_DIAGNOSTIC_VALUES = 8;
 // A held index.lock fails the read, and its removal moves no HEAD to trigger another.
@@ -457,8 +461,17 @@ export const make = Effect.gen(function* () {
     (pubsub) => PubSub.shutdown(pubsub),
   );
   let statusRevision = 0;
+  // Per polled cwd, bumped on every published change so an idle poller can tell nothing moved.
+  const pollerActivity = new Map<string, { changes: number }>();
+  const noteActivity = (cwd: string) => {
+    const activity = pollerActivity.get(cwd);
+    if (activity) activity.changes += 1;
+  };
   const publishChange = (cwd: string, event: VcsStatusStreamEvent) =>
-    PubSub.publish(changesPubSub, { cwd, revision: ++statusRevision, event });
+    Effect.suspend(() => {
+      noteActivity(cwd);
+      return PubSub.publish(changesPubSub, { cwd, revision: ++statusRevision, event });
+    });
   const branchChangesPubSub = yield* Effect.acquireRelease(
     PubSub.unbounded<{
       readonly cwd: string;
@@ -497,6 +510,7 @@ export const make = Effect.gen(function* () {
     }
     const revision = ++branchRevision;
     branches.set(cwd, { refName, isRepo, revision, observation });
+    noteActivity(cwd);
     yield* PubSub.publish(branchChangesPubSub, { cwd, refName, isRepo, revision });
   });
   const localRefreshLocks = yield* KeyedLock.make<string>();
@@ -1019,7 +1033,11 @@ export const make = Effect.gen(function* () {
         return null;
 
       pullAttempted = true;
-      if ((yield* workflow.pullCurrentBranchWhenIdle(cwd, local.refName)) === null) return null;
+      if (
+        (yield* withoutRoutineSpans(workflow.pullCurrentBranchWhenIdle(cwd, local.refName))) ===
+        null
+      )
+        return null;
       yield* workflow.invalidateStatus(cwd);
       yield* refreshLocalStatusCore(cwd);
       const { remote: refreshedRemote } = yield* readRemoteStatus(
@@ -1196,6 +1214,9 @@ export const make = Effect.gen(function* () {
     const needsInitialRefreshRef = yield* Ref.make(refreshImmediately);
     const inputsAtLocalReadRef = yield* Ref.make<string | null>(null);
     const pollsRef = yield* Ref.make(0);
+    // `ticks` counts intervals since the last poll; `activity` is pollerActivity when it ended.
+    const idleRef = yield* Ref.make({ streak: 0, ticks: 0, activity: 0 });
+    const activity = { changes: 0 };
     const refreshRemoteStatusIfEnabled = Effect.gen(function* () {
       const configuredInterval = yield* automaticFetchInterval;
       const activeInterval = Duration.isZero(configuredInterval)
@@ -1203,6 +1224,24 @@ export const make = Effect.gen(function* () {
         : configuredInterval;
       const needsInitialRefresh = yield* Ref.get(needsInitialRefreshRef);
       if (Duration.isZero(configuredInterval) && !needsInitialRefresh) {
+        return activeInterval;
+      }
+
+      const idle = yield* Ref.updateAndGet(idleRef, (state) => ({
+        ...state,
+        ticks: state.ticks + 1,
+      }));
+      const maxIdleTicks = Math.max(
+        1,
+        Math.floor(
+          Duration.toMillis(VCS_STATUS_IDLE_POLL_MAX_DELAY) / Duration.toMillis(activeInterval),
+        ),
+      );
+      if (
+        !needsInitialRefresh &&
+        activity.changes === idle.activity &&
+        idle.ticks < Math.min(2 ** idle.streak, maxIdleTicks)
+      ) {
         return activeInterval;
       }
 
@@ -1229,11 +1268,18 @@ export const make = Effect.gen(function* () {
         policyCwds: [...demandCwds.keys()],
         inputsAtLocalRead: inputsAtLocalReadRef,
       }).pipe(Effect.exit);
+      const changes = activity.changes;
       if (Exit.isSuccess(exit)) {
         yield* Ref.set(needsInitialRefreshRef, false);
         yield* Ref.set(consecutiveFailuresRef, 0);
+        yield* Ref.set(idleRef, {
+          streak: changes === idle.activity ? Math.min(idle.streak + 1, 30) : 0,
+          ticks: 0,
+          activity: changes,
+        });
         return activeInterval;
       }
+      yield* Ref.set(idleRef, { streak: 0, ticks: 0, activity: changes });
 
       const interruptionReasons = exit.cause.reasons.filter(Cause.isInterruptReason);
       if (interruptionReasons.length > 0) {
@@ -1263,13 +1309,24 @@ export const make = Effect.gen(function* () {
       );
     }
 
-    return yield* refreshRemoteStatusIfEnabled.pipe(
+    pollerActivity.set(cwd, activity);
+    // Each idle poll runs about ten fast Git processes; let the local trace file sample them.
+    return yield* Effect.updateService(
+      refreshRemoteStatusIfEnabled,
+      References.TracerSpanAnnotations,
+      (annotations) => ({ ...annotations, ...routineSpan }),
+    ).pipe(
       Effect.repeat(
         Schedule.identity<Duration.Duration>().pipe(
           Schedule.addDelay(({ output: delay }) => Effect.succeed(delay)),
         ),
       ),
       Effect.asVoid,
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (pollerActivity.get(cwd) === activity) pollerActivity.delete(cwd);
+        }),
+      ),
     );
   });
 
