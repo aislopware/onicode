@@ -1028,7 +1028,7 @@ function MemoryScopeDetailView({
 
   const useMemoryTidyRpc = tidyOffered && canRunTidyRpc;
   const useScheduledRunNow =
-    !useMemoryTidyRpc && scope.consolidationTaskId !== undefined && canRunScheduledNow;
+    !tidyOffered && scope.consolidationTaskId !== undefined && canRunScheduledNow;
   const canTidyNow = projectId !== undefined && (useMemoryTidyRpc || useScheduledRunNow);
 
   const toggleNightly = async (enabled: boolean) => {

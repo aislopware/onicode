@@ -440,7 +440,9 @@ export function searchMemoryScopes(
     }
     for (const note of scope.notes) {
       const noteHaystack = foldSearchText(
-        `${note.title} ${note.description} ${note.name} ${label}`,
+        scope.scope === "global"
+          ? `${note.title} ${note.description} ${note.name} ${label} Everywhere`
+          : `${note.title} ${note.description} ${note.name} ${label}`,
       );
       if (matchesAll(noteHaystack)) {
         matchedNotes.push({ scope, note });

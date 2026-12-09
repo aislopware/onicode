@@ -178,6 +178,9 @@ describe("partitionMemoryScopes and searchMemoryScopes", () => {
       "global",
     ]);
     expect(
+      searchMemoryScopes(scopes, "everywhere vietnamese").notes.map((hit) => hit.note.name),
+    ).toEqual(["prefs"]);
+    expect(
       buildAskOnicodeMemoryPrompt({
         scope: scopes[1]!,
         note: scopes[1]!.notes[0]!,

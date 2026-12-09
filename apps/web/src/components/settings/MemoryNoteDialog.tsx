@@ -222,6 +222,7 @@ export function MemoryNoteDialog({
               environmentId={environmentId}
               scope={scope}
               noteName={note.name}
+              live={live}
               revisions={loaded.revisions}
               canEdit={canEdit}
               onBack={() => setMode("read")}
@@ -560,7 +561,10 @@ function NoteReadView({
                         const newest = revisions[0];
                         if (!newest) return;
                         void run(() =>
-                          restore({ environmentId, input: { ...ref, revisionId: newest.id } }),
+                          restore({
+                            environmentId,
+                            input: { ...ref, revisionId: newest.id, onlyIfDeleted: true },
+                          }),
                         );
                       }}
                     >
@@ -673,6 +677,7 @@ function NoteHistoryView({
   environmentId,
   scope,
   noteName,
+  live,
   revisions,
   canEdit,
   onBack,
@@ -681,6 +686,7 @@ function NoteHistoryView({
   readonly environmentId: EnvironmentId;
   readonly scope: MemoryScopeSummary;
   readonly noteName: string;
+  readonly live: boolean;
   readonly revisions: ReadonlyArray<MemoryRevision>;
   readonly canEdit: boolean;
   readonly onBack: () => void;
@@ -707,7 +713,12 @@ function NoteHistoryView({
     setFailure(null);
     const result = await restore({
       environmentId,
-      input: { scope: scope.scope, name: noteName, revisionId },
+      input: {
+        scope: scope.scope,
+        name: noteName,
+        revisionId,
+        ...(!live ? { onlyIfDeleted: true } : {}),
+      },
     });
     setBusy(false);
     if (result._tag === "Success") onRestored();

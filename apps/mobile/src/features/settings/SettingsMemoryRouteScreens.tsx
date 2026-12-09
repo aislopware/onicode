@@ -659,7 +659,7 @@ export function SettingsMemoryScopeRouteScreen({
   const tidyOffered = offersMemoryTidy(presentation?.serverConfig);
   const useMemoryTidyRpc = tidyOffered && canTidyRpc;
   const useScheduledRunNow =
-    !useMemoryTidyRpc && scope.consolidationTaskId !== undefined && canRunScheduledNow;
+    !tidyOffered && scope.consolidationTaskId !== undefined && canRunScheduledNow;
   const canTidyNow = projectId !== undefined && (useMemoryTidyRpc || useScheduledRunNow);
   const task: ScheduledTask | undefined =
     scope.consolidationTaskId === undefined
@@ -1280,7 +1280,10 @@ export function SettingsMemoryNoteRouteScreen({
 
   const restoreRevision = async (noteName: string, revisionId: string) => {
     const result = await action.run(gt`Could not restore note`, () =>
-      restore({ environmentId, input: { scope, name: noteName, revisionId } }),
+      restore({
+        environmentId,
+        input: { scope, name: noteName, revisionId, ...(!live ? { onlyIfDeleted: true } : {}) },
+      }),
     );
     if (result !== null) {
       setDraft(null);
