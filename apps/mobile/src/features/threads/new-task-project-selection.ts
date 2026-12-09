@@ -7,7 +7,7 @@ import {
 } from "@onicode/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@onicode/client-runtime/state/shell";
 import { repositoryGroupingKeyOf, type EnvironmentId, type ServerConfig } from "@onicode/contracts";
-import { fileBasename } from "@onicode/shared/path";
+import { fileBasename, foldLatinDiacritics } from "@onicode/shared/path";
 
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import type { HomeProjectScope } from "../home/homeThreadList";
@@ -67,15 +67,15 @@ export function filterProjectScopes(
   scopes: ReadonlyArray<HomeProjectScope>,
   searchText: string,
 ): ReadonlyArray<HomeProjectScope> {
-  const query = searchText.trim().toLowerCase();
+  const fold = (text: string) => foldLatinDiacritics(text).toLowerCase();
+  const query = fold(searchText.trim());
   if (!query) return scopes;
   return scopes.filter(
     (scope) =>
-      scope.title.toLowerCase().includes(query) ||
+      fold(scope.title).includes(query) ||
       scope.projects.some(
         (project) =>
-          project.title.toLowerCase().includes(query) ||
-          project.workspaceRoot.toLowerCase().includes(query),
+          fold(project.title).includes(query) || fold(project.workspaceRoot).includes(query),
       ),
   );
 }

@@ -7812,3 +7812,12 @@ affd38eb8b	take	ported cleanly with @onicode/client-runtime/state/project-groupi
 710c9af096	take	omitted 3 apps/mobile-nitro/ files; preserved (press ?? draft) held-image send in use-thread-composer-state.ts; added primary/target fakeEnvironment mock in ChatView.bootstrapThreadModel.browser.test.tsx; OniServerConfig & onicode comments
 2f54ed5f86	take	imported effect/Cause and used madeIn.delete(repository.path) in TaskFolders.ts; passed explicit named repositories in Onicode's extra rollback cases in TaskFolders.test.ts
 10e01ce3de	take	omitted 3 apps/mobile-nitro/ files; placed relocateReviewComment in apps/mobile/src/features/review/reviewCommentSelection.ts (omitted absent reviewCommentFormat.ts); adapted queued-diff-comment-follows-quoted-line.e2e.ts to ./onicode.ts with try/finally 1280x800 viewport restore
+38ee3a8f4b	take	omitted removed apps/mobile-nitro/src/features/newChat/NewChatProjectScreen.tsx; imported foldLatinDiacritics from @onicode/shared/path
+723d7cfbb7	take	resolved appendFeature conflict in DesktopEarlyElectronStartup.ts; kept upstream multi-feature list construction
+bd209b237b	take	clean port
+1162658778	take	ported cleanly with @onicode/contracts
+38f0adf236	take	kept branch.<branch>.oni-pull-request and localChangesChecked pre-forge guard (incl. detached commitPullRequest path); preserved draft-status test in GitManager.test.ts (makeTempDir onicode-git-manager-); rebranded oni/review-task and oni/review-pr-branch and preserved pullRequestLookups counter in storageCleanup.test.ts
+0f8209b5bd	take	updated addOdfStyles(..., ["text", "paragraph", "graphic", "presentation"]) in extendedDocumentPreview.ts and swapped new JSZip() to new TestArchive() in FilePreviewPanel.test.ts
+29e707e07d	skip	apps/mobile-nitro/ only; classic RN apps/mobile/src/features/connection/ConnectionDiagnosisDetails.tsx:40 already passes clientVersion: Constants.expoConfig?.version
+1b130c22d2	take	clean port
+fb92eae9aa	take	rebranded T3.workflow to Onicode.workflow in WorkflowRuntime.test.ts
