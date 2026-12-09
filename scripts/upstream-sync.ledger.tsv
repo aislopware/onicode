@@ -7880,3 +7880,4 @@ da1696bc83	take	Clean port
 a39ddcb5df	take	Ported cross-device dismissal of move failures and MCP sign-in notices; dropped mobile-nitro, kept mcpGatewayEnabled default true, adapted McpSignIn restoreNotice to Code Mode, scoped mobile dismiss to McpSignInSheet only
 378973a2e0	take	Clean port
 be3879c8fc	take	Preserved #324 /80 and no-failed-dim while switching sidebar titles and groups to text-sidebar-foreground
+7704d2534a	take	Rebranded @onicode/shared/path import
