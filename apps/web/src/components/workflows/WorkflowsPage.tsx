@@ -154,7 +154,11 @@ export function WorkflowsPage() {
     if (api === undefined || directory === undefined || search.file === undefined) return;
     event.preventDefault();
     const path = `${directory}/${search.file}`;
-    const target = { environmentId: fileEnvironmentId, filePath: path, workspaceRoot: undefined };
+    const target = {
+      environmentId: fileEnvironmentId,
+      filePath: search.file,
+      workspaceRoot: directory,
+    };
     const position = { x: event.clientX, y: event.clientY };
     void fileMenu
       .buildItems(target)

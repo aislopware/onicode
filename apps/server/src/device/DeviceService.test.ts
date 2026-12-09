@@ -160,6 +160,7 @@ const fixture = Effect.fn("fixture")(function* (
     readonly routesStreams?: boolean;
     readonly onClose?: Effect.Effect<"ok" | "missing" | "reject" | "http_error" | "malformed">;
     readonly onPlatformAvailability?: Effect.Effect<void>;
+    readonly onList?: Effect.Effect<void>;
   } = {},
 ) {
   const settings = yield* Ref.make(DEFAULT_SERVER_SETTINGS);
@@ -263,6 +264,7 @@ const fixture = Effect.fn("fixture")(function* (
           Effect.andThen(Effect.never),
         );
       }
+      if (options.onList) yield* options.onList;
       return HttpClientResponse.fromWeb(
         request,
         Response.json({
@@ -682,6 +684,93 @@ it.effect.each([
     yield* service.list;
     expect((yield* service.state).sessions).toHaveLength(kept);
   }),
+);
+
+it.effect(
+  "reconcileEndedDevices ignores unlisted devices, returns before listing finishes, and coalesces refreshes",
+  () =>
+    Effect.gen(function* () {
+      let holdList = false;
+      const listStarted = yield* Deferred.make<void>();
+      const listRelease = yield* Deferred.make<void>();
+      const { service, endDevice, requests } = yield* fixture(
+        Effect.void,
+        undefined,
+        false,
+        undefined,
+        false,
+        undefined,
+        {
+          endsDevices: true,
+          onList: Effect.suspend(() =>
+            holdList
+              ? Deferred.succeed(listStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(listRelease)),
+                )
+              : Effect.void,
+          ),
+        },
+      );
+      yield* service.configure({ enabled: true });
+      const threadId = ThreadId.make("reconcile-ended");
+      yield* service.open({ threadId, deviceId: "Pixel_API_35", platform: "android" });
+      const subscription = yield* service.subscribe;
+      const beforeRequests = requests.filter((url) => url.endsWith("/api/devices")).length;
+
+      // An unknown or already-ended device id must not trigger a host refresh.
+      yield* service.reconcileEndedDevices(LOCAL_DEVICE_HOST_ID, DeviceId.make("unknown-device"));
+      expect(requests.filter((url) => url.endsWith("/api/devices")).length).toBe(beforeRequests);
+
+      endDevice();
+      holdList = true;
+      yield* service.reconcileEndedDevices(LOCAL_DEVICE_HOST_ID, DeviceId.make("emulator-5554"));
+      yield* Deferred.await(listStarted);
+      // Concurrent misses on the same host coalesce into the single in-flight refresh.
+      yield* service.reconcileEndedDevices(LOCAL_DEVICE_HOST_ID, DeviceId.make("emulator-5554"));
+      expect(requests.filter((url) => url.endsWith("/api/devices")).length).toBe(
+        beforeRequests + 1,
+      );
+
+      yield* Deferred.succeed(listRelease, undefined);
+      const updated = yield* Stream.fromSubscription(subscription).pipe(
+        Stream.filter((state) => state.sessions.length === 0),
+        Stream.runHead,
+      );
+      expect(Option.isSome(updated)).toBe(true);
+      yield* service.withLifecycleLock(Effect.void);
+      expect((yield* service.state).sessions).toEqual([]);
+    }).pipe(Effect.scoped),
+);
+
+it.effect("disabling device support interrupts an in-flight reconcileEndedDevices refresh", () =>
+  Effect.gen(function* () {
+    let holdList = false;
+    const listStarted = yield* Deferred.make<void>();
+    const listInterrupted = yield* Deferred.make<void>();
+    const { service } = yield* fixture(Effect.void, undefined, false, undefined, false, undefined, {
+      endsDevices: true,
+      onList: Effect.suspend(() =>
+        holdList
+          ? Deferred.succeed(listStarted, undefined).pipe(
+              Effect.andThen(Effect.never),
+              Effect.onInterrupt(() => Deferred.succeed(listInterrupted, undefined)),
+            )
+          : Effect.void,
+      ),
+    });
+    yield* service.configure({ enabled: true });
+    yield* service.open({
+      threadId: ThreadId.make("reconcile-disable"),
+      deviceId: "Pixel_API_35",
+      platform: "android",
+    });
+    holdList = true;
+    yield* service.reconcileEndedDevices(LOCAL_DEVICE_HOST_ID, DeviceId.make("emulator-5554"));
+    yield* Deferred.await(listStarted);
+    yield* service.configure({ enabled: false });
+    yield* Deferred.await(listInterrupted);
+    expect((yield* service.state).sessions).toEqual([]);
+  }).pipe(Effect.scoped),
 );
 
 describe("device discovery after server restart", () => {

@@ -755,4 +755,53 @@ describe("WebRTC device streams", () => {
     );
     client.stop();
   });
+
+  it("ignores a stale serve-sim-only 404 whose body cancel resolves after stop and restart", async () => {
+    const { client, events, fetch, videoBodies } = recoveryFixture("ios", false, true, false);
+    let resolveCancel!: () => void;
+    const cancelHeld = new Promise<void>((resolve) => {
+      resolveCancel = resolve;
+    });
+    const onCancel = vi.fn(() => cancelHeld);
+    fetch
+      .mockImplementationOnce(() =>
+        Promise.resolve(
+          new Response(
+            new ReadableStream<Uint8Array>({
+              cancel: onCancel,
+            }),
+            { status: 404 },
+          ),
+        ),
+      )
+      .mockImplementationOnce((_url: string, init: RequestInit) =>
+        Promise.resolve(
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start(body) {
+                videoBodies.push(body);
+                init.signal?.addEventListener("abort", () => body.error(new Error("aborted")), {
+                  once: true,
+                });
+              },
+            }),
+          ),
+        ),
+      );
+
+    client.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onCancel).toHaveBeenCalledOnce();
+
+    // Restart while the stale 404's body cancel is still pending.
+    client.stop();
+    client.start();
+    await vi.advanceTimersByTimeAsync(0);
+    resolveCancel();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(events.onStatus).not.toHaveBeenCalledWith("error", expect.anything());
+    expect(videoBodies).toHaveLength(1);
+    client.stop();
+  });
 });

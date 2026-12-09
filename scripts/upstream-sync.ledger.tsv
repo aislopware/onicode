@@ -7949,3 +7949,17 @@ e859acbed8	take	preserved Onicode extra imports and unmount/blur/disabled animat
 28733e295d	take	clean port
 941072dbdc	take	rebranded @onicode/provider-core import in evals/pr-content/grade.ts; updated stale GitManager.test.ts:6311 assertion from Change produced by to Implementation metadata
 c3c0c17bf4	take	clean port
+34b5f5711e	take	clean port
+df1b43e488	take	applied composedCharacters in shared queryCharsOf so both fileMatchesQuery and getProjectFilePickerMatches match NFC/NFD
+db6d4d7224	take	preserved Onicode's extra notebookOutput.test.ts cases while adding upstream backspace/cursor-left cases
+203a7f49ab	take	remapped sseEventData fix into packages/shared/src/mcpSse.ts so both Effect responsePayloads and fast responsePayloadsAsync skip named non-message SSE events
+afdba59e69	take	preserved pullCurrentBranchWhenIdle under withoutRoutineSpans, preserved pollsRef/POLLS_PER_FORCED_LOCAL_READ after idle-backoff guard, and used onicode.trace.routine in test
+7b91631361	take	clean port
+61ac83c2e0	take	omitted removed apps/mobile-nitro/src/features/pull-requests/PullRequestLabelsScreen.tsx; classic RN, web, and client-runtime merged cleanly
+9f345bfcfc	take	preserved Onicode's async fileMenu.buildItems(target).then(...) while passing filePath: search.file and workspaceRoot: directory
+9c2f55756f	take	kept Onicode's FarmDeviceHost notifyChange + makeFarmRefreshScheduler (#1015, replaces SimlockDeviceHost); took DeviceHubProxy endsDevices 404 refresh, stream.ts serveSimOnly 404 failure, and 11-locale web/mobile i18n key fb333d76045b519b
+b6d672fdde	skip	kept Onicode's PushNotifications 8m keepalive + push-gateway staleAtSeconds (PR #993): b6d672fdde only touches removed Relay/infra/relay files; Onicode already refreshes active/waiting Live Activities without re-alerting and sets staleAtSeconds for lingering results
+bb3d32f7cd	take	clean port
+d21f9b5936	take	ported 21 Kotlin files across 6 oni-* modules (omitted removed T3DpopKeys.kt; adapted SocksListener.kt & OniTunnelWebView.kt); vp run lint:mobile clean
+ab8bcf753f	skip	Onicode ci.yml has zero apt-get calls and zero Blacksmith runners
+3044b8ba5b	take	clean 1:1 port of schemaJson.{ts,test.ts}

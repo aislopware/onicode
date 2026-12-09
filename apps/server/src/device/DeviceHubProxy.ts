@@ -2,10 +2,15 @@ import { requestUrl } from "../requestUrl.ts";
 import { declineSocketCompression } from "../socketCompression.ts";
 // Loopback-only hubs expose shell execution or unauthenticated actions.
 // Proxy with environment read scope for streams and operate scope for input and tuning.
-import { AuthOrchestrationReadScope, AuthOrchestrationOperateScope } from "@onicode/contracts";
+import {
+  AuthOrchestrationReadScope,
+  AuthOrchestrationOperateScope,
+  DeviceId,
+} from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import {
   HttpClient,
@@ -72,6 +77,21 @@ const DROPPED_REQUEST_HEADERS = new Set([
 
 const isWebSocketUpgrade = (request: HttpServerRequest.HttpServerRequest) =>
   request.headers.upgrade?.toLowerCase() === "websocket";
+
+const decodeDeviceId = Schema.decodeUnknownOption(DeviceId);
+
+const routeDeviceId = (hubPath: string, search: URLSearchParams): Option.Option<DeviceId> => {
+  const helper = /^\/vendor\/serve-sim\/helper\/([^/]+)\//.exec(hubPath);
+  if (helper) {
+    try {
+      return decodeDeviceId(decodeURIComponent(helper[1]!));
+    } catch {
+      return Option.none();
+    }
+  }
+  const device = search.get("device");
+  return device === null ? Option.none() : decodeDeviceId(device);
+};
 
 const forwardHeaders = (request: HttpServerRequest.HttpServerRequest, origin: string) => {
   const headers: Record<string, string> = {};
@@ -257,6 +277,14 @@ const handler = Effect.gen(function* () {
   // Hosts with several upstreams (one per cloud session) route and authenticate requests themselves.
   const routed = ready.upstream ? yield* ready.upstream(hubPath, upstreamSearch) : undefined;
   if (routed === null) {
+    // A host that ends devices itself (e.g. a device lease at its maximum age) may still list a
+    // session on a device it no longer routes; reconcile in the background so the 404 returns now.
+    if (ready.devices.endsDevices) {
+      const deviceId = routeDeviceId(hubPath, upstreamSearch);
+      if (Option.isSome(deviceId)) {
+        yield* devices.reconcileEndedDevices(ready.hostId, deviceId.value);
+      }
+    }
     return HttpServerResponse.text("Not Found", { status: 404 });
   }
   const upstreamUrl = routed?.url ?? `${ready.hub.origin}${hubPath}${search}`;
