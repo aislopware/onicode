@@ -84,7 +84,7 @@ export async function receiveLoopbackAuthCallback(
   timer.unref();
   try {
     if (options.signal?.aborted) throw new Error("Sign-in cancelled on this computer.");
-    const port = Number(redirect.port);
+    const port = redirect.port ? Number(redirect.port) : redirect.protocol === "https:" ? 443 : 80;
     await Promise.all(
       servers.map(
         (server, index) =>

@@ -2811,6 +2811,7 @@ const mcpServerView = (
         ...(oauth !== undefined && {
           oauth: {
             clientId: oauth.clientId,
+            ...(typeof oauth.callbackPort === "number" && { callbackPort: oauth.callbackPort }),
             ...(oauth.clientSecret !== undefined && { clientSecret: shown(oauth.clientSecret) }),
           },
         }),

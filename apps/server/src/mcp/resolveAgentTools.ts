@@ -330,23 +330,29 @@ export const threadToolsContext = Effect.fn("AgentTools.context")(function* (inp
             (project) => project.workspaceRoot,
           ),
         ));
-  if (cwd !== undefined && input.rescan !== false) {
-    const scanCwd = yield* projects.workspaceScanDirectory(cwd);
-    yield* Effect.forEach(
-      (yield* providerRegistry.getProviders).filter((provider) => provider.enabled),
-      (provider) =>
-        providerRegistry.refreshWorkspaceSnapshot({
-          instanceId: provider.instanceId,
-          cwd,
-          scanCwd,
-        }),
-      { concurrency: "unbounded", discard: true },
-    );
+  let providers: ReadonlyArray<ServerProvider>;
+  if (input.rescan !== false) {
+    if (cwd !== undefined) {
+      const scanCwd = yield* projects.workspaceScanDirectory(cwd);
+      yield* Effect.forEach(
+        (yield* providerRegistry.getProviders).filter((provider) => provider.enabled),
+        (provider) =>
+          providerRegistry.refreshWorkspaceSnapshot({
+            instanceId: provider.instanceId,
+            cwd,
+            scanCwd,
+          }),
+        { concurrency: "unbounded", discard: true },
+      );
+    }
+    providers = yield* providerRegistry.pruneMissingSkills(cwd === undefined ? undefined : { cwd });
+  } else {
+    providers = yield* providerRegistry.getProviders;
   }
   return {
     cwd,
     settings: yield* (yield* ServerSettingsService.ServerSettingsService).getSettings,
-    providers: yield* providerRegistry.getProviders,
+    providers,
   };
 });
 

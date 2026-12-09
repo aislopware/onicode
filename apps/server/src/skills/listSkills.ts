@@ -317,11 +317,11 @@ const readAnySkill = Effect.fnUntraced(function* (
   const path = yield* Path.Path;
   const key = target.name.toLowerCase();
   const stored = (yield* store.list).find((skill) => skill.name.toLowerCase() === key);
-  if (stored !== undefined) {
+  if (stored !== undefined && stored.source._tag !== "native") {
     const read = yield* store.read(stored.slug, target.file);
     const file: SkillFileRead = {
       name: stored.name,
-      origin: stored.source._tag === "native" ? "native" : "onicode",
+      origin: "onicode",
       directory: stored.directory,
       file: target.file ?? "SKILL.md",
       text: read.text,

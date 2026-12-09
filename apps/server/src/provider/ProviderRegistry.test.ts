@@ -4702,6 +4702,131 @@ it.layer(
       }),
     );
 
+    it.effect(
+      "prunes deleted native skills from machine and workspace snapshots without restarting",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-prune-skills-" });
+          const keptSkill = path.join(tempDir, ".claude", "skills", "kept", "SKILL.md");
+          const deletedMachineSkill = path.join(tempDir, ".claude", "skills", "gone", "SKILL.md");
+          const deletedWorkspaceSkill = path.join(
+            tempDir,
+            "repo",
+            ".agents",
+            "skills",
+            "tmp",
+            "SKILL.md",
+          );
+          const zipSkill = path.join(tempDir, "plugin.zip", "skills", "zipped", "SKILL.md");
+          for (const file of [keptSkill, deletedMachineSkill, deletedWorkspaceSkill]) {
+            yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+            yield* fs.writeFileString(file, "---\nname: test\n---\n");
+          }
+
+          const claudeDriver = ProviderDriverKind.make("claudeAgent");
+          const claudeInstanceId = ProviderInstanceId.make("claudeAgent");
+          const provider: ServerProvider = {
+            instanceId: claudeInstanceId,
+            driver: claudeDriver,
+            status: "ready",
+            enabled: true,
+            installed: true,
+            auth: { status: "authenticated" },
+            checkedAt: "2026-04-29T10:00:00.000Z",
+            version: "1.0.0",
+            models: [],
+            slashCommands: [],
+            skills: [
+              { name: "kept", path: keptSkill, scope: "user", enabled: true },
+              { name: "gone", path: deletedMachineSkill, scope: "user", enabled: true },
+              { name: "zipped", path: zipSkill, scope: "plugin", enabled: true },
+            ],
+            workspaceSnapshots: [
+              {
+                cwd: path.join(tempDir, "repo"),
+                checkedAt: "2026-04-29T10:00:00.000Z",
+                slashCommands: [],
+                skills: [
+                  { name: "kept", path: keptSkill, scope: "user", enabled: true },
+                  { name: "tmp", path: deletedWorkspaceSkill, scope: "project", enabled: true },
+                ],
+              },
+            ],
+          };
+          const instance = {
+            instanceId: claudeInstanceId,
+            driverKind: claudeDriver,
+            continuationIdentity: {
+              driverKind: claudeDriver,
+              continuationKey: "claudeAgent:instance:claudeAgent",
+            },
+            displayName: undefined,
+            enabled: true,
+            snapshot: {
+              resolveMaintenance: () =>
+                Effect.succeed(
+                  makeManualOnlyProviderMaintenanceCapabilities({
+                    provider: claudeDriver,
+                    packageName: null,
+                  }),
+                ),
+              getSnapshot: Effect.succeed(provider),
+              refresh: Effect.succeed(provider),
+              streamChanges: Stream.empty,
+              applyUsageLimits: () => Effect.void,
+            },
+            orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+            textGeneration: {} as ProviderInstance["textGeneration"],
+          } satisfies ProviderInstance;
+          const layerInstanceRegistry = Layer.succeed(
+            ProviderInstanceRegistry.ProviderInstanceRegistry,
+            {
+              getInstance: (instanceId) =>
+                Effect.succeed(instanceId === claudeInstanceId ? instance : undefined),
+              listInstances: Effect.succeed([instance]),
+              listUnavailable: Effect.succeed([]),
+              streamChanges: Stream.empty,
+              subscribeChanges: Effect.flatMap(PubSub.unbounded<void>(), (pubsub) =>
+                PubSub.subscribe(pubsub),
+              ),
+            },
+          );
+          const scope = yield* Scope.make();
+          yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
+          const runtimeServices = yield* Layer.build(
+            ProviderRegistry.layer.pipe(
+              Layer.provide(layerUnusedMutator),
+              Layer.provideMerge(layerInstanceRegistry),
+              Layer.provideMerge(
+                ServerConfig.layerTest(process.cwd(), {
+                  prefix: "oni-provider-registry-prune-skills-",
+                }),
+              ),
+              Layer.provideMerge(layerBackgroundPolicyAlwaysRun),
+              Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            ),
+          ).pipe(Scope.provide(scope));
+
+          yield* Effect.gen(function* () {
+            const registry = yield* ProviderRegistry.ProviderRegistry;
+            yield* fs.remove(path.dirname(deletedMachineSkill), { recursive: true, force: true });
+            yield* fs.remove(path.dirname(deletedWorkspaceSkill), { recursive: true, force: true });
+
+            const pruned = yield* registry.pruneMissingSkills({ cwd: path.join(tempDir, "repo") });
+            assert.deepStrictEqual(
+              pruned[0]?.skills.map((skill) => skill.name),
+              ["kept", "zipped"],
+            );
+            assert.deepStrictEqual(
+              pruned[0]?.workspaceSnapshots?.[0]?.skills.map((skill) => skill.name),
+              ["kept"],
+            );
+          }).pipe(Effect.provide(runtimeServices));
+        }),
+    );
+
     describe("update results across refreshes", () => {
       const instanceId = ProviderInstanceId.make("codex");
 

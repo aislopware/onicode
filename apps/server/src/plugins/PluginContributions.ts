@@ -1,4 +1,4 @@
-import type { ProjectId } from "@onicode/contracts";
+import type { ProjectId, ResolvedMcpServer } from "@onicode/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 
@@ -18,6 +18,20 @@ export class PluginSkillTarget extends Context.Service<
   }
   // @effect-diagnostics-next-line deterministicKeys:off - the skill store's own key.
 >()("onicode/skills/SkillStore") {}
+
+/**
+ * Signs out a plugin's HTTP MCP servers when the plugin is uninstalled or its servers change, so
+ * stored OAuth grants don't outlive the plugin. The key is `McpClientOAuth`'s own.
+ */
+export class PluginMcpOAuthTarget extends Context.Service<
+  PluginMcpOAuthTarget,
+  {
+    readonly signOut: (
+      server: ResolvedMcpServer,
+    ) => Effect.Effect<void, { readonly detail: string }>;
+  }
+  // @effect-diagnostics-next-line deterministicKeys:off - McpClientOAuth's own key.
+>()("onicode/mcp/McpClientOAuth") {}
 
 /**
  * Rules the instructions block adds below everything the user typed, after stripping invisible

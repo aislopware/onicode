@@ -19,6 +19,8 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`public webhooks`,
     "funnel",
     "mcp",
+    msg({ context: "settings search keyword" })`mcp servers`,
+    msg({ context: "settings search keyword" })`callback port`,
     msg({ context: "settings search keyword" })`use in another app`,
     msg({ context: "settings search keyword" })`outside agents`,
     msg({ context: "settings search keyword" })`agent sign-in`,

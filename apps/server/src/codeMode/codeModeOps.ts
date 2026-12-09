@@ -317,7 +317,7 @@ const ROW_INPUTS: ReadonlyArray<CodeModeOpRowInput> = [
   write("oni.mcpServers.set", "oni_mcp_server_update", {
     docsSchema: withRequiredField("server"),
     description:
-      "Add or replace an MCP server this environment gives agents. Live full-access caller outside plan mode only. `command` (+ `args`, `env`) or `url` (+ `headers`, `oauth` for a client the user registered with a server that needs one, such as Google's). Values are saved as written, so a secret is `${ENV_VAR}`, `{ secretRef, prefix? }` from `request_secret`, or `{ stored: true }` to keep one. `{ enabled }` alone switches an existing server. With `projectId`, that project only; there it switches the project's own server, else the environment's. `oni.mcpServers.remove` removes one.",
+      "Add or replace an MCP server this environment gives agents. Live full-access caller outside plan mode only. `command` (+ `args`, `env`) or `url` (+ `headers`, `oauth` for a client the user registered: `clientId`, optional `clientSecret`, and optional `callbackPort` when its redirect is registered at a fixed localhost port, as Slack's). Values are saved as written, so a secret is `${ENV_VAR}`, `{ secretRef, prefix? }` from `request_secret`, or `{ stored: true }` to keep one. `{ enabled }` alone switches an existing server. With `projectId`, that project only; there it switches the project's own server, else the environment's. `oni.mcpServers.remove` removes one.",
   }),
   write("oni.mcpServers.remove", "oni_mcp_server_update", {
     fixed: { server: null },

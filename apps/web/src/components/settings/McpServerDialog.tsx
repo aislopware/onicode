@@ -28,11 +28,12 @@ import {
   draftProblem,
   keepsSavedClientSecret,
   keepsSavedValue,
+  mcpServerNeedsSignOut,
   newVariableDraft,
   type McpServerDraft,
   type McpServerDraftProblem,
   type McpVariableDraft,
-} from "./mcpServerForm.logic";
+} from "@onicode/client-runtime/mcp-servers";
 
 type Mode =
   | { readonly kind: "add" }
@@ -113,33 +114,38 @@ function McpServerForm({
   const [draft, setDraft] = useState(() => initialDraft(mode));
   const [attempted, setAttempted] = useState(false);
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [failure, setFailure] = useState<string | null>(null);
   const taken = new Set([...names].filter((name) => mode.kind !== "edit" || name !== mode.name));
   const problem = attempted ? draftProblem(draft, taken) : undefined;
 
   const update = (patch: Partial<McpServerDraft>) =>
     setDraft((current) => ({ ...current, ...patch }));
+  const updateOAuth = (patch: Partial<McpServerDraft["oauth"]>) =>
+    setDraft((current) => ({ ...current, oauth: { ...current.oauth, ...patch } }));
   const updateVariable = (id: number, patch: Partial<McpVariableDraft>) =>
-    update({
-      variables: draft.variables.map((variable) =>
+    setDraft((current) => ({
+      ...current,
+      variables: current.variables.map((variable) =>
         variable.id === id ? { ...variable, ...patch } : variable,
       ),
-    });
+    }));
 
   const submit = async () => {
+    if (savingRef.current) return;
     setAttempted(true);
     if (draftProblem(draft, taken) !== undefined) return;
     const name = draft.name.trim();
     const config = configOf(draft, mode.kind === "edit" ? mode.config : undefined);
+    savingRef.current = true;
     setSaving(true);
     setFailure(null);
-    // Onicode's sign-in belongs to the server's address: a new one would strand the old grant, out of
-    // reach of Sign out and Remove, and moving back would revive it. So it goes first.
+    // Onicode's sign-in belongs to the server's address and OAuth client: changing either would
+    // strand the old grant out of reach of Sign out and Remove. So it goes first.
     const previous = mode.kind === "edit" ? mode.config.transport : undefined;
-    const moved =
-      previous?.type === "http" &&
-      (config.transport.type !== "http" || config.transport.url !== previous.url);
-    const signedOut = moved ? await signOut({ environmentId, input: { server: name } }) : undefined;
+    const signedOut = mcpServerNeedsSignOut(previous, config.transport)
+      ? await signOut({ environmentId, input: { server: name } })
+      : undefined;
     const result =
       signedOut?._tag === "Failure"
         ? signedOut
@@ -147,6 +153,7 @@ function McpServerForm({
             environmentId,
             input: { patch: { mcpServers: { [name]: config } } },
           });
+    savingRef.current = false;
     setSaving(false);
     if (result._tag === "Failure") {
       setFailure(formatEnvironmentQueryError(result.cause, m));
@@ -302,7 +309,7 @@ function McpServerForm({
                   onValueChange={(values) => {
                     const choice = values[0];
                     if (choice === "automatic" || choice === "manual") {
-                      update({ oauth: { ...draft.oauth, manual: choice === "manual" } });
+                      updateOAuth({ manual: choice === "manual" });
                     }
                   }}
                 >
@@ -338,9 +345,7 @@ function McpServerForm({
                       autoComplete="off"
                       spellCheck={false}
                       aria-invalid={problem?.field === "clientId"}
-                      onChange={(event) =>
-                        update({ oauth: { ...draft.oauth, clientId: event.target.value } })
-                      }
+                      onChange={(event) => updateOAuth({ clientId: event.target.value })}
                     />
                   </Field>
                   <Field label={<T>Client secret</T>}>
@@ -354,9 +359,7 @@ function McpServerForm({
                           ? gt`Saved. Type to replace it.`
                           : gt`Only if the client has one`
                       }
-                      onChange={(event) =>
-                        update({ oauth: { ...draft.oauth, clientSecret: event.target.value } })
-                      }
+                      onChange={(event) => updateOAuth({ clientSecret: event.target.value })}
                     />
                   </Field>
                   <Field
@@ -370,9 +373,7 @@ function McpServerForm({
                       spellCheck={false}
                       placeholder="https://"
                       aria-invalid={problem?.field === "issuer"}
-                      onChange={(event) =>
-                        update({ oauth: { ...draft.oauth, issuer: event.target.value } })
-                      }
+                      onChange={(event) => updateOAuth({ issuer: event.target.value })}
                     />
                   </Field>
                   <Field
@@ -386,9 +387,7 @@ function McpServerForm({
                       spellCheck={false}
                       placeholder="https://"
                       aria-invalid={problem?.field === "tokenEndpoint"}
-                      onChange={(event) =>
-                        update({ oauth: { ...draft.oauth, tokenEndpoint: event.target.value } })
-                      }
+                      onChange={(event) => updateOAuth({ tokenEndpoint: event.target.value })}
                     />
                   </Field>
                   <Field
@@ -401,9 +400,7 @@ function McpServerForm({
                       autoComplete="off"
                       spellCheck={false}
                       aria-invalid={problem?.field === "callbackPort"}
-                      onChange={(event) =>
-                        update({ oauth: { ...draft.oauth, callbackPort: event.target.value } })
-                      }
+                      onChange={(event) => updateOAuth({ callbackPort: event.target.value })}
                     />
                   </Field>
                 </>

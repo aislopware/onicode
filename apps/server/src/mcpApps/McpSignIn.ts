@@ -21,7 +21,6 @@ import {
   type ServerSettingsError,
   type ThreadId,
 } from "@onicode/contracts";
-import * as HostProcess from "@onicode/shared/HostProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -34,17 +33,14 @@ import * as Schema from "effect/Schema";
 import * as UpstreamMcpPool from "../codeMode/upstream/UpstreamMcpPool.ts";
 import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
 import * as McpServerIcons from "../mcp/McpServerIcons.ts";
-import {
-  environmentReferenceNames,
-  expandEnvironmentReferences,
-} from "../mcp/mcpEnvironmentReferences.ts";
-import { readLoginShellVariables } from "../os-jank.ts";
+import { resolveEnvironmentReferencesKeepUnset } from "../mcp/mcpEnvironmentReferences.ts";
 import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { parseCredentialDestination } from "../mcp/mcpUpstreamDestination.ts";
 import { resolveAgentTools, withPluginServers } from "../mcp/resolveAgentTools.ts";
-import { pluginSessionTools } from "../plugins/PluginService.ts";
+import { EMPTY_PLUGIN_TOOLS } from "../plugins/PluginMcpServers.ts";
+import { PluginService } from "../plugins/PluginService.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 
@@ -125,35 +121,12 @@ const make = Effect.gen(function* () {
 
   const settings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
   const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
-  /**
-   * Servers with `${NAME}` references expanded as agents' sessions expand them, so Onicode signs in to
-   * the address agents reach. One whose variable isn't set keeps its references and is left out,
-   * as sessions leave it out.
-   */
-  const expansion = Effect.fn("McpSignIn.expansion")(function* (
-    servers: ReadonlyArray<ResolvedMcpServer>,
-  ) {
-    const leftOut = new Set<string>();
-    const names = environmentReferenceNames(servers);
-    if (names.length === 0) return { servers, leftOut };
-    const environment = yield* HostProcess.Environment;
-    const unset = names.filter((name) => environment[name] === undefined);
-    const shell: Partial<Record<string, string>> =
-      unset.length === 0 || Option.isNone(spawner)
-        ? {}
-        : yield* readLoginShellVariables(unset).pipe(
-            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner.value),
-            Effect.orElseSucceed(() => ({})),
-          );
-    const lookup = (name: string) => environment[name] ?? shell[name];
-    // One at a time, so each result lines up with its input even when names repeat.
-    const expandedServers = servers.map((server) => {
-      const [expandedServer] = expandEnvironmentReferences([server], lookup).servers;
-      if (expandedServer === undefined) leftOut.add(server.name);
-      return expandedServer ?? server;
-    });
-    return { servers: expandedServers, leftOut };
-  });
+  const pluginsService = yield* Effect.serviceOption(PluginService);
+  const readPluginSessionTools = Option.isSome(pluginsService)
+    ? pluginsService.value.sessionTools
+    : Effect.succeed(EMPTY_PLUGIN_TOOLS);
+  const expansion = (servers: ReadonlyArray<ResolvedMcpServer>) =>
+    resolveEnvironmentReferencesKeepUnset(servers, spawner);
   const expanded = (servers: ReadonlyArray<ResolvedMcpServer>) =>
     expansion(servers).pipe(Effect.map((result) => result.servers));
   const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -296,7 +269,10 @@ const make = Effect.gen(function* () {
     if (Option.isNone(settings)) return none;
     // A failed read is reported: an empty list would look like no servers at all.
     // Plugins' servers sign in like the user's own.
-    const current = withPluginServers(yield* settings.value.getSettings, yield* pluginSessionTools);
+    const current = withPluginServers(
+      yield* settings.value.getSettings,
+      yield* readPluginSessionTools,
+    );
     // Every configured server, switched off ones included, so a sign-in they hold can go.
     const switchedOn = new Set(
       resolveAgentTools(current, null).servers.map((server) => server.name),
@@ -494,10 +470,17 @@ const make = Effect.gen(function* () {
     transport: McpServerTransport,
   ) {
     if (transport.type !== "http") return false;
-    const environment = saving === undefined ? undefined : current.mcpServers[name]?.transport;
+    const environment =
+      saving === undefined || !Object.hasOwn(current.mcpServers, name)
+        ? undefined
+        : current.mcpServers[name]?.transport;
     const projects = Object.entries(current.projectSettingsOverrides).flatMap(
       ([projectId, overrides]) =>
-        projectId === saving ? [] : [overrides.mcpServers?.[name]?.transport],
+        projectId === saving ||
+        overrides.mcpServers === undefined ||
+        !Object.hasOwn(overrides.mcpServers, name)
+          ? []
+          : [overrides.mcpServers[name]?.transport],
     );
     const others = [environment, ...projects].flatMap((own) =>
       own?.type === "http" ? [{ name, transport: own }] : [],
@@ -512,6 +495,14 @@ const make = Effect.gen(function* () {
     }
     return false;
   });
+
+  /** Whether two HTTP configs share one OAuth client identity (ignoring `callbackPort`). */
+  const sameOAuthClient = (left: McpServerTransport, right: McpServerTransport): boolean =>
+    left.type === "http" &&
+    right.type === "http" &&
+    left.oauth?.clientId === right.oauth?.clientId &&
+    left.oauth?.issuer === right.oauth?.issuer &&
+    left.oauth?.tokenEndpoint === right.oauth?.tokenEndpoint;
 
   /** Whether two configs of a server reach the same address once `${NAME}` references expand. */
   const sameAddress = Effect.fn("McpSignIn.sameAddress")(function* (
@@ -552,7 +543,13 @@ const make = Effect.gen(function* () {
   ) {
     const { name, before, after } = change;
     if (Option.isNone(oauth) || after?.type !== "http") return;
-    if (before !== undefined && (yield* sameAddress(name, before, after))) return;
+    if (
+      before !== undefined &&
+      (yield* sameAddress(name, before, after)) &&
+      sameOAuthClient(before, after)
+    ) {
+      return;
+    }
     // Another scope's server there shares the grant, which is then in use, not left over.
     if (yield* othersUse(change.current, change.saving, name, after)) return;
     const [added] = yield* expanded([{ name, transport: after }]);
@@ -572,7 +569,9 @@ const make = Effect.gen(function* () {
     const { name, before, after, threadId } = change;
     if (
       before?.type === "http" &&
-      (after === undefined || !(yield* sameAddress(name, before, after)))
+      (after === undefined ||
+        !(yield* sameAddress(name, before, after)) ||
+        !sameOAuthClient(before, after))
     ) {
       const [previous] = yield* expanded([{ name, transport: before }]);
       // Another scope's server at the old address still uses the grant.
@@ -595,13 +594,14 @@ const make = Effect.gen(function* () {
     const read = yield* Effect.all([
       settings.value.getSettings,
       projections.getThreadShell(threadId),
+      readPluginSessionTools,
     ]).pipe(Effect.option);
     if (Option.isNone(read)) return;
-    const [current, thread] = read.value;
+    const [current, thread, plugins] = read.value;
     const candidate =
       thread === null
         ? undefined
-        : resolveAgentTools(current, thread.projectId, thread.toolOverrides).servers.find(
+        : resolveAgentTools(current, thread.projectId, thread.toolOverrides, plugins).servers.find(
             (server) => server.name === name,
           );
     if (candidate?.transport.type !== "http" || candidate.transport.url !== after.url) return;

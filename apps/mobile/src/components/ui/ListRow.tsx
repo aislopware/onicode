@@ -11,6 +11,8 @@ export function ListRow(
     readonly onPress: () => void;
     /** Marks the row as the chosen option while it still navigates. */
     readonly selected?: boolean;
+    /** Dims the row visually without disabling presses (e.g. a turned-off item that can still be edited). */
+    readonly dimmed?: boolean;
   },
 ) {
   const rippleStyle = useResolveClassNames("bg-subtle-strong");
@@ -30,6 +32,7 @@ export function ListRow(
     >
       <ListRowLayout
         {...props}
+        disabled={Boolean(props.disabled || props.dimmed)}
         accessory={
           <View className="flex-row items-center gap-3">
             {props.selected === undefined ? null : (
