@@ -4380,14 +4380,28 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           };
         };
         let runtimeScope: Scope.Closeable | undefined;
+        const activeReplacementScopes = new Set<Scope.Closeable>();
+        const closeActiveReplacementScopes = Effect.suspend(() => {
+          const scopes = [...activeReplacementScopes];
+          activeReplacementScopes.clear();
+          return Effect.forEach(
+            scopes,
+            (scope) => Scope.close(scope, Exit.void).pipe(Effect.ignore),
+            { discard: true },
+          );
+        });
         let runtime!: AcpSessionRuntime.AcpSessionRuntime["Service"];
         let runtimeMcpBridge: AcpMcpOverAcpBridge | undefined;
         // The process environment carries this thread's identity and MCP access.
         let runtimeThreadId: ThreadId | null = null;
         yield* Effect.addFinalizer(() =>
-          runtimeScope === undefined
-            ? Effect.void
-            : Scope.close(runtimeScope, Exit.void).pipe(Effect.ignore),
+          closeActiveReplacementScopes.pipe(
+            Effect.andThen(
+              runtimeScope === undefined
+                ? Effect.void
+                : Scope.close(runtimeScope, Exit.void).pipe(Effect.ignore),
+            ),
+          ),
         );
         const sessionClosedError = () =>
           new EffectAcpErrors.AcpTransportError({
@@ -10453,8 +10467,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (runtimeScope !== undefined) {
             yield* Scope.close(runtimeScope, Exit.void);
           }
-          if (yield* Ref.get(continuationClosed)) return yield* sessionClosedError();
-          runtimeScope = yield* Scope.make();
+          const scope = yield* Scope.make();
+          if (Ref.getUnsafe(continuationClosed)) {
+            yield* Scope.close(scope, Exit.void).pipe(Effect.ignore);
+            return yield* sessionClosedError();
+          }
+          runtimeScope = scope;
           runtimeThreadId = threadId;
           const mcpContext = yield* readMcpContext(threadId);
           runtimeMcpBridge = yield* makeRuntimeMcpBridge(mcpContext, runtimeScope);
@@ -10521,6 +10539,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             // Keep live callbacks active until replacement startup succeeds.
             const replacementGeneration = yield* allocateRuntimeCallbackGeneration;
             const replacementScope = yield* Scope.make();
+            if (Ref.getUnsafe(continuationClosed)) {
+              yield* Scope.close(replacementScope, Exit.void).pipe(Effect.ignore);
+              return yield* sessionClosedError();
+            }
+            activeReplacementScopes.add(replacementScope);
             const replacementAgentRequests = new Set<string>();
             const replacementAgentTracking: AcpAgentTracking = { ended: false };
             type CandidateLifecycle =
@@ -10585,15 +10608,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             });
             const replacementExit = yield* Effect.exit(
               (flavor.withRuntimeStartup?.(startup) ?? startup).pipe(
-                Effect.onInterrupt(() =>
-                  Scope.close(replacementScope, Exit.void).pipe(Effect.ignore),
-                ),
+                Effect.onInterrupt(() => {
+                  activeReplacementScopes.delete(replacementScope);
+                  return Scope.close(replacementScope, Exit.void).pipe(Effect.ignore);
+                }),
               ),
             );
             if (Exit.isFailure(replacementExit)) {
               yield* runtimeCallbackPermit.withPermit(
                 quarantineNativeTransportAtGeneration(replacementGeneration),
               );
+              activeReplacementScopes.delete(replacementScope);
               yield* Scope.close(replacementScope, Exit.void).pipe(Effect.ignore);
               return yield* Effect.failCause(replacementExit.cause);
             }
@@ -10628,8 +10653,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       return yield* lifecycle.error;
                     }
                     yield* quarantineNativeTransportAtGeneration(previousGeneration);
+                    if (Ref.getUnsafe(continuationClosed)) {
+                      yield* quarantineNativeTransportAtGeneration(replacementGeneration);
+                      activeReplacementScopes.delete(replacementScope);
+                      yield* Scope.close(replacementScope, Exit.void).pipe(Effect.ignore);
+                      return yield* sessionClosedError();
+                    }
                     runtime = replacementExit.value.replacementRuntime;
                     runtimeScope = replacementScope;
+                    activeReplacementScopes.delete(replacementScope);
                     runtimeThreadId = threadId;
                     runtimeMcpBridge = replacementMcpBridge;
                     openAgentRequests = replacementAgentRequests;
@@ -10684,7 +10716,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           previousScope === undefined
                           ? Effect.void
                           : Scope.close(previousScope, Exit.void).pipe(Effect.ignore)
-                        : Scope.close(replacementScope, Exit.void).pipe(Effect.ignore),
+                        : Effect.suspend(() => {
+                            activeReplacementScopes.delete(replacementScope);
+                            return Scope.close(replacementScope, Exit.void).pipe(Effect.ignore);
+                          }),
                     ),
                   ),
                 ),
@@ -10762,7 +10797,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   runtimeCallbackPermit.withPermit(
                     Effect.uninterruptible(
                       Effect.gen(function* () {
-                        if (yield* Ref.get(runtimeRestartRequired)) return undefined;
+                        if (
+                          (yield* Ref.get(runtimeRestartRequired)) ||
+                          (yield* Ref.get(continuationClosed))
+                        ) {
+                          return undefined;
+                        }
                         yield* cancelPendingRuntimeRequests();
                         yield* commitReplacementSession(threadId, started);
                         committedInPlace = true;
@@ -10775,7 +10815,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               () => committedInPlace,
             ),
           );
-          if (Result.isFailure(opened) && Predicate.isTagged(opened.failure, "AcpRequestError")) {
+          if (
+            Result.isFailure(opened) &&
+            Predicate.isTagged(opened.failure, "AcpRequestError") &&
+            !(yield* Ref.get(runtimeRestartRequired))
+          ) {
             return yield* opened.failure;
           }
           if (Result.isSuccess(opened) && opened.success !== undefined) return opened.success;
@@ -13527,6 +13571,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 yield* Ref.update(continuationGeneration, (value) => value + 1);
               }),
             );
+            yield* closeActiveReplacementScopes;
             // A session released mid-prompt (worktree handoff) never sees its prompt settle.
             const openTurn = yield* Ref.get(activeTurn);
             if (openTurn !== null && !openTurn.finalized) {
@@ -13576,6 +13621,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             if (flavor.assertComplete !== undefined) {
               yield* flavor.assertComplete.pipe(Effect.orDie);
             }
+            yield* closeActiveReplacementScopes;
             if (runtimeScope !== undefined) {
               yield* Scope.close(runtimeScope, Exit.void).pipe(Effect.ignore);
             }
