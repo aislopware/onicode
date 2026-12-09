@@ -2,6 +2,7 @@ import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import { scopeProjectRef, scopeThreadRef } from "@onicode/client-runtime/environment";
 import {
+  canCreateProjectInEnvironment,
   getAddProjectInitialQuery,
   getCloneDestinationPath,
   getCloneDirectoryName,
@@ -230,8 +231,20 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
       setState({ status: "opening" });
       return;
     }
-    const environmentId = lastActiveEnvironmentId();
-    const environment = environments.find((entry) => entry.environmentId === environmentId);
+    const canClone = (entry: (typeof environments)[number]) =>
+      canCreateProjectInEnvironment(entry.connection.phase) &&
+      entry.serverConfig?.newProjectsRoot != null;
+    const lastActiveId = lastActiveEnvironmentId();
+    const lastActive = environments.find((entry) => entry.environmentId === lastActiveId);
+    // Without thread history or a local server, the only machine that can clone is the clear choice.
+    const cloneable = environments.filter(canClone);
+    const environment =
+      lastActive !== undefined && canClone(lastActive)
+        ? lastActive
+        : cloneable.length === 1
+          ? cloneable[0]
+          : undefined;
+    const environmentId = environment?.environmentId ?? null;
     const serverConfig = environment?.serverConfig ?? null;
     const newProjectsRoot = serverConfig?.newProjectsRoot ?? null;
     if (environmentId === null || serverConfig === null || newProjectsRoot === null) {
