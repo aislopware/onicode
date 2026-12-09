@@ -7854,3 +7854,4 @@ ecfe604bb4	take	clean port
 5c30b614e7	skip	ACP skipped HTTP MCP notice belongs to retired Labs MCP gateway; Onicode #968 Unified Code Mode hub serves all user MCP servers (adapter.ts:1452-1485, AcpSessionRuntime.ts:2545-2563)
 fed291f528	take	clean port
 836e30a158	take	clean port
+2f615f0231	take	clean port; ElectronPowerMonitor.layer already merged in apps/desktop/src/main.ts
