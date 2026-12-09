@@ -7842,3 +7842,12 @@ c59f034df5	take	imported foldSearchText from @onicode/shared/path and preserved 
 1b86da638c	take	clean port
 bb6bb947bf	take	kept @onicode/shared/paletteSearch and @onicode/client-runtime/environment imports in threadFindStore.ts
 54fcbccf78	take	clean port
+e8a36e838a	take	clean port
+6bf0941c9a	take	clean port
+2d433c0666	take	resolved EventNdjsonLogger.test.ts import/test conflicts keeping Onicode's existing tests, @onicode/* imports, and oni-provider-log- prefixes
+9db1fab1e6	skip	removed apps/mobile-nitro/src/state/reviewComments.{ts,test.ts}; classic RN apps/mobile/src/features/review/reviewCommentSelection.ts:367-376 (reviewCommentComposerDraft) already parses formatReviewCommentContext(target, "") with Schema.is(ReviewCommentContextRecord)
+08573b2f7b	take	clean port
+31d7881d0b	take	preserved TestArchive (zero JSZip) and --oni-epub-anonymous-0 in FilePreviewPanel.test.ts
+6edf38b7fd	take	preserved TestArchive (zero JSZip) in FilePreviewPanel.test.ts
+ecfe604bb4	take	clean port
+0ad4b6187d	take	imported parseUrl from @onicode/shared/url and kept @onicode/contracts in AddUsageLimitSourceDialog.tsx
