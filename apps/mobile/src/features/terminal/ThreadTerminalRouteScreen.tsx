@@ -484,7 +484,13 @@ function ThreadTerminal(props: {
           })
         : null) ?? { cols: DEFAULT_TERMINAL_COLS, rows: DEFAULT_TERMINAL_ROWS },
   );
-  const [pasteSession] = useState(createTerminalPasteSession);
+  const [pasteSession] = useState(() =>
+    createTerminalPasteSession({
+      environmentId: selectedThread.environmentId,
+      threadId: selectedThread.id,
+      terminalId,
+    }),
+  );
   const exitNavigation = useTerminalExitNavigation({
     environmentId: String(selectedThread.environmentId),
     threadId: String(selectedThread.id),
@@ -664,12 +670,12 @@ function ThreadTerminal(props: {
     data: string,
     plainWrite?: TerminalWriteInput["plainWrite"],
     binary?: true,
-  ): Promise<boolean> => {
+  ): Promise<boolean | "not-dispatched"> => {
     if (
-      !isRunning ||
-      !readEnvironmentScope(selectedThread.environmentId, AuthTerminalOperateScope)
+      !readEnvironmentScope(selectedThread.environmentId, AuthTerminalOperateScope) ||
+      (plainWrite !== "abort" && !isRunning)
     ) {
-      return false;
+      return "not-dispatched";
     }
     const result =
       plainWrite === "abort"
@@ -729,8 +735,11 @@ function ThreadTerminal(props: {
     // Mouse reports from the terminal itself, never typed, so a pending modifier waits.
     if (binary) {
       // The server rejects a phase on binary input, so mouse reports keep only the ordering.
-      void pasteSession.write(data, (chunk, phase) =>
-        phase === "abort" ? Promise.resolve(true) : writeChunk(chunk, undefined, true),
+      void pasteSession.write(
+        data,
+        (chunk, phase) =>
+          phase === "abort" ? Promise.resolve(true) : writeChunk(chunk, undefined, true),
+        { allowInterrupt: false },
       );
       return;
     }

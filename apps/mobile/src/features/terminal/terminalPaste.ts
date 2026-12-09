@@ -1,12 +1,17 @@
 import {
-  chunkTerminalWrite,
-  terminalWritePhase,
-  type TerminalWriteInput,
-} from "@onicode/contracts";
+  createTerminalInputWriter,
+  terminalInputWriter,
+  terminalInputWriterKey,
+  type TerminalInputTarget,
+} from "@onicode/client-runtime/terminal-input-writer";
+import type { TerminalWriteInput } from "@onicode/contracts";
 
 import { encodeTerminalPaste } from "./terminalInput";
 
-type WriteChunk = (data: string, phase?: TerminalWriteInput["plainWrite"]) => Promise<boolean>;
+type WriteChunk = (
+  data: string,
+  phase?: TerminalWriteInput["plainWrite"],
+) => Promise<boolean | "not-dispatched">;
 
 interface TerminalPasteInput {
   readonly readText: () => Promise<string>;
@@ -18,50 +23,42 @@ export interface TerminalPasteSession {
   readonly reset: (active: boolean) => void;
   /** True until the terminal's liveness changes (stop, start or restart) after this call. */
   readonly liveness: () => () => boolean;
-  readonly write: (data: string, send: WriteChunk) => Promise<void>;
+  readonly write: (
+    data: string,
+    send: WriteChunk,
+    options?: { readonly allowInterrupt?: boolean },
+  ) => Promise<void>;
   readonly paste: (input: TerminalPasteInput) => Promise<void>;
 }
 
-export function createTerminalPasteSession(): TerminalPasteSession {
+export function createTerminalPasteSession(target?: TerminalInputTarget): TerminalPasteSession {
   let liveTarget: object | null = null;
   let latestRequest = 0;
-  let writeTail: Promise<void> | null = null;
-  let interrupts = 0;
+  const fallbackWriter = target ? null : createTerminalInputWriter();
+  // Look up the keyed writer per call because idle writers evict themselves from the shared map.
+  const writerFor = () =>
+    target ? terminalInputWriter(terminalInputWriterKey(target)) : fallbackWriter!;
 
   const writeChunks = (
     data: string,
     send: WriteChunk,
     isCurrent: () => boolean,
     queueSingle: boolean,
-  ) => {
-    const chunks = chunkTerminalWrite(data);
-    // Ctrl+C or Ctrl+D skips the queue and cancels the input still queued or sending before it.
-    const interrupt = !queueSingle && chunks.length === 1 && /[\x03\x04]/.test(data);
-    if (interrupt) interrupts += 1;
-    const generation = interrupts;
-    const run = async () => {
-      let started = false;
-      try {
-        for (const [index, chunk] of chunks.entries()) {
-          if (!isCurrent() || generation !== interrupts) return;
-          const phase = terminalWritePhase(index, chunks.length);
-          started ||= phase === "start";
-          if (!(await send(chunk, phase))) return;
-        }
-        started = false;
-      } finally {
-        if (started) await send("", "abort");
-      }
-    };
-    if ((writeTail === null || interrupt) && !queueSingle && chunks.length <= 1) return run();
-    const pending = (writeTail ?? Promise.resolve()).then(run, run);
-    writeTail = pending;
-    const clear = () => {
-      if (writeTail === pending) writeTail = null;
-    };
-    void pending.then(clear, clear);
-    return pending;
-  };
+    allowInterrupt?: boolean,
+  ) =>
+    writerFor()(
+      data,
+      async (chunk, framing) => {
+        if (!isCurrent()) return "not-dispatched";
+        return send(chunk, framing?.plainWrite);
+      },
+      {
+        plainOnly: true,
+        queueSingle,
+        ...(allowInterrupt === undefined ? {} : { allowInterrupt }),
+        recover: async () => (await send("", "abort")) === true,
+      },
+    );
 
   return {
     reset(active) {
@@ -69,23 +66,29 @@ export function createTerminalPasteSession(): TerminalPasteSession {
     },
 
     liveness() {
-      const target = liveTarget;
-      return () => liveTarget === target;
+      const currentTarget = liveTarget;
+      return () => liveTarget === currentTarget;
     },
 
-    async write(data, send) {
+    async write(data, send, options) {
       // Input can arrive before the first attach snapshot sets liveness; the caller gates on running.
-      const target = liveTarget;
-      await writeChunks(data, send, () => liveTarget === target, false);
+      const currentTarget = liveTarget;
+      await writeChunks(
+        data,
+        send,
+        () => liveTarget === currentTarget,
+        false,
+        options?.allowInterrupt,
+      );
     },
 
     async paste({ readText, write, onReadError }) {
-      const target = liveTarget;
-      if (target === null) {
+      const currentTarget = liveTarget;
+      if (currentTarget === null) {
         return;
       }
       const request = ++latestRequest;
-      const isCurrent = () => liveTarget === target && latestRequest === request;
+      const isCurrent = () => liveTarget === currentTarget && latestRequest === request;
 
       let text: string;
       try {
@@ -99,7 +102,7 @@ export function createTerminalPasteSession(): TerminalPasteSession {
         return;
       }
 
-      await writeChunks(encodeTerminalPaste(text), write, isCurrent, true);
+      await writeChunks(encodeTerminalPaste(text), write, isCurrent, true, false);
     },
   };
 }

@@ -44,6 +44,7 @@ import {
   getPendingSnapShotAnimations,
   scheduleSnapShotAnimationDestination,
 } from "../../lib/snapShotAnimation";
+import { toastManager } from "../ui/toast";
 
 vi.mock(import("../../hooks/useSettings"), { spy: true });
 vi.mock(import("../../hooks/useHandleNewThread"), { spy: true });
@@ -321,5 +322,81 @@ describe("snapshot destination ownership", () => {
         "window.png",
       ]),
     );
+  });
+
+  it("keeps a pending capture pending when a promoted draft thread is deleted before delivery", async () => {
+    using _env = setup();
+    using _settings = { [Symbol.dispose]: __resetClientSettingsPersistenceForTests };
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      snapShotEnabled: true,
+      snapShotAnimations: false,
+      snapShotPlaySound: false,
+    });
+    const projectRef = scopeProjectRef(environmentId, ProjectId.make("snapshot-project"));
+    const draftId = DraftId.make("snapshot-draft-deleted");
+    const threadId = ThreadId.make("snapshot-thread-deleted");
+    const threadRef = scopeThreadRef(environmentId, threadId);
+    const store = useComposerDraftStore.getState();
+    store.setProjectDraftThreadId(projectRef, draftId, { threadId });
+    const capture = {
+      id: "12345678-1234-1234-1234-123456789abd" as DesktopSnapShotId,
+      name: "window.png",
+      dataUrl:
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a+XQAAAAASUVORK5CYII=",
+      mimeType: "image/png" as const,
+      sizeBytes: 68,
+      source: { kind: "snap-shot" as const, capturedAt: "2026-09-01T00:00:00.000Z" },
+    };
+    let routeDraft: DraftId | null = draftId;
+    vi.mocked(useHandleNewThread).mockImplementation(() => ({
+      activeDraftThread: routeDraft ? store.getDraftSession(routeDraft) : null,
+      activeThread: null,
+      defaultProjectRef: projectRef,
+      defaultProjectFallbackReady: true,
+      handleNewThread: async () => null,
+      routeDraftId: routeDraft,
+      routeThreadRef: null,
+    }));
+    let pending = false;
+    let receive: ((event: DesktopSnapShotEvent) => void) | undefined;
+    const readSnapShot = vi.fn(async () => capture);
+    const acknowledgeSnapShot = vi.fn(async () => {
+      pending = false;
+    });
+    using _bridge = stubGlobal("desktopBridge", {
+      onSnapShotEvent: (listener: (event: DesktopSnapShotEvent) => void) => {
+        receive = listener;
+        return () => {
+          receive = undefined;
+        };
+      },
+      listPendingSnapShots: async () => (pending ? [capture] : []),
+      readSnapShot,
+      acknowledgeSnapShot,
+    });
+    await using screen = await render(createElement(SnapShotCoordinator));
+    using addToast = vi.spyOn(toastManager, "add");
+    await act(async () => receive?.({ type: "requested", id: capture.id }));
+
+    // Draft promotes to threadRef, then threadRef is deleted (leaving promotedDraftRedirects).
+    store.clearComposerContent(draftId);
+    store.markDraftThreadPromoting(draftId, threadRef);
+    store.finalizePromotedDraftThread(draftId);
+    store.clearComposerContent(threadRef);
+    routeDraft = null;
+    await screen.rerender(createElement(SnapShotCoordinator));
+    await act(async () => {
+      pending = true;
+      receive?.({ type: "ready", id: capture.id });
+    });
+
+    await vi.waitFor(() =>
+      expect(acknowledgeSnapShot.mock.calls.length + addToast.mock.calls.length).toBeGreaterThan(0),
+    );
+    expect(readSnapShot).not.toHaveBeenCalled();
+    expect(acknowledgeSnapShot).not.toHaveBeenCalled();
+    expect(store.getComposerDraft(threadRef)).toBeNull();
+    expect(pending).toBe(true);
   });
 });

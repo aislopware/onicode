@@ -381,17 +381,38 @@ function projectOverridePatches(
   };
 }
 
-/** Vetting reads a write's paths as stored, so per-key sets count as the project keys they set. */
-function projectOverrideKeysAsStored(patch: ServerSettingsPatch): ServerSettingsPatch {
-  const { projectSettingsOverrideKeys: keys, ...rest } = patch;
-  if (keys === undefined) return patch;
-  const entries: Record<string, ProjectSettingsOverrides | null> = {
-    ...rest.projectSettingsOverrides,
-  };
-  for (const [projectId, { set }] of Object.entries(keys)) {
-    entries[projectId] = { ...entries[projectId], ...set };
+/** Vetting reads a write's paths as stored, so incremental patches project onto the stored paths they target. */
+function patchAsStoredForVetting(
+  patch: ServerSettingsPatch,
+  effectiveCurrent: ServerSettings,
+): ServerSettingsPatch {
+  let next = patch;
+  if (next.projectSettingsOverrideKeys !== undefined) {
+    const { projectSettingsOverrideKeys: keys, ...rest } = next;
+    const entries: Record<string, ProjectSettingsOverrides | null> = {
+      ...rest.projectSettingsOverrides,
+    };
+    for (const [projectId, { set }] of Object.entries(keys)) {
+      entries[projectId] = { ...entries[projectId], ...set };
+    }
+    next = { ...rest, projectSettingsOverrides: entries };
   }
-  return { ...rest, projectSettingsOverrides: entries };
+  if (next.setMcpSignInDismissals !== undefined) {
+    const { setMcpSignInDismissals, ...rest } = next;
+    const base = next.dismissedMcpSignIns ?? effectiveCurrent.dismissedMcpSignIns;
+    const dismissedMcpSignIns = setMcpSignInDismissals.reduce(
+      (dismissed, change) => {
+        if (change.dismissed) {
+          if (!dismissed.includes(change.server)) dismissed.push(change.server);
+          return dismissed;
+        }
+        return dismissed.filter((server) => server !== change.server);
+      },
+      Array.from(new Set(base)),
+    );
+    next = { ...rest, dismissedMcpSignIns };
+  }
+  return next;
 }
 
 export class ServerSettingsService extends Context.Service<
@@ -1676,7 +1697,10 @@ const make = Effect.gen(function* () {
         const patches =
           typeof patchFor === "function"
             ? patchFor(current)
-            : { apply: patchFor, vet: projectOverrideKeysAsStored(patchFor) };
+            : {
+                apply: patchFor,
+                vet: patchAsStoredForVetting(patchFor, managed.applyLocks(current)),
+              };
         // Nothing to change: skip the file write and the change broadcast.
         if (patches === null) return yield* getMaterializedSettings;
         const { apply: patch, vet: vetPatch } = patches;

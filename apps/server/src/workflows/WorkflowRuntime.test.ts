@@ -45,6 +45,17 @@ workflow("greet", { version: 1, payload: Schema.Struct({}), returns: Schema.Stri
 );
 `;
 
+const setupFolder = Effect.fn("setupFolder")(function* () {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-workflow-defs-" });
+  const directory = path.join(home, "workflows");
+  const at = (name: string) => path.join(directory, name);
+  yield* fileSystem.makeDirectory(directory);
+  yield* fileSystem.writeFileString(at("hold.ts"), hold);
+  return { fileSystem, at, directory };
+});
+
 /**
  * A folder holding `hold.ts`, and the workflow runtime over it on a fresh database. `engine`
  * stands in for the real one, which needs the clock to run for as long as it is up.
@@ -58,14 +69,10 @@ const setup = Effect.fn("setup")(function* (
   agents?: WorkflowAgents["Service"],
   store?: typeof WorkflowStore.layer,
 ) {
-  const fileSystem = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "oni-workflow-defs-" });
-  const directory = path.join(home, "workflows");
-  const at = (name: string) => path.join(directory, name);
-  yield* fileSystem.makeDirectory(directory);
-  yield* fileSystem.writeFileString(at("hold.ts"), hold);
-  const database = NodeSqliteClient.layer({ filename: path.join(home, "state.sqlite") });
+  const { fileSystem, at, directory } = yield* setupFolder();
+  const database = Layer.succeedContext(
+    yield* Layer.build(NodeSqliteClient.layer({ filename: ":memory:" })),
+  );
   yield* Effect.provide(
     Effect.andThen(WorkflowsMigration, WorkflowHooksMigration).pipe(
       Effect.andThen(WorkflowSkippedRunsMigration),
@@ -80,6 +87,11 @@ const setup = Effect.fn("setup")(function* (
     database,
   );
   const folder = { path: directory, info: yield* fileSystem.stat(directory) };
+  // Tests drive folder reloads explicitly; real recursive watchers block shutdown on macOS/CI load.
+  const quietFileSystem: FileSystem.FileSystem = {
+    ...fileSystem,
+    watch: () => Stream.never,
+  };
   const made = WorkflowRuntime.make(
     Effect.succeed(
       (definitions: ReadonlyArray<WorkflowDefinition>) =>
@@ -96,7 +108,7 @@ const setup = Effect.fn("setup")(function* (
     ),
     directory,
     Effect.succeed(true),
-  ).pipe(Effect.provideService(FileSystem.FileSystem, wrap(fileSystem, folder)));
+  ).pipe(Effect.provideService(FileSystem.FileSystem, wrap(quietFileSystem, folder)));
   return { fileSystem, at, directory, made, runtime: Layer.effectContext(made) };
 });
 
@@ -295,7 +307,7 @@ it.effect(
 // Vitest's module runner loads a file its own way; only Node keeps a CommonJS file by its path.
 it.live("a file without imports or exports loads again after it changes", () =>
   Effect.gen(function* () {
-    const { at, fileSystem } = yield* setup();
+    const { at, fileSystem } = yield* setupFolder();
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     yield* fileSystem.writeFileString(at("greet.ts"), greet("hi"));
     const twice = `
@@ -387,7 +399,7 @@ it.effect("a definition without a payload is reported and keeps the other files'
 // Node keeps an imported module by its address, so a helper the file imports must load again too.
 it.live("a file loads again with the current version of the helpers it imports", () =>
   Effect.gen(function* () {
-    const { at, fileSystem } = yield* setup();
+    const { at, fileSystem } = yield* setupFolder();
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     yield* fileSystem.writeFileString(at("_helpers.ts"), 'export const x = "old";\n');
     yield* fileSystem.writeFileString(
@@ -471,7 +483,7 @@ it.effect("a change held back by a run goes in once that run ends, with no furth
 // on a missing helper must count that helper as imported for its creation to be seen.
 it.live("a load that cannot find a helper counts it among the files it imports", () =>
   Effect.gen(function* () {
-    const { at, fileSystem } = yield* setup();
+    const { at, fileSystem } = yield* setupFolder();
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     yield* fileSystem.writeFileString(
       at("demo.ts"),

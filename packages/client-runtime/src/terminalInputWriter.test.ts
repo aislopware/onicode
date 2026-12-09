@@ -2,7 +2,11 @@ import { TerminalWriteInput } from "@onicode/contracts";
 import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { createTerminalInputWriter } from "./terminalInputWriter";
+import {
+  createTerminalInputWriter,
+  terminalInputWriter,
+  terminalInputWriterKey,
+} from "./terminalInputWriter.ts";
 
 const isWriteInput = Schema.is(TerminalWriteInput);
 const fitsWrite = (data: string) => isWriteInput({ threadId: "t", terminalId: "default", data });
@@ -159,7 +163,10 @@ describe("createTerminalInputWriter", () => {
     const recover = vi.fn(async () => true);
 
     void write("first", send);
-    const unstarted = write("p".repeat(70_000), async () => "not-dispatched", recover, interrupted);
+    const unstarted = write("p".repeat(70_000), async () => "not-dispatched", {
+      recover,
+      interrupted,
+    });
     sent[0]!.settle(true);
     await unstarted;
     expect(interrupted).not.toHaveBeenCalled();
@@ -169,13 +176,60 @@ describe("createTerminalInputWriter", () => {
     const partial = write(
       "q".repeat(70_000),
       async () => (chunkIndex++ === 0 ? true : "not-dispatched"),
-      recover,
-      interrupted,
+      {
+        recover,
+        interrupted,
+      },
     );
     await partial;
     expect(interrupted).toHaveBeenCalledTimes(1);
     expect(recover).toHaveBeenCalledTimes(1);
     expect(recover).toHaveBeenCalledWith(false);
     await sends(1);
+  });
+
+  it("honors queueSingle, plainOnly, and allowInterrupt: false", async () => {
+    const write = createTerminalInputWriter();
+    const { sent, chunks, sends, send } = heldSend();
+    const largeEscaped = `\x1b[200~${"x".repeat(70_000)}\x1b[201~`;
+
+    // plainOnly keeps plainWrite framing even if payload starts/ends with bracketed paste escapes.
+    const splitWrite = write(largeEscaped, send, { plainOnly: true });
+    // allowInterrupt: false keeps control bytes (e.g. binary mouse coordinates) behind the split write.
+    const mouse = write("\x03", send, { allowInterrupt: false });
+    // queueSingle queues even a single-chunk write containing control bytes behind pending work.
+    const pastedCtrlC = write("\x03", send, { queueSingle: true });
+
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.framing).toEqual({ plainWrite: "start" });
+
+    sent[0]!.settle(true);
+    await sends(2);
+    expect(sent[1]?.framing).toEqual({ plainWrite: "end" });
+    sent[1]!.settle(true);
+    await splitWrite;
+
+    await sends(3);
+    expect(chunks()[2]).toBe("\x03");
+    sent[2]!.settle(true);
+    await mouse;
+
+    await sends(4);
+    expect(chunks()[3]).toBe("\x03");
+    sent[3]!.settle(true);
+    await pastedCtrlC;
+  });
+
+  it("evicts idle keyed writers including after empty writes", async () => {
+    const key = terminalInputWriterKey({
+      environmentId: "env-evict",
+      threadId: "thread-evict",
+      terminalId: "term-evict",
+    });
+    const first = terminalInputWriter(key);
+    const send = vi.fn(async () => true);
+    await first("", send);
+    expect(send).not.toHaveBeenCalled();
+    expect(terminalInputWriter(key)).not.toBe(first);
   });
 });

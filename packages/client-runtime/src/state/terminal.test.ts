@@ -35,6 +35,7 @@ import {
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type * as RpcSession from "../rpc/session.ts";
+import { terminalInputWriter, terminalInputWriterKey } from "../terminalInputWriter.ts";
 import {
   abortTerminalPlainWrite,
   createTerminalEnvironmentAtoms,
@@ -282,6 +283,60 @@ it("splits launch input longer than one write into framed writes", async () => {
   expect(writes.map((write) => write.plainWrite)).toEqual(["start", "end"]);
   expect(writes.every(isTerminalWriteInput)).toBe(true);
   expect(writes.map((write) => write.data).join("")).toBe(command);
+});
+
+it("serializes launch input with interactive terminal writes and lets Ctrl+C cancel it", async () => {
+  const command = `printf '%s\\n' '${"a".repeat(70_000)}'\r`;
+  const firstChunkStarted = Promise.withResolvers<void>();
+  const releaseFirstChunk = Promise.withResolvers<void>();
+  const launchAborted = Promise.withResolvers<void>();
+  const interactiveSent: string[] = [];
+  const target = { environmentId, threadId, terminalId: "term-1" };
+
+  const { session, attached, emit, mount, of } = setup({
+    initialInput: command,
+    beforeCommand: async (name, input) => {
+      if (name === "write" && "plainWrite" in input && input.plainWrite === "start") {
+        firstChunkStarted.resolve();
+        await releaseFirstChunk.promise;
+      }
+      if (name === "write" && "plainWrite" in input && input.plainWrite === "abort") {
+        launchAborted.resolve();
+      }
+    },
+  });
+  session.reportGridSize({ cols: 120, rows: 40 });
+  mount(attached);
+  emit({ status: "running", version: 1 });
+  await firstChunkStarted.promise;
+
+  // Regular interactive input waits behind the in-flight split launch script.
+  const write = terminalInputWriter(terminalInputWriterKey(target));
+  const queued = write("echo hi\r", async (chunk) => {
+    interactiveSent.push(chunk);
+    return true;
+  });
+  expect(interactiveSent).toEqual([]);
+
+  // Ctrl+C skips the queue immediately and cancels both the launch script and queued input before it.
+  await write("\x03", async (chunk) => {
+    interactiveSent.push(chunk);
+    return true;
+  });
+  expect(interactiveSent).toEqual(["\x03"]);
+
+  const afterInterrupt = write("next\r", async (chunk) => {
+    interactiveSent.push(chunk);
+    return true;
+  });
+
+  releaseFirstChunk.resolve();
+  await launchAborted.promise;
+  await Promise.all([queued, afterInterrupt]);
+
+  const launchWrites = of("write") as TerminalWriteInput[];
+  expect(launchWrites.map((entry) => entry.plainWrite)).toEqual(["start", "abort"]);
+  expect(interactiveSent).toEqual(["\x03", "next\r"]);
 });
 
 it.each(["failed resize", "starting snapshot", "unmeasured grid"] as const)(

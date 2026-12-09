@@ -63,6 +63,7 @@ import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { m } from "../../i18n/messages";
 
 import { useClientSettings, useEnvironmentSettings } from "../../hooks/useSettings";
+import { formatDateTimeTimestamp } from "../../timestampFormat";
 import { getCustomModelOptionsByInstance, selectsPlanAgent } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
 import { webhookAddress } from "@onicode/client-runtime/webhook-address";
@@ -2692,14 +2693,12 @@ function MoveRemoteScheduleDialog({
     reportFailure: false,
   });
 
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const ownerLabel = replica.ownerLabel ?? ownerEnvironment?.label ?? replica.ownerMemberId;
   const isOffline = ownerEnvironment === null;
   const convertedSchedule = convertReplicaSchedule(replica.schedule);
   const formattedNextRun = replica.nextRunAt
-    ? new Intl.DateTimeFormat(locale, {
-        dateStyle: "medium",
-        timeStyle: "short",
-      }).format(new Date(replica.nextRunAt))
+    ? formatDateTimeTimestamp(replica.nextRunAt, timestampFormat, locale)
     : null;
 
   const canConfirm =

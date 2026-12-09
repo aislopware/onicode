@@ -819,6 +819,10 @@
     "./providerReinstall": {
       "types": "./src/providerReinstall.ts",
       "default": "./src/providerReinstall.ts"
+    },
+    "./terminal-input-writer": {
+      "types": "./src/terminalInputWriter.ts",
+      "default": "./src/terminalInputWriter.ts"
     }
   },
   "scripts": {

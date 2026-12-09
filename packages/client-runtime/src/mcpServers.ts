@@ -7,6 +7,7 @@ import {
   type McpServerConfig,
   type McpServerTransport,
   type McpServerVariable,
+  type ServerSettingsPatch,
 } from "@onicode/contracts";
 import { fileDisplayName } from "@onicode/shared/path";
 import { secretDestination } from "@onicode/shared/secretDestination";
@@ -302,6 +303,7 @@ export type McpServerNoteKind =
   | "signed-in-insecure"
   | "labs-off-signed-in"
   | "labs-off-signed-out"
+  | "sign-in-dismissed"
   | "code-mode"
   | "unreachable"
   | "headers"
@@ -320,6 +322,32 @@ export interface McpServerNote {
 export interface GroupedMcpServers {
   readonly group: McpServerGroup;
   readonly servers: ReadonlyArray<McpGatewayServer>;
+}
+
+/**
+ * Builds a settings patch to dismiss or restore one MCP server's sign-in prompt.
+ * Uses the atomic `setMcpSignInDismissals` patch when the server advertises support, and falls
+ * back to replacing `dismissedMcpSignIns` for older remote servers that strip unknown patch keys.
+ */
+export function mcpSignInDismissalPatch(options: {
+  readonly server: string;
+  readonly dismissed: boolean;
+  readonly currentDismissed: ReadonlyArray<string>;
+  readonly supportsAtomicChanges: boolean;
+}): Pick<ServerSettingsPatch, "setMcpSignInDismissals" | "dismissedMcpSignIns"> {
+  if (options.supportsAtomicChanges) {
+    return {
+      setMcpSignInDismissals: [{ server: options.server, dismissed: options.dismissed }],
+    };
+  }
+  const next = Array.from(new Set(options.currentDismissed));
+  return {
+    dismissedMcpSignIns: options.dismissed
+      ? next.includes(options.server)
+        ? next
+        : [...next, options.server]
+      : next.filter((name) => name !== options.server),
+  };
 }
 
 /** Own entries only: a name such as `constructor` would otherwise read `Object.prototype`. */
@@ -347,6 +375,7 @@ export function classifyMcpServerGroup(server: McpGatewayServer): McpServerGroup
 export function mcpServerNote(
   server: McpGatewayServer,
   config: McpServerConfig | undefined,
+  options?: { readonly signInPromptDismissed?: boolean },
 ): McpServerNote | null {
   if (server.signIn === "signed-in") {
     switch (server.unavailable) {
@@ -368,6 +397,9 @@ export function mcpServerNote(
   }
 
   if (classifyMcpServerGroup(server) === "needs-sign-in") {
+    if (options?.signInPromptDismissed === true) {
+      return { kind: "sign-in-dismissed", tone: "muted" };
+    }
     return server.usedThroughCodeMode ? { kind: "code-mode", tone: "ready" } : null;
   }
 

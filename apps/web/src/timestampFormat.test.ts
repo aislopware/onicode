@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   formatDateTimeTimestamp,
@@ -53,5 +53,51 @@ describe("timestamps after the system time zone changes", () => {
 
     process.env.TZ = "Asia/Bangkok";
     expect(formatDateTimeTimestamp(monthEnd, "12-hour")).toBe(dateTimeIn("Asia/Bangkok"));
+  });
+});
+
+describe("timestamps with seconds", () => {
+  it("keeps the host system clock format when timestampFormat is locale", async () => {
+    using _zone = useTimeZone("UTC");
+    vi.stubGlobal("window", {
+      desktopBridge: {
+        getSystemLocale: () => "de-DE",
+      },
+    });
+    try {
+      vi.resetModules();
+      const { formatTimestampWithSeconds } = await import("./timestampFormat");
+      const iso = "2026-07-01T15:05:09.000Z";
+      expect(formatTimestampWithSeconds(iso, "locale", "en-US")).toBe(
+        new Intl.DateTimeFormat("en-US", {
+          hour: "numeric",
+          minute: "2-digit",
+          second: "2-digit",
+          hourCycle: "h23",
+          timeZone: "UTC",
+        }).format(new Date(iso)),
+      );
+      expect(formatTimestampWithSeconds(iso, "12-hour", "de-DE")).toBe(
+        new Intl.DateTimeFormat("de-DE", {
+          hour: "numeric",
+          minute: "2-digit",
+          second: "2-digit",
+          hour12: true,
+          timeZone: "UTC",
+        }).format(new Date(iso)),
+      );
+      expect(formatTimestampWithSeconds(iso, "24-hour", "en-US")).toBe(
+        new Intl.DateTimeFormat("en-US", {
+          hour: "numeric",
+          minute: "2-digit",
+          second: "2-digit",
+          hour12: false,
+          timeZone: "UTC",
+        }).format(new Date(iso)),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
   });
 });

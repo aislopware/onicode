@@ -715,6 +715,29 @@ describe("synchronized model preferences", () => {
   });
 });
 
+describe("MCP sign-in dismissals", () => {
+  it("updates dismissedMcpSignIns atomically and deduplicates existing entries", () => {
+    const first = applyServerSettingsPatch(
+      { ...DEFAULT_SERVER_SETTINGS, dismissedMcpSignIns: ["github", "github"] },
+      {
+        setMcpSignInDismissals: [
+          { server: "github", dismissed: true },
+          { server: "linear", dismissed: true },
+        ],
+      },
+    );
+    expect(first.dismissedMcpSignIns).toEqual(["github", "linear"]);
+
+    const restored = applyServerSettingsPatch(first, {
+      setMcpSignInDismissals: [
+        { server: "github", dismissed: false },
+        { server: "missing", dismissed: false },
+      ],
+    });
+    expect(restored.dismissedMcpSignIns).toEqual(["linear"]);
+  });
+});
+
 describe("resolveSpeechPostProcessingModelSelection", () => {
   it("follows the text generation model until a usable cleanup model is set", () => {
     const textGeneration = createModelSelection(ProviderInstanceId.make("codex"), "gpt-6-luna");

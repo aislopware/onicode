@@ -813,22 +813,30 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     if (!(yield* fileSystem.exists(directory))) return [];
     return (yield* fileSystem.readDirectory(directory)).toSorted();
   });
+  const dirIdentity = (entry: string) =>
+    Effect.map(
+      fileSystem.stat(entry),
+      (info) =>
+        `${info.dev}:${Option.getOrUndefined(info.ino)}:${Option.getOrUndefined(info.birthtime)?.getTime()}`,
+    );
   const statIdentity = (entry: string) =>
     Effect.map(
       fileSystem.stat(entry),
       (info) =>
         `${info.dev}:${Option.getOrUndefined(info.ino)}:${Option.getOrUndefined(info.mtime)?.getTime()}:${info.size}`,
     );
-  /** The folder and each definition file in it, which the poll compares with the last read. */
-  const folderIdentity = Effect.gen(function* () {
-    const folder = yield* statIdentity(directory);
-    const names = single
+  const trackedHelpers = () => [...new Set([...helpers.values()].flat())].toSorted();
+  const directoryEntriesIdentity = Effect.gen(function* () {
+    // Track directory dev:ino:birthtime (not mtime) and exclude dotfiles so transient `.check-*`
+    // drafts do not look like missed changes and tear down the directory watcher.
+    const folder = yield* dirIdentity(directory);
+    const listed = single
       ? [path.basename(target)]
       : (yield* fileSystem.readDirectory(directory))
-          .filter((name) => DEFINITION_FILE.test(name))
+          .filter((name) => !name.startsWith("."))
           .toSorted();
     const files = yield* Effect.forEach(
-      names,
+      listed,
       (name) =>
         statIdentity(path.join(directory, name)).pipe(
           Effect.map((identity) => `${name}:${identity}`),
@@ -836,7 +844,30 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
         ),
       { concurrency: 8 },
     );
-    return [folder, ...files].join("\n");
+    return [folder, ...files] as const;
+  });
+  const statHelperPaths = (paths: ReadonlyArray<string>) =>
+    Effect.forEach(
+      paths,
+      (helperPath) =>
+        statIdentity(helperPath).pipe(
+          Effect.map((identity) => [helperPath, `${helperPath}:${identity}`] as const),
+          Effect.orElseSucceed(() => [helperPath, `${helperPath}:missing`] as const),
+        ),
+      { concurrency: 8 },
+    );
+  const formatFolderIdentity = (
+    base: ReadonlyArray<string> | null,
+    helperEntries: ReadonlyArray<string>,
+  ) => (base === null ? "missing" : [...base, ...helperEntries].join("\n"));
+  /** The folder, non-dot entries, and tracked helper imports, compared with the last read by poll. */
+  const folderIdentity = Effect.gen(function* () {
+    const base = yield* directoryEntriesIdentity;
+    const helperStats = yield* statHelperPaths(trackedHelpers());
+    return formatFolderIdentity(
+      base,
+      helperStats.map(([, entry]) => entry),
+    );
   }).pipe(Effect.orElseSucceed(() => "missing"));
   const readIdentity = yield* SubscriptionRef.make(yield* folderIdentity);
   const definitionNames = (all: ReadonlyArray<string>) =>
@@ -938,7 +969,15 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   let retryLater: Effect.Effect<void> = Effect.void;
   /** Take in what changed in the folder, and run the result unless something is wrong with it. */
   const reload = Effect.fn("WorkflowRuntime.reload")(function* () {
-    yield* SubscriptionRef.set(readIdentity, yield* folderIdentity);
+    const baseIdentity = yield* directoryEntriesIdentity.pipe(
+      Effect.option,
+      Effect.map(Option.getOrNull),
+    );
+    const priorHelperStats = new Map(yield* statHelperPaths(trackedHelpers()));
+    yield* SubscriptionRef.set(
+      readIdentity,
+      formatFolderIdentity(baseIdentity, [...priorHelperStats.values()]),
+    );
     const listed = yield* Effect.option(entries);
     if (Option.isNone(listed)) {
       yield* Effect.logWarning(
@@ -957,6 +996,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       misnamed.map((problem) => problem.file).join("/") !==
       wasMisnamed.map((problem) => problem.file).join("/");
     let changed = false;
+    let helpersChanged = false;
     for (const problem of misnamed) {
       if (!wasMisnamed.some((known) => known.file === problem.file)) {
         yield* Effect.logWarning(
@@ -972,6 +1012,13 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       if (seen.get(name) === (yield* snapshot(source.value, helpers.get(name) ?? []))) continue;
       changed = true;
       const loaded = yield* load(file, name);
+      const previousHelpers = helpers.get(name) ?? [];
+      if (
+        previousHelpers.length !== loaded.helpers.length ||
+        previousHelpers.some((entry, index) => entry !== loaded.helpers[index])
+      ) {
+        helpersChanged = true;
+      }
       helpers.set(name, loaded.helpers);
       seen.set(name, yield* snapshot(source.value, loaded.helpers));
       if (loaded.definitions === undefined) {
@@ -985,10 +1032,32 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     }
     for (const name of [...seen.keys()].filter((known) => !present.includes(known))) {
       seen.delete(name);
+      if ((helpers.get(name)?.length ?? 0) > 0) helpersChanged = true;
       helpers.delete(name);
       pending.set(name, null);
       broken.delete(name);
       changed = true;
+    }
+    if (helpersChanged && baseIdentity !== null) {
+      // Keep the pre-read directory snapshot and existing helper stats so mid-reload edits stay visible.
+      const nextTracked = trackedHelpers();
+      const addedStats = new Map(
+        yield* statHelperPaths(
+          nextTracked.filter((helperPath) => !priorHelperStats.has(helperPath)),
+        ),
+      );
+      yield* SubscriptionRef.set(
+        readIdentity,
+        formatFolderIdentity(
+          baseIdentity,
+          nextTracked.map(
+            (helperPath) =>
+              priorHelperStats.get(helperPath) ??
+              addedStats.get(helperPath) ??
+              `${helperPath}:missing`,
+          ),
+        ),
+      );
     }
     // Asked again while something stands between files: the runs that held a version may be over.
     if (!changed && between.length === 0 && held.size === 0) {

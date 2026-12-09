@@ -98,7 +98,10 @@ import { terminalEnvironment } from "../state/terminal";
 import { useEnvironmentScope } from "../state/session";
 import { openTerminalLinkInPreview } from "./preview/openTerminalLinkInPreview";
 import { openInSystemBrowser } from "../browser/openInSystemBrowser";
-import { terminalInputWriter } from "./terminal/terminalInputWriter";
+import {
+  terminalInputWriter,
+  terminalInputWriterKey,
+} from "@onicode/client-runtime/terminal-input-writer";
 import { useAtomCommand } from "../state/use-atom-command";
 import { preventTerminalCloseShortcut } from "../lib/terminalCloseShortcut";
 import { observeResize } from "../lib/observeResize";
@@ -1041,7 +1044,7 @@ function TerminalSessionViewport({
         const lifecycleVersion = session.lifecycleVersion;
         if (generation === null) return;
         const writeInput = terminalInputWriter(
-          JSON.stringify([environmentId, threadId, terminalId]),
+          terminalInputWriterKey({ environmentId, threadId, terminalId }),
         );
         let reported = false;
         const report = (message: string) => {
@@ -1088,63 +1091,69 @@ function TerminalSessionViewport({
             }
             return false;
           },
-          // The attachment's PID stays with the paste even after the viewport detaches.
-          async (bracketed) => {
-            if (kind || session.pid === null) return true;
-            const expectedPid = session.supportsConditionalWrites ? session.pid : undefined;
-            const pidGuard = expectedPid === undefined ? {} : { expectedPid };
-            if (!bracketed) {
-              // Only releases the server's hold, which also ends when that process exits.
-              if (terminalRef.current === terminal) {
-                const current = appAtomRegistry.get(terminalSessionAtom);
-                if (current.version > 0 && current.lifecycleVersion !== lifecycleVersion) {
-                  return true;
+          {
+            plainOnly: kind !== undefined,
+            allowInterrupt: kind === undefined,
+            // The attachment's PID stays with the paste even after the viewport detaches.
+            recover: async (bracketed) => {
+              if (kind || session.pid === null) return true;
+              const expectedPid = session.supportsConditionalWrites ? session.pid : undefined;
+              const pidGuard = expectedPid === undefined ? {} : { expectedPid };
+              if (!bracketed) {
+                // Only releases the server's hold, which also ends when that process exits.
+                if (terminalRef.current === terminal) {
+                  const current = appAtomRegistry.get(terminalSessionAtom);
+                  if (current.version > 0 && current.lifecycleVersion !== lifecycleVersion) {
+                    return true;
+                  }
                 }
-              }
-              await abortTerminalPlainWrite(appAtomRegistry, terminalEnvironment.write, {
-                environmentId,
-                input: { threadId, terminalId, ...pidGuard },
-              });
-              return true;
-            }
-            if (!canWriteInput()) return false;
-            if (!session.supportsConditionalWrites) {
-              const attached =
-                terminalRef.current === terminal ? appAtomRegistry.get(terminalSessionAtom) : null;
-              if (attached && attached.version > 0) {
-                if (attached.status === "closed" || attached.status === "exited") return true;
-                if (attached.pid !== null && attached.pid !== session.pid) return true;
-              }
-              const metadata = appAtomRegistry.get(
-                terminalEnvironment.metadata({ environmentId, input: null }),
-              );
-              if (!AsyncResult.isSuccess(metadata)) return false;
-              const current = metadata.value.find(
-                (item) => item.threadId === threadId && item.terminalId === terminalId,
-              );
-              if (current?.pid == null) return false;
-              if (attached) {
-                // An unguarded write needs both streams to agree the original PTY is running.
-                if (attached.status !== "running" || attached.pid !== current.pid) return false;
-              } else if (current.pid !== session.pid || current.status === "exited") {
+                await abortTerminalPlainWrite(appAtomRegistry, terminalEnvironment.write, {
+                  environmentId,
+                  input: { threadId, terminalId, ...pidGuard },
+                });
                 return true;
               }
-              if (current.status !== "running" || current.pid !== session.pid) return false;
-            }
-            const result = await writeInputChunk("\x1b[201~", undefined, {
-              bracketedPaste: "abort",
-              ...pidGuard,
-            });
-            if (result._tag === "Success") return true;
-            const error = squashAtomCommandFailure(result);
-            if (isTerminalProcessChanged(error)) return true;
-            if (!isAtomCommandInterrupted(result)) {
-              report(thrownErrorMessage(error, m) ?? m(msg("Failed to close interrupted paste")));
-            }
-            return false;
+              if (!canWriteInput()) return false;
+              if (!session.supportsConditionalWrites) {
+                const attached =
+                  terminalRef.current === terminal
+                    ? appAtomRegistry.get(terminalSessionAtom)
+                    : null;
+                if (attached && attached.version > 0) {
+                  if (attached.status === "closed" || attached.status === "exited") return true;
+                  if (attached.pid !== null && attached.pid !== session.pid) return true;
+                }
+                const metadata = appAtomRegistry.get(
+                  terminalEnvironment.metadata({ environmentId, input: null }),
+                );
+                if (!AsyncResult.isSuccess(metadata)) return false;
+                const current = metadata.value.find(
+                  (item) => item.threadId === threadId && item.terminalId === terminalId,
+                );
+                if (current?.pid == null) return false;
+                if (attached) {
+                  // An unguarded write needs both streams to agree the original PTY is running.
+                  if (attached.status !== "running" || attached.pid !== current.pid) return false;
+                } else if (current.pid !== session.pid || current.status === "exited") {
+                  return true;
+                }
+                if (current.status !== "running" || current.pid !== session.pid) return false;
+              }
+              const result = await writeInputChunk("\x1b[201~", undefined, {
+                bracketedPaste: "abort",
+                ...pidGuard,
+              });
+              if (result._tag === "Success") return true;
+              const error = squashAtomCommandFailure(result);
+              if (isTerminalProcessChanged(error)) return true;
+              if (!isAtomCommandInterrupted(result)) {
+                report(thrownErrorMessage(error, m) ?? m(msg("Failed to close interrupted paste")));
+              }
+              return false;
+            },
+            interrupted: () =>
+              report(m(msg("Terminal paste interrupted. Paste again when the terminal is ready."))),
           },
-          () =>
-            report(m(msg("Terminal paste interrupted. Paste again when the terminal is ready."))),
         );
       };
 

@@ -914,4 +914,63 @@ describe("startEnvironmentDeviceWatches", () => {
       untrack();
     }
   });
+
+  it("suppresses a user-opened session when open resolves before device.stream delivers it", () => {
+    setup();
+    applyDeviceSnapshot(ref.environmentId, deviceState({ sessions: [] }), floating);
+
+    const finish = trackUserDeviceOpen(ref.environmentId, ref.threadId, {
+      hostId: "local",
+      deviceId: "Pixel_8_API_35",
+    });
+    const bootedSession = {
+      ...session,
+      openedAs: "Pixel_8_API_35",
+      openedAt: "2026-01-01T00:02:00.000Z",
+    };
+    // Open RPC resolves before device.stream delivers the session.
+    finish(bootedSession);
+
+    // An intermediate snapshot without the device summary must not consume suppression early.
+    applyDeviceSnapshot(
+      ref.environmentId,
+      deviceState({ sessions: [bootedSession], devices: [] }),
+      floating,
+    );
+    expect(miniPlayerSource()).toBeUndefined();
+
+    // The full snapshot with the session and device stays suppressed (no float and no panel reopen).
+    applyDeviceSnapshot(ref.environmentId, deviceState({ sessions: [bootedSession] }), floating);
+    expect(miniPlayerSource()).toBeUndefined();
+    expect(useRightPanelStore.getState().byThreadKey[threadKey]).toBeUndefined();
+
+    // A later agent open of the same device has a new openedAt and reveals normally.
+    applyDeviceSnapshot(ref.environmentId, deviceState({ sessions: [] }), floating);
+    applyDeviceSnapshot(
+      ref.environmentId,
+      deviceState({
+        sessions: [{ ...session, openedAt: "2026-01-01T00:03:00.000Z" }],
+      }),
+      floating,
+    );
+    expect(miniPlayerSource()).toMatchObject({ kind: "device", deviceId: "pixel" });
+  });
+
+  it("does not suppress an agent session when a user open fails before device.stream updates", () => {
+    setup();
+    applyDeviceSnapshot(ref.environmentId, deviceState({ sessions: [] }), floating);
+
+    const finish = trackUserDeviceOpen(ref.environmentId, ref.threadId, {
+      hostId: "local",
+      deviceId: "pixel",
+    });
+    finish();
+
+    applyDeviceSnapshot(
+      ref.environmentId,
+      deviceState({ sessions: [{ ...session, openedAt: "2026-01-01T00:04:00.000Z" }] }),
+      floating,
+    );
+    expect(miniPlayerSource()).toMatchObject({ kind: "device", deviceId: "pixel" });
+  });
 });

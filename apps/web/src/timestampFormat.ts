@@ -197,6 +197,16 @@ export function formatShortTimestamp(
   return getTimestampFormatter(timestampFormat, false, "UTC", locale).format(wallClockAsUtc(date));
 }
 
+export function formatTimestampWithSeconds(
+  isoDate: string,
+  timestampFormat: TimestampFormat,
+  locale?: string,
+): string {
+  const date = parseTimestampDate(isoDate);
+  if (!date) return "";
+  return getTimestampFormatter(timestampFormat, true, "UTC", locale).format(wallClockAsUtc(date));
+}
+
 const dateTimeFormatterCache = new Map<string, Intl.DateTimeFormat>();
 
 export function formatDateTimeTimestamp(

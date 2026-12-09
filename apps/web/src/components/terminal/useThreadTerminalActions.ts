@@ -29,7 +29,10 @@ import { useKnownTerminalSessions } from "../../state/terminalSessions";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../../terminalUiStateStore";
 import { closingTerminalIds, holdTerminalIdWhileClosing } from "./closingTerminals";
-import { terminalInputWriter } from "./terminalInputWriter";
+import {
+  terminalInputWriter,
+  terminalInputWriterKey,
+} from "@onicode/client-runtime/terminal-input-writer";
 
 const isTerminalProcessChanged = Schema.is(TerminalProcessChangedError);
 
@@ -160,7 +163,7 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
     const pidGuard = options?.expectedPid === undefined ? {} : { expectedPid: options.expectedPid };
     const results: Array<Awaited<ReturnType<typeof writeTerminal>>> = [];
     let aborted = false;
-    await terminalInputWriter(JSON.stringify([environmentId, threadId, terminalId]))(
+    await terminalInputWriter(terminalInputWriterKey({ environmentId, threadId, terminalId }))(
       data,
       async (chunk, framing) => {
         const result = await writeTerminal({
@@ -178,30 +181,33 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
         results.push(result);
         return false;
       },
-      async (bracketed) => {
-        aborted = true;
-        if (bracketed) {
-          const result = await writeTerminal({
+      {
+        recover: async (bracketed) => {
+          aborted = true;
+          if (bracketed) {
+            const result = await writeTerminal({
+              environmentId,
+              input: {
+                threadId,
+                terminalId,
+                data: "\x1b[201~",
+                bracketedPaste: "abort",
+                ...pidGuard,
+              },
+            });
+            return (
+              result._tag === "Success" ||
+              isTerminalProcessChanged(squashAtomCommandFailure(result))
+            );
+          }
+          const result = await abortTerminalPlainWrite(appAtomRegistry, terminalEnvironment.write, {
             environmentId,
-            input: {
-              threadId,
-              terminalId,
-              data: "\x1b[201~",
-              bracketedPaste: "abort",
-              ...pidGuard,
-            },
+            input: { threadId, terminalId, ...pidGuard },
           });
           return (
             result._tag === "Success" || isTerminalProcessChanged(squashAtomCommandFailure(result))
           );
-        }
-        const result = await abortTerminalPlainWrite(appAtomRegistry, terminalEnvironment.write, {
-          environmentId,
-          input: { threadId, terminalId, ...pidGuard },
-        });
-        return (
-          result._tag === "Success" || isTerminalProcessChanged(squashAtomCommandFailure(result))
-        );
+        },
       },
     );
     const failure = results.find((result) => result._tag === "Failure");

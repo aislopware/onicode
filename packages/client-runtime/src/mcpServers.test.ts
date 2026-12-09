@@ -9,6 +9,8 @@ import {
   keepsSavedClientSecret,
   keepsSavedValue,
   mcpServerNeedsSignOut,
+  mcpServerNote,
+  mcpSignInDismissalPatch,
 } from "./mcpServers.ts";
 
 const saved: McpServerConfig = {
@@ -219,5 +221,53 @@ describe("MCP server form", () => {
     expect(isAgentMcpServerInOnicode(agentSlack, { slack: withoutOAuth })).toBe(false);
     expect(isAgentMcpServerInOnicode(agentSlack, { slack: wrongPort })).toBe(false);
     expect(isAgentMcpServerInOnicode(agentSlack, { slack: matchingWithExtra })).toBe(true);
+  });
+
+  it("reports a muted note when a signed-out server's sign-in prompts are dismissed", () => {
+    const signedOut = {
+      name: "linear",
+      summary: "https://mcp.linear.app/mcp",
+      signIn: "signed-out" as const,
+      usedThroughCodeMode: true as const,
+    };
+    expect(mcpServerNote(signedOut, undefined)).toEqual({ kind: "code-mode", tone: "ready" });
+    expect(mcpServerNote(signedOut, undefined, { signInPromptDismissed: true })).toEqual({
+      kind: "sign-in-dismissed",
+      tone: "muted",
+    });
+    expect(
+      mcpServerNote({ ...signedOut, signIn: "signed-in" }, undefined, {
+        signInPromptDismissed: true,
+      }),
+    ).toEqual({ kind: "code-mode", tone: "ready" });
+  });
+
+  it("uses atomic dismissal patches when supported and falls back to whole arrays for older servers", () => {
+    expect(
+      mcpSignInDismissalPatch({
+        server: "linear",
+        dismissed: true,
+        currentDismissed: ["github"],
+        supportsAtomicChanges: true,
+      }),
+    ).toEqual({ setMcpSignInDismissals: [{ server: "linear", dismissed: true }] });
+
+    expect(
+      mcpSignInDismissalPatch({
+        server: "linear",
+        dismissed: true,
+        currentDismissed: ["github", "github"],
+        supportsAtomicChanges: false,
+      }),
+    ).toEqual({ dismissedMcpSignIns: ["github", "linear"] });
+
+    expect(
+      mcpSignInDismissalPatch({
+        server: "github",
+        dismissed: false,
+        currentDismissed: ["github", "linear", "github"],
+        supportsAtomicChanges: false,
+      }),
+    ).toEqual({ dismissedMcpSignIns: ["linear"] });
   });
 });
