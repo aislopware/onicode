@@ -119,6 +119,59 @@ it("finishes a released hold after startup even if the chord was pressed again w
   expect(speech.stop).toHaveBeenCalledOnce();
 });
 
+it("still stops composer A's released hold when composer B starts another hold before A finishes starting", async () => {
+  const speechA = actions(true);
+  const boundA = { stop: vi.fn(async () => {}), cancel: vi.fn() };
+  speechA.bindRecording = () => boundA;
+  let finishStartA!: () => void;
+  const startupA = new Promise<void>((resolve) => {
+    finishStartA = resolve;
+  });
+  speechA.start.mockReturnValue(startupA);
+
+  const speechB = actions(true);
+  const refA = createRef<HTMLTextAreaElement>();
+  const refB = createRef<HTMLTextAreaElement>();
+  let activeOwner: "a" | "b" = "a";
+
+  await using _screen = await render(
+    <>
+      <textarea ref={refA} />
+      <textarea ref={refB} />
+      <Probe
+        speech={speechA}
+        targetRef={refA}
+        subscribeKeys={() => () => {}}
+        ownsFocus={() => activeOwner === "a"}
+      />
+      <Probe
+        speech={speechB}
+        targetRef={refB}
+        subscribeKeys={() => () => {}}
+        ownsFocus={() => activeOwner === "b"}
+      />
+    </>,
+  );
+
+  // Composer A starts a hold and releases while its async probe is still pending.
+  press();
+  window.dispatchEvent(new KeyboardEvent("keyup", { code: "KeyD" }));
+
+  // Composer B starts a hold before A's async start settles.
+  activeOwner = "b";
+  press();
+  expect(speechB.start).toHaveBeenCalledOnce();
+
+  // When A's start resolves, its own deferred stop must still run.
+  finishStartA();
+  await startupA;
+  await Promise.resolve();
+  expect(boundA.stop).toHaveBeenCalledOnce();
+
+  // Clean up B's active hold.
+  window.dispatchEvent(new KeyboardEvent("keyup", { code: "KeyD" }));
+});
+
 it.each([
   { mode: "hold", heldMs: 0, stops: 1 },
   { mode: "auto", heldMs: 300, stops: 1 },

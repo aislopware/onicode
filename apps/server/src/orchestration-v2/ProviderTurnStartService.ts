@@ -585,6 +585,9 @@ export const layer: Layer.Layer<
                   .map((stored) => stored.ordinal),
               ),
             ),
+            Effect.catchTags({
+              ProjectionStoreThreadNotFoundError: () => Effect.succeed(0),
+            }),
             Effect.catchCause((cause) =>
               Effect.logWarning("Failed to read stored provider turn ordinals.", {
                 threadId: turn.threadId,

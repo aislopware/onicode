@@ -178,40 +178,16 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
         : Effect.asVoid(read(get.registry)),
     ),
   );
-  const mountedEnvironments = new Set<EnvironmentId>();
-  const mountEnvironmentAtom = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make((get) => {
-      mountedEnvironments.add(environmentId);
-      get.addFinalizer(() => {
-        mountedEnvironments.delete(environmentId);
-      });
-    }),
-  );
-  // Another tab's change arrives only through storage; live environments replay it so stale
-  // entries are dropped instead of overlaying newer state, while offline ones refresh read-only.
+  // Another tab's change arrives only through storage; read it without replaying so a lagging live
+  // tab cannot drop a newer offline entry or send behind an offline tab's local Undo.
   const storeChangesAtom = input.runtime.atom((get) =>
     Effect.gen(function* () {
       const store = yield* ThreadTriageOutboxStore;
-      yield* Stream.runForEach(store.changes, () =>
-        Effect.gen(function* () {
-          let needsReadOnlyRefresh = mountedEnvironments.size === 0;
-          for (const environmentId of mountedEnvironments) {
-            if (get.registry.get(input.shellStatusAtom(environmentId)) === "live") {
-              get.registry.refresh(syncAtom(environmentId));
-            } else {
-              needsReadOnlyRefresh = true;
-            }
-          }
-          if (needsReadOnlyRefresh) {
-            yield* Effect.ignore(read(get.registry));
-          }
-        }),
-      );
+      yield* Stream.runForEach(store.changes, () => Effect.ignore(read(get.registry)));
     }),
   );
   const environmentEntriesAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
-      get.mount(mountEnvironmentAtom(environmentId));
       get.mount(syncAtom(environmentId));
       get.mount(storeChangesAtom);
       return get(entriesAtom).filter((entry) => entry.environmentId === environmentId);
@@ -237,10 +213,21 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
   );
 
   const pendingSyncAtom = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make(
-      (get): ReadonlySet<ThreadId> =>
-        new Set(get(environmentEntriesAtom(environmentId)).map((entry) => entry.threadId)),
-    ),
+    Atom.make((get): ReadonlySet<ThreadId> => {
+      const snapshot = get(input.sourceSnapshotAtom(environmentId));
+      const threads =
+        snapshot === null
+          ? undefined
+          : new Map(snapshot.threads.map((thread) => [thread.id, thread]));
+      return new Set(
+        get(environmentEntriesAtom(environmentId))
+          .filter((entry) => {
+            const thread = threads?.get(entry.threadId);
+            return thread === undefined || matchesSeenState(thread, entry);
+          })
+          .map((entry) => entry.threadId),
+      );
+    }),
   );
 
   const queue = Effect.fn("ThreadTriageOutbox.queue")(function* (

@@ -279,6 +279,55 @@ describe("DevicePanel thread switches", () => {
       [threadA, { ...phoneTarget, deviceId: "tablet", name: "Tablet" }],
     ]);
   });
+
+  it("still suppresses a pending open when an ended device tab is closed after another open succeeded", async () => {
+    const tablet = { ...phone, id: "tablet", name: "Tablet" } as const;
+    const endedSurface: Extract<RightPanelSurface, { kind: "device" }> = {
+      id: "device:local:old-sim",
+      kind: "device",
+      target: { hostId: "local", deviceId: "old-sim", platform: "ios", name: "Old Sim" },
+    };
+    setup();
+    currentState = { ...deviceState, devices: [phone, tablet], sessions: [] };
+    mocks.panelSurfaces = [endedSurface];
+    mocks.openDevice.mockImplementation(
+      (_ref: unknown, target: { hostId: string; deviceId: string }) => {
+        mocks.panelSurfaces = [
+          ...(mocks.panelSurfaces ?? []).filter((entry) => entry.id !== "device"),
+          { id: `device:${target.hostId}:${target.deviceId}`, kind: "device" },
+        ];
+        for (const listener of mocks.panelListeners) listener({ byThreadKey: {} });
+      },
+    );
+    const first = deferred();
+    const other = deferred();
+    const second = deferred();
+    mocks.open
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(other.promise)
+      .mockReturnValueOnce(second.promise);
+    await using screen = await render(devicePanel(threadA, endedSurface), { container });
+
+    await click(startButton());
+    await screen.rerender(devicePanel(threadB, endedSurface));
+    await click(startButton());
+    await screen.rerender(devicePanel(threadA, endedSurface));
+    await click(container.querySelector<HTMLButtonElement>('[aria-label="Start Tablet"]'));
+
+    await act(async () => first.settle(opened));
+    expect(mocks.openDevice.mock.calls).toEqual([[threadA, phoneTarget]]);
+
+    // Close the ended tab while Phone keeps the panel open; Tablet's pending open must stay suppressed.
+    mocks.panelSurfaces = (mocks.panelSurfaces ?? []).filter(
+      (entry) => entry.id !== endedSurface.id,
+    );
+    for (const listener of mocks.panelListeners) listener({ byThreadKey: {} });
+
+    await act(async () =>
+      second.settle({ _tag: "Success", value: { hostId: "local", deviceId: "tablet" } }),
+    );
+    expect(mocks.openDevice.mock.calls).toEqual([[threadA, phoneTarget]]);
+  });
 });
 
 describe("DevicePanel stopping devices", () => {

@@ -94,6 +94,7 @@ function inOtherShortcutTarget(id: symbol, event: Event) {
 
 type HoldPress = {
   ownerId: symbol;
+  generationRef: { value: number };
   generation: number;
   code: string;
   modifiers: string[];
@@ -105,7 +106,6 @@ type HoldPress = {
 
 // The held chord outlives the editor that started it: switching threads can unmount that editor.
 let held: HoldPress | null = null;
-let holdGeneration = 0;
 
 function releaseHold(event: KeyboardEvent | null) {
   const press = held;
@@ -116,7 +116,7 @@ function releaseHold(event: KeyboardEvent | null) {
   endHold();
   if (shouldFinishDictationOnRelease(press.mode, performance.now() - press.startedAt)) {
     void press.starting.then(() => {
-      if (holdGeneration === press.generation) return press.recording.stop();
+      if (press.generationRef.value === press.generation) return press.recording.stop();
     });
   }
 }
@@ -133,7 +133,7 @@ function endHold() {
 function cancelHold() {
   const press = held;
   endHold();
-  holdGeneration += 1;
+  if (press) press.generationRef.value += 1;
   press?.recording.cancel();
 }
 
@@ -146,6 +146,7 @@ function beginHold(press: HoldPress) {
 
 export function useDictationShortcut(input: ShortcutInput) {
   const id = useRef(Symbol("dictation-target"));
+  const ownerGeneration = useRef({ value: 0 });
   const subscribeKeys = input.subscribeKeys;
   const mode = useClientSettings((settings) => settings.voiceShortcutMode);
   const current = useRef(input);
@@ -200,15 +201,17 @@ export function useDictationShortcut(input: ShortcutInput) {
       event.stopPropagation();
       if (event.repeat || (!canStart && speech.state.phase !== "recording")) return;
       // macOS may omit the previous non-modifier keyup while Command is held.
-      endHold();
-      holdGeneration += 1;
+      if (held && held.ownerId !== id.current) cancelHold();
+      else endHold();
+      ownerGeneration.current.value += 1;
       if (speech.state.phase === "recording") {
         void speech.stop();
         return;
       }
       beginHold({
         ownerId: id.current,
-        generation: holdGeneration,
+        generationRef: ownerGeneration.current,
+        generation: ownerGeneration.current.value,
         code: event.code || event.key,
         modifiers: ["Alt", "Control", "Meta", "Shift"].filter((key) => event.getModifierState(key)),
         startedAt: performance.now(),
