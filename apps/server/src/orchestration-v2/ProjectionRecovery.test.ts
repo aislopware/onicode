@@ -381,6 +381,38 @@ it.effect("selects unfinished recovery work without reading settled thread histo
       delegatedCompletion: { disposition: "open", nextGeneration: 2, delivery: null },
     });
     const unreadDelegatedMsgId = MessageId.make("message:recovery:unread-delegated");
+    const unreadDelegatedTaskId = NodeId.make("task:recovery:unread-delegated");
+    yield* projections.apply({
+      id: EventId.make("event:recovery:unread-delegated-task"),
+      type: "subagent.updated",
+      threadId: unreadDelegated,
+      runId: unreadDelegatedRunId,
+      nodeId: unreadDelegatedTaskId,
+      occurredAt: now,
+      payload: {
+        id: unreadDelegatedTaskId,
+        threadId: unreadDelegated,
+        runId: unreadDelegatedRunId,
+        parentNodeId: NodeId.make(`node:${unreadDelegatedRunId}`),
+        origin: "app_owned",
+        createdBy: "agent",
+        driver,
+        providerInstanceId,
+        providerThreadId: null,
+        childThreadId: null,
+        nativeTaskRef: null,
+        prompt: "Do background work",
+        title: "Background test",
+        model: null,
+        completionWake: "always",
+        completionDelivery: { state: "delivered", observedByRunId: null },
+        status: "completed",
+        result: "done",
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      },
+    });
     yield* projections.apply({
       id: EventId.make("event:recovery:unread-delegated-msg"),
       type: "message.updated",
@@ -620,6 +652,38 @@ it.effect("selects unfinished recovery work without reading settled thread histo
       delegatedCompletion: { disposition: "open", nextGeneration: 2, delivery: null },
     });
     const retriedAfterStopMsgId = MessageId.make("message:recovery:retried-after-stop");
+    const retriedAfterStopTaskId = NodeId.make("task:recovery:retried-after-stop");
+    yield* projections.apply({
+      id: EventId.make("event:recovery:retried-after-stop-task"),
+      type: "subagent.updated",
+      threadId: retriedAfterStop,
+      runId: retriedAfterStopRunId,
+      nodeId: retriedAfterStopTaskId,
+      occurredAt: now,
+      payload: {
+        id: retriedAfterStopTaskId,
+        threadId: retriedAfterStop,
+        runId: retriedAfterStopRunId,
+        parentNodeId: NodeId.make(`node:${retriedAfterStopRunId}`),
+        origin: "app_owned",
+        createdBy: "agent",
+        driver,
+        providerInstanceId,
+        providerThreadId: null,
+        childThreadId: null,
+        nativeTaskRef: null,
+        prompt: "Do background work",
+        title: "Background test",
+        model: null,
+        completionWake: "always",
+        completionDelivery: { state: "delivered", observedByRunId: null },
+        status: "completed",
+        result: "done",
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      },
+    });
     yield* projections.apply({
       id: EventId.make("event:recovery:retried-after-stop-msg"),
       type: "message.updated",
@@ -765,6 +829,101 @@ it.effect("selects unfinished recovery work without reading settled thread histo
         updatedAt: now,
       },
     });
+    // An already-acknowledged cancelled notice with no current delivery only needs marker cleanup
+    // on startup; it must not classify the thread as resumable work for migrate-dev-db.
+    const acknowledgedOnly = yield* createThread("acknowledged-only");
+    const acknowledgedOnlyRunId = yield* createRun(acknowledgedOnly, "completed", {
+      delegatedCompletion: { disposition: "open", nextGeneration: 2, delivery: null },
+    });
+    const acknowledgedOnlyMsgId = MessageId.make("message:recovery:acknowledged-only");
+    const acknowledgedOnlyTaskId = NodeId.make("task:recovery:acknowledged-only");
+    yield* projections.apply({
+      id: EventId.make("event:recovery:acknowledged-only-task"),
+      type: "subagent.updated",
+      threadId: acknowledgedOnly,
+      runId: acknowledgedOnlyRunId,
+      nodeId: acknowledgedOnlyTaskId,
+      occurredAt: now,
+      payload: {
+        id: acknowledgedOnlyTaskId,
+        threadId: acknowledgedOnly,
+        runId: acknowledgedOnlyRunId,
+        parentNodeId: NodeId.make(`node:${acknowledgedOnlyRunId}`),
+        origin: "app_owned",
+        createdBy: "agent",
+        driver,
+        providerInstanceId,
+        providerThreadId: null,
+        childThreadId: null,
+        nativeTaskRef: null,
+        prompt: "Do background work",
+        title: "Background test",
+        model: null,
+        completionWake: "always",
+        completionDelivery: { state: "acknowledged", observedByRunId: null },
+        status: "completed",
+        result: "done",
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      },
+    });
+    yield* projections.apply({
+      id: EventId.make("event:recovery:acknowledged-only-msg"),
+      type: "message.updated",
+      threadId: acknowledgedOnly,
+      runId: acknowledgedOnlyRunId,
+      occurredAt: now,
+      payload: {
+        id: acknowledgedOnlyMsgId,
+        threadId: acknowledgedOnly,
+        runId: acknowledgedOnlyRunId,
+        nodeId: NodeId.make(`node:${acknowledgedOnlyRunId}`),
+        role: "user",
+        text: "Delegated task completed",
+        attachments: [],
+        streaming: false,
+        createdBy: "agent",
+        creationSource: "server",
+        delegatedCompletion: {
+          parentRunId: acknowledgedOnlyRunId,
+          generation: 1,
+          taskIds: [acknowledgedOnlyTaskId],
+        },
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+    yield* projections.apply({
+      id: EventId.make("event:recovery:acknowledged-only-item"),
+      type: "turn-item.updated",
+      threadId: acknowledgedOnly,
+      runId: acknowledgedOnlyRunId,
+      occurredAt: now,
+      payload: {
+        id: IdAllocator.derive.userTurnItem({ messageId: acknowledgedOnlyMsgId }),
+        threadId: acknowledgedOnly,
+        runId: acknowledgedOnlyRunId,
+        nodeId: NodeId.make(`node:${acknowledgedOnlyRunId}`),
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        type: "notification",
+        title: "Delegated task completed",
+        status: "cancelled",
+        summary: "Delegated task completed",
+        source: {
+          kind: "delegated_task",
+          taskIds: [acknowledgedOnlyTaskId],
+        },
+        outcome: "completed",
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      },
+    });
 
     yield* sql`
       UPDATE orchestration_v2_projection_runs SET payload_json = '{broken'
@@ -805,6 +964,18 @@ it.effect("selects unfinished recovery work without reading settled thread histo
         JSON.stringify(plan),
       );
     }
+    assert.deepEqual(
+      new Set(
+        (yield* projections.getUnreadDelegatedSteerHostRuns!()).map(
+          (host) => `${host.threadId}:${host.runId}`,
+        ),
+      ),
+      new Set([
+        `${unreadDelegated}:${unreadDelegatedRunId}`,
+        `${retriedAfterStop}:${retriedAfterStopRunId}`,
+        `${acknowledgedOnly}:${acknowledgedOnlyRunId}`,
+      ]),
+    );
     const recoveryState = yield* projections.getRuntimeRecoveryProjection(queued);
     assert.deepEqual(
       recoveryState.runs.map((run) => run.id),

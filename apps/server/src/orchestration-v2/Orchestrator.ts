@@ -18958,6 +18958,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection.thread.archivedAt === null &&
         projection.thread.deletedAt === null &&
         pendingTaskIds.length > 0;
+      const pendingReopenedFromRunId = input.reopenedFromRunId ?? cohort.reopenedFromRunId;
       const nextDelivery = canReserveFollowUp
         ? {
             generation: cohort.nextGeneration,
@@ -18971,9 +18972,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               }),
             ),
             taskIds: pendingTaskIds,
-            ...(input.reopenedFromRunId === undefined
+            ...(pendingReopenedFromRunId === undefined
               ? {}
-              : { reopenedFromRunId: input.reopenedFromRunId }),
+              : { reopenedFromRunId: pendingReopenedFromRunId }),
           }
         : null;
       if (nextDelivery !== null) {
@@ -18984,10 +18985,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
         }
       }
+      const { reopenedFromRunId: _consumedReopenedFromRunId, ...cohortBase } = cohort;
+      const keepPendingReopenedFromRunId =
+        nextDelivery === null &&
+        cohort.disposition === "open" &&
+        pendingTaskIds.length > 0 &&
+        pendingReopenedFromRunId !== undefined;
       const updatedParentRun: OrchestrationV2Run = {
         ...parentRun,
         delegatedCompletion: {
-          ...cohort,
+          ...cohortBase,
+          ...(keepPendingReopenedFromRunId ? { reopenedFromRunId: pendingReopenedFromRunId } : {}),
           nextGeneration: nextDelivery === null ? cohort.nextGeneration : cohort.nextGeneration + 1,
           delivery: nextDelivery ?? cohort.delivery,
         },
@@ -21211,58 +21219,58 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     // Reopen accepted unread delegated steers before requeueUnreadSteers runs so pending
     // accepted steers are not cancelled without resetting their tasks.
-    yield* projectionStore.getRecoveryThreadIds("unread-delegated-steers").pipe(
-      Effect.tap((threadIds) =>
-        Effect.annotateCurrentSpan("recovery.unreadDelegatedSteerThreads", threadIds.length),
-      ),
-      Effect.flatMap((threadIds) =>
-        Effect.forEach(
-          threadIds,
-          (threadId) =>
-            threadDispatch
-              .withLock(
-                threadId,
-                Effect.gen(function* () {
-                  const { turnItems } = yield* projectionStore.getThreadRecords(
-                    threadId,
-                    ["turnItems"],
-                    {
-                      turnItemTypes: ["notification"],
-                      turnItemStatuses: ["pending", "cancelled"],
-                    },
-                  );
-                  const runIds = [
-                    ...new Set(
-                      turnItems.flatMap((item) => (item.runId === null ? [] : [item.runId])),
-                    ),
-                  ];
-                  if (runIds.length === 0) return;
-                  const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
-                    runIds,
-                  });
-                  const terminalRunIds = (yield* Effect.filter(
-                    runs.filter((run) => delegatedTaskTerminalStatus(run.status) !== null),
-                    (run) => Effect.map(awaitsCheckpointCapture(run), (awaits) => !awaits),
-                  )).map((run) => run.id);
-                  for (const runId of terminalRunIds) {
-                    yield* reopenUnreadDelegatedSteers(threadId, runId);
-                  }
-                }),
-              )
-              .pipe(
-                Effect.catchCause((cause) =>
-                  Effect.logWarning("Failed to reopen unread delegated steers during recovery", {
-                    threadId,
-                    cause,
-                  }),
+    const unreadDelegatedSteerHosts =
+      projectionStore.getUnreadDelegatedSteerHostRuns !== undefined
+        ? yield* projectionStore.getUnreadDelegatedSteerHostRuns().pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Failed to inspect unread delegated steers during recovery", {
+                cause,
+              }).pipe(
+                Effect.as(
+                  [] as ReadonlyArray<{ readonly threadId: ThreadId; readonly runId: RunId }>,
                 ),
               ),
-          { discard: true },
-        ),
-      ),
-      Effect.catchCause((cause) =>
-        Effect.logWarning("Failed to inspect unread delegated steers during recovery", { cause }),
-      ),
+            ),
+          )
+        : [];
+    const unreadDelegatedSteersByThread = new Map<ThreadId, Array<RunId>>();
+    for (const host of unreadDelegatedSteerHosts) {
+      const existing = unreadDelegatedSteersByThread.get(host.threadId);
+      if (existing === undefined) unreadDelegatedSteersByThread.set(host.threadId, [host.runId]);
+      else existing.push(host.runId);
+    }
+    yield* Effect.annotateCurrentSpan(
+      "recovery.unreadDelegatedSteerThreads",
+      unreadDelegatedSteersByThread.size,
+    );
+    yield* Effect.forEach(
+      unreadDelegatedSteersByThread.entries(),
+      ([threadId, runIds]) =>
+        threadDispatch
+          .withLock(
+            threadId,
+            Effect.gen(function* () {
+              const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+                runIds,
+              });
+              const terminalRunIds = (yield* Effect.filter(
+                runs.filter((run) => delegatedTaskTerminalStatus(run.status) !== null),
+                (run) => Effect.map(awaitsCheckpointCapture(run), (awaits) => !awaits),
+              )).map((run) => run.id);
+              for (const runId of terminalRunIds) {
+                yield* reopenUnreadDelegatedSteers(threadId, runId);
+              }
+            }),
+          )
+          .pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Failed to reopen unread delegated steers during recovery", {
+                threadId,
+                cause,
+              }),
+            ),
+          ),
+      { discard: true },
     );
     // Recovery leaves a steer the provider had not read pending, and no run update follows it.
     // Before the completion offers: a result requeued held after a Stop must not start unheld.

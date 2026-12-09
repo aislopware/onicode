@@ -550,6 +550,9 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
   const steeredSelections: Array<ModelSelection | undefined> = [];
   const interrupted: ProviderTurnId[] = [];
   const offeredContinuations: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
+  let projectionStoreRef: ProjectionStore.ProjectionStoreV2["Service"] | undefined;
+  const applyProjectionEvent = (event: OrchestrationV2DomainEvent) =>
+    Effect.suspend(() => projectionStoreRef!.apply(event));
   const offerWaiters: Array<{
     readonly predicate: (
       request: ProviderContinuationRequests.ProviderContinuationRequest,
@@ -711,23 +714,26 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     ProviderAdapterRegistry.layerFromAdapters([adapter, ...extraAdapters]),
     {
       runEffectWorker: false,
-      wrapProjectionStore: (store) => ({
-        ...store,
-        canStartQueuedRun: (threadId) =>
-          Effect.suspend(() => {
-            if (queueReads.failures === 0) return store.canStartQueuedRun(threadId);
-            queueReads.failures -= 1;
-            return Effect.fail(new ProjectionStore.ProjectionStoreReadError({ threadId }));
-          }),
-        getProviderControlContext: (threadId, target) =>
-          store
-            .getProviderControlContext(threadId, target)
-            .pipe(Effect.tap(() => Effect.suspend(afterSteerTargetRead))),
-        hasRunInterruptRequest: (threadId, runId) =>
-          store
-            .hasRunInterruptRequest(threadId, runId)
-            .pipe(Effect.tap(() => Effect.suspend(() => stopReadGate.entered))),
-      }),
+      wrapProjectionStore: (store) => {
+        projectionStoreRef = store;
+        return {
+          ...store,
+          canStartQueuedRun: (threadId) =>
+            Effect.suspend(() => {
+              if (queueReads.failures === 0) return store.canStartQueuedRun(threadId);
+              queueReads.failures -= 1;
+              return Effect.fail(new ProjectionStore.ProjectionStoreReadError({ threadId }));
+            }),
+          getProviderControlContext: (threadId, target) =>
+            store
+              .getProviderControlContext(threadId, target)
+              .pipe(Effect.tap(() => Effect.suspend(afterSteerTargetRead))),
+          hasRunInterruptRequest: (threadId, runId) =>
+            store
+              .hasRunInterruptRequest(threadId, runId)
+              .pipe(Effect.tap(() => Effect.suspend(() => stopReadGate.entered))),
+        };
+      },
     },
   ).pipe(
     Layer.provide(
@@ -799,6 +805,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     interrupted,
     offeredContinuations,
     waitForContinuationOffer,
+    applyProjectionEvent,
     layer,
     startFirstTurn,
     capabilitiesGate,
@@ -4062,7 +4069,7 @@ it.effect(
       const steer2Returns = yield* Deferred.make<void>();
       const wake1Id = MessageId.make("message:emptied-wake-1");
       const wake2Id = MessageId.make("message:emptied-wake-2");
-      const { events, started, offeredContinuations, layer, startFirstTurn } =
+      const { events, started, waitForContinuationOffer, layer, startFirstTurn } =
         yield* nextTurnSelectionHarness(
           "emptied-cancelled-steered-wake",
           false,
@@ -4221,6 +4228,12 @@ it.effect(
         yield* Fiber.join(settled);
         yield* Deferred.succeed(steer2Returns, undefined);
         yield* Fiber.join(steering2);
+        const gen3Offer = yield* waitForContinuationOffer(
+          (request) =>
+            request.threadId === threadId &&
+            request.delegatedCompletion?.parentRunId === first.runId &&
+            request.delegatedCompletion.generation === 3,
+        );
         yield* worker.drain();
 
         const after = yield* orchestrator.getThreadProjection(threadId);
@@ -4232,16 +4245,7 @@ it.effect(
           after.subagents.find((task) => task.id === task1Id)?.completionDelivery?.state,
           "claimed",
         );
-        assert.isTrue(
-          offeredContinuations.some(
-            (request) =>
-              request.threadId === threadId &&
-              request.delegatedCompletion?.parentRunId === first.runId &&
-              request.delegatedCompletion.generation === 3 &&
-              request.delegatedCompletion.messageId === replacement!.messageId,
-          ),
-          "expected gen-3 replacement wake to be offered after releasing emptied gen-2 delivery",
-        );
+        assert.equal(gen3Offer.delegatedCompletion?.messageId, replacement?.messageId);
       }).pipe(Effect.provide(layer));
     }),
 );
@@ -4460,12 +4464,11 @@ it.effect(
 // regression: #51994 startup recovery must reopen accepted unread delegated steers on terminal runs
 it.effect("reopens accepted unread delegated steers on terminal runs during startup recovery", () =>
   Effect.gen(function* () {
-    const { events, started, offeredContinuations, layer, startFirstTurn } =
+    const { events, started, offeredContinuations, applyProjectionEvent, layer, startFirstTurn } =
       yield* nextTurnSelectionHarness("startup-reopen-delegated-steers", false, true);
     yield* Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-      const sink = yield* EventSink.EventSinkV2;
       const threadId = yield* startFirstTurn;
       const first = started[0]!;
       // Complete first turn first so no run.updated reaction fires after we seed crash state.
@@ -4509,119 +4512,120 @@ it.effect("reopens accepted unread delegated steers on terminal runs during star
       const wake2Id = MessageId.make("message:crash-wake-pending");
       const task1Id = NodeId.make("task:crash-wake-cancelled");
       const task2Id = NodeId.make("task:crash-wake-pending");
-      yield* sink.write({
-        events: [
-          {
-            id: EventId.make("event:crash-cohort"),
-            type: "run.updated",
-            threadId,
-            runId: first.runId,
-            occurredAt: now,
-            payload: {
-              ...parentRun,
-              delegatedCompletion: {
-                disposition: "open",
-                nextGeneration: 3,
-                delivery: null,
-              },
+      // Seed directly into ProjectionStore without publishing to EventSink so the live
+      // run.updated subscriber cannot satisfy the startup recovery assertions.
+      const seedEvents: ReadonlyArray<OrchestrationV2DomainEvent> = [
+        {
+          id: EventId.make("event:crash-cohort"),
+          type: "run.updated",
+          threadId,
+          runId: first.runId,
+          occurredAt: now,
+          payload: {
+            ...parentRun,
+            delegatedCompletion: {
+              disposition: "open",
+              nextGeneration: 3,
+              delivery: null,
             },
           },
-          ...[
-            { id: task1Id, messageId: wake1Id, generation: 1, itemStatus: "cancelled" as const },
-            { id: task2Id, messageId: wake2Id, generation: 2, itemStatus: "pending" as const },
-          ].flatMap(({ id, messageId, generation, itemStatus }) => [
-            {
-              id: EventId.make(`event:crash-task-${generation}`),
-              type: "subagent.updated" as const,
+        },
+        ...[
+          { id: task1Id, messageId: wake1Id, generation: 1, itemStatus: "cancelled" as const },
+          { id: task2Id, messageId: wake2Id, generation: 2, itemStatus: "pending" as const },
+        ].flatMap(({ id, messageId, generation, itemStatus }) => [
+          {
+            id: EventId.make(`event:crash-task-${generation}`),
+            type: "subagent.updated" as const,
+            threadId,
+            runId: first.runId,
+            nodeId: id,
+            occurredAt: now,
+            payload: {
+              id,
               threadId,
               runId: first.runId,
-              nodeId: id,
-              occurredAt: now,
-              payload: {
-                id,
-                threadId,
-                runId: first.runId,
-                parentNodeId: first.rootNodeId,
-                origin: "app_owned" as const,
-                createdBy: "agent" as const,
-                driver,
-                providerInstanceId: instanceId,
-                providerThreadId: null,
-                childThreadId: null,
-                nativeTaskRef: null,
-                prompt: "Do background work",
-                title: "Background test",
-                model: null,
-                completionWake: "always" as const,
-                completionDelivery: { state: "delivered" as const, observedByRunId: null },
-                status: "completed" as const,
-                result: "done",
-                startedAt: now,
-                completedAt: now,
-                updatedAt: now,
-              },
+              parentNodeId: first.rootNodeId,
+              origin: "app_owned" as const,
+              createdBy: "agent" as const,
+              driver,
+              providerInstanceId: instanceId,
+              providerThreadId: null,
+              childThreadId: null,
+              nativeTaskRef: null,
+              prompt: "Do background work",
+              title: "Background test",
+              model: null,
+              completionWake: "always" as const,
+              completionDelivery: { state: "delivered" as const, observedByRunId: null },
+              status: "completed" as const,
+              result: "done",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
             },
-            {
-              id: EventId.make(`event:crash-msg-${generation}`),
-              type: "message.updated" as const,
-              threadId,
-              runId: first.runId,
-              nodeId: first.rootNodeId,
-              occurredAt: now,
-              payload: {
-                id: messageId,
-                threadId,
-                runId: first.runId,
-                nodeId: first.rootNodeId,
-                role: "user" as const,
-                text: "Delegated task completed",
-                attachments: [],
-                streaming: false,
-                createdBy: "agent" as const,
-                creationSource: "server" as const,
-                delegatedCompletion: {
-                  parentRunId: first.runId,
-                  generation,
-                  taskIds: [id],
-                },
-                createdAt: now,
-                updatedAt: now,
-              },
-            },
-            {
-              id: EventId.make(`event:crash-item-${generation}`),
-              type: "turn-item.updated" as const,
+          },
+          {
+            id: EventId.make(`event:crash-msg-${generation}`),
+            type: "message.updated" as const,
+            threadId,
+            runId: first.runId,
+            nodeId: first.rootNodeId,
+            occurredAt: now,
+            payload: {
+              id: messageId,
               threadId,
               runId: first.runId,
               nodeId: first.rootNodeId,
-              occurredAt: now,
-              payload: {
-                id: IdAllocator.derive.userTurnItem({ messageId }),
-                threadId,
-                runId: first.runId,
-                nodeId: first.rootNodeId,
-                providerThreadId: first.providerThread.id,
-                providerTurnId: turn.id,
-                nativeItemRef: null,
-                parentItemId: null,
-                ordinal: 50 + generation,
-                type: "notification" as const,
-                title: "Delegated task completed",
-                status: itemStatus,
-                summary: "Delegated task completed",
-                source: { kind: "delegated_task" as const, taskIds: [id] },
-                outcome: "completed" as const,
-                createdBy: "agent" as const,
-                creationSource: "server" as const,
-                startedAt: now,
-                completedAt: itemStatus === "cancelled" ? now : null,
-                createdAt: now,
-                updatedAt: now,
+              role: "user" as const,
+              text: "Delegated task completed",
+              attachments: [],
+              streaming: false,
+              createdBy: "agent" as const,
+              creationSource: "server" as const,
+              delegatedCompletion: {
+                parentRunId: first.runId,
+                generation,
+                taskIds: [id],
               },
+              createdAt: now,
+              updatedAt: now,
             },
-          ]),
-        ],
-      });
+          },
+          {
+            id: EventId.make(`event:crash-item-${generation}`),
+            type: "turn-item.updated" as const,
+            threadId,
+            runId: first.runId,
+            nodeId: first.rootNodeId,
+            occurredAt: now,
+            payload: {
+              id: IdAllocator.derive.userTurnItem({ messageId }),
+              threadId,
+              runId: first.runId,
+              nodeId: first.rootNodeId,
+              providerThreadId: first.providerThread.id,
+              providerTurnId: turn.id,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 50 + generation,
+              type: "notification" as const,
+              title: "Delegated task completed",
+              status: itemStatus,
+              summary: "Delegated task completed",
+              source: { kind: "delegated_task" as const, taskIds: [id] },
+              outcome: "completed" as const,
+              createdBy: "agent" as const,
+              creationSource: "server" as const,
+              startedAt: now,
+              completedAt: itemStatus === "cancelled" ? now : null,
+              createdAt: now,
+              updatedAt: now,
+            },
+          },
+        ]),
+      ];
+      yield* Effect.forEach(seedEvents, applyProjectionEvent, { discard: true });
       offeredContinuations.length = 0;
 
       yield* orchestrator.recoverDelegatedTasks;
@@ -5167,12 +5171,11 @@ it.effect(
   "retires a Stop-dropped cancelled cohort.delivery during startup recovery without offering a wake",
   () =>
     Effect.gen(function* () {
-      const { events, started, offeredContinuations, layer, startFirstTurn } =
+      const { events, started, offeredContinuations, applyProjectionEvent, layer, startFirstTurn } =
         yield* nextTurnSelectionHarness("startup-retires-stopped-delivery", false, true);
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-        const sink = yield* EventSink.EventSinkV2;
         const threadId = yield* startFirstTurn;
         const first = started[0]!;
         const turn = (yield* orchestrator.getThreadProjection(threadId)).providerTurns[0]!;
@@ -5211,136 +5214,136 @@ it.effect(
         )!;
         const wakeId = MessageId.make("message:crash-stopped-delivery");
         const taskId = NodeId.make("task:crash-stopped-delivery");
-        yield* sink.write({
-          events: [
-            {
-              id: EventId.make("event:crash-stopped:cohort"),
-              type: "run.updated",
-              threadId,
-              runId: first.runId,
-              occurredAt: now,
-              payload: {
-                ...parentRun,
-                delegatedCompletion: {
-                  disposition: "open",
-                  nextGeneration: 2,
-                  delivery: { generation: 1, messageId: wakeId, taskIds: [taskId] },
-                },
+        // Seed directly into ProjectionStore so the live run.updated subscriber cannot retire it.
+        const seedEvents: ReadonlyArray<OrchestrationV2DomainEvent> = [
+          {
+            id: EventId.make("event:crash-stopped:cohort"),
+            type: "run.updated",
+            threadId,
+            runId: first.runId,
+            occurredAt: now,
+            payload: {
+              ...parentRun,
+              delegatedCompletion: {
+                disposition: "open",
+                nextGeneration: 2,
+                delivery: { generation: 1, messageId: wakeId, taskIds: [taskId] },
               },
             },
-            {
-              id: EventId.make("event:crash-stopped:task"),
-              type: "subagent.updated",
+          },
+          {
+            id: EventId.make("event:crash-stopped:task"),
+            type: "subagent.updated",
+            threadId,
+            runId: first.runId,
+            nodeId: taskId,
+            occurredAt: now,
+            payload: {
+              id: taskId,
               threadId,
               runId: first.runId,
-              nodeId: taskId,
-              occurredAt: now,
-              payload: {
-                id: taskId,
-                threadId,
-                runId: first.runId,
-                parentNodeId: first.rootNodeId,
-                origin: "app_owned",
-                createdBy: "agent",
-                driver,
-                providerInstanceId: instanceId,
-                providerThreadId: null,
-                childThreadId: null,
-                nativeTaskRef: null,
-                prompt: "Do background work",
-                title: "Background test",
-                model: null,
-                completionWake: "always",
-                completionDelivery: { state: "claimed", observedByRunId: null },
-                status: "completed",
-                result: "done",
-                startedAt: now,
-                completedAt: now,
-                updatedAt: now,
-              },
+              parentNodeId: first.rootNodeId,
+              origin: "app_owned",
+              createdBy: "agent",
+              driver,
+              providerInstanceId: instanceId,
+              providerThreadId: null,
+              childThreadId: null,
+              nativeTaskRef: null,
+              prompt: "Do background work",
+              title: "Background test",
+              model: null,
+              completionWake: "always",
+              completionDelivery: { state: "claimed", observedByRunId: null },
+              status: "completed",
+              result: "done",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
             },
-            {
-              id: EventId.make("event:crash-stopped:msg"),
-              type: "message.updated",
-              threadId,
-              runId: first.runId,
-              nodeId: first.rootNodeId,
-              occurredAt: now,
-              payload: {
-                id: wakeId,
-                threadId,
-                runId: first.runId,
-                nodeId: first.rootNodeId,
-                role: "user",
-                text: "Delegated task completed",
-                attachments: [],
-                streaming: false,
-                createdBy: "agent",
-                creationSource: "server",
-                delegatedCompletion: { parentRunId: first.runId, generation: 1, taskIds: [taskId] },
-                createdAt: now,
-                updatedAt: now,
-              },
-            },
-            {
-              id: EventId.make("event:crash-stopped:item"),
-              type: "turn-item.updated",
+          },
+          {
+            id: EventId.make("event:crash-stopped:msg"),
+            type: "message.updated",
+            threadId,
+            runId: first.runId,
+            nodeId: first.rootNodeId,
+            occurredAt: now,
+            payload: {
+              id: wakeId,
               threadId,
               runId: first.runId,
               nodeId: first.rootNodeId,
-              occurredAt: now,
-              payload: {
-                id: IdAllocator.derive.userTurnItem({ messageId: wakeId }),
-                threadId,
-                runId: first.runId,
-                nodeId: first.rootNodeId,
-                providerThreadId: first.providerThread.id,
-                providerTurnId: turn.id,
-                nativeItemRef: null,
-                parentItemId: null,
-                ordinal: 51,
-                type: "notification",
-                title: "Delegated task completed",
-                status: "cancelled",
-                summary: "Delegated task completed",
-                source: { kind: "delegated_task", taskIds: [taskId] },
-                outcome: "completed",
-                startedAt: now,
-                completedAt: now,
-                updatedAt: now,
-              },
+              role: "user",
+              text: "Delegated task completed",
+              attachments: [],
+              streaming: false,
+              createdBy: "agent",
+              creationSource: "server",
+              delegatedCompletion: { parentRunId: first.runId, generation: 1, taskIds: [taskId] },
+              createdAt: now,
+              updatedAt: now,
             },
-            {
-              id: EventId.make("event:crash-stopped:stop"),
-              type: "turn-item.updated",
+          },
+          {
+            id: EventId.make("event:crash-stopped:item"),
+            type: "turn-item.updated",
+            threadId,
+            runId: first.runId,
+            nodeId: first.rootNodeId,
+            occurredAt: now,
+            payload: {
+              id: IdAllocator.derive.userTurnItem({ messageId: wakeId }),
               threadId,
               runId: first.runId,
               nodeId: first.rootNodeId,
-              occurredAt: now,
-              payload: {
-                id: IdAllocator.derive.runSignalTurnItem({
-                  runId: first.runId,
-                  signal: "interrupt-request",
-                }),
-                threadId,
-                runId: first.runId,
-                nodeId: first.rootNodeId,
-                providerThreadId: first.providerThread.id,
-                providerTurnId: turn.id,
-                nativeItemRef: null,
-                parentItemId: null,
-                ordinal: 52,
-                type: "run_interrupt_request",
-                title: "Stopped",
-                status: "completed",
-                message: "User stopped",
-                startedAt: now,
-                completedAt: now,
-                updatedAt: now,
-              },
+              providerThreadId: first.providerThread.id,
+              providerTurnId: turn.id,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 51,
+              type: "notification",
+              title: "Delegated task completed",
+              status: "cancelled",
+              summary: "Delegated task completed",
+              source: { kind: "delegated_task", taskIds: [taskId] },
+              outcome: "completed",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
             },
-          ],
-        });
+          },
+          {
+            id: EventId.make("event:crash-stopped:stop"),
+            type: "turn-item.updated",
+            threadId,
+            runId: first.runId,
+            nodeId: first.rootNodeId,
+            occurredAt: now,
+            payload: {
+              id: IdAllocator.derive.runSignalTurnItem({
+                runId: first.runId,
+                signal: "interrupt-request",
+              }),
+              threadId,
+              runId: first.runId,
+              nodeId: first.rootNodeId,
+              providerThreadId: first.providerThread.id,
+              providerTurnId: turn.id,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 52,
+              type: "run_interrupt_request",
+              title: "Stopped",
+              status: "completed",
+              message: "User stopped",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+            },
+          },
+        ];
+        yield* Effect.forEach(seedEvents, applyProjectionEvent, { discard: true });
         offeredContinuations.length = 0;
 
         yield* orchestrator.recoverDelegatedTasks;
