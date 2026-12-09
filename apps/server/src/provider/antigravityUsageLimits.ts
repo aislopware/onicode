@@ -163,7 +163,9 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     if (!hasProfileToken) {
       yield* fs.remove(usageTokenPath, { force: true });
     }
-    const keyringAllowed = platform !== "linux" || status === "authenticated";
+    // Personal sign-ins only: for Gemini Enterprise, agy reports buckets that ignore the shared quota pool.
+    const keyringAllowed =
+      input.authMethod === "oauth-personal" && (platform !== "linux" || status === "authenticated");
     if (!hasProfileToken && !keyringAllowed) {
       return makeUnavailableUsageLimits({
         checkedAt,

@@ -59,6 +59,8 @@ import { toastManager } from "../ui/toast";
 import {
   formatCpuPercent,
   formatCpuTime,
+  formatDurationMicros,
+  formatDurationSeconds,
   formatHistoryWindowLabel,
   formatSamplingStatus,
   processIdentityKey,
@@ -79,12 +81,6 @@ const HISTORY_WINDOWS = [
 
 function formatRate(value: number, locale: string | undefined, messages: MessageResolver): string {
   return `${formatBytes(value, locale, messages)}/s`;
-}
-
-function formatDurationMicros(value: number): string {
-  if (value < 1_000) return `${Math.round(value)} µs`;
-  if (value < 1_000_000) return `${(value / 1_000).toFixed(2).replace(/\.0+$/, "")} ms`;
-  return `${(value / 1_000_000).toFixed(2).replace(/\.0+$/, "")} s`;
 }
 
 function formatProcessName(process: Pick<ResourceTelemetryProcess, "command" | "name">): string {
@@ -897,7 +893,7 @@ function AttributionTable({ entries }: { entries: ReadonlyArray<ResourceAttribut
               </td>
               <td className="px-3 py-2 text-right font-mono tabular-nums">{entry.count}</td>
               <td className="px-3 py-2 text-right font-mono tabular-nums text-muted-foreground sm:pr-5">
-                {(entry.durationMs / 1_000).toFixed(2).replace(/\.0+$/, "")}s
+                {formatDurationSeconds(entry.durationMs / 1_000, locale)}s
               </td>
             </tr>
           ))}
@@ -1344,7 +1340,7 @@ function ResourceTelemetryDiagnosticsBody({
                 <HealthSource label={gt`Electron main process`} health={snapshot.health.desktop} />
                 <DetailRow
                   label={gt`Collection time`}
-                  value={formatDurationMicros(snapshot.health.collectionDurationMicros)}
+                  value={formatDurationMicros(snapshot.health.collectionDurationMicros, locale)}
                 />
                 <DetailRow
                   label={gt`Process scan`}

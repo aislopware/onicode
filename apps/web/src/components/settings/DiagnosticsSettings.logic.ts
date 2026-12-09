@@ -1,9 +1,18 @@
+import { formatDecimal } from "@onicode/client-runtime/byteSize";
+
+import { getFormattingLocale } from "../../i18n/runtime";
+
 const processNameGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
-export function formatDiagnosticsDuration(value: number): string {
+export function formatDiagnosticsDuration(
+  value: number,
+  locale: string | undefined = getFormattingLocale(),
+): string {
   const milliseconds = Math.round(value);
   if (milliseconds < 1_000) return `${milliseconds} ms`;
-  return `${(value / 1_000).toFixed(value >= 10_000 ? 1 : 2).replace(/\.0+$/, "")} s`;
+  const digits = value >= 10_000 ? 1 : 2;
+  const seconds = Number((value / 1_000).toFixed(digits));
+  return `${formatDecimal(seconds, locale, Number.isInteger(seconds) ? 0 : digits)} s`;
 }
 
 export function formatProcessName(command: string): string {

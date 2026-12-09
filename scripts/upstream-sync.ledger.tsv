@@ -7992,3 +7992,23 @@ d02ff41f4c	take	Clean port of foldSearchText in WorktreeRepositoriesControl.tsx
 c0e5046f2c	take	Omitted 3 removed mobile-nitro files; preserved trackPastedRestores in queuedMessageEdit.ts and closeDraftThreadTerminals in discardComposerDraft.test.ts
 ee2db2cc0f	take	Ported watchDirectoryEntry Linux chmod fix + watchDirectoryReplacements.test.ts regression test
 48308f146c	take	Clean port preserving Onicode's saved project favicon override test
+aaca97824e	take	clean port
+1e8587c7d5	take	kept Onicode's @onicode/client-runtime/byteSize formatDecimal over absent formatBytes.ts formatFixed
+b59afcdcb0	take	clean port
+5f670db047	take	clean port (kept TestArchive/Map archive.set)
+0b07a9f5db	skip	removed hosted web app shell-less routes (/approve-agent, /connect-agent, /pair, /connect absent; desktop uses AgentSignInDialogHost modal)
+8882a1b938	take	adapted onto rtfCodePage and fontCodePages with ignoreBOM: true
+8e62b29fef	take	kept Onicode's #1012 OS-keyring usage probe and antigravityUsageEnvironment (strips SSH_CONNECTION, guards authStatus, stale-token fallback) and layered upstream's oauth-personal-only guard onto keyringAllowed
+c607f03cb3	take	clean port
+3eb1ff41d0	take	clean port
+618d34ea59	take	clean port
+5f1db87fb1	take	clean port
+55737b63fa	take	clean port
+f0a7b208fa	take	adapted: kept Onicode secret-card pendingRequestCount, conflict error mapping, and #1012 eval cases
+314bc8f244	take	clean port
+6a39da7c41	take	kept Onicode's @onicode/client-runtime/byteSize formatDecimal + explicit locale arg over absent formatFixed
+89394879a5	take	remapped cloud/serviceLauncherClient.{ts,test.ts} -> service/serviceLauncherClient.{ts,test.ts}
+0c40c0fcf7	take	clean port
+d4e44a8aca	take	clean port
+2efab11680	take	clean port
+7a25b52485	take	adapted: kept Onicode runtimeDir makeDirectory before writing installRecordPath

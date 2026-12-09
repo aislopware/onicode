@@ -1074,7 +1074,7 @@ function DiagnosticsSettingsBody() {
               resourceData
                 ? resourceData.sampleIntervalMs === 0
                   ? gt`On demand`
-                  : formatDiagnosticsDuration(resourceData.sampleIntervalMs)
+                  : formatDiagnosticsDuration(resourceData.sampleIntervalMs, locale)
                 : "..."
             }
           />
@@ -1160,7 +1160,7 @@ function DiagnosticsSettingsBody() {
             value={data ? countFormat.format(data.slowSpanCount) : "..."}
             tooltip={
               data
-                ? gt`Spans with a duration of ${{ duration: formatDiagnosticsDuration(data.slowSpanThresholdMs) }} or longer.`
+                ? gt`Spans with a duration of ${{ duration: formatDiagnosticsDuration(data.slowSpanThresholdMs, locale) }} or longer.`
                 : gt`Spans at or above the configured slow-span threshold.`
             }
             tone={data && data.slowSpanCount > 0 ? "warning" : "default"}
@@ -1216,7 +1216,7 @@ function DiagnosticsSettingsBody() {
                   <ExpandableText text={failure.cause} />
                 </td>
                 <td className="px-4 py-3 align-top font-mono tabular-nums">
-                  {formatDiagnosticsDuration(failure.durationMs)}
+                  {formatDiagnosticsDuration(failure.durationMs, locale)}
                 </td>
                 <td className="whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums text-muted-foreground last:sm:pr-5">
                   <RelativeTimeNoWrap value={failure.endedAt} />
@@ -1274,7 +1274,7 @@ function DiagnosticsSettingsBody() {
                   {span.name}
                 </td>
                 <td className="px-4 py-3 align-top font-mono tabular-nums">
-                  {formatDiagnosticsDuration(span.durationMs)}
+                  {formatDiagnosticsDuration(span.durationMs, locale)}
                 </td>
                 <td className="w-px whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums text-muted-foreground">
                   <RelativeTimeNoWrap value={span.endedAt} />
@@ -1384,10 +1384,10 @@ function DiagnosticsSettingsBody() {
                   {countFormat.format(span.failureCount)}
                 </td>
                 <td className="whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums">
-                  {formatDiagnosticsDuration(span.averageDurationMs)}
+                  {formatDiagnosticsDuration(span.averageDurationMs, locale)}
                 </td>
                 <td className="whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums last:sm:pr-5">
-                  {formatDiagnosticsDuration(span.maxDurationMs)}
+                  {formatDiagnosticsDuration(span.maxDurationMs, locale)}
                 </td>
               </tr>
             ))}

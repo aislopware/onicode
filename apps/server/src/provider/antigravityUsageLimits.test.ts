@@ -65,6 +65,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   readonly script: string;
   readonly version?: string | null;
   readonly signedIn?: boolean;
+  readonly authMethod?: Parameters<typeof makeAntigravityUsageProbe>[0]["authMethod"];
   readonly environment?: NodeJS.ProcessEnv;
   readonly authStatus?: "authenticated" | "unauthenticated" | "unknown";
   readonly platform?: NodeJS.Platform;
@@ -85,7 +86,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   yield* fs.chmod(executablePath, 0o755);
   const makeProbe = makeAntigravityUsageProbe({
     profileDirectory,
-    authMethod: "oauth-personal",
+    authMethod: input.authMethod ?? "oauth-personal",
     environment: { PATH: "/usr/bin:/bin", ...input.environment },
     ...(input.authStatus ? { authStatus: Effect.succeed(input.authStatus) } : {}),
     executable: Effect.succeed({
@@ -317,6 +318,21 @@ describe("Antigravity usage limits", () => {
         const limits = yield* probeWith({
           signedIn: false,
           script: "echo 'Error: Please sign in to view account usage.' >&2; exit 1",
+        });
+        expect(limits.unavailable).toEqual({
+          reason: "unsupported",
+          message: "Sign in with Google to see Antigravity limits.",
+        });
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("does not probe the personal OS keyring for Gemini Enterprise sign-ins", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const limits = yield* probeWith({
+          signedIn: false,
+          authMethod: "oauth-business",
+          script: "exit 99",
         });
         expect(limits.unavailable).toEqual({
           reason: "unsupported",
