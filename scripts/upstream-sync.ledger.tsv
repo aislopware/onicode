@@ -7934,3 +7934,4 @@ f96b6608be	skip	kept Onicode's scheduled_session column (8142a65b309 / migration
 05a6de799b	skip	kept Onicode's fflate synchronous-throw streaming in zipDirectory.ts / officeArchive.ts / boundedZip.ts (#501/#685): zero JSZip, throws immediately on limit breach
 b63d7427b0	take	preserved makeRtfDecoder and softSpace/RTF_SOFT_SPACE structure while adding RTF_NON_WHITESPACE and note U+FEFF handling
 0a3a3976b8	take	clean port
+78e497fa72	take	kept Onicode's currentPdfPage fix (f4af7a38962); restored regression assertion in pdfLayout.test.ts
