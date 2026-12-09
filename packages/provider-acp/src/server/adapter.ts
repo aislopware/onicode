@@ -2257,14 +2257,28 @@ interface AcpPromptAppContext {
   readonly delivered: Effect.Effect<void> | undefined;
 }
 
+export type AcpNativeMessageDeliveryState = "delivered" | "deleted" | "queued" | "unknown";
+
 export interface AcpPromptSteerDeliveryWatcher {
   /**
    * Number of post-turn-start user prompts already delivered into the agent's conversation
    * history (monotonic, >= 0), or `undefined` when native delivery state is unavailable.
    */
   readonly readDeliveredCount: Effect.Effect<number | undefined>;
+  /**
+   * Resolves an ambiguous native inbox delete by native message identity without relying on
+   * inbox absence alone (for example, Antigravity's `read.json` receipt and `<id>.json` payload).
+   */
+  readonly inspectNativeMessageState?: (
+    nativeMessageId: string,
+  ) => Effect.Effect<AcpNativeMessageDeliveryState>;
   /** 0-based first trajectory step index for this turn, used to bound local HTTP trajectory reads. */
   readonly turnStartStepIndex?: number;
+}
+
+export interface AcpSteerNowUncertainDelete {
+  readonly index: number;
+  readonly nativeMessageId?: string;
 }
 
 export interface AcpSteerNowBackgroundSnapshot {
@@ -2281,8 +2295,8 @@ export type AcpSteerNowBeforeCancelResult =
         readonly totalFound: number;
         readonly deletedIndices: ReadonlyArray<number>;
       };
-      /** Group indices whose DeleteAgentMessage RPC timed out or failed ambiguously. */
-      readonly uncertainIndices?: ReadonlyArray<number>;
+      /** Frozen inbox groups whose DeleteAgentMessage RPC timed out or failed ambiguously. */
+      readonly uncertainDeletes?: ReadonlyArray<AcpSteerNowUncertainDelete>;
       /** True when only a subset was deleted so we re-queue deleted steers without cancelling newer work. */
       readonly skipCancel?: boolean;
       /** Re-checked right before `session/cancel`; returning false skips cancel and re-queues deleted steers. */
@@ -2290,7 +2304,7 @@ export type AcpSteerNowBeforeCancelResult =
     }
   | {
       readonly status: "already_delivered" | "deferred_background" | "unavailable";
-      readonly uncertainIndices?: ReadonlyArray<number>;
+      readonly uncertainDeletes?: ReadonlyArray<AcpSteerNowUncertainDelete>;
     };
 
 export type AcpSteerNowCancelOutcome =
@@ -2370,6 +2384,8 @@ interface PendingPromptSteer {
   deliveryConfirmedAt: number | null;
   /** True when a DeleteAgentMessage RPC timed out ambiguously; disables unverified completed fallback. */
   deleteAttemptedUncertain: boolean;
+  /** Native inbox message ID for an ambiguous delete, used to reconcile delivery vs deletion by identity. */
+  uncertainDeleteNativeMessageId: string | null;
   released: boolean;
 }
 
@@ -2509,6 +2525,8 @@ interface ActiveAcpTurn {
   /** Post-turn-start prompts dispatched in this turn, matched against native delivery ordinals. */
   sentSteerUserInputCount: number;
   steerDeliveryWatcher: AcpPromptSteerDeliveryWatcher | undefined;
+  /** True once `steerDeliveryWatcher.readDeliveredCount` returned a numeric count in this turn. */
+  steerDeliveryWatcherObservedCount: boolean;
   steerDeliveryPollFiber: Fiber.Fiber<void> | undefined;
   /** Highest `promptSequence` cancelled by Send now so late cancelled/error settles don't end the turn. */
   steerNowCancelledUpToSequence: number;
@@ -5140,6 +5158,42 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
           const deliveredCount = yield* context.steerDeliveryWatcher.readDeliveredCount;
           if (deliveredCount === undefined) return undefined;
+          context.steerDeliveryWatcherObservedCount = true;
+          const inspectNativeMessageState = context.steerDeliveryWatcher.inspectNativeMessageState;
+          if (inspectNativeMessageState !== undefined) {
+            const uncertainByNativeId = new Map<string, Array<PendingPromptSteer>>();
+            for (const steer of context.pendingPromptSteers) {
+              if (
+                steer.deleteAttemptedUncertain &&
+                steer.uncertainDeleteNativeMessageId !== null &&
+                steer.expectedUserInputOrdinal > 0
+              ) {
+                const group = uncertainByNativeId.get(steer.uncertainDeleteNativeMessageId);
+                if (group === undefined) {
+                  uncertainByNativeId.set(steer.uncertainDeleteNativeMessageId, [steer]);
+                } else {
+                  group.push(steer);
+                }
+              }
+            }
+            for (const [nativeMessageId, group] of uncertainByNativeId) {
+              const nativeState = yield* inspectNativeMessageState(nativeMessageId);
+              if (nativeState === "delivered") {
+                for (const steer of group) {
+                  steer.deleteAttemptedUncertain = false;
+                  steer.uncertainDeleteNativeMessageId = null;
+                }
+              } else if (nativeState === "deleted") {
+                const removedOrdinals = group.map((steer) => steer.expectedUserInputOrdinal);
+                const groupSet = new Set(group);
+                for (const steer of group) {
+                  steer.expectedUserInputOrdinal = 0;
+                  steer.uncertainDeleteNativeMessageId = null;
+                }
+                compactRemovedSteerOrdinals(context, removedOrdinals, groupSet);
+              }
+            }
+          }
           let firstUncertainOrdinal = Number.POSITIVE_INFINITY;
           for (const steer of context.pendingPromptSteers) {
             if (
@@ -5268,11 +5322,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const everDispatched = yield* Deferred.isDone(steer.dispatched);
             const inFlight =
               steer.attemptDispatched !== null && (yield* Deferred.isDone(steer.attemptDispatched));
+            const allowUnverifiedCompletedFallback =
+              verifiedDeliveredCount === undefined &&
+              !context.steerDeliveryWatcherObservedCount &&
+              !steer.deleteAttemptedUncertain;
             if (
               settledStatus === "completed" &&
               inFlight &&
-              ((verifiedDeliveredCount === undefined && !steer.deleteAttemptedUncertain) ||
-                steer.deliveryConfirmed)
+              (allowUnverifiedCompletedFallback || steer.deliveryConfirmed)
             ) {
               if (steer.pendingEmitted) {
                 yield* emitSteerStatus(context, steer.messageId, "completed");
@@ -13207,6 +13264,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             readonly promptParts: Effect.Success<ReturnType<typeof resolvePromptParts>> | null;
             readonly appContext?: AcpPromptAppContext | undefined;
             readonly compactSession: AcpAdapterV2Flavor["compactSession"];
+            readonly ownsSteers?: () => boolean;
             readonly onBlockedSteerExhausted?: () => Effect.Effect<void>;
           },
         ): Effect.Effect<void> => {
@@ -13268,8 +13326,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         return;
                       // Grok cancels locally, refusals discard the prompt, and errors need a retry.
                       // Native compaction sends no prompt, and the compacted session needs the notes.
+                      const steersRemovedForResend =
+                        settle.ownsSteers !== undefined && !settle.ownsSteers();
                       if (settle.compactSession !== undefined) {
                         yield* markSessionCompacted(context.nativeThreadId);
+                      } else if (steersRemovedForResend) {
+                        // Send now transferred these steers' app context to its replacement prompt.
                       } else if (
                         result.stopReason !== "cancelled" &&
                         result.stopReason !== "refusal" &&
@@ -13485,7 +13547,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       ) {
                         return;
                       }
-                      rollbackOfferedAppContext(context, settle.appContext);
+                      if (settle.ownsSteers === undefined || settle.ownsSteers()) {
+                        rollbackOfferedAppContext(context, settle.appContext);
+                      }
                       if (context.finalized || superseded()) return;
                       const error = Cause.findError(cause);
                       // Exhausted -32603 on a mid-turn steer reverts the steer without killing an
@@ -13839,6 +13903,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               preSteerBoundaryPassed: false,
               sentSteerUserInputCount: 0,
               steerDeliveryWatcher: undefined,
+              steerDeliveryWatcherObservedCount: false,
               steerDeliveryPollFiber: undefined,
               steerNowCancelledUpToSequence: 0,
               steerNowInFlight: false,
@@ -14299,6 +14364,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           deliveryConfirmed: false,
                           deliveryConfirmedAt: null,
                           deleteAttemptedUncertain: false,
+                          uncertainDeleteNativeMessageId: null,
                           released: false,
                         };
                         context.pendingPromptSteers.push(pendingSteer);
@@ -14454,6 +14520,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         promptParts: null,
                         appContext: steerAppContext,
                         compactSession: undefined,
+                        ownsSteers: runner.isStillOwned,
                         ...(trackSteer ? { onBlockedSteerExhausted: () => abandonSteer } : {}),
                       },
                     ).pipe(
@@ -15109,6 +15176,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                     steer.expectedUserInputOrdinal = nextOrdinal;
                                     steer.attemptDispatched = null;
                                     steer.deleteAttemptedUncertain = false;
+                                    steer.uncertainDeleteNativeMessageId = null;
                                     resendGenerations.set(steer, steer.resendGeneration);
                                   }
                                   current.turnOutcomeCheck ??= checkPromptOutcome;
@@ -15256,6 +15324,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                       promptParts: null,
                                       appContext: combinedAppContext,
                                       compactSession: undefined,
+                                      ownsSteers: runner.isStillOwned,
                                       ...(options.asMidTurnSteer
                                         ? { onBlockedSteerExhausted: () => abandonResentSteers }
                                         : {}),
@@ -15389,16 +15458,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                       })),
                                     );
                                     if (
-                                      beforeResult.uncertainIndices !== undefined &&
-                                      beforeResult.uncertainIndices.length > 0
+                                      beforeResult.uncertainDeletes !== undefined &&
+                                      beforeResult.uncertainDeletes.length > 0
                                     ) {
-                                      const uncertainIndices = beforeResult.uncertainIndices;
+                                      const uncertainDeletes = beforeResult.uncertainDeletes;
                                       yield* runRuntimeCallbackAtGeneration(
                                         generation,
                                         Effect.sync(() => {
-                                          for (const index of uncertainIndices) {
-                                            for (const steer of frozenGroups[index] ?? []) {
+                                          for (const entry of uncertainDeletes) {
+                                            for (const steer of frozenGroups[entry.index] ?? []) {
                                               steer.deleteAttemptedUncertain = true;
+                                              steer.uncertainDeleteNativeMessageId =
+                                                entry.nativeMessageId ?? null;
                                             }
                                           }
                                         }),

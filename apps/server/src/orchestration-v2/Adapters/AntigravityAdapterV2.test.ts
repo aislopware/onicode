@@ -6418,13 +6418,274 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     );
 
     it.effect(
-      "stops deleting after an ambiguous failure and does not confirm the uncertain steer from a later steer's delivery",
+      "stops deleting after an ambiguous failure and reconciles native message identity so only the deleted steer stays pending",
       () =>
         Effect.gen(function* () {
           const fileSystem = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
           const profile = yield* fileSystem.makeTempDirectoryScoped({
-            prefix: "oni-antigravity-uncertain-count-",
+            prefix: "oni-antigravity-uncertain-identity-",
+          });
+          const messagesDir = path.join(
+            profile,
+            "antigravity-acp",
+            "brain",
+            "mock-session-1",
+            ".system_generated",
+            "messages",
+          );
+          const logsDir = path.join(
+            profile,
+            "antigravity-acp",
+            "brain",
+            "mock-session-1",
+            ".system_generated",
+            "logs",
+          );
+          const transcriptPath = path.join(logsDir, "transcript.jsonl");
+          yield* fileSystem.makeDirectory(path.join(messagesDir, "undelivered"), {
+            recursive: true,
+          });
+          yield* fileSystem.makeDirectory(logsDir, { recursive: true });
+          const writeInbox = (id: string, ts: string) =>
+            fileSystem
+              .writeFileString(
+                path.join(messagesDir, `${id}.json`),
+                JSON.stringify({ id, sender: "user", timestamp: ts }),
+              )
+              .pipe(
+                Effect.andThen(
+                  fileSystem.writeFileString(path.join(messagesDir, "undelivered", id), ""),
+                ),
+              );
+          yield* writeInbox("msg-a", "2026-12-09T00:00:01Z");
+          yield* writeInbox("msg-b", "2026-12-09T00:00:02Z");
+          yield* writeInbox("msg-c", "2026-12-09T00:00:03Z");
+
+          const deleteCalls: Array<string> = [];
+          const { port } = yield* startMockLocalRpcServer(async (method, body) => {
+            if (method === "GetCascadeTrajectorySteps") {
+              return {
+                body: {
+                  steps: [
+                    { type: "CORTEX_STEP_TYPE_USER_INPUT", status: "CORTEX_STEP_STATUS_DONE" },
+                    {
+                      type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+                      status: "CORTEX_STEP_STATUS_GENERATING",
+                    },
+                  ],
+                },
+              };
+            }
+            if (method === "DeleteAgentMessage") {
+              const id = String(body.messageId);
+              deleteCalls.push(id);
+              if (id === "msg-a") {
+                await NodeFSP.rm(path.join(messagesDir, "undelivered", id), { force: true });
+                await NodeFSP.rm(path.join(messagesDir, `${id}.json`), { force: true });
+                return { body: {} };
+              }
+              // Ambiguous 500 after agy actually deleted msg-b; msg-c must not be attempted.
+              await NodeFSP.rm(path.join(messagesDir, "undelivered", id), { force: true });
+              await NodeFSP.rm(path.join(messagesDir, `${id}.json`), { force: true });
+              return { status: 500, body: { code: "internal", message: "timeout" } };
+            }
+            return { status: 404, body: {} };
+          });
+
+          const resentA = yield* Deferred.make<void>();
+          const opened = yield* openSessionWithRunningCommand(
+            {},
+            undefined,
+            { agentVersion: "1.5.27", holdsFirstPrompt: true },
+            {
+              profileDirectory: profile,
+              localHttpPort: port,
+              initialToolCalls: [],
+              skipInitialReply: true,
+              skipInitialUsage: true,
+              onSteerPrompt: ({ attempt, send }) =>
+                Effect.gen(function* () {
+                  if (attempt <= 3) return undefined;
+                  // Resent A arrives after msg-c; agy reads msg-c (USER_INPUT #1) then resent A (USER_INPUT #2).
+                  yield* Deferred.succeed(resentA, undefined);
+                  yield* fileSystem
+                    .remove(path.join(messagesDir, "undelivered", "msg-c"), { force: true })
+                    .pipe(Effect.ignore);
+                  yield* fileSystem
+                    .writeFileString(
+                      path.join(messagesDir, "read.json"),
+                      JSON.stringify({ "msg-c": true }),
+                    )
+                    .pipe(Effect.orDie);
+                  yield* fileSystem
+                    .writeFileString(
+                      transcriptPath,
+                      `${JSON.stringify({ step_index: 2, type: "USER_INPUT" })}\n${JSON.stringify({ step_index: 3, type: "USER_INPUT" })}\n`,
+                      { flag: "a" },
+                    )
+                    .pipe(Effect.orDie);
+                  yield* send({
+                    sessionUpdate: "agent_message_chunk",
+                    content: { type: "text", text: "Handled C and resent A." },
+                  });
+                  yield* send({ sessionUpdate: "usage_update", used: 9300, size: 1048576 });
+                  return { stopReason: "end_turn" as const };
+                }),
+            },
+          );
+          const { session, providerThread, send, startTurn, until } = opened;
+          const steerA = MessageId.make("message-antigravity-uncertain-a");
+          const steerB = MessageId.make("message-antigravity-uncertain-b");
+          const steerC = MessageId.make("message-antigravity-uncertain-c");
+
+          yield* startTurn(1, false);
+          yield* fileSystem.writeFileString(
+            transcriptPath,
+            `${JSON.stringify({ step_index: 0, type: "USER_INPUT" })}\n`,
+          );
+          yield* send({
+            sessionUpdate: "agent_thought_chunk",
+            content: { type: "text", text: "Working..." },
+          });
+          const started = yield* until(
+            (event) => event.type === "turn_item.updated" && event.turnItem.type === "reasoning",
+          );
+          const providerTurnId = started.flatMap((event) =>
+            event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+          )[0]!;
+
+          for (const [id, text] of [
+            [steerA, "Steer A"],
+            [steerB, "Steer B"],
+            [steerC, "Steer C"],
+          ] as const) {
+            yield* session.steerTurn({
+              threadId: opened.threadId,
+              runId: RunId.make("run-antigravity-wake-1"),
+              providerThread,
+              providerTurnId,
+              message: makeSteerMessage(id, text),
+            });
+            yield* until(
+              (event) =>
+                event.type === "steer.updated" &&
+                event.messageId === id &&
+                event.status === "pending",
+            );
+          }
+
+          // msg-a deletes, msg-b fails ambiguously -> batch stops immediately without trying msg-c.
+          yield* session.sendSteerNow!({ providerThread, providerTurnId, messageId: steerA });
+          assert.deepEqual(deleteCalls, ["msg-a", "msg-b"]);
+          yield* Deferred.await(resentA);
+          yield* opened.releaseSteer;
+          const rest = yield* until((event) => event.type === "turn.terminal");
+
+          // Native identity proves msg-b was deleted -> C and resent A confirm completed, ONLY B stays pending.
+          const completedIds = steerEvents(rest)
+            .filter(([, status]) => status === "completed")
+            .map(([id]) => id);
+          assert.include(completedIds, steerC);
+          assert.include(completedIds, steerA);
+          assert.notInclude(completedIds, steerB);
+          const terminal = rest.at(-1);
+          assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
+        }).pipe(Effect.provide(layerSession)),
+    );
+
+    it.effect(
+      "keeps an unread steer pending if the delivery watcher loses access at settlement after observing a count",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const profile = yield* fileSystem.makeTempDirectoryScoped({
+            prefix: "oni-antigravity-watcher-lost-",
+          });
+          const logsDir = path.join(
+            profile,
+            "antigravity-acp",
+            "brain",
+            "mock-session-1",
+            ".system_generated",
+            "logs",
+          );
+          const transcriptPath = path.join(logsDir, "transcript.jsonl");
+          yield* fileSystem.makeDirectory(logsDir, { recursive: true });
+
+          const opened = yield* openSessionWithRunningCommand(
+            {},
+            undefined,
+            { agentVersion: "1.5.27", holdsFirstPrompt: true },
+            {
+              profileDirectory: profile,
+              initialToolCalls: [],
+              skipInitialReply: true,
+              skipInitialUsage: true,
+            },
+          );
+          const { session, providerThread, send, startTurn, until } = opened;
+          const steerId = MessageId.make("message-antigravity-watcher-lost");
+
+          yield* startTurn(1, false);
+          yield* fileSystem.writeFileString(
+            transcriptPath,
+            `${JSON.stringify({ step_index: 0, type: "USER_INPUT" })}\n`,
+          );
+          yield* send({
+            sessionUpdate: "agent_thought_chunk",
+            content: { type: "text", text: "Working..." },
+          });
+          const started = yield* until(
+            (event) => event.type === "turn_item.updated" && event.turnItem.type === "reasoning",
+          );
+          const providerTurnId = started.flatMap((event) =>
+            event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+          )[0]!;
+
+          yield* session.steerTurn({
+            threadId: opened.threadId,
+            runId: RunId.make("run-antigravity-wake-1"),
+            providerThread,
+            providerTurnId,
+            message: makeSteerMessage(steerId, "Unread steer"),
+          });
+          yield* until(
+            (event) =>
+              event.type === "steer.updated" &&
+              event.messageId === steerId &&
+              event.status === "pending",
+          );
+
+          // Watcher observes deliveredCount = 0 during the turn.
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Initial reply." },
+          });
+          yield* send({ sessionUpdate: "usage_update", used: 9000, size: 1048576 });
+
+          // Now transcript becomes unavailable before settlement (no SQLite fallback exists).
+          yield* fileSystem.remove(transcriptPath, { force: true });
+          yield* opened.releaseSteer;
+          const rest = yield* until((event) => event.type === "turn.terminal");
+
+          assert.isFalse(
+            steerEvents(rest).some(([id, status]) => id === steerId && status === "completed"),
+          );
+          const terminal = rest.at(-1);
+          assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
+        }).pipe(Effect.provide(layerSession)),
+    );
+
+    it.effect(
+      "does not commit removed steer appContext on the original prompt's late end_turn if the replacement fails",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const profile = yield* fileSystem.makeTempDirectoryScoped({
+            prefix: "oni-antigravity-removed-appctx-",
           });
           const messagesDir = path.join(
             profile,
@@ -6448,18 +6709,12 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           });
           yield* fileSystem.makeDirectory(logsDir, { recursive: true });
           yield* fileSystem.writeFileString(
-            path.join(messagesDir, "msg-a.json"),
-            JSON.stringify({ sender: "user", timestamp: "2026-12-09T00:00:01Z" }),
+            path.join(messagesDir, "user-msg.json"),
+            JSON.stringify({ id: "user-msg", sender: "user", timestamp: "2026-12-09T00:00:02Z" }),
           );
-          yield* fileSystem.writeFileString(path.join(messagesDir, "undelivered", "msg-a"), "");
-          yield* fileSystem.writeFileString(
-            path.join(messagesDir, "msg-b.json"),
-            JSON.stringify({ sender: "user", timestamp: "2026-12-09T00:00:02Z" }),
-          );
-          yield* fileSystem.writeFileString(path.join(messagesDir, "undelivered", "msg-b"), "");
+          yield* fileSystem.writeFileString(path.join(messagesDir, "undelivered", "user-msg"), "");
 
-          const deleteCalls: Array<string> = [];
-          const { port } = yield* startMockLocalRpcServer((method, body) => {
+          const { port } = yield* startMockLocalRpcServer(async (method, body) => {
             if (method === "GetCascadeTrajectorySteps") {
               return {
                 body: {
@@ -6474,12 +6729,16 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
               };
             }
             if (method === "DeleteAgentMessage") {
-              deleteCalls.push(String(body.messageId));
-              return { status: 500, body: { code: "internal", message: "timeout" } };
+              const id = String(body.messageId);
+              await NodeFSP.rm(path.join(messagesDir, "undelivered", id), { force: true });
+              await NodeFSP.rm(path.join(messagesDir, `${id}.json`), { force: true });
+              return { body: {} };
             }
             return { status: 404, body: {} };
           });
 
+          const cancelSignal = yield* Deferred.make<void>();
+          const deliveredKeys: Array<string> = [];
           const opened = yield* openSessionWithRunningCommand(
             {},
             undefined,
@@ -6490,11 +6749,25 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
               initialToolCalls: [],
               skipInitialReply: true,
               skipInitialUsage: true,
+              onCancel: () => Deferred.succeed(cancelSignal, undefined).pipe(Effect.asVoid),
+              onSteerPrompt: ({ attempt }) =>
+                Effect.gen(function* () {
+                  if (attempt === 1) {
+                    // Original prompt answers with end_turn after Send now removed its steer.
+                    yield* Deferred.await(cancelSignal);
+                    return { stopReason: "end_turn" as const };
+                  }
+                  // Replacement prompt fails before delivering the carried appContext.
+                  return yield* new EffectAcpErrors.AcpTransportError({
+                    method: "session/prompt",
+                    detail: "replacement failed",
+                    cause: null,
+                  });
+                }),
             },
           );
           const { session, providerThread, send, startTurn, until } = opened;
-          const steerA = MessageId.make("message-antigravity-uncertain-a");
-          const steerB = MessageId.make("message-antigravity-uncertain-b");
+          const steerId = MessageId.make("message-antigravity-removed-appctx");
 
           yield* startTurn(1, false);
           yield* fileSystem.writeFileString(
@@ -6503,7 +6776,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           );
           yield* send({
             sessionUpdate: "agent_thought_chunk",
-            content: { type: "text", text: "Working..." },
+            content: { type: "text", text: "Thinking..." },
           });
           const started = yield* until(
             (event) => event.type === "turn_item.updated" && event.turnItem.type === "reasoning",
@@ -6517,53 +6790,25 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             runId: RunId.make("run-antigravity-wake-1"),
             providerThread,
             providerTurnId,
-            message: makeSteerMessage(steerA, "Steer A"),
+            message: makeSteerMessage(steerId, "Carry context"),
+            appContext: [{ key: "ctx-removed", text: "Removed steer context" }],
+            appContextDelivered: Effect.sync(() => {
+              deliveredKeys.push("ctx-removed");
+            }),
           });
           yield* until(
             (event) =>
               event.type === "steer.updated" &&
-              event.messageId === steerA &&
-              event.status === "pending",
-          );
-          yield* session.steerTurn({
-            threadId: opened.threadId,
-            runId: RunId.make("run-antigravity-wake-1"),
-            providerThread,
-            providerTurnId,
-            message: makeSteerMessage(steerB, "Steer B"),
-          });
-          yield* until(
-            (event) =>
-              event.type === "steer.updated" &&
-              event.messageId === steerB &&
+              event.messageId === steerId &&
               event.status === "pending",
           );
 
-          // Delete for A fails ambiguously; batch must stop immediately without deleting B.
-          yield* session.sendSteerNow!({ providerThread, providerTurnId, messageId: steerA });
-          assert.deepEqual(deleteCalls, ["msg-a"]);
-
-          // Suppose agy actually deleted A and delivered only B (1 USER_INPUT total).
-          yield* fileSystem.writeFileString(
-            transcriptPath,
-            `${JSON.stringify({ step_index: 2, type: "USER_INPUT" })}\n`,
-            { flag: "a" },
-          );
-          yield* send({
-            sessionUpdate: "agent_message_chunk",
-            content: { type: "text", text: "Handled B only." },
-          });
-          yield* send({ sessionUpdate: "usage_update", used: 9300, size: 1048576 });
-          yield* opened.releaseSteer;
+          yield* session.sendSteerNow!({ providerThread, providerTurnId, messageId: steerId });
           const rest = yield* until((event) => event.type === "turn.terminal");
 
-          // Neither A nor B may be falsely confirmed from count=1 when A's delete is uncertain.
-          assert.deepEqual(
-            steerEvents(rest).filter(([, status]) => status === "completed"),
-            [],
-          );
+          assert.deepEqual(deliveredKeys, []);
           const terminal = rest.at(-1);
-          assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
+          assert.equal(terminal?.type === "turn.terminal" && terminal.status, "failed");
         }).pipe(Effect.provide(layerSession)),
     );
 

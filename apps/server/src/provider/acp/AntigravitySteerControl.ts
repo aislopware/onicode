@@ -6,9 +6,11 @@ import * as NodeSqlite from "node:sqlite";
 
 import type { ThreadId } from "@onicode/contracts";
 import type {
+  AcpNativeMessageDeliveryState,
   AcpSteerNowBackgroundSnapshot,
   AcpSteerNowBeforeCancelResult,
   AcpSteerNowCancelOutcome,
+  AcpSteerNowUncertainDelete,
 } from "@onicode/provider-acp/server/adapter";
 import * as Effect from "effect/Effect";
 import { FetchHttpClient, HttpBody, HttpClient, HttpClientResponse } from "effect/http";
@@ -29,6 +31,7 @@ const MAX_TRANSCRIPT_REMAINDER_BYTES = 2 * 1024 * 1024;
 const MAX_TRANSCRIPT_SCAN_BYTES = 8 * 1024 * 1024;
 const MAX_MESSAGE_HEADER_BYTES = 256 * 1024;
 const MAX_MESSAGE_PREFIX_BYTES = 4 * 1024;
+const MAX_READ_RECEIPTS_BYTES = 2 * 1024 * 1024;
 const MAX_LOCAL_LOG_PREFIX_BYTES = 256 * 1024;
 const MAX_UNDELIVERED_FILES = 256;
 const LOCAL_RPC_TIMEOUT = "3 seconds";
@@ -79,6 +82,9 @@ const UndeliveredMessageRecord = Schema.Struct({
 });
 const decodeUndeliveredMessage = Schema.decodeUnknownOption(
   Schema.fromJsonString(UndeliveredMessageRecord),
+);
+const decodeReadReceipts = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Boolean)),
 );
 
 const RunCommandArguments = Schema.Struct({
@@ -237,6 +243,9 @@ async function readTranscriptTailMaxStepIndex(transcriptPath: string): Promise<
 
 export interface AntigravitySteerDeliveryWatcher {
   readonly readDeliveredCount: Effect.Effect<number | undefined>;
+  readonly inspectNativeMessageState?: (
+    nativeMessageId: string,
+  ) => Effect.Effect<AcpNativeMessageDeliveryState>;
   readonly turnStartStepIndex?: number;
 }
 
@@ -418,6 +427,67 @@ export const watchAntigravitySteerDelivery = Effect.fn("AntigravitySteerControl.
       return await readDeliveredFromDb();
     };
 
+    const messagesSegments = [
+      "antigravity-acp",
+      "brain",
+      input.sessionId,
+      ".system_generated",
+      "messages",
+    ] as const;
+
+    const inspectNativeMessageStateAsync = async (
+      nativeMessageId: string,
+    ): Promise<AcpNativeMessageDeliveryState> => {
+      if (!NATIVE_ID.test(nativeMessageId)) return "unknown";
+      const messagesDir = await inspectManagedEntry(profileRoot, messagesSegments, "directory");
+      if (messagesDir.status !== "ok") return "unknown";
+
+      const readEntry = await inspectManagedEntry(
+        profileRoot,
+        [...messagesSegments, "read.json"],
+        "file",
+      );
+      if (readEntry.status === "unavailable") return "unknown";
+      if (readEntry.status === "ok") {
+        let handle: NodeFSP.FileHandle | undefined;
+        try {
+          handle = await openReadOnlyNoFollow(readEntry.path);
+          const stat = await handle.stat();
+          if (!stat.isFile() || stat.size > MAX_READ_RECEIPTS_BYTES) return "unknown";
+          const buffer = Buffer.allocUnsafe(stat.size);
+          const { bytesRead } = await handle.read(buffer, 0, stat.size, 0);
+          const decoded = Option.getOrUndefined(
+            decodeReadReceipts(buffer.toString("utf8", 0, bytesRead)),
+          );
+          if (decoded === undefined) return "unknown";
+          if (decoded[nativeMessageId] === true) return "delivered";
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") return "unknown";
+        } finally {
+          await handle?.close().catch(() => undefined);
+        }
+      }
+
+      const [undeliveredEntry, payloadEntry] = await Promise.all([
+        inspectManagedEntry(
+          profileRoot,
+          [...messagesSegments, "undelivered", nativeMessageId],
+          "file",
+        ),
+        inspectManagedEntry(profileRoot, [...messagesSegments, `${nativeMessageId}.json`], "file"),
+      ]);
+      if (undeliveredEntry.status === "ok") return "queued";
+      if (undeliveredEntry.status === "unavailable" || payloadEntry.status === "unavailable") {
+        return "unknown";
+      }
+      // Delivered messages keep `<id>.json` and record `read.json[id] === true`; only
+      // `DeleteAgentMessage` removes both `undelivered/<id>` and `<id>.json` without a receipt.
+      if (undeliveredEntry.status === "missing" && payloadEntry.status === "missing") {
+        return "deleted";
+      }
+      return "unknown";
+    };
+
     return {
       turnStartStepIndex: Math.max(0, baselineStepIndex + 1),
       readDeliveredCount: readPermit.withPermit(
@@ -426,6 +496,13 @@ export const watchAntigravitySteerDelivery = Effect.fn("AntigravitySteerControl.
           catch: () => undefined,
         }).pipe(Effect.orElseSucceed(() => undefined)),
       ),
+      inspectNativeMessageState: (nativeMessageId) =>
+        readPermit.withPermit(
+          Effect.tryPromise({
+            try: () => inspectNativeMessageStateAsync(nativeMessageId),
+            catch: () => "unknown" as const,
+          }).pipe(Effect.orElseSucceed((): AcpNativeMessageDeliveryState => "unknown")),
+        ),
     };
   },
 );
@@ -771,7 +848,7 @@ export interface AntigravityDeleteUndeliveredResult {
   readonly status: "deleted" | "already_delivered" | "unavailable";
   readonly totalFound: number;
   readonly deletedIndices: ReadonlyArray<number>;
-  readonly uncertainIndices?: ReadonlyArray<number>;
+  readonly uncertainDeletes?: ReadonlyArray<AcpSteerNowUncertainDelete>;
 }
 
 /**
@@ -802,20 +879,20 @@ const deleteAntigravityUndeliveredUserSteers = Effect.fn(
     return { status: "unavailable", totalFound: messageIds.length, deletedIndices: [] };
   }
   const deletedIndices: Array<number> = [];
-  const uncertainIndices: Array<number> = [];
+  const uncertainDeletes: Array<AcpSteerNowUncertainDelete> = [];
   for (let index = 0; index < messageIds.length; index += 1) {
     const messageId = messageIds[index]!;
     const result = yield* deleteAntigravityAgentMessage(input.port, input.sessionId, messageId);
     if (result === "deleted") {
       deletedIndices.push(index);
     } else {
-      if (result === "error") uncertainIndices.push(index);
+      if (result === "error") uncertainDeletes.push({ index, nativeMessageId: messageId });
       if (deletedIndices.length === 0) {
         return {
-          status: uncertainIndices.length > 0 ? "unavailable" : "already_delivered",
+          status: uncertainDeletes.length > 0 ? "unavailable" : "already_delivered",
           totalFound: messageIds.length,
           deletedIndices: [],
-          ...(uncertainIndices.length > 0 ? { uncertainIndices } : {}),
+          ...(uncertainDeletes.length > 0 ? { uncertainDeletes } : {}),
         };
       }
       // Stop on the first ambiguous failure so Send now does not stall the settlement gate
@@ -829,7 +906,7 @@ const deleteAntigravityUndeliveredUserSteers = Effect.fn(
     status: "deleted",
     totalFound: messageIds.length,
     deletedIndices,
-    ...(uncertainIndices.length > 0 ? { uncertainIndices } : {}),
+    ...(uncertainDeletes.length > 0 ? { uncertainDeletes } : {}),
   };
 });
 
@@ -929,9 +1006,9 @@ export const performAntigravitySteerNow = Effect.fn("AntigravitySteerControl.ste
             if (deletion.status !== "deleted") {
               return {
                 status: deletion.status,
-                ...(deletion.uncertainIndices === undefined
+                ...(deletion.uncertainDeletes === undefined
                   ? {}
-                  : { uncertainIndices: deletion.uncertainIndices }),
+                  : { uncertainDeletes: deletion.uncertainDeletes }),
               } as const;
             }
             const partialDelete = deletion.deletedIndices.length < deletion.totalFound;
@@ -941,9 +1018,9 @@ export const performAntigravitySteerNow = Effect.fn("AntigravitySteerControl.ste
                 totalFound: deletion.totalFound,
                 deletedIndices: deletion.deletedIndices,
               },
-              ...(deletion.uncertainIndices === undefined
+              ...(deletion.uncertainDeletes === undefined
                 ? {}
-                : { uncertainIndices: deletion.uncertainIndices }),
+                : { uncertainDeletes: deletion.uncertainDeletes }),
               ...(partialDelete ? { skipCancel: true } : {}),
               // Untraced: runs inside AntigravitySteerControl.steerNow's span.
               confirmBeforeCancel: Effect.fnUntraced(function* () {
