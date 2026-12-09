@@ -9576,6 +9576,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const failedHostRun =
       activeRun === undefined &&
       reopenedFromRunId !== undefined &&
+      command.steerFollowUpOfRunId === undefined &&
+      command.steerMissedRunId === undefined &&
       dispatchMode.type === "queue_after_active" &&
       latestRun?.id === reopenedFromRunId &&
       latestRun.status === "failed" &&
