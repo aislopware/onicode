@@ -7841,3 +7841,4 @@ c59f034df5	take	imported foldSearchText from @onicode/shared/path and preserved 
 019d5d9673	skip	removed apps/mobile-nitro/src/navigation/rootNavigation.ts; classic RN uses single RootStack (App.tsx already calls handleNavigationStateChange before flushRootNavigationQueue, threadPromptLink.ts uses findStackRoute without hideable Chats/SettingsTab stacks)
 1b86da638c	take	clean port
 bb6bb947bf	take	kept @onicode/shared/paletteSearch and @onicode/client-runtime/environment imports in threadFindStore.ts
+54fcbccf78	take	clean port
