@@ -291,6 +291,11 @@ describe("question answer paths", () => {
     ],
     ["default ANSI code page", String.raw`{\rtf1\ansi\ansicpg0 Caf\'e9}`, "Café"],
     [
+      "UTF-8 U+FEFF in text, nested cells and notes",
+      String.raw`{\rtf1\ansi\ansicpg65001 A\'ef\'bb\'bfB C\nestcell\'ef\'bb\'bfD E{\footnote \'ef\'bb\'bf}F{\footnote x\'ef\'bb\'bf }}`,
+      "A\uFEFFB C \uFEFFD E[Note: \uFEFF]F[Note: x\uFEFF]",
+    ],
+    [
       "DOS Cyrillic code page",
       String.raw`{\rtf1\ansi\ansicpg866 \'8f\'e0\'a8\'a2\'a5\'e2}`,
       "Привет",
