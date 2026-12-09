@@ -14,7 +14,10 @@ type SiteCode = "invalid_request" | "orchestration_error" | "not_found" | "confl
 
 const SITES: Readonly<Record<string, ReadonlyArray<readonly [string, SiteCode]>>> = {
   "McpClientOAuth.ts": [['"invalid_request",', "invalid_request"]],
-  "McpHttpServer.ts": [["Preview snapshot did not contain requested PNG pix", "invalid_request"]],
+  "McpHttpServer.ts": [
+    ["Preview snapshot did not contain requested PNG pix", "invalid_request"],
+    ["Preview snapshot produced an invalid image (", "invalid_request"],
+  ],
   "McpToolAccess.ts": [
     ["This action acts as the calling thread, which is h", "invalid_request"],
     ["This environment cannot reach linked environments.", "orchestration_error"],

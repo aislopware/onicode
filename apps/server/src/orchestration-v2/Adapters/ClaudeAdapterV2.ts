@@ -14785,9 +14785,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const preInitFailure =
               status === "failed" && message.num_turns === 0 && claudeQueryLeftNoSession(liveQuery);
             const corruptedMedia =
-              status === "failed" &&
-              (isCorruptedMediaClaudeResult(message) ||
-                (terminalFailure !== null && isCorruptedMediaFailure(terminalFailure)));
+              isCorruptedMediaClaudeResult(message) ||
+              (terminalFailure !== null && isCorruptedMediaFailure(terminalFailure));
             if (
               preInitFailure ||
               (corruptedMedia && !(yield* liveProcessRunsBackgroundWork(liveQuery)))

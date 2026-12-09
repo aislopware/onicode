@@ -38,7 +38,8 @@ const MAX_JPEG_BLOCKS = 4_000_000;
 /** Bounds multi-scan progressive JPEG event-loop work (libjpeg-turbo default is 500; real images use <32). */
 const MAX_JPEG_SCANS = 128;
 const MAX_JPEG_WORK_UNITS = 64_000_000;
-const MAX_GIF_PIXELS = 100_000_000;
+const MAX_IMAGE_CANVAS_PIXELS = 64_000_000;
+const MAX_GIF_PIXELS = MAX_IMAGE_CANVAS_PIXELS;
 
 const CRC32_TABLE = (() => {
   const table = new Uint32Array(256);
@@ -1250,8 +1251,8 @@ function validateWebp(bytes: Uint8Array): ImageValidationResult {
     (bytes[firstStart + 4]! | (bytes[firstStart + 5]! << 8) | (bytes[firstStart + 6]! << 16)) + 1;
   const canvasHeight =
     (bytes[firstStart + 7]! | (bytes[firstStart + 8]! << 8) | (bytes[firstStart + 9]! << 16)) + 1;
-  if (BigInt(canvasWidth) * BigInt(canvasHeight) > 0xffffffffn) {
-    return fail("image/webp", "WebP VP8X canvas area exceeds format limit");
+  if (BigInt(canvasWidth) * BigInt(canvasHeight) > BigInt(MAX_IMAGE_CANVAS_PIXELS)) {
+    return fail("image/webp", "WebP VP8X canvas area exceeds safety limit");
   }
 
   offset = firstEnd + (firstSize & 1);
@@ -1430,7 +1431,9 @@ function validateGif(bytes: Uint8Array): ImageValidationResult {
   const view = dataView(bytes);
   const width = view.getUint16(6, true);
   const height = view.getUint16(8, true);
-  if (width === 0 || height === 0) return fail("image/gif", "invalid GIF dimensions");
+  if (width === 0 || height === 0 || width * height > MAX_GIF_PIXELS) {
+    return fail("image/gif", "invalid or oversized GIF dimensions");
+  }
   const packed = bytes[10]!;
   let offset = 13;
   if ((packed & 0x80) !== 0) {
@@ -1555,8 +1558,14 @@ function validateBmp(bytes: Uint8Array): ImageValidationResult {
   } else {
     return fail("image/bmp", `unsupported BMP DIB header size ${dibSize}`);
   }
-  if (width <= 0 || height <= 0 || planes !== 1 || ![1, 4, 8, 16, 24, 32].includes(bpp)) {
-    return fail("image/bmp", "invalid BMP header fields");
+  if (
+    width <= 0 ||
+    height <= 0 ||
+    BigInt(width) * BigInt(height) > BigInt(MAX_IMAGE_CANVAS_PIXELS) ||
+    planes !== 1 ||
+    ![1, 4, 8, 16, 24, 32].includes(bpp)
+  ) {
+    return fail("image/bmp", "invalid or oversized BMP header fields");
   }
   if (![0, 1, 2, 3, 6].includes(compression)) {
     return fail("image/bmp", `unsupported BMP compression ${compression}`);
@@ -1625,9 +1634,7 @@ function validateBmpRle(
     x += value;
     pos += paddedBytes;
   }
-  return y >= height || (y === height - 1 && x === width)
-    ? null
-    : "truncated BMP RLE pixel data (missing end-of-bitmap marker)";
+  return "truncated BMP RLE pixel data (missing end-of-bitmap marker)";
 }
 
 const BMP_MIME_TYPES = new Set(["image/bmp", "image/x-ms-bmp", "image/x-bmp"]);

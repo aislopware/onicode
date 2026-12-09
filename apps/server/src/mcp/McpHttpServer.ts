@@ -837,32 +837,26 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
                     ? new Uint8Array(Buffer.from(fullScreenshot.data, "base64"))
                     : png
                   : undefined;
+              // Untraced: inside the MCP preview_snapshot tool request span.
+              const validatePreviewPng = Effect.fnUntraced(function* (imageBytes: Uint8Array) {
+                const validated = validateImageBytes(imageBytes);
+                if (!validated.ok) {
+                  yield* FeatureMetrics.count(FeatureMetrics.mediaImageRejections, {
+                    stage: "code_mode",
+                    format: FeatureMetrics.imageFormatLabel(validated.mimeType ?? "image/png"),
+                  });
+                  return yield* new OrchestratorMcpFailure({
+                    code: "invalid_request",
+                    message: `Preview snapshot produced an invalid image (${imageBytes.byteLength} bytes: ${validated.detail}).`,
+                  });
+                }
+              });
               const validatedInline = includeImage && png !== undefined;
               if (validatedInline) {
-                const validated = validateImageBytes(png);
-                if (!validated.ok) {
-                  yield* FeatureMetrics.count(FeatureMetrics.mediaImageRejections, {
-                    stage: "code_mode",
-                    format: FeatureMetrics.imageFormatLabel(validated.mimeType ?? "image/png"),
-                  });
-                  return yield* new OrchestratorMcpFailure({
-                    code: "invalid_request",
-                    message: `Preview snapshot produced an invalid image (${png.byteLength} bytes: ${validated.detail}).`,
-                  });
-                }
+                yield* validatePreviewPng(png);
               }
               if (savedBytes !== undefined && (!validatedInline || savedBytes !== png)) {
-                const validated = validateImageBytes(savedBytes);
-                if (!validated.ok) {
-                  yield* FeatureMetrics.count(FeatureMetrics.mediaImageRejections, {
-                    stage: "code_mode",
-                    format: FeatureMetrics.imageFormatLabel(validated.mimeType ?? "image/png"),
-                  });
-                  return yield* new OrchestratorMcpFailure({
-                    code: "invalid_request",
-                    message: `Preview snapshot produced an invalid image (${savedBytes.byteLength} bytes: ${validated.detail}).`,
-                  });
-                }
+                yield* validatePreviewPng(savedBytes);
               }
               const screenshotPath =
                 savedBytes !== undefined

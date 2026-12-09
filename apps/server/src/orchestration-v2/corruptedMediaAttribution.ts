@@ -208,7 +208,10 @@ export const enrichCorruptedMediaFailure = Effect.fn("orchestrationV2.enrichCorr
     readonly runId: RunId | undefined;
     readonly providerThreadId: ProviderThreadId;
     readonly failure: OrchestrationV2ProviderFailure;
-    readonly projections: Pick<ProjectionStoreV2["Service"], "getThread" | "getThreadRecords">;
+    readonly projections: Pick<
+      ProjectionStoreV2["Service"],
+      "getThread" | "getThreadRecords" | "getTimelinePage"
+    >;
     readonly attachmentsDir: string;
     readonly fileSystem: FileSystem.FileSystem;
     readonly path: Path.Path;
@@ -259,26 +262,22 @@ export const enrichCorruptedMediaFailure = Effect.fn("orchestrationV2.enrichCorr
     for (const prior of priorRuns) targetRunIds.push(prior.id);
     if (targetRunIds.length === 0) return input.failure;
 
-    const { turnItems } = yield* input.projections
-      .getThreadRecords(input.threadId, ["turnItems"], {
-        turnItemRunIds: targetRunIds,
-        turnItemTypes: ["dynamic_tool", "user_message"],
+    const targetRunIdSet = new Set(targetRunIds);
+    const page = yield* input.projections
+      .getTimelinePage(input.threadId, {
+        view: "activity",
+        beforePosition: Number.POSITIVE_INFINITY,
+        limit: 200,
       })
-      .pipe(Effect.orElseSucceed(() => ({ turnItems: [] })));
-    const orderByRun = new Map(targetRunIds.map((id, index) => [id, index]));
-    const orderedItems = turnItems.toSorted((left, right) => {
-      const leftRank =
-        left.runId === null
-          ? Number.MAX_SAFE_INTEGER
-          : (orderByRun.get(left.runId) ?? Number.MAX_SAFE_INTEGER);
-      const rightRank =
-        right.runId === null
-          ? Number.MAX_SAFE_INTEGER
-          : (orderByRun.get(right.runId) ?? Number.MAX_SAFE_INTEGER);
-      // Oldest first so collectImageCandidates' reverse scan inspects newest items first.
-      if (leftRank !== rightRank) return rightRank - leftRank;
-      return left.ordinal - right.ordinal;
-    });
+      .pipe(Effect.orElseSucceed(() => ({ items: [] })));
+    const orderedItems = page.items
+      .map((entry) => entry.item)
+      .filter(
+        (item) =>
+          item.runId !== null &&
+          targetRunIdSet.has(item.runId) &&
+          (item.type === "dynamic_tool" || item.type === "user_message"),
+      );
 
     const candidates = collectImageCandidates(orderedItems, attachmentsDir, workspaceRoot, path);
     if (candidates.length === 0) return input.failure;

@@ -452,6 +452,44 @@ describe("validateImageBytes", () => {
       mimeType: "image/bmp",
       detail: expect.stringMatching(/truncated BMP RLE/i),
     });
+    expect(
+      validateImageBytes(makeRle8Bmp(Buffer.from([2, 1, 0, 0, 2, 2, 0])), {
+        declaredMimeType: "image/bmp",
+      }),
+    ).toEqual({
+      ok: false,
+      mimeType: "image/bmp",
+      detail: expect.stringMatching(/truncated BMP RLE/i),
+    });
+
+    // Canvas-bomb dimensions must be rejected for BMP RLE, GIF logical screens, and WebP VP8X.
+    const rleBombHeader = Buffer.alloc(54 + 1024);
+    rleBombHeader.write("BM", 0, "ascii");
+    rleBombHeader.writeUInt32LE(rleBombHeader.length + 2, 2);
+    rleBombHeader.writeUInt32LE(rleBombHeader.length, 10);
+    rleBombHeader.writeUInt32LE(40, 14);
+    rleBombHeader.writeInt32LE(100_000, 18);
+    rleBombHeader.writeInt32LE(100_000, 22);
+    rleBombHeader.writeUInt16LE(1, 26);
+    rleBombHeader.writeUInt16LE(8, 28);
+    rleBombHeader.writeUInt32LE(1, 30);
+    expect(
+      validateImageBytes(Buffer.concat([rleBombHeader, Buffer.from([0x00, 0x01])]), {
+        declaredMimeType: "image/bmp",
+      }),
+    ).toEqual({
+      ok: false,
+      mimeType: "image/bmp",
+      detail: expect.stringMatching(/oversized|invalid/i),
+    });
+    const gifCanvasBomb = Buffer.from(VALID_GIF_1X1);
+    gifCanvasBomb.writeUInt16LE(65_535, 6);
+    gifCanvasBomb.writeUInt16LE(65_535, 8);
+    expect(validateImageBytes(gifCanvasBomb)).toEqual({
+      ok: false,
+      mimeType: "image/gif",
+      detail: expect.stringMatching(/oversized/i),
+    });
 
     // WebP VP8X canvas area > 2^32 - 1 must fail.
     const oversizedVp8x = Buffer.concat([

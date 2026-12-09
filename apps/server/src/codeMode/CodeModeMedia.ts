@@ -385,7 +385,18 @@ const make = Effect.gen(function* () {
       return slot;
     }),
     ingestFile: Effect.fn("CodeModeMedia.ingestFile")(function* (slot) {
+      const info = yield* fs.stat(slot.path).pipe(Effect.mapError(ioFailed));
+      if (Number(info.size) > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
+        return yield* tooLarge("The image is larger than a message may carry.", {
+          bytes: Number(info.size),
+        });
+      }
       const bytes = yield* fs.readFile(slot.path).pipe(Effect.mapError(ioFailed));
+      if (bytes.byteLength > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
+        return yield* tooLarge("The image is larger than a message may carry.", {
+          bytes: bytes.byteLength,
+        });
+      }
       const validated = yield* validateCodeModeImage(bytes, slot.mimeType);
       let file = slot.path;
       if (validated.mimeType !== slot.mimeType) {
