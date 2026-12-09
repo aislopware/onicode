@@ -120,6 +120,7 @@ import {
   withTrackedChangedPaths,
   withUnknownChangedPaths,
   withTrackedPermissionToolCall,
+  type AcpPermissionRequest,
   type AcpPlanUpdate,
   type AcpAgentTerminalState,
   type AcpSessionModeState,
@@ -579,6 +580,10 @@ export type OnicodePermissionDecision =
       readonly onDecision: (decision: ProviderApprovalDecision) => Effect.Effect<void>;
     };
 
+export interface AcpApprovalPresentation {
+  readonly requestKind?: ProviderRequestKind;
+  readonly prompt?: string;
+}
 export interface AcpAdapterV2Flavor {
   readonly buildAttachmentPrompt?: (input: {
     readonly text: string;
@@ -748,6 +753,12 @@ export interface AcpAdapterV2Flavor {
   readonly approvalOptions?: (
     request: EffectAcpSchema.RequestPermissionRequest,
   ) => ReadonlyArray<ProviderApprovalOption>;
+  /** Overrides card kind or prompt from vendor-specific permission fields without altering policy grants. */
+  readonly approvalPresentation?: (
+    request: EffectAcpSchema.RequestPermissionRequest,
+    parsed: AcpPermissionRequest,
+    tracked?: AcpToolCallState,
+  ) => AcpApprovalPresentation | undefined;
   /** Options Onicode may answer with; the rest (e.g. Devin's bypass-permissions plan exit) are never sent. */
   readonly answerablePermissionOptions?: (
     request: EffectAcpSchema.RequestPermissionRequest,
@@ -8899,6 +8910,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         ) {
           yield* closeTextStreams(context);
           const parsed = parsePermissionRequest(params);
+          const tracked =
+            params.sessionId === (yield* Ref.get(activeSessionId))
+              ? context.tools.get(params.toolCall.toolCallId)
+              : undefined;
+          const presentation =
+            claim === undefined
+              ? flavor.approvalPresentation?.(params, parsed, tracked)
+              : undefined;
           const approvalOptions = withExtraOptions(
             flavor.approvalOptions?.(claim?.answerableParams ?? params),
             claim?.card?.extraOptions,
@@ -8923,7 +8942,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const nodeId = idAllocator.derive.approvalNode({ requestId });
           // A claimed request is a call of Onicode's own tool, whatever kind the agent gave it.
           const requestKind: ProviderRequestKind =
-            claim === undefined ? providerRequestKind(parsed.kind) : "permission";
+            claim === undefined
+              ? (presentation?.requestKind ?? providerRequestKind(parsed.kind))
+              : "permission";
+          const prompt =
+            claim?.card !== undefined ? claim.card.prompt : (presentation?.prompt ?? parsed.detail);
           const nativeItemRef = { driver, nativeId: nativeRequestId, strength: "weak" as const };
           const ordinal = yield* resolveItemOrdinal(
             context,
@@ -8978,11 +9001,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             type: "approval_request",
             requestId,
             requestKind,
-            ...(claim?.card !== undefined
-              ? { prompt: claim.card.prompt }
-              : parsed.detail === undefined
-                ? {}
-                : { prompt: parsed.detail }),
+            ...(prompt === undefined ? {} : { prompt }),
             ...(claim?.card?.pushHooks === undefined ? {} : { pushHooks: claim.card.pushHooks }),
             ...(claim?.card?.codeMode === undefined ? {} : { codeMode: claim.card.codeMode }),
             ...(claim?.card?.pushHooksByCwd === undefined
@@ -9973,7 +9992,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               // callers pass no tool for another session's request.
               const policyRequest = (knownTool: AcpToolCallState | undefined) =>
                 withTrackedChangedPaths(
-                  params.toolCall.kind == null && knownTool?.kind !== undefined
+                  params.toolCall.kind == null &&
+                    knownTool?.kind !== undefined &&
+                    (params.subject?.type !== "command" || knownTool.kind === "execute")
                     ? { ...params, toolCall: { ...params.toolCall, kind: knownTool.kind } }
                     : params,
                   unreadToolCalls.has(params.sessionId, params.toolCall.toolCallId)

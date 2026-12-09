@@ -76,6 +76,7 @@ import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityCli
 import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTurnOutcome.ts";
 import {
   antigravityApprovalOptions,
+  antigravityApprovalPresentation,
   antigravitySwarmAddChildSessionId,
   antigravitySwarmAddModel,
   antigravityToolMayChangeOutlivingSubagents,
@@ -929,6 +930,7 @@ export function makeAntigravityAcpAdapterFlavor(
         stateDir: options.host.paths.stateDir,
       }),
     approvalOptions: antigravityApprovalOptions,
+    approvalPresentation: antigravityApprovalPresentation,
     ownsRunCodeApproval: true,
     claimsPermission: (request: EffectAcpSchema.RequestPermissionRequest) =>
       claimsRead(request) || claimsOnicodePermission(request),
