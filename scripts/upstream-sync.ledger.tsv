@@ -7936,3 +7936,4 @@ b63d7427b0	take	preserved makeRtfDecoder and softSpace/RTF_SOFT_SPACE structure 
 0a3a3976b8	take	clean port
 78e497fa72	take	kept Onicode's currentPdfPage fix (f4af7a38962); restored regression assertion in pdfLayout.test.ts
 69aa5061ac	take	adapted epubMedia.test.ts preserving Onicode's 9 SMPTE/TTML tests
+be8b9d800d	take	resolved markdownLinks.test.ts conflicts keeping both Onicode and upstream cases
