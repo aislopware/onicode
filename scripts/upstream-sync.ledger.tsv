@@ -7957,3 +7957,4 @@ afdba59e69	take	preserved pullCurrentBranchWhenIdle under withoutRoutineSpans, p
 7b91631361	take	clean port
 61ac83c2e0	take	omitted removed apps/mobile-nitro/src/features/pull-requests/PullRequestLabelsScreen.tsx; classic RN, web, and client-runtime merged cleanly
 9f345bfcfc	take	preserved Onicode's async fileMenu.buildItems(target).then(...) while passing filePath: search.file and workspaceRoot: directory
+9c2f55756f	take	kept Onicode's FarmDeviceHost notifyChange + makeFarmRefreshScheduler (#1015, replaces SimlockDeviceHost); took DeviceHubProxy endsDevices 404 refresh, stream.ts serveSimOnly 404 failure, and 11-locale web/mobile i18n key fb333d76045b519b
