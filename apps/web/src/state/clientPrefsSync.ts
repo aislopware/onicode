@@ -133,6 +133,8 @@ function reconcileClientPrefsWithShadow(input: {
   readonly localSettings: ClientSettings;
   readonly shadow: DesktopClientSyncShadow | null;
   readonly remoteEntries: Readonly<Record<string, ProfileSyncClientPrefEntry>>;
+  /** Keys edited locally while a pull was in flight; never overwrite them with remote values. */
+  readonly pendingKeys?: ReadonlySet<keyof ClientSettings>;
 }): ClientPrefSyncPlan {
   const activeShadow =
     input.shadow !== null && input.shadow.profileId === input.profileId
@@ -144,6 +146,10 @@ function reconcileClientPrefsWithShadow(input: {
   const nextKeys: Record<string, DesktopClientSyncShadowEntry> = { ...activeShadow.keys };
 
   for (const key of SHARED_CLIENT_SETTING_KEYS) {
+    // Protect keys with queued local edits made while the pull was in flight so the pending flush pushes them intact.
+    if (input.pendingKeys?.has(key) === true) {
+      continue;
+    }
     const localValue = input.localSettings[key];
     const localHash = hashClientPrefValue(localValue);
     const shadowEntry = activeShadow.keys[key];
@@ -348,6 +354,7 @@ export function startClientPrefsSync(): () => void {
         localSettings: getClientSettings(),
         shadow,
         remoteEntries: readResult.value.entries,
+        pendingKeys: pendingWriteKeys,
       });
 
       if (Object.keys(plan.applyToLocal).length > 0) {

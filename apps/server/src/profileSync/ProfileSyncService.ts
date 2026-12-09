@@ -792,6 +792,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
   const coalescedProjectionScheduledRef = yield* Ref.make(false);
   const coalescedProjectionFiberRef = yield* Ref.make<Fiber.Fiber<void, never> | null>(null);
   const hasProjectedOnceRef = yield* Ref.make(false);
+  const remoteSchedulesHydratedRef = yield* Ref.make(false);
   const lastProjectedFeedSeqRef = yield* Ref.make(-1);
   const lastPendingApprovalCountRef = yield* Ref.make(0);
   const lastReconciledAtRef = yield* Ref.make<IsoDateTime | null>(null);
@@ -1354,6 +1355,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           clockOrEquivocationAlarmMemberIds,
           localClockState: ctx.profile.clockState,
           appliedHashes: state.appliedHashes,
+          hydrateInMemoryReplicas: !(yield* Ref.get(remoteSchedulesHydratedRef)),
           onAppliedHashChange: {
             set: (ns, key, entryId, contentHash) =>
               ledger.setAppliedProjectionHash({ ns, key, entryId, contentHash }).pipe(
@@ -1379,6 +1381,9 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           hooks,
         });
         yield* Ref.set(hasProjectedOnceRef, true);
+        if (result.scheduleReplicasHydrated !== false) {
+          yield* Ref.set(remoteSchedulesHydratedRef, true);
+        }
         yield* Ref.set(lastProjectedFeedSeqRef, ctx.profile.nextFeedSeq);
         yield* Ref.set(lastPendingApprovalCountRef, result.pendingApprovals.length);
         return result;
@@ -2207,6 +2212,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     yield* Ref.set(profileNameRef, trimmedName);
     yield* Ref.set(firstReconcileRef, false);
     yield* Ref.set(hasProjectedOnceRef, false);
+    yield* Ref.set(remoteSchedulesHydratedRef, false);
     yield* Ref.set(lastProjectedFeedSeqRef, -1);
 
     const ctx = yield* requireActiveContext();
@@ -2720,6 +2726,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
 
     yield* Ref.set(inboundDirtyRef, false);
     yield* Ref.set(hasProjectedOnceRef, false);
+    yield* Ref.set(remoteSchedulesHydratedRef, false);
     yield* Ref.set(lastProjectedFeedSeqRef, -1);
     yield* Ref.set(lastPendingApprovalCountRef, 0);
     yield* Ref.set(localRelayFolderPathRef, null);
@@ -2856,6 +2863,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     cachedDialer = null;
     cachedRelay = null;
     yield* Ref.set(hasProjectedOnceRef, false);
+    yield* Ref.set(remoteSchedulesHydratedRef, false);
     yield* Ref.set(lastProjectedFeedSeqRef, -1);
     yield* Ref.set(profileNameRef, nextName);
 
@@ -3150,6 +3158,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     const refreshedCtx = (yield* loadActiveContext()) ?? ctx;
     const wasInboundDirty = yield* Ref.getAndSet(inboundDirtyRef, false);
     const hasProjectedOnce = yield* Ref.get(hasProjectedOnceRef);
+    const remoteSchedulesHydrated = yield* Ref.get(remoteSchedulesHydratedRef);
     const lastProjectedFeedSeq = yield* Ref.get(lastProjectedFeedSeqRef);
     const ledgerFeedAdvanced = refreshedCtx.profile.nextFeedSeq !== lastProjectedFeedSeq;
     const shouldProject =
@@ -3159,7 +3168,8 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       clockStateChanged ||
       ledgerFeedAdvanced ||
       reconcileOpts?.force === true ||
-      !hasProjectedOnce;
+      !hasProjectedOnce ||
+      !remoteSchedulesHydrated;
 
     let appliedCount = 0;
     let pendingApprovalCount = yield* Ref.get(lastPendingApprovalCountRef);
@@ -3912,6 +3922,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     cachedRelay = null;
     yield* Ref.set(detachedRef, false);
     yield* Ref.set(hasProjectedOnceRef, false);
+    yield* Ref.set(remoteSchedulesHydratedRef, false);
     yield* Ref.set(lastProjectedFeedSeqRef, -1);
     if (imported.profileName !== undefined) {
       yield* Ref.set(profileNameRef, imported.profileName);

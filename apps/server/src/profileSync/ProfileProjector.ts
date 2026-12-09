@@ -1801,6 +1801,8 @@ export interface ProjectEntriesInput {
   readonly localClockState?: "ok" | "ahead" | "behind_suspected";
   readonly appliedHashes?: ReadonlyMap<string, AppliedProjectionHashState>;
   readonly onAppliedHashChange?: AppliedProjectionHashCallback;
+  /** Re-populates in-memory replica caches (e.g. remote schedules) after restart without rewriting applied hashes. */
+  readonly hydrateInMemoryReplicas?: boolean;
   readonly hooks: ProjectorStoreHooks;
 }
 
@@ -1815,6 +1817,7 @@ export interface ProjectEntriesResult {
   }>;
   readonly pendingApprovals: ReadonlyArray<ProfileSyncPendingApproval>;
   readonly autoAcceptedSkills: ReadonlyArray<string>;
+  readonly scheduleReplicasHydrated?: boolean;
 }
 
 function mergeProviderInstanceSharedAndExec(
@@ -3022,7 +3025,10 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           );
           continue;
         }
-        if (alreadyApplied) continue;
+        // Remote schedules are cached in memory by ScheduledTaskService; re-hydrate live replicas after restart.
+        if (alreadyApplied && (entry.deleted > 0 || input.hydrateInMemoryReplicas !== true)) {
+          continue;
+        }
         const parsed = parseScheduleKey(entry.key);
         if (parsed !== null) {
           if (entry.deleted > 0) {
@@ -3045,7 +3051,9 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             }
           } else if (isRecord(payload)) {
             scheduleReplicas.push(payload as unknown as ScheduleReplica);
-            pendingScheduleHashes.push(hashRecord);
+            if (!alreadyApplied) {
+              pendingScheduleHashes.push(hashRecord);
+            }
           }
         }
         continue;
@@ -3364,6 +3372,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
       }
     }
 
+    let scheduleReplicasHydrated = true;
     if (scheduleReplicas.length > 0 && hooks.applyScheduleReplicas !== undefined) {
       const applyRes = yield* Effect.result(
         hooks.applyScheduleReplicas(scheduleReplicas, localMemberId),
@@ -3374,6 +3383,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           yield* recordAppliedHash(record);
         }
       } else {
+        scheduleReplicasHydrated = false;
         yield* Effect.logWarning("Failed to apply projected schedule replicas; will retry", {
           count: scheduleReplicas.length,
           error: applyRes.failure,
@@ -3419,6 +3429,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
       heldEntries,
       pendingApprovals,
       autoAcceptedSkills,
+      scheduleReplicasHydrated,
     } satisfies ProjectEntriesResult;
   },
 );

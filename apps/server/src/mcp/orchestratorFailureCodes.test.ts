@@ -262,6 +262,18 @@ const SITES: Readonly<Record<string, ReadonlyArray<readonly [string, SiteCode]>>
     [': "invalid_request", message: error.message,', "invalid_request"],
     ["Pass `source` to preview it", "invalid_request"],
   ],
+  "toolkits/sync/handlers.ts": [
+    [
+      'new OrchestratorMcpFailure({ code: "invalid_request", message: error.detail });',
+      "invalid_request",
+    ],
+    ['new OrchestratorMcpFailure({ code: "not_found", message: error.detail });', "not_found"],
+    ['new OrchestratorMcpFailure({ code: "conflict", message: error.detail });', "conflict"],
+    [
+      'new OrchestratorMcpFailure({ code: "orchestration_error", message: error.detail });',
+      "orchestration_error",
+    ],
+  ],
   "toolkits/thread/handlers.ts": [
     ["The pending user-input request was not found.", "not_found"],
     ['code: "conflict",', "conflict"],

@@ -1791,6 +1791,45 @@ describe("ProfileProjector", () => {
             label: "HTTPS BW",
             config: { serverUrl: "https://vault.example.com" },
           });
+
+          // Simulate server restart: appliedHashes persists in profile.sqlite while ScheduledTaskService
+          // remoteSchedulesRef starts empty. First projection with hydrateInMemoryReplicas re-hydrates live
+          // remote schedules without rewriting applied hashes.
+          const persistedHashes = new Map([
+            [
+              `schedule/${legitSchedule.key}`,
+              { entryId: legitSchedule.entryId, contentHash: legitSchedule.contentHash },
+            ],
+          ]);
+          const rehydrated: Array<unknown> = [];
+          let hashWrites = 0;
+          const restartRes = yield* projectEntriesToLocalStores({
+            entries: [legitSchedule],
+            localMemberId: mid("member-b"),
+            roster,
+            wallNowMs: T0,
+            readBlob: () => Effect.succeed(null),
+            availableBlobs: new Set(),
+            appliedHashes: persistedHashes,
+            hydrateInMemoryReplicas: true,
+            onAppliedHashChange: {
+              set: () =>
+                Effect.sync(() => {
+                  hashWrites += 1;
+                }),
+              remove: () => Effect.void,
+            },
+            hooks: {
+              applyScheduleReplicas: (replicas) =>
+                Effect.sync(() => {
+                  rehydrated.push(...replicas);
+                }),
+            },
+          });
+          expect(restartRes.scheduleReplicasHydrated).toBe(true);
+          expect(rehydrated).toHaveLength(1);
+          expect((rehydrated[0] as { readonly taskId: string }).taskId).toBe("task-ok");
+          expect(hashWrites).toBe(0);
         }),
     );
   });
