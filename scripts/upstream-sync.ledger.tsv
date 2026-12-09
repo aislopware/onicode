@@ -8006,3 +8006,4 @@ c607f03cb3	take	clean port
 55737b63fa	take	clean port
 f0a7b208fa	take	adapted: kept Onicode secret-card pendingRequestCount, conflict error mapping, and #1012 eval cases
 314bc8f244	take	clean port
+6a39da7c41	take	kept Onicode's @onicode/client-runtime/byteSize formatDecimal + explicit locale arg over absent formatFixed

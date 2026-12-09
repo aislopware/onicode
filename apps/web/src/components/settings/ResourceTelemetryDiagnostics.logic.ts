@@ -74,6 +74,23 @@ export function formatCpuPercent(
   return formatDecimal(Number(value.toFixed(1)), locale, 1);
 }
 
+export function formatDurationSeconds(
+  value: number,
+  locale: string | undefined = getFormattingLocale(),
+): string {
+  const rounded = Number(value.toFixed(2));
+  return formatDecimal(rounded, locale, Number.isInteger(rounded) ? 0 : 2);
+}
+
+export function formatDurationMicros(
+  value: number,
+  locale: string | undefined = getFormattingLocale(),
+): string {
+  if (value < 1_000) return `${Math.round(value)} µs`;
+  if (value < 1_000_000) return `${formatDurationSeconds(value / 1_000, locale)} ms`;
+  return `${formatDurationSeconds(value / 1_000_000, locale)} s`;
+}
+
 export function formatCpuTime(
   seconds: number,
   resolve: MessageResolver = m,
