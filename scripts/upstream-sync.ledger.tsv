@@ -7967,3 +7967,4 @@ ab8bcf753f	skip	Onicode ci.yml has zero apt-get calls and zero Blacksmith runner
 fb376a2d72	take	clean 1:1 port of fileContextMenu.{ts,test.ts}
 04b3b6b2b9	take	ported client-runtime, web, and classic RN mobile subagent preview fixes (omitted removed apps/mobile-nitro; preserved currentSubagentModel in SubagentRow.tsx and non-backtracking link regex in subagentDisplay.ts)
 b5038e5b58	take	clean 1:1 port of threadNotifications.ts
+178dc2a877	take	kept Onicode markdownFrontmatter imports alongside markdownLinkDestinationScanner in markdownChunks.ts
