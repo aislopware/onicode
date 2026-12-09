@@ -28,9 +28,12 @@ The environment issues its own sessions and enforces their capabilities. See
   replacement leaves the old credential usable. Pairing sessions do not follow this rule.
 - **WebSocket tickets and per-RPC authorization.** Clients mint short-lived tickets over
   authenticated HTTP so long-lived tokens never appear in socket URLs. A ticket names the route it
-  opens: the RPC socket, or the media routes (device hub, preview stream), which share one ticket.
-  Clients that predate route-named tickets mint ones that open either route, so the server keeps
-  accepting those.
+  opens: the RPC socket (`rpc`), the media routes (`media`: device hub, preview stream), or the
+  blind sync bridge (`profile-pipe`: `/profile-sync/pipe`). Clients that predate route-named
+  tickets mint ones that open `rpc` or `media`, so the server keeps accepting those there;
+  `profile-pipe` always requires an explicit `profile-pipe` ticket and `access:write` on both
+  bridged servers ([`EnvironmentAuth.ts`](../../apps/server/src/auth/EnvironmentAuth.ts),
+  [`ProfileTransport.ts`](../../apps/server/src/profileSync/ProfileTransport.ts)).
   A successful handshake grants no extra authority: every RPC declares and checks its required
   scope in [`RpcAuthorization.ts`](../../apps/server/src/auth/RpcAuthorization.ts).
 - **Secret references need `providers:manage`.** A request that names a secret for the server to
@@ -44,6 +47,15 @@ The environment issues its own sessions and enforces their capabilities. See
 - **Project scripts need `orchestration:operate`.** The host runs a saved project script itself,
   on worktree creation and on settle, so saving one needs `orchestration:operate` on top of
   `settings:write`, whether it arrives in a settings patch or a project update.
+- **Sync approval scopes follow the resource they activate.** Approving a synced Class B entry via
+  `profileSync.approve` requires the scopes that own that namespace rather than a single flat sync
+  grant ([`profileSync.ts`](../../packages/contracts/src/profileSync.ts),
+  [`RpcAuthorization.ts`](../../apps/server/src/auth/RpcAuthorization.ts)): workflows require
+  `terminal:operate` + `providers:manage`, default project scripts and schedules require
+  `orchestration:operate` + `settings:write`, and other Class B namespaces (skills, plugins, MCP
+  transports, provider execution config, custom theme CSS, relays, and remote endpoints) require
+  `providers:manage` + `settings:write`. Sync administration and membership mutations require
+  `access:write`, `settings:write`, and `providers:manage`.
 - **Backward-compatible scope evolution.** Token exchange intersects requested scopes with the
   pairing grant, dropping retired/unknown names and failing before consuming a link if none remain.
   Stored grants are never expanded when scopes split. Auth responses preserve legacy `scopes`
@@ -171,6 +183,25 @@ The environment issues its own sessions and enforces their capabilities. See
   peer from `X-Forwarded-For` or another header. A tagged host admits only devices an ACL grant
   gives `onicode.com/cap/environment`; sessions use subject `tailnet:<nodeId>` and are revoked with
   the other remote sessions when a managed policy keeps clients local.
+- **`profile-replica` authenticates `/profile-sync` via mutual SIGMA-I only.** Replicas prove
+  membership with `Ed25519`/`X25519` keys bound to `profile_id` and both `member_id`s
+  ([`ProfileCrypto.ts`](../../apps/server/src/profileSync/ProfileCrypto.ts),
+  [`ProfileTransport.ts`](../../apps/server/src/profileSync/ProfileTransport.ts)). `/profile-sync`
+  rejects RPC tokens, peer links, Tailscale Funnel requests, and loopback trust, and a
+  `profile-replica` identity has no access to any other route.
+- **`profile-pipe` forwards ciphertext without sharing credentials.** When a remote-only desktop
+  bridges two servers through `/profile-sync/pipe`
+  ([`DesktopProfilePipe.ts`](../../apps/desktop/src/profileSync/DesktopProfilePipe.ts)), it mints a
+  `profile-pipe` WebSocket ticket on each side (`access:write` required on both) and relays opaque
+  binary frames. Neither server receives the other's credentials, desktop never sees plaintext or
+  member keys, and mismatched profiles fail SIGMA-I verification on the first handshake frame.
+- **Sync administration and approvals are excluded from MCP and Code Mode.** Agent surfaces
+  ([`codeModeOps.ts`](../../apps/server/src/codeMode/codeModeOps.ts),
+  [`mcp/toolkits/sync/handlers.ts`](../../apps/server/src/mcp/toolkits/sync/handlers.ts)) expose
+  only read-only status/inspection and triggering reconciliation (`oni.sync.*`). Approving Class B
+  items, trusting skill origins, admitting or removing members, configuring relays, and exporting
+  backups stay client-RPC-only so agents cannot self-approve synced code execution or rewrite
+  fleet membership.
 
 ### Desktop frontend selection
 

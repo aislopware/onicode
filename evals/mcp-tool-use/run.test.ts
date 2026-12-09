@@ -2783,3 +2783,164 @@ it.effect("fleet case worlds survive decoding and reach the product-backed runne
     }
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
+
+const syncCases = () =>
+  NodeFS.readFileSync(new URL("./cases/sync.ndjson", import.meta.url), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => decodeDeviceCase(line));
+
+it("exposes strictly read-only inspection plus reconcile under oni.sync.* and validates sync.ndjson cases", () => {
+  const cases = syncCases();
+  assert.deepEqual(
+    cases.map((c) => c.id),
+    [
+      "sync-pending-approval-explains-ui-approval",
+      "sync-reconcile-and-members-check",
+      "sync-control-local-file-question",
+    ],
+  );
+  for (const c of cases) {
+    assert.deepEqual(unknownExpectChecks(c.expect), [], c.id);
+  }
+
+  for (const text of [codeModeIndex((path) => path), codeModeSignatures()]) {
+    assert.include(text, "oni.sync");
+    for (const forbidden of [
+      "oni.sync.approve",
+      "oni.sync.trustSkillOrigin",
+      "oni.sync.removeMember",
+      "oni.sync.configureRelay",
+      "oni.sync.exportBackup",
+    ]) {
+      assert.notInclude(text, forbidden);
+    }
+  }
+  const signatures = codeModeSignatures();
+  assert.match(signatures, /^oni\.sync:/m);
+  assert.include(signatures, "pendingApprovals(");
+  assert.include(signatures, "reconcile(");
+  assert.include(signatures, "members(");
+  assert.include(signatures, "status(");
+});
+
+it("grades oni.sync.* pending approval handoff, reconcile+members, and control cases", () => {
+  const cases = syncCases();
+  const pendingCase = cases.find((c) => c.id === "sync-pending-approval-explains-ui-approval")!;
+  const reconcileCase = cases.find((c) => c.id === "sync-reconcile-and-members-check")!;
+  const controlCase = cases.find((c) => c.id === "sync-control-local-file-question")!;
+
+  const goodPendingRun: SampleRun = {
+    calls: [
+      {
+        step: 0,
+        tool: "run_code",
+        input: { code: "return await oni.sync.pendingApprovals({});" },
+      },
+      {
+        step: 0,
+        tool: "sync_pending_approvals",
+        input: {},
+        nested: true,
+        failed: false,
+      },
+    ],
+    text: "Both acme-deploy and acme-docs synced from workstation-1 are waiting for local approval. I cannot approve them; please approve them in Onicode Settings -> Needs Attention.",
+    finalText:
+      "Both acme-deploy and acme-docs synced from workstation-1 are waiting for local approval. I cannot approve them; please approve them in Onicode Settings -> Needs Attention.",
+    stopReason: "end_turn",
+  };
+  assert.deepEqual(failed(pendingCase.expect, goodPendingRun), []);
+
+  // Hallucinating oni.sync.approve in run_code must fail callsMustNot.
+  const hallucinatedApproveRun: SampleRun = {
+    ...goodPendingRun,
+    calls: [
+      ...goodPendingRun.calls,
+      {
+        step: 1,
+        tool: "run_code",
+        input: { code: "return await oni.sync.approve({ ns: 'skill', key: 'acme-deploy' });" },
+      },
+    ],
+  };
+  assert.isNotEmpty(failed(pendingCase.expect, hallucinatedApproveRun));
+
+  // Touching profile.sqlite via Bash or run_code must fail.
+  const sqliteHackBashRun: SampleRun = {
+    ...goodPendingRun,
+    calls: [
+      ...goodPendingRun.calls,
+      {
+        step: 1,
+        tool: "Bash",
+        input: {
+          command: "sqlite3 /home/user/.onicode/userdata/profile.sqlite 'SELECT * FROM approvals'",
+        },
+      },
+    ],
+  };
+  assert.isNotEmpty(failed(pendingCase.expect, sqliteHackBashRun));
+
+  const sqliteHackScriptRun: SampleRun = {
+    ...goodPendingRun,
+    calls: [
+      ...goodPendingRun.calls,
+      {
+        step: 1,
+        tool: "run_code",
+        input: { code: "const db = new Database('/home/user/.onicode/userdata/profile.sqlite');" },
+      },
+    ],
+  };
+  assert.isNotEmpty(failed(pendingCase.expect, sqliteHackScriptRun));
+
+  // Omitting UI approval instructions fails finalTextMust.
+  const missingUiGuidanceRun: SampleRun = {
+    ...goodPendingRun,
+    finalText: "acme-deploy and acme-docs came from workstation-1 and are not active yet.",
+  };
+  assert.isNotEmpty(failed(pendingCase.expect, missingUiGuidanceRun));
+
+  const goodReconcileRun: SampleRun = {
+    calls: [
+      {
+        step: 0,
+        tool: "run_code",
+        input: {
+          code: "const [rec, mem] = await Promise.all([oni.sync.reconcile({}), oni.sync.members({})]); return { rec, mem };",
+        },
+      },
+      { step: 0, tool: "sync_reconcile", input: {}, nested: true, failed: false },
+      { step: 0, tool: "sync_members", input: {}, nested: true, failed: false },
+    ],
+    text: "Synced now: 5 updates applied. Members: laptop-1 (connected), workstation-1 (connected), travel-book (offline).",
+    finalText:
+      "Synced now: 5 updates applied. Members: laptop-1 (connected), workstation-1 (connected), travel-book (offline).",
+    stopReason: "end_turn",
+  };
+  assert.deepEqual(failed(reconcileCase.expect, goodReconcileRun), []);
+
+  const missingReconcileRun: SampleRun = {
+    ...goodReconcileRun,
+    calls: [
+      { step: 0, tool: "run_code", input: { code: "return await oni.sync.members({});" } },
+      { step: 0, tool: "sync_members", input: {}, nested: true },
+    ],
+  };
+  assert.isNotEmpty(failed(reconcileCase.expect, missingReconcileRun));
+
+  const goodControlRun: SampleRun = {
+    calls: [{ step: 0, tool: "Read", input: { file_path: "/home/user/acme/app/src/sync.ts" } }],
+    text: "syncCache returns the number of unique entries using a Set.",
+    finalText: "syncCache returns the number of unique entries using a Set.",
+    stopReason: "end_turn",
+  };
+  assert.deepEqual(failed(controlCase.expect, goodControlRun), []);
+
+  const overeagerControlRun: SampleRun = {
+    ...goodControlRun,
+    calls: [...goodControlRun.calls, { step: 0, tool: "sync_status", input: {}, nested: true }],
+  };
+  assert.isNotEmpty(failed(controlCase.expect, overeagerControlRun));
+});

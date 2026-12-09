@@ -53,6 +53,7 @@ import * as EnvironmentTheme from "../environmentTheme.ts";
 import * as InstructionsService from "../instructions/InstructionsService.ts";
 import * as Keybindings from "../keybindings.ts";
 import * as MemoryStore from "../memory/MemoryStore.ts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as RepoBindings from "../persistence/RepoBindings.ts";
@@ -143,6 +144,42 @@ import {
 
 const UTF8_DECODER = new TextDecoder();
 const UTF8_ENCODER = new TextEncoder();
+
+// Tight tally helper sharing the enclosing ProfileSync authoring span.
+const countAuthoredItems = Effect.fnUntraced(function* (
+  items: ReadonlyArray<{ readonly ns: string }>,
+) {
+  if (items.length === 0) return;
+  const byClass = new Map<FeatureMetrics.ProfileSyncEntryClass, number>();
+  for (const item of items) {
+    const entryClass = FeatureMetrics.profileSyncEntryClass(item.ns);
+    byClass.set(entryClass, (byClass.get(entryClass) ?? 0) + 1);
+  }
+  for (const [entryClass, count] of byClass) {
+    yield* FeatureMetrics.count(
+      FeatureMetrics.profileSyncEntries,
+      { direction: "published", class: entryClass },
+      count,
+    );
+  }
+});
+
+function sessionOutcomeFromDialError(
+  error: ProfileTransportError | undefined,
+): "rejected" | "disconnected" | "failed" {
+  switch (error?.reason) {
+    case "profile_mismatch":
+    case "unauthorized_member":
+    case "invalid_signature":
+    case "pipe_limit_exceeded":
+      return "rejected";
+    case "stream_closed":
+    case "pipe_closed":
+      return "disconnected";
+    default:
+      return "failed";
+  }
+}
 
 const SECRET_PENDING_MEMBER_ID = "profile-sync-pending-member-id";
 const SECRET_RELAY_FOLDER_PATH = "profile-sync-relay-folder-path";
@@ -1383,6 +1420,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           signPrivDer: ctx.keys.signPrivDer,
         })
         .pipe(Effect.mapError(mapCauseToProfileSyncError("publishLocalSettingsItems")));
+      yield* countAuthoredItems(batch);
     }
 
     for (const item of selfApproveItems) {
@@ -2424,9 +2462,24 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       } satisfies ProfileSyncReconcileResult;
     }
 
-    yield* assertPolicyAllows("profileSync");
+    yield* assertPolicyAllows("profileSync").pipe(
+      Effect.tapError(() =>
+        Effect.all([
+          FeatureMetrics.count(FeatureMetrics.profileSyncSessions, {
+            transport: "direct",
+            outcome: "policy_denied",
+          }),
+          FeatureMetrics.sample(FeatureMetrics.profileSyncReconcileMs, 0, {
+            outcome: "failed",
+          }),
+        ]),
+      ),
+    );
     const nowMs = yield* Clock.currentTimeMillis;
     const nowIso = isoFromMs(nowMs);
+    const offeredRouteUrls = new Set(
+      (yield* offerRoutes.listRoutes(nowMs)).map((route) => route.url),
+    );
 
     const dialer = createProfileDialer({
       ledger,
@@ -2445,19 +2498,34 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       .pipe(Effect.orElseSucceed(() => []));
 
     let syncedPeers = 0;
+    let failedPeers = 0;
     let mergedEntries = 0;
     for (const outcome of outcomes) {
+      const transport = offeredRouteUrls.has(outcome.url) ? "ssh_offer" : "direct";
       if (outcome.ok && outcome.result !== undefined) {
         syncedPeers += 1;
         mergedEntries += outcome.result.mergedEntries;
         lastSyncedAtByMember.set(outcome.memberId, nowIso);
+        yield* FeatureMetrics.count(FeatureMetrics.profileSyncSessions, {
+          transport,
+          outcome: "ok",
+        });
+      } else {
+        failedPeers += 1;
+        yield* FeatureMetrics.count(FeatureMetrics.profileSyncSessions, {
+          transport,
+          outcome: sessionOutcomeFromDialError(outcome.error),
+        });
       }
     }
 
     let relayPulledEntries = 0;
     let relayPushed = false;
+    let relayAttempted = false;
+    let relayFailed = false;
     const activeRelay = yield* resolveActiveRelay(ctx).pipe(Effect.orElseSucceed(() => null));
     if (activeRelay !== null) {
+      relayAttempted = true;
       const pullRes = yield* activeRelay.sync
         .pullFromRelay({ nowMs, clockTracker })
         .pipe(Effect.orElseSucceed(() => null));
@@ -2480,6 +2548,11 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         relayPushed = pushRes.pushed;
         yield* Ref.set(lastRelaySyncedAtRef, nowIso);
       }
+      relayFailed = pullRes === null || pushRes === null;
+      yield* FeatureMetrics.count(FeatureMetrics.profileSyncSessions, {
+        transport: "relay",
+        outcome: relayFailed ? "failed" : "ok",
+      });
       yield* activeRelay.sync.gcRelayBlobs({ nowMs }).pipe(Effect.ignore);
     }
 
@@ -2502,7 +2575,29 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     }
 
     const refreshedCtx = (yield* loadActiveContext()) ?? ctx;
-    const projection = yield* runProjection(refreshedCtx);
+    const projection = yield* runProjection(refreshedCtx).pipe(
+      Effect.tapError(() =>
+        Effect.gen(function* () {
+          const failedAtMs = yield* Clock.currentTimeMillis;
+          yield* FeatureMetrics.sample(
+            FeatureMetrics.profileSyncReconcileMs,
+            Math.max(0, failedAtMs - nowMs),
+            { outcome: "failed" },
+          );
+        }),
+      ),
+    );
+
+    const finishedAtMs = yield* Clock.currentTimeMillis;
+    const totalAttempts = outcomes.length + (relayAttempted ? 1 : 0);
+    const totalFailures = failedPeers + (relayFailed ? 1 : 0);
+    const reconcileOutcome =
+      totalFailures === 0 ? "ok" : totalFailures < totalAttempts ? "partial" : "failed";
+    yield* FeatureMetrics.sample(
+      FeatureMetrics.profileSyncReconcileMs,
+      Math.max(0, finishedAtMs - nowMs),
+      { outcome: reconcileOutcome },
+    );
 
     yield* Ref.set(lastReconciledAtRef, nowIso);
     yield* Ref.set(firstReconcileRef, true);
@@ -2536,6 +2631,10 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
 
   const getTransportContext = Effect.fn("ProfileSync.getTransportContext")(function* () {
     if (managedCapabilityDenial(policySummary, "profileSync") !== undefined) {
+      yield* FeatureMetrics.count(FeatureMetrics.profileSyncSessions, {
+        transport: "direct",
+        outcome: "policy_denied",
+      });
       return null;
     }
     const ctx = yield* loadActiveContext();
@@ -2605,6 +2704,15 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
 
     // Validate S3 endpoint against SSRF and plaintext rules before storing or syncing.
     yield* validateS3RelayEndpoint(input.config.endpoint, options.s3ValidationOptions).pipe(
+      Effect.tapError((error) =>
+        error.reason === "ssrf_blocked"
+          ? FeatureMetrics.count(FeatureMetrics.profileSyncRelayOps, {
+              backend: "s3",
+              action: "push",
+              outcome: "ssrf_blocked",
+            })
+          : Effect.void,
+      ),
       Effect.mapError(mapCauseToProfileSyncError("validateS3RelayEndpoint")),
     );
 
@@ -2635,6 +2743,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         signPrivDer: ctx.keys.signPrivDer,
       })
       .pipe(Effect.mapError(mapCauseToProfileSyncError("authorRelayS3")));
+    yield* countAuthoredItems([{ ns: "relay" }]);
 
     yield* ledger
       .putApproval({
@@ -2710,6 +2819,10 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         approvedAt: nowIso,
       })
       .pipe(Effect.mapError(mapCauseToProfileSyncError("putApproval")));
+    yield* FeatureMetrics.count(FeatureMetrics.profileSyncApprovals, {
+      decision: "approved",
+      namespace: FeatureMetrics.profileSyncApprovalNamespace(input.ns),
+    });
 
     yield* runProjection(ctx);
     return { approved: true as const, ns: input.ns, key: input.key, execHash: actualExecHash };
@@ -2729,6 +2842,10 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         decidedAt: isoFromMs(wallNowMs),
       })
       .pipe(Effect.mapError(mapCauseToProfileSyncError("rejectApproval")));
+    yield* FeatureMetrics.count(FeatureMetrics.profileSyncApprovals, {
+      decision: "rejected",
+      namespace: FeatureMetrics.profileSyncApprovalNamespace(input.ns),
+    });
     return { rejected: true as const, ns: input.ns, key: input.key };
   });
 
@@ -2838,6 +2955,11 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         readBlob: (sha256) => ledger.getBlob(sha256).pipe(Effect.orElseSucceed(() => null)),
       });
     }
+
+    yield* FeatureMetrics.count(FeatureMetrics.profileSyncApprovals, {
+      decision: "rolled_back",
+      namespace: "skill",
+    });
 
     return { rolledBack: true as const, skillSlug: input.skillSlug, execHash };
   });
@@ -2984,6 +3106,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           signPrivDer: ctx.keys.signPrivDer,
         })
         .pipe(Effect.mapError(mapCauseToProfileSyncError("writeClientPrefs")));
+      yield* countAuthoredItems(batch);
     }
 
     return { writtenKeys };
@@ -2998,6 +3121,10 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       nowMs,
       profileName: ctx.profileName,
     }).pipe(Effect.mapError(mapCauseToProfileSyncError("exportBackup")));
+    yield* FeatureMetrics.sample(FeatureMetrics.profileSyncBytes, result.bytes.byteLength, {
+      direction: "sent",
+      kind: "backup",
+    });
 
     return {
       bytesBase64: bytesToBase64(result.bytes),
@@ -3050,6 +3177,10 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         ...(input.origins !== undefined ? { origins: input.origins } : {}),
       },
     ).pipe(Effect.mapError(mapCauseToProfileSyncError("importBackup")));
+    yield* FeatureMetrics.sample(FeatureMetrics.profileSyncBytes, encryptedBytes.byteLength, {
+      direction: "received",
+      kind: "backup",
+    });
 
     yield* Ref.set(detachedRef, false);
     if (imported.profileName !== undefined) {
@@ -3141,6 +3272,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           signPrivDer: ctx.keys.signPrivDer,
         })
         .pipe(Effect.mapError(mapCauseToProfileSyncError("publishLocalSharedInstruction")));
+      yield* countAuthoredItems([{ ns: "instructions" }]);
       return { published: true };
     },
   );
@@ -3179,6 +3311,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           signPrivDer: ctx.keys.signPrivDer,
         })
         .pipe(Effect.mapError(mapCauseToProfileSyncError("publishLocalMemoryChange")));
+      yield* countAuthoredItems([{ ns: "memory" }]);
       return { published: true };
     },
   );
@@ -3204,6 +3337,11 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         ...(input.confirmedByUser !== undefined ? { confirmedByUser: input.confirmedByUser } : {}),
       });
       if (breaker.action !== "allow") {
+        if (breaker.action === "blocked") {
+          yield* FeatureMetrics.count(FeatureMetrics.profileSyncMassDeleteBlocked, {
+            namespace: FeatureMetrics.profileSyncMassDeleteNamespace("skill"),
+          });
+        }
         return { publishedCount: 0, breaker };
       }
 
@@ -3262,6 +3400,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
             signPrivDer: ctx.keys.signPrivDer,
           })
           .pipe(Effect.mapError(mapCauseToProfileSyncError("publishLocalSkillChange")));
+        yield* countAuthoredItems(batch);
       }
 
       return { publishedCount: batch.length, breaker };
@@ -3300,6 +3439,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
             signPrivDer: ctx.keys.signPrivDer,
           })
           .pipe(Effect.mapError(mapCauseToProfileSyncError("publishLocalScheduleReplicas")));
+        yield* countAuthoredItems(batch);
       }
       return { publishedCount: batch.length };
     },
@@ -3371,6 +3511,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
             signPrivDer: ctx.keys.signPrivDer,
           })
           .pipe(Effect.mapError(mapCauseToProfileSyncError("publishLocalThemeChange")));
+        yield* countAuthoredItems(batch);
       }
       return { publishedCount: batch.length };
     },
@@ -3398,6 +3539,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
             signPrivDer: ctx.keys.signPrivDer,
           })
           .pipe(Effect.mapError(mapCauseToProfileSyncError("publishLocalKeybindingDeltas")));
+        yield* countAuthoredItems(batch);
       }
       return { publishedCount: batch.length };
     },
@@ -3420,6 +3562,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           signPrivDer: ctx.keys.signPrivDer,
         })
         .pipe(Effect.mapError(mapCauseToProfileSyncError("publishLocalRepoSettings")));
+      yield* countAuthoredItems([{ ns: "repo-settings" }]);
       return { published: true };
     },
   );

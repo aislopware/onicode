@@ -39,6 +39,7 @@ import {
   failEnvironmentInternal,
   failEnvironmentScopeRequired,
 } from "../auth/http.ts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import { IsPublicRequest } from "../publicAccess/publicRequest.ts";
 import { requestUrl } from "../requestUrl.ts";
 import { declineSocketCompression } from "../socketCompression.ts";
@@ -1744,6 +1745,29 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
         });
       }
       stream.send(encrypted.success);
+      if (message.type === "blob_chunk" || message.type === "blobs_resp") {
+        yield* FeatureMetrics.sample(
+          FeatureMetrics.profileSyncBytes,
+          encrypted.success.byteLength,
+          {
+            direction: "sent",
+            kind: "blob",
+          },
+        );
+      } else if (
+        message.type === "pull_resp" ||
+        message.type === "manifest_resp" ||
+        message.type === "entries_resp"
+      ) {
+        yield* FeatureMetrics.sample(
+          FeatureMetrics.profileSyncBytes,
+          encrypted.success.byteLength,
+          {
+            direction: "sent",
+            kind: "delta",
+          },
+        );
+      }
     });
 
     const peerHelloDeferred = yield* Deferred.make<
@@ -1841,6 +1865,7 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
       let remaining: Array<SignedLedgerEntry> = ordered;
       let mergedCount = 0;
       let sawMemberChange = false;
+      const mergedByClass = new Map<FeatureMetrics.ProfileSyncEntryClass, number>();
       const nowMs = yield* getWallNowMs();
 
       // Retry unknown_origin entries while admit edges make progress so multi-hop admit chains converge in one batch.
@@ -1858,6 +1883,8 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
           if (mergeRes._tag === "Success") {
             if (mergeRes.success.outcome === "applied") {
               mergedCount += 1;
+              const entryClass = FeatureMetrics.profileSyncEntryClass(entry.ns);
+              mergedByClass.set(entryClass, (mergedByClass.get(entryClass) ?? 0) + 1);
               progress = true;
               if (entry.ns === MEMBER_NAMESPACE) {
                 sawMemberChange = true;
@@ -1871,6 +1898,14 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
           }
         }
         remaining = deferred;
+      }
+
+      for (const [entryClass, count] of mergedByClass) {
+        yield* FeatureMetrics.count(
+          FeatureMetrics.profileSyncEntries,
+          { direction: "merged", class: entryClass },
+          count,
+        );
       }
 
       if (sawMemberChange) {
@@ -2042,6 +2077,10 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
               }),
           ),
         );
+        yield* FeatureMetrics.sample(FeatureMetrics.profileSyncBytes, bytes.byteLength, {
+          direction: "received",
+          kind: "blob",
+        });
         syncedBlobs += 1;
       });
 
@@ -2372,6 +2411,16 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
             }),
           );
           return;
+        }
+        if (
+          msg.type === "pull_resp" ||
+          msg.type === "manifest_resp" ||
+          msg.type === "entries_resp"
+        ) {
+          yield* FeatureMetrics.sample(FeatureMetrics.profileSyncBytes, event.bytes.byteLength, {
+            direction: "received",
+            kind: "delta",
+          });
         }
         yield* handleInboundMessage(msg);
       }
@@ -3195,6 +3244,23 @@ function hasForbiddenRpcAuthCredentials(
   return false;
 }
 
+function sessionOutcomeForTransportError(
+  error: ProfileTransportError,
+): "rejected" | "disconnected" | "failed" {
+  switch (error.reason) {
+    case "profile_mismatch":
+    case "unauthorized_member":
+    case "invalid_signature":
+    case "pipe_limit_exceeded":
+      return "rejected";
+    case "stream_closed":
+    case "pipe_closed":
+      return "disconnected";
+    default:
+      return "failed";
+  }
+}
+
 export const handleProfileSyncUpgrade = Effect.fn("ProfileSync.handleProfileSyncUpgrade")(
   function* (
     request: HttpServerRequest.HttpServerRequest,
@@ -3203,6 +3269,10 @@ export const handleProfileSyncUpgrade = Effect.fn("ProfileSync.handleProfileSync
   ) {
     // Never serve /profile-sync over the PublicAccess Tailscale Funnel listener.
     if (yield* IsPublicRequest) {
+      yield* FeatureMetrics.count(FeatureMetrics.profileSyncSessions, {
+        transport: "direct",
+        outcome: "rejected",
+      });
       return HttpServerResponse.text("Forbidden", { status: 403 });
     }
     if (request.headers.upgrade?.toLowerCase() !== "websocket") {
@@ -3211,6 +3281,10 @@ export const handleProfileSyncUpgrade = Effect.fn("ProfileSync.handleProfileSync
     const parsedUrl = Option.getOrUndefined(requestUrl(request));
     // Reject RPC session tokens and peer links; authenticate exclusively via SIGMA-I member keys.
     if (hasForbiddenRpcAuthCredentials(request, parsedUrl)) {
+      yield* FeatureMetrics.count(FeatureMetrics.profileSyncSessions, {
+        transport: "direct",
+        outcome: "rejected",
+      });
       return HttpServerResponse.text("Profile sync authenticates exclusively with SIGMA-I.", {
         status: 403,
       });
@@ -3250,7 +3324,21 @@ export const handleProfileSyncUpgrade = Effect.fn("ProfileSync.handleProfileSync
           );
         }
       }),
-    ).pipe(Effect.ignore);
+    ).pipe(
+      Effect.tap(() =>
+        FeatureMetrics.count(FeatureMetrics.profileSyncSessions, {
+          transport: "direct",
+          outcome: "ok",
+        }),
+      ),
+      Effect.tapError((error) =>
+        FeatureMetrics.count(FeatureMetrics.profileSyncSessions, {
+          transport: "direct",
+          outcome: sessionOutcomeForTransportError(error),
+        }),
+      ),
+      Effect.ignore,
+    );
 
     return HttpServerResponse.empty();
   },
@@ -3279,6 +3367,10 @@ export function makeProfileSyncRouteLayer(
 export const handleProfilePipeUpgrade = Effect.fn("ProfileSync.handleProfilePipeUpgrade")(
   function* (request: HttpServerRequest.HttpServerRequest, context: ProfilePipeUpgradeContext) {
     if (yield* IsPublicRequest) {
+      yield* FeatureMetrics.count(FeatureMetrics.profileSyncSessions, {
+        transport: "blind_pipe",
+        outcome: "rejected",
+      });
       return HttpServerResponse.text("Forbidden", { status: 403 });
     }
     if (request.headers.upgrade?.toLowerCase() !== "websocket") {
@@ -3304,6 +3396,10 @@ export const handleProfilePipeUpgrade = Effect.fn("ProfileSync.handleProfilePipe
       return HttpServerResponse.text("Missing peerMemberId parameter.", { status: 400 });
     }
     if (context.pipeHub.activePipeCount() >= context.pipeHub.limits.maxActivePipes) {
+      yield* FeatureMetrics.count(FeatureMetrics.profileSyncSessions, {
+        transport: "blind_pipe",
+        outcome: "rejected",
+      });
       return HttpServerResponse.text("Too many active profile pipes.", { status: 429 });
     }
 
@@ -3330,7 +3426,21 @@ export const handleProfilePipeUpgrade = Effect.fn("ProfileSync.handleProfilePipe
           context.sessionOptions,
         );
       }),
-    ).pipe(Effect.ignore);
+    ).pipe(
+      Effect.tap(() =>
+        FeatureMetrics.count(FeatureMetrics.profileSyncSessions, {
+          transport: "blind_pipe",
+          outcome: "ok",
+        }),
+      ),
+      Effect.tapError((error) =>
+        FeatureMetrics.count(FeatureMetrics.profileSyncSessions, {
+          transport: "blind_pipe",
+          outcome: sessionOutcomeForTransportError(error),
+        }),
+      ),
+      Effect.ignore,
+    );
 
     return HttpServerResponse.empty();
   },

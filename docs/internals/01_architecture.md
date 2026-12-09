@@ -24,8 +24,42 @@ but its renderer follows the same boundary.
 
 Client preferences live in the current client; environment defaults and project overrides live on
 their owning server. An unavailable settings target must never fall back to another environment.
-**All environments** is an explicit bulk edit of currently connected servers, not a durable global
-default or sync promise.
+For standalone environments, **All environments** is an explicit bulk edit of currently connected
+servers, not a durable global default. When environments join a sync profile, shared settings,
+instructions, and repository defaults replicate through the profile ledger below while per-machine
+and per-checkout overrides stay local to each server.
+
+## Cross-environment sync
+
+Profile sync is opt-in and stores its replicated state in `<userdata>/profile.sqlite`, separate
+from `<userdata>/statev2.sqlite` ([`ProfileLedger.ts`](../../apps/server/src/profileSync/ProfileLedger.ts)):
+
+- **Why a separate database.** Standalone hosts pay zero storage or CPU cost, small replicated
+  configuration and memory stay decoupled from multi-gigabyte thread transcripts, local ledger
+  authoring can commit with `PRAGMA synchronous = FULL` (preventing sequence reuse across power
+  loss) without slowing orchestration writes, and dev snapshots in
+  [`migrate-dev-db.ts`](../../apps/server/scripts/migrate-dev-db.ts) drop `profile.sqlite` and
+  profile keys so development instances never impersonate live replicas.
+- **Convergence and membership.** Replicated records form a signed total-order LWW join-semilattice
+  keyed by canonical content and author signature, so replicas converge without version vectors or
+  three-way merges. Membership uses grow-only admit edges and resolves removals via a Dung
+  grounded-extension fixpoint ([`ProfileMembership.ts`](../../apps/server/src/profileSync/ProfileMembership.ts)),
+  so cyclic or conflicting removals halt deterministically as disputes regardless of arrival order.
+- **Class A / B / C execution boundary.** Every synced setting and resource is classified at
+  compile time ([`profileSync.ts`](../../packages/contracts/src/profileSync.ts)): Class A state
+  applies automatically; Class B executable or credential-routing resources (skills, plugins, MCP
+  transports, workflows, scripts, provider execution fields, custom theme CSS, relay endpoints)
+  stage outside live paths and never materialize until locally approved in
+  [`ProfileProjector.ts`](../../apps/server/src/profileSync/ProfileProjector.ts) (approvals stay
+  local and never enter the ledger); Class C state (credentials, host posture, local paths) never
+  replicates.
+- **Forward-compatibility floor.** Mixed-version fleets depend on four invariants enforced from
+  day one: unknown namespaces and their blobs are stored and relayed opaquely without
+  materializing; entries with a higher `schema_ver` than the local build supports stay read-only so
+  older servers never strip unknown fields by re-encoding; servers halt writes and materialization
+  when a signed `min_protocol` exceeds their version; and a key's classification must never change
+  in place from automatic to approval-gated (introduce a new key name instead so older servers do
+  not auto-materialize it).
 
 ## Durable intent and side effects
 

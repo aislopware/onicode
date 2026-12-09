@@ -146,6 +146,34 @@ through `/api/preview/tunnel` on the environment's own origin:
 - **Off stays routed.** With `allowsPreviewTunnel` off, the partition keeps its tunnel proxy, so a
   desktop tab left open fails instead of loading the reviewer's own localhost.
 
+## Cross-environment profile sync
+
+Profile sync replicates configuration and knowledge across servers without a hosted service across
+four topologies ([`ProfileTransport.ts`](../../apps/server/src/profileSync/ProfileTransport.ts),
+[`ProfileRelay.ts`](../../apps/server/src/profileSync/ProfileRelay.ts)):
+
+1. **Direct server-to-server (`/profile-sync`).** Mounted only on the main listener
+   ([`http.ts`](../../apps/server/src/http.ts)), never on the dedicated Tailscale Funnel listener
+   in `PublicAccess`. It bypasses loopback trust entirely and authenticates solely with mutual
+   SIGMA-I member keys; mobile clients never run a replica.
+2. **SSH tunnel-attached peering (`offerRoute`).** When desktop connects to a remote server over an
+   SSH loopback tunnel (`127.0.0.1`), it passes that local tunnel URL to the local server through
+   `profileSync.offerRoute`. Offered routes live strictly in RAM and are never persisted into
+   roster `origins`, keeping the rule above that loopback is never a machine's address and avoiding
+   `ssh -R` reverse tunnels.
+3. **Remote-only desktop blind SIGMA-I pipe (`/profile-sync/pipe`).** When desktop runs with
+   `localEnvironmentEnabled` off, [`DesktopProfilePipe`](../../apps/desktop/src/profileSync/DesktopProfilePipe.ts)
+   connects to `/profile-sync/pipe` on two servers in the same profile (requiring `profile-pipe`
+   tickets with `access:write` on both sides) and bridges opaque binary frames without inspecting
+   plaintext, holding member keys, or writing to disk. End-to-end SIGMA-I inside the pipe rejects
+   cross-profile bridging on the first handshake frame. Never runs on mobile.
+4. **BYO Encrypted Relay (Folder and S3-compatible).** For machines rarely online together, servers
+   exchange end-to-end encrypted deltas, snapshots, and blobs through a user-owned folder or
+   S3-compatible bucket. S3 endpoints enforce HTTPS for public hosts (allowing plain HTTP only on
+   private LAN or Tailscale addresses) and validate the resolved IP at connect time on both the
+   initial request and every redirect, blocking loopback, IPv4/IPv6 link-local, cloud metadata
+   (IMDS, including AWS IPv6 IMDS), and IPv4-mapped/embedded IPv6 equivalents.
+
 ## Access and process ownership are separate
 
 - Tailscale supplies an endpoint for normal pairing; auth remains the environment's responsibility.

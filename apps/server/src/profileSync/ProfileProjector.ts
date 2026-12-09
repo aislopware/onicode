@@ -47,6 +47,7 @@ import type {
 import type { KeybindingSyncPlatform, SyncedKeybindingDeltaPatch } from "../keybindings.ts";
 import { preserveLocalMcpSecretsOnSync } from "../mcpServerSecrets.ts";
 import type { SyncedMemoryBatchEntry, SyncedMemoryNote } from "../memory/MemoryStore.ts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import type { PortableIssueTrackerRepoBinding } from "../persistence/IssueTrackerBindings.ts";
 import { unmanagedSettings, type ManagedSettings } from "../policy/managedSettings.ts";
 import type { ScheduleReplica } from "../scheduledTasks/ScheduledTaskService.ts";
@@ -1635,6 +1636,8 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
       readonly detail: EvaluateProjectionResult;
     }> = [];
 
+    const heldByReason = new Map<ProfileSyncHeldReason, number>();
+
     for (const entry of input.entries) {
       if (entry.ns === MEMBER_NAMESPACE || entry.ns === PROFILE_NAMESPACE) continue;
       const detail = evaluateProjectionDetailed({
@@ -1666,6 +1669,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
 
       if (detail.held !== null) {
         heldEntries.push({ entry, reason: detail.held });
+        heldByReason.set(detail.held, (heldByReason.get(detail.held) ?? 0) + 1);
         if (detail.held === "approval") {
           const existingApproval = input.approvals?.get(`${entry.ns}/${entry.key}`);
           pendingApprovals.push(
@@ -1675,6 +1679,10 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
         continue;
       }
       readyEntries.push({ entry, detail });
+    }
+
+    for (const [reason, count] of heldByReason) {
+      yield* FeatureMetrics.count(FeatureMetrics.profileSyncHeld, { reason }, count);
     }
 
     // Group server-settings mutations so settings.json writes happen cleanly with MCP secret preservation.
@@ -1706,6 +1714,13 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
       Array<SyncedKeybindingDeltaPatch>
     >();
 
+    const appliedByClass = new Map<FeatureMetrics.ProfileSyncEntryClass, number>();
+    const markApplied = (ns: string) => {
+      appliedCount += 1;
+      const entryClass = FeatureMetrics.profileSyncEntryClass(ns);
+      appliedByClass.set(entryClass, (appliedByClass.get(entryClass) ?? 0) + 1);
+    };
+
     for (const { entry, detail } of readyEntries) {
       const compositeKey = `${entry.ns}/${entry.key}`;
       const payload = entry.deleted === 0 ? decodeEntryJsonPayload(entry.value) : null;
@@ -1724,7 +1739,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             hosts[kind] = { ...existingHost, ...rest };
             settingsPatch.sourceControlHosts = hosts;
             settingsMutated = true;
-            appliedCount += 1;
+            markApplied(entry.ns);
           }
           continue;
         }
@@ -1744,7 +1759,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
               }
             }
             settingsMutated = true;
-            appliedCount += 1;
+            markApplied(entry.ns);
           }
         }
         continue;
@@ -1759,7 +1774,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
               scripts as ServerSettings["defaultProjectScripts"];
           }
           settingsMutated = true;
-          appliedCount += 1;
+          markApplied(entry.ns);
         } else if (entry.key === "otlpUrls" && workingSettings !== null) {
           const urls = isRecord(payload) ? payload : {};
           const currentObs = workingSettings.observability as ServerSettings["observability"];
@@ -1779,7 +1794,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           settingsPatch.observability = observability;
           workingSettings.observability = observability;
           settingsMutated = true;
-          appliedCount += 1;
+          markApplied(entry.ns);
         } else if (
           entry.key === "cloudSpeechCredentials" &&
           workingSettings !== null &&
@@ -1797,7 +1812,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           settingsPatch.cloudSpeechCredentials = nextCreds;
           workingSettings.cloudSpeechCredentials = nextCreds;
           settingsMutated = true;
-          appliedCount += 1;
+          markApplied(entry.ns);
         }
         continue;
       }
@@ -1809,7 +1824,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
         }
         if (entry.deleted === 0 && isRecord(payload)) {
           providerSharedById.set(entry.key, payload);
-          appliedCount += 1;
+          markApplied(entry.ns);
         }
         continue;
       }
@@ -1817,7 +1832,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
       if (entry.ns === "provider-exec") {
         if (entry.deleted === 0 && isRecord(payload)) {
           providerExecById.set(entry.key, payload);
-          appliedCount += 1;
+          markApplied(entry.ns);
         }
         continue;
       }
@@ -1841,7 +1856,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
         } else {
           favoritesMap.delete(entry.key);
         }
-        appliedCount += 1;
+        markApplied(entry.ns);
         continue;
       }
 
@@ -1854,7 +1869,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
         if (entry.deleted === 0 && isRecord(payload)) {
           modelPrefsPatch[entry.key] = payload;
         }
-        appliedCount += 1;
+        markApplied(entry.ns);
         continue;
       }
 
@@ -1864,7 +1879,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
         } else if (isRecord(payload) && isRecord(payload.transport)) {
           mcpTransportByName.set(entry.key, payload.transport as unknown as McpServerTransport);
         }
-        appliedCount += 1;
+        markApplied(entry.ns);
         continue;
       }
 
@@ -1875,7 +1890,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
         }
         if (entry.deleted === 0 && isRecord(payload) && typeof payload.enabled === "boolean") {
           mcpSwitchByName.set(entry.key, payload.enabled);
-          appliedCount += 1;
+          markApplied(entry.ns);
         }
         continue;
       }
@@ -1895,7 +1910,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
         settingsPatch.textGenerators = typedMap;
         workingSettings.textGenerators = typedMap;
         settingsMutated = true;
-        appliedCount += 1;
+        markApplied(entry.ns);
         continue;
       }
 
@@ -1915,7 +1930,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
         settingsPatch.usageLimitSources = typedMap;
         workingSettings.usageLimitSources = typedMap;
         settingsMutated = true;
-        appliedCount += 1;
+        markApplied(entry.ns);
         continue;
       }
 
@@ -1935,7 +1950,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
         settingsPatch.secretProviders = typedMap;
         workingSettings.secretProviders = typedMap;
         settingsMutated = true;
-        appliedCount += 1;
+        markApplied(entry.ns);
         continue;
       }
 
@@ -1948,7 +1963,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           hosts[entry.key] = { ...existingHost, ...rest };
           settingsPatch.sourceControlHosts = hosts;
           settingsMutated = true;
-          appliedCount += 1;
+          markApplied(entry.ns);
         }
         continue;
       }
@@ -1965,7 +1980,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           settingsPatch.deviceHosts = nextList;
           workingSettings.deviceHosts = nextList;
           settingsMutated = true;
-          appliedCount += 1;
+          markApplied(entry.ns);
         } else if (entry.key.startsWith("eas/")) {
           const id = entry.key.slice("eas/".length);
           const currentList = workingSettings.easDeviceHosts as ServerSettings["easDeviceHosts"];
@@ -1977,7 +1992,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           settingsPatch.easDeviceHosts = nextList;
           workingSettings.easDeviceHosts = nextList;
           settingsMutated = true;
-          appliedCount += 1;
+          markApplied(entry.ns);
         } else if (entry.key.startsWith("farm/")) {
           const id = entry.key.slice("farm/".length);
           const currentList = workingSettings.farmDeviceHosts as ServerSettings["farmDeviceHosts"];
@@ -1989,7 +2004,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           settingsPatch.farmDeviceHosts = nextList;
           workingSettings.farmDeviceHosts = nextList;
           settingsMutated = true;
-          appliedCount += 1;
+          markApplied(entry.ns);
         }
         continue;
       }
@@ -2018,7 +2033,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
                 }
               : {}),
           });
-          appliedCount += 1;
+          markApplied(entry.ns);
         }
         continue;
       }
@@ -2033,7 +2048,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
               payload,
               deleted: entry.deleted > 0,
             });
-            appliedCount += 1;
+            markApplied(entry.ns);
           }
         }
         continue;
@@ -2074,7 +2089,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
                 text: res.previousText,
               });
             }
-            appliedCount += 1;
+            markApplied(entry.ns);
           }
         }
         continue;
@@ -2104,7 +2119,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
               },
             });
           }
-          appliedCount += 1;
+          markApplied(entry.ns);
         }
         continue;
       }
@@ -2113,7 +2128,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
         if (entry.deleted > 0) {
           if (hooks.removeSkill !== undefined) {
             yield* hooks.removeSkill(entry.key);
-            appliedCount += 1;
+            markApplied(entry.ns);
           }
         } else if (isRecord(payload) && Array.isArray(payload.manifest)) {
           if (hooks.applySkill !== undefined) {
@@ -2124,6 +2139,10 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             });
             if (detail.autoAcceptedSkillUpdate && detail.execHash !== null) {
               autoAcceptedSkills.push(entry.key);
+              yield* FeatureMetrics.count(FeatureMetrics.profileSyncApprovals, {
+                decision: "auto_accepted",
+                namespace: "skill",
+              });
               if (hooks.recordSkillAutoAccept !== undefined) {
                 const prevApproval = input.approvals?.get(`skill/${entry.key}`);
                 yield* hooks.recordSkillAutoAccept({
@@ -2136,7 +2155,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
                 });
               }
             }
-            appliedCount += 1;
+            markApplied(entry.ns);
           }
         }
         continue;
@@ -2146,7 +2165,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
         if (entry.deleted > 0) {
           if (hooks.removePlugin !== undefined) {
             yield* hooks.removePlugin(entry.key as PluginId);
-            appliedCount += 1;
+            markApplied(entry.ns);
           }
         } else if (isRecord(payload) && hooks.applyPlugin !== undefined) {
           const originIdentity = roster.identities.get(entry.originMemberId);
@@ -2167,7 +2186,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
               : {}),
             maxBundleBytes: maxCapBytesForEntry("plugin", input.managedPolicySummary),
           });
-          appliedCount += 1;
+          markApplied(entry.ns);
         }
         continue;
       }
@@ -2176,7 +2195,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
         if (entry.deleted > 0) {
           if (hooks.removeWorkflow !== undefined) {
             yield* hooks.removeWorkflow(entry.key, entry.key);
-            appliedCount += 1;
+            markApplied(entry.ns);
           }
         } else if (isRecord(payload) && hooks.applyWorkflow !== undefined) {
           yield* hooks.applyWorkflow({
@@ -2184,7 +2203,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             payload: payload as unknown as SyncedWorkflowPayload,
             readBlob: input.readBlob,
           });
-          appliedCount += 1;
+          markApplied(entry.ns);
         }
         continue;
       }
@@ -2195,11 +2214,11 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           if (entry.deleted > 0) {
             if (hooks.removeScheduleReplica !== undefined) {
               yield* hooks.removeScheduleReplica(parsed.ownerMemberId, parsed.taskId);
-              appliedCount += 1;
+              markApplied(entry.ns);
             }
           } else if (isRecord(payload)) {
             scheduleReplicas.push(payload as unknown as ScheduleReplica);
-            appliedCount += 1;
+            markApplied(entry.ns);
           }
         }
         continue;
@@ -2209,7 +2228,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
         if (entry.deleted > 0) {
           if (hooks.removeTheme !== undefined) {
             yield* hooks.removeTheme(entry.key);
-            appliedCount += 1;
+            markApplied(entry.ns);
           }
         } else if (hooks.applyTheme !== undefined && isRecord(payload) && isRecord(payload.theme)) {
           let background: SyncedThemeBackground | null | undefined = undefined;
@@ -2234,7 +2253,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             theme: payload.theme as unknown as SyncedThemeFile,
             ...(background !== undefined ? { background } : {}),
           });
-          appliedCount += 1;
+          markApplied(entry.ns);
         }
         continue;
       }
@@ -2250,7 +2269,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
                   ? payload
                   : null;
           yield* hooks.applyThemeCss(entry.key, css);
-          appliedCount += 1;
+          markApplied(entry.ns);
         }
         continue;
       }
@@ -2277,7 +2296,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
                 defaultThemeSetAt: payload.defaultThemeSetAt,
               },
             });
-            appliedCount += 1;
+            markApplied(entry.ns);
           } else if (
             entry.key === "appearance" &&
             typeof payload.defaultAppearance === "string" &&
@@ -2290,7 +2309,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
                 defaultAppearanceSetAt: payload.defaultAppearanceSetAt,
               },
             });
-            appliedCount += 1;
+            markApplied(entry.ns);
           }
         }
         continue;
@@ -2308,7 +2327,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
                 : (payload as unknown as KeybindingRule),
           });
           keybindingDeltasByPlatform.set(parsed.platform, list);
-          appliedCount += 1;
+          markApplied(entry.ns);
         }
         continue;
       }
@@ -2320,7 +2339,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             payload,
             deleted: entry.deleted > 0,
           });
-          appliedCount += 1;
+          markApplied(entry.ns);
         }
       }
     }
@@ -2420,6 +2439,14 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
       for (const [platform, entries] of Array.from(keybindingDeltasByPlatform.entries())) {
         yield* hooks.applyKeybindingDeltas({ platform, entries });
       }
+    }
+
+    for (const [entryClass, count] of appliedByClass) {
+      yield* FeatureMetrics.count(
+        FeatureMetrics.profileSyncEntries,
+        { direction: "applied", class: entryClass },
+        count,
+      );
     }
 
     return {

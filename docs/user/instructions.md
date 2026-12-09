@@ -9,14 +9,27 @@ with them, so you stop repeating yourself and switching providers keeps the same
 Open **Settings → Instructions** or the command palette, or type `/instructions` in the composer,
 on desktop and mobile. From a thread, `/instructions` opens that thread's project first.
 
-There are two kinds:
+There are up to four scopes, from broadest to most specific:
 
-- **Environment instructions** apply to every project on that machine.
-- **Project instructions** apply only to threads in that project. With a project selected in
-  Settings, you edit that project's text.
+- **All my machines** (when [Synced machines](./synced-machines.md) is enabled): shared standing
+  rules synced to every machine in your profile.
+- **This machine**: environment instructions that apply to every project on this server only (for
+  example, host-specific paths or local tooling).
+- **This repo, all machines** (when Synced machines is enabled and the project is bound to a
+  repository): shared repository rules synced across bound checkouts of that repository.
+- **This checkout**: project instructions that apply only to this specific checkout on this
+  machine.
 
-Agents get both, environment first, then the project's. When the two disagree, say which wins in
-the text itself; agents read the project's rules last.
+With no project selected, **Settings → Instructions** edits **All my machines** and **This
+machine**. If you already have machine instructions and turn on Synced machines, use **Share
+sections…** to move selected Markdown sections into **All my machines** while keeping host-specific
+sections local. With a project selected, you edit **This repo, all machines** and **This
+checkout**. Standalone machines without a sync profile show only the local machine and project
+scopes.
+
+Agents receive all non-empty scopes in order: plugin rules, **All my machines**, **This machine**,
+**This repo, all machines**, and **This checkout**. When two scopes disagree, say which wins in the
+text itself; agents read the most specific scope last.
 
 Clearing the text and saving removes them. Editing and removing them needs the same access as
 setting up providers, so a paired device with lesser access can't change what your agents follow.
@@ -43,17 +56,22 @@ or that should hold across every provider.
 
 ## Size
 
-Every message that carries them spends tokens, so keep them short. Past 32 KB Onicode warns you;
-it still saves them.
+Every message that carries instructions spends tokens, so keep them short. Onicode checks the
+combined size across active scopes:
+
+- Past **24 KB** (24,000 bytes), Onicode warns you for **Antigravity**, which drops instructions
+  beyond that limit.
+- Past **32 KB**, Onicode warns you for all providers; it still saves your instructions.
 
 ## Agents can suggest changes
 
 When you tell an agent something like "from now on, always run the linter before committing", it
-may ask to add that to your instructions. You see the change as a diff on a card in the thread and
-choose **Approve** or **Decline**. Approving needs the same access as editing them, so a device
-without it can only decline. Nothing changes until you approve, and agents can never edit
-your instructions themselves. If they changed while the card was open, approving still adds the
-change when it fits the new text, such as a new paragraph. When it no longer fits, your newer text
-stays, the card shows as expired, and the agent is told to look again.
+may ask to add that to your local instructions (**This machine** or **This checkout**). You see the
+change as a diff on a card in the thread and choose **Approve** or **Decline**. Approving needs the
+same access as editing them, so a device without it can only decline. Nothing changes until you
+approve, and agents can never edit your instructions themselves or write directly to shared tiers.
+If they changed while the card was open, approving still adds the change when it fits the new text,
+such as a new paragraph. When it no longer fits, your newer text stays, the card shows as expired,
+and the agent is told to look again.
 
 Older mobile app versions show the same card as text, with the diff in it.

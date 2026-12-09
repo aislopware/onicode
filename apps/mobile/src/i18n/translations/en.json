@@ -3006,6 +3006,86 @@
       }
     ]
   ],
+  "033159567264632a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Checked profile sync status ", ["count"], " time"],
+        "other": ["Checked profile sync status ", ["count"], " times"]
+      }
+    ]
+  ],
+  "150e3d650cc90b88": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to check profile sync status ", ["count"], " time"],
+        "other": ["Tried to check profile sync status ", ["count"], " times"]
+      }
+    ]
+  ],
+  "817fe797609c4e7b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listed synced machines ", ["count"], " time"],
+        "other": ["Listed synced machines ", ["count"], " times"]
+      }
+    ]
+  ],
+  "d4b981154cc4a5cb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to list synced machines ", ["count"], " time"],
+        "other": ["Tried to list synced machines ", ["count"], " times"]
+      }
+    ]
+  ],
+  "fb82024956605f4d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listed pending sync approvals ", ["count"], " time"],
+        "other": ["Listed pending sync approvals ", ["count"], " times"]
+      }
+    ]
+  ],
+  "0f54d9597bfa6e84": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to list pending sync approvals ", ["count"], " time"],
+        "other": ["Tried to list pending sync approvals ", ["count"], " times"]
+      }
+    ]
+  ],
+  "e2908cd48cd4c266": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Reconciled profile sync ", ["count"], " time"],
+        "other": ["Reconciled profile sync ", ["count"], " times"]
+      }
+    ]
+  ],
+  "0c6d253efeb5dc2d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to reconcile profile sync ", ["count"], " time"],
+        "other": ["Tried to reconcile profile sync ", ["count"], " times"]
+      }
+    ]
+  ],
   "854c0437cca7a6c7": [["provider"], " has a newer version. Check for update to review it."],
   "0eb915f494df8a30": [["provider"], " no longer has it installed. Onicode still uses this copy."],
   "de7f446026fe37da": [
@@ -6352,6 +6432,62 @@
       }
     ]
   ],
+  "c4fab0cabdc00ccf": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Read profile sync status",
+        "declined": "Declined to read profile sync status",
+        "failed": "Failed to read profile sync status",
+        "inProgress": "Reading profile sync status",
+        "other": "Reading profile sync status",
+        "stopped": "Stopped reading profile sync status"
+      }
+    ]
+  ],
+  "f1a46415b396134e": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listed synced machines",
+        "declined": "Declined to list synced machines",
+        "failed": "Failed to list synced machines",
+        "inProgress": "Listing synced machines",
+        "other": "Listing synced machines",
+        "stopped": "Stopped listing synced machines"
+      }
+    ]
+  ],
+  "683bea689efb1182": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listed pending sync approvals",
+        "declined": "Declined to list pending sync approvals",
+        "failed": "Failed to list pending sync approvals",
+        "inProgress": "Listing pending sync approvals",
+        "other": "Listing pending sync approvals",
+        "stopped": "Stopped listing pending sync approvals"
+      }
+    ]
+  ],
+  "755b356364752faf": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Reconciled profile sync",
+        "declined": "Declined to reconcile profile sync",
+        "failed": "Failed to reconcile profile sync",
+        "inProgress": "Reconciling profile sync",
+        "other": "Reconciling profile sync",
+        "stopped": "Stopped reconciling profile sync"
+      }
+    ]
+  ],
   "35bce3e0c031e2f9": "Context compaction failed",
   "e6f8df86f9a695b1": "Context compaction stopped",
   "9993eae2878cea04": "Compacting context",
@@ -6817,6 +6953,11 @@
   "cae675e4fe1f0bae": ["resets in ", ["duration"]],
   "5c9546c1890c92e4": "Settings",
   "5fc39e81d8249875": "Environments",
+  "d0d8d5d99839835d": "Synced machines",
+  "969c6dfdfacd5f51": "Needs attention",
+  "f820aa6f07a35735": "Secret providers",
+  "c0d0147956a65096": "Review synced item",
+  "bc2d698fa583cb85": "Remove & revoke machine",
   "96f454d7c26fe401": "Use in another app",
   "66029954dc3532cb": "MCP servers",
   "4bbcf45a5431af18": "MCP server",
@@ -8928,6 +9069,7 @@
   "c0a2d58ea50122a3": "The tracker refused it.",
   "255cee0e782b345c": "New thread in…",
   "03bc8a7318d5c286": "Manage environments",
+  "11af460a227a09f6": "Sync: Review attention items",
   "7ea34b669956ae45": "Memory",
   "6c6f3fe0e66aed59": "Usage",
   "9a9813c9ac981d18": "Triage an issue",
@@ -10938,6 +11080,11 @@
   "5bb94761835c3a6c": "Other apps",
   "13358be809b1ba8a": "Use in another app (MCP)",
   "1e4b10484ef5f0f9": "Connect Claude Code, Codex, ChatGPT and other apps to this environment.",
+  "9097cd37cfd2491c": "Sync & secrets",
+  "d2b5a5f213f87091": ["Profile: ", ["profile"]],
+  "046def805f8f2bad": "Create or join a sync profile for this machine.",
+  "f228bb92e6f9c3a5": [["count"], " synced items waiting for review on this machine."],
+  "1c6afa390a32a407": "Unlock Bitwarden or inspect configured secret vaults.",
   "d06388e2bf319e45": "Skills, commands, hooks, rules and MCP servers every agent here gets.",
   "764828e4b7507466": "Remote desktop",
   "880078d5909f2abe": "View screen",
@@ -11051,9 +11198,13 @@
   "50e8493a09ba1bce": "Converted",
   "93ae2fa5b129bf50": "Through Onicode",
   "8d237c21512045de": "No",
+  "485671443775970e": "Pending sync approval",
+  "f9b4d07d614395cd": [["count"], " synced plugins waiting"],
+  "ea29a2b17cddacc5": "Review and approve synced plugins before they run on this machine.",
   "f5a11f2aede2297d": "Needs settings before its servers start.",
   "b447d6cc43e835b5": "On",
   "30744965b7824336": "Off",
+  "d68914ee54054b6d": ["Synced from ", ["machine"]],
   "bcd686aaf7e5f5ee": "Installed by your agents",
   "580361b77736b777": "Onicode copies the plugins Claude Code, Codex, Cursor and Antigravity installed, and turns their own copies off so each agent loads a plugin once. Grok Build still loads Cursor's own copies. Their files stay as they are.",
   "c7a733f1cb056742": ["Import ", ["name"]],
@@ -11121,14 +11272,21 @@
   "b17001f9f6c83e45": "From a folder on this environment or a Git repository. Nothing runs until you review it.",
   "0e69d5f40934023c": "Nothing: it has no hooks, servers or programs.",
   "1a9acf7d03fd6cc8": "Enter a value.",
+  "edbbc0a8ccbd9f24": [["count"], " synced skills waiting"],
+  "8e3cf052b823eb10": "Review synced skills or updates before they become active here.",
   "c1ad008ed5f07e40": "Every agent gets each skill once. Switches here apply to the whole environment.",
   "7d3cbc8d8c9c1b4f": "Switches here apply to this project and override the environment's.",
   "e59856a251390a12": "Loading skills…",
   "fe63ad29daac837e": "View SKILL.md",
+  "1326da910e1818a8": "Roll back synced update",
   "0eeb5953d9745af1": "Copy to Onicode",
   "6712ecc879f2c68e": ["Couldn't open ", ["skill"], "."],
   "971bf16c7e73f67f": ["Couldn't check ", ["skill"], " for updates."],
   "3e463cbf2c4859ba": [["skill"], " is up to date"],
+  "0d90458d3ed5cfe2": ["Roll back ", ["skill"], "?"],
+  "16d633d6bb09643e": "Restores the previous approved version of this synced skill on this machine.",
+  "6bb464666d35beac": "Roll back",
+  "425d0eb20456af57": ["Couldn't roll back ", ["skill"], "."],
   "b9c28599fb7df689": ["Couldn't copy ", ["skill"], "."],
   "b26f5560edf57210": ["Delete ", ["skill"], "?"],
   "56bea0c0d5191fb4": "Onicode deletes its copy, and no agent gets the skill from Onicode again.",
@@ -11164,14 +11322,16 @@
   "9c6936e59bee4e74": "No skills yet. Add one below.",
   "1e846a5f149d02b8": "Use lowercase letters, digits, - and _, starting with a letter or digit.",
   "c2012eda0b042861": "No skills match.",
-  "a8b9e81f72db2d5e": "This connection lacks permission to change settings on this environment.",
   "d3262164682ff1f5": ["Edit ", ["server"]],
   "26eacaf03df5e772": ["Add ", ["server"]],
   "6b5aadecca829d02": "Add MCP server",
+  "a8b9e81f72db2d5e": "This connection lacks permission to change settings on this environment.",
   "f0636125267e255b": ["Couldn't sign out of ", ["server"]],
   "cbf47c59b0ae22c4": "Signed in",
   "a41f942a5d5544d7": "Needs sign-in",
   "c7b3ae5f93e6f973": "Other servers",
+  "9f7abfcb1f26396b": [["count"], " synced MCP servers waiting"],
+  "37397776ef44445c": "Review and approve synced MCP servers before agents here can start them.",
   "2c9fe5d16838766f": "Add server",
   "91a3131f48cbca88": "Managed by a plugin.",
   "197cea22cd1da496": "Signing out…",
@@ -11261,9 +11421,7 @@
     },
     " while sending."
   ],
-  "70a988e9bec70b85": ["Every project on ", ["environment"]],
   "9df697d5f989cd8f": "This project",
-  "d7fce5b9621fc978": [["project"], " on ", ["environment"]],
   "1019f7f4e0084b01": "Discard changes?",
   "93ba9bd4e6aea7c1": "Your unsaved changes will be lost.",
   "30276660969a337e": "Keep editing",
@@ -11272,7 +11430,28 @@
   "3df28e6504fad0c4": "Use the filter above to select a connected environment.",
   "12737a56f0a88470": "Update Onicode on this environment to keep instructions.",
   "1a4a8e845b1c3a17": "Select a project with a checkout on a connected environment.",
-  "1ef3260ec65cdb2a": "This connection cannot change instructions on this environment.",
+  "d7fce5b9621fc978": [["project"], " on ", ["environment"]],
+  "70a988e9bec70b85": ["Every project on ", ["environment"]],
+  "a90c78326de4d220": "This repo, all machines",
+  "43bf2eed1c7a7a8e": ["Synced across bound checkouts of ", ["repo"]],
+  "74a9817e4c37c3ff": "Synced across every bound checkout of this repository",
+  "e4fd73123b3e67e4": ["This checkout (", ["environment"], ")"],
+  "a08f0c505329b6d9": "All my machines",
+  "6022b9ce96d36cf3": "Synced across your profile",
+  "67629e33f06f3e5c": ["This machine (", ["environment"], ")"],
+  "862027d9c87bd114": ["Combined instructions: ", ["size"]],
+  "7db859decf5a9d18": [
+    "Combined instructions exceed ",
+    ["limit"],
+    " and ",
+    ["agyLimit"],
+    " (Antigravity truncates above 24 KB). They still save, but trimming is recommended."
+  ],
+  "5ca6c177e9c9ca4f": [
+    "Combined instructions exceed ",
+    ["agyLimit"],
+    ". Antigravity drops instruction text beyond 24 KB."
+  ],
   "2b81b746b5fc7a6b": "Could not save instructions",
   "e7387aa504b8b9bb": "No instructions yet",
   "144fddc5fe0818fa": "Revert",
@@ -11281,8 +11460,10 @@
     ["limit"],
     " crowd the agent's context. They still save."
   ],
+  "09b68077a6fc8503": ["Instructions over ", ["limit"], " are truncated by Antigravity."],
   "0f93db0c5f2c1e27": "Reload",
-  "a37b2009443dec49": "Agents get these instructions when a conversation starts. A project's instructions add to the ones for every project.",
+  "a33569084da21b6f": "Agents get these instructions when a conversation starts. Shared profile and repository instructions combine with this machine's local instructions.",
+  "2836ae8c45902bde": "This connection cannot change instructions on this environment.",
   "dfed3855773ac92f": "Saving an empty text removes these instructions.",
   "91febac179da4bc9": "These instructions changed somewhere else since you started editing. Reload to see them and discard your edits, or keep yours to save over them.",
   "6ed1f6ebea9e3f63": "Send message",
@@ -11308,6 +11489,8 @@
   "378c4dc256e5e46a": [["environment"], ": ", ["directory"]],
   "5d7f88cff012483f": "No memory yet",
   "7af52b7d61296d03": "Agents save notes as they learn your preferences and this code. You can also write one.",
+  "17c0cdc7f675a57f": "Local to this checkout only. Bind this repository to sync notes across machines.",
+  "b498714f1a51bdb1": "Synced across machines in your profile.",
   "8aee23987f89a680": "New note",
   "62f2db47f10293ca": "Tidy memory nightly",
   "733dc90a22ce8d01": "Each night an agent merges duplicate notes and fixes or removes ones that no longer hold.",
@@ -11521,6 +11704,7 @@
     },
     " on the sign-in page."
   ],
+  "6fa3bc4a1dd7206f": "Not joined",
   "776b57ff6b80a04d": "Search settings",
   "b35682794f0edef1": "Connections",
   "a2e7c3bdcb180f43": ["No settings match “", ["query"], "”."],
@@ -11663,6 +11847,11 @@
   "ee3624f690dee81b": "Run now",
   "fd18f42dccbb6610": "Delete task?",
   "8e922e5211799412": ["Actions for ", ["title"]],
+  "68caf1118d357a1e": [["environment"], " · Other synced machines"],
+  "dd1ea3bfbd6369f0": "Read-only schedules owned by other machines in your sync profile.",
+  "d5af7702c7b927f8": [["owner"], " · Paused"],
+  "c1354730b81e2524": [["owner"], " · ", ["nextRun"]],
+  "5609257a64e75ceb": ["Runs on ", ["owner"]],
   "8dcb8bfee463ca18": [
     "Filter ",
     {
@@ -11684,6 +11873,34 @@
       "v": "v"
     }
   ],
+  "0c725392b87eaf78": "Connect to this environment to manage its secret providers.",
+  "7fad66da85cb982c": "Select a connected environment to view its secret providers.",
+  "03942efec4777377": "Could not read vault status.",
+  "e80f0fc48d298e6d": "Could not unlock vault.",
+  "26b5af4e4fc17437": "Could not lock vault.",
+  "9c43497c17a9f8c2": "Could not sign in to vault.",
+  "e1f5c9a545aa8e5c": "Bitwarden",
+  "33c30127f426599b": ["Master password for ", ["vault"]],
+  "28d9a5e72cd58a02": "Master password",
+  "2eb78cf987403bb0": "Unlock Bitwarden",
+  "4522a99712f86388": "Unlock vault",
+  "ec5d1cc1a0b762b8": "API client ID",
+  "7900f282c03af0e3": "API client secret",
+  "d5c6675f61ec49b1": "Sign in with API key",
+  "c440340b3e132af4": "Lock vault",
+  "44ad75ab8645e4bf": "Refresh status",
+  "70088606cb5fb2ec": "Unlocked",
+  "9119efe941b9fc8c": "Locked",
+  "6ac112d1fd762a45": "Signed out",
+  "bc5b6345bd95438a": "CLI missing",
+  "921e608e5fef7ef6": "Error",
+  "9de71be79cdb5bb7": "Check vault status, sign in headless vaults, and unlock or lock secret providers on your connected machines.",
+  "8e965e874abf9a20": "Update Onicode on this machine to unlock or manage secret providers remotely.",
+  "519576f0b5cd7caf": "No secret providers configured on this machine yet. Add one in desktop Settings.",
+  "e2dafd62cb100cc1": "This session needs provider management permission to inspect or unlock this vault.",
+  "e5d510cc428dc291": "Insecure connection blocked",
+  "fe6ee37727d6e34e": "Unlocking Bitwarden remotely requires HTTPS or Tailscale. Plaintext LAN connections are blocked.",
+  "d3b6c6048fd5fe98": "Sign in headlessly with your Bitwarden API key (client_id and client_secret from your Bitwarden account security settings).",
   "ad3fe30b154b130f": "Threads",
   "e6535d88f90039cc": "Inherit",
   "ffa92a10a5c3cda6": "Use the repository's onicode.json, or initialize recursively.",
@@ -11760,6 +11977,221 @@
   "de1ce76602af2a2d": "Another account",
   "27bc969b35a90c51": ["Connect a second ", ["tracker"], " workspace or user."],
   "ce2136b36f87b655": "Connect this environment to change its settings.",
+  "b420fa008e50ddef": "No synced machines selected",
+  "9ea3ac9b7401a758": "Connect an environment with Profile Sync to review pending approvals and alerts.",
+  "517c2002dda22a34": "Discard held entry?",
+  "c2abaa3fa923a0e7": [
+    "Discards the future-dated synced change for ",
+    ["item"],
+    " on ",
+    ["machine"],
+    "."
+  ],
+  "6259b6bf43690cf3": "Could not discard future entry.",
+  "b5dfbcaffe0d655a": "Could not resolve dispute.",
+  "28a6f12ccddf0941": "Pending approvals",
+  "2f00cc4d4a0a7695": "Synced executable items stay disabled on this machine until you review and approve them.",
+  "6dc6e15aee107fc5": ["From ", ["origin"]],
+  "0475363ab0dea4b0": "New",
+  "6c19320960b44ca7": [["count"], " warning"],
+  "19e1ab8c6f28b954": "Provider sign-in",
+  "bbb5927d5ee0295f": "Sign in on this machine so synced provider setups can run threads here.",
+  "2f746c6c82c8cdb9": ["Not signed in on ", ["machine"]],
+  "99fa7d1d790cde0c": "Manage & unlock vaults",
+  "a51987ceccfb0758": ["Unlock Bitwarden or check vault status on ", ["machine"], "."],
+  "f40103207ca9a34b": "Membership & replica alerts",
+  "c4719d20b31a4981": "Disputes are resolved locally on each machine until the fleet agrees.",
+  "901bab7d5e3ecb36": "Removal dispute",
+  "faf74e28f49823ad": "Possible duplicate replica",
+  "a55843ae598e90aa": "Keep machine",
+  "ea39798c8f0fac6f": "Remove machine",
+  "49230a0d67fa5ea5": "Inspect in Synced machines",
+  "47fe8ccb0390a6ed": "Held for future clock",
+  "dba1b8a455e26bb9": "Entries stamped more than 5 minutes ahead of this machine's clock wait until their timestamp arrives unless discarded.",
+  "7a67ba2b824320de": "Other sync notices",
+  "af3b4e84f72a4aa4": "Not joined to a sync profile yet.",
+  "4aa0de9665ef4c3d": "Everything is up to date.",
+  "457b4471cec8cdf5": [
+    "Activates at ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (",
+    {
+      "i": 2,
+      "v": "rt"
+    },
+    ")"
+  ],
+  "b8c667c7ce3adae3": "No connected environments",
+  "818fd34f6381f640": "Connect a machine in Environments to create or join a sync profile.",
+  "5fb8eff7f059de98": ["Created sync profile \"", ["name"], "\"."],
+  "fb885b30cc93a6b3": "Could not create sync profile.",
+  "a8e61a7a9112ecc0": ["Preparing identity on ", ["machine"], "…"],
+  "697e3853026a6528": "Could not prepare this machine to join.",
+  "d41f52c590046ad3": ["Admitting via ", ["admitter"], "…"],
+  "dce5559eadaa4660": [["admitter"], " could not admit this machine."],
+  "4f38815e1be56132": ["Completing join on ", ["machine"], "…"],
+  "2d0df155d02cd48b": ["Joined \"", ["name"], "\" via ", ["admitter"], "."],
+  "dbab95ea6301bc69": "Sync profile",
+  "036ee3bb7ac5e022": "Could not complete join.",
+  "3614e60b4dab492c": ["Synced ", ["peers"], " peers, merged ", ["entries"], " updates."],
+  "ca1db2e8da4dd1df": "Sync failed. Try again.",
+  "2d8ce7795f5a383f": "Leave sync profile?",
+  "87f3e5d088d8c4f9": [
+    ["machine"],
+    " will stop syncing with other machines. Your current settings, instructions, memory, skills, and plugins remain intact locally."
+  ],
+  "719c683ee7fcbd71": "Leave profile",
+  "ca639f42b812a6f6": "Left sync profile. Local settings were kept.",
+  "afe1328f3e38b026": "Could not leave sync profile.",
+  "0132654708c1d7f8": "Could not resolve membership dispute.",
+  "eb971e17da636581": "Could not reset override to shared.",
+  "0041c6e72ce46d72": "Unlink repository sync?",
+  "218db4fe40635203": [
+    ["project"],
+    " will keep its local settings and stop inheriting shared repository settings or instructions."
+  ],
+  "924e0352121dc0b3": "Unlink",
+  "8ec5576750fe68f3": "Could not unlink repository.",
+  "31fc2fc60f205269": "Create sync profile",
+  "084b6cdcb5eec4c1": [
+    "Starts a new sync profile on ",
+    ["machine"],
+    ". Other machines can join from this phone afterwards."
+  ],
+  "970b485c0df86bbd": "Profile name",
+  "cab5e910e1f1ae13": "My machines",
+  "8f44805bacb79e72": "Create profile",
+  "7dd9fb8eaacb8b9a": "Always-on hub machine",
+  "cf5a1fbcdd0235ac": "Turn on for desktops or servers that stay online so laptops sync through them.",
+  "0daa9dfcca45d0db": "Join an existing profile",
+  "1ed0e93b8fb90060": "Client-brokered join verifies both machines directly using your session permissions.",
+  "d77aea29376a44ec": ["Join \"", ["profile"], "\""],
+  "b1739734ac6db7d9": ["Admit ", ["target"], " via ", ["admitter"]],
+  "6715f88eb49182db": "Needs access, settings, and provider permissions on both machines.",
+  "94668eea7d3fceb0": "System clock is ahead",
+  "b48b8e8c8b7cbcf0": "System clock may be behind",
+  "349ee08c3f79b46f": [
+    "Sync publishing on ",
+    ["machine"],
+    " is paused because its clock is more than 5 minutes ahead of peers. Fix system time to resume syncing."
+  ],
+  "617c10f684af91af": [
+    "Entries from multiple peers appear dated in the future on ",
+    ["machine"],
+    ". Check automatic date and time (NTP) on this machine."
+  ],
+  "6c1841338ef69e66": "Action required",
+  "d8b04cc793c93be1": "Resolve membership disputes locally so syncing can resume for affected entries.",
+  "951217d1dad24180": "Mutual removal dispute",
+  "0934582aa2da8be9": "Duplicate replica detected",
+  "1c3e515941d5f52c": [["connected"], "/", ["total"], " peers online"],
+  "3af997dd5e9d4fd5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " active machine"],
+        "other": [["count"], " active machines"]
+      }
+    ],
+    " · ",
+    ["size"],
+    " synced assets"
+  ],
+  "ea9332c4741b2afe": "Sync now",
+  "04093c35bd29f562": "Needs attention & approvals",
+  "825d05acf05ab566": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " item waiting on ", ["machine"]],
+        "other": [["count"], " items waiting on ", ["machine"]]
+      }
+    ]
+  ],
+  "2f39ea28907187d8": "No pending approvals or alerts",
+  "f4f3342d5a2f2a5f": ["Unlock Bitwarden or inspect vault status on ", ["machine"], "."],
+  "c3686f351a9f76de": "Machines in profile",
+  "8c7e5692129fb125": "Remove a lost or retired machine to immediately revoke its sync access, sessions, and peer links across the fleet.",
+  "8f36f5abcec7a7c5": "Loading machines…",
+  "819c63ee0a7aa205": "No members found.",
+  "26ae99e654c28a70": "This machine",
+  "38e3dd905a62005d": "Always on",
+  "b700919b0b439148": "Online",
+  "63017a5a1c6eb4e8": "Offline",
+  "0e36a73f51f30816": "Disputed",
+  "956adcc722552806": "Removed",
+  "1b67d81c107df16a": "Unendorsed",
+  "e1a8a1ecfcc84b6b": "Remove & revoke",
+  "70f0668bc1433382": "Offline relay & encrypted backup",
+  "8d3bcf6c2d3b1552": "Configure BYO S3 or synced folder relays and export encrypted .oniprofile.enc backups from desktop Settings.",
+  "a6f47b15033b4d81": "No offline relay configured",
+  "2c350160bc752743": "S3 encrypted relay",
+  "674d9cf9165edfc3": "Synced folder relay",
+  "c90da13fa3cdd713": "Machine overrides",
+  "95959b95ce64c90f": [
+    "These settings override the shared profile on ",
+    ["machine"],
+    ". Reset any entry to inherit the shared profile value again."
+  ],
+  "5d81195922b55ab5": "Reset to shared",
+  "761a69f6c2b444b6": "Workflow triggers on this machine",
+  "6727830246342590": "Synced workflows default to triggers off on peers to prevent duplicate automatic runs.",
+  "b43860f8658e8936": "Synced repository bindings",
+  "bc5168672da17967": "Bound checkouts inherit shared repository settings, memory, and instructions across machines.",
+  "5cdc09274aa53ea4": "Schedules on other machines",
+  "57eca722cca751ae": "Read-only replicas of scheduled tasks owned by other machines in this profile.",
+  "0325345a208bc875": "Active",
+  "bf147c555e661c46": ["Leave \"", ["profile"], "\""],
+  "54ed76ffd38f28bf": [
+    "Keep current settings locally on ",
+    ["machine"],
+    " as a standalone environment."
+  ],
+  "75ac2623ee472039": "Could not update workflow triggers",
+  "5d5749787020dab0": "Draining active runs before removal.",
+  "c50712bda53ff349": "Synced workflow · local automatic triggers",
+  "fd320a2380dfb6dc": "Local automatic triggers",
+  "f71466c75ff94e96": "Sync settings, instructions, memory, skills, plugins, MCP servers, and workflows across your machines with end-to-end signed sync. Executable changes always wait for local approval.",
+  "05f1cbfc283ddc57": "Update Onicode on this machine to use Synced machines.",
+  "a743f85130edd983": "Loading sync status…",
+  "c0cc373effe52208": "Sync disabled by policy",
+  "acb97b92bf18b75a": "No other connected machine belongs to a sync profile yet. Create one above, or connect an already-synced machine.",
+  "776cd419f04b4e14": [
+    "Last synced ",
+    {
+      "i": 1,
+      "v": "rt"
+    }
+  ],
+  "0767804d4d298a90": "Not reconciled yet",
+  "4d6837c042cf9fd8": [
+    "Last seen ",
+    {
+      "i": 1,
+      "v": "rt"
+    }
+  ],
+  "2ad6112356ca5163": "Current host",
+  "1f1e039fb20e2faa": "Never synced directly",
+  "3b21fecb0abcb384": [
+    "Last relay sync ",
+    {
+      "i": 1,
+      "v": "rt"
+    }
+  ],
+  "a73705f5f66aa4a2": [
+    "Next ",
+    {
+      "i": 1,
+      "v": "rt"
+    }
+  ],
   "982f001ae8ae0e6c": "Add dynamic workflows to mobile",
   "13bd2f6aaa42b18b": "Studio Mac",
   "21a55baa48b25330": "Workstation",
@@ -11842,6 +12274,102 @@
   "de8c535b20542f32": "Forget",
   "c067130b3f0daf9d": ["Forget ", ["title"]],
   "a71ffae963a09dca": "Select a setting",
+  "4734127778ddb0cd": "Could not approve.",
+  "3b4208416eb49149": "Approved, but could not enable automatic updates from this machine.",
+  "d559f638d5b7aad2": "Reject synced item?",
+  "7838948890b19f70": [
+    ["key"],
+    " will stay disabled on ",
+    ["machine"],
+    " until a newer version arrives."
+  ],
+  "f574e91662aef3a8": "Reject",
+  "090978c50589885b": "Could not reject synced item.",
+  "778a3fb375cd6f97": [
+    "Restores the previous approved version of this skill on ",
+    ["machine"],
+    "."
+  ],
+  "2c2613721b3f9d01": "Could not roll back skill.",
+  "53c865bb26124a44": ["Approve on ", ["count"], " machines"],
+  "5d18e8a86f226a1a": ["Approve on ", ["machine"]],
+  "b5a6cb0d57f8b508": "Loading approval details…",
+  "5e2fbc9791056357": ["This item is no longer waiting for approval on ", ["machine"], "."],
+  "37adabd37fb3a7e4": [
+    "This connection lacks the required permission (",
+    ["scopes"],
+    ") to approve this item on ",
+    ["machine"],
+    "."
+  ],
+  "073358bdfddc1150": "Target URLs",
+  "676a43d8d5aa9c45": "Referenced secrets",
+  "9c4987aa8e757e81": "Also enable on",
+  "9991e7bf161b54e6": "Each selected machine receives its own local approval for this exact version.",
+  "ad92c1165f396fa6": "Automatic skill updates",
+  "7c5ec7c634e64b27": [
+    "Allow any process writing to the skills folder on ",
+    ["origin"],
+    " to automatically update agent instructions and scripts on ",
+    ["machine"],
+    ". You can revoke or roll back at any time."
+  ],
+  "67cfa7877cd088c2": ["Auto-accept future updates from ", ["origin"]],
+  "ad79f8be645e3b12": [
+    "From ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ·",
+    " ",
+    {
+      "i": 2,
+      "v": "rt"
+    }
+  ],
+  "957abce073351d18": "Could not remove and revoke this machine.",
+  "f709a439e7cb3ac7": "Rotate secret vault credentials",
+  "824a9304476fbbf5": "Rotate your Bitwarden API key and master password, or revoke 1Password access on the lost device.",
+  "ceb16860c0b8536b": "Revoke provider sign-ins",
+  "ae4086e082faa903": "Sign out or rotate OAuth sessions and API keys for Claude, OpenAI, Cursor, GitHub, and Linear.",
+  "f0ef084def856054": "Rotate relay credentials",
+  "38758fbe57879614": "The profile relay encryption key was rotated for future writes. Rotate your S3 or shared folder credentials so the old device cannot delete relay files.",
+  "22c37f13ee3d8b0a": "If you use an S3 bucket or synced folder relay, rotate its access credentials.",
+  "1c5fb74d608ba397": "Remove device from Tailscale and SSH",
+  "0a2a9370fac6e437": "Revoke the machine's Tailscale node key and remove its SSH keys from other servers.",
+  "d114461c0b3c68f3": "Machine revoked",
+  "2a8abf7a0322c4f1": [["machine"], " has been removed and revoked."],
+  "0eb5dc97ebec6d2b": [
+    "Revoked ",
+    ["sessions"],
+    " active sessions, re-authored ",
+    ["reauthored"],
+    " shared entries, and purged ",
+    ["purged"],
+    " entries signed by that machine."
+  ],
+  "0e1d2a4d451114ea": "Security follow-up checklist",
+  "1f5bc1333664084d": "Complete these steps if the device was lost or stolen.",
+  "a0f4249606a24098": ["Remove & revoke ", ["machine"]],
+  "8a45a93b2ae61846": ["Machines admitted by ", ["machine"]],
+  "8088e3344d487d70": "Off by default. Leave off to automatically reject machines added by a lost or stolen laptop. Turn on only for machines you recognize and want to keep in this profile.",
+  "631f367a96fdd45a": "Also endorsed by another active machine.",
+  "ab3ea808966bf752": "Will be rejected unless you keep it.",
+  "85647f7be1d4807d": ["No other active machines were admitted by ", ["machine"], "."],
+  "7828e75710f16d8d": "Reason (optional)",
+  "6b6591e2fe126add": "Reason for removing machine",
+  "bfd1d751309ac532": "Lost or stolen laptop",
+  "b1d4af97849a1a80": "Peer links to this machine were revoked.",
+  "fc9cb38afdcc01db": [
+    "Revoke ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "947d675993be9fc9": "Removing this machine permanently blocks it from syncing, revokes its auth sessions and peer links across connected machines, and rotates relay encryption keys.",
+  "eff6be4b69792b9c": "This session needs access, settings, and provider permissions to remove a synced machine.",
   "75ade74292559f5e": "Top",
   "0406a08168fb1f93": "Middle",
   "a115c2a37255cde3": "Bottom",
@@ -11934,6 +12462,18 @@
   "18419a544e2ba1b4": "No release was found.",
   "fd5639b545281ae6": "Could not check for updates.",
   "caa740edef55246a": "Checking for updates timed out. Try again.",
+  "0157f2ca0b063755": "Skill",
+  "c1899370994a56c8": "Provider",
+  "493391792f9ad836": "Theme CSS",
+  "a8efad3dd1cdad73": "Device host",
+  "9560e42d19f54b72": "Scripts & endpoints",
+  "6b268e06ed44479c": "Relay",
+  "d5e1ea1351765b80": "Secret provider",
+  "7949e3e9b0d3ddc1": "Text generator",
+  "b7ed9428405781b8": "Usage source",
+  "c3b53d05717c10dd": "Source control",
+  "52e452daee895624": "Schedule",
+  "95dff7744f1a61f7": "Synced item",
   "8ff45796457632f4": ["Thread ", ["id"]],
   "652b56316179c8ac": "Every week",
   "dfa48ee9d2d04b19": [
@@ -12069,6 +12609,28 @@
   "9d049fe8ac073264": "install plugin",
   "6f6018edd7df132a": "skills",
   "a8e90d3b18586528": "hooks",
+  "371b33127cfcdc33": "sync",
+  "bb5a79e085712f94": "profile",
+  "f19335034506b3d8": "synced machines",
+  "676ddc586e7706c0": "join",
+  "bc8e7f213b91cb23": "leave",
+  "70d25c4705ec20bc": "revoke",
+  "cbe86f303873b8eb": "lost laptop",
+  "045cf69cfb95da04": "relay",
+  "6f51e4a93f8fc9cd": "backup",
+  "0975c1c2c513db5a": "approvals",
+  "d137aa0e91de4aa6": "overrides",
+  "fdc05cbc8fe95a79": "needs attention",
+  "c010995df1072431": "pending approvals",
+  "37259064f1298954": "approve",
+  "e27727afb7e97e8f": "dispute",
+  "7b37100b8169cc9f": "clock skew",
+  "d29aa6295b2ed960": "sign in",
+  "5df30bd321698c5f": "secrets",
+  "b040f6bedda83c8b": "vault",
+  "1de23f28fec03c06": "unlock",
+  "8559e03caf39fd07": "lock",
+  "73217d245f200775": "api key",
   "5de16c52eebfced6": "push",
   "5cd5f0f321150acb": "alerts",
   "c72e241accfe5c70": "live activity",
@@ -12185,7 +12747,6 @@
   "7ad97e99a67c320a": "restore",
   "dbe4d4294fc7cffa": "unarchive",
   "c2e01983b55f8e79": "provider accounts",
-  "d29aa6295b2ed960": "sign in",
   "d84e696bb1658803": "login",
   "7575ab5ac39016f6": "auth",
   "19a2e237d7cffa73": "custom instructions",
@@ -12389,7 +12950,6 @@
   "bd011a70a5d3a000": "Could not pull",
   "d718fdf33b5ef28a": "Your next message starts a fresh session. The agent won't see earlier messages in this thread.",
   "47d48991411b7be7": "Keep the current session",
-  "c3b53d05717c10dd": "Source control",
   "37266f9174b14d46": "View",
   "95aa1ee493ef0d9d": "Asking linked machines…",
   "eb1ec0903b8ed338": "This machine has no linked machines.",
@@ -12608,7 +13168,6 @@
   "292cccd1075abd6e": "The provider has no record of which subagents this call started.",
   "9c1ae7fa9c9b2d0d": "Earlier steps are not shown.",
   "19074843c7d134dc": "No transcript yet.",
-  "63017a5a1c6eb4e8": "Offline",
   "3b4b7b3a42fdd919": ["Unpin ", ["title"]],
   "d026e4c5624bd14c": ["Pin ", ["title"]],
   "49c9b8a07b7e7cf2": ["Hide connection details for ", ["title"]],
@@ -13344,7 +13903,6 @@
   "bb2de4c542ba09b3": "This thread was deleted or is no longer available.",
   "a5e8accd9ab1ecdd": "Could not merge back",
   "4e7c2a355bae7758": ["Subagent of ", ["title"]],
-  "6dc6e15aee107fc5": ["From ", ["origin"]],
   "41205c2f80ac7c09": "Could not resume thread",
   "d775066d1e25943a": "Could not restore draft",
   "aaefb2f83f151149": "Default",
@@ -13385,7 +13943,6 @@
   "92482884b20a2264": "Cancel thread settings",
   "686ff5c5493e3e5b": "Model filters",
   "056a7d2d40da10d3": "Favorites only",
-  "c1899370994a56c8": "Provider",
   "3810eda57e4cf9bb": "Show legacy models",
   "6981a79a41fb2188": "Save",
   "44e006e05711cd76": "Option",
@@ -13971,6 +14528,7 @@
   ],
   "748868c96e771b99": "Select an environment to see limits.",
   "51aa0219340d940c": "No provider on the selected environments reports subscription limits.",
+  "be6c0490c4588049": "Pooled",
   "1d27750e85c2b8dc": "Account",
   "d0fa717d49d42313": "Hide account email",
   "9028c87074e02483": "Reveal account email",
@@ -14811,6 +15369,5 @@
   "729aee320c60dae6": "Hide all",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Tool calls in chat",
-  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
-  "be6c0490c4588049": "Pooled"
+  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show."
 }

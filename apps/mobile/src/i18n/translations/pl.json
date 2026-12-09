@@ -3797,6 +3797,114 @@
       }
     ]
   ],
+  "033159567264632a": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Sprawdzono stan synchronizacji profilu ", ["count"], " razy"],
+        "many": ["Sprawdzono stan synchronizacji profilu ", ["count"], " razy"],
+        "one": ["Sprawdzono stan synchronizacji profilu ", ["count"], " raz"],
+        "other": ["Sprawdzono stan synchronizacji profilu ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "150e3d650cc90b88": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano sprawdzić stan synchronizacji profilu ", ["count"], " razy"],
+        "many": ["Próbowano sprawdzić stan synchronizacji profilu ", ["count"], " razy"],
+        "one": ["Próbowano sprawdzić stan synchronizacji profilu ", ["count"], " raz"],
+        "other": ["Próbowano sprawdzić stan synchronizacji profilu ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "817fe797609c4e7b": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Wylistowano zsynchronizowane komputery ", ["count"], " razy"],
+        "many": ["Wylistowano zsynchronizowane komputery ", ["count"], " razy"],
+        "one": ["Wylistowano zsynchronizowane komputery ", ["count"], " raz"],
+        "other": ["Wylistowano zsynchronizowane komputery ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "d4b981154cc4a5cb": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano wylistować zsynchronizowane komputery ", ["count"], " razy"],
+        "many": ["Próbowano wylistować zsynchronizowane komputery ", ["count"], " razy"],
+        "one": ["Próbowano wylistować zsynchronizowane komputery ", ["count"], " raz"],
+        "other": ["Próbowano wylistować zsynchronizowane komputery ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "fb82024956605f4d": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Wylistowano oczekujące zatwierdzenia synchronizacji ", ["count"], " razy"],
+        "many": ["Wylistowano oczekujące zatwierdzenia synchronizacji ", ["count"], " razy"],
+        "one": ["Wylistowano oczekujące zatwierdzenia synchronizacji ", ["count"], " raz"],
+        "other": ["Wylistowano oczekujące zatwierdzenia synchronizacji ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "0f54d9597bfa6e84": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [
+          "Próbowano wylistować oczekujące zatwierdzenia synchronizacji ",
+          ["count"],
+          " razy"
+        ],
+        "many": [
+          "Próbowano wylistować oczekujące zatwierdzenia synchronizacji ",
+          ["count"],
+          " razy"
+        ],
+        "one": ["Próbowano wylistować oczekujące zatwierdzenia synchronizacji ", ["count"], " raz"],
+        "other": [
+          "Próbowano wylistować oczekujące zatwierdzenia synchronizacji ",
+          ["count"],
+          " razy"
+        ]
+      }
+    ]
+  ],
+  "e2908cd48cd4c266": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Uzgodniono synchronizację profilu ", ["count"], " razy"],
+        "many": ["Uzgodniono synchronizację profilu ", ["count"], " razy"],
+        "one": ["Uzgodniono synchronizację profilu ", ["count"], " raz"],
+        "other": ["Uzgodniono synchronizację profilu ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "0c6d253efeb5dc2d": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano uzgodnić synchronizację profilu ", ["count"], " razy"],
+        "many": ["Próbowano uzgodnić synchronizację profilu ", ["count"], " razy"],
+        "one": ["Próbowano uzgodnić synchronizację profilu ", ["count"], " raz"],
+        "other": ["Próbowano uzgodnić synchronizację profilu ", ["count"], " razy"]
+      }
+    ]
+  ],
   "854c0437cca7a6c7": [
     ["provider"],
     " ma nowszą wersję. Użyj „Sprawdź aktualizację”, aby ją przejrzeć."
@@ -7267,6 +7375,62 @@
       }
     ]
   ],
+  "c4fab0cabdc00ccf": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Odczytano stan synchronizacji profilu",
+        "declined": "Odrzucono odczyt stanu synchronizacji profilu",
+        "failed": "Nie udało się odczytać stanu synchronizacji profilu",
+        "inProgress": "Odczytywanie stanu synchronizacji profilu",
+        "other": "Odczytywanie stanu synchronizacji profilu",
+        "stopped": "Zatrzymano odczyt stanu synchronizacji profilu"
+      }
+    ]
+  ],
+  "f1a46415b396134e": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Wylistowano zsynchronizowane komputery",
+        "declined": "Odrzucono wyświetlenie zsynchronizowanych komputerów",
+        "failed": "Nie udało się wylistować zsynchronizowanych komputerów",
+        "inProgress": "Wyświetlanie zsynchronizowanych komputerów",
+        "other": "Wyświetlanie zsynchronizowanych komputerów",
+        "stopped": "Zatrzymano wyświetlanie zsynchronizowanych komputerów"
+      }
+    ]
+  ],
+  "683bea689efb1182": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Wylistowano oczekujące zatwierdzenia synchronizacji",
+        "declined": "Odrzucono wyświetlenie oczekujących zatwierdzeń synchronizacji",
+        "failed": "Nie udało się wylistować oczekujących zatwierdzeń synchronizacji",
+        "inProgress": "Wyświetlanie oczekujących zatwierdzeń synchronizacji",
+        "other": "Wyświetlanie oczekujących zatwierdzeń synchronizacji",
+        "stopped": "Zatrzymano wyświetlanie oczekujących zatwierdzeń synchronizacji"
+      }
+    ]
+  ],
+  "755b356364752faf": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Uzgodniono synchronizację profilu",
+        "declined": "Odrzucono uzgodnienie synchronizacji profilu",
+        "failed": "Nie udało się uzgodnić synchronizacji profilu",
+        "inProgress": "Uzgadnianie synchronizacji profilu",
+        "other": "Uzgadnianie synchronizacji profilu",
+        "stopped": "Zatrzymano uzgadnianie synchronizacji profilu"
+      }
+    ]
+  ],
   "35bce3e0c031e2f9": "Kompaktowanie kontekstu nie powiodło się",
   "e6f8df86f9a695b1": "Kompaktowanie kontekstu zatrzymane",
   "9993eae2878cea04": "Kompaktowanie kontekstu",
@@ -7764,6 +7928,11 @@
   "cae675e4fe1f0bae": ["resetuje się za ", ["duration"]],
   "5c9546c1890c92e4": "Ustawienia",
   "5fc39e81d8249875": "Środowiska",
+  "d0d8d5d99839835d": "Zsynchronizowane komputery",
+  "969c6dfdfacd5f51": "Wymaga uwagi",
+  "f820aa6f07a35735": "Dostawcy sekretów",
+  "c0d0147956a65096": "Przejrzyj zsynchronizowany element",
+  "bc2d698fa583cb85": "Usuń i unieważnij komputer",
   "96f454d7c26fe401": "Użyj w innej aplikacji",
   "66029954dc3532cb": "Serwery MCP",
   "4bbcf45a5431af18": "Serwer MCP",
@@ -10211,6 +10380,7 @@
   "c0a2d58ea50122a3": "Tracker to odrzucił.",
   "255cee0e782b345c": "Nowy wątek w…",
   "03bc8a7318d5c286": "Zarządzaj środowiskami",
+  "11af460a227a09f6": "Synchronizacja: Przejrzyj elementy wymagające uwagi",
   "7ea34b669956ae45": "Pamięć",
   "6c6f3fe0e66aed59": "Użycie",
   "9a9813c9ac981d18": "Triage zgłoszenia",
@@ -12288,6 +12458,15 @@
   "5bb94761835c3a6c": "Inne aplikacje",
   "13358be809b1ba8a": "Użyj w innej aplikacji (MCP)",
   "1e4b10484ef5f0f9": "Połącz Claude Code, Codex, ChatGPT i inne aplikacje z tym środowiskiem.",
+  "9097cd37cfd2491c": "Synchronizacja i sekrety",
+  "d2b5a5f213f87091": ["Profil: ", ["profile"]],
+  "046def805f8f2bad": "Utwórz lub dołącz do profilu synchronizacji dla tego komputera.",
+  "f228bb92e6f9c3a5": [
+    "Zsynchronizowane elementy czekające na przegląd na tym komputerze: ",
+    ["count"],
+    "."
+  ],
+  "1c6afa390a32a407": "Odblokuj Bitwarden lub sprawdź skonfigurowane sejfy sekretów.",
   "d06388e2bf319e45": "Umiejętności, polecenia, hooki, reguły i serwery MCP, które dostaje tu każdy agent.",
   "764828e4b7507466": "Zdalny pulpit",
   "880078d5909f2abe": "Wyświetl ekran",
@@ -12403,9 +12582,13 @@
   "50e8493a09ba1bce": "Przekonwertowane",
   "93ae2fa5b129bf50": "Przez Onicode",
   "8d237c21512045de": "Nie",
+  "485671443775970e": "Oczekuje na zatwierdzenie synchronizacji",
+  "f9b4d07d614395cd": ["Oczekujące zsynchronizowane wtyczki: ", ["count"]],
+  "ea29a2b17cddacc5": "Przejrzyj i zatwierdź zsynchronizowane wtyczki przed ich uruchomieniem na tym komputerze.",
   "f5a11f2aede2297d": "Wymaga ustawień, zanim uruchomią się jej serwery.",
   "b447d6cc43e835b5": "Włączone",
   "30744965b7824336": "Wyłączone",
+  "d68914ee54054b6d": ["Zsynchronizowano z ", ["machine"]],
   "bcd686aaf7e5f5ee": "Zainstalowane przez Twoich agentów",
   "580361b77736b777": "Onicode kopiuje wtyczki zainstalowane przez Claude Code, Codex, Cursor i Antigravity oraz wyłącza ich własne kopie, aby każdy agent wczytał wtyczkę tylko raz. Grok Build nadal wczytuje własne kopie Cursor. Ich pliki pozostają bez zmian.",
   "c7a733f1cb056742": ["Importuj ", ["name"]],
@@ -12478,14 +12661,21 @@
   "b17001f9f6c83e45": "Z folderu w tym środowisku lub z repozytorium Git. Nic nie zostanie uruchomione, dopóki tego nie przejrzysz.",
   "0e69d5f40934023c": "Nic: nie ma hooków, serwerów ani programów.",
   "1a9acf7d03fd6cc8": "Wpisz wartość.",
+  "edbbc0a8ccbd9f24": ["Oczekujące zsynchronizowane umiejętności: ", ["count"]],
+  "8e3cf052b823eb10": "Przejrzyj zsynchronizowane umiejętności lub aktualizacje przed ich aktywacją tutaj.",
   "c1ad008ed5f07e40": "Każdy agent dostaje każdą umiejętność raz. Przełączniki tutaj dotyczą całego środowiska.",
   "7d3cbc8d8c9c1b4f": "Przełączniki tutaj dotyczą tego projektu i zastępują ustawienia środowiska.",
   "e59856a251390a12": "Wczytywanie umiejętności…",
   "fe63ad29daac837e": "Pokaż SKILL.md",
+  "1326da910e1818a8": "Wycofaj zsynchronizowaną aktualizację",
   "0eeb5953d9745af1": "Kopiuj do Onicode",
   "6712ecc879f2c68e": ["Nie udało się otworzyć ", ["skill"], "."],
   "971bf16c7e73f67f": ["Nie udało się sprawdzić aktualizacji ", ["skill"], "."],
   "3e463cbf2c4859ba": [["skill"], " jest aktualna"],
+  "0d90458d3ed5cfe2": ["Wycofać ", ["skill"], "?"],
+  "16d633d6bb09643e": "Przywraca poprzednią zatwierdzoną wersję tej zsynchronizowanej umiejętności na tym komputerze.",
+  "6bb464666d35beac": "Wycofaj",
+  "425d0eb20456af57": ["Nie udało się wycofać ", ["skill"], "."],
   "b9c28599fb7df689": ["Nie udało się skopiować ", ["skill"], "."],
   "b26f5560edf57210": ["Usunąć ", ["skill"], "?"],
   "56bea0c0d5191fb4": "Onicode usuwa swoją kopię i żaden agent nie dostanie już tej umiejętności z Onicode.",
@@ -12521,14 +12711,16 @@
   "9c6936e59bee4e74": "Brak umiejętności. Dodaj ją poniżej.",
   "1e846a5f149d02b8": "Użyj małych liter, cyfr, - i _, zaczynając od litery lub cyfry.",
   "c2012eda0b042861": "Brak pasujących umiejętności.",
-  "a8b9e81f72db2d5e": "To połączenie nie ma uprawnień do zmiany ustawień w tym środowisku.",
   "d3262164682ff1f5": ["Edytuj ", ["server"]],
   "26eacaf03df5e772": ["Dodaj ", ["server"]],
   "6b5aadecca829d02": "Dodaj serwer MCP",
+  "a8b9e81f72db2d5e": "To połączenie nie ma uprawnień do zmiany ustawień w tym środowisku.",
   "f0636125267e255b": ["Nie udało się wylogować z ", ["server"]],
   "cbf47c59b0ae22c4": "Zalogowane",
   "a41f942a5d5544d7": "Wymagają logowania",
   "c7b3ae5f93e6f973": "Inne serwery",
+  "9f7abfcb1f26396b": ["Oczekujące zsynchronizowane serwery MCP: ", ["count"]],
+  "37397776ef44445c": "Przejrzyj i zatwierdź zsynchronizowane serwery MCP, zanim agenci tutaj będą mogli je uruchomić.",
   "2c9fe5d16838766f": "Dodaj serwer",
   "91a3131f48cbca88": "Zarządzane przez wtyczkę.",
   "197cea22cd1da496": "Wylogowywanie…",
@@ -12618,9 +12810,7 @@
     },
     " podczas wysyłania."
   ],
-  "70a988e9bec70b85": ["Każdy projekt w ", ["environment"]],
   "9df697d5f989cd8f": "Ten projekt",
-  "d7fce5b9621fc978": [["project"], " w ", ["environment"]],
   "1019f7f4e0084b01": "Odrzucić zmiany?",
   "93ba9bd4e6aea7c1": "Twoje niezapisane zmiany zostaną utracone.",
   "30276660969a337e": "Kontynuuj edycję",
@@ -12629,7 +12819,28 @@
   "3df28e6504fad0c4": "Użyj filtru powyżej, aby wybrać połączone środowisko.",
   "12737a56f0a88470": "Zaktualizuj Onicode w tym środowisku, aby zapisywać instrukcje.",
   "1a4a8e845b1c3a17": "Wybierz projekt z checkoutem na połączonym środowisku.",
-  "1ef3260ec65cdb2a": "To połączenie nie może zmieniać instrukcji w tym środowisku.",
+  "d7fce5b9621fc978": [["project"], " w ", ["environment"]],
+  "70a988e9bec70b85": ["Każdy projekt w ", ["environment"]],
+  "a90c78326de4d220": "To repozytorium, wszystkie komputery",
+  "43bf2eed1c7a7a8e": ["Synchronizowane między powiązanymi checkoutami ", ["repo"]],
+  "74a9817e4c37c3ff": "Synchronizowane między wszystkimi powiązanymi checkoutami tego repozytorium",
+  "e4fd73123b3e67e4": ["Ten checkout (", ["environment"], ")"],
+  "a08f0c505329b6d9": "Wszystkie moje komputery",
+  "6022b9ce96d36cf3": "Synchronizowane w całym profilu",
+  "67629e33f06f3e5c": ["Ten komputer (", ["environment"], ")"],
+  "862027d9c87bd114": ["Łączne instrukcje: ", ["size"]],
+  "7db859decf5a9d18": [
+    "Łączne instrukcje przekraczają ",
+    ["limit"],
+    " oraz ",
+    ["agyLimit"],
+    " (Antigravity obcina powyżej 24 KB). Nadal zostaną zapisane, ale zalecamy ich skrócenie."
+  ],
+  "5ca6c177e9c9ca4f": [
+    "Łączne instrukcje przekraczają ",
+    ["agyLimit"],
+    ". Antigravity odrzuca tekst instrukcji powyżej 24 KB."
+  ],
   "2b81b746b5fc7a6b": "Nie udało się zapisać instrukcji",
   "e7387aa504b8b9bb": "Brak instrukcji",
   "144fddc5fe0818fa": "Cofnij zmiany",
@@ -12638,8 +12849,10 @@
     ["limit"],
     " zajmują kontekst agenta. Mimo to zostaną zapisane."
   ],
+  "09b68077a6fc8503": ["Instrukcje powyżej ", ["limit"], " są obcinane przez Antigravity."],
   "0f93db0c5f2c1e27": "Wczytaj ponownie",
-  "a37b2009443dec49": "Agenci otrzymują te instrukcje na początku rozmowy. Instrukcje projektu uzupełniają instrukcje dla wszystkich projektów.",
+  "a33569084da21b6f": "Agenci otrzymują te instrukcje na początku rozmowy. Współdzielone instrukcje profilu i repozytorium łączą się z lokalnymi instrukcjami tego komputera.",
+  "2836ae8c45902bde": "To połączenie nie może zmieniać instrukcji w tym środowisku.",
   "dfed3855773ac92f": "Zapisanie pustego tekstu usuwa te instrukcje.",
   "91febac179da4bc9": "Te instrukcje zmieniły się w innym miejscu, odkąd zacząłeś edycję. Wczytaj je ponownie, aby je zobaczyć i odrzucić swoje zmiany, albo zachowaj swoje, aby je nadpisać.",
   "6ed1f6ebea9e3f63": "Wyślij wiadomość",
@@ -12665,6 +12878,8 @@
   "378c4dc256e5e46a": [["environment"], ": ", ["directory"]],
   "5d7f88cff012483f": "Pamięć jest jeszcze pusta",
   "7af52b7d61296d03": "Agenci zapisują notatki, gdy poznają Twoje preferencje i ten kod. Możesz też napisać własną.",
+  "17c0cdc7f675a57f": "Lokalnie tylko dla tego checkoutu. Powiąż to repozytorium, aby synchronizować notatki między komputerami.",
+  "b498714f1a51bdb1": "Synchronizowane między komputerami w Twoim profilu.",
   "8aee23987f89a680": "Nowa notatka",
   "62f2db47f10293ca": "Porządkuj pamięć co noc",
   "733dc90a22ce8d01": "Każdej nocy agent scala zduplikowane notatki oraz poprawia lub usuwa te, które straciły aktualność.",
@@ -12898,6 +13113,7 @@
     },
     " na stronie logowania."
   ],
+  "6fa3bc4a1dd7206f": "Nie dołączono",
   "776b57ff6b80a04d": "Szukaj ustawień",
   "b35682794f0edef1": "Połączenia",
   "a2e7c3bdcb180f43": ["Żadne ustawienia nie pasują do “", ["query"], "”."],
@@ -13040,6 +13256,11 @@
   "ee3624f690dee81b": "Uruchom teraz",
   "fd18f42dccbb6610": "Usunąć zadanie?",
   "8e922e5211799412": ["Akcje dla ", ["title"]],
+  "68caf1118d357a1e": [["environment"], " · Inne zsynchronizowane komputery"],
+  "dd1ea3bfbd6369f0": "Harmonogramy tylko do odczytu należące do innych komputerów w profilu synchronizacji.",
+  "d5af7702c7b927f8": [["owner"], " · Wstrzymane"],
+  "c1354730b81e2524": [["owner"], " · ", ["nextRun"]],
+  "5609257a64e75ceb": ["Działa na ", ["owner"]],
   "8dcb8bfee463ca18": [
     "Filtr ",
     {
@@ -13061,6 +13282,34 @@
       "v": "v"
     }
   ],
+  "0c725392b87eaf78": "Połącz się z tym środowiskiem, aby zarządzać jego dostawcami sekretów.",
+  "7fad66da85cb982c": "Wybierz połączone środowisko, aby zobaczyć jego dostawców sekretów.",
+  "03942efec4777377": "Nie udało się odczytać stanu sejfu.",
+  "e80f0fc48d298e6d": "Nie udało się odblokować sejfu.",
+  "26b5af4e4fc17437": "Nie udało się zablokować sejfu.",
+  "9c43497c17a9f8c2": "Nie udało się zalogować do sejfu.",
+  "e1f5c9a545aa8e5c": "Bitwarden",
+  "33c30127f426599b": ["Hasło główne dla ", ["vault"]],
+  "28d9a5e72cd58a02": "Hasło główne",
+  "2eb78cf987403bb0": "Odblokuj Bitwarden",
+  "4522a99712f86388": "Odblokuj sejf",
+  "ec5d1cc1a0b762b8": "ID klienta API",
+  "7900f282c03af0e3": "Sekret klienta API",
+  "d5c6675f61ec49b1": "Zaloguj się kluczem API",
+  "c440340b3e132af4": "Zablokuj sejf",
+  "44ad75ab8645e4bf": "Odśwież stan",
+  "70088606cb5fb2ec": "Odblokowany",
+  "9119efe941b9fc8c": "Zablokowany",
+  "6ac112d1fd762a45": "Wylogowany",
+  "bc5b6345bd95438a": "Brak CLI",
+  "921e608e5fef7ef6": "Błąd",
+  "9de71be79cdb5bb7": "Sprawdzaj stan sejfów, loguj się do bezinterfejsowych sejfów oraz odblokowuj i blokuj dostawców sekretów na połączonych komputerach.",
+  "8e965e874abf9a20": "Zaktualizuj Onicode na tym komputerze, aby zdalnie odblokowywać lub zarządzać dostawcami sekretów.",
+  "519576f0b5cd7caf": "Na tym komputerze nie skonfigurowano jeszcze dostawców sekretów. Dodaj jednego w ustawieniach na komputerze.",
+  "e2dafd62cb100cc1": "Ta sesja wymaga uprawnienia zarządzania dostawcami, aby sprawdzić lub odblokować ten sejf.",
+  "e5d510cc428dc291": "Zablokowano niezabezpieczone połączenie",
+  "fe6ee37727d6e34e": "Zdalne odblokowywanie Bitwarden wymaga HTTPS lub Tailscale. Nieszyfrowane połączenia LAN są blokowane.",
+  "d3b6c6048fd5fe98": "Zaloguj się w trybie bezinterfejsowym za pomocą klucza API Bitwarden (client_id i client_secret z ustawień bezpieczeństwa konta Bitwarden).",
   "ad3fe30b154b130f": "Wątki",
   "e6535d88f90039cc": "Dziedzicz",
   "ffa92a10a5c3cda6": "Użyj onicode.json repozytorium lub zainicjuj rekurencyjnie.",
@@ -13137,6 +13386,231 @@
   "de1ce76602af2a2d": "Inne konto",
   "27bc969b35a90c51": ["Połącz drugi obszar roboczy lub użytkownika ", ["tracker"], "."],
   "ce2136b36f87b655": "Połącz to środowisko, aby zmienić jego ustawienia.",
+  "b420fa008e50ddef": "Nie wybrano zsynchronizowanych komputerów",
+  "9ea3ac9b7401a758": "Połącz środowisko z synchronizacją profili, aby przejrzeć oczekujące zatwierdzenia i alerty.",
+  "517c2002dda22a34": "Odrzucić wstrzymany wpis?",
+  "c2abaa3fa923a0e7": [
+    "Odrzuca zsynchronizowaną zmianę z przyszłą datą dla ",
+    ["item"],
+    " na ",
+    ["machine"],
+    "."
+  ],
+  "6259b6bf43690cf3": "Nie udało się odrzucić wpisu z przyszłą datą.",
+  "b5dfbcaffe0d655a": "Nie udało się rozwiązać sporu.",
+  "28a6f12ccddf0941": "Oczekujące zatwierdzenia",
+  "2f00cc4d4a0a7695": "Zsynchronizowane elementy wykonywalne pozostają wyłączone na tym komputerze, dopóki ich nie przejrzysz i nie zatwierdzisz.",
+  "6dc6e15aee107fc5": ["Z ", ["origin"]],
+  "0475363ab0dea4b0": "Nowy",
+  "6c19320960b44ca7": ["Ostrzeżenia: ", ["count"]],
+  "19e1ab8c6f28b954": "Logowanie dostawcy",
+  "bbb5927d5ee0295f": "Zaloguj się na tym komputerze, aby zsynchronizowane konfiguracje dostawców mogły uruchamiać tu wątki.",
+  "2f746c6c82c8cdb9": ["Niezalogowany na ", ["machine"]],
+  "99fa7d1d790cde0c": "Zarządzaj sejfami i odblokowuj je",
+  "a51987ceccfb0758": ["Odblokuj Bitwarden lub sprawdź stan sejfu na ", ["machine"], "."],
+  "f40103207ca9a34b": "Alerty członkostwa i replik",
+  "c4719d20b31a4981": "Spory są rozwiązywane lokalnie na każdym komputerze, dopóki flota nie osiągnie zgodności.",
+  "901bab7d5e3ecb36": "Spór dotyczący usunięcia",
+  "faf74e28f49823ad": "Możliwy duplikat repliki",
+  "a55843ae598e90aa": "Zachowaj komputer",
+  "ea39798c8f0fac6f": "Usuń komputer",
+  "49230a0d67fa5ea5": "Sprawdź w Zsynchronizowanych komputerach",
+  "47fe8ccb0390a6ed": "Wstrzymane z powodu przyszłego zegara",
+  "dba1b8a455e26bb9": "Wpisy oznaczone czasem ponad 5 minut przed zegarem tego komputera czekają na nadejście swojego czasu, chyba że zostaną odrzucone.",
+  "7a67ba2b824320de": "Inne powiadomienia synchronizacji",
+  "af3b4e84f72a4aa4": "Nie dołączono jeszcze do profilu synchronizacji.",
+  "4aa0de9665ef4c3d": "Wszystko jest aktualne.",
+  "457b4471cec8cdf5": [
+    "Aktywuje się o ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (",
+    {
+      "i": 2,
+      "v": "rt"
+    },
+    ")"
+  ],
+  "b8c667c7ce3adae3": "Brak połączonych środowisk",
+  "818fd34f6381f640": "Połącz komputer w sekcji Środowiska, aby utworzyć lub dołączyć do profilu synchronizacji.",
+  "5fb8eff7f059de98": ["Utworzono profil synchronizacji \"", ["name"], "\"."],
+  "fb885b30cc93a6b3": "Nie udało się utworzyć profilu synchronizacji.",
+  "a8e61a7a9112ecc0": ["Przygotowywanie tożsamości na ", ["machine"], "…"],
+  "697e3853026a6528": "Nie udało się przygotować tego komputera do dołączenia.",
+  "d41f52c590046ad3": ["Przyjmowanie przez ", ["admitter"], "…"],
+  "dce5559eadaa4660": [["admitter"], " nie mógł przyjąć tego komputera."],
+  "4f38815e1be56132": ["Kończenie dołączania na ", ["machine"], "…"],
+  "2d0df155d02cd48b": ["Dołączono do \"", ["name"], "\" przez ", ["admitter"], "."],
+  "dbab95ea6301bc69": "Profil synchronizacji",
+  "036ee3bb7ac5e022": "Nie udało się zakończyć dołączania.",
+  "3614e60b4dab492c": [
+    "Zsynchronizowano peerów: ",
+    ["peers"],
+    ", scalono aktualizacji: ",
+    ["entries"],
+    "."
+  ],
+  "ca1db2e8da4dd1df": "Synchronizacja nie powiodła się. Spróbuj ponownie.",
+  "2d8ce7795f5a383f": "Opuścić profil synchronizacji?",
+  "87f3e5d088d8c4f9": [
+    ["machine"],
+    " przestanie synchronizować się z innymi komputerami. Bieżące ustawienia, instrukcje, pamięć, umiejętności i wtyczki pozostaną lokalnie nienaruszone."
+  ],
+  "719c683ee7fcbd71": "Opuść profil",
+  "ca639f42b812a6f6": "Opuszczono profil synchronizacji. Ustawienia lokalne zostały zachowane.",
+  "afe1328f3e38b026": "Nie udało się opuścić profilu synchronizacji.",
+  "0132654708c1d7f8": "Nie udało się rozwiązać sporu członkostwa.",
+  "eb971e17da636581": "Nie udało się przywrócić nadpisania do wartości wspólnej.",
+  "0041c6e72ce46d72": "Odłączyć synchronizację repozytorium?",
+  "218db4fe40635203": [
+    ["project"],
+    " zachowa lokalne ustawienia i przestanie dziedziczyć współdzielone ustawienia oraz instrukcje repozytorium."
+  ],
+  "924e0352121dc0b3": "Odłącz",
+  "8ec5576750fe68f3": "Nie udało się odłączyć repozytorium.",
+  "31fc2fc60f205269": "Utwórz profil synchronizacji",
+  "084b6cdcb5eec4c1": [
+    "Tworzy nowy profil synchronizacji na ",
+    ["machine"],
+    ". Inne komputery będą mogły dołączyć z tego telefonu."
+  ],
+  "970b485c0df86bbd": "Nazwa profilu",
+  "cab5e910e1f1ae13": "Moje komputery",
+  "8f44805bacb79e72": "Utwórz profil",
+  "7dd9fb8eaacb8b9a": "Zawsze aktywny komputer hub",
+  "cf5a1fbcdd0235ac": "Włącz na komputerach stacjonarnych lub serwerach działających stale online, aby laptopy mogły synchronizować się przez nie.",
+  "0daa9dfcca45d0db": "Dołącz do istniejącego profilu",
+  "1ed0e93b8fb90060": "Dołączanie z pośrednictwem klienta bezpośrednio weryfikuje oba komputery na podstawie uprawnień sesji.",
+  "d77aea29376a44ec": ["Dołącz do \"", ["profile"], "\""],
+  "b1739734ac6db7d9": ["Przyjmij ", ["target"], " przez ", ["admitter"]],
+  "6715f88eb49182db": "Wymaga uprawnień dostępu, ustawień i dostawców na obu komputerach.",
+  "94668eea7d3fceb0": "Zegar systemowy spieszy",
+  "b48b8e8c8b7cbcf0": "Zegar systemowy może się spóźniać",
+  "349ee08c3f79b46f": [
+    "Publikowanie synchronizacji na ",
+    ["machine"],
+    " jest wstrzymane, ponieważ zegar wyprzedza peery o ponad 5 minut. Popraw czas systemowy, aby wznowić synchronizację."
+  ],
+  "617c10f684af91af": [
+    "Wpisy od wielu peerów wyglądają na przyszłe na ",
+    ["machine"],
+    ". Sprawdź automatyczną datę i czas (NTP) na tym komputerze."
+  ],
+  "6c1841338ef69e66": "Wymagane działanie",
+  "d8b04cc793c93be1": "Rozwiąż spory członkostwa lokalnie, aby synchronizacja mogła zostać wznowiona dla objętych wpisów.",
+  "951217d1dad24180": "Wzajemny spór o usunięcie",
+  "0934582aa2da8be9": "Wykryto duplikat repliki",
+  "1c3e515941d5f52c": [["connected"], "/", ["total"], " peerów online"],
+  "3af997dd5e9d4fd5": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " aktywne komputery"],
+        "many": [["count"], " aktywnych komputerów"],
+        "one": [["count"], " aktywny komputer"],
+        "other": [["count"], " aktywnych komputerów"]
+      }
+    ],
+    " · ",
+    ["size"],
+    " zsynchronizowanych zasobów"
+  ],
+  "ea9332c4741b2afe": "Synchronizuj teraz",
+  "04093c35bd29f562": "Wymaga uwagi i zatwierdzenia",
+  "825d05acf05ab566": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " elementy czekają na ", ["machine"]],
+        "many": [["count"], " elementów czeka na ", ["machine"]],
+        "one": [["count"], " element czeka na ", ["machine"]],
+        "other": [["count"], " elementów czeka na ", ["machine"]]
+      }
+    ]
+  ],
+  "2f39ea28907187d8": "Brak oczekujących zatwierdzeń ani alertów",
+  "f4f3342d5a2f2a5f": ["Odblokuj Bitwarden lub sprawdź stan sejfu na ", ["machine"], "."],
+  "c3686f351a9f76de": "Komputery w profilu",
+  "8c7e5692129fb125": "Usuń zgubiony lub wycofany komputer, aby natychmiast cofnąć jego dostęp synchronizacji, sesje i powiązania peerów w całej flocie.",
+  "8f36f5abcec7a7c5": "Wczytywanie komputerów…",
+  "819c63ee0a7aa205": "Nie znaleziono członków.",
+  "26ae99e654c28a70": "Ten komputer",
+  "38e3dd905a62005d": "Zawsze online",
+  "b700919b0b439148": "Online",
+  "63017a5a1c6eb4e8": "Offline",
+  "0e36a73f51f30816": "Sporny",
+  "956adcc722552806": "Usunięty",
+  "1b67d81c107df16a": "Niepotwierdzony",
+  "e1a8a1ecfcc84b6b": "Usuń i unieważnij",
+  "70f0668bc1433382": "Przekaźnik offline i szyfrowana kopia zapasowa",
+  "8d3bcf6c2d3b1552": "Skonfiguruj własny przekaźnik S3 lub folderu synchronizowanego i eksportuj szyfrowane kopie .oniprofile.enc w ustawieniach na komputerze.",
+  "a6f47b15033b4d81": "Nie skonfigurowano przekaźnika offline",
+  "2c350160bc752743": "Szyfrowany przekaźnik S3",
+  "674d9cf9165edfc3": "Przekaźnik folderu synchronizowanego",
+  "c90da13fa3cdd713": "Nadpisania komputera",
+  "95959b95ce64c90f": [
+    "Te ustawienia nadpisują współdzielony profil na ",
+    ["machine"],
+    ". Zresetuj dowolny wpis, aby ponownie dziedziczyć wartość z profilu."
+  ],
+  "5d81195922b55ab5": "Przywróć wspólne",
+  "761a69f6c2b444b6": "Wyzwalacze przepływów pracy na tym komputerze",
+  "6727830246342590": "Zsynchronizowane przepływy pracy mają domyślnie wyłączone wyzwalacze na peerach, aby zapobiec duplikowaniu automatycznych uruchomień.",
+  "b43860f8658e8936": "Powiązania synchronizacji repozytoriów",
+  "bc5168672da17967": "Powiązane checkouty dziedziczą współdzielone ustawienia, pamięć i instrukcje repozytorium między komputerami.",
+  "5cdc09274aa53ea4": "Harmonogramy na innych komputerach",
+  "57eca722cca751ae": "Repliki tylko do odczytu zaplanowanych zadań należących do innych komputerów w tym profilu.",
+  "0325345a208bc875": "Aktywny",
+  "bf147c555e661c46": ["Opuść \"", ["profile"], "\""],
+  "54ed76ffd38f28bf": [
+    "Zachowaj bieżące ustawienia lokalnie na ",
+    ["machine"],
+    " jako samodzielne środowisko."
+  ],
+  "75ac2623ee472039": "Nie udało się zaktualizować wyzwalaczy przepływu pracy",
+  "5d5749787020dab0": "Kończenie aktywnych uruchomień przed usunięciem.",
+  "c50712bda53ff349": "Zsynchronizowany przepływ pracy · lokalne wyzwalacze automatyczne",
+  "fd320a2380dfb6dc": "Lokalne wyzwalacze automatyczne",
+  "f71466c75ff94e96": "Synchronizuj ustawienia, instrukcje, pamięć, umiejętności, wtyczki, serwery MCP i przepływy pracy między komputerami z podpisem end-to-end. Zmiany wykonywalne zawsze czekają na lokalne zatwierdzenie.",
+  "05f1cbfc283ddc57": "Zaktualizuj Onicode na tym komputerze, aby używać Zsynchronizowanych komputerów.",
+  "a743f85130edd983": "Wczytywanie stanu synchronizacji…",
+  "c0cc373effe52208": "Synchronizacja wyłączona przez politykę",
+  "acb97b92bf18b75a": "Żaden inny połączony komputer nie należy jeszcze do profilu synchronizacji. Utwórz go powyżej lub połącz już zsynchronizowany komputer.",
+  "776cd419f04b4e14": [
+    "Ostatnia synchronizacja ",
+    {
+      "i": 1,
+      "v": "rt"
+    }
+  ],
+  "0767804d4d298a90": "Jeszcze nie uzgodniono",
+  "4d6837c042cf9fd8": [
+    "Ostatnio widziano ",
+    {
+      "i": 1,
+      "v": "rt"
+    }
+  ],
+  "2ad6112356ca5163": "Bieżący host",
+  "1f1e039fb20e2faa": "Nigdy nie synchronizowano bezpośrednio",
+  "3b21fecb0abcb384": [
+    "Ostatnia synchronizacja przekaźnika ",
+    {
+      "i": 1,
+      "v": "rt"
+    }
+  ],
+  "a73705f5f66aa4a2": [
+    "Następne ",
+    {
+      "i": 1,
+      "v": "rt"
+    }
+  ],
   "982f001ae8ae0e6c": "Dodaj dynamiczne przepływy pracy do aplikacji mobilnej",
   "13bd2f6aaa42b18b": "Studio Mac",
   "21a55baa48b25330": "Stacja robocza",
@@ -13219,6 +13693,105 @@
   "de8c535b20542f32": "Zapomnij",
   "c067130b3f0daf9d": ["Zapomnij ", ["title"]],
   "a71ffae963a09dca": "Wybierz ustawienie",
+  "4734127778ddb0cd": "Nie udało się zatwierdzić.",
+  "3b4208416eb49149": "Zatwierdzono, ale nie udało się włączyć automatycznych aktualizacji z tego komputera.",
+  "d559f638d5b7aad2": "Odrzucić zsynchronizowany element?",
+  "7838948890b19f70": [
+    ["key"],
+    " pozostanie wyłączone na ",
+    ["machine"],
+    ", dopóki nie pojawi się nowsza wersja."
+  ],
+  "f574e91662aef3a8": "Odrzuć",
+  "090978c50589885b": "Nie udało się odrzucić zsynchronizowanego elementu.",
+  "778a3fb375cd6f97": [
+    "Przywraca poprzednią zatwierdzoną wersję tej umiejętności na ",
+    ["machine"],
+    "."
+  ],
+  "2c2613721b3f9d01": "Nie udało się wycofać umiejętności.",
+  "53c865bb26124a44": ["Zatwierdź na komputerach (", ["count"], ")"],
+  "5d18e8a86f226a1a": ["Zatwierdź na ", ["machine"]],
+  "b5a6cb0d57f8b508": "Wczytywanie szczegółów zatwierdzenia…",
+  "5e2fbc9791056357": ["Ten element nie czeka już na zatwierdzenie na ", ["machine"], "."],
+  "37adabd37fb3a7e4": [
+    "To połączenie nie ma wymaganego uprawnienia (",
+    ["scopes"],
+    "), aby zatwierdzić ten element na ",
+    ["machine"],
+    "."
+  ],
+  "073358bdfddc1150": "Docelowe adresy URL",
+  "676a43d8d5aa9c45": "Używane sekrety",
+  "9c4987aa8e757e81": "Włącz także na",
+  "9991e7bf161b54e6": "Każdy wybrany komputer otrzymuje własne lokalne zatwierdzenie dla dokładnie tej wersji.",
+  "ad92c1165f396fa6": "Automatyczne aktualizacje umiejętności",
+  "7c5ec7c634e64b27": [
+    "Pozwól dowolnemu procesowi zapisującemu w folderze umiejętności na ",
+    ["origin"],
+    " automatycznie aktualizować instrukcje i skrypty agentów na ",
+    ["machine"],
+    ". Możesz to w dowolnej chwili cofnąć lub wycofać."
+  ],
+  "67cfa7877cd088c2": ["Automatycznie akceptuj przyszłe aktualizacje z ", ["origin"]],
+  "ad79f8be645e3b12": [
+    "Z ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " · ",
+    {
+      "i": 2,
+      "v": "rt"
+    }
+  ],
+  "957abce073351d18": "Nie udało się usunąć i unieważnić tego komputera.",
+  "f709a439e7cb3ac7": "Zrotuj poświadczenia sejfu sekretów",
+  "824a9304476fbbf5": "Zrotuj klucz API i hasło główne Bitwarden albo cofnij dostęp 1Password na zgubionym urządzeniu.",
+  "ceb16860c0b8536b": "Cofnij logowania u dostawców",
+  "ae4086e082faa903": "Wyloguj lub zrotuj sesje OAuth i klucze API dla Claude, OpenAI, Cursor, GitHub oraz Linear.",
+  "f0ef084def856054": "Zrotuj poświadczenia przekaźnika",
+  "38758fbe57879614": "Klucz szyfrowania przekaźnika profilu został zrotowany dla przyszłych zapisów. Zrotuj poświadczenia S3 lub współdzielonego folderu, aby stare urządzenie nie mogło usuwać plików przekaźnika.",
+  "22c37f13ee3d8b0a": "Jeśli korzystasz z bucketu S3 lub przekaźnika folderu synchronizowanego, zrotuj jego poświadczenia dostępu.",
+  "1c5fb74d608ba397": "Usuń urządzenie z Tailscale i SSH",
+  "0a2a9370fac6e437": "Cofnij klucz węzła Tailscale tego komputera i usuń jego klucze SSH z innych serwerów.",
+  "d114461c0b3c68f3": "Komputer unieważniony",
+  "2a8abf7a0322c4f1": [["machine"], " został usunięty i unieważniony."],
+  "0eb5dc97ebec6d2b": [
+    "Unieważniono aktywnych sesji: ",
+    ["sessions"],
+    ", przepisano współdzielonych wpisów: ",
+    ["reauthored"],
+    " i wyczyszczono wpisów podpisanych przez ten komputer: ",
+    ["purged"],
+    "."
+  ],
+  "0e1d2a4d451114ea": "Lista kontrolna kroków bezpieczeństwa",
+  "1f5bc1333664084d": "Wykonaj te kroki, jeśli urządzenie zostało zgubione lub skradzione.",
+  "a0f4249606a24098": ["Usuń i unieważnij ", ["machine"]],
+  "8a45a93b2ae61846": ["Komputery przyjęte przez ", ["machine"]],
+  "8088e3344d487d70": "Domyślnie wyłączone. Pozostaw wyłączone, aby automatycznie odrzucać komputery dodane przez zgubiony lub skradziony laptop. Włącz tylko dla komputerów, które rozpoznajesz i chcesz zachować w tym profilu.",
+  "631f367a96fdd45a": "Potwierdzony także przez inny aktywny komputer.",
+  "ab3ea808966bf752": "Zostanie odrzucony, jeśli go nie zachowasz.",
+  "85647f7be1d4807d": [
+    "Żadne inne aktywne komputery nie zostały przyjęte przez ",
+    ["machine"],
+    "."
+  ],
+  "7828e75710f16d8d": "Powód (opcjonalnie)",
+  "6b6591e2fe126add": "Powód usunięcia komputera",
+  "bfd1d751309ac532": "Zgubiony lub skradziony laptop",
+  "b1d4af97849a1a80": "Powiązania peerów z tym komputerem zostały cofnięte.",
+  "fc9cb38afdcc01db": [
+    "Unieważnij ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "947d675993be9fc9": "Usunięcie tego komputera trwale blokuje jego synchronizację, unieważnia sesje uwierzytelniania i powiązania peerów na połączonych komputerach oraz rotuje klucze szyfrowania przekaźnika.",
+  "eff6be4b69792b9c": "Ta sesja wymaga uprawnień dostępu, ustawień i dostawców, aby usunąć zsynchronizowany komputer.",
   "75ade74292559f5e": "Góra",
   "0406a08168fb1f93": "Środek",
   "a115c2a37255cde3": "Dół",
@@ -13316,6 +13889,18 @@
   "18419a544e2ba1b4": "Nie znaleziono wydania.",
   "fd5639b545281ae6": "Nie udało się sprawdzić aktualizacji.",
   "caa740edef55246a": "Sprawdzanie aktualizacji przekroczyło czas. Spróbuj ponownie.",
+  "0157f2ca0b063755": "Umiejętność",
+  "c1899370994a56c8": "Dostawca",
+  "493391792f9ad836": "CSS motywu",
+  "a8efad3dd1cdad73": "Host urządzenia",
+  "9560e42d19f54b72": "Skrypty i punkty końcowe",
+  "6b268e06ed44479c": "Przekaźnik",
+  "d5e1ea1351765b80": "Dostawca sekretów",
+  "7949e3e9b0d3ddc1": "Generator tekstu",
+  "b7ed9428405781b8": "Źródło użycia",
+  "c3b53d05717c10dd": "Kontrola wersji",
+  "52e452daee895624": "Harmonogram",
+  "95dff7744f1a61f7": "Zsynchronizowany element",
   "8ff45796457632f4": ["Wątek ", ["id"]],
   "652b56316179c8ac": "Co tydzień",
   "dfa48ee9d2d04b19": [
@@ -13465,6 +14050,28 @@
   "9d049fe8ac073264": "zainstaluj wtyczkę",
   "6f6018edd7df132a": "umiejętności",
   "a8e90d3b18586528": "hooki",
+  "371b33127cfcdc33": "synchronizacja",
+  "bb5a79e085712f94": "profil",
+  "f19335034506b3d8": "zsynchronizowane komputery",
+  "676ddc586e7706c0": "dołącz",
+  "bc8e7f213b91cb23": "opuść",
+  "70d25c4705ec20bc": "unieważnij",
+  "cbe86f303873b8eb": "zgubiony laptop",
+  "045cf69cfb95da04": "przekaźnik",
+  "6f51e4a93f8fc9cd": "kopia zapasowa",
+  "0975c1c2c513db5a": "zatwierdzenia",
+  "d137aa0e91de4aa6": "nadpisania",
+  "fdc05cbc8fe95a79": "wymaga uwagi",
+  "c010995df1072431": "oczekujące zatwierdzenia",
+  "37259064f1298954": "zatwierdź",
+  "e27727afb7e97e8f": "spór",
+  "7b37100b8169cc9f": "rozbieżność zegara",
+  "d29aa6295b2ed960": "zaloguj się",
+  "5df30bd321698c5f": "sekrety",
+  "b040f6bedda83c8b": "sejf",
+  "1de23f28fec03c06": "odblokuj",
+  "8559e03caf39fd07": "zablokuj",
+  "73217d245f200775": "klucz api",
   "5de16c52eebfced6": "push",
   "5cd5f0f321150acb": "alerty",
   "c72e241accfe5c70": "live activity",
@@ -13581,7 +14188,6 @@
   "7ad97e99a67c320a": "przywróć",
   "dbe4d4294fc7cffa": "odarchiwizuj",
   "c2e01983b55f8e79": "konta dostawców",
-  "d29aa6295b2ed960": "zaloguj się",
   "d84e696bb1658803": "logowanie",
   "7575ab5ac39016f6": "uwierzytelnianie",
   "19a2e237d7cffa73": "własne instrukcje",
@@ -13791,7 +14397,6 @@
   "bd011a70a5d3a000": "Nie udało się wykonać pull",
   "d718fdf33b5ef28a": "Twoja następna wiadomość rozpocznie nową sesję. Agent nie zobaczy wcześniejszych wiadomości w tym wątku.",
   "47d48991411b7be7": "Zachowaj bieżącą sesję",
-  "c3b53d05717c10dd": "Kontrola wersji",
   "37266f9174b14d46": "Widok",
   "95aa1ee493ef0d9d": "Odpytywanie powiązanych komputerów…",
   "eb1ec0903b8ed338": "Ten komputer nie ma powiązanych komputerów.",
@@ -14010,7 +14615,6 @@
   "292cccd1075abd6e": "Dostawca nie ma zapisu, które subagenty uruchomiło to wywołanie.",
   "9c1ae7fa9c9b2d0d": "Wcześniejsze kroki nie są wyświetlane.",
   "19074843c7d134dc": "Brak transkrypcji.",
-  "63017a5a1c6eb4e8": "Offline",
   "3b4b7b3a42fdd919": ["Odepnij ", ["title"]],
   "d026e4c5624bd14c": ["Przypnij ", ["title"]],
   "49c9b8a07b7e7cf2": ["Ukryj szczegóły połączenia dla ", ["title"]],
@@ -14787,7 +15391,6 @@
   "bb2de4c542ba09b3": "Ten wątek został usunięty lub nie jest już dostępny.",
   "a5e8accd9ab1ecdd": "Nie udało się scalić z powrotem",
   "4e7c2a355bae7758": ["Subagent wątku ", ["title"]],
-  "6dc6e15aee107fc5": ["Z ", ["origin"]],
   "41205c2f80ac7c09": "Nie udało się wznowić wątku",
   "d775066d1e25943a": "Nie udało się przywrócić szkicu",
   "aaefb2f83f151149": "Domyślny",
@@ -14830,7 +15433,6 @@
   "92482884b20a2264": "Anuluj ustawienia wątku",
   "686ff5c5493e3e5b": "Filtry modeli",
   "056a7d2d40da10d3": "Tylko ulubione",
-  "c1899370994a56c8": "Dostawca",
   "3810eda57e4cf9bb": "Pokaż starsze modele",
   "6981a79a41fb2188": "Zapisz",
   "44e006e05711cd76": "Opcja",
@@ -15455,6 +16057,7 @@
   ],
   "748868c96e771b99": "Wybierz środowisko, aby zobaczyć limity.",
   "51aa0219340d940c": "Żaden dostawca w wybranych środowiskach nie zgłasza limitów subskrypcji.",
+  "be6c0490c4588049": "Wspólna pula",
   "1d27750e85c2b8dc": "Konto",
   "d0fa717d49d42313": "Ukryj adres e-mail konta",
   "9028c87074e02483": "Odkryj adres e-mail konta",
@@ -16306,6 +16909,5 @@
   "729aee320c60dae6": "Ukryj wszystko",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Wywołania narzędzi na czacie",
-  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne.",
-  "be6c0490c4588049": "Wspólna pula"
+  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne."
 }

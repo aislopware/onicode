@@ -15,6 +15,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import type { AuthenticatedClockReport, ClockStateTracker } from "./ProfileClock.ts";
 import {
   type MemberKeyPair,
@@ -1594,419 +1595,446 @@ export function createProfileRelaySync(input: {
     return recovered;
   });
 
-  const pushToRelay = Effect.fn("ProfileSync.pushToRelay")(function* (options?: RelayPushOptions) {
-    const nowMs = options?.nowMs ?? (yield* Clock.currentTimeMillis);
-    const { profile, roster } = yield* loadProfileAndRoster();
-    const selfId = profile.memberId;
+  const pushToRelay = Effect.fn("ProfileSync.pushToRelay")(
+    function* (options?: RelayPushOptions) {
+      const nowMs = options?.nowMs ?? (yield* Clock.currentTimeMillis);
+      const { profile, roster } = yield* loadProfileAndRoster();
+      const selfId = profile.memberId;
 
-    const activeMembers = [...roster.activeMembers]
-      .filter((memberId) => roster.identities.has(memberId))
-      .sort(compareLex);
-    if (!activeMembers.includes(selfId)) {
-      return yield* new ProfileRelayError({
-        reason: "invalid_document",
-        detail: "Local member is not active in the profile roster and cannot push to relay.",
-      });
-    }
-    const activeSet = new Set<ProfileMemberId>(activeMembers);
+      const activeMembers = [...roster.activeMembers]
+        .filter((memberId) => roster.identities.has(memberId))
+        .sort(compareLex);
+      if (!activeMembers.includes(selfId)) {
+        return yield* new ProfileRelayError({
+          reason: "invalid_document",
+          detail: "Local member is not active in the profile roster and cannot push to relay.",
+        });
+      }
+      const activeSet = new Set<ProfileMemberId>(activeMembers);
 
-    const prevState = yield* recoverOwnRelayState(profile.profileId, selfId);
-    let keyGen = prevState?.keyGen ?? 1;
-    let keyRev = prevState?.keyRev ?? 0;
-    let skM = prevState?.skM ?? null;
-    let needsKeyWrap = false;
-    let needsSnapshot = options?.forceSnapshot === true;
-    let rotatedKey = false;
-    let extendedWrap = false;
+      const prevState = yield* recoverOwnRelayState(profile.profileId, selfId);
+      let keyGen = prevState?.keyGen ?? 1;
+      let keyRev = prevState?.keyRev ?? 0;
+      let skM = prevState?.skM ?? null;
+      let needsKeyWrap = false;
+      let needsSnapshot = options?.forceSnapshot === true;
+      let rotatedKey = false;
+      let extendedWrap = false;
 
-    if (prevState === null || skM === null) {
-      skM = Uint8Array.from(NodeCrypto.randomBytes(32));
-      keyGen = 1;
-      keyRev = 0;
-      needsKeyWrap = true;
-      needsSnapshot = true;
-    } else {
-      const removedAny = [...prevState.wrappedMemberIds].some((id) => !activeSet.has(id));
-      const addedAny = activeMembers.some((id) => !prevState.wrappedMemberIds.has(id));
-      if (options?.forceRotateKey === true || removedAny) {
-        // Member removed (-X) or replica succession: rotate SK_M[gen+1] and write a snapshot without re-uploading blobs.
+      if (prevState === null || skM === null) {
         skM = Uint8Array.from(NodeCrypto.randomBytes(32));
-        keyGen = prevState.keyGen + 1;
+        keyGen = 1;
         keyRev = 0;
         needsKeyWrap = true;
         needsSnapshot = true;
-        rotatedKey = true;
-      } else if (addedAny) {
-        // Member added (+C): wrap existing SK_M[gen] at rev+1 without re-encrypting prior objects.
-        keyRev = prevState.keyRev + 1;
-        needsKeyWrap = true;
-        extendedWrap = true;
+      } else {
+        const removedAny = [...prevState.wrappedMemberIds].some((id) => !activeSet.has(id));
+        const addedAny = activeMembers.some((id) => !prevState.wrappedMemberIds.has(id));
+        if (options?.forceRotateKey === true || removedAny) {
+          // Member removed (-X) or replica succession: rotate SK_M[gen+1] and write a snapshot without re-uploading blobs.
+          skM = Uint8Array.from(NodeCrypto.randomBytes(32));
+          keyGen = prevState.keyGen + 1;
+          keyRev = 0;
+          needsKeyWrap = true;
+          needsSnapshot = true;
+          rotatedKey = true;
+        } else if (addedAny) {
+          // Member added (+C): wrap existing SK_M[gen] at rev+1 without re-encrypting prior objects.
+          keyRev = prevState.keyRev + 1;
+          needsKeyWrap = true;
+          extendedWrap = true;
+        }
       }
-    }
 
-    const lastPushedFeedSeq = yield* ledger.getCursor(RELAY_SELF_CURSOR_KEY).pipe(
-      Effect.mapError(
-        (cause) =>
-          new ProfileRelayError({
-            reason: "ledger_failed",
-            detail: "Failed to read local relay push cursor.",
-            cause,
-          }),
-      ),
-    );
-    const newEntries: Array<SignedLedgerEntry> = [];
-    const newWithdrawals: Array<SignedWithdrawal> = [];
-    let latestFeedSeq = lastPushedFeedSeq;
-    let hasMore = true;
-
-    while (hasMore) {
-      const page = yield* ledger.pullFeed(latestFeedSeq, 500).pipe(
+      const lastPushedFeedSeq = yield* ledger.getCursor(RELAY_SELF_CURSOR_KEY).pipe(
         Effect.mapError(
           (cause) =>
             new ProfileRelayError({
               reason: "ledger_failed",
-              detail: "Failed to pull local feed for relay push.",
+              detail: "Failed to read local relay push cursor.",
               cause,
             }),
         ),
       );
-      for (const item of page.items) {
-        if (item.kind === "entry") {
-          if (item.entry.originMemberId === selfId) {
-            newEntries.push(item.entry);
-          }
-        } else if (item.withdrawal.originMemberId === selfId) {
-          newWithdrawals.push(item.withdrawal);
-        }
-      }
-      latestFeedSeq = page.nextFeedSeq;
-      hasMore = page.hasMore && page.items.length > 0;
-    }
+      const newEntries: Array<SignedLedgerEntry> = [];
+      const newWithdrawals: Array<SignedWithdrawal> = [];
+      let latestFeedSeq = lastPushedFeedSeq;
+      let hasMore = true;
 
-    // Stamp unreferenced_since immediately after tombstones so re-added identical blobs never reuse old blob_cek.
-    if (newEntries.some((entry) => entry.deleted > 0)) {
-      yield* ledger.gcUnreferencedBlobs(nowMs, RELAY_BLOB_GC_GRACE_MS).pipe(Effect.ignore);
-    }
-
-    const allEntries = yield* ledger.listEntries().pipe(
-      Effect.mapError(
-        (cause) =>
-          new ProfileRelayError({
-            reason: "ledger_failed",
-            detail: "Failed to list entries for relay push.",
-            cause,
-          }),
-      ),
-    );
-
-    const blobHashesToInspect = new Set<string>();
-    for (const entry of needsSnapshot || options?.healMissingBlobs === true
-      ? allEntries
-      : newEntries) {
-      for (const hash of entry.blobHashes) {
-        blobHashesToInspect.add(hash);
-      }
-    }
-    if (options?.healMissingBlobs === true) {
-      for (const entry of allEntries) {
-        for (const hash of entry.blobHashes) {
-          blobHashesToInspect.add(hash);
-        }
-      }
-    }
-
-    const blobKeysMap: Record<string, RelayBlobKeyDescriptor> = {};
-    let uploadedBlobs = 0;
-    let healedBlobs = 0;
-
-    for (const blobHash of [...blobHashesToInspect].sort(compareLex)) {
-      const existingIdx = yield* ledger.getRelayBlobIndex(blobHash).pipe(
-        Effect.mapError(
-          (cause) =>
-            new ProfileRelayError({
-              reason: "ledger_failed",
-              detail: "Failed to read relay_blob_index.",
-              cause,
-            }),
-        ),
-      );
-
-      let missingOnRelay = false;
-      if (
-        existingIdx !== null &&
-        existingIdx.unreferencedSince === null &&
-        options?.healMissingBlobs === true
-      ) {
-        const remoteBlob = yield* store.get(
-          formatRelayBlobPath(existingIdx.uploaderMemberId, existingIdx.objId),
-        );
-        if (remoteBlob === null) {
-          missingOnRelay = true;
-        }
-      }
-
-      // Never reuse a previously unreferenced/deleted blob's blob_cek; always allocate a fresh objId + blob_cek.
-      const mustUploadFresh =
-        existingIdx === null || existingIdx.unreferencedSince !== null || missingOnRelay;
-
-      if (mustUploadFresh) {
-        const localBlobBytes = yield* ledger.getBlob(blobHash).pipe(
+      while (hasMore) {
+        const page = yield* ledger.pullFeed(latestFeedSeq, 500).pipe(
           Effect.mapError(
             (cause) =>
               new ProfileRelayError({
                 reason: "ledger_failed",
-                detail: "Failed to read local blob bytes for relay upload.",
+                detail: "Failed to pull local feed for relay push.",
                 cause,
               }),
           ),
         );
-        if (localBlobBytes === null) continue;
+        for (const item of page.items) {
+          if (item.kind === "entry") {
+            if (item.entry.originMemberId === selfId) {
+              newEntries.push(item.entry);
+            }
+          } else if (item.withdrawal.originMemberId === selfId) {
+            newWithdrawals.push(item.withdrawal);
+          }
+        }
+        latestFeedSeq = page.nextFeedSeq;
+        hasMore = page.hasMore && page.items.length > 0;
+      }
 
-        const blobObjId = randomHex(16);
-        const encBlob = yield* Effect.fromResult(
-          encryptRelayBlob({
-            profileId: profile.profileId,
-            objId: blobObjId,
-            plaintext: localBlobBytes,
-          }),
-        ).pipe(
+      // Stamp unreferenced_since immediately after tombstones so re-added identical blobs never reuse old blob_cek.
+      if (newEntries.some((entry) => entry.deleted > 0)) {
+        yield* ledger.gcUnreferencedBlobs(nowMs, RELAY_BLOB_GC_GRACE_MS).pipe(Effect.ignore);
+      }
+
+      const allEntries = yield* ledger.listEntries().pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProfileRelayError({
+              reason: "ledger_failed",
+              detail: "Failed to list entries for relay push.",
+              cause,
+            }),
+        ),
+      );
+
+      const blobHashesToInspect = new Set<string>();
+      for (const entry of needsSnapshot || options?.healMissingBlobs === true
+        ? allEntries
+        : newEntries) {
+        for (const hash of entry.blobHashes) {
+          blobHashesToInspect.add(hash);
+        }
+      }
+      if (options?.healMissingBlobs === true) {
+        for (const entry of allEntries) {
+          for (const hash of entry.blobHashes) {
+            blobHashesToInspect.add(hash);
+          }
+        }
+      }
+
+      const blobKeysMap: Record<string, RelayBlobKeyDescriptor> = {};
+      let uploadedBlobs = 0;
+      let healedBlobs = 0;
+
+      for (const blobHash of [...blobHashesToInspect].sort(compareLex)) {
+        const existingIdx = yield* ledger.getRelayBlobIndex(blobHash).pipe(
           Effect.mapError(
             (cause) =>
               new ProfileRelayError({
-                reason: "crypto_error",
-                detail: "Failed to encrypt relay blob with fresh blob_cek.",
+                reason: "ledger_failed",
+                detail: "Failed to read relay_blob_index.",
                 cause,
               }),
           ),
         );
 
-        yield* store.put(formatRelayBlobPath(selfId, blobObjId), encBlob.packet);
-        yield* ledger
-          .upsertRelayBlobIndex({
-            blobSha256: blobHash,
-            uploaderMemberId: selfId,
-            objId: blobObjId,
-            blobCek: encBlob.blobCek,
-            uploadedAt: nowMs,
-            unreferencedSince: null,
-          })
-          .pipe(
+        let missingOnRelay = false;
+        if (
+          existingIdx !== null &&
+          existingIdx.unreferencedSince === null &&
+          options?.healMissingBlobs === true
+        ) {
+          const remoteBlob = yield* store.get(
+            formatRelayBlobPath(existingIdx.uploaderMemberId, existingIdx.objId),
+          );
+          if (remoteBlob === null) {
+            missingOnRelay = true;
+          }
+        }
+
+        // Never reuse a previously unreferenced/deleted blob's blob_cek; always allocate a fresh objId + blob_cek.
+        const mustUploadFresh =
+          existingIdx === null || existingIdx.unreferencedSince !== null || missingOnRelay;
+
+        if (mustUploadFresh) {
+          const localBlobBytes = yield* ledger.getBlob(blobHash).pipe(
             Effect.mapError(
               (cause) =>
                 new ProfileRelayError({
                   reason: "ledger_failed",
-                  detail: "Failed to index uploaded relay blob.",
+                  detail: "Failed to read local blob bytes for relay upload.",
+                  cause,
+                }),
+            ),
+          );
+          if (localBlobBytes === null) continue;
+
+          const blobObjId = randomHex(16);
+          const encBlob = yield* Effect.fromResult(
+            encryptRelayBlob({
+              profileId: profile.profileId,
+              objId: blobObjId,
+              plaintext: localBlobBytes,
+            }),
+          ).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProfileRelayError({
+                  reason: "crypto_error",
+                  detail: "Failed to encrypt relay blob with fresh blob_cek.",
                   cause,
                 }),
             ),
           );
 
-        blobKeysMap[blobHash] = {
-          uploaderMemberId: selfId,
-          objId: blobObjId,
-          blobCekB64: bytesToBase64(encBlob.blobCek),
-          sha256Ct: sha256Hex(encBlob.packet),
-        };
-        uploadedBlobs += 1;
-        if (missingOnRelay) {
-          healedBlobs += 1;
+          yield* store.put(formatRelayBlobPath(selfId, blobObjId), encBlob.packet);
+          yield* FeatureMetrics.sample(FeatureMetrics.profileSyncBytes, encBlob.packet.byteLength, {
+            direction: "sent",
+            kind: "blob",
+          });
+          yield* ledger
+            .upsertRelayBlobIndex({
+              blobSha256: blobHash,
+              uploaderMemberId: selfId,
+              objId: blobObjId,
+              blobCek: encBlob.blobCek,
+              uploadedAt: nowMs,
+              unreferencedSince: null,
+            })
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProfileRelayError({
+                    reason: "ledger_failed",
+                    detail: "Failed to index uploaded relay blob.",
+                    cause,
+                  }),
+              ),
+            );
+
+          blobKeysMap[blobHash] = {
+            uploaderMemberId: selfId,
+            objId: blobObjId,
+            blobCekB64: bytesToBase64(encBlob.blobCek),
+            sha256Ct: sha256Hex(encBlob.packet),
+          };
+          uploadedBlobs += 1;
+          if (missingOnRelay) {
+            healedBlobs += 1;
+          }
+        } else {
+          blobKeysMap[blobHash] = {
+            uploaderMemberId: existingIdx.uploaderMemberId,
+            objId: existingIdx.objId,
+            blobCekB64: bytesToBase64(existingIdx.blobCek),
+          };
         }
-      } else {
-        blobKeysMap[blobHash] = {
-          uploaderMemberId: existingIdx.uploaderMemberId,
-          objId: existingIdx.objId,
-          blobCekB64: bytesToBase64(existingIdx.blobCek),
-        };
       }
-    }
 
-    const isHeartbeatDue =
-      options?.alwaysOn === true &&
-      prevState !== null &&
-      nowMs - prevState.headCreatedAtMs >= RELAY_HEARTBEAT_INTERVAL_MS;
+      const isHeartbeatDue =
+        options?.alwaysOn === true &&
+        prevState !== null &&
+        nowMs - prevState.headCreatedAtMs >= RELAY_HEARTBEAT_INTERVAL_MS;
 
-    const hasDataToWrite = newEntries.length > 0 || newWithdrawals.length > 0 || healedBlobs > 0;
-    if (!needsKeyWrap && !needsSnapshot && !hasDataToWrite && !isHeartbeatDue) {
-      return {
-        pushed: false,
-        headSeq: prevState?.headSeq ?? 0,
-        headHash: prevState?.headHash ?? null,
-        keyGen,
-        keyRev,
-        rotatedKey: false,
-        extendedWrap: false,
-        wroteSnapshot: false,
-        isHeartbeat: false,
-        uploadedBlobs: 0,
-        healedBlobs: 0,
-      } satisfies RelayPushResult;
-    }
-
-    const headObjects: Array<RelayHeadObjectRef> = [];
-
-    if (needsKeyWrap) {
-      const rosterMembers = activeMembers.map((memberId) => {
-        const id = roster.identities.get(memberId)!;
+      const hasDataToWrite = newEntries.length > 0 || newWithdrawals.length > 0 || healedBlobs > 0;
+      if (!needsKeyWrap && !needsSnapshot && !hasDataToWrite && !isHeartbeatDue) {
         return {
-          memberId,
-          signPubKey: id.signPubKeyB64,
-          encPubKey: id.encPubKeyB64,
-        };
-      });
-      const rosterHash = computeRosterHash(rosterMembers);
-      const wraps: Array<RelayWrapEntry> = [];
-      for (const member of rosterMembers) {
-        const wrapped = yield* Effect.fromResult(
-          wrapRelaySenderKey({
-            skM,
-            recipientEncPubKey: member.encPubKey,
+          pushed: false,
+          headSeq: prevState?.headSeq ?? 0,
+          headHash: prevState?.headHash ?? null,
+          keyGen,
+          keyRev,
+          rotatedKey: false,
+          extendedWrap: false,
+          wroteSnapshot: false,
+          isHeartbeat: false,
+          uploadedBlobs: 0,
+          healedBlobs: 0,
+        } satisfies RelayPushResult;
+      }
+
+      const headObjects: Array<RelayHeadObjectRef> = [];
+
+      if (needsKeyWrap) {
+        const rosterMembers = activeMembers.map((memberId) => {
+          const id = roster.identities.get(memberId)!;
+          return {
+            memberId,
+            signPubKey: id.signPubKeyB64,
+            encPubKey: id.encPubKeyB64,
+          };
+        });
+        const rosterHash = computeRosterHash(rosterMembers);
+        const wraps: Array<RelayWrapEntry> = [];
+        for (const member of rosterMembers) {
+          const wrapped = yield* Effect.fromResult(
+            wrapRelaySenderKey({
+              skM,
+              recipientEncPubKey: member.encPubKey,
+              profileId: profile.profileId,
+              senderMemberId: selfId,
+              recipientMemberId: member.memberId,
+              gen: keyGen,
+            }),
+          ).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProfileRelayError({
+                  reason: "crypto_error",
+                  detail: "Failed to wrap relay sender key SK_M for roster member.",
+                  cause,
+                }),
+            ),
+          );
+          wraps.push(wrapped);
+        }
+        const { digest, sig } = signRelayWrap(
+          {
             profileId: profile.profileId,
             senderMemberId: selfId,
-            recipientMemberId: member.memberId,
             gen: keyGen,
-          }),
-        ).pipe(
-          Effect.mapError(
-            (cause) =>
-              new ProfileRelayError({
-                reason: "crypto_error",
-                detail: "Failed to wrap relay sender key SK_M for roster member.",
-                cause,
-              }),
-          ),
+            rev: keyRev,
+            rosterHash,
+            wraps,
+          },
+          keys.signPrivDer,
         );
-        wraps.push(wrapped);
-      }
-      const { digest, sig } = signRelayWrap(
-        {
+        const wrapDoc: RelayKeyWrapDocument = {
           profileId: profile.profileId,
           senderMemberId: selfId,
           gen: keyGen,
           rev: keyRev,
           rosterHash,
           wraps,
+          digest,
+          sigB64: bytesToBase64(sig),
+        };
+        const wrapBytes = encodeJson(wrapDoc);
+        const wrapPath = formatRelayKeyWrapPath(selfId, keyGen, keyRev);
+        yield* store.put(wrapPath, wrapBytes);
+        headObjects.push({
+          path: wrapPath,
+          objId: `${keyGen}.${keyRev}`,
+          sha256Ct: sha256Hex(wrapBytes),
+        });
+      }
+
+      if (needsSnapshot) {
+        const snapObjId = randomHex(16);
+        const snapPayload: RelayObjectPayload = {
+          kind: "snap",
+          entries: allEntries.map(entryToWire),
+          withdrawals: newWithdrawals.map(withdrawalToWire),
+          blobKeys: blobKeysMap,
+        };
+        const snapCt = yield* Effect.fromResult(
+          encryptRelayObject({
+            skM,
+            profileId: profile.profileId,
+            senderMemberId: selfId,
+            gen: keyGen,
+            objId: snapObjId,
+            plaintext: encodeJson(snapPayload),
+          }),
+        ).pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProfileRelayError({
+                reason: "crypto_error",
+                detail: "Failed to encrypt relay snapshot object.",
+                cause,
+              }),
+          ),
+        );
+        const snapPath = formatRelaySnapPath(selfId, snapObjId);
+        yield* store.put(snapPath, snapCt);
+        yield* FeatureMetrics.sample(FeatureMetrics.profileSyncBytes, snapCt.byteLength, {
+          direction: "sent",
+          kind: "delta",
+        });
+        headObjects.push({
+          path: snapPath,
+          objId: snapObjId,
+          sha256Ct: sha256Hex(snapCt),
+        });
+      } else if (hasDataToWrite) {
+        const deltaObjId = randomHex(16);
+        const deltaPayload: RelayObjectPayload = {
+          kind: "delta",
+          entries: newEntries.map(entryToWire),
+          withdrawals: newWithdrawals.map(withdrawalToWire),
+          blobKeys: blobKeysMap,
+        };
+        const deltaCt = yield* Effect.fromResult(
+          encryptRelayObject({
+            skM,
+            profileId: profile.profileId,
+            senderMemberId: selfId,
+            gen: keyGen,
+            objId: deltaObjId,
+            plaintext: encodeJson(deltaPayload),
+          }),
+        ).pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProfileRelayError({
+                reason: "crypto_error",
+                detail: "Failed to encrypt relay delta object.",
+                cause,
+              }),
+          ),
+        );
+        const deltaPath = formatRelayDeltaPath(selfId, deltaObjId);
+        yield* store.put(deltaPath, deltaCt);
+        yield* FeatureMetrics.sample(FeatureMetrics.profileSyncBytes, deltaCt.byteLength, {
+          direction: "sent",
+          kind: "delta",
+        });
+        headObjects.push({
+          path: deltaPath,
+          objId: deltaObjId,
+          sha256Ct: sha256Hex(deltaCt),
+        });
+      }
+
+      const peerStates = yield* ledger.listRelayPeerStates().pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProfileRelayError({
+              reason: "ledger_failed",
+              detail: "Failed to list relay peer states for head manifest.",
+              cause,
+            }),
+        ),
+      );
+      const peerHeads: Array<RelayPeerHeadRef> = peerStates
+        .filter(
+          (peer) =>
+            peer.memberId !== selfId && activeSet.has(peer.memberId) && peer.lastSeenHeadSeq > 0,
+        )
+        .map((peer) => ({
+          memberId: peer.memberId,
+          headSeq: peer.lastSeenHeadSeq,
+          headHash: peer.lastSeenHeadHash,
+        }))
+        .sort((left, right) => compareLex(left.memberId, right.memberId));
+
+      const nextHeadSeq = (prevState?.headSeq ?? 0) + 1;
+      const prevHeadHash = prevState?.headHash ?? ZERO_HASH;
+      const originSeqHi = Math.max(0, profile.nextOriginSeq - 1);
+      const isHeartbeat = !needsKeyWrap && !needsSnapshot && !hasDataToWrite && isHeartbeatDue;
+
+      const { headHash, sig: headSig } = signRelayHead(
+        {
+          profileId: profile.profileId,
+          memberId: selfId,
+          headSeq: nextHeadSeq,
+          prevHeadHash,
+          originSeqHi,
+          keyGen,
+          keyRev,
+          objects: headObjects,
+          peerHeads,
         },
         keys.signPrivDer,
       );
-      const wrapDoc: RelayKeyWrapDocument = {
-        profileId: profile.profileId,
-        senderMemberId: selfId,
-        gen: keyGen,
-        rev: keyRev,
-        rosterHash,
-        wraps,
-        digest,
-        sigB64: bytesToBase64(sig),
-      };
-      const wrapBytes = encodeJson(wrapDoc);
-      const wrapPath = formatRelayKeyWrapPath(selfId, keyGen, keyRev);
-      yield* store.put(wrapPath, wrapBytes);
-      headObjects.push({
-        path: wrapPath,
-        objId: `${keyGen}.${keyRev}`,
-        sha256Ct: sha256Hex(wrapBytes),
-      });
-    }
 
-    if (needsSnapshot) {
-      const snapObjId = randomHex(16);
-      const snapPayload: RelayObjectPayload = {
-        kind: "snap",
-        entries: allEntries.map(entryToWire),
-        withdrawals: newWithdrawals.map(withdrawalToWire),
-        blobKeys: blobKeysMap,
-      };
-      const snapCt = yield* Effect.fromResult(
-        encryptRelayObject({
-          skM,
-          profileId: profile.profileId,
-          senderMemberId: selfId,
-          gen: keyGen,
-          objId: snapObjId,
-          plaintext: encodeJson(snapPayload),
-        }),
-      ).pipe(
-        Effect.mapError(
-          (cause) =>
-            new ProfileRelayError({
-              reason: "crypto_error",
-              detail: "Failed to encrypt relay snapshot object.",
-              cause,
-            }),
-        ),
-      );
-      const snapPath = formatRelaySnapPath(selfId, snapObjId);
-      yield* store.put(snapPath, snapCt);
-      headObjects.push({
-        path: snapPath,
-        objId: snapObjId,
-        sha256Ct: sha256Hex(snapCt),
-      });
-    } else if (hasDataToWrite) {
-      const deltaObjId = randomHex(16);
-      const deltaPayload: RelayObjectPayload = {
-        kind: "delta",
-        entries: newEntries.map(entryToWire),
-        withdrawals: newWithdrawals.map(withdrawalToWire),
-        blobKeys: blobKeysMap,
-      };
-      const deltaCt = yield* Effect.fromResult(
-        encryptRelayObject({
-          skM,
-          profileId: profile.profileId,
-          senderMemberId: selfId,
-          gen: keyGen,
-          objId: deltaObjId,
-          plaintext: encodeJson(deltaPayload),
-        }),
-      ).pipe(
-        Effect.mapError(
-          (cause) =>
-            new ProfileRelayError({
-              reason: "crypto_error",
-              detail: "Failed to encrypt relay delta object.",
-              cause,
-            }),
-        ),
-      );
-      const deltaPath = formatRelayDeltaPath(selfId, deltaObjId);
-      yield* store.put(deltaPath, deltaCt);
-      headObjects.push({
-        path: deltaPath,
-        objId: deltaObjId,
-        sha256Ct: sha256Hex(deltaCt),
-      });
-    }
-
-    const peerStates = yield* ledger.listRelayPeerStates().pipe(
-      Effect.mapError(
-        (cause) =>
-          new ProfileRelayError({
-            reason: "ledger_failed",
-            detail: "Failed to list relay peer states for head manifest.",
-            cause,
-          }),
-      ),
-    );
-    const peerHeads: Array<RelayPeerHeadRef> = peerStates
-      .filter(
-        (peer) =>
-          peer.memberId !== selfId && activeSet.has(peer.memberId) && peer.lastSeenHeadSeq > 0,
-      )
-      .map((peer) => ({
-        memberId: peer.memberId,
-        headSeq: peer.lastSeenHeadSeq,
-        headHash: peer.lastSeenHeadHash,
-      }))
-      .sort((left, right) => compareLex(left.memberId, right.memberId));
-
-    const nextHeadSeq = (prevState?.headSeq ?? 0) + 1;
-    const prevHeadHash = prevState?.headHash ?? ZERO_HASH;
-    const originSeqHi = Math.max(0, profile.nextOriginSeq - 1);
-    const isHeartbeat = !needsKeyWrap && !needsSnapshot && !hasDataToWrite && isHeartbeatDue;
-
-    const { headHash, sig: headSig } = signRelayHead(
-      {
+      const headDoc: RelayHeadDocument = {
         profileId: profile.profileId,
         memberId: selfId,
         headSeq: nextHeadSeq,
@@ -2014,84 +2042,99 @@ export function createProfileRelaySync(input: {
         originSeqHi,
         keyGen,
         keyRev,
+        createdAtMs: nowMs,
+        ...(isHeartbeat ? { isHeartbeat: true } : {}),
         objects: headObjects,
         peerHeads,
-      },
-      keys.signPrivDer,
-    );
+        headHash,
+        sigB64: bytesToBase64(headSig),
+      };
 
-    const headDoc: RelayHeadDocument = {
-      profileId: profile.profileId,
-      memberId: selfId,
-      headSeq: nextHeadSeq,
-      prevHeadHash,
-      originSeqHi,
-      keyGen,
-      keyRev,
-      createdAtMs: nowMs,
-      ...(isHeartbeat ? { isHeartbeat: true } : {}),
-      objects: headObjects,
-      peerHeads,
-      headHash,
-      sigB64: bytesToBase64(headSig),
-    };
+      yield* store.put(formatRelayHeadPath(selfId, nextHeadSeq), encodeJson(headDoc), {
+        ifNoneMatch: true,
+      });
 
-    yield* store.put(formatRelayHeadPath(selfId, nextHeadSeq), encodeJson(headDoc), {
-      ifNoneMatch: true,
-    });
-
-    yield* ledger.setCursor(RELAY_SELF_CURSOR_KEY, latestFeedSeq).pipe(
-      Effect.mapError(
-        (cause) =>
-          new ProfileRelayError({
-            reason: "ledger_failed",
-            detail: "Failed to advance local relay push cursor.",
-            cause,
-          }),
-      ),
-    );
-    yield* ledger
-      .upsertRelayPeerState({
-        memberId: selfId,
-        lastSeenHeadSeq: nextHeadSeq,
-        lastSeenHeadHash: headHash,
-        lastSeenAt: nowMs,
-      })
-      .pipe(
+      yield* ledger.setCursor(RELAY_SELF_CURSOR_KEY, latestFeedSeq).pipe(
         Effect.mapError(
           (cause) =>
             new ProfileRelayError({
               reason: "ledger_failed",
-              detail: "Failed to persist own relay head state.",
+              detail: "Failed to advance local relay push cursor.",
               cause,
             }),
         ),
       );
+      yield* ledger
+        .upsertRelayPeerState({
+          memberId: selfId,
+          lastSeenHeadSeq: nextHeadSeq,
+          lastSeenHeadHash: headHash,
+          lastSeenAt: nowMs,
+        })
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProfileRelayError({
+                reason: "ledger_failed",
+                detail: "Failed to persist own relay head state.",
+                cause,
+              }),
+          ),
+        );
 
-    cachedOwnState = {
-      headSeq: nextHeadSeq,
-      headHash,
-      headCreatedAtMs: nowMs,
-      keyGen,
-      keyRev,
-      skM,
-      wrappedMemberIds: activeSet,
-    };
+      cachedOwnState = {
+        headSeq: nextHeadSeq,
+        headHash,
+        headCreatedAtMs: nowMs,
+        keyGen,
+        keyRev,
+        skM,
+        wrappedMemberIds: activeSet,
+      };
 
-    return {
-      pushed: true,
-      headSeq: nextHeadSeq,
-      headHash,
-      keyGen,
-      keyRev,
-      rotatedKey,
-      extendedWrap,
-      wroteSnapshot: needsSnapshot,
-      isHeartbeat,
-      uploadedBlobs,
-      healedBlobs,
-    } satisfies RelayPushResult;
-  });
+      return {
+        pushed: true,
+        headSeq: nextHeadSeq,
+        headHash,
+        keyGen,
+        keyRev,
+        rotatedKey,
+        extendedWrap,
+        wroteSnapshot: needsSnapshot,
+        isHeartbeat,
+        uploadedBlobs,
+        healedBlobs,
+      } satisfies RelayPushResult;
+    },
+    (effect) =>
+      effect.pipe(
+        Effect.tap((result) =>
+          Effect.gen(function* () {
+            if (result.rotatedKey) {
+              yield* FeatureMetrics.count(FeatureMetrics.profileSyncRelayOps, {
+                backend: store.kind,
+                action: "rotate",
+                outcome: "ok",
+              });
+            }
+            if (result.pushed) {
+              yield* FeatureMetrics.count(FeatureMetrics.profileSyncRelayOps, {
+                backend: store.kind,
+                action: "push",
+                outcome: "ok",
+              });
+            }
+          }),
+        ),
+        Effect.tapError((error) =>
+          FeatureMetrics.count(FeatureMetrics.profileSyncRelayOps, {
+            backend: store.kind,
+            action: "push",
+            outcome: error.reason === "ssrf_blocked" ? "ssrf_blocked" : "failed",
+          }),
+        ),
+      ),
+  );
 
   // Shares the enclosing pullFromRelay span.
   const mergeRelayEntries = Effect.fnUntraced(function* (
@@ -2107,6 +2150,7 @@ export function createProfileRelaySync(input: {
     let merged = 0;
     let sawMemberChange = false;
     let progress = true;
+    const mergedByClass = new Map<FeatureMetrics.ProfileSyncEntryClass, number>();
 
     while (progress && remaining.length > 0) {
       progress = false;
@@ -2121,6 +2165,8 @@ export function createProfileRelaySync(input: {
         if (res._tag === "Success") {
           if (res.success.outcome === "applied") {
             merged += 1;
+            const entryClass = FeatureMetrics.profileSyncEntryClass(entry.ns);
+            mergedByClass.set(entryClass, (mergedByClass.get(entryClass) ?? 0) + 1);
             progress = true;
             if (entry.ns === MEMBER_NAMESPACE) {
               sawMemberChange = true;
@@ -2136,551 +2182,605 @@ export function createProfileRelaySync(input: {
       remaining = deferred;
     }
 
+    for (const [entryClass, count] of mergedByClass) {
+      yield* FeatureMetrics.count(
+        FeatureMetrics.profileSyncEntries,
+        { direction: "merged", class: entryClass },
+        count,
+      );
+    }
+
     return { merged, sawMemberChange } as const;
   });
 
-  const pullFromRelay = Effect.fn("ProfileSync.pullFromRelay")(function* (
-    options?: RelayPullOptions,
-  ) {
-    const nowMs = options?.nowMs ?? (yield* Clock.currentTimeMillis);
-    let tlsDateMs: number | null = null;
+  const pullFromRelay = Effect.fn("ProfileSync.pullFromRelay")(
+    function* (options?: RelayPullOptions) {
+      const nowMs = options?.nowMs ?? (yield* Clock.currentTimeMillis);
+      let tlsDateMs: number | null = null;
 
-    if (store.kind === "s3" && store.headDateMs !== undefined) {
-      const remoteDate = yield* store.headDateMs().pipe(Effect.orElseSucceed(() => null));
-      if (remoteDate !== null) {
-        tlsDateMs = remoteDate;
-        const report: AuthenticatedClockReport = {
-          sourceId: "relay:tls_s3",
-          sourceKind: "tls_s3",
-          reportedRemoteWallMs: remoteDate,
-          observedLocalWallMs: nowMs,
-          observedAtMs: nowMs,
-        };
-        options?.clockTracker?.recordReport(report);
+      if (store.kind === "s3" && store.headDateMs !== undefined) {
+        const remoteDate = yield* store.headDateMs().pipe(Effect.orElseSucceed(() => null));
+        if (remoteDate !== null) {
+          tlsDateMs = remoteDate;
+          const report: AuthenticatedClockReport = {
+            sourceId: "relay:tls_s3",
+            sourceKind: "tls_s3",
+            reportedRemoteWallMs: remoteDate,
+            observedLocalWallMs: nowMs,
+            observedAtMs: nowMs,
+          };
+          options?.clockTracker?.recordReport(report);
+        }
       }
-    }
 
-    const headKeys = yield* store.list("heads/");
-    const headPathsByMember = new Map<
-      ProfileMemberId,
-      Array<{ readonly headSeq: number; readonly path: string }>
-    >();
-    for (const key of headKeys) {
-      const parsed = parseHeadPath(key);
-      if (parsed === null) continue;
-      let list = headPathsByMember.get(parsed.memberId);
-      if (list === undefined) {
-        list = [];
-        headPathsByMember.set(parsed.memberId, list);
+      const headKeys = yield* store.list("heads/");
+      const headPathsByMember = new Map<
+        ProfileMemberId,
+        Array<{ readonly headSeq: number; readonly path: string }>
+      >();
+      for (const key of headKeys) {
+        const parsed = parseHeadPath(key);
+        if (parsed === null) continue;
+        let list = headPathsByMember.get(parsed.memberId);
+        if (list === undefined) {
+          list = [];
+          headPathsByMember.set(parsed.memberId, list);
+        }
+        list.push({ headSeq: parsed.headSeq, path: key });
       }
-      list.push({ headSeq: parsed.headSeq, path: key });
-    }
-    for (const list of headPathsByMember.values()) {
-      list.sort((left, right) => left.headSeq - right.headSeq);
-    }
+      for (const list of headPathsByMember.values()) {
+        list.sort((left, right) => left.headSeq - right.headSeq);
+      }
 
-    let mergedEntries = 0;
-    let appliedWithdrawals = 0;
-    let downloadedBlobs = 0;
-    let cloneDetected = false;
-    const latestHeadByPeer = new Map<ProfileMemberId, RelayHeadDocument>();
-    const activePeerReferencedBlobs = new Set<string>();
-    const discoveredBlobKeys = new Map<string, RelayBlobKeyDescriptor>();
+      let mergedEntries = 0;
+      let appliedWithdrawals = 0;
+      let downloadedBlobs = 0;
+      let cloneDetected = false;
+      const latestHeadByPeer = new Map<ProfileMemberId, RelayHeadDocument>();
+      const activePeerReferencedBlobs = new Set<string>();
+      const discoveredBlobKeys = new Map<string, RelayBlobKeyDescriptor>();
 
-    // Run up to 4 discovery passes so newly admitted members learned in pass 1 are also pulled.
-    for (let pass = 0; pass < 4; pass += 1) {
-      const { profile, roster } = yield* loadProfileAndRoster();
-      const selfId = profile.memberId;
-      let passDiscoveredMember = false;
+      // Run up to 4 discovery passes so newly admitted members learned in pass 1 are also pulled.
+      for (let pass = 0; pass < 4; pass += 1) {
+        const { profile, roster } = yield* loadProfileAndRoster();
+        const selfId = profile.memberId;
+        let passDiscoveredMember = false;
 
-      for (const [peerId, headRefs] of headPathsByMember) {
-        if (peerId === selfId) continue;
-        if (!roster.activeMembers.has(peerId)) continue;
-        const peerIdentity = roster.identities.get(peerId);
-        if (peerIdentity === undefined) continue;
+        for (const [peerId, headRefs] of headPathsByMember) {
+          if (peerId === selfId) continue;
+          if (!roster.activeMembers.has(peerId)) continue;
+          const peerIdentity = roster.identities.get(peerId);
+          if (peerIdentity === undefined) continue;
 
-        const storedState = yield* ledger.getRelayPeerState(peerId).pipe(
-          Effect.mapError(
-            (cause) =>
-              new ProfileRelayError({
-                reason: "ledger_failed",
-                detail: "Failed to read relay_peer_state.",
-                cause,
-              }),
-          ),
-        );
-
-        // Fetch and verify all heads of peerId to verify the hash chain and collect key wrap refs.
-        const verifiedHeads: Array<RelayHeadDocument> = [];
-        const wrapRefByGen = new Map<
-          number,
-          { readonly rev: number; readonly ref: RelayHeadObjectRef }
-        >();
-        let peerForked = false;
-
-        for (const headRef of headRefs) {
-          const rawBytes = yield* store.get(headRef.path);
-          if (rawBytes === null) continue;
-          const head = parseHeadDocument(rawBytes);
-          if (
-            head === null ||
-            !verifyHeadDocumentSignature(
-              head,
-              profile.profileId,
-              peerId,
-              headRef.headSeq,
-              peerIdentity.signPubKeyB64,
-            )
-          ) {
-            continue;
-          }
-
-          if (
-            storedState !== null &&
-            head.headSeq === storedState.lastSeenHeadSeq &&
-            head.headHash !== storedState.lastSeenHeadHash
-          ) {
-            cloneDetected = true;
-            peerForked = true;
-            yield* ledger
-              .upsertAttention({
-                id: `relay_head_fork:${peerId}:${head.headSeq}`,
-                ns: MEMBER_NAMESPACE,
-                key: `${peerId}/replica`,
-                kind: "duplicate_replica",
-                detailJson: stringifyJson({
-                  reason: "relay_head_fork",
-                  memberId: peerId,
-                  headSeq: head.headSeq,
-                  existingHeadHash: storedState.lastSeenHeadHash,
-                  conflictingHeadHash: head.headHash,
+          const storedState = yield* ledger.getRelayPeerState(peerId).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProfileRelayError({
+                  reason: "ledger_failed",
+                  detail: "Failed to read relay_peer_state.",
+                  cause,
                 }),
-                createdAt: formatIsoFromMs(nowMs),
-              })
-              .pipe(Effect.ignore);
-            continue;
-          }
+            ),
+          );
 
-          const prevVerified = verifiedHeads[verifiedHeads.length - 1];
-          const expectedPrevHash =
-            head.headSeq === 1
-              ? ZERO_HASH
-              : storedState !== null && head.headSeq === storedState.lastSeenHeadSeq + 1
-                ? storedState.lastSeenHeadHash
-                : prevVerified !== undefined && head.headSeq === prevVerified.headSeq + 1
-                  ? prevVerified.headHash
-                  : null;
+          // Fetch and verify all heads of peerId to verify the hash chain and collect key wrap refs.
+          const verifiedHeads: Array<RelayHeadDocument> = [];
+          const wrapRefByGen = new Map<
+            number,
+            { readonly rev: number; readonly ref: RelayHeadObjectRef }
+          >();
+          let peerForked = false;
 
-          if (expectedPrevHash !== null && head.prevHeadHash !== expectedPrevHash) {
-            cloneDetected = true;
-            peerForked = true;
-            yield* ledger
-              .upsertAttention({
-                id: `relay_head_chain:${peerId}:${head.headSeq}`,
-                ns: MEMBER_NAMESPACE,
-                key: `${peerId}/replica`,
-                kind: "duplicate_replica",
-                detailJson: stringifyJson({
-                  reason: "relay_head_chain_mismatch",
-                  memberId: peerId,
-                  headSeq: head.headSeq,
-                  expectedPrevHash,
-                  actualPrevHash: head.prevHeadHash,
-                }),
-                createdAt: formatIsoFromMs(nowMs),
-              })
-              .pipe(Effect.ignore);
-            continue;
-          }
+          for (const headRef of headRefs) {
+            const rawBytes = yield* store.get(headRef.path);
+            if (rawBytes === null) continue;
+            const head = parseHeadDocument(rawBytes);
+            if (
+              head === null ||
+              !verifyHeadDocumentSignature(
+                head,
+                profile.profileId,
+                peerId,
+                headRef.headSeq,
+                peerIdentity.signPubKeyB64,
+              )
+            ) {
+              continue;
+            }
 
-          verifiedHeads.push(head);
-          for (const obj of head.objects) {
-            if (obj.path.startsWith(`keys/${peerId}/`)) {
-              const expectedPath = formatRelayKeyWrapPath(peerId, head.keyGen, head.keyRev);
-              if (obj.path === expectedPath) {
-                const existing = wrapRefByGen.get(head.keyGen);
-                if (existing === undefined || head.keyRev > existing.rev) {
-                  wrapRefByGen.set(head.keyGen, { rev: head.keyRev, ref: obj });
+            if (
+              storedState !== null &&
+              head.headSeq === storedState.lastSeenHeadSeq &&
+              head.headHash !== storedState.lastSeenHeadHash
+            ) {
+              cloneDetected = true;
+              peerForked = true;
+              yield* ledger
+                .upsertAttention({
+                  id: `relay_head_fork:${peerId}:${head.headSeq}`,
+                  ns: MEMBER_NAMESPACE,
+                  key: `${peerId}/replica`,
+                  kind: "duplicate_replica",
+                  detailJson: stringifyJson({
+                    reason: "relay_head_fork",
+                    memberId: peerId,
+                    headSeq: head.headSeq,
+                    existingHeadHash: storedState.lastSeenHeadHash,
+                    conflictingHeadHash: head.headHash,
+                  }),
+                  createdAt: formatIsoFromMs(nowMs),
+                })
+                .pipe(Effect.ignore);
+              continue;
+            }
+
+            const prevVerified = verifiedHeads[verifiedHeads.length - 1];
+            const expectedPrevHash =
+              head.headSeq === 1
+                ? ZERO_HASH
+                : storedState !== null && head.headSeq === storedState.lastSeenHeadSeq + 1
+                  ? storedState.lastSeenHeadHash
+                  : prevVerified !== undefined && head.headSeq === prevVerified.headSeq + 1
+                    ? prevVerified.headHash
+                    : null;
+
+            if (expectedPrevHash !== null && head.prevHeadHash !== expectedPrevHash) {
+              cloneDetected = true;
+              peerForked = true;
+              yield* ledger
+                .upsertAttention({
+                  id: `relay_head_chain:${peerId}:${head.headSeq}`,
+                  ns: MEMBER_NAMESPACE,
+                  key: `${peerId}/replica`,
+                  kind: "duplicate_replica",
+                  detailJson: stringifyJson({
+                    reason: "relay_head_chain_mismatch",
+                    memberId: peerId,
+                    headSeq: head.headSeq,
+                    expectedPrevHash,
+                    actualPrevHash: head.prevHeadHash,
+                  }),
+                  createdAt: formatIsoFromMs(nowMs),
+                })
+                .pipe(Effect.ignore);
+              continue;
+            }
+
+            verifiedHeads.push(head);
+            for (const obj of head.objects) {
+              if (obj.path.startsWith(`keys/${peerId}/`)) {
+                const expectedPath = formatRelayKeyWrapPath(peerId, head.keyGen, head.keyRev);
+                if (obj.path === expectedPath) {
+                  const existing = wrapRefByGen.get(head.keyGen);
+                  if (existing === undefined || head.keyRev > existing.rev) {
+                    wrapRefByGen.set(head.keyGen, { rev: head.keyRev, ref: obj });
+                  }
                 }
               }
             }
           }
-        }
 
-        if (verifiedHeads.length === 0) continue;
-        const latestVerified = verifiedHeads[verifiedHeads.length - 1]!;
-        latestHeadByPeer.set(peerId, latestVerified);
+          if (verifiedHeads.length === 0) continue;
+          const latestVerified = verifiedHeads[verifiedHeads.length - 1]!;
+          latestHeadByPeer.set(peerId, latestVerified);
 
-        // Unwrap every SK_P[gen] whose verified key wrap includes localMemberId.
-        const skByGen = new Map<number, Uint8Array>();
-        for (const [gen, wrapInfo] of wrapRefByGen) {
-          const wrapBytes = yield* store.get(wrapInfo.ref.path);
-          if (wrapBytes === null || sha256Hex(wrapBytes) !== wrapInfo.ref.sha256Ct) {
-            continue;
-          }
-          const wrapDoc = parseKeyWrapDocument(wrapBytes);
-          if (
-            wrapDoc === null ||
-            wrapDoc.profileId !== profile.profileId ||
-            wrapDoc.senderMemberId !== peerId ||
-            wrapDoc.gen !== gen ||
-            !verifyRelayWrap(
-              {
-                profileId: wrapDoc.profileId,
-                senderMemberId: wrapDoc.senderMemberId,
-                gen: wrapDoc.gen,
-                rev: wrapDoc.rev,
-                rosterHash: wrapDoc.rosterHash,
-                wraps: wrapDoc.wraps,
-              },
-              base64ToBytes(wrapDoc.sigB64),
-              peerIdentity.signPubKeyB64,
-              wrapDoc.digest,
-            )
-          ) {
-            continue;
-          }
-          const myWrap = wrapDoc.wraps.find((wrap) => wrap.memberId === selfId);
-          if (myWrap === undefined) continue;
-          const unwrapped = unwrapRelaySenderKey({
-            wrap: myWrap,
-            recipientEncPrivDer: keys.encPrivDer,
-            profileId: profile.profileId,
-            senderMemberId: peerId,
-            gen,
-          });
-          if (Result.isSuccess(unwrapped)) {
-            skByGen.set(gen, unwrapped.success);
-          }
-        }
-
-        // Determine starting headSeq: if pulling fresh, jump to the latest readable snapshot when prior gens are unreadable.
-        const lastSeenSeq = storedState?.lastSeenHeadSeq ?? 0;
-        let startSeq = lastSeenSeq + 1;
-        if (lastSeenSeq === 0) {
-          let latestReadableSnapSeq = 0;
-          for (const head of verifiedHeads) {
-            if (!skByGen.has(head.keyGen)) continue;
-            if (head.objects.some((obj) => obj.path.startsWith(`snap/${peerId}/`))) {
-              latestReadableSnapSeq = head.headSeq;
-            }
-          }
-          if (latestReadableSnapSeq > 0) {
-            startSeq = latestReadableSnapSeq;
-          }
-        }
-
-        const headsToIngest = verifiedHeads.filter((head) => head.headSeq >= startSeq);
-        let maxIngestedHead: RelayHeadDocument | null = null;
-
-        for (const head of headsToIngest) {
-          const skP = skByGen.get(head.keyGen);
-          const dataObjects = head.objects.filter(
-            (obj) =>
-              obj.path.startsWith(`deltas/${peerId}/`) || obj.path.startsWith(`snap/${peerId}/`),
-          );
-
-          if (dataObjects.length > 0 && skP === undefined) {
-            continue;
-          }
-
-          let headClean = true;
-          for (const objRef of dataObjects) {
-            const ctBytes = yield* store.get(objRef.path);
-            if (ctBytes === null || sha256Hex(ctBytes) !== objRef.sha256Ct) {
-              headClean = false;
+          // Unwrap every SK_P[gen] whose verified key wrap includes localMemberId.
+          const skByGen = new Map<number, Uint8Array>();
+          for (const [gen, wrapInfo] of wrapRefByGen) {
+            const wrapBytes = yield* store.get(wrapInfo.ref.path);
+            if (wrapBytes === null || sha256Hex(wrapBytes) !== wrapInfo.ref.sha256Ct) {
               continue;
             }
-            const decrypted = decryptRelayObject({
-              skM: skP!,
+            const wrapDoc = parseKeyWrapDocument(wrapBytes);
+            if (
+              wrapDoc === null ||
+              wrapDoc.profileId !== profile.profileId ||
+              wrapDoc.senderMemberId !== peerId ||
+              wrapDoc.gen !== gen ||
+              !verifyRelayWrap(
+                {
+                  profileId: wrapDoc.profileId,
+                  senderMemberId: wrapDoc.senderMemberId,
+                  gen: wrapDoc.gen,
+                  rev: wrapDoc.rev,
+                  rosterHash: wrapDoc.rosterHash,
+                  wraps: wrapDoc.wraps,
+                },
+                base64ToBytes(wrapDoc.sigB64),
+                peerIdentity.signPubKeyB64,
+                wrapDoc.digest,
+              )
+            ) {
+              continue;
+            }
+            const myWrap = wrapDoc.wraps.find((wrap) => wrap.memberId === selfId);
+            if (myWrap === undefined) continue;
+            const unwrapped = unwrapRelaySenderKey({
+              wrap: myWrap,
+              recipientEncPrivDer: keys.encPrivDer,
               profileId: profile.profileId,
               senderMemberId: peerId,
-              gen: head.keyGen,
-              objId: objRef.objId,
-              packet: ctBytes,
+              gen,
             });
-            if (Result.isFailure(decrypted)) {
-              headClean = false;
-              continue;
-            }
-            const payload = parseRelayObjectPayload(decrypted.success);
-            if (payload === null) {
-              headClean = false;
-              continue;
-            }
-
-            const decodedEntries = payload.entries.map(wireToEntry);
-            const memberBatch = decodedEntries.filter((entry) => entry.ns === MEMBER_NAMESPACE);
-            const dataBatch = decodedEntries.filter((entry) => entry.ns !== MEMBER_NAMESPACE);
-
-            const memberRes = yield* mergeRelayEntries(memberBatch, roster, nowMs);
-            mergedEntries += memberRes.merged;
-            if (memberRes.sawMemberChange) {
-              passDiscoveredMember = true;
-            }
-
-            for (const wireWithdrawal of payload.withdrawals) {
-              const withdrawal = wireToWithdrawal(wireWithdrawal);
-              const wRes = yield* Effect.result(
-                ledger.applyWithdrawWithReplacements(withdrawal, {
-                  wallNowMs: nowMs,
-                  removedMembers: roster.removedMembers,
-                }),
-              );
-              if (wRes._tag === "Success" && wRes.success.applied) {
-                appliedWithdrawals += 1;
-                mergedEntries += wRes.success.appliedReplacements.length;
-              }
-            }
-
-            const dataRes = yield* mergeRelayEntries(dataBatch, roster, nowMs);
-            mergedEntries += dataRes.merged;
-
-            for (const [blobHash, descriptor] of Object.entries(payload.blobKeys)) {
-              discoveredBlobKeys.set(blobHash, descriptor);
-              if (payload.kind === "snap") {
-                activePeerReferencedBlobs.add(blobHash);
-              }
-              yield* ledger
-                .upsertRelayBlobIndex({
-                  blobSha256: blobHash,
-                  uploaderMemberId: descriptor.uploaderMemberId,
-                  objId: descriptor.objId,
-                  blobCek: base64ToBytes(descriptor.blobCekB64),
-                  uploadedAt: nowMs,
-                  unreferencedSince: null,
-                })
-                .pipe(Effect.ignore);
+            if (Result.isSuccess(unwrapped)) {
+              skByGen.set(gen, unwrapped.success);
             }
           }
 
-          if (headClean) {
-            maxIngestedHead = head;
+          // Determine starting headSeq: if pulling fresh, jump to the latest readable snapshot when prior gens are unreadable.
+          const lastSeenSeq = storedState?.lastSeenHeadSeq ?? 0;
+          let startSeq = lastSeenSeq + 1;
+          if (lastSeenSeq === 0) {
+            let latestReadableSnapSeq = 0;
+            for (const head of verifiedHeads) {
+              if (!skByGen.has(head.keyGen)) continue;
+              if (head.objects.some((obj) => obj.path.startsWith(`snap/${peerId}/`))) {
+                latestReadableSnapSeq = head.headSeq;
+              }
+            }
+            if (latestReadableSnapSeq > 0) {
+              startSeq = latestReadableSnapSeq;
+            }
           }
-        }
 
-        if (!peerForked && maxIngestedHead !== null && maxIngestedHead.headSeq > lastSeenSeq) {
-          yield* ledger
-            .upsertRelayPeerState({
-              memberId: peerId,
-              lastSeenHeadSeq: maxIngestedHead.headSeq,
-              lastSeenHeadHash: maxIngestedHead.headHash,
-              lastSeenAt: nowMs,
-            })
-            .pipe(Effect.ignore);
-        }
-      }
+          const headsToIngest = verifiedHeads.filter((head) => head.headSeq >= startSeq);
+          let maxIngestedHead: RelayHeadDocument | null = null;
 
-      if (!passDiscoveredMember) break;
-    }
+          for (const head of headsToIngest) {
+            const skP = skByGen.get(head.keyGen);
+            const dataObjects = head.objects.filter(
+              (obj) =>
+                obj.path.startsWith(`deltas/${peerId}/`) || obj.path.startsWith(`snap/${peerId}/`),
+            );
 
-    // Purge any entries of newly removed members and download all missing blobs (including unknown namespaces).
-    const { profile: finalProfile, roster: finalRoster } = yield* loadProfileAndRoster();
-    for (const removedId of finalRoster.removedMembers) {
-      yield* ledger.purgeRemovedOriginEntries(removedId).pipe(Effect.ignore);
-    }
+            if (dataObjects.length > 0 && skP === undefined) {
+              continue;
+            }
 
-    const allEntries = yield* ledger.listEntries().pipe(
-      Effect.mapError(
-        (cause) =>
-          new ProfileRelayError({
-            reason: "ledger_failed",
-            detail: "Failed to list entries for relay blob download.",
-            cause,
-          }),
-      ),
-    );
-    const capByHash = new Map<string, number>();
-    for (const entry of allEntries) {
-      const cap = maxBlobBytesForNamespace(entry.ns, options?.maxBlobBytes);
-      for (const hash of entry.blobHashes) {
-        const prev = capByHash.get(hash);
-        if (prev === undefined || cap > prev) capByHash.set(hash, cap);
-      }
-    }
+            let headClean = true;
+            for (const objRef of dataObjects) {
+              const ctBytes = yield* store.get(objRef.path);
+              if (ctBytes === null || sha256Hex(ctBytes) !== objRef.sha256Ct) {
+                headClean = false;
+                continue;
+              }
+              yield* FeatureMetrics.sample(FeatureMetrics.profileSyncBytes, ctBytes.byteLength, {
+                direction: "received",
+                kind: "delta",
+              });
+              const decrypted = decryptRelayObject({
+                skM: skP!,
+                profileId: profile.profileId,
+                senderMemberId: peerId,
+                gen: head.keyGen,
+                objId: objRef.objId,
+                packet: ctBytes,
+              });
+              if (Result.isFailure(decrypted)) {
+                headClean = false;
+                continue;
+              }
+              const payload = parseRelayObjectPayload(decrypted.success);
+              if (payload === null) {
+                headClean = false;
+                continue;
+              }
 
-    for (const [blobHash, cap] of capByHash) {
-      const exists = yield* ledger.hasBlob(blobHash).pipe(Effect.orElseSucceed(() => false));
-      if (exists) continue;
-      const fromPayload = discoveredBlobKeys.get(blobHash);
-      const fromIndex =
-        fromPayload === undefined
-          ? yield* ledger.getRelayBlobIndex(blobHash).pipe(Effect.orElseSucceed(() => null))
-          : null;
-      const uploaderMemberId = fromPayload?.uploaderMemberId ?? fromIndex?.uploaderMemberId;
-      const objId = fromPayload?.objId ?? fromIndex?.objId;
-      const blobCek =
-        fromPayload !== undefined ? base64ToBytes(fromPayload.blobCekB64) : fromIndex?.blobCek;
-      if (uploaderMemberId === undefined || objId === undefined || blobCek === undefined) {
-        continue;
-      }
+              const decodedEntries = payload.entries.map(wireToEntry);
+              const memberBatch = decodedEntries.filter((entry) => entry.ns === MEMBER_NAMESPACE);
+              const dataBatch = decodedEntries.filter((entry) => entry.ns !== MEMBER_NAMESPACE);
 
-      const ctBytes = yield* store.get(formatRelayBlobPath(uploaderMemberId, objId));
-      if (ctBytes === null) continue;
-      if (fromPayload?.sha256Ct !== undefined && sha256Hex(ctBytes) !== fromPayload.sha256Ct) {
-        continue;
-      }
-      const decryptedBlob = decryptRelayBlob({
-        profileId: finalProfile.profileId,
-        objId,
-        expectedSha256Plaintext: blobHash,
-        blobCek,
-        packet: ctBytes,
-      });
-      if (Result.isFailure(decryptedBlob)) continue;
-      if (decryptedBlob.success.byteLength > cap) continue;
+              const memberRes = yield* mergeRelayEntries(memberBatch, roster, nowMs);
+              mergedEntries += memberRes.merged;
+              if (memberRes.sawMemberChange) {
+                passDiscoveredMember = true;
+              }
 
-      yield* ledger.putBlob(decryptedBlob.success, nowMs).pipe(
-        Effect.mapError(
-          (cause) =>
-            new ProfileRelayError({
-              reason: "ledger_failed",
-              detail: "Failed to persist decrypted relay blob.",
-              cause,
-            }),
-        ),
-      );
-      downloadedBlobs += 1;
-    }
+              for (const wireWithdrawal of payload.withdrawals) {
+                const withdrawal = wireToWithdrawal(wireWithdrawal);
+                const wRes = yield* Effect.result(
+                  ledger.applyWithdrawWithReplacements(withdrawal, {
+                    wallNowMs: nowMs,
+                    removedMembers: roster.removedMembers,
+                  }),
+                );
+                if (wRes._tag === "Success" && wRes.success.applied) {
+                  appliedWithdrawals += 1;
+                  mergedEntries += wRes.success.appliedReplacements.length;
+                }
+              }
 
-    // Check peer_heads withholding gaps after grace period without halting ingest of valid data.
-    const graceMs =
-      options?.withholdingGraceMs ??
-      (store.kind === "s3" ? RELAY_S3_WITHHOLDING_GRACE_MS : RELAY_FOLDER_WITHHOLDING_GRACE_MS);
-    const withholdingWarnings: Array<RelayWithholdingWarning> = [];
+              const dataRes = yield* mergeRelayEntries(dataBatch, roster, nowMs);
+              mergedEntries += dataRes.merged;
 
-    for (const [reportingPeerId, latestHead] of latestHeadByPeer) {
-      for (const claim of latestHead.peerHeads) {
-        const missingId = claim.memberId as ProfileMemberId;
-        if (missingId === finalProfile.memberId || !finalRoster.activeMembers.has(missingId)) {
-          continue;
-        }
-        const localPeerState = yield* ledger
-          .getRelayPeerState(missingId)
-          .pipe(Effect.orElseSucceed(() => null));
-        const localSeq = localPeerState?.lastSeenHeadSeq ?? 0;
-        const gapKey = `${missingId}:${claim.headSeq}`;
-        if (claim.headSeq > localSeq) {
-          const observedStart = firstObservedGapMs.get(gapKey);
-          const candidateStart = latestHead.createdAtMs <= nowMs ? latestHead.createdAtMs : nowMs;
-          const startedAt =
-            observedStart !== undefined ? Math.min(observedStart, candidateStart) : candidateStart;
-          firstObservedGapMs.set(gapKey, startedAt);
+              for (const [blobHash, descriptor] of Object.entries(payload.blobKeys)) {
+                discoveredBlobKeys.set(blobHash, descriptor);
+                if (payload.kind === "snap") {
+                  activePeerReferencedBlobs.add(blobHash);
+                }
+                yield* ledger
+                  .upsertRelayBlobIndex({
+                    blobSha256: blobHash,
+                    uploaderMemberId: descriptor.uploaderMemberId,
+                    objId: descriptor.objId,
+                    blobCek: base64ToBytes(descriptor.blobCekB64),
+                    uploadedAt: nowMs,
+                    unreferencedSince: null,
+                  })
+                  .pipe(Effect.ignore);
+              }
+            }
 
-          if (nowMs - startedAt >= graceMs) {
-            withholdingWarnings.push({
-              missingMemberId: missingId,
-              reportedByMemberId: reportingPeerId,
-              claimedHeadSeq: claim.headSeq,
-              localHeadSeq: localSeq,
-            });
+            if (headClean) {
+              maxIngestedHead = head;
+            }
+          }
+
+          if (!peerForked && maxIngestedHead !== null && maxIngestedHead.headSeq > lastSeenSeq) {
             yield* ledger
-              .upsertAttention({
-                id: `relay_gap:${missingId}`,
-                ns: "relay",
-                key: missingId,
-                kind: "relay_gap",
-                detailJson: stringifyJson({
-                  message: `Relay is missing updates from ${missingId}`,
-                  missingMemberId: missingId,
-                  reportedByMemberId: reportingPeerId,
-                  claimedHeadSeq: claim.headSeq,
-                  localHeadSeq: localSeq,
-                }),
-                createdAt: formatIsoFromMs(nowMs),
+              .upsertRelayPeerState({
+                memberId: peerId,
+                lastSeenHeadSeq: maxIngestedHead.headSeq,
+                lastSeenHeadHash: maxIngestedHead.headHash,
+                lastSeenAt: nowMs,
               })
               .pipe(Effect.ignore);
           }
-        } else {
-          firstObservedGapMs.delete(gapKey);
         }
+
+        if (!passDiscoveredMember) break;
       }
-    }
 
-    return {
-      mergedEntries,
-      appliedWithdrawals,
-      downloadedBlobs,
-      cloneDetected,
-      withholdingWarnings,
-      activePeerReferencedBlobs,
-      tlsDateMs,
-    } satisfies RelayPullResult;
-  });
-
-  const gcRelayBlobs = Effect.fn("ProfileSync.gcRelayBlobs")(function* (options?: RelayGcOptions) {
-    const nowMs = options?.nowMs ?? (yield* Clock.currentTimeMillis);
-    const gracePeriodMs = options?.gracePeriodMs ?? RELAY_BLOB_GC_GRACE_MS;
-    const { profile } = yield* loadProfileAndRoster();
-    const selfId = profile.memberId;
-
-    // Refresh unreferenced_since markers in relay_blob_index based on local ledger root set.
-    yield* ledger.gcUnreferencedBlobs(nowMs, gracePeriodMs).pipe(
-      Effect.mapError(
-        (cause) =>
-          new ProfileRelayError({
-            reason: "ledger_failed",
-            detail: "Failed to refresh local blob reference markers before relay GC.",
-            cause,
-          }),
-      ),
-    );
-
-    if (options?.activePeerReferencedBlobs !== undefined) {
-      for (const hash of options.activePeerReferencedBlobs) {
-        const existing = yield* ledger
-          .getRelayBlobIndex(hash)
-          .pipe(Effect.orElseSucceed(() => null));
-        if (existing !== null && existing.unreferencedSince !== null) {
-          yield* ledger
-            .upsertRelayBlobIndex({ ...existing, unreferencedSince: null })
-            .pipe(Effect.ignore);
-        }
+      // Purge any entries of newly removed members and download all missing blobs (including unknown namespaces).
+      const { profile: finalProfile, roster: finalRoster } = yield* loadProfileAndRoster();
+      for (const removedId of finalRoster.removedMembers) {
+        yield* ledger.purgeRemovedOriginEntries(removedId).pipe(Effect.ignore);
       }
-    }
 
-    const candidates = yield* ledger.listUnreferencedRelayBlobs(nowMs - gracePeriodMs).pipe(
-      Effect.mapError(
-        (cause) =>
-          new ProfileRelayError({
-            reason: "ledger_failed",
-            detail: "Failed to list expired unreferenced relay blobs.",
-            cause,
-          }),
-      ),
-    );
-
-    const deletedBlobHashes: Array<string> = [];
-    let skippedOtherUploaderCount = 0;
-
-    for (const candidate of candidates) {
-      if (options?.activePeerReferencedBlobs?.has(candidate.blobSha256)) {
-        continue;
-      }
-      // Uploader-owned GC: only delete blobs uploaded by this member.
-      if (candidate.uploaderMemberId !== selfId) {
-        skippedOtherUploaderCount += 1;
-        continue;
-      }
-      yield* store.delete(formatRelayBlobPath(selfId, candidate.objId));
-      yield* ledger.deleteRelayBlobIndex(candidate.blobSha256).pipe(
+      const allEntries = yield* ledger.listEntries().pipe(
         Effect.mapError(
           (cause) =>
             new ProfileRelayError({
               reason: "ledger_failed",
-              detail: "Failed to remove deleted blob from relay_blob_index.",
+              detail: "Failed to list entries for relay blob download.",
               cause,
             }),
         ),
       );
-      deletedBlobHashes.push(candidate.blobSha256);
-    }
+      const capByHash = new Map<string, number>();
+      for (const entry of allEntries) {
+        const cap = maxBlobBytesForNamespace(entry.ns, options?.maxBlobBytes);
+        for (const hash of entry.blobHashes) {
+          const prev = capByHash.get(hash);
+          if (prev === undefined || cap > prev) capByHash.set(hash, cap);
+        }
+      }
 
-    return {
-      deletedBlobHashes,
-      skippedOtherUploaderCount,
-    } satisfies RelayGcResult;
-  });
+      for (const [blobHash, cap] of capByHash) {
+        const exists = yield* ledger.hasBlob(blobHash).pipe(Effect.orElseSucceed(() => false));
+        if (exists) continue;
+        const fromPayload = discoveredBlobKeys.get(blobHash);
+        const fromIndex =
+          fromPayload === undefined
+            ? yield* ledger.getRelayBlobIndex(blobHash).pipe(Effect.orElseSucceed(() => null))
+            : null;
+        const uploaderMemberId = fromPayload?.uploaderMemberId ?? fromIndex?.uploaderMemberId;
+        const objId = fromPayload?.objId ?? fromIndex?.objId;
+        const blobCek =
+          fromPayload !== undefined ? base64ToBytes(fromPayload.blobCekB64) : fromIndex?.blobCek;
+        if (uploaderMemberId === undefined || objId === undefined || blobCek === undefined) {
+          continue;
+        }
+
+        const ctBytes = yield* store.get(formatRelayBlobPath(uploaderMemberId, objId));
+        if (ctBytes === null) continue;
+        if (fromPayload?.sha256Ct !== undefined && sha256Hex(ctBytes) !== fromPayload.sha256Ct) {
+          continue;
+        }
+        const decryptedBlob = decryptRelayBlob({
+          profileId: finalProfile.profileId,
+          objId,
+          expectedSha256Plaintext: blobHash,
+          blobCek,
+          packet: ctBytes,
+        });
+        if (Result.isFailure(decryptedBlob)) continue;
+        if (decryptedBlob.success.byteLength > cap) continue;
+
+        yield* ledger.putBlob(decryptedBlob.success, nowMs).pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProfileRelayError({
+                reason: "ledger_failed",
+                detail: "Failed to persist decrypted relay blob.",
+                cause,
+              }),
+          ),
+        );
+        yield* FeatureMetrics.sample(FeatureMetrics.profileSyncBytes, ctBytes.byteLength, {
+          direction: "received",
+          kind: "blob",
+        });
+        downloadedBlobs += 1;
+      }
+
+      // Check peer_heads withholding gaps after grace period without halting ingest of valid data.
+      const graceMs =
+        options?.withholdingGraceMs ??
+        (store.kind === "s3" ? RELAY_S3_WITHHOLDING_GRACE_MS : RELAY_FOLDER_WITHHOLDING_GRACE_MS);
+      const withholdingWarnings: Array<RelayWithholdingWarning> = [];
+
+      for (const [reportingPeerId, latestHead] of latestHeadByPeer) {
+        for (const claim of latestHead.peerHeads) {
+          const missingId = claim.memberId as ProfileMemberId;
+          if (missingId === finalProfile.memberId || !finalRoster.activeMembers.has(missingId)) {
+            continue;
+          }
+          const localPeerState = yield* ledger
+            .getRelayPeerState(missingId)
+            .pipe(Effect.orElseSucceed(() => null));
+          const localSeq = localPeerState?.lastSeenHeadSeq ?? 0;
+          const gapKey = `${missingId}:${claim.headSeq}`;
+          if (claim.headSeq > localSeq) {
+            const observedStart = firstObservedGapMs.get(gapKey);
+            const candidateStart = latestHead.createdAtMs <= nowMs ? latestHead.createdAtMs : nowMs;
+            const startedAt =
+              observedStart !== undefined
+                ? Math.min(observedStart, candidateStart)
+                : candidateStart;
+            firstObservedGapMs.set(gapKey, startedAt);
+
+            if (nowMs - startedAt >= graceMs) {
+              withholdingWarnings.push({
+                missingMemberId: missingId,
+                reportedByMemberId: reportingPeerId,
+                claimedHeadSeq: claim.headSeq,
+                localHeadSeq: localSeq,
+              });
+              yield* ledger
+                .upsertAttention({
+                  id: `relay_gap:${missingId}`,
+                  ns: "relay",
+                  key: missingId,
+                  kind: "relay_gap",
+                  detailJson: stringifyJson({
+                    message: `Relay is missing updates from ${missingId}`,
+                    missingMemberId: missingId,
+                    reportedByMemberId: reportingPeerId,
+                    claimedHeadSeq: claim.headSeq,
+                    localHeadSeq: localSeq,
+                  }),
+                  createdAt: formatIsoFromMs(nowMs),
+                })
+                .pipe(Effect.ignore);
+            }
+          } else {
+            firstObservedGapMs.delete(gapKey);
+          }
+        }
+      }
+
+      return {
+        mergedEntries,
+        appliedWithdrawals,
+        downloadedBlobs,
+        cloneDetected,
+        withholdingWarnings,
+        activePeerReferencedBlobs,
+        tlsDateMs,
+      } satisfies RelayPullResult;
+    },
+    (effect) =>
+      effect.pipe(
+        Effect.tap(() =>
+          FeatureMetrics.count(FeatureMetrics.profileSyncRelayOps, {
+            backend: store.kind,
+            action: "pull",
+            outcome: "ok",
+          }),
+        ),
+        Effect.tapError((error) =>
+          FeatureMetrics.count(FeatureMetrics.profileSyncRelayOps, {
+            backend: store.kind,
+            action: "pull",
+            outcome: error.reason === "ssrf_blocked" ? "ssrf_blocked" : "failed",
+          }),
+        ),
+      ),
+  );
+
+  const gcRelayBlobs = Effect.fn("ProfileSync.gcRelayBlobs")(
+    function* (options?: RelayGcOptions) {
+      const nowMs = options?.nowMs ?? (yield* Clock.currentTimeMillis);
+      const gracePeriodMs = options?.gracePeriodMs ?? RELAY_BLOB_GC_GRACE_MS;
+      const { profile } = yield* loadProfileAndRoster();
+      const selfId = profile.memberId;
+
+      // Refresh unreferenced_since markers in relay_blob_index based on local ledger root set.
+      yield* ledger.gcUnreferencedBlobs(nowMs, gracePeriodMs).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProfileRelayError({
+              reason: "ledger_failed",
+              detail: "Failed to refresh local blob reference markers before relay GC.",
+              cause,
+            }),
+        ),
+      );
+
+      if (options?.activePeerReferencedBlobs !== undefined) {
+        for (const hash of options.activePeerReferencedBlobs) {
+          const existing = yield* ledger
+            .getRelayBlobIndex(hash)
+            .pipe(Effect.orElseSucceed(() => null));
+          if (existing !== null && existing.unreferencedSince !== null) {
+            yield* ledger
+              .upsertRelayBlobIndex({ ...existing, unreferencedSince: null })
+              .pipe(Effect.ignore);
+          }
+        }
+      }
+
+      const candidates = yield* ledger.listUnreferencedRelayBlobs(nowMs - gracePeriodMs).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProfileRelayError({
+              reason: "ledger_failed",
+              detail: "Failed to list expired unreferenced relay blobs.",
+              cause,
+            }),
+        ),
+      );
+
+      const deletedBlobHashes: Array<string> = [];
+      let skippedOtherUploaderCount = 0;
+
+      for (const candidate of candidates) {
+        if (options?.activePeerReferencedBlobs?.has(candidate.blobSha256)) {
+          continue;
+        }
+        // Uploader-owned GC: only delete blobs uploaded by this member.
+        if (candidate.uploaderMemberId !== selfId) {
+          skippedOtherUploaderCount += 1;
+          continue;
+        }
+        yield* store.delete(formatRelayBlobPath(selfId, candidate.objId));
+        yield* ledger.deleteRelayBlobIndex(candidate.blobSha256).pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProfileRelayError({
+                reason: "ledger_failed",
+                detail: "Failed to remove deleted blob from relay_blob_index.",
+                cause,
+              }),
+          ),
+        );
+        deletedBlobHashes.push(candidate.blobSha256);
+      }
+
+      return {
+        deletedBlobHashes,
+        skippedOtherUploaderCount,
+      } satisfies RelayGcResult;
+    },
+    (effect) =>
+      effect.pipe(
+        Effect.tap(() =>
+          FeatureMetrics.count(FeatureMetrics.profileSyncRelayOps, {
+            backend: store.kind,
+            action: "gc",
+            outcome: "ok",
+          }),
+        ),
+        Effect.tapError((error) =>
+          FeatureMetrics.count(FeatureMetrics.profileSyncRelayOps, {
+            backend: store.kind,
+            action: "gc",
+            outcome: error.reason === "ssrf_blocked" ? "ssrf_blocked" : "failed",
+          }),
+        ),
+      ),
+  );
 
   return {
     pushToRelay,
