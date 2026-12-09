@@ -2916,7 +2916,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           return runLoggedRequest(
             "session/new",
             requestPayload,
-            acp.agent.createSession(requestPayload),
+            withStartupTimeout("session/new", acp.agent.createSession(requestPayload)),
           );
         }),
         Effect.flatMap((response) => adoptSession(response.sessionId, response)),

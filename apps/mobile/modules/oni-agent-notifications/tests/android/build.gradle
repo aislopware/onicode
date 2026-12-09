@@ -56,9 +56,11 @@ dependencies {
   androidTestAars 'androidx.startup:startup-runtime:1.1.1@aar'
   androidTestAars 'androidx.annotation:annotation-experimental:1.4.1@aar'
   androidTestAars 'androidx.core:core-viewtree:1.0.0@aar'
-  testImplementation files(layout.buildDirectory.dir('android-test-jars').map {
-    fileTree(it) { include '**/*.jar' }
-  })
+  testImplementation files(
+    layout.buildDirectory.dir('android-test-jars').map {
+      fileTree(it) { include '**/*.jar' }
+    },
+  ) { builtBy 'extractAndroidTestJars' }
 }
 
 // The JVM plugin cannot load classes.jar inside AndroidX AAR dependencies.
@@ -66,6 +68,7 @@ tasks.register('extractAndroidTestJars') {
   inputs.files configurations.androidTestAars
   outputs.dir layout.buildDirectory.dir('android-test-jars')
   doLast {
+    delete layout.buildDirectory.dir('android-test-jars')
     configurations.androidTestAars.each { aar ->
       copy {
         from zipTree(aar)
@@ -93,6 +96,7 @@ tasks.register('compileRegression', JavaExec) {
   inputs.files sources, configurations.testCompileClasspath
   outputs.dir layout.buildDirectory.dir('regression')
   doFirst {
+    delete layout.buildDirectory.dir('regression')
     args = [
       '-no-stdlib', '-no-reflect', '-jvm-target', '17',
       '-classpath', configurations.testCompileClasspath.asPath,
@@ -109,6 +113,7 @@ tasks.register('copyRobolectricRuntimeJars', Sync) {
 
 test {
   dependsOn 'compileRegression', 'copyRobolectricRuntimeJars'
+  inputs.dir robolectricJarsDir
   systemProperty 'robolectric.offline', 'true'
   systemProperty 'robolectric.dependency.dir', robolectricJarsDir.get().asFile.absolutePath
   testClassesDirs = files(layout.buildDirectory.dir('regression'))

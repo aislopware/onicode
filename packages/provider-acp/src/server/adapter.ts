@@ -4389,31 +4389,43 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             ? Effect.void
             : Scope.close(runtimeScope, Exit.void).pipe(Effect.ignore),
         );
+        const sessionClosedError = () =>
+          new EffectAcpErrors.AcpTransportError({
+            detail: "The ACP session closed before its replacement runtime started",
+            cause: "ACP session transport closed",
+          });
+        const retireCurrentRuntime = Effect.gen(function* () {
+          yield* runtimeCallbackPermit.withPermit(
+            Effect.gen(function* () {
+              yield* quarantineNativeTransportAtGeneration(
+                yield* Ref.get(runtimeCallbackGeneration),
+              );
+              yield* advanceRuntimeCallbackGeneration;
+            }),
+          );
+          if (!(yield* Ref.get(continuationClosed))) {
+            yield* requireRuntimeRestart;
+          }
+          if (runtimeScope !== undefined) {
+            yield* Scope.close(runtimeScope, Exit.void).pipe(Effect.ignore);
+          }
+        });
         // Only an answered refusal leaves the agent in a known state; otherwise retire it so the
         // next use starts a fresh one instead of waiting on the stuck process again.
-        const retireUnlessAnswered = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        const retireUnlessAnswered = <A, E, R>(
+          effect: Effect.Effect<A, E, R>,
+          shouldKeep?: () => boolean,
+        ) =>
           effect.pipe(
             Effect.onExit((exit) =>
               Exit.isSuccess(exit) ||
+              shouldKeep?.() === true ||
               exit.cause.reasons.some(
                 (reason) =>
                   Cause.isFailReason(reason) && Predicate.isTagged(reason.error, "AcpRequestError"),
               )
                 ? Effect.void
-                : Effect.gen(function* () {
-                    yield* runtimeCallbackPermit.withPermit(
-                      Effect.gen(function* () {
-                        yield* quarantineNativeTransportAtGeneration(
-                          yield* Ref.get(runtimeCallbackGeneration),
-                        );
-                        yield* advanceRuntimeCallbackGeneration;
-                      }),
-                    );
-                    yield* requireRuntimeRestart;
-                    if (runtimeScope !== undefined) {
-                      yield* Scope.close(runtimeScope, Exit.void).pipe(Effect.ignore);
-                    }
-                  }),
+                : retireCurrentRuntime,
             ),
           );
 
@@ -10437,9 +10449,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           threadId: ThreadId | null,
           resumeSessionId?: string,
         ) {
+          if (yield* Ref.get(continuationClosed)) return yield* sessionClosedError();
           if (runtimeScope !== undefined) {
             yield* Scope.close(runtimeScope, Exit.void);
           }
+          if (yield* Ref.get(continuationClosed)) return yield* sessionClosedError();
           runtimeScope = yield* Scope.make();
           runtimeThreadId = threadId;
           const mcpContext = yield* readMcpContext(threadId);
@@ -10497,6 +10511,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               replacement: AcpSessionRuntime.AcpSessionRuntimeStartResult,
             ) => Effect.Effect<void>,
           ) {
+            if (yield* Ref.get(continuationClosed)) return yield* sessionClosedError();
             // Committing the replacement clears it.
             yield* reportStartupPhase("launch");
             const previousScope = runtimeScope;
@@ -10588,6 +10603,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 Effect.uninterruptible(
                   Effect.gen(function* () {
                     yield* awaitAdmittedNativeResponses;
+                    if (yield* Ref.get(continuationClosed)) {
+                      yield* quarantineNativeTransportAtGeneration(replacementGeneration);
+                      return yield* sessionClosedError();
+                    }
                     yield* wireAcpRuntimeHandlers(
                       replacementExit.value.replacementRuntime,
                       replacementGeneration,
@@ -10724,8 +10743,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           },
         );
 
-        // A new process is only needed when this one is gone or belongs to another thread:
-        // replacing it ends the agent's terminals, and with them any dev server it started.
+        // Keep the running process when possible so its terminals and dev servers survive;
+        // replace it only when it is gone, on another thread, or fails without answering.
         const startFreshSession = Effect.fnUntraced(function* (threadId: ThreadId | null) {
           const replaceRuntime = () =>
             startReplacementAcpRuntime(threadId, (candidate) =>
@@ -10735,21 +10754,32 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             return yield* replaceRuntime();
           }
           const mcpContext = yield* readMcpContext(threadId);
-          const started = yield* Effect.result(runtime.newSession(acpMcpActivation(mcpContext)));
-          if (Result.isFailure(started)) {
-            yield* requireRuntimeRestart;
-            return yield* replaceRuntime();
-          }
-          const committed = yield* runtimeCallbackPermit.withPermit(
-            Effect.gen(function* () {
-              if (yield* Ref.get(runtimeRestartRequired)) return false;
-              yield* cancelPendingRuntimeRequests();
-              yield* commitReplacementSession(threadId, started.success);
-              return true;
-            }),
+          let committedInPlace = false;
+          const opened = yield* Effect.result(
+            retireUnlessAnswered(
+              runtime.newSession(acpMcpActivation(mcpContext)).pipe(
+                Effect.flatMap((started) =>
+                  runtimeCallbackPermit.withPermit(
+                    Effect.uninterruptible(
+                      Effect.gen(function* () {
+                        if (yield* Ref.get(runtimeRestartRequired)) return undefined;
+                        yield* cancelPendingRuntimeRequests();
+                        yield* commitReplacementSession(threadId, started);
+                        committedInPlace = true;
+                        return started;
+                      }),
+                    ),
+                  ),
+                ),
+              ),
+              () => committedInPlace,
+            ),
           );
-          if (!committed) return yield* replaceRuntime();
-          return started.success;
+          if (Result.isFailure(opened) && Predicate.isTagged(opened.failure, "AcpRequestError")) {
+            return yield* opened.failure;
+          }
+          if (Result.isSuccess(opened) && opened.success !== undefined) return opened.success;
+          return yield* replaceRuntime();
         });
 
         // Read before the session exists: its own config updates replace what the client showed.
@@ -14513,7 +14543,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   );
                   const replacement = yield* startFreshSession(
                     rollbackInput.providerThread.appThreadId,
-                  ).pipe(Effect.retry({ times: 1 }));
+                  ).pipe(
+                    Effect.retry({
+                      times: 1,
+                      while: (error) =>
+                        !Predicate.isTagged(error, "AcpRequestError") &&
+                        !Ref.getUnsafe(continuationClosed),
+                    }),
+                  );
                   const now = yield* DateTime.now;
                   return {
                     providerThread: {

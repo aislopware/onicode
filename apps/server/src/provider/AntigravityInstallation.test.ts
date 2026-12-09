@@ -1449,7 +1449,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         yield* fs.makeDirectory(agyDirectory);
         yield* fs.writeFileString(
           path.join(agyDirectory, "agy"),
-          `#!/bin/sh\ncase "$1" in\n--version) printf '%s\\n' '1.5.18';;\nacp) exit 0;;\n*) exit 1;;\nesac\n`,
+          `#!/bin/sh\ncase "$1" in\n--version) printf '%s\\n' '1.5.25';;\nacp) exit 0;;\n*) exit 1;;\nesac\n`,
           { mode: 0o755 },
         );
         let enumerations = 0;
@@ -1465,13 +1465,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         const { installation } = yield* makeHarness({ baseDir });
         expect(yield* installation.resolve(undefined, environment)).toMatchObject({
           source: "path",
-          version: "1.5.18",
+          version: "1.5.25",
         });
         // The script is a launcher: a cached resolution reads PATH and reuses its env hash.
         enumerations = 0;
         expect(yield* installation.resolve(undefined, environment)).toMatchObject({
           source: "path",
-          version: "1.5.18",
+          version: "1.5.25",
         });
         expect(enumerations).toBe(0);
       }),

@@ -96,10 +96,11 @@ describe("provider compatibility", () => {
       assert.strictEqual(advisory?.status, expected, `Antigravity ${version} on 0.33.0`);
       assert.strictEqual(advisory?.recommendedRange, ">=1.5.22 <2");
     }
-    for (const onicodeVersion of ["0.34.0", undefined] as const) {
+    for (const onicodeVersion of ["0.34.0-rc.1", "0.34.0", undefined] as const) {
       const label = onicodeVersion ?? "default";
       for (const [version, expected] of [
         ["1.5.24", "broken"],
+        ["agy_acp_server_1.5.24", "broken"],
         ["1.5.25", "supported"],
       ] as const) {
         const advisory = resolveProviderCompatibility(
