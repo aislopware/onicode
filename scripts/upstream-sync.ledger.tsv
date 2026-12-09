@@ -7818,3 +7818,4 @@ bd209b237b	take	clean port
 1162658778	take	ported cleanly with @onicode/contracts
 38f0adf236	take	kept branch.<branch>.oni-pull-request and localChangesChecked pre-forge guard (incl. detached commitPullRequest path); preserved draft-status test in GitManager.test.ts (makeTempDir onicode-git-manager-); rebranded oni/review-task and oni/review-pr-branch and preserved pullRequestLookups counter in storageCleanup.test.ts
 0f8209b5bd	take	updated addOdfStyles(..., ["text", "paragraph", "graphic", "presentation"]) in extendedDocumentPreview.ts and swapped new JSZip() to new TestArchive() in FilePreviewPanel.test.ts
+29e707e07d	skip	apps/mobile-nitro/ only; classic RN apps/mobile/src/features/connection/ConnectionDiagnosisDetails.tsx:40 already passes clientVersion: Constants.expoConfig?.version
