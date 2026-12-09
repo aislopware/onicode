@@ -703,7 +703,7 @@ export const layer: Layer.Layer<
                 threadId: input.event.threadId,
                 itemId: idAllocator.derive.userTurnItem({ messageId: input.event.messageId }),
               });
-              // A notice steered into the turn keeps its message's item id.
+              // A steered delegated completion or notification is shown as a notification item.
               if (
                 (item?.type !== "user_message" && item?.type !== "notification") ||
                 item.runId !== input.event.runId ||
@@ -894,7 +894,8 @@ export const layer: Layer.Layer<
                   ...(input.event.type === "steer.updated" &&
                   input.event.status === "completed" &&
                   input.event.atPromptStart &&
-                  update?.type === "turn-item.updated"
+                  update?.type === "turn-item.updated" &&
+                  update.payload.type === "user_message"
                     ? { moveTurnItemToEnd: update.payload.id }
                     : {}),
                   events,
