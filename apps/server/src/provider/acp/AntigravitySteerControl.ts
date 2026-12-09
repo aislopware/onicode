@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- node:sqlite and O_NOFOLLOW read native session files safely.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
 import type { ThreadId } from "@onicode/contracts";
@@ -642,24 +643,58 @@ const deleteAntigravityAgentMessage = Effect.fn("AntigravitySteerControl.deleteA
   },
 );
 
+async function inspectManagedEntry(
+  profileRoot: string,
+  segments: ReadonlyArray<string>,
+  kind: "file" | "directory",
+): Promise<
+  | { readonly status: "ok"; readonly path: string }
+  | { readonly status: "missing" }
+  | { readonly status: "unavailable" }
+> {
+  let current = profileRoot;
+  for (const [index, segment] of segments.entries()) {
+    current = NodePath.join(current, segment);
+    let info: NodeFS.Stats;
+    try {
+      info = await NodeFSP.lstat(current);
+    } catch (error) {
+      return (error as NodeJS.ErrnoException)?.code === "ENOENT"
+        ? { status: "missing" }
+        : { status: "unavailable" };
+    }
+    const expectFile = kind === "file" && index === segments.length - 1;
+    if (info.isSymbolicLink() || (expectFile ? !info.isFile() : !info.isDirectory())) {
+      return { status: "unavailable" };
+    }
+  }
+  const real = await NodeFSP.realpath(current).catch(() => undefined);
+  return real === current ? { status: "ok", path: current } : { status: "unavailable" };
+}
+
 async function readUndeliveredUserMessageMeta(
   filePath: string,
-): Promise<{ readonly isUser: boolean; readonly timestampMs: number } | undefined> {
+): Promise<
+  | { readonly status: "ok"; readonly isUser: boolean; readonly timestampMs: number }
+  | { readonly status: "missing" }
+  | { readonly status: "unavailable" }
+> {
   let handle: NodeFSP.FileHandle | undefined;
   try {
     handle = await openReadOnlyNoFollow(filePath);
     const stat = await handle.stat();
-    if (!stat.isFile()) return undefined;
+    if (!stat.isFile()) return { status: "unavailable" };
     if (stat.size <= MAX_MESSAGE_HEADER_BYTES) {
       const buffer = Buffer.allocUnsafe(stat.size);
       const { bytesRead } = await handle.read(buffer, 0, stat.size, 0);
       const decoded = Option.getOrUndefined(
         decodeUndeliveredMessage(buffer.toString("utf8", 0, bytesRead)),
       );
-      if (decoded === undefined) return undefined;
+      if (decoded === undefined) return { status: "unavailable" };
       const parsedTime =
         decoded.timestamp === undefined ? Number.NaN : Date.parse(decoded.timestamp);
       return {
+        status: "ok",
         isUser: decoded.sender === "user",
         timestampMs: Number.isNaN(parsedTime) ? 0 : parsedTime,
       };
@@ -673,11 +708,14 @@ async function readUndeliveredUserMessageMeta(
     const timestampMatch = TIMESTAMP_HEADER.exec(header)?.[1];
     const parsedTime = timestampMatch === undefined ? Number.NaN : Date.parse(timestampMatch);
     return {
+      status: "ok",
       isUser: SENDER_USER_HEADER.test(header),
       timestampMs: Number.isNaN(parsedTime) ? 0 : parsedTime,
     };
-  } catch {
-    return undefined;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException)?.code === "ENOENT"
+      ? { status: "missing" }
+      : { status: "unavailable" };
   } finally {
     await handle?.close().catch(() => undefined);
   }
@@ -691,12 +729,13 @@ async function listUndeliveredUserMessageIds(
   const profileRoot = await antigravityProfileRoot(profileDirectory);
   if (profileRoot === undefined) return undefined;
   const messagesSegments = ["antigravity-acp", "brain", sessionId, ".system_generated", "messages"];
-  const undeliveredEntry = await antigravityManagedPath(
+  const undeliveredEntry = await inspectManagedEntry(
     profileRoot,
     [...messagesSegments, "undelivered"],
     "directory",
   );
-  if (undeliveredEntry === undefined) return [];
+  if (undeliveredEntry.status === "missing") return [];
+  if (undeliveredEntry.status === "unavailable") return undefined;
   let names: ReadonlyArray<string>;
   try {
     names = await NodeFSP.readdir(undeliveredEntry.path);
@@ -709,14 +748,17 @@ async function listUndeliveredUserMessageIds(
   const userMessages: Array<{ readonly id: string; readonly timestampMs: number }> = [];
   for (const name of names) {
     if (!NATIVE_ID.test(name)) continue;
-    const messageEntry = await antigravityManagedPath(
+    const messageEntry = await inspectManagedEntry(
       profileRoot,
       [...messagesSegments, `${name}.json`],
       "file",
     );
-    if (messageEntry === undefined) continue;
+    if (messageEntry.status === "missing") continue;
+    if (messageEntry.status === "unavailable") return undefined;
     const meta = await readUndeliveredUserMessageMeta(messageEntry.path);
-    if (meta?.isUser) {
+    if (meta.status === "missing") continue;
+    if (meta.status === "unavailable") return undefined;
+    if (meta.isUser) {
       userMessages.push({ id: name, timestampMs: meta.timestampMs });
     }
   }
@@ -775,6 +817,11 @@ const deleteAntigravityUndeliveredUserSteers = Effect.fn(
           deletedIndices: [],
           ...(uncertainIndices.length > 0 ? { uncertainIndices } : {}),
         };
+      }
+      // Stop on the first ambiguous failure so Send now does not stall the settlement gate
+      // across multiple timeouts; leave remaining inbox entries untouched.
+      if (result === "error") {
+        break;
       }
     }
   }
@@ -865,6 +912,12 @@ export const performAntigravitySteerNow = Effect.fn("AntigravitySteerControl.ste
           return;
         }
         const profileDirectory = input.profileDirectory;
+        let recheckMetricOutcome:
+          | "cancelled_steps"
+          | "deferred_waiting"
+          | "deferred_background"
+          | "unavailable"
+          | undefined;
         const outcome = yield* input.cancelPromptAndResendPendingSteers((expectedInboxCount) =>
           Effect.gen(function* () {
             const deletion = yield* deleteAntigravityUndeliveredUserSteers({
@@ -899,11 +952,19 @@ export const performAntigravitySteerNow = Effect.fn("AntigravitySteerControl.ste
                   input.sessionId,
                   stepOffset,
                 );
-                if (latestSteps === undefined) return false;
+                if (latestSteps === undefined) {
+                  recheckMetricOutcome = "unavailable";
+                  return false;
+                }
                 // Read adapter background + open user-request state after the HTTP fetch so an
                 // intervening permission card or detached task prevents session/cancel.
                 const latestBg = yield* input.getBackgroundState;
-                if (latestBg.hasBackgroundWork || latestBg.hasPendingUserRequest === true) {
+                if (latestBg.hasPendingUserRequest === true) {
+                  recheckMetricOutcome = "deferred_waiting";
+                  return false;
+                }
+                if (latestBg.hasBackgroundWork) {
+                  recheckMetricOutcome = "deferred_background";
                   return false;
                 }
                 const latestAction = selectAntigravitySteerNowAction({
@@ -914,19 +975,33 @@ export const performAntigravitySteerNow = Effect.fn("AntigravitySteerControl.ste
                   subagentToolCallIds: latestBg.subagentToolCallIds,
                 });
                 if (latestAction.kind === "cancel_steps") {
-                  yield* cancelAntigravityCascadeSteps(
+                  const cancelled = yield* cancelAntigravityCascadeSteps(
                     port,
                     input.sessionId,
                     latestAction.stepIndices,
                   );
+                  recheckMetricOutcome = cancelled ? "cancelled_steps" : "unavailable";
                   return false;
                 }
-                return latestAction.kind === "interrupt_planner";
+                if (latestAction.kind === "waiting_for_user") {
+                  recheckMetricOutcome = "deferred_waiting";
+                  return false;
+                }
+                if (latestAction.kind === "deferred_background") {
+                  recheckMetricOutcome = "deferred_background";
+                  return false;
+                }
+                if (latestAction.kind === "noop") {
+                  recheckMetricOutcome = "unavailable";
+                  return false;
+                }
+                return true;
               }),
             };
           }),
         );
-        const metricOutcome = outcome === "interrupted" ? "interrupted_planner" : outcome;
+        const metricOutcome =
+          recheckMetricOutcome ?? (outcome === "interrupted" ? "interrupted_planner" : outcome);
         yield* FeatureMetrics.count(FeatureMetrics.antigravitySteerNow, {
           outcome: metricOutcome,
         });

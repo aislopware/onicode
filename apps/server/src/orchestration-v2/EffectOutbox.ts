@@ -425,10 +425,10 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               AND COALESCE(json_extract(candidate.payload_json, '$.restoreFiles'), 1) = 0
               AND active.effect_type = 'checkpoint.capture'
             )
-            -- A provider can hold a steer or Send now for seconds/minutes; Stop must
-            -- not wait for it. A steer the interrupt overtakes is requeued as unread.
+            -- A provider can hold a steer or Send now for seconds/minutes; Stop and user
+            -- answers to pending requests must not wait behind them.
             AND NOT (
-              candidate.effect_type = 'provider-turn.interrupt'
+              candidate.effect_type IN ('provider-turn.interrupt', 'runtime-request.respond')
               AND active.effect_type IN ('provider-turn.steer', 'provider-turn.steer-now')
             )
         )

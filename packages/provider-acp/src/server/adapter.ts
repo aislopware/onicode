@@ -2469,8 +2469,12 @@ interface ActiveAcpTurn {
   promptSequence: number;
   /** Prompt sequences whose `session/prompt` RPC has not yet settled on the wire. */
   readonly livePromptWireSequences: Set<number>;
+  /** Prompt sequences with a live native `session/prompt` RPC currently open on the wire. */
+  readonly activeNativePromptSequences: Set<number>;
   /** Active -32603 retry gates keyed by promptSequence so later steers cannot overtake a retrying steer. */
   readonly pendingSteerRetryGates: Map<number, Deferred.Deferred<void, never>>;
+  /** Steer dispatch attempts currently between gate release and `runtime.prompt` wire dispatch. */
+  readonly pendingSteerDispatchAttempts: Set<Deferred.Deferred<void, never>>;
   /** Records the latest prompt's notes as delivered, once: on its idle release or its own response. */
   recordPromptDelivery: Effect.Effect<void>;
   /** Number of automatic resumes sent after resumable outcome failures on this turn. */
@@ -2514,6 +2518,11 @@ interface ActiveAcpTurn {
   steerNowCancelling: boolean;
   /** Pauses `followPrompt` turn settlement while Send now deletes undelivered inbox steers. */
   steerNowSettlementGate: Deferred.Deferred<void, never> | null;
+  /** Resolved once every active native prompt sequence <= upToSequence has left the wire. */
+  steerNowCancelDrain: {
+    readonly upToSequence: number;
+    readonly settled: Deferred.Deferred<void, never>;
+  } | null;
   /** The images each run_code call's script attached, by tool call, taken once from the server. */
   readonly runCodeResults: Map<string, McpProviderSessions.RunCodeItemEnvelope>;
 }
@@ -5051,7 +5060,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               return false;
             }
           }
-          if (Predicate.isObject(tool.data.rawInput) && tool.data.rawInput.IsDaemon === true) {
+          if (flavor.isPersistentBackgroundTool?.(tool) === true) {
             return false;
           }
           if (
@@ -5131,16 +5140,31 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
           const deliveredCount = yield* context.steerDeliveryWatcher.readDeliveredCount;
           if (deliveredCount === undefined) return undefined;
+          let firstUncertainOrdinal = Number.POSITIVE_INFINITY;
+          for (const steer of context.pendingPromptSteers) {
+            if (
+              steer.deleteAttemptedUncertain &&
+              steer.expectedUserInputOrdinal > 0 &&
+              steer.expectedUserInputOrdinal < firstUncertainOrdinal
+            ) {
+              firstUncertainOrdinal = steer.expectedUserInputOrdinal;
+            }
+          }
           const nowMs = yield* Clock.currentTimeMillis;
           const confirmed: Array<PendingPromptSteer> = [];
           for (const steer of context.pendingPromptSteers) {
             const inFlight =
               steer.attemptDispatched !== null && (yield* Deferred.isDone(steer.attemptDispatched));
-            if (
-              !inFlight ||
-              steer.expectedUserInputOrdinal <= 0 ||
-              deliveredCount < steer.expectedUserInputOrdinal
-            ) {
+            if (!inFlight || steer.expectedUserInputOrdinal <= 0) {
+              continue;
+            }
+            // An uncertain native delete can shift all ordinals at or after it down by 1 if the
+            // delete took effect on disk; only confirm them once every dispatched steer is accounted for.
+            const requiredDeliveredCount =
+              steer.expectedUserInputOrdinal >= firstUncertainOrdinal
+                ? Math.max(steer.expectedUserInputOrdinal, context.sentSteerUserInputCount)
+                : steer.expectedUserInputOrdinal;
+            if (deliveredCount < requiredDeliveredCount) {
               continue;
             }
             if (!steer.deliveryConfirmed) {
@@ -12786,7 +12810,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           ordinals: ReadonlyArray<number>,
           excluded?: ReadonlySet<PendingPromptSteer>,
         ) => {
-          const uniqueDescending = [...new Set(ordinals)].sort((left, right) => right - left);
+          const uniqueDescending = [...new Set(ordinals.filter((ordinal) => ordinal > 0))].sort(
+            (left, right) => right - left,
+          );
           for (const removedOrdinal of uniqueDescending) {
             if (context.sentSteerUserInputCount > 0) {
               context.sentSteerUserInputCount -= 1;
@@ -12837,6 +12863,42 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           };
         };
 
+        const hasActiveNativePromptUpTo = (
+          context: ActiveAcpTurn,
+          upToSequence: number,
+        ): boolean => {
+          for (const seq of context.activeNativePromptSequences) {
+            if (seq <= upToSequence) return true;
+          }
+          return false;
+        };
+
+        const notifySteerNowCancelDrain = (context: ActiveAcpTurn) =>
+          Effect.suspend(() => {
+            const drain = context.steerNowCancelDrain;
+            if (drain === null || hasActiveNativePromptUpTo(context, drain.upToSequence)) {
+              return Effect.void;
+            }
+            context.steerNowCancelDrain = null;
+            return Deferred.succeed(drain.settled, undefined).pipe(Effect.asVoid);
+          });
+
+        const trackNativePromptWire = <A, E, R>(
+          context: ActiveAcpTurn,
+          sequence: number,
+          effect: Effect.Effect<A, E, R>,
+        ) =>
+          Effect.acquireUseRelease(
+            Effect.sync(() => {
+              context.activeNativePromptSequences.add(sequence);
+            }),
+            () => effect,
+            () =>
+              Effect.sync(() => {
+                context.activeNativePromptSequences.delete(sequence);
+              }).pipe(Effect.andThen(notifySteerNowCancelDrain(context))),
+          );
+
         const createSteerPromptRunner = (params: {
           readonly context: ActiveAcpTurn;
           readonly generation: number;
@@ -12846,12 +12908,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           readonly trackedSteers: ReadonlyArray<PendingPromptSteer>;
           readonly resendGenerations: ReadonlyMap<PendingPromptSteer, number>;
           readonly untrackedOrdinal?: { value: number };
+          readonly bypassSteerNowGate?: Deferred.Deferred<void, never> | undefined;
         }) => {
           const isStillOwned = () =>
             params.trackedSteers.length === 0 ||
             params.trackedSteers.some(
               (steer) => steer.resendGeneration === params.resendGenerations.get(steer),
             );
+          const isAborted = () =>
+            params.context.finalized ||
+            params.context.interrupted ||
+            params.sequence <= params.context.steerNowCancelledUpToSequence ||
+            !isStillOwned();
           let lastAttempt: Deferred.Deferred<void, never> | null = null;
           const clearLastAttempt = () => {
             for (const steer of params.trackedSteers) {
@@ -12895,121 +12963,169 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               compactRemovedSteerOrdinals(params.context, ordinals, ownedSet);
             }),
           ).pipe(Effect.asVoid);
-          const ensureRetryOrdinal = runRuntimeCallbackAtGeneration(
-            params.generation,
-            Effect.sync(() => {
-              if (
-                params.context.finalized ||
-                params.sequence <= params.context.steerNowCancelledUpToSequence ||
-                !isStillOwned()
-              ) {
-                return;
-              }
-              if (params.trackedSteers.length === 0) {
-                if (params.untrackedOrdinal !== undefined && params.untrackedOrdinal.value === 0) {
-                  params.untrackedOrdinal.value = ++params.context.sentSteerUserInputCount;
-                }
-                return;
-              }
-              const needsOrdinal = params.trackedSteers.filter(
-                (steer) =>
-                  steer.resendGeneration === params.resendGenerations.get(steer) &&
-                  steer.expectedUserInputOrdinal === 0,
-              );
-              if (needsOrdinal.length === 0) return;
-              const nextOrdinal = ++params.context.sentSteerUserInputCount;
-              for (const steer of needsOrdinal) {
-                steer.expectedUserInputOrdinal = nextOrdinal;
-              }
-            }),
-          ).pipe(Effect.asVoid);
           const clearRetryGate = Effect.suspend(() => {
             const gate = params.context.pendingSteerRetryGates.get(params.sequence);
             if (gate === undefined) return Effect.void;
             params.context.pendingSteerRetryGates.delete(params.sequence);
             return Deferred.succeed(gate, undefined).pipe(Effect.asVoid);
           });
-          const waitForEarlierRetries = Effect.gen(function* () {
-            for (;;) {
-              let blockingGate: Deferred.Deferred<void, never> | undefined;
-              for (const [seq, gate] of params.context.pendingSteerRetryGates) {
-                if (seq < params.sequence) {
-                  blockingGate = gate;
-                  break;
-                }
-              }
-              if (
-                blockingGate === undefined ||
-                params.context.finalized ||
-                params.context.interrupted ||
-                params.sequence <= params.context.steerNowCancelledUpToSequence ||
-                !isStillOwned()
-              ) {
-                return;
-              }
-              yield* Effect.raceFirst(
-                Deferred.await(blockingGate),
-                Deferred.await(params.context.completed),
-              );
-            }
-          });
           const runAttempt = Effect.fnUntraced(function* (
             payload: Omit<EffectAcpSchema.PromptRequest, "sessionId">,
           ) {
-            yield* waitForEarlierRetries;
-            yield* ensureRetryOrdinal;
-            if (params.trackedSteers.length === 0) {
-              const attempt = yield* Deferred.make<void, never>();
-              const forward = yield* Deferred.await(attempt).pipe(
-                Effect.andThen(Deferred.succeed(params.dispatched, undefined)),
-                Effect.andThen(clearRetryGate),
-                Effect.forkIn(sessionScope),
-              );
-              return yield* runtime
-                .prompt(payload, { dispatched: attempt, released: params.released })
-                .pipe(
-                  Effect.ensuring(
-                    Deferred.isDone(attempt).pipe(
-                      Effect.flatMap((done) =>
-                        done
+            return yield* Effect.uninterruptibleMask((restore) =>
+              Effect.gen(function* () {
+                let attempt: Deferred.Deferred<void, never> | undefined;
+                for (;;) {
+                  if (isAborted()) break;
+                  const holdsActiveSteerNowGate =
+                    params.bypassSteerNowGate !== undefined &&
+                    params.context.steerNowSettlementGate === params.bypassSteerNowGate;
+                  let blockingGate: Deferred.Deferred<void, never> | undefined;
+                  if (!holdsActiveSteerNowGate) {
+                    for (const [seq, gate] of params.context.pendingSteerRetryGates) {
+                      if (seq < params.sequence) {
+                        blockingGate = gate;
+                        break;
+                      }
+                    }
+                  }
+                  if (blockingGate !== undefined) {
+                    yield* restore(
+                      Effect.raceFirst(
+                        Deferred.await(blockingGate),
+                        Deferred.await(params.context.completed),
+                      ),
+                    );
+                    continue;
+                  }
+                  const freezeGate = params.context.steerNowSettlementGate;
+                  if (freezeGate !== null && !holdsActiveSteerNowGate) {
+                    yield* restore(
+                      Effect.raceFirst(
+                        Deferred.await(freezeGate),
+                        Deferred.await(params.context.completed),
+                      ),
+                    );
+                    continue;
+                  }
+                  const prepared = yield* runRuntimeCallbackAtGeneration(
+                    params.generation,
+                    Effect.sync(() => {
+                      if (isAborted()) return { _tag: "Aborted" as const };
+                      const holdsGateNow =
+                        params.bypassSteerNowGate !== undefined &&
+                        params.context.steerNowSettlementGate === params.bypassSteerNowGate;
+                      if (!holdsGateNow) {
+                        for (const [seq, gate] of params.context.pendingSteerRetryGates) {
+                          if (seq < params.sequence) {
+                            return { _tag: "Wait" as const, gate };
+                          }
+                        }
+                        const armedFreezeGate = params.context.steerNowSettlementGate;
+                        if (armedFreezeGate !== null) {
+                          return { _tag: "Wait" as const, gate: armedFreezeGate };
+                        }
+                      }
+                      if (params.trackedSteers.length === 0) {
+                        if (
+                          params.untrackedOrdinal !== undefined &&
+                          params.untrackedOrdinal.value === 0
+                        ) {
+                          params.untrackedOrdinal.value = ++params.context.sentSteerUserInputCount;
+                        }
+                      } else {
+                        const needsOrdinal = params.trackedSteers.filter(
+                          (steer) =>
+                            steer.resendGeneration === params.resendGenerations.get(steer) &&
+                            steer.expectedUserInputOrdinal === 0,
+                        );
+                        if (needsOrdinal.length > 0) {
+                          const nextOrdinal = ++params.context.sentSteerUserInputCount;
+                          for (const steer of needsOrdinal) {
+                            steer.expectedUserInputOrdinal = nextOrdinal;
+                          }
+                        }
+                      }
+                      const created = Deferred.makeUnsafe<void, never>();
+                      if (params.trackedSteers.length > 0) {
+                        lastAttempt = created;
+                        for (const steer of params.trackedSteers) {
+                          if (steer.resendGeneration === params.resendGenerations.get(steer)) {
+                            steer.attemptDispatched = created;
+                          }
+                        }
+                      }
+                      params.context.pendingSteerDispatchAttempts.add(created);
+                      return { _tag: "Ready" as const, attempt: created };
+                    }),
+                  );
+                  const outcome = Option.getOrUndefined(prepared);
+                  if (outcome === undefined || outcome._tag === "Aborted") break;
+                  if (outcome._tag === "Wait") {
+                    yield* restore(
+                      Effect.raceFirst(
+                        Deferred.await(outcome.gate),
+                        Deferred.await(params.context.completed),
+                      ),
+                    );
+                    continue;
+                  }
+                  attempt = outcome.attempt;
+                  break;
+                }
+                if (attempt === undefined) {
+                  return yield* new EffectAcpErrors.AcpTransportError({
+                    method: "session/prompt",
+                    detail: "Turn ended before the queued prompt-steer could dispatch.",
+                    cause: null,
+                  });
+                }
+                const currentAttempt = attempt;
+                const forward = yield* Deferred.await(currentAttempt).pipe(
+                  Effect.andThen(
+                    Effect.sync(() => {
+                      params.context.pendingSteerDispatchAttempts.delete(currentAttempt);
+                    }),
+                  ),
+                  Effect.andThen(Deferred.succeed(params.dispatched, undefined)),
+                  Effect.andThen(clearRetryGate),
+                  Effect.forkIn(sessionScope),
+                );
+                return yield* restore(
+                  trackNativePromptWire(
+                    params.context,
+                    params.sequence,
+                    runtime.prompt(payload, {
+                      dispatched: currentAttempt,
+                      released: params.released,
+                    }),
+                  ),
+                ).pipe(
+                  Effect.onExit((exit) =>
+                    Effect.sync(() => {
+                      params.context.pendingSteerDispatchAttempts.delete(currentAttempt);
+                    }).pipe(
+                      Effect.andThen(
+                        Exit.isSuccess(exit)
                           ? Deferred.succeed(params.dispatched, undefined).pipe(
                               Effect.andThen(clearRetryGate),
                             )
-                          : Effect.void,
+                          : Deferred.isDone(currentAttempt).pipe(
+                              Effect.flatMap((done) =>
+                                done
+                                  ? Deferred.succeed(params.dispatched, undefined).pipe(
+                                      Effect.andThen(clearRetryGate),
+                                    )
+                                  : Effect.void,
+                              ),
+                            ),
                       ),
                       Effect.andThen(Fiber.interrupt(forward)),
                     ),
                   ),
                 );
-            }
-            const attempt = yield* Deferred.make<void, never>();
-            lastAttempt = attempt;
-            for (const steer of params.trackedSteers) {
-              if (steer.resendGeneration === params.resendGenerations.get(steer)) {
-                steer.attemptDispatched = attempt;
-              }
-            }
-            const forward = yield* Deferred.await(attempt).pipe(
-              Effect.andThen(Deferred.succeed(params.dispatched, undefined)),
-              Effect.andThen(clearRetryGate),
-              Effect.forkIn(sessionScope),
+              }),
             );
-            return yield* runtime
-              .prompt(payload, { dispatched: attempt, released: params.released })
-              .pipe(
-                Effect.ensuring(
-                  Deferred.isDone(attempt).pipe(
-                    Effect.flatMap((done) =>
-                      done
-                        ? Deferred.succeed(params.dispatched, undefined).pipe(
-                            Effect.andThen(clearRetryGate),
-                          )
-                        : Effect.void,
-                    ),
-                    Effect.andThen(Fiber.interrupt(forward)),
-                  ),
-                ),
-              );
           });
           const waitForRootRequests = Effect.gen(function* () {
             yield* Deferred.await(params.context.completed).pipe(
@@ -13701,7 +13817,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               recordPromptDelivery: Effect.void,
               promptSequence: 0,
               livePromptWireSequences: new Set(),
+              activeNativePromptSequences: new Set(),
               pendingSteerRetryGates: new Map(),
+              pendingSteerDispatchAttempts: new Set(),
               outcomeResumes: 0,
               outcomeResumeFiber: undefined,
               promptSentAt: null,
@@ -13726,6 +13844,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               steerNowInFlight: false,
               steerNowCancelling: false,
               steerNowSettlementGate: null,
+              steerNowCancelDrain: null,
               runCodeResults: new Map(),
             };
             const publishActiveTurn = Effect.gen(function* () {
@@ -13945,13 +14064,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     delivered: turnInput.appContextDelivered,
                   }
                 : undefined;
+            const initialSequence = context.promptSequence + 1;
             yield* followPrompt(
               context,
               (superseded) =>
                 compactSession === undefined
                   ? sendPromptWhenIdle(
                       context,
-                      () => runtime.prompt({ prompt: promptParts!.prompt }, promptOptions),
+                      () =>
+                        trackNativePromptWire(
+                          context,
+                          initialSequence,
+                          runtime.prompt({ prompt: promptParts!.prompt }, promptOptions),
+                        ),
                       superseded,
                     )
                   : Deferred.succeed(context.promptDispatched, undefined).pipe(
@@ -14068,7 +14193,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     ? undefined
                     : yield* watchPromptOutcome(context.nativeThreadId, context.turnOutcomeCheck);
                 const dispatched = yield* Deferred.make<void, never>();
+                const steerSettled = yield* Deferred.make<void, never>();
                 let pendingSteer: PendingPromptSteer | undefined;
+                let untrackedOrdinalRef: { value: number } | undefined;
                 const steered = yield* runRuntimeCallbackAtGeneration(
                   generation,
                   Effect.gen(function* () {
@@ -14209,6 +14336,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         : [[trackedSteer, trackedSteer.resendGeneration]],
                     );
                     const untrackedOrdinal = { value: expectedUserInputOrdinal };
+                    untrackedOrdinalRef = untrackedOrdinal;
                     const runner = createSteerPromptRunner({
                       context,
                       generation,
@@ -14328,8 +14456,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         ...(trackSteer ? { onBlockedSteerExhausted: () => abandonSteer } : {}),
                       },
                     ).pipe(
-                      // A prompt that fails before it is sent would otherwise leave the steer waiting.
-                      Effect.ensuring(Deferred.succeed(dispatched, undefined)),
+                      // Resolve `steerSettled` if the prompt exits without ever reaching the wire.
+                      Effect.ensuring(Deferred.succeed(steerSettled, undefined)),
                       Effect.forkIn(sessionScope),
                     );
                     yield* cancelOutcomeResume(context);
@@ -14359,24 +14487,47 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 // The provider prompt lives on if its caller stops waiting for dispatch.
                 const fiber = yield* Effect.raceFirst(
                   Deferred.await(dispatched).pipe(Effect.as(true)),
-                  Deferred.await(context.completed).pipe(
-                    Effect.andThen(Deferred.isDone(dispatched)),
-                  ),
+                  Effect.raceFirst(
+                    Deferred.await(steerSettled),
+                    Deferred.await(context.completed),
+                  ).pipe(Effect.andThen(Deferred.isDone(dispatched))),
                 ).pipe(
                   Effect.tap((accepted) =>
                     Effect.gen(function* () {
                       if (accepted) yield* Deferred.succeed(promptDispatched, undefined);
-                      if (pendingSteer === undefined) return;
+                      if (
+                        pendingSteer === undefined &&
+                        (accepted || untrackedOrdinalRef === undefined)
+                      )
+                        return;
                       const steer = pendingSteer;
+                      const ordinalRef = untrackedOrdinalRef;
                       yield* runRuntimeCallbackAtGeneration(
                         generation,
                         Effect.gen(function* () {
                           if (!accepted) {
-                            const idx = context.pendingPromptSteers.indexOf(steer);
-                            if (idx !== -1) context.pendingPromptSteers.splice(idx, 1);
+                            if (steer !== undefined) {
+                              const idx = context.pendingPromptSteers.indexOf(steer);
+                              if (idx !== -1) {
+                                context.pendingPromptSteers.splice(idx, 1);
+                                if (steer.expectedUserInputOrdinal > 0) {
+                                  const removed = steer.expectedUserInputOrdinal;
+                                  steer.expectedUserInputOrdinal = 0;
+                                  compactRemovedSteerOrdinals(context, [removed]);
+                                }
+                              }
+                            } else if (ordinalRef !== undefined && ordinalRef.value > 0) {
+                              const removed = ordinalRef.value;
+                              ordinalRef.value = 0;
+                              compactRemovedSteerOrdinals(context, [removed]);
+                            }
                             return;
                           }
-                          if (!context.finalized && context.pendingPromptSteers.includes(steer)) {
+                          if (
+                            steer !== undefined &&
+                            !context.finalized &&
+                            context.pendingPromptSteers.includes(steer)
+                          ) {
                             yield* emitPendingSteer(context, steer);
                           }
                         }),
@@ -14885,7 +15036,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                             const launchCombinedResend = Effect.fnUntraced(function* (
                               current: ActiveAcpTurn,
                               toResend: ReadonlyArray<PendingPromptSteer>,
-                              options: { readonly asMidTurnSteer: boolean },
+                              options: {
+                                readonly asMidTurnSteer: boolean;
+                                readonly bypassSteerNowGate: Deferred.Deferred<void, never>;
+                              },
                             ) {
                               const checkPromptOutcome =
                                 watchPromptOutcome === undefined
@@ -14910,7 +15064,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                   current.preSteerBoundaryPassed = false;
                                   if (current.finalized) return undefined;
                                   if (current.interrupted) {
-                                    if (yield* Deferred.isDone(current.promptWireSettled)) {
+                                    if (
+                                      !hasActiveNativePromptUpTo(current, current.promptSequence)
+                                    ) {
                                       yield* finalizeTurn(current, "interrupted");
                                     }
                                     return undefined;
@@ -14936,7 +15092,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                   const resendGenerations = new Map<PendingPromptSteer, number>();
                                   for (const steer of toResend) {
                                     steer.expectedUserInputOrdinal = nextOrdinal;
-                                    steer.attemptDispatched = resendDispatched;
+                                    steer.attemptDispatched = null;
                                     steer.deleteAttemptedUncertain = false;
                                     resendGenerations.set(steer, steer.resendGeneration);
                                   }
@@ -14987,6 +15143,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                     dispatched: resendDispatched,
                                     trackedSteers: toResend,
                                     resendGenerations,
+                                    bypassSteerNowGate: options.bypassSteerNowGate,
                                   });
                                   const abandonResentSteers = Effect.gen(function* () {
                                     if (
@@ -15132,6 +15289,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                         };
                                       }
                                       yield* syncSteerDelivery(current);
+                                      if (current.pendingSteerDispatchAttempts.size > 0) {
+                                        return {
+                                          ok: false as const,
+                                          outcome: "unavailable" as const,
+                                        };
+                                      }
                                       const inFlightUnconfirmed: Array<PendingPromptSteer> = [];
                                       for (const steer of current.pendingPromptSteers) {
                                         if (steer.released || steer.deliveryConfirmed) continue;
@@ -15225,7 +15388,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
 
                                     const selected = yield* runRuntimeCallbackAtGeneration(
                                       generation,
-                                      Effect.gen(function* () {
+                                      Effect.sync(() => {
                                         if (current.finalized || current.interrupted) {
                                           return undefined;
                                         }
@@ -15245,8 +15408,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                           steer.attemptDispatched = null;
                                           steer.resendGeneration += 1;
                                         }
-                                        const wireAlreadySettled = yield* Deferred.isDone(
-                                          current.promptWireSettled,
+                                        const wireAlreadySettled = !hasActiveNativePromptUpTo(
+                                          current,
+                                          current.promptSequence,
                                         );
                                         return { toResend, wireAlreadySettled };
                                       }),
@@ -15256,23 +15420,53 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                     const { toResend } = selectedValue;
                                     if (toResend.length === 0) return "already_delivered";
 
+                                    const collectWithRetryingSteers = (
+                                      base: ReadonlyArray<PendingPromptSteer>,
+                                    ): ReadonlyArray<PendingPromptSteer> => {
+                                      const combined: Array<PendingPromptSteer> = [...base];
+                                      const seen = new Set(combined);
+                                      for (const steer of current.pendingPromptSteers) {
+                                        if (
+                                          seen.has(steer) ||
+                                          steer.released ||
+                                          steer.deliveryConfirmed ||
+                                          steer.attemptDispatched !== null ||
+                                          steer.expectedUserInputOrdinal !== 0
+                                        ) {
+                                          continue;
+                                        }
+                                        steer.resendGeneration += 1;
+                                        combined.push(steer);
+                                        seen.add(steer);
+                                      }
+                                      return combined;
+                                    };
+
                                     const requeueWithoutCancel = Effect.gen(function* () {
-                                      const wireNow = yield* Deferred.isDone(
-                                        current.promptWireSettled,
+                                      const wireNow = !hasActiveNativePromptUpTo(
+                                        current,
+                                        current.promptSequence,
                                       );
+                                      let steersToResend: ReadonlyArray<PendingPromptSteer> =
+                                        toResend;
                                       if (wireNow) {
-                                        yield* runRuntimeCallbackAtGeneration(
+                                        const updated = yield* runRuntimeCallbackAtGeneration(
                                           generation,
                                           Effect.sync(() => {
                                             current.steerNowCancelledUpToSequence = Math.max(
                                               current.steerNowCancelledUpToSequence,
                                               current.promptSequence,
                                             );
+                                            return collectWithRetryingSteers(toResend);
                                           }),
                                         );
+                                        if (Option.isSome(updated)) {
+                                          steersToResend = updated.value;
+                                        }
                                       }
-                                      yield* launchCombinedResend(current, toResend, {
+                                      yield* launchCombinedResend(current, steersToResend, {
                                         asMidTurnSteer: !wireNow,
+                                        bypassSteerNowGate: gate,
                                       });
                                     });
 
@@ -15302,8 +15496,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                         if (current.finalized || current.interrupted) {
                                           return { _tag: "Unavailable" as const };
                                         }
-                                        const settledNow = yield* Deferred.isDone(
-                                          current.promptWireSettled,
+                                        const cancelUpTo = current.promptSequence;
+                                        const settledNow = !hasActiveNativePromptUpTo(
+                                          current,
+                                          cancelUpTo,
                                         );
                                         if (!settledNow) {
                                           const latestBg = yield* readBackgroundSnapshot(current);
@@ -15314,12 +15510,23 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                             return { _tag: "Defer" as const };
                                           }
                                         }
+                                        // Include rejected -32603 steers waiting to retry whose retry loop
+                                        // is about to be cancelled by `steerNowCancelledUpToSequence`.
+                                        const steersToResend = collectWithRetryingSteers(toResend);
                                         current.steerNowCancelling = true;
                                         current.steerNowCancelledUpToSequence = Math.max(
                                           current.steerNowCancelledUpToSequence,
-                                          current.promptSequence,
+                                          cancelUpTo,
                                         );
-                                        const preCancelWireSettled = current.promptWireSettled;
+                                        const allCancelledSettled = settledNow
+                                          ? undefined
+                                          : yield* Deferred.make<void, never>();
+                                        if (allCancelledSettled !== undefined) {
+                                          current.steerNowCancelDrain = {
+                                            upToSequence: cancelUpTo,
+                                            settled: allCancelledSettled,
+                                          };
+                                        }
                                         current.completedPreSteerReply = null;
                                         current.preSteerBoundaryPassed = false;
                                         if (!settledNow) {
@@ -15327,8 +15534,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                         }
                                         return {
                                           _tag: "Proceed" as const,
-                                          preCancelWireSettled,
+                                          allCancelledSettled,
                                           settledNow,
+                                          steersToResend,
                                         };
                                       }),
                                     );
@@ -15344,22 +15552,28 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                       return "deferred_background";
                                     }
 
-                                    if (!preparedValue.settledNow) {
+                                    if (
+                                      !preparedValue.settledNow &&
+                                      preparedValue.allCancelledSettled !== undefined
+                                    ) {
                                       yield* runtime.cancel.pipe(
                                         Effect.timeoutOption("5 seconds"),
                                         Effect.ignore,
                                       );
-                                      // Wait for the cancelled prompt's wire response so the agent sees the
-                                      // re-sent steer as a fresh prompt instead of racing the cancelling turn.
+                                      // Wait for every cancelled native prompt's wire response so the agent
+                                      // sees the re-sent steer as a fresh prompt instead of racing cancel.
                                       yield* Effect.raceFirst(
-                                        Deferred.await(preparedValue.preCancelWireSettled),
+                                        Deferred.await(preparedValue.allCancelledSettled),
                                         Deferred.await(current.completed),
                                       ).pipe(Effect.timeoutOption("5 seconds"), Effect.ignore);
                                     }
 
                                     const wireSettled =
                                       preparedValue.settledNow ||
-                                      (yield* Deferred.isDone(preparedValue.preCancelWireSettled));
+                                      (preparedValue.allCancelledSettled !== undefined &&
+                                        (yield* Deferred.isDone(
+                                          preparedValue.allCancelledSettled,
+                                        )));
                                     if (current.finalized || current.interrupted) {
                                       if (
                                         current.interrupted &&
@@ -15380,20 +15594,31 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                     if (!wireSettled) {
                                       // Cancel was not confirmed on the wire: re-queue deleted steers
                                       // as a mid-turn steer instead of racing a fresh plain prompt.
-                                      yield* launchCombinedResend(current, toResend, {
-                                        asMidTurnSteer: true,
-                                      });
+                                      yield* launchCombinedResend(
+                                        current,
+                                        preparedValue.steersToResend,
+                                        {
+                                          asMidTurnSteer: true,
+                                          bypassSteerNowGate: gate,
+                                        },
+                                      );
                                       return "unavailable";
                                     }
 
-                                    yield* launchCombinedResend(current, toResend, {
-                                      asMidTurnSteer: false,
-                                    });
+                                    yield* launchCombinedResend(
+                                      current,
+                                      preparedValue.steersToResend,
+                                      {
+                                        asMidTurnSteer: false,
+                                        bypassSteerNowGate: gate,
+                                      },
+                                    );
                                     return "interrupted" as const;
                                   }).pipe(
                                     Effect.ensuring(
                                       Effect.sync(() => {
                                         current.steerNowCancelling = false;
+                                        current.steerNowCancelDrain = null;
                                       }).pipe(Effect.andThen(releaseGate)),
                                     ),
                                   );
@@ -15887,6 +16112,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     });
                     const runTransition = Effect.gen(function* () {
                       context.interrupted = true;
+                      for (const gate of context.pendingSteerRetryGates.values()) {
+                        yield* Deferred.succeed(gate, undefined);
+                      }
+                      context.pendingSteerRetryGates.clear();
                       if (hardRestart || turnInput.requestRuntimeRestart === true) {
                         yield* quarantineStoppedRun();
                       }
