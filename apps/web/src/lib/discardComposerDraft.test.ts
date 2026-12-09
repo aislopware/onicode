@@ -8,8 +8,9 @@ import {
   useComposerDraftStore,
 } from "../composerDraftStore";
 import { showThreadUndoNotice } from "../hooks/showThreadUndoNotice";
+import { releaseDraftAttachments } from "./attachmentUploadQueue";
 import { closeDraftThreadTerminals } from "./closeDraftThreadTerminals";
-import { discardComposerDraft } from "./discardComposerDraft";
+import { discardComposerDraft, discardComposerDraftContent } from "./discardComposerDraft";
 
 vi.mock("./attachmentUploadQueue", () => ({ releaseDraftAttachments: vi.fn() }));
 vi.mock("./closeDraftThreadTerminals", () => ({ closeDraftThreadTerminals: vi.fn() }));
@@ -124,5 +125,24 @@ describe("discardComposerDraft", () => {
     expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt).toBe("new reply");
     await expect(fetch(oldPreview.image.previewUrl)).rejects.toThrow();
     expect(await (await fetch(newPreview.image.previewUrl)).text()).toBe("image bytes");
+  });
+});
+
+describe("discardComposerDraftContent", () => {
+  it("drops an image-only draft and releases its upload while keeping the draft thread", async () => {
+    using preview = imagePreview();
+    const store = useComposerDraftStore.getState();
+    store.setProjectDraftThreadId(projectRef, draftId);
+    store.addImage(draftId, preview.image);
+    const session = store.getDraftSession(draftId);
+
+    discardComposerDraftContent(draftId);
+
+    const after = useComposerDraftStore.getState();
+    expect(after.getComposerDraft(draftId)?.images ?? []).toEqual([]);
+    expect(after.getDraftSession(draftId)).toEqual(session);
+    expect(releaseDraftAttachments).toHaveBeenCalledWith([preview.image]);
+    expect(showThreadUndoNotice).not.toHaveBeenCalled();
+    await expect(fetch(preview.image.previewUrl)).rejects.toThrow();
   });
 });
