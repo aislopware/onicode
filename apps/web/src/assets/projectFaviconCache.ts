@@ -9,18 +9,23 @@ const DATABASE_NAME = "onicode:project-favicons";
 const DATABASE_VERSION = 2;
 const STORE_NAME = "images";
 let database: Promise<IDBDatabase> | undefined;
+let connection: IDBDatabase | undefined;
+
+function forget(db: IDBDatabase) {
+  if (connection !== db) return;
+  connection = undefined;
+  database = undefined;
+}
 
 function openDatabase() {
   if (database) return database;
   let settled = false;
   const pending = new Promise<IDBDatabase>((resolve, reject) => {
-    // A newer open may already have replaced this one.
-    const forget = () => {
-      if (database === pending) database = undefined;
-    };
     const fail = (error: unknown) => {
+      if (settled) return;
       settled = true;
-      forget();
+      // A newer open may already have replaced this one.
+      if (database === pending) database = undefined;
       reject(error);
     };
     const request = indexedDB.open(DATABASE_NAME, DATABASE_VERSION);
@@ -40,10 +45,11 @@ function openDatabase() {
         return;
       }
       settled = true;
-      opened.addEventListener("close", forget);
+      connection = opened;
+      opened.addEventListener("close", () => forget(opened));
       // Another window upgrading or deleting the cache waits on this connection.
       opened.addEventListener("versionchange", () => {
-        forget();
+        forget(opened);
         opened.close();
       });
       resolve(opened);
@@ -67,8 +73,20 @@ function completed(transaction: IDBTransaction) {
 async function withStore<A>(
   mode: IDBTransactionMode,
   use: (store: IDBObjectStore) => IDBRequest<A> | void,
-) {
-  const transaction = (await openDatabase()).transaction(STORE_NAME, mode);
+  retry = true,
+): Promise<A | undefined> {
+  const db = await openDatabase();
+  let transaction: IDBTransaction;
+  try {
+    transaction = db.transaction(STORE_NAME, mode);
+  } catch (error) {
+    // Browsers can close a connection without a close event.
+    if (error instanceof DOMException && error.name === "InvalidStateError") {
+      forget(db);
+      if (retry) return withStore(mode, use, false);
+    }
+    throw error;
+  }
   const request = use(transaction.objectStore(STORE_NAME));
   await completed(transaction);
   return request?.result;

@@ -7901,3 +7901,4 @@ d915c2bf39	take	clean port
 5968174353	take	preserved TerminalContrastCache and runtime-layout UNDERLINE/BOLD/etc flag constants in core.ts
 66169a07a3	take	preserved ONICODE_PLUGIN_SERVER_NAME exclusion and Onicode codeMode/AntigravityPluginMcp imports
 ef51aa19a4	take	fix(web): reopening voice setup shows the active model download (#51764)
+537a51308f	take	kept Onicode's blocked/late-success guard in projectFaviconCache.ts while adopting upstream InvalidStateError reconnect/retry + test
