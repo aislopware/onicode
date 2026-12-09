@@ -7847,3 +7847,4 @@ e8a36e838a	take	clean port
 2d433c0666	take	resolved EventNdjsonLogger.test.ts import/test conflicts keeping Onicode's existing tests, @onicode/* imports, and oni-provider-log- prefixes
 9db1fab1e6	skip	removed apps/mobile-nitro/src/state/reviewComments.{ts,test.ts}; classic RN apps/mobile/src/features/review/reviewCommentSelection.ts:367-376 (reviewCommentComposerDraft) already parses formatReviewCommentContext(target, "") with Schema.is(ReviewCommentContextRecord)
 08573b2f7b	take	clean port
+31d7881d0b	take	preserved TestArchive (zero JSZip) and --oni-epub-anonymous-0 in FilePreviewPanel.test.ts
