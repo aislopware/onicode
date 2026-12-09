@@ -7986,3 +7986,4 @@ d02ff41f4c	take	Clean port of foldSearchText in WorktreeRepositoriesControl.tsx
 243ff439fa	take	Omitted 7 removed mobile-nitro files; preserved SharedTooltipTrigger description, Capy border-border, ~/icons, font-oni-*, asksBeforeThreadDeleteAtom; ran i18n:generate + i18n:check (pruned 2 mobile-nitro-only keys)
 2d0c1199e7	take	Clean port (0 oxlint warnings/errors on SecretRequestCard.tsx)
 540f8b23ba	take	Clean 1:1 port of useRightPanelSheetLayout and browser test
+453f2bf212	take	Clean 1:1 port of +run_id turn-fold index seek fix + EXPLAIN/vmStep test
