@@ -339,6 +339,7 @@ export function searchMemoryScopes(
   scopes: ReadonlyArray<MemoryScopeSummary>,
   rawQuery: string,
   resolve: M = mFallback,
+  options?: { readonly includeEmptyActive?: boolean },
 ): {
   readonly scopes: ReadonlyArray<MemoryScopeStats>;
   readonly notes: ReadonlyArray<MemorySearchNoteHit>;
@@ -348,6 +349,7 @@ export function searchMemoryScopes(
     .filter((token) => token.length > 0);
   if (tokens.length === 0) return { scopes: [], notes: [] };
   const matchesAll = (haystack: string) => tokens.every((token) => haystack.includes(token));
+  const includeEmptyActive = options?.includeEmptyActive === true;
   const matchedScopes: Array<MemoryScopeStats> = [];
   const matchedNotes: Array<MemorySearchNoteHit> = [];
   for (const scope of scopes) {
@@ -360,7 +362,10 @@ export function searchMemoryScopes(
     );
     const stats = memoryScopeStats(scope);
     if (
-      (stats.isGlobal || stats.totalNotes > 0 || stats.hasNightlyTidy) &&
+      (stats.isGlobal ||
+        stats.totalNotes > 0 ||
+        stats.hasNightlyTidy ||
+        (includeEmptyActive && stats.isActive)) &&
       matchesAll(scopeHaystack)
     ) {
       matchedScopes.push(stats);

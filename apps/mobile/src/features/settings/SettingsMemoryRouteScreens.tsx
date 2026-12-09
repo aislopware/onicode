@@ -304,7 +304,11 @@ function EnvironmentMemoryOverview(props: {
         ];
   const trimmedQuery = props.searchQuery.trim();
   const isSearching = trimmedQuery.length > 0;
-  const searchResults = isSearching ? searchMemoryScopes(scopes, trimmedQuery, messages) : null;
+  const searchResults = isSearching
+    ? searchMemoryScopes(scopes, trimmedQuery, messages, {
+        includeEmptyActive: projectIds !== null,
+      })
+    : null;
   const selectedIds = projectIds === null ? undefined : [...projectIds];
 
   const openScope = (scopeId: MemoryScopeId) =>

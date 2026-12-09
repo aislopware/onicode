@@ -11543,7 +11543,7 @@
   "34eb59d0956c8bd9": "Vid webhook",
   "da84d6f85d459480": ["En gång kl. ", ["time"]],
   "6b3d4217064fa954": ["Dagligen kl. ", ["time"]],
-  "d9b6346615783cb7": "Skrivskyddad vy över vad Onicode minns. Be Onicode i en tråd för arkivet (eller i valfri tråd för Överallt) att uppdatera eller glömma en anteckning.",
+  "d9b6346615783cb7": "Skrivskyddad vy över vad Onicode minns. Be Onicode i en tråd för repot (eller i valfri tråd för Överallt) att uppdatera eller glömma en anteckning.",
   "33b1f00f6d37788e": "Inga arkivanteckningar ännu",
   "a51d305f40b45f01": "Agenter sparar anteckningar här när de lär sig dina preferenser och arkiv.",
   "24d11b741566b790": [
@@ -11570,7 +11570,7 @@
   "f1d3e7f7f7ee0abd": "Indexet är fullt",
   "25ac75280bca45a6": "Läser in anteckning…",
   "839a96d38050dcd8": "Den här anteckningen har inga fler detaljer utöver sammanfattningen.",
-  "b9d7e57d4ab212e4": "Lägg till arkivet som projekt för att uppdatera anteckningen med Onicode.",
+  "b9d7e57d4ab212e4": "Lägg till repot som projekt för att uppdatera anteckningen med Onicode.",
   "594e7e2af13a8e52": "Telefoner visar de fyra första aktiverade avsnitten; Android-surfplattors sidolist visar alla aktiverade avsnitt. Återstående avsnitt visas överst i Inställningar. Dolda avsnitt visas bara här. Inställningar ligger alltid sist. Sparas på den här enheten.",
   "e4ae57e5f7524e2b": "Välj länkarna i navigeringen. Inställningar visas alltid. Sparas på den här enheten.",
   "55e1dbf06069a49a": "Flikordning",

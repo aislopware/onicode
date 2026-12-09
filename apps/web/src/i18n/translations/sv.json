@@ -18285,7 +18285,7 @@
   "839a96d38050dcd8": "Den här anteckningen har inga fler detaljer utöver sammanfattningen.",
   "165b1e80e7911320": "Öppnar…",
   "60bf6caa4302c829": "Fråga Onicode",
-  "b9d7e57d4ab212e4": "Lägg till arkivet som projekt för att uppdatera anteckningen med Onicode.",
+  "b9d7e57d4ab212e4": "Lägg till repot som projekt för att uppdatera anteckningen med Onicode.",
   "3a3ae2f4f40d974f": "Kunde inte läsa in minnet",
   "cfda9bd75efbf07a": "Allt minne",
   "79e8f76fda024093": "Det gick inte att kopiera mappsökvägen",
@@ -18517,7 +18517,7 @@
       }
     }
   ],
-  "d9b6346615783cb7": "Skrivskyddad vy över vad Onicode minns. Be Onicode i en tråd för arkivet (eller i valfri tråd för Överallt) att uppdatera eller glömma en anteckning.",
+  "d9b6346615783cb7": "Skrivskyddad vy över vad Onicode minns. Be Onicode i en tråd för repot (eller i valfri tråd för Överallt) att uppdatera eller glömma en anteckning.",
   "33b1f00f6d37788e": "Inga arkivanteckningar ännu",
   "a51d305f40b45f01": "Agenter sparar anteckningar här när de lär sig dina preferenser och arkiv.",
   "c5083991a9051fa7": "Överallt",

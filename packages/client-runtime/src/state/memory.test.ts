@@ -172,6 +172,21 @@ describe("partitionMemoryScopes and searchMemoryScopes", () => {
     };
     expect(partitionMemoryScopes([deletedOnlyScope]).other).toEqual([]);
     expect(searchMemoryScopes([deletedOnlyScope], "deleted-only").scopes).toEqual([]);
+    expect(
+      searchMemoryScopes([deletedOnlyScope], "deleted-only", undefined, {
+        includeEmptyActive: true,
+      }).scopes,
+    ).toEqual([]);
+    const activeEmptyScope: MemoryScopeSummary = {
+      ...deletedOnlyScope,
+      projectIds: [ProjectId.make("p-1")],
+    };
+    expect(searchMemoryScopes([activeEmptyScope], "deleted-only").scopes).toEqual([]);
+    expect(
+      searchMemoryScopes([activeEmptyScope], "deleted-only", undefined, {
+        includeEmptyActive: true,
+      }).scopes.map((s) => s.scope.label),
+    ).toEqual(["deleted-only"]);
 
     const scheduledUnattached = partitionMemoryScopes([
       {

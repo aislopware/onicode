@@ -420,6 +420,7 @@ function MemoryOverviewView({
   const gt = useGT();
   const messages = useMessages();
   const locale = useFormattingLocale();
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const partition = partitionMemoryScopes(scopes);
   const trimmedQuery = searchQuery.trim();
   const isSearching = trimmedQuery.length > 0;
@@ -459,6 +460,7 @@ function MemoryOverviewView({
             <SearchIcon className="size-3.5" aria-hidden />
           </InputGroupAddon>
           <InputGroupInput
+            ref={searchInputRef}
             aria-label={gt`Search scopes or notes`}
             placeholder={gt`Search repositories or notes…`}
             role="searchbox"
@@ -479,7 +481,10 @@ function MemoryOverviewView({
                 size="icon-micro"
                 variant="ghost-muted"
                 aria-label={gt`Clear search`}
-                onClick={() => onSearchQueryChange("")}
+                onClick={() => {
+                  onSearchQueryChange("");
+                  searchInputRef.current?.focus();
+                }}
               >
                 <XIcon className="size-3" aria-hidden />
               </Button>
@@ -813,6 +818,9 @@ function MemoryScopeDetailView({
   const activeTab: NoteTab =
     selectedTab ?? (preferences.length > 0 || facts.length === 0 ? "preferences" : "facts");
   const [filter, setFilter] = useState("");
+  const filterInputRef = useRef<HTMLInputElement>(null);
+  const preferencesTabRef = useRef<HTMLButtonElement>(null);
+  const factsTabRef = useRef<HTMLButtonElement>(null);
 
   const canSchedule = useAtomValue(
     memoryEnvironment.setConsolidation.permissionAtom(environmentId),
@@ -1125,7 +1133,7 @@ function MemoryScopeDetailView({
             }}
           >
             <TabsList>
-              <TabsTab value="preferences">
+              <TabsTab ref={preferencesTabRef} value="preferences">
                 <span>
                   <T>Preferences</T>
                 </span>
@@ -1133,7 +1141,7 @@ function MemoryScopeDetailView({
                   {preferences.length}
                 </span>
               </TabsTab>
-              <TabsTab value="facts">
+              <TabsTab ref={factsTabRef} value="facts">
                 <span>
                   <T>Facts</T>
                 </span>
@@ -1152,6 +1160,7 @@ function MemoryScopeDetailView({
                     <SearchIcon className="size-3" aria-hidden />
                   </InputGroupAddon>
                   <InputGroupInput
+                    ref={filterInputRef}
                     aria-label={gt`Filter notes in this repository`}
                     placeholder={gt`Filter notes…`}
                     size="sm"
@@ -1164,6 +1173,12 @@ function MemoryScopeDetailView({
                       event.preventDefault();
                       event.stopPropagation();
                       setFilter("");
+                      if (tabNotes.length <= 5) {
+                        (activeTab === "preferences"
+                          ? preferencesTabRef.current
+                          : factsTabRef.current
+                        )?.focus();
+                      }
                     }}
                   />
                   {filter.length > 0 ? (
@@ -1172,7 +1187,17 @@ function MemoryScopeDetailView({
                         size="icon-micro"
                         variant="ghost-muted"
                         aria-label={gt`Clear filter`}
-                        onClick={() => setFilter("")}
+                        onClick={() => {
+                          setFilter("");
+                          if (tabNotes.length > 5) {
+                            filterInputRef.current?.focus();
+                          } else {
+                            (activeTab === "preferences"
+                              ? preferencesTabRef.current
+                              : factsTabRef.current
+                            )?.focus();
+                          }
+                        }}
                       >
                         <XIcon className="size-3" aria-hidden />
                       </Button>
