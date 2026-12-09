@@ -1,6 +1,6 @@
 import {
+  isSuggestedMcpServerName,
   McpServerName,
-  suggestMcpServerName,
   type AgentMcpServer,
   type AgentMcpServerSource,
   type McpGatewayServer,
@@ -524,11 +524,9 @@ export function isAgentMcpServerInOnicode(
 ): boolean {
   const transport = server.transport;
   if (transport === undefined) return false;
-  const base = suggestMcpServerName(server.name, new Set());
   return Object.entries(configs).some(
     ([name, config]) =>
-      (name === base ||
-        (name.startsWith(`${base}-`) && /^\d+$/.test(name.slice(base.length + 1)))) &&
+      isSuggestedMcpServerName(server.name, name) &&
       sameAddress(transport, config.transport) &&
       sameVariables(transport, config.transport) &&
       sameOAuth(transport, config.transport),
