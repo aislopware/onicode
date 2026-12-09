@@ -7797,3 +7797,4 @@ c4dadbdde5	take	fix(web): the agent picker no longer selects a hidden plan agent
 7561767b47	take	take-adapted: swap new JSZip() to new TestArchive() in FilePreviewPanel.test.ts
 bb18f08ce5	take	fix(shared): read aloud highlights the word before an &nbsp; question mark (#51467)
 f9f71915f1	take	fix(server): Windows agent tools start when an unusable powershell.exe is on PATH (#51462)
+48498f15a5	take	ported cleanly with @onicode/client-runtime/state/shell and onicode/no-unreasoned-state-sync
